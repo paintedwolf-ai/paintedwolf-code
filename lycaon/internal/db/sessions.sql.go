@@ -1078,7 +1078,11 @@ const interruptRecoveringHostPromptSubmissions = `-- name: InterruptRecoveringHo
 UPDATE prompt_submissions
 SET status = 'interrupted', error = 'host stopped during a host-initiated turn',
     completed_at = ?
-WHERE status IN ('queued', 'running') AND origin != 'user'
+WHERE status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin != 'user'
 `
 
 func (q *Queries) InterruptRecoveringHostPromptSubmissions(ctx context.Context, completedAt sql.NullString) error {
@@ -2557,7 +2561,11 @@ func (q *Queries) ListSessions(ctx context.Context) ([]ListSessionsRow, error) {
 const listUnsettledUserPromptSubmissionIDs = `-- name: ListUnsettledUserPromptSubmissionIDs :many
 SELECT id
 FROM prompt_submissions
-WHERE session_id = ? AND status IN ('queued', 'running') AND origin = 'user'
+WHERE session_id = ? AND status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin = 'user'
 ORDER BY admission_seq
 `
 

@@ -370,7 +370,11 @@ SELECT
     receipt.started_at, receipt.settled_at
 FROM invocation_receipts receipt
 WHERE receipt.session_id = ?
-  AND receipt.status IN ('rejected', 'error', 'interrupted')
+  AND receipt.status IN (
+      -- codegen:InvocationStatus.unsuccessful:start
+      'rejected', 'error', 'interrupted'
+      -- codegen:InvocationStatus.unsuccessful:end
+  )
   AND receipt.failure_code <> ''
   AND EXISTS (
       SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call
@@ -459,7 +463,11 @@ SELECT
     receipt.failure_class, receipt.failure_retryable, receipt.failure_owner_ref,
     receipt.started_at, receipt.settled_at
 FROM invocation_receipts receipt
-WHERE receipt.status IN ('rejected', 'error', 'interrupted')
+WHERE receipt.status IN (
+    -- codegen:InvocationStatus.unsuccessful:start
+    'rejected', 'error', 'interrupted'
+    -- codegen:InvocationStatus.unsuccessful:end
+)
   AND receipt.failure_code <> ''
   AND EXISTS (
       SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call

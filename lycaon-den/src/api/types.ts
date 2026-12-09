@@ -7667,7 +7667,10 @@ export interface components {
             long_running_at?: string;
             long_running: boolean;
         };
-        /** @enum {string} */
+        /**
+         * @description Lifecycle of one code scan run.
+         * @enum {string}
+         */
         CodeScanStatus: "pending" | "running" | "complete" | "failed" | "timed_out" | "canceled" | "superseded";
         /** @enum {string} */
         ScanCategory: "security" | "sast" | "sca" | "container" | "secret" | "lint" | "types" | "style" | "license" | "custom";
@@ -12500,7 +12503,10 @@ export interface components {
             duration_ms?: number;
             skip_reason?: string;
         };
-        /** @enum {string} */
+        /**
+         * @description The durable state of one registered tool call.
+         * @enum {string}
+         */
         InvocationStatus: "running" | "completed" | "rejected" | "error" | "interrupted";
         InvocationEvidence: {
             kind: string;

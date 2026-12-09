@@ -145,7 +145,11 @@ FROM turns
 JOIN worker_turns ON worker_turns.turn_id = turns.id
 WHERE worker_turns.worker_job_id = ?
   AND turns.origin = ?
-  AND turns.status IN ('recovering', 'failed', 'interrupted')
+  AND turns.status IN (
+      -- codegen:TurnStatus.resumable:start
+      'recovering', 'failed', 'interrupted'
+      -- codegen:TurnStatus.resumable:end
+  )
 ORDER BY turns.created_at DESC, turns.id DESC
 LIMIT 1
 `
@@ -728,9 +732,17 @@ func (q *Queries) NextTurnAttempt(ctx context.Context, turnID string) (int64, er
 
 const recoverRunningTurns = `-- name: RecoverRunningTurns :exec
 UPDATE turns
-SET status = CASE WHEN origin IN ('user', 'worker') THEN 'recovering' ELSE 'interrupted' END,
+SET status = CASE WHEN origin IN (
+    -- codegen:TurnOrigin.resumable:start
+    'user', 'worker'
+    -- codegen:TurnOrigin.resumable:end
+) THEN 'recovering' ELSE 'interrupted' END,
     revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN origin IN ('user', 'worker') THEN NULL ELSE ? END,
+    completed_at = CASE WHEN origin IN (
+        -- codegen:TurnOrigin.resumable:start
+        'user', 'worker'
+        -- codegen:TurnOrigin.resumable:end
+    ) THEN NULL ELSE ? END,
     error = 'host stopped during turn execution'
 WHERE status = 'running'
 `
@@ -749,7 +761,11 @@ const resumeTurn = `-- name: ResumeTurn :execrows
 UPDATE turns
 SET status = 'running', revision = revision + 1, active_attempt_id = ?,
     error = '', updated_at = ?, completed_at = NULL
-WHERE id = ? AND status IN ('recovering', 'failed', 'interrupted')
+WHERE id = ? AND status IN (
+    -- codegen:TurnStatus.resumable:start
+    'recovering', 'failed', 'interrupted'
+    -- codegen:TurnStatus.resumable:end
+)
 `
 
 type ResumeTurnParams struct {

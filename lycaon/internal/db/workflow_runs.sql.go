@@ -1328,7 +1328,11 @@ func (q *Queries) RelocateWorkflowRunBlueprintPaths(ctx context.Context, arg Rel
 const requestRunningWorkflowWorkerCancellation = `-- name: RequestRunningWorkflowWorkerCancellation :exec
 UPDATE worker_jobs
 SET cancel_requested_at = COALESCE(cancel_requested_at, ?1)
-WHERE workflow_run_id = ?2 AND status IN ('running', 'waiting')
+WHERE workflow_run_id = ?2 AND status IN (
+    -- codegen:WorkerStatus.executing:start
+    'running', 'waiting'
+    -- codegen:WorkerStatus.executing:end
+)
 `
 
 type RequestRunningWorkflowWorkerCancellationParams struct {

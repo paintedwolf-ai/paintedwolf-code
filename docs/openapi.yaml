@@ -20717,6 +20717,7 @@ components:
           type: boolean
     CodeScanStatus:
       type: string
+      description: Lifecycle of one code scan run.
       enum:
         - pending
         - running
@@ -32824,6 +32825,7 @@ components:
           type: string
     InvocationStatus:
       type: string
+      description: The durable state of one registered tool call.
       enum:
         - running
         - completed

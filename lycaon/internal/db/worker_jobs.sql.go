@@ -811,7 +811,11 @@ const listBlockedWorkerPrerequisites = `-- name: ListBlockedWorkerPrerequisites 
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
     CAST(CASE
         WHEN origin.job_id IS NOT NULL AND producer.closed_at IS NOT NULL THEN 'closed'
-        WHEN origin.job_id IS NULL AND upstream.status IN ('failed', 'canceled') THEN 'failed'
+        WHEN origin.job_id IS NULL AND upstream.status IN (
+            -- codegen:WorkerStatus.unsuccessful:start
+            'failed', 'canceled'
+            -- codegen:WorkerStatus.unsuccessful:end
+        ) THEN 'failed'
         ELSE 'rejected'
     END AS TEXT) AS reason
 FROM worker_prerequisites dependency
@@ -821,10 +825,18 @@ LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
 LEFT JOIN workers producer ON producer.id = origin.worker_id
 WHERE consumer.status = 'pending' AND (
   (origin.job_id IS NULL AND (
-    upstream.status IN ('failed', 'canceled') OR
+    upstream.status IN (
+        -- codegen:WorkerStatus.unsuccessful:start
+        'failed', 'canceled'
+        -- codegen:WorkerStatus.unsuccessful:end
+    ) OR
     (upstream.status = 'complete' AND (
       COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open') OR
-      (json_extract(upstream.scope_json, '$.mode') = 'write' AND upstream.merge_status IN ('rejected', 'aborted', 'orphaned'))
+      (json_extract(upstream.scope_json, '$.mode') = 'write' AND upstream.merge_status IN (
+          -- codegen:WorkerMergeStatus.unlanded:start
+          'orphaned', 'rejected', 'aborted'
+          -- codegen:WorkerMergeStatus.unlanded:end
+      ))
     ))
   )) OR
   (origin.job_id IS NOT NULL AND (
@@ -833,7 +845,11 @@ WHERE consumer.status = 'pending' AND (
       SELECT 1 FROM worker_rounds latest JOIN worker_jobs latest_job ON latest_job.id = latest.job_id
       WHERE latest.worker_id = origin.worker_id AND latest.settled_at IS NOT NULL
         AND latest.ordinal = (SELECT MAX(ordinal) FROM worker_rounds WHERE worker_id = origin.worker_id)
-        AND latest_job.merge_status IN ('rejected', 'orphaned')
+        AND latest_job.merge_status IN (
+            -- codegen:WorkerMergeStatus.refused:start
+            'orphaned', 'rejected'
+            -- codegen:WorkerMergeStatus.refused:end
+        )
     )
   ))
 )
@@ -953,7 +969,11 @@ func (q *Queries) ListFailedWorkerFindingNotes(ctx context.Context, jobID string
 const listInterruptedWorkerCancellationIDs = `-- name: ListInterruptedWorkerCancellationIDs :many
 SELECT id FROM worker_jobs
 WHERE cancel_requested_at IS NOT NULL
-  AND (status IN ('pending', 'waiting', 'held') OR
+  AND (status IN (
+      -- codegen:WorkerStatus.unleased:start
+      'pending', 'waiting', 'held'
+      -- codegen:WorkerStatus.unleased:end
+  ) OR
        (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at < ?1)))
 ORDER BY created_at, id LIMIT 256
 `
@@ -2241,7 +2261,11 @@ func (q *Queries) RetryWorkerJob(ctx context.Context, arg RetryWorkerJobParams) 
 const setLiveWorkerJobMergeStatus = `-- name: SetLiveWorkerJobMergeStatus :execrows
 UPDATE worker_jobs SET merge_status = ?,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ? AND merge_status IN ('pending', 'rebasing')
+WHERE id = ? AND merge_status IN (
+    -- codegen:WorkerMergeStatus.unclaimed:start
+    'pending', 'rebasing'
+    -- codegen:WorkerMergeStatus.unclaimed:end
+)
 `
 
 type SetLiveWorkerJobMergeStatusParams struct {

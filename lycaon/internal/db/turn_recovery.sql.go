@@ -18,7 +18,11 @@ WHERE id = ?2 AND active_attempt_id = ?3
   AND origin = 'user' AND status = 'running' AND COALESCE(result_json, '') = ''
   AND NOT EXISTS (
       SELECT 1 FROM invocation_receipts AS r WHERE r.session_id = turns.session_id
-        AND (r.status = 'running' OR (r.status IN ('error', 'interrupted') AND r.invoked = 1
+        AND (r.status = 'running' OR (r.status IN (
+            -- codegen:InvocationStatus.settled_by_failure:start
+            'error', 'interrupted'
+            -- codegen:InvocationStatus.settled_by_failure:end
+        ) AND r.invoked = 1
              AND r.lifecycle NOT IN ('read_only', 'ephemeral_control') AND r.settled_at >= turns.created_at))
   )
 `
@@ -203,7 +207,11 @@ const interruptUnpublishedAttempt = `-- name: InterruptUnpublishedAttempt :execr
 UPDATE turn_attempts SET status = 'interrupted', error = ?1,
     updated_at = ?2, completed_at = ?2
 WHERE id = ?3 AND turn_id = ?4
-  AND phase != 'finalizing' AND status IN ('running', 'interrupted')
+  AND phase != 'finalizing' AND status IN (
+      -- codegen:TurnStatus.stoppable_attempt:start
+      'running', 'interrupted'
+      -- codegen:TurnStatus.stoppable_attempt:end
+  )
 `
 
 type InterruptUnpublishedAttemptParams struct {
@@ -229,7 +237,11 @@ func (q *Queries) InterruptUnpublishedAttempt(ctx context.Context, arg Interrupt
 const interruptUnpublishedSubmissions = `-- name: InterruptUnpublishedSubmissions :exec
 UPDATE prompt_submissions SET status = 'interrupted', error = ?1,
     completed_at = ?2
-WHERE status IN ('running', 'queued') AND EXISTS (
+WHERE status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND EXISTS (
     SELECT 1 FROM turn_submissions ts JOIN turns t ON t.id = ts.turn_id
     WHERE ts.submission_id = prompt_submissions.id AND t.session_id = prompt_submissions.session_id
       AND t.id = ?3 AND t.active_attempt_id = ?4
@@ -257,7 +269,11 @@ const interruptUnpublishedTurn = `-- name: InterruptUnpublishedTurn :execrows
 UPDATE turns SET status = 'interrupted', error = ?1, revision = revision + 1,
     updated_at = ?2, completed_at = ?2
 WHERE id = ?3 AND active_attempt_id = ?4
-  AND status IN ('running', 'recovering')
+  AND status IN (
+      -- codegen:TurnStatus.unpublished:start
+      'running', 'recovering'
+      -- codegen:TurnStatus.unpublished:end
+  )
 `
 
 type InterruptUnpublishedTurnParams struct {
@@ -423,9 +439,17 @@ func (q *Queries) ListUnpublishedTurnAttempts(ctx context.Context, sessionFilter
 
 const recoverRunningTurnsForSession = `-- name: RecoverRunningTurnsForSession :exec
 UPDATE turns
-SET status = CASE WHEN origin IN ('user', 'worker') THEN 'recovering' ELSE 'interrupted' END,
+SET status = CASE WHEN origin IN (
+    -- codegen:TurnOrigin.resumable:start
+    'user', 'worker'
+    -- codegen:TurnOrigin.resumable:end
+) THEN 'recovering' ELSE 'interrupted' END,
     revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN origin IN ('user', 'worker') THEN NULL ELSE ? END,
+    completed_at = CASE WHEN origin IN (
+        -- codegen:TurnOrigin.resumable:start
+        'user', 'worker'
+        -- codegen:TurnOrigin.resumable:end
+    ) THEN NULL ELSE ? END,
     error = 'host stopped during turn execution'
 WHERE turns.session_id = ? AND turns.status = 'running'
 `

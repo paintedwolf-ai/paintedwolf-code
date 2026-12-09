@@ -46,3 +46,50 @@ func (v WorkerMergeStatus) IsInFlight() bool {
 func WorkerMergeStatusInFlightValues() []WorkerMergeStatus {
 	return []WorkerMergeStatus{WorkerMergeStatusPending, WorkerMergeStatusApplying, WorkerMergeStatusRebasing}
 }
+
+// IsRefused reports whether the value is in the refused group: The overlay's
+// changes were rejected or lost, so a worker's later rounds cannot build on
+// them.
+func (v WorkerMergeStatus) IsRefused() bool {
+	switch v {
+	case WorkerMergeStatusOrphaned, WorkerMergeStatusRejected:
+		return true
+	}
+	return false
+}
+
+// WorkerMergeStatusRefusedValues returns the refused group in vocab order.
+func WorkerMergeStatusRefusedValues() []WorkerMergeStatus {
+	return []WorkerMergeStatus{WorkerMergeStatusOrphaned, WorkerMergeStatusRejected}
+}
+
+// IsUnclaimed reports whether the value is in the unclaimed group: The merge
+// has not started or waits to rebase, so no merge claim holds the overlay and
+// the host may move it directly.
+func (v WorkerMergeStatus) IsUnclaimed() bool {
+	switch v {
+	case WorkerMergeStatusPending, WorkerMergeStatusRebasing:
+		return true
+	}
+	return false
+}
+
+// WorkerMergeStatusUnclaimedValues returns the unclaimed group in vocab order.
+func WorkerMergeStatusUnclaimedValues() []WorkerMergeStatus {
+	return []WorkerMergeStatus{WorkerMergeStatusPending, WorkerMergeStatusRebasing}
+}
+
+// IsUnlanded reports whether the value is in the unlanded group: The overlay's
+// merge ended without landing, so work waiting on its changes cannot proceed.
+func (v WorkerMergeStatus) IsUnlanded() bool {
+	switch v {
+	case WorkerMergeStatusOrphaned, WorkerMergeStatusRejected, WorkerMergeStatusAborted:
+		return true
+	}
+	return false
+}
+
+// WorkerMergeStatusUnlandedValues returns the unlanded group in vocab order.
+func WorkerMergeStatusUnlandedValues() []WorkerMergeStatus {
+	return []WorkerMergeStatus{WorkerMergeStatusOrphaned, WorkerMergeStatusRejected, WorkerMergeStatusAborted}
+}
