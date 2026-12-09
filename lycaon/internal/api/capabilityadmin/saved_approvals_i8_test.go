@@ -202,7 +202,7 @@ func TestSavedApprovalsI8AcrossKindsAndScopes(t *testing.T) {
 			gCopy.GrantedByPersonID = testutil.HostOwner().ID
 		}
 		_, err := h.Installation.InstallApprovalOption(t.Context(), "cp-"+gCopy.ID, hitl.ApprovalOption{
-			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &gCopy}},
+			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &gCopy}},
 		})
 		testutil.FailErr(t, "install "+gCopy.ID, err)
 	}
@@ -404,7 +404,7 @@ func TestDevStoreEveningReplaySavedApprovalsList(t *testing.T) {
 			gCopy.GrantedByPersonID = testutil.HostOwner().ID
 		}
 		_, err := h.Installation.InstallApprovalOption(t.Context(), "cp-"+gCopy.ID, hitl.ApprovalOption{
-			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &gCopy}},
+			Authority: []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &gCopy}},
 		})
 		testutil.FailErr(t, "install "+gCopy.ID, err)
 	}

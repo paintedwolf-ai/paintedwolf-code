@@ -84,7 +84,7 @@ func socketChatGrantAuthority(
 		g.Source = "checkpoint"
 	}
 	return []hitl.ApprovalAuthorityDelta{{
-		Kind:       hitl.AuthorityGenericGrant,
+		Kind:       hitl.AuthorityGrant,
 		Grant:      &g,
 		TTLSeconds: ttlSeconds,
 	}}
@@ -162,7 +162,7 @@ func socketProjectAuthorities(
 			Source: "checkpoint",
 		}
 		authority = append(authority, hitl.ApprovalAuthorityDelta{
-			Kind: hitl.AuthorityGenericGrant, Grant: &grant, TTLSeconds: offer.TTLSeconds,
+			Kind: hitl.AuthorityGrant, Grant: &grant, TTLSeconds: offer.TTLSeconds,
 		})
 	}
 	return authority

@@ -10,7 +10,7 @@ const localPortOnceOption = "approve_local_port_once"
 
 // portAuthorityLadder builds the standard duration ladder (once, day, chat,
 // project, device) for one or more LocalPort subjects. Each lease option binds
-// one generic_grant delta per port subject.
+// one grant delta per port subject.
 func portAuthorityLadder(action hitl.ProposedAction, ports []hitl.LocalPort) []hitl.ApprovalOption {
 	once := hitl.CurrentActionOption()
 	once.ID = localPortOnceOption
@@ -59,7 +59,7 @@ func portAuthorityLadder(action hitl.ProposedAction, ports []hitl.LocalPort) []h
 				primaryGrant = grant
 			}
 			deltas = append(deltas, hitl.ApprovalAuthorityDelta{
-				Kind:  hitl.AuthorityGenericGrant,
+				Kind:  hitl.AuthorityGrant,
 				Grant: &grant,
 			})
 		}

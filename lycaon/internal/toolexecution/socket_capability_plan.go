@@ -91,7 +91,7 @@ func attachRealizationWriteRoots(options []hitl.ApprovalOption, action hitl.Prop
 				grant.TTLSeconds = hitl.DayRungTTLSeconds
 			}
 			delta := hitl.ApprovalAuthorityDelta{
-				Kind: hitl.AuthorityGenericGrant, Grant: &grant,
+				Kind: hitl.AuthorityGrant, Grant: &grant,
 			}
 			if options[i].Rung == hitl.ApprovalRungDay {
 				delta.TTLSeconds = hitl.DayRungTTLSeconds

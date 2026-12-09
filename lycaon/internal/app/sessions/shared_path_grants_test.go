@@ -81,7 +81,7 @@ func (c *i6Checkpoints) RequestCheckpoint(_ context.Context, req hitl.Checkpoint
 				continue
 			}
 			for _, delta := range opt.Authority {
-				if delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil {
+				if delta.Kind == hitl.AuthorityGrant && delta.Grant != nil {
 					g := *delta.Grant
 					if !g.Granted() {
 						g.GrantedByPersonID = testutil.HostOwner().ID

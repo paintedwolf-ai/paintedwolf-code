@@ -81,25 +81,18 @@ func (c *capabilityReviewCheckpoints) RequestCheckpoint(_ context.Context, req h
 }
 
 func (c *capabilityReviewCheckpoints) install(delta hitl.ApprovalAuthorityDelta) {
-	switch delta.Kind {
-	case hitl.AuthorityGenericGrant:
-		if delta.Grant != nil {
-			if delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access == pathgrant.AccessRead && c.omitRead {
-				return
-			}
-			if c.authority != nil {
-				grant := *delta.Grant
-				if !grant.Granted() {
-					grant.GrantedByPersonID = testutil.HostOwner().ID
-				}
-				_, _ = c.authority.ApplyGrant(grant)
-			}
+	if delta.Kind != hitl.AuthorityGrant || delta.Grant == nil {
+		return
+	}
+	if delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access == pathgrant.AccessRead && c.omitRead {
+		return
+	}
+	if c.authority != nil {
+		grant := *delta.Grant
+		if !grant.Granted() {
+			grant.GrantedByPersonID = testutil.HostOwner().ID
 		}
-	case hitl.AuthoritySocketPermit:
-		for _, socket := range delta.Sockets {
-			c.sockets.IssuePermit(delta.ChatSession(), hitl.EffectPermitIdentity{SessionID: delta.SessionID, ToolCallID: delta.ToolCallID}, delta.ActionDigest, confine.SocketGrant{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding})
-		}
-	default:
+		_, _ = c.authority.ApplyGrant(grant)
 	}
 }
 
@@ -523,7 +516,7 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 				t.Fatalf("unexpected folder review: %+v", plan.PathSubjects)
 			}
 			option, ok := plan.Option(plan.RecommendedOptionID)
-			if !ok || len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityGenericGrant ||
+			if !ok || len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityGrant ||
 				option.Authority[0].Grant == nil || option.Authority[0].Grant.Predicate.Path == nil ||
 				option.Authority[0].Grant.Predicate.Path.Path != wantRoot ||
 				option.Authority[0].Grant.Predicate.Path.Access != pathgrant.AccessWrite {
@@ -661,7 +654,7 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 					plan.Subject.Targets, wantRoot, tc.directory)
 			}
 			opt, ok := plan.Option(plan.RecommendedOptionID)
-			if !ok || len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGenericGrant ||
+			if !ok || len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGrant ||
 				opt.Authority[0].Grant == nil || opt.Authority[0].Grant.Predicate.Path == nil ||
 				opt.Authority[0].Grant.Predicate.Path.Path != wantRoot ||
 				opt.Authority[0].Grant.Predicate.Path.Access != pathgrant.AccessWrite {

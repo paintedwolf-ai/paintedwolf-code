@@ -91,7 +91,7 @@ func approvedDirectoryOption(t *testing.T, parent string, roots ...string) hitl.
 			},
 		}
 		deltas = append(deltas, hitl.ApprovalAuthorityDelta{
-			Kind:              hitl.AuthorityGenericGrant,
+			Kind:              hitl.AuthorityGrant,
 			Grant:             &grant,
 			CreateDirectories: []hitl.ApprovedWriteRootCreation{{Path: canonical, ParentIdentity: parentID}},
 		})
@@ -127,7 +127,7 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 		g, _, writeRT := newPathGateFixture(t)
 		s := &Installation{Gate: g, WriteRoots: writeRT, authorityMu: &sync.Mutex{}}
 		delta := hitl.ApprovalAuthorityDelta{
-			Kind: hitl.AuthorityGenericGrant,
+			Kind: hitl.AuthorityGrant,
 			Grant: &hitl.ApprovalGrant{
 				ID:            "grant-nested",
 				Scope:         hitl.ApprovalGrantScopeChat,
@@ -189,7 +189,7 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 		g, _, writeRT := newPathGateFixture(t)
 		s := &Installation{Gate: g, WriteRoots: writeRT, authorityMu: &sync.Mutex{}}
 		delta := hitl.ApprovalAuthorityDelta{
-			Kind: hitl.AuthorityGenericGrant,
+			Kind: hitl.AuthorityGrant,
 			Grant: &hitl.ApprovalGrant{
 				ID:            "grant-nested-2",
 				Scope:         hitl.ApprovalGrantScopeChat,

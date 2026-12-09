@@ -71,9 +71,17 @@ func requireAuthorityVocabularyCoverage(t *testing.T, covered map[hitl.Authority
 	if len(declared) == 0 {
 		t.Fatal("authority owner vocabulary was not found")
 	}
-	// Control-plane permits were introduced after revision 4.
-	delete(declared, hitl.AuthorityControlPlanePermit)
+	catalog := map[hitl.AuthorityDeltaKind]bool{}
+	for _, kind := range hitl.AuthorityDeltaKinds() {
+		catalog[kind] = true
+		if !declared[kind] {
+			t.Errorf("hitl.AuthorityDeltaKinds() contains undeclared authority %q", kind)
+		}
+	}
 	for kind := range declared {
+		if !catalog[kind] {
+			t.Errorf("declared authority %q is missing from hitl.AuthorityDeltaKinds()", kind)
+		}
 		if !covered[kind] {
 			t.Errorf("declared authority %q has no validated migration fixture", kind)
 		}
@@ -81,6 +89,29 @@ func requireAuthorityVocabularyCoverage(t *testing.T, covered map[hitl.Authority
 	for kind := range covered {
 		if !declared[kind] {
 			t.Errorf("migration fixture uses undeclared authority %q", kind)
+		}
+	}
+	// Verify chat_grants CHECK constraint in schema.sql only names kinds in hitl.AuthorityDeltaKinds().
+	schemaBytes, err := os.ReadFile(filepath.Join(testutil.CheckoutRoot(t), "lycaon", "internal", "db", "schema.sql"))
+	testutil.FailErr(t, "read schema.sql", err)
+	schemaText := string(schemaBytes)
+	const marker = "json_extract(delta_json, '$.kind') IN ("
+	idx := strings.Index(schemaText, marker)
+	if idx < 0 {
+		t.Fatal("schema.sql missing chat_grants kind CHECK constraint")
+	}
+	rest := schemaText[idx+len(marker):]
+	end := strings.Index(rest, ")")
+	if end < 0 {
+		t.Fatal("schema.sql malformed chat_grants kind CHECK constraint")
+	}
+	for _, part := range strings.Split(rest[:end], ",") {
+		raw := strings.Trim(strings.TrimSpace(part), "'")
+		if raw == "" {
+			continue
+		}
+		if !catalog[hitl.AuthorityDeltaKind(raw)] {
+			t.Errorf("schema.sql chat_grants CHECK allows kind %q outside hitl.AuthorityDeltaKinds()", raw)
 		}
 	}
 }
@@ -95,12 +126,6 @@ func assertUnrecognizedAuthorityRefused(t *testing.T, plan *hitl.ApprovalPlan) {
 				"unknown kind":   func(d map[string]any) { d["kind"] = "future_authority" },
 				"unknown field":  func(d map[string]any) { d["future_grant"] = true },
 				"child identity": func(d map[string]any) { d["execution_id"] = "invented-child" },
-			}
-			if len(delta.Sockets) > 0 {
-				mutations["missing socket boundary"] = func(d map[string]any) { delete(d, "sockets") }
-			}
-			if delta.DirectIPLease != nil {
-				mutations["missing IP boundary"] = func(d map[string]any) { delete(d, "direct_ip_lease") }
 			}
 			for name, mutate := range mutations {
 				t.Run(string(delta.Kind)+"/"+name, func(t *testing.T) {

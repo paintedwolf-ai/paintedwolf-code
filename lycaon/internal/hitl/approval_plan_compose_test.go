@@ -3,7 +3,6 @@ package hitl
 import (
 	"errors"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -54,15 +53,11 @@ func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRu
 		Title: title, Coverage: path, GrantedAt: time.Now().UTC(),
 		ExpiresWhen: expires, ReaskWhen: "a different path is requested",
 	}
-	delta := ApprovalAuthorityDelta{Kind: AuthorityGenericGrant, Grant: &grant}
-	subject := ApprovalSubjectPathAccess
-	if read {
-		_ = subject
-	}
+	delta := ApprovalAuthorityDelta{Kind: AuthorityGrant, Grant: &grant}
 	decision := &gate.Decision{Primary: api.GateCapabilityWidening, Posture: gate.PostureBalanced,
 		Cited: []gate.Fact{{Gate: api.GateCapabilityWidening, Key: "path", Value: path, Source: "host"}}}
 	primary, cited, reasons := PresentDecision(decision)
-	plan, err := NewApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, ApprovalSubject{Kind: subject, Title: "Allow path access", Targets: []ApprovalTarget{{Kind: target, Label: path}}}, ApprovalPresentation{
+	plan, err := NewApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, ApprovalSubject{Kind: ApprovalSubjectPathAccess, Title: "Allow path access", Targets: []ApprovalTarget{{Kind: target, Label: path}}}, ApprovalPresentation{
 		Action: "Access path", Impact: path, Gate: primary, Cited: cited,
 	}, reasons, []ApprovalOption{GrantOption(ApprovalGrantOffer{
 		ID: grant.ID, Rung: rung, Scope: grant.Scope, Title: grant.Title, Coverage: grant.Coverage,
@@ -94,7 +89,8 @@ func TestCapabilityCompositionPreservesIndependentPathAuthority(t *testing.T) {
 	for i, review := range []*PreparedApproval{write, read} {
 		want := review.Request.ApprovalPlan.Options[0].Authority[0]
 		got := option.Authority[i]
-		if got.Kind != want.Kind || !slices.Equal(got.ReadPaths, want.ReadPaths) || !slices.Equal(got.WriteRoots, want.WriteRoots) || got.Grant.ID != want.Grant.ID || got.Grant.Scope != want.Grant.Scope {
+		if got.Kind != want.Kind || got.Grant == nil || want.Grant == nil || got.Grant.Predicate.Path == nil || want.Grant.Predicate.Path == nil ||
+			*got.Grant.Predicate.Path != *want.Grant.Predicate.Path || got.Grant.ID != want.Grant.ID || got.Grant.Scope != want.Grant.Scope {
 			t.Fatalf("composition changed path authority: %+v versus %+v", got, want)
 		}
 	}

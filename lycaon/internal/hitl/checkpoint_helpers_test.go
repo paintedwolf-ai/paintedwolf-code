@@ -29,7 +29,7 @@ func TestDecisionCausingCommandWriteRoot(t *testing.T) {
 		Title: TitleAllowForThisChat, Coverage: "c", ExpiresWhen: ExpiresWhenChatDeleted, ReaskWhen: "r",
 		DecisionAction: ApprovalOptionApprove,
 		Authority: []ApprovalAuthorityDelta{{
-			Kind: AuthorityGenericGrant,
+			Kind: AuthorityGrant,
 			Grant: &ApprovalGrant{
 				ID:            "g1",
 				Scope:         ApprovalGrantScopeChat,

@@ -286,7 +286,7 @@ func OnceGrantID(category, key string) string {
 	return "grant_once_" + hex.EncodeToString(sum[:8])
 }
 
-// SocketOnceGrantDelta builds the canonical scope=once generic_grant delta for a socket permit.
+// SocketOnceGrantDelta builds the canonical scope=once grant delta for a socket permit.
 func SocketOnceGrantDelta(chatSessionID string, identity EffectPermitIdentity, actionDigest string, targets []ApprovalSocketTarget) ApprovalAuthorityDelta {
 	subj := &SocketSubject{Targets: append([]ApprovalSocketTarget(nil), targets...)}
 	key := identity.Key() + "\x01" + strings.TrimSpace(actionDigest) + "\x01" + subj.Key()
@@ -309,10 +309,10 @@ func SocketOnceGrantDelta(chatSessionID string, identity EffectPermitIdentity, a
 		grant.ResolvedPath = targets[0].ResolvedPath
 		grant.Binding = targets[0].Binding
 	}
-	return ApprovalAuthorityDelta{Kind: AuthorityGenericGrant, Grant: &grant}
+	return ApprovalAuthorityDelta{Kind: AuthorityGrant, Grant: &grant}
 }
 
-// DirectIPOnceGrantDelta builds the canonical scope=once generic_grant delta for a direct-IP permit.
+// DirectIPOnceGrantDelta builds the canonical scope=once grant delta for a direct-IP permit.
 func DirectIPOnceGrantDelta(identity EffectPermitIdentity, lease DirectIPLease) ApprovalAuthorityDelta {
 	subj := &DirectIPSubject{Lease: lease}
 	subj.Lease.DeclaredDestinations = append([]string(nil), lease.DeclaredDestinations...)
@@ -332,10 +332,10 @@ func DirectIPOnceGrantDelta(identity EffectPermitIdentity, lease DirectIPLease) 
 			ConfinementDigest: strings.TrimSpace(lease.ConfinementDigest),
 		},
 	}
-	return ApprovalAuthorityDelta{Kind: AuthorityGenericGrant, Grant: &grant}
+	return ApprovalAuthorityDelta{Kind: AuthorityGrant, Grant: &grant}
 }
 
-// ControlPlaneOnceGrantDelta builds the canonical scope=once generic_grant delta for a control-plane permit.
+// ControlPlaneOnceGrantDelta builds the canonical scope=once grant delta for a control-plane permit.
 func ControlPlaneOnceGrantDelta(identity confine.ControlPlaneInvocation, actionDigest string, binding confine.ControlPlaneAccessBinding) ApprovalAuthorityDelta {
 	cp := &ApprovalControlPlaneAccess{
 		ProjectID:  identity.ProjectID,
@@ -361,5 +361,5 @@ func ControlPlaneOnceGrantDelta(identity confine.ControlPlaneInvocation, actionD
 			ActionDigest: strings.TrimSpace(actionDigest),
 		},
 	}
-	return ApprovalAuthorityDelta{Kind: AuthorityGenericGrant, Grant: &grant}
+	return ApprovalAuthorityDelta{Kind: AuthorityGrant, Grant: &grant}
 }

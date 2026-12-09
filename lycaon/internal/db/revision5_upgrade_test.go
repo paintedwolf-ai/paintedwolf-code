@@ -108,7 +108,7 @@ func TestRevision5KeepsRetainedAuthorityStructured(t *testing.T) {
 	}
 	testutil.FailErr(t, "decode migrated checkpoint", json.Unmarshal([]byte(raw), &payload))
 	delta := payload.Plan.Options[0].Authority[0]
-	if delta.Kind != "generic_grant" || delta.Grant == nil || delta.Grant.Scope != "once" || delta.Grant.Permit == nil ||
+	if delta.Kind != "grant" || delta.Grant == nil || delta.Grant.Scope != "once" || delta.Grant.Permit == nil ||
 		delta.Grant.Permit.Identity.ExecutionID == nil || *delta.Grant.Permit.Identity.ExecutionID != "" ||
 		delta.Grant.Permit.Identity.ToolCallID != "actual-model-call" || delta.Grant.Permit.ActionDigest != "semantic" {
 		t.Fatalf("retained authority acquired native identity or changed model meaning: %s", raw)
