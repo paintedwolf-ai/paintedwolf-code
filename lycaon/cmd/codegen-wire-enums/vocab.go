@@ -168,7 +168,7 @@ func (e *EnumDef) validate(fileName string) error {
 		if !value.Deprecated && value.Successor != "" {
 			return fmt.Errorf("values[%d]: successor requires deprecated", i)
 		}
-		if value.Successor == value.ID {
+		if value.Deprecated && value.Successor == value.ID {
 			return fmt.Errorf("values[%d]: successor must differ from id", i)
 		}
 		if value.Successor != "" {
