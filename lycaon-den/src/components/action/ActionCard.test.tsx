@@ -288,7 +288,7 @@ describe("ActionCard", () => {
     const command: ToolPartView = source === "activity"
       ? { ...part(), commandActivity: { fact, members: [fact], calls: [], receiptScopes: [] } }
       : { ...part(), process: { handle: "owned-job", running: false } };
-    const view = render(() => <ActionCard part={command} action={descriptor} layout="chat" sessionId={sessionId} />);
+    const view = render(() => <ActionCard part={command} action={descriptor} sessionId={sessionId} />);
     open(view.container);
     const apply = (id: string, running: boolean) => flush(() => applyBackgroundProcessEvent({
       session_id: sessionId, process_id: id, running, stream: running ? "stdout" : "exit", end_offset: 0,
@@ -318,7 +318,7 @@ describe("ActionCard", () => {
     const fact = activityFact("launch", { job_handle: "silent-job", phase: "execute", state: "running" });
     const command: ToolPartView = { ...part(), commandActivity: { fact, members: [fact], calls: [], receiptScopes: [] } };
     try {
-      const view = render(() => <ActionCard part={command} action={descriptor} layout="chat" sessionId={sessionId} />);
+      const view = render(() => <ActionCard part={command} action={descriptor} sessionId={sessionId} />);
       open(view.container);
       await waitFor(() => expect(view.getByTestId("background-process-stop").textContent).toBe("Stop"));
       expect(getSessionBackgroundProcessOutput).toHaveBeenCalledWith(sessionId, "silent-job");

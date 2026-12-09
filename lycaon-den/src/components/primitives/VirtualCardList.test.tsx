@@ -253,8 +253,6 @@ describe("bounded card lists", () => {
       >
         <ActivityGroupCard
           item={groupItem}
-          taskMatches={new Map()}
-          sessionWorkers={[]}
           messages={[]}
           sessionId="s-vcl-sibling"
         />
