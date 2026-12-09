@@ -162,7 +162,7 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 			}
 		}
 		if msg.ID == "ordinary-oversized" {
-			if msg.CompactedChunk == nil || len(msg.ContentParts) != 1 || msg.ContentParts[0].Source != "compacted_chunk" {
+			if msg.CompactedChunk == nil || len(msg.ContentParts) != 1 || msg.ContentParts[0].Source != messageview.CompactedChunkSource {
 				t.Fatalf("ordinary oversized row was not chunk-compacted: %+v", msg)
 			}
 			foundOrdinaryCompacted = true
