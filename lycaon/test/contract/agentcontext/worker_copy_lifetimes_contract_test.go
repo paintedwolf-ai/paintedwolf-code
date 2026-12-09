@@ -47,7 +47,7 @@ func TestWorkerCopyBranchCoverageAndMissingFacts(t *testing.T) {
 	}
 
 	msgBranches := map[string]bool{}
-	for _, recipient := range []string{"coordinator", "worker"} {
+	for _, recipient := range []inject.WorkerMessageRecipient{inject.RecipientCoordinator, inject.RecipientWorker} {
 		for _, needsReply := range []bool{false, true} {
 			for _, more := range []bool{false, true} {
 				block := inject.RenderWorkerMessagesBlock(context.Background(), renderer, "s-msg", recipient, []inject.WorkerMessageLine{
