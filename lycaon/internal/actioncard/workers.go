@@ -28,8 +28,8 @@ type workerArgs struct{ target, ran, noun string }
 func workerArgParts(tool string, args map[string]any, summaryName string) (workerArgs, bool) {
 	switch tool {
 	case "task":
-		name := firstNonEmpty(trimmedArg(args, "name"), summaryName, "Worker")
-		return workerArgs{target: name, ran: firstNonEmpty(briefGoal(args), name), noun: "brief"}, true
+		stated := firstNonEmpty(trimmedArg(args, "name"), summaryName)
+		return workerArgs{target: firstNonEmpty(stated, "Worker"), ran: firstNonEmpty(briefGoal(args), stated), noun: "brief"}, true
 	case "instruct_worker":
 		worker := firstNonEmpty(trimmedArg(args, "worker"), summaryName)
 		return workerArgs{target: worker, ran: firstNonEmpty(trimmedArg(args, "instructions"), worker), noun: "message"}, true
