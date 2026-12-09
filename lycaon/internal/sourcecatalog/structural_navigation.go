@@ -28,16 +28,17 @@ func (c *Directories) OpenCompletedNavigation(ctx context.Context, project strin
 	return pin.OpenNavigation(ctx)
 }
 
-func (s *indexStore) releaseCompletedStructureLocked() {
-	s.detachCompletedStructureLocked()()
-}
-
-// detachCompletedStructureLocked takes the completed structure, and the copy
-// space once pins are drained, from the store. The returned close releases
-// their files and must run after the caller's locks are released.
-func (s *indexStore) detachCompletedStructureLocked() func() {
+// detachStructuresLocked takes the completed structure, the copy space once
+// pins are drained, and, when published is set and no reader pins it, the
+// published structure. The returned close releases their files and must run
+// after the caller's locks are released.
+func (s *indexStore) detachStructuresLocked(published bool) func() {
 	drained, completed := s.pins.drained, s.completed
 	s.completed = nil
+	var head *structuralGeneration
+	if published && s.structure != nil && s.pins.held[s.structure.id] == nil {
+		head, s.structure = s.structure, nil
+	}
 	return func() {
 		if drained {
 			s.copySpace.Close()
@@ -46,23 +47,8 @@ func (s *indexStore) detachCompletedStructureLocked() func() {
 		if completed != nil {
 			completed.close()
 		}
-	}
-}
-
-// detachStructuresLocked takes the completed structure and, unless a reader
-// pins it, the published one. The returned close runs after unlocking.
-func (s *indexStore) detachStructuresLocked() func() {
-	closeCompleted := s.detachCompletedStructureLocked()
-	published := s.structure
-	if published != nil && s.pins.held[published.id] == nil {
-		s.structure = nil
-	} else {
-		published = nil
-	}
-	return func() {
-		closeCompleted()
-		if published != nil {
-			published.close()
+		if head != nil {
+			head.close()
 		}
 	}
 }

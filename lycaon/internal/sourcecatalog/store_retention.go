@@ -249,7 +249,7 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string) rootRetirem
 				pending = append(pending, index.diagDone)
 			}
 			index.pins.drained = true
-			closes = append(closes, index.detachStructuresLocked())
+			closes = append(closes, index.detachStructuresLocked(true))
 			if idle := index.navigation.Drain(); idle != nil {
 				pending = append(pending, idle)
 			}
@@ -512,7 +512,7 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 				pending = append(pending, index.diagDone)
 			}
 			index.pins.drained = true
-			closes = append(closes, index.detachStructuresLocked())
+			closes = append(closes, index.detachStructuresLocked(true))
 			if idle := index.navigation.Drain(); idle != nil {
 				pending = append(pending, idle)
 			}
