@@ -3669,13 +3669,16 @@ type FileBriefingPreview struct {
 
 // FileBriefingRequest Exact file revision to brief; presentation fields are mutually exclusive.
 type FileBriefingRequest struct {
-	RootID           string `json:"root_id"`
-	Path             string `json:"path"`
-	Presentation     string `json:"presentation"`
-	Trigger          string `json:"trigger"`
-	WorkerID         string `json:"worker_id,omitempty"`
-	DocumentID       string `json:"document_id,omitempty"`
-	DocumentRevision int    `json:"document_revision,omitempty"`
+	RootID       string `json:"root_id"`
+	Path         string `json:"path"`
+	Presentation string `json:"presentation"`
+	Trigger      string `json:"trigger"`
+	// A worker's own copy of the project, for the current presentation.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Expected incarnation token for workspace_key.
+	ExpectedIncarnation string `json:"expected_incarnation,omitempty"`
+	DocumentID          string `json:"document_id,omitempty"`
+	DocumentRevision    int    `json:"document_revision,omitempty"`
 	// Required for version; the host validates the project, root, and path association.
 	VersionID string `json:"version_id,omitempty"`
 }
@@ -10574,7 +10577,9 @@ type WorkerWorkspaceChangeSummary struct {
 
 // WorkerWorkspaceDescriptor Summary of one worker's own copy of the project in a session family.
 type WorkerWorkspaceDescriptor struct {
-	WorkspaceKey       string                        `json:"workspace_key"`
+	WorkspaceKey string `json:"workspace_key"`
+	// Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
+	Label              string                        `json:"label"`
 	WorkerRecordID     string                        `json:"worker_record_id,omitempty"`
 	BindingJobID       string                        `json:"binding_job_id"`
 	WorkerName         string                        `json:"worker_name,omitempty"`

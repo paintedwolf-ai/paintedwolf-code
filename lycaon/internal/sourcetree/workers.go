@@ -687,14 +687,3 @@ func decorateWorkerRow(row *Row, marks *workerworkspace.ChangeMarks) {
 func isWorkspaceAddress(address Address) bool {
 	return address.WorkspaceKey != ""
 }
-
-// normalizeWorkspaceLabel ensures every worker workspace row has a non-empty label.
-func normalizeWorkspaceLabel(ws WorkerWorkspace) string {
-	if label := strings.TrimSpace(ws.Label); label != "" {
-		return label
-	}
-	if len(ws.WorkspaceKey) >= 8 {
-		return "worker-" + ws.WorkspaceKey[:8]
-	}
-	return "worker"
-}
