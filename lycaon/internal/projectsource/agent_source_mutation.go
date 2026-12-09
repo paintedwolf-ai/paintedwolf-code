@@ -131,9 +131,9 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 	effect.Record.OperationID = id
 	effect.Record.TS = now
 	effect.Change.TS = now
+	// Each source change op names the plan kind that records it.
 	plan := sourceMutationPlan{
 		sourceMutationAttribution: sourceMutationAttribution{ProjectID: effect.Record.ProjectID},
-		// Each source change op names the plan kind that records it.
 		Kind:                      sourcePlanKind(kind),
 		Changed:                   true,
 		AgentEffect:               &effect,
