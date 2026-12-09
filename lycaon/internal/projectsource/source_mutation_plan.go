@@ -118,8 +118,7 @@ type sourceMutationPlan struct {
 type sourceMutationRow struct {
 	memory                           sourceeffect.Memory
 	freshOperation                   bool
-	ID, ProjectID, InputDigest       string
-	Kind                             sourcePlanKind
+	ID, ProjectID, Kind, InputDigest string
 	Plan                             sourceMutationPlan
 	Status                           SourceMutationStatus
 	Response                         json.RawMessage
