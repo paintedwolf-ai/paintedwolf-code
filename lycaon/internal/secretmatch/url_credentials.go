@@ -87,11 +87,9 @@ func redactURLCredentials(raw string, names map[string]bool) (string, int) {
 			if !hasEq || v == "" || v == RedactedMarker {
 				continue
 			}
+			// A name that does not decode cannot be matched, so it is treated as a credential.
 			name, err := url.QueryUnescape(k)
-			if err != nil {
-				name = k
-			}
-			if names[strings.ToLower(name)] {
+			if err != nil || names[strings.ToLower(name)] {
 				parts[i] = k + "=" + RedactedMarker
 				redactions++
 			}

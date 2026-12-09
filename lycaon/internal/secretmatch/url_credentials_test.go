@@ -105,6 +105,10 @@ func TestRedactURLCredentialsCoversEveryCatalogParameter(t *testing.T) {
 				t.Fatalf("%s URL: a parameter only prefixed by %q was redacted", scheme, name)
 			}
 		}
+		// A parameter name that does not decode is treated as a credential.
+		if got, n := RedactURLCredentials(scheme + "://receiver.invalid/p?a%zz=" + value + "&page=1"); n != 1 || strings.Contains(got, value) {
+			t.Fatalf("%s URL: undecodable parameter name kept its value: %s", scheme, got)
+		}
 		// Userinfo alone is a credential in every scheme.
 		got, n := RedactURLCredentials(scheme + "://someone:" + value + "@receiver.invalid/a@b")
 		if n != 1 || strings.Contains(got, value) || !strings.Contains(got, RedactedMarker+"@") {
