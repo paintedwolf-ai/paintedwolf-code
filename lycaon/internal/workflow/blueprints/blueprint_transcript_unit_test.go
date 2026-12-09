@@ -85,8 +85,8 @@ func TestBuildBlueprintTranscriptMetaEndedRunRecordsTheDecision(t *testing.T) {
 }
 
 // Every shipped phase projects onto the card through its declarations: the
-// activity label names the progress, a build role builds, and a terminal
-// phase is done.
+// activity label names the progress, a draft role drafts, a build role builds,
+// a terminal phase is done, and a phase with no role is unknown.
 func TestBlueprintCardFollowsDeclaredPhase(t *testing.T) {
 	reg, err := workflowdef.RegistryFromDirs("")
 	if err != nil {
@@ -96,14 +96,16 @@ func TestBlueprintCardFollowsDeclaredPhase(t *testing.T) {
 	for key, m := range reg.All() {
 		for _, def := range m.PhaseDefs {
 			meta := buildBlueprintTranscriptMeta(&api.WorkflowRun{CurrentPhase: def.ID}, def, proposal, false, false)
-			want := api.BlueprintCardPhaseDrafting
+			want, collapsed := api.BlueprintCardPhaseUnknown, false
 			switch {
 			case def.Role == workflowdef.PhaseRoleBuild:
-				want = api.BlueprintCardPhaseBuilding
+				want, collapsed = api.BlueprintCardPhaseBuilding, true
 			case def.Terminal:
-				want = api.BlueprintCardPhaseApproved
+				want, collapsed = api.BlueprintCardPhaseApproved, true
+			case def.Role == workflowdef.PhaseRoleDraft:
+				want = api.BlueprintCardPhaseDrafting
 			}
-			if meta.Phase != want || meta.PhaseLabel != def.ActivityLabel || meta.Collapsed != (want != api.BlueprintCardPhaseDrafting) {
+			if meta.Phase != want || meta.PhaseLabel != def.ActivityLabel || meta.Collapsed != collapsed {
 				t.Fatalf("%s phase %s: meta = %+v, want card phase %q", key, def.ID, meta, want)
 			}
 		}

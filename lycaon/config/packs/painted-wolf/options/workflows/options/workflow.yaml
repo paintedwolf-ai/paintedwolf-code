@@ -31,6 +31,7 @@ injects:
     tier: workflow
 phases:
   - id: fan_out
+    role: draft
     activity_label: Phoning a friend
     explain:
       summary: Workers research the decision
@@ -45,6 +46,7 @@ phases:
       closeout: gated
     next: judge
   - id: judge
+    role: draft
     activity_label: Not that I don't trust you, but
     blueprint_write: true
     coordinator_surface: decision_adjudicate
@@ -63,6 +65,7 @@ phases:
     gates: [evidence_passed:options_judge, options_selection_valid]
     next: select
   - id: select
+    role: draft
     activity_label: Choosing the best option
     human_approval:
       blueprint: options-selection.md
