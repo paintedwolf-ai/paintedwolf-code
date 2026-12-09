@@ -89,6 +89,8 @@ type ActionConfineInputs struct {
 	CredentialStore bool
 	HostExecution   bool
 	ProjectID       string
+	// OSCredentialStores are the declared OS credential stores.
+	OSCredentialStores confine.OSCredentialStores
 	// Roots are host-derived write-jail roots.
 	Roots []string
 	// SessionScratchRoot is the session-owned scratch root.
@@ -127,6 +129,7 @@ func ActionConfineRequest(in ActionConfineInputs) confine.Request {
 	req := confine.Request{
 		ReadOnlyProject: in.ReadOnlyProject,
 		ProcessControl:  in.ProcessControl, CredentialStore: in.CredentialStore, HostExecution: in.HostExecution,
+		OSCredentialStores:   in.OSCredentialStores,
 		ProjectID:            in.ProjectID,
 		Roots:                append([]string(nil), in.Roots...),
 		SessionScratchRoot:   in.SessionScratchRoot,

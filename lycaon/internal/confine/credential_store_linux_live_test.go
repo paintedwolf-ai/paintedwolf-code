@@ -127,6 +127,7 @@ func TestLinuxCredentialReadMediationWorksThroughTheAppliedSandbox(t *testing.T)
 		t.Fatal("ordinary confinement reached a host credential service")
 	}
 	base.CredentialStore = true
+	base.OSCredentialStores = osCredentialStores
 	status, output := linuxConfinedRun(t, self, base, environment, self, credentialProbeFlag)
 	if status.ExitStatus() != 0 || !strings.Contains(output, "credential read confined; mutations and bus administration denied") || service.mutations.Load() != 0 {
 		t.Fatalf("credential mediation failed: exit=%d mutations=%d output=%s", status.ExitStatus(), service.mutations.Load(), output)

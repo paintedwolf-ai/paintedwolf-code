@@ -387,6 +387,8 @@ type InvocationExecution struct {
 	ProcessControl      bool
 	CredentialStore     bool
 	HostExecution       bool
+	// OSCredentialStores are the declared OS credential stores boot loaded.
+	OSCredentialStores  confine.OSCredentialStores
 	executionPermit     *executionPermit
 	currentActionReview *currentActionReview
 }

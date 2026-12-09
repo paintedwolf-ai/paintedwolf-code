@@ -378,7 +378,8 @@ func TestCredentialStoreRefusalsRouteToCredentialStoreCapability(t *testing.T) {
 
 	project, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve project", err)
-	rules, err := filesystemRules(Confinement{Roots: []string{project}})
+	stores := OSCredentialStores{Paths: []string{"~/Library/Keychains/", "~/.local/share/keyrings/", "~/.local/share/kwalletd/"}}
+	rules, err := filesystemRules(Confinement{Roots: []string{project}, OSCredentialStores: stores})
 	testutil.FailErr(t, "build rules", err)
 
 	for _, target := range []string{

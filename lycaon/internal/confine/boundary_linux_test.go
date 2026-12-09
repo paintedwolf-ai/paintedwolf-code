@@ -493,6 +493,10 @@ func TestLinuxCredentialStorePlanAdmitsDBusSocketAndKeyringsReadOnly(t *testing.
 
 	withCred := base
 	withCred.CredentialStore = true
+	withCred.OSCredentialStores = OSCredentialStores{
+		Paths:    []string{"~/.local/share/keyrings/", "~/.local/share/kwalletd/"},
+		Readable: []string{"~/.local/share/keyrings/", "~/.local/share/kwalletd/"},
+	}
 	withCred, release, err := prepareCredentialSocket(withCred)
 	testutil.FailErr(t, "retain credential bus", err)
 	defer release()

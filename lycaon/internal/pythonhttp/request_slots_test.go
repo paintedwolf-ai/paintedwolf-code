@@ -1,6 +1,7 @@
 package pythonhttp
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +35,18 @@ func TestRequestSlotsFollowTheSchemaDeclarations(t *testing.T) {
 	}
 	if slots == 0 || slots != len(requestSlots) {
 		t.Fatalf("schema declares %d secret slots, request resolves %d: %v", slots, len(requestSlots), requestSlots)
+	}
+}
+
+// The schema declarations select exactly the request slots the request
+// builder resolved before they were declared.
+func TestHTTPSecretSlotsMatchThePreviousRequestSlots(t *testing.T) {
+	previous := []string{"headers.[].value", "auth.username", "auth.password", "body_json", "body_form.[].value", "body_text"}
+	declared := secretmatch.HTTPSecretSlots()
+	slices.Sort(previous)
+	slices.Sort(declared)
+	if !slices.Equal(declared, previous) {
+		t.Fatalf("declared secret slots %v, previous request slots %v", declared, previous)
 	}
 }
 

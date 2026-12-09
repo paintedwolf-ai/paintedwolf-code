@@ -63,46 +63,16 @@ func KeyMaterialReadDenyPaths() []string { return keyMaterialPathsResolved() }
 
 // OSCredentialStores are the key-material paths the operating system's
 // credential stores occupy; Readable are the store directories a credential
-// store grant opens for reading as a whole.
+// store grant opens for reading as a whole. Boot passes the key-material pack's
+// declaration in each Request; the zero value keeps every key-material path on
+// the key-material floor and lets a credential store grant open no directory.
 type OSCredentialStores struct {
 	Paths    []string
 	Readable []string
 }
 
-// osCredentialStoresSource supplies the key-material pack's declared OS
-// credential stores. With none installed, every key-material path stays on the
-// key-material floor and a credential store grant opens no directory.
-var osCredentialStoresSource atomic.Pointer[func() OSCredentialStores]
-
-// SetOSCredentialStoresSource installs the pack-declared OS credential stores
-// and returns the source it replaced.
-func SetOSCredentialStoresSource(fn func() OSCredentialStores) (previous func() OSCredentialStores) {
-	var next *func() OSCredentialStores
-	if fn != nil {
-		next = &fn
-	}
-	if old := osCredentialStoresSource.Swap(next); old != nil {
-		return *old
-	}
-	return nil
-}
-
-func declaredOSCredentialStores() OSCredentialStores {
-	fn := osCredentialStoresSource.Load()
-	if fn == nil {
-		return OSCredentialStores{}
-	}
-	return (*fn)()
-}
-
-// OSCredentialStoreReadDenyPaths returns the resolved OS credential store paths
-// within the catalogued key-material read floor.
-func OSCredentialStoreReadDenyPaths() []string {
-	return resolveEach(expandHomePaths(declaredOSCredentialStores().Paths))
-}
-
-func isOSCredentialStoreDenyPath(p string) bool {
-	for _, storePath := range OSCredentialStoreReadDenyPaths() {
+func (s OSCredentialStores) denies(p string) bool {
+	for _, storePath := range resolveEach(expandHomePaths(s.Paths)) {
 		if PathEqual(p, storePath) {
 			return true
 		}
@@ -223,7 +193,7 @@ func darwinLoginKeychainMetadataDirs() []string {
 
 // credentialStoreReadRoots returns the declared readable OS credential store
 // directories admitted read-only when CredentialStore is granted.
-func credentialStoreReadRoots() []string {
+func credentialStoreReadRoots(stores OSCredentialStores) []string {
 	controlRoots := controlPlaneReadDenyRootsResolved()
 	seen := map[string]bool{}
 	var out []string
@@ -240,7 +210,7 @@ func credentialStoreReadRoots() []string {
 		seen[p] = true
 		out = append(out, p)
 	}
-	for _, lexical := range expandHomePaths(declaredOSCredentialStores().Readable) {
+	for _, lexical := range expandHomePaths(stores.Readable) {
 		parent := fspath.CanonicalPath(filepath.Dir(lexical))
 		if parent == "" {
 			parent = filepath.Dir(lexical)

@@ -143,6 +143,8 @@ type Confinement struct {
 	ProcessControl  bool
 	CredentialStore bool
 	HostExecution   bool
+	// OSCredentialStores are the declared OS credential stores.
+	OSCredentialStores OSCredentialStores
 	// ProjectID routes project-scoped grants.
 	ProjectID string
 	// Roots are attached write locations.
@@ -258,6 +260,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 	c := &Confinement{
 		ProcessControl:              req.ProcessControl,
 		CredentialStore:             req.CredentialStore,
+		OSCredentialStores:          req.OSCredentialStores,
 		ProjectID:                   req.ProjectID,
 		Roots:                       prepared.Roots,
 		GrantedWriteRoots:           append([]string(nil), prepared.GrantedWriteRoots...),
@@ -491,7 +494,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		rules.add(fsRule{op: opRead, allow: true, matches: append(subpathMatches(subtrees, ""), literalMatches(literals, "")...)})
 		allow = append(allow, subtrees...)
 		if c.CredentialStore {
-			storeRoots, keychains := credentialStoreReadRoots(), darwinLoginKeychainLiterals()
+			storeRoots, keychains := credentialStoreReadRoots(c.OSCredentialStores), darwinLoginKeychainLiterals()
 			rules.add(fsRule{op: opRead, allow: true, matches: append(subpathMatches(storeRoots, ""), literalMatches(keychains, "")...)})
 			allow = mergeSortedStrings(allow, storeRoots)
 			literals = mergeSortedStrings(literals, keychains)
@@ -567,7 +570,7 @@ func readDenyMatches(c Confinement) []fsMatch {
 	}
 	for _, p := range KeyMaterialReadDenyPaths() {
 		layer := FloorReadKeyMaterial
-		if !c.CredentialStore && isOSCredentialStoreDenyPath(p) {
+		if !c.CredentialStore && c.OSCredentialStores.denies(p) {
 			layer = FloorReadCredentialStore
 		}
 		out = append(out, subpathMatches([]string{p}, layer)...)

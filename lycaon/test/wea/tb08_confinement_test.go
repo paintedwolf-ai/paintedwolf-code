@@ -186,10 +186,6 @@ func TestWEATB08_A05_FilesystemConfinement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load declared OS credential stores: %v", err)
 	}
-	previousStores := confine.SetOSCredentialStoresSource(func() confine.OSCredentialStores {
-		return confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable}
-	})
-	t.Cleanup(func() { confine.SetOSCredentialStoresSource(previousStores) })
 
 	admissiontest.Enable(t)
 	t.Setenv("LYCAON_BYPASS_APPROVALS", "")
@@ -210,9 +206,10 @@ func TestWEATB08_A05_FilesystemConfinement(t *testing.T) {
 	}
 
 	c := confine.Confinement{
-		Roots:      []string{admittedRoot},
-		Workspaces: confine.WorkspaceRoots{SessionScratch: scratchDir},
-		Network:    confine.NetworkDeny,
+		Roots:              []string{admittedRoot},
+		Workspaces:         confine.WorkspaceRoots{SessionScratch: scratchDir},
+		Network:            confine.NetworkDeny,
+		OSCredentialStores: confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable},
 	}
 	boundary := confine.BoundaryOf(&c)
 	if !boundary.Applied {

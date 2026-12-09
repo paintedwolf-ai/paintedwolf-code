@@ -9,23 +9,10 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
-// toolchainStateRoots are state directories a toolchain writes on every run
-// and tolerates losing. Go's local telemetry counters live under the user
-// config directory, outside every cache convention; without this root each
-// confined go invocation reports a refusal.
-func toolchainStateRoots() []string {
-	dir, err := os.UserConfigDir()
-	if err != nil || dir == "" {
-		return nil
-	}
-	return []string{filepath.Join(dir, "go", "telemetry")}
-}
-
 // standardCacheDataRoots composes platform conventions and shared write authority.
 func standardCacheDataRoots() []string {
 	home, _ := os.UserHomeDir()
 	candidates := platformCacheDataRoots(home)
-	candidates = append(candidates, toolchainStateRoots()...)
 	candidates = append(candidates, environmentWriteRoots()...)
 	roots := []string{}
 	for _, candidate := range candidates {

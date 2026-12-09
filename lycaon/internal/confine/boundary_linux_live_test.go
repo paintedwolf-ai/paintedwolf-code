@@ -808,6 +808,7 @@ func TestLinuxCredentialStoreAdmitsDBusAndKeyringsReadOnly(t *testing.T) {
 
 	withCred := base
 	withCred.CredentialStore = true
+	withCred.OSCredentialStores = osCredentialStores
 	env := append(probeEnv("unix"), linuxProbePathsEnv+"="+strings.Join([]string{busSock, otherSock}, "\n"))
 	status, out := linuxConfinedRun(t, self, withCred, env, self, probeTestFlag)
 	if status.ExitStatus() != 0 {

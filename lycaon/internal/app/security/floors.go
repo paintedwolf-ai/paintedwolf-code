@@ -26,9 +26,14 @@ func (b *Detections) installKeyMaterial() error {
 	if err != nil {
 		return fmt.Errorf("key material catalogue: %w", err)
 	}
-	declared := confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable}
-	confine.SetOSCredentialStoresSource(func() confine.OSCredentialStores { return declared })
+	b.osCredentialStores = confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable}
 	return nil
+}
+
+// OSCredentialStores returns the key-material pack's declared OS credential
+// stores that LoadFloors read; boot passes them to every confinement request.
+func (b *Detections) OSCredentialStores() confine.OSCredentialStores {
+	return b.osCredentialStores
 }
 
 func (b *Detections) installCredentialStores() error {
