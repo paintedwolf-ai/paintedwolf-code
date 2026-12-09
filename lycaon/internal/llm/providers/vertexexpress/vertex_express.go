@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -111,7 +111,7 @@ func (p *Provider) newHTTPRequest(ctx context.Context, url string, body []byte) 
 }
 
 func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest) (*modelcall.Completion, error) {
-	body, err := surveyjson.Marshal(p.Prepare(req))
+	body, err := literaljson.Marshal(p.Prepare(req))
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +162,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 }
 
 func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
-	body, err := surveyjson.Marshal(p.Prepare(req))
+	body, err := literaljson.Marshal(p.Prepare(req))
 	if err != nil {
 		return nil, err
 	}

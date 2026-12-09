@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -135,7 +135,7 @@ func DecisionHandler(deps RequestDecisionDeps) tools.ToolHandler {
 		if len(artifactIDs) > 0 {
 			body["artifact_ids"] = artifactIDs
 		}
-		raw, _ := surveyjson.Marshal(body)
+		raw, _ := literaljson.Marshal(body)
 		return string(raw), nil
 	}
 }

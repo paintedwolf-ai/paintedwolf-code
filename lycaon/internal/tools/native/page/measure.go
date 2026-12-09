@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -114,7 +114,7 @@ func measurePage(ctx context.Context, mp *browser.MeasurePool, pages *pagesessio
 }
 
 func parseMeasurePageArgs(args map[string]any) (measurePageArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return measurePageArgs{}, err
 	}

@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -79,7 +79,7 @@ func heldSettled(tool string, run toolInvocation) heldcall.Settled {
 
 // heldRunning is the result a call returns when it outlives its wait.
 func heldRunning(tool string, outcome heldcall.Outcome, held heldToolCall) toolInvocation {
-	encoded, err := surveyjson.Marshal(heldcall.Result{
+	encoded, err := literaljson.Marshal(heldcall.Result{
 		Running: true, Handle: outcome.Handle, Tool: tool, WaitedMs: outcome.Waited.Milliseconds(),
 	})
 	if err != nil {

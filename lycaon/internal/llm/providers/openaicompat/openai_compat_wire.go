@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 	openai "github.com/sashabaranov/go-openai"
 )
@@ -243,7 +243,7 @@ func encodeChatCompletionRequest(req modelcall.CompletionRequest, p *Provider, s
 	}
 	wire.ResponseFormat = modelcall.ResponseFormatToWire(req.ResponseFormat)
 	// Keep syntax characters literal in tool JSON.
-	return surveyjson.Marshal(wire)
+	return literaljson.Marshal(wire)
 }
 
 // MessageProjection carries request-specific projection controls.

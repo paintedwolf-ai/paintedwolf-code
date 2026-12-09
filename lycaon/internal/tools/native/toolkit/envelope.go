@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 )
 
@@ -18,7 +18,7 @@ func OutlineBanner(summary string) string {
 
 // MarshalResponse attaches truncation metadata to a survey response.
 func MarshalResponse(v any, banner string) (string, error) {
-	raw, err := surveyjson.Marshal(v)
+	raw, err := literaljson.Marshal(v)
 	if err != nil {
 		return "", err
 	}
@@ -46,13 +46,13 @@ func patchResponseFields(raw []byte, fields map[string]any) (string, error) {
 		return "", fmt.Errorf("survey response must be a JSON object")
 	}
 	for name, value := range fields {
-		encoded, err := surveyjson.Marshal(value)
+		encoded, err := literaljson.Marshal(value)
 		if err != nil {
 			return "", err
 		}
 		obj[name] = encoded
 	}
-	patched, err := surveyjson.Marshal(obj)
+	patched, err := literaljson.Marshal(obj)
 	if err != nil {
 		return "", err
 	}

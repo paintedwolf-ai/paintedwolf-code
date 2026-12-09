@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,7 +39,7 @@ func InlineOverlayPromoteJSON(raw string) (string, bool) {
 		return raw, false
 	}
 	out.Conflicts = nil
-	compact, err := surveyjson.Marshal(out)
+	compact, err := literaljson.Marshal(out)
 	if err != nil {
 		return raw, false
 	}

@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/scanworker"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/workscope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -71,7 +71,7 @@ func (s *Scanner) Run(ctx context.Context, req scan.ScanRequest) (*scanoutput.Re
 		return nil, err
 	}
 	defer finish()
-	payload, err := surveyjson.Marshal(scanworker.Request{
+	payload, err := literaljson.Marshal(scanworker.Request{
 		FingerprintKey: s.fingerprintKey, AdvisoryDatabase: s.advisories, Impl: s.impl, ID: s.id, Jobs: s.jobs, Scan: req,
 	})
 	if err != nil {

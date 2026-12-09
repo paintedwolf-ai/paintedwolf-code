@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/watch"
 )
 
@@ -121,7 +121,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 				if len(winner.Handles) > 0 {
 					retHandle = winner.Handles[0]
 				}
-				out, err := surveyjson.Marshal(WaitToolResult{Status: "process_done", Conditions: []awaitstore.Condition{winner}})
+				out, err := literaljson.Marshal(WaitToolResult{Status: "process_done", Conditions: []awaitstore.Condition{winner}})
 				if err == nil {
 					ObserveProcessWait(tctx.Identity.SessionID, winner, loop.loopDeps().ObserveProcess)
 				}
@@ -215,7 +215,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 		if !resumed {
 			result.TimeoutMS = timeoutMS
 		}
-		out, err := surveyjson.Marshal(result)
+		out, err := literaljson.Marshal(result)
 		if err != nil {
 			return "", err
 		}

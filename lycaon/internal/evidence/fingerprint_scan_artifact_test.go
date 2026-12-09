@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -68,7 +68,7 @@ func realScanQueryWireJSON(t *testing.T) (projectDir, scanID, flaggedPath, messa
 
 	resp, err := coord.Query(context.Background(), scan.QueryRequest{ScanID: scanID})
 	testutil.FailErr(t, "coord.Query failed", err)
-	raw, err := surveyjson.Marshal(resp)
+	raw, err := literaljson.Marshal(resp)
 	testutil.FailErr(t, "marshal ScanQueryResponse failed", err)
 	return dir, scanID, flaggedPath, message, string(raw)
 }
@@ -133,7 +133,7 @@ func TestScanPackRealWireJSONGroundsPerScanPreview(t *testing.T) {
 	dir := t.TempDir()
 	flagged := "pkg/auth/token.go"
 	message := "Hardcoded credential in source"
-	payload, err := surveyjson.Marshal(scantoolapi.ScanPackToolResult{
+	payload, err := literaljson.Marshal(scantoolapi.ScanPackToolResult{
 		ScanIDs: []string{"engine-1"},
 		Status:  api.CodeScanStatusComplete,
 		PerScan: []scantoolapi.ScanPackPerScan{{
@@ -189,7 +189,7 @@ func TestScanSummaryRealWireJSONIndexesGuidanceFile(t *testing.T) {
 
 func TestScanListRealWireJSONCapturesEmptyHint(t *testing.T) {
 	dir := t.TempDir()
-	body, err := surveyjson.Marshal(scantoolapi.NewListScansResponse(t.Context(), nil))
+	body, err := literaljson.Marshal(scantoolapi.NewListScansResponse(t.Context(), nil))
 	testutil.FailErr(t, "marshal ListScansResponse failed", err)
 
 	rec := evidence.BuildEvidenceRecord(dir, "scan_list", nil, string(body))
@@ -206,7 +206,7 @@ func TestScanListRealWireJSONCapturesEmptyHint(t *testing.T) {
 
 func TestScanCompareWireJSONIndexesResolvedPaths(t *testing.T) {
 	dir := t.TempDir()
-	body, err := surveyjson.Marshal(scan.Comparison{
+	body, err := literaljson.Marshal(scan.Comparison{
 		OldScanID: "old",
 		NewScanID: "new",
 		ResolvedFindings: []api.SecurityFinding{

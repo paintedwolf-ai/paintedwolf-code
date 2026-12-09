@@ -27,7 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tokenest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -176,9 +176,9 @@ func serializeFullAnthropicRequest(t *testing.T, req modelcall.CompletionRequest
 	}
 	topMarked := wireReq.CacheControl != nil && wireReq.CacheControl.TTL == "5m"
 
-	sysRaw, err := surveyjson.Marshal(wireReq.System)
+	sysRaw, err := literaljson.Marshal(wireReq.System)
 	testutil.FailErr(t, "marshal anthropic system", err)
-	fullRaw, err := surveyjson.Marshal(wireReq)
+	fullRaw, err := literaljson.Marshal(wireReq)
 	testutil.FailErr(t, "marshal full anthropic request", err)
 
 	return serializedAnthropicRequest{

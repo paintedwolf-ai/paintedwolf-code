@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -463,7 +463,7 @@ func (t *SourceHistoryTool) runVersion(
 }
 
 func marshalSourceHistory(path string, resp sourceHistoryResponse) (string, error) {
-	raw, err := surveyjson.Marshal(resp)
+	raw, err := literaljson.Marshal(resp)
 	if err != nil {
 		return "", fmt.Errorf("source history encode: %w", err)
 	}

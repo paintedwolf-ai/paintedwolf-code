@@ -3,7 +3,7 @@ package webresearch
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/webindex"
 	"net/http"
 	"net/url"
@@ -31,7 +31,7 @@ func microsoftLearnRESTSpec() RESTSpec {
 			return strings.TrimSuffix(base, "/") + microsoftLearnMCPPath, nil
 		},
 		BuildBody: func(s Settings, query string, max int) ([]byte, error) {
-			return surveyjson.Marshal(map[string]any{
+			return literaljson.Marshal(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      1,
 				"method":  "tools/call",

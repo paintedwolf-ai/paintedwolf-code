@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -307,7 +307,7 @@ func RenderViewHandler(raster *browser.Rasterizer, destWriter DestWriter, handle
 			Projected: true,
 		}
 		theme, _ := designkit.NormalizeTheme(eff.theme)
-		payload, _ := surveyjson.Marshal(renderViewResult{
+		payload, _ := literaljson.Marshal(renderViewResult{
 			Handle:   in.Handle,
 			Revision: revision,
 			Mime:     out.Mime,
@@ -337,7 +337,7 @@ func canvasResult(c browser.RenderCanvas) renderCanvas {
 }
 
 func parseRenderViewArgs(args map[string]any) (renderViewArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return renderViewArgs{}, err
 	}

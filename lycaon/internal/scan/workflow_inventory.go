@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,7 +39,7 @@ func WorkflowAdvisoryInventory(ctx context.Context, ledger WorkflowRunScanLister
 		next = &offset
 		groups = groups[:50]
 	}
-	data, err := surveyjson.Marshal(struct {
+	data, err := literaljson.Marshal(struct {
 		ScanIDs     []string                    `json:"scan_ids"`
 		Kind        string                      `json:"kind"`
 		View        string                      `json:"view"`

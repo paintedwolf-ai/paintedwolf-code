@@ -8,7 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -104,7 +104,7 @@ func seriesPathsJSON(paths []string) string {
 	if len(paths) == 0 {
 		return "[]"
 	}
-	b, err := surveyjson.Marshal(paths)
+	b, err := literaljson.Marshal(paths)
 	if err != nil {
 		return "[]"
 	}

@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -163,7 +163,7 @@ func ToolArgs(args map[string]any) map[string]any {
 }
 
 func ToolCallArgumentsJSON(args map[string]any) string {
-	raw, err := surveyjson.Marshal(ToolArgs(args))
+	raw, err := literaljson.Marshal(ToolArgs(args))
 	if err != nil {
 		return "{}"
 	}

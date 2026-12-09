@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -183,7 +183,7 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		if selResult.Winner.Kind == "process_done" {
 			ObserveProcessWait(sessionID, selResult.Winner, loop.loopDeps().ObserveProcess)
 		}
-		out, err := surveyjson.Marshal(WaitToolResult{
+		out, err := literaljson.Marshal(WaitToolResult{
 			Status:        status,
 			Conditions:    []awaitstore.Condition{selResult.Winner},
 			ActiveHandles: selResult.ActiveHandles,
@@ -251,6 +251,6 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 	if !resumed {
 		result.TimeoutMS = timeoutMS
 	}
-	out, err := surveyjson.Marshal(result)
+	out, err := literaljson.Marshal(result)
 	return string(out), err
 }

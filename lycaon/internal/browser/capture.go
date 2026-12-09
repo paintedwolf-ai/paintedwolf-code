@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/visual"
 )
 
@@ -441,7 +441,7 @@ func driverCall(page *rod.Page, method string, args map[string]any) ([]byte, err
 }
 
 func marshalDriverResult(method string, value any) ([]byte, error) {
-	body, err := surveyjson.Marshal(value)
+	body, err := literaljson.Marshal(value)
 	if err != nil {
 		return nil, err
 	}

@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // CaptureToolName is the capture_page tool name.
@@ -172,7 +172,7 @@ func CaptureHandler(pool *browser.Pool, bg *bgprocess.Registry, live LivePreview
 				State: fr.State, Snapshot: fr.Snapshot, Coverage: fr.Coverage,
 			})
 		}
-		payload, _ := surveyjson.Marshal(capturePageResult{
+		payload, _ := literaljson.Marshal(capturePageResult{
 			State:         out.State,
 			Snapshot:      out.Snapshot,
 			PageEvidence:  out.PageEvidence,
@@ -205,7 +205,7 @@ func captureMode(mime string) string {
 }
 
 func parseCapturePageArgs(args map[string]any) (capturePageArgs, error) {
-	raw, err := surveyjson.Marshal(args)
+	raw, err := literaljson.Marshal(args)
 	if err != nil {
 		return capturePageArgs{}, err
 	}

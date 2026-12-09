@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -104,7 +104,7 @@ func SnapshotHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if err != nil {
 			return "", err
 		}
-		out, _ := surveyjson.Marshal(payload)
+		out, _ := literaljson.Marshal(payload)
 		return string(out), nil
 	}
 }
@@ -180,7 +180,7 @@ func captureTerminalSnapshot(
 func terminalSnapshotBytes(payload SnapshotResult) int {
 	copy := payload
 	copy.Receipt = surveyreceipt.Receipt{}
-	encoded, _ := surveyjson.Marshal(copy)
+	encoded, _ := literaljson.Marshal(copy)
 	return len(encoded)
 }
 

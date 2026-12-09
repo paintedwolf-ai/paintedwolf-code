@@ -6,7 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -36,7 +36,7 @@ func CompleteLegHandler(decode CompleteLegDecoder) tools.ToolHandler {
 			return "", fmt.Errorf("complete_leg acceptance capture unavailable")
 		}
 
-		raw, err := surveyjson.Marshal(map[string]any{
+		raw, err := literaljson.Marshal(map[string]any{
 			"recorded":             true,
 			"leg_status":           accepted.Report.LegStatus,
 			"findings_recorded":    len(accepted.Report.Findings),

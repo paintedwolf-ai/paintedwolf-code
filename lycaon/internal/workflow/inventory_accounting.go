@@ -10,7 +10,7 @@ import (
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
@@ -160,7 +160,7 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 		out["next_offset"] = end
 		out["truncated"] = true
 	}
-	raw, err := surveyjson.Marshal(out)
+	raw, err := literaljson.Marshal(out)
 	if err != nil {
 		return "", fmt.Errorf("encode inventory accounting: %w", err)
 	}

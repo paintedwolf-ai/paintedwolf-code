@@ -6,7 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/gitexec"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // ToolFailure distinguishes host rejections from command failures.
@@ -24,7 +24,7 @@ func MarshalToolFailure(err error) (string, error) {
 		Error:     NormalizeToolError(err),
 		Code:      ToolErrorCode(err),
 	}
-	raw, marshalErr := surveyjson.Marshal(payload)
+	raw, marshalErr := literaljson.Marshal(payload)
 	if marshalErr != nil {
 		return "", errors.Join(err, marshalErr)
 	}
@@ -195,7 +195,7 @@ func MarshalDiffToolResponse(resp DiffToolResponse, err error) (string, error) {
 	if resp.Files == nil {
 		resp.Files = []DiffToolEntry{}
 	}
-	raw, err := surveyjson.Marshal(resp)
+	raw, err := literaljson.Marshal(resp)
 	if err != nil {
 		return "", err
 	}

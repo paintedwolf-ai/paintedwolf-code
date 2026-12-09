@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/packboard"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -112,7 +112,7 @@ func WorkflowWorkerScanDigest(ctx context.Context, list WorkflowRunScanLister, w
 	if omitted := len(scans) - rowLimit; omitted > 0 {
 		lines = append(lines, fmt.Sprintf("- %d additional bound scan(s); all ids follow", omitted))
 	}
-	rawIDs, err := surveyjson.Marshal(ids)
+	rawIDs, err := literaljson.Marshal(ids)
 	if err != nil {
 		return nil, fmt.Errorf("encode workflow scan ids: %w", err)
 	}

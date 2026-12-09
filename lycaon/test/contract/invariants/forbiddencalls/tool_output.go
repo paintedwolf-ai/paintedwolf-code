@@ -28,21 +28,18 @@ var visualProducers = []string{
 
 var toolOutput = []invariants.Invariant{{
 	// JSON that can reach model context keeps HTML-unsafe characters literal,
-	// through surveyjson.Marshal.
-	Name:    "survey-tools-use-surveyjson-marshal",
-	Anchors: []invariants.Anchor{invariants.Func("internal/tools/surveyjson", "Marshal")},
-	Exempt:  surveyJSONExempt,
+	// through literaljson.Marshal.
+	Name:    "model-context-json-uses-literaljson",
+	Anchors: []invariants.Anchor{invariants.Func("pkg/literaljson", "Marshal")},
+	Exempt:  literalJSONExempt,
 	Check: func(r *invariants.Run) {
 		dirs := []string{"internal/tools/native", "internal/scan", "internal/repomap", "internal/git", "internal/webresearch",
 			"internal/coordinator/loopwake", "internal/tooloutput", "internal/browser"}
 		for _, f := range r.GoFiles(invariants.Production, dirs...) {
-			if invariants.Under(f, "internal/tools/surveyjson") {
-				continue
-			}
 			f.Selectors(f.Syntax(), func(sel *ast.SelectorExpr, pkg, name string) {
 				if pkg == "encoding/json" && (name == "Marshal" || name == "MarshalIndent" || name == "NewEncoder") {
 					if !r.Exempt(f.Rel) {
-						r.ReportAt(sel.Pos(), "json.%s on a path to model context; use surveyjson.Marshal", name)
+						r.ReportAt(sel.Pos(), "json.%s on a path to model context; use literaljson.Marshal", name)
 					}
 				}
 			})
@@ -180,8 +177,8 @@ func isAttachToolResultCall(expr ast.Expr) bool {
 	}
 }
 
-// surveyJSONExempt emit JSON that never reaches model context.
-var surveyJSONExempt = []invariants.Exemption{
+// literalJSONExempt emit JSON that never reaches model context.
+var literalJSONExempt = []invariants.Exemption{
 	{Key: "internal/scan/output/ledger_export.go", Reason: "HTTP SARIF/OpenVEX attachment exports; not model tool output"},
 	{Key: "internal/scan/bundled/build_identity.go", Reason: "packaged build identity hashing"},
 	{Key: "internal/scan/bundled/consumer_finalize.go", Reason: "consumer finalization record artifact"},

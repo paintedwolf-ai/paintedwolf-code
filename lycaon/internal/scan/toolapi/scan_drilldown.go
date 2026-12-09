@@ -14,7 +14,7 @@ import (
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -268,7 +268,7 @@ func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req sc
 }
 
 func marshalDrilldownJSON(v any) (string, error) {
-	raw, err := surveyjson.Marshal(v)
+	raw, err := literaljson.Marshal(v)
 	if err != nil {
 		return "", err
 	}

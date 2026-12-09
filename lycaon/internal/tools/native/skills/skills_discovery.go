@@ -5,7 +5,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func skillDiscovery(ctx context.Context, tctx tools.ToolContext, need, cursor, status string, failure turnload.RankingFailure, catalog []skills.Skill) (string, error) {
@@ -17,7 +17,7 @@ func skillDiscovery(ctx context.Context, tctx tools.ToolContext, need, cursor, s
 	if err != nil {
 		return "", err
 	}
-	raw, err := surveyjson.Marshal(struct {
+	raw, err := literaljson.Marshal(struct {
 		Discovery *turnload.Discovery `json:"discovery"`
 	}{page})
 	return string(raw), err

@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -51,7 +51,7 @@ func renderSVGView(
 		ScreeningGap: view.gap,
 	}
 	if !view.perceive() {
-		raw, _ := surveyjson.Marshal(res)
+		raw, _ := literaljson.Marshal(res)
 		return string(raw), nil
 	}
 	width, height := 0, 0
@@ -92,7 +92,7 @@ func renderSVGView(
 		Projected: true,
 	}
 	res.Width, res.Height = out.Canvas.Width, out.Canvas.Height
-	raw, _ := surveyjson.Marshal(res)
+	raw, _ := literaljson.Marshal(res)
 	return string(raw), nil
 }
 
@@ -133,6 +133,6 @@ func renderRasterView(tctx tools.ToolContext, rawBytes []byte, displayPath strin
 			Projected: true,
 		}
 	}
-	raw, _ := surveyjson.Marshal(res)
+	raw, _ := literaljson.Marshal(res)
 	return string(raw), nil
 }

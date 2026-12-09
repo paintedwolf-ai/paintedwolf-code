@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/go-rod/rod"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // effectSteps are the drive steps that send input; their results report what
@@ -43,11 +43,11 @@ func (e actionEffect) attach(page *rod.Page, res json.RawMessage) (json.RawMessa
 	}
 	effect, err := e.finish(page)
 	if err != nil {
-		unrecorded, _ := surveyjson.Marshal(map[string]any{"recorded": false, "reason": err.Error()})
+		unrecorded, _ := literaljson.Marshal(map[string]any{"recorded": false, "reason": err.Error()})
 		effect = unrecorded
 	}
 	result["effect"] = effect
-	return surveyjson.Marshal(result)
+	return literaljson.Marshal(result)
 }
 
 func (e actionEffect) finish(page *rod.Page) (json.RawMessage, error) {
@@ -63,5 +63,5 @@ func (e actionEffect) finish(page *rod.Page) (json.RawMessage, error) {
 		return nil, err
 	}
 	delete(effect, "ok")
-	return surveyjson.Marshal(effect)
+	return literaljson.Marshal(effect)
 }

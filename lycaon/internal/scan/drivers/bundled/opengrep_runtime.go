@@ -25,7 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/scan"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -212,7 +212,7 @@ func buildAndPublishRuntime(ctx context.Context, bin, binarySHA256, storeRoot, t
 		releaseTargetLease()
 		return "", nil, fmt.Errorf("seal runtime read-only: %w", err)
 	}
-	rawManifest, err := surveyjson.Marshal(manifest)
+	rawManifest, err := literaljson.Marshal(manifest)
 	if err != nil {
 		releaseTargetLease()
 		return "", nil, fmt.Errorf("encode runtime manifest: %w", err)

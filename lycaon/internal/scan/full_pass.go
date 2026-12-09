@@ -11,7 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -174,7 +174,7 @@ type FullPassDraft struct {
 }
 
 func (s *FullPassStore) InsertFullPass(ctx context.Context, draft FullPassDraft) error {
-	scannersJSON, err := surveyjson.Marshal(UniqueSortedStrings(draft.Scanners))
+	scannersJSON, err := literaljson.Marshal(UniqueSortedStrings(draft.Scanners))
 	if err != nil {
 		return err
 	}
@@ -201,7 +201,7 @@ func (s *FullPassStore) ReadFullPassRequest(ctx context.Context, id string) (Ful
 
 // WidenFullPass sets a pass's scanners while it has not started; false once it has.
 func (s *FullPassStore) WidenFullPass(ctx context.Context, id string, scanners []string) (bool, error) {
-	scannersJSON, err := surveyjson.Marshal(UniqueSortedStrings(scanners))
+	scannersJSON, err := literaljson.Marshal(UniqueSortedStrings(scanners))
 	if err != nil {
 		return false, err
 	}

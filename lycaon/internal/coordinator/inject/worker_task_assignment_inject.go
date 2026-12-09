@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptattach"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -144,7 +144,7 @@ func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentI
 	}
 	if in.CoverageAssignment != nil {
 		data.CoverageRequired = in.CoverageAssignment.CoverageRequired
-		if raw, err := surveyjson.Marshal(reviewcoverage.FirstPage(*in.CoverageAssignment)); err == nil {
+		if raw, err := literaljson.Marshal(reviewcoverage.FirstPage(*in.CoverageAssignment)); err == nil {
 			data.CoverageAssignment = string(raw)
 		}
 	}

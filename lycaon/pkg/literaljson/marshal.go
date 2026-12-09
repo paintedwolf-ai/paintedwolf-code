@@ -1,11 +1,15 @@
-package surveyjson
+// Package literaljson encodes JSON with HTML characters left literal. It is
+// the encoder for model-visible tool results and for generated wire DTOs'
+// MarshalJSON, whose calling encoder applies its own escaping.
+package literaljson
 
 import (
 	"bytes"
 	"encoding/json"
 )
 
-// Marshal keeps HTML characters literal in tool-result JSON.
+// Marshal encodes v as compact JSON with HTML characters literal and no
+// trailing newline.
 func Marshal(v any) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

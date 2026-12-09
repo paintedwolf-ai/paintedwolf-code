@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/bundled"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/rules"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/version"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -219,7 +219,7 @@ func ExecutionManifest(contract ScannerContract) (api.ScanExecutionManifest, str
 			Parallelism: contract.Runtime.Normalized().Parallelism,
 		},
 	}
-	raw, err := surveyjson.Marshal(manifest)
+	raw, err := literaljson.Marshal(manifest)
 	if err != nil {
 		return api.ScanExecutionManifest{}, "", err
 	}
@@ -249,7 +249,7 @@ func executableSHA256(command string) (string, error) {
 }
 
 func scannerPolicyDigests(e ScannerEntry) (string, string) {
-	keyRaw, _ := surveyjson.Marshal(e)
+	keyRaw, _ := literaljson.Marshal(e)
 	keySum := sha256.Sum256(keyRaw)
 	cacheKey := strconv.FormatUint(config.SourceGeneration(), 10) + ":" + hex.EncodeToString(keySum[:])
 	if config.SourceImmutable() {

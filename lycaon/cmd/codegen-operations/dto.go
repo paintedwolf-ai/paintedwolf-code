@@ -146,7 +146,11 @@ func dtoImports(body []byte) ([]string, error) {
 		return true
 	})
 	var imports []string
-	for _, dependency := range []struct{ name, path string }{{"json", "encoding/json"}, {"time", "time"}} {
+	for _, dependency := range []struct{ name, path string }{
+		{"json", "encoding/json"},
+		{"time", "time"},
+		{"literaljson", "github.com/lycaon/lycaon/pkg/literaljson"},
+	} {
 		if needed[dependency.name] {
 			imports = append(imports, dependency.path)
 		}
@@ -255,7 +259,9 @@ func requiredCollection(schema *yaml.Node, fieldName, goType string) (*dtoCollec
 }
 
 // writeRequiredCollectionsMarshal gives a DTO with required collections a
-// MarshalJSON that encodes each nil one as empty, so no producer has to.
+// MarshalJSON that encodes each nil one as empty, so no producer has to. It
+// encodes with HTML characters literal: encoding/json escapes a marshaler's
+// output by the calling encoder's own setting.
 func writeRequiredCollectionsMarshal(out *bytes.Buffer, name string, collections []dtoCollection) {
 	if len(collections) == 0 {
 		return
@@ -267,7 +273,7 @@ func writeRequiredCollectionsMarshal(out *bytes.Buffer, name string, collections
 	for _, collection := range collections {
 		fmt.Fprintf(out, "if value.%s == nil {\nvalue.%s = %s{}\n}\n", collection.field, collection.field, collection.goType)
 	}
-	out.WriteString("return marshalWireValue(value)\n}\n\n")
+	out.WriteString("return literaljson.Marshal(value)\n}\n\n")
 }
 
 func writeGoDescription(out *bytes.Buffer, name, description string) {

@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,7 +17,7 @@ func waitAlreadySatisfied(status, reason string, triggerNames []string) (string,
 			conditions = append(conditions, awaitstore.Condition{Kind: name})
 		}
 	}
-	out, err := surveyjson.Marshal(WaitToolResult{
+	out, err := literaljson.Marshal(WaitToolResult{
 		Status: status, Reason: reason, Conditions: conditions,
 	})
 	if err != nil {
