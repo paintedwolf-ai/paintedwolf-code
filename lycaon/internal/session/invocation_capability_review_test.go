@@ -135,7 +135,7 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	c := &capabilityReviewCheckpoints{
 		cannedWriteRootCheckpoints: cannedWriteRootCheckpoints{approve: approve},
 		authority:                  ruleGate,
-		write:                      writeRT, read: readRT, sockets: approvalstate.NewSocketCapabilityRuntime(),
+		write:                      writeRT, read: readRT, sockets: approvalstate.NewSocketCapabilityRuntime(ruleGate),
 		listen: listenRT, loopback: loopbackRT,
 	}
 	broker := &WriteRootCheckpointBroker{Checkpoints: c, Runtime: c.write, ReadRuntime: c.read, Authority: authority}
