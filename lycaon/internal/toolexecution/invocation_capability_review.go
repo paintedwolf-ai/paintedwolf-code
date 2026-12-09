@@ -355,120 +355,149 @@ func collectPreInvokeApprovals(
 	out.reviews = append(out.reviews, egressReviews...)
 	out.pendingEgress = append(out.pendingEgress, pendingEgress...)
 
-	// 7. Tool policy preflight: resolve every native operation from the command
-	// plan using the same traversal, ResolveCommand lookup, and CatalogBinder
-	// argument binding that ProgramDispatcher uses, so any deny refuses outright
-	// with zero cards and any ask joins the one composed card with exact parity
-	// to the in-run check.
+	// 7. Tool policy preflight over the resolved native operations.
 	if includeToolPolicy {
-		var resolvedOps []commandprogram.ResolvedNativeOperation
-		line := commandsurface.PrimaryCommandLine(inspectArgs, nil)
-		if tc.Invocation.Contract.Owner == "processes" && line != "" && tc.Invocation.NativeOperation == nil && e.Approvals.approvalGate != nil {
-			res, resolveErr := commandprogram.ResolveNativeOperations(ctx, line)
-			if resolveErr != nil {
-				return out, resolveErr
-			}
-			resolvedOps = res.Operations
+		authority := preparedCapabilityAuthority{
+			sockets: sockets, direct: direct,
+			socketPrepared: socketPrepared, directPrepared: directPrepared, executionPrepared: executionPrepared,
 		}
-		if len(out.reviews) > 0 || len(resolvedOps) > 0 {
-			if directPrepared {
-				prepTC.Direct.DirectIPAuthorized = true
-			}
-			prepConfReq := e.Boundary.actionConfineRequest(prepCtx, prepTC)
-			prepTC.Files.GrantedWriteRoots = append([]string(nil), prepConfReq.GrantedWriteRoots...)
-			if sockets != nil && sockets.ReviewedApproval != nil {
-				prepTC.Files.ApprovedFileAccess = append(prepTC.Files.ApprovedFileAccess, sockets.ReviewedApproval.FileAccess...)
-				prepTC.RecordCurrentActionReview(inspectArgs, prepConfReq, sockets.ReviewedAction, sockets.ReviewedApproval)
-			}
-			if direct != nil && direct.ReviewedApproval != nil {
-				prepTC.Files.ApprovedFileAccess = append(prepTC.Files.ApprovedFileAccess, direct.ReviewedApproval.FileAccess...)
-				prepTC.RecordCurrentActionReview(inspectArgs, prepConfReq, direct.ReviewedAction, direct.ReviewedApproval)
-			}
-			prepBoundaryApproved := (sockets != nil && sockets.ApprovalSatisfied) ||
-				socketPrepared ||
-				(direct != nil && direct.ApprovalSatisfied) ||
-				directPrepared ||
-				prepTC.Direct.DirectIPAuthorized ||
-				len(prepTC.Socket.AuthorizedSocketDigests) > 0 ||
-				prepTC.HasExecutionApproval() ||
-				executionPrepared
+		if err := e.collectToolPolicyReviews(ctx, prepCtx, tool, profileID, inspectArgs, tc, prepTC, authority, &out, collect); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
 
-			evalPolicy := func(evalTool, opCommand string, evalArgs map[string]any, lowered, stage bool) error {
-				evalTC := prepTC
-				if stage {
-					// A reached stage carries the entry that reached it, as in the run.
-					evalTC.Invocation.EntryTool = tool
-				}
-				if lowered {
-					if def, ok := e.definitionFor(evalTool); ok {
-						evalTC.Invocation.Contract = def.Contract
-					} else if contract, ok := toolcontract.Lookup(evalTool); ok {
-						evalTC.Invocation.Contract = contract
-					}
-					evalTC.Execution = tools.InvocationExecution{}
-					if boundOp := bindPreflightNativeOperation(evalTool, opCommand, evalTC); boundOp != nil {
-						evalTC.Invocation.NativeOperation = boundOp
-					}
-				}
-				evalConfReq := e.Boundary.actionConfineRequest(prepCtx, evalTC)
-				var capturedApproval *hitl.ApprovalResult
-				captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
-				_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, evalArgs, &evalTC, evalConfReq, prepBoundaryApproved)
-				// A stage bound to a native operation is bound here with
-				// placeholder scope and the form's first effect, so its operation
-				// refusal may differ from the run's and is left to the stage.
-				// Deny rules depend on identity alone and still refuse now; they
-				// follow the profile, so they are asked apart.
-				if stage && policyErr != nil && evalTC.Invocation.NativeOperation != nil {
-					var reject *toolrejection.ToolReject
-					if errors.As(policyErr, &reject) && reject.Code != hitl.CodeApprovalRuleDenied {
-						return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
-					}
-				}
-				review, cErr := collect(policyErr)
-				if cErr != nil {
-					return cErr
-				}
-				if review != nil {
-					out.toolPolicyReviews = append(out.toolPolicyReviews, review)
-					if out.toolPolicyApprovals == nil {
-						out.toolPolicyApprovals = map[string]*hitl.ApprovalResult{}
-					}
-					out.toolPolicyApprovals[evalTool] = capturedApproval
-				}
-				return nil
-			}
+// preparedCapabilityAuthority is what the capability preflights prepared for
+// one call, which the tool policy preflight evaluates against.
+type preparedCapabilityAuthority struct {
+	sockets                                           *socketCapabilityPreflightResult
+	direct                                            *directIPCapabilityPreflightResult
+	socketPrepared, directPrepared, executionPrepared bool
+}
 
-			evaluatedLowered := map[string]bool{}
-			for _, op := range resolvedOps {
-				// Every reached stage is checked in the run under the identity
-				// the registry gives its owner, the entry's when it has none, so
-				// each is decided here under that same identity.
-				stageTool := tool
-				if op.Tool != "" {
-					stageTool = e.Metadata.registry.ProgramStageTool(op.Tool, op.Command)
+// collectToolPolicyReviews resolves every native operation from the command
+// plan using the same traversal, ResolveCommand lookup, and CatalogBinder
+// argument binding that ProgramDispatcher uses, so any deny refuses outright
+// with zero cards and any ask joins the one composed card with exact parity
+// to the in-run check.
+func (e *Executor) collectToolPolicyReviews(
+	ctx, prepCtx context.Context,
+	tool, profileID string,
+	inspectArgs map[string]any,
+	tc, prepTC tools.ToolContext,
+	authority preparedCapabilityAuthority,
+	out *preparedPreInvokeCollection,
+	collect func(error) (*hitl.PreparedApproval, error),
+) error {
+	sockets, direct := authority.sockets, authority.direct
+	socketPrepared, directPrepared, executionPrepared := authority.socketPrepared, authority.directPrepared, authority.executionPrepared
+	var resolvedOps []commandprogram.ResolvedNativeOperation
+	line := commandsurface.PrimaryCommandLine(inspectArgs, nil)
+	if tc.Invocation.Contract.Owner == "processes" && line != "" && tc.Invocation.NativeOperation == nil && e.Approvals.approvalGate != nil {
+		res, resolveErr := commandprogram.ResolveNativeOperations(ctx, line)
+		if resolveErr != nil {
+			return resolveErr
+		}
+		resolvedOps = res.Operations
+	}
+	if len(out.reviews) > 0 || len(resolvedOps) > 0 {
+		if directPrepared {
+			prepTC.Direct.DirectIPAuthorized = true
+		}
+		prepConfReq := e.Boundary.actionConfineRequest(prepCtx, prepTC)
+		prepTC.Files.GrantedWriteRoots = append([]string(nil), prepConfReq.GrantedWriteRoots...)
+		if sockets != nil && sockets.ReviewedApproval != nil {
+			prepTC.Files.ApprovedFileAccess = append(prepTC.Files.ApprovedFileAccess, sockets.ReviewedApproval.FileAccess...)
+			prepTC.RecordCurrentActionReview(inspectArgs, prepConfReq, sockets.ReviewedAction, sockets.ReviewedApproval)
+		}
+		if direct != nil && direct.ReviewedApproval != nil {
+			prepTC.Files.ApprovedFileAccess = append(prepTC.Files.ApprovedFileAccess, direct.ReviewedApproval.FileAccess...)
+			prepTC.RecordCurrentActionReview(inspectArgs, prepConfReq, direct.ReviewedAction, direct.ReviewedApproval)
+		}
+		prepBoundaryApproved := (sockets != nil && sockets.ApprovalSatisfied) ||
+			socketPrepared ||
+			(direct != nil && direct.ApprovalSatisfied) ||
+			directPrepared ||
+			prepTC.Direct.DirectIPAuthorized ||
+			len(prepTC.Socket.AuthorizedSocketDigests) > 0 ||
+			prepTC.HasExecutionApproval() ||
+			executionPrepared
+
+		evalPolicy := func(evalTool, opCommand string, evalArgs map[string]any, lowered, stage bool) error {
+			evalTC := prepTC
+			if stage {
+				// A reached stage carries the entry that reached it, as in the run.
+				evalTC.Invocation.EntryTool = tool
+			}
+			if lowered {
+				if def, ok := e.definitionFor(evalTool); ok {
+					evalTC.Invocation.Contract = def.Contract
+				} else if contract, ok := toolcontract.Lookup(evalTool); ok {
+					evalTC.Invocation.Contract = contract
 				}
-				opKey := stageTool + "\x00" + strings.Join(op.Argv, "\x00")
-				if evaluatedLowered[opKey] {
-					continue
-				}
-				evaluatedLowered[opKey] = true
-				// A stage with no identity of its own runs as the entry, under
-				// the entry's execution facts.
-				lowered := stageTool != tool
-				if err := evalPolicy(stageTool, op.Command, op.Args, lowered, true); err != nil {
-					return out, err
+				evalTC.Execution = tools.InvocationExecution{}
+				if boundOp := bindPreflightNativeOperation(evalTool, opCommand, evalTC); boundOp != nil {
+					evalTC.Invocation.NativeOperation = boundOp
 				}
 			}
-			if len(out.reviews) > 0 {
-				if err := evalPolicy(tool, "", inspectArgs, false, false); err != nil {
-					return out, err
+			evalConfReq := e.Boundary.actionConfineRequest(prepCtx, evalTC)
+			var capturedApproval *hitl.ApprovalResult
+			captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
+			_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, evalArgs, &evalTC, evalConfReq, prepBoundaryApproved)
+			// A stage bound to a native operation is bound here with
+			// placeholder scope and the form's first effect, so its operation
+			// refusal may differ from the run's and is left to the stage.
+			// Deny rules depend on identity alone and still refuse now; they
+			// follow the profile, so they are asked apart.
+			if stage && policyErr != nil && evalTC.Invocation.NativeOperation != nil {
+				var reject *toolrejection.ToolReject
+				if errors.As(policyErr, &reject) && reject.Code != hitl.CodeApprovalRuleDenied {
+					return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
 				}
+			}
+			review, cErr := collect(policyErr)
+			if cErr != nil {
+				return cErr
+			}
+			if review != nil {
+				out.toolPolicyReviews = append(out.toolPolicyReviews, review)
+				if out.toolPolicyApprovals == nil {
+					out.toolPolicyApprovals = map[string]*hitl.ApprovalResult{}
+				}
+				out.toolPolicyApprovals[evalTool] = capturedApproval
+			}
+			return nil
+		}
+
+		evaluatedLowered := map[string]bool{}
+		for _, op := range resolvedOps {
+			// Every reached stage is checked in the run under the identity
+			// the registry gives its owner, the entry's when it has none, so
+			// each is decided here under that same identity.
+			stageTool := tool
+			if op.Tool != "" {
+				stageTool = e.Metadata.registry.ProgramStageTool(op.Tool, op.Command)
+			}
+			opKey := stageTool + "\x00" + strings.Join(op.Argv, "\x00")
+			if evaluatedLowered[opKey] {
+				continue
+			}
+			evaluatedLowered[opKey] = true
+			// A stage with no identity of its own runs as the entry, under
+			// the entry's execution facts.
+			lowered := stageTool != tool
+			if err := evalPolicy(stageTool, op.Command, op.Args, lowered, true); err != nil {
+				return err
+			}
+		}
+		if len(out.reviews) > 0 {
+			if err := evalPolicy(tool, "", inspectArgs, false, false); err != nil {
+				return err
 			}
 		}
 	}
-
-	return out, nil
+	return nil
 }
 
 // collectFileAccessReviews prepares the write-root, read-path and control-plane

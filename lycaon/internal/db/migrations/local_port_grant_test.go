@@ -209,29 +209,7 @@ func TestLocalPortGrantMigrationRewritesMergesAndPreservesI7Property(t *testing.
 			connect:   map[int]bool{9090: true},
 		},
 	}
-	probePorts := []int{80, 3000, 3001, 8080, 8765, 9090, 9999}
-	for chatID, oldAllow := range oldByChat {
-		newAllow := byChat[chatID]
-		for _, port := range probePorts {
-			for _, dir := range []struct {
-				name            string
-				listen, connect bool
-			}{
-				{"listen", true, false},
-				{"connect", false, true},
-				{"both", true, true},
-			} {
-				oldOK := oldAllow.permits(port, dir.listen, dir.connect)
-				newOK := newAllow.permits(port, dir.listen, dir.connect)
-				if newOK && !oldOK {
-					t.Fatalf("I7 violation for %s port %d (%s): new allowed=%v, old allowed=%v", chatID, port, dir.name, newOK, oldOK)
-				}
-				if oldOK && !newOK {
-					t.Fatalf("coverage lost for %s port %d (%s): new allowed=%v, old allowed=%v", chatID, port, dir.name, newOK, oldOK)
-				}
-			}
-		}
-	}
+	requireSamePortAllowance(t, oldByChat, byChat)
 
 	// Verify checkpoint and approval_operation native authority_body + digest were rewritten.
 	var newCpBody, newCpDigest, newOpBody, newOpDigest string
@@ -504,4 +482,34 @@ func readRewrittenLocalPorts(t *testing.T, db *sql.DB, trial int) map[string][]h
 	}
 	testutil.FailErr(t, "iterate trial rows", qRows.Err())
 	return rewritten
+}
+
+// requireSamePortAllowance fails when a rewritten chat allows a port or
+// direction its old rows did not (I7), or loses one they allowed.
+func requireSamePortAllowance(t *testing.T, oldByChat map[string]portAllowance, newByChat map[string]*portAllowance) {
+	t.Helper()
+	probePorts := []int{80, 3000, 3001, 8080, 8765, 9090, 9999}
+	directions := []struct {
+		name            string
+		listen, connect bool
+	}{
+		{"listen", true, false},
+		{"connect", false, true},
+		{"both", true, true},
+	}
+	for chatID, oldAllow := range oldByChat {
+		newAllow := newByChat[chatID]
+		for _, port := range probePorts {
+			for _, dir := range directions {
+				oldOK := oldAllow.permits(port, dir.listen, dir.connect)
+				newOK := newAllow.permits(port, dir.listen, dir.connect)
+				if newOK && !oldOK {
+					t.Fatalf("I7 violation for %s port %d (%s): new allowed=%v, old allowed=%v", chatID, port, dir.name, newOK, oldOK)
+				}
+				if oldOK && !newOK {
+					t.Fatalf("coverage lost for %s port %d (%s): new allowed=%v, old allowed=%v", chatID, port, dir.name, newOK, oldOK)
+				}
+			}
+		}
+	}
 }
