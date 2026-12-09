@@ -7,7 +7,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { getAppStateSnapshot, resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
-import { bufferCheckoutWorktreeId, selectedProjectWorktreeIds } from "../source/files-checkout-scope.ts";
+import { bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { applySourceChangesEvent } from "../source/source-events.ts";
@@ -84,16 +84,6 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
     cleanupConnection = undefined;
     resetEditorDocumentsForTests();
     resetProjectFilesForTests();
-  });
-
-  it("reads per-project selected checkout UUIDs from shared gitWorktreeTargets state", () => {
-    const appStore = createAppStore();
-    expect(selectedProjectWorktreeIds(appStore, projectId)).toEqual([]);
-    appStore.actions.setGitWorktreeTarget(projectId, "repo-1", siblingWorktreeId);
-    appStore.actions.setGitWorktreeTarget("other-project", "repo-1", primaryWorktreeId);
-    expect(selectedProjectWorktreeIds(appStore, projectId)).toEqual([siblingWorktreeId]);
-    appStore.actions.clearGitWorktreeTargets(projectId);
-    expect(selectedProjectWorktreeIds(appStore, projectId)).toEqual([]);
   });
 
   it("keeps same-named files from primary and sibling checkouts distinct across switches, source events, and hot-exit restart", async () => {

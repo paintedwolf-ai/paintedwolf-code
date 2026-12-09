@@ -13,12 +13,16 @@ import {
   apiAttachProjectRoot,
   apiCreateProjectWithRoot,
   apiJson,
+  apiSeedSessionTranscript,
   e2eTempDir,
   e2eUniqueLabel,
   gotoShell,
   openBottomTab,
+  openNewChatSession,
+  openSessionRow,
   seedAppState,
   settledChatSessionId,
+  transcriptMessages,
 } from "./helpers.ts";
 
 type GitWorktreeView = {
@@ -77,6 +81,17 @@ async function openGitPanel(page: Page) {
   await openBottomTab(page, "git");
   await expect(page.getByTestId("git-strip")).toBeVisible({ timeout: 30_000 });
   await dismissTips(page);
+}
+
+async function showRepository(page: Page, label: string) {
+  if (!(await page.getByTestId("git-strip").isVisible().catch(() => false))) await openGitPanel(page);
+  const scope = page.getByTestId("git-scope");
+  await expect(scope).toBeVisible({ timeout: 20_000 });
+  if (!((await scope.textContent()) ?? "").includes(label)) {
+    await scope.click();
+    await page.getByTestId("git-scope-item").filter({ hasText: label }).first().click();
+  }
+  await expect(scope).toContainText(label);
 }
 
 async function setBranchMenuOpen(page: Page, open: boolean) {
@@ -209,7 +224,7 @@ export async function runWorktreeInspectionQualificationJourney(args: {
 
     // Bind a managed chat worktree while inspecting feat/worker-one and verify removal blockers.
     await setBranchMenuOpen(page, true);
-    await page.getByTestId("git-worktree-unpin").click();
+    await page.getByTestId("git-worktree-show-default").click();
     await expect(page.getByTestId("git-branch")).toContainText("main");
 
     await setBranchMenuOpen(page, true);
@@ -256,6 +271,33 @@ export async function runWorktreeInspectionQualificationJourney(args: {
     expect(existsSync(managedPath)).toBe(false);
     expect(existsSync(workerOneDir)).toBe(true);
     expect(existsSync(staleGitdirFile)).toBe(true);
+
+    // A pick belongs to one chat: chat B shows its own worktree and chat A keeps its pick.
+    await setBranchMenuOpen(page, true);
+    await page.getByTestId("git-worktree-option").filter({ hasText: "feat/worker-one" }).first().click();
+    await expect(page.getByTestId("git-branch")).toContainText("feat/worker-one");
+    await setBranchMenuOpen(page, false);
+    await apiSeedSessionTranscript(request, sessionId, transcriptMessages([
+      { id: crypto.randomUUID(), role: "user", content: "Inspect worktrees", seq: 1, ord: 1 },
+    ]));
+    await expect(page.getByTestId("new-chat-btn")).toBeEnabled({ timeout: 30_000 });
+    const chatB = await openNewChatSession(page);
+    expect(chatB).not.toBe(sessionId);
+    await showRepository(page, "repo-alpha");
+    await expect(page.getByTestId("git-branch")).toContainText("main");
+    await setBranchMenuOpen(page, true);
+    await page.getByTestId("git-worktree-bind-open").click();
+    await page.getByTestId("git-worktree-branch").fill("session/e2e-chat-b");
+    await page.getByTestId("git-worktree-create").click();
+    await expect(page.getByTestId("git-checkout-create-modal")).toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByTestId("git-branch")).toContainText("session/e2e-chat-b", { timeout: 30_000 });
+
+    await openSessionRow(page, sessionId);
+    await showRepository(page, "repo-alpha");
+    await expect(page.getByTestId("git-branch")).toContainText("feat/worker-one", { timeout: 20_000 });
+    await openSessionRow(page, chatB);
+    await showRepository(page, "repo-alpha");
+    await expect(page.getByTestId("git-branch")).toContainText("session/e2e-chat-b", { timeout: 20_000 });
 
     await page.screenshot({ path: testInfo.outputPath("worktree-qualification-win1.png") });
     await secondWindow.screenshot({ path: testInfo.outputPath("worktree-qualification-win2.png") });

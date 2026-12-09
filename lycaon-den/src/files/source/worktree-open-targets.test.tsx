@@ -15,12 +15,8 @@ import { FileEditDiff } from "../../components/FileEditDiff.tsx";
 import { GitStrip } from "../../components/GitStrip.tsx";
 import { loaded } from "../../store/load-state.ts";
 import { gitWorkspaceStatus } from "../../test/git-status-fixture.ts";
-import {
-  pinRepoWorktreeSelection,
-  readCheckoutInspectionState,
-  reconcileRepoWorktreeSelection,
-  selectRepoWorktreeById,
-} from "../../components/git/git-worktree-inspection.ts";
+import { pickNavigatedWorktree, pickRepoWorktree, repoWorktreeChoice } from "../../components/git/git-worktree-inspection.ts";
+import { loadWorktreeInventory, resetWorktreeInventoryForTests } from "../../components/git/worktree-inventory.ts";
 import { SourcePathLink } from "../../components/source/SourcePathLink.tsx";
 import { openSourceInFilesStage } from "../components/project-files-open.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
@@ -110,8 +106,9 @@ function worktreesFixture(): GitWorktreesView {
   };
 }
 
-describe("WT06 checkout and revision open targets", () => {
+describe("worktree and revision open targets", () => {
   beforeEach(() => {
+    resetWorktreeInventoryForTests();
     resetProjectFilesForTests();
     resetWorkspaceRootCheckoutsForTests();
     resetOpenSourceForTests();
@@ -129,10 +126,10 @@ describe("WT06 checkout and revision open targets", () => {
   it("selects a worker checkout on deliberate Open in Files while keeping open buffers and ignoring background activity", async () => {
     const appStore = createAppStore();
     const view = worktreesFixture();
-    reconcileRepoWorktreeSelection(appStore, PROJECT_ID, REPO_ID, view);
+    await loadWorktreeInventory({ listGitWorktrees: async () => view }, PROJECT_ID, "", REPO_ID);
     const primaryEntry = view.worktrees[0];
     if (!primaryEntry) throw new Error("expected primary worktree entry");
-    pinRepoWorktreeSelection(appStore, PROJECT_ID, REPO_ID, primaryEntry);
+    pickRepoWorktree(appStore, PROJECT_ID, "", REPO_ID, primaryEntry.worktree_id);
     adoptFilesWorkspaceRoots(PROJECT_ID, {
       workspace_id: "ws-primary",
       session_scoped: false,
@@ -168,7 +165,7 @@ describe("WT06 checkout and revision open targets", () => {
     registerOpenSourceProjectLookup(() => ({ roots: ROOTS }));
     registerOpenSourceSink((req) => {
       if (req.selectCheckout && req.worktreeId) {
-        selectRepoWorktreeById(appStore, req.projectId, req.repoId, req.worktreeId, req.rootId);
+        void pickNavigatedWorktree(appStore, req.projectId, req.worktreeId);
       }
       if (!("action" in req)) {
         openSourceInFilesStage({
@@ -228,7 +225,7 @@ describe("WT06 checkout and revision open targets", () => {
         fold={fold}
       />
     ));
-    expect(readCheckoutInspectionState(appStore, PROJECT_ID, REPO_ID).inspectedWorktreeId).toBe(PRIMARY_WT);
+    expect(repoWorktreeChoice(appStore, PROJECT_ID, REPO_ID).shownWorktreeId).toBe(PRIMARY_WT);
 
     // Deliberate click on Open in Files selects the worker checkout and focuses the preserved worker document.
     const toggle = screen.getByTestId("file-edit-diff-toggle");
@@ -239,7 +236,7 @@ describe("WT06 checkout and revision open targets", () => {
     fireEvent.click(openBtn);
 
     await waitFor(() => {
-      expect(readCheckoutInspectionState(appStore, PROJECT_ID, REPO_ID).inspectedWorktreeId).toBe(WORKER_WT);
+      expect(repoWorktreeChoice(appStore, PROJECT_ID, REPO_ID).shownWorktreeId).toBe(WORKER_WT);
     });
     const state = projectFilesState(PROJECT_ID);
     expect(state.activeKey).toBe(existingWorkerKey);
@@ -463,7 +460,7 @@ describe("WT06 checkout and revision open targets", () => {
 
   it("presents a checkout picker for a legacy ambiguous live path and an explicit unavailable state for unretained historical diffs", async () => {
     const appStore = createAppStore();
-    reconcileRepoWorktreeSelection(appStore, PROJECT_ID, REPO_ID, worktreesFixture());
+    await loadWorktreeInventory({ listGitWorktrees: async () => worktreesFixture() }, PROJECT_ID, "", REPO_ID);
     registerOpenSourceProjectLookup(() => ({ roots: ROOTS }));
     registerOpenFilesSurfaceSink((req) => {
       applyOpenFilesSurfaceRequest(req, ROOTS);
@@ -473,7 +470,7 @@ describe("WT06 checkout and revision open targets", () => {
     registerOpenSourceSink((req) => {
       openedRequests.push(req);
       if (req.selectCheckout && req.worktreeId) {
-        selectRepoWorktreeById(appStore, req.projectId, req.repoId, req.worktreeId, req.rootId);
+        void pickNavigatedWorktree(appStore, req.projectId, req.worktreeId);
       }
     });
 
@@ -533,7 +530,7 @@ describe("WT06 checkout and revision open targets", () => {
     fireEvent.click(workerChoice);
 
     await waitFor(() => {
-      expect(readCheckoutInspectionState(appStore, PROJECT_ID, REPO_ID).inspectedWorktreeId).toBe(WORKER_WT);
+      expect(repoWorktreeChoice(appStore, PROJECT_ID, REPO_ID).shownWorktreeId).toBe(WORKER_WT);
     });
     expect(openedRequests).toContainEqual(
       expect.objectContaining({
