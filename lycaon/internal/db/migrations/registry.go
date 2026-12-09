@@ -25,8 +25,8 @@ type Step struct {
 	ScratchBytes uint64
 	ID           string
 	// Revision is the destination revision. The registry resolves From and
-	// To from the published and current schemas, and computes Checksum, the
-	// SHA-256 of Source; a step to a published revision is sealed to it.
+	// To from the released and current schemas, and computes Checksum, the
+	// SHA-256 of Source; a step to a released revision is sealed to it.
 	Revision int
 	Checksum string
 	// RebuildTables requires foreign-key enforcement off on the migration's
@@ -109,36 +109,36 @@ func (p Plan) WriteBytes(ctx context.Context, store DBTX, storeBytes uint64) (ui
 	return total, nil
 }
 
-// Published is a schema revision some published build holds. Step and
+// Released is a schema revision some released build holds. Step and
 // Checksum identify the step that reaches it; the first revision has none.
-type Published struct {
+type Released struct {
 	Baseline
 	Step     string `json:"step,omitempty"`
 	Checksum string `json:"checksum,omitempty"`
 }
 
-// Registry contains the current shape, published shapes, and their upgrade routes.
+// Registry contains the current shape, released shapes, and their upgrade routes.
 type Registry struct {
-	current   Baseline
-	published map[int]Published
-	known     map[int]Baseline
-	steps     map[int]Step
-	byID      map[string]Step
+	current  Baseline
+	released map[int]Released
+	known    map[int]Baseline
+	steps    map[int]Step
+	byID     map[string]Step
 }
 
 var ErrUnsupported = errors.New("unsupported store schema")
 
 // New rejects ambiguous registrations and incomplete routes before any store is opened.
-func New(current Baseline, published []Published, steps []Step) (*Registry, error) {
-	r := &Registry{current: current, published: map[int]Published{}, known: map[int]Baseline{}, steps: map[int]Step{}, byID: map[string]Step{}}
-	for _, entry := range published {
-		if existing, ok := r.published[entry.Revision]; ok && existing != entry {
-			return nil, fmt.Errorf("published schema revision %d is listed twice", entry.Revision)
+func New(current Baseline, released []Released, steps []Step) (*Registry, error) {
+	r := &Registry{current: current, released: map[int]Released{}, known: map[int]Baseline{}, steps: map[int]Step{}, byID: map[string]Step{}}
+	for _, entry := range released {
+		if existing, ok := r.released[entry.Revision]; ok && existing != entry {
+			return nil, fmt.Errorf("released schema revision %d is listed twice", entry.Revision)
 		}
-		r.published[entry.Revision] = entry
+		r.released[entry.Revision] = entry
 	}
 	baselines := []Baseline{current}
-	for _, entry := range published {
+	for _, entry := range released {
 		baselines = append(baselines, entry.Baseline)
 	}
 	for _, baseline := range baselines {
@@ -146,7 +146,7 @@ func New(current Baseline, published []Published, steps []Step) (*Registry, erro
 			return nil, fmt.Errorf("invalid schema baseline %d", baseline.Revision)
 		}
 		if existing, ok := r.known[baseline.Revision]; ok && existing != baseline {
-			return nil, fmt.Errorf("schema revision %d is published with shape %s, but the current schema has shape %s; advance SchemaVersion and add an adjacent step", baseline.Revision, existing.Shape, current.Shape)
+			return nil, fmt.Errorf("schema revision %d is released with shape %s, but the current schema has shape %s; advance SchemaVersion and add an adjacent step", baseline.Revision, existing.Shape, current.Shape)
 		}
 		r.known[baseline.Revision] = baseline
 	}
@@ -155,9 +155,9 @@ func New(current Baseline, published []Published, steps []Step) (*Registry, erro
 			return nil, err
 		}
 	}
-	for _, entry := range r.published {
+	for _, entry := range r.released {
 		if step, ok := r.steps[entry.Revision-1]; (ok || entry.Step != "") && (step.ID != entry.Step || step.Checksum != entry.Checksum) {
-			return nil, fmt.Errorf("published schema revision %d records step %q with checksum %s; registered step %q has checksum %s", entry.Revision, entry.Step, entry.Checksum, step.ID, step.Checksum)
+			return nil, fmt.Errorf("released schema revision %d records step %q with checksum %s; registered step %q has checksum %s", entry.Revision, entry.Step, entry.Checksum, step.ID, step.Checksum)
 		}
 	}
 	for _, baseline := range r.known {
@@ -191,18 +191,18 @@ func (r *Registry) register(step Step) error {
 	return nil
 }
 
-// Publication is the record release preparation adds for the current revision.
-func (r *Registry) Publication() Published {
-	entry := Published{Baseline: r.current}
+// ReleaseRecord is the record release preparation adds for the current revision.
+func (r *Registry) ReleaseRecord() Released {
+	entry := Released{Baseline: r.current}
 	if step, ok := r.steps[r.current.Revision-1]; ok {
 		entry.Step, entry.Checksum = step.ID, step.Checksum
 	}
 	return entry
 }
 
-// sealed reports whether a published build holds the step's destination.
+// sealed reports whether a released build holds the step's destination.
 func (r *Registry) sealed(step Step) bool {
-	_, ok := r.published[step.To.Revision]
+	_, ok := r.released[step.To.Revision]
 	return ok
 }
 

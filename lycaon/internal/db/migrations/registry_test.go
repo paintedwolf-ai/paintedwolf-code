@@ -25,12 +25,12 @@ func TestRegistryRejectsAmbiguousOrIncompleteRoutes(t *testing.T) {
 		"no earlier revision": {{ID: step.ID, Source: source, Revision: 1, Apply: step.Apply}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := New(second, []Published{{Baseline: first}}, steps); err == nil {
+			if _, err := New(second, []Released{{Baseline: first}}, steps); err == nil {
 				t.Fatal("invalid registry accepted")
 			}
 		})
 	}
-	registry, err := New(second, []Published{{Baseline: first}}, []Step{step})
+	registry, err := New(second, []Released{{Baseline: first}}, []Step{step})
 	testutil.FailErr(t, "register valid route", err)
 	for _, unsupported := range []Baseline{
 		{Revision: 1, Shape: second.Shape},
@@ -42,12 +42,12 @@ func TestRegistryRejectsAmbiguousOrIncompleteRoutes(t *testing.T) {
 			t.Fatalf("unsupported schema accepted: %v", unsupported)
 		}
 	}
-	if _, err := New(second, []Published{{Baseline: Baseline{Revision: 2, Shape: first.Shape}}}, nil); err == nil {
-		t.Fatal("published baseline redefinition accepted")
+	if _, err := New(second, []Released{{Baseline: Baseline{Revision: 2, Shape: first.Shape}}}, nil); err == nil {
+		t.Fatal("released baseline redefinition accepted")
 	}
 }
 
-// A step is sealed exactly when its destination revision is published.
+// A step is sealed exactly when its destination revision is released.
 func TestRegistrySealsOnlyStepsToPublishedRevisions(t *testing.T) {
 	first := Baseline{Revision: 1, Shape: strings.Repeat("a", 64)}
 	second := Baseline{Revision: 2, Shape: strings.Repeat("b", 64)}
@@ -55,24 +55,24 @@ func TestRegistrySealsOnlyStepsToPublishedRevisions(t *testing.T) {
 	step := func(source string) Step {
 		return Step{ID: "history-label", Source: []byte(source), Revision: 2, Apply: apply}
 	}
-	unpublished, err := New(second, []Published{{Baseline: first}}, []Step{step("SELECT 1")})
-	testutil.FailErr(t, "register unpublished step", err)
-	record := unpublished.Publication()
+	unreleased, err := New(second, []Released{{Baseline: first}}, []Step{step("SELECT 1")})
+	testutil.FailErr(t, "register unreleased step", err)
+	record := unreleased.ReleaseRecord()
 	if record.Baseline != second || record.Step != "history-label" || record.Checksum == "" {
-		t.Fatalf("publication record = %+v", record)
+		t.Fatalf("release record = %+v", record)
 	}
-	_, err = New(second, []Published{{Baseline: first}}, []Step{step("SELECT 2")})
-	testutil.FailErr(t, "edit unpublished step", err)
-	published := []Published{{Baseline: first}, record}
-	_, err = New(second, published, []Step{step("SELECT 1")})
-	testutil.FailErr(t, "register published step", err)
-	if _, err := New(second, published, []Step{step("SELECT 2")}); err == nil {
-		t.Fatal("published step accepted a changed source")
+	_, err = New(second, []Released{{Baseline: first}}, []Step{step("SELECT 2")})
+	testutil.FailErr(t, "edit unreleased step", err)
+	released := []Released{{Baseline: first}, record}
+	_, err = New(second, released, []Step{step("SELECT 1")})
+	testutil.FailErr(t, "register released step", err)
+	if _, err := New(second, released, []Step{step("SELECT 2")}); err == nil {
+		t.Fatal("released step accepted a changed source")
 	}
 	renamed := step("SELECT 1")
 	renamed.ID = "renamed"
-	if _, err := New(second, published, []Step{renamed}); err == nil {
-		t.Fatal("published step accepted a changed identity")
+	if _, err := New(second, released, []Step{renamed}); err == nil {
+		t.Fatal("released step accepted a changed identity")
 	}
 }
 
@@ -86,7 +86,7 @@ func TestPlanBudgetsEverySkippedMigrationWithoutOverflow(t *testing.T) {
 		{ID: "one", Source: source, Revision: 2, Apply: apply, ScratchBytes: 128},
 		{ID: "two", Source: source, Revision: 3, Apply: apply, ScratchBytes: 256},
 	}
-	registry, err := New(third, publishedThrough(second, steps[0]), steps)
+	registry, err := New(third, releasedThrough(second, steps[0]), steps)
 	testutil.FailErr(t, "register budgeted route", err)
 	plan, err := registry.Plan(first)
 	testutil.FailErr(t, "plan skipped route", err)
@@ -99,7 +99,7 @@ func TestPlanBudgetsEverySkippedMigrationWithoutOverflow(t *testing.T) {
 		t.Fatal("current store has migration scratch budget")
 	}
 	steps[1].ScratchBytes = ^uint64(0)
-	if _, err := New(third, []Published{{Baseline: first}, {Baseline: second}}, steps); err == nil {
+	if _, err := New(third, []Released{{Baseline: first}, {Baseline: second}}, steps); err == nil {
 		t.Fatal("overflowed working-space budget accepted")
 	}
 }
@@ -117,7 +117,7 @@ func TestPlanWriteBytesCountsUndeclaredStepsAsTheWholeStore(t *testing.T) {
 		{ID: "undeclared", Source: source, Revision: 2, Apply: apply},
 		{ID: "bounded", Source: source, Revision: 3, Apply: apply, Writes: bounded},
 	}
-	registry, err := New(third, publishedThrough(second, steps[0]), steps)
+	registry, err := New(third, releasedThrough(second, steps[0]), steps)
 	testutil.FailErr(t, "register route", err)
 	plan, err := registry.Plan(first)
 	testutil.FailErr(t, "plan route", err)
@@ -152,7 +152,7 @@ func TestExecuteChecksIntegrityBeforeCommit(t *testing.T) {
 			_, err := tx.ExecContext(ctx, `PRAGMA ignore_check_constraints=ON; INSERT INTO history VALUES('invalid'); PRAGMA ignore_check_constraints=OFF`)
 			return err
 		}}
-	registry, err := New(second, []Published{{Baseline: first}}, []Step{step})
+	registry, err := New(second, []Released{{Baseline: first}}, []Step{step})
 	testutil.FailErr(t, "register migration fixture", err)
 	plan, err := registry.Plan(first)
 	testutil.FailErr(t, "plan migration fixture", err)
@@ -213,10 +213,10 @@ func TestDropReleasedEnforcesRegisteredRetirements(t *testing.T) {
 	testutil.FailErr(t, "commit retirement transaction", tx.Commit())
 }
 
-// publishedThrough publishes first's successor second, reached by step.
-func publishedThrough(second Baseline, step Step) []Published {
+// releasedThrough releases first's successor second, reached by step.
+func releasedThrough(second Baseline, step Step) []Released {
 	sum := sha256.Sum256(step.Source)
-	return []Published{
+	return []Released{
 		{Baseline: Baseline{Revision: 1, Shape: strings.Repeat("a", 64)}},
 		{Baseline: second, Step: step.ID, Checksum: hex.EncodeToString(sum[:])},
 	}

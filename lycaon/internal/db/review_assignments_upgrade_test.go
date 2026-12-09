@@ -25,8 +25,8 @@ func TestReviewAssignmentMigrationPreservesBaseline(t *testing.T) {
 	baseline, err := inspectSchema(t.Context(), source)
 	testutil.FailErr(t, "read released baseline", err)
 	step := migrations.SourceNamespace()
-	if want := publishedBaseline(t, 1); baseline != want {
-		t.Fatalf("released baseline is %+v; published %+v", baseline, want)
+	if want := releasedBaseline(t, 1); baseline != want {
+		t.Fatalf("released baseline is %+v; released %+v", baseline, want)
 	}
 	tx, err := source.BeginTx(t.Context(), nil)
 	testutil.FailErr(t, "begin migration", err)
@@ -34,7 +34,7 @@ func TestReviewAssignmentMigrationPreservesBaseline(t *testing.T) {
 	testutil.FailErr(t, "validate migration", step.Validate(t.Context(), tx))
 	shape, err := ShapeDigest(t.Context(), tx)
 	testutil.FailErr(t, "read migrated shape", err)
-	if want := publishedBaseline(t, 2).Shape; shape != want {
+	if want := releasedBaseline(t, 2).Shape; shape != want {
 		t.Fatalf("migration shape %s, want %s", shape, want)
 	}
 	testutil.FailErr(t, "rollback migration", tx.Rollback())

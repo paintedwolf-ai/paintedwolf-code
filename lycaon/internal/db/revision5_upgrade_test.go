@@ -31,7 +31,7 @@ func releasedRevision4Store(t *testing.T, path string) *sql.DB {
 	testutil.FailErr(t, "seed released session", err)
 	released, err := inspectSchema(t.Context(), source)
 	testutil.FailErr(t, "inspect released store", err)
-	if released != publishedBaseline(t, 4) {
+	if released != releasedBaseline(t, 4) {
 		t.Fatalf("released store is %+v, not the registered revision-4 source", released)
 	}
 	return source
