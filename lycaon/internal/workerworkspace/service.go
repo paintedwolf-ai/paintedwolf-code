@@ -73,6 +73,21 @@ type Descriptor struct {
 	LaneGeneration int64
 }
 
+// Label names the workspace for people: the worker's name, else its agent
+// type, else a short form of its key.
+func (d Descriptor) Label() string {
+	if name := strings.TrimSpace(d.WorkerName); name != "" {
+		return name
+	}
+	if agent := strings.TrimSpace(d.AgentType); agent != "" {
+		return agent
+	}
+	if len(d.WorkspaceKey) >= 8 {
+		return "worker-" + d.WorkspaceKey[:8]
+	}
+	return "worker"
+}
+
 // SessionReader loads session metadata for membership validation.
 type SessionReader interface {
 	Get(ctx context.Context, id string) (*wire.Session, error)

@@ -21,6 +21,7 @@ import {
   projectFilesState,
   setFilesStore,
   settleBufferPresentation,
+  type WorkerFault,
 } from "./files-buffer-state.ts";
 
 export { type LoadedDocumentText, markFilesDocumentUnavailable };
@@ -75,7 +76,7 @@ export function markFilesBufferLoading(projectId: string, key: FileBufferKey): v
 export function applyFilesBufferWorkerFault(
   projectId: string,
   key: FileBufferKey,
-  fault: "replaced" | "cleared" | "gone" | "volume_unavailable",
+  fault: WorkerFault,
   fallbackMessage: string,
 ): void {
   setFilesStore(projectId, (state) => {

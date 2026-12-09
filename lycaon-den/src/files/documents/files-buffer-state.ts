@@ -17,6 +17,9 @@ import type { EditorEditingBlock } from "./editor-draft.ts";
 
 let payloadGeneration = 0;
 
+/** Typed lifecycle fault on an open worker document. */
+export type WorkerFault = "replaced" | "cleared" | "gone" | "volume_unavailable";
+
 export type FileBufferContent =
   | { state: "unloaded" }
   | { state: "source"; text: string; base: string }
@@ -83,8 +86,7 @@ export type FileBuffer = {
   workerChangesUnavailable?: boolean;
   /** True when change status was observed for this worker file in a ready workspace. */
   workerChangeKnown?: boolean;
-  /** Typed lifecycle fault on an open worker document. */
-  workerFault?: "replaced" | "cleared" | "gone" | "volume_unavailable" | null;
+  workerFault?: WorkerFault | null;
   /** Scroll and emphasis target, cleared after presentation. */
   revealLine?: number | null;
   /** 1-based column paired with revealLine (quick-open `:line:col`). */
