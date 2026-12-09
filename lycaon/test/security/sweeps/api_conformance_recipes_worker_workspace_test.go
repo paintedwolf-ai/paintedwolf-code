@@ -16,8 +16,8 @@ import (
 )
 
 // sessionPrepareWorkerJobWorkspace asks for the workspace of a write worker
-// bound to its own branch. The worker stays pending on the workflow chat, as
-// the cancel probe's does, so the fixture chat stays free for prompts.
+// bound to its own branch on the workflow chat. The worker is canceled once
+// bound, so no pending writer holds the project's roots for later probes.
 func sessionPrepareWorkerJobWorkspace(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
 	chat, err := sessionWorkflowChat(ctx, s)
 	if err != nil {
@@ -77,5 +77,5 @@ func sessionBranchWorker(ctx context.Context, s *conformanceSweep, chat string) 
 	if !bound {
 		return "", errors.New("the worker branch was not bound")
 	}
-	return id, nil
+	return id, s.host.Workers.Queue.Cancel(ctx, id, nil)
 }
