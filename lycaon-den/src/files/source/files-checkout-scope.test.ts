@@ -10,7 +10,7 @@ describe("picked worktree ids for requests", () => {
 
   it("publishes each project's picks for the window's chat and notifies only that project's observers", () => {
     const appStore = createAppStore();
-    const scope = createWorktreeChoiceScope({ appStore, client: () => null, activeProjectId: () => null });
+    const scope = createWorktreeChoiceScope({ appStore, client: () => null, activeProjectId: () => null, loadRepos: async () => [] });
     const observed: Record<string, Array<readonly string[] | undefined>> = { "proj-a": [], "proj-b": [] };
     const dispose = createRoot((d) => {
       for (const pid of Object.keys(observed)) {

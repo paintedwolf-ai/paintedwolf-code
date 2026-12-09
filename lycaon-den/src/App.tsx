@@ -25,6 +25,7 @@ import { rememberSessionChatFromStore } from "./chat/session/session-chat-cache.
 import { flushTranscriptRowHeightsToDisk } from "./chat/transcript/layout/transcript-row-heights-persist.ts";
 import { createAppStore } from "./store/app-state.ts";
 import { createWorktreeChoiceScope } from "./components/git/worktree-inventory.ts";
+import { loadProjectRepos } from "./chat/actions/git-status-reads.ts";
 import { createRecentsStore } from "./store/recents-store.ts";
 import { createProjectsStore } from "./store/projects-store.ts";
 import { createShellStore } from "./store/shell-store.ts";
@@ -71,6 +72,7 @@ createWorktreeChoiceScope({
   appStore,
   client: () => appStore.state.sidecarStatus === "connected" ? getLycaonClient() : null,
   activeProjectId: () => shellStore.state.activeProjectId,
+  loadRepos: (client, projectId, chatId) => loadProjectRepos(appStore, client, projectId, chatId),
 });
 const settingsStore = createSettingsStore();
 const costStore = createCostStore();

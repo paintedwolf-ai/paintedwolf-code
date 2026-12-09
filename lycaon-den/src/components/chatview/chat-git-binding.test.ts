@@ -445,7 +445,7 @@ describe("chat Git binding", () => {
       appStore.actions.setGitRepos([{ ...repo, repo_id: repoId }], repoId);
       appStore.actions.setCurrentSession(catalogSession("chat-a", project.id));
       // The window scope reconciles picks when an inventory publishes.
-      const scope = createWorktreeChoiceScope({ appStore, client: () => null, activeProjectId: () => null });
+      const scope = createWorktreeChoiceScope({ appStore, client: () => null, activeProjectId: () => null, loadRepos: async () => [] });
       const inventory = { listGitWorktrees: async () => v };
       await loadWorktreeInventory(inventory, project.id, "chat-a", repoId);
       flush();

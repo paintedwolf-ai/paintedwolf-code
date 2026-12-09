@@ -6,6 +6,7 @@ import type { AppStore } from "../../store/app-state-model.ts";
 import { currentChatId, gitWorktreeTargetKey, resolveGitWorktreeTarget } from "../../store/git-cache-actions.ts";
 import {
   defaultRepoWorktreeId,
+  defaultWorktreeKind,
   findInventoryWorktree,
   loadWorktreeInventory,
   worktreeChoiceScope,
@@ -145,7 +146,7 @@ function resolveRepoWorktree(view: GitWorktreesView | undefined, pick: string | 
 
 /** The action that returns a repository to its default: the chat worktree when bound, otherwise the project folder. */
 export function showDefaultWorktreeAction(view: GitWorktreesView | undefined): "showChatWorktree" | "showProjectFolder" {
-  return view?.bound_worktree_id?.trim() ? "showChatWorktree" : "showProjectFolder";
+  return defaultWorktreeKind(view) === "chatWorktree" ? "showChatWorktree" : "showProjectFolder";
 }
 
 /** Reactive worktree choice of a repository for a chat, the window's current chat by default. */

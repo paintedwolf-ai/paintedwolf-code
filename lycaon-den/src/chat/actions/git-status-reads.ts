@@ -123,6 +123,17 @@ export async function refreshGitRepos(
   return { repos: view.repos, active_repo_id: view.active_repo_id ?? "" };
 }
 
+/** A project's repositories for the window's worktree scope; only the current chat's project updates the store's set. */
+export async function loadProjectRepos(
+  appStore: AppStore,
+  client: LycaonClient,
+  projectId: string,
+  chatId: string,
+): Promise<GitRepoEntry[]> {
+  if (chatId || !appStore.state.currentSession) return (await refreshGitRepos(appStore, client, projectId, chatId || undefined)).repos;
+  return (await client.listGitRepos(projectId)).repos;
+}
+
 type GitStatusReadOptions = {
   repoId?: string;
   worktreeId?: string;

@@ -26,6 +26,7 @@ import type { GitScope } from "../git-repo-scope.ts";
 import { FilesCheckoutPicker } from "./FilesCheckoutPicker.tsx";
 import { groupWorktreeEntries } from "./git-worktree-inspection.ts";
 import { createWorktreeChoiceScope, loadWorktreeInventory, resetWorktreeInventoryForTests } from "./worktree-inventory.ts";
+import { loadProjectRepos } from "../../chat/actions/git-status-reads.ts";
 import {
   activeProjectWorktreeIds,
   resetWorkspaceRootCheckoutsForTests,
@@ -205,7 +206,12 @@ function repoEntry(overrides: Partial<GitRepoEntry> = {}): GitRepoEntry {
 
 /** The window scope, loading the project's inventories as the app does. */
 function mountWindowScope(appStore: AppStore, client: LycaonClient) {
-  const scope = createWorktreeChoiceScope({ appStore, client: () => client, activeProjectId: () => projectId });
+  const scope = createWorktreeChoiceScope({
+    appStore,
+    client: () => client,
+    activeProjectId: () => projectId,
+    loadRepos: (c, pid, chatId) => loadProjectRepos(appStore, c, pid, chatId),
+  });
   onCleanup(scope.dispose);
 }
 

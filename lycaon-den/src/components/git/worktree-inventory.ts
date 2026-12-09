@@ -2,7 +2,6 @@
 import { createEffect, createMemo, createRoot, createSignal, getOwner, onCleanup, runWithOwner, untrack, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { GitRepoEntry, GitWorktreeEntry, GitWorktreesView } from "../../api/types.ts";
-import { refreshGitRepos } from "../../chat/actions/git-status-reads.ts";
 import { subscribeSourceInvalidation } from "../../files/source/source-invalidation.ts";
 import { SOURCE_REFRESH_IDLE_MS, SOURCE_REFRESH_MAX_WAIT_MS } from "../../files/source/source-refresh.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -30,8 +29,19 @@ function patchRecord(key: string, next: Partial<WorktreeInventoryRecord>): void 
 }
 
 /** The default worktree of a repository for a chat: its bound worktree, otherwise the project folder, available or not. */
+function repoDefault(view: GitWorktreesView | undefined): { id?: string; kind: "chatWorktree" | "projectFolder" } {
+  const bound = view?.bound_worktree_id?.trim();
+  if (bound) return { id: bound, kind: "chatWorktree" };
+  return { id: view?.project_checkout_id?.trim() || undefined, kind: "projectFolder" };
+}
+
 export function defaultRepoWorktreeId(view: GitWorktreesView | undefined): string | undefined {
-  return view?.bound_worktree_id?.trim() || view?.project_checkout_id?.trim() || undefined;
+  return repoDefault(view).id;
+}
+
+/** Whether the default is the chat's bound worktree or the project folder. */
+export function defaultWorktreeKind(view: GitWorktreesView | undefined): "chatWorktree" | "projectFolder" {
+  return repoDefault(view).kind;
 }
 
 /** Reactive inventory record for a repository as seen by one chat. */
@@ -142,6 +152,8 @@ export function createWorktreeChoiceScope(options: {
   appStore: AppStore;
   client: () => LycaonClient | null;
   activeProjectId: () => string | null | undefined;
+  /** Loads a project's repositories when the store does not hold the current chat's set. */
+  loadRepos: (client: LycaonClient, projectId: string, chatId: string) => Promise<readonly GitRepoEntry[]>;
 }): WorktreeChoiceScope {
   const { appStore, client } = options;
   return createRoot((dispose) => {
@@ -165,11 +177,7 @@ export function createWorktreeChoiceScope(options: {
     const projectRepoIds = async (c: LycaonClient, projectId: string, chatId: string): Promise<string[]> => {
       // The store's repository set belongs to the current chat's project.
       if (chatId && appStore.state.gitRepos !== undefined) return availableRepoIds(appStore.state.gitRepos);
-      if (chatId || !appStore.state.currentSession) {
-        return availableRepoIds((await refreshGitRepos(appStore, c, projectId, chatId || undefined)).repos);
-      }
-      // Another project's chat owns the store's repository set.
-      return availableRepoIds((await c.listGitRepos(projectId)).repos);
+      return availableRepoIds(await options.loadRepos(c, projectId, chatId));
     };
 
     const refresh = async (projectId: string): Promise<void> => {

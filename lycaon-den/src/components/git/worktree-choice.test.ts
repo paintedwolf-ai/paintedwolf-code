@@ -45,7 +45,7 @@ function inventoryClient(shape: WorktreeInventoryShape) {
 /** A window scope that loads nothing on its own, with the shape's picks made before any inventory loaded. */
 function windowFor(shape: WorktreeInventoryShape, client = inventoryClient(shape)) {
   const appStore = createAppStore();
-  const scope = createWorktreeChoiceScope({ appStore, client: () => client, activeProjectId: () => null });
+  const scope = createWorktreeChoiceScope({ appStore, client: () => client, activeProjectId: () => null, loadRepos: async () => [] });
   onTestFinished(scope.dispose);
   for (const pick of shape.picks) appStore.actions.setGitWorktreeTarget(P, pick.chatId, pick.repoId, pick.worktreeId);
   const enterChat = (chatId: string) => { appStore.actions.setCurrentSession(catalogSession(chatId)); flush(); };
@@ -136,7 +136,7 @@ describe("worktree choice per chat", () => {
       for (const action of ["bind", "unbind", "land"] as const) {
         const appStore = createAppStore();
         // The window scope has no client here, so nothing reconciles behind the action.
-        const scope = createWorktreeChoiceScope({ appStore, client: () => null, activeProjectId: () => null });
+        const scope = createWorktreeChoiceScope({ appStore, client: () => null, activeProjectId: () => null, loadRepos: async () => [] });
         onTestFinished(scope.dispose);
         for (const pick of shape.picks) appStore.actions.setGitWorktreeTarget(P, pick.chatId, pick.repoId, pick.worktreeId);
         appStore.actions.setCurrentSession(catalogSession("chat-a"));
