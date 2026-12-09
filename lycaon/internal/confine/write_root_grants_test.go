@@ -453,9 +453,9 @@ func TestWriteRootsForBoundaryAliasesOnlyWholeSegments(t *testing.T) {
 	}
 }
 
-// Package stores and Go's local telemetry counters are writable by default;
-// the tool homes and Go config directory around them are not.
-func TestStandardCacheDataRootsNameStoresNotToolHomes(t *testing.T) {
+// Go's local telemetry counters are writable by default; the Go config
+// directory around them is not.
+func TestStandardCacheDataRootsNameTelemetryNotConfigHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
@@ -467,16 +467,6 @@ func TestStandardCacheDataRootsNameStoresNotToolHomes(t *testing.T) {
 	roots := map[string]bool{}
 	for _, r := range standardCacheDataRoots() {
 		roots[r] = true
-	}
-	for _, want := range []string{".bun/install/cache", ".npm/_cacache", ".cargo/registry", ".cargo/git"} {
-		if !roots[filepath.Join(home, want)] {
-			t.Errorf("default roots miss package store ~/%s: %v", want, roots)
-		}
-	}
-	for _, refused := range []string{".bun", ".npm", ".cargo"} {
-		if roots[filepath.Join(home, refused)] {
-			t.Errorf("default roots include tool home ~/%s", refused)
-		}
 	}
 	if !roots[filepath.Join(configDir, "go", "telemetry")] {
 		t.Errorf("default roots miss Go telemetry counters under %s: %v", configDir, roots)

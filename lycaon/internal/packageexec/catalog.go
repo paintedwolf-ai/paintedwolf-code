@@ -33,7 +33,10 @@ type manager struct {
 	// Registry names the manager's entry in the public registry catalog.
 	Registry string `yaml:"registry"`
 	// DownloadHosts are general-purpose sites only a package action may reach.
-	DownloadHosts []string      `yaml:"download_hosts"`
+	DownloadHosts []string `yaml:"download_hosts"`
+	// CacheEnvironment maps the manager's cache variables to directories
+	// below the OS cache convention.
+	CacheEnvironment map[string]string `yaml:"cache_environment"`
 	Commands      []commandRule `yaml:"commands"`
 	// registryHosts is resolved from Registry at load.
 	registryHosts []string
@@ -78,6 +81,7 @@ func loadCatalog() (*catalog, error) {
 	}
 	out := &catalog{byExecutable: map[string][]compiledRule{}, wrappers: map[string]wrapper{}}
 	seenManager := map[string]struct{}{}
+	cacheDirs := map[string]string{}
 	for i := range parsed.Managers {
 		m := parsed.Managers[i]
 		m.ID = strings.TrimSpace(m.ID)
@@ -91,6 +95,9 @@ func loadCatalog() (*catalog, error) {
 		case specAtSuffix, specDoubleEquals, specCoordinates, specNameOnly:
 		default:
 			return nil, fmt.Errorf("package execution catalog: manager %q declares unknown spec_syntax %q", m.ID, m.SpecSyntax)
+		}
+		if err := validCacheEnvironment(m.CacheEnvironment, cacheDirs); err != nil {
+			return nil, fmt.Errorf("package execution catalog: manager %q: %w", m.ID, err)
 		}
 		if _, duplicate := seenManager[m.ID]; duplicate {
 			return nil, fmt.Errorf("package execution catalog: duplicate manager %q", m.ID)
@@ -134,6 +141,34 @@ func loadCatalog() (*catalog, error) {
 		out.wrappers[w.Executable] = w
 	}
 	return out, nil
+}
+
+// A cache directory stays below the cache convention: relative, clean and
+// never climbing out of it. One variable names one directory across managers.
+func validCacheEnvironment(env, seen map[string]string) error {
+	for name, dir := range env {
+		if !environmentName(name) {
+			return fmt.Errorf("cache variable %q is not an environment name", name)
+		}
+		if dir == "" || filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == "." || strings.HasPrefix(dir, "..") {
+			return fmt.Errorf("cache variable %s names %q, which is not a directory below the cache convention", name, dir)
+		}
+		if prior, ok := seen[name]; ok && prior != dir {
+			return fmt.Errorf("cache variable %s names %q and %q", name, prior, dir)
+		}
+		seen[name] = dir
+	}
+	return nil
+}
+
+func environmentName(name string) bool {
+	for i, r := range name {
+		letter := r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		if !letter && (i == 0 || r < '0' || r > '9') {
+			return false
+		}
+	}
+	return name != ""
 }
 
 func validWrapperMode(mode string) bool {
@@ -196,6 +231,12 @@ func executionFromMatches(matches []classified) (*Execution, bool) {
 	operations := map[Operation]struct{}{}
 	for _, match := range matches {
 		managerIDs[match.manager.ID] = struct{}{}
+		for name, dir := range match.manager.CacheEnvironment {
+			if execution.CacheEnvironment == nil {
+				execution.CacheEnvironment = map[string]string{}
+			}
+			execution.CacheEnvironment[name] = dir
+		}
 		operations[match.rule.Operation] = struct{}{}
 		execution.AllowedHosts = append(execution.AllowedHosts, match.manager.registryHosts...)
 		execution.AllowedHosts = append(execution.AllowedHosts, match.manager.DownloadHosts...)

@@ -3,6 +3,7 @@ package command
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -24,7 +25,7 @@ func agentCommandLaunch(tctx tools.ToolContext, subject string, confinement *con
 	launch.CurrentAuthority = tools.AgentLaunchAuthority(tctx, confinement, lease, commandEgressIdentity(tctx, subject, commandLine))
 	launch.RecordStart = tctx.Source.RecordViewProcess
 	if tctx.Files.PackageExecution != nil {
-		launch = launch.WithReducedEnvironment().WithExtraEnv(packageExecutionCacheEnv()...)
+		launch = launch.WithReducedEnvironment().WithExtraEnv(packageExecutionCacheEnv(tctx.Files.PackageExecution.CacheEnvironment)...)
 	}
 	if confinement != nil && confinement.CredentialStore {
 		launch = launch.WithExtraEnv(credentialStoreSessionEnv()...)
@@ -42,27 +43,21 @@ func credentialStoreSessionEnv() []string {
 	return out
 }
 
-func packageExecutionCacheEnv() []string {
-	home, _ := os.UserHomeDir()
-	join := func(base, rel string) string {
-		if base == "" {
-			return ""
-		}
-		return filepath.Join(base, rel)
-	}
+// packageExecutionCacheEnv points each declared cache variable below the
+// cache convention, which is a default write root.
+func packageExecutionCacheEnv(declared map[string]string) []string {
 	cacheBase := os.Getenv("XDG_CACHE_HOME")
-	if cacheBase == "" && home != "" {
+	if cacheBase == "" {
+		home, _ := os.UserHomeDir()
+		if home == "" {
+			return nil
+		}
 		cacheBase = filepath.Join(home, ".cache")
 	}
-	if cacheBase == "" {
-		return nil
+	out := make([]string, 0, len(declared))
+	for name, dir := range declared {
+		out = append(out, name+"="+filepath.Join(cacheBase, dir))
 	}
-	return []string{
-		"BUN_INSTALL_CACHE_DIR=" + join(cacheBase, "bun"),
-		"npm_config_cache=" + join(cacheBase, "npm"),
-		"CARGO_HOME=" + join(cacheBase, "cargo"),
-		"PIP_CACHE_DIR=" + join(cacheBase, "pip"),
-		"UV_CACHE_DIR=" + join(cacheBase, "uv"),
-		"GOCACHE=" + join(cacheBase, "go-build"),
-	}
+	slices.Sort(out)
+	return out
 }

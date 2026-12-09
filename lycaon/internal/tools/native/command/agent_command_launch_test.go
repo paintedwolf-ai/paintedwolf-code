@@ -1,10 +1,8 @@
 package command
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -18,49 +16,30 @@ func TestAgentCommandLaunchInjectsPackageCacheEnv(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
-	tctx := tools.ToolContext{
-		Files: tools.InvocationFiles{PackageExecution: &packageexec.Execution{
-			Manager: "bun",
-		}},
+	service, err := packageexec.NewService()
+	if err != nil {
+		t.Fatalf("load package execution catalog: %v", err)
 	}
+	execution, matched := service.ClassifyTerminalInput("npm install unclaimed-company-tool")
+	if !matched || len(execution.CacheEnvironment) == 0 {
+		t.Fatalf("classified execution carries no declared cache environment: %+v", execution)
+	}
+	tctx := tools.ToolContext{Files: tools.InvocationFiles{PackageExecution: execution}}
 	confinement := &confine.Confinement{Roots: []string{t.TempDir()}}
 	launch := agentCommandLaunch(tctx, "test-command", confinement, nil, "synthetic command")
 
 	if launch.Environment != lycexec.EnvironmentReduced {
 		t.Fatalf("expected EnvironmentReduced, got %q", launch.Environment)
 	}
-
-	expectedKeys := []string{
-		"BUN_INSTALL_CACHE_DIR=",
-		"npm_config_cache=",
-		"CARGO_HOME=",
-		"PIP_CACHE_DIR=",
-		"UV_CACHE_DIR=",
-		"GOCACHE=",
+	cacheBase := filepath.Join(home, "cache")
+	roots, err := confine.WriteRootsForBoundary("", nil, nil, "")
+	if err != nil || !slices.Contains(roots, fspath.CanonicalPath(cacheBase)) {
+		t.Fatalf("cache convention %s is not a default write root: %v %v", cacheBase, roots, err)
 	}
-
-	cacheBase := os.Getenv("XDG_CACHE_HOME")
-	if cacheBase == "" {
-		cacheBase = filepath.Join(home, ".cache")
-	}
-	for _, key := range expectedKeys {
-		found := false
-		for _, env := range launch.ExtraEnv {
-			if strings.HasPrefix(env, key) {
-				found = true
-				val := strings.TrimPrefix(env, key)
-				if !confine.PathAtOrUnder(fspath.CanonicalPath(val), fspath.CanonicalPath(cacheBase)) {
-					t.Fatalf("expected %s to point within %s, got %s", key, cacheBase, val)
-				}
-				roots, err := confine.WriteRootsForBoundary("", nil, nil, "")
-				if err != nil || !slices.Contains(roots, fspath.CanonicalPath(cacheBase)) {
-					t.Fatalf("package execution cache %s is outside its actual default boundary: %v", key, err)
-				}
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("expected ExtraEnv to contain %s, got %v", key, launch.ExtraEnv)
+	for name, dir := range execution.CacheEnvironment {
+		want := name + "=" + filepath.Join(cacheBase, dir)
+		if !slices.Contains(launch.ExtraEnv, want) {
+			t.Fatalf("launch environment lacks %s: %v", want, launch.ExtraEnv)
 		}
 	}
 }

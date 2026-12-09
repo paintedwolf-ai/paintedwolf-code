@@ -29,8 +29,6 @@ func cacheRootFixture(t *testing.T) string {
 func assertCacheRootSet(t *testing.T, home, config string, conventions []string) {
 	t.Helper()
 	want := append(slices.Clone(conventions),
-		filepath.Join(home, ".bun/install/cache"), filepath.Join(home, ".npm/_cacache"),
-		filepath.Join(home, ".cargo/registry"), filepath.Join(home, ".cargo/git"),
 		filepath.Join(config, "go/telemetry"), fspath.CanonicalPath(filepath.Join(home, "granted")))
 	got := standardCacheDataRoots()
 	if !slices.Equal(got, want) {
