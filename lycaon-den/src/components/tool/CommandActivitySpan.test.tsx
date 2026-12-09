@@ -26,7 +26,7 @@ function entry(
 ): ActivitySpanEntry {
   const label = phase === "execute" ? "Run process" : "Read source";
   const outcome = { running: "Running", completed: "Completed", failed: "Failed" }[state];
-  const fact: CommandActivity = { id, group, label, subject: "source.rs", state, outcome, phase, execution_ids: [id], spans: [] };
+  const fact: CommandActivity = { id, group, headline_tier: 1, label, subject: "source.rs", state, outcome, phase, execution_ids: [id], spans: [] };
   const program = { id, state, activities: [fact] } as CommandProgramReceipt;
   const status = state === "failed" ? "error" : state;
   return { kind: "tool", part: { id, toolCallId: id, assistantMessageId: "assistant", messageId: "result", tool: "command", kind: "command", status, commandProgram: program } };

@@ -66,7 +66,6 @@ export function mergeWorkerHistoryRounds(
 
 export function workerRoundDisposition(
   round: WorkerHistoryRound,
-  agentType: string,
 ): WorkerDispositionBadge | undefined {
   return workerDispositionPresentation({
     result_disposition: round.result_disposition,
