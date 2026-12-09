@@ -110,7 +110,7 @@ func TestStreamRefusesOldNativeProtocolBeforeBegin(t *testing.T) {
 }
 
 func TestRejectedOrCappedEnvelopeDiscardsBufferedCalls(t *testing.T) {
-	for _, fault := range []string{"buffered_then_orphan", "buffered_then_cap"} {
+	for fault, capped := range map[string]bool{"buffered_then_orphan": false, "buffered_then_cap": true, "closed_then_channel_cap": true} {
 		t.Run(fault, func(t *testing.T) {
 			t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", fault)
 			provider, _ := fixtureProvider(t)
@@ -126,6 +126,10 @@ func TestRejectedOrCappedEnvelopeDiscardsBufferedCalls(t *testing.T) {
 				}
 				if chunk.Done {
 					terminal = chunk.Err != nil
+					var truncated *failure.ProviderOutputTruncatedError
+					if errors.As(chunk.Err, &truncated) != capped || capped && !truncated.NoCallsReleased {
+						t.Fatalf("terminal error = %+v, want a cap that withheld its calls: %v", chunk.Err, capped)
+					}
 				}
 			}
 			if !terminal {

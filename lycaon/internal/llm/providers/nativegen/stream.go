@@ -234,6 +234,7 @@ func (p *Provider) generate(ctx context.Context, req modelcall.CompletionRequest
 			}
 			chunk.ToolCalls, chunk.Err = decoder.finish(capped)
 			if chunk.Err == nil && capped && (incomplete || len(chunk.ToolCalls) == 0) {
+				modelcall.RecordToolCalls(truncation, chunk.ToolCalls)
 				chunk.ToolCalls = nil
 				chunk.Err = truncation
 			}

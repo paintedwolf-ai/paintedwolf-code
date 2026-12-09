@@ -25,10 +25,11 @@ const (
 	cutMidArguments truncationShape = iota
 	cutInHeader
 	providerClosedCall
+	closedThenCut
 	proseOnly
 )
 
-var truncationShapes = []truncationShape{cutMidArguments, cutInHeader, providerClosedCall, proseOnly}
+var truncationShapes = []truncationShape{cutMidArguments, cutInHeader, providerClosedCall, closedThenCut, proseOnly}
 
 func (s truncationShape) cutCall() bool { return s == cutMidArguments || s == cutInHeader }
 
@@ -54,12 +55,10 @@ var cutReporters = map[llm.ProviderProtocol]cutReporter{
 		modelcall.RecordToolCalls(fault, calls)
 		return calls, fault
 	},
-	// The native decoder keeps an unfinished batch to itself and names the cut call.
+	// The native decoder keeps an unfinished batch to itself and reports it.
 	llm.ProtocolNativeGeneration: func(provider string, calls []api.ToolCall) ([]api.ToolCall, error) {
 		fault := &failure.ProviderOutputTruncatedError{ProviderID: provider, Model: "fixture", FinishReason: "length", MaxTokens: 64}
-		if cut, ok := modelcall.FirstTruncatedToolCall(calls); ok {
-			fault.RecordCutCall(cut.Name, cut.TruncatedArgsBytes())
-		}
+		modelcall.RecordToolCalls(fault, calls)
 		return nil, fault
 	},
 }
@@ -94,6 +93,9 @@ func (c *truncationClient) Stream(_ context.Context, req modelcall.CompletionReq
 		terminal.ToolCalls = []api.ToolCall{{ID: "closed", Name: "read", Args: map[string]any{"path": "notes.txt"}}}
 		ch <- terminal
 		return ch, nil
+	case closedThenCut:
+		// A call closed, then other output was cut off before the reply ended.
+		terminal.ToolCalls = []api.ToolCall{{ID: "closed", Name: "read", Args: map[string]any{"path": "notes.txt"}}}
 	case proseOnly:
 		ch <- modelcall.StreamChunk{ProviderID: c.provider, Model: "fixture", Content: "An unfinished sentence"}
 	}
