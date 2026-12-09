@@ -57,10 +57,13 @@ func PrepareSedArguments(
 ) (PreparedSed, *SedFailure) {
 	operands := bound.Operands()
 	var out SedSource
-	if option, ok := bound.Last("-i"); ok {
-		out.InPlace = true
-		if len(option.Values) > 0 {
-			out.Suffix = option.Values[0].Value
+	for _, item := range bound.Items {
+		if item.Option == nil || !toolcontract.CommandValueRole(item.Option.ValueRole).InPlaceBackup {
+			continue
+		}
+		out.InPlace, out.Suffix = true, ""
+		if len(item.Option.Values) > 0 {
+			out.Suffix = item.Option.Values[0].Value
 		}
 	}
 	if option, ok := bound.Last("-i"); ok && len(option.Values) == 0 && len(operands) > 0 && operands[0].Value == "" &&

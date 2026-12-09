@@ -1284,6 +1284,9 @@
     },
     "query": {
       "subject": true
+    },
+    "backup-suffix": {
+      "in_place_backup": true
     }
   }
 }

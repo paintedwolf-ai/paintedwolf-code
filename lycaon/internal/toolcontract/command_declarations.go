@@ -124,6 +124,9 @@ type ValueRole struct {
 	Credential bool `json:"credential,omitempty"`
 	SecretSink bool `json:"secret_sink,omitempty"`
 	Subject    bool `json:"subject,omitempty"`
+	// InPlaceBackup marks an option that edits its files in place and names
+	// the suffix of their backups.
+	InPlaceBackup bool `json:"in_place_backup,omitempty"`
 }
 
 // SelectMode returns the effect mode declared conditions select. A command

@@ -36,12 +36,22 @@ func MemoryAccountLimits(limits []ResourceLimit) map[string]ResourceLimit {
 // MemoryAccountLimitID is the catalog limit declared for a memory account,
 // the limit a refusal on that account names.
 func MemoryAccountLimitID(account string) string {
+	return memoryAccountLimitIDs()[account]
+}
+
+// memoryAccountLimitIDs is read once so a refusal on a hot path allocates
+// nothing to name its limit.
+var memoryAccountLimitIDs = sync.OnceValue(func() map[string]string {
+	ids := map[string]string{}
 	catalog, err := operationLanguage()
 	if err != nil {
-		return ""
+		return ids
 	}
-	return MemoryAccountLimits(catalog.Language.Limits)[account].ID
-}
+	for account, limit := range MemoryAccountLimits(catalog.Language.Limits) {
+		ids[account] = limit.ID
+	}
+	return ids
+})
 
 // CatalogProgramMemoryLimits derives the accounts from the frozen catalog's
 // declared working and state limits.
