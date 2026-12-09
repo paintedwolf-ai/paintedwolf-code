@@ -24,7 +24,7 @@ func TestApprovalHITLSSEPendingAndResolved(t *testing.T) {
 	assertCheckpointSSE(t, ch, decisionID, wire.CheckpointStatusPending)
 
 	req := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+h.sess.ID+"/checkpoints/"+decisionID,
-		strings.NewReader(`{"kind":"tool_approval","action":"approve","option_id":"approve_current_action"}`))
+		strings.NewReader(h.approveOnceBody(t, decisionID)))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	h.srv.ServeHTTP(w, req)

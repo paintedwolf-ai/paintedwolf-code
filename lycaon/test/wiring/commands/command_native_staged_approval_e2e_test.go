@@ -22,7 +22,7 @@ import (
 func TestSedStagedApprovalRetainsFinalWriteAuthorityAndInputs(t *testing.T) {
 	p := newProgramHost(t)
 	for _, posture := range []gate.Posture{gate.PostureLight, gate.PostureBalanced, gate.PostureStrict} {
-		for _, option := range []string{"approve_current_action", "recommended"} {
+		for _, option := range []string{"once", "recommended"} {
 			t.Run(string(posture)+"/"+option, func(t *testing.T) {
 				p.usePosture(t, posture)
 				script := filepath.Join(outsideCommandFolder(t), "write.sed")
@@ -41,7 +41,7 @@ func TestSedStagedApprovalRetainsFinalWriteAuthorityAndInputs(t *testing.T) {
 				if string(data) != "first note\nsecond note\n" {
 					t.Fatalf("staged write = %q", data)
 				}
-				if option == "approve_current_action" {
+				if option == "once" {
 					for path, mode := range map[string]grantedpath.Mode{script: grantedpath.ModeRead, written: grantedpath.ModeWrite} {
 						if grant, ok := grantedPaths(t, s).Covers(s.session, "", path, mode); ok {
 							t.Fatalf("current-action approval installed reusable authority: %+v", grant)
@@ -67,7 +67,7 @@ func TestSedDisclosedWriteDeclinePreservesDestination(t *testing.T) {
 			testutil.FailErr(t, "seed destination", os.WriteFile(written, []byte(original), 0o600))
 			testutil.FailErr(t, "seed disclosed write script", os.WriteFile(script, []byte("w "+written+"\n"), 0o600))
 			s := p.program(t, "sed -f '"+script+"' notes.txt", "")
-			cards := runCommandWithApprovals(t, s, "approve_current_action", "decline")
+			cards := runCommandWithApprovals(t, s, "once", "decline")
 			if !slices.Contains(cards[0].ToolApproval.Plan.Reasons, wire.GateOutsideRootsRead) || !slices.Contains(cards[1].ToolApproval.Plan.Reasons, wire.GateOutsideRootsWrite) {
 				t.Fatalf("source and derived effect reviews = %+v", cards)
 			}

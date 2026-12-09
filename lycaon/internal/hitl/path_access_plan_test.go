@@ -283,3 +283,48 @@ func TestPathAccessPlanSizeIndependentOfDepth(t *testing.T) {
 			gotDelta, wantDelta, count300, pathDelta, len(raw2), len(raw300))
 	}
 }
+
+// The deciding person's option shorthand answers a path card at each
+// subject's exact path, the narrowest grant the card offers.
+func TestResolveApprovalOptionGrantsPathSubjectsExactly(t *testing.T) {
+	sqlDB, mgr, sessionID := newTestManager(t)
+	ctx := testdbseed.OwnerCaller(t, t.Context(), sqlDB)
+	insertSession(t, sqlDB, sessionID)
+	installer := &spyPathInstaller{}
+	mgr.Authority.SetApprovalAuthorityInstaller(installer)
+
+	base := pathgrant.Canonical(t.TempDir())
+	subj, err := pathgrant.FileToolSubject("write", filepath.Join(base, "dir", "notes.txt"), pathgrant.AccessWrite, nil)
+	testutil.FailErr(t, "build file subject", err)
+	action := testPathAction(sessionID, t.TempDir())
+	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, action)
+	testutil.FailErr(t, "PathAccessPlan", err)
+	resp, err := mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+		SessionID: sessionID, Kind: api.CheckpointKindToolApproval, Title: plan.Subject.Title,
+		ToolCallID: "call-exact", ProjectID: action.Scope.ProjectID, Type: hitl.DecisionTypeApprove,
+		ProposedAction: &action, ApprovalPlan: plan,
+	})
+	testutil.FailErr(t, "RequestCheckpoint", err)
+
+	var lease string
+	for _, option := range plan.Options {
+		if option.Kind == hitl.ApprovalOptionLease && !option.Disabled {
+			lease = option.ID
+			break
+		}
+	}
+	_, err = mgr.Authority.ResolveApprovalOption(ctx, sessionID, resp.CheckpointID, lease)
+	testutil.FailErr(t, "ResolveApprovalOption", err)
+	if len(installer.installed) != 1 {
+		t.Fatalf("installed %d options, want 1", len(installer.installed))
+	}
+	var granted []string
+	for _, delta := range installer.installed[0].Authority {
+		if delta.Grant != nil && delta.Grant.Predicate.Path != nil {
+			granted = append(granted, delta.Grant.Predicate.Path.Path)
+		}
+	}
+	if len(granted) != 1 || granted[0] != subj.Path {
+		t.Fatalf("granted paths = %v, want exactly %q", granted, subj.Path)
+	}
+}
