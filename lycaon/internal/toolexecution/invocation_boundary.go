@@ -10,8 +10,12 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -101,11 +105,11 @@ func (e *Executor) applyPreInvokeBoundary(
 	if reject != nil {
 		return nil, tc, false, reject
 	}
-	tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = false, false, false
 	if request != nil {
 		tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
 	}
-	ctx, err = e.reviewInvocationCapabilities(ctx, tool, inspectArgs, tc)
+	ctx = egressgate.WithReviewedRecipients(ctx)
+	ctx, err = reviewPreInvokeApprovals(e, ctx, tool, profileID, args, inspectArgs, tc, request, true)
 	if err != nil {
 		return nil, tc, false, err
 	}
@@ -191,12 +195,130 @@ func (e *Executor) applyPreInvokeBoundary(
 		tc.RecordCurrentActionReview(args, confReq, directPreflight.ReviewedAction, directPreflight.ReviewedApproval)
 	}
 	boundaryApproved := (socketPreflight != nil && socketPreflight.ApprovalSatisfied) ||
-		(directPreflight != nil && directPreflight.ApprovalSatisfied) || tc.HasExecutionApproval()
+		(directPreflight != nil && directPreflight.ApprovalSatisfied) ||
+		tc.Direct.DirectIPAuthorized ||
+		len(tc.Socket.AuthorizedSocketDigests) > 0 ||
+		tc.HasExecutionApproval()
 	// Socket/direct outer actions reach profile policy.Evaluate with BoundaryApprovalSatisfied via applyPreInvokePolicy.
 	if _, err := e.applyPreInvokePolicy(ctx, tool, profileID, inspectArgs, &tc, confReq, boundaryApproved); err != nil {
 		return nil, tc, boundaryApproved, err
 	}
 	return args, tc, boundaryApproved, nil
+}
+
+// ReviewProgramCallCapabilities reviews a command program call's declared
+// capability_request once before the program starts, populating tc with the
+// approved grants so individual pipeline steps never re-ask for them.
+func (e *Executor) ReviewProgramCallCapabilities(
+	ctx context.Context,
+	tool, profileID string,
+	args map[string]any,
+	tc tools.ToolContext,
+) (context.Context, map[string]any, tools.ToolContext, error) {
+	if e == nil {
+		return ctx, args, tc, nil
+	}
+	if strings.TrimSpace(tc.Invocation.Contract.Owner) == "" {
+		if def, ok := e.definitionFor(tool); ok {
+			tc.Invocation.Contract = def.Contract
+		} else if contract, ok := toolcontract.Lookup(tool); ok {
+			tc.Invocation.Contract = contract
+		}
+	}
+	ctx = egressgate.WithReviewedRecipients(ctx)
+	if socks, reject := capabilityrequest.ParseSocksProxyArg(args); reject != nil {
+		return ctx, nil, tc, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
+	} else if socks {
+		tc.Local.SocksProxyEnv = true
+	}
+	tc.Host.ExecutableAlternates = e.Network.execAlternates
+	var hostResourceResolution *hostresources.ActionResolution
+	var err error
+	args, hostResourceResolution, err = e.Network.expandHostResourceConnections(ctx, tool, args, tc)
+	if err != nil {
+		return ctx, nil, tc, err
+	}
+	applyHostResourceResolution(&tc, hostResourceResolution)
+	request, reject := capabilityrequest.ParseCapabilityRequest(args)
+	if reject != nil {
+		return ctx, nil, tc, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
+	}
+	inspectArgs := e.Boundary.inspectionArgsForFolderVariables(ctx, tool, args, tc)
+	if request != nil {
+		tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
+	}
+	ctx, err = reviewPreInvokeApprovals(e, ctx, tool, profileID, args, inspectArgs, tc, request, true)
+	if err != nil {
+		return ctx, nil, tc, err
+	}
+	if request == nil {
+		return ctx, args, tc, nil
+	}
+	if err := e.Boundary.preflightFileAccess(ctx, tool, inspectArgs, &tc); err != nil {
+		return ctx, nil, tc, err
+	}
+	if e.Boundary.sessionReadOverlay != nil {
+		tc.Files.SessionReadPaths = append([]string(nil), e.Boundary.sessionReadOverlay(ctx, tc.Identity.SessionID, tc.Identity.ParentSessionID)...)
+	}
+	socketPreflight, err := e.Capabilities.preflightSocketCapability(ctx, tool, args, tc)
+	if err != nil {
+		return ctx, nil, tc, err
+	}
+	if socketPreflight != nil {
+		tc.Socket.SocketGrants = append([]confine.SocketGrant(nil), socketPreflight.SocketGrants...)
+		tc.Socket.DurableSocketGrants = append([]confine.SocketGrant(nil), socketPreflight.DurableSocketGrants...)
+		tc.Socket.AuthorizedSocketDigests = append([]string(nil), socketPreflight.AuthorizedSocketDigests...)
+		tc.Socket.SocketActionDigest = socketPreflight.ActionDigest
+		tc.Socket.SocketCapabilityRuntime = e.Capabilities.socketRuntime
+		tc.Socket.SocketAuthorizationSource = socketPreflight.AuthorizationSource
+		tc.Socket.SocketScopes = append([]string(nil), socketPreflight.SocketScopes...)
+		tc.Socket.SocketGrantStates = append([]string(nil), socketPreflight.SocketGrantStates...)
+	}
+	tc.Local.AuthzRecorder = e.Approvals.authzRecorder
+	directPreflight, err := e.Capabilities.preflightDirectIPCapability(
+		ctx,
+		tool,
+		args,
+		tc,
+		socketPreflight != nil && socketPreflight.ApprovalSatisfied,
+	)
+	if err != nil {
+		return ctx, nil, tc, err
+	}
+	if directPreflight != nil {
+		tc.Direct.DirectIPRequested = directPreflight.Requested
+		tc.Direct.DirectIPDeclared = append([]string(nil), directPreflight.Declared...)
+		tc.Direct.DirectIPActionDigest = directPreflight.ActionDigest
+		tc.Direct.DirectIPRequestDigest = directPreflight.RequestDigest
+		tc.Direct.DirectIPConfineDigest = directPreflight.ConfineDigest
+		tc.Direct.DirectIPAuthorized = directPreflight.Authorized
+		tc.Direct.DirectIPCapabilityRuntime = e.Capabilities.directIPRuntime
+		tc.Direct.DirectIPLifecycle = e.Capabilities.directIPLifecycle
+		tc.Direct.DirectIPBackground = capabilityrequest.BoolArg(args, "background")
+	}
+	e.Boundary.applySessionListenGrant(ctx, &tc)
+	e.Boundary.applySessionLoopbackGrant(ctx, &tc)
+	listenPreflight, connectPreflight, err := e.Capabilities.preflightLocalNetworkCapability(ctx, tool, args, tc)
+	if err != nil {
+		return ctx, nil, tc, err
+	}
+	if listenPreflight != nil && listenPreflight.Authorized {
+		tc.Local.LocalListenGranted = true
+		tc.Local.LocalListenPorts = append([]uint16(nil), listenPreflight.Ports...)
+	}
+	if connectPreflight != nil && connectPreflight.Authorized && connectPreflight.RequiresOwnedListener {
+		tc.Local.OwnedLoopbackPorts = append([]uint16(nil), connectPreflight.Ports...)
+	}
+	if connectPreflight != nil && connectPreflight.Authorized && !connectPreflight.RequiresOwnedListener {
+		tc.Local.LoopbackConnectGranted = true
+		tc.Local.LoopbackConnectPorts = append([]uint16(nil), connectPreflight.Ports...)
+	}
+	if err := e.Process.preflightExecutionCapability(ctx, tool, inspectArgs, &tc); err != nil {
+		return ctx, nil, tc, err
+	}
+	confReq := e.Boundary.actionConfineRequest(ctx, tc)
+	tc.Files.GrantedWriteRoots = append([]string(nil), confReq.GrantedWriteRoots...)
+	return ctx, args, tc, nil
 }
 
 func applyHostResourceResolution(tc *tools.ToolContext, resolution *hostresources.ActionResolution) {
@@ -225,7 +347,31 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	ctx = withReviewedNativeControlPlaneReads(ctx, *tc)
+	// The call's one card carried every tool-policy reason decided before the
+	// run. A reached stage may run under a different identity than the one
+	// decided, so its review records all of them; coverage still requires each
+	// reason the stage cites to have been on that card.
+	if approvedByTool, ok := ctx.Value(preInvokeToolPolicyApprovedKey{}).(map[string]preInvokeToolPolicyApproved); ok {
+		var final *hitl.CheckpointResponse
+		var fileAccess []pathgrant.Path
+		for _, key := range slices.Sorted(maps.Keys(approvedByTool)) {
+			preApproved := approvedByTool[key]
+			if !hitl.CheckpointAuthorizes(preApproved.final) || preApproved.approval == nil {
+				continue
+			}
+			fileAccess = append(fileAccess, preApproved.approval.FileAccess...)
+			tc.Files.ApprovedFileAccess = fileAccess
+			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.approval)
+			final = preApproved.final
+		}
+		if final != nil {
+			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+			recordAuthorizedCheckpoint(ctx, proposedActionFromPolicy(priorEval), final)
+		}
+	}
 	policyEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
+	policyEval.CurrentActionReview = tc.CurrentActionReview(args, confReq)
 	policyEval.BoundaryApprovalSatisfied = boundaryApprovalSatisfied
 	policyEval.PolicyWritesReviewed = boundaryApprovalSatisfied &&
 		tc.HasExecutionApproval() &&
@@ -258,6 +404,9 @@ func (e *Executor) applyPreInvokePolicy(
 	}
 	if decision.RequiresApproval {
 		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)), "")
+		if slot, ok := ctx.Value(preInvokeToolPolicyCaptureKey{}).(**hitl.ApprovalResult); ok && slot != nil {
+			*slot = decision.Approval
+		}
 	}
 	for decision.RequiresApproval {
 		if e.Approvals.checkpointMgr == nil {

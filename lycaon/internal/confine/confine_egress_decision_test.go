@@ -2,10 +2,22 @@ package confine
 
 import (
 	"context"
+	"fmt"
+	"math/rand"
 	"net/netip"
+	"os"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync/atomic"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func withRule(t *testing.T, effect EgressRuleEffect, host string) {
@@ -243,5 +255,319 @@ func TestEgressDenyRuleHoldsWhenApprovalsAreDisabled(t *testing.T) {
 	other := egressproxy.Endpoint{Host: "other.example", Port: 443, Transport: egressproxy.TransportHTTPConnect}
 	if allow, decided, _, _, _ := b.ruleOrPosture(t.Context(), cmd, other, "test"); !allow || !decided {
 		t.Fatalf("unruled host under disabled approvals = allow %v decided %v, want a decided allow", allow, decided)
+	}
+}
+
+type shippedEgressRule struct {
+	PackID   string
+	RuleID   string
+	Title    string
+	Level    string
+	Exact    []string
+	Suffixes []string
+}
+
+type confineDetectionAdapter struct {
+	rules []shippedEgressRule
+}
+
+func (a confineDetectionAdapter) Match(obs EgressDetectionObservation) (EgressDetectionCitation, bool) {
+	host := strings.ToLower(strings.TrimSpace(obs.Endpoint.Host))
+	if host == "" {
+		return EgressDetectionCitation{}, false
+	}
+	for _, r := range a.rules {
+		matched := false
+		for _, exact := range r.Exact {
+			if host == exact {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			for _, suffix := range r.Suffixes {
+				if strings.HasSuffix(host, suffix) {
+					matched = true
+					break
+				}
+			}
+		}
+		if matched {
+			return EgressDetectionCitation{
+				PackID:    r.PackID,
+				RuleID:    r.RuleID,
+				RuleTitle: r.Title,
+				Level:     r.Level,
+				External:  true,
+			}, true
+		}
+	}
+	return EgressDetectionCitation{}, false
+}
+
+func (a confineDetectionAdapter) Escalates(m EgressDetectionCitation, posture gate.Posture) bool {
+	switch posture {
+	case gate.PostureLight:
+		return m.Level == "critical"
+	case gate.PostureBalanced:
+		return m.Level == "high" || m.Level == "critical"
+	default:
+		return m.Level == "medium" || m.Level == "high" || m.Level == "critical"
+	}
+}
+
+func loadShippedConfineEgressCatalog(t *testing.T) ([]shippedEgressRule, [][]string) {
+	t.Helper()
+	entries, err := config.List(config.DetectionPacksDir)
+	testutil.FailErr(t, "list bundled detection packs", err)
+	var rules []shippedEgressRule
+	var hostSets [][]string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		packID := entry.Name()
+		dir := config.DetectionPacksDir.Join(packID)
+		rulesDir := dir.Join("rules")
+		ruleEnts, rErr := config.List(rulesDir)
+		if rErr != nil {
+			continue
+		}
+		for _, re := range ruleEnts {
+			if re.IsDir() || (!strings.HasSuffix(re.Name(), ".yml") && !strings.HasSuffix(re.Name(), ".yaml")) {
+				continue
+			}
+			body, readErr := config.Read(rulesDir.Join(re.Name()))
+			testutil.FailErr(t, "read rule "+re.Name(), readErr)
+			if rule, hosts, ok := parseShippedEgressRule(packID, body); ok {
+				rules = append(rules, rule)
+				if len(hosts) > 0 {
+					hostSets = append(hostSets, hosts)
+				}
+			}
+		}
+	}
+	return rules, hostSets
+}
+
+func parseShippedEgressRule(packID string, body []byte) (shippedEgressRule, []string, bool) {
+	var raw struct {
+		ID        string `yaml:"id"`
+		Title     string `yaml:"title"`
+		Level     string `yaml:"level"`
+		LogSource struct {
+			Service string `yaml:"service"`
+		} `yaml:"logsource"`
+		Detection map[string]any `yaml:"detection"`
+	}
+	if err := yaml.Unmarshal(body, &raw); err != nil || raw.LogSource.Service != "egress_observed" {
+		return shippedEgressRule{}, nil, false
+	}
+	rule := shippedEgressRule{
+		PackID: packID,
+		RuleID: raw.ID,
+		Title:  raw.Title,
+		Level:  strings.ToLower(strings.TrimSpace(raw.Level)),
+	}
+	var hosts []string
+	var walk func(v any, suffix bool)
+	walk = func(v any, suffix bool) {
+		switch x := v.(type) {
+		case string:
+			h := strings.ToLower(strings.TrimSpace(x))
+			if h == "" {
+				return
+			}
+			if suffix {
+				rule.Suffixes = append(rule.Suffixes, h)
+				if strings.HasPrefix(h, ".") {
+					hosts = append(hosts, "probe"+h)
+				} else {
+					hosts = append(hosts, h)
+				}
+			} else {
+				rule.Exact = append(rule.Exact, h)
+				hosts = append(hosts, h)
+			}
+		case []any:
+			for _, elem := range x {
+				walk(elem, suffix)
+			}
+		case map[string]any:
+			for k, val := range x {
+				if k == "DestinationHostname" {
+					walk(val, false)
+				} else if k == "DestinationHostname|endswith" {
+					walk(val, true)
+				} else if strings.HasPrefix(k, "selection") {
+					walk(val, false)
+				}
+			}
+		}
+	}
+	walk(raw.Detection, false)
+	return rule, hosts, true
+}
+
+// TestI11ConfinedProxyPreRunMatchesDecideVerdictEndpointProperty verifies the
+// confined_proxy half of systemic invariant I11 (Decisions 040, 041, 042, 046)
+// directly against egressBroker.decideVerdictEndpoint with zero test-only
+// production exports, ranging over every shipped egress_observed detection rule,
+// generated user egress rules (deny/ask), package-execution vs non-package calls,
+// all postures, and every transport egressproxy admits.
+func TestI11ConfinedProxyPreRunMatchesDecideVerdictEndpointProperty(t *testing.T) {
+	seed := int64(20261207)
+	if raw := strings.TrimSpace(os.Getenv("UA06_EGRESS_PARITY_SEED")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		testutil.FailErr(t, "parse UA06_EGRESS_PARITY_SEED", err)
+		seed = parsed
+	}
+	rng := rand.New(rand.NewSource(seed))
+
+	rules, hostSets := loadShippedConfineEgressCatalog(t)
+	if len(hostSets) == 0 {
+		t.Fatal("shipped detection catalog contained no egress_observed rules")
+	}
+
+	var currentPosture gate.Posture = gate.PostureBalanced
+	denyHosts := map[string]bool{}
+	askHosts := map[string]bool{}
+	var resolverCalls atomic.Int32
+	var lastResolverRule *EgressUserRule
+	var lastResolverDet *EgressDetectionCitation
+
+	SetEgressDetectionSource(confineDetectionAdapter{rules: rules})
+	SetDetectionApprovalPosture(func(EgressCommand) gate.Posture { return currentPosture })
+	unsetRule := SetEgressRuleEvaluator(func(_ context.Context, _ EgressCommand, host string) EgressRuleResult {
+		h := strings.ToLower(strings.TrimSpace(host))
+		if denyHosts[h] {
+			return EgressRuleResult{Effect: EgressRuleDeny, Pattern: h}
+		}
+		if askHosts[h] {
+			return EgressRuleResult{Effect: EgressRuleAsk, Pattern: h}
+		}
+		return EgressRuleResult{}
+	})
+	SetEgressResolver(func(_ context.Context, cmd EgressCommand, _ egressproxy.Endpoint, det *EgressDetectionCitation) bool {
+		resolverCalls.Add(1)
+		lastResolverRule = cmd.UserRule
+		lastResolverDet = det
+		return true
+	})
+	t.Cleanup(func() {
+		SetEgressDetectionSource(nil)
+		SetDetectionApprovalPosture(nil)
+		unsetRule()
+		SetEgressResolver(nil)
+	})
+
+	postures := []gate.Posture{gate.PostureLight, gate.PostureBalanced, gate.PostureStrict}
+	ports := []uint16{80, 443, 8443}
+	totalIters := max(24, len(hostSets)+10)
+
+	for iter := 0; iter < totalIters; iter++ {
+		currentPosture = postures[iter%len(postures)]
+		port := ports[iter%len(ports)]
+
+		var host string
+		cmd := EgressCommand{
+			SessionID:     fmt.Sprintf("sess-i11-proxy-%d", iter),
+			RootSessionID: fmt.Sprintf("sess-i11-proxy-%d", iter),
+			ProjectID:     "proj-i11-proxy",
+			ToolCallID:    fmt.Sprintf("call-i11-proxy-%d", iter),
+			ActionID:      fmt.Sprintf("act-i11-proxy-%d", iter),
+			ToolName:      "command",
+		}
+		switch {
+		case iter < len(hostSets):
+			hosts := hostSets[iter]
+			host = hosts[rng.Intn(len(hosts))]
+		case iter == len(hostSets):
+			host = fmt.Sprintf("denied-proxy-%d.example.test", iter)
+			denyHosts[host] = true
+		case iter == len(hostSets)+1:
+			host = fmt.Sprintf("ask-proxy-%d.example.test", iter)
+			askHosts[host] = true
+		case iter == len(hostSets)+2:
+			host = fmt.Sprintf("pkg-undeclared-%d.example.test", iter)
+			cmd.ReducedPackageExecution = true
+			cmd.DeclaredHosts = []string{"pkg-declared.example.test"}
+		case iter == len(hostSets)+3:
+			host = "pkg-declared.example.test"
+			cmd.ReducedPackageExecution = true
+			cmd.DeclaredHosts = []string{host}
+		default:
+			if rng.Intn(3) == 0 {
+				host = fmt.Sprintf("198.51.100.%d", 1+(iter%200))
+			} else {
+				host = fmt.Sprintf("gen-proxy-%d.example.test", iter)
+			}
+		}
+		cmd.CommandLine = fmt.Sprintf("curl -s http://%s:%d/resource", host, port)
+
+		preEP := egressproxy.Endpoint{Host: host, Port: port, Transport: egressproxy.TransportHTTPConnect}
+		preDec := DecidePreRunEgress(t.Context(), cmd, preEP, EgressOriginConfinedProxy)
+
+		// Side 1 & 2: Before approval, compare pre-run decision against the real
+		// decideVerdictEndpoint path across EVERY transport egressproxy admits.
+		for _, transport := range egressproxy.AllTransports() {
+			tEP := egressproxy.Endpoint{Host: host, Port: port, Transport: transport}
+			oracleCmd := cmd
+			oracleCmd.ActionID = fmt.Sprintf("%s-oracle-%s", cmd.ActionID, transport)
+			token := "tok-" + oracleCmd.ActionID
+			egressBroker.mu.Lock()
+			egressBroker.tokens[token] = oracleCmd
+			egressBroker.mu.Unlock()
+
+			resolverCalls.Store(0)
+			lastResolverRule, lastResolverDet = nil, nil
+			verdict := egressBroker.decideVerdictEndpoint(t.Context(), token, tEP)
+
+			egressBroker.mu.Lock()
+			delete(egressBroker.tokens, token)
+			egressBroker.mu.Unlock()
+			ForgetEgressAction(oracleCmd.SessionID, oracleCmd.ActionID)
+
+			if preDec.Decided {
+				if verdict.Allowed != preDec.Allowed || resolverCalls.Load() != 0 {
+					t.Fatalf("I11 PROXY VIOLATION seed=%d iter=%d transport=%s posture=%s ep=%s:%d: pre=(decided=true allow=%v reason=%q) but decideVerdictEndpoint=(allow=%v reason=%q resolverCalls=%d)",
+						seed, iter, transport, currentPosture, host, port, preDec.Allowed, preDec.Reason, verdict.Allowed, verdict.Reason, resolverCalls.Load())
+				}
+				continue
+			}
+			if resolverCalls.Load() != 1 {
+				t.Fatalf("I11 PROXY VIOLATION seed=%d iter=%d transport=%s posture=%s ep=%s:%d: pre undecided but decideVerdictEndpoint resolverCalls=%d (want 1)",
+					seed, iter, transport, currentPosture, host, port, resolverCalls.Load())
+			}
+			if !reflect.DeepEqual(preDec.Rule, lastResolverRule) || !reflect.DeepEqual(preDec.Detection, lastResolverDet) {
+				t.Fatalf("I11 PROXY VIOLATION seed=%d iter=%d transport=%s posture=%s ep=%s:%d: rule/detection mismatch\n  pre=(rule=%+v det=%+v)\n  in =(rule=%+v det=%+v)",
+					seed, iter, transport, currentPosture, host, port, preDec.Rule, preDec.Detection, lastResolverRule, lastResolverDet)
+			}
+		}
+
+		// Side 3: After recording the pre-run approval, EVERY transport
+		// egressproxy admits settles with Allowed == true and ZERO resolver calls.
+		if !preDec.Decided {
+			approvedCmd := cmd
+			approvedCmd.UserRule = preDec.Rule
+			RecordApprovedEgressAction(approvedCmd, preEP, preDec.Detection)
+			token := "tok-approved-" + approvedCmd.ActionID
+			egressBroker.mu.Lock()
+			egressBroker.tokens[token] = approvedCmd
+			egressBroker.mu.Unlock()
+			for _, transport := range egressproxy.AllTransports() {
+				tEP := egressproxy.Endpoint{Host: host, Port: port, Transport: transport}
+				resolverCalls.Store(0)
+				verdict := egressBroker.decideVerdictEndpoint(t.Context(), token, tEP)
+				if !verdict.Allowed || resolverCalls.Load() != 0 {
+					t.Fatalf("I11 PROXY VIOLATION seed=%d iter=%d transport=%s ep=%s:%d: after pre-run approval decideVerdictEndpoint=(allow=%v resolverCalls=%d), want allow=true resolverCalls=0",
+						seed, iter, transport, host, port, verdict.Allowed, resolverCalls.Load())
+				}
+			}
+			egressBroker.mu.Lock()
+			delete(egressBroker.tokens, token)
+			egressBroker.mu.Unlock()
+			ForgetEgressAction(approvedCmd.SessionID, approvedCmd.ActionID)
+		}
 	}
 }

@@ -26,26 +26,27 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 	var reasonKeys []string
 	var held *HeldRelease
 	expectedCallID := action.Invocation.ToolCallID
-	if expectedCallID == "" {
-		expectedCallID = action.Invocation.ActionID
-	}
 	plans := make([]*ApprovalPlan, 0, len(reviews))
 	var pathSubjects []ApprovalPathSubject
 	for _, review := range reviews {
 		req := review.Request
+		callMatch := req.ToolCallID == expectedCallID
+		if expectedCallID == "" {
+			callMatch = req.ToolCallID == "" || (action.Invocation.ActionID != "" && req.ToolCallID == action.Invocation.ActionID)
+		}
 		if req.ApprovalPlan == nil || req.Decision == nil || req.ProposedAction == nil || req.ProjectID != action.Scope.ProjectID ||
-			req.SessionID != action.Scope.SessionID || req.ToolCallID != expectedCallID {
+			req.SessionID != action.Scope.SessionID || !callMatch {
 			return nil, nil, fmt.Errorf("capability review has incomplete or foreign contributions")
 		}
 		partActionID := req.ProposedAction.Invocation.ActionID
-		if partActionID != "" && action.Invocation.ActionID != "" && partActionID != action.Invocation.ActionID && partActionID != expectedCallID {
+		if partActionID != "" && action.Invocation.ActionID != "" && partActionID != action.Invocation.ActionID && (expectedCallID == "" || partActionID != expectedCallID) {
 			return nil, nil, fmt.Errorf("capability review has incomplete or foreign contributions")
 		}
 		plan := req.ApprovalPlan
 		if err := plan.Validate(); err != nil {
 			return nil, nil, err
 		}
-		if plan.Stage != ApprovalStagePreSpawn {
+		if plan.Stage != ApprovalStagePreSpawn && plan.Stage != ApprovalStagePreDial {
 			return nil, nil, fmt.Errorf("capability review crosses approval stages")
 		}
 		plans = append(plans, plan)
@@ -60,6 +61,9 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 		band, code := MaxConsequence(api.ConsequenceBand(part.ConsequenceBand), api.ConsequenceCode(part.ConsequenceCode), req.ConsequenceBand, req.ConsequenceCode)
 		part.ConsequenceBand, part.ConsequenceCode = string(band), string(code)
 		mergeCapabilityPresentation(&presentation, part)
+	}
+	if len(reviews) == 1 {
+		return reviews[0].Request.ApprovalPlan, reviews[0].Request.Decision, nil
 	}
 	reasons = compactGates(reasons)
 	if len(reasons) == 0 {
@@ -161,10 +165,15 @@ func uniqueCopy(values []string) []string {
 
 func combinedCapabilityOptions(plans []*ApprovalPlan) []ApprovalOption {
 	var out []ApprovalOption
+	seenRung := map[ApprovalOptionRung]bool{}
 	for _, candidate := range plans[0].Options {
 		if candidate.Group != "" || candidate.Kind == ApprovalOptionQuiet || candidate.DecisionAction != ApprovalOptionApprove {
 			continue
 		}
+		if seenRung[candidate.Rung] {
+			continue
+		}
+		seenRung[candidate.Rung] = true
 		option := candidate
 		option.ID = "capabilities_" + string(option.Rung)
 		option.Authority = append([]ApprovalAuthorityDelta(nil), candidate.Authority...)

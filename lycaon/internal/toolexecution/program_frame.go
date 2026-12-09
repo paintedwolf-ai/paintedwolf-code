@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -174,6 +176,7 @@ func (f ProgramFrame) validateHostContext(ctx context.Context, tc tools.ToolCont
 }
 
 func freshProgramOwnerContext(name string, contract toolcontract.Contract, executionID, projectID, sessionID string, tc tools.ToolContext) tools.ToolContext {
+	parent := tc
 	tc.BeginInvocation()
 	tc.Local.LocalListenGranted = false
 	tc.Local.LocalListenPorts = nil
@@ -186,6 +189,55 @@ func freshProgramOwnerContext(name string, contract toolcontract.Contract, execu
 	tc.Effects.Out = nil
 	tc.Effects.CanonicalArgs = nil
 	tc.Effects.RequestedArgs = nil
+	// Carry call-level approved capability grants onto child steps whose
+	// contract accepts them, since declarations are reviewed once per call.
+	if contract.Supports(toolcontract.CapabilityLocalListen) && parent.Local.LocalListenGranted {
+		tc.Local.LocalListenGranted = true
+		tc.Local.LocalListenPorts = append([]uint16(nil), parent.Local.LocalListenPorts...)
+	}
+	if contract.Supports(toolcontract.CapabilityLoopbackConnect) {
+		if parent.Local.LoopbackConnectGranted {
+			tc.Local.LoopbackConnectGranted = true
+			tc.Local.LoopbackConnectPorts = append([]uint16(nil), parent.Local.LoopbackConnectPorts...)
+		}
+		if len(parent.Local.OwnedLoopbackPorts) > 0 {
+			tc.Local.OwnedLoopbackPorts = append([]uint16(nil), parent.Local.OwnedLoopbackPorts...)
+		}
+	}
+	if contract.Supports(toolcontract.CapabilitySocket) || contract.SocketArg != "" {
+		tc.Socket = parent.Socket
+		if tc.Socket.SocketCapabilityRuntime != nil && tc.Socket.SocketActionDigest != "" && len(tc.Socket.SocketGrants) > 0 {
+			childPermit := hitl.EffectPermitIdentity{SessionID: sessionID, ToolCallID: tc.Identity.ToolCallID, ExecutionID: executionID}
+			for _, grant := range tc.Socket.SocketGrants {
+				tc.Socket.SocketCapabilityRuntime.IssuePermit(tc.ChatSessionID(), childPermit, tc.Socket.SocketActionDigest, grant)
+			}
+		}
+	}
+	if contract.Supports(toolcontract.CapabilityDirectIP) && parent.Direct.DirectIPAuthorized {
+		tc.Direct = parent.Direct
+		if tc.Direct.DirectIPCapabilityRuntime != nil && tc.Direct.DirectIPActionDigest != "" {
+			tc.Direct.DirectIPCapabilityRuntime.IssuePermit(
+				hitl.EffectPermitIdentity{SessionID: sessionID, ToolCallID: tc.Identity.ToolCallID, ExecutionID: executionID},
+				tc.Direct.DirectIPActionDigest,
+				tc.Direct.DirectIPRequestDigest,
+				tc.Direct.DirectIPConfineDigest,
+			)
+		}
+	}
+	if parent.HasExecutionApproval() && (contract.Supports(toolcontract.CapabilityHostExecution) ||
+		contract.Supports(toolcontract.CapabilityProcessControl) ||
+		contract.Supports(toolcontract.CapabilityCredentialStore)) {
+		tc.InheritExecutionApproval(parent)
+	}
+	if len(parent.Files.ControlPlanePermits) > 0 {
+		tc.Files.ControlPlanePermits = append([]*confine.ControlPlanePermit(nil), parent.Files.ControlPlanePermits...)
+	}
+	if len(parent.Files.PolicyWriteGrants) > 0 {
+		tc.Files.PolicyWriteGrants = append([]confine.ProtectedPathGrant(nil), parent.Files.PolicyWriteGrants...)
+	}
+	if len(parent.Files.ApprovedFileAccess) > 0 {
+		tc.Files.ApprovedFileAccess = append([]pathgrant.Path(nil), parent.Files.ApprovedFileAccess...)
+	}
 	tc.Invocation = tools.Invocation{ID: executionID, ProjectID: projectID, SessionID: sessionID, MessageID: tc.Identity.MessageID, ToolCallID: tc.Identity.ToolCallID, ToolName: name, EntryTool: tc.Invocation.EntryTool, ContractDigest: contract.Digest(), Contract: contract}
 	return tc
 }

@@ -73,7 +73,10 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 
 	title := text.title
 	stage := ApprovalStagePreSpawn
-	subject := genericApprovalSubject(displayAction, title)
+	subject, err := genericApprovalSubject(displayAction, title)
+	if err != nil {
+		return nil, err
+	}
 	primaryGate, cited, reasons := PresentDecision(req.Decision)
 	presentation := ApprovalPresentation{
 		FileChanges: fileChanges,
@@ -95,7 +98,9 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	options := approvalOptionsFromOffers(req.GrantOffers, true)
 	switch {
 	case action.Execution.PackageExecution != nil:
-		subject = packageExecutionSubject(displayAction, title)
+		if subject, err = packageExecutionSubject(displayAction, title); err != nil {
+			return nil, err
+		}
 	case req.SocketCapability != nil:
 		subject = socketApprovalSubject(title, req.SocketCapability.Targets)
 		options = socketApprovalOptions(req, action)
@@ -264,7 +269,7 @@ func redactedFileChanges(changes []api.ApprovalFileChange) []api.ApprovalFileCha
 	return out
 }
 
-func packageExecutionSubject(action ProposedAction, title string) ApprovalSubject {
+func packageExecutionSubject(action ProposedAction, title string) (ApprovalSubject, error) {
 	execution := action.Execution.PackageExecution
 	if execution == nil {
 		return genericApprovalSubject(action, title)
@@ -322,7 +327,7 @@ func packageExecutionSubject(action ProposedAction, title string) ApprovalSubjec
 		Title:   firstNonEmpty(title, "Run downloaded package code"),
 		Summary: "The exact package identity and the downloaded-code boundary are shown before this action runs.",
 		Targets: targets,
-	}
+	}, nil
 }
 
 func socketApprovalOptions(req CheckpointRequest, action ProposedAction) []ApprovalOption {
@@ -418,7 +423,19 @@ func secretApprovalOptions(secret *SecretScreen, offers []ApprovalGrantOffer) []
 	return options
 }
 
-func genericApprovalSubject(action ProposedAction, title string) ApprovalSubject {
+func genericApprovalSubject(action ProposedAction, title string) (ApprovalSubject, error) {
+	if action.Invocation.Tool == "network" {
+		host, _ := action.Invocation.Args["host"].(string)
+		host = strings.TrimSpace(host)
+		if host == "" {
+			return ApprovalSubject{}, fmt.Errorf("network approval plan requires destination host")
+		}
+		return ApprovalSubject{
+			Kind:    ApprovalSubjectAction,
+			Title:   firstNonEmpty(title, "Allow network: "+host),
+			Targets: []ApprovalTarget{{Kind: "destination", Label: host, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
+		}, nil
+	}
 	label := strings.TrimSpace(action.Presentation.Command)
 	if label == "" {
 		if len(action.Invocation.Files) > 0 {
@@ -433,7 +450,7 @@ func genericApprovalSubject(action ProposedAction, title string) ApprovalSubject
 	return ApprovalSubject{
 		Kind: ApprovalSubjectAction, Title: firstNonEmpty(title, "Approve "+action.Invocation.Tool),
 		Targets: []ApprovalTarget{{Kind: "action", Label: label, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
-	}
+	}, nil
 }
 
 func socketApprovalSubject(title string, sockets []SocketCapabilityTarget) ApprovalSubject {
