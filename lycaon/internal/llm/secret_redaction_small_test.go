@@ -5,13 +5,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"math"
+	"math/rand/v2"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
-	"strings"
-	"testing"
 )
 
 func TestModelScreenRefusesAnExceptionWithdrawnDuringReview(t *testing.T) {
@@ -224,5 +235,146 @@ func TestRepeatedModelRequestDoesNotReuseDisclosureDecision(t *testing.T) {
 	}
 	if len(destinations) != 2 || destinations[0] != "first" || destinations[1] != "second" {
 		t.Fatalf("disclosure destinations = %v", destinations)
+	}
+}
+
+// Every string of a message, its tool calls included, carries one secret.
+func secretFilledMessage() api.Message {
+	var msg api.Message
+	testutil.FillFields(&msg, modelScreenGitHubToken)
+	return msg
+}
+
+func TestStorageRedactionScreensEveryMessageField(t *testing.T) {
+	out, written := redactMessageFields(t.Context(), modelScreenMatcher(t), secretFilledMessage(), nil)
+	if left := testutil.FindText(out, modelScreenGitHubToken); len(left) > 0 || written == 0 {
+		t.Fatalf("storage copy kept the secret at %v", left)
+	}
+}
+
+func TestModelRequestRedactionScreensEveryMessageField(t *testing.T) {
+	req := modelcall.CompletionRequest{Messages: []api.Message{secretFilledMessage()}}
+	out := redactModelRequest(t.Context(), modelScreenMatcher(t), req, nil)
+	if left := testutil.FindText(out.Messages, modelScreenGitHubToken); len(left) > 0 {
+		t.Fatalf("request copy kept the secret at %v", left)
+	}
+}
+
+// identifierShapes lists every identifier shape that reaches message fields:
+// host UUIDs as generated, host tool-call IDs, provider tool-call tokens in the
+// shapes adapter fixtures record, every declared value of every string enum
+// reachable from api.Message, and ordinal renderings.
+func identifierShapes(t *testing.T) []string {
+	t.Helper()
+	random := rand.New(rand.NewPCG(7, 11))
+	wireToken := func(prefix string, n int) string {
+		const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+		b := []byte(prefix)
+		for range n {
+			b = append(b, alphabet[random.IntN(len(alphabet))])
+		}
+		return string(b)
+	}
+	var shapes []string
+	for range 64 {
+		shapes = append(shapes, uuid.NewString(), uuid.Must(uuid.NewV7()).String(), providerwire.NewToolCallID(),
+			wireToken("toolu_01", 22), wireToken("tooluse_", 22), wireToken("call_", 24))
+	}
+	for _, n := range []int64{0, 1, 7, 42, 1 << 20, 1 << 40, math.MaxInt64} {
+		shapes = append(shapes, strconv.FormatInt(n, 10))
+	}
+	for _, values := range messageEnumValues(t) {
+		shapes = append(shapes, values...)
+	}
+	return shapes
+}
+
+// messageEnumValues returns the declared constants of every named string type
+// reachable from api.Message, read from the pkg/api declarations.
+func messageEnumValues(t *testing.T) map[string][]string {
+	t.Helper()
+	types := map[string]bool{}
+	var walk func(reflect.Type, map[reflect.Type]bool)
+	walk = func(rt reflect.Type, open map[reflect.Type]bool) {
+		switch rt.Kind() {
+		case reflect.String:
+			if rt.Name() != "string" && rt.PkgPath() == reflect.TypeFor[api.Message]().PkgPath() {
+				types[rt.Name()] = true
+			}
+		case reflect.Pointer, reflect.Slice, reflect.Array:
+			walk(rt.Elem(), open)
+		case reflect.Map:
+			walk(rt.Key(), open)
+			walk(rt.Elem(), open)
+		case reflect.Struct:
+			if open[rt] {
+				return
+			}
+			open[rt] = true
+			for i := range rt.NumField() {
+				walk(rt.Field(i).Type, open)
+			}
+			delete(open, rt)
+		}
+	}
+	walk(reflect.TypeFor[api.Message](), map[reflect.Type]bool{})
+	fset := token.NewFileSet()
+	files, err := filepath.Glob(filepath.Join("..", "..", "pkg", "api", "*.go"))
+	testutil.FailErr(t, "list pkg/api sources", err)
+	values := map[string][]string{}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		testutil.FailErr(t, "parse "+path, err)
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				value := spec.(*ast.ValueSpec)
+				name, ok := value.Type.(*ast.Ident)
+				if !ok || !types[name.Name] {
+					continue
+				}
+				for _, expr := range value.Values {
+					if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						text, err := strconv.Unquote(lit.Value)
+						testutil.FailErr(t, "unquote "+lit.Value, err)
+						values[name.Name] = append(values[name.Name], text)
+					}
+				}
+			}
+		}
+	}
+	for name := range types {
+		if len(values[name]) == 0 {
+			t.Errorf("%s declares no values to screen", name)
+		}
+	}
+	return values
+}
+
+// No catalog rule matches an identifier, so redaction never rewrites a row,
+// call or enum identity.
+func TestRedactionLeavesEveryIdentifierShapeIntact(t *testing.T) {
+	matcher := modelScreenMatcher(t)
+	for _, shape := range identifierShapes(t) {
+		var msg api.Message
+		testutil.FillFields(&msg, shape)
+		msg.HostSecretRedaction = nil
+		stored, written := redactMessageFields(t.Context(), matcher, msg, nil)
+		req := modelcall.CompletionRequest{Messages: []api.Message{msg}}
+		sent := redactModelRequest(t.Context(), matcher, req, nil)
+		hits := inspectModelRequest(t.Context(), matcher, req)
+		if written > 0 || len(hits) > 0 || !reflect.DeepEqual(stored, msg) || len(sent.Messages) != 1 || !reflect.DeepEqual(sent.Messages[0], msg) {
+			rules := make([]string, 0, len(hits))
+			for _, hit := range hits {
+				rules = append(rules, hit.match.RuleID)
+			}
+			t.Errorf("identifier %q was screened as a secret (rules %v)", shape, rules)
+		}
 	}
 }

@@ -510,7 +510,7 @@ func (s *inspectionScreen) enter(msg api.Message) {
 	}
 }
 
-func (s *inspectionScreen) leave(api.Message, *api.Message) {}
+func (s *inspectionScreen) leave(*api.Message) {}
 
 // inspectModelRequest reports every protected value the request would carry.
 func inspectModelRequest(ctx context.Context, matcher *secretmatch.Matcher, req modelcall.CompletionRequest) []locatedModelSecret {
@@ -527,7 +527,7 @@ func walkModelRequest(pass requestPass, req modelcall.CompletionRequest) modelca
 		source := out.Messages[i]
 		pass.enter(source)
 		out.Messages[i] = (&messageRedactor{screen: pass}).message(source)
-		pass.leave(source, &out.Messages[i])
+		pass.leave(&out.Messages[i])
 	}
 	out.Tools = append([]tools.ToolMeta(nil), req.Tools...)
 	for i := range out.Tools {
@@ -535,8 +535,8 @@ func walkModelRequest(pass requestPass, req modelcall.CompletionRequest) modelca
 			screen: pass,
 			origin: fieldOrigin{kind: secretmatch.SourceToolDefinition, tool: out.Tools[i].Name},
 		}
-		out.Tools[i].Description = definitions.text("description", "", out.Tools[i].Description)
-		out.Tools[i].ArgsSchema = definitions.stringMap("args_schema", out.Tools[i].ArgsSchema)
+		out.Tools[i].Description = api.MapText(out.Tools[i].Description, "description", definitions)
+		out.Tools[i].ArgsSchema = api.MapText(out.Tools[i].ArgsSchema, "args_schema", definitions)
 	}
 	return out
 }
