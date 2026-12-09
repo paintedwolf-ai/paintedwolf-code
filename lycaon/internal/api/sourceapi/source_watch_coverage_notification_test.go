@@ -78,6 +78,16 @@ func publishWatchCoverageForTest(ctx context.Context, w *Watch, p *project.Proje
 	w.publishWatchCoverageChangesForState(ctx, p, state, boundGen)
 }
 
+// resolvedTempDir returns a temp dir in the form the project registry stores
+// roots (symlinks resolved), so coverage fakes keyed by it match the watcher's
+// lookups where the temp root is a symlink, as /tmp and /var are on macOS.
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve temp dir", err)
+	return dir
+}
+
 func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAndScope(t *testing.T) {
 	sink := &recordingSourceSink{}
 	t.Cleanup(sourcefeed.Bind(sink))
@@ -103,8 +113,8 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 	})
 	server.Watch.CoverageForRoot = getCov
 
-	rootA := t.TempDir()
-	rootB := t.TempDir()
+	rootA := resolvedTempDir(t)
+	rootB := resolvedTempDir(t)
 	projA, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootA)
 	testutil.FailErr(t, "create project A", err)
 	projB, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootB)
@@ -212,8 +222,8 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 	sink := &recordingSourceSink{}
 	t.Cleanup(sourcefeed.Bind(sink))
 
-	rootA := t.TempDir()
-	rootB := t.TempDir()
+	rootA := resolvedTempDir(t)
+	rootB := resolvedTempDir(t)
 	degradedA := repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 2, WatchLimit: true}
 	liveB := repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true}
 
@@ -460,7 +470,7 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 			})
 			server.Watch.CoverageForRoot = getCov
 
-			rootA := t.TempDir()
+			rootA := resolvedTempDir(t)
 			proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootA)
 			testutil.FailErr(t, "create project", err)
 			t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), proj.ID) })
@@ -468,7 +478,7 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 			var rootB string
 			targetProj := proj
 			if tc.partialDetach {
-				rootB = t.TempDir()
+				rootB = resolvedTempDir(t)
 				setCov(rootB, repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true})
 				projWithTwo := *proj
 				projWithTwo.Roots = append([]project.Root(nil), proj.Roots...)
