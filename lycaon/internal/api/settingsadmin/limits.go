@@ -7,7 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/settings"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -20,8 +20,8 @@ func (s *Handler) HandleGetLimits(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lim := s.Service.Limits.Get(scope, projectDir)
-	// Fill unset display fields from the default model window.
-	lim = settings.ApplyDerivedSessionLimits(lim, llm.ScaleLimitsFromTrueWindow(modelinfo.NominalTrueWindow))
+	// Fill unset display fields with the defaults before a model resolves.
+	lim = settings.ApplyDerivedSessionLimits(lim, llm.CappedSessionLimits(compaction.DefaultCompactionConfig()))
 	httpio.WriteJSON(w, http.StatusOK, settings.LimitsToDTO(
 		wire.SettingsScope(string(scope)),
 		lim,

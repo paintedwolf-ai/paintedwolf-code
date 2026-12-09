@@ -168,7 +168,7 @@ func fallbackBudget(source ConfigSource) (compaction.CompactionConfig, llm.Sessi
 		configured = source.Config()
 	}
 	cfg := configured
-	derived := llm.ScaleLimitsFromTrueWindow(modelinfo.NominalTrueWindow)
+	derived := llm.CappedSessionLimits(configured)
 	if cfg.MaxWorkerSummaryChars <= 0 {
 		cfg.MaxWorkerSummaryChars = derived.MaxWorkerSummaryChars
 	}

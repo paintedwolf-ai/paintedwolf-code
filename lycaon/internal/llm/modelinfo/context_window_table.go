@@ -8,11 +8,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tokenest"
 )
 
-// NominalTrueWindow is the window session-limit defaults are derived from
-// before a session resolves its model. A model whose window is unknown uses
-// the table's fallback_true_window instead.
-const NominalTrueWindow = 262144
-
 // ModelContextWindowRule maps model-id substrings to a true context window.
 type ModelContextWindowRule struct {
 	Match         []string `yaml:"match"`

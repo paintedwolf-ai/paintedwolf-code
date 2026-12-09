@@ -9,7 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/compaction"
 )
 
 type SessionLimits struct {
@@ -244,7 +244,7 @@ func ApplyDerivedSessionLimits(lim SessionLimits, derived llm.SessionLimitFields
 // EffectiveMaxCoordinatorLoopCycles returns the per-run loop wake budget.
 func (l SessionLimits) EffectiveMaxCoordinatorLoopCycles() int {
 	if l.MaxCoordinatorLoopCycles <= 0 {
-		return llm.ScaleLimitsFromTrueWindow(modelinfo.NominalTrueWindow).MaxCoordinatorLoopCycles
+		return llm.CappedSessionLimits(compaction.DefaultCompactionConfig()).MaxCoordinatorLoopCycles
 	}
 	return l.MaxCoordinatorLoopCycles
 }
