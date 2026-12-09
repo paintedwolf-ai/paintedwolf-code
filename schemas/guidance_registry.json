@@ -169,13 +169,6 @@
       "emit": "guard:tool",
       "summary": "{{ tool }} requires a handle."
     },
-    "BOARD_EMPTY_SKIP_TO_VERIFY": {
-      "branch_instruction": "Use the existing task state to choose the next action",
-      "category": "informational",
-      "emit": "banner",
-      "severity": "info",
-      "summary": "The board view contains no rendered entries."
-    },
     "BROWSER_ENGINE_UNAVAILABLE": {
       "branch_instruction": "Report the missing browser prerequisite without claiming the page was tested or starting an unrelated server.",
       "category": "recoverable",
@@ -1059,13 +1052,6 @@
       "category": "recoverable",
       "emit": "guard:find",
       "summary": "{% if paintedwolf.native_operation %}find received invalid -type value {{ paintedwolf.type }} — want f (file), d (directory), or l (symlink).{% else %}find received invalid type {{ paintedwolf.type }} — want file, dir, or any.{% endif %}"
-    },
-    "FIND_OVERFLOW_NARROW": {
-      "branch_instruction": "Use the actual digest and current tool schema to refine scope; do not repeat identical arguments or invent a continuation cursor.",
-      "category": "expected_behavior",
-      "emit": "banner",
-      "severity": "warning",
-      "summary": "Find returned a distribution digest with selected=0. Use name_glob or a concrete path with max_results/offset for literal results. If the question needs a briefing, use an offered summary tool; preserve this digest as a successful observation."
     },
     "FIND_PATH_NOT_FOUND": {
       "branch_instruction": "Branch on Code; pick an existing path before retrying find",
