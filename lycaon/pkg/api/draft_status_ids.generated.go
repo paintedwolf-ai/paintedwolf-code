@@ -26,3 +26,18 @@ var allDraftStatusValues = []DraftStatus{
 func AllDraftStatusValues() []DraftStatus {
 	return append([]DraftStatus(nil), allDraftStatusValues...)
 }
+
+// IsDiscarded reports whether the value is in the discarded group: The draft
+// did not become the reply, so its tool calls settle without a result.
+func (v DraftStatus) IsDiscarded() bool {
+	switch v {
+	case DraftStatusWithdrawn, DraftStatusRejected:
+		return true
+	}
+	return false
+}
+
+// DraftStatusDiscardedValues returns the discarded group in vocab order.
+func DraftStatusDiscardedValues() []DraftStatus {
+	return []DraftStatus{DraftStatusWithdrawn, DraftStatusRejected}
+}

@@ -30,3 +30,18 @@ var allWorkerStatusValues = []WorkerStatus{
 func AllWorkerStatusValues() []WorkerStatus {
 	return append([]WorkerStatus(nil), allWorkerStatusValues...)
 }
+
+// IsTerminal reports whether the value is in the terminal group: The worker
+// has settled; nothing more runs for it.
+func (v WorkerStatus) IsTerminal() bool {
+	switch v {
+	case WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusTerminalValues returns the terminal group in vocab order.
+func WorkerStatusTerminalValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled}
+}

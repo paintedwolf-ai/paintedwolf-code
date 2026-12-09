@@ -1164,10 +1164,18 @@ WHERE s.archived_at IS NULL
     SELECT session_id FROM pending_checkpoint_scopes
     UNION
     SELECT session_id FROM workflow_runs
-    WHERE parent_run_id IS NULL AND status IN ('running', 'paused', 'paused_on_child')
+    WHERE parent_run_id IS NULL AND status IN (
+        -- codegen:WorkflowRunStatus.active:start
+        'running', 'paused', 'paused_on_child'
+        -- codegen:WorkflowRunStatus.active:end
+    )
     UNION
     SELECT session_id FROM workflow_runs
-    WHERE parent_run_id IS NOT NULL AND status IN ('running', 'paused', 'paused_on_child')
+    WHERE parent_run_id IS NOT NULL AND status IN (
+        -- codegen:WorkflowRunStatus.active:start
+        'running', 'paused', 'paused_on_child'
+        -- codegen:WorkflowRunStatus.active:end
+    )
     UNION
     SELECT t.session_id FROM turns t
     JOIN sessions ts ON ts.id = t.session_id

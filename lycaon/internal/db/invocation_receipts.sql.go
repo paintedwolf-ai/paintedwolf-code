@@ -377,7 +377,11 @@ WHERE receipt.session_id = ?
       WHERE assistant.session_id = receipt.session_id
         AND assistant.id = receipt.assistant_message_id
         AND assistant.role = 'assistant'
-        AND assistant.draft_status NOT IN ('withdrawn', 'rejected')
+        AND assistant.draft_status NOT IN (
+            -- codegen:DraftStatus.discarded:start
+            'withdrawn', 'rejected'
+            -- codegen:DraftStatus.discarded:end
+        )
         AND assistant.tool_calls_json <> ''
         AND json_extract(call.value, '$.id') = receipt.tool_call_id
   )
@@ -462,7 +466,11 @@ WHERE receipt.status IN ('rejected', 'error', 'interrupted')
       WHERE assistant.session_id = receipt.session_id
         AND assistant.id = receipt.assistant_message_id
         AND assistant.role = 'assistant'
-        AND assistant.draft_status NOT IN ('withdrawn', 'rejected')
+        AND assistant.draft_status NOT IN (
+            -- codegen:DraftStatus.discarded:start
+            'withdrawn', 'rejected'
+            -- codegen:DraftStatus.discarded:end
+        )
         AND assistant.tool_calls_json <> ''
         AND json_extract(call.value, '$.id') = receipt.tool_call_id
   )

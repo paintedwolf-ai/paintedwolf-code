@@ -47,7 +47,11 @@ SET status = 'canceled', result_json = ?1, error = NULL, failure_json = NULL,
     merge_status = CASE WHEN CAST(?3 AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
     workspace_relpath = CASE WHEN CAST(?3 AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ?4 AND status IN ('pending', 'running', 'waiting', 'held')
+WHERE id = ?4 AND status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
 `
 
 type CancelWorkerJobParams struct {
@@ -1123,7 +1127,11 @@ func (q *Queries) ListPendingOverlayWorkerJobs(ctx context.Context) ([]ListPendi
 const listPendingWorkerOutcomeIDs = `-- name: ListPendingWorkerOutcomeIDs :many
 SELECT id FROM worker_jobs
 WHERE (
-    status IN ('complete', 'failed', 'canceled') OR
+    status IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    ) OR
     (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
 )
   AND NOT EXISTS (
@@ -2142,7 +2150,11 @@ func (q *Queries) RenewWorkerJobMergeClaim(ctx context.Context, arg RenewWorkerJ
 
 const requestWorkerCancellation = `-- name: RequestWorkerCancellation :execrows
 UPDATE worker_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, ?1)
-WHERE id = ?2 AND status IN ('pending', 'running', 'waiting', 'held')
+WHERE id = ?2 AND status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
 `
 
 type RequestWorkerCancellationParams struct {

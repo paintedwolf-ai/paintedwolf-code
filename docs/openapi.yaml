@@ -28203,9 +28203,7 @@ components:
         - shelved
     WorkerMergeStatus:
       type: string
-      description: |
-        Lifecycle of a write overlay. Every transition is an explicit event
-        the coordinator can observe — there is no silent "skipped" state.
+      description: Lifecycle of a write overlay. Every transition is an explicit event the coordinator can observe; there is no silent skipped state.
       enum:
         - pending
         - applying
@@ -40656,6 +40654,15 @@ components:
         commit_available:
           type: boolean
           description: False when the project root is not a git checkout
+    SourceVersionState:
+      type: string
+      description: What a retained file state holds. A link state is a symbolic link; its content is the link target.
+      enum:
+        - content
+        - directory
+        - link
+        - absent
+        - unresolved
     SourceFileVersion:
       x-go-generate: true
       type: object
@@ -40724,12 +40731,7 @@ components:
         path:
           type: string
         state:
-          type: string
-          enum:
-            - content
-            - directory
-            - absent
-            - unresolved
+          $ref: '#/components/schemas/SourceVersionState'
         content_sha256:
           x-go-name: ContentSha256
           type: string

@@ -10786,8 +10786,7 @@ export interface components {
          */
         WorkerResultDisposition: "unaccounted" | "accounted" | "open" | "landed" | "rejected" | "shelved";
         /**
-         * @description Lifecycle of a write overlay. Every transition is an explicit event
-         *     the coordinator can observe — there is no silent "skipped" state.
+         * @description Lifecycle of a write overlay. Every transition is an explicit event the coordinator can observe; there is no silent skipped state.
          * @enum {string}
          */
         WorkerMergeStatus: "pending" | "applying" | "merged" | "rebasing" | "orphaned" | "rejected" | "aborted";
@@ -15976,6 +15975,11 @@ export interface components {
             commit_available: boolean;
         };
         /**
+         * @description What a retained file state holds. A link state is a symbolic link; its content is the link target.
+         * @enum {string}
+         */
+        SourceVersionState: "content" | "directory" | "link" | "absent" | "unresolved";
+        /**
          * @description One retained state of a logical file. States a recorded effect produced
          *     carry operation_id, effect_id, op, origin, and cause; states the ledger
          *     kept without a causing action — a tracked baseline, a preserved
@@ -16007,8 +16011,7 @@ export interface components {
             /** Format: uuid */
             root_id: string;
             path: string;
-            /** @enum {string} */
-            state: "content" | "directory" | "absent" | "unresolved";
+            state: components["schemas"]["SourceVersionState"];
             content_sha256?: string;
             /** Format: int64 */
             size_bytes: number;
@@ -34356,6 +34359,7 @@ export type SourceCommandWindowState = components["schemas"]["SourceCommandWindo
 export type SourceWindowFolderCoverage = components["schemas"]["SourceWindowFolderCoverage"];
 export type SourceCommandWindow = components["schemas"]["SourceCommandWindow"];
 export type SourceWalkResponse = components["schemas"]["SourceWalkResponse"];
+export type SourceVersionState = components["schemas"]["SourceVersionState"];
 export type SourceFileVersion = components["schemas"]["SourceFileVersion"];
 export type SourceFileCommit = components["schemas"]["SourceFileCommit"];
 export type SourceGitHistoryState = components["schemas"]["SourceGitHistoryState"];

@@ -8122,7 +8122,7 @@ type SourceFileVersion struct {
 	EffectID             *string             `json:"effect_id,omitempty"`
 	RootID               string              `json:"root_id"`
 	Path                 string              `json:"path"`
-	State                string              `json:"state"`
+	State                SourceVersionState  `json:"state"`
 	ContentSha256        string              `json:"content_sha256,omitempty"`
 	SizeBytes            int64               `json:"size_bytes"`
 	CaptureState         string              `json:"capture_state"`
