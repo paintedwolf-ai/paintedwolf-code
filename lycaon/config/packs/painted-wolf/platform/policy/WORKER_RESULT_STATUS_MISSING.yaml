@@ -1,0 +1,17 @@
+spec_version: "1.0"
+id: WORKER_RESULT_STATUS_MISSING
+kind: hint
+# This document defines the code's copy and properties. The worker queue raises
+# it by ID (worker.WorkerResultStatusMissingCode) when a result names no
+# WorkerSummaryStatus value; the parent card looks the copy up from the policy
+# registry. The reader is the dispatching coordinator, whose tools the fix names.
+x-paintedwolf-audience:
+  - coordinator
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:worker_summary
+message: 'Worker result declared no status'
+what: 'The worker round ended with a result that declared no status the host recognizes.'
+cause: 'The result reached the host without a settlement status, so it could not show whether the work finished.'
+why: 'The host does not infer a status from the result text, so the round is recorded as failed. What the worker changed is kept with its job.'
+fix: 'Inspect its result and retained observations, and preview what it changed. Resume the worker on its child session and ask for the report; start new work only for a specific unmet requirement.'
+instead: 'State that the round settled without a status. Do not present it as complete or rerun completed work merely to obtain a report.'
