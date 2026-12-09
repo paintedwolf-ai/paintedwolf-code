@@ -997,7 +997,7 @@ func sessionPrepareInvokeSessionCommand(ctx context.Context, s *conformanceSweep
 	}
 	for _, command := range frame.View.Contributions.Commands() {
 		resolved, ok := frame.View.Contributions.ResolveCommand(command)
-		if !ok || resolved.Action.Kind != api.ContributionActionEditorAction || !strings.HasSuffix(command.ID, ":editor-verb-summarize") {
+		if !ok || resolved.Action.Kind != wire.ContributionActionEditorAction || !strings.HasSuffix(command.ID, ":editor-verb-summarize") {
 			continue
 		}
 		return sessionJSON(map[string]string{"id": s.fixture.session.ID, "command_id": command.ID}, map[string]any{
