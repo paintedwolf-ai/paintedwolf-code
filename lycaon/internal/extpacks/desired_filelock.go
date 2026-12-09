@@ -1,6 +1,7 @@
 package extpacks
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/filelock"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const extensionPathLockTimeout = 5 * time.Second
@@ -58,6 +60,7 @@ func lockExtensionPathAcrossProcesses(target string) (func(), error) {
 			_ = f.Close()
 			return nil, fmt.Errorf("extension lock: %s is held by another process; retry", filepath.Base(target))
 		}
+		workcount.Polled(context.Background(), "extpacks.lockExtensionPathAcrossProcesses")
 		time.Sleep(5 * time.Millisecond)
 	}
 }

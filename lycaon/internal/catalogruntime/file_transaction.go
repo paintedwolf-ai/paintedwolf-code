@@ -250,7 +250,7 @@ func acquireCatalogFileLock(ctx context.Context, lockRoot, target string) (func(
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("catalogruntime.acquireCatalogFileLock", 10*time.Millisecond)
+	tick := workcount.StartPoll(ctx, "catalogruntime.acquireCatalogFileLock", 10*time.Millisecond)
 	defer tick.Stop()
 	for {
 		held, lockErr := filelock.TryExclusive(file)

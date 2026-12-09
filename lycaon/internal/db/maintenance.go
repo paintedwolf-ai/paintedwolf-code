@@ -101,7 +101,7 @@ func AdmitMaintenance(ctx context.Context, database Handle) error {
 func waitForMaintenanceTurn(ctx context.Context, store *Store) error {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("db.waitForMaintenanceTurn", 100*time.Millisecond)
+	tick := workcount.StartPoll(ctx, "db.waitForMaintenanceTurn", 100*time.Millisecond)
 	defer tick.Stop()
 	writes := store.writeCount.Load()
 	busyTurns := 0

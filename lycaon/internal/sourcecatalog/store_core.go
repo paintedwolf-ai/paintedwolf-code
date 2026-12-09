@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // Cache files are keyed by layout version, schema, and root identity.
@@ -279,7 +280,7 @@ func (s *storeCore) readTx(ctx context.Context, status TreeStatus) (*sql.DB, *sq
 // Wait limits the caller's wait without canceling the shared build.
 func openStore(ctx context.Context, s projectionStore, wait time.Duration, broker *backgroundwork.Broker) (TreeStatus, error) {
 	core := s.core()
-	core.mu.Lock()
+	workcount.LockCounted(ctx, &core.mu)
 	if core.retired {
 		core.mu.Unlock()
 		return TreeStatus{}, pagedview.ErrExpired
@@ -310,7 +311,8 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 	}
 	done, readable, building := core.done, core.readable, core.building
 	core.mu.Unlock()
-	if building && wait > 0 {
+	if building && wait > 0 && !closed(done) && !closed(readable) {
+		workcount.Waited(ctx, workcount.WaitCatalogReadiness)
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		// A nil readable channel leaves only reconciliation completion and timeout active.
@@ -334,7 +336,7 @@ func (s *storeCore) startRefresh(ctx context.Context, store projectionStore, bro
 	if s.retired {
 		return
 	}
-	buildCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	buildCtx, cancel := context.WithCancel(workcount.Detached(context.WithoutCancel(ctx)))
 	s.cancel = cancel
 	s.building = true
 	s.settled = false
@@ -596,4 +598,17 @@ func treeChangesBetweenCleaned(eventRoot, indexRoot string, paths []string) ([]s
 // hasParentPrefix reports whether a relative path climbs out of its base.
 func hasParentPrefix(rel string) bool {
 	return strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// closed reports whether ch is closed; a nil channel never is.
+func closed(ch <-chan struct{}) bool {
+	if ch == nil {
+		return false
+	}
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
 }

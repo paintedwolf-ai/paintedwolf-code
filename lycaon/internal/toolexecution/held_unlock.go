@@ -160,7 +160,7 @@ func (e *Secrets) awaitPendingUnlock(ctx context.Context, chatSessionID string) 
 	_, refusalsBefore := e.heldAsks.state(chatSessionID)
 	ticker := time.NewTicker(heldAskPoll)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("toolexecution.Secrets.awaitPendingUnlock", heldAskPoll)
+	tick := workcount.StartPoll(ctx, "toolexecution.Secrets.awaitPendingUnlock", heldAskPoll)
 	defer tick.Stop()
 	for {
 		if _, open := e.vaultUnlocks.Active(chatSessionID); open {

@@ -40,7 +40,7 @@ func WaitForCheckpoint(ctx context.Context, poller checkpointPoller, checkpointI
 	ctx = WaitContext(ctx)
 	ticker := time.NewTicker(checkpointPollInterval)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("hitl.WaitForCheckpoint", checkpointPollInterval)
+	tick := workcount.StartPoll(ctx, "hitl.WaitForCheckpoint", checkpointPollInterval)
 	defer tick.Stop()
 	for {
 		select {

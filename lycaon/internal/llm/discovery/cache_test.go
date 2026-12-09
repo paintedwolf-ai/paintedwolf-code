@@ -61,7 +61,7 @@ func TestDiscoveryInvalidationRejectsInFlightResult(t *testing.T) {
 	var releaseOnce sync.Once
 	unblock := func() { releaseOnce.Do(func() { close(release) }) }
 	t.Cleanup(unblock)
-	old := c.start(t.Context(), "provider\x00generation", func(context.Context) ([]modelinfo.Entry, error) {
+	old, _ := c.start(t.Context(), "provider\x00generation", func(context.Context) ([]modelinfo.Entry, error) {
 		close(started)
 		<-release
 		return []modelinfo.Entry{{ID: "old"}}, nil

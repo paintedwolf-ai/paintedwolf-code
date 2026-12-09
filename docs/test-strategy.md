@@ -983,6 +983,17 @@ declares its fixed statements per wake. At idle the store work equals the
 declared loops' wakes times their declared statements, and nothing else counts.
 Runtime and periodic values in the file are as of the last counted change.
 
+Waits and polls are counted against the operation a caller waits on: the API
+operation ID of a request, `startup` for recovery entries, `prompt_run` for a
+session turn, and `background` otherwise. Shared work a caller starts, such as
+a catalog refresh or a model listing fetch, runs detached from its operation.
+`blocking_waits` counts each time a caller found a lease, lock, catalog build,
+watcher drain or model listing unavailable and blocked; `poll_iterations`
+counts each recheck after a sleep in a loop waiting on a condition. Waits an
+operation makes by design are declared with their bound per run in the
+`declared_waits` gauge. Cases then require no polls during an operation and
+only declared waits, at a fixed count per run.
+
 ### Hosted admission and qualification
 
 A ready pull request runs the `fast` profile; the merge queue runs the

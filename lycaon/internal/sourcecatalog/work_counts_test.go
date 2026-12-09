@@ -2,10 +2,15 @@ package sourcecatalog
 
 import (
 	"context"
+	"maps"
+	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // A first index pass covers the whole tree; a named change is one more pass
@@ -56,4 +61,53 @@ func TestWriteAdmissionCountsWaitedAdmissions(t *testing.T) {
 			t.Fatalf("one contended admission counted %d waited", got)
 		}
 	})
+}
+
+// A read that joins a build still running counts one catalog-readiness wait
+// for its operation, while the build it started waits for its lease outside
+// that operation. A read of the ready index makes no blocking wait.
+func TestIndexReadsCountReadinessWaitsPerOperation(t *testing.T) {
+	c, root := indexFixture(t)
+	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
+	c.Trees.broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{backgroundwork.ResourceMetadata: {Total: 1, PerLane: 1}})
+	release, err := c.Trees.broker.Acquire(t.Context(), backgroundwork.Request{Key: "hold", Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
+	testutil.FailErr(t, "hold the indexing lane", err)
+	const operation = "readiness-wait-test"
+	ctx := workcount.Operation(t.Context(), operation)
+	waits := workcount.For("blocking_waits")
+	operationWaits := func() map[string]int64 {
+		out := map[string]int64{}
+		for key, n := range workcount.Snapshot()["blocking_waits"] {
+			if strings.HasPrefix(key, operation+".") {
+				out[key] = n
+			}
+		}
+		return out
+	}
+
+	reader, _, err := c.Trees.OpenIndex(ctx, "p", root, 10*time.Millisecond)
+	testutil.FailErr(t, "read the cold index", err)
+	if reader != nil {
+		t.Fatal("a cold index was readable while its build was held")
+	}
+	if got := waits.Count(operation + "." + string(workcount.WaitCatalogReadiness)); got != 1 {
+		t.Fatalf("joining a running build counted %d readiness waits, want 1", got)
+	}
+	release()
+	ready := waitIndex(t, c, root)
+	testutil.FailErr(t, "close settled reader", ready.Close())
+	if got := waits.Count(operation + "." + string(workcount.WaitLease)); got != 0 {
+		t.Fatalf("the build's lease wait counted %d times under the reading operation", got)
+	}
+
+	before := operationWaits()
+	reader, _, err = c.Trees.OpenIndex(ctx, "p", root, time.Second)
+	testutil.FailErr(t, "read the ready index", err)
+	if reader == nil {
+		t.Fatal("the ready index was not readable")
+	}
+	testutil.FailErr(t, "close ready reader", reader.Close())
+	if after := operationWaits(); !maps.Equal(before, after) {
+		t.Fatalf("reading a ready index changed the operation's waits from %v to %v", before, after)
+	}
 }
