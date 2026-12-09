@@ -19,12 +19,13 @@ import (
 
 func TestRetainedReleaseArchiveCanStage(t *testing.T) {
 	t.Parallel()
-	// One archive per released schema route; platform rehearsal keeps every release.
+	// One archive per published schema route, and the candidate; platform
+	// rehearsal keeps every release.
 	fixtures := []struct {
 		version string
 		schema  int
 	}{
-		{"1.0.0", 1}, {"1.0.2-rc1", 2}, {"1.0.2", 4}, {"1.0.3-rc2", 5},
+		{"1.0.0", 1}, {"1.0.2-rc1", 2}, {"1.0.2", 4}, {"candidate", db.SchemaVersion},
 	}
 	for _, fixture := range fixtures {
 		t.Run(fixture.version, func(t *testing.T) {
