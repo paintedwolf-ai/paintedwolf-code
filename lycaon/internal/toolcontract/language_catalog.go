@@ -87,8 +87,6 @@ type CommandSpecification struct {
 	PathFrame string `json:"path_frame,omitempty"`
 	// OptionGrammar names a host option grammar replacing the catalog default.
 	OptionGrammar string `json:"option_grammar,omitempty"`
-	// ReadsStdin marks a builtin statement that consumes standard input.
-	ReadsStdin bool `json:"reads_stdin,omitempty"`
 	// ExplicitEnvironment marks an owner that receives only the environment
 	// entries a request names beyond the base environment.
 	ExplicitEnvironment bool             `json:"explicit_environment,omitempty"`
@@ -120,6 +118,9 @@ type OptionForm struct {
 	// SignedCountOperand marks a primary whose next word may be a negative
 	// count operand rather than an option.
 	SignedCountOperand bool `json:"signed_count_operand,omitempty"`
+	// TerminatesOptions marks an interpreter option after which every word
+	// is an operand.
+	TerminatesOptions bool `json:"terminates_options,omitempty"`
 }
 
 // EffectRequirement names a binder-selected mode, never a prose predicate.

@@ -731,7 +731,14 @@
                 "-i"
               ]
             }
-          ]
+          ],
+          "alternative": {
+            "next_action": "preview_query",
+            "drop_options": [
+              "-i"
+            ],
+            "requires_path_targets": true
+          }
         }
       ],
       "platform_capabilities": [

@@ -498,7 +498,15 @@
             "revision",
             "recovery"
           ],
-          "mode": "each-target"
+          "mode": "each-target",
+          "alternative": {
+            "next_action": "list_delete_targets",
+            "command": [
+              "ls",
+              "-ld"
+            ],
+            "operands": "bound"
+          }
         }
       ],
       "platform_capabilities": [
@@ -584,7 +592,15 @@
             "revision",
             "recovery"
           ],
-          "mode": "each-target"
+          "mode": "each-target",
+          "alternative": {
+            "next_action": "list_delete_targets",
+            "command": [
+              "ls",
+              "-ld"
+            ],
+            "operands": "bound"
+          }
         }
       ],
       "platform_capabilities": [
@@ -1381,7 +1397,15 @@
             "review",
             "revision",
             "recovery"
-          ]
+          ],
+          "alternative": {
+            "next_action": "inspect_target",
+            "command": [
+              "cat",
+              "-n"
+            ],
+            "operands": "target_path"
+          }
         }
       ],
       "platform_capabilities": [
@@ -1528,7 +1552,15 @@
             "review",
             "revision",
             "recovery"
-          ]
+          ],
+          "alternative": {
+            "next_action": "inspect_target",
+            "command": [
+              "cat",
+              "-n"
+            ],
+            "operands": "target_path"
+          }
         }
       ],
       "platform_capabilities": [
@@ -1695,7 +1727,11 @@
             "review",
             "revision",
             "recovery"
-          ]
+          ],
+          "alternative": {
+            "next_action": "dry_run_preview",
+            "add_option": "--dry-run"
+          }
         },
         {
           "mode": "dry-run",
@@ -1945,7 +1981,11 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation"
+          "mode": "mutation",
+          "alternative": {
+            "next_action": "dry_run_preview",
+            "add_option": "--dry-run"
+          }
         },
         {
           "requires": [
@@ -2104,7 +2144,15 @@
             "review",
             "revision",
             "recovery"
-          ]
+          ],
+          "alternative": {
+            "next_action": "inspect_target",
+            "command": [
+              "cat",
+              "-n"
+            ],
+            "operands": "target_path"
+          }
         }
       ],
       "platform_capabilities": [

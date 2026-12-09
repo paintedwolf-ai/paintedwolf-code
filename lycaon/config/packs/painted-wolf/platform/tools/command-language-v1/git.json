@@ -5066,7 +5066,11 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation"
+          "mode": "mutation",
+          "alternative": {
+            "next_action": "check_patch",
+            "add_option": "--check"
+          }
         },
         {
           "requires": [
@@ -5438,7 +5442,11 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation"
+          "mode": "mutation",
+          "alternative": {
+            "next_action": "dry_run_preview",
+            "add_option": "--dry-run"
+          }
         },
         {
           "requires": [
@@ -5649,7 +5657,11 @@
             "revision",
             "recovery"
           ],
-          "mode": "mutation"
+          "mode": "mutation",
+          "alternative": {
+            "next_action": "dry_run_preview",
+            "add_option": "--dry-run"
+          }
         },
         {
           "requires": [

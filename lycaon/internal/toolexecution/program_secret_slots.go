@@ -32,9 +32,9 @@ func validateNativeSecretSlotsDetailed(facts toolcontract.OperationFacts, argv *
 
 func describeOutsideSink(facts toolcontract.OperationFacts, argv *commandprogram.ArgvReview, scanned map[string]any, firstPath string) map[string]any {
 	data := map[string]any{}
-	isExternal := facts.Identity == "external" ||
+	isExternal := toolcontract.IsExternalLaunchForm(facts.Identity) ||
 		facts.Contract.Owner == "processes" ||
-		(len(facts.Commands) == 1 && facts.Commands[0].Name == "external")
+		(len(facts.Commands) == 1 && facts.Commands[0].LaunchesExternalProgram())
 	if isExternal {
 		data["secret_refused_external"] = true
 	}
@@ -94,7 +94,7 @@ func classifyOutsideSinkPlace(facts toolcontract.OperationFacts, argv *commandpr
 			return "path", cleanPath
 		}
 	}
-	if facts.Identity == "external" {
+	if toolcontract.IsExternalLaunchForm(facts.Identity) {
 		if cleanPath == "" {
 			cleanPath = "command"
 		}

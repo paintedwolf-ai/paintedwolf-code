@@ -136,7 +136,14 @@
             "revision",
             "recovery"
           ],
-          "mode": "-i"
+          "mode": "-i",
+          "alternative": {
+            "next_action": "preview_stream",
+            "drop_options": [
+              "-i"
+            ],
+            "requires_path_targets": true
+          }
         },
         {
           "requires": [
@@ -404,7 +411,8 @@
       "fixture_ids": [
         "printf-operands-valid",
         "printf-rejection"
-      ]
+      ],
+      "option_grammar": "operands-only"
     },
     {
       "name": "echo",
@@ -513,7 +521,8 @@
         "echo-option-n",
         "echo-option-e",
         "echo-option-E"
-      ]
+      ],
+      "option_grammar": "leading-flags"
     },
     {
       "name": "sort",

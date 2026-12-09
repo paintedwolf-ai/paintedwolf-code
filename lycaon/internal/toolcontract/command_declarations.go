@@ -116,7 +116,7 @@ const (
 	OptionGrammarLeadingFlags   = "leading-flags"
 	OptionGrammarOperandsOnly   = "operands-only"
 	OptionGrammarFlagClusters   = "flag-clusters"
-	OptionGrammarCodeTerminates = "code-terminates"
+	OptionGrammarInterpreter    = "interpreter"
 )
 
 // ValueRole declares how the host treats an option value of a role.
@@ -200,6 +200,31 @@ func (c CommandSpecification) WritingOption(key string) bool {
 	return slices.ContainsFunc(c.Forms, func(f OptionForm) bool { return f.Writes && slices.Contains(f.Spellings, key) })
 }
 
+// GlobalOptionWords counts the leading argv words the form's global options
+// take: a spelling and its value, or a value attached to a short spelling.
+func (c CommandSpecification) GlobalOptionWords(argv []string) int {
+	globals := c.GlobalOptionForms()
+	n := 0
+	for n < len(argv) {
+		consumed := 0
+		for _, form := range globals {
+			for _, spelling := range form.Spellings {
+				switch {
+				case argv[n] == spelling && form.Arity > 0:
+					consumed = 2
+				case argv[n] == spelling || (form.Arity > 0 && len(spelling) == 2 && strings.HasPrefix(argv[n], spelling)):
+					consumed = 1
+				}
+			}
+		}
+		if consumed == 0 {
+			return n
+		}
+		n += consumed
+	}
+	return n
+}
+
 // GlobalOptionForms returns the forms that precede a subcommand.
 func (c CommandSpecification) GlobalOptionForms() []OptionForm {
 	var out []OptionForm
@@ -215,6 +240,10 @@ func (c CommandSpecification) GlobalOptionForms() []OptionForm {
 // applied: a multi-mode command needs either a host selector or exactly one
 // unconditional mode, and every enumerated property takes a declared value.
 func (c CommandSpecification) validateDeclarations() error {
+	keys := map[string]bool{}
+	for _, form := range c.Forms {
+		keys[form.Spellings[0]] = true
+	}
 	if len(c.Effects) > 1 {
 		switch c.ModeSelector {
 		case "":
@@ -233,10 +262,6 @@ func (c CommandSpecification) validateDeclarations() error {
 		}
 	} else if c.ModeSelector != "" || (len(c.Effects) == 1 && len(c.Effects[0].When) > 0) {
 		return fmt.Errorf("command %q declares mode selection with a single mode", c.Name)
-	}
-	keys := map[string]bool{}
-	for _, form := range c.Forms {
-		keys[form.Spellings[0]] = true
 	}
 	var whens [][]ModeCondition
 	for _, effect := range c.Effects {
@@ -270,8 +295,16 @@ func (c CommandSpecification) validateDeclarations() error {
 			if alt.NextAction == "" || !effect.Mutates() {
 				return fmt.Errorf("command %q mode %q declares an alternative without a next action or a mutation to avoid", c.Name, effect.Mode)
 			}
-			if alt.Operands != "" && alt.Operands != AlternativeOperandsBound && alt.Operands != AlternativeOperandsTargetPath {
-				return fmt.Errorf("command %q mode %q declares unknown alternative operands %q", c.Name, effect.Mode, alt.Operands)
+			if (len(alt.Command) > 0) != (alt.Operands == AlternativeOperandsBound || alt.Operands == AlternativeOperandsTargetPath) {
+				return fmt.Errorf("command %q mode %q declares a replacement command without its operands", c.Name, effect.Mode)
+			}
+			for _, key := range alt.DropOptions {
+				if !keys[key] {
+					return fmt.Errorf("command %q alternative drops %q, which is no form's key", c.Name, key)
+				}
+			}
+			if alt.AddOption != "" && !slices.ContainsFunc(c.Forms, func(f OptionForm) bool { return slices.Contains(f.Spellings, alt.AddOption) }) {
+				return fmt.Errorf("command %q alternative adds undeclared option %q", c.Name, alt.AddOption)
 			}
 		}
 	}
@@ -279,8 +312,8 @@ func (c CommandSpecification) validateDeclarations() error {
 		switch child.Source {
 		case ChildFromOperands, ChildAfterAssignments, ChildFromSubcommand:
 		case ChildFromOptionValues:
-			if child.Option == "" {
-				return fmt.Errorf("command %q child option is unnamed", c.Name)
+			if !keys[child.Option] {
+				return fmt.Errorf("command %q child option %q is no form's key", c.Name, child.Option)
 			}
 		default:
 			return fmt.Errorf("command %q declares unknown child source %q", c.Name, child.Source)
@@ -288,7 +321,7 @@ func (c CommandSpecification) validateDeclarations() error {
 	}
 	if !slices.Contains([]string{"", FileCustodyRemove, FileCustodyCopy, FileCustodyMove}, c.Custody) ||
 		!slices.Contains([]string{"", PathFrameReviewed, PathFrameDirect}, c.PathFrame) ||
-		!slices.Contains([]string{"", OptionGrammarLeadingFlags, OptionGrammarOperandsOnly, OptionGrammarFlagClusters, OptionGrammarCodeTerminates}, c.OptionGrammar) {
+		!slices.Contains([]string{"", OptionGrammarLeadingFlags, OptionGrammarOperandsOnly, OptionGrammarFlagClusters, OptionGrammarInterpreter}, c.OptionGrammar) {
 		return fmt.Errorf("command %q declares an unknown custody, path frame or option grammar", c.Name)
 	}
 	return nil
@@ -298,7 +331,16 @@ func (c CommandSpecification) validateDeclarations() error {
 // each declared value role is one some option form takes.
 func (c LanguageCatalog) ValidateDeclarations() error {
 	used := map[string]bool{}
+	names := map[string]bool{}
 	for _, spec := range c.Commands {
+		names[spec.Name] = true
+	}
+	for _, spec := range c.Commands {
+		for _, effect := range spec.Effects {
+			if alt := effect.Alternative; alt != nil && len(alt.Command) > 0 && !names[alt.Command[0]] {
+				return fmt.Errorf("command %q alternative runs uncatalogued %q", spec.Name, alt.Command[0])
+			}
+		}
 		if err := spec.validateDeclarations(); err != nil {
 			return err
 		}

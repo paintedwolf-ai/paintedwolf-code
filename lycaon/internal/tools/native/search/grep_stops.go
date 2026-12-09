@@ -46,7 +46,7 @@ func (r *grepRun) stopInput(label string, budget *textsearch.BudgetError, select
 	r.inv.warn(false, "%s: line %d exceeds the search budget (%s)", label, budget.Line, budget.Resource)
 	r.inv.status = max(r.inv.status, 2)
 	r.stops = append(r.stops, tools.GrepStoppedFile{
-		Path: label, Line: budget.Line, RecordBytes: budget.RecordBytes, Resource: budget.Resource, LinesEmitted: emitted,
+		Path: label, Line: budget.Line, RecordBytes: budget.RecordBytes, Resource: budget.Resource, Memory: r.inv.owners.memoryStop(budget.Resource), LinesEmitted: emitted,
 	})
 	r.searched++
 	if selected > 0 {

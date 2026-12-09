@@ -1861,7 +1861,13 @@
                 "-delete"
               ]
             }
-          ]
+          ],
+          "alternative": {
+            "next_action": "list_delete_targets",
+            "drop_options": [
+              "-delete"
+            ]
+          }
         },
         {
           "requires": [

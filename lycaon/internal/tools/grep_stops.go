@@ -9,6 +9,8 @@ type GrepStoppedFile struct {
 	Line         int
 	RecordBytes  int64
 	Resource     string
+	// Memory marks a stop on the working memory account.
+	Memory       bool
 	LinesEmitted int
 }
 

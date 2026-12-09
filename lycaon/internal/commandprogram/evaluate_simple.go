@@ -12,20 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// EvaluatorBuiltin reports names the evaluator runs itself, before any
-// dispatch: control, status, test, variable and source built-ins.
-func EvaluatorBuiltin(name string) bool {
-	switch name {
-	case "true", "false", ":", "test", "[", "unset", "set", "source", "export", "read", "eval", "ulimit":
-		return true
-	}
-	return controlBuiltins[name]
-}
-
-// controlBuiltins change evaluator state rather than invoking an owner. They are
-// reserved: a function cannot shadow them.
-var controlBuiltins = map[string]bool{"exit": true, "return": true, "break": true, "continue": true}
-
 type catalogCommandEntry struct {
 	spec  toolcontract.CommandSpecification
 	names []string
@@ -233,7 +219,7 @@ func checkUnsetExternalCredentialSlots(f *frame, s commandsurface.Statement, fie
 		return nil
 	}
 	args := fields[1:]
-	if len(fields) >= 2 && fields[0].Value == "external" && fields[1].Value == "--" {
+	if len(fields) >= 2 && toolcontract.IsExternalLaunchForm(fields[0].Value) && fields[1].Value == "--" {
 		args = fields[2:]
 		if len(args) > 0 {
 			args = args[1:]
@@ -334,7 +320,8 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	if err != nil {
 		return err
 	}
-	operation := "external"
+	operation := toolcontract.ExternalLaunchForm()
+	launches := !native || spec.LaunchesExternalProgram()
 	if native {
 		operation = spec.Name
 	}
@@ -342,13 +329,13 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	var bindErr error
 	if native {
 		bound, bindErr = f.e.ports.Binder.Bind(spec, fields)
-		if bindErr == nil && spec.Name != "external" {
+		if bindErr == nil && !launches {
 			if unsetErr := checkUnsetNativeCredentialSlots(f, s, bound, assigns); unsetErr != nil {
 				return unsetErr
 			}
 		}
 	}
-	if !native || spec.Name == "external" {
+	if launches {
 		if unsetErr := checkUnsetExternalCredentialSlots(f, s, fields, assigns); unsetErr != nil {
 			return unsetErr
 		}
@@ -389,7 +376,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: f.io,
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}}
 	var result toolcontract.ProducerResult
-	if native && spec.Name != "external" && gap == nil {
+	if !launches && gap == nil {
 		result, err = f.state.dispatch.Invoke(ctx, request, f.io.streams)
 		if syncErr := f.syncDirectory(ctx, spec.Name == "cd" && err == nil && result.Status == 0); syncErr != nil {
 			child.settle(ctx, result, errors.Join(err, syncErr))
@@ -666,7 +653,7 @@ func (f *frame) nativeGap(ctx context.Context, spec toolcontract.CommandSpecific
 	}
 	defer releaseEnvironment()
 	gap := &toolcontract.NativeGap{Command: spec.Name, Code: argv.Code, Form: argv.Word}
-	if !gaps.GapLaunchable(OperationRequest{OperationID: "external", Argv: fields, Environment: environment, Gap: gap, StreamPreparation: f.io}) {
+	if !gaps.GapLaunchable(OperationRequest{OperationID: toolcontract.ExternalLaunchForm(), Argv: fields, Environment: environment, Gap: gap, StreamPreparation: f.io}) {
 		return nil
 	}
 	return gap

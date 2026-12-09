@@ -243,7 +243,7 @@ func (g *frame) stage(ctx context.Context, s commandsurface.Statement) stageResu
 	out := stageResult{err: err, redirects: redirects}
 	_, stopped := g.state.latch.Stop()
 	if last := g.state.last; last != nil && (stopped || last.Result.Status == g.state.control.Status()) {
-		out.executionID, out.result, out.cause, out.external = last.Identity.ExecutionID, last.Result, last.Diagnostic, last.Command == "external"
+		out.executionID, out.result, out.cause, out.external = last.Identity.ExecutionID, last.Result, last.Diagnostic, toolcontract.IsExternalLaunchForm(last.Command)
 		return out
 	}
 	out.executionID = uuid.NewString()
