@@ -83,7 +83,9 @@ def resolved(turn, checkpoint, option):
     return True
 
 
-def approve_gui_host_once(turn, arguments):
+def approve_gui_host_once(turn, arguments, validate=None):
+    if validate is not None:
+        validate(turn, arguments)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         candidate = pending(turn, arguments)
@@ -104,6 +106,8 @@ def approve_gui_host_once(turn, arguments):
             button = ui.find(ui.api.ROLE_MENU_ITEM, label)
         if pending(turn, arguments) != candidate:
             raise ValueError('host execution approval changed before its visible one-shot decision')
+        if validate is not None:
+            validate(turn, arguments)
         action = button.queryAction()
         if action.nActions != 1 or action.doAction(0) is not True:
             raise ValueError('host execution one-shot button refused its action')
