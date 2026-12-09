@@ -13,6 +13,8 @@ import (
 	"unicode"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/wireschema"
 )
 
 func mappingValue(node *yaml.Node, key string) *yaml.Node {
@@ -242,11 +244,8 @@ type dtoCollection struct {
 }
 
 func requiredCollection(schema *yaml.Node, fieldName, goType string) (*dtoCollection, error) {
-	if scalarValue(schema, "$ref") != "" {
-		return nil, nil
-	}
-	kind, nullable, err := schemaKind(schema)
-	if err != nil || nullable || (kind != "array" && kind != "object") || mappingValue(schema, "properties") != nil {
+	kind, err := wireschema.Collection(schema)
+	if err != nil || kind == "" {
 		return nil, err
 	}
 	if !strings.HasPrefix(goType, "[]") && !strings.HasPrefix(goType, "map[") {
@@ -313,7 +312,7 @@ func (n dtoTypeNames) goSchemaType(schema *yaml.Node) (string, error) {
 		}
 		return override, nil
 	}
-	kind, nullable, err := schemaKind(schema)
+	kind, nullable, err := wireschema.Kind(schema)
 	if err != nil {
 		return "", err
 	}
@@ -381,23 +380,4 @@ func (n dtoTypeNames) goSchemaValueType(schema *yaml.Node, kind string) (string,
 		}
 	}
 	return "", fmt.Errorf("unsupported schema type %q", kind)
-}
-
-// schemaKind reads a schema's one non-null type and whether it admits null.
-func schemaKind(schema *yaml.Node) (kind string, nullable bool, err error) {
-	node := mappingValue(schema, "type")
-	if node == nil || node.Kind != yaml.SequenceNode {
-		return scalarValue(schema, "type"), false, nil
-	}
-	for _, t := range node.Content {
-		switch {
-		case t.Value == "null":
-			nullable = true
-		case kind != "":
-			return "", false, fmt.Errorf("multiple non-null types need an explicit Go representation")
-		default:
-			kind = t.Value
-		}
-	}
-	return kind, nullable, nil
 }
