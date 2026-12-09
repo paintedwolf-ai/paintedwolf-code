@@ -657,7 +657,6 @@ export function SessionTranscript(props: Props) {
                                       messages={props.messages}
                                       messageById={messageById}
                                       reviewTurns={reviewTurns}
-                                      layout="chat"
                                       visibleTurnActive={
                                         props.visibleTurnActive ?? false
                                       }

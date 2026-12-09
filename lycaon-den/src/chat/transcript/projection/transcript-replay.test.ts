@@ -71,7 +71,7 @@ function toolItemByKey(
 ): Extract<TranscriptItem, { kind: "tool" }> | undefined {
   for (const item of items) {
     if (item.kind === "tool" && item.key === key) return item;
-    if (item.kind === "activity_span" || item.kind === "activity_group") {
+    if (item.kind === "activity_group") {
       for (const entry of item.entries) {
         if (entry.kind === "tool" && entry.part.id === key) {
           return { kind: "tool", key, part: entry.part };
@@ -90,7 +90,7 @@ function toolItemsByName(
     if (item.kind === "tool") {
       return item.part.tool === tool ? [item] : [];
     }
-    if (item.kind !== "activity_span" && item.kind !== "activity_group") return [];
+    if (item.kind !== "activity_group") return [];
     return item.entries.flatMap((entry) =>
       entry.kind === "tool" && entry.part.tool === tool
         ? [{ kind: "tool" as const, key: entry.part.id, part: entry.part }]

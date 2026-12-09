@@ -106,10 +106,8 @@ export function transcriptRowEstimatedHeight(
   item: Pick<TranscriptItem, "kind"> & { sectionOrder?: readonly unknown[] },
 ): number {
   switch (item.kind) {
-    case "worker_file_edit":
-    case "file_edit": return 120;
+    case "worker_file_edit": return 120;
     case "activity_group": return collapsedActivityGroupHeightPx(item.sectionOrder?.length ?? 1);
-    case "activity_span": return 64;
     case "blueprint_card": return 160;
     case "workflow_feedback":
     case "workflow_explain":

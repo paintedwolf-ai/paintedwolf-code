@@ -150,9 +150,6 @@ export function visibleTranscriptToolTarget(
 /** Tool calls whose primary activity or approval row lives in this transcript item. */
 export function transcriptItemActionToolCallIds(item: TranscriptItem): string | undefined {
   if (item.kind === "tool") return item.part.toolCallId;
-  if (item.kind === "activity_span") {
-    return activitySpanToolParts(item.entries).map((part) => part.toolCallId).join(" ");
-  }
   if (item.kind === "activity_group") {
     const ids = new Set<string>();
     for (const part of activitySpanToolParts(item.entries)) {

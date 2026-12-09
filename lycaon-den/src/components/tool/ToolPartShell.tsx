@@ -17,7 +17,6 @@ import {
 import { transcriptDisclosureKey } from "../../chat/transcript/presentation/transcript-disclosure-key.ts";
 import { prepareBackgroundProcessOutput, subscribeBackgroundProcessStore } from "../../chat/tool/background-process-store.ts";
 import { useActivitySpanAccordion } from "../../chat/tool/activity-span-accordion.ts";
-import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
 import type {
   ToolPartStatus,
   ToolPartView,
@@ -40,7 +39,6 @@ import { BriefingEvidenceLink } from "../../briefing/BriefingSummary.tsx";
 
 type Props = {
   part: ToolPartView;
-  layout: TranscriptLayout;
   sessionId?: string;
   projectId?: string;
   client?: LycaonClient | null;
@@ -235,7 +233,6 @@ export function ToolPartShell(props: Props) {
       data-invocation-owner={props.part.invocation?.owner}
       data-invocation-lifecycle={props.part.invocation?.lifecycle}
       data-invocation-status={props.part.invocation?.status}
-      data-layout={props.layout}
       data-status={displayStatus(summary().status)}
       data-accordion-row={accordion ? "" : undefined}
     >

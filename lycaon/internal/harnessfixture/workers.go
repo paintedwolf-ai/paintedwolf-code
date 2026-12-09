@@ -377,8 +377,8 @@ func (w *Workers) answeredOption(ctx context.Context, childID string) (string, b
 		return "", false, err
 	}
 	for i := len(messages) - 1; i >= 0; i-- {
-		if option, _, ok := worker.DecisionAnswerFromMessage(messages[i]); ok {
-			return option, true, nil
+		if answer, ok := worker.DecisionAnswerFromMessage(messages[i]); ok {
+			return answer.Answer, true, nil
 		}
 	}
 	return "", false, nil

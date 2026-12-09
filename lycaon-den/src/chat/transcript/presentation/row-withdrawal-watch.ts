@@ -42,12 +42,6 @@ export function visibleRowContinuity(
       }
       continue;
     }
-    if (item.kind === "activity_span") {
-      for (const entry of item.entries) {
-        rows.set(continuityKeyOfItem(entry), entry.kind);
-      }
-      continue;
-    }
     rows.set(continuityKeyOfItem(item), item.kind);
   }
   return rows;

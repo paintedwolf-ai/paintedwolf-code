@@ -2,7 +2,6 @@ import { createMemo, createSignal, onCleanup } from "solid-js";
 import type { ActivityEvent, Message } from "../../api/types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
-import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import { partAction, pendingAction } from "../../chat/action/part-action.ts";
 import { commandActivityPart } from "../../chat/tool/command-activity-facts.ts";
@@ -19,7 +18,6 @@ import { useActivityBriefingSlots } from "../../chat/tool/activity-briefing.tsx"
 
 type Props = {
   part: ToolPartView;
-  layout: TranscriptLayout;
   sessionId?: string;
   projectId?: string;
   client?: LycaonClient | null;
@@ -69,7 +67,7 @@ export function ToolPartCard(props: Props) {
     };
   });
   return (
-    <ActionCard part={part()} action={action()} liveOutcome={waitOutcome()} layout={props.layout} sessionId={props.sessionId}
+    <ActionCard part={part()} action={action()} liveOutcome={waitOutcome()} sessionId={props.sessionId}
       projectId={props.projectId} client={props.client} rootRefs={props.rootRefs} slots={slots} />
   );
 }

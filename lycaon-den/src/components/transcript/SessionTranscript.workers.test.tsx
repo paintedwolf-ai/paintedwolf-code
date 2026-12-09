@@ -205,7 +205,6 @@ describe("SessionTranscript workers and synthesis", () => {
     expect(container.querySelector('[data-testid="action-card"]')).toBeTruthy();
 
     const kinds = messagesToTranscriptItems(messages, {
-      layout: "chat",
     }).map((item) => item.kind);
     expect(kinds.indexOf("tool")).toBeGreaterThan(-1);
     expect(kinds.indexOf("assistant")).toBeGreaterThan(kinds.indexOf("tool"));

@@ -119,6 +119,28 @@ func renderTS(cfg Config) []byte {
 	}
 	b.WriteString("};\n\n")
 
+	b.WriteString("/** How a coordination tool's call reads in the chat: a note or a question. */\n")
+	b.WriteString("export type ToolChatItem =")
+	for i, item := range ChatItemValues() {
+		if i > 0 {
+			b.WriteString(" |")
+		}
+		b.WriteString(" ")
+		b.WriteString(strconv.Quote(string(item)))
+	}
+	b.WriteString(";\n\n")
+	b.WriteString("/** Chat item each coordination tool declares; other tools declare none. */\n")
+	b.WriteString("export const TOOL_CHAT_ITEMS: Readonly<Record<string, ToolChatItem>> = {\n")
+	chatItems := cfg.ChatItems()
+	for _, name := range sortedKeys(chatItems) {
+		b.WriteString("  ")
+		b.WriteString(tsKey(name))
+		b.WriteString(": ")
+		b.WriteString(strconv.Quote(string(chatItems[name])))
+		b.WriteString(",\n")
+	}
+	b.WriteString("};\n\n")
+
 	b.WriteString("/** Action card name each tool declares. */\n")
 	b.WriteString("export const TOOL_ACTION_LABELS: Readonly<Record<string, string>> = {\n")
 	actionLabels := cfg.Labels()

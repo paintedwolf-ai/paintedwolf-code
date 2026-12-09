@@ -450,7 +450,6 @@ describe("SW10 watches, proposals, transcript controls, and Activity", () => {
       <ActionCard
         part={cmdPart}
         action={descriptor}
-        layout="chat"
         sessionId={SESS_ID}
         projectId={PROJ_ID}
         client={client}

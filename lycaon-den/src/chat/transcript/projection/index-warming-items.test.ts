@@ -37,7 +37,6 @@ describe("index_warming transcript visibility", () => {
     expect(
       createTranscriptDisplayProjector()([warmingMessage], undefined, {
         verboseMode: false,
-        layout: "worker",
       })[0]!,
     ).toEqual([]);
   });

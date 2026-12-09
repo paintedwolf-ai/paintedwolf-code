@@ -43,6 +43,13 @@ const (
 	MessageKindHostSecretRedactionNotice MessageKind = "host_secret_redaction_notice"
 	// MessageKindUserContinuation keeps mid-turn direction in the visible turn.
 	MessageKindUserContinuation MessageKind = "user_continuation"
+	// MessageKindWorkerAssignment tags a coordinator's brief or instruction
+	// applied to a worker round.
+	MessageKindWorkerAssignment MessageKind = "worker_assignment"
+	// MessageKindWorkerDecisionAnswer tags the answer to a worker's
+	// request_decision; workflow_feedback carries the question, the answer and who
+	// gave it.
+	MessageKindWorkerDecisionAnswer MessageKind = "worker_decision_answer"
 )
 
 var allMessageKindValues = []MessageKind{
@@ -64,9 +71,41 @@ var allMessageKindValues = []MessageKind{
 	MessageKindHostLoopWake,
 	MessageKindHostSecretRedactionNotice,
 	MessageKindUserContinuation,
+	MessageKindWorkerAssignment,
+	MessageKindWorkerDecisionAnswer,
 }
 
 // AllMessageKindValues returns every MessageKind in vocab order.
 func AllMessageKindValues() []MessageKind {
 	return append([]MessageKind(nil), allMessageKindValues...)
+}
+
+// messageKindExcludedFromModelHistory holds each kind's declared model_history.
+var messageKindExcludedFromModelHistory = map[MessageKind]bool{
+	MessageKindWorkflowBoundary:          true,
+	MessageKindProgressComplete:          true,
+	MessageKindProgressUpdate:            true,
+	MessageKindWorkflowFeedback:          true,
+	MessageKindWorkflowExplain:           true,
+	MessageKindDraft:                     false,
+	MessageKindIndexWarming:              true,
+	MessageKindSuperseded:                true,
+	MessageKindBlueprint:                 true,
+	MessageKindAgentNote:                 false,
+	MessageKindCompletionReport:          false,
+	MessageKindIterationCapCloseout:      false,
+	MessageKindHostKick:                  false,
+	MessageKindCoordinatorGuidance:       false,
+	MessageKindHostNudge:                 false,
+	MessageKindHostLoopWake:              false,
+	MessageKindHostSecretRedactionNotice: false,
+	MessageKindUserContinuation:          false,
+	MessageKindWorkerAssignment:          false,
+	MessageKindWorkerDecisionAnswer:      false,
+}
+
+// ExcludedFromModelHistory reports whether rows of kind k stay out of model
+// history. A row without a kind enters it.
+func (k MessageKind) ExcludedFromModelHistory() bool {
+	return messageKindExcludedFromModelHistory[k]
 }

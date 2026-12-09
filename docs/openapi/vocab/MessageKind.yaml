@@ -1,35 +1,61 @@
 name: MessageKind
 go_const_prefix: MessageKind
+# model_history says whether rows of a kind enter the model's history. Rows
+# without a kind enter it; every kind declares its own.
 values:
   - id: workflow_boundary
+    model_history: excluded
   - id: progress_complete
+    model_history: excluded
   - id: progress_update
+    model_history: excluded
   - id: workflow_feedback
+    model_history: excluded
   - id: workflow_explain
     comment: "tags the host's note for a phase it holds."
+    model_history: excluded
   - id: draft
     comment: "tags coordinator orchestration prose, rendered apart from the answer."
+    model_history: included
   - id: index_warming
     comment: "tags a host-initiated warming row."
+    model_history: excluded
   - id: superseded
     comment: "tags a replaced worker completion report."
+    model_history: excluded
   - id: blueprint
     comment: "tags a blueprint proposal card."
+    model_history: excluded
   - id: agent_note
     comment: "tags a user-visible grounded note."
+    model_history: included
   - id: completion_report
     comment: "tags an accepted grounded report."
+    model_history: included
   - id: iteration_cap_closeout
     comment: "tags an exhausted tool-loop budget."
+    model_history: included
   - id: host_kick
     comment: "tags a rendered coordinator kick. HostSignalID identifies the catalog anchor that produced the text."
+    model_history: included
   - id: coordinator_guidance
     comment: "tags a structured guidance retry. HostSignalID carries the registered guidance Code."
+    model_history: included
   - id: host_nudge
     comment: "tags host-authored steering without a catalog anchor."
+    model_history: included
   - id: host_loop_wake
     comment: "tags the exact host loop re-entry row."
+    model_history: included
   - id: host_secret_redaction_notice
     comment: "tags the transient model instruction projected from durable host-secret-redaction provenance."
+    model_history: included
   - id: user_continuation
     comment: "keeps mid-turn direction in the visible turn."
+    model_history: included
+  - id: worker_assignment
+    comment: "tags a coordinator's brief or instruction applied to a worker round."
+    model_history: included
+  - id: worker_decision_answer
+    comment: "tags the answer to a worker's request_decision; workflow_feedback carries the question, the answer and who gave it."
+    model_history: included

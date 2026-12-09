@@ -98,6 +98,11 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 		outputs = append(outputs, outputFile{path: path, body: renderErrorRecoveryTS(e), hint: "Den API error recovery"})
 	}
 
+	if e, ok := findEnum(enums, "MessageKind"); ok {
+		path := filepath.Join(absRoot, "lycaon-den", "src", "api", "message-kinds.generated.ts")
+		outputs = append(outputs, outputFile{path: path, body: renderMessageKindsTS(e), hint: "Den MessageKind model history"})
+	}
+
 	if et, ok := findEnum(enums, "EventTopic"); ok {
 		tsPath := filepath.Join(absRoot, "lycaon-den", "src", "api", "event-topics.generated.ts")
 		tsBody, err := renderEventTopicsTS(et)

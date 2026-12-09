@@ -389,30 +389,6 @@ describe("transcript-items", () => {
     expect(items.filter((item) => item.kind === "tool")).toHaveLength(1);
   });
 
-  it("worker layout renders accepted completion prose as assistant markdown, not draft", () => {
-    const items = messagesToTranscriptItems(
-      [
-        {
-          id: "a1",
-          role: "assistant" as const, origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-          kind: "draft" as const,
-          content:
-            '{"leg_status":"complete","brief":"## Summary\\n\\nAll set."}',
-          created_at: "t",
-        },
-      ],
-      { layout: "worker" },
-    );
-    expect(items).toEqual([
-      {
-        kind: "assistant",
-        key: "a1",
-        text: '{"leg_status":"complete","brief":"## Summary\\n\\nAll set."}',
-        grounding: undefined,
-      },
-    ]);
-  });
-
   it("reconciles a stale span assistant row into draft when the message is host-stamped draft", () => {
     const messages = [
       { id: "u1", role: "user" as const, origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "go", created_at: "t" },

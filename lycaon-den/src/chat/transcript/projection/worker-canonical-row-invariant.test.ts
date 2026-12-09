@@ -60,7 +60,7 @@ function taskCards(items: readonly TranscriptItem[]): ToolItem[] {
   return items.flatMap((item) =>
     item.kind === "tool" && item.part.tool === "task"
       ? [item]
-      : item.kind === "activity_span" || item.kind === "activity_group"
+      : item.kind === "activity_group"
       ? item.entries.flatMap((entry) =>
           entry.kind === "tool" && entry.part.tool === "task"
             ? [{ kind: "tool" as const, key: entry.part.id, part: entry.part }]

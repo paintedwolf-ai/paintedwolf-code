@@ -11,7 +11,7 @@ The transcript is a deterministic projection of host session order, transcript p
 Tool calls, worker outcomes, workflows, plans, approvals, drafts, and prose are one causal history. If Den invented rows, or dropped rows because they looked redundant, reconnect and replay could show a different story from the one the model and host acted on.
 
 ```text
-host facts -> deterministic item projection -> activity-group or activity-span presentation
+host facts -> deterministic item projection -> activity-group presentation
 ```
 
 Grouping may change chrome, never whether an event exists. Den does not add speculative rows, deduplicate host rows, or drop a row because the live turn appears to supersede it.
@@ -26,13 +26,13 @@ The projector is a total function of ordered host rows plus current ephemeral li
 items = Project(session entries, transcript payloads, execution projections, runtime statuses, user visibility setting)
 ```
 
-Message kind, role, visibility, and typed result fields choose the item family. The projector may synthesize groups, spans, and file-edit folds whose identity and order derive from their constituents, but never infers run membership, worker identity, or visibility from prose. A row kind Den has no card for renders as an attributed fallback rather than disappearing.
+Message kind, role, visibility, and typed result fields choose the item family. The projector may synthesize activity groups whose identity and order derive from their constituents, but never infers run membership, worker identity, or visibility from prose. A row kind Den has no card for renders as an attributed fallback rather than disappearing.
 
 Evidence, artifacts, and decision gates are references on the rows that name them, so one fact never has two identities. Worker file edits stay apart from the coordinator's folds because they are promotion snapshots, not live-tree writes. Hidden private or verbose content remains a persisted, searchable fact.
 
-### Activity groups and spans
+### Activity groups
 
-In parent chat, coordinator work between two narrative boundaries folds into one activity group; in a worker transcript, consecutive tool-only turns share a span. Sections order by first visibility, so an arriving section never moves the headers above it. Groups never cross a user-intent boundary, keep stable constituent identities, show zero-net-change edits rather than erasing them, and keep each worker's paths separate because they resolve in different workspaces.
+In every transcript, parent chat and worker child session alike, work between two narrative boundaries folds into one activity group. Sections order by first visibility, so an arriving section never moves the headers above it. Groups never cross a user-intent boundary, keep stable constituent identities, show zero-net-change edits rather than erasing them, and keep each worker's paths separate because they resolve in different workspaces. A worker's approvals sit in the Approvals section of their interval, and a tool result carrying an accepted `worker_report` is the round's answer: an assistant item whose text is the report's brief and whose evidence is its grounding.
 
 A group's headline comes from catalog-authored tiers and weights with hysteresis, so a live headline stays stable until other work overtakes it, and zero-weight bookkeeping never renames substantive work.
 

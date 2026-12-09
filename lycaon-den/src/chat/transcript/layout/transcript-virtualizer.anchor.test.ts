@@ -12,14 +12,18 @@ import {
 
 describe("createTranscriptVirtualizer lost anchor resolution", () => {
   const spanItem = (key: string, entryKeys: string[]): TranscriptItem => ({
-    kind: "activity_span",
-    key,
-    label: "reading",
+    kind: "activity_group",
+    key: `activity-group:${key}`,
+    sectionOrder: ["activities"],
+    approvals: [],
+    folds: [],
+    headline: "reading",
     entries: entryKeys.map((entry) => ({
       kind: "index_warming",
       key: entry,
       meta: {} as never,
     })),
+    anchorMessageId: key,
   });
 
   it("carries the virtualizer reading anchor and refines open entry offsets from DOM measurements", async () => {
@@ -55,7 +59,7 @@ describe("createTranscriptVirtualizer lost anchor resolution", () => {
         items,
         scrollElement: () => el,
         resolveLostAnchor,
-        rowSizeHint: (item) => (item.kind === "activity_span" ? 200 : undefined),
+        rowSizeHint: (item) => (item.kind === "activity_group" ? 200 : undefined),
         revealOffset: () => {},
         shiftContent: (delta) => {
           shifts.push(delta);
@@ -74,7 +78,7 @@ describe("createTranscriptVirtualizer lost anchor resolution", () => {
     });
 
     try {
-      expect(virtualizer.getVirtualItemForOffset(10 * 72 + 12)?.key).toBe("call-b");
+      expect(virtualizer.getVirtualItemForOffset(10 * 72 + 12)?.key).toBe("activity-group:call-b");
       // DOM mounts after setOptions with prepended entry height 68px instead of the 42px estimate.
       setItems([
         ...users("x", 2),
@@ -87,7 +91,7 @@ describe("createTranscriptVirtualizer lost anchor resolution", () => {
       expect(shifts).toEqual([]);
       await Promise.resolve();
 
-      expect(virtualizer.getVirtualItemForOffset(virtualizer.scrollOffset!)?.key).toBe("call-a");
+      expect(virtualizer.getVirtualItemForOffset(virtualizer.scrollOffset!)?.key).toBe("activity-group:call-a");
       expect(shifts).toEqual([2 * 72 - 10 * 72 + 68]);
 
       // When the row is not mounted at microtask time, the pending measurement is discarded
@@ -201,7 +205,7 @@ describe("createTranscriptVirtualizer lost anchor resolution", () => {
         unloadedOrds: () => ({ before: unloadedBefore(), after: 0 }),
         resolveLostAnchor: (rowKey) =>
           resolveTranscriptItemAnchor(items(), rowKey, () => true, 42),
-        rowSizeHint: (item) => (item.kind === "activity_span" ? 200 : 72),
+        rowSizeHint: (item) => (item.kind === "activity_group" ? 200 : 72),
         revealOffset: () => {},
         shiftContent: (delta) => {
           shifts.push(delta);
@@ -220,7 +224,7 @@ describe("createTranscriptVirtualizer lost anchor resolution", () => {
     });
 
     try {
-      expect(virtualizer.getVirtualItemForOffset(100)?.key).toBe("call-b");
+      expect(virtualizer.getVirtualItemForOffset(100)?.key).toBe("activity-group:call-b");
       setUnloadedBefore(0);
       setItems([
         user("prepended-0"),
