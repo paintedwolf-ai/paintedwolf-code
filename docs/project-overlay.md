@@ -149,7 +149,7 @@ Active entries apply to project-attributed secret screening and to scanner findi
 
 ### `source-scope.yaml`
 
-A project may say what the host's own observation of its tree admits ([Scan findings § Source scope](scan-findings.md#source-scope)). The file applies only when the project's scan-config surface is trusted, because it changes what security scans see:
+A project may say what the host's own observation of its tree admits ([Source scope](files-live.md#source-scope)). The file applies only when the project's scan-config surface is trusted, because it changes what security scans see:
 
 ```yaml
 version: 1
