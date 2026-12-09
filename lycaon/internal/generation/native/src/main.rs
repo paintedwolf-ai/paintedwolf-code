@@ -147,7 +147,7 @@ fn execute(args: Args) -> nativegen::Result<()> {
         let request =
             serde_json::from_slice(&body).map_err(|e| nativegen::Error::Protocol(e.to_string()))?;
         let artifact = args.artifact_id.as_deref().expect("required by CLI");
-        if artifact.len() != 64 || !artifact.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !nativegen::runner::valid_artifact_id(artifact) {
             return Err(nativegen::Error::Protocol(
                 "invalid artifact identity".into(),
             ));

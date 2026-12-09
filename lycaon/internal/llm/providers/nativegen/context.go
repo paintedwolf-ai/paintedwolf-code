@@ -137,6 +137,11 @@ func (p *Runtime) contextFits(plan resourcePlan) error {
 // Leave room for system activity between the sample and model allocation.
 const liveLoadHeadroomBytes = 1 << 30
 
+// usableBytes is the sampled available memory less the live-load headroom.
+func usableBytes(available uint64) uint64 {
+	return available - min(available, liveLoadHeadroomBytes)
+}
+
 type liveLoadError struct {
 	window          int
 	renderer        bool
@@ -163,7 +168,7 @@ func (p *Runtime) liveLoadBudget() (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	available := memory.AvailableBytes - min(memory.AvailableBytes, liveLoadHeadroomBytes)
+	available := usableBytes(memory.AvailableBytes)
 	switch memory.Pressure {
 	case inference.PressureNormal:
 		return available, nil
