@@ -82,7 +82,7 @@ func SendHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		switch in.Observe {
 		case terminalObserveAck:
 		case terminalObserveDelta:
-			delta, err := readTerminal(bg, tctx, SendToolName, in.ID, 0, 0, defaultTerminalReadBytes, true)
+			delta, err := readTerminal(ctx, bg, tctx, SendToolName, in.ID, 0, 0, defaultTerminalReadBytes, true)
 			if err != nil {
 				return "", err
 			}

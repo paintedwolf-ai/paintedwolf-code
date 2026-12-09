@@ -1,8 +1,8 @@
 package credentialstore
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
