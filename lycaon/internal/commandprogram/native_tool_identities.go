@@ -3,21 +3,22 @@ package commandprogram
 import (
 	"context"
 	"strings"
-	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// ResolvedNativeOperation is one cataloged native operation resolved from a
-// command plan using the same parser, ResolveCommand lookup, and CatalogBinder
-// that ProgramDispatcher uses at run time.
+// ResolvedNativeOperation is one cataloged command resolved from a command
+// plan using the same parser, ResolveCommand lookup, and CatalogBinder that
+// ProgramDispatcher uses at run time. The identity it runs under is the
+// registry's ProgramStage for Command.
 type ResolvedNativeOperation struct {
-	// Tool is the identity the stage runs as; empty means the program entry.
-	Tool    string
 	Command string
-	Args    map[string]any
-	Argv    []string
+	Spec    toolcontract.CommandSpecification
+	// Review is the bound form's review record; its OperationID is the
+	// caller's to set to the stage identity, as the dispatcher does.
+	Review ArgvReview
+	Argv   []string
 }
 
 // NativeResolutionResult is the typed outcome of preflight command resolution.
@@ -25,32 +26,6 @@ type NativeResolutionResult struct {
 	Operations     []ResolvedNativeOperation
 	DynamicCommand bool
 }
-
-type catalogFormIndex struct {
-	byForm map[string]string
-}
-
-var catalogFormTools = sync.OnceValues(func() (catalogFormIndex, error) {
-	catalog, err := toolcontract.ReadOnlyLanguageV1()
-	if err != nil {
-		return catalogFormIndex{}, err
-	}
-	byForm := make(map[string]string, len(catalog.Commands))
-	for _, disposition := range catalog.Tools {
-		tool := strings.TrimSpace(disposition.Tool)
-		if tool == "" {
-			continue
-		}
-		for _, form := range disposition.CommandForms {
-			form = strings.TrimSpace(form)
-			if form == "" {
-				continue
-			}
-			byForm[form] = tool
-		}
-	}
-	return catalogFormIndex{byForm: byForm}, nil
-})
 
 // ResolveNativeOperations resolves every cataloged native operation in
 // commandLine using the same AST traversal, ResolveCommand lookup, and
@@ -62,10 +37,6 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 	commandLine = strings.TrimSpace(commandLine)
 	if commandLine == "" {
 		return NativeResolutionResult{}, nil
-	}
-	idx, err := catalogFormTools()
-	if err != nil {
-		return NativeResolutionResult{}, err
 	}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	if err != nil {
@@ -104,8 +75,6 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 		if resolveErr != nil || !ok || spec.Name == "" {
 			return
 		}
-		// A form with no catalog identity runs as the program entry itself.
-		tool := idx.byForm[spec.Name]
 		if dynamicArg {
 			out.DynamicCommand = true
 		}
@@ -115,11 +84,10 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 		if bindErr != nil {
 			return
 		}
-		args := bound.Review(tool).Arguments()
 		out.Operations = append(out.Operations, ResolvedNativeOperation{
-			Tool:    tool,
 			Command: spec.Name,
-			Args:    args,
+			Spec:    spec,
+			Review:  bound.Review(""),
 			Argv:    fields.Values(),
 		})
 	})

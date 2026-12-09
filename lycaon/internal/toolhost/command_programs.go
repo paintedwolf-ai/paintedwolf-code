@@ -2,6 +2,8 @@ package toolhost
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -101,9 +103,16 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 	if err != nil {
 		return nil, err
 	}
-	gitNative, err := t.gitOperation()
+	gitNative, gitStageTools, err := t.gitOperation()
 	if err != nil {
 		return nil, err
+	}
+	stageTools, err := t.programStageTools(literalOwners, searchOwners, mutationOwners, queryOwners, textOwners, gitStageTools)
+	if err != nil {
+		return nil, err
+	}
+	if t.registry != nil {
+		t.registry.SetProgramStageTools(stageTools)
 	}
 	return func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, memory *toolcontract.ProgramMemory, admission tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 		literalProgram := literalOwners.ForProgram(memory)
@@ -161,7 +170,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			if !textutil.PathUtility(name) {
 				continue
 			}
-			owners.Natives[name] = command.NativeOperation{Tool: name, ClosedForms: name == "sed", SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: stageTools[name], ClosedForms: name == "sed", SelectMode: func(ctx context.Context, argv commandprogram.Fields) (string, bool) {
 				return textOwners.SelectMode(ctx, memory, argv)
 			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				request.Invocation.Scope.Directory = frame.Cwd().DisplayPath
@@ -190,8 +199,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			}}
 		}
 		for _, name := range literalOwners.Commands() {
-			tool, _ := literalOwners.Operation(name)
-			owners.Natives[name] = command.NativeOperation{Tool: tool, ClosedForms: literalOwners.ClosedForms(name), Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+			owners.Natives[name] = command.NativeOperation{Tool: stageTools[name], ClosedForms: literalOwners.ClosedForms(name), Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				prepared, err := literalOwners.Prepare(frame, request)
 				if err != nil {
 					return command.NativePrepared{}, err
@@ -200,8 +208,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			}}
 		}
 		for _, name := range searchOwners.Commands() {
-			tool, _ := searchOwners.Operation(name)
-			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: stageTools[name], SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return searchOwners.SelectMode(argv)
 			}, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				prepared, err := searchOwners.Prepare(frame, dispatch, request)
@@ -212,8 +219,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			}}
 		}
 		for _, name := range mutationOwners.Commands() {
-			tool, _ := mutationOwners.Operation(name)
-			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: stageTools[name], SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return mutationOwners.SelectMode(argv)
 			}, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				prepared, err := mutationOwners.Prepare(mutation.Program{Paths: frame}, request)
@@ -224,8 +230,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			}}
 		}
 		for _, name := range queryOwners.Commands() {
-			tool, _ := queryOwners.Operation(name)
-			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
+			owners.Natives[name] = command.NativeOperation{Tool: stageTools[name], SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return queryOwners.SelectMode(argv)
 			}, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 				//nolint:contextcheck // Query target preparation uses the bound ProgramPaths frame context.
@@ -237,10 +242,11 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			}}
 		}
 		if httpNative.Prepare != nil {
+			httpNative.Tool = stageTools["curl"]
 			owners.Natives["curl"] = httpNative
 		}
 		if gitNative != nil {
-			owners.Natives["git"] = gitNative(mutationOwners)
+			owners.Natives["git"] = gitNative(mutationOwners, stageTools)
 		}
 		return owners, nil
 	}, nil
@@ -249,46 +255,78 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 // gitOperation serves the git umbrella command: each bound form keeps its
 // structured Git tool's identity where one is registered, and otherwise runs
 // as the catalog command's own read execution. Each program binds it to its
-// own staged publication, which git apply shares with patch.
-func (t programOwnerTools) gitOperation() (func(*mutation.Owners) command.NativeOperation, error) {
+// own staged publication, which git apply shares with patch. The returned
+// table names each form's registered tool.
+func (t programOwnerTools) gitOperation() (func(*mutation.Owners, map[string]string) command.NativeOperation, map[string]string, error) {
 	if t.git == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	owners, err := gitcmd.NewOwners(t.git)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	owners.Boundary = t.boundary
 	owners.PrivateGit = t.privateGit
 	owners.Launch = command.BindAgentLaunch
 	owners.StartSSH = t.startSSH
 	owners.SecretAsk, owners.SecretMatcher = t.http.SecretAsk, t.http.SecretMatcher
-	registered := func(tool string) bool {
-		if tool == "" || t.registry == nil {
-			return false
-		}
-		_, ok := t.registry.Operation(tool)
-		return ok
-	}
+	stageTools := map[string]string{}
 	var identities []string
 	for _, name := range owners.Commands() {
-		if tool := owners.Operation(name); registered(tool) {
+		tool := owners.Operation(name)
+		if tool == "" || t.registry == nil {
+			continue
+		}
+		if _, ok := t.registry.Operation(tool); !ok {
+			continue
+		}
+		stageTools[name] = tool
+		if !slices.Contains(identities, tool) {
 			identities = append(identities, tool)
 		}
 	}
-	return func(filesystem *mutation.Owners) command.NativeOperation {
+	return func(filesystem *mutation.Owners, stageTools map[string]string) command.NativeOperation {
 		return command.NativeOperation{Tools: identities, DisallowGap: func(argv commandprogram.Fields) bool { return gitcmd.ValidateGlobalConfig(argv) != nil }, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
 			nested, _ := dispatch.(commandprogram.NestedCommand)
 			prepared, err := owners.PrepareGit(frame, filesystem, nested, request)
 			if err != nil {
 				return command.NativePrepared{}, err
 			}
-			tool := prepared.Operation
-			if !registered(tool) {
-				tool = ""
-			}
 			// Every agent Git form runs under its own confined launch.
-			return command.NativePrepared{Command: prepared.Command, Tool: tool, Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner, LaunchesConfined: true}, nil
+			return command.NativePrepared{Command: prepared.Command, Tool: stageTools[prepared.Command], Mode: prepared.Mode, Review: prepared.Review, Invoke: prepared.InvokeOwner, LaunchesConfined: true}, nil
 		}}
-	}, nil
+	}, stageTools, nil
+}
+
+// programStageTools is the one table of the tool each natively dispatched
+// command is bound to. The registry publishes it to the pre-run review, and
+// every program's natives bind the same entries.
+func (t programOwnerTools) programStageTools(literalOwners *literal.Owners, searchOwners *search.Owners, mutationOwners *mutation.Owners, queryOwners *query.Owners, textOwners *textutil.Owners, gitStageTools map[string]string) (map[string]string, error) {
+	stageTools := map[string]string{}
+	for _, name := range textOwners.Commands() {
+		if textutil.PathUtility(name) {
+			stageTools[name] = name
+		}
+	}
+	for _, name := range literalOwners.Commands() {
+		stageTools[name], _ = literalOwners.Operation(name)
+	}
+	for _, name := range searchOwners.Commands() {
+		stageTools[name], _ = searchOwners.Operation(name)
+	}
+	for _, name := range mutationOwners.Commands() {
+		stageTools[name], _ = mutationOwners.Operation(name)
+	}
+	for _, name := range queryOwners.Commands() {
+		stageTools[name], _ = queryOwners.Operation(name)
+	}
+	httpNative, err := t.httpOperation(mutationOwners)
+	if err != nil {
+		return nil, err
+	}
+	if httpNative.Prepare != nil {
+		stageTools["curl"] = httpNative.Tool
+	}
+	maps.Copy(stageTools, gitStageTools)
+	return stageTools, nil
 }
