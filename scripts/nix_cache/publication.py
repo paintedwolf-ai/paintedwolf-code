@@ -11,7 +11,7 @@ import tempfile
 import uuid
 
 from .adapter import path_info, verify
-from .admission import OBJECT_HEADERS, closure_projection, inventory, validate_request, nar_sha256
+from .admission import OBJECT_HEADERS, UNCACHED, closure_projection, inventory, validate_request, nar_sha256
 
 
 def encoded(value: dict) -> bytes:
@@ -158,7 +158,7 @@ def _publish_objects(cache: Path, checked: dict, backend, operation: str | None)
         # full plan as a retention root before exposing any object from that plan.
         backend.put_bytes(f"publication-plans/{operation}.json",
                           encoded({"schema_version": 1, "request": request, "objects": checked["objects"]}),
-                          "application/json", "no-cache, no-store, must-revalidate")
+                          "application/json", UNCACHED["cache_control"])
         for record in checked["objects"]:
             relative = record["name"]
             previous = backend.read(relative) if record["phase"] != "nar" else None
@@ -171,7 +171,7 @@ def _publish_objects(cache: Path, checked: dict, backend, operation: str | None)
             backend.verify_public(relative, record)
         # A stale/negative public response leaves no new availability receipt. Retries
         # reuse identical objects and only this record advertises the complete closure.
-        backend.put_bytes(name, encoded(receipt), "application/json", "no-cache, no-store, must-revalidate")
+        backend.put_bytes(name, encoded(receipt), "application/json", UNCACHED["cache_control"])
     return receipt
 
 
@@ -184,4 +184,4 @@ def withdraw(request: dict, *, authorize, backend_factory) -> None:
         if raw is None or validate_availability(json.loads(raw))["request"] != request:
             raise ValueError("cache withdrawal requires its exactly selected published release")
         backend.put_bytes(name + ".withdrawn", encoded({"schema_version": 1, "request": request, "withdrawn": True}),
-                          "application/json", "no-cache, no-store, must-revalidate")
+                          "application/json", UNCACHED["cache_control"])
