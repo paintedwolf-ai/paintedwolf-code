@@ -252,7 +252,7 @@ bundled-or-absent rule ([dependencies](dependencies.md)).
 
 Each `codegen:*` target lists its `sources:` and `generates:` in the Taskfile,
 which is the inventory of where a generator reads and writes. Closed identifier
-sets have one write path each ([machine SSOT](architecture.md#machine-ssot)).
+sets have one write path each ([machine SSOT](architecture.md#facts-projections-and-caches)).
 
 ### OpenAPI release review
 

@@ -2,7 +2,7 @@
 
 Den is the desktop client. It owns interaction, navigation, layout and rendering; the engine is the authority for projects, sessions, workflows, tools, approvals, evidence and outcomes. This page states the rules that keep the client from becoming a second source of truth.
 
-**See also:** [Architecture](architecture.md#system-shape) · [Host contract](host-contract.md) · [Project space](project-space.md) · [Den chat items](den-chat-items.md) · [Den notices](den-notices.md) · [Accessibility](accessibility.md) · frontend policy in [`lycaon-den/AGENTS.md`](../lycaon-den/AGENTS.md)
+**See also:** [Architecture](architecture.md#system-shape) · [Host contract](host-contract.md) · [Projects](projects.md) · [Den chat items](den-chat-items.md) · [Den notices](den-notices.md) · [Accessibility](accessibility.md) · frontend policy in [`lycaon-den/AGENTS.md`](../lycaon-den/AGENTS.md)
 
 ## Client authority
 
@@ -44,7 +44,7 @@ Switching chats or projects must never show a stale transcript, open a duplicate
 - **Open before hydrate, unlock before enrich.** A new chat subscribes to project events, unlocks the composer, and admits the first prompt before its bootstrap enrichment runs. Enrichment merges into the live stream rather than restarting it, which would race the first prompt.
 - **One subscription per scope.** Reconnect refreshes the foreground the client already holds; it never decides navigation.
 
-[Project space](project-space.md#active-project-state) owns the rule that no mixed project scope is rendered; [`den-client-state-invariants.ts`](../lycaon-den/src/shell/den-client-state-invariants.ts) audits the branches.
+[Projects](projects.md#project-space-in-den) owns the rule that no mixed project scope is rendered; [`den-client-state-invariants.ts`](../lycaon-den/src/shell/den-client-state-invariants.ts) audits the branches.
 
 ## Workspace model
 
@@ -60,7 +60,7 @@ Each window is one host client for its lifetime. State it holds, such as an edit
 
 A project workspace opens in one publication: sidebar, stage and conversation prepare behind a full-workspace cover and appear together once their required content, or its explicit failure, is renderable. Project status chips are mounted once per project, so a chat switch never remounts them.
 
-A project the engine has not named yet (new project, open folder, clone) raises the cover at the person's commit, before the request that mints it, so Home never repaints between the old workspace and the new one. A launch from Home is the exception: it shows no cover, because the launch conversation is already on screen ([Project space](project-space.md#active-project-state)).
+A project the engine has not named yet (new project, open folder, clone) raises the cover at the person's commit, before the request that mints it, so Home never repaints between the old workspace and the new one. A launch from Home is the exception: it shows no cover, because the launch conversation is already on screen ([Projects](projects.md)).
 
 ### Submitting an idea from Home
 
