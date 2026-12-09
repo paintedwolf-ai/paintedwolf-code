@@ -129,9 +129,11 @@ func layeringRules() []layeringRule {
 			name:      "contribution is a pure leaf — no internal deps",
 			fromGlob:  modulePath + "/internal/contribution",
 			forbidden: modulePath + "/internal/",
-			// Contribution compiles against shared language and theme vocabularies.
+			// Contribution compiles against shared language and theme vocabularies
+			// and the declared platform set, a leaf with no internal imports.
 			allowImports: []string{
 				modulePath + "/internal/filekind",
+				modulePath + "/internal/hostos",
 				modulePath + "/internal/theme",
 			},
 			why: "contribution provides pure parsing/validation and the immutable compiled set; filesystem, resolver, and wire access live in their respective packages",
