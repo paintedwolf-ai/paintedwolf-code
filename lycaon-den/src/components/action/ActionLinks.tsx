@@ -174,6 +174,8 @@ function Opener(props: { opener: ActionOpener; part: ToolPartView; projectId?: s
               entry_kind: entryKind,
               ...(target.fileId ? { file_id: target.fileId } : {}),
               ...(target.workerId ? { worker_id: target.workerId } : {}),
+              ...(target.workspaceKey ? { workspace_key: target.workspaceKey } : {}),
+              ...(target.expectedIncarnation ? { incarnation: target.expectedIncarnation } : {}),
               ...(target.repoId ? { repo_id: target.repoId } : {}),
               ...(target.worktreeId ? { worktree_id: target.worktreeId } : {}),
             };

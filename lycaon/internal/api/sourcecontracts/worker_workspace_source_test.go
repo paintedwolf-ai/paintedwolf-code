@@ -161,6 +161,73 @@ func TestWorkerSourceReadPipelineAndEncodings(t *testing.T) {
 	}
 }
 
+// Every workspace kind lists its own entries: each holds one entry per kind
+// under a shared name whose kind differs in the other workspace, so a listing
+// that crossed workspaces would misclassify it.
+func TestSourceBrowseClassifiesEntriesPerWorkspace(t *testing.T) {
+	srv, p, sess, primary, branchRoot, _, workspaceKey := setupWorkerSourceFixture(t)
+	rootID := p.Roots[0].ID
+	const missing = "missing"
+	kinds := []string{missing}
+	for _, kind := range wire.AllNavigationEntryKindValues() {
+		kinds = append(kinds, string(kind))
+	}
+	workspaces := map[wire.SourceWorkspaceKind]struct {
+		dir   string
+		query url.Values
+	}{
+		wire.SourceWorkspaceKindProject: {primary, url.Values{"session_id": {sess.ID}, "root_id": {rootID}}},
+		wire.SourceWorkspaceKindWorker:  {branchRoot, url.Values{"session_id": {sess.ID}, "root_id": {rootID}, "workspace_key": {workspaceKey}}},
+	}
+	allWorkspaces := wire.AllSourceWorkspaceKindValues()
+	for offset, workspaceKind := range allWorkspaces {
+		workspace, ok := workspaces[workspaceKind]
+		if !ok {
+			t.Fatalf("no browse fixture for workspace kind %q", workspaceKind)
+		}
+		for i := range kinds {
+			name := "entry-" + kinds[i]
+			path := filepath.Join(workspace.dir, name)
+			switch kinds[(i+offset)%len(kinds)] {
+			case string(wire.NavigationEntryKindFile):
+				testutil.FailErr(t, "write "+path, os.WriteFile(path, []byte("x\n"), 0o644))
+			case string(wire.NavigationEntryKindFolder):
+				testutil.FailErr(t, "mkdir "+path, os.Mkdir(path, 0o755))
+			case missing:
+			default:
+				t.Fatalf("no fixture for entry kind %q", kinds[(i+offset)%len(kinds)])
+			}
+		}
+	}
+
+	for offset, workspaceKind := range allWorkspaces {
+		workspace := workspaces[workspaceKind]
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/source/browse?"+workspace.query.Encode(), nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s browse = %d %s", workspaceKind, rec.Code, rec.Body.String())
+		}
+		var listing wire.SourceDirListing
+		testutil.FailErr(t, "decode listing", json.Unmarshal(rec.Body.Bytes(), &listing))
+		for i := range kinds {
+			name := "entry-" + kinds[i]
+			got := missing
+			for _, entry := range listing.Entries {
+				if entry.Name != name {
+					continue
+				}
+				got = string(wire.NavigationEntryKindFile)
+				if entry.IsDir {
+					got = string(wire.NavigationEntryKindFolder)
+				}
+			}
+			if want := kinds[(i+offset)%len(kinds)]; got != want {
+				t.Errorf("%s listing classifies %s as %s, want %s", workspaceKind, name, got, want)
+			}
+		}
+	}
+}
+
 func TestWorkerSourceErrorRowsAndReadOnlyMutations(t *testing.T) {
 	srv, p, sess, primary, branchRoot, jobID, workspaceKey := setupWorkerSourceFixture(t)
 	otherSess := contractfixture.CreateSessionForProject(t, srv, p.ID)
@@ -190,6 +257,9 @@ func TestWorkerSourceErrorRowsAndReadOnlyMutations(t *testing.T) {
 	}{
 		{"retired worker_id text", "/source", url.Values{"worker_id": {jobID}, "path": {"a.txt"}}, "worker_id"},
 		{"retired worker_id raw", "/source/raw", url.Values{"worker_id": {jobID}, "path": {"a.txt"}}, "worker_id"},
+		{"retired worker_id browse", "/source/browse", url.Values{"worker_id": {jobID}}, "worker_id"},
+		{"worktree_id with workspace_key browse", "/source/browse", url.Values{"session_id": {sess.ID}, "workspace_key": {workspaceKey}, "worktree_id": {uuid.NewString()}}, "worktree_id"},
+		{"expected_incarnation without workspace_key browse", "/source/browse", url.Values{"expected_incarnation": {"inc_1"}}, "expected_incarnation"},
 		{"include_deleted with workspace_key", "/source", url.Values{"session_id": {sess.ID}, "workspace_key": {workspaceKey}, "root_id": {rootID}, "path": {"a.txt"}, "include_deleted": {"true"}}, "include_deleted"},
 		{"file_id with workspace_key", "/source", url.Values{"session_id": {sess.ID}, "workspace_key": {workspaceKey}, "file_id": {uuid.NewString()}}, "file_id"},
 		{"worktree_id with workspace_key", "/source", url.Values{"session_id": {sess.ID}, "workspace_key": {workspaceKey}, "worktree_id": {uuid.NewString()}, "path": {"a.txt"}}, "worktree_id"},
@@ -215,13 +285,25 @@ func TestWorkerSourceErrorRowsAndReadOnlyMutations(t *testing.T) {
 		decodeErr(t, rec, http.StatusNotFound, wire.ApiErrorCodeWorkerWorkspaceNotFound)
 	})
 
+	// A root outside the worker workspace is not found rather than read from the project.
+	for _, endpoint := range []string{"/source", "/source/raw", "/source/browse"} {
+		t.Run("foreign root_id on "+endpoint+" returns 404 source_not_found", func(t *testing.T) {
+			q := url.Values{"session_id": {sess.ID}, "workspace_key": {workspaceKey}, "root_id": {uuid.NewString()}, "path": {"a.txt"}}
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+endpoint+"?"+q.Encode(), nil))
+			decodeErr(t, rec, http.StatusNotFound, wire.ApiErrorCodeSourceNotFound)
+		})
+	}
+
 	// 409 worker_workspace_replaced when expected_incarnation is stale.
-	t.Run("stale expected_incarnation returns 409 worker_workspace_replaced", func(t *testing.T) {
-		q := url.Values{"session_id": {sess.ID}, "workspace_key": {workspaceKey}, "expected_incarnation": {"inc_stale_0"}, "root_id": {rootID}, "path": {"a.txt"}}
-		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/source?"+q.Encode(), nil))
-		decodeErr(t, rec, http.StatusConflict, wire.ApiErrorCodeWorkerWorkspaceReplaced)
-	})
+	for _, endpoint := range []string{"/source", "/source/browse"} {
+		t.Run("stale expected_incarnation on "+endpoint+" returns 409 worker_workspace_replaced", func(t *testing.T) {
+			q := url.Values{"session_id": {sess.ID}, "workspace_key": {workspaceKey}, "expected_incarnation": {"inc_stale_0"}, "root_id": {rootID}, "path": {"a.txt"}}
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+endpoint+"?"+q.Encode(), nil))
+			decodeErr(t, rec, http.StatusConflict, wire.ApiErrorCodeWorkerWorkspaceReplaced)
+		})
+	}
 
 	// Every mutation endpoint and editor admission refuses workspace_key with 403 source_read_only.
 	t.Run("mutations and editor admission refuse workspace_key with 403 source_read_only", func(t *testing.T) {

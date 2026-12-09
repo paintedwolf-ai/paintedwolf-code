@@ -7,6 +7,7 @@ import { required } from "../../test/at.ts";
 import { projectFilesState, type FileBuffer, type ProjectFilesState } from "./files-buffer-state.ts";
 import { openFilesBuffer, resetProjectFilesForTests } from "./project-files-buffer-lifecycle.ts";
 import { createFileMergeCommands } from "./file-merge-commands.ts";
+import { WORKER_WORKSPACE_UNAVAILABLE } from "../source/worker-workspace-unavailable.ts";
 
 const resolveEditorConflictMock = vi.fn();
 const editorReplicaMock = vi.fn();
@@ -174,7 +175,7 @@ describe("createFileMergeCommands worker workspace resolution", () => {
     try {
       await expect(
         h.cmds.applyMerge({ bufferKey: h.key, content: "merged", baseSha256: "base-sha", documentRevision: 1 }),
-      ).rejects.toThrow("This worker workspace is not available.");
+      ).rejects.toThrow(WORKER_WORKSPACE_UNAVAILABLE);
       expect(h.getProjectSource).not.toHaveBeenCalled();
     } finally {
       h.dispose();

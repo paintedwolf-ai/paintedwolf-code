@@ -52,16 +52,18 @@ func validateSourceReadSelectors(r *http.Request, includeDeleted bool) (workspac
 	return workspaceKey, expectedIncarnation, "", ""
 }
 
-func (s *Workspace) handleGetWorkerSource(
+// resolveWorkerScope resolves a worker workspace key for the request's session
+// family and narrows the project to that workspace's roots. On success the
+// caller releases the returned workspace and revalidates it after reading.
+func (s *Workspace) resolveWorkerScope(
 	w http.ResponseWriter,
 	r *http.Request,
 	p *project.Project,
-	workspaceKey, expectedIncarnation string,
-	req projectsource.SourceReadRequest,
-) {
+	workspaceKey, expectedIncarnation, rootID string,
+) (*workerworkspace.Resolved, *project.Project, bool) {
 	if s.WorkerWorkspaces == nil {
 		s.responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceNotFound, "worker workspace not found")
-		return
+		return nil, nil, false
 	}
 	sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
 	resolved, err := s.WorkerWorkspaces.Resolve(
@@ -75,23 +77,40 @@ func (s *Workspace) handleGetWorkerSource(
 	)
 	if err != nil {
 		s.writeWorkerWorkspaceError(w, r, err)
+		return nil, nil, false
+	}
+	if err := resolved.Revalidate(); err != nil {
+		resolved.Release()
+		s.writeWorkerWorkspaceError(w, r, err)
+		return nil, nil, false
+	}
+	scoped, err := workerProjectFromRootMap(p, resolved.RootMap)
+	if err != nil {
+		resolved.Release()
+		s.writeSourceReadError(w, r, err)
+		return nil, nil, false
+	}
+	if rootID != "" && !workerHasRoot(scoped, rootID) {
+		resolved.Release()
+		s.responses.Fail(w, wire.ApiErrorCodeSourceNotFound, "file not found")
+		return nil, nil, false
+	}
+	return resolved, scoped, true
+}
+
+func (s *Workspace) handleGetWorkerSource(
+	w http.ResponseWriter,
+	r *http.Request,
+	p *project.Project,
+	workspaceKey, expectedIncarnation string,
+	req projectsource.SourceReadRequest,
+) {
+	resolved, scoped, ok := s.resolveWorkerScope(w, r, p, workspaceKey, expectedIncarnation, req.RootID)
+	if !ok {
 		return
 	}
 	defer resolved.Release()
 
-	if err := resolved.Revalidate(); err != nil {
-		s.writeWorkerWorkspaceError(w, r, err)
-		return
-	}
-	scoped, err := workerProjectFromRootMap(p, resolved.RootMap)
-	if err != nil {
-		s.writeSourceReadError(w, r, err)
-		return
-	}
-	if req.RootID != "" && !workerHasRoot(scoped, req.RootID) {
-		s.responses.Fail(w, wire.ApiErrorCodeSourceNotFound, "file not found")
-		return
-	}
 	observation, err := projectsource.ObserveProjectSource(scoped, req)
 	if err != nil {
 		s.writeSourceReadError(w, r, err)
@@ -124,44 +143,17 @@ func (s *Workspace) handleGetWorkerSourceRaw(
 	p *project.Project,
 	workspaceKey, expectedIncarnation string,
 ) {
-	if s.WorkerWorkspaces == nil {
-		s.responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceNotFound, "worker workspace not found")
-		return
-	}
 	q := r.URL.Query()
-	sessionID := strings.TrimSpace(q.Get("session_id"))
-	resolved, err := s.WorkerWorkspaces.Resolve(
-		r.Context(),
-		requestscope.Caller(r),
-		p.ID,
-		sessionID,
-		workspaceKey,
-		expectedIncarnation,
-		workerworkspace.IntentLive,
-	)
-	if err != nil {
-		s.writeWorkerWorkspaceError(w, r, err)
-		return
-	}
-	defer resolved.Release()
-
-	if err := resolved.Revalidate(); err != nil {
-		s.writeWorkerWorkspaceError(w, r, err)
-		return
-	}
-	scoped, err := workerProjectFromRootMap(p, resolved.RootMap)
-	if err != nil {
-		s.writeSourceReadError(w, r, err)
-		return
-	}
 	req := projectsource.SourceReadRequest{
 		Path:   strings.TrimSpace(q.Get("path")),
 		RootID: strings.TrimSpace(q.Get("root_id")),
 	}
-	if req.RootID != "" && !workerHasRoot(scoped, req.RootID) {
-		s.responses.Fail(w, wire.ApiErrorCodeSourceNotFound, "file not found")
+	resolved, scoped, ok := s.resolveWorkerScope(w, r, p, workspaceKey, expectedIncarnation, req.RootID)
+	if !ok {
 		return
 	}
+	defer resolved.Release()
+
 	result, err := projectsource.ReadProjectSourceRaw(scoped, req)
 	if err != nil {
 		s.writeSourceReadError(w, r, err)
@@ -179,6 +171,32 @@ func (s *Workspace) handleGetWorkerSourceRaw(
 	w.WriteHeader(http.StatusOK)
 	// #nosec G705 -- sniffed image bytes; sandbox CSP disables active SVG content.
 	_, _ = w.Write(result.Bytes)
+}
+
+func (s *Workspace) handleBrowseWorkerSource(
+	w http.ResponseWriter,
+	r *http.Request,
+	p *project.Project,
+	workspaceKey, expectedIncarnation string,
+) {
+	q := r.URL.Query()
+	rootID := strings.TrimSpace(q.Get("root_id"))
+	resolved, scoped, ok := s.resolveWorkerScope(w, r, p, workspaceKey, expectedIncarnation, rootID)
+	if !ok {
+		return
+	}
+	defer resolved.Release()
+
+	listing, err := projectsource.BrowseProjectSource(scoped, rootID, q.Get("dir"))
+	if err != nil {
+		s.writeSourceReadError(w, r, err)
+		return
+	}
+	if err := resolved.Revalidate(); err != nil {
+		s.writeWorkerWorkspaceError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, toSourceDirListingDTO(listing))
 }
 
 func workerProjectFromRootMap(p *project.Project, rootMap []projectroot.RootRef) (*project.Project, error) {

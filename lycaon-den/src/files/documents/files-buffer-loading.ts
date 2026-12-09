@@ -12,6 +12,7 @@ import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
 import { scheduleFilesHotExitPersist } from "../documents/files-hot-exit.ts";
 import { presentOpenedDocument, receiveOpenedEditorDocument, releaseUnclaimedEditorDocument } from "../documents/editor-document.ts";
 import { openFileBufferSource } from "../source/files-source-read.ts";
+import { WORKER_WORKSPACE_UNAVAILABLE } from "../source/worker-workspace-unavailable.ts";
 import { setSelectedFileVersion } from "../history/files-version-selection.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { fileBufferKey } from "../components/project-files-model.ts";
@@ -240,7 +241,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     void (async () => {
       try {
         if (buf.jobId && !buf.workspaceKey) {
-          throw new Error("This worker workspace is not available.");
+          throw new Error(WORKER_WORKSPACE_UNAVAILABLE);
         }
         const isWorker = Boolean(buf.workspaceKey);
         const wt = isWorker ? undefined : bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));

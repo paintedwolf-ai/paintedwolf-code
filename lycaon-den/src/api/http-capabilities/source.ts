@@ -37,6 +37,9 @@ export type SourceBrowseTarget = {
   rootId?: string;
   dir?: string;
   worktreeId?: string | readonly string[];
+  /** Lists a worker's own copy of the project instead of the project tree. */
+  workspaceKey?: string;
+  expectedIncarnation?: string;
 };
 
 export interface SourceClient {
@@ -300,7 +303,9 @@ export function createSourceClient(j: JsonRequester, connection: BackendConnecti
           root_id: target?.rootId,
           dir: target?.dir,
           session_id: sessionId,
-          worktree_id: worktreeId ?? target?.worktreeId,
+          worktree_id: target?.workspaceKey ? undefined : worktreeId ?? target?.worktreeId,
+          workspace_key: target?.workspaceKey,
+          expected_incarnation: target?.workspaceKey ? target.expectedIncarnation : undefined,
         })}`,
       ),
   };
