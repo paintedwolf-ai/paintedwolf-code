@@ -1,4 +1,4 @@
-import type { Message, MessageContentPart, CheckpointDecisionMeta, IndexWarmingMeta, CitationGrounding, NavigationReference, BlueprintMeta, ProgressChange, ProgressStep, TurnLoad } from "../../../api/types.ts";
+import type { ChatContentReference, Message, MessageContentPart, CheckpointDecisionMeta, IndexWarmingMeta, CitationGrounding, NavigationReference, BlueprintMeta, ProgressChange, ProgressStep, TurnLoad } from "../../../api/types.ts";
 import type { PendingSend } from "../../send/pending-sends.ts";
 import type { FileEditFold } from "../../file-edit/file-edit-fold.ts";
 import { type ToolPartView } from "../../tool/tool-part-model.ts";
@@ -22,6 +22,12 @@ export type ActivitySpanEntry =
 export function activitySpanEntryKey(entry: ActivitySpanEntry): string {
   return entry.kind === "tool" ? entry.part.id : entry.key;
 }
+
+/** A check-in's typed facts. Arguments compacted behind a reference are read from it when drawn. */
+export type CheckInNote = {
+  needsReply: boolean;
+  retainedArgs?: { reference: ChatContentReference; messageId: string; textKey: string };
+};
 
 export type ActivityGroupSection = "activities" | "approvals" | "files";
 
@@ -71,7 +77,7 @@ export type TranscriptItem =
       grounding?: CitationGrounding;
       navigationRefs?: NavigationReference[];
       /** A check-in the sender sent while it kept working; it reads as a note. */
-      note?: { needsReply: boolean };
+      note?: CheckInNote;
     }
   | {
       kind: "draft";

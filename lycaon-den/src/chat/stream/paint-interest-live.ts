@@ -14,10 +14,8 @@ export type PaintInterestOpts = {
   sessionId?: () => string | undefined;
   /** Paint-only subscriptions sleep with their resident surface. */
   active?: () => boolean;
-  paintedWorker?: () =>
-    | { workerId: string; childSessionId: string }
-    | null
-    | undefined;
+  /** Child session of the worker whose Activity is painted. */
+  paintedWorkerSession?: () => string | null | undefined;
   /** Skip subscribe while chat hydrate holds the lock. */
   hydrationLock?: () => string | undefined | null;
 };
@@ -73,16 +71,15 @@ function paintedLiveTargets(opts: PaintInterestOpts): PaintedLiveTarget[] {
     }
   }
 
-  const worker = opts.paintedWorker?.();
-  if (worker?.childSessionId && worker.workerId) {
-    const rows = opts.appStore.state.workerTranscripts[worker.workerId]?.rows;
+  const childSessionId = opts.paintedWorkerSession?.()?.trim();
+  if (childSessionId) {
+    const rows = opts.appStore.state.workerTranscripts[childSessionId]?.rows;
     const messageId = streamingMessageId(rows);
     if (messageId) {
       targets.push({
-        sessionId: worker.childSessionId,
+        sessionId: childSessionId,
         messageId,
         kind: "worker",
-        workerId: worker.workerId,
       });
     }
   }
@@ -101,8 +98,7 @@ function samePaintedLiveTargets(
         other !== undefined &&
         target.sessionId === other.sessionId &&
         target.messageId === other.messageId &&
-        target.kind === other.kind &&
-        target.workerId === other.workerId
+        target.kind === other.kind
       );
     })
   );

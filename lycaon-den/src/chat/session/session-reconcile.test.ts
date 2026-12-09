@@ -228,12 +228,13 @@ describe("reconcileActiveScope", () => {
       {
         id: "w-stale",
         parent_session_id: "sess-1",
+        child_session_id: "child-stale",
         agent_type: "implementer",
         status: "complete",
         created_at: "t",
       },
     ]);
-    store.actions.applyWorkerTranscriptRows("w-stale", [
+    store.actions.applyWorkerTranscriptRows("child-stale", [
       { id: "m1", role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const, content: "old", created_at: "t" },
     ]);
 
