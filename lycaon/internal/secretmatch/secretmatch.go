@@ -471,13 +471,26 @@ func SeverityRank(s string) int {
 	}
 }
 
-// dedupeOverlaps keeps the preferred match for each overlapping span.
+// dedupeOverlaps keeps the preferred match for each overlapping span. Hits
+// arrive in detector map order; merging in span order makes the result
+// independent of it.
 func dedupeOverlaps(hits []Match) []Match {
 	if len(hits) <= 1 {
 		return hits
 	}
-	kept := make([]Match, 0, len(hits))
-	for _, h := range hits {
+	ordered := append([]Match(nil), hits...)
+	sort.Slice(ordered, func(i, j int) bool {
+		a, b := &ordered[i], &ordered[j]
+		if a.Start != b.Start {
+			return a.Start < b.Start
+		}
+		if a.End != b.End {
+			return a.End > b.End
+		}
+		return a.RuleID < b.RuleID
+	})
+	kept := make([]Match, 0, len(ordered))
+	for _, h := range ordered {
 		merged := false
 		for i := range kept {
 			if !overlaps(kept[i], h) {
