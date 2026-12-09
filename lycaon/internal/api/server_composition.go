@@ -136,6 +136,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 	attachmentStore = s.Admin.Prompt.Attachments.AttachmentStore
 	tryRunPromotion = s.Admin.Project.Promotion.TryRunPromotion
 	s.Admin.Project.Removal.InitProjectRemoval()
+	s.releaseCatalogAttachments = registerCatalogAttachments(deps.Core.Projects)
 	s.Admin.Capabilities = capabilityadmin.New(&s.responses, capabilityadmin.Deps{
 		HostResources: deps.Host.HostResources,
 		Authority:     deps.Approvals.Authority, Gate: deps.Approvals.ApprovalGate, Checkpoints: deps.Approvals.Checkpoints, Events: deps.Host.Events,

@@ -509,6 +509,8 @@ type TreeStores struct {
 	broker        *backgroundwork.Broker
 	// watch opens a root's change watch; nil leaves roots unwatched.
 	watch           func(context.Context, string)
+	attachmentsMu   sync.Mutex
+	attachments     []*attachmentRegistration
 	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider
