@@ -133,11 +133,11 @@ components:
           x-go-name: "UiVisibility"
           $ref: "#/components/schemas/ToolResultUiVisibility"
           description: >
-            Quiet-chrome for Den verbose prefs. Host stamps from the policy
-            registry (`guard:` emit, advisory/informational/expected_behavior
-            categories, info|warning severity). A code with no registry row
-            stays `normal`. `benign` hides unless verbose; `normal` stays
-            visible (worker_dispatch, SPEC_POSTURE, …).
+            Quiet-chrome for Den verbose prefs. The host stamps the visibility
+            the raised code's category, severity and emit channel declare in
+            the policy vocabulary, or its approval outcome declares; a result
+            with no code is `normal`. `benign` hides unless verbose; `normal`
+            stays visible (worker_dispatch, SPEC_POSTURE, …).
         dispatch:
           x-go-pointer: true
           $ref: "#/components/schemas/WorkerDispatch"

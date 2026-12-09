@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Properties is the host behaviour one policy code declares. An OAR document
@@ -23,6 +24,9 @@ type Properties struct {
 	PrerequisiteTool string
 	// Families are the declared code families; Family lists the closed set.
 	Families []Family
+	// UIVisibility is the result visibility the code's declared category,
+	// severity and emit channel imply in the policy vocabulary.
+	UIVisibility api.ToolResultUiVisibility
 }
 
 // Family names a group of codes that host code treats alike.
@@ -94,6 +98,11 @@ type propertyKeys struct {
 	Families             []Family `yaml:"x-paintedwolf-families"`
 	FlatPrerequisiteTool string   `yaml:"prerequisite_tool"`
 	FlatFamilies         []Family `yaml:"families"`
+	Category             string   `yaml:"x-paintedwolf-category"`
+	Severity             string   `yaml:"severity"`
+	Emit                 string   `yaml:"x-paintedwolf-emit"`
+	FlatCategory         string   `yaml:"category"`
+	FlatEmit             string   `yaml:"emit"`
 }
 
 // decodeProperties reads and validates one flat policy body's properties.
@@ -103,8 +112,17 @@ func decodeProperties(body []byte) (Properties, error) {
 		return Properties{}, err
 	}
 	props := Properties{PrerequisiteTool: keys.FlatPrerequisiteTool, Families: keys.FlatFamilies}
+	meta := Metadata{Category: keys.FlatCategory, Severity: keys.Severity, Emit: keys.FlatEmit}
 	if strings.TrimSpace(keys.SpecVersion) != "" {
 		props = Properties{PrerequisiteTool: keys.PrerequisiteTool, Families: keys.Families}
+		meta = Metadata{Category: keys.Category, Severity: keys.Severity, Emit: keys.Emit}
+	}
+	vocabulary, err := LoadVocabulary()
+	if err != nil {
+		return Properties{}, err
+	}
+	if props.UIVisibility, err = vocabulary.Visibility(meta); err != nil {
+		return Properties{}, err
 	}
 	props.PrerequisiteTool = strings.TrimSpace(props.PrerequisiteTool)
 	if tool := props.PrerequisiteTool; tool != "" {
@@ -162,6 +180,17 @@ func effectiveProperties() (map[string]Properties, error) {
 	propertiesCache[key] = out
 	propertiesMu.Unlock()
 	return out, nil
+}
+
+// Lookup returns code's declared properties and whether the registry holds a
+// row for it.
+func Lookup(code string) (Properties, bool) {
+	all, err := effectiveProperties()
+	if err != nil {
+		return Properties{}, false
+	}
+	props, ok := all[strings.TrimSpace(code)]
+	return props, ok
 }
 
 // PropertiesOf returns code's declared properties. A code the registry does

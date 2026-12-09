@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Stable outcome codes identify catalog entries.
@@ -26,8 +28,10 @@ type Config struct {
 
 // Entry is one outcome row keyed by a stable code.
 type Entry struct {
-	Message   string          `yaml:"message"`
-	Scenarios []ScenarioEntry `yaml:"scenarios"`
+	// UIVisibility is how Den shows a tool result carrying the outcome.
+	UIVisibility api.ToolResultUiVisibility `yaml:"ui_visibility"`
+	Message      string                     `yaml:"message"`
+	Scenarios    []ScenarioEntry            `yaml:"scenarios"`
 }
 
 // ScenarioEntry is a contract-test fixture for rendered outcome copy.
@@ -35,6 +39,18 @@ type ScenarioEntry struct {
 	ID   string         `yaml:"id"`
 	Vars map[string]any `yaml:"vars"`
 }
+
+// Visibility returns the visibility the shipped catalog declares for code.
+func Visibility(code string) (api.ToolResultUiVisibility, bool) {
+	cfg, err := loadShipped()
+	if err != nil {
+		return "", false
+	}
+	entry, ok := cfg.Outcomes[code]
+	return entry.UIVisibility, ok
+}
+
+var loadShipped = sync.OnceValues(Load)
 
 // Load reads and validates the shipped outcome catalog.
 func Load() (*Config, error) {
@@ -69,6 +85,9 @@ func Validate(cfg *Config) error {
 	sort.Strings(codes)
 	for _, code := range codes {
 		entry := cfg.Outcomes[code]
+		if entry.UIVisibility != api.ToolResultUiVisibilityNormal && entry.UIVisibility != api.ToolResultUiVisibilityBenign {
+			return fmt.Errorf("approval_outcomes.%q: ui_visibility %q is not a tool result visibility", code, entry.UIVisibility)
+		}
 		if strings.TrimSpace(entry.Message) == "" {
 			return fmt.Errorf("approval_outcomes.%q: message is required", code)
 		}

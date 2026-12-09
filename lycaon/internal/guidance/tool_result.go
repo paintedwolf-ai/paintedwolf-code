@@ -62,36 +62,20 @@ func ApplyTaskDispatchMetadata(toolName string, tr *api.ToolResult, dispatch *ap
 	tr.UiVisibility = api.ToolResultUiVisibilityNormal
 }
 
-// UiVisibilityForCode classifies a raised code for quiet mode.
+// UiVisibilityForCode returns the visibility declared for a raised code: by
+// the approval outcome catalog, or by the policy row's category, severity and
+// emit channel in the policy vocabulary. A result with no code is ordinary.
 func UiVisibilityForCode(hints *HintConfig, code string) api.ToolResultUiVisibility {
-	switch code {
-	case "", approvaloutcome.CodeApprovalDenied, approvaloutcome.CodeApprovalExpired, approvaloutcome.CodeApprovalCanceled:
+	if code == "" {
 		return api.ToolResultUiVisibilityNormal
+	}
+	if visibility, ok := approvaloutcome.Visibility(code); ok {
+		return visibility
 	}
 	if hints != nil {
 		if entry, ok := hints.HintCodes[code]; ok {
-			return uiVisibilityForEntry(entry)
+			return entry.UIVisibility
 		}
 	}
-	// A code with no registry row stays visible; the registry load check
-	// requires a row for every code a rule can raise.
 	return api.ToolResultUiVisibilityNormal
-}
-
-func uiVisibilityForEntry(entry HintEntry) api.ToolResultUiVisibility {
-	category := strings.ToLower(strings.TrimSpace(entry.Category))
-	severity := strings.ToLower(strings.TrimSpace(entry.Severity))
-	emit := strings.ToLower(strings.TrimSpace(entry.Emit))
-
-	switch {
-	case category == "informational" || category == "advisory" || category == "expected_behavior":
-		return api.ToolResultUiVisibilityBenign
-	case severity == "info" || severity == "warning":
-		return api.ToolResultUiVisibilityBenign
-	case strings.HasPrefix(emit, "guard:"):
-		// Quiet chrome regardless of category/severity.
-		return api.ToolResultUiVisibilityBenign
-	default:
-		return api.ToolResultUiVisibilityNormal
-	}
 }

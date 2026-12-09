@@ -4,8 +4,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/approvaloutcome"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -214,19 +216,30 @@ func TestRefusalComposesRejectedWithItsCode(t *testing.T) {
 	}
 }
 
-// Every registry code takes its row's visibility; a code with no row stays
-// visible.
-func TestUiVisibilityForCodeFollowsRegistryRows(t *testing.T) {
+// Every registry code takes the visibility its row's declared category,
+// severity and emit channel imply, and every approval outcome the visibility
+// its catalog row declares.
+func TestUiVisibilityForCodeFollowsDeclarations(t *testing.T) {
+	entries, err := hintregistry.ListEffective()
+	if err != nil {
+		t.Fatalf("load registry: %v", err)
+	}
 	hints, err := LoadHintConfigStock()
 	if err != nil {
 		t.Fatalf("load hints: %v", err)
 	}
-	for code, entry := range hints.HintCodes {
-		if got, want := UiVisibilityForCode(hints, code), uiVisibilityForEntry(entry); got != want {
-			t.Errorf("%s: ui_visibility = %q, row gives %q", code, got, want)
+	for _, entry := range entries {
+		if got, want := UiVisibilityForCode(hints, entry.Code), entry.Properties.UIVisibility; got != want {
+			t.Errorf("%s: ui_visibility = %q, row declares %q", entry.Code, got, want)
 		}
 	}
-	if got := UiVisibilityForCode(hints, "CODE_WITH_NO_REGISTRY_ROW"); got != api.ToolResultUiVisibilityNormal {
-		t.Errorf("unregistered code ui_visibility = %q, want normal", got)
+	outcomes, err := approvaloutcome.Load()
+	if err != nil {
+		t.Fatalf("load approval outcomes: %v", err)
+	}
+	for code, entry := range outcomes.Outcomes {
+		if got := UiVisibilityForCode(hints, code); got != entry.UIVisibility {
+			t.Errorf("%s: ui_visibility = %q, catalog declares %q", code, got, entry.UIVisibility)
+		}
 	}
 }
