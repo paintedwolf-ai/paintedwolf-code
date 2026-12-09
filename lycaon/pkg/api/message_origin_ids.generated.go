@@ -34,3 +34,19 @@ var allMessageOriginValues = []MessageOrigin{
 func AllMessageOriginValues() []MessageOrigin {
 	return append([]MessageOrigin(nil), allMessageOriginValues...)
 }
+
+// IsExternallyAuthored reports whether the value is in the externally_authored
+// group: Written outside this machine, so its content is marked as externally
+// authored regardless of instruction trust.
+func (v MessageOrigin) IsExternallyAuthored() bool {
+	switch v {
+	case MessageOriginPeerAgent, MessageOriginAttachment, MessageOriginRetrieval:
+		return true
+	}
+	return false
+}
+
+// MessageOriginExternallyAuthoredValues returns the externally_authored group in vocab order.
+func MessageOriginExternallyAuthoredValues() []MessageOrigin {
+	return []MessageOrigin{MessageOriginPeerAgent, MessageOriginAttachment, MessageOriginRetrieval}
+}
