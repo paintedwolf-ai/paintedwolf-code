@@ -188,17 +188,30 @@ func (r EffectRequirement) Mutates() bool {
 	return err == nil && effects&commandEffectBit(CommandMutation) != 0
 }
 
-// HasReadOnlyForm reports whether some declared form of the command only
-// reads: an effect mode with no mutation, process or egress, or an operation
-// mode declared read-only.
-func (c CommandSpecification) HasReadOnlyForm() bool {
-	readOnly := commandEffectBit(CommandReadOnly)
-	for _, effect := range c.Effects {
-		if effects, err := effect.CommandEffects(nil); err == nil && effects == readOnly {
+// ReadsOnly reports whether the mode's compiled requirements are read alone:
+// no mutation, process or egress.
+func (r EffectRequirement) ReadsOnly() bool {
+	effects, err := r.CommandEffects(nil)
+	return err == nil && effects == commandEffectBit(CommandReadOnly)
+}
+
+// ReadsOnly reports whether every declared effect mode of the command only
+// reads, so each of its forms does.
+func (c CommandSpecification) ReadsOnly() bool {
+	return len(c.Effects) > 0 && !slices.ContainsFunc(c.Effects, func(e EffectRequirement) bool { return !e.ReadsOnly() })
+}
+
+// SelectsReadOnlyForm reports whether the facts select a form that only
+// reads: an effect mode that reads alone or an operation mode declared
+// read-only.
+func (c CommandSpecification) SelectsReadOnlyForm(f ModeFacts) bool {
+	if mode, ok := c.SelectMode(f); ok {
+		if effect, declared := c.Effect(mode); declared && effect.ReadsOnly() {
 			return true
 		}
 	}
-	return slices.ContainsFunc(c.OperationModes, func(m OperationMode) bool { return m.ReadOnly })
+	operation, ok := c.SelectOperationMode(f)
+	return ok && operation.ReadOnly
 }
 
 // DispatchesChild reports whether the mode's effects are its child's.

@@ -8,27 +8,60 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/commandmode"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// readCommands are the subcommands ReadCommand runs: those with a catalog
-// form that only reads. Their write forms are excluded by the caller's
-// catalog binding.
-var readCommands = sync.OnceValue(func() map[string]bool {
-	commands := map[string]bool{}
+// gitSpecs are the catalog's Git commands keyed by their subcommand words.
+var gitSpecs = sync.OnceValue(func() map[string]toolcontract.CommandSpecification {
+	specs := map[string]toolcontract.CommandSpecification{}
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	if err != nil {
-		return commands
+		return specs
 	}
 	for _, spec := range catalog.Commands {
-		words := strings.Fields(spec.Name)
-		if len(words) > 1 && words[0] == "git" && spec.HasReadOnlyForm() {
-			commands[words[1]] = true
+		if words := strings.Fields(spec.Name); len(words) > 1 && words[0] == "git" {
+			specs[strings.Join(words[1:], " ")] = spec
 		}
 	}
-	return commands
+	return specs
 })
+
+// readForm reports whether args are a catalog Git form that only reads. A
+// command whose every declared mode reads is admitted whole; a command with
+// write modes is admitted only when its bound argv selects a read-only mode.
+func readForm(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	specs := gitSpecs()
+	spec, ok := toolcontract.CommandSpecification{}, false
+	if len(args) > 1 {
+		spec, ok = specs[args[0]+" "+args[1]]
+	}
+	if !ok {
+		spec, ok = specs[args[0]]
+	}
+	if !ok {
+		return false
+	}
+	if spec.ReadsOnly() {
+		return true
+	}
+	argv := commandprogram.Fields{{Value: "git"}}
+	for _, arg := range args {
+		argv = append(argv, commandprogram.Field{Value: arg})
+	}
+	bound, err := commandprogram.CatalogBinder{}.Bind(spec, argv)
+	if err != nil {
+		return false
+	}
+	facts := commandmode.Facts(bound)
+	facts.Pathspec = bound.EndOfOptions
+	return spec.SelectsReadOnlyForm(facts)
+}
 
 // ReadCommandTimeout bounds one read command.
 const ReadCommandTimeout = 2 * time.Minute
@@ -42,7 +75,7 @@ type CommandReader struct{}
 // textconv drivers, fsmonitor and global configuration are disabled, and
 // optional locks are off; config is the caller's allowlisted -c overrides.
 func (CommandReader) ReadCommand(ctx context.Context, dir string, args, config []string, stdout io.Writer) ([]byte, int, error) {
-	if len(args) == 0 || !readCommands()[args[0]] {
+	if !readForm(args) {
 		return nil, -1, fmt.Errorf("git: %q is not a read command", firstArg(args))
 	}
 	if args[0] == "config" {

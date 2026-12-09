@@ -309,7 +309,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	// target forms once the path they create is bound, so the confinement
 	// carries exactly those recipients and paths.
 	name := p.command.spec.Name
-	if _, mutates := mutateForms[name]; mutates && !bisectReads[name] && !targetForms[name] && (!networkForms[name] || name == "git pull") {
+	if _, mutates := mutateForms[name]; mutates && !p.command.spec.ReadsOnly() && !targetForms[name] && (!networkForms[name] || name == "git pull") {
 		workspace, err := confine.NewActionWorkspace()
 		if err != nil {
 			return settle(0, err, p.command.spec.Name)
