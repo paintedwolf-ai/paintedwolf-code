@@ -13153,8 +13153,13 @@ export interface components {
         ApprovalPlanStage: "pre_spawn" | "pre_dial" | "pre_send";
         /** @enum {string} */
         ApprovalSubjectKind: "action" | "action_set" | "socket_set" | "direct_ip" | "process_control" | "credential_store" | "host_execution" | "local_listen" | "loopback_connect" | "destination_set" | "write_root_set" | "read_path_set" | "secret" | "package_set";
+        /**
+         * @description What one reviewed target of an approval subject is.
+         * @enum {string}
+         */
+        ApprovalTargetKind: "action" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_listen" | "loopback_connect" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write";
         ApprovalTarget: {
-            kind: string;
+            kind: components["schemas"]["ApprovalTargetKind"];
             label: string;
             details?: {
                 [key: string]: unknown;
@@ -34130,6 +34135,7 @@ export type WorkerChangeReport = components["schemas"]["WorkerChangeReport"];
 export type WorkerFailure = components["schemas"]["WorkerFailure"];
 export type ApprovalPlanStage = components["schemas"]["ApprovalPlanStage"];
 export type ApprovalSubjectKind = components["schemas"]["ApprovalSubjectKind"];
+export type ApprovalTargetKind = components["schemas"]["ApprovalTargetKind"];
 export type ApprovalTarget = components["schemas"]["ApprovalTarget"];
 export type ApprovalSubject = components["schemas"]["ApprovalSubject"];
 export type ApprovalFileChange = components["schemas"]["ApprovalFileChange"];
