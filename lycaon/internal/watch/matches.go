@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 )
 
@@ -16,7 +17,7 @@ import (
 type MatchInput struct {
 	SourceKind   string
 	OccurrenceID string
-	Outcome      string
+	Outcome      awaitstore.Outcome
 	Evidence     map[string]any
 	RetainedRef  string
 	Restricted   bool
@@ -126,9 +127,9 @@ func (s *Store) RecordProcessCompletion(ctx context.Context, sessionID string, f
 	if occ == "" {
 		occ = "process_done:" + handle
 	}
-	outcome := strings.TrimSpace(fact.Outcome)
+	outcome := fact.Outcome
 	if outcome == "" {
-		outcome = "satisfied"
+		return ProcessPresentationOutcome{}, fmt.Errorf("process completion for %s has no outcome", handle)
 	}
 	var res ProcessPresentationOutcome
 	for _, reg := range targets {
@@ -148,7 +149,7 @@ func (s *Store) RecordProcessCompletion(ctx context.Context, sessionID string, f
 				Evidence: map[string]any{
 					"kind":             ConditionProcessDone,
 					"handle":           handle,
-					"outcome":          outcome,
+					"outcome":          string(outcome),
 					"code":             fact.Code,
 					"admitted_receipt": decision.ExistingReceiptID,
 				},
@@ -166,7 +167,7 @@ func (s *Store) RecordProcessCompletion(ctx context.Context, sessionID string, f
 			Evidence: map[string]any{
 				"kind":    ConditionProcessDone,
 				"handle":  handle,
-				"outcome": outcome,
+				"outcome": string(outcome),
 				"code":    fact.Code,
 				"report":  fact.Report,
 			},
@@ -281,15 +282,15 @@ func insertMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchI
 	if input.Restricted {
 		restrictedInt = 1
 	}
-	outcome := strings.TrimSpace(input.Outcome)
+	outcome := input.Outcome
 	if outcome == "" {
-		outcome = "matched"
+		outcome = awaitstore.OutcomeMatched
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO watch_matches (
 		match_id, watch_id, seq, source_kind, source_occurrence_id, outcome,
 		evidence_json, retained_ref, restricted, reservation_state, created_at
 	) VALUES (?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), ?, 'pending', ?)`,
-		matchID, watchID, seq, strings.TrimSpace(input.SourceKind), occ, outcome,
+		matchID, watchID, seq, strings.TrimSpace(input.SourceKind), occ, string(outcome),
 		string(evidenceBytes), retainedRef, restrictedInt, nowStr,
 	); err != nil {
 		return RecordedMatch{}, false, err
@@ -331,7 +332,7 @@ func insertMatchTx(ctx context.Context, tx *sql.Tx, watchID string, input MatchI
 		Seq:          seq,
 		SourceKind:   strings.TrimSpace(input.SourceKind),
 		OccurrenceID: occ,
-		Outcome:      outcome,
+		Outcome:      string(outcome),
 		Evidence:     evidenceBytes,
 		RetainedRef:  retainedRef,
 		Restricted:   input.Restricted,
@@ -433,7 +434,7 @@ func compactBufferedMatchesTx(ctx context.Context, tx *sql.Tx, reg Registration,
 			seenOutcomes[ev.outcome] = true
 			summary.Outcomes = append(summary.Outcomes, ev.outcome)
 		}
-		if isFailureOutcome(ev.outcome) {
+		if awaitstore.Outcome(ev.outcome).Failed() {
 			summary.HadFailure = true
 		} else if summary.HadFailure {
 			summary.HadRecovery = true
@@ -443,7 +444,7 @@ func compactBufferedMatchesTx(ctx context.Context, tx *sql.Tx, reg Registration,
 		}
 	}
 	for i := evictCount; i < len(pending); i++ {
-		if summary.HadFailure && !isFailureOutcome(pending[i].outcome) {
+		if summary.HadFailure && !awaitstore.Outcome(pending[i].outcome).Failed() {
 			summary.HadRecovery = true
 		}
 	}
@@ -457,14 +458,6 @@ func compactBufferedMatchesTx(ctx context.Context, tx *sql.Tx, reg Registration,
 	return err
 }
 
-func isFailureOutcome(outcome string) bool {
-	switch strings.ToLower(strings.TrimSpace(outcome)) {
-	case "failed", "error", "refused", "fenced", "source_lost":
-		return true
-	default:
-		return false
-	}
-}
 
 func loadRegistrationByIDTx(ctx context.Context, tx *sql.Tx, watchID string) (Registration, error) {
 	return scanRegistration(tx.QueryRowContext(ctx,

@@ -167,7 +167,7 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		(len(start.ReviewSubject) > 0 && !json.Valid(start.ReviewSubject)) {
 		return RoundStartReceipt{}, ErrInvalidRound
 	}
-	if (start.AgentType == "") != (start.ScopeMode == "") || (start.ScopeMode != "" && start.ScopeMode != "read" && start.ScopeMode != "write") {
+	if (start.AgentType == "") != (start.ScopeMode == "") || (start.ScopeMode != "" && start.ScopeMode != ScopeRead && start.ScopeMode != ScopeWrite) {
 		return RoundStartReceipt{}, ErrInvalidProfile
 	}
 	return run(ctx, s, actor, op, "start_round", []any{workerID, start}, func(q *db.Queries, _ *sql.Tx) (RoundStartReceipt, error) {

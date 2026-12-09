@@ -19,6 +19,15 @@ const (
 	programCustodyRecordSlots        = 3
 )
 
+// programPublicationState is the durable publication step of one program.
+type programPublicationState string
+
+const (
+	programPublicationPreparing programPublicationState = "preparing"
+	programPublicationStaged    programPublicationState = "staged"
+	programPublicationCommitted programPublicationState = "committed"
+)
+
 type programPublicationIntent struct {
 	Target     evidence.ProgramProvenanceTarget `json:"target"`
 	Provenance evidence.ProgramHTTPProvenance   `json:"provenance"`
@@ -99,7 +108,7 @@ func (ev *sqlEvidence) StageProgramPublication(ctx context.Context, target evide
 	if err != nil {
 		return err
 	}
-	if row.State != "preparing" {
+	if programPublicationState(row.State) != programPublicationPreparing {
 		if row.IntentDigest != digest {
 			return fmt.Errorf("program publication already has a different intent")
 		}
@@ -154,10 +163,10 @@ func (ev *sqlEvidence) CommitProgramPublication(ctx context.Context, sessionID, 
 	s := ev.core
 	key := db.GetProgramPublicationParams{SessionID: sessionID, ProgramID: programID}
 	row, err := s.queries.GetProgramPublication(ctx, key)
-	if err != nil || row.State == "committed" {
+	if err != nil || programPublicationState(row.State) == programPublicationCommitted {
 		return err
 	}
-	if row.State != "staged" {
+	if programPublicationState(row.State) != programPublicationStaged {
 		return fmt.Errorf("program publication has no staged intent")
 	}
 	if programPublicationIntentDigest(row.IntentJson) != row.IntentDigest {
@@ -202,7 +211,7 @@ func (ev *sqlEvidence) commitStagedProgramPublication(ctx context.Context, inten
 	if count == 0 {
 		// Another publisher can commit between reading the intent and taking the writer.
 		row, err := q.GetProgramPublication(ctx, db.GetProgramPublicationParams{SessionID: target.SessionID, ProgramID: programID})
-		if err != nil || (row.State == "committed" && row.IntentDigest == digest) {
+		if err != nil || (programPublicationState(row.State) == programPublicationCommitted && row.IntentDigest == digest) {
 			return err
 		}
 		return fmt.Errorf("staged program publication changed before commit")

@@ -174,6 +174,14 @@ func (e *ToolReject) ObservationToken() string {
 // ToolOwnerFailedCode is the subsystem-owner error Code when a handler cannot settle.
 const ToolOwnerFailedCode = "TOOL_OWNER_FAILED"
 
+// Model-output rejection codes the host routes on.
+const (
+	ModelResponseEmptyCode   = "MODEL_RESPONSE_EMPTY"
+	ModelResponseInvalidCode = "MODEL_RESPONSE_INVALID"
+	ToolCallUnparsedCode     = "TOOL_CALL_UNPARSED"
+	ToolActionInTextCode     = "TOOL_ACTION_IN_TEXT"
+)
+
 // ToolOwnerInterruptedCode identifies an invocation stopped before settlement.
 const ToolOwnerInterruptedCode = "TOOL_OWNER_INTERRUPTED"
 

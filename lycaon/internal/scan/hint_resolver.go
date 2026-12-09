@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/runeclamp"
@@ -35,7 +36,7 @@ func (r *ScanHintResolver) Resolve(findings []api.SecurityFinding) []api.ScanGui
 			Code:     code,
 			Message:  msg,
 			Fix:      entry.Fix,
-			Severity: normalizeFindingSeverity(entry.Severity, scanfindings.LevelToGuidanceSeverity(f.Level)),
+			Severity: string(guidanceSeverity(entry.Severity, f.Level)),
 			RuleID:   f.RuleID,
 			File:     scanfindings.PrimaryURI(f),
 			Line:     scanfindings.PrimaryLine(f),
@@ -62,7 +63,7 @@ func (r *ScanHintResolver) ResolveWithHintCodes(findings []api.SecurityFinding) 
 			Code:     code,
 			Message:  msg,
 			Fix:      entry.Fix,
-			Severity: normalizeFindingSeverity(entry.Severity, scanfindings.LevelToGuidanceSeverity(f.Level)),
+			Severity: string(guidanceSeverity(entry.Severity, f.Level)),
 			RuleID:   f.RuleID,
 			File:     scanfindings.PrimaryURI(f),
 			Line:     scanfindings.PrimaryLine(f),
@@ -117,21 +118,21 @@ func (r *ScanHintResolver) hintFor(code string) hints.HintEntry {
 	}
 	return hints.HintEntry{
 		Message:  "Security finding",
-		Severity: "warning",
+		Severity: string(scanfindings.GuidanceWarning),
 	}
 }
 
-func normalizeFindingSeverity(hintSev, findingSev string) string {
-	if s := strings.ToLower(strings.TrimSpace(hintSev)); s != "" {
+// guidanceSeverity prefers the hint's declared severity; a hint severity
+// outside the vocabulary reports as an error.
+func guidanceSeverity(hintSev string, level api.FindingLevel) scanfindings.GuidanceSeverity {
+	s := scanfindings.GuidanceSeverity(strings.ToLower(strings.TrimSpace(hintSev)))
+	switch {
+	case s == "":
+		return scanfindings.LevelToGuidanceSeverity(level)
+	case slices.Contains(scanfindings.AllGuidanceSeverities(), s):
 		return s
-	}
-	switch strings.ToLower(strings.TrimSpace(findingSev)) {
-	case "error":
-		return "error"
-	case "warning", "warn":
-		return "warning"
 	default:
-		return "info"
+		return scanfindings.GuidanceError
 	}
 }
 

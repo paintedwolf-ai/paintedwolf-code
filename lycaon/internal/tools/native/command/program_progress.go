@@ -25,12 +25,12 @@ type ProgramProgressOwner interface {
 // ProgramProgressOutcome reports the independently settled progress_update
 // result in the same shape as standalone update_progress.
 type ProgramProgressOutcome struct {
-	Status               string                   `json:"status"`
-	DocumentChanged      bool                     `json:"document_changed"`
-	StateChanged         bool                     `json:"state_changed"`
-	ClosedItemIDs        []string                 `json:"closed_item_ids,omitempty"`
-	ReconciliationStatus string                   `json:"reconciliation_status,omitempty"`
-	Snapshot             progress.RequestSnapshot `json:"snapshot"`
+	Status               string                        `json:"status"`
+	DocumentChanged      bool                          `json:"document_changed"`
+	StateChanged         bool                          `json:"state_changed"`
+	ClosedItemIDs        []string                      `json:"closed_item_ids,omitempty"`
+	ReconciliationStatus progress.ReconciliationStatus `json:"reconciliation_status,omitempty"`
+	Snapshot             progress.RequestSnapshot      `json:"snapshot"`
 }
 
 func extractProgramProgressUpdate(tool string, args map[string]any) (*toolexecution.ProgramProgressUpdate, error) {

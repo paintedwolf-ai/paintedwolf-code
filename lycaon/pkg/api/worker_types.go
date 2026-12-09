@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -35,14 +36,11 @@ const (
 	WorkerBlockerSandbox    WorkerBlockerClass = "sandbox"
 )
 
-// WorkerResultStatusReactable reports whether a terminal result wakes the coordinator.
+// WorkerResultStatusReactable reports whether a terminal result wakes the
+// coordinator. A result that declares no status wakes it too.
 func WorkerResultStatusReactable(status string) bool {
-	switch strings.TrimSpace(status) {
-	case "", "complete", "open", "partial", "needs_decision", "failed":
-		return true
-	default:
-		return false
-	}
+	status = strings.TrimSpace(status)
+	return status == "" || WorkerSummaryStatus(status).IsReactable()
 }
 
 // ExecutionTarget routes worker jobs to local or remote executors.
@@ -508,7 +506,7 @@ func WorkerOutputReady(task *WorkerTask) bool {
 	if task == nil || task.Status != WorkerStatusComplete || task.Result == nil {
 		return false
 	}
-	if task.Result.Status != "complete" && task.Result.Status != "open" {
+	if !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
 		return false
 	}
 	return !task.EffectiveScope().IsWrite() || task.MergeStatus == WorkerMergeStatusMerged
@@ -519,11 +517,14 @@ func WorkerOutputState(task *WorkerTask) string {
 	if WorkerOutputReady(task) {
 		return "ready"
 	}
-	if task == nil || task.Status == WorkerStatusFailed || task.Status == WorkerStatusCanceled {
+	if task == nil || !slices.Contains(AllWorkerStatusValues(), task.Status) {
+		return "blocked"
+	}
+	if task.Status.IsTerminal() && task.Status != WorkerStatusComplete {
 		return "blocked"
 	}
 	if task.Status == WorkerStatusComplete {
-		if task.Result == nil || (task.Result.Status != "complete" && task.Result.Status != "open") {
+		if task.Result == nil || !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
 			return "blocked"
 		}
 		if task.MergeStatus == WorkerMergeStatusRejected || task.MergeStatus == WorkerMergeStatusAborted || task.MergeStatus == WorkerMergeStatusOrphaned {
@@ -542,12 +543,32 @@ func WorkerTaskLegStatus(task WorkerTask) string {
 		return string(task.Status)
 	}
 	if task.Result == nil || task.Result.CompletionReport == nil {
-		return "unreported"
+		return WorkerLegUnreported
 	}
-	return task.Result.CompletionReport.LegStatus
+	return string(task.Result.CompletionReport.LegStatus)
+}
+
+// WorkerLegUnreported is the leg status of a completed worker that returned
+// no completion report.
+const WorkerLegUnreported = "unreported"
+
+// WorkerLegOutcomes lists every leg status WorkerTaskLegStatus gives a
+// terminal task: the declared completion leg statuses, the terminal worker
+// statuses other than complete, then unreported.
+func WorkerLegOutcomes() []string {
+	var out []string
+	for _, status := range AllCompletionLegStatusValues() {
+		out = append(out, string(status))
+	}
+	for _, status := range AllWorkerStatusValues() {
+		if status.IsTerminal() && status != WorkerStatusComplete {
+			out = append(out, string(status))
+		}
+	}
+	return append(out, WorkerLegUnreported)
 }
 
 // WorkerReviewSucceeded requires a completed review and its accepted full closeout.
 func WorkerReviewSucceeded(task WorkerTask) bool {
-	return WorkerTaskLegStatus(task) == "complete" && !WorkerTaskOverlayOpen(&task)
+	return WorkerTaskLegStatus(task) == string(CompletionLegStatusComplete) && !WorkerTaskOverlayOpen(&task)
 }

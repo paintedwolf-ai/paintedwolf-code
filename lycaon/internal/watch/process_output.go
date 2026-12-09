@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 )
 
@@ -58,7 +59,7 @@ func collectInitialProcessOutputMatches(ctx context.Context, s *Store, req *Regi
 		out = append(out, MatchInput{
 			SourceKind:   "process_output",
 			OccurrenceID: fmt.Sprintf("process_output:%s:%d..%d", handle, since, state.ProcessEndCursor),
-			Outcome:      "satisfied",
+			Outcome:      awaitstore.OutcomeSatisfied,
 			Evidence:     ev,
 		})
 		if !req.Repeat {
@@ -159,7 +160,7 @@ func notifyProcessOutput(s *Store, ctx context.Context, sessionID, handle string
 				_, _, err = s.RecordMatch(ctx, reg.WatchID, MatchInput{
 					SourceKind:   "process_output",
 					OccurrenceID: fmt.Sprintf("process_output:%s:%d..%d", handle, since, state.ProcessEndCursor),
-					Outcome:      "satisfied",
+					Outcome:      awaitstore.OutcomeSatisfied,
 					Evidence:     buildProcessOutputEvidence(handle, since, state),
 				}, map[string]string{key: strconv.FormatInt(state.ProcessEndCursor, 10)})
 				if err != nil {

@@ -206,7 +206,7 @@ func (view *sourceViewRead) comparisonFrame(r *http.Request, query sourceFrameQu
 	if len(query.retain) > 0 {
 		return nil, pagedview.ErrRange
 	}
-	if view.state != "ready" {
+	if view.state != wire.SourceViewStateReady {
 		return nil, &comparisonFailure{wire.ApiErrorCodeSourceViewPreparing, "The source comparison is not ready."}
 	}
 	anchor, err := decodeSourceAnchor[wire.SourceComparisonAnchor](query.anchor, "row")

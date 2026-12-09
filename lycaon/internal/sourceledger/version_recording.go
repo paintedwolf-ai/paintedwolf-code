@@ -25,17 +25,17 @@ type versionSpec struct {
 	TS      time.Time
 }
 
-func entryState(kind, sha string) string {
+func entryState(kind, sha string) api.SourceVersionState {
 	if kind == EntryKindDirectory {
-		return "directory"
+		return api.SourceVersionStateDirectory
 	}
 	if sha == "" {
-		return "unresolved"
+		return api.SourceVersionStateUnresolved
 	}
 	if kind == EntryKindLink {
-		return "link"
+		return api.SourceVersionStateLink
 	}
-	return "content"
+	return api.SourceVersionStateContent
 }
 
 func (s *Store) insertVersion(ctx context.Context, q *db.Queries, spec versionSpec, cache *TxBatchCache) (string, error) {
@@ -44,13 +44,13 @@ func (s *Store) insertVersion(ctx context.Context, q *db.Queries, spec versionSp
 		state = entryState(spec.EntryKind, spec.SHA256)
 	}
 	// Retained content and link text require a content identity.
-	if (state == "content" || state == "link") && spec.SHA256 == "" {
-		state = "unresolved"
+	if (state == api.SourceVersionStateContent || state == api.SourceVersionStateLink) && spec.SHA256 == "" {
+		state = api.SourceVersionStateUnresolved
 	}
-	captureState, captureReason := "not_applicable", ""
+	captureState, captureReason := api.SourceCaptureStateNotApplicable, ""
 	switch state {
-	case "content", "link":
-		captureState = "metadata_only"
+	case api.SourceVersionStateContent, api.SourceVersionStateLink:
+		captureState = api.SourceCaptureStateMetadataOnly
 		captureReason = "content_not_captured"
 		if spec.Size > sourceblob.MaxRevisionContentBytes {
 			captureReason = "content_too_large"
@@ -67,14 +67,14 @@ func (s *Store) insertVersion(ctx context.Context, q *db.Queries, spec versionSp
 					cache.upsertedBlobs[spec.Object.Sha256] = true
 				}
 			}
-			captureState, captureReason, spec.Size = "stored", "", spec.Object.Size
+			captureState, captureReason, spec.Size = api.SourceCaptureStateStored, "", spec.Object.Size
 		} else if object, err := q.GetSourceBlobObject(ctx, spec.SHA256); err == nil {
-			captureState, captureReason, spec.Size = "stored", "", object.Size
+			captureState, captureReason, spec.Size = api.SourceCaptureStateStored, "", object.Size
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return "", err
 		}
-	case "unresolved":
-		captureState, captureReason = "metadata_only", "state_unresolved"
+	case api.SourceVersionStateUnresolved:
+		captureState, captureReason = api.SourceCaptureStateMetadataOnly, "state_unresolved"
 	}
 	// Every retained state advances the source-history clock.
 	seq, err := cache.advanceOrdinal(ctx, q, spec.ProjectID)
@@ -93,8 +93,8 @@ func (s *Store) insertVersion(ctx context.Context, q *db.Queries, spec versionSp
 		ParentVersionID:      nullableString(spec.ParentVersionID),
 		DerivedFromVersionID: nullableString(spec.DerivedFromVersionID),
 		OperationID:          nullableString(spec.OperationID), RootID: spec.RootID, Path: spec.Path,
-		State: state, ContentSha256: spec.SHA256, ByteSize: spec.Size,
-		CaptureState: captureState, CaptureReason: captureReason,
+		State: string(state), ContentSha256: spec.SHA256, ByteSize: spec.Size,
+		CaptureState: string(captureState), CaptureReason: captureReason,
 		CaptureQuality: spec.CaptureQuality, CreatedTs: spec.TS.Format(time.RFC3339Nano),
 		Landing: landing,
 	}); err != nil {
@@ -123,7 +123,7 @@ func (s *Store) preserveObservedPreimageWithCache(ctx context.Context, q *db.Que
 		}
 		if previous.RootID != head.RootID || previous.Path != head.Path || previous.State != head.State {
 			needsPreimage = true
-			if preSHA == "" && head.State != "absent" {
+			if preSHA == "" && api.SourceVersionState(head.State) != api.SourceVersionStateAbsent {
 				preSHA, preSize = head.ContentSha256, previous.ByteSize
 			}
 		}

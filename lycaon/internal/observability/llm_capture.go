@@ -15,6 +15,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+
+// ToolArgsParseOutcome classifies raw tool-call argument text at the decoder boundary.
+const (
+	ToolArgsOutcomeObject      = "object"
+	ToolArgsOutcomeEmptyObject = "empty_object"
+	ToolArgsOutcomeAbsent      = "absent"
+	ToolArgsOutcomeNull        = "null"
+	ToolArgsOutcomeTruncated   = "truncated"
+	ToolArgsOutcomeMalformed   = "malformed"
+	ToolArgsOutcomePartial     = "partial"
+)
+
 // LLMDebugEnabled reports whether outbound provider payloads are mirrored to a capture file.
 func LLMDebugEnabled() bool {
 	return debugpaths.Enabled(debugpaths.KindLLM)
@@ -409,8 +421,8 @@ func applyToolCallDiagnostic(out *LLMCompletionToolCall, tc api.ToolCall, requir
 			}
 		}
 	}
-	unusualParse := hasDiag && diag.ParseOutcome != "" && diag.ParseOutcome != "object"
-	if unusualParse && diag.ParseOutcome == "empty_object" && len(required) == 0 && !tc.ArgsMalformed && !tc.ArgsTruncated {
+	unusualParse := hasDiag && diag.ParseOutcome != "" && diag.ParseOutcome != ToolArgsOutcomeObject
+	if unusualParse && diag.ParseOutcome == ToolArgsOutcomeEmptyObject && len(required) == 0 && !tc.ArgsMalformed && !tc.ArgsTruncated {
 		unusualParse = false
 	}
 	if !tc.ArgsMalformed && !tc.ArgsTruncated && !unusualParse && !missingRequired {

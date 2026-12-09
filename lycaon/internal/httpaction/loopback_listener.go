@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -303,10 +304,10 @@ func ReportLoopbackListener(tctx tools.ToolContext, fact *api.LoopbackListenerFa
 		return
 	}
 	tctx.Effects.Out.Listener = fact
-	hasOtherSession := fact.Kind == "other_session"
+	hasOtherSession := session.LoopbackHolderKind(fact.Kind) == session.HolderOtherSession
 	if !hasOtherSession {
 		for _, h := range fact.Holders {
-			if h.Kind == "other_session" {
+			if session.LoopbackHolderKind(h.Kind) == session.HolderOtherSession {
 				hasOtherSession = true
 				break
 			}

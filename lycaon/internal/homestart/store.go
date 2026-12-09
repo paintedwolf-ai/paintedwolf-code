@@ -37,6 +37,14 @@ const (
 	DispositionRetired Disposition = "retired"
 )
 
+// OperationState is whether a home-start operation is the launch's current one.
+type OperationState string
+
+const (
+	OperationCurrent OperationState = "current"
+	OperationRetired OperationState = "retired"
+)
+
 // Failure codes recorded on a step that could not complete.
 const (
 	FailureProjectCreate          = "project_create_failed"
@@ -274,7 +282,7 @@ func (s *Store) ReissueFirstPrompt(ctx context.Context, launchID, personID strin
 	if err != nil {
 		return Record{}, err
 	}
-	if old.State == "retired" {
+	if OperationState(old.State) == OperationRetired {
 		if old.ReplacedBy == replacement {
 			return rec, nil
 		}
@@ -339,20 +347,20 @@ func (s *Store) FirstPrompt(ctx context.Context, rec Record) (admitted bool, sta
 	return true, row.Status, nil
 }
 
-// FirstTurnIsLatestLive reports whether the admitted first prompt is the
-// chat's latest receipt and has not finished.
-func (s *Store) FirstTurnIsLatestLive(ctx context.Context, rec Record) (bool, error) {
+// FirstTurnLatestStatus reports the admitted first prompt's status when it is
+// the chat's latest receipt.
+func (s *Store) FirstTurnLatestStatus(ctx context.Context, rec Record) (string, bool, error) {
 	if rec.SessionID == "" {
-		return false, nil
+		return "", false, nil
 	}
 	row, err := s.queries.LatestPromptSubmissionForSession(ctx, rec.SessionID)
 	if db.IsNoRows(err) {
-		return false, nil
+		return "", false, nil
 	}
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
-	return row.ID == rec.PromptOperationID && (row.Status == "queued" || row.Status == "running"), nil
+	return row.Status, row.ID == rec.PromptOperationID, nil
 }
 
 func admittedIn(ctx context.Context, q *db.Queries, rec Record) (bool, error) {

@@ -118,7 +118,8 @@ func NormalizeSARIFLevel(level string) api.FindingLevel {
 	}
 }
 
-// NormalizeVendorSeverity maps vendor severity strings to FindingLevel.
+// NormalizeVendorSeverity maps vendor and SARIF severity words to FindingLevel.
+// A word it does not know is an unknown level.
 func NormalizeVendorSeverity(severity string) api.FindingLevel {
 	switch strings.ToUpper(strings.TrimSpace(severity)) {
 	case "CRITICAL":
@@ -129,35 +130,43 @@ func NormalizeVendorSeverity(severity string) api.FindingLevel {
 		return api.FindingLevelMedium
 	case "LOW", "NOTE":
 		return api.FindingLevelLow
-	default:
+	case "INFO", "INFORMATIONAL", "NONE":
 		return api.FindingLevelInfo
+	default:
+		return api.FindingLevelUnknown
 	}
 }
 
-// LevelToGuidanceSeverity maps FindingLevel to the compact severity used by scan guidance.
-func LevelToGuidanceSeverity(level api.FindingLevel) string {
+// GuidanceSeverity is the compact severity scan guidance reports.
+type GuidanceSeverity string
+
+const (
+	GuidanceError   GuidanceSeverity = "error"
+	GuidanceWarning GuidanceSeverity = "warning"
+	GuidanceInfo    GuidanceSeverity = "info"
+)
+
+// AllGuidanceSeverities returns every GuidanceSeverity.
+func AllGuidanceSeverities() []GuidanceSeverity {
+	return []GuidanceSeverity{GuidanceError, GuidanceWarning, GuidanceInfo}
+}
+
+// LevelToGuidanceSeverity maps FindingLevel to the compact guidance severity.
+// An unknown or undeclared level reports as an error.
+func LevelToGuidanceSeverity(level api.FindingLevel) GuidanceSeverity {
 	switch level {
 	case api.FindingLevelCritical, api.FindingLevelHigh:
-		return "error"
+		return GuidanceError
 	case api.FindingLevelMedium:
-		return "warning"
+		return GuidanceWarning
+	case api.FindingLevelLow, api.FindingLevelInfo:
+		return GuidanceInfo
 	default:
-		return "info"
+		return GuidanceError
 	}
 }
 
 // MinSeverityRank orders the configured minimum finding severity.
 func MinSeverityRank(min string) int {
-	switch strings.ToLower(strings.TrimSpace(min)) {
-	case "critical":
-		return 0
-	case "error", "high":
-		return 1
-	case "warning", "warn", "medium":
-		return 2
-	case "low":
-		return 3
-	default:
-		return 4
-	}
+	return api.FindingLevelRank(NormalizeVendorSeverity(min))
 }

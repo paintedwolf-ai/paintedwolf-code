@@ -2,6 +2,7 @@ package packboard
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,13 +22,7 @@ func CountWorkerOutcomes(tasks []api.WorkerTask) WorkerOutcomeCounts {
 		if !task.Status.IsTerminal() {
 			continue
 		}
-		status := api.WorkerTaskLegStatus(task)
-		switch status {
-		case "complete", "partial", "blocked", "failed", "canceled":
-		default:
-			status = "unreported"
-		}
-		counts[status]++
+		counts[api.WorkerTaskLegStatus(task)]++
 	}
 	return counts
 }
@@ -42,10 +37,22 @@ func (counts WorkerOutcomeCounts) Total() int {
 
 func (counts WorkerOutcomeCounts) Labels() []string {
 	var labels []string
-	for _, status := range []string{"complete", "partial", "blocked", "failed", "canceled", "unreported"} {
+	declared := api.WorkerLegOutcomes()
+	for _, status := range declared {
 		if count := counts[status]; count > 0 {
 			labels = append(labels, fmt.Sprintf("%d %s", count, status))
 		}
+	}
+	// An undeclared leg status is shown under its own name, never folded into a declared one.
+	var undeclared []string
+	for status, count := range counts {
+		if count > 0 && !slices.Contains(declared, status) {
+			undeclared = append(undeclared, status)
+		}
+	}
+	slices.Sort(undeclared)
+	for _, status := range undeclared {
+		labels = append(labels, fmt.Sprintf("%d %s", counts[status], status))
 	}
 	return labels
 }
@@ -66,7 +73,7 @@ func FormatNamedWorkerLineWithSummary(w api.BoardWorker, summary *workercompleti
 		state += ":" + r
 	}
 	parts := []string{"Worker: " + name, agent, state}
-	if ws := strings.TrimSpace(w.WorkspaceState); ws != "" {
+	if ws := strings.TrimSpace(string(w.WorkspaceState)); ws != "" {
 		parts = append(parts, ws)
 	}
 	if h := strings.TrimSpace(w.ResultHandle); h != "" {

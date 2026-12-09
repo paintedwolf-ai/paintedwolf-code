@@ -218,8 +218,8 @@ func writeReceiptRevision(digest hash.Hash, part receiptPart) {
 	if program.SettledAt != nil {
 		settled = program.SettledAt.UTC().Format(time.RFC3339Nano)
 	}
-	for _, field := range []string{part.scope.String(), program.State, status, program.StopCode, program.DetailRef, settled,
-		strconv.FormatInt(program.ActivityRevision, 10), program.ProgressState, program.ProgressRef, strconv.Itoa(part.untaken)} {
+	for _, field := range []string{part.scope.String(), string(program.State), status, program.StopCode, program.DetailRef, settled,
+		strconv.FormatInt(program.ActivityRevision, 10), string(program.ProgressState), program.ProgressRef, strconv.Itoa(part.untaken)} {
 		_, _ = digest.Write([]byte(field))
 		_, _ = digest.Write([]byte{0})
 	}

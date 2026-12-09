@@ -134,7 +134,7 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 	if parentID == "" || b.Workers == nil {
 		return
 	}
-	if api.WorkerSummaryLegSucceeded(api.WorkerSummaryStatus(status)) {
+	if api.WorkerSummaryStatus(status).IsSucceeded() {
 		b.Closure.Arm(ctx, parentID, jobID)
 	}
 	if (strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "") && b.Loop != nil {

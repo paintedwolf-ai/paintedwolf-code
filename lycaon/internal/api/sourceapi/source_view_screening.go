@@ -68,16 +68,16 @@ func (s *ComparisonViews) screenComparisonLocked(ctx context.Context, view *sour
 	}
 	key := comparisonScreenKey{scope: view.scope, evidence: evidence + s.SecretSpans.ClassificationRevision(screenCtx),
 		before: sourcecomparison.Hash(before.Content), after: sourcecomparison.Hash(after.Content),
-		beforeAvailable: before.Availability == "available", afterAvailable: after.Availability == "available"}
+		beforeAvailable: before.Availability == wire.SourceContentAvailabilityAvailable, afterAvailable: after.Availability == wire.SourceContentAvailabilityAvailable}
 	if view.screening.secretScreenKey != nil && *view.screening.secretScreenKey == key {
 		return
 	}
 	screens, err := s.sourceViews.comparisonScreens.Do(screenCtx, key, func(work context.Context) (comparisonScreenResult, error) {
 		result := comparisonScreenResult{}
-		if before.Availability == "available" {
+		if before.Availability == wire.SourceContentAvailabilityAvailable {
 			result.before = secretview.ScreenText(s.SecretSpans, work, before.Content)
 		}
-		if after.Availability == "available" {
+		if after.Availability == wire.SourceContentAvailabilityAvailable {
 			result.after = secretview.ScreenText(s.SecretSpans, work, after.Content)
 		}
 		return result, work.Err()

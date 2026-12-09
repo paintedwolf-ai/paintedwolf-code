@@ -33,6 +33,25 @@ const (
 	BoundaryLazy BoundaryReason = "lazy"
 )
 
+// AllBoundaryReasons returns every declared BoundaryReason.
+func AllBoundaryReasons() []BoundaryReason {
+	return []BoundaryReason{BoundaryUnreadable, BoundaryDirectoryCap, BoundarySubtreeCap, BoundaryWalkBudget, BoundaryScope, BoundaryLazy}
+}
+
+// Budgeted reports whether a cost bound, rather than policy or an IO failure,
+// drew the boundary. An undeclared reason counts as budgeted, so it never
+// passes as complete observation.
+func (r BoundaryReason) Budgeted() bool {
+	switch r {
+	case BoundaryDirectoryCap, BoundarySubtreeCap, BoundaryWalkBudget:
+		return true
+	case BoundaryUnreadable, BoundaryScope, BoundaryLazy:
+		return false
+	default:
+		return true
+	}
+}
+
 // SurveyBoundary is one directory a traversal did not observe completely.
 type SurveyBoundary struct {
 	// Rel is the directory's slash-separated root-relative path; "." is the root.

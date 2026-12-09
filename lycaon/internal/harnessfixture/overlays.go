@@ -210,12 +210,12 @@ func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, branches *wor
 		return PreparedOverlay{}, err
 	}
 	branch.ClaimToken = claimed.ClaimToken
-	status := overlay.ResultStatus
+	status := api.CompletionLegStatus(overlay.ResultStatus)
 	if status == "" {
-		status = "complete"
+		status = api.CompletionLegStatusComplete
 	}
 	completed, err := queue.Complete(ctx, branch, api.WorkerResult{
-		Status: status, Summary: overlay.Label,
+		Status: string(status), Summary: overlay.Label,
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: status, FilesModified: paths,
 			RemainingRisk: []string{"Changes have not been integrated."}},
 	})
@@ -226,7 +226,7 @@ func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, branches *wor
 		return PreparedOverlay{}, fmt.Errorf("fixture lost its worker claim")
 	}
 	settled, ok := queue.Get(id)
-	if !ok || settled.Status != api.WorkerStatusComplete || settled.MergeStatus != api.WorkerMergeStatusPending || settled.Result == nil || settled.Result.Status != status || settled.Result.CompletionReport == nil || settled.Result.CompletionReport.LegStatus != status {
+	if !ok || settled.Status != api.WorkerStatusComplete || settled.MergeStatus != api.WorkerMergeStatusPending || settled.Result == nil || settled.Result.Status != string(status) || settled.Result.CompletionReport == nil || settled.Result.CompletionReport.LegStatus != status {
 		return PreparedOverlay{}, fmt.Errorf("prepared worker did not retain its declared terminal result and pending overlay")
 	}
 
@@ -234,7 +234,7 @@ func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, branches *wor
 	if err != nil {
 		return PreparedOverlay{}, err
 	}
-	return PreparedOverlay{JobID: id, ChildSessionID: child.ID, Label: overlay.Label, BaselineSHA256: base, Verification: validation, ResultStatus: status}, nil
+	return PreparedOverlay{JobID: id, ChildSessionID: child.ID, Label: overlay.Label, BaselineSHA256: base, Verification: validation, ResultStatus: string(status)}, nil
 }
 
 // baseDigest names the base a worker was prepared over: its workspace baseline or, for a branch its

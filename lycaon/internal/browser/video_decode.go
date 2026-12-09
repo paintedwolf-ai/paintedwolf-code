@@ -16,6 +16,10 @@ import (
 	"github.com/lycaon/lycaon/internal/browserengine"
 )
 
+
+// VideoUndecodableCode rejects media the browser could not decode.
+const VideoUndecodableCode = "VIDEO_UNDECODABLE"
+
 // Video decode bounds.
 const (
 	MaxVideoFrames         = 24
@@ -127,7 +131,7 @@ func (p *Pool) DecodeVideo(ctx context.Context, media VideoMedia, req VideoFrame
 			"reason": out.Error, "duration_ms": roundTenth(out.Info.DurationMS), "width": out.Info.Width, "height": out.Info.Height,
 		})
 	default:
-		return VideoInfo{}, nil, browserengine.Reject("VIDEO_UNDECODABLE", map[string]any{"reason": out.Error, "media_error": out.Code, "mime": media.MIME})
+		return VideoInfo{}, nil, browserengine.Reject(VideoUndecodableCode, map[string]any{"reason": out.Error, "media_error": out.Code, "mime": media.MIME})
 	}
 	frames := make([]VideoFrame, 0, len(out.Frames))
 	for _, f := range out.Frames {

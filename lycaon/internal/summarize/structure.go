@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
 func structureRankBody(c StructureCandidate) string {
@@ -163,7 +164,7 @@ func (e *Engine) runFill(ctx context.Context, req Request, gr GatherResult, pack
 		nextActions = append([]NextAction{action}, nextActions...)
 	}
 	nextActions = clampNextActions(append(nextActions, gr.NextActions...), e.Caps)
-	if gr.CatalogState != "" && gr.CatalogState != "ready" {
+	if gr.CatalogState != "" && gr.CatalogState != sourcecatalog.StateReady {
 		fr.Pack.Gaps = append(fr.Pack.Gaps, "Repository indexing is in progress; directory totals are not yet available.")
 	}
 
@@ -213,7 +214,7 @@ func summarizeCoverage(req Request, gr GatherResult, subtree *SubtreeNode, fr fi
 		AnchorsReturned: len(fr.Anchors), MatchesObserved: gr.MatchCount,
 		MatchSamplesReturned: len(gr.SampleMatches), Cursor: req.Cursor,
 	}
-	if gr.NextCursorPath != "" || gr.CatalogState != "" && gr.CatalogState != "ready" {
+	if gr.NextCursorPath != "" || gr.CatalogState != "" && gr.CatalogState != sourcecatalog.StateReady {
 		coverage.Complete = false
 	}
 	if subtree != nil {

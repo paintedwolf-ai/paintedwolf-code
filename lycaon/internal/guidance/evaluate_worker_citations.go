@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Worker citation grounding codes (guard:worker_summary).
@@ -122,7 +123,7 @@ func LedgerHasSurveyHandle(ev evidence.Ledger) bool {
 
 // EvaluateSurfaceClaimComplete requires a capture for visual work.
 func EvaluateSurfaceClaimComplete(legStatus string, ev evidence.Ledger) (code string, offenders []string) {
-	if !strings.EqualFold(strings.TrimSpace(legStatus), "complete") {
+	if !strings.EqualFold(strings.TrimSpace(legStatus), string(api.CompletionLegStatusComplete)) {
 		return "", nil
 	}
 	if !evidence.LedgerHasVisualIntent(ev) {

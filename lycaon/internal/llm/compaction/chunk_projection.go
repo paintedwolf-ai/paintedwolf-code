@@ -78,7 +78,7 @@ func (c *SimpleCompactor) projectChunk(ctx context.Context, info SessionInfo, ch
 	}
 	// Transient failures remain retryable.
 	// Spill projections depend on file retention and are inexpensive to rebuild.
-	if err == nil && memo != nil && msg.ID != "" && revision != "" && (!accepted || meta.Strategy == "summarize" || meta.Strategy == "truncate") {
+	if err == nil && memo != nil && msg.ID != "" && revision != "" && (!accepted || meta.Strategy == string(ChunkStrategySummarize) || meta.Strategy == string(ChunkStrategyTruncate)) {
 		if err := memo.PutChunkProjection(ctx, info.ID, msg.ID, projection); err != nil {
 			slog.WarnContext(ctx, "chunk projection save failed", "session_id", info.ID, "message_id", msg.ID, "error", err)
 		}
@@ -96,7 +96,7 @@ func applyChunkProjection(msg ContextMessage, projection messageview.ChunkProjec
 	msg.SourceContext = sourceref.Mentioned(sourceref.Mentioned(msg.SourceContext, msg.Content), projection.Content)
 	msg.Content = projection.Content
 	msg.TrustTier = compactedTrustFloor([]ContextMessage{msg}, nil)
-	if meta.Strategy == "summarize" {
+	if meta.Strategy == string(ChunkStrategySummarize) {
 		msg.Origin = api.MessageOriginModel
 	}
 	msg.Authority = api.ContentAuthorityNone

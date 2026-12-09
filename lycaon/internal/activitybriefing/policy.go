@@ -76,7 +76,7 @@ func (f facts) stepsDiffer() bool {
 	seen := map[string]bool{}
 	for _, activity := range f.activities {
 		for _, step := range activity.Steps {
-			seen[step.State] = true
+			seen[string(step.State)] = true
 		}
 	}
 	return len(seen) > 1

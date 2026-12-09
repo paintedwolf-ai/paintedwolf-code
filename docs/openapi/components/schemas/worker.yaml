@@ -97,12 +97,10 @@ components:
           x-go-pointer: true
           $ref: session/worker-reports.yaml#/components/schemas/CitationVerification
         declared_leg_status:
-          type: string
-          enum: [complete, partial, blocked]
+          $ref: completion-leg-status.generated.yaml#/components/schemas/CompletionLegStatus
           description: "Leg status the worker declared; leg_status is the host-graded status."
         leg_status:
-          type: string
-          enum: [complete, partial, blocked]
+          $ref: completion-leg-status.generated.yaml#/components/schemas/CompletionLegStatus
           description: "Host-graded leg status."
         files_modified:
           type: array

@@ -1,0 +1,8 @@
+# SourceCaptureState — whether a source version's bytes were retained.
+name: SourceCaptureState
+description: Whether a source version's bytes were retained; only stored content can be read back or restored.
+go_const_prefix: SourceCaptureState
+values:
+  - id: stored
+  - id: metadata_only
+  - id: not_applicable

@@ -127,9 +127,6 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		NeedsDecision:     env.HasWorkerDecision(),
 	})
 	condition.Report = processWakeReport(wake, env)
-	if condition.Outcome == "" {
-		condition.Outcome = "satisfied"
-	}
 	if strings.TrimSpace(lease.WorkerJobID) != "" {
 		// Only a subscribed event settles a worker-owned wait.
 		if !matched {
@@ -196,7 +193,7 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 	if !matched {
 		return
 	}
-	winner.Outcome = "satisfied"
+	winner.Outcome = awaitstore.OutcomeSatisfied
 	won, err := store.SettleLease(ctx, lease.ID, "resolved", winner)
 	if err != nil || !won {
 		return
@@ -214,16 +211,16 @@ func (l *WaitSubscriptions) processConditionOutcome(ctx context.Context, session
 		if known && running {
 			awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 				SessionID: sessionID, Handle: handle, Tool: "wait", Phase: "exact_handle_outcome",
-				Outcome: "running", RecordedAt: now,
+				Outcome: string(awaitstore.OutcomeRunning), RecordedAt: now,
 			})
 			continue
 		}
 		if !known {
 			condition.Handles = []string{handle}
-			condition.Outcome = "unavailable"
+			condition.Outcome = awaitstore.OutcomeUnavailable
 			awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 				SessionID: sessionID, Handle: handle, Tool: "wait", Phase: "exact_handle_outcome",
-				Outcome: "unavailable", RecordedAt: now,
+				Outcome: string(awaitstore.OutcomeUnavailable), RecordedAt: now,
 			})
 			return condition, true
 		}
@@ -233,17 +230,17 @@ func (l *WaitSubscriptions) processConditionOutcome(ctx context.Context, session
 				l.Waits.WaitReportPending(ctx, sessionID, handle)
 				awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 					SessionID: sessionID, Handle: handle, Tool: "wait", Phase: "exact_handle_outcome",
-					Outcome: "unpublished", RecordedAt: now,
+					Outcome: string(awaitstore.OutcomeUnpublished), RecordedAt: now,
 				})
 				continue
 			}
 			condition.Report = report
 		}
 		condition.Handles = []string{handle}
-		condition.Outcome = "satisfied"
+		condition.Outcome = awaitstore.OutcomeSatisfied
 		awaitstore.EmitPhaseRecord(ctx, awaitstore.PhaseRecord{
 			SessionID: sessionID, Handle: handle, Tool: "wait", Phase: "exact_handle_outcome",
-			Outcome: "satisfied", RecordedAt: now,
+			Outcome: string(awaitstore.OutcomeSatisfied), RecordedAt: now,
 		})
 		return condition, true
 	}

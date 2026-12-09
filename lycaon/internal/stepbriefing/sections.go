@@ -75,7 +75,7 @@ func phaseScope(s step) string {
 	switch {
 	case s.git != nil:
 		return fmt.Sprintf("git %s: %s → %s", s.git.Kind, firstNonEmpty(s.git.FromRef, s.git.FromCommit), firstNonEmpty(s.git.ToRef, s.git.ToCommit))
-	case s.target.Kind == "effect" && s.effects[0].BatchID != "":
+	case briefing.TargetKind(s.target.Kind) == briefing.TargetEffect && s.effects[0].BatchID != "":
 		return "file: " + s.effects[0].Path
 	default:
 		return ""
@@ -168,7 +168,7 @@ func (p *Profile) diffs(ctx context.Context, projectID string, effects []sourcel
 }
 
 func readable(side sourceledger.ComparisonSide) bool {
-	return side.Availability == sourceledger.ContentAvailable || side.Availability == sourceledger.ContentAbsent
+	return side.Availability == wire.SourceContentAvailabilityAvailable || side.Availability == wire.SourceContentAvailabilityAbsent
 }
 
 func outcomeSection(s step) briefing.SectionPlan {

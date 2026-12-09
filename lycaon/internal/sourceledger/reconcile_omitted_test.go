@@ -39,7 +39,7 @@ func TestInventoryOmissionDoesNotEstablishTrackedFileDeletion(t *testing.T) {
 				}
 				current, err := store.queries.GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{ProjectID: "p1", BranchID: sourcebranch.Trunk.String(), RootID: "r1", Path: rel})
 				testutil.FailErr(t, "read reconciled head", err)
-				if current.FileID != head.FileID || current.State != "content" {
+				if current.FileID != head.FileID || current.State != api.SourceVersionStateContent {
 					t.Fatalf("omission replaced or deleted tracked identity: %+v", current)
 				}
 			}
@@ -48,7 +48,7 @@ func TestInventoryOmissionDoesNotEstablishTrackedFileDeletion(t *testing.T) {
 			testutil.FailErr(t, "reconcile true deletion", err)
 			deleted, err := store.queries.GetSourceBranchHeadByFile(ctx, db.GetSourceBranchHeadByFileParams{ProjectID: "p1", BranchID: sourcebranch.Trunk.String(), FileID: head.FileID})
 			testutil.FailErr(t, "read deleted identity", err)
-			if out.recorded != 1 || deleted.State != "absent" {
+			if out.recorded != 1 || deleted.State != api.SourceVersionStateAbsent {
 				t.Fatalf("direct deletion recorded=%d head=%+v", out.recorded, deleted)
 			}
 		})
@@ -107,7 +107,7 @@ func TestReconcileSnapshotSkipsTrackedDirectoryHeads(t *testing.T) {
 		ProjectID: "p1", BranchID: sourcebranch.Trunk.String(), RootID: "r1", Path: "src",
 	})
 	testutil.FailErr(t, "read directory head", err)
-	if dirHead.State != "directory" {
+	if dirHead.State != api.SourceVersionStateDirectory {
 		t.Fatalf("directory head state = %q, want directory", dirHead.State)
 	}
 }

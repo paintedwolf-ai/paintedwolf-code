@@ -124,15 +124,11 @@ func Build(
 }
 
 func unfinishedOverlayLeg(task api.WorkerTask) bool {
-	switch api.WorkerTaskLegStatus(task) {
-	case "partial", "blocked":
+	if api.CompletionLegStatus(api.WorkerTaskLegStatus(task)).IsUnfinished() {
 		return true
 	}
-	if task.Result != nil {
-		switch strings.TrimSpace(task.Result.Status) {
-		case "partial", "blocked", "needs_decision":
-			return true
-		}
+	if task.Result != nil && api.WorkerSummaryStatus(strings.TrimSpace(task.Result.Status)).IsUnfinished() {
+		return true
 	}
 	return false
 }

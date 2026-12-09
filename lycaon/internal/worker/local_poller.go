@@ -387,7 +387,7 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		}
 		settleCtx, cancel := terminalOutcomeContext(parentCtx)
 		defer cancel()
-		if won, _ := p.commitTerminal(settleCtx, task, "failure", func() (bool, error) {
+		if won, _ := p.commitTerminal(settleCtx, task, terminalFailure, func() (bool, error) {
 			return p.Queue.Fail(settleCtx, task, err)
 		}); !won {
 			return
@@ -426,12 +426,12 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		settleCtx, cancel := terminalOutcomeContext(parentCtx)
 		defer cancel()
 		if workerAttemptRetryable(task, err) {
-			if won, _ := p.commitTerminal(settleCtx, task, "attempt retry", func() (bool, error) { return p.Queue.Retry(settleCtx, task, err) }); won {
+			if won, _ := p.commitTerminal(settleCtx, task, terminalAttemptRetry, func() (bool, error) { return p.Queue.Retry(settleCtx, task, err) }); won {
 				workerPollerLog.Info("worker attempt returned to queue", "job_id", task.ID, "agent_type", task.AgentType, "attempt", task.Attempt)
 			}
 			return
 		}
-		if won, _ := p.commitTerminal(settleCtx, task, "failure", func() (bool, error) { return p.Queue.Fail(settleCtx, task, err) }); won {
+		if won, _ := p.commitTerminal(settleCtx, task, terminalFailure, func() (bool, error) { return p.Queue.Fail(settleCtx, task, err) }); won {
 			p.publishCommittedOutcome(settleCtx, task.ID)
 		}
 		return
@@ -450,7 +450,7 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 	}
 	settleCtx, cancel := terminalOutcomeContext(parentCtx)
 	defer cancel()
-	won, commitErr := p.commitTerminal(settleCtx, task, "completion", func() (bool, error) {
+	won, commitErr := p.commitTerminal(settleCtx, task, terminalCompletion, func() (bool, error) {
 		return p.Queue.Complete(settleCtx, task, result)
 	})
 	if !won {
@@ -462,7 +462,7 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		failCtx, cancelFail := terminalOutcomeContext(parentCtx)
 		defer cancelFail()
 		if workerAttemptRetryable(task, commitErr) {
-			if retryWon, _ := p.commitTerminal(failCtx, task, "completion retry", func() (bool, error) {
+			if retryWon, _ := p.commitTerminal(failCtx, task, terminalCompletionRetry, func() (bool, error) {
 				return p.Queue.Retry(failCtx, task, commitErr)
 			}); retryWon {
 				workerPollerLog.Info("worker attempt returned to queue after completion failure",
@@ -470,7 +470,7 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 			}
 			return
 		}
-		if failWon, _ := p.commitTerminal(failCtx, task, "completion failure", func() (bool, error) {
+		if failWon, _ := p.commitTerminal(failCtx, task, terminalCompletionFailure, func() (bool, error) {
 			return p.Queue.Fail(failCtx, task, commitErr)
 		}); failWon {
 			p.publishCommittedOutcome(failCtx, task.ID)
@@ -499,7 +499,7 @@ func (p *LocalWorkerPoller) settleCancellation(ctx context.Context, task *api.Wo
 		return
 	}
 	// Only the current cancellation owner releases runtime and records the result.
-	if won, _ := p.commitTerminal(ctx, task, "cancellation intent", func() (bool, error) {
+	if won, _ := p.commitTerminal(ctx, task, terminalCancellationIntent, func() (bool, error) {
 		return p.claimCancellationSettlement(ctx, task)
 	}); !won {
 		return
@@ -512,7 +512,7 @@ func (p *LocalWorkerPoller) settleCancellation(ctx context.Context, task *api.Wo
 		workerPollerLog.Warn("worker cancellation runtime release failed", "job_id", task.ID, "error", err)
 		return
 	}
-	if won, _ := p.commitTerminal(ctx, task, "cancellation", func() (bool, error) {
+	if won, _ := p.commitTerminal(ctx, task, terminalCancellation, func() (bool, error) {
 		err := p.Queue.FinishCanceled(ctx, task.ID, result)
 		return err == nil, err
 	}); won {
@@ -532,10 +532,29 @@ func (p *LocalWorkerPoller) claimCancellationSettlement(ctx context.Context, tas
 	return cur.Status == api.WorkerStatusRunning && cur.ClaimToken == task.ClaimToken && isJobCancellationRequested(ctx, p.Queue, task.ID), nil
 }
 
+// terminalAction names the terminal write commitTerminal retries; it labels logs.
+type terminalAction string
+
+const (
+	terminalFailure            terminalAction = "failure"
+	terminalAttemptRetry       terminalAction = "attempt retry"
+	terminalCompletion         terminalAction = "completion"
+	terminalCompletionRetry    terminalAction = "completion retry"
+	terminalCompletionFailure  terminalAction = "completion failure"
+	terminalCancellationIntent terminalAction = "cancellation intent"
+	terminalCancellation       terminalAction = "cancellation"
+)
+
+// cancels reports an action that itself settles a cancellation, so a lost
+// race needs no second cancellation settle.
+func (a terminalAction) cancels() bool {
+	return a == terminalCancellationIntent || a == terminalCancellation
+}
+
 func (p *LocalWorkerPoller) commitTerminal(
 	ctx context.Context,
 	task *api.WorkerTask,
-	action string,
+	action terminalAction,
 	commit func() (bool, error),
 ) (bool, error) {
 	delay := p.terminalRetryMin
@@ -547,7 +566,7 @@ func (p *LocalWorkerPoller) commitTerminal(
 			return false, err
 		}
 		if err == nil {
-			if !won && action != "cancellation intent" && action != "cancellation" && p.isCancellationRequested(ctx, task) {
+			if !won && !action.cancels() && p.isCancellationRequested(ctx, task) {
 				p.settleCancellation(ctx, task, nil)
 			}
 			return won, nil
@@ -631,7 +650,7 @@ func (p *LocalWorkerPoller) recoverExecute(ctx context.Context, task *api.Worker
 		return
 	}
 	if cur, ok := p.Queue.Get(task.ID); !ok || cur.Status == api.WorkerStatusRunning {
-		if won, _ := p.commitTerminal(settleCtx, task, "failure", func() (bool, error) {
+		if won, _ := p.commitTerminal(settleCtx, task, terminalFailure, func() (bool, error) {
 			return p.Queue.Fail(settleCtx, task, err)
 		}); !won {
 			return

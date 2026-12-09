@@ -46,10 +46,8 @@ func (b *Runtime) Warmer() (interface{ Warm(context.Context) error }, bool) {
 	}
 	if client, ok := b.Decider.(*bialy.Client); ok {
 		// A missing checkpoint is provisioned by Warm; inference remains unavailable.
-		switch client.Status() {
-		case bialy.ReasonDisabled, bialy.ReasonBinaryMissing:
+		if !client.Status().Warmable() {
 			return nil, false
-		default:
 		}
 	} else if !b.Decider.Available() {
 		return nil, false
@@ -72,10 +70,11 @@ func (b *Runtime) Warm(ctx context.Context) error {
 	}
 	if client, ok := b.Decider.(*bialy.Client); ok {
 		// Packaged apps bundle the checkpoint; a missing one is provisioned here.
-		switch client.Status() {
-		case bialy.ReasonDisabled, bialy.ReasonBinaryMissing:
+		status := client.Status()
+		if !status.Warmable() {
 			return nil
-		case bialy.ReasonModelMissing:
+		}
+		if status == bialy.ReasonModelMissing {
 			cfg := client.Config()
 			slog.InfoContext(ctx, "decision checkpoint not installed; provisioning", "model", cfg.ModelID, "dir", cfg.ModelDir)
 			if err := bialy.EnsureModel(ctx, cfg.ModelDir, nil); err != nil {
@@ -84,7 +83,6 @@ func (b *Runtime) Warm(ctx context.Context) error {
 				}
 				return nil
 			}
-		default:
 		}
 	}
 	if err := warmer.Warm(ctx); err != nil && ctx.Err() == nil {

@@ -102,7 +102,7 @@ func fetchProgramObservation(ctx context.Context, reader programDiagnosticReader
 		ProgramState:            program.State,
 		ProgramStatusCode:       program.StatusCode,
 		ProgramStopCode:         program.StopCode,
-		ProgramSettled:          program.SettledAt != nil && cmddiag.IsTerminalState(program.State),
+		ProgramSettled:          program.SettledAt != nil && program.State.IsTerminal(),
 		Truncated:               trunc,
 		ExecutionsOmitted:       omitted,
 		PageInconsistent:        pageInconsistent,

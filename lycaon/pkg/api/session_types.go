@@ -597,16 +597,6 @@ func (q TranscriptPageQuery) EffectiveLimit() int {
 	return q.Limit
 }
 
-// WorkerSummaryLegSucceeded reports output eligible for synthesis or merge.
-func WorkerSummaryLegSucceeded(status WorkerSummaryStatus) bool {
-	switch status {
-	case WorkerSummaryStatusComplete, WorkerSummaryStatusOpen:
-		return true
-	default:
-		return false
-	}
-}
-
 // CitationVerdict is the three-tier host resolution outcome on citation wire fields.
 type CitationVerdict string
 

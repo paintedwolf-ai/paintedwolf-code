@@ -132,7 +132,7 @@ func parseTavilyHits(body []byte) ([]WebHit, error) {
 type providerOutcome struct {
 	providerID string
 	ok         bool
-	reason     string
+	reason     OutcomeReason
 	detail     string
 	hits       []WebHit
 	httpStatus int
@@ -195,24 +195,24 @@ func (p *RESTSearchProvider) Search(ctx context.Context, s Settings, query strin
 	if !p.Configured(s) {
 		return providerOutcome{
 			providerID: providerID,
-			reason:     "auth_missing",
+			reason:     ReasonAuthMissing,
 			detail:     "provider not configured",
 		}
 	}
 	url, err := p.spec.BuildURL(s, query, maxResults)
 	if err != nil {
-		return providerOutcome{providerID: providerID, reason: "parse_error", detail: err.Error()}
+		return providerOutcome{providerID: providerID, reason: ReasonParseError, detail: err.Error()}
 	}
 	var body []byte
 	if p.spec.BuildBody != nil {
 		body, err = p.spec.BuildBody(s, query, maxResults)
 		if err != nil {
-			return providerOutcome{providerID: providerID, reason: "parse_error", detail: err.Error()}
+			return providerOutcome{providerID: providerID, reason: ReasonParseError, detail: err.Error()}
 		}
 	}
 	req, err := newProviderRequest(ctx, p.spec.Method, url, body)
 	if err != nil {
-		return providerOutcome{providerID: providerID, reason: "parse_error", detail: err.Error()}
+		return providerOutcome{providerID: providerID, reason: ReasonParseError, detail: err.Error()}
 	}
 	if ct := strings.TrimSpace(p.spec.ContentType); ct != "" {
 		req.Header.Set("Content-Type", ct)
@@ -222,16 +222,16 @@ func (p *RESTSearchProvider) Search(ctx context.Context, s Settings, query strin
 	}
 	if p.spec.BuildRequest != nil {
 		if err := p.spec.BuildRequest(req, s); err != nil {
-			return providerOutcome{providerID: providerID, reason: "parse_error", detail: err.Error()}
+			return providerOutcome{providerID: providerID, reason: ReasonParseError, detail: err.Error()}
 		}
 	}
 	body, status, err := doProviderHTTP(ctx, req, p.providerTimeoutSec(s), p.allowPrivateEndpoint, p.exchange)
 	if err != nil {
-		reason := "parse_error"
+		reason := ReasonParseError
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			reason = "timeout"
+			reason = ReasonTimeout
 		} else if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-			reason = "cut"
+			reason = ReasonCut
 		}
 		return providerOutcome{providerID: providerID, reason: reason, detail: err.Error()}
 	}
@@ -245,13 +245,13 @@ func (p *RESTSearchProvider) Search(ctx context.Context, s Settings, query strin
 	} else if p.spec.ParseHits != nil {
 		hits, err = p.spec.ParseHits(body)
 	} else {
-		return providerOutcome{providerID: providerID, reason: "parse_error", detail: "missing ParseHits"}
+		return providerOutcome{providerID: providerID, reason: ReasonParseError, detail: "missing ParseHits"}
 	}
 	if err != nil {
-		return providerOutcome{providerID: providerID, reason: "parse_error", detail: err.Error()}
+		return providerOutcome{providerID: providerID, reason: ReasonParseError, detail: err.Error()}
 	}
 	parsedHitCount := len(hits)
-	out := providerOutcome{providerID: providerID, ok: true, reason: "ok", hits: hits, httpStatus: status}
+	out := providerOutcome{providerID: providerID, ok: true, reason: ReasonOK, hits: hits, httpStatus: status}
 	out.gateCooldown = p.spec.GateCooldown != nil && p.spec.GateCooldown(body)
 	for i := range out.hits {
 		if out.hits[i].Provider == "" {
@@ -261,7 +261,7 @@ func (p *RESTSearchProvider) Search(ctx context.Context, s Settings, query strin
 	out.hits = validProviderHits(out.hits)
 	if parsedHitCount > 0 && len(out.hits) == 0 {
 		out.ok = false
-		out.reason = "parse_error"
+		out.reason = ReasonParseError
 		out.detail = "provider returned no valid HTTP result URLs"
 	}
 	return out
