@@ -33,7 +33,7 @@ func TestEachRoundKeepsTheBriefItWasAdmittedWith(t *testing.T) {
 		testutil.FailErr(t, "set brief "+id, err)
 	}
 
-	admit("job-1") // admitted with the brief the worker was created with
+	admit("job-1")                       // admitted with the brief the worker was created with
 	setBrief("brief-mid-1", "Charter B") // changed while round 1 runs
 	f.settle(t, "job-1", "")
 	admit("job-2") // admitted after a standalone change

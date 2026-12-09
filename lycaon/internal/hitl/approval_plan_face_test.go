@@ -309,7 +309,7 @@ func TestDirectIPPlanAllowedAfterFailure(t *testing.T) {
 			Category: hitl.ApprovalGrantCategoryDirectIP, Pattern: lease.IdentityKey(),
 			DirectIP: &hitl.DirectIPSubject{Lease: lease},
 		},
-		Title:       hitl.TitleAllowForThisChat, Coverage: "this exact command",
+		Title: hitl.TitleAllowForThisChat, Coverage: "this exact command",
 		ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "the command changes",
 	}
 	option := hitl.GrantOption(hitl.ApprovalGrantOffer{

@@ -144,9 +144,9 @@ func socketProjectAuthorities(
 			Binding:      socket.Binding,
 		}}}
 		grant := hitl.ApprovalGrant{
-			ID:        "grant_" + hex.EncodeToString(sum[:8]),
-			Scope:     hitl.ApprovalGrantScopeProject,
-			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: socket.ApprovedPath, Socket: subj},
+			ID:           "grant_" + hex.EncodeToString(sum[:8]),
+			Scope:        hitl.ApprovalGrantScopeProject,
+			Predicate:    hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: socket.ApprovedPath, Socket: subj},
 			ProjectID:    action.Scope.ProjectID,
 			ProjectDir:   action.Scope.ProjectDir,
 			Title:        offer.Title,

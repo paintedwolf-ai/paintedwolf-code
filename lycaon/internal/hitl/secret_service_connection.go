@@ -44,10 +44,10 @@ func secretServiceConnections(action ProposedAction, permission *SecretPermissio
 		grant := ApprovalGrant{
 			ID: serviceConnectionID(key), Scope: ApprovalGrantScopeChat, ChatSessionID: action.Scope.ChatSession(),
 			ProjectID: action.Scope.ProjectID, ProjectDir: action.Scope.ProjectDir,
-			Predicate:  ApprovalGrantPredicate{Category: ApprovalGrantCategoryLocalPort, Pattern: lpCopy.Pattern(), LocalPort: &lpCopy},
-			Title:      "Connect to approved local services", Coverage: lpCopy.Coverage(),
-			GrantedAt:  time.Now().UTC(), TTLSeconds: ttl, ExpiresWhen: ExpiresWhenChatDeleted, ReaskWhen: "a different local port is needed",
-			Source:     "checkpoint",
+			Predicate: ApprovalGrantPredicate{Category: ApprovalGrantCategoryLocalPort, Pattern: lpCopy.Pattern(), LocalPort: &lpCopy},
+			Title:     "Connect to approved local services", Coverage: lpCopy.Coverage(),
+			GrantedAt: time.Now().UTC(), TTLSeconds: ttl, ExpiresWhen: ExpiresWhenChatDeleted, ReaskWhen: "a different local port is needed",
+			Source: "checkpoint",
 		}
 		deltas = append(deltas, ApprovalAuthorityDelta{Kind: AuthorityGrant, Grant: &grant})
 	}

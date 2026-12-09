@@ -406,8 +406,8 @@ func TestValidateRejectsMismatchedGrantSubject(t *testing.T) {
 			deltas:  []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &validSocket}},
 		},
 		{
-			name:    "read path grant on write_root_set",
-			subject: hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectWriteRootSet, Title: "Write", Targets: []hitl.ApprovalTarget{{Kind: "write_root", Label: "/tmp/a"}}},
+			name:    "read path grant on path_access without subjects",
+			subject: hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectPathAccess, Title: "Write", Targets: []hitl.ApprovalTarget{{Kind: "write_root", Label: "/tmp/a"}}},
 			deltas:  []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &readPath}},
 		},
 	}

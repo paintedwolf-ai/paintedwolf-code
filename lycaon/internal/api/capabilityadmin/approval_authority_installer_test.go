@@ -149,8 +149,8 @@ func TestTaskApprovalRenewsExpiredListenAuthority(t *testing.T) {
 	past := time.Now().UTC().Add(-time.Minute)
 	_, err = gate.ApplyGrant(hitl.ApprovalGrant{
 		ID: "grant_a", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
-		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)", LocalPort: &hitl.LocalPort{Port: 8000, Listen: true}},
-		Title:            hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)", LocalPort: &hitl.LocalPort{Port: 8000, Listen: true}},
+		Title:     hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000",
 		ExpiresAt:        &past,
 		OwnerOperationID: "checkpoint-old",
 	})
@@ -158,8 +158,8 @@ func TestTaskApprovalRenewsExpiredListenAuthority(t *testing.T) {
 	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 	grant := hitl.ApprovalGrant{
 		ID: "grant_a", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
-		Predicate:  hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)", LocalPort: &hitl.LocalPort{Port: 8000, Listen: true}},
-		Title:      hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000",
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)", LocalPort: &hitl.LocalPort{Port: 8000, Listen: true}},
+		Title:     hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000",
 		TTLSeconds: 60,
 	}
 	option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{
