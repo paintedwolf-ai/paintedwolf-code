@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -31,7 +32,7 @@ func (m *Service) queuePolicy(_ context.Context, sessionID, anchor string, decis
 		return fmt.Errorf("policy advisory delivery requires a session")
 	}
 	retain := ""
-	if anchor == oar.AnchorCoordinatorPostTurn && decision.Effect == oar.EffectNudge {
+	if anchor == oar.AnchorCoordinatorPostTurn && decision.Effect == oarcore.EffectNudge {
 		retain = api.PolicyFeedbackRetainNextTurn
 	}
 	m.kicks.QueuePolicyFeedback(sessionID, []guidance.PolicyFeedback{{
@@ -75,7 +76,7 @@ func (m *Service) policyMessage(ctx context.Context, lease kick.PolicyFeedbackLe
 			return api.Message{}, fmt.Errorf("policy feedback renderer unavailable")
 		}
 		rendered, err := m.renderer.Render(ctx, oar.StageFromAnchor(entry.Anchor), &oar.Decision{
-			Effect: oar.Effect(entry.Effect), Code: entry.Code, Rule: entry.Rule, Copy: entry.Copy, Data: entry.Details,
+			Effect: oarcore.Effect(entry.Effect), Code: entry.Code, Rule: entry.Rule, Copy: entry.Copy, Data: entry.Details,
 		})
 		if err != nil {
 			return api.Message{}, err

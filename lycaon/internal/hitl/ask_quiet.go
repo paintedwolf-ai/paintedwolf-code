@@ -11,12 +11,21 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// quietRecordIDPrefix marks quiet record IDs in the approval ID space that
-// quiets share with grants. QuietRecordID writes it; IsQuietRecordID reads it.
+// quietRecordIDPrefix starts quiet record IDs in the approval ID space that
+// quiets share with grants. QuietRecordID writes the prefix and a SHA-256
+// digest; IsQuietRecordID accepts exactly that form.
 const quietRecordIDPrefix = "quiet_"
 
-// IsQuietRecordID reports an ID in the quiet record namespace.
-func IsQuietRecordID(id string) bool { return strings.HasPrefix(id, quietRecordIDPrefix) }
+// IsQuietRecordID reports an ID of the form QuietRecordID mints. Other IDs
+// that share the prefix, such as quiet approval option IDs, do not match.
+func IsQuietRecordID(id string) bool {
+	digest, ok := strings.CutPrefix(id, quietRecordIDPrefix)
+	if !ok {
+		return false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(digest)
+	return err == nil && len(raw) == sha256.Size
+}
 
 // QuietRecordID is the opaque quiet record ID for a chat/key/ttl triple.
 func QuietRecordID(chatSessionID, key string, ttlSeconds int) string {

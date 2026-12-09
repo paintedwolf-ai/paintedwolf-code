@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -28,7 +29,7 @@ func (b *ProgramPolicyBlock) Error() string { return b.reject.Error() }
 func (b *ProgramPolicyBlock) Unwrap() error { return &b.reject }
 
 func freezeProgramPolicyBlock(ctx context.Context, anchor string, decision *oar.Decision, operation *toolcontract.BoundOperation, retain func(context.Context, int64) error) error {
-	if decision == nil || decision.Effect != oar.EffectBlock || decision.Code == "" || retain == nil {
+	if decision == nil || decision.Effect != oarcore.EffectBlock || decision.Code == "" || retain == nil {
 		return fmt.Errorf("program policy requires actual block and frame retention")
 	}
 	// Include retained strings, the copy map and bounded rendered-copy storage.
@@ -71,7 +72,7 @@ func freezeProgramPolicyBlock(ctx context.Context, anchor string, decision *oar.
 		copy[strings.Clone(key)] = strings.Clone(value)
 	}
 	code, rule := strings.Clone(decision.Code), strings.Clone(decision.Rule)
-	return &ProgramPolicyBlock{invocation: invocation, definition: definition, command: command, mode: mode, anchor: strings.Clone(anchor), decision: oar.Decision{Effect: oar.EffectBlock, Code: code, Rule: rule, Copy: copy}, reject: toolrejection.ToolReject{Code: code, Data: map[string]any{"policy_rule": rule, "policy_anchor": anchor}}}
+	return &ProgramPolicyBlock{invocation: invocation, definition: definition, command: command, mode: mode, anchor: strings.Clone(anchor), decision: oar.Decision{Effect: oarcore.EffectBlock, Code: code, Rule: rule, Copy: copy}, reject: toolrejection.ToolReject{Code: code, Data: map[string]any{"policy_rule": rule, "policy_anchor": anchor}}}
 }
 
 // MatchesOperation binds frozen policy copy to the same actual dynamic child.

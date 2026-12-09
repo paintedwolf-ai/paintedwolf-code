@@ -42,8 +42,8 @@ func TestQueuedAdvisoryRetentionAndProjection(t *testing.T) {
 	}
 	for _, anchor := range declaredAnchors(t) {
 		for _, effect := range oarcore.Effects() {
-			sessionID := anchor + "/" + effect
-			decision := &oar.Decision{Effect: oar.Effect(effect), Code: codes[0], Rule: "rule", Copy: map[string]string{"what": "Advisory copy"}}
+			sessionID := anchor + "/" + string(effect)
+			decision := &oar.Decision{Effect: effect, Code: codes[0], Rule: "rule", Copy: map[string]string{"what": "Advisory copy"}}
 			testutil.FailErr(t, sessionID, svc.DeliverAdvisories(t.Context(), sessionID, anchor, decision))
 			lease := svc.kicks.LeasePolicyFeedback(sessionID)
 			if queued := len(lease.Entries) == 1; queued == oar.InlineAdvisory(anchor, decision.Effect) {
@@ -69,7 +69,7 @@ func TestQueuedAdvisoryRetentionAndProjection(t *testing.T) {
 				t.Fatalf("%s: content %q holds more than the rendered guidance %q", sessionID, row.Content, guidanceText)
 			}
 
-			retained := anchor == oar.AnchorCoordinatorPostTurn && decision.Effect == oar.EffectNudge
+			retained := anchor == oar.AnchorCoordinatorPostTurn && decision.Effect == oarcore.EffectNudge
 			history := api.FilterPromptHistory([]api.Message{
 				{ID: "u1", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "ask"},
 				{ID: "a1", Role: api.MessageRoleAssistant, Content: "reply"},
@@ -92,7 +92,7 @@ func TestQueuedAdvisoryRetentionAndProjection(t *testing.T) {
 // The model-visible bytes of one queued advisory row.
 func TestQueuedAdvisoryModelRenderGolden(t *testing.T) {
 	svc := frozenFeedbackService(t)
-	decision := &oar.Decision{Effect: oar.EffectNudge, Code: "example/EXTENSION", Rule: "example-rule", Copy: map[string]string{
+	decision := &oar.Decision{Effect: oarcore.EffectNudge, Code: "example/EXTENSION", Rule: "example-rule", Copy: map[string]string{
 		"what": "The reply cites no evidence", "why": "Claims need a source", "fix": "Cite the read that shows it",
 	}}
 	testutil.FailErr(t, "queue advisory", svc.queuePolicy(t.Context(), "session", oar.AnchorCoordinatorPostTurn, decision))

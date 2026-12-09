@@ -1,7 +1,10 @@
 // Package oarcore implements Open Agent Rules 1.0 core evaluation.
 package oarcore
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // This file transcribes the vendored schemas/oar/vocabulary.yaml;
 // TestVocabularyMatchesPublished fails when the two drift.
@@ -208,8 +211,19 @@ var reservedDetectors = []string{
 
 var kinds = []string{"schema", "policy", "invariant", "detector"}
 
+// Effect is a rule's effect ([OAR-DOC-8]). This is the one definition of the
+// effect vocabulary; the engine and its callers use these values.
+type Effect string
+
+const (
+	EffectBlock Effect = "block"
+	EffectWarn  Effect = "warn"
+	EffectNudge Effect = "nudge"
+	EffectAllow Effect = "allow"
+)
+
 var (
-	effects      = []string{"block", "warn", "nudge", "allow"}
+	effects      = []Effect{EffectBlock, EffectWarn, EffectNudge, EffectAllow}
 	enforcements = []string{"enforce", "monitor"}
 )
 
@@ -228,8 +242,16 @@ func contains(list []string, want string) bool {
 	return false
 }
 
+func joinEffects(list []Effect) string {
+	names := make([]string, len(list))
+	for i, effect := range list {
+		names[i] = string(effect)
+	}
+	return strings.Join(names, ", ")
+}
+
 // Effects returns the rule effect vocabulary ([OAR-DOC-8]).
-func Effects() []string { return slices.Clone(effects) }
+func Effects() []Effect { return slices.Clone(effects) }
 
 // CoreFacts returns the core fact names and types.
 func CoreFacts() map[string]FactType {

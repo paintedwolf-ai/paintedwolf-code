@@ -9,6 +9,7 @@ package oarcore
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -72,7 +73,7 @@ type Rule struct {
 	// namespace is absent ([OAR-DOC-22]).
 	Qualified string
 	Kind      string
-	Effect    string
+	Effect    Effect
 	// ResolvedAnchor is the local anchor a core anchor resolves to through the
 	// profile map ([OAR-PROF-3]).
 	ResolvedAnchor string
@@ -228,10 +229,10 @@ func loadRule(obj map[string]any, env *Environment) (*Rule, error) {
 	}
 	rule.Kind = kind
 	effect, ok := obj["effect"].(string)
-	if !ok || !contains(effects, effect) {
-		return nil, loadErr("[OAR-DOC-8] field \"effect\" is %v, not one of %s", obj["effect"], strings.Join(effects, ", "))
+	if !ok || !slices.Contains(effects, Effect(effect)) {
+		return nil, loadErr("[OAR-DOC-8] field \"effect\" is %v, not one of %s", obj["effect"], joinEffects(effects))
 	}
-	rule.Effect = effect
+	rule.Effect = Effect(effect)
 
 	if err := loadScalarFields(obj, rule, env); err != nil {
 		return nil, err

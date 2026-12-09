@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -226,7 +227,7 @@ func TestReproducedSourcePostTurnEndToEnd(t *testing.T) {
 		if len(nudges1) != 1 {
 			t.Fatalf("persisted nudges after turn 1 = %d, want 1", len(nudges1))
 		}
-		if nudges1[0].Effect != string(oar.EffectNudge) ||
+		if nudges1[0].Effect != string(oarcore.EffectNudge) ||
 			nudges1[0].Anchor != oar.AnchorCoordinatorPostTurn ||
 			nudges1[0].Retain != api.PolicyFeedbackRetainNextTurn {
 			t.Fatalf("nudge metadata = %+v", nudges1[0])
