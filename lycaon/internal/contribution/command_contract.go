@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -58,7 +60,7 @@ func InputFieldsForOutput(fields []OutputField) []InputField {
 	return out
 }
 
-func validateResult(kind ActionKind, result ResultTreatment) error {
+func validateResult(kind api.ContributionActionKind, result api.ContributionResultTreatment) error {
 	if actionKindSpecs[kind].admitsResult(result) {
 		return nil
 	}
@@ -66,12 +68,12 @@ func validateResult(kind ActionKind, result ResultTreatment) error {
 }
 
 // DefaultResultFor returns an action's result sink.
-func DefaultResultFor(kind ActionKind) ResultTreatment {
+func DefaultResultFor(kind api.ContributionActionKind) api.ContributionResultTreatment {
 	return actionKindSpecs[kind].DefaultResult
 }
 
 // DefaultIconFor returns an action's semantic icon.
-func DefaultIconFor(kind ActionKind) string {
+func DefaultIconFor(kind api.ContributionActionKind) string {
 	return actionKindSpecs[kind].Icon
 }
 
@@ -217,7 +219,7 @@ func validateOperation(operation *Operation, stock bool) error {
 	if len(operation.Input) > 0 && !actionKindSpecs[operation.Action.Kind].ConsumesInput {
 		return fmt.Errorf("operation action %s does not consume input", operation.Action.Kind)
 	}
-	if operation.Action.Kind == ActionEditorAction {
+	if operation.Action.Kind == api.ContributionActionEditorAction {
 		for _, field := range operation.Input {
 			if field.ID != "instruction" || field.Type != PropertyString {
 				return fmt.Errorf("editor_action operation input supports only the string field instruction")

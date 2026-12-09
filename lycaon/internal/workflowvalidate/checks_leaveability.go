@@ -18,8 +18,8 @@ func checkLeaveability(path string, m workflowdef.Manifest) []api.ComposeValidat
 	var out []api.ComposeValidationError
 	surfaces, err := surface.CompileToolPlans(1)
 	if err != nil {
-		out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), path+": surfaces",
-			map[string]any{"detail": err.Error()}))
+		out = append(out, workflowdiag.InFile(path, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "surfaces",
+			map[string]any{"detail": err.Error()})))
 		return out
 	}
 	topoStages := map[string]map[string]struct{}{}
@@ -27,8 +27,8 @@ func checkLeaveability(path string, m workflowdef.Manifest) []api.ComposeValidat
 	if tid := strings.TrimSpace(m.Topology); tid != "" {
 		stages, profile, err := loadTopologyDispatch(tid)
 		if err != nil {
-			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("topology_missing"), path+": topology",
-				map[string]any{"topology": tid}))
+			out = append(out, workflowdiag.InFile(path, workflowdiag.EmitDefault(workflowdiag.MustCode("topology_missing"), "topology",
+				map[string]any{"topology": tid})))
 		} else {
 			topoStages[tid] = stages
 			fanOutProfile = profile
@@ -43,12 +43,10 @@ func checkLeaveability(path string, m workflowdef.Manifest) []api.ComposeValidat
 		surfID := strings.TrimSpace(binding.CoordinatorSurface)
 		tools := surfaces[surfID].AddressableNames()
 		for _, d := range workflowvalidation.ValidateResolvedSurfaceTools(m, p, surfID, tools) {
-			d.Field = path + ": " + d.Field
-			out = append(out, d)
+			out = append(out, workflowdiag.InFile(path, d))
 		}
 		for _, d := range workflowvalidation.ValidatePhaseSpawnRoster(m, p, surfID, fanOutProfile) {
-			d.Field = path + ": " + d.Field
-			out = append(out, d)
+			out = append(out, workflowdiag.InFile(path, d))
 		}
 
 		bind := strings.TrimSpace(p.BindTopologyStage)

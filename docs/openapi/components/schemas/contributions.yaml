@@ -24,31 +24,13 @@ components:
         is:
           type: string
     ContributionExecutor:
-      type: string
-      description: Which executor dispatches a command; fixed by the action kind.
-      enum:
-      - den
-      - host
+      $ref: contribution-executor.generated.yaml#/components/schemas/ContributionExecutor
     ContributionInvocationScope:
-      type: string
-      description: >-
-        Which invoke route a host-executed command uses. Den-executed commands
-        are "den" and never call an invoke route.
-      enum:
-      - den
-      - project
-      - session
+      $ref: contribution-invocation-scope.generated.yaml#/components/schemas/ContributionInvocationScope
+    ContributionResultTreatment:
+      $ref: contribution-result-treatment.generated.yaml#/components/schemas/ContributionResultTreatment
     ContributionActionKind:
-      type: string
-      enum:
-      - editor_action
-      - workflow_start
-      - mcp_tool
-      - composer_prefill
-      - navigate
-      - external_link
-      - native_ui
-      - operation
+      $ref: contribution-action-kind.generated.yaml#/components/schemas/ContributionActionKind
     ContributionInputField:
       x-go-generate: true
       type: object
@@ -204,8 +186,8 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/ContributionInteraction'
         result_treatment:
-          type: string
-          enum: [output, discard, effect, receipt]
+          x-go-type: "string"
+          $ref: '#/components/schemas/ContributionResultTreatment'
     ContributionMenu:
       x-go-generate: true
       type: object
@@ -597,8 +579,8 @@ components:
         action_kind: { x-go-type: "string", $ref: '#/components/schemas/ContributionActionKind'}
         action_ref: {type: string}
         result_treatment:
-          type: string
-          enum: [output, discard, effect, receipt]
+          x-go-type: "string"
+          $ref: '#/components/schemas/ContributionResultTreatment'
     ContributionFrameResponse:
       x-go-generate: true
       type: object

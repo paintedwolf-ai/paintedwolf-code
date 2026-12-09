@@ -4,16 +4,31 @@ import (
 	"errors"
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Every rule that varies by action kind reads the kind's declared entry.
 func TestEveryActionKindRuleReadsItsDeclaredEntry(t *testing.T) {
-	treatments := []ResultTreatment{"", "unknown"}
+	treatments := []api.ContributionResultTreatment{"", "unknown"}
 	for _, spec := range actionKindSpecs {
 		treatments = append(treatments, spec.DefaultResult)
 		treatments = append(treatments, spec.Results...)
 	}
+	if len(actionKindSpecs) != len(api.AllContributionActionKindValues()) {
+		t.Fatalf("%d declared action kinds, %d entries", len(api.AllContributionActionKindValues()), len(actionKindSpecs))
+	}
+	for _, kind := range api.AllContributionActionKindValues() {
+		if _, ok := actionKindSpecs[kind]; !ok {
+			t.Fatalf("action kind %s has no entry", kind)
+		}
+	}
 	for kind, spec := range actionKindSpecs {
+		if !slices.Contains(api.AllContributionExecutorValues(), spec.Executor) ||
+			!slices.Contains(api.AllContributionInvocationScopeValues(), spec.Invocation) ||
+			!slices.Contains(api.AllContributionResultTreatmentValues(), spec.DefaultResult) {
+			t.Fatalf("%s names an undeclared executor, invocation or result: %+v", kind, spec)
+		}
 		if spec.Policy == "" || spec.Executor == "" || spec.Invocation == "" || spec.DefaultResult == "" || spec.Icon == "" {
 			t.Fatalf("%s declares an empty property: %+v", kind, spec)
 		}
@@ -46,7 +61,7 @@ func TestEveryActionKindRuleReadsItsDeclaredEntry(t *testing.T) {
 	if err := validateAction(Action{Kind: "unknown"}, true); err == nil {
 		t.Error("unknown action kind admitted")
 	}
-	if err := validateResult("unknown", ResultEffect); err == nil {
+	if err := validateResult("unknown", api.ContributionResultEffect); err == nil {
 		t.Error("unknown action kind admitted a result")
 	}
 }
