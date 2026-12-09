@@ -102,6 +102,6 @@ func TestQueuedAdvisoryModelRenderGolden(t *testing.T) {
 	want, err := os.ReadFile(filepath.Join("testdata", "policy_advisory_model_render.golden"))
 	testutil.FailErr(t, "read golden", err)
 	if got != string(want) {
-		t.Fatalf("model render changed (declare it as a prompt-visible change):\n%s", got)
+		t.Fatalf("model render changed (declare it as a prompt-visible change): %q", got)
 	}
 }
