@@ -17,14 +17,14 @@ var replacedRedactorCorpus = map[Context][]string{
 		"authorization", "password", "secret", "token", "credential", "private_key",
 		"apiKey", "API_KEY", "API-KEY", "X-Api-Key", "Authorization", "user_password",
 		"accesstoken", "refreshToken", "clientSecret", "privateKey", "accessKey", "authKey",
-		"openai_api_key", "x-refresh-token", "db_password", "github_token",
+		"openai_api_key", "x_api_key", "x-refresh-token", "db_password", "github_token",
 	},
 	URL: {
 		"token", "key", "api_key", "access_token", "secret", "password", "passwd", "pwd", "auth",
 		"bearer", "credential", "signature", "sig", "otp", "session", "sid",
 		"apikey", "auth_token", "client_secret",
 		"X-Amz-Signature", "session_id", "sessionid", "jsessionid", "phpsessid", "accesstoken",
-		"x_auth_sig", "api-key", "ApiKey", "access-token", "id_token",
+		"x_auth_sig", "api-key", "ApiKey", "access-token", "id_token", "x_api_key", "openai_api_key",
 	},
 }
 
