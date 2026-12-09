@@ -29,7 +29,10 @@ func (s *RunStore) ClaimNext(ctx context.Context) (*api.CodeScan, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load scanner catalog: %w", err)
 	}
-	id, err := qtx.NextPendingScanID(ctx, catalog.ClaimLastScannerIDs())
+	id, err := qtx.NextPendingScanIDExcept(ctx, catalog.ClaimLastScannerIDs())
+	if db.IsNoRows(err) {
+		id, err = qtx.NextPendingScanID(ctx)
+	}
 	if db.IsNoRows(err) {
 		return nil, ErrNoPendingScans
 	}
