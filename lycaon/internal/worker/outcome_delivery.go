@@ -58,7 +58,7 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	if len(errs) > 0 || !ok || parentID == "" {
 		return errors.Join(errs...)
 	}
-	if status != string(api.WorkerSummaryStatusNeedsDecision) && b.OnJobRetired != nil {
+	if status != "needs_decision" && b.OnJobRetired != nil {
 		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
 	}
 	watchClaimed := false

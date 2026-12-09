@@ -294,7 +294,7 @@ func (s *SourceMutationService) prepareExecution(ctx context.Context, operationI
 				plan.HoldAbs = filepath.Join(filepath.Dir(plan.FromAbs), ".paintedwolf-move-"+operationID)
 			}
 		}
-		row = &sourceMutationRow{ID: operationID, ProjectID: plan.ProjectID, Kind: plan.Kind,
+		row = &sourceMutationRow{ID: operationID, ProjectID: plan.ProjectID, Kind: string(plan.Kind),
 			InputDigest: inputDigest, Plan: *plan, Status: sourceMutationPrepared, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 		if err := s.Journal.insert(ctx, row); err != nil {
 			return nil, err

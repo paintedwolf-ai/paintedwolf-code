@@ -115,15 +115,14 @@ type sourceMutationPlan struct {
 }
 
 type sourceMutationRow struct {
-	memory                     sourceeffect.Memory
-	freshOperation             bool
-	ID, ProjectID, InputDigest string
-	Kind                       sourcePlanKind
-	Plan                       sourceMutationPlan
-	Status                     sourceMutationStatus
-	Response                   json.RawMessage
-	Error                      string
-	CreatedAt, UpdatedAt       time.Time
+	memory                           sourceeffect.Memory
+	freshOperation                   bool
+	ID, ProjectID, Kind, InputDigest string
+	Plan                             sourceMutationPlan
+	Status                           sourceMutationStatus
+	Response                         json.RawMessage
+	Error                            string
+	CreatedAt, UpdatedAt             time.Time
 }
 
 func sourceMutationDigest(value any) (string, error) {
