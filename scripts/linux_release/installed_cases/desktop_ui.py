@@ -157,8 +157,10 @@ class DesktopUI:
             ):
                 yield node
 
-    def _find_owned(self, role: int, name: str, *, require_showing: bool = True, dialog_name: str | None = None):
-        if not isinstance(name, str) or not 0 < len(name) <= 256:
+    def _find_owned(self, role: int, name: str | tuple[str, ...], *, require_showing: bool = True, dialog_name: str | None = None):
+        names = (name,) if isinstance(name, str) else name
+        if (not isinstance(names, tuple) or not 1 <= len(names) <= 8
+                or not all(isinstance(label, str) and 0 < len(label) <= 256 for label in names)):
             raise ValueError('desktop action requires an exact bounded control name')
         matches, observed_roles, deadline = [], set(), time.monotonic() + 15
         while self.app.process.poll() is None and time.monotonic() < deadline:
@@ -173,7 +175,7 @@ class DesktopUI:
                     for root in roots:
                         for node in self.descendants(root, deadline):
                             node_role = node.getRole()
-                            if self.visible(node, require_showing=require_showing) and node.name == name:
+                            if self.visible(node, require_showing=require_showing) and node.name in names:
                                 observed_roles.add(int(node_role))
                                 if node_role == role:
                                     matches.append((identity, node))
@@ -218,7 +220,7 @@ class DesktopUI:
         error.observations = {'desktop_control': control_obs}
         raise error
 
-    def find(self, role: int, name: str, *, require_showing: bool = True, dialog_name: str | None = None):
+    def find(self, role: int, name: str | tuple[str, ...], *, require_showing: bool = True, dialog_name: str | None = None):
         _, node = self._find_owned(role, name, require_showing=require_showing, dialog_name=dialog_name)
         return node
 
@@ -231,7 +233,11 @@ class DesktopUI:
             if action.nActions != 1 or action.doAction(0) is not True:
                 raise ValueError('normal native button refused its action')
         except Exception:
-            raise CaseUnavailable('normal-native-button-action-unavailable') from None
+            error = CaseUnavailable('normal-native-button-action-unavailable')
+            error.observations = {'desktop_control': {'role': int(self.api.ROLE_PUSH_BUTTON), 'name': name}}
+            if dialog_name is not None:
+                error.observations['desktop_control']['dialog_name'] = dialog_name
+            raise error from None
 
     @staticmethod
     def _same_accessible(left, right) -> bool:
@@ -545,7 +551,11 @@ class DesktopUI:
                 pass
         if not focused:
             return 'focus-not-confirmed'
-        commands = [
+        try:
+            length = node.queryText().characterCount if role == self.api.ROLE_ENTRY else None
+        except Exception:
+            length = None
+        commands = [] if type(length) is int and length == 0 else [
             ('key', [xdotool_bin, 'key', '--clearmodifiers', 'ctrl+a']),
             ('key', [xdotool_bin, 'key', '--clearmodifiers', 'BackSpace']),
         ]

@@ -90,6 +90,9 @@ def _fill_first(
         fill_kwargs['allow_keyboard_fallback'] = True
     if prefer_keyboard:
         fill_kwargs['prefer_keyboard'] = True
+    if len(labels) > 1 and isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
+        selected = ui.find(ui.api.ROLE_ENTRY, labels, require_showing=require_showing, dialog_name=dialog_name)
+        labels = (selected.name,)
     for name in labels:
         try:
             if fill_kwargs:
@@ -170,6 +173,18 @@ def dismiss_first_run_gate(ui, timeout: float = 25.0) -> list[str]:
     return actions
 
 
+def _settings_section_control(ui, label: str):
+    """Find a Settings section link in the expanded fold, whether or not it reports showing.
+
+    WebKitGTK mounts the fold's links hidden and never sets STATE_SHOWING on them
+    after the fold opens; they keep STATE_VISIBLE and accept their action.
+    """
+    try:
+        return ui.find(ui.api.ROLE_PUSH_BUTTON, label, require_showing=False)
+    except CaseUnavailable:
+        return None
+
+
 def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
     """Navigate to AI providers if Add AI provider is not already visible."""
     if not isinstance(ui, DesktopUI):
@@ -194,49 +209,91 @@ def open_ai_providers_settings(ui, timeout: float = 25.0) -> list[str]:
 
     nav: list[str] = []
     deadline = time.monotonic() + timeout
-    last_clicked: tuple[str, float] | None = None
+    expanded = getattr(ui.api, 'STATE_EXPANDED', None)
+    forward = ('AI providers', 'Add a provider', 'Settings')
+    previous = None
+    route = []
+    ui.app.observations['provider_route_states'] = route
+
     while ui.app.process.poll() is None and time.monotonic() < deadline:
-        now = time.monotonic()
-        scan_deadline = min(deadline, now + 5.0)
-        buttons, _ = _visible_controls(ui, scan_deadline)
+        buttons, _ = _visible_controls(ui, min(deadline, time.monotonic() + 5.0))
+        node = buttons.get('Settings')
+        try:
+            if node is not None:
+                facts = {'expanded': expanded is not None and node.getState().contains(expanded),
+                         'previous': previous is not None,
+                         'same_accessible': previous is not None and ui._same_accessible(previous, node),
+                         'previous_defunct': previous is not None and previous.getState().contains(ui.api.STATE_DEFUNCT),
+                         'controls': sorted(set(buttons) & (SETTLED_SHELL_BUTTONS | {'Add a provider', 'Layout', 'General', 'Debug', 'Close settings', 'Get started', 'Continue'}))}
+                ancestor = node
+                facts['dialog_ancestor'] = False
+                for _ in range(24):
+                    if ancestor is None:break
+                    if ancestor.getRole() == ui.api.ROLE_DIALOG:
+                        facts['dialog_ancestor'] = True
+                        break
+                    ancestor = ancestor.parent
+                if not facts['dialog_ancestor'] and previous is not None and facts['previous_defunct'] and not facts['same_accessible'] and not facts['expanded'] and 'Settings' not in forward and 'AI providers' in forward:
+                    forward = ('AI providers', 'Add a provider', 'Settings')
+                if (facts['expanded'] and not facts['dialog_ancestor'] and 'AI providers' in forward
+                        and 'AI providers' not in buttons):
+                    section = _settings_section_control(ui, 'AI providers')
+                    facts['section_in_fold'] = section is not None
+                    if section is not None:
+                        buttons = {**buttons, 'AI providers': section}
+                if len(route)<10 and (not route or route[-1]!=facts):
+                    route.append(facts)
+        except Exception as error:
+            if retry_inventory(ui.app, error):
+                continue
+            raise
         if 'Add AI provider' in buttons:
             return nav
-        # Check 'AI providers' BEFORE 'Settings' so an already-open Settings panel
-        # is never toggled closed by clicking the sidebar 'Settings' button again.
-        target_label = None
-        for candidate in ('AI providers', 'Add a provider', 'Settings'):
-            if candidate in buttons:
-                target_label = candidate
+        for label in forward:
+            node = buttons.get(label)
+            if node is None:
+                continue
+            if label == 'Settings' and expanded is not None and node.getState().contains(expanded):
+                continue
+            # The Settings action toggles a fold. Wait for an accepted transition to render.
+            if label == 'Settings' and facts['dialog_ancestor']:
+                continue
+            if _activate_control(node):
+                if label == 'Settings':
+                    previous = node
+                nav.append(label)
+                forward = forward[:forward.index(label)]
                 break
-        if target_label is not None:
-            if last_clicked is None or last_clicked[0] != target_label or (now - last_clicked[1]) >= 1.0:
-                if _activate_control(buttons[target_label]):
-                    nav.append(target_label)
-                    last_clicked = (target_label, time.monotonic())
-                    time.sleep(0.3)
-                    continue
         time.sleep(0.15)
     return nav
+
+
+def _open_provider_form(ui) -> list[str]:
+    onboarding = dismiss_first_run_gate(ui)
+    navigation = open_ai_providers_settings(ui)
+    try:
+        ui.click('Add AI provider')
+    except CaseUnavailable as error:
+        if isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
+            buttons, _ = _visible_controls(ui, time.monotonic() + 3.0)
+            observations = dict(getattr(error, 'observations', {}))
+            observations['desktop_control'] = {
+                **observations.get('desktop_control', {}),
+                'onboarding_actions': onboarding[-8:],
+                'settings_navigation': navigation,
+                'visible_route_controls': sorted(buttons.keys() & (SETTLED_SHELL_BUTTONS | {'Add a provider'})),
+                'route_states': ui.app.observations.get('provider_route_states', []),
+            }
+            error.observations = observations
+        raise
+    return [*onboarding, *navigation]
 
 
 def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
     """Add a keyless OpenAI-compatible provider via AT-SPI and verify via profile_observer."""
     label = 'Installed UI ' + uuid.uuid4().hex
     with DesktopUI(app) as ui:
-        onboarding = dismiss_first_run_gate(ui)
-        nav = open_ai_providers_settings(ui)
-        try:
-            ui.click('Add AI provider')
-        except CaseUnavailable as error:
-            if isinstance(DesktopUI, type) and isinstance(ui, DesktopUI):
-                buttons, _ = _visible_controls(ui, time.monotonic() + 3.0)
-                error.observations = {
-                    **getattr(error, 'observations', {}),
-                    'onboarding_actions': onboarding,
-                    'settings_navigation': nav,
-                    'visible_buttons': sorted(buttons)[:40],
-                }
-            raise
+        route = _open_provider_form(ui)
         ui.click('OpenAI-compatible', require_showing=False, dialog_name='Add an AI provider')
         _fill_first(
             ui,
@@ -261,7 +318,7 @@ def add_keyless_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
     while time.monotonic() < deadline:
         witness = provider_for_endpoint(app, label, fixture.base_url)
         if witness is not None:
-            return label, witness, [*onboarding, *nav]
+            return label, witness, route
         time.sleep(0.1)
     raise ValueError('normal provider form did not persist the selected keyless provider')
 
@@ -271,9 +328,7 @@ def add_litellm_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
     fixture.gui_purpose = True
     label = 'Installed UI ' + uuid.uuid4().hex
     with DesktopUI(app) as ui:
-        onboarding = dismiss_first_run_gate(ui)
-        nav = open_ai_providers_settings(ui)
-        ui.click('Add AI provider')
+        route = _open_provider_form(ui)
         ui.click('LiteLLM', require_showing=False, dialog_name='Add an AI provider')
         _fill_first(
             ui,
@@ -323,7 +378,7 @@ def add_litellm_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
             credential_observed=True,
         )
         if witness is not None and witness.get('requires_api_key') is True and witness.get('credential_present') is True:
-            return label, witness, [*onboarding, *nav]
+            return label, witness, route
         time.sleep(0.1)
     raise ValueError('normal provider form did not persist the selected LiteLLM provider with verified credential')
 
@@ -471,34 +526,18 @@ class GuiToolTurn:
         names = [call.get('name') for call in self.provider.calls]
         task = 'Run the installed qualification fixture using these tools: ' + ', '.join(names) + '.'
         with DesktopUI(self.app) as ui:
-            fields = {'What would you like to work on?', 'Message…', 'Message', 'Ask anything', 'Chat input', 'Ask anything…'}
-            deadline = time.monotonic() + 25
-            while time.monotonic() < deadline:
-                available = []
-                dismiss = False
+            try:
+                ui.click('Got it')
+            except CaseUnavailable:
+                pass
+            for field_name in ('What would you like to work on?', 'Message', 'Ask anything', 'Chat input', 'Ask anything\u2026', 'Message\u2026'):
                 try:
-                    for _, window in ui.windows(deadline):
-                        for node in ui.descendants(window, deadline):
-                            if not ui.visible(node):
-                                continue
-                            name = node.name
-                            if node.getRole() == ui.api.ROLE_PUSH_BUTTON and name == 'Got it':
-                                dismiss = True
-                            if node.getRole() == ui.api.ROLE_ENTRY and name in fields:
-                                available.append(name)
-                except Exception as error:
-                    if retry_inventory(ui.app, error):
-                        continue
-                    raise
-                if dismiss:
-                    ui.click('Got it')
-                    continue
-                if len(available) == 1:
-                    ui.fill(ui.api.ROLE_ENTRY, available[0], task, allow_keyboard_fallback=True, prefer_keyboard=True)
+                    ui.fill(ui.api.ROLE_ENTRY, field_name, task, allow_keyboard_fallback=True, prefer_keyboard=True)
                     break
-                time.sleep(0.1)
+                except CaseUnavailable:
+                    continue
             else:
-                raise CaseUnavailable('installed GUI chat composer entry is unavailable or ambiguous')
+                raise CaseUnavailable('installed GUI chat composer entry is unavailable')
             ui.click('Send message')
 
     def _provider_completed(self) -> bool:
