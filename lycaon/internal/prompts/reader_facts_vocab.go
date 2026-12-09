@@ -13,28 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/promptunit"
+	"github.com/lycaon/lycaon/internal/readerfactspec"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 const agentSkillMembershipPrefix = "agent_has_skill_"
-
-// ReaderFactScalarSpec describes one scalar reader fact declared in reader-facts.yaml.
-type ReaderFactScalarSpec struct {
-	Name   string `yaml:"name"`
-	Type   string `yaml:"type"`
-	States string `yaml:"states"`
-}
-
-// ReaderFactFamilySpec describes one reader-fact family declared in reader-facts.yaml.
-type ReaderFactFamilySpec struct {
-	Pattern string `yaml:"pattern"`
-	Prefix  string `yaml:"-"`
-	Nested  bool   `yaml:"-"`
-	Over    string `yaml:"over"`
-	Type    string `yaml:"type"`
-	States  string `yaml:"states"`
-}
 
 var stockSkillMembershipKeys = sync.OnceValue(func() map[string]string {
 	out := map[string]string{}
@@ -137,8 +121,8 @@ func Vars(reader Reader, occurrence map[string]any) (map[string]any, error) {
 
 // ReaderFactVocabulary holds the expanded family sets for a catalog.
 type ReaderFactVocabulary struct {
-	Scalars       map[string]ReaderFactScalarSpec
-	Families      []ReaderFactFamilySpec
+	Scalars       map[string]readerfactspec.Scalar
+	Families      []readerfactspec.Family
 	Tools         map[string]bool
 	ReceiptTools  map[string]bool
 	EvidenceKinds map[string]bool
@@ -312,12 +296,12 @@ func CheckTemplateVocabulary(eff *extpacks.EffectiveCatalog) ([]string, error) {
 }
 
 // DeclaredReaderFactScalars returns a copy of the declared reader-fact scalar specs from reader-facts.yaml.
-func DeclaredReaderFactScalars() map[string]ReaderFactScalarSpec {
+func DeclaredReaderFactScalars() map[string]readerfactspec.Scalar {
 	return maps.Clone(declaredReaderFactScalars)
 }
 
 // ReaderFactFamilies returns a copy of the declared reader-fact family specs from reader-facts.yaml.
-func ReaderFactFamilies() []ReaderFactFamilySpec {
+func ReaderFactFamilies() []readerfactspec.Family {
 	return slices.Clone(readerFactFamilies)
 }
 
@@ -601,9 +585,6 @@ func checkTemplateVocabularyUncached(eff *extpacks.EffectiveCatalog) ([]string, 
 		}
 	}
 
-	if err := ReaderFreeTemplatesErr(); err != nil {
-		return nil, err
-	}
 	if eff.StockAuthority("painted-wolf/platform") {
 		if _, hasPlatformGuidance := eff.Loaded["guidance/utility/today-line"]; hasPlatformGuidance {
 			for _, ref := range ZeroToolUtilityTemplates() {
