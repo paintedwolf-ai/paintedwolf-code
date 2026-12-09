@@ -659,10 +659,10 @@
       "summary": "Coordinator {{ tool }} on {{ paintedwolf.path }} is outside investigate write scope."
     },
     "COORDINATOR_ORCHESTRATE_WRITE_DENIED": {
-      "branch_instruction": "Continue through the current workflow without retrying an unavailable mutation tool",
+      "branch_instruction": "Keep directing.",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "The current {{ paintedwolf.turn_surface }} surface does not offer {{ tool }}."
+      "summary": "This did not run. While workers hold the changes, this session reads and directs."
     },
     "COORDINATOR_OVERLAY_PATH_READ_FORBIDDEN": {
       "branch_instruction": "Preserve the worker name and result handle. Do not read private worker paths, guess another filesystem route, or restart work merely to inspect changes.",
@@ -1832,7 +1832,7 @@
       "branch_instruction": "Reconcile current conflict paths explicitly and preserve already accepted work",
       "category": "recoverable",
       "emit": "guard:coordinator",
-      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has {{ paintedwolf.conflict_count }} unresolved path conflict(s): {{ paintedwolf.paths }}."
+      "summary": "{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has {{ paintedwolf.conflict_count }} unresolved path conflict(s){% if paintedwolf.paths %}: {{ paintedwolf.paths }}{% if paintedwolf.paths_omitted %} and {{ paintedwolf.paths_omitted }} more{% endif %}{% else %}{% if paintedwolf.paths_omitted %} ({{ paintedwolf.paths_omitted }} omitted from inline list){% endif %}{% endif %}.{% if paintedwolf.spill_path %} Complete assessment is retained at {{ paintedwolf.spill_path }}.{% endif %}"
     },
     "OVERLAY_PROMOTE_NOT_FOUND": {
       "branch_instruction": "Branch on Code; check the handle against the roster",
@@ -1869,7 +1869,7 @@
       "category": "informational",
       "emit": "banner",
       "severity": "info",
-      "summary": "{% if paintedwolf.overlay_id %}The assessment of result `{{ paintedwolf.overlay_id }}`{% else %}This assessment{% endif %} was shortened inline.{% if paintedwolf.spill_path %} Retained JSON is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% else %} No spill file is available.{% endif %}"
+      "summary": "{% if paintedwolf.overlay_id %}The assessment of result `{{ paintedwolf.overlay_id }}`{% else %}This assessment{% endif %} is summarised here; the complete assessment is retained.{% if paintedwolf.spill_path %} Retained JSON is at {{ paintedwolf.spill_path }} ({{ paintedwolf.spill_bytes }} bytes).{% else %} No spill file is available.{% endif %}"
     },
     "OVERLAY_PROMOTE_SYNTAX_UNHEALTHY": {
       "branch_instruction": "Preserve accepted work and resolve the reported validation failure before promotion",

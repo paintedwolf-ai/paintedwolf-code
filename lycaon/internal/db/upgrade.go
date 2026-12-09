@@ -47,7 +47,7 @@ func schemaRegistry(ctx context.Context) (*migrations.Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	return registry.WithWatchMatchReceipt(current)
+	return registry.WithCheckpointFamilyScopes(current)
 }
 
 // CurrentBaseline identifies the fresh-install schema.
