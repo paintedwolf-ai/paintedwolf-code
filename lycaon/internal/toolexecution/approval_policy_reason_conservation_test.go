@@ -177,22 +177,9 @@ func (m *recordingCheckpointMgr) installAuthority(_ hitl.CheckpointRequest, _ *h
 	for _, delta := range option.Authority {
 		m.installedDelt = append(m.installedDelt, delta.Kind)
 		switch delta.Kind {
-		case hitl.AuthorityGenericGrant:
+		case hitl.AuthorityGrant:
 			if m.gate != nil && delta.Grant != nil {
 				_, _ = m.gate.ApplyGrant(*delta.Grant)
-			}
-		case hitl.AuthorityDirectIPPermit:
-			if m.directIP != nil && delta.DirectIPLease != nil {
-				lease := *delta.DirectIPLease
-				m.directIP.IssuePermit(delta.PermitIdentity(), lease.ActionDigest, lease.RequestDigest, lease.ConfinementDigest)
-			}
-		case hitl.AuthorityDirectIPChat:
-			if m.directIP != nil && delta.DirectIPLease != nil {
-				lease := *delta.DirectIPLease
-				m.directIP.GrantChat(delta.ChatSessionID, lease, "", "", nil)
-				if lease.ActionDigest != "" {
-					m.directIP.IssuePermit(delta.PermitIdentity(), lease.ActionDigest, lease.RequestDigest, lease.ConfinementDigest)
-				}
 			}
 		}
 	}

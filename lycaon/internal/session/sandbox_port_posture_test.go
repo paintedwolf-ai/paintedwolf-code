@@ -618,8 +618,8 @@ func TestLocalPortGrantSingleRecordAndDirectionIsolation(t *testing.T) {
 	loopbackRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionConnect)
 
 	broker := &LocalNetworkCheckpointBroker{
-		Listen:   listenRT,
-		Loopback: loopbackRT,
+		Listen:    listenRT,
+		Loopback:  loopbackRT,
 		Authority: gateStore,
 	}
 

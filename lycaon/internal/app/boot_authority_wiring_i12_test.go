@@ -17,8 +17,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/api/capabilityadmin"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -32,8 +32,8 @@ import (
 const i12DefaultSeed uint64 = 0x55413130493132 // "UA10I12"
 
 type i12DiscoveredApp struct {
-	gate        *settings.DeferredGate
-	capStore    hitl.CapabilityGrantStore
+	gate         *settings.DeferredGate
+	capStore     hitl.CapabilityGrantStore
 	admin        *capabilityadmin.Handler
 	pathRuntimes map[string]*approvalstate.SandboxPathGrantRuntime
 	portRuntimes map[string]*approvalstate.SandboxPortGrantRuntime

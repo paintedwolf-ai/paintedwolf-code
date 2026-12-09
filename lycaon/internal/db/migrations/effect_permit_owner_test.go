@@ -32,7 +32,7 @@ func TestEffectPermitMigrationPreservesDeclaredAuthorityVocabulary(t *testing.T)
 	pathGrant := hitl.ApprovalGrant{
 		ID: "fixture-path", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "fixture-session",
 		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: "/fixture/data", Path: &pathgrant.Path{Path: "/fixture/data", Access: pathgrant.AccessWrite, Tree: true}},
-		Title: hitl.TitleAllowForThisChat, Coverage: "/fixture/data", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a different path",
+		Title:     hitl.TitleAllowForThisChat, Coverage: "/fixture/data", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "a different path",
 	}
 	pathOpt := hitl.GrantOption(hitl.ApprovalGrantOffer{
 		ID: pathGrant.ID, Rung: hitl.ApprovalRungChat, Scope: pathGrant.Scope,

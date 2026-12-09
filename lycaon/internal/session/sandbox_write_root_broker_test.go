@@ -1292,12 +1292,12 @@ func TestSandboxPathGrantsReachConfinementLive(t *testing.T) {
 	runProbe := func(t *testing.T, sessionID, projectID, script, target string) ([]byte, error) {
 		t.Helper()
 		req := hitl.ActionConfineRequest(hitl.ActionConfineInputs{
-			ProjectID:            projectID,
-			Roots:                []string{projectDir},
-			OverlayWriteRoots:    writeRT.SessionWriteRoots(sessionID, projectID),
-			ProtectedWriteGrants: writeRT.SessionExactWriteGrants(sessionID, projectID),
-			OverlayReadPaths:     readRT.SessionWriteRoots(sessionID, projectID),
-			ReadDenyPaths:        []string{denyRoot},
+			ProjectID:         projectID,
+			Roots:             []string{projectDir},
+			OverlayWriteRoots: writeRT.SessionWriteRoots(sessionID, projectID),
+			PathGrants:        ruleGate.PathGrants(sessionID, projectID),
+			OverlayReadPaths:  readRT.SessionWriteRoots(sessionID, projectID),
+			ReadDenyPaths:     []string{denyRoot},
 		})
 		c, ok := confine.ConfinementFor(req, "launch")
 		if !ok || c == nil {
