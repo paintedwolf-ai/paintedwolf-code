@@ -44,15 +44,13 @@ func grantedPathOptionAccess(t *testing.T, access pathgrant.Path) hitl.ApprovalO
 	expires := time.Now().UTC().Add(time.Hour)
 	grant := hitl.ApprovalGrant{
 		ID: "grant_fs", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
-		Predicate: hitl.ApprovalGrantPredicate{Category: "path", Pattern: access.Path, Path: &access},
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: access.Path, Path: &access},
 		ExpiresAt: &expires,
 	}
 	return hitl.ApprovalOption{
 		ID: grant.ID, Kind: hitl.ApprovalOptionLease, Scope: grant.Scope,
 		DecisionAction: hitl.ApprovalOptionApprove,
-		Authority: []hitl.ApprovalAuthorityDelta{{
-			Kind: hitl.AuthorityGenericGrant, Grant: &grant,
-		}},
+		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &grant}},
 	}
 }
 
@@ -108,8 +106,8 @@ func TestApprovalRecoveryRevokesOnlyItsInstalledAskQuiet(t *testing.T) {
 }
 
 func TestTaskApprovalDoesNotReplaceLiveWriteAuthority(t *testing.T) {
-	gate, _, runtime := newPathGateFixture(t)
-	s := &Installation{Gate: gate, WriteRoots: runtime, authorityMu: &sync.Mutex{}}
+	gate, _, _ := newPathGateFixture(t)
+	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 	root := pathgrant.Canonical(t.TempDir())
 	option := func(id string) hitl.ApprovalOption {
 		grant := hitl.ApprovalGrant{
@@ -152,7 +150,7 @@ func TestTaskApprovalRenewsExpiredListenAuthority(t *testing.T) {
 		OwnerOperationID: "checkpoint-old",
 	})
 	testutil.FailErr(t, "seed expired listen grant", err)
-	s := &Installation{Gate: gate, Listen: runtime, authorityMu: &sync.Mutex{}}
+	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 	grant := hitl.ApprovalGrant{
 		ID: "grant_a", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
 		Predicate:  hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)", LocalPort: &hitl.LocalPort{Port: 8000, Listen: true}},
@@ -177,7 +175,7 @@ func TestTaskApprovalRenewsExpiredListenAuthority(t *testing.T) {
 
 func TestInstallGrantedPathWidensAccess(t *testing.T) {
 	gate, rt, _ := newPathGateFixture(t)
-	s := &Installation{Gate: gate, GrantedPaths: rt, authorityMu: &sync.Mutex{}}
+	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 
 	rollback, err := s.InstallApprovalOption(context.Background(), "cp-1", grantedPathOption(t, "/etc/hosts", true))
 	if err != nil {
@@ -194,7 +192,7 @@ func TestInstallGrantedPathWidensAccess(t *testing.T) {
 
 func TestInstallGrantedPathKeepsDirection(t *testing.T) {
 	gate, rt, _ := newPathGateFixture(t)
-	s := &Installation{Gate: gate, GrantedPaths: rt, authorityMu: &sync.Mutex{}}
+	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 
 	if _, err := s.InstallApprovalOption(context.Background(), "cp-1", grantedPathOption(t, "/mnt/report.pdf", false)); err != nil {
 		t.Fatalf("install: %v", err)
@@ -209,7 +207,7 @@ func TestInstallGrantedPathKeepsDirection(t *testing.T) {
 
 func TestGrantedPathRollbackPreservesIndependentApproval(t *testing.T) {
 	gate, rt, _ := newPathGateFixture(t)
-	s := &Installation{Gate: gate, GrantedPaths: rt, authorityMu: &sync.Mutex{}}
+	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 	first := grantedPathOption(t, "/etc/hosts", true)
 	second := grantedPathOption(t, "/etc/hosts", true)
 	second.Authority[0].Grant.ID = "grant_fs_second"
@@ -228,8 +226,8 @@ func TestGrantedPathRollbackPreservesIndependentApproval(t *testing.T) {
 }
 
 func TestInstallRetiredGrantedPathDeltaFails(t *testing.T) {
-	gate, rt, _ := newPathGateFixture(t)
-	s := &Installation{Gate: gate, GrantedPaths: rt, authorityMu: &sync.Mutex{}}
+	gate, _, _ := newPathGateFixture(t)
+	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 	grant := hitl.ApprovalGrant{ID: "grant_old", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1"}
 	legacy := hitl.ApprovalOption{
 		ID: grant.ID, Kind: hitl.ApprovalOptionLease, Scope: grant.Scope,
@@ -246,7 +244,7 @@ func TestInstallRetiredGrantedPathDeltaFails(t *testing.T) {
 
 func TestInstallGrantedPathTreeCoversDescendants(t *testing.T) {
 	gate, rt, _ := newPathGateFixture(t)
-	s := &Installation{Gate: gate, GrantedPaths: rt, authorityMu: &sync.Mutex{}}
+	s := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 
 	folder := "/srv/sdk"
 	_, err := s.InstallApprovalOption(context.Background(), "cp-1", grantedPathOptionAccess(t, pathgrant.Path{
@@ -271,30 +269,33 @@ func TestControlPlanePermitInstallationKeepsReadAndWriteSeparate(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", state)
 	target := filepath.Join(state, "authority")
 	testutil.FailErr(t, "seed state", os.WriteFile(target, []byte("fixture"), 0o600))
-	handler := &Installation{
-		ReadPaths: approvalstate.NewSandboxPathGrantRuntime(), WriteRoots: approvalstate.NewSandboxPathGrantRuntime(),
-	}
+	gate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	readRT := approvalstate.NewSandboxPathGrantRuntime()
+	readRT.SetGrantStore(gate)
+	writeRT := approvalstate.NewSandboxPathGrantRuntime()
+	writeRT.SetGrantStore(gate)
+	handler := &Installation{Gate: gate, authorityMu: &sync.Mutex{}}
 	identity := confine.ControlPlaneInvocation{ProjectID: "project", SessionID: "chat", ToolCallID: "call"}
 	read, err := confine.CaptureControlPlaneAccess(target, confine.AccessRead, confine.ControlPlaneAccessScope{})
 	testutil.FailErr(t, "capture read binding", err)
 	write, err := confine.CaptureControlPlaneAccess(target, confine.AccessWrite, confine.ControlPlaneAccessScope{})
 	testutil.FailErr(t, "capture write binding", err)
-	delta := hitl.ApprovalAuthorityDelta{
-		Kind:      hitl.AuthorityControlPlanePermit,
-		SessionID: identity.SessionID, ToolCallID: identity.ToolCallID, ActionDigest: "read-digest",
-		ControlPlaneAccess: &hitl.ApprovalControlPlaneAccess{ProjectID: identity.ProjectID, Binding: read},
-	}
+	delta := hitl.ControlPlaneOnceGrantDelta(identity, "read-digest", read)
 	rollback, err := handler.installApprovalDelta(t.Context(), "checkpoint", delta)
 	testutil.FailErr(t, "install control-plane read", err)
-	if rollback == nil || handler.ReadPaths.ControlPlaneAccess(identity, read, delta.ActionDigest) == nil {
+	if rollback == nil || readRT.ControlPlaneAccess(identity, read, "read-digest") == nil {
 		t.Fatal("the chosen option did not install its read")
 	}
-	if handler.WriteRoots.ControlPlaneAccess(identity, write, delta.ActionDigest) != nil ||
-		handler.ReadPaths.ControlPlaneAccess(identity, write, delta.ActionDigest) != nil {
+	if writeRT.ControlPlaneAccess(identity, write, "read-digest") != nil ||
+		readRT.ControlPlaneAccess(identity, write, "read-digest") != nil {
 		t.Fatal("the read option installed write permission")
 	}
+	// Control-plane once permits must never appear in Saved approvals.
+	if len(gate.ListGrants("chat")) != 0 {
+		t.Fatal("once control-plane permit appeared in saved approvals list")
+	}
 	rollback()
-	if handler.ReadPaths.ControlPlaneAccess(identity, read, delta.ActionDigest) != nil {
+	if readRT.ControlPlaneAccess(identity, read, "read-digest") != nil {
 		t.Fatal("rollback left the permit live")
 	}
 }

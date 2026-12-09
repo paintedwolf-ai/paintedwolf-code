@@ -192,12 +192,9 @@ func buildControlPlaneCard(
 		File: &gate.FileTarget{Path: binding.Path, Mode: mode, OutsideRoots: true, ProtectedSubject: true},
 	}, gate.PostureStrict)
 	option := hitl.CurrentActionOption()
-	option.Authority = []hitl.ApprovalAuthorityDelta{{
-		Kind:      hitl.AuthorityControlPlanePermit,
-		SessionID: in.identity.SessionID, ToolCallID: in.identity.ToolCallID, ExecutionID: in.identity.ExecutionID,
-		ActionDigest:       digest,
-		ControlPlaneAccess: &hitl.ApprovalControlPlaneAccess{ProjectID: in.identity.ProjectID, NativeRead: in.identity.NativeRead, Binding: binding},
-	}}
+	option.Authority = []hitl.ApprovalAuthorityDelta{
+		hitl.ControlPlaneOnceGrantDelta(in.identity, digest, binding),
+	}
 	canonPath := pathgrant.Canonical(binding.Path)
 	if canonPath == "" {
 		canonPath = binding.Path

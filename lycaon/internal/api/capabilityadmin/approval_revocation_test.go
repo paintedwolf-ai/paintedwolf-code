@@ -14,6 +14,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/egressgate"
+	appgate "github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -23,96 +26,209 @@ import (
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+type denyAllEgressReview struct{ hitl.CheckpointManager }
+
+func (denyAllEgressReview) RequestCheckpoint(context.Context, hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	return &hitl.CheckpointResponse{CheckpointID: "cp-deny", Status: hitl.DecisionStatusRejected, Result: &hitl.DecisionResult{Approved: false}}, nil
+}
+func (denyAllEgressReview) PollCheckpoint(context.Context, string) (*hitl.CheckpointResponse, error) {
+	return &hitl.CheckpointResponse{CheckpointID: "cp-deny", Status: hitl.DecisionStatusRejected, Result: &hitl.DecisionResult{Approved: false}}, nil
+}
+func (denyAllEgressReview) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+
+// TestRevokeApprovalRemovesEveryProjection verifies I8 for every capability kind:
+// one approval installs one grant, listed once, and revocation removes authority
+// at its enforcement point (path, local_port, socket, direct_ip, host).
 func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
-	for _, kind := range []hitl.AuthorityDeltaKind{
-		hitl.AuthorityGenericGrant,
-		hitl.AuthoritySocketChat, hitl.AuthorityDirectIPChat,
+	for _, category := range []string{
+		hitl.ApprovalGrantCategoryPath,
+		hitl.ApprovalGrantCategoryLocalPort,
+		hitl.ApprovalGrantCategorySocketPath,
+		hitl.ApprovalGrantCategoryDirectIP,
+		hitl.ApprovalGrantCategoryHost,
 	} {
-		t.Run(string(kind), func(t *testing.T) {
+		t.Run(category, func(t *testing.T) {
 			store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 			testutil.FailErr(t, "create approval store", err)
-			ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
-			grantedRT := grantedpath.NewRuntime()
-			grantedRT.SetPathGrantsSource(ruleGate.PathGrants)
-			readRT := approvalstate.NewSandboxPathGrantRuntime()
-			readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
-			writeRT := approvalstate.NewSandboxPathGrantRuntime()
-			writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
-			listenRT := approvalstate.NewSandboxPortGrantRuntime()
-			listenRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionListen)
-			loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
-			loopbackRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionConnect)
-			gate := hitl.ApprovalGate(ruleGate)
+			gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+			t.Cleanup(gate.Close)
 			handler := New(&httpio.Responder{}, withHost(t, Deps{
 				Settings: &settings.Service{Approvals: store}, Gate: gate,
-				Authority: Authority{
-					GrantedPaths: grantedRT,
-					ReadPaths:    readRT,
-					WriteRoots:   writeRT,
-					Listen:       listenRT,
-					Loopback:     loopbackRT,
-					Sockets:      approvalstate.NewSocketCapabilityRuntime(),
-					DirectIP:     approvalstate.NewDirectIPCapabilityRuntime(),
-				},
 			}))
 			s := &handler
-			path := filepath.Join(t.TempDir(), "outside")
-			socket := confine.SocketGrant{ApprovedPath: path, ResolvedPath: path}
+
+			// Views over the ONE gate store.
+			grantedRT := grantedpath.NewRuntime()
+			grantedRT.SetPathGrantsSource(gate.PathGrants)
+			writeRT := approvalstate.NewSandboxPathGrantRuntime()
+			writeRT.SetPathGrantsSource(gate.PathGrants, pathgrant.AccessWrite)
+			listenRT := approvalstate.NewSandboxPortGrantRuntime()
+			listenRT.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionListen)
+			socketsRT := approvalstate.NewSocketCapabilityRuntime(gate)
+			directIPRT := approvalstate.NewDirectIPCapabilityRuntime(gate)
+
+			projectDir := t.TempDir()
+			path := pathgrant.Canonical(filepath.Join(t.TempDir(), "outside"))
+			lease := hitl.DirectIPLease{
+				ActionDigest: "action", RequestDigest: "request", ConfinementDigest: "confinement",
+				ChatConfinementDigest: "roots:direct",
+				DeclaredDestinations:  []string{"203.0.113.10:443"},
+			}
+			egressCmd := confine.EgressCommand{
+				ProjectDir:    projectDir,
+				SessionID:     "chat-a",
+				RootSessionID: "chat-a",
+				ToolCallID:    "egress-i8",
+			}
+			hostWitness := hitl.BoundaryWitness(hitl.Contained{
+				FSJailed: true,
+				Egress:   hitl.ContainedEgressProxy,
+				Roots:    []string{projectDir},
+			})
+
+			var socket confine.SocketGrant
 			var owner *socketref.Lease
-			if kind == hitl.AuthoritySocketChat {
+			grant := hitl.ApprovalGrant{
+				ID: "grant_shared", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-a",
+			}
+			switch category {
+			case hitl.ApprovalGrantCategoryPath:
+				grant.Predicate = hitl.ApprovalGrantPredicate{
+					Category: hitl.ApprovalGrantCategoryPath, Pattern: path,
+					Path: &pathgrant.Path{Path: path, Access: pathgrant.AccessWrite, Tree: true},
+				}
+			case hitl.ApprovalGrantCategoryLocalPort:
+				admissiontest.Enable(t)
+				testutil.RequireConfinement(t, confine.Available())
+				grant.Predicate = hitl.ApprovalGrantPredicate{
+					Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "19001 (listen)",
+					LocalPort: &hitl.LocalPort{Port: 19001, Listen: true},
+				}
+			case hitl.ApprovalGrantCategorySocketPath:
+				admissiontest.Enable(t)
+				testutil.RequireConfinement(t, confine.Available())
 				root, err := os.MkdirTemp("/tmp", "rv-") //nolint:usetesting // Kernel Unix socket addresses are bounded.
 				testutil.FailErr(t, "revocation socket directory", err)
 				t.Cleanup(func() { _ = os.RemoveAll(root) })
 				t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(root, "state"))
-				path = filepath.Join(root, "service")
-				listener, err := net.Listen("unix", path)
+				sockPath := filepath.Join(root, "service")
+				listener, err := net.Listen("unix", sockPath)
 				testutil.FailErr(t, "revocation listener", err)
 				t.Cleanup(func() { _ = listener.Close() })
-				socket, err = confine.ResolveSocketRequest(path)
+				socket, err = confine.ResolveSocketRequest(sockPath)
 				testutil.FailErr(t, "revocation socket target", err)
-				owner, err = socketref.Capture(path)
+				owner, err = socketref.Capture(sockPath)
 				testutil.FailErr(t, "revocation reference", err)
 				t.Cleanup(owner.Close)
 				socket.Binding = owner.Binding()
-			}
-			grant := hitl.ApprovalGrant{
-				ID: "grant_shared", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-a",
-				Predicate: hitl.ApprovalGrantPredicate{Category: "path", Pattern: path, Path: &pathgrant.Path{Path: path, Access: pathgrant.AccessWrite, Tree: true}},
-			}
-			var option hitl.ApprovalOption
-			if kind == hitl.AuthorityGenericGrant {
-				option = hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{
-					{Kind: hitl.AuthorityGenericGrant, Grant: &grant},
-				}}
-			} else {
-				delta := hitl.ApprovalAuthorityDelta{
-					Kind: kind, Grant: &grant, ChatSessionID: "chat-a",
-					ListenPorts: []uint16{19001}, ConnectPorts: []uint16{19002},
-					Sockets:       []hitl.ApprovalSocketTarget{{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding}},
-					DirectIPLease: &hitl.DirectIPLease{ActionDigest: "action", RequestDigest: "request", ConfinementDigest: "confinement"},
+				grant.ApprovedPath = socket.ApprovedPath
+				grant.ResolvedPath = socket.ResolvedPath
+				grant.Binding = socket.Binding
+				grant.Predicate = hitl.ApprovalGrantPredicate{
+					Category: hitl.ApprovalGrantCategorySocketPath, Pattern: socket.ApprovedPath,
+					Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{{
+						ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding,
+					}}},
 				}
-				nonPathGrant := hitl.ApprovalGrant{
-					ID: "grant_shared", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-a",
-					Predicate: hitl.ApprovalGrantPredicate{Category: "host", Pattern: "example.test"},
+			case hitl.ApprovalGrantCategoryDirectIP:
+				admissiontest.Enable(t)
+				testutil.RequireConfinement(t, confine.Available())
+				grant.Predicate = hitl.ApprovalGrantPredicate{
+					Category: hitl.ApprovalGrantCategoryDirectIP, Pattern: lease.ChatConfinementDigest,
+					DirectIP: &hitl.DirectIPSubject{Lease: lease},
 				}
-				option = hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{
-					{Kind: hitl.AuthorityGenericGrant, Grant: &nonPathGrant}, delta,
-				}}
+			case hitl.ApprovalGrantCategoryHost:
+				hs := hitl.HostSubjectFromPattern("*.example.test")
+				grant.Witness = hostWitness
+				grant.Predicate = hitl.ApprovalGrantPredicate{
+					Category: hitl.ApprovalGrantCategoryHost, Pattern: "*.example.test",
+					Host: &hs,
+				}
+				exec := toolexecution.NewExecutor(nil, nil, "")
+				exec.Approvals.SetCheckpointManager(t.Context(), denyAllEgressReview{}, gate)
+				exec.Network.SetEgressPostureSource(func(string) appgate.Posture { return appgate.PostureStrict })
+				exec.Secrets.SetSecretExposureSource(func(context.Context, string) (bool, error) { return false, nil })
+				confine.SetEgressPosture(confine.PostureAsk)
+				t.Cleanup(func() {
+					confine.SetEgressPosture(confine.PostureObserve)
+					confine.SetEgressResolver(nil)
+				})
 			}
+
+			option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{
+				{Kind: hitl.AuthorityGenericGrant, Grant: &grant},
+			}}
 			_, err = s.Installation.InstallApprovalOption(t.Context(), "checkpoint-a", option)
-			testutil.FailErr(t, "install all projections", err)
+			testutil.FailErr(t, "install grant", err)
 			if owner != nil {
 				owner.Close()
 			}
-			if approvalRuntimeCount(s) != 1 {
-				t.Fatal("missing runtime authority before revoke")
+
+			// Listed exactly once in Saved approvals.
+			listed := s.Inventory.approvalGrants("chat-a")
+			if len(listed) != 1 || listed[0].ID != "grant_shared" {
+				t.Fatalf("listed grants before revoke = %+v, want 1 grant_shared", listed)
 			}
-			if len(gate.ListGrants("chat-a")) != 1 {
-				t.Fatal("missing lease projection before revoke")
+
+			// Enforcement point sees authority before revoke.
+			switch category {
+			case hitl.ApprovalGrantCategoryPath:
+				if _, ok := grantedRT.Covers("chat-a", "", path, grantedpath.ModeWrite); !ok {
+					t.Fatal("path enforcement missing before revoke")
+				}
+				if len(writeRT.SessionWriteRoots("chat-a", "")) != 1 {
+					t.Fatal("write root view missing before revoke")
+				}
+			case hitl.ApprovalGrantCategoryLocalPort:
+				ok, ports := listenRT.SessionPorts("chat-a")
+				if !ok || len(ports) != 1 || ports[0] != 19001 {
+					t.Fatalf("port enforcement = (%v, %v), want (true, [19001])", ok, ports)
+				}
+				req := hitl.ActionConfineRequest(hitl.ActionConfineInputs{
+					Roots: []string{projectDir}, LocalListen: ok, LocalListenPorts: ports,
+				})
+				c, avail := confine.ConfinementFor(req, "launch")
+				if !avail || c == nil || !c.LocalListen || len(c.LocalListenPorts) != 1 || c.LocalListenPorts[0] != 19001 {
+					t.Fatalf("confinement local port before revoke = (%v, %+v)", avail, c)
+				}
+			case hitl.ApprovalGrantCategorySocketPath:
+				applied := socketsRT.AppliedGrants("chat-a")
+				if len(applied) != 1 {
+					t.Fatal("socket enforcement missing before revoke")
+				}
+				req := hitl.ActionConfineRequest(hitl.ActionConfineInputs{
+					Roots: []string{projectDir}, SocketGrants: applied,
+				})
+				c, avail := confine.ConfinementFor(req, "launch")
+				if !avail || c == nil || len(req.SocketGrants) != 1 || len(c.SocketGrants) != 1 || c.SocketGrants[0].Binding != socket.Binding {
+					t.Fatalf("confinement socket before revoke = (avail=%v, req=%+v, c=%+v)", avail, req.SocketGrants, c)
+				}
+			case hitl.ApprovalGrantCategoryDirectIP:
+				covered := directIPRT.LeaseCovers("chat-a", lease)
+				if !covered {
+					t.Fatal("direct-IP enforcement missing before revoke")
+				}
+				req := hitl.ActionConfineRequest(hitl.ActionConfineInputs{
+					Roots: []string{projectDir}, DirectIP: covered, DirectIPDeclared: lease.DeclaredDestinations,
+				})
+				c, avail := confine.ConfinementFor(req, "launch")
+				if !avail || c == nil || req.Egress != confine.EgressDirectIP || c.Network != confine.NetworkDirectIP {
+					t.Fatalf("confinement direct-IP before revoke = (avail=%v, req=%v, c=%+v)", avail, req.Egress, c)
+				}
+			case hitl.ApprovalGrantCategoryHost:
+				egressCtx := egressgate.WithAttribution(t.Context(), egressCmd)
+				if err := egressgate.AwaitHost(egressCtx, "api.example.test"); err != nil {
+					t.Fatalf("egressgate denied host before revoke: %v", err)
+				}
 			}
+
+			// Revoke via HTTP handler.
 			req := httptest.NewRequest(http.MethodPost, "/v1/approval-grants/revoke", strings.NewReader(`{"ids":["grant_shared"]}`))
 			req.Header.Set("Content-Type", "application/json")
 			response := httptest.NewRecorder()
@@ -122,19 +238,69 @@ func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 			if response.Code != http.StatusOK || len(result.Results) != 1 || !result.Results[0].Revoked {
 				t.Fatalf("revoke status %d: %s", response.Code, response.Body.String())
 			}
-			if len(gate.ListGrants("chat-a")) != 0 {
-				t.Fatal("one revocation left the lease active")
+
+			// Listed zero times after revoke, and enforcement point refuses.
+			if len(s.Inventory.approvalGrants("chat-a")) != 0 {
+				t.Fatal("one revocation left the grant listed")
 			}
-			if approvalRuntimeCount(s) != 0 {
-				t.Fatal("one revocation left runtime authority active")
-			}
-			if owner != nil {
+			switch category {
+			case hitl.ApprovalGrantCategoryPath:
+				if _, ok := grantedRT.Covers("chat-a", "", path, grantedpath.ModeWrite); ok {
+					t.Fatal("path enforcement active after revoke")
+				}
+				if len(writeRT.SessionWriteRoots("chat-a", "")) != 0 {
+					t.Fatal("write root view active after revoke")
+				}
+			case hitl.ApprovalGrantCategoryLocalPort:
+				ok, ports := listenRT.SessionPorts("chat-a")
+				if ok {
+					t.Fatal("port enforcement active after revoke")
+				}
+				req := hitl.ActionConfineRequest(hitl.ActionConfineInputs{
+					Roots: []string{projectDir}, LocalListen: ok, LocalListenPorts: ports,
+				})
+				c, avail := confine.ConfinementFor(req, "launch")
+				if !avail || c == nil || c.LocalListen || len(c.LocalListenPorts) != 0 {
+					t.Fatalf("confinement local port after revoke = (%v, %+v)", avail, c)
+				}
+			case hitl.ApprovalGrantCategorySocketPath:
+				applied := socketsRT.AppliedGrants("chat-a")
+				if len(applied) != 0 {
+					t.Fatal("socket enforcement active after revoke")
+				}
+				req := hitl.ActionConfineRequest(hitl.ActionConfineInputs{
+					Roots: []string{projectDir}, SocketGrants: applied,
+				})
+				c, avail := confine.ConfinementFor(req, "launch")
+				if !avail || c == nil || len(req.SocketGrants) != 0 || len(c.SocketGrants) != 0 {
+					t.Fatalf("confinement socket after revoke = (avail=%v, req=%+v, c=%+v)", avail, req.SocketGrants, c)
+				}
 				borrowed, err := socket.Binding.Acquire()
 				if !errors.Is(err, socketref.ErrUnbound) {
 					if borrowed != nil {
 						borrowed.Close()
 					}
 					t.Fatalf("revocation retained socket object: %v", err)
+				}
+			case hitl.ApprovalGrantCategoryDirectIP:
+				covered := directIPRT.LeaseCovers("chat-a", lease)
+				if covered {
+					t.Fatal("direct-IP enforcement active after revoke")
+				}
+				req := hitl.ActionConfineRequest(hitl.ActionConfineInputs{
+					Roots: []string{projectDir}, DirectIP: covered,
+				})
+				c, avail := confine.ConfinementFor(req, "launch")
+				if !avail || c == nil || req.Egress == confine.EgressDirectIP || c.Network == confine.NetworkDirectIP {
+					t.Fatalf("confinement direct-IP after revoke = (avail=%v, req=%v, c=%+v)", avail, req.Egress, c)
+				}
+			case hitl.ApprovalGrantCategoryHost:
+				afterCmd := egressCmd
+				afterCmd.ToolCallID = "egress-i8-after"
+				egressCtx := egressgate.WithAttribution(t.Context(), afterCmd)
+				var denied *egressgate.HostDeniedError
+				if err := egressgate.AwaitHost(egressCtx, "api.example.test"); !errors.As(err, &denied) {
+					t.Fatalf("egressgate after revoke = %v, want HostDeniedError", err)
 				}
 			}
 		})
@@ -185,18 +351,71 @@ func withHost(t *testing.T, deps Deps) Deps {
 	return deps
 }
 
-func approvalRuntimeCount(s *Handler) int {
-	listenOK, _ := s.Installation.Listen.SessionPorts("chat-a")
-	loopbackOK, _ := s.Installation.Loopback.SessionPorts("chat-a")
-	portCount := 0
-	if listenOK {
-		portCount++
+// TestControlPlaneOnceGrantI8 verifies I8 for control_plane once-grants:
+// one approval installs one once-grant in the unified gate store (never listed
+// in Saved approvals), enforcement succeeds once and refuses a second use, and
+// revocation removes authority at the enforcement point.
+func TestControlPlaneOnceGrantI8(t *testing.T) {
+	stateDir := t.TempDir()
+	t.Setenv("LYCAON_CONFIG_DIR", stateDir)
+	target := filepath.Join(stateDir, "authority")
+	testutil.FailErr(t, "seed control-plane target", os.WriteFile(target, []byte("cp-data"), 0o600))
+	binding, err := confine.CaptureControlPlaneAccess(target, confine.AccessRead, confine.ControlPlaneAccessScope{})
+	testutil.FailErr(t, "capture control-plane read binding", err)
+
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "create approval store", err)
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	t.Cleanup(gate.Close)
+	handler := New(&httpio.Responder{}, withHost(t, Deps{
+		Settings: &settings.Service{Approvals: store}, Gate: gate,
+	}))
+	cpView := approvalstate.NewSandboxPathGrantRuntime()
+	cpView.SetGrantStore(gate)
+
+	identity := confine.ControlPlaneInvocation{
+		ProjectID: "proj-cp", SessionID: "chat-cp", ToolCallID: "call-1", ExecutionID: "exec-1", NativeRead: true,
 	}
-	if loopbackOK {
-		portCount++
+	delta := hitl.ControlPlaneOnceGrantDelta(identity, "cp-action-digest", binding)
+	option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{delta}}
+
+	// 1. One approval -> one once-grant, never listed in Saved approvals, consumed once at enforcement point.
+	_, err = handler.Installation.InstallApprovalOption(t.Context(), "checkpoint-cp-1", option)
+	testutil.FailErr(t, "install control-plane once grant", err)
+	if listed := handler.Inventory.approvalGrants("chat-cp"); len(listed) != 0 {
+		t.Fatalf("once control-plane grant leaked into Saved approvals: %+v", listed)
 	}
-	return len(s.Installation.ReadPaths.SessionWriteRoots("chat-a", "")) +
-		len(s.Installation.WriteRoots.SessionWriteRoots("chat-a", "")) + portCount +
-		len(s.Installation.Sockets.ListChatGrants("chat-a")) +
-		len(s.Installation.DirectIP.ListChatGrants("chat-a"))
+	permit := cpView.ControlPlaneAccess(identity, binding, "cp-action-digest")
+	if permit == nil {
+		t.Fatal("control-plane enforcement missing after approval")
+	}
+	f, err := permit.OpenNativeRead(identity, target, confine.ControlPlaneAccessScope{})
+	testutil.FailErr(t, "first control-plane OpenNativeRead", err)
+	_ = f.Close()
+	if f2, err := permit.OpenNativeRead(identity, target, confine.ControlPlaneAccessScope{}); err == nil {
+		_ = f2.Close()
+		t.Fatal("control-plane once grant allowed a second consumption")
+	}
+
+	// 2. Revocation removes authority at the enforcement point before consumption.
+	identity2 := confine.ControlPlaneInvocation{
+		ProjectID: "proj-cp", SessionID: "chat-cp", ToolCallID: "call-2", ExecutionID: "exec-2", NativeRead: true,
+	}
+	delta2 := hitl.ControlPlaneOnceGrantDelta(identity2, "cp-action-digest-2", binding)
+	rollback, err := handler.Installation.InstallApprovalOption(t.Context(), "checkpoint-cp-2", hitl.ApprovalOption{
+		Authority: []hitl.ApprovalAuthorityDelta{delta2},
+	})
+	testutil.FailErr(t, "install second control-plane once grant", err)
+	held := cpView.ControlPlaneAccess(identity2, binding, "cp-action-digest-2")
+	if held == nil {
+		t.Fatal("second control-plane enforcement missing before revocation")
+	}
+	rollback()
+	if cpView.ControlPlaneAccess(identity2, binding, "cp-action-digest-2") != nil {
+		t.Fatal("control-plane enforcement lookup remained active after revocation")
+	}
+	if f3, err := held.OpenNativeRead(identity2, target, confine.ControlPlaneAccessScope{}); err == nil {
+		_ = f3.Close()
+		t.Fatal("revoked control-plane permit still opened target")
+	}
 }

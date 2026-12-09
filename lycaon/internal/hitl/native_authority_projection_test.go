@@ -215,6 +215,11 @@ func socketPaths(option hitl.ApprovalOption) []string {
 		for _, socket := range delta.Sockets {
 			paths = append(paths, socket.ApprovedPath, socket.ResolvedPath)
 		}
+		if delta.Grant != nil {
+			for _, socket := range delta.Grant.SocketTargets() {
+				paths = append(paths, socket.ApprovedPath, socket.ResolvedPath)
+			}
+		}
 	}
 	return paths
 }
@@ -227,7 +232,9 @@ func chatOptionID(t *testing.T, row *hitl.StoredCheckpoint) string {
 	testutil.FailErr(t, "decode display plan", json.Unmarshal(raw, &plan))
 	for _, option := range plan.Options {
 		for _, delta := range option.Authority {
-			if delta.Kind == hitl.AuthoritySocketChat && option.Rung == hitl.ApprovalRungChat {
+			if option.Rung == hitl.ApprovalRungChat &&
+				(delta.Kind == hitl.AuthoritySocketChat ||
+					(delta.Kind == hitl.AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Scope == hitl.ApprovalGrantScopeChat && delta.Grant.Predicate.Socket != nil)) {
 				return option.ID
 			}
 		}
@@ -326,7 +333,7 @@ func assertNativeSocketRoundTrip(t *testing.T, path string) {
 	replayed := &nativeInstallRecorder{}
 	replaying.manager.Authority.SetApprovalAuthorityInstaller(replayed)
 	testutil.FailErr(t, "replay chat grants", replaying.manager.Authority.RestoreChatGrants(ctx))
-	if len(replayed.installed) != 0 || len(replayed.unavailable) != 1 || replayed.unavailable[0].Delta.Kind != hitl.AuthoritySocketChat {
+	if len(replayed.installed) != 0 || len(replayed.unavailable) != 1 || replayed.unavailable[0].Delta.Kind != hitl.AuthorityGenericGrant {
 		t.Fatalf("replayed %d active grants and %d unavailable intents", len(replayed.installed), len(replayed.unavailable))
 	}
 	for _, installed := range socketPaths(hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{replayed.unavailable[0].Delta}}) {
@@ -509,8 +516,13 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 		for _, target := range delta.Sockets {
 			sockets = append(sockets, target.ApprovedPath, target.ResolvedPath)
 		}
-		if delta.Grant != nil && delta.Grant.Predicate.Path != nil {
-			reads = append(reads, delta.Grant.Predicate.Path.Path)
+		if delta.Grant != nil {
+			for _, target := range delta.Grant.SocketTargets() {
+				sockets = append(sockets, target.ApprovedPath, target.ResolvedPath)
+			}
+			if delta.Grant.Predicate.Path != nil {
+				reads = append(reads, delta.Grant.Predicate.Path.Path)
+			}
 		}
 	}
 	if len(sockets) == 0 || len(reads) != 1 || reads[0] != protected {

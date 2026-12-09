@@ -5,9 +5,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
 // PathGrantsSource returns active path grants for a chat session and project.
@@ -20,12 +19,11 @@ func (noPathGrant) grantID() string { return "" }
 // SandboxPathGrantRuntime coordinates pending path reviews, reads live path
 // grants from the gate's unified store, and holds one-use control-plane permits.
 type SandboxPathGrantRuntime struct {
-	guard              sandboxAskGuard[noPathGrant]
-	pathGrantsMu       sync.RWMutex
-	pathGrants         PathGrantsSource
-	pathAccess         pathgrant.Access
-	controlPlaneMu     sync.Mutex
-	controlPlaneAccess scopedstore.LRU[controlPlaneAccessSlot]
+	guard        sandboxAskGuard[noPathGrant]
+	pathGrantsMu sync.RWMutex
+	pathGrants   PathGrantsSource
+	pathAccess   pathgrant.Access
+	grantStore   hitl.CapabilityGrantStore
 }
 
 // SetPathGrantsSource connects this runtime to the gate's unified path grant store.
@@ -130,17 +128,30 @@ func (r *SandboxPathGrantRuntime) sessionPathGrants(rootSessionID, projectID str
 	return source(rootSessionID, projectID), access
 }
 
-// ReleaseRun clears one run's pending reviews.
+// ReleaseRun clears one run's pending reviews and one-use control-plane grants.
 func (r *SandboxPathGrantRuntime) ReleaseRun(rootSessionID string) {
-	if r != nil {
-		r.guard.releaseRun(rootSessionID)
+	if r == nil {
+		return
+	}
+	r.guard.releaseRun(rootSessionID)
+	r.pathGrantsMu.RLock()
+	store := r.grantStore
+	r.pathGrantsMu.RUnlock()
+	if store != nil {
+		store.ReleaseOnceCategory(rootSessionID, hitl.ApprovalGrantCategoryControlPlane)
 	}
 }
 
-// ForgetSession releases pending review state when the chat is disposed.
+// ForgetSession releases pending review state and session grants when the chat is disposed.
 func (r *SandboxPathGrantRuntime) ForgetSession(rootSessionID string) {
 	if r == nil {
 		return
 	}
 	r.guard.forgetSession(rootSessionID)
+	r.pathGrantsMu.RLock()
+	store := r.grantStore
+	r.pathGrantsMu.RUnlock()
+	if store != nil {
+		store.ForgetSession(rootSessionID)
+	}
 }
