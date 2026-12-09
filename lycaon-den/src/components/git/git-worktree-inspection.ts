@@ -54,7 +54,7 @@ export function formatCheckoutBranchLabel(entry: {
 }
 
 /** Shortest distinct trailing directory of each worktree path. */
-export function computeDisambiguatedDirs(entries: readonly GitWorktreeEntry[]): Map<string, { shortDir: string; duplicateBasename: boolean }> {
+function computeDisambiguatedDirs(entries: readonly GitWorktreeEntry[]): Map<string, { shortDir: string; duplicateBasename: boolean }> {
   const splitById = new Map<string, string[]>();
   const basenameCounts = new Map<string, number>();
   for (const entry of entries) {
@@ -136,7 +136,7 @@ export function groupWorktreeEntries(
   return { project, chat, other };
 }
 
-export function resolveRepoWorktree(view: GitWorktreesView | undefined, pick: string | undefined): RepoWorktreeChoice {
+function resolveRepoWorktree(view: GitWorktreesView | undefined, pick: string | undefined): RepoWorktreeChoice {
   const defaultWorktreeId = defaultRepoWorktreeId(view);
   const pickId = pick?.trim() || undefined;
   const picked = Boolean(pickId && pickId !== defaultWorktreeId);

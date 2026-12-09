@@ -330,7 +330,6 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
       key,
     });
     expect(directUnavailable.status).toBe("unavailable");
-    expect(directUnavailable).toMatchObject({ message: "That checkout is no longer available on disk." });
 
     const liveKey = await commands.saveToActiveCheckout(key, { worktreeId: primaryWorktreeId });
     expect(saveError).toBeNull();

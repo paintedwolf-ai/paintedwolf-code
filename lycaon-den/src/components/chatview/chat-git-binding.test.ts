@@ -444,6 +444,8 @@ describe("chat Git binding", () => {
       const appStore = createAppStore();
       appStore.actions.setGitRepos([{ ...repo, repo_id: repoId }], repoId);
       appStore.actions.setCurrentSession(catalogSession("chat-a", project.id));
+      // The window scope reconciles picks when an inventory publishes.
+      const scope = createWorktreeChoiceScope({ appStore, client: () => null, activeProjectId: () => null });
       const inventory = { listGitWorktrees: async () => v };
       await loadWorktreeInventory(inventory, project.id, "chat-a", repoId);
       flush();
@@ -469,6 +471,7 @@ describe("chat Git binding", () => {
         await loadWorktreeInventory(inventory, project.id, "chat-a", repoId);
         await drain();
       }
+      scope.dispose();
       setLycaonClientForTest(null);
     }
   });

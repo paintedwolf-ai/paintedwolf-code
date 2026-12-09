@@ -125,8 +125,9 @@ export function createChatGitBinding(options: ChatGitOptions) {
     return { pid, rid, shown: repoWorktreeChoice(appStore(), pid, rid).shownWorktreeId ?? "" };
   }, (next, previous) => {
     if (!next || !previous || next.pid !== previous.pid || next.rid !== previous.rid) return;
-    if (next.shown === previous.shown || !getLycaonClient()) return;
+    if (next.shown === previous.shown) return;
     untrack(() => {
+      if (!getLycaonClient()) return;
       void refreshGitStatus(appStore(), clientOrThrow(), next.pid, gitSessionId(), {
         repoId: next.rid,
         refreshSet: false,

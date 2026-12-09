@@ -9,9 +9,9 @@ import type { AppStore } from "../../store/app-state-model.ts";
 import { createBoundedDebouncedAsyncScheduler } from "../../store/coalesced-async.ts";
 import { chatWorktreePicks, currentChatId, gitWorktreeTargetKey } from "../../store/git-cache-actions.ts";
 
-export type WorktreeInventoryClient = Pick<LycaonClient, "listGitWorktrees">;
+type WorktreeInventoryClient = Pick<LycaonClient, "listGitWorktrees">;
 
-export type WorktreeInventoryRecord = {
+type WorktreeInventoryRecord = {
   view?: GitWorktreesView;
   /** The last load's failure, cleared by the next successful load. */
   error?: unknown;
@@ -111,7 +111,7 @@ function reconcilePicks(appStore: AppStore, projectId: string, chatId: string, r
   }
 }
 
-export type WorktreeChoiceScope = {
+type WorktreeChoiceScope = {
   /** Picked worktree ids of the project for the window's current chat; derived from the store's picks. */
   pickedWorktreeIds: (projectId: string) => readonly string[] | undefined;
   /** Reloads every repository inventory of the project for the window's current chat; never rejects. */
@@ -174,7 +174,7 @@ export function createWorktreeChoiceScope(options: {
       const pid = projectId.trim();
       if (!c || !pid) return;
       const chatId = untrack(() => currentChatId(appStore.state, pid));
-      const repoIds = await projectRepoIds(c, pid, chatId).catch(() => []);
+      const repoIds = await untrack(() => projectRepoIds(c, pid, chatId)).catch(() => []);
       await Promise.all(repoIds.map((rid) => loadWorktreeInventory(c, pid, chatId, rid).catch(() => undefined)));
     };
 
