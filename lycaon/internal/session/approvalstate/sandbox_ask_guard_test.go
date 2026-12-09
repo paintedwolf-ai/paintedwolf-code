@@ -95,3 +95,49 @@ func TestReleaseRunKeepsApprovedPathGrants(t *testing.T) {
 		t.Fatalf("roots after the chat is disposed = %v", roots)
 	}
 }
+
+// Two asks that name no chat session are refused before minting and never
+// share a grant through a common bucket.
+func TestSessionlessAsksNeverShareAGrant(t *testing.T) {
+	t.Parallel()
+	for _, blank := range []string{"", " ", "\t"} {
+		paths := NewSandboxPathGrantRuntime()
+		ports := NewSandboxPortGrantRuntime()
+		directIP := NewDirectIPCapabilityRuntime()
+		for _, gate := range []AskGate{paths, ports} {
+			for _, call := range []string{"call-1", "call-2"} {
+				if begin, existing := gate.Begin(blank, "/tmp/root", call); begin != SandboxAskNoChat || existing != "" {
+					t.Fatalf("Begin(%q, %s) = %v/%q, want no-chat refusal", blank, call, begin, existing)
+				}
+			}
+			gate.RegisterPending(blank, "/tmp/root", "cp-1")
+			if begin, _ := gate.Begin(blank, "/tmp/root", "call-3"); begin != SandboxAskNoChat {
+				t.Fatalf("Begin(%q) after a sessionless pending = %v, want no-chat refusal", blank, begin)
+			}
+		}
+
+		if paths.GrantChat(blank, "/tmp/first", "grant-a", "cp-a", nil) {
+			t.Fatalf("path grant admitted for chat %q", blank)
+		}
+		paths.GrantSessionWriteRoot(blank, "/tmp/first-run")
+		if roots := paths.SessionWriteRoots(blank); len(roots) != 0 {
+			t.Fatalf("second sessionless ask sees roots %v", roots)
+		}
+		if ports.GrantChat(blank, []uint16{8000}, "grant-b", "cp-b", nil) {
+			t.Fatalf("port grant admitted for chat %q", blank)
+		}
+		if grants := ports.ListChatGrants(blank); len(grants) != 0 {
+			t.Fatalf("second sessionless ask sees port grants %v", grants)
+		}
+		lease := testLease("action-a", "req-a", "conf-a")
+		if directIP.GrantChat(blank, lease, "grant-c", "cp-c", nil) {
+			t.Fatalf("direct IP grant admitted for chat %q", blank)
+		}
+		if directIP.LeaseCovers(blank, lease) {
+			t.Fatalf("second sessionless ask is covered by a direct IP lease")
+		}
+		if all := paths.ListAllChatGrants(); len(all) != 0 {
+			t.Fatalf("sessionless grants stored under %v", all)
+		}
+	}
+}

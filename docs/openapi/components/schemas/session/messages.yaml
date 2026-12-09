@@ -346,15 +346,7 @@ components:
     MessageOrigin:
       $ref: ../message-origin.generated.yaml#/components/schemas/MessageOrigin
     ContentAuthority:
-      type: string
-      description: >
-        Instruction authority assigned by the host. Trust never grants authority.
-      enum:
-      - system
-      - developer
-      - user
-      - none
-      - unknown
+      $ref: ../content-authority.generated.yaml#/components/schemas/ContentAuthority
     ContentTrustTier:
       $ref: ../content-trust-tier.generated.yaml#/components/schemas/ContentTrustTier
     MessageReferenceKind:

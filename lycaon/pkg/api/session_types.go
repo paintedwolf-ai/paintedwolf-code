@@ -369,18 +369,6 @@ const (
 	NavigationUnavailable NavigationStatus = "unavailable"
 )
 
-// ContentAuthority is the instruction authority assigned by the host. It is
-// independent of both provider role and whether the content source is trusted.
-type ContentAuthority string
-
-const (
-	ContentAuthoritySystem    ContentAuthority = "system"
-	ContentAuthorityDeveloper ContentAuthority = "developer"
-	ContentAuthorityUser      ContentAuthority = "user"
-	ContentAuthorityNone      ContentAuthority = "none"
-	ContentAuthorityUnknown   ContentAuthority = "unknown"
-)
-
 // MessageReferenceKind identifies a retrieval target.
 type MessageReferenceKind string
 

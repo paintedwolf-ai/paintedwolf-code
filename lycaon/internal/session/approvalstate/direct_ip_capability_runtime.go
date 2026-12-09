@@ -250,9 +250,9 @@ func (r *DirectIPCapabilityRuntime) Authorized(identity hitl.EffectPermitIdentit
 }
 
 func (r *DirectIPCapabilityRuntime) forgetPermitsLocked(sessionID string) {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		sessionID = "_"
+	sessionID, ok := chatKey(sessionID)
+	if !ok {
+		return
 	}
 	prefix := sessionID + "\x01"
 	for key := range r.permits.Snapshot() {
