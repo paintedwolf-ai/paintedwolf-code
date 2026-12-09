@@ -15,6 +15,12 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// mdnsAnswerBound bounds the wait for mDNSResponder to register and answer
+// the name. The registration is this test's precondition, not its verdict: a
+// responder that never answers ends the test with its transcript instead of
+// holding the confinement run until the job is cancelled.
+const mdnsAnswerBound = 30 * time.Second
+
 // registerResolvableName publishes a unique .local name that only mDNSResponder
 // can answer. Hosts-file names resolve in-process even under deny, and some
 // runner images list the machine's own name there.
@@ -45,17 +51,32 @@ func registerResolvableName(t *testing.T) string {
 		}
 		answered <- registration{transcript: seen.String()}
 	}()
-	got := testutil.Receive(t, "dns-sd answers for "+name, answered)
+	bound, cancel := context.WithTimeout(t.Context(), mdnsAnswerBound)
+	defer cancel()
+	var got registration
+	select {
+	case got = <-answered:
+	case <-bound.Done():
+		// Ending dns-sd closes its output, so the reader returns what it saw.
+		_ = reg.Process.Kill()
+		got = <-answered
+		t.Fatalf("mDNSResponder did not answer the registration of %s within %s:\n%s", name, mdnsAnswerBound, got.transcript)
+	}
 	if !strings.Contains(got.reply, "Name now registered and active") {
 		t.Fatalf("dns-sd did not register %s:\n%s", name, got.transcript)
 	}
-	var out []byte
-	var resolveErr error
-	testutil.WaitFor(t, "registered name "+name+" resolves to "+resolvableNameAddr, func() bool {
-		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer cancel()
-		out, resolveErr = exec.CommandContext(ctx, resolveProbe[0], append(resolveProbe[1:], name)...).CombinedOutput()
-		return resolveErr == nil && strings.TrimSpace(string(out)) == resolvableNameAddr
-	})
-	return name
+	for {
+		probe, cancelProbe := context.WithTimeout(bound, 5*time.Second)
+		out, resolveErr := exec.CommandContext(probe, resolveProbe[0], append(resolveProbe[1:], name)...).CombinedOutput()
+		cancelProbe()
+		if resolveErr == nil && strings.TrimSpace(string(out)) == resolvableNameAddr {
+			return name
+		}
+		select {
+		case <-bound.Done():
+			probe, _ := exec.LookPath(resolveProbe[0])
+			t.Fatalf("registered name %s did not resolve to %s through %s within %s: err=%v output=%q", name, resolvableNameAddr, probe, mdnsAnswerBound, resolveErr, out)
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
