@@ -67,13 +67,12 @@ func TestTranscriptMessagesPassesOwningCallOriginNotToolOrigin(t *testing.T) {
 		name       string
 		callOrigin api.MessageOrigin
 		status     api.WorkerSummaryStatus
-		wantNil    bool
 		wantLabel  string
 		wantTarget string
 	}{
-		{"model call omits task card before catalog label", api.MessageOriginModel, api.WorkerSummaryStatusComplete, true, "", ""},
-		{"host pair finished", api.MessageOriginHost, api.WorkerSummaryStatusComplete, false, "Worker finished", "fixer"},
-		{"host pair held", api.MessageOriginHost, api.WorkerSummaryStatusHeld, false, "Worker paused", "fixer"},
+		{"model call uses the catalog label", api.MessageOriginModel, api.WorkerSummaryStatusComplete, "Start worker", "fixer"},
+		{"host pair finished", api.MessageOriginHost, api.WorkerSummaryStatusComplete, "Worker finished", "fixer"},
+		{"host pair held", api.MessageOriginHost, api.WorkerSummaryStatusHeld, "Worker paused", "fixer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rawEnv, _ := xml.MarshalIndent(workercompletionxml.Doc{
@@ -117,12 +116,6 @@ func TestTranscriptMessagesPassesOwningCallOriginNotToolOrigin(t *testing.T) {
 			}
 			projected := TranscriptMessagesWithOrigins([]api.Message{asst, tool}, nil)
 			action := projected[1].ToolResult.Action
-			if tc.wantNil {
-				if action != nil {
-					t.Fatalf("expected nil action for unlabeled model task call, got %+v", action)
-				}
-				return
-			}
 			if action == nil {
 				t.Fatal("expected action descriptor")
 			}

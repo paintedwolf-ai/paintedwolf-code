@@ -169,7 +169,7 @@ func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule,
 	)
 	exec.SetProgramEntry("command", nil)
 
-	directIPRT := approvalstate.NewDirectIPCapabilityRuntime()
+	directIPRT := approvalstate.NewDirectIPCapabilityRuntime(approvalGate)
 	writeRootRT := approvalstate.NewSandboxPathGrantRuntime()
 	writeRootRT.SetPathGrantsSource(approvalGate.PathGrants, pathgrant.AccessWrite)
 	readPathRT := approvalstate.NewSandboxPathGrantRuntime()

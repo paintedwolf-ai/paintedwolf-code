@@ -29,9 +29,9 @@ schema:
     download_dir:
       type: string
       description: >-
-        Existing folder the user chose for attachments the drive downloads (session folder,
-        `@label/path`, or an approved write root). Omitted denies every download. Each saved
-        file is reported in downloads with its path, size, and sha256.
+        Existing folder for files the drive downloads: session folder, `@label/path`, or an
+        approved write root. Omit to deny downloads. Saved files appear in downloads with
+        path, size and sha256.
     actions:
       type: array
       description: >-
