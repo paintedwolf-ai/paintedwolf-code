@@ -14,14 +14,12 @@ func TestSuggestionContributesCountsExactKindRoots(t *testing.T) {
 	for _, kind := range contributesKinds {
 		for _, unitKind := range []string{kind.root, kind.root + "-extra", "host/" + kind.root, "contributions/other"} {
 			for n := range 3 {
-				eff := &extpacks.EffectiveCatalog{}
+				eff := &extpacks.EffectiveCatalog{Units: map[string]extpacks.UnitEffective{}}
 				for i := range n {
-					eff.Units = append(eff.Units, extpacks.UnitEffective{
-						ID: unitKind + "/u" + strconv.Itoa(i), Kind: unitKind,
-						Status: extpacks.UnitStatusLoaded, WinnerPackID: "p",
-					})
+					id := unitKind + "/u" + strconv.Itoa(i)
+					eff.Units[id] = extpacks.UnitEffective{ID: id, Kind: unitKind, Status: extpacks.UnitStatusLoaded, WinnerPackID: "p"}
 				}
-				eff.Units = append(eff.Units, extpacks.UnitEffective{ID: kind.root + "/other", Kind: kind.root, Status: extpacks.UnitStatusLoaded, WinnerPackID: "q"})
+				eff.Units[kind.root+"/other"] = extpacks.UnitEffective{ID: kind.root + "/other", Kind: kind.root, Status: extpacks.UnitStatusLoaded, WinnerPackID: "q"}
 				got := suggestionContributes(eff, "p", "1.0.0")
 				parts := strings.TrimSuffix(got, "1.0.0")
 				counted := unitKind == kind.root && n > 0

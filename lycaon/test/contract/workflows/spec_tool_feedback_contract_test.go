@@ -174,8 +174,6 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 			},
 			wantCode: "SPEC_POSTURE_PROGRESS",
 		},
-			wantCode: "BOARD_EMPTY_SKIP_TO_VERIFY",
-		},
 	}
 	for _, sc := range scenarios {
 		t.Run(sc.name, func(t *testing.T) {
