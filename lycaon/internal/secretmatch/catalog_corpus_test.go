@@ -43,3 +43,34 @@ func catalogScreeningCorpus(t *testing.T) []string {
 	}
 	return append(corpus, goldenLines(t, "negatives.txt")...)
 }
+
+// parityContextBytes is the transcript context on each side of an embedded
+// positive example: enough for matches to reach across it.
+const parityContextBytes = 256
+
+// parityCorpus returns the acceptance parity corpus: the catalog screening
+// corpus, every benchmark transcript message (64 KB covers each message kind),
+// and each positive example embedded in transcript context.
+func parityCorpus(t *testing.T) []string {
+	t.Helper()
+	corpus := catalogScreeningCorpus(t)
+	var contexts []string
+	for _, gen := range transcriptGenerators {
+		for _, message := range gen.build(64 << 10) {
+			corpus = append(corpus, message.text)
+			contexts = append(contexts, message.text)
+		}
+	}
+	examples := kingfisherExamplesByRule(t)
+	i := 0
+	for _, id := range slices.Sorted(maps.Keys(examples)) {
+		for _, positive := range examples[id].Positive {
+			text := contexts[i%len(contexts)]
+			before := text[:min(len(text), parityContextBytes)]
+			after := text[len(before):min(len(text), 2*parityContextBytes)]
+			corpus = append(corpus, before+" "+positive+" "+after)
+			i++
+		}
+	}
+	return corpus
+}

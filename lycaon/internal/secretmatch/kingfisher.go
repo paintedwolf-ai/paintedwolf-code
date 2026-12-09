@@ -10,11 +10,9 @@ import (
 	"io/fs"
 	"maps"
 	"regexp"
-	"regexp/syntax"
 	"sort"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/config"
 	gconfig "github.com/zricethezav/gitleaks/v8/config"
@@ -303,7 +301,7 @@ func compileKingfisherRule(source *kingfisherSourceRule) (kingfisherRule, string
 	}
 	rule := kingfisherRule{
 		id: source.ID, title: strings.TrimSpace(source.Name), regex: re, secretGroup: re.SubexpIndex("secret"),
-		keywords: requiredRegexKeywords(pattern), entropy: source.MinEntropy,
+		keywords: derivedKeywords(pattern), entropy: source.MinEntropy,
 		requirements: source.PatternRequirements,
 	}
 	if err := validateKingfisherExamples(rule, source.Examples, source.NegativeExamples); err != nil {
@@ -499,67 +497,4 @@ func compactExtendedRegex(pattern string) string {
 		}
 	}
 	return out.String()
-}
-
-func requiredRegexKeywords(pattern string) []string {
-	re, err := syntax.Parse(pattern, syntax.Perl)
-	if err != nil {
-		return nil
-	}
-	set := guaranteedLiterals(re)
-	out := make([]string, 0, len(set))
-	for literal := range set {
-		if utf8.RuneCountInString(literal) >= 3 {
-			out = append(out, gconfig.FoldKeyword(literal))
-		}
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if len(out[i]) != len(out[j]) {
-			return len(out[i]) > len(out[j])
-		}
-		return out[i] < out[j]
-	})
-	if len(out) > 4 {
-		out = out[:4]
-	}
-	return out
-}
-
-func guaranteedLiterals(re *syntax.Regexp) map[string]struct{} {
-	switch re.Op {
-	case syntax.OpLiteral:
-		return map[string]struct{}{string(re.Rune): {}}
-	case syntax.OpCapture:
-		return guaranteedLiterals(re.Sub[0])
-	case syntax.OpConcat:
-		out := map[string]struct{}{}
-		for _, sub := range re.Sub {
-			for literal := range guaranteedLiterals(sub) {
-				out[literal] = struct{}{}
-			}
-		}
-		return out
-	case syntax.OpAlternate:
-		if len(re.Sub) == 0 {
-			return nil
-		}
-		out := guaranteedLiterals(re.Sub[0])
-		for _, sub := range re.Sub[1:] {
-			next := guaranteedLiterals(sub)
-			for literal := range out {
-				if _, ok := next[literal]; !ok {
-					delete(out, literal)
-				}
-			}
-		}
-		return out
-	case syntax.OpPlus:
-		return guaranteedLiterals(re.Sub[0])
-	case syntax.OpRepeat:
-		if re.Min > 0 {
-			return guaranteedLiterals(re.Sub[0])
-		}
-	default:
-	}
-	return nil
 }

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	gconfig "github.com/zricethezav/gitleaks/v8/config"
 )
 
 // The screen runs ahead of every model request over every message in it, and a
@@ -214,6 +216,18 @@ func TestBenchmarkTranscriptsAreRuleFree(t *testing.T) {
 	}
 }
 
+// unkeyedRegexRules lists the regex rules no keyword gates.
+func unkeyedRegexRules(cfg gconfig.Config) []string {
+	var ids []string
+	for id, rule := range cfg.Rules {
+		if rule.Regex != nil && len(rule.Keywords) == 0 {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 func screenTranscript(b *testing.B, m *Matcher, msgs []transcriptMessage) {
 	b.Helper()
 	ctx := context.Background()
@@ -234,6 +248,8 @@ func benchMatcher(b *testing.B) *Matcher {
 // BenchmarkScreenRequestContextCold resets the byte-budgeted cache without rebuilding the detector.
 func BenchmarkScreenRequestContextCold(b *testing.B) {
 	check := benchMatcher(b)
+	unkeyed := unkeyedRegexRules(check.detector.Config)
+	b.Logf("%d regex rules have no keywords and run on every message: %s", len(unkeyed), strings.Join(unkeyed, ", "))
 	for _, gen := range transcriptGenerators {
 		for _, size := range []int{64 << 10, 180 << 10, 450 << 10} {
 			name := gen.name + "-" + strconv.Itoa(size>>10) + "KB"
