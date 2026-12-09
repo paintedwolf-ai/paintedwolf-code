@@ -211,11 +211,12 @@ func (r failingResolver) Resolve(context.Context, api.WorkerDecisionRequest, api
 // A resolution that finds the decision gone, moved or not suspended refuses
 // with that typed code, as does an answer that names no job.
 func TestAnswerDecisionResolutionFailuresRaiseTheirCode(t *testing.T) {
+	notSuspended := &DecisionStateError{JobID: "job-1", Status: "running"}
 	for err, want := range map[error]policycode.Code{
 		errDecisionMissing:     policycode.DecisionNotFound,
 		errDecisionJobMismatch: policycode.DecisionNotFound,
 		errDecisionChanged:     policycode.DecisionChanged,
-		&DecisionStateError{JobID: "job-1", Status: "running"}: policycode.DecisionNotSuspended,
+		notSuspended:           policycode.DecisionNotSuspended,
 	} {
 		q := &answerStubQueue{task: &api.WorkerTask{ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1"}}
 		decisions := decisionstest.New(t, decisionstest.Job{ID: "job-1", Child: "child-1"})
