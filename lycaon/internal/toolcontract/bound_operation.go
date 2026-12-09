@@ -108,6 +108,7 @@ func BindPublication(definition OperationDefinition, invocation OperationInvocat
 // PublicationEffectMode is the effect mode the host records for a bound
 // publication; no catalog form declares it.
 const PublicationEffectMode = "publication"
+
 func (b BoundOperation) Publication() PublicationKind { return b.publication }
 
 // OutputRedirectOperator reports whether operator publishes to a file. A

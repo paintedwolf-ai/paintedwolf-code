@@ -42,12 +42,12 @@ type SuiteCase struct {
 	PreludeFinal    string                       `yaml:"prelude_final,omitempty" json:"prelude_final,omitempty"`
 	Prelude         []harnessfixture.PreludeStep `yaml:"prelude,omitempty" json:"prelude,omitempty"`
 	Setup           *harnessfixture.Setup        `yaml:"setup,omitempty" json:"setup,omitempty"`
-	CorpusTask                                   `yaml:",inline"`
-	Sandbox         SandboxKind                  `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
-	Project         string                       `yaml:"project" json:"project"`
-	ReadOnly        bool                         `yaml:"read_only,omitempty" json:"read_only"`
-	Outcomes        []string                     `yaml:"outcomes" json:"outcomes"`
-	Diagnostics     []string                     `yaml:"diagnostics,omitempty" json:"diagnostics"`
+	CorpusTask      `yaml:",inline"`
+	Sandbox         SandboxKind `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
+	Project         string      `yaml:"project" json:"project"`
+	ReadOnly        bool        `yaml:"read_only,omitempty" json:"read_only"`
+	Outcomes        []string    `yaml:"outcomes" json:"outcomes"`
+	Diagnostics     []string    `yaml:"diagnostics,omitempty" json:"diagnostics"`
 }
 
 func LoadSuite(path string) (*Suite, error) {
