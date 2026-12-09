@@ -7,8 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/test/contract/internal/wirespec"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/outbox"
 )
@@ -162,49 +160,6 @@ func noInlineDDLInInternalDB(r *invariants.Run) {
 			return true
 		})
 	}
-}
-
-// enumColumns pair a CHECK-constrained column with the Go values it stores,
-// for columns whose values have no vocabulary YAML. codegen-wire-enums writes
-// the CHECKs of the others between -- codegen: markers.
-var enumColumns = []struct {
-	table, column string
-	values        []string
-}{
-	{"sessions", "posture", wirespec.GoEnumValues(api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureOrchestrate, api.SessionPostureBuild)},
-	{"worker_jobs", "spawn_reason", wirespec.GoEnumValues(api.SpawnReasonInitial, api.SpawnReasonRetry, api.SpawnReasonHumanRequest, api.SpawnReasonCloseout)},
-	{"worker_jobs", "execution_target", wirespec.GoEnumValues(api.ExecutionTargetLocal, api.ExecutionTargetRunner)},
-	{"code_scans", "status", wirespec.GoEnumValues(api.CodeScanStatusPending, api.CodeScanStatusRunning, api.CodeScanStatusComplete, api.CodeScanStatusFailed, api.CodeScanStatusTimedOut, api.CodeScanStatusCanceled, api.CodeScanStatusSuperseded)},
-}
-
-// Each enum column's CHECK lists exactly the Go values it stores.
-func enumColumnsMatchGo(r *invariants.Run) {
-	for _, c := range enumColumns {
-		values, ok := checkValues(tableSQL(r, c.table), c.column)
-		if !ok {
-			r.Report("%s.%s has no CHECK listing its values", c.table, c.column)
-			continue
-		}
-		r.Diff(c.table+"."+c.column, c.values, values)
-	}
-}
-
-// checkValues returns the values a CHECK (column IN (…)) admits.
-func checkValues(sql, column string) ([]string, bool) {
-	for _, clause := range checkClauses(sql) {
-		m := regexp.MustCompile(`(?is)\b` + regexp.QuoteMeta(column) + `\s+IN\s*\(([^)]*)\)`).FindStringSubmatch(clause)
-		if m == nil {
-			continue
-		}
-		var out []string
-		for _, raw := range strings.Split(m[1], ",") {
-			if value := strings.Trim(strings.TrimSpace(raw), "'"); value != "" {
-				out = append(out, value)
-			}
-		}
-		return out, true
-	}
-	return nil, false
 }
 
 // Every table declares its lifetime: owned through a cascading foreign key

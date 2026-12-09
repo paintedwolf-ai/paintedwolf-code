@@ -88,7 +88,10 @@ CREATE TABLE IF NOT EXISTS project_roots (
     is_primary INTEGER NOT NULL DEFAULT 0,
     git_remote_hash TEXT,
     added_at TEXT NOT NULL,
-    kind TEXT NOT NULL DEFAULT 'attached' CHECK (kind IN ('attached', 'draft', 'outside')),
+    kind TEXT NOT NULL DEFAULT 'attached' CHECK (kind IN (
+        -- values:internal/project.RootKind
+        'attached', 'draft', 'outside'
+    )),
     variable TEXT NOT NULL DEFAULT '',
     CHECK ((kind = 'outside') = (path = '')),
     CHECK (kind != 'outside' OR is_primary = 0),
@@ -114,7 +117,10 @@ CREATE TABLE IF NOT EXISTS project_promotions (
     stage_path TEXT NOT NULL,
     reservation_path TEXT NOT NULL,
     init_git INTEGER NOT NULL DEFAULT 0,
-    phase TEXT NOT NULL CHECK (phase IN ('queued', 'staged', 'installed', 'committed')),
+    phase TEXT NOT NULL CHECK (phase IN (
+        -- values:internal/project.PromotionPhase
+        'queued', 'staged', 'installed', 'committed'
+    )),
     source_sha256 TEXT NOT NULL DEFAULT '',
     manifest_sha256 TEXT NOT NULL DEFAULT '',
     last_error TEXT NOT NULL DEFAULT '',
@@ -132,7 +138,10 @@ CREATE TABLE IF NOT EXISTS file_briefings (
     presentation TEXT NOT NULL CHECK (presentation IN ('current', 'document', 'version')),
     source_sha256 TEXT NOT NULL,
     trigger TEXT NOT NULL CHECK (trigger IN ('automatic', 'manual')),
-    status TEXT NOT NULL CHECK (status IN ('preview', 'pending', 'complete', 'failed')),
+    status TEXT NOT NULL CHECK (status IN (
+        -- values:internal/filebriefing.Status
+        'preview', 'pending', 'complete', 'failed'
+    )),
     preview_json TEXT NOT NULL CHECK (json_valid(preview_json)),
     locations_json TEXT NOT NULL CHECK (json_valid(locations_json)),
     sections_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(sections_json)),
@@ -186,7 +195,10 @@ CREATE TABLE IF NOT EXISTS briefing_results (
     project_id TEXT NOT NULL,
     manifest_hash TEXT NOT NULL,
     text TEXT NOT NULL,
-    source TEXT NOT NULL CHECK (source IN ('summarizer', 'fallback', 'deterministic')),
+    source TEXT NOT NULL CHECK (source IN (
+        -- values:internal/briefing.Source
+        'summarizer', 'fallback', 'deterministic'
+    )),
     provider_id TEXT NOT NULL DEFAULT '',
     model TEXT NOT NULL DEFAULT '',
     quality_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(quality_json)),
@@ -224,7 +236,10 @@ CREATE TABLE IF NOT EXISTS briefing_targets (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     profile_id TEXT NOT NULL,
     target_key TEXT NOT NULL,
-    target_kind TEXT NOT NULL CHECK (target_kind IN ('effect', 'command', 'git', 'outside', 'activity', 'worker')),
+    target_kind TEXT NOT NULL CHECK (target_kind IN (
+        -- values:internal/briefing.TargetKind
+        'effect', 'command', 'git', 'outside', 'activity', 'worker'
+    )),
     target_json TEXT NOT NULL CHECK (json_valid(target_json)),
     scope_fingerprint TEXT NOT NULL,
     sections_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(sections_json) AND json_type(sections_json) = 'array'),
@@ -238,7 +253,10 @@ CREATE TABLE IF NOT EXISTS briefing_targets (
     attempt_started_at TEXT,
     error_code TEXT NOT NULL DEFAULT '',
     error_message TEXT NOT NULL DEFAULT '',
-    regenerate_outcome TEXT NOT NULL DEFAULT '' CHECK (regenerate_outcome IN ('', 'inputs_unchanged', 'started')),
+    regenerate_outcome TEXT NOT NULL DEFAULT '' CHECK (regenerate_outcome IN ('',
+        -- values:internal/briefing.RegenerateOutcome
+        'inputs_unchanged', 'started'
+    )),
     intent_text TEXT,
     intent_checkpoint_id TEXT,
     intent_action_id TEXT,
@@ -312,8 +330,14 @@ CREATE TABLE IF NOT EXISTS editor_documents (
     base_sha256 TEXT NOT NULL,
     encoding TEXT NOT NULL,
     size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
-    eol TEXT NOT NULL CHECK (eol IN ('lf', 'crlf')),
-    base_eol TEXT NOT NULL CHECK (base_eol IN ('lf', 'crlf')),
+    eol TEXT NOT NULL CHECK (eol IN (
+        -- values:internal/editorconfig.EndOfLine
+        'lf', 'crlf'
+    )),
+    base_eol TEXT NOT NULL CHECK (base_eol IN (
+        -- values:internal/editorconfig.EndOfLine
+        'lf', 'crlf'
+    )),
     mixed_eol INTEGER NOT NULL DEFAULT 0,
     base_mixed_eol INTEGER NOT NULL DEFAULT 0,
     revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
@@ -355,7 +379,10 @@ CREATE TABLE IF NOT EXISTS source_text_contributions (
     epoch INTEGER NOT NULL CHECK (epoch > 0),
     revision INTEGER NOT NULL CHECK (revision > 0),
     operation_id TEXT NOT NULL,
-    origin TEXT NOT NULL CHECK (origin IN ('user', 'agent', 'external')),
+    origin TEXT NOT NULL CHECK (origin IN (
+        -- values:pkg/api.SourceChangeOrigin
+        'user', 'agent', 'external'
+    )),
     -- The person who authored user text, and the client they typed it in.
     person_id TEXT REFERENCES people(id),
     client_id TEXT NOT NULL DEFAULT '',
@@ -549,7 +576,10 @@ CREATE TABLE IF NOT EXISTS editor_mutations (
     draft_revision INTEGER NOT NULL,
     checkpoint BLOB,
     before_checkpoint BLOB,
-    eol TEXT NOT NULL CHECK (eol IN ('lf', 'crlf')),
+    eol TEXT NOT NULL CHECK (eol IN (
+        -- values:internal/editorconfig.EndOfLine
+        'lf', 'crlf'
+    )),
     before_bytes BLOB,
     after_bytes BLOB,
     status TEXT NOT NULL CHECK (status IN ('prepared', 'file_applied', 'complete', 'conflict', 'failed')),
@@ -583,7 +613,10 @@ CREATE TABLE IF NOT EXISTS source_mutations (
     kind TEXT NOT NULL CHECK (kind IN ('write', 'batch_write', 'create', 'rename', 'copy', 'delete', 'restore')),
     input_digest TEXT NOT NULL,
     plan_json TEXT NOT NULL CHECK (plan_json = '' OR json_valid(plan_json)),
-    status TEXT NOT NULL CHECK (status IN ('prepared', 'file_applied', 'committed', 'failed', 'diverged')),
+    status TEXT NOT NULL CHECK (status IN (
+        -- values:internal/projectsource.sourceMutationStatus
+        'prepared', 'file_applied', 'committed', 'failed', 'diverged'
+    )),
     response_json TEXT CHECK (response_json = '' OR json_valid(response_json)),
     error TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
@@ -638,7 +671,10 @@ CREATE TABLE IF NOT EXISTS source_file_requests (
     -- When the request reached its terminal state; set exactly when it has one.
     completed_at TEXT,
     -- Which transport response kind was first written ('result', 'accepted', or '' while pending).
-    first_answer_kind TEXT NOT NULL DEFAULT '' CHECK (first_answer_kind IN ('', 'result', 'accepted')),
+    first_answer_kind TEXT NOT NULL DEFAULT '' CHECK (first_answer_kind IN ('',
+        -- values:internal/fileops.FirstAnswerKind
+        'result', 'accepted'
+    )),
     CHECK ((completed_at IS NOT NULL) = (state IN ('completed','failed','canceled','interrupted')))
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_source_file_requests_project ON source_file_requests(project_id, person_id, CASE WHEN state IN ('queued','running') THEN 0 ELSE 1 END, COALESCE(completed_at, created_at) DESC, id);
@@ -667,7 +703,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     -- The person who started the session; child sessions share their parent's.
     owner_person_id TEXT NOT NULL REFERENCES people(id),
     workspace_root_id TEXT REFERENCES project_roots(id) ON DELETE SET NULL,
-    posture TEXT NOT NULL CHECK (posture IN ('spec', 'build', 'orchestrate', 'vet')),
+    posture TEXT NOT NULL CHECK (posture IN (
+        -- values:pkg/api.SessionPosture
+        'spec', 'build', 'orchestrate', 'vet'
+    )),
     workflow_id TEXT,
     workflow_version TEXT,
     agent_type TEXT,
@@ -997,6 +1036,7 @@ CREATE TABLE IF NOT EXISTS vault_unlocks (
     unlocked_at TEXT NOT NULL CHECK (unlocked_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]Z'),
     ended_at TEXT CHECK (ended_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]Z'),
     end_reason TEXT CHECK (end_reason IN (
+        -- values:internal/presence.EndReason
         'idle', 'ceiling', 'screen_locked', 'sleep', 'away', 'app_quit', 'manual', 'renewed', 'restart'
     )),
     CHECK ((ended_at IS NULL) = (end_reason IS NULL))
@@ -1116,7 +1156,10 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     workflow_id TEXT NOT NULL,
     workflow_version TEXT NOT NULL,
-    attach_policy TEXT NOT NULL DEFAULT '' CHECK (attach_policy IN ('', 'session_create')),
+    attach_policy TEXT NOT NULL DEFAULT '' CHECK (attach_policy IN ('',
+        -- values:internal/workflow/definition.AttachPolicy
+        'session_create'
+    )),
     status TEXT NOT NULL CHECK (status IN (
         -- codegen:WorkflowRunStatus:start
         'running', 'paused', 'paused_on_child', 'complete', 'failed', 'canceled', 'interrupted'
@@ -1209,7 +1252,10 @@ CREATE TABLE IF NOT EXISTS workflow_teardown_operations (
     id TEXT PRIMARY KEY,
     run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
     source_revision INTEGER NOT NULL CHECK (source_revision >= 1),
-    cancel_scope TEXT NOT NULL CHECK (cancel_scope IN ('none', 'running', 'all')),
+    cancel_scope TEXT NOT NULL CHECK (cancel_scope IN (
+        -- values:internal/workflow/runstate.WorkerCancelScope
+        'none', 'running', 'all'
+    )),
     abort_delegation INTEGER NOT NULL DEFAULT 0 CHECK (abort_delegation IN (0, 1)),
     reason TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'complete')),
@@ -1256,7 +1302,10 @@ CREATE TABLE IF NOT EXISTS prompt_submissions (
     input_digest TEXT NOT NULL,
     input_json TEXT NOT NULL CHECK (input_json = '' OR json_valid(input_json)),
     status TEXT NOT NULL CHECK (
-        status IN ('queued', 'running', 'complete', 'failed', 'interrupted', 'canceled')
+        status IN (
+        -- values:internal/session/store.PromptSubmissionStatus
+        'queued', 'running', 'complete', 'failed', 'interrupted', 'canceled'
+    )
     ),
     claim_token TEXT,
     result_json TEXT CHECK (result_json = '' OR json_valid(result_json)),
@@ -1265,7 +1314,10 @@ CREATE TABLE IF NOT EXISTS prompt_submissions (
     started_at TEXT,
     completed_at TEXT,
     origin TEXT NOT NULL CHECK (
-        origin IN ('user', 'loop_wake', 'worker_closeout', 'grounding_retry')
+        origin IN (
+        -- values:internal/session/store.PromptSubmissionOrigin
+        'user', 'loop_wake', 'worker_closeout', 'grounding_retry'
+    )
     ),
     -- Notice code for `error`, so a failure read back classifies as it did when raised.
     error_code TEXT NOT NULL DEFAULT '',
@@ -1289,11 +1341,17 @@ CREATE TABLE IF NOT EXISTS turns (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     origin TEXT NOT NULL CHECK (
-        origin IN ('user', 'loop_wake', 'worker', 'worker_closeout', 'grounding_retry')
+        origin IN (
+        -- values:internal/session/store.TurnOrigin
+        'user', 'loop_wake', 'worker', 'worker_closeout', 'grounding_retry'
+    )
     ),
     input_json TEXT NOT NULL CHECK (input_json = '' OR json_valid(input_json)),
     status TEXT NOT NULL CHECK (
-        status IN ('running', 'recovering', 'complete', 'failed', 'interrupted')
+        status IN (
+        -- values:internal/session/store.TurnStatus
+        'running', 'recovering', 'complete', 'failed', 'interrupted'
+    )
     ),
     revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
     active_attempt_id TEXT,
@@ -1343,7 +1401,10 @@ CREATE TABLE IF NOT EXISTS turn_attempts (
     attempt INTEGER NOT NULL CHECK (attempt > 0),
     status TEXT NOT NULL CHECK (status IN ('running', 'complete', 'failed', 'interrupted')),
     phase TEXT NOT NULL CHECK (
-        phase IN ('preparing', 'model', 'tools', 'decision', 'finalizing', 'complete')
+        phase IN (
+        -- values:internal/session/store.TurnPhase
+        'preparing', 'model', 'tools', 'decision', 'finalizing', 'complete'
+    )
     ),
     checkpoint_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(checkpoint_json)),
     error TEXT NOT NULL DEFAULT '',
@@ -1475,8 +1536,14 @@ CREATE TABLE IF NOT EXISTS messages (
         'host', 'user', 'model', 'tool', 'peer_agent', 'project', 'attachment', 'retrieval', 'unknown'
         -- codegen:MessageOrigin:end
     )),
-    authority TEXT NOT NULL CHECK (authority IN ('system', 'developer', 'user', 'none', 'unknown')),
-    trust_tier TEXT NOT NULL CHECK (trust_tier IN ('trusted', 'untrusted', 'unknown')),
+    authority TEXT NOT NULL CHECK (authority IN (
+        -- values:pkg/api.ContentAuthority
+        'system', 'developer', 'user', 'none', 'unknown'
+    )),
+    trust_tier TEXT NOT NULL CHECK (trust_tier IN (
+        -- values:pkg/api.ContentTrustTier
+        'trusted', 'untrusted', 'unknown'
+    )),
     -- The person who wrote a prompt message. Other user-role rows, such as a
     -- coordinator's worker assignment, have none.
     author_person_id TEXT REFERENCES people(id) CHECK (author_person_id IS NULL OR role = 'user'),
@@ -1608,7 +1675,10 @@ CREATE TABLE IF NOT EXISTS turn_load_receipts (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     opening_message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
     tool_call_id TEXT NOT NULL,
-    trigger TEXT NOT NULL CHECK (trigger IN ('turn', 'request', 'lookup', 'tool_event', 'visibility')),
+    trigger TEXT NOT NULL CHECK (trigger IN (
+        -- values:pkg/api.TurnLoadTrigger
+        'turn', 'request', 'lookup', 'tool_event', 'visibility'
+    )),
     surface_id TEXT NOT NULL,
     engine TEXT NOT NULL,
     catalog_revision TEXT NOT NULL,
@@ -1651,9 +1721,18 @@ CREATE TABLE IF NOT EXISTS invocation_receipts (
     owner TEXT NOT NULL,
     lifecycle TEXT NOT NULL CHECK (lifecycle IN ('read_only','db_transaction','journaled_mutation','durable_job','effect_attempt','ephemeral_control')),
     reversibility TEXT NOT NULL CHECK (reversibility IN ('reversible','recoverable','irreversible')),
-    evidence_policy TEXT NOT NULL CHECK (evidence_policy IN ('result','commit','journal','job','attempt','control')),
-    recovery_policy TEXT NOT NULL CHECK (recovery_policy IN ('none','owner','journal','resume','abandon')),
-    status TEXT NOT NULL CHECK (status IN ('running','completed','rejected','error','interrupted')),
+    evidence_policy TEXT NOT NULL CHECK (evidence_policy IN (
+        -- values:internal/toolcontract.EvidencePolicy
+        'result', 'commit', 'journal', 'job', 'attempt', 'control'
+    )),
+    recovery_policy TEXT NOT NULL CHECK (recovery_policy IN (
+        -- values:internal/toolcontract.RecoveryPolicy
+        'none', 'owner', 'journal', 'resume', 'abandon'
+    )),
+    status TEXT NOT NULL CHECK (status IN (
+        -- values:pkg/api.InvocationStatus
+        'running', 'completed', 'rejected', 'error', 'interrupted'
+    )),
     invoked INTEGER NOT NULL DEFAULT 0 CHECK (invoked IN (0,1)),
     evidence_kind TEXT NOT NULL DEFAULT '',
     evidence_ref TEXT NOT NULL DEFAULT '',
@@ -1734,7 +1813,10 @@ CREATE TABLE IF NOT EXISTS invocation_program_sources (
     source_unit_id TEXT NOT NULL,
     source_id TEXT NOT NULL,
     revision TEXT NOT NULL,
-    representation TEXT NOT NULL CHECK (representation IN ('utf8-no-bom','logical-utf8-lf','original-encoded-bytes')),
+    representation TEXT NOT NULL CHECK (representation IN (
+        -- values:internal/toolcontract.SourceRepresentation
+        'utf8-no-bom', 'logical-utf8-lf', 'original-encoded-bytes'
+    )),
     sha256 TEXT NOT NULL,
     start_byte INTEGER NOT NULL CHECK (start_byte >= 0),
     end_byte INTEGER NOT NULL CHECK (end_byte >= start_byte),
@@ -1800,7 +1882,10 @@ CREATE TABLE IF NOT EXISTS invocation_program_executions (
     publication_eligible INTEGER NOT NULL DEFAULT 0 CHECK (publication_eligible IN (0,1)),
     publication_basis INTEGER NOT NULL DEFAULT 0 CHECK (publication_basis IN (0,1)),
     consumer_closed INTEGER NOT NULL DEFAULT 0 CHECK (consumer_closed IN (0,1)),
-    effect_certainty TEXT NOT NULL DEFAULT 'none' CHECK (effect_certainty IN ('none','completed','attempted','unknown')),
+    effect_certainty TEXT NOT NULL DEFAULT 'none' CHECK (effect_certainty IN (
+        -- values:internal/toolcontract.EffectCertainty
+        'none', 'completed', 'attempted', 'unknown'
+    )),
     evidence_kind TEXT NOT NULL DEFAULT '',
     evidence_ref TEXT NOT NULL DEFAULT '',
     owner_ref TEXT NOT NULL DEFAULT '',
@@ -1882,9 +1967,18 @@ CREATE TABLE IF NOT EXISTS invocation_program_revision_pins (
     program_id TEXT NOT NULL,
     execution_id TEXT NOT NULL,
     ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
-    role TEXT NOT NULL CHECK (role IN ('source','destination')),
-    mode TEXT NOT NULL CHECK (mode IN ('accepted_document','published_disk','absent')),
-    basis TEXT NOT NULL CHECK (basis IN ('captured','declared_at_launch')),
+    role TEXT NOT NULL CHECK (role IN (
+        -- values:internal/toolcontract.ExecutionRevisionRole
+        'source', 'destination'
+    )),
+    mode TEXT NOT NULL CHECK (mode IN (
+        -- values:internal/toolcontract.ExecutionRevisionMode
+        'accepted_document', 'published_disk', 'absent'
+    )),
+    basis TEXT NOT NULL CHECK (basis IN (
+        -- values:internal/toolcontract.ExecutionRevisionBasis
+        'captured', 'declared_at_launch'
+    )),
     root_id TEXT NOT NULL,
     path TEXT NOT NULL,
     document_id TEXT NOT NULL,
@@ -1942,7 +2036,10 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     workflow_phase TEXT NOT NULL DEFAULT '',
     workflow_work_id TEXT NOT NULL DEFAULT '',
     execution_target TEXT NOT NULL DEFAULT 'local' CHECK (
-        execution_target IN ('local', 'runner')
+        execution_target IN (
+        -- values:pkg/api.ExecutionTarget
+        'local', 'runner'
+    )
     ),
     runner_id TEXT,
     claimed_by TEXT,
@@ -1959,7 +2056,10 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
         )
     ),
     spawn_reason TEXT CHECK (
-        spawn_reason IS NULL OR spawn_reason IN ('initial', 'retry', 'human_request', 'closeout')
+        spawn_reason IS NULL OR spawn_reason IN (
+        -- values:pkg/api.SpawnReason
+        'initial', 'retry', 'human_request', 'closeout'
+    )
     ),
     prompt TEXT NOT NULL,
     brief TEXT NOT NULL,
@@ -2134,7 +2234,10 @@ CREATE TABLE IF NOT EXISTS code_scans (
     heartbeat_at TEXT,
     lease_expires_at TEXT,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (
-        status IN ('pending', 'running', 'complete', 'failed', 'timed_out', 'canceled', 'superseded')
+        status IN (
+        -- values:pkg/api.CodeScanStatus
+        'pending', 'running', 'complete', 'failed', 'timed_out', 'canceled', 'superseded'
+    )
     ),
     result_json TEXT CHECK (result_json = '' OR json_valid(result_json)),
     created_at TEXT NOT NULL,
@@ -2203,7 +2306,10 @@ CREATE TABLE IF NOT EXISTS security_assessments (
     source_snapshot_id TEXT NOT NULL,
     required_scanners_json TEXT NOT NULL CHECK (json_valid(required_scanners_json)),
     is_complete INTEGER NOT NULL DEFAULT 0 CHECK (is_complete IN (0, 1)),
-    target_kind TEXT NOT NULL CHECK (target_kind IN ('full', 'paths')),
+    target_kind TEXT NOT NULL CHECK (target_kind IN (
+        -- values:pkg/api.ScanTargetKind
+        'full', 'paths'
+    )),
     target_paths_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(target_paths_json)),
     deleted_paths_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(deleted_paths_json)),
     trigger TEXT NOT NULL,
@@ -2268,7 +2374,10 @@ CREATE TABLE IF NOT EXISTS scan_run_facts (
     scan_id TEXT PRIMARY KEY REFERENCES code_scans(id) ON DELETE CASCADE,
     base_snapshot_id TEXT NOT NULL DEFAULT '',
     assessment_id TEXT NOT NULL REFERENCES security_assessments(id) ON DELETE CASCADE,
-    target_kind TEXT NOT NULL CHECK (target_kind IN ('full', 'paths')),
+    target_kind TEXT NOT NULL CHECK (target_kind IN (
+        -- values:pkg/api.ScanTargetKind
+        'full', 'paths'
+    )),
     target_paths_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(target_paths_json)),
     deleted_paths_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(deleted_paths_json)),
     execution_manifest_json TEXT NOT NULL CHECK (json_valid(execution_manifest_json)),
@@ -2296,7 +2405,10 @@ CREATE TABLE IF NOT EXISTS scan_finding_sets (
     source_snapshot_id TEXT NOT NULL,
     execution_fingerprint TEXT NOT NULL,
     fingerprint_scheme TEXT NOT NULL,
-    coverage_status TEXT NOT NULL CHECK (coverage_status IN ('complete', 'bounded', 'partial', 'unavailable')),
+    coverage_status TEXT NOT NULL CHECK (coverage_status IN (
+        -- values:pkg/api.ScanCoverageStatus
+        'complete', 'bounded', 'partial', 'unavailable'
+    )),
     warnings_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(warnings_json)),
     created_at TEXT NOT NULL
 ) STRICT;
@@ -2387,7 +2499,10 @@ CREATE TABLE IF NOT EXISTS session_workflows (
     manifest_yaml TEXT NOT NULL,
     effective_summary_json TEXT NOT NULL DEFAULT '{}' CHECK (effective_summary_json = '' OR json_valid(effective_summary_json)),
     created_at TEXT NOT NULL,
-    created_by TEXT NOT NULL CHECK (created_by IN ('user', 'coordinator')),
+    created_by TEXT NOT NULL CHECK (created_by IN (
+        -- values:internal/workflow/drafts.Actor
+        'user', 'coordinator'
+    )),
     created_by_person_id TEXT REFERENCES people(id),
     authored_yaml TEXT NOT NULL DEFAULT '',
     CHECK ((created_by = 'user') = (created_by_person_id IS NOT NULL)),
@@ -2413,7 +2528,10 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     session_id TEXT NOT NULL,
     project_dir TEXT NOT NULL DEFAULT '',
     kind TEXT NOT NULL CHECK (
-        kind IN ('tool_approval', 'content_apply')
+        kind IN (
+        -- values:pkg/api.CheckpointKind
+        'tool_approval', 'content_apply'
+    )
     ),
     status TEXT NOT NULL CHECK (
         status IN ('pending', 'approved', 'rejected', 'edited', 'expired', 'challenged', 'canceled')
@@ -2598,7 +2716,10 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     started_at TEXT NOT NULL,
     completed_at TEXT,
     no_charge INTEGER NOT NULL DEFAULT 0 CHECK (no_charge IN (0, 1)),
-    usage_source TEXT NOT NULL DEFAULT '' CHECK (usage_source IN ('', 'provider', 'provider_partial', 'host'))
+    usage_source TEXT NOT NULL DEFAULT '' CHECK (usage_source IN ('',
+        -- values:internal/cost.UsageSource
+        'provider', 'provider_partial', 'host'
+    ))
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_llm_calls_session_started
@@ -3291,7 +3412,10 @@ CREATE TABLE IF NOT EXISTS source_chat_locations (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     anchor TEXT NOT NULL CHECK (anchor != '' AND substr(anchor, 1, 1) != '/'),
     anchor_identity TEXT NOT NULL,
-    kind TEXT NOT NULL CHECK (kind IN ('repository', 'folder', 'file')),
+    kind TEXT NOT NULL CHECK (kind IN (
+        -- values:internal/sourceledger.ChatLocationKind
+        'repository', 'folder', 'file'
+    )),
     hidden INTEGER NOT NULL DEFAULT 0 CHECK (hidden IN (0, 1)),
     created_ts TEXT NOT NULL,
     UNIQUE(session_id, anchor)
@@ -3312,7 +3436,10 @@ CREATE TABLE IF NOT EXISTS source_git_heads (
     branch_id TEXT NOT NULL DEFAULT '',
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     root_id TEXT NOT NULL REFERENCES project_roots(id) ON DELETE CASCADE,
-    repo_state TEXT NOT NULL CHECK (repo_state IN ('repo', 'no_repo', 'unreadable')),
+    repo_state TEXT NOT NULL CHECK (repo_state IN (
+        -- values:internal/gitstate.RepoState
+        'repo', 'no_repo', 'unreadable'
+    )),
     head_commit TEXT NOT NULL DEFAULT '',
     head_ref TEXT NOT NULL DEFAULT '',
     observed_ts TEXT NOT NULL,
@@ -3626,7 +3753,10 @@ CREATE TABLE IF NOT EXISTS source_effects (
     path TEXT NOT NULL,
     from_root_id TEXT NOT NULL DEFAULT '',
     from_path TEXT NOT NULL DEFAULT '',
-    op TEXT NOT NULL CHECK (op IN ('create', 'write', 'rename', 'delete')),
+    op TEXT NOT NULL CHECK (op IN (
+        -- values:pkg/api.SourceChangeOp
+        'create', 'write', 'rename', 'delete'
+    )),
     entry_kind TEXT NOT NULL CHECK (entry_kind IN ('file', 'directory', 'link')),
     ordinal INTEGER NOT NULL,
     walk_visible INTEGER NOT NULL DEFAULT 1 CHECK (walk_visible IN (0, 1)),
@@ -3665,7 +3795,10 @@ CREATE INDEX IF NOT EXISTS idx_source_checkpoints_session ON source_checkpoints(
 CREATE TABLE IF NOT EXISTS source_checkpoint_git_states (
     checkpoint_id TEXT NOT NULL REFERENCES source_checkpoints(id) ON DELETE CASCADE,
     root_id TEXT NOT NULL,
-    repo_state TEXT NOT NULL CHECK (repo_state IN ('repo', 'no_repo', 'unreadable')),
+    repo_state TEXT NOT NULL CHECK (repo_state IN (
+        -- values:internal/gitstate.RepoState
+        'repo', 'no_repo', 'unreadable'
+    )),
     head_commit TEXT NOT NULL DEFAULT '',
     head_ref TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (checkpoint_id, root_id)
@@ -3740,7 +3873,10 @@ CREATE TABLE IF NOT EXISTS source_worktrees (
     base_branch TEXT NOT NULL,
     created_at TEXT NOT NULL,
     state TEXT NOT NULL DEFAULT 'active' CHECK (state IN ('active', 'retired')),
-    kind TEXT NOT NULL DEFAULT 'linked' CHECK (kind IN ('primary', 'linked')),
+    kind TEXT NOT NULL DEFAULT 'linked' CHECK (kind IN (
+        -- values:internal/gitrepo.CheckoutKind
+        'primary', 'linked'
+    )),
     available INTEGER NOT NULL DEFAULT 1 CHECK (available IN (0, 1)),
     managed INTEGER NOT NULL DEFAULT 0 CHECK (managed IN (0, 1)),
     common_dir TEXT NOT NULL DEFAULT '',
@@ -4072,7 +4208,10 @@ CREATE TABLE IF NOT EXISTS source_manifest_entries (
     path TEXT NOT NULL,
     sha256 TEXT NOT NULL DEFAULT '',
     git_oid TEXT NOT NULL DEFAULT '',
-    identity TEXT NOT NULL CHECK (identity IN ('index', 'hashed', 'stat')),
+    identity TEXT NOT NULL CHECK (identity IN (
+        -- values:internal/sourcesnapshot.Identity
+        'index', 'hashed', 'stat'
+    )),
     size INTEGER NOT NULL CHECK (size >= 0),
     mode INTEGER NOT NULL,
     modified_ns INTEGER NOT NULL DEFAULT 0,
@@ -4087,7 +4226,10 @@ CREATE TABLE IF NOT EXISTS source_manifest_staging (
     path TEXT NOT NULL,
     sha256 TEXT NOT NULL DEFAULT '',
     git_oid TEXT NOT NULL DEFAULT '',
-    identity TEXT NOT NULL CHECK (identity IN ('index', 'hashed', 'stat')),
+    identity TEXT NOT NULL CHECK (identity IN (
+        -- values:internal/sourcesnapshot.Identity
+        'index', 'hashed', 'stat'
+    )),
     size INTEGER NOT NULL CHECK (size >= 0),
     mode INTEGER NOT NULL,
     modified_ns INTEGER NOT NULL DEFAULT 0,
@@ -4196,7 +4338,10 @@ CREATE INDEX IF NOT EXISTS idx_source_snapshot_heads_published
 -- Project directories identify operations; project_id attributes refreshes.
 CREATE TABLE IF NOT EXISTS extension_operations (
     id TEXT PRIMARY KEY,
-    scope TEXT NOT NULL CHECK (scope IN ('device','project')),
+    scope TEXT NOT NULL CHECK (scope IN (
+        -- values:pkg/api.ExtensionsDesiredScope
+        'device', 'project'
+    )),
     project_dir TEXT,
     project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
     status TEXT NOT NULL CHECK (status IN ('prepared','files_applied')),
@@ -4249,7 +4394,10 @@ CREATE TABLE IF NOT EXISTS artifacts (
     byte_size INTEGER NOT NULL DEFAULT 0 CHECK (byte_size >= 0),
     stored_size INTEGER NOT NULL DEFAULT 0 CHECK (stored_size >= 0),
     mime TEXT NOT NULL,
-    source TEXT NOT NULL CHECK (source IN ('render', 'capture', 'fetch', 'user', 'workspace')),
+    source TEXT NOT NULL CHECK (source IN (
+        -- values:pkg/api.VisualArtifactSource
+        'render', 'capture', 'fetch', 'user', 'workspace'
+    )),
     caption TEXT NOT NULL DEFAULT '',
     evidence_handle TEXT NOT NULL DEFAULT '',
     page_id TEXT NOT NULL DEFAULT '',
@@ -4359,7 +4507,10 @@ CREATE TABLE IF NOT EXISTS artifact_refs (
     id TEXT PRIMARY KEY,
     artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind IN ('message_present', 'message_attachment', 'tool_result', 'project_cover')),
+    kind TEXT NOT NULL CHECK (kind IN (
+        -- values:pkg/api.ArtifactReferenceKind
+        'message_present', 'message_attachment', 'tool_result', 'project_cover'
+    )),
     message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,
     session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
     tool_call_id TEXT NOT NULL DEFAULT '',
@@ -5436,8 +5587,14 @@ CREATE TABLE IF NOT EXISTS home_starts (
     choices_digest TEXT NOT NULL,
     project_id TEXT NOT NULL,
     session_id TEXT NOT NULL,
-    progress TEXT NOT NULL CHECK (progress IN ('reserved', 'project_created', 'session_bound')),
-    disposition TEXT NOT NULL CHECK (disposition IN ('active', 'stopped', 'retired')),
+    progress TEXT NOT NULL CHECK (progress IN (
+        -- values:internal/homestart.Progress
+        'reserved', 'project_created', 'session_bound'
+    )),
+    disposition TEXT NOT NULL CHECK (disposition IN (
+        -- values:internal/homestart.Disposition
+        'active', 'stopped', 'retired'
+    )),
     revision INTEGER NOT NULL CHECK (revision > 0),
     failure_code TEXT NOT NULL DEFAULT '',
     failure_resumable INTEGER NOT NULL DEFAULT 0 CHECK (failure_resumable IN (0, 1)),

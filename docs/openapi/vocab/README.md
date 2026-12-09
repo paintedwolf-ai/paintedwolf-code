@@ -107,8 +107,16 @@ WHERE merge_status IN (
 After regenerating, run `./task db:sqlc` so the query code carries the new
 lists. A changed list in `schema.sql` changes the store shape, so it needs a
 migration step like any other schema change. Migration SQL is frozen and keeps
-literal lists. Vocabulary columns with no YAML source are compared with their
-Go type by the `sqlschema` contract invariants instead.
+literal lists. A schema list whose vocabulary is a Go string type with no YAML
+definition names that type on the line before its values, and the `sqlschema`
+contract invariant `enum-columns-match-go` compares the two:
+
+```sql
+kind TEXT NOT NULL CHECK (kind IN (
+    -- values:internal/project.RootKind
+    'attached', 'draft', 'outside'
+)),
+```
 
 ## Den label tables (`ts_labels`)
 
