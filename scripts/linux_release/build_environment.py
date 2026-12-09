@@ -6,6 +6,8 @@ upgrade rehearsal (`release_upgrade/host.py`) derive their child environment
 from ``allowlisted``. A variable not named in ``ALLOWED`` is dropped, so a
 credential reaches a build only if it is added here. Every name below says
 why a build or a rehearsal child needs it; no credential belongs here.
+``WITHHELD`` names the non-workflow variables the rehearsal's own modules read
+that its children must never receive.
 """
 
 from __future__ import annotations
@@ -23,11 +25,16 @@ ALLOWED = frozenset({
     "NIX_CONF_DIR", "NIX_PATH", "NIX_REMOTE", "NIX_SSL_CERT_FILE", "NIX_USER_CONF_FILES", "SSL_CERT_FILE",
     # Network egress on hosts that route through a proxy.
     "ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "all_proxy", "http_proxy", "https_proxy", "no_proxy",
-    # Hosted-runner facts the rehearsal checks, and the step files it writes.
-    "GITHUB_ACTIONS", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "RUNNER_ENVIRONMENT",
     # macOS: the Xcode toolchain the workflows select for xcrun-dispatched tools, and the
     # CoreFoundation text encoding of the account that started the rehearsal.
     "DEVELOPER_DIR", "__CF_USER_TEXT_ENCODING",
+})
+
+WITHHELD = frozenset({
+    # Hosted-runner facts and step files, read by the job's own process before it confines its environment.
+    "GITHUB_ACTIONS", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "RUNNER_ENVIRONMENT",
+    # Release storage transport, endpoint and the S3 keys derived from the storage token; only publication reads them.
+    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "R2_S3_ENDPOINT", "RELEASE_R2_TRANSPORT",
 })
 
 

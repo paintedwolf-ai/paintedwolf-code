@@ -13,6 +13,8 @@ import tempfile
 import threading
 import urllib.request
 
+from .build_environment import allowlisted
+
 SYSTEMS = {"x86_64": "x86_64-linux", "aarch64": "aarch64-linux"}
 NIX = ["nix", "--extra-experimental-features", "nix-command flakes"]
 VERSION = "2.35.3"
@@ -59,7 +61,7 @@ def install(environment=os.environ, fetch=urllib.request.urlretrieve, run=subpro
         with tarfile.open(archive) as source:
             source.extractall(directory, filter="tar")
         (directory / "nix.conf").write_text(DAEMON_CONFIGURATION)
-        run(install_command(directory, machine), check=True)
+        run(install_command(directory, machine), check=True, env=allowlisted(environment))
     if environment.get("GITHUB_PATH"):
         with open(environment["GITHUB_PATH"], "a", encoding="utf-8") as path:
             path.write(f"{PROFILE}\n")
