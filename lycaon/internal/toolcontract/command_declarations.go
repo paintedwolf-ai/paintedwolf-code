@@ -188,6 +188,19 @@ func (r EffectRequirement) Mutates() bool {
 	return err == nil && effects&commandEffectBit(CommandMutation) != 0
 }
 
+// HasReadOnlyForm reports whether some declared form of the command only
+// reads: an effect mode with no mutation, process or egress, or an operation
+// mode declared read-only.
+func (c CommandSpecification) HasReadOnlyForm() bool {
+	readOnly := commandEffectBit(CommandReadOnly)
+	for _, effect := range c.Effects {
+		if effects, err := effect.CommandEffects(nil); err == nil && effects == readOnly {
+			return true
+		}
+	}
+	return slices.ContainsFunc(c.OperationModes, func(m OperationMode) bool { return m.ReadOnly })
+}
+
 // DispatchesChild reports whether the mode's effects are its child's.
 func (r EffectRequirement) DispatchesChild() bool {
 	return slices.Contains(r.Requires, "bound-child-effect-set")

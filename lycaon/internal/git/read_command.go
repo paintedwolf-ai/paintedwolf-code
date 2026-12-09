@@ -4,23 +4,31 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// readCommands are the subcommands ReadCommand runs: each reads the
-// repository and its work tree and writes nothing but optional-lock-free
-// output. Their write forms (branch NAME, tag NAME, remote add, config
-// KEY VALUE, worktree add) are excluded by the caller's catalog binding.
-var readCommands = map[string]bool{
-	"status": true, "diff": true, "log": true, "show": true, "blame": true,
-	"branch": true, "tag": true, "rev-parse": true, "rev-list": true,
-	"merge-base": true, "remote": true, "config": true, "stash": true,
-	"worktree": true, "ls-files": true, "ls-tree": true, "clean": true,
-	"describe": true, "reflog": true, "shortlog": true, "cat-file": true,
-	"show-ref": true, "for-each-ref": true,
-}
+// readCommands are the subcommands ReadCommand runs: those with a catalog
+// form that only reads. Their write forms are excluded by the caller's
+// catalog binding.
+var readCommands = sync.OnceValue(func() map[string]bool {
+	commands := map[string]bool{}
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	if err != nil {
+		return commands
+	}
+	for _, spec := range catalog.Commands {
+		words := strings.Fields(spec.Name)
+		if len(words) > 1 && words[0] == "git" && spec.HasReadOnlyForm() {
+			commands[words[1]] = true
+		}
+	}
+	return commands
+})
 
 // ReadCommandTimeout bounds one read command.
 const ReadCommandTimeout = 2 * time.Minute
@@ -34,7 +42,7 @@ type CommandReader struct{}
 // textconv drivers, fsmonitor and global configuration are disabled, and
 // optional locks are off; config is the caller's allowlisted -c overrides.
 func (CommandReader) ReadCommand(ctx context.Context, dir string, args, config []string, stdout io.Writer) ([]byte, int, error) {
-	if len(args) == 0 || !readCommands[args[0]] {
+	if len(args) == 0 || !readCommands()[args[0]] {
 		return nil, -1, fmt.Errorf("git: %q is not a read command", firstArg(args))
 	}
 	if args[0] == "config" {
