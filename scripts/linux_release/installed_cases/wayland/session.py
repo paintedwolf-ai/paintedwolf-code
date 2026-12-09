@@ -136,7 +136,7 @@ class PureWaylandSession:
             self.tmpdir = self._scratch_dir
             self.tmpdir.mkdir(parents=True, exist_ok=True)
         else:
-            self.tmpdir = Path(tempfile.mkdtemp(prefix="pw-wayland-case-"))
+            self.tmpdir = Path(tempfile.mkdtemp(prefix="pw-wayland-case-", dir="/tmp"))
         try:
             home = self.tmpdir / "home"
             runtime = self.tmpdir / "run"
