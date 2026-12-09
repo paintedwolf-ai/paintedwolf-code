@@ -21,6 +21,7 @@ type EnumDef struct {
 	HTTPStatus    bool          `yaml:"http_status"`
 	TSLabels      *TSLabels     `yaml:"ts_labels"`
 	StateMachine  *StateMachine `yaml:"state_machine"`
+	SQLCheck      *SQLCheck     `yaml:"sql_check"`
 	Values        []EnumValue   `yaml:"values"`
 	sourcePath    string
 }
@@ -28,12 +29,14 @@ type EnumDef struct {
 type StateMachine struct {
 	Initial     []string            `yaml:"initial"`
 	Transitions map[string][]string `yaml:"transitions"`
-	SQLCheck    *SQLCheck           `yaml:"sql_check"`
 	TSFile      string              `yaml:"ts_file"`
 }
 
+// SQLCheck names the schema file and column whose IN (...) CHECK the
+// generator rewrites between the enum's codegen markers.
 type SQLCheck struct {
-	Path string `yaml:"path"`
+	Path   string `yaml:"path"`
+	Column string `yaml:"column"`
 }
 
 // TSLabels supplies static enum labels absent from wire responses.
@@ -152,7 +155,20 @@ func (e *EnumDef) validate(fileName string) error {
 	if err := e.validateTSLabels(); err != nil {
 		return err
 	}
+	if err := e.validateSQLCheck(); err != nil {
+		return err
+	}
 	return e.validateStateMachine(seen)
+}
+
+func (e *EnumDef) validateSQLCheck() error {
+	if e.SQLCheck == nil {
+		return nil
+	}
+	if strings.TrimSpace(e.SQLCheck.Path) == "" || strings.TrimSpace(e.SQLCheck.Column) == "" {
+		return fmt.Errorf("sql_check needs path and column")
+	}
+	return nil
 }
 
 // validateStatus requires one HTTP error status per value of an enum that
@@ -196,8 +212,8 @@ func (e *EnumDef) validateStateMachine(values map[string]struct{}) error {
 			}
 		}
 	}
-	if strings.TrimSpace(e.JSONSchema) == "" || e.StateMachine.SQLCheck == nil || strings.TrimSpace(e.StateMachine.SQLCheck.Path) == "" || strings.TrimSpace(e.StateMachine.TSFile) == "" {
-		return fmt.Errorf("state_machine needs json_schema, sql_check.path, and ts_file")
+	if strings.TrimSpace(e.JSONSchema) == "" || e.SQLCheck == nil || strings.TrimSpace(e.StateMachine.TSFile) == "" {
+		return fmt.Errorf("state_machine needs json_schema, sql_check, and ts_file")
 	}
 	return nil
 }

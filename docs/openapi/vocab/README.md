@@ -35,10 +35,25 @@ is an error. `ApiErrorCode` values are lowercase snake_case, a 404 code is
 `<resource>_not_found`, and a retired code is deleted rather than marked
 `deprecated` (the contract tests enforce all three).
 
+## SQL CHECK lists (`sql_check`)
+
+An enum stored in a constrained column declares that column, and the generator
+writes its `IN (…)` CHECK from the values:
+
+```yaml
+sql_check:
+  path: lycaon/internal/db/schema.sql
+  column: role
+```
+
+The list is rewritten between `-- codegen:<Enum>:start` / `:end` markers in
+`path`. The shape digest ignores comments, so the markers do not change a
+store's shape.
+
 ## State machines (`state_machine`)
 
 An enum may declare its legal transitions, which the generator projects three
-ways from one table. It requires `json_schema`, `sql_check.path`, and `ts_file`:
+ways from one table. It requires `json_schema`, `sql_check`, and `ts_file`:
 
 ```yaml
 json_schema: docs/schemas/events/session-status.generated.json
@@ -48,14 +63,15 @@ state_machine:
   transitions:
     preparing: [idle, error]
     idle: [busy, error]
-  sql_check:
-    path: lycaon/internal/db/schema.sql
+sql_check:
+  path: lycaon/internal/db/schema.sql
+  column: status
 ```
 
 | Output | Surface |
 |--------|---------|
 | `pkg/api` | `IsValid…`, `IsInitial…`, `CanTransition…`, for the store that writes the state |
-| `sql_check.path` | the `status IN (…)` CHECK, rewritten between `-- codegen:<Enum>:start` / `:end` markers |
+| `sql_check` | the `status IN (…)` CHECK |
 | `ts_file` | the transition table and `isEnterable…` |
 
 The Den projection is narrower on purpose. The store validates creation and

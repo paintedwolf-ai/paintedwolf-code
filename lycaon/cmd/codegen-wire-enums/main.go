@@ -50,6 +50,9 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 	}
 
 	var outputs []outputFile
+	// Several enums can rewrite one schema file; each renders over the
+	// previous rendering so every block lands in a single output.
+	sqlOutputs := map[string]int{}
 	for _, e := range enums {
 		openapiPath := filepath.Join(absRoot, "docs", "openapi", "components", "schemas", e.openAPIFileName())
 		openapiBody := renderOpenAPI(e)
@@ -71,17 +74,29 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 			outputs = append(outputs, outputFile{path: jsonPath, body: jsonBody, hint: "JSON Schema " + e.Name})
 		}
 
+		if e.SQLCheck != nil {
+			sqlPath := filepath.Join(absRoot, filepath.FromSlash(e.SQLCheck.Path))
+			if i, ok := sqlOutputs[sqlPath]; ok {
+				body, err := renderSQLCheck(e, outputs[i].body)
+				if err != nil {
+					return nil, err
+				}
+				outputs[i].body, outputs[i].hint = body, outputs[i].hint+", "+e.Name
+			} else {
+				source, err := os.ReadFile(sqlPath) // #nosec G304 -- repository policy path
+				if err != nil {
+					return nil, err
+				}
+				sqlBody, err := renderSQLCheck(e, source)
+				if err != nil {
+					return nil, err
+				}
+				sqlOutputs[sqlPath] = len(outputs)
+				outputs = append(outputs, outputFile{path: sqlPath, body: sqlBody, hint: "SQL " + e.Name})
+			}
+		}
+
 		if e.StateMachine != nil {
-			sqlPath := filepath.Join(absRoot, filepath.FromSlash(e.StateMachine.SQLCheck.Path))
-			source, err := os.ReadFile(sqlPath) // #nosec G304 -- repository policy path
-			if err != nil {
-				return nil, err
-			}
-			sqlBody, err := renderSQLCheck(e, source)
-			if err != nil {
-				return nil, err
-			}
-			outputs = append(outputs, outputFile{path: sqlPath, body: sqlBody, hint: "SQL " + e.Name})
 			tsPath := filepath.Join(absRoot, filepath.FromSlash(e.StateMachine.TSFile))
 			outputs = append(outputs, outputFile{path: tsPath, body: renderTSStateMachine(e), hint: "Den " + e.Name + " state machine"})
 		}

@@ -1438,9 +1438,17 @@ CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY,
     entry_id TEXT NOT NULL UNIQUE REFERENCES session_entries(id) ON DELETE CASCADE,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'tool', 'system')),
+    role TEXT NOT NULL CHECK (
+        -- codegen:MessageRole:start
+        role IN ('user', 'assistant', 'tool', 'system')
+        -- codegen:MessageRole:end
+    ),
     content TEXT NOT NULL,
-    origin TEXT NOT NULL CHECK (origin IN ('host', 'user', 'model', 'tool', 'peer_agent', 'project', 'attachment', 'retrieval', 'unknown')),
+    origin TEXT NOT NULL CHECK (
+        -- codegen:MessageOrigin:start
+        origin IN ('host', 'user', 'model', 'tool', 'peer_agent', 'project', 'attachment', 'retrieval', 'unknown')
+        -- codegen:MessageOrigin:end
+    ),
     authority TEXT NOT NULL CHECK (authority IN ('system', 'developer', 'user', 'none', 'unknown')),
     trust_tier TEXT NOT NULL CHECK (trust_tier IN ('trusted', 'untrusted', 'unknown')),
     -- The person who wrote a prompt message. Other user-role rows, such as a
