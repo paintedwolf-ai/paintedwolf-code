@@ -229,7 +229,7 @@ tasks:
       - python3 {{.SCRIPTS_DIR}}/coverage_changes.py go
 
   arch-lint:changes:
-    desc: Structural defects the change adds or makes — unreachable code, unset context keys, unread tables, forwarders, dropped fields, test-support imports, unreferenced commands and scripts, unwired Tauri commands, unused parameters (scripts/arch-lint-policy.json)
+    desc: Structural defects the change adds or makes — unreachable code, unset context keys, unread tables, forwarders, dropped fields, JSON fields hidden by an embedded marshaler, test-support imports, unreferenced commands and scripts, unwired Tauri commands, unused parameters (scripts/arch-lint-policy.json)
     cmds:
       - python3 {{.SCRIPTS_DIR}}/arch_lint_changes.py
 

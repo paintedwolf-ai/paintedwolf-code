@@ -16,8 +16,8 @@ import (
 
 // openAPISchema is the part of a bundled schema that decides its wire shape.
 type openAPISchema struct {
-	Generate   bool                      `yaml:"x-go-generate"`
-	Required   []string                  `yaml:"required"`
+	Generate   bool                       `yaml:"x-go-generate"`
+	Required   []string                   `yaml:"required"`
 	Properties map[string]openAPIProperty `yaml:"properties"`
 }
 
