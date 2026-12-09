@@ -403,13 +403,9 @@ func checkGateFeedbackCoverage(reg *workflowdef.Registry) []api.ComposeValidatio
 	if err != nil {
 		return nil
 	}
-	// Feedback closure covers ambient and primary catalog workflows.
-	scoped := map[string]bool{"implement": true, "plan": true, "options": true}
+	// Every bundled workflow's predicate leaves have gate feedback.
 	var out []api.ComposeValidationError
 	for key, m := range reg.All() {
-		if !scoped[m.ID] {
-			continue
-		}
 		for _, p := range m.PhaseDefs {
 			for _, leaf := range collectLeaves(p) {
 				if !vocabulary.IsPredicate(leaf) {

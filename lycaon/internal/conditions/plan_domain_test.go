@@ -143,7 +143,7 @@ func TestPlanAwaitingApproval(t *testing.T) {
 		BlueprintPath: "p1",
 		Phase:         "approve",
 		Vars: map[string]any{
-			"human_approval": map[string]any{"active": true},
+			"human_approval": map[string]any{"active": true, "phase": "approve"},
 		},
 	})
 	if err != nil || !ok {
@@ -162,7 +162,7 @@ func TestPlanAwaitingApprovalWithoutTasksMarker(t *testing.T) {
 		BlueprintPath: "p1",
 		Phase:         "approve",
 		Vars: map[string]any{
-			"human_approval": map[string]any{"active": true},
+			"human_approval": map[string]any{"active": true, "phase": "approve"},
 		},
 	})
 	if err != nil || !ok {

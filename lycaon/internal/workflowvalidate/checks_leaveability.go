@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
@@ -68,7 +69,7 @@ func checkLeaveability(path string, m workflowdef.Manifest) []api.ComposeValidat
 			}
 		}
 		for _, g := range p.Gates {
-			if strings.TrimSpace(g) == "topology_stage_complete" && bind == "" {
+			if vocabulary.PropertiesOf(g).BindsTopologyStage && bind == "" {
 				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("topology_stage_complete_unbound"),
 					fmt.Sprintf("%s: phases[%s].gates", path, p.ID),
 					map[string]any{"phase": p.ID}))

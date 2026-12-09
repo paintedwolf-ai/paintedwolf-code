@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 )
@@ -369,16 +370,11 @@ func shouldDeferForAllWorkersIdle(triggers []WaitTrigger, wake anchor.ID, comple
 }
 
 func isAlwaysWakeInform(inform anchor.ID) bool {
-	switch inform {
-	case anchor.GateBlocked, anchor.FeedbackPending, anchor.FeedbackReceived, anchor.ComposeDone, anchor.PhaseAdvanced:
-		return true
-	default:
-		return false
-	}
+	return anchorcatalog.HasLoopWake(string(inform), anchorcatalog.LoopWakeInform)
 }
 
 func isAlwaysWakeNudge(wake anchor.ID) bool {
-	return wake == anchor.PhaseAdvanced
+	return anchorcatalog.HasLoopWake(string(wake), anchorcatalog.LoopWakeNudge)
 }
 
 // Unarmed slots use host-driven sleep.

@@ -28,7 +28,7 @@ func TestLoopSkippedInApprovePhase(t *testing.T) {
 	}
 	vars, err := fix.wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
-	vars = runstate.StampHumanApprovalPhase(vars, &workflowdef.HumanApprovalConfig{}, run.BlueprintPath)
+	vars = runstate.StampHumanApprovalPhase(vars, "approve", &workflowdef.HumanApprovalConfig{}, run.BlueprintPath)
 	vars = runstate.SetHumanApprovalReady(vars, true)
 	testutil.FailErr(t, "UpdateVars", fix.wfMgr.Store.State.UpdateVars(ctx, run, t.TempDir(), vars))
 	before, _ := fix.store.Transcript.GetMessages(ctx, fix.sess.ID)

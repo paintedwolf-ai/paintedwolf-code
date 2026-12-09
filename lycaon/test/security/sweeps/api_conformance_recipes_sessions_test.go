@@ -184,7 +184,7 @@ func sessionRegisterManifests(s *conformanceSweep) error {
 			ID: sessionFeedbackWorkflow, Version: "1.0.0",
 			PhaseDefs: []workflowdef.PhaseDef{{
 				ID: "clarify", CompleteWhen: "user_feedback_received:clarify",
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto, Next: "done",
+				AdvanceWhenGateMet: wire.AdvanceWhenGateMetAuto, Next: "done",
 				OnEnter: workflowdef.PhaseOnEnter{RequestUserFeedback: &workflowdef.UserFeedbackPrompt{Prompt: "REST or GraphQL?"}},
 			}, {ID: "done"}},
 		})
@@ -192,7 +192,7 @@ func sessionRegisterManifests(s *conformanceSweep) error {
 			ID: sessionDecisionWorkflow, Version: "1.0.0",
 			PhaseDefs: []workflowdef.PhaseDef{{
 				ID: "confirm", CompleteWhen: "user_decision:confirm,yes",
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
+				AdvanceWhenGateMet: wire.AdvanceWhenGateMetAuto,
 				OnEnter: workflowdef.PhaseOnEnter{RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
 					Prompt: "Proceed?", ResponseType: workflowdef.FeedbackResponseSingleChoice, Options: []string{"yes", "no"},
 				}},

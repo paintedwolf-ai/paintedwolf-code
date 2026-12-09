@@ -371,7 +371,7 @@ func CompileToolPlan(profile TurnProfile, rootCount int) (toolsurface.Plan, erro
 				}
 			}
 		}
-		if profile.AdvanceWhenGateMet == "coordinator" {
+		if profile.AdvanceWhenGateMet == string(api.AdvanceWhenGateMetCoordinator) {
 			if promoted, filterErr := FilterSurfaceToolsForRootCount([]string{"workflow_advance"}, rootCount); filterErr == nil && len(promoted) > 0 {
 				plan = plan.Promote(promoted...)
 			}

@@ -24,7 +24,7 @@ func TestGateFeedbackSatisfySplitByAdvancePolicy(t *testing.T) {
 	catalog, err := feedback.LoadGateFeedbackCatalog()
 	contractcheck.FailErr(t, "LoadGateFeedbackCatalog", err)
 	vocab := gateFeedbackToolCatalog(t)
-	policies := []workflowdef.AdvanceWhenGateMet{workflowdef.AdvanceWhenGateMetAuto, workflowdef.AdvanceWhenGateMetCoordinator}
+	policies := []api.AdvanceWhenGateMet{api.AdvanceWhenGateMetAuto, api.AdvanceWhenGateMetCoordinator}
 
 	if len(catalog.GateIDs()) == 0 {
 		t.Fatal("no gate feedback keys loaded")
@@ -91,7 +91,7 @@ func offeredCoordinatorTools(t *testing.T, runCtx api.CoordinatorRunContext) fun
 	profile := surface.ResolveTurnProfile(runCtx, &api.Session{Posture: api.SessionPostureBuild}, nil)
 	plan, err := surface.CompileToolPlan(profile, 1)
 	contractcheck.FailErr(t, "CompileToolPlan "+profile.SurfaceID, err)
-	coordinator := runCtx.AdvanceWhenGateMet == string(workflowdef.AdvanceWhenGateMetCoordinator)
+	coordinator := runCtx.AdvanceWhenGateMet == string(api.AdvanceWhenGateMetCoordinator)
 	if coordinator {
 		plan = plan.Promote(workflowAdvanceTool)
 	}
@@ -125,11 +125,11 @@ func TestPhaseExitProjectorPlanContract(t *testing.T) {
 	cases := []struct {
 		phase string
 		kind  string
-		auth  workflowdef.AdvanceWhenGateMet
+		auth  api.AdvanceWhenGateMet
 	}{
-		{"research", workflowpresentation.PhaseExitKindProof, workflowdef.AdvanceWhenGateMetCoordinator},
-		{"expand", workflowpresentation.PhaseExitKindProof, workflowdef.AdvanceWhenGateMetAuto},
-		{"approve", workflowpresentation.PhaseExitKindHumanApproval, workflowdef.AdvanceWhenGateMetAuto},
+		{"research", workflowpresentation.PhaseExitKindProof, api.AdvanceWhenGateMetCoordinator},
+		{"expand", workflowpresentation.PhaseExitKindProof, api.AdvanceWhenGateMetAuto},
+		{"approve", workflowpresentation.PhaseExitKindHumanApproval, api.AdvanceWhenGateMetAuto},
 	}
 	for _, tc := range cases {
 		def, ok := m.PhaseByID(tc.phase)
