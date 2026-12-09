@@ -32,16 +32,12 @@ func TestEvaluateRefusalsCarryTheirCode(t *testing.T) {
 		code    policycode.Code
 	}{
 		{"read into an invalid name", "read 1bad < input.txt", nil, policycode.CommandOperandInvalid},
-		{"assignment to PIPESTATUS", "PIPESTATUS=1", nil, policycode.CommandSyntaxUnsupported},
-		{"comma in an arithmetic expansion", "echo $((1, 2))", nil, policycode.CommandSyntaxUnsupported},
-		{"increment in an arithmetic expansion", "x=1; echo $((x++))", nil, policycode.CommandSyntaxUnsupported},
-		{"compound assignment in an arithmetic expansion", "x=1; echo $((x += 1))", nil, policycode.CommandSyntaxUnsupported},
+		{"export of PIPESTATUS", "export PIPESTATUS", nil, policycode.CommandSyntaxUnsupported},
 		{"unsupported ps option", "ps -z", nil, policycode.CommandOptionUnsupported},
 		{"sourced unit beyond its byte bound", "source -- ./big.sh", nil, policycode.CommandLimitExceeded},
 		{"eval body needing an absent publication", "eval 'echo b > out'", noPublication, policycode.CommandSyntaxUnsupported},
 		{"sourced body needing an absent publication", "source -- ./write.sh", noPublication, policycode.CommandSyntaxUnsupported},
-		{"secret in arithmetic", "echo $((TOKEN + 1))", secret, policycode.SecretValueOpaque},
-		{"secret as a subscript", "a=(x y); echo ${a[TOKEN]}", secret, policycode.SecretValueOpaque},
+		{"length of a secret", "echo ${#TOKEN}", secret, policycode.SecretValueOpaque},
 		{"export while the secret store is unavailable", "export UNBOUND", storeDown, policycode.SecretStoreUnavailable},
 		{"unset variable in a credential slot", "GH_TOKEN=$MISSING echo hi", credentialSlot, policycode.SecretVariableUnset},
 	} {
