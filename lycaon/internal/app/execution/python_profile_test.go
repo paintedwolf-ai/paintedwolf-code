@@ -138,7 +138,7 @@ func TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall(t *testing.T) {
 		testutil.FailErr(t, "read installed Python receipt", json.Unmarshal([]byte(got.raw), &out))
 		var expected []string
 		for _, target := range targets[:i+1] {
-			expected = append(expected, fmt.Sprintf("[%d]", target.Listener.Addr().(*net.TCPAddr).Port))
+			expected = append(expected, fmt.Sprint(target.Listener.Addr().(*net.TCPAddr).Port))
 		}
 		if !out.CleanCompletion || strings.TrimSpace(out.Stdout) != "complete" || !slices.Equal(reviewed, expected) {
 			t.Fatalf("call %d completed=%t reviewed=%v want=%v", i+1, out.CleanCompletion, reviewed, expected)

@@ -97,7 +97,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 					if frontend == "python" && plan.Presentation.Tool != "python" {
 						t.Fatalf("Python approval names tool %q", plan.Presentation.Tool)
 					}
-					if len(plan.Subject.Targets) != 1 || fmt.Sprint(plan.Subject.Targets[0].Details["connect_ports"]) != fmt.Sprintf("[%d]", port) {
+					if len(plan.Subject.Targets) != 1 || fmt.Sprint(plan.Subject.Targets[0].Details["port"]) != fmt.Sprint(port) {
 						t.Fatal("approved port differs from receiver")
 					}
 				}
@@ -116,7 +116,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 						t.Fatalf("hits=%d cards=%d", got, len(cards))
 					}
 					targets := cards[0].ToolApproval.Plan.Subject.Targets
-					if len(targets) != 1 || fmt.Sprint(targets[0].Details["connect_ports"]) != fmt.Sprintf("[%d]", receiver.Listener.Addr().(*net.TCPAddr).Port) {
+					if len(targets) != 1 || fmt.Sprint(targets[0].Details["port"]) != fmt.Sprint(receiver.Listener.Addr().(*net.TCPAddr).Port) {
 						t.Fatal("card targeted a different listener")
 					}
 					if frontend != "python" {
