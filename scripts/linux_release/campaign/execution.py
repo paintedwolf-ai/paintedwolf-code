@@ -205,7 +205,8 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
             cases = []
             for case_index, case in enumerate(row["cases"]):
                 try:
-                    if (row["capability"], case) != ("performance", "workflow-and-bialy-latency"):
+                    if (row["capability"], case) not in {("performance", "workflow-and-bialy-latency"),
+                                                         ("performance", "cold-and-warm-start")}:
                         cases.append(retain(binding, row["capability"], case, retained, "unverified",
                                             {"reason": "outside installed parallel GUI rehearsal"}))
                         continue
