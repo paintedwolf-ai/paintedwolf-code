@@ -29,11 +29,13 @@ func TestManifestSummarySupportsBlueprints(t *testing.T) {
 }
 
 func TestCompatibleWorkflowIDsConvention(t *testing.T) {
+	featured := true
 	manifests := []workflowdef.Manifest{
-		{ID: "plan", Blueprint: &workflowdef.BlueprintDef{}},
+		{ID: "plan", Featured: &featured, Blueprint: &workflowdef.BlueprintDef{}},
 		{ID: "options", Blueprint: &workflowdef.BlueprintDef{Path: blueprint.ConventionPath("options-selection.md")}},
 		{ID: "implement"},
 	}
+	// A featured manifest leads, whatever its id.
 	ids := CompatibleWorkflowIDs(blueprint.ConventionPath("foo.md"), manifests)
 	if len(ids) != 2 || ids[0] != "plan" {
 		t.Fatalf("ids = %#v", ids)
