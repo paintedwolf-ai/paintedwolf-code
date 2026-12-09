@@ -411,3 +411,14 @@ func TestApplyOptionsAndDiagnosticsFollowGit(t *testing.T) {
 		t.Fatal("git apply ran without the staged publication")
 	}
 }
+
+// A symbolic link patch is a form the native apply does not write.
+func TestApplyRefusesSymbolicLinkPatches(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t)
+	link := "diff --git a/l b/l\nnew file mode 120000\nindex 0000000..2e65efe\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+a.txt\n\\ No newline at end of file\n"
+	r := h.apply(link)
+	if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.CommandNativeFormUnsupported || r.result.StopCode != policycode.CommandNativeFormUnsupported || !h.absent("l") {
+		t.Fatalf("symlink patch = %+v %v", r.result, r.err)
+	}
+}

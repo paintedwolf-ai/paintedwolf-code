@@ -83,13 +83,15 @@ func TestChmodToolRejectsSetuidOctal(t *testing.T) {
 		testutil.FailErr(t, "write file", err)
 	}
 	tool := &ChmodTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"paths": []any{"a.txt"},
-		"mode":  "4755",
-	}, nativefixture.Context(tmpDir))
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != policycode.ChmodSpecialBitDenied {
-		t.Fatalf("err = %v want CHMOD_SPECIAL_BIT_DENIED", err)
+	for _, mode := range []string{"4755", "u+s", "+t"} {
+		_, err := tool.Run(context.Background(), map[string]any{
+			"paths": []any{"a.txt"},
+			"mode":  mode,
+		}, nativefixture.Context(tmpDir))
+		var reject *toolrejection.ToolReject
+		if !errors.As(err, &reject) || reject.Code != policycode.ChmodSpecialBitDenied {
+			t.Fatalf("mode %s: err = %v want CHMOD_SPECIAL_BIT_DENIED", mode, err)
+		}
 	}
 }
 

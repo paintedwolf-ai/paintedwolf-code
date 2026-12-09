@@ -439,3 +439,29 @@ func TestExtractArchiveCatalogCeilingsAtBoundaryAndOnePast(t *testing.T) {
 		t.Fatalf("one byte past 128 MiB: %v", err)
 	}
 }
+
+// An archive or destination of the wrong kind refuses with its code before
+// anything is extracted.
+func TestExtractArchiveToolRefusesMissingAndMisshapenPaths(t *testing.T) {
+	tmpDir := t.TempDir()
+	writeTestZip(t, filepath.Join(tmpDir, "sdk.zip"), map[string]string{"a.txt": "a"})
+	testutil.FailErr(t, "mkdir dir.zip", os.MkdirAll(filepath.Join(tmpDir, "dir.zip"), 0o755))
+	testutil.FailErr(t, "write file dest", os.WriteFile(filepath.Join(tmpDir, "file"), []byte("x"), 0o644))
+	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
+	for _, tc := range []struct {
+		path, dest string
+		code       policycode.Code
+	}{
+		{"missing.zip", "out", policycode.ExtractNotFound},
+		{"dir.zip", "out", policycode.ExtractIsDirectory},
+		{"sdk.zip", "file", policycode.ExtractDestNotDir},
+	} {
+		_, err := tool.Run(context.Background(), map[string]any{"path": tc.path, "dest": tc.dest}, nativefixture.Context(tmpDir))
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tc.code {
+			t.Errorf("%s -> %s: err = %v, want %v", tc.path, tc.dest, err, tc.code)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(tmpDir, "out")); !os.IsNotExist(err) {
+		t.Fatalf("a refused extraction created its destination: %v", err)
+	}
+}

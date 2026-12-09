@@ -368,3 +368,46 @@ func TestRestoreVersionOfADeletedFileIsAnEmptySessionDiffACDF12(t *testing.T) {
 		t.Fatalf("diff = %+v, want an empty diff from %s", diff, baseline.VersionID)
 	}
 }
+
+// A restore with no ledger, no recorded history or a version without text
+// refuses with its code and leaves the file as it was.
+func TestRestoreVersionRefusesWithoutRestorableText(t *testing.T) {
+	const saved = "package main\n"
+	binary := &fakeSourceLedger{
+		heads: map[string]sourceledger.BranchHead{"r1/main.go": {FileID: "f1", VersionID: "v2", State: "content"}},
+		versions: map[string]sourceledger.RestorableVersion{
+			"v1": {ID: "v1", FileID: "f1", ProjectID: "p1", RootID: "r1", Path: "main.go", State: "content", Content: []byte{0, 0xff, 0xfe, 0}},
+		},
+	}
+	for _, tc := range []struct {
+		name   string
+		ledger *fakeSourceLedger
+		args   map[string]any
+		code   policycode.Code
+	}{
+		{"no ledger", nil, map[string]any{"path": "main.go", "version_id": "v1"}, policycode.SourceVersionUnavailable},
+		{"no history", &fakeSourceLedger{}, map[string]any{"path": "main.go"}, policycode.SourceVersionNotFound},
+		{"binary version", binary, map[string]any{"path": "main.go", "version_id": "v1"}, policycode.SourceVersionUnavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeProvenanceFile(t, dir, "main.go", saved)
+			tctx := provenanceCtx(dir, &fakeSourceLedger{})
+			if tc.ledger == nil {
+				tctx.Source.History.Files = nil
+			} else {
+				tctx = provenanceCtx(dir, tc.ledger)
+			}
+			_, err := (&RestoreVersionTool{Boundary: nativefixture.Boundary(t)}).Run(context.Background(), tc.args, tctx)
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) || reject.Code != tc.code {
+				t.Fatalf("err = %v, want %v", err, tc.code)
+			}
+			disk, readErr := os.ReadFile(filepath.Join(dir, "main.go"))
+			testutil.FailErr(t, "read main.go", readErr)
+			if string(disk) != saved {
+				t.Fatalf("refused restore changed the file: %q", disk)
+			}
+		})
+	}
+}
