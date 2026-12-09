@@ -20,18 +20,11 @@ import (
 // NewBranch reserves a branch inside the fixture's installation.
 func NewBranch(t testing.TB, database db.Handle) string {
 	t.Helper()
-	branch, err := ReserveBranch(database)
+	root := enginepaths.WorkerBranchesRootUnder(db.DataDir(database))
+	testutil.FailErr(t, "create worker branches", os.MkdirAll(root, 0700))
+	branch, err := os.MkdirTemp(root, "fixture-") //nolint:usetesting // a branch lives inside the installation's branch root
 	testutil.FailErr(t, "create worker branch", err)
 	return branch
-}
-
-// ReserveBranch reserves a branch inside the installation's branch root.
-func ReserveBranch(database db.Handle) (string, error) {
-	root := enginepaths.WorkerBranchesRootUnder(db.DataDir(database))
-	if err := os.MkdirAll(root, 0700); err != nil {
-		return "", err
-	}
-	return os.MkdirTemp(root, "fixture-")
 }
 
 // BindBranch captures and persists a branch through the production store.
