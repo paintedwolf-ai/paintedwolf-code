@@ -8,18 +8,20 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PhaseRole is a phase's declared part in a run. A phase without one is
-// role-neutral.
+// PhaseRole is a phase's declared part in a run. A phase without one claims
+// no part, and presentation shows it as unknown.
 type PhaseRole string
 
 const (
+	// PhaseRoleDraft prepares the blueprint before it is approved.
+	PhaseRoleDraft PhaseRole = "draft"
 	// PhaseRoleBuild builds the approved blueprint.
 	PhaseRoleBuild PhaseRole = "build"
 )
 
 // PhaseRoles returns every declared phase role.
 func PhaseRoles() []PhaseRole {
-	return []PhaseRole{PhaseRoleBuild}
+	return []PhaseRole{PhaseRoleDraft, PhaseRoleBuild}
 }
 
 func parsePhaseRole(phaseID, raw string) (PhaseRole, error) {

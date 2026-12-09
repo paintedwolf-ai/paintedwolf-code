@@ -359,3 +359,34 @@ func TestPolicySourceMissingBlueprintRetainsRepairFacts(t *testing.T) {
 		t.Fatal("repair skipped ordinary policy evaluation")
 	}
 }
+
+// A run saved while waiting carries no record of its approving phase; the
+// pinned manifest's declaration on the current phase settles it, for archived
+// versions as for current ones.
+func TestPolicySnapshotReadsApprovalFromThePinnedPhase(t *testing.T) {
+	_, sess, runs, _ := setupCoordinatorTurnFrameLoader(t)
+	run, _, err := runs.Store.Runs.ActiveStateBySession(t.Context(), sess.ID)
+	testutil.FailErr(t, "read workflow state", err)
+	registry, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "load bundled workflows", err)
+	declared := 0
+	for key, manifest := range registry.All() {
+		for _, id := range manifest.Phases {
+			def, _ := manifest.PhaseByID(id)
+			at := *run
+			at.ID, at.WorkflowID, at.WorkflowVersion, at.CurrentPhase = "pinned-"+key, manifest.ID, manifest.Version, id
+			runs.Policy.Runs = &policyReadStore{RunsRepository: runs.Store.Runs, run: &at, vars: map[string]any{"human_approval": map[string]any{"active": true}}}
+			state, err := runs.Policy.PolicySnapshot(t.Context(), sess.ID)
+			testutil.FailErr(t, "capture policy state for "+key, err)
+			if state.PhaseHumanApproval != (def.HumanApproval != nil) {
+				t.Fatalf("%s phase %q: PhaseHumanApproval = %v", key, id, state.PhaseHumanApproval)
+			}
+			if def.HumanApproval != nil {
+				declared++
+			}
+		}
+	}
+	if declared == 0 {
+		t.Fatal("no bundled workflow declares a human_approval phase")
+	}
+}

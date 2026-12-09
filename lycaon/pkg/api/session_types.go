@@ -319,6 +319,9 @@ const (
 	// blueprint still a draft. BlueprintTranscriptStatus says whether that was the
 	// human answering no or the run being superseded.
 	BlueprintCardPhaseRejected BlueprintCardPhase = "rejected"
+	// BlueprintCardPhaseUnknown is a run on a phase that declares no role the
+	// card can show.
+	BlueprintCardPhaseUnknown BlueprintCardPhase = "unknown"
 )
 
 // CompletionReportDefectCode is the rejection code of a document requirement
