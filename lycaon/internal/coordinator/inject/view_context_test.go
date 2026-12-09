@@ -251,3 +251,5 @@ type replaceTextScreen struct{ old, new string }
 func (s replaceTextScreen) Text(_ api.TextField, value string) string {
 	return strings.ReplaceAll(value, s.old, s.new)
 }
+
+func (replaceTextScreen) Whole(string, []string) bool { return false }

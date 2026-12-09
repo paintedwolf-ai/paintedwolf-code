@@ -124,8 +124,8 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 		dirB := filepath.Join(dirA, "B")
 		fileF := filepath.Join(dirB, "f")
 
-		g, _, writeRT := newPathGateFixture(t)
-		s := &Installation{Gate: g, WriteRoots: writeRT, authorityMu: &sync.Mutex{}}
+		g, _, _ := newPathGateFixture(t)
+		s := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
 		delta := hitl.ApprovalAuthorityDelta{
 			Kind: hitl.AuthorityGrant,
 			Grant: &hitl.ApprovalGrant{
@@ -167,8 +167,8 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 		}
 
 		// Restart requires fresh review (simulated with a fresh gate).
-		rg, _, rWrite := newPathGateFixture(t)
-		restarted := &Installation{Gate: rg, WriteRoots: rWrite, authorityMu: &sync.Mutex{}}
+		rg, _, _ := newPathGateFixture(t)
+		restarted := &Installation{Gate: rg, authorityMu: &sync.Mutex{}}
 		restoreCtx := hitl.WithRestoringChatGrant(t.Context())
 		if _, err := restarted.InstallApprovalOption(restoreCtx, "cp-restore", hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{delta}}); err == nil {
 			t.Fatal("restore unexpectedly succeeded without fresh review")
@@ -186,8 +186,8 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 		dirB := filepath.Join(dirA, "B")
 		fileF := filepath.Join(dirB, "f")
 
-		g, _, writeRT := newPathGateFixture(t)
-		s := &Installation{Gate: g, WriteRoots: writeRT, authorityMu: &sync.Mutex{}}
+		g, _, _ := newPathGateFixture(t)
+		s := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
 		delta := hitl.ApprovalAuthorityDelta{
 			Kind: hitl.AuthorityGrant,
 			Grant: &hitl.ApprovalGrant{

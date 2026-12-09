@@ -1285,7 +1285,7 @@ func TestSandboxPathGrantsReachConfinementLive(t *testing.T) {
 	}
 	grantAction := hitl.ProposedAction{Scope: hitl.ActionScope{SessionID: "chat-live", ProjectID: "proj-A", ProjectDir: projectDir}}
 	for _, path := range []string{approvedExact, exactOrdinaryDir} {
-		_, err := ruleGate.ApplyGrant(writeRootChatGrant(grantAction, path, false))
+		_, err := ruleGate.ApplyGrant(autoPathChatGrant(grantAction, path, pathgrant.AccessWrite, false))
 		testutil.FailErr(t, "install exact write grant", err)
 	}
 
