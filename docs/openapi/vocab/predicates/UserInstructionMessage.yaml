@@ -1,0 +1,25 @@
+# UserInstructionMessage: direction a person wrote, which approval review
+# treats as the person steering the work.
+name: UserInstructionMessage
+description: Visible user-authored direction, outside workflow boundaries.
+go_type: Message
+all:
+  - column: role
+    field: Role
+    vocabulary: MessageRole
+    in: [user]
+  - column: origin
+    field: Origin
+    vocabulary: MessageOrigin
+    in: [user]
+  - column: visibility
+    field: Visibility
+    vocabulary: MessageVisibility
+    not_in: [internal]
+  - column: kind
+    field: Kind
+    vocabulary: MessageKind
+    not_in: [workflow_boundary]
+  - column: workflow_boundary_json
+    field: WorkflowBoundary
+    absent: payload

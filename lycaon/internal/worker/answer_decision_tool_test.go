@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -104,7 +103,7 @@ func TestAnswerDecisionResumesWorker(t *testing.T) {
 	svc, resolver := answerDecisionService(t, q, decisions)
 	out, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "2", "")
 	testutil.FailErr(t, "answer", err)
-	if out.Option != "do B" || resolver.sessionID != "child-1" || len(resolver.appended) != 1 || !strings.Contains(resolver.appended[0].Content, "do B") {
+	if out.Option != "do B" || resolver.sessionID != "child-1" || len(resolver.appended) != 1 || resolver.appended[0].WorkflowFeedback == nil || resolver.appended[0].WorkflowFeedback.Answer != "do B" {
 		t.Fatalf("answer = %+v appended = %+v", out, resolver.appended)
 	}
 	if _, ok, err := decisions.Get(context.Background(), "child-1"); err != nil || ok {
@@ -197,7 +196,7 @@ func TestAnswerDecisionOpenQuestionTakesFreeText(t *testing.T) {
 	svc, resolver := answerDecisionService(t, q, decisions)
 	out, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "2", "")
 	testutil.FailErr(t, "answer", err)
-	if out.Option != "2" || len(resolver.appended) != 1 || !strings.HasPrefix(resolver.appended[0].Content, DecisionAnswerCoordinator+": 2\n") {
+	if out.Option != "2" || len(resolver.appended) != 1 || !answeredWith(resolver.appended[0], "2", api.FeedbackResponseText, DecisionResolvedByCoordinator) {
 		t.Fatalf("answer = %+v appended = %+v", out, resolver.appended)
 	}
 }
@@ -233,4 +232,10 @@ func TestAnswerDecisionResolutionFailuresRaiseTheirCode(t *testing.T) {
 			t.Fatalf("answer without a job = %v, want %s", got, policycode.DecisionNotFound)
 		}
 	}
+}
+
+// answeredWith reports whether a resume row is a typed decision answer.
+func answeredWith(message api.Message, answer string, responseType api.FeedbackResponseType, resolvedBy string) bool {
+	feedback, ok := DecisionAnswerFromMessage(message)
+	return ok && feedback.Answer == answer && feedback.ResponseType == responseType && feedback.ResolvedBy == resolvedBy
 }

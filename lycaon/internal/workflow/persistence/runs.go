@@ -67,7 +67,7 @@ func (s *Runs) GetScaffoldVars(ctx context.Context, workflowRunID string) (map[s
 	return scaffoldVarsFromJSON(raw)
 }
 
-func (s *Runs) ListBySession(ctx context.Context, sessionID string, limit int, statusFilter []string) ([]api.WorkflowRun, error) {
+func (s *Runs) ListBySession(ctx context.Context, sessionID string, limit int, statusFilter []api.WorkflowRunStatus) ([]api.WorkflowRun, error) {
 	return s.listBySession(ctx, s.transactions.queries, sessionID, limit, statusFilter)
 }
 
@@ -103,7 +103,7 @@ func (s *Runs) ListPausedOnChild(ctx context.Context) ([]api.WorkflowRun, error)
 	return runs, nil
 }
 
-func (s *Runs) listBySession(ctx context.Context, queries *db.Queries, sessionID string, limit int, statusFilter []string) ([]api.WorkflowRun, error) {
+func (s *Runs) listBySession(ctx context.Context, queries *db.Queries, sessionID string, limit int, statusFilter []api.WorkflowRunStatus) ([]api.WorkflowRun, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -112,7 +112,7 @@ func (s *Runs) listBySession(ctx context.Context, queries *db.Queries, sessionID
 	}
 	statuses := make([]string, 0, len(statusFilter))
 	for _, st := range statusFilter {
-		statuses = append(statuses, strings.TrimSpace(st))
+		statuses = append(statuses, string(st))
 	}
 	var rows []db.WorkflowRuns
 	var err error

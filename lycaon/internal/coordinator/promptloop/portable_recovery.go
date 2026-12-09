@@ -36,8 +36,6 @@ func (st *promptLoopTurnState) portableRecovery() *portableRecovery {
 	return st.output.portable
 }
 
-func portableTool(name string) bool { return name == "command" || name == "python" }
-
 func (r *portableRecovery) feedback(ctx context.Context, l *modelTurn, sess *api.Session, stage string) (api.Message, bool) {
 	observation := oar.PortableRecoveryObservation{ModelTier: r.failure.ModelTier, Tool: r.failure.ToolName, NoCallsReleased: r.failure.NoCallsReleased, Stage: stage}
 	reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentOutput, oar.ContentObservation{PortableRecovery: &observation}, "", nil)
@@ -52,7 +50,7 @@ func (l *turnNudges) offerPortableRecovery(ctx context.Context, sess *api.Sessio
 		return false, err
 	}
 	if st.output.truncatedRetries != 0 || sess == nil || sess.Mode != api.SessionModeAgent || sess.IsWorkerChild() ||
-		!fault.NoAutomaticRetry || !fault.NoCallsReleased || !fault.ToolCallTruncated || !portableTool(fault.ToolName) || !slices.Contains(st.offeredToolNames, fault.ToolName) ||
+		!fault.NoAutomaticRetry || !fault.NoCallsReleased || !fault.ToolCallTruncated || !promptresult.IsPortableTool(fault.ToolName) || !slices.Contains(st.offeredToolNames, fault.ToolName) ||
 		fault.Artifact == "" || fault.ModelTier == "" || fault.Model == "" || fault.ProviderID == "" || fault.CallID == "" || st.turnID == "" || st.attemptID == "" || l.Projection == nil || l.Projection.Deps.ClaimPortableRecovery == nil || l.Projection.Deps.LinkPortableReplacement == nil {
 		return false, nil
 	}
@@ -131,7 +129,7 @@ func (r *portableRecovery) acceptsRawBatch(c *modelcall.Completion) bool {
 	if r.actionBasis == nil {
 		return len(c.ToolCalls) == 0
 	}
-	return len(c.ToolCalls) == 1 && portableTool(c.ToolCalls[0].Name) && !c.ToolCalls[0].ArgsMalformed && !c.ToolCalls[0].ArgsTruncated
+	return len(c.ToolCalls) == 1 && promptresult.IsPortableTool(c.ToolCalls[0].Name) && !c.ToolCalls[0].ArgsMalformed && !c.ToolCalls[0].ArgsTruncated
 }
 
 func (r *portableRecovery) acceptsAction(c *modelcall.Completion) bool {

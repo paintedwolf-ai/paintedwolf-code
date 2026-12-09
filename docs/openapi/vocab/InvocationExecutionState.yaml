@@ -1,0 +1,18 @@
+# InvocationExecutionState: stored in invocation_program_executions.state.
+name: InvocationExecutionState
+go_package: lycaon/internal/db
+go_const_prefix: InvocationExecutionState
+description: The state of one command program execution.
+groups:
+  active: The execution has not finished.
+values:
+  - id: prepared
+    groups: [active]
+  - id: waiting
+    groups: [active]
+  - id: running
+    groups: [active]
+  - id: completed
+  - id: refused
+  - id: failed
+  - id: interrupted

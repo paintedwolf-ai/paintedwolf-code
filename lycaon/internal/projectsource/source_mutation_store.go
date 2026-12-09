@@ -47,7 +47,7 @@ func (s *SourceMutationJournal) load(ctx context.Context, id string) (*sourceMut
 	if err := json.Unmarshal([]byte(planJSON.String), &row.Plan); err != nil {
 		return nil, false, err
 	}
-	row.Status, row.Response = sourceMutationStatus(status), json.RawMessage(response.String)
+	row.Status, row.Response = SourceMutationStatus(status), json.RawMessage(response.String)
 	row.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
 	row.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedAt)
 	return row, true, nil

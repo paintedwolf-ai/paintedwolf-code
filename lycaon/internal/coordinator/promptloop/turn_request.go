@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -119,7 +120,7 @@ func (l *modelTurn) buildTurnRequest(
 			turnTools = nil
 			toolUse = modelcall.ToolUseForbidden
 		} else {
-			turnTools = slices.DeleteFunc(slices.Clone(turnTools), func(t tools.ToolMeta) bool { return !portableTool(t.Name) })
+			turnTools = slices.DeleteFunc(slices.Clone(turnTools), func(t tools.ToolMeta) bool { return !promptresult.IsPortableTool(t.Name) })
 		}
 		callable = turnTools
 		toolPlan = toolsurface.Compile(offeredToolNames(turnTools), nil)

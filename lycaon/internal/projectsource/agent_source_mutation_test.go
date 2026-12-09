@@ -128,7 +128,7 @@ func TestSourceEffectReadmissionRefusesFilesystemReplay(t *testing.T) {
 		}
 		return pending.Finish(t.Context(), os.WriteFile(path, original.Record.After, 0o600))
 	}
-	for _, status := range []sourceMutationStatus{sourceMutationPrepared, sourceMutationFileApplied, sourceMutationDiverged, sourceMutationCommitted} {
+	for _, status := range []SourceMutationStatus{sourceMutationPrepared, sourceMutationFileApplied, sourceMutationDiverged, sourceMutationCommitted} {
 		row.Status = status
 		testutil.FailErr(t, "persist admission status", service.Journal.update(t.Context(), row))
 		if err := apply(); !errors.Is(err, ErrSourceMutationConflict) {

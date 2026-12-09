@@ -73,3 +73,18 @@ func CanTransitionSessionStatus(from, to SessionStatus) bool {
 	_, ok = targets[to]
 	return ok
 }
+
+// IsWorking reports whether the value is in the working group: The session is
+// preparing or running a turn, so it and its project are busy.
+func (v SessionStatus) IsWorking() bool {
+	switch v {
+	case SessionStatusPreparing, SessionStatusBusy:
+		return true
+	}
+	return false
+}
+
+// SessionStatusWorkingValues returns the working group in vocab order.
+func SessionStatusWorkingValues() []SessionStatus {
+	return []SessionStatus{SessionStatusPreparing, SessionStatusBusy}
+}

@@ -23,29 +23,6 @@ var ErrPromptSubmissionAuthorship = errors.New("prompt submission authorship doe
 // ErrPromptAttachmentRetained reports an active history reference.
 var ErrPromptAttachmentRetained = errors.New("prompt attachment is retained")
 
-// PromptSubmissionStatus is the durable lifecycle of one admitted turn.
-type PromptSubmissionStatus string
-
-const (
-	PromptSubmissionQueued      PromptSubmissionStatus = "queued"
-	PromptSubmissionRunning     PromptSubmissionStatus = "running"
-	PromptSubmissionComplete    PromptSubmissionStatus = "complete"
-	PromptSubmissionFailed      PromptSubmissionStatus = "failed"
-	PromptSubmissionInterrupted PromptSubmissionStatus = "interrupted"
-	// PromptSubmissionCanceled is terminal without a claim.
-	PromptSubmissionCanceled PromptSubmissionStatus = "canceled"
-)
-
-// Terminal reports whether no further receipt transition is valid.
-func (s PromptSubmissionStatus) Terminal() bool {
-	switch s {
-	case PromptSubmissionComplete, PromptSubmissionFailed, PromptSubmissionInterrupted, PromptSubmissionCanceled:
-		return true
-	default:
-		return false
-	}
-}
-
 // PromptSubmissionOrigin determines recovery behavior for an admitted turn.
 type PromptSubmissionOrigin string
 

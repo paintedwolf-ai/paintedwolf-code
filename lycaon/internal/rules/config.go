@@ -25,9 +25,20 @@ func LoadRulesConfig(rel config.Rel) (*RulesConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseRulesConfig(data)
+}
+
+// parseRulesConfig decodes a posture-rules file and refuses a when value of
+// the wrong type, so a malformed rule never reaches evaluation.
+func parseRulesConfig(data []byte) (*RulesConfig, error) {
 	var cfg RulesConfig
 	if err := config.DecodeYAML(data, &cfg); err != nil {
 		return nil, err
+	}
+	for _, rule := range cfg.Rules {
+		if _, err := CanonicalWhenLeaves(rule.When); err != nil {
+			return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
+		}
 	}
 	return &cfg, nil
 }

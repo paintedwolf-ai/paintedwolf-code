@@ -305,6 +305,7 @@ type Checkpoints struct {
 	AuthorityFormat    string         `json:"authority_format"`
 	AuthorityDigest    string         `json:"authority_digest"`
 	AuthorityBody      string         `json:"authority_body"`
+	CarriesGuidance    int64          `json:"carries_guidance"`
 }
 
 type ChunkProjections struct {
@@ -1603,12 +1604,10 @@ type SessionDeleteReclamations struct {
 }
 
 type SessionEntries struct {
-	ID           string `json:"id"`
-	SessionID    string `json:"session_id"`
-	Ord          int64  `json:"ord"`
-	ResourceKind string `json:"resource_kind"`
-	ResourceID   string `json:"resource_id"`
-	CreatedAt    string `json:"created_at"`
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+	Ord       int64  `json:"ord"`
+	CreatedAt string `json:"created_at"`
 }
 
 type SessionModeAuthority struct {

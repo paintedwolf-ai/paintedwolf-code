@@ -57,7 +57,7 @@ func (l *toolInvocations) composeToolResultMessage(
 	}
 	// Metadata can rewrite content, so provenance framing comes last.
 	content := run.content
-	if api.ExternallyAuthored(origin) && !datamark.Framed(content) {
+	if origin.IsExternallyAuthored() && !datamark.Framed(content) {
 		content = datamark.Frame(retrievalSourceLabel(call.Name, run.captures.retrievedFrom), content, time.Now().UTC())
 	}
 	if result != nil {

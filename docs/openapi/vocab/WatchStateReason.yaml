@@ -1,0 +1,10 @@
+# WatchStateReason: stored in watch_registrations.state_reason.
+name: WatchStateReason
+go_package: lycaon/internal/db
+go_const_prefix: WatchStateReason
+description: Why a watch is in its state.
+values:
+  - id: person
+  - id: consecutive_failures
+  - id: target_unavailable
+  - id: owner_access_revoked

@@ -1,0 +1,9 @@
+# ExtensionOperationStatus: stored in extension_operations.status.
+name: ExtensionOperationStatus
+go_package: lycaon/internal/extensionstate
+go_untyped: true
+go_const_prefix: journal
+description: How far an extension operation reached.
+values:
+  - id: prepared
+  - id: files_applied

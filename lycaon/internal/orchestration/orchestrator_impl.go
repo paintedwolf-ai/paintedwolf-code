@@ -163,7 +163,7 @@ func (o *OrchestratorImpl) Run(ctx context.Context, req RunRequest) (*RunResult,
 		return nil, o.settleRunFailure(ctx, workflowContextFromInput(req), "", err)
 	}
 	if TopologyRequiresIsolation(resolved.Topology) {
-		if err := o.ensureWorkspaceManager(resolved.Topology.WorkspaceMode); err != nil {
+		if err := o.ensureWorkspaceManager(); err != nil {
 			return nil, o.settleRunFailure(ctx, wfRun, "", err)
 		}
 	}

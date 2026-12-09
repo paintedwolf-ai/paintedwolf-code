@@ -20717,6 +20717,7 @@ components:
           type: boolean
     CodeScanStatus:
       type: string
+      description: Lifecycle of one code scan run.
       enum:
         - pending
         - running
@@ -22598,9 +22599,13 @@ components:
         - host_kick
         - coordinator_guidance
         - host_nudge
+        - standing_watch_prompt
         - host_loop_wake
         - host_secret_redaction_notice
         - user_continuation
+        - worker_assignment
+        - worker_decision_answer
+        - closeout_blocked
     MessageRole:
       type: string
       enum:
@@ -28203,9 +28208,7 @@ components:
         - shelved
     WorkerMergeStatus:
       type: string
-      description: |
-        Lifecycle of a write overlay. Every transition is an explicit event
-        the coordinator can observe — there is no silent "skipped" state.
+      description: Lifecycle of a write overlay. Every transition is an explicit event the coordinator can observe; there is no silent skipped state.
       enum:
         - pending
         - applying
@@ -32179,8 +32182,7 @@ components:
         - unknown
     ContentAuthority:
       type: string
-      description: |
-        Instruction authority assigned by the host. Trust never grants authority.
+      description: Instruction authority assigned by the host. Trust never grants authority.
       enum:
         - system
         - developer
@@ -32399,7 +32401,6 @@ components:
       x-go-generate: true
       type: object
       required:
-        - phase_id
         - prompt
         - response_type
       additionalProperties: false
@@ -32407,6 +32408,7 @@ components:
         phase_id:
           type: string
           pattern: ^[a-z0-9_-]+$
+          description: The workflow phase that asked; absent for a worker's decision
         prompt:
           type: string
           description: 'Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.'
@@ -32422,7 +32424,10 @@ components:
           type: string
         resolved_by:
           type: string
-          description: user when a person closes the card
+          enum:
+            - user
+            - coordinator
+          description: user when a person closes the card; coordinator when the coordinator answers a worker's decision
         resolved_by_person_id:
           type: string
           format: uuid
@@ -32825,6 +32830,7 @@ components:
           type: string
     InvocationStatus:
       type: string
+      description: The durable state of one registered tool call.
       enum:
         - running
         - completed
@@ -34177,6 +34183,7 @@ components:
           $ref: '#/components/schemas/WorkspaceNotClonableReason'
     TaskScopeMode:
       type: string
+      description: Selects read-only or write-overlay worker behavior.
       enum:
         - read
         - write
@@ -35932,11 +35939,12 @@ components:
             $ref: '#/components/schemas/CheckpointEvent'
     PresenceAuthenticator:
       type: string
+      description: User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation. A retired authenticator is refused.
       enum:
         - macos_user_presence
         - windows_user_presence
         - linux_user_presence
-      description: User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation.
+        - linux_app_password
     PresenceProof:
       x-go-generate: true
       type: object
@@ -40655,6 +40663,15 @@ components:
         commit_available:
           type: boolean
           description: False when the project root is not a git checkout
+    SourceVersionState:
+      type: string
+      description: What a retained file state holds. A link state is a symbolic link; its content is the link target.
+      enum:
+        - content
+        - directory
+        - link
+        - absent
+        - unresolved
     SourceFileVersion:
       x-go-generate: true
       type: object
@@ -40723,12 +40740,7 @@ components:
         path:
           type: string
         state:
-          type: string
-          enum:
-            - content
-            - directory
-            - absent
-            - unresolved
+          $ref: '#/components/schemas/SourceVersionState'
         content_sha256:
           x-go-name: ContentSha256
           type: string

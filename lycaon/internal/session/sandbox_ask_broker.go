@@ -120,9 +120,13 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	// same-invocation duplicate-tool-call guard via Begin(..., "", reservationID).
 	if planOffersSingleUse(card.Plan) {
 		begin, _ := req.Gate.Begin(req.InvokingSessionID, "", reservationID)
-		if begin == approvalstate.SandboxAskSkipToolCall {
+		switch begin {
+		case approvalstate.SandboxAskSkipToolCall:
 			recordSandboxAskSuppressed(ctx, req, authzledger.AskSuppressedCauseDuplicateToolCall)
 			return out, nil
+		case approvalstate.SandboxAskNoChat:
+			return out, approvalstate.ErrNoChatSession
+		case approvalstate.SandboxAskMint, approvalstate.SandboxAskJoin:
 		}
 		if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {
 			req.Gate.AbortMint(req.InvokingSessionID, reservationID)
@@ -150,10 +154,10 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	case approvalstate.SandboxAskJoin:
 		unlock()
 		return settleSandboxAsk(ctx, req, existing, false)
-	case approvalstate.SandboxAskMint:
-	default:
+	case approvalstate.SandboxAskNoChat:
 		unlock()
-		return out, nil
+		return out, approvalstate.ErrNoChatSession
+	case approvalstate.SandboxAskMint:
 	}
 
 	if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {

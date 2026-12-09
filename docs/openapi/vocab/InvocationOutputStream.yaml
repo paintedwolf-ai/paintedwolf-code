@@ -1,0 +1,11 @@
+# InvocationOutputStream: stored in invocation_program_outputs.stream.
+name: InvocationOutputStream
+go_package: lycaon/internal/db
+go_const_prefix: InvocationOutputStream
+description: Which stream a command program output carries.
+values:
+  - id: stdout
+  - id: stderr
+  - id: detail
+  - id: source
+  - id: arguments

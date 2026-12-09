@@ -1,0 +1,12 @@
+# InvocationProgramState: stored in invocation_programs.state.
+name: InvocationProgramState
+go_package: lycaon/internal/db
+go_const_prefix: InvocationProgramState
+description: The state of a command program.
+values:
+  - id: running
+  - id: waiting
+  - id: completed
+  - id: rejected
+  - id: failed
+  - id: interrupted

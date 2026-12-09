@@ -32,7 +32,11 @@ WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id) AN
 -- name: ListRecoverableProgramPublications :many
 SELECT session_id, program_id
 FROM invocation_program_publications
-WHERE state IN ('staged','committed') AND materialized = 0 AND program_id > sqlc.arg(after_program_id)
+WHERE state IN (
+    -- codegen:ProgramPublicationState.written:start
+    'staged', 'committed'
+    -- codegen:ProgramPublicationState.written:end
+) AND materialized = 0 AND program_id > sqlc.arg(after_program_id)
 ORDER BY program_id LIMIT sqlc.arg(page_size);
 
 -- name: MaxPrimaryStagedProgramCustodyStart :one

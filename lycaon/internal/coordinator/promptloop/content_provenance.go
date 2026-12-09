@@ -102,14 +102,17 @@ func oarContentAuthority(authority api.ContentAuthority) string {
 	}
 }
 
+// oarContentTrustTier maps a declared tier to its OAR value. A tier outside the
+// declared vocabulary is untrusted, so a new or misspelled tier never reads as
+// trusted to the rules.
 func oarContentTrustTier(trustTier api.ContentTrustTier) string {
 	switch trustTier {
-	case api.ContentTrustTierUntrusted:
-		return "untrusted"
-	case api.ContentTrustTierUnknown, "":
-		return "unknown"
+	case api.ContentTrustTierTrusted, api.ContentTrustTierUntrusted, api.ContentTrustTierUnknown:
+		return string(trustTier)
+	case "":
+		return string(api.ContentTrustTierUnknown)
 	default:
-		return "trusted"
+		return string(api.ContentTrustTierUntrusted)
 	}
 }
 

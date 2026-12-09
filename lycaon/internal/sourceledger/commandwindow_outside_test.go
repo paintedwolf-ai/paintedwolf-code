@@ -150,7 +150,7 @@ func TestCommandWindowRecordsOutsideWriteRootChangesACFL16(t *testing.T) {
 			t.Fatalf("chat review lacks %s: %+v", path, effects)
 		}
 		if effect.RootID != outside || effect.Op != op || effect.CommandWindowID != window.ID || effect.Cause != CauseCommandWindow ||
-			effect.CaptureQuality != CaptureReconciled || effect.SessionID != "s1" || effect.Turn != 3 || effect.ToolCallID != "call-1" {
+			effect.CaptureQuality != string(sourcesnapshot.CaptureReconciled) || effect.SessionID != "s1" || effect.Turn != 3 || effect.ToolCallID != "call-1" {
 			t.Fatalf("%s effect = %+v, want an observed %s linked to the window", path, effect, op)
 		}
 	}

@@ -12,21 +12,12 @@ import (
 )
 
 const (
-	TierReversible             = "reversible"
-	TierRecoverable            = "recoverable"
-	TierIrreversible           = "irreversible"
 	BatchSerial                = "serial"
 	BatchShared                = "shared"
 	BatchSameTool              = "same_tool"
 	TurnOrderNormal            = "normal"
 	TurnOrderLate              = "late"
 	TurnOrderTerminal          = "terminal"
-	LifecycleReadOnly          = "read_only"
-	LifecycleDBTransaction     = "db_transaction"
-	LifecycleJournaledMutation = "journaled_mutation"
-	LifecycleDurableJob        = "durable_job"
-	LifecycleEffectAttempt     = "effect_attempt"
-	LifecycleEphemeralControl  = "ephemeral_control"
 )
 
 // Outbound screens a catalog tool may name in secret_reference_surface.

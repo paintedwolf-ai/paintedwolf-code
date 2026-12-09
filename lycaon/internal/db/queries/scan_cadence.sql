@@ -29,7 +29,11 @@ WHERE due_at != '' AND dispatch_token = ''
         SELECT 1 FROM code_scans AS scan
         WHERE scan.canonical_path = member.canonical_path
           AND scan.scanner_id = member.scanner_id
-          AND scan.status IN ('pending', 'running')
+          AND scan.status IN (
+              -- codegen:CodeScanStatus.active:start
+              'pending', 'running'
+              -- codegen:CodeScanStatus.active:end
+          )
       ))
   );
 

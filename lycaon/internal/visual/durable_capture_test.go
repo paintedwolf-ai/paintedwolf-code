@@ -385,7 +385,7 @@ func readOutboxArtifactEvents(t *testing.T, sqlDB db.Handle) []api.ArtifactEvent
 
 func insertMessageRow(t *testing.T, sqlDB db.Handle, messageID, sessionID string) {
 	t.Helper()
-	testdbseed.InsertSessionEntry(t, sqlDB, "entry-"+messageID, sessionID, "model_output", messageID, 1)
+	testdbseed.InsertSessionEntry(t, sqlDB, "entry-"+messageID, sessionID, 1)
 	_, err := sqlDB.ExecContext(t.Context(), `
 		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, ts)
 		VALUES (?, ?, ?, 'assistant', '', 'model', 'none', 'trusted', ?)

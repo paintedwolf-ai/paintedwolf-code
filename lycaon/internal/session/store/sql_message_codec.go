@@ -218,33 +218,6 @@ func encodeMessageJSONFields(msg api.Message) (messageJSONFields, error) {
 	return encoded, nil
 }
 
-func sessionEntryResource(msg api.Message) (kind, id string) {
-	id = msg.ID
-	if msg.WorkflowBoundary != nil || msg.WorkflowRunID != "" || msg.Kind == api.MessageKindWorkflowBoundary {
-		return "workflow_event", id
-	}
-	if msg.WorkerSummary != nil {
-		if jobID := strings.TrimSpace(msg.WorkerSummary.WorkerID); jobID != "" {
-			return "worker_job", jobID
-		}
-	}
-	if msg.ToolResult != nil {
-		if msg.ToolResult.Dispatch != nil {
-			if jobID := strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID); jobID != "" {
-				return "worker_job", jobID
-			}
-		}
-		return "tool_receipt", id
-	}
-	if msg.Role == api.MessageRoleAssistant && msg.Origin == api.MessageOriginModel {
-		return "model_output", id
-	}
-	if msg.Role == api.MessageRoleUser && msg.Origin == api.MessageOriginUser {
-		return "utterance", id
-	}
-	return "host_event", id
-}
-
 // nextTranscriptSeq advances the transcript mutation clock.
 func nextTranscriptSeq(ctx context.Context, q *db.Queries, sessionID string) (int64, error) {
 	if err := q.BumpSessionTranscriptSeq(ctx, sessionID); err != nil {

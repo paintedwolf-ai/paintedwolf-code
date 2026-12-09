@@ -177,9 +177,9 @@ func TestPythonSecretVariableRotation(t *testing.T) {
 			if errors.Is(err, hitl.ErrPresenceNotRequired) {
 				_, err = checkpoints.Authority.ResolveApprovalOption(owner, run.session, card.ID, option)
 			} else if err == nil {
-				auth := presence.AuthenticatorMacOS
+				auth := string(wire.PresenceAuthenticatorMacOS)
 				if runtime.GOOS == "linux" {
-					auth = presence.AuthenticatorLinux
+					auth = string(wire.PresenceAuthenticatorLinux)
 				}
 				signature := ed25519.Sign(privateKey, presence.SigningMessage(challenge.ProofPayload, auth))
 				proof := presence.Proof{ChallengeID: challenge.ID, Authenticator: auth, Signature: base64.RawURLEncoding.EncodeToString(signature)}

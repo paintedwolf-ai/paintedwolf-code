@@ -1,0 +1,20 @@
+# EditorMutationStatus: stored in editor_mutations.status.
+name: EditorMutationStatus
+go_package: lycaon/internal/db
+go_const_prefix: EditorMutationStatus
+description: How far an editor mutation reached on disk.
+groups:
+  holds_document: The mutation still claims its document, so the project stays busy.
+  in_flight: The mutation may still reach disk, so recovery finishes it.
+  settled: The mutation finished, so replay history may compact.
+values:
+  - id: prepared
+    groups: [in_flight, holds_document]
+  - id: file_applied
+    groups: [in_flight, holds_document]
+  - id: complete
+    groups: [settled]
+  - id: conflict
+    groups: [settled, holds_document]
+  - id: failed
+    groups: [settled]
