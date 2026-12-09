@@ -276,13 +276,13 @@ func validateCommand(c *Command, stock bool) error {
 	if len(c.Input) > 0 && c.Interaction != nil {
 		return fmt.Errorf("input and interaction are mutually exclusive")
 	}
-	if len(c.Input) > 0 && c.Action.Kind != ActionMCPTool && c.Action.Kind != ActionEditorAction && c.Action.Kind != ActionOperation {
+	if len(c.Input) > 0 && !actionKindSpecs[c.Action.Kind].ConsumesInput {
 		return fmt.Errorf("action %s does not consume input", c.Action.Kind)
 	}
 	if err := validateInputFields("command input", c.Input, true); err != nil {
 		return err
 	}
-	if c.Interaction != nil && c.Action.Kind != ActionMCPTool && c.Action.Kind != ActionEditorAction && c.Action.Kind != ActionOperation {
+	if c.Interaction != nil && !actionKindSpecs[c.Action.Kind].ConsumesInput {
 		return fmt.Errorf("action %s does not consume an interaction", c.Action.Kind)
 	}
 	if err := validateInteraction(c.Interaction); err != nil {
@@ -303,10 +303,11 @@ func validateCommand(c *Command, stock bool) error {
 }
 
 func validateAction(a Action, stock bool) error {
-	if !actionKinds[a.Kind] {
+	spec, known := actionKindSpecs[a.Kind]
+	if !known {
 		return fmt.Errorf("unknown action kind %q", a.Kind)
 	}
-	if nativeActionKinds[a.Kind] && !stock {
+	if spec.Policy == PolicyStockOnly && !stock {
 		return authorityError{fmt.Sprintf("action %s is stock-only", a.Kind)}
 	}
 	type fieldRule struct {

@@ -9610,8 +9610,7 @@ export interface components {
         QueueMutateRequest: {
             /** @description Upgrade the session to Agent when sending queued prompts. */
             mode?: components["schemas"]["SessionMode"];
-            /** @enum {string} */
-            op?: "reorder" | "link" | "unlink" | "remove" | "update" | "hold" | "fire_now" | "send" | "cancel_send";
+            op?: components["schemas"]["QueueMutateOp"];
             /**
              * Format: int64
              * @description Queue revision the mutation was authored against; stale mutations are rejected atomically.
@@ -13864,6 +13863,8 @@ export interface components {
             kind: components["schemas"]["ArtifactReferenceKind"];
             count: number;
         };
+        /** @enum {string} */
+        QueueMutateOp: "reorder" | "link" | "unlink" | "remove" | "update" | "hold" | "fire_now" | "send" | "cancel_send";
         CheckpointListResponse: {
             checkpoints: components["schemas"]["CheckpointEvent"][];
         };
@@ -18371,6 +18372,8 @@ export interface components {
             /** @description Null means the file is absent; an empty string is a present empty file. */
             after: string | null;
         };
+        /** @enum {string} */
+        SourceRetainedComparison: "before" | "current";
         RetainedComparisonSource: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -18379,8 +18382,7 @@ export interface components {
             kind: "retained";
             /** Format: uuid */
             view_id: string;
-            /** @enum {string} */
-            comparison: "before" | "current";
+            comparison: components["schemas"]["SourceRetainedComparison"];
             /**
              * Format: uuid
              * @description The recorded outside file ID. Use without root_id or path.
@@ -18393,13 +18395,14 @@ export interface components {
             path?: string;
         };
         SourceComparisonSelector: components["schemas"]["CurrentComparisonSource"] | components["schemas"]["EffectComparisonSource"] | components["schemas"]["VersionComparisonSource"] | components["schemas"]["ScopeComparisonSource"] | components["schemas"]["TurnComparisonSource"] | components["schemas"]["ReviewedComparisonSource"] | components["schemas"]["CommitComparisonSource"] | components["schemas"]["BlobComparisonSource"] | components["schemas"]["GitChangeComparisonSource"] | components["schemas"]["GitRangeComparisonSource"] | components["schemas"]["ChatComparisonSource"] | components["schemas"]["TextComparisonSource"] | components["schemas"]["RetainedComparisonSource"];
+        /** @enum {string} */
+        SourceComparisonDisplayMode: "changes" | "split" | "full" | "before" | "after";
         SourceComparisonFold: {
             start: number;
             end: number;
         };
         SourceComparisonIntent: {
-            /** @enum {string} */
-            mode: "changes" | "split" | "full" | "before" | "after";
+            mode: components["schemas"]["SourceComparisonDisplayMode"];
             expanded?: components["schemas"]["SourceComparisonFold"][];
         };
         SourceComparisonViewCreate: {
@@ -18706,11 +18709,12 @@ export interface components {
         SourceComparisonAnchor: {
             row: number;
         };
+        /** @enum {string} */
+        SourceReaderRowKind: "equal" | "insert" | "delete" | "gap";
         SourceReaderRow: {
             index: number;
             end: number;
-            /** @enum {string} */
-            kind: "equal" | "insert" | "delete" | "gap";
+            kind: components["schemas"]["SourceReaderRowKind"];
             text: string;
             peer?: components["schemas"]["SourceReaderRow"];
             /** @description UTF-16 offset within the original line for a bounded fragment. */
@@ -18754,6 +18758,8 @@ export interface components {
             rows: components["schemas"]["SourceReaderRow"][];
         };
         SourceViewFrame: components["schemas"]["SourceTreeFrame"] | components["schemas"]["SourceComparisonFrame"];
+        /** @enum {string} */
+        SourceComparisonLineSide: "before" | "after";
         SourceTreeLocation: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -32936,7 +32942,7 @@ export interface operations {
                 /** @description One-based source line; comparison views only. */
                 line?: number;
                 /** @description Required with line. */
-                side?: "before" | "after";
+                side?: components["schemas"]["SourceComparisonLineSide"];
             };
             header?: never;
             path: {
@@ -34305,6 +34311,7 @@ export type PreviewListResponse = components["schemas"]["PreviewListResponse"];
 export type ManagedSecret = components["schemas"]["ManagedSecret"];
 export type ArtifactReferenceKind = components["schemas"]["ArtifactReferenceKind"];
 export type ArtifactReferenceCount = components["schemas"]["ArtifactReferenceCount"];
+export type QueueMutateOp = components["schemas"]["QueueMutateOp"];
 export type CheckpointListResponse = components["schemas"]["CheckpointListResponse"];
 export type PresenceAuthenticator = components["schemas"]["PresenceAuthenticator"];
 export type PresenceProof = components["schemas"]["PresenceProof"];
@@ -34722,8 +34729,10 @@ export type GitChangeComparisonSource = components["schemas"]["GitChangeComparis
 export type GitRangeComparisonSource = components["schemas"]["GitRangeComparisonSource"];
 export type ChatComparisonSource = components["schemas"]["ChatComparisonSource"];
 export type TextComparisonSource = components["schemas"]["TextComparisonSource"];
+export type SourceRetainedComparison = components["schemas"]["SourceRetainedComparison"];
 export type RetainedComparisonSource = components["schemas"]["RetainedComparisonSource"];
 export type SourceComparisonSelector = components["schemas"]["SourceComparisonSelector"];
+export type SourceComparisonDisplayMode = components["schemas"]["SourceComparisonDisplayMode"];
 export type SourceComparisonFold = components["schemas"]["SourceComparisonFold"];
 export type SourceComparisonIntent = components["schemas"]["SourceComparisonIntent"];
 export type SourceComparisonViewCreate = components["schemas"]["SourceComparisonViewCreate"];
@@ -34758,11 +34767,13 @@ export type SourceTreeRow = components["schemas"]["SourceTreeRow"];
 export type SourceTreeAncestor = components["schemas"]["SourceTreeAncestor"];
 export type SourceTreeFrame = components["schemas"]["SourceTreeFrame"];
 export type SourceComparisonAnchor = components["schemas"]["SourceComparisonAnchor"];
+export type SourceReaderRowKind = components["schemas"]["SourceReaderRowKind"];
 export type SourceReaderRow = components["schemas"]["SourceReaderRow"];
 export type SourceReaderToken = components["schemas"]["SourceReaderToken"];
 export type SourceReaderSpan = components["schemas"]["SourceReaderSpan"];
 export type SourceComparisonFrame = components["schemas"]["SourceComparisonFrame"];
 export type SourceViewFrame = components["schemas"]["SourceViewFrame"];
+export type SourceComparisonLineSide = components["schemas"]["SourceComparisonLineSide"];
 export type SourceTreeLocation = components["schemas"]["SourceTreeLocation"];
 export type SourceComparisonLocation = components["schemas"]["SourceComparisonLocation"];
 export type SourceViewLocation = components["schemas"]["SourceViewLocation"];

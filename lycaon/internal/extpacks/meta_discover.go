@@ -20,10 +20,6 @@ import (
 )
 
 // Suite relationships reference packs and suites, not units.
-var unitKindMemberPrefixes = []string{
-	"policy/", "guidance/", "workflows/", "agents/", "tools/",
-	"approvals/", "playbooks/", "shared/", "host/", "mcp_bindings/", "scanners/",
-}
 
 // StockMetaPath is the bundled stock suite manifest.
 func StockMetaPath() config.Rel { return config.StockMeta }
@@ -290,7 +286,7 @@ func validateMetaPackManifest(man *MetaPackManifest) error {
 		if err := ValidatePackID(m); err != nil {
 			return fmt.Errorf("member %q: %w", m, err)
 		}
-		if looksLikeUnitID(m) {
+		if isUnitID(m) {
 			return fmt.Errorf("member %q looks like a unit id, not a pack id", m)
 		}
 		if m == id {
@@ -310,7 +306,7 @@ func validateMetaPackManifest(man *MetaPackManifest) error {
 		if err := ValidatePackID(c); err != nil {
 			return fmt.Errorf("conflicts_with %q: %w", c, err)
 		}
-		if looksLikeUnitID(c) {
+		if isUnitID(c) {
 			return fmt.Errorf("conflicts_with %q looks like a unit id", c)
 		}
 		if c == id {
@@ -333,7 +329,7 @@ func validateMetaPackManifest(man *MetaPackManifest) error {
 		if err := ValidatePackID(e); err != nil {
 			return fmt.Errorf("extends %q: %w", e, err)
 		}
-		if looksLikeUnitID(e) {
+		if isUnitID(e) {
 			return fmt.Errorf("extends %q looks like a unit id", e)
 		}
 		if e == id {
@@ -381,11 +377,3 @@ func trimSortUnique(in []string) []string {
 	return out
 }
 
-func looksLikeUnitID(id string) bool {
-	for _, p := range unitKindMemberPrefixes {
-		if strings.HasPrefix(id, p) {
-			return true
-		}
-	}
-	return false
-}

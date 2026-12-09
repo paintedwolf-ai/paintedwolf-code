@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/sourcecomparison"
 	"github.com/lycaon/lycaon/internal/sourcetree"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -241,9 +242,7 @@ func validateSourcePath(path string) error {
 }
 
 func validateSourceComparisonIntent(intent wire.SourceComparisonIntent) error {
-	switch intent.Mode {
-	case "full", "changes", "split", "before", "after":
-	default:
+	if !sourcecomparison.ValidDisplayMode(intent.Mode) {
 		return rejectedSourceIntent("Unknown comparison display mode.")
 	}
 	if len(intent.Expanded) > 2048 {

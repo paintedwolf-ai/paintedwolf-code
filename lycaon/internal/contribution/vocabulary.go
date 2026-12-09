@@ -23,12 +23,6 @@ const (
 	ActionOperation       ActionKind = "operation"
 )
 
-var actionKinds = map[ActionKind]bool{
-	ActionEditorAction: true, ActionWorkflowStart: true, ActionMCPTool: true,
-	ActionComposerPrefill: true, ActionNavigate: true, ActionExternalLink: true,
-	ActionNativeUI: true, ActionOperation: true,
-}
-
 // ResultTreatment is the closed sink for a successful command result.
 type ResultTreatment string
 
@@ -64,11 +58,6 @@ var searchResultKinds = map[string]bool{
 	"": true, "item": true, "code": true, "issue": true, "document": true, "artifact": true,
 }
 
-// Native actions are stock-only.
-var nativeActionKinds = map[ActionKind]bool{
-	ActionNativeUI: true,
-}
-
 // ProviderPolicy is the closed per-action-kind admissibility rule.
 type ProviderPolicy string
 
@@ -81,10 +70,7 @@ const (
 
 // ProviderPolicyFor returns the sole admissibility policy for an action kind.
 func ProviderPolicyFor(kind ActionKind) ProviderPolicy {
-	if nativeActionKinds[kind] {
-		return PolicyStockOnly
-	}
-	return PolicyTrustedPack
+	return actionKindSpecs[kind].Policy
 }
 
 // Executor identifies the runtime for an action kind.
@@ -97,10 +83,7 @@ const (
 
 // ExecutorFor returns the sole executor for an action kind.
 func ExecutorFor(kind ActionKind) Executor {
-	if kind == ActionNativeUI {
-		return ExecutorDen
-	}
-	return ExecutorHost
+	return actionKindSpecs[kind].Executor
 }
 
 // InvocationScope identifies an action's invoke route.
@@ -114,14 +97,7 @@ const (
 
 // InvocationScopeFor returns the fixed invocation scope for an action kind.
 func InvocationScopeFor(kind ActionKind) InvocationScope {
-	switch kind {
-	case ActionNativeUI:
-		return InvocationDen
-	case ActionComposerPrefill, ActionNavigate, ActionExternalLink:
-		return InvocationProject
-	default:
-		return InvocationSession
-	}
+	return actionKindSpecs[kind].Invocation
 }
 
 // Command scopes match keybinding dispatch strata.
@@ -335,41 +311,6 @@ func RequireHostFactCoverage(bound []string) error {
 		return fmt.Errorf("%s are not host facts", strings.Join(foreign, ", "))
 	}
 	return nil
-}
-
-// Shell vocabularies mirror typed shell state.
-var shellViews = map[string]bool{
-	"chat": true, "files": true, "context": true, "settings": true, "welcome": true,
-}
-
-var focusRegions = map[string]bool{
-	"sidebar": true, "chat": true, "context": true, "composer": true,
-	"files": true, "filesTree": true, "filesTabs": true, "find": true, "settings": true,
-}
-
-var workspaceKinds = map[string]bool{
-	"main": true, "session": true, "file": true, "context": true,
-}
-
-var lineLayouts = map[string]bool{"off": true, "wrap": true, "pretty": true}
-
-// contextFeatures validates context navigation operands.
-var contextFeatures = map[string]bool{
-	"files": true, "search": true, "security": true, "cost": true,
-	"artifacts": true, "blueprints": true, "extensions": true, "running": true,
-}
-
-// settingsSections validates settings navigation operands.
-var settingsSections = map[string]bool{
-	"general": true, "providers": true, "approvals": true, "edit-review": true,
-	"tests": true, "mcp": true, "scanners": true, "web-research": true,
-	"extensions": true, "cost": true, "debug": true,
-}
-
-// navigateFixedDestinations require no operand.
-var navigateFixedDestinations = map[string]bool{
-	"home": true, "chat": true, "files": true, "composer": true,
-	"sidebar": true, "all_chats": true,
 }
 
 var supportedLanguageSet = func() map[string]bool {

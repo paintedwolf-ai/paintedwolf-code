@@ -1,0 +1,8 @@
+# SourceRetainedComparison — what a retained view's after side is compared against.
+name: SourceRetainedComparison
+go_const_prefix: SourceRetainedComparison
+values:
+  - id: before
+    comment: The retained view's own before side.
+  - id: current
+    comment: The current file.

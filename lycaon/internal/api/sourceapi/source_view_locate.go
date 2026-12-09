@@ -2,6 +2,7 @@ package sourceapi
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -25,7 +26,8 @@ func (s *Presentation) HandleLocateSourceView(w http.ResponseWriter, r *http.Req
 		s.responses.InvalidQuery(w, err)
 		return
 	}
-	side, hasSide, err := httpio.SingleQueryValue(r, "side")
+	rawSide, hasSide, err := httpio.SingleQueryValue(r, "side")
+	side := wire.SourceComparisonLineSide(rawSide)
 	if err != nil {
 		s.responses.InvalidQuery(w, err)
 		return
@@ -34,7 +36,7 @@ func (s *Presentation) HandleLocateSourceView(w http.ResponseWriter, r *http.Req
 	case encoded == "" && !hasLine, encoded != "" && hasLine:
 		s.responses.InvalidQueryParam(w, "anchor", "supply an anchor, or a comparison line and side")
 		return
-	case hasLine && !hasSide, hasSide && side != "before" && side != "after":
+	case hasLine && !hasSide, hasSide && !slices.Contains(wire.AllSourceComparisonLineSideValues(), side):
 		s.responses.InvalidQueryParam(w, "side", "must be before or after for a comparison line")
 		return
 	case hasSide && !hasLine:
@@ -89,7 +91,7 @@ func (view *sourceViewRead) locateTree(r *http.Request, encoded string) (*wire.S
 		Visible: location.Visible, Pending: location.Pending, Address: wireTreeAddress(location.Address)}, nil
 }
 
-func (view *sourceViewRead) locateComparison(r *http.Request, encoded string, line int, side string) (*wire.SourceComparisonLocation, error) {
+func (view *sourceViewRead) locateComparison(r *http.Request, encoded string, line int, side wire.SourceComparisonLineSide) (*wire.SourceComparisonLocation, error) {
 	if view.state != wire.SourceViewStateReady {
 		return nil, &comparisonFailure{wire.ApiErrorCodeSourceViewPreparing, "The source comparison is not ready."}
 	}

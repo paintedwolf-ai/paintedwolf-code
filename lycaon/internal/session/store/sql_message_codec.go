@@ -4,10 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"reflect"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -33,63 +34,13 @@ func messageFromRow(r db.ListSessionMessagesRow) (api.Message, error) {
 		WorkflowRunID:        db.StringFromNull(r.WorkflowRunID),
 		CompactionCheckpoint: r.CompactionCheckpoint != 0,
 	}
-	_ = db.UnmarshalJSON(r.HostSecretRedactionJson, &msg.HostSecretRedaction)
-	_ = db.UnmarshalJSON(r.ContentPartsJson, &msg.ContentParts)
-	if r.WorkflowBoundaryJson.Valid && strings.TrimSpace(r.WorkflowBoundaryJson.String) != "" {
-		var meta api.WorkflowBoundaryMeta
-		if err := db.UnmarshalJSON(r.WorkflowBoundaryJson, &meta); err == nil {
-			msg.WorkflowBoundary = &meta
+	for _, column := range messageJSONColumns {
+		field := column.field(&msg)
+		// An unreadable column reads as absent rather than failing the transcript.
+		if err := db.UnmarshalJSON(*column.cell(&r), field); err != nil {
+			reflect.ValueOf(field).Elem().SetZero()
 		}
 	}
-	if r.ProgressCompleteJson.Valid && strings.TrimSpace(r.ProgressCompleteJson.String) != "" {
-		var meta api.ProgressCompleteMeta
-		if err := db.UnmarshalJSON(r.ProgressCompleteJson, &meta); err == nil {
-			msg.ProgressComplete = &meta
-		}
-	}
-	if r.ProgressUpdateJson.Valid && strings.TrimSpace(r.ProgressUpdateJson.String) != "" {
-		var meta api.ProgressUpdateMeta
-		if err := db.UnmarshalJSON(r.ProgressUpdateJson, &meta); err == nil {
-			msg.ProgressUpdate = &meta
-		}
-	}
-	if r.WorkflowFeedbackJson.Valid && strings.TrimSpace(r.WorkflowFeedbackJson.String) != "" {
-		var meta api.WorkflowFeedbackMeta
-		if err := db.UnmarshalJSON(r.WorkflowFeedbackJson, &meta); err == nil {
-			msg.WorkflowFeedback = &meta
-		}
-	}
-	if r.WorkflowExplainJson.Valid && strings.TrimSpace(r.WorkflowExplainJson.String) != "" {
-		var meta api.WorkflowExplainMeta
-		if err := db.UnmarshalJSON(r.WorkflowExplainJson, &meta); err == nil {
-			msg.WorkflowExplain = &meta
-		}
-	}
-	if r.IndexWarmingJson.Valid && strings.TrimSpace(r.IndexWarmingJson.String) != "" {
-		var meta api.IndexWarmingMeta
-		if err := db.UnmarshalJSON(r.IndexWarmingJson, &meta); err == nil {
-			msg.IndexWarming = &meta
-		}
-	}
-	if r.BlueprintJson.Valid && strings.TrimSpace(r.BlueprintJson.String) != "" {
-		var meta api.BlueprintMeta
-		if err := db.UnmarshalJSON(r.BlueprintJson, &meta); err == nil {
-			msg.Blueprint = &meta
-		}
-	}
-	if r.CompletionReportJson.Valid && strings.TrimSpace(r.CompletionReportJson.String) != "" {
-		var meta api.CompletionReportMeta
-		if err := db.UnmarshalJSON(r.CompletionReportJson, &meta); err == nil {
-			msg.CompletionReport = &meta
-		}
-	}
-	_ = db.UnmarshalJSON(r.ArtifactIdsJson, &msg.ArtifactIDs)
-	_ = db.UnmarshalJSON(r.EvidenceHandlesJson, &msg.EvidenceHandles)
-	_ = db.UnmarshalJSON(r.ReasoningJson, &msg.ModelReasoning)
-	_ = db.UnmarshalJSON(r.ToolCallsJson, &msg.ToolCalls)
-	_ = db.UnmarshalJSON(r.ToolResultJson, &msg.ToolResult)
-	_ = db.UnmarshalJSON(r.WorkerSummaryJson, &msg.WorkerSummary)
-	_ = db.UnmarshalJSON(r.GroundingJson, &msg.Grounding)
 	navigationRefs, navigationErr := sourceref.DecodeMetadata(r.NavigationRefsJson)
 	if navigationErr != nil {
 		return api.Message{}, navigationErr
@@ -100,7 +51,6 @@ func messageFromRow(r db.ListSessionMessagesRow) (api.Message, error) {
 	if context := navigationRefs.Context; r.NavigationRefsJson.Valid && (len(context.Locations) > 0 || context.Truncated || context.View != nil) {
 		msg.SourceContext = &context
 	}
-	_ = db.UnmarshalJSON(r.CompactedChunkJson, &msg.CompactedChunk)
 	var err error
 	msg.CreatedAt, err = db.ParseTime(r.Ts)
 	return msg, err
@@ -122,28 +72,28 @@ func insertMessage(ctx context.Context, q *db.Queries, sessionID string, msg api
 		Authority:               string(msg.Authority),
 		TrustTier:               string(msg.TrustTier),
 		AuthorPersonID:          db.NullString(msg.AuthorPersonID),
-		ContentPartsJson:        encoded.contentParts,
-		HostSecretRedactionJson: encoded.hostSecretRedaction,
+		ContentPartsJson:        encoded.ContentPartsJson,
+		HostSecretRedactionJson: encoded.HostSecretRedactionJson,
 		Kind:                    string(msg.Kind),
 		HostSignalID:            msg.HostSignalID,
 		WorkerJobID:             db.NullString(msg.WorkerID),
 		WorkflowRunID:           db.NullString(msg.WorkflowRunID),
-		WorkflowBoundaryJson:    encoded.workflowBoundary,
-		ProgressCompleteJson:    encoded.progressComplete,
-		ProgressUpdateJson:      encoded.progressUpdate,
-		WorkflowFeedbackJson:    encoded.workflowFeedback,
-		WorkflowExplainJson:     encoded.workflowExplain,
-		IndexWarmingJson:        encoded.indexWarming,
-		BlueprintJson:           encoded.blueprint,
-		CompletionReportJson:    encoded.completionReport,
-		ArtifactIdsJson:         encoded.artifactIDs,
-		EvidenceHandlesJson:     encoded.evidenceHandles,
-		ToolCallsJson:           encoded.toolCalls,
-		ToolResultJson:          encoded.toolResult,
-		WorkerSummaryJson:       encoded.workerSummary,
-		GroundingJson:           encoded.grounding,
-		NavigationRefsJson:      encoded.navigationRefs,
-		CompactedChunkJson:      encoded.compactedChunk,
+		WorkflowBoundaryJson:    encoded.WorkflowBoundaryJson,
+		ProgressCompleteJson:    encoded.ProgressCompleteJson,
+		ProgressUpdateJson:      encoded.ProgressUpdateJson,
+		WorkflowFeedbackJson:    encoded.WorkflowFeedbackJson,
+		WorkflowExplainJson:     encoded.WorkflowExplainJson,
+		IndexWarmingJson:        encoded.IndexWarmingJson,
+		BlueprintJson:           encoded.BlueprintJson,
+		CompletionReportJson:    encoded.CompletionReportJson,
+		ArtifactIdsJson:         encoded.ArtifactIdsJson,
+		EvidenceHandlesJson:     encoded.EvidenceHandlesJson,
+		ToolCallsJson:           encoded.ToolCallsJson,
+		ToolResultJson:          encoded.ToolResultJson,
+		WorkerSummaryJson:       encoded.WorkerSummaryJson,
+		GroundingJson:           encoded.GroundingJson,
+		NavigationRefsJson:      encoded.NavigationRefsJson,
+		CompactedChunkJson:      encoded.CompactedChunkJson,
 		CompactionCheckpoint:    int64(boolToInt(msg.CompactionCheckpoint)),
 		Visibility:              messageVisibilityColumn(msg.Visibility),
 		DraftVersionCount:       int64(msg.DraftVersionCount),
@@ -151,70 +101,56 @@ func insertMessage(ctx context.Context, q *db.Queries, sessionID string, msg api
 		Seq:                     msg.Seq,
 		Ord:                     msg.Ord,
 		Ts:                      timelayout.Format(msg.CreatedAt),
-		ReasoningJson:           encoded.reasoning,
+		ReasoningJson:           encoded.ReasoningJson,
 	})
 }
 
-type messageJSONFields struct {
-	toolCalls           sql.NullString
-	hostSecretRedaction sql.NullString
-	contentParts        sql.NullString
-	toolResult          sql.NullString
-	workerSummary       sql.NullString
-	grounding           sql.NullString
-	navigationRefs      sql.NullString
-	compactedChunk      sql.NullString
-	workflowBoundary    sql.NullString
-	progressComplete    sql.NullString
-	progressUpdate      sql.NullString
-	workflowFeedback    sql.NullString
-	workflowExplain     sql.NullString
-	indexWarming        sql.NullString
-	completionReport    sql.NullString
-	blueprint           sql.NullString
-	artifactIDs         sql.NullString
-	evidenceHandles     sql.NullString
-	reasoning           sql.NullString
+// messageJSONColumn declares one JSON column of the messages table and the
+// message field it stores.
+type messageJSONColumn struct {
+	name  string
+	field func(*api.Message) any
+	cell  func(*db.ListSessionMessagesRow) *sql.NullString
 }
 
-func encodeMessageJSONFields(msg api.Message) (messageJSONFields, error) {
-	var encoded messageJSONFields
-	fields := []struct {
-		name   string
-		target *sql.NullString
-		value  any
-	}{
-		{"tool_calls", &encoded.toolCalls, msg.ToolCalls},
-		{"host_secret_redaction", &encoded.hostSecretRedaction, msg.HostSecretRedaction},
-		{"content_parts", &encoded.contentParts, msg.ContentParts},
-		{"tool_result", &encoded.toolResult, msg.ToolResult},
-		{"worker_summary", &encoded.workerSummary, msg.WorkerSummary},
-		{"grounding", &encoded.grounding, msg.Grounding},
-		{"compacted_chunk", &encoded.compactedChunk, msg.CompactedChunk},
-		{"workflow_boundary", &encoded.workflowBoundary, msg.WorkflowBoundary},
-		{"progress_complete", &encoded.progressComplete, msg.ProgressComplete},
-		{"progress_update", &encoded.progressUpdate, msg.ProgressUpdate},
-		{"workflow_feedback", &encoded.workflowFeedback, msg.WorkflowFeedback},
-		{"workflow_explain", &encoded.workflowExplain, msg.WorkflowExplain},
-		{"index_warming", &encoded.indexWarming, msg.IndexWarming},
-		{"completion_report", &encoded.completionReport, msg.CompletionReport},
-		{"blueprint", &encoded.blueprint, msg.Blueprint},
-		{"artifact_ids", &encoded.artifactIDs, msg.ArtifactIDs},
-		{"evidence_handles", &encoded.evidenceHandles, msg.EvidenceHandles},
-		{"reasoning", &encoded.reasoning, msg.ModelReasoning},
-	}
-	for _, field := range fields {
-		value, err := db.MarshalJSON(field.value)
+// messageJSONColumns is the one list of JSON columns the message codec reads
+// and writes; navigation_refs pairs two fields and has its own codec.
+var messageJSONColumns = []messageJSONColumn{
+	{"tool_calls", func(m *api.Message) any { return &m.ToolCalls }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ToolCallsJson }},
+	{"host_secret_redaction", func(m *api.Message) any { return &m.HostSecretRedaction }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.HostSecretRedactionJson }},
+	{"content_parts", func(m *api.Message) any { return &m.ContentParts }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ContentPartsJson }},
+	{"tool_result", func(m *api.Message) any { return &m.ToolResult }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ToolResultJson }},
+	{"worker_summary", func(m *api.Message) any { return &m.WorkerSummary }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.WorkerSummaryJson }},
+	{"grounding", func(m *api.Message) any { return &m.Grounding }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.GroundingJson }},
+	{"compacted_chunk", func(m *api.Message) any { return &m.CompactedChunk }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.CompactedChunkJson }},
+	{"workflow_boundary", func(m *api.Message) any { return &m.WorkflowBoundary }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.WorkflowBoundaryJson }},
+	{"progress_complete", func(m *api.Message) any { return &m.ProgressComplete }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ProgressCompleteJson }},
+	{"progress_update", func(m *api.Message) any { return &m.ProgressUpdate }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ProgressUpdateJson }},
+	{"workflow_feedback", func(m *api.Message) any { return &m.WorkflowFeedback }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.WorkflowFeedbackJson }},
+	{"workflow_explain", func(m *api.Message) any { return &m.WorkflowExplain }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.WorkflowExplainJson }},
+	{"index_warming", func(m *api.Message) any { return &m.IndexWarming }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.IndexWarmingJson }},
+	{"completion_report", func(m *api.Message) any { return &m.CompletionReport }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.CompletionReportJson }},
+	{"blueprint", func(m *api.Message) any { return &m.Blueprint }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.BlueprintJson }},
+	{"artifact_ids", func(m *api.Message) any { return &m.ArtifactIDs }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ArtifactIdsJson }},
+	{"evidence_handles", func(m *api.Message) any { return &m.EvidenceHandles }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.EvidenceHandlesJson }},
+	{"reasoning", func(m *api.Message) any { return &m.ModelReasoning }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ReasoningJson }},
+}
+
+// encodeMessageJSONFields encodes every declared JSON column into the row shape.
+func encodeMessageJSONFields(msg api.Message) (db.ListSessionMessagesRow, error) {
+	var encoded db.ListSessionMessagesRow
+	for _, column := range messageJSONColumns {
+		value, err := db.MarshalJSON(reflect.ValueOf(column.field(&msg)).Elem().Interface())
 		if err != nil {
-			return messageJSONFields{}, fmt.Errorf("encode message %s: %w", field.name, err)
+			return db.ListSessionMessagesRow{}, fmt.Errorf("encode message %s: %w", column.name, err)
 		}
-		*field.target = value
+		*column.cell(&encoded) = value
 	}
 	refs, err := sourceref.EncodeMetadata(msg.NavigationRefs, msg.SourceContext)
 	if err != nil {
-		return messageJSONFields{}, fmt.Errorf("encode message navigation_refs: %w", err)
+		return db.ListSessionMessagesRow{}, fmt.Errorf("encode message navigation_refs: %w", err)
 	}
-	encoded.navigationRefs = refs
+	encoded.NavigationRefsJson = refs
 	return encoded, nil
 }
 

@@ -6256,8 +6256,8 @@ type QueueItem struct {
 // QueueMutateRequest
 type QueueMutateRequest struct {
 	// Upgrade the session to Agent when sending queued prompts.
-	Mode *SessionMode `json:"mode,omitempty"`
-	Op   string       `json:"op,omitempty"`
+	Mode *SessionMode  `json:"mode,omitempty"`
+	Op   QueueMutateOp `json:"op,omitempty"`
 	// Queue revision the mutation was authored against; stale mutations are rejected atomically.
 	ExpectedRevision uint64   `json:"expected_revision"`
 	ItemIDs          []string `json:"item_ids,omitempty"`
@@ -6446,9 +6446,9 @@ type ResolveWorkflowDecisionRequest struct {
 
 // RetainedComparisonSource
 type RetainedComparisonSource struct {
-	Kind       string `json:"kind"`
-	ViewID     string `json:"view_id"`
-	Comparison string `json:"comparison"`
+	Kind       string                   `json:"kind"`
+	ViewID     string                   `json:"view_id"`
+	Comparison SourceRetainedComparison `json:"comparison"`
 	// The recorded outside file ID. Use without root_id or path.
 	FileID     string `json:"file_id,omitempty"`
 	RootID     string `json:"root_id,omitempty"`
@@ -7898,8 +7898,8 @@ type SourceComparisonFrame struct {
 
 // SourceComparisonIntent
 type SourceComparisonIntent struct {
-	Mode     string                 `json:"mode"`
-	Expanded []SourceComparisonFold `json:"expanded,omitempty"`
+	Mode     SourceComparisonDisplayMode `json:"mode"`
+	Expanded []SourceComparisonFold      `json:"expanded,omitempty"`
 }
 
 // SourceComparisonLocation
@@ -8475,11 +8475,11 @@ type SourceReaderMatch struct {
 
 // SourceReaderRow
 type SourceReaderRow struct {
-	Index int              `json:"index"`
-	End   int              `json:"end"`
-	Kind  string           `json:"kind"`
-	Text  string           `json:"text"`
-	Peer  *SourceReaderRow `json:"peer,omitempty"`
+	Index int                 `json:"index"`
+	End   int                 `json:"end"`
+	Kind  SourceReaderRowKind `json:"kind"`
+	Text  string              `json:"text"`
+	Peer  *SourceReaderRow    `json:"peer,omitempty"`
 	// UTF-16 offset within the original line for a bounded fragment.
 	Column       int                 `json:"column,omitempty"`
 	BeforeLine   int                 `json:"before_line"`

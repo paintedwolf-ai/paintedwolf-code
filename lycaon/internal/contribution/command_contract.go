@@ -59,57 +59,20 @@ func InputFieldsForOutput(fields []OutputField) []InputField {
 }
 
 func validateResult(kind ActionKind, result ResultTreatment) error {
-	switch kind {
-	case ActionMCPTool:
-		if result == "" || result == ResultOutput || result == ResultDiscard {
-			return nil
-		}
-	case ActionOperation:
-		if result == "" {
-			return nil
-		}
-	case ActionComposerPrefill, ActionNavigate, ActionExternalLink, ActionNativeUI:
-		if result == "" || result == ResultEffect {
-			return nil
-		}
-	case ActionWorkflowStart, ActionEditorAction:
-		if result == "" || result == ResultReceipt {
-			return nil
-		}
+	if actionKindSpecs[kind].admitsResult(result) {
+		return nil
 	}
 	return fmt.Errorf("action %s does not support result treatment %q", kind, result)
 }
 
 // DefaultResultFor returns an action's result sink.
 func DefaultResultFor(kind ActionKind) ResultTreatment {
-	switch kind {
-	case ActionMCPTool:
-		return ResultOutput
-	case ActionWorkflowStart, ActionEditorAction:
-		return ResultReceipt
-	default:
-		return ResultEffect
-	}
+	return actionKindSpecs[kind].DefaultResult
 }
 
 // DefaultIconFor returns an action's semantic icon.
 func DefaultIconFor(kind ActionKind) string {
-	switch kind {
-	case ActionEditorAction:
-		return "edit"
-	case ActionWorkflowStart:
-		return "route"
-	case ActionMCPTool:
-		return "tool"
-	case ActionComposerPrefill:
-		return "edit"
-	case ActionNavigate:
-		return "launcher"
-	case ActionExternalLink:
-		return "link"
-	default:
-		return "play"
-	}
+	return actionKindSpecs[kind].Icon
 }
 
 func validateInteraction(interaction *Interaction) error {
@@ -251,7 +214,7 @@ func validateOperation(operation *Operation, stock bool) error {
 	if err := validateInputFields("operation input", operation.Input, false); err != nil {
 		return err
 	}
-	if len(operation.Input) > 0 && operation.Action.Kind != ActionMCPTool && operation.Action.Kind != ActionEditorAction && operation.Action.Kind != ActionOperation {
+	if len(operation.Input) > 0 && !actionKindSpecs[operation.Action.Kind].ConsumesInput {
 		return fmt.Errorf("operation action %s does not consume input", operation.Action.Kind)
 	}
 	if operation.Action.Kind == ActionEditorAction {
@@ -264,7 +227,7 @@ func validateOperation(operation *Operation, stock bool) error {
 	if err := validateOutputFields("operation output", operation.Output); err != nil {
 		return err
 	}
-	if len(operation.Output) > 0 && operation.Action.Kind != ActionMCPTool && operation.Action.Kind != ActionOperation {
+	if len(operation.Output) > 0 && !actionKindSpecs[operation.Action.Kind].ProducesOutput {
 		return fmt.Errorf("operation action %s does not produce typed output", operation.Action.Kind)
 	}
 	if err := validateAction(operation.Action, stock); err != nil {
