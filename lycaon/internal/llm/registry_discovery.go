@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/discovery"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -12,11 +13,33 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 )
 
+// discoverModels lists one provider configuration's models.
+type discoverModels func(ctx context.Context, providerID string, profile providerprofile.Profile, baseURL, apiKey string) ([]modelinfo.Entry, error)
+
 func (r *registryCore) discoverModelsFresh(ctx context.Context, providerID string, profile providerprofile.Profile, baseURL, apiKey string) ([]modelinfo.Entry, error) {
 	key := discoveryCacheKey(providerID, profile, baseURL, apiKey)
 	return r.discovery.Load(ctx, key, func(ctx context.Context) ([]modelinfo.Entry, error) {
 		return r.fetchProviderModels(ctx, profile, baseURL, apiKey)
 	})
+}
+
+// discoverModelsCurrent waits for a listing only when none exists for this
+// configuration; a stale listing is served while one refresh runs detached.
+func (r *registryCore) discoverModelsCurrent(ctx context.Context, providerID string, profile providerprofile.Profile, baseURL, apiKey string) ([]modelinfo.Entry, error) {
+	key := discoveryCacheKey(providerID, profile, baseURL, apiKey)
+	models, present, fresh, lastErr := r.discovery.Snapshot(key)
+	if !present {
+		return r.discoverModelsFresh(ctx, providerID, profile, baseURL, apiKey)
+	}
+	if !fresh {
+		r.discovery.Refresh(ctx, key, func(ctx context.Context) ([]modelinfo.Entry, error) {
+			return r.fetchProviderModels(ctx, profile, baseURL, apiKey)
+		})
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return models, nil
 }
 
 func (r *registryCore) fetchProviderModels(ctx context.Context, profile providerprofile.Profile, baseURL, apiKey string) ([]modelinfo.Entry, error) {
@@ -106,4 +129,11 @@ func fetchDiscoveredModels(ctx context.Context, client *http.Client, profile pro
 func discoveryCacheKey(providerID string, profile providerprofile.Profile, baseURL, apiKey string) string {
 	credentialDigest := sha256.Sum256([]byte(apiKey))
 	return fmt.Sprintf("%s\x00%s\x00%s\x00%x", providerID, profile.Discovery, baseURL, credentialDigest)
+}
+
+// lastingDiscovery: the host runtime's listing changes only when an install or
+// selection invalidates it, so it does not expire.
+func lastingDiscovery(key string) bool {
+	fields := strings.SplitN(key, "\x00", 3)
+	return len(fields) > 1 && providerprofile.DiscoveryStrategy(fields[1]) == providerprofile.DiscoveryNativeGeneration
 }

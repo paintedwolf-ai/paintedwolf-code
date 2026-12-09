@@ -13,7 +13,7 @@ import (
 )
 
 func TestDiscoveryRefreshSharesWorkAndKeepsUsableSnapshot(t *testing.T) {
-	c := NewCache(nil)
+	c := NewCache(nil, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close discovery", c.Close(context.Background())) })
 	c.Put("provider", []modelinfo.Entry{{ID: "old"}}, nil)
 	c.mu.Lock()
@@ -57,7 +57,7 @@ func TestDiscoveryRefreshSharesWorkAndKeepsUsableSnapshot(t *testing.T) {
 }
 
 func TestDiscoveryInvalidationRejectsInFlightResult(t *testing.T) {
-	c := NewCache(nil)
+	c := NewCache(nil, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close discovery", c.Close(context.Background())) })
 	started, release := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
@@ -87,7 +87,7 @@ func TestDiscoveryInvalidationRejectsInFlightResult(t *testing.T) {
 }
 
 func TestDiscoveryFailureRetainsUsableMetadataButFailsFreshRead(t *testing.T) {
-	c := NewCache(nil)
+	c := NewCache(nil, nil)
 	c.Put("provider", []modelinfo.Entry{{ID: "known"}}, nil)
 	failed := errors.New("catalog unavailable")
 	c.Put("provider", nil, failed)
@@ -106,7 +106,7 @@ func TestDiscoveryFailureRetainsUsableMetadataButFailsFreshRead(t *testing.T) {
 }
 
 func TestDiscoveryCloseCancelsAndDrainsRefresh(t *testing.T) {
-	c := NewCache(nil)
+	c := NewCache(nil, nil)
 	started := make(chan struct{})
 	c.Refresh(t.Context(), "provider", func(ctx context.Context) ([]modelinfo.Entry, error) {
 		close(started)
@@ -125,12 +125,38 @@ func TestDiscoveryCloseCancelsAndDrainsRefresh(t *testing.T) {
 }
 
 func TestDiscoveryCacheReturnsCachedFailure(t *testing.T) {
-	cache := NewCache(nil)
+	cache := NewCache(nil, nil)
 	want := errors.New("unauthorized")
 	cache.Put("provider", nil, want)
 
 	models, ok, gotErr := cache.Get("provider")
 	if !ok || !errors.Is(gotErr, want) || len(models) != 0 {
 		t.Fatalf("get = (%v, %v, %v), want cached failure", models, gotErr, ok)
+	}
+}
+
+// A lasting listing stays fresh until invalidated; a failed lasting fetch
+// expires like any other.
+func TestLastingListingsChangeOnlyByInvalidation(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	c := NewCache(func() time.Time { return now }, func(key string) bool { return key == "host" })
+	t.Cleanup(func() { testutil.FailErr(t, "close discovery", c.Close(context.Background())) })
+	c.Put("host", []modelinfo.Entry{{ID: "installed"}}, nil)
+	c.Put("remote", []modelinfo.Entry{{ID: "listed"}}, nil)
+	now = now.Add(2 * CacheTTL)
+	if _, _, fresh, _ := c.Snapshot("host"); !fresh {
+		t.Fatal("a lasting listing expired with time")
+	}
+	if _, _, fresh, _ := c.Snapshot("remote"); fresh {
+		t.Fatal("an expiring listing stayed fresh past its TTL")
+	}
+	c.Invalidate("host")
+	if _, present, _, _ := c.Snapshot("host"); present {
+		t.Fatal("invalidation kept a lasting listing")
+	}
+	c.Put("host", nil, errors.New("selection changed"))
+	now = now.Add(2 * CacheTTL)
+	if _, _, fresh, _ := c.Snapshot("host"); fresh {
+		t.Fatal("a failed lasting fetch never expired")
 	}
 }

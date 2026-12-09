@@ -24,7 +24,10 @@ var (
 
 // Cache shares refresh work and retains the last usable model catalog.
 type Cache struct {
-	now     func() time.Time
+	now func() time.Time
+	// lasting keys name listings that change only by an event that
+	// invalidates them, so a successful listing does not expire.
+	lasting func(key string) bool
 	mu      sync.Mutex
 	entries map[string]discoveryCacheEntry
 	flights map[string]*discoveryFlight
@@ -45,12 +48,19 @@ type discoveryFlight struct {
 	err    error
 }
 
-// NewCache uses the wall clock when now is nil.
-func NewCache(now func() time.Time) *Cache {
+// NewCache uses the wall clock when now is nil; lasting may be nil.
+func NewCache(now func() time.Time, lasting func(key string) bool) *Cache {
 	if now == nil {
 		now = time.Now
 	}
-	return &Cache{now: now, entries: make(map[string]discoveryCacheEntry), flights: make(map[string]*discoveryFlight)}
+	if lasting == nil {
+		lasting = func(string) bool { return false }
+	}
+	return &Cache{now: now, lasting: lasting, entries: make(map[string]discoveryCacheEntry), flights: make(map[string]*discoveryFlight)}
+}
+
+func (c *Cache) freshLocked(key string, entry discoveryCacheEntry) bool {
+	return (entry.err == nil && c.lasting(key)) || c.now().Sub(entry.fetched) <= CacheTTL
 }
 
 // Snapshot retains the last usable catalog while a stale entry is refreshed.
@@ -61,7 +71,7 @@ func (c *Cache) Snapshot(key string) (models []modelinfo.Entry, present, fresh b
 	if !ok {
 		return nil, false, false, nil
 	}
-	return modelinfo.CloneEntries(entry.models), true, c.now().Sub(entry.fetched) <= CacheTTL, entry.err
+	return modelinfo.CloneEntries(entry.models), true, c.freshLocked(key, entry), entry.err
 }
 
 // Get returns the fresh catalog for key, or the error its last fetch recorded.
@@ -122,7 +132,7 @@ func (c *Cache) start(ctx context.Context, key string, fetch func(context.Contex
 		return completedDiscovery(nil, context.Canceled), false
 	}
 	provider, _, _ := strings.Cut(key, "\x00")
-	if entry, ok := c.entries[key]; ok && c.now().Sub(entry.fetched) <= CacheTTL {
+	if entry, ok := c.entries[key]; ok && c.freshLocked(key, entry) {
 		discoveryCacheHits.Inc(provider)
 		if entry.err != nil {
 			return completedDiscovery(nil, entry.err), false

@@ -16,7 +16,7 @@ import (
 func TestDiscoveryCountsFetchesJoinsHitsAndErrorsPerProvider(t *testing.T) {
 	const provider = "work-count-provider"
 	now := time.Unix(1_700_000_000, 0)
-	c := NewCache(func() time.Time { return now })
+	c := NewCache(func() time.Time { return now }, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close discovery", c.Close(context.Background())) })
 	counts := func() [4]int64 {
 		return [4]int64{discoveryFetches.Count(provider), discoveryJoins.Count(provider),
@@ -69,7 +69,7 @@ func TestDiscoveryCountsFetchesJoinsHitsAndErrorsPerProvider(t *testing.T) {
 // detached from the caller's operation.
 func TestDiscoveryLoadCountsFetchWaitsPerOperation(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
-	c := NewCache(func() time.Time { return now })
+	c := NewCache(func() time.Time { return now }, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close discovery", c.Close(context.Background())) })
 	ctx := workcount.Operation(t.Context(), "discovery-wait-test")
 	waits := workcount.For("blocking_waits")

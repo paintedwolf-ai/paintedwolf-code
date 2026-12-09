@@ -62,7 +62,7 @@ func TestKnownModelMetadataDoesNotWaitForCatalogRefresh(t *testing.T) {
 	}
 	testutil.FailErr(t, "close initial discovery", reg.discovery.Close(t.Context()))
 	now := time.Now()
-	reg.discovery = discovery.NewCache(func() time.Time { return now })
+	reg.discovery = discovery.NewCache(func() time.Time { return now }, nil)
 	reg.discovery.Put(key, cached, nil)
 	now = now.Add(2 * discovery.CacheTTL)
 	unknownCtx, cancelUnknown := context.WithDeadline(t.Context(), time.Now().Add(-time.Millisecond))
