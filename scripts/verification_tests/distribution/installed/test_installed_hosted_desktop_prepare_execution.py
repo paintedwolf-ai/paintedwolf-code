@@ -206,6 +206,7 @@ class PrepareTests(unittest.TestCase):
             host.mocks[10].assert_called_once_with(host.home / '.Xauthority', 1001, 1001)
             apt_install = [args for args, _, _ in host.calls if args[:2] == ['apt-get', 'install']]
             self.assertTrue(apt_install and 'libxres1' in apt_install[0])
+            self.assertIn('gir1.2-gtk-3.0', apt_install[0])
 
     def test_prepare_unlocks_session_when_session_id_is_present(self):
         with Host(session={**SESSION, 'id': '2'}) as host:
