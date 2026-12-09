@@ -572,7 +572,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 			if definition, ok := r.Registry.Operation(tool); ok {
 				active = append(active, offeredProgramDefinition(tool, definition.Operation, operation.SecretSlots))
 			} else if spec, ok := run.catalogCommand(tool); ok {
-				definition, err := catalogOperationDefinition(spec, run.catalog.Language.Limits)
+				definition, err := toolcontract.CatalogCommandOperation(spec, run.catalog.Language.Limits)
 				if err != nil {
 					return nil, nil, nil, err
 				}
@@ -600,7 +600,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		if !ok {
 			return nil, nil, nil, fmt.Errorf("path command %s missing from catalog", name)
 		}
-		definition, err := catalogOperationDefinition(spec, run.catalog.Language.Limits)
+		definition, err := toolcontract.CatalogCommandOperation(spec, run.catalog.Language.Limits)
 		if err != nil {
 			return nil, nil, nil, err
 		}

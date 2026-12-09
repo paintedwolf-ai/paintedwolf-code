@@ -2,7 +2,6 @@ package command
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -458,6 +457,10 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	if err := d.checkPreparedPolicy(ctx, d.run.tc, spec, mode, request, d.paths.Cwd(), prepared.Review); err != nil {
 		return d.refuseArgv(ctx, spec, request, err, streams)
 	}
+	// The tool comes from the program stage table the registry also gives the
+	// pre-run review (ProgramStage): a tool offered for the command runs as
+	// itself, and every other stage runs under its command's own identity,
+	// natively or hosted.
 	tool := prepared.Tool
 	if tool == "" {
 		tool = operation.Tool
@@ -470,7 +473,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		operationDef = offeredProgramDefinition(tool, definition.Operation, operation.SecretSlots)
 	} else if tool == spec.Name {
 		var err error
-		operationDef, err = catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
+		operationDef, err = toolcontract.CatalogCommandOperation(spec, d.run.catalog.Language.Limits)
 		if err != nil {
 			return refusedResult("COMMAND_PLATFORM_UNAVAILABLE"), err
 		}
@@ -684,7 +687,7 @@ func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, 
 
 // prepare records a child of a catalog command that has no registered tool.
 func (d *ProgramDispatcher) prepare(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, inputs map[string]any) (programChild, error) {
-	definition, err := catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
+	definition, err := toolcontract.CatalogCommandOperation(spec, d.run.catalog.Language.Limits)
 	if err != nil {
 		return programChild{}, err
 	}
@@ -759,42 +762,6 @@ func (d *ProgramDispatcher) settleWith(ctx context.Context, child programChild, 
 	settlement.OutputPublishable = settlement.Result.PublicationEligible && settlement.HostStopCode == ""
 	settlement.DetailReference = child.reference
 	return d.run.recorder.SettleChild(context.WithoutCancel(ctx), child.id, settlement)
-}
-
-// compiledCatalogDefinitions holds each command's definition for the process:
-// every caller passes a specification and limits from the one compiled catalog.
-var compiledCatalogDefinitions sync.Map
-
-func catalogOperationDefinition(spec toolcontract.CommandSpecification, limits []toolcontract.ResourceLimit) (toolcontract.OperationDefinition, error) {
-	if cached, ok := compiledCatalogDefinitions.Load(spec.Name); ok {
-		return cached.(toolcontract.OperationDefinition), nil
-	}
-	contract, ok := toolcontract.Lookup("command")
-	if !ok {
-		return toolcontract.OperationDefinition{}, fmt.Errorf("command contract missing")
-	}
-	contract.Owner = spec.Owner
-	statuses := map[int]string{}
-	for status, meaning := range spec.Statuses {
-		var code int
-		if _, err := fmt.Sscanf(status, "%d", &code); err == nil {
-			statuses[code] = meaning
-		}
-	}
-	if len(statuses) == 0 {
-		statuses[0] = "owner terminal outcome"
-	}
-	definition, err := toolcontract.NewOperationDefinition(toolcontract.OperationFacts{
-		Identity: spec.Name, Version: 1, Contract: contract, Arguments: json.RawMessage(`{"type":"object"}`),
-		Commands: []toolcontract.CommandSpecification{spec}, Resources: limits,
-		Streams:      toolcontract.StreamContract{Input: spec.Encoding, Output: spec.Encoding, Error: "typed owner rejection; prose is diagnostic", Statuses: statuses},
-		ProgressGate: toolcontract.ProgressNotRequired, RejectionContract: spec.Name,
-	})
-	if err != nil {
-		return toolcontract.OperationDefinition{}, err
-	}
-	compiledCatalogDefinitions.Store(spec.Name, definition)
-	return definition, nil
 }
 
 func ownerFailure(err error) toolcontract.ProducerResult {

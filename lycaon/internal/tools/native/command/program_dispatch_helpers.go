@@ -114,7 +114,7 @@ func (d *ProgramDispatcher) BeginExecution(ctx context.Context, invocation toolc
 		err        error
 	)
 	if native {
-		definition, err = catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
+		definition, err = toolcontract.CatalogCommandOperation(spec, d.run.catalog.Language.Limits)
 	} else {
 		definition, err = d.structuralDefinition(command)
 	}
