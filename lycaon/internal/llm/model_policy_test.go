@@ -604,7 +604,7 @@ func TestIncludedProviderCannotBeRemoved(t *testing.T) {
 
 func TestServiceStartupRequiresAdmittedIncludedModel(t *testing.T) {
 	t.Setenv("LYCAON_TEST", "1")
-	defer SetHostProductPlatformForTest(PlatformLinux)()
+	defer SetHostProductPlatformForTest(string(hostos.CatalogLinux))()
 	t.Setenv(configdir.EnvConfigDir, t.TempDir())
 	configtest.Overlay(t, map[config.Rel]string{config.ModelPolicy: emptyModelPolicyYAML})
 	t.Setenv("LYCAON_NATIVEGEN_MODEL_DIR", t.TempDir())

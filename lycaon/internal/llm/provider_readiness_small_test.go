@@ -47,7 +47,7 @@ func TestPlatformsSupported(t *testing.T) {
 
 func TestHostProductPlatformOverride(t *testing.T) {
 	t.Setenv("LYCAON_TEST", "1")
-	t.Cleanup(SetHostProductPlatformForTest(PlatformWindows))
+	t.Cleanup(SetHostProductPlatformForTest(string(hostos.CatalogWindows)))
 	if HostProductPlatform() != string(hostos.CatalogWindows) {
 		t.Fatalf("HostProductPlatform = %q", HostProductPlatform())
 	}
