@@ -53,7 +53,7 @@ func TestHandleShapedTagsNeverReachTheReader(t *testing.T) {
 			if strings.Contains(audit.Content, tag) {
 				t.Errorf("note %q presented as %q", text, audit.Content)
 			}
-			if _, held := ledger.Ledger.Handles[tag]; !held && audit.Outcome == guidance.MidTurnPublish {
+			if _, held := ledger.Handles[tag]; !held && audit.Outcome == guidance.MidTurnPublish {
 				t.Errorf("note %q published without a held handle", text)
 			}
 		}
