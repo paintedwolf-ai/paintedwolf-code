@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -28,6 +29,25 @@ func sessionPrepareWorkerJobWorkspace(ctx context.Context, s *conformanceSweep, 
 		return successInputs{}, err
 	}
 	return successInputs{params: map[string]string{"id": chat, "job_id": id}}, nil
+}
+
+// sessionPrepareRestoreWorkerWorkspace restores the branch worker's workspace
+// while its tree is still on disk, which answers restored: false.
+func sessionPrepareRestoreWorkerWorkspace(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+	chat, err := sessionWorkflowChat(ctx, s)
+	if err != nil {
+		return successInputs{}, err
+	}
+	id, err := sessionOnce(s, "workspace-worker", func() (string, error) { return sessionBranchWorker(ctx, s, chat) })
+	if err != nil {
+		return successInputs{}, err
+	}
+	task, ok := s.host.Workers.Queue.Get(id)
+	if !ok {
+		return successInputs{}, errors.New("the branch worker is not queued")
+	}
+	key := workerworkspace.Key(s.fixture.project.ID, task.WorkerRecordID, task.ID)
+	return successInputs{params: map[string]string{"id": chat, "workspace_key": key}}, nil
 }
 
 // sessionBranchWorker queues a write worker and binds it to a branch whose
