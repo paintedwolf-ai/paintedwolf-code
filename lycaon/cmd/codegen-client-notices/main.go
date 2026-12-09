@@ -142,8 +142,9 @@ export type ClientNoticeAction = "retry_contribution_frame";
 // start failure's code is the kind of the notice that carries its copy.
 func renderStartFailures(b *strings.Builder, cat *clientnotice.Catalog) {
 	b.WriteString("\nexport type StartFailureRecovery =\n")
-	for index, recovery := range clientnotice.StartFailureRecoveries {
-		b.WriteString("  | " + tsString(string(recovery)) + unionEnd(index, len(clientnotice.StartFailureRecoveries)) + "\n")
+	recoveries := clientnotice.StartFailureRecoveries()
+	for index, recovery := range recoveries {
+		b.WriteString("  | " + tsString(string(recovery)) + unionEnd(index, len(recoveries)) + "\n")
 	}
 	b.WriteString(`
 export type StartFailureFacts = {

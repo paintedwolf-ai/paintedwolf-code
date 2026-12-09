@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -14,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/floortest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -57,16 +56,7 @@ func TestDirectoryPlanRejectsLeaseAuthorityOutsideDisplayedScope(t *testing.T) {
 }
 
 func TestBroadAttachedRootsRetainSensitiveReadReview(t *testing.T) {
-	keys, err := detectionpack.BundledKeyMaterialPaths()
-	testutil.FailErr(t, "load key-material pack", err)
-	stores, err := detectionpack.BundledCredentialStorePaths()
-	testutil.FailErr(t, "load credential-store pack", err)
-	prevKeys := confine.SetKeyMaterialPathsSource(func() []string { return keys })
-	prevStores := confine.SetCredentialStorePathsSource(func() []string { return stores })
-	t.Cleanup(func() {
-		confine.SetKeyMaterialPathsSource(prevKeys)
-		confine.SetCredentialStorePathsSource(prevStores)
-	})
+	floortest.UseBundled(t)
 	stageBundledApprovals(t, nil)
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "open approvals", err)

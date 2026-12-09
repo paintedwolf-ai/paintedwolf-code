@@ -13,9 +13,9 @@ type TextField struct {
 	// Path is the dotted wire path: struct fields by JSON name, list items by
 	// index, map values by their screened key, and map keys as <index>.key in
 	// sorted key order.
-	Path string
+	Path string `json:"path"`
 	// Label is the screened map key that holds the value, or "" outside a map.
-	Label string
+	Label string `json:"label"`
 }
 
 // TextScreen decides every string MapText reaches.

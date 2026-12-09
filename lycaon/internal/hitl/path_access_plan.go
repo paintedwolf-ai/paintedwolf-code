@@ -211,46 +211,6 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 	return NewApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, wireSubjects, FaceContext{})
 }
 
-// NewApprovalPlanWithPathSubjects constructs a validated ApprovalPlan carrying
-// explicit canonical path_subjects.
-func NewApprovalPlanWithPathSubjects(
-	action ProposedAction,
-	stage ApprovalStage,
-	subject ApprovalSubject,
-	presentation ApprovalPresentation,
-	reasons []api.ApprovalGate,
-	options []ApprovalOption,
-	pathSubjects []ApprovalPathSubject,
-	face FaceContext,
-) (*ApprovalPlan, error) {
-	digest := GrantKey(action)
-	if digest == "" {
-		return nil, fmt.Errorf("approval action identity cannot be encoded")
-	}
-	sorted := sortApprovalOptions(attachQuietGrantAuthority(options))
-	compactReasons := compactGates(reasons)
-	faceID, err := computeRecommendedOptionID(subject.Kind, compactReasons, sorted, face)
-	if err != nil {
-		return nil, err
-	}
-	candidate := ApprovalPlan{
-		ActionDigest:        digest,
-		Stage:               stage,
-		Subject:             subject,
-		Presentation:        presentation,
-		Reasons:             compactReasons,
-		Options:             sorted,
-		PathSubjects:        cloneApprovalPathSubjects(pathSubjects),
-		RecommendedOptionID: faceID,
-	}
-	id, err := candidate.canonicalID()
-	if err != nil {
-		return nil, err
-	}
-	candidate.ID = id
-	return detachApprovalPlan(candidate, action.Invocation.NativeInputs)
-}
-
 func cloneApprovalPathSubjects(in []ApprovalPathSubject) []ApprovalPathSubject {
 	if len(in) == 0 {
 		return nil

@@ -443,22 +443,15 @@ func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hi
 		if pathWrite {
 			access = pathgrant.AccessWrite
 		}
+		code := ""
 		if _, subErr := pathgrant.FileToolSubject(action.Invocation.Tool, path, access, nil); pathgrant.IsPathTooLong(subErr) {
-			return &hitl.ApprovalResult{
-				Denied:      true,
-				DenyCode:    isolation.CodePathTooLong,
-				DenySubject: path,
-			}
+			code = isolation.CodePathTooLong
+		} else if (pathWrite || !exactControlPlaneRead(ctx, path)) &&
+			confine.ControlPlanePathDenied(path, pathWrite, action.Scope.SessionScratchRoot, action.Scope.SessionOutputRoot) {
+			code = isolation.CodeControlPlaneDenied
 		}
-		if !pathWrite && exactControlPlaneRead(ctx, path) {
-			continue
-		}
-		if confine.ControlPlanePathDenied(path, pathWrite, action.Scope.SessionScratchRoot, action.Scope.SessionOutputRoot) {
-			return &hitl.ApprovalResult{
-				Denied:      true,
-				DenyCode:    isolation.CodeControlPlaneDenied,
-				DenySubject: path,
-			}
+		if code != "" {
+			return &hitl.ApprovalResult{Denied: true, DenyCode: code, DenySubject: path}
 		}
 	}
 	return nil

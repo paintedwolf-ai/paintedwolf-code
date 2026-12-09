@@ -42,11 +42,13 @@ const (
 	RecoveryResetCredentialVault StartFailureRecovery = "reset_credential_vault"
 )
 
-// StartFailureRecoveries is the closed recovery vocabulary, in emission order.
-var StartFailureRecoveries = []StartFailureRecovery{
-	RecoveryReconnect,
-	RecoveryQuitDesktop,
-	RecoveryResetCredentialVault,
+// StartFailureRecoveries returns the closed recovery vocabulary, in emission order.
+func StartFailureRecoveries() []StartFailureRecovery {
+	return []StartFailureRecovery{
+		RecoveryReconnect,
+		RecoveryQuitDesktop,
+		RecoveryResetCredentialVault,
+	}
 }
 
 // StartFailure declares how Den stops for one engine start failure. This type
@@ -114,8 +116,8 @@ func (n Notice) validate() error {
 	if n.Action != "" && n.Action != "retry_contribution_frame" {
 		return fmt.Errorf("action must be retry_contribution_frame (got %q)", n.Action)
 	}
-	if n.StartFailure != nil && !slices.Contains(StartFailureRecoveries, n.StartFailure.Recovery) {
-		return fmt.Errorf("start_failure.recovery must be one of %v (got %q)", StartFailureRecoveries, n.StartFailure.Recovery)
+	if n.StartFailure != nil && !slices.Contains(StartFailureRecoveries(), n.StartFailure.Recovery) {
+		return fmt.Errorf("start_failure.recovery must be one of %v (got %q)", StartFailureRecoveries(), n.StartFailure.Recovery)
 	}
 	return nil
 }
