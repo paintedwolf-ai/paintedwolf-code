@@ -23436,6 +23436,7 @@ components:
           minimum: 0
     SessionPosture:
       type: string
+      description: Coordinator stage a session runs in; session-postures.yaml declares each posture's rules.
       enum:
         - spec
         - build

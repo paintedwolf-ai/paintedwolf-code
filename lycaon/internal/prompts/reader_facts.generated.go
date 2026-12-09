@@ -201,7 +201,7 @@ var readerFactFamilies = []ReaderFactFamilySpec{
 	{Pattern: "profile_has_{tool}", Prefix: "profile_has_", Nested: false, Over: "tools", Type: "bool", States: "Tool is offered on this turn."},
 	{Pattern: "profile_can_request.{tool}", Prefix: "profile_can_request", Nested: true, Over: "tools", Type: "bool", States: "Tool is loadable via request_tools on this turn."},
 	{Pattern: "mints.{kind}", Prefix: "mints", Nested: true, Over: "evidence_kinds", Type: "bool", States: "Reader can mint the named evidence kind."},
-	{Pattern: "receipt_kind.{tool}", Prefix: "receipt_kind", Nested: true, Over: "tools", Type: "string", States: "Evidence kind minted by tool when called on this reader."},
+	{Pattern: "receipt_kind.{tool}", Prefix: "receipt_kind", Nested: true, Over: "receipt_tools", Type: "string", States: "Evidence kind minted by tool when called on this reader."},
 	{Pattern: "agent_has_skill_{skill}", Prefix: "agent_has_skill_", Nested: false, Over: "skills", Type: "bool", States: "Active skill roster includes the named stock skill."},
 	{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool", States: "Reader can run the named program under command on this turn."},
 }

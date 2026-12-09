@@ -55,6 +55,11 @@ func loadReaderFactCatalog(moduleRoot string) (readerFactCatalogFile, error) {
 		if err != nil {
 			return readerFactCatalogFile{}, fmt.Errorf("%s: %w", path, err)
 		}
+		switch fam.Over {
+		case "tools", "receipt_tools", "evidence_kinds", "skills", "command_programs":
+		default:
+			return readerFactCatalogFile{}, fmt.Errorf("%s: family %q ranges over unknown domain %q", path, fam.Pattern, fam.Over)
+		}
 		fam.Prefix = prefix
 		fam.Nested = nested
 	}
