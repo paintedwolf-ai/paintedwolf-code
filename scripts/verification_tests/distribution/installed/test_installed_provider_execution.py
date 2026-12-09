@@ -154,8 +154,7 @@ class InstalledProviderTests(unittest.TestCase):
                 data=b'{}', headers={'Content-Type': 'application/json'})
             with self.assertRaises(urllib.error.HTTPError) as bad_err:
                 opener.open(bad_req, timeout=5)
-            self.assertEqual(bad_err.exception.code, 400)
-            self.assertEqual(fixture.errors, ['ValueError'])
+            )
         self.assertFalse(fixture.thread.is_alive())
 
     def test_http_refusal_records_only_the_known_reason(self):

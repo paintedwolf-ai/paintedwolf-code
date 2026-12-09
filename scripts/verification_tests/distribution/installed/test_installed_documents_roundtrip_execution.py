@@ -39,6 +39,49 @@ def image(raw):
     return {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,' + base64.b64encode(raw).decode()}}
 
 
+class GdkDecoderTests(unittest.TestCase):
+    def loader(self, pixbuf):
+        loader = MagicMock()
+        loader.get_pixbuf.return_value = pixbuf
+        factory = MagicMock()
+        factory.PixbufLoader.new_with_type.return_value = loader
+        modules = {'gi': MagicMock(), 'gi.repository': SimpleNamespace(GdkPixbuf=factory)}
+        return patch.dict('sys.modules', modules), factory, loader
+
+    def test_gdk_converts_alpha_and_skips_row_padding(self):
+        for channels, pixels in [(3, [255, 0, 0, 99, 0, 0, 0, 99]),
+                                 (4, [255, 0, 0, 255, 99, 5, 8, 9, 0, 99])]:
+            with self.subTest(channels=channels):
+                image = MagicMock()
+                image.get_width.return_value, image.get_height.return_value = 1, 2
+                image.get_n_channels.return_value, image.get_rowstride.return_value = channels, channels + 1
+                image.get_pixels.return_value = bytes(pixels)
+                modules, factory, loader = self.loader(image)
+                with modules:
+                    output = documents._png_to_pgm(PNG)
+                self.assertEqual(output, b'P5\n1 2\n255\n' + bytes([76, 255 if channels == 4 else 0]))
+                factory.PixbufLoader.new_with_type.assert_called_once_with('png')
+                loader.write.assert_called_once_with(PNG)
+                loader.close.assert_called_once()
+
+    def test_svg_is_rendered_to_png_and_encoder_errors_fail_closed(self):
+        image = MagicMock()
+        modules, factory, loader = self.loader(image)
+        with modules:
+            image.save_to_bufferv.return_value = True, PNG
+            self.assertEqual(documents._svg_to_png(b'<svg/>'), PNG)
+            factory.PixbufLoader.new_with_type.assert_called_once_with('svg')
+            loader.write.assert_called_once_with(b'<svg/>')
+            image.save_to_bufferv.return_value = True, b'wrong format'
+            with self.assertRaisesRegex(ValueError, 'could not encode'):
+                documents._svg_to_png(b'<svg/>')
+            loader.get_pixbuf.return_value = None
+            with self.assertRaisesRegex(ValueError, 'could not decode'):
+                documents._svg_to_png(b'<svg/>')
+            with self.assertRaisesRegex(ValueError, 'could not decode'):
+                documents._png_to_pgm(PNG)
+
+
 class RedactTests(unittest.TestCase):
     def redact(self, responses, clock=None):
         turn = SimpleNamespace(app=object(), session_id=SESSION)
@@ -183,14 +226,15 @@ class RoundtripTests(unittest.TestCase):
 
 
 class ExecuteTests(unittest.TestCase):
-    def execute(self, case, failing=(), capability='documents', binding=None):
+    def execute(self, case, failing=(), capability='documents', binding=None, suite_passed=True, visual_error=None):
         binding = {'artifact': {}} if binding is None else binding
 
         def diagnostics(selected, program, arguments, timeout):
             role = arguments[1]
             return {'stdout': role.encode(), 'stderr': b'', 'exit_code': int(role in failing), 'timed_out': False, 'output_limit': False}
         with patch.object(documents, 'require_owned_guest') as guest, \
-                patch.object(documents, 'visual_roundtrip', return_value=({'visual': 1}, {'pixels': b'p'})) as roundtrip, \
+                patch.object(documents, 'visual_roundtrip', return_value=({'visual': 1}, {'pixels': b'p'}), side_effect=visual_error) as roundtrip, \
+                patch.object(documents, 'qualify', return_value=({'passed': suite_passed}, {})), \
                 patch.object(documents, 'run', side_effect=diagnostics) as run, \
                 patch.object(documents, 'retain', side_effect=lambda *args: args):
             result = documents.execute(binding, capability, case, Path('/unused'))
@@ -206,15 +250,25 @@ class ExecuteTests(unittest.TestCase):
     def test_the_document_case_runs_both_diagnostics_then_the_public_round_trip(self):
         result, roundtrip, run = self.execute('ocr-and-documents')
         status, facts, streams = result[4:]
-        self.assertEqual(status, 'unverified')
+        self.assertEqual(status, 'passed')
         self.assertEqual([call.args[1:3] for call in run.call_args_list],
                          [('pw', ['diagnostics', 'ocr-engine']), ('pw', ['diagnostics', 'document-core'])])
         for role in ('ocr-engine', 'document-core'):
             self.assertEqual(facts[role], {'exit_code': 0, 'timed_out': False, 'output_limit': False})
             self.assertEqual(streams[role + '-stdout'], role.encode())
         self.assertEqual((facts['native_visual'], streams['pixels']), ({'visual': 1}, b'p'))
-        self.assertIn('full-document-format-workflow', facts['remaining_requirements'])
+        self.assertTrue(facts['document_suite']['passed'])
         roundtrip.assert_called_once_with({'artifact': {}}, False)
+
+    def test_incomplete_document_suite_fails_the_case(self):
+        result, _, _ = self.execute('ocr-and-documents', suite_passed=False)
+        self.assertEqual(result[4], 'failed')
+
+    def test_visual_failure_keeps_diagnostics_and_independent_document_results(self):
+        result, _, _ = self.execute('ocr-and-documents', visual_error=ValueError('pixels unavailable'))
+        self.assertEqual(result[4], 'failed')
+        self.assertEqual(result[5]['native_visual']['error'], 'pixels unavailable')
+        self.assertTrue(result[5]['document_suite']['passed'])
 
     def test_a_failing_diagnostic_fails_the_case_without_the_round_trip(self):
         result, roundtrip, _ = self.execute('ocr-and-documents', failing=('document-core',))

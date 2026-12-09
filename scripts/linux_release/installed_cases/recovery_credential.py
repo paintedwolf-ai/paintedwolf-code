@@ -11,7 +11,7 @@ from .products import require_owned_guest
 from .provider import ProviderFixture
 from .recovery_provider import restored_credential_turn, save_and_use, seed_definition
 from .records import CaseFailed, CaseUnavailable
-from . import recovery_corpus
+from . import interrupted_recovery
 
 FIXTURE = {"format_version": 1, "fixture": "released-corpus-1.0.2"}
 
@@ -43,8 +43,8 @@ def run(binding):
         raise ValueError("unknown installed credential recovery fixture")
     require_owned_guest(binding)
     directory = Path.home() / ".config/paintedwolf"
-    manifest, _ = recovery_corpus.seed(directory)
-    original_revision, original_name = recovery_corpus.stored(directory, manifest)
+    manifest, _ = interrupted_recovery.seed(directory)
+    original_revision, original_name = interrupted_recovery.stored(directory, manifest)
     if original_revision != manifest["schema_identity"]["revision"]:
         raise CaseFailed("invalid initial schema identity for released recovery history")
     progress = {"phase": "first installed launch", "released_revision": original_revision}
@@ -63,7 +63,7 @@ def observe(binding, directory, manifest, original_revision, original_name, prog
         definition = seed_definition(directory, provider)
         with InstalledApp(binding) as first:
             interactive_window(first)
-            migrated, name = recovery_corpus.stored(directory, manifest)
+            migrated, name = interrupted_recovery.stored(directory, manifest)
             if migrated <= original_revision or name != original_name or first.request("GET", "/health")["status"] != 200:
                 raise CaseFailed("first launch did not migrate the released history")
             progress.update(phase="snapshot publication", migrated_revision=migrated)
@@ -73,7 +73,7 @@ def observe(binding, directory, manifest, original_revision, original_name, prog
             before = vault_custody(directory)
         progress["phase"] = "isolated historical control"
         engine_stopped(first)
-        recovery_corpus.incompatible_copy(directory, manifest, migrated, original_name, "fixture-" + uuid4().hex)
+        interrupted_recovery.incompatible_copy(directory, manifest, migrated, original_name, "fixture-" + uuid4().hex)
         recovery = InstalledApp(binding)
         try:
             progress["phase"] = "public restore control"
@@ -88,7 +88,7 @@ def observe(binding, directory, manifest, original_revision, original_name, prog
         after = vault_custody(directory)
         progress["phase"] = "post-restore authenticated turn"
         after_turn = restored_credential_turn(binding, provider, credential, progress)
-        if (recovery_corpus.stored(directory, manifest) != (migrated, original_name)
+        if (interrupted_recovery.stored(directory, manifest) != (migrated, original_name)
                 or after_turn["default_model"]["provider_id"] != credential["provider_id"]
                 or after_turn["turn"]["tool_call_id"] == credential["turn"]["tool_call_id"]):
             raise CaseFailed("restored history or independent provider invocation did not match")

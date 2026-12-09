@@ -13,7 +13,7 @@ from ..conversation_gui import _wait_session_idle
 from ..gui_host_approval import approve_gui_host_once
 from ..nix_remote import SCRIPT, select, successful
 from ..nix_workflows import witness
-from ..development_command import PlannedCommandFixture
+from .command import PlannedCommandFixture
 from ..records import CaseFailed
 from ..ui_adapter import GuiToolTurn
 from .nix_receipt import command_receipt
