@@ -70,6 +70,7 @@ export function createFilesWorkspaceReview(options: WorkspaceReview) {
     return briefingSelectionForBuffer(
       buffer,
       buffer ? versionForBuffer(buffer) : null,
+      scope.sourceSessionId(),
     );
   });
 

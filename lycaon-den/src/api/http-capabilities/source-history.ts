@@ -92,10 +92,12 @@ export interface SourceHistoryClient {
   getFileBriefing(
     projectId: string,
     opts: Omit<FileBriefingRequest, "trigger">,
+    sessionId?: string,
   ): Promise<FileBriefingResponse>;
   requestFileBriefing(
     projectId: string,
     req: FileBriefingRequest,
+    sessionId?: string,
   ): Promise<FileBriefingResponse>;
   completeProjectSourcePresentation(
     projectId: string,
@@ -224,13 +226,15 @@ export function createSourceHistoryClient(j: JsonRequester): SourceHistoryClient
         `/v1/projects/${projectId}/source/commits/${encodeURIComponent(commit)}/restore${formatQuery({ session_id: sessionId })}`,
         { method: "POST", body: JSON.stringify(req) },
       ),
-    getFileBriefing: (projectId, opts) =>
+    getFileBriefing: (projectId, opts, sessionId) =>
       j(
         `/v1/projects/${projectId}/source/file-briefings${formatQuery({
           root_id: opts.root_id,
           path: opts.path,
           presentation: opts.presentation,
-          worker_id: opts.worker_id,
+          session_id: sessionId,
+          workspace_key: opts.workspace_key,
+          expected_incarnation: opts.expected_incarnation,
           document_id: opts.document_id,
           document_revision:
             opts.document_revision != null
@@ -239,8 +243,8 @@ export function createSourceHistoryClient(j: JsonRequester): SourceHistoryClient
           version_id: opts.version_id,
         })}`,
       ),
-    requestFileBriefing: (projectId, req) =>
-      j(`/v1/projects/${projectId}/source/file-briefings`, {
+    requestFileBriefing: (projectId, req, sessionId) =>
+      j(`/v1/projects/${projectId}/source/file-briefings${formatQuery({ session_id: sessionId })}`, {
         method: "POST",
         body: JSON.stringify(req),
       }),
