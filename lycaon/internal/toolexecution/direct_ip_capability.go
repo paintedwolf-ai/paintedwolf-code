@@ -346,7 +346,9 @@ func (e *Capabilities) awaitDirectIPCapability(
 		Detection: detectionOf(approval),
 	}, reasons, options, hitl.FaceContext{})
 	if err != nil {
-		return toolrejection.ApprovalPlanInvalid()
+		reject := toolrejection.ApprovalPlanInvalid()
+		reject.Data = map[string]any{"reason": err.Error()}
+		return reject
 	}
 	permission, err := e.Secrets.prepareSecretPermission(ctx, action.Invocation.Tool, action.Invocation.Args, tc)
 	if err != nil {
@@ -354,7 +356,9 @@ func (e *Capabilities) awaitDirectIPCapability(
 	}
 	plan, err = hitl.ComposeSecretPermission(plan, action, permission, hitl.FaceContext{})
 	if err != nil {
-		return toolrejection.ApprovalPlanInvalid()
+		reject := toolrejection.ApprovalPlanInvalid()
+		reject.Data = map[string]any{"reason": err.Error()}
+		return reject
 	}
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
 		Action:                 action,

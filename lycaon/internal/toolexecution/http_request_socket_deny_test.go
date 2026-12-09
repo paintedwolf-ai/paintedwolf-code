@@ -113,7 +113,13 @@ func TestHTTPRequestUnixSocketDenialRecordsNoGrantAndRetryAsksAgain(t *testing.T
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "global.yaml"))
 	testutil.FailErr(t, "create approval store", err)
 	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
-	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
+	profiles := fixtureToolProfiles(t)
+	for i := range profiles {
+		if profiles[i].ID == "implement" {
+			profiles[i].Tools["http_request"] = true
+		}
+	}
+	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), profiles)
 	registry := tools.NewDefaultRegistry()
 	handlerRuns := 0
 	testutil.FailErr(t, "register http_request", registry.Register("http_request", func(context.Context, map[string]any, tools.ToolContext) (string, error) {

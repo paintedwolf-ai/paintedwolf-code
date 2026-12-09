@@ -2,18 +2,28 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/destconfig"
-	"github.com/lycaon/lycaon/internal/pkgregistry"
+	"errors"
+	"net"
+	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/destconfig"
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/pkgregistry"
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // configuredBy names the user configuration that declares a host.
@@ -40,6 +50,27 @@ func (e *Network) resolveEgress(ctx context.Context, cmd confine.EgressCommand, 
 		return false
 	}
 	ctx = authzledger.WithInvocation(ctx, cmd.SessionID, cmd.RootSessionID, cmd.ToolCallID)
+	raise, needsAsk, clean := e.evaluateEgress(ctx, cmd, ep, detection)
+	if !needsAsk {
+		if clean {
+			e.recordAuditedVisit(ctx, raise.facts.RetrievalCovers(), raise.action.Scope.ChatSession(), ep.Host)
+		} else {
+			e.recordHostVisit(ctx, raise.facts.RetrievalCovers(), raise.action.Scope.ChatSession(), ep.Host)
+		}
+		return true
+	}
+
+	final := e.raiseEgressCard(ctx, raise)
+	if final == nil {
+		return false
+	}
+	allowed := hitl.CheckpointAuthorizes(final)
+	e.settleEgressDecision(ctx, raise, allowed, final)
+	return allowed
+}
+
+// evaluateEgress evaluates one endpoint against the egress gate without raising a card.
+func (e *Network) evaluateEgress(ctx context.Context, cmd confine.EgressCommand, ep egressproxy.Endpoint, detection *confine.EgressDetectionCitation) (egressRaise, bool, bool) {
 	subject := egressAskFor(cmd, ep, detection)
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
@@ -129,26 +160,11 @@ func (e *Network) resolveEgress(ctx context.Context, cmd confine.EgressCommand, 
 	clean := facts.Ran.Has(gate.ProducerIngestion) && !facts.UntrustedIngested
 	facts.Destination.FirstUseThisSession = e.firstUseThisSession(covered, action.Scope.ChatSession(), ep.Host, clean)
 	verdict, decision := gate.Evaluate(facts, e.egressPosture(cmd))
-	if verdict != gate.Ask {
-		if clean {
-			e.recordAuditedVisit(ctx, covered, action.Scope.ChatSession(), ep.Host)
-		} else {
-			e.recordHostVisit(ctx, covered, action.Scope.ChatSession(), ep.Host)
-		}
-		return true
-	}
-
 	raise := egressRaise{
 		cmd: cmd, ep: ep, action: action, subject: subject, decision: decision, facts: facts,
 		detection: det, matches: approvalMatches,
 	}
-	final := e.raiseEgressCard(ctx, raise)
-	if final == nil {
-		return false
-	}
-	allowed := hitl.CheckpointAuthorizes(final)
-	e.settleEgressDecision(ctx, raise, allowed, final)
-	return allowed
+	return raise, verdict == gate.Ask, clean
 }
 
 // firstUseThisSession is whether the chat has not reached host in this way: a
@@ -239,4 +255,235 @@ func (e *Network) SetEgressPostureSource(fn func(projectDir string) gate.Posture
 	if e != nil {
 		e.egressPostureFor = fn
 	}
+}
+
+type preRunEgressTarget struct {
+	ep           egressproxy.Endpoint
+	recipientIDs []string
+	cmd          confine.EgressCommand
+	origin       string
+}
+
+type preRunEgressApproval struct {
+	recipientIDs []string
+	cmd          confine.EgressCommand
+	ep           egressproxy.Endpoint
+	detection    *confine.EgressDetectionCitation
+	raise        egressRaise
+}
+
+func preparePreRunEgress(
+	e *Executor,
+	prepCtx context.Context,
+	tool string,
+	args map[string]any,
+	tc tools.ToolContext,
+) ([]*hitl.PreparedApproval, []preRunEgressApproval, error) {
+	if e == nil || e.Network == nil || e.Approvals == nil || e.Approvals.checkpointMgr == nil {
+		return nil, nil, nil
+	}
+	if e.Capabilities != nil && e.Capabilities.approvalsDisabled != nil && e.Capabilities.approvalsDisabled(tc.ActiveRootPath()) {
+		return nil, nil, nil
+	}
+	targets := knownPreRunEgressTargets(tool, args, tc)
+	if len(targets) == 0 {
+		return nil, nil, nil
+	}
+	var reviews []*hitl.PreparedApproval
+	var pending []preRunEgressApproval
+	for _, target := range targets {
+		if preRunRecipientsReviewed(prepCtx, target.recipientIDs) {
+			continue
+		}
+		decision := confine.DecidePreRunEgress(prepCtx, target.cmd, target.ep, target.origin)
+		if decision.Decided {
+			if !decision.Allowed {
+				return nil, nil, &toolrejection.ToolReject{
+					Code: "EGRESS_HOST_DENIED",
+					Data: map[string]any{
+						"host":   target.ep.Host,
+						"reason": decision.Reason,
+					},
+				}
+			}
+			continue
+		}
+		cmd := target.cmd
+		cmd.UserRule = decision.Rule
+		raise, needsAsk, _ := e.Network.evaluateEgress(prepCtx, cmd, target.ep, decision.Detection)
+		if !needsAsk {
+			continue
+		}
+		_, err := e.Approvals.raiseAndWaitToolApproval(prepCtx, e.Network.egressToolApprovalRaise(raise))
+		if err == nil {
+			continue
+		}
+		var review *hitl.PreparedApproval
+		if errors.As(err, &review) {
+			reviews = append(reviews, review)
+			pending = append(pending, preRunEgressApproval{
+				recipientIDs: target.recipientIDs,
+				cmd:          cmd,
+				ep:           target.ep,
+				detection:    decision.Detection,
+				raise:        raise,
+			})
+			continue
+		}
+		return nil, nil, err
+	}
+	return reviews, pending, nil
+}
+
+func commitPreRunEgressApprovals(e *Executor, ctx context.Context, approvals []preRunEgressApproval) {
+	if e == nil || e.Network == nil || len(approvals) == 0 {
+		return
+	}
+	for _, item := range approvals {
+		for _, id := range item.recipientIDs {
+			egressgate.ApproveRecipient(ctx, id)
+		}
+		confine.RecordApprovedEgressAction(item.cmd, item.ep, item.detection)
+		e.Network.recordHostVisit(ctx, item.raise.facts.RetrievalCovers(), item.raise.action.ChatSession(), item.raise.ep.Host)
+	}
+}
+
+func preRunRecipientsReviewed(ctx context.Context, ids []string) bool {
+	for _, id := range ids {
+		if egressgate.RecipientReviewed(ctx, id) {
+			return true
+		}
+	}
+	return false
+}
+
+func knownPreRunEgressTargets(tool string, args map[string]any, tc tools.ToolContext) []preRunEgressTarget {
+	type endpointKey struct {
+		host string
+		port uint16
+	}
+	var out []preRunEgressTarget
+	seen := map[endpointKey]bool{}
+	cmd := preRunEgressCommand(tool, args, tc)
+	origin := confine.EgressOriginConfinedProxy
+	if tool == "http_request" {
+		origin = confine.EgressOriginAttributedHost
+	}
+
+	addTarget := func(ep egressproxy.Endpoint, recipientIDs []string) {
+		host := strings.ToLower(strings.TrimSpace(ep.Host))
+		key := endpointKey{host: host, port: ep.Port}
+		if host == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, preRunEgressTarget{
+			ep:           ep,
+			recipientIDs: recipientIDs,
+			cmd:          cmd,
+			origin:       origin,
+		})
+	}
+
+	if tool == "http_request" {
+		if dest, err := egressgate.ParseHTTPRequestTarget(args); err == nil && dest.UnixSocket == "" && dest.URL != nil {
+			if ep, ok := httpEndpointForURL(dest.URL, dest.Method); ok {
+				var ids []string
+				if dest.RecipientID != "" {
+					ids = []string{dest.RecipientID}
+				}
+				addTarget(ep, ids)
+			}
+		}
+	}
+
+	if request, reject := capabilityrequest.ParseCapabilityRequest(args); reject == nil && request != nil && request.DirectIP != nil {
+		for _, raw := range request.DirectIP.DeclaredDestinations {
+			raw = strings.TrimSpace(raw)
+			if raw == "" {
+				continue
+			}
+			if strings.Contains(raw, "://") {
+				if target, err := outboundhttp.NormalizeURL(raw); err == nil && target != nil {
+					if ep, ok := httpEndpointForURL(target, "GET"); ok {
+						recipientID, _ := secretmatch.HTTPDestination(target)
+						var ids []string
+						if recipientID != "" {
+							ids = []string{recipientID}
+						}
+						addTarget(ep, ids)
+					}
+				}
+				continue
+			}
+			ep, err := egressproxy.ParseHTTPEndpoint(raw, egressproxy.TransportHTTPConnect)
+			if err != nil || ep.Host == "" {
+				continue
+			}
+			addTarget(ep, recipientIDsForHostPort(ep.Host, ep.Port))
+		}
+	}
+
+	return out
+}
+
+func preRunEgressCommand(tool string, args map[string]any, tc tools.ToolContext) confine.EgressCommand {
+	if tool == "http_request" {
+		return tools.HTTPRequestEgressAttribution(tc)
+	}
+	return tools.CommandEgressIdentity(tc, tool, commandsurface.PrimaryCommandLine(args, nil))
+}
+
+func httpEndpointForURL(target *url.URL, method string) (egressproxy.Endpoint, bool) {
+	host := strings.ToLower(strings.TrimSpace(target.Hostname()))
+	if host == "" {
+		return egressproxy.Endpoint{}, false
+	}
+	port := target.Port()
+	if port == "" {
+		port = strconv.Itoa(int(outboundhttp.DefaultPort(target.Scheme)))
+	}
+	ep, err := egressproxy.ParseHTTPEndpoint(net.JoinHostPort(host, port), egressproxy.TransportHTTPRequest)
+	if err != nil {
+		return egressproxy.Endpoint{}, false
+	}
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if method == "" {
+		method = "GET"
+	}
+	path := target.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	ep.RequestMethod = method
+	ep.RequestPath = path
+	return ep, true
+}
+
+func recipientIDsForHostPort(host string, port uint16) []string {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return nil
+	}
+	var ids []string
+	addScheme := func(scheme string) {
+		u := &url.URL{Scheme: scheme, Host: host}
+		if port != 0 && port != outboundhttp.DefaultPort(scheme) {
+			u.Host = net.JoinHostPort(host, strconv.Itoa(int(port)))
+		}
+		if id, _ := secretmatch.HTTPDestination(u); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	switch port {
+	case 80:
+		addScheme("http")
+	case 443, 0:
+		addScheme("https")
+		addScheme("http")
+	default:
+		addScheme("https")
+		addScheme("http")
+	}
+	return ids
 }

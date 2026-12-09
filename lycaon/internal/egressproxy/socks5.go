@@ -198,6 +198,9 @@ func ClassifyDialError(err error) string {
 }
 
 func (b *Broker) endpointDecision(ctx context.Context, lineage string, ep Endpoint) EndpointDecision {
+	if !ep.Transport.Valid() {
+		return EndpointDecision{Allowed: false, Reason: "invalid_transport"}
+	}
 	if b.decideEndpointReason != nil {
 		return b.decideEndpointReason(ctx, lineage, ep)
 	}
