@@ -330,7 +330,8 @@ export async function runWorktreeInspectionQualificationJourney(args: {
     await expect(alphaTag).not.toHaveAttribute("data-picked", "true");
     await captureScreens(page, testInfo, "root-tag-chat-worktree");
 
-    await openSessionRow(page, sessionId);
+    // Files stays open beside the chat, so the switch is the session row itself.
+    await page.locator(`[data-testid="focused-session-list"] [data-session-id="${sessionId}"]`).click();
     await expect(alphaTag).toHaveText("feat/worker-one", { timeout: 30_000 });
     await expect(alphaTag).toHaveAttribute("data-picked", "true");
 
