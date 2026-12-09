@@ -7,7 +7,7 @@ type ResolvedCommand struct {
 	Action Action
 	Input  []InputField
 	Output []OutputField
-	Result ResultTreatment
+	Result api.ContributionResultTreatment
 	Icon   string
 	Chain  []ID
 }
@@ -30,7 +30,7 @@ func (s *Set) ResolveCommand(command *Command) (ResolvedCommand, bool) {
 		resolved.Icon = DefaultIconFor(resolved.Action.Kind)
 	}
 	seen := map[ID]bool{}
-	for resolved.Action.Kind == ActionOperation {
+	for resolved.Action.Kind == api.ContributionActionOperation {
 		ref, err := ParseID(resolved.Action.Ref)
 		if err != nil || seen[ref] {
 			return ResolvedCommand{}, false

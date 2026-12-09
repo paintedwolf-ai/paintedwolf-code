@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/theme"
+	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
@@ -24,7 +25,7 @@ type Command struct {
 	When       *Condition      `yaml:"when,omitempty" json:"when,omitempty"`
 	Enablement *Condition      `yaml:"enablement,omitempty" json:"enablement,omitempty"`
 	Action     Action          `yaml:"action" json:"action"`
-	Result     ResultTreatment `yaml:"result,omitempty" json:"result,omitempty"`
+	Result     api.ContributionResultTreatment `yaml:"result,omitempty" json:"result,omitempty"`
 	// HostInvoked permits stock panel activation.
 	HostInvoked bool         `yaml:"host_invoked,omitempty"`
 	Input       []InputField `yaml:"input,omitempty"`
@@ -36,7 +37,7 @@ func (c Command) InPalette() bool { return c.Palette == nil || *c.Palette }
 
 // Action is the closed union; exactly the fields its kind declares are legal.
 type Action struct {
-	Kind        ActionKind `yaml:"kind" json:"kind"`
+	Kind        api.ContributionActionKind `yaml:"kind" json:"kind"`
 	Ref         string     `yaml:"ref,omitempty" json:"ref,omitempty"`
 	Workflow    string     `yaml:"workflow,omitempty" json:"workflow,omitempty"`
 	Requirement string     `yaml:"requirement,omitempty" json:"requirement,omitempty"`
@@ -140,7 +141,7 @@ type Operation struct {
 	Input  []InputField    `yaml:"input,omitempty"`
 	Output []OutputField   `yaml:"output,omitempty"`
 	Action Action          `yaml:"action"`
-	Result ResultTreatment `yaml:"result,omitempty"`
+	Result api.ContributionResultTreatment `yaml:"result,omitempty"`
 }
 
 type OutputField struct {
@@ -288,7 +289,7 @@ func validateCommand(c *Command, stock bool) error {
 	if err := validateInteraction(c.Interaction); err != nil {
 		return err
 	}
-	if c.Action.Kind == ActionEditorAction {
+	if c.Action.Kind == api.ContributionActionEditorAction {
 		fields := c.Input
 		if c.Interaction != nil {
 			fields = InteractionFields(c.Interaction)
@@ -315,16 +316,16 @@ func validateAction(a Action, stock bool) error {
 		value string
 		want  bool
 	}
-	need := func(kind ActionKind, field string) bool { return a.Kind == kind }
+	need := func(kind api.ContributionActionKind, field string) bool { return a.Kind == kind }
 	rules := []fieldRule{
-		{"ref", a.Ref, a.Kind == ActionEditorAction || a.Kind == ActionOperation},
-		{"workflow", a.Workflow, need(ActionWorkflowStart, "workflow")},
-		{"requirement", a.Requirement, need(ActionMCPTool, "requirement")},
-		{"tool", a.Tool, need(ActionMCPTool, "tool")},
-		{"text", a.Text, need(ActionComposerPrefill, "text")},
-		{"destination", a.Destination, need(ActionNavigate, "destination")},
-		{"url", a.URL, need(ActionExternalLink, "url")},
-		{"handler", a.Handler, a.Kind == ActionNativeUI},
+		{"ref", a.Ref, a.Kind == api.ContributionActionEditorAction || a.Kind == api.ContributionActionOperation},
+		{"workflow", a.Workflow, need(api.ContributionActionWorkflowStart, "workflow")},
+		{"requirement", a.Requirement, need(api.ContributionActionMCPTool, "requirement")},
+		{"tool", a.Tool, need(api.ContributionActionMCPTool, "tool")},
+		{"text", a.Text, need(api.ContributionActionComposerPrefill, "text")},
+		{"destination", a.Destination, need(api.ContributionActionNavigate, "destination")},
+		{"url", a.URL, need(api.ContributionActionExternalLink, "url")},
+		{"handler", a.Handler, a.Kind == api.ContributionActionNativeUI},
 	}
 	for _, rule := range rules {
 		has := strings.TrimSpace(rule.value) != ""
@@ -335,12 +336,12 @@ func validateAction(a Action, stock bool) error {
 			return fmt.Errorf("action %s does not take %s", a.Kind, rule.name)
 		}
 	}
-	if a.Kind == ActionNavigate {
+	if a.Kind == api.ContributionActionNavigate {
 		if err := validateDestination(a.Destination); err != nil {
 			return err
 		}
 	}
-	if a.Kind == ActionExternalLink {
+	if a.Kind == api.ContributionActionExternalLink {
 		parsed, err := url.Parse(a.URL)
 		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
 			return fmt.Errorf("external_link url must be absolute https")

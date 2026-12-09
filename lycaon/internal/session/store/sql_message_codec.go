@@ -106,34 +106,58 @@ func insertMessage(ctx context.Context, q *db.Queries, sessionID string, msg api
 }
 
 // messageJSONColumn declares one JSON column of the messages table and the
-// message field it stores.
+// message field it stores. An updatable column is rewritten when a message is
+// replaced; the others keep what the message was created with.
 type messageJSONColumn struct {
-	name  string
-	field func(*api.Message) any
-	cell  func(*db.ListSessionMessagesRow) *sql.NullString
+	name      string
+	field     func(*api.Message) any
+	cell      func(*db.ListSessionMessagesRow) *sql.NullString
+	updatable bool
 }
 
 // messageJSONColumns is the one list of JSON columns the message codec reads
 // and writes; navigation_refs pairs two fields and has its own codec.
 var messageJSONColumns = []messageJSONColumn{
-	{"tool_calls", func(m *api.Message) any { return &m.ToolCalls }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ToolCallsJson }},
-	{"host_secret_redaction", func(m *api.Message) any { return &m.HostSecretRedaction }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.HostSecretRedactionJson }},
-	{"content_parts", func(m *api.Message) any { return &m.ContentParts }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ContentPartsJson }},
-	{"tool_result", func(m *api.Message) any { return &m.ToolResult }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ToolResultJson }},
-	{"worker_summary", func(m *api.Message) any { return &m.WorkerSummary }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.WorkerSummaryJson }},
-	{"grounding", func(m *api.Message) any { return &m.Grounding }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.GroundingJson }},
-	{"compacted_chunk", func(m *api.Message) any { return &m.CompactedChunk }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.CompactedChunkJson }},
-	{"workflow_boundary", func(m *api.Message) any { return &m.WorkflowBoundary }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.WorkflowBoundaryJson }},
-	{"progress_complete", func(m *api.Message) any { return &m.ProgressComplete }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ProgressCompleteJson }},
-	{"progress_update", func(m *api.Message) any { return &m.ProgressUpdate }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ProgressUpdateJson }},
-	{"workflow_feedback", func(m *api.Message) any { return &m.WorkflowFeedback }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.WorkflowFeedbackJson }},
-	{"workflow_explain", func(m *api.Message) any { return &m.WorkflowExplain }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.WorkflowExplainJson }},
-	{"index_warming", func(m *api.Message) any { return &m.IndexWarming }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.IndexWarmingJson }},
-	{"completion_report", func(m *api.Message) any { return &m.CompletionReport }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.CompletionReportJson }},
-	{"blueprint", func(m *api.Message) any { return &m.Blueprint }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.BlueprintJson }},
-	{"artifact_ids", func(m *api.Message) any { return &m.ArtifactIDs }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ArtifactIdsJson }},
-	{"evidence_handles", func(m *api.Message) any { return &m.EvidenceHandles }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.EvidenceHandlesJson }},
-	{"reasoning", func(m *api.Message) any { return &m.ModelReasoning }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ReasoningJson }},
+	{"tool_calls", func(m *api.Message) any { return &m.ToolCalls }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ToolCallsJson }, true},
+	{"host_secret_redaction", func(m *api.Message) any { return &m.HostSecretRedaction }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.HostSecretRedactionJson }, true},
+	{"content_parts", func(m *api.Message) any { return &m.ContentParts }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ContentPartsJson }, true},
+	{"tool_result", func(m *api.Message) any { return &m.ToolResult }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ToolResultJson }, true},
+	{"worker_summary", func(m *api.Message) any { return &m.WorkerSummary }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.WorkerSummaryJson }, true},
+	{"grounding", func(m *api.Message) any { return &m.Grounding }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.GroundingJson }, true},
+	{"compacted_chunk", func(m *api.Message) any { return &m.CompactedChunk }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.CompactedChunkJson }, true},
+	{"workflow_boundary", func(m *api.Message) any { return &m.WorkflowBoundary }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.WorkflowBoundaryJson }, false},
+	{"progress_complete", func(m *api.Message) any { return &m.ProgressComplete }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ProgressCompleteJson }, false},
+	{"progress_update", func(m *api.Message) any { return &m.ProgressUpdate }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ProgressUpdateJson }, false},
+	{"workflow_feedback", func(m *api.Message) any { return &m.WorkflowFeedback }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.WorkflowFeedbackJson }, true},
+	{"workflow_explain", func(m *api.Message) any { return &m.WorkflowExplain }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.WorkflowExplainJson }, false},
+	{"index_warming", func(m *api.Message) any { return &m.IndexWarming }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.IndexWarmingJson }, false},
+	{"completion_report", func(m *api.Message) any { return &m.CompletionReport }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.CompletionReportJson }, true},
+	{"blueprint", func(m *api.Message) any { return &m.Blueprint }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.BlueprintJson }, true},
+	{"artifact_ids", func(m *api.Message) any { return &m.ArtifactIDs }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ArtifactIdsJson }, true},
+	{"evidence_handles", func(m *api.Message) any { return &m.EvidenceHandles }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.EvidenceHandlesJson }, true},
+	{"reasoning", func(m *api.Message) any { return &m.ModelReasoning }, func(r *db.ListSessionMessagesRow) *sql.NullString { return &r.ReasoningJson }, true},
+}
+
+// updateMessageColumnsSQL rewrites the updatable JSON columns of one message.
+var updateMessageColumnsSQL = func() string {
+	var sets []string
+	for _, column := range messageJSONColumns {
+		if column.updatable {
+			sets = append(sets, column.name+"_json = ?")
+		}
+	}
+	return "UPDATE messages SET " + strings.Join(sets, ", ") + " WHERE session_id = ? AND id = ?"
+}()
+
+func updateMessageJSONColumns(ctx context.Context, tx *sql.Tx, sessionID, messageID string, encoded db.ListSessionMessagesRow) error {
+	var args []any
+	for _, column := range messageJSONColumns {
+		if column.updatable {
+			args = append(args, *column.cell(&encoded))
+		}
+	}
+	_, err := tx.ExecContext(ctx, updateMessageColumnsSQL, append(args, sessionID, messageID)...)
+	return err
 }
 
 // encodeMessageJSONFields encodes every declared JSON column into the row shape.

@@ -7,12 +7,12 @@ import "slices"
 // entry, and every per-kind rule reads its entry.
 type actionKindSpec struct {
 	Policy     ProviderPolicy
-	Executor   Executor
-	Invocation InvocationScope
+	Executor   api.ContributionExecutor
+	Invocation api.ContributionInvocationScope
 	// DefaultResult is the sink when a command declares none; Results lists
 	// the treatments a command may declare.
-	DefaultResult ResultTreatment
-	Results       []ResultTreatment
+	DefaultResult api.ContributionResultTreatment
+	Results       []api.ContributionResultTreatment
 	Icon          string
 	// ConsumesInput admits input fields and an interaction.
 	ConsumesInput bool
@@ -20,44 +20,44 @@ type actionKindSpec struct {
 	ProducesOutput bool
 }
 
-var actionKindSpecs = map[ActionKind]actionKindSpec{
+var actionKindSpecs = map[api.ContributionActionKind]actionKindSpec{
 	ActionEditorAction: {
-		Policy: PolicyTrustedPack, Executor: ExecutorHost, Invocation: InvocationSession,
-		DefaultResult: ResultReceipt, Results: []ResultTreatment{ResultReceipt}, Icon: "edit", ConsumesInput: true,
+		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationSession,
+		DefaultResult: api.ContributionResultReceipt, Results: []api.ContributionResultTreatment{api.ContributionResultReceipt}, Icon: "edit", ConsumesInput: true,
 	},
 	ActionWorkflowStart: {
-		Policy: PolicyTrustedPack, Executor: ExecutorHost, Invocation: InvocationSession,
-		DefaultResult: ResultReceipt, Results: []ResultTreatment{ResultReceipt}, Icon: "route",
+		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationSession,
+		DefaultResult: api.ContributionResultReceipt, Results: []api.ContributionResultTreatment{api.ContributionResultReceipt}, Icon: "route",
 	},
 	ActionMCPTool: {
-		Policy: PolicyTrustedPack, Executor: ExecutorHost, Invocation: InvocationSession,
-		DefaultResult: ResultOutput, Results: []ResultTreatment{ResultOutput, ResultDiscard}, Icon: "tool",
+		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationSession,
+		DefaultResult: api.ContributionResultOutput, Results: []api.ContributionResultTreatment{api.ContributionResultOutput, api.ContributionResultDiscard}, Icon: "tool",
 		ConsumesInput: true, ProducesOutput: true,
 	},
 	ActionComposerPrefill: {
-		Policy: PolicyTrustedPack, Executor: ExecutorHost, Invocation: InvocationProject,
-		DefaultResult: ResultEffect, Results: []ResultTreatment{ResultEffect}, Icon: "edit",
+		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationProject,
+		DefaultResult: api.ContributionResultEffect, Results: []api.ContributionResultTreatment{api.ContributionResultEffect}, Icon: "edit",
 	},
 	ActionNavigate: {
-		Policy: PolicyTrustedPack, Executor: ExecutorHost, Invocation: InvocationProject,
-		DefaultResult: ResultEffect, Results: []ResultTreatment{ResultEffect}, Icon: "launcher",
+		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationProject,
+		DefaultResult: api.ContributionResultEffect, Results: []api.ContributionResultTreatment{api.ContributionResultEffect}, Icon: "launcher",
 	},
 	ActionExternalLink: {
-		Policy: PolicyTrustedPack, Executor: ExecutorHost, Invocation: InvocationProject,
-		DefaultResult: ResultEffect, Results: []ResultTreatment{ResultEffect}, Icon: "link",
+		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationProject,
+		DefaultResult: api.ContributionResultEffect, Results: []api.ContributionResultTreatment{api.ContributionResultEffect}, Icon: "link",
 	},
 	ActionNativeUI: {
-		Policy: PolicyStockOnly, Executor: ExecutorDen, Invocation: InvocationDen,
-		DefaultResult: ResultEffect, Results: []ResultTreatment{ResultEffect}, Icon: "play",
+		Policy: PolicyStockOnly, Executor: api.ContributionExecutorDen, Invocation: api.ContributionInvocationDen,
+		DefaultResult: api.ContributionResultEffect, Results: []api.ContributionResultTreatment{api.ContributionResultEffect}, Icon: "play",
 	},
 	ActionOperation: {
-		Policy: PolicyTrustedPack, Executor: ExecutorHost, Invocation: InvocationSession,
-		DefaultResult: ResultEffect, Icon: "play", ConsumesInput: true, ProducesOutput: true,
+		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationSession,
+		DefaultResult: api.ContributionResultEffect, Icon: "play", ConsumesInput: true, ProducesOutput: true,
 	},
 }
 
 // admitsResult reports whether a command of kind may declare result.
 // An undeclared result always takes the kind's default.
-func (s actionKindSpec) admitsResult(result ResultTreatment) bool {
+func (s actionKindSpec) admitsResult(result api.ContributionResultTreatment) bool {
 	return result == "" || slices.Contains(s.Results, result)
 }

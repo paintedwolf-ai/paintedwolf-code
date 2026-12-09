@@ -167,6 +167,9 @@ components:
       - message
       additionalProperties: false
       properties:
+        path:
+          type: string
+          description: Catalog file the diagnostic is about; `field` is relative to it. Absent for a request body.
         field:
           type: string
         code:

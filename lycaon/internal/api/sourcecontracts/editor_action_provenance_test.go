@@ -31,7 +31,7 @@ func TestEditorActionsPreserveInstructionAndUntrustedSource(t *testing.T) {
 	checked := 0
 	for _, command := range frame.View.Contributions.Commands() {
 		resolved, ok := frame.View.Contributions.ResolveCommand(command)
-		if !ok || resolved.Action.Kind != contribution.ActionEditorAction {
+		if !ok || resolved.Action.Kind != api.ContributionActionEditorAction {
 			continue
 		}
 		checked++

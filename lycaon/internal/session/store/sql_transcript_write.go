@@ -260,27 +260,14 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 		Origin:                  string(msg.Origin),
 		Authority:               string(msg.Authority),
 		TrustTier:               string(msg.TrustTier),
-		ContentPartsJson:        encoded.ContentPartsJson,
-		HostSecretRedactionJson: encoded.HostSecretRedactionJson,
 		Kind:                    string(msg.Kind),
 		HostSignalID:            msg.HostSignalID,
-		ToolCallsJson:           encoded.ToolCallsJson,
-		ToolResultJson:          encoded.ToolResultJson,
-		WorkerSummaryJson:       encoded.WorkerSummaryJson,
-		GroundingJson:           encoded.GroundingJson,
 		NavigationRefsJson:      encoded.NavigationRefsJson,
-		CompactedChunkJson:      encoded.CompactedChunkJson,
-		WorkflowFeedbackJson:    encoded.WorkflowFeedbackJson,
-		BlueprintJson:           encoded.BlueprintJson,
-		CompletionReportJson:    encoded.CompletionReportJson,
-		ArtifactIdsJson:         encoded.ArtifactIdsJson,
-		EvidenceHandlesJson:     encoded.EvidenceHandlesJson,
 		CompactionCheckpoint:    int64(boolToInt(msg.CompactionCheckpoint)),
 		Visibility:              messageVisibilityColumn(msg.Visibility),
 		DraftVersionCount:       int64(msg.DraftVersionCount),
 		DraftStatus:             string(msg.DraftStatus),
 		Seq:                     seq,
-		ReasoningJson:           encoded.ReasoningJson,
 		SessionID:               sessionID,
 		ID:                      messageID,
 	})
@@ -289,6 +276,9 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}
 	if n == 0 {
 		return api.Message{}, fmt.Errorf("%w: %s", ErrMessageNotFound, messageID)
+	}
+	if err := updateMessageJSONColumns(ctx, tx, sessionID, messageID, encoded); err != nil {
+		return api.Message{}, err
 	}
 	msg.ID = messageID
 	oldSpillRefs, err := replaceMessageSpillRefs(ctx, qtx, projectID, msg)
