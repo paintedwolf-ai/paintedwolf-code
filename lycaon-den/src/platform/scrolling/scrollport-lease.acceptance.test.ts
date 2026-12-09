@@ -239,6 +239,39 @@ describe("ScrollportMotion range leases and height-transient invariance (I3, I7)
       }
     });
 
+    it.each([
+      ["absolute", (motion: ReturnType<typeof createScrollportFixture>["motion"]) => motion.commit(1539, "content_shift")],
+      ["relative", (motion: ReturnType<typeof createScrollportFixture>["motion"]) => motion.commitShift(-11, 1550, "content_shift")],
+    ])("pending_correction: a lower %s correction keeps its offset when its write's reflow lands the contraction", (_, lower) => {
+      stubAnimationFrames();
+      const fixture = createScrollportFixture({
+        clientHeight: 600,
+        initialScrollHeight: 2000,
+        initialScrollTop: 1300,
+      });
+      document.body.append(fixture.host);
+      // Rows above the anchor measured 11 px shorter; layout applies that during the write's reflow.
+      let contraction: number | undefined;
+      Object.defineProperty(fixture.viewport, "offsetHeight", {
+        configurable: true,
+        get: () => {
+          if (contraction !== undefined) fixture.setNaturalScrollHeight(contraction, { notify: false });
+          contraction = undefined;
+          return 600;
+        },
+      });
+
+      fixture.motion.commit(1550, "content_shift");
+      expect(fixture.viewport.scrollTop).toBe(1550);
+
+      contraction = 1989;
+      lower(fixture.motion);
+      expect(fixture.viewport.scrollTop).toBe(1539);
+      expect(fixture.viewport.scrollHeight - 600).toBe(1539);
+      unbindScrollportMotion(fixture.host);
+      fixture.host.remove();
+    });
+
     it("pending_correction: direct commitShift/commit past the tail releases when layout catches up or settles to the tail if it never does", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
       const frames = stubAnimationFrames();
