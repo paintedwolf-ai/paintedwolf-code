@@ -8,6 +8,9 @@ import sys
 import unittest
 from unittest.mock import patch
 
+if os.name != "nt":
+    import fcntl
+
 import verification_batch as batch
 import verification_cancel as cancel
 import verification_lifecycle.custody as custody
@@ -87,6 +90,18 @@ class CaptureBoundaryTests(TerminalFixture):
         self.assertEqual(json.loads((directory / "sealed.json").read_text())["status"], "passed")
         self.assertEqual(json.loads((directory / "failed.json").read_text())["status"], "failed")
         self.assertEqual(json.loads((directory / "cancelled.json").read_text())["status"], "cancelled")
+
+    def test_inherited_custody_keeps_only_named_descriptors_the_process_holds(self):
+        held = self.capability("lease")
+        # A number above every descriptor this process opens, so nothing reuses it once closed.
+        closed = fcntl.fcntl(held.file.fileno(), fcntl.F_DUPFD, 400)
+        os.close(closed)
+        environment = {"PW_TEST_EXECUTION_FD": str(held.file.fileno()), "PW_TEST_RESOURCE_FD": str(closed),
+                       "PW_SOURCE_SNAPSHOT_COMMIT": "c" * 40}
+        custody = batch.inherited_custody(environment)
+        self.assertIn(held.file.fileno(), custody)
+        self.assertNotIn(closed, custody)
+        self.assertEqual(batch.child_options(custody), {"start_new_session": True, "pass_fds": custody})
 
     def test_executor_failure_can_complete_but_stage_children_do_not_inherit_the_witness(self):
         witness = Witness()
