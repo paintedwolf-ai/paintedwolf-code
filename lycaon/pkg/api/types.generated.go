@@ -3423,9 +3423,9 @@ type ExtensionPackSummary struct {
 	// SHA-256 package tree integrity from the scope lock
 	Integrity string `json:"integrity,omitempty"`
 	// Host API constraint declared by the package
-	ExtensionAPI      string `json:"extension_api"`
-	InstallationState string `json:"installation_state"`
-	InstallationScope string `json:"installation_scope"`
+	ExtensionAPI      string                     `json:"extension_api"`
+	InstallationState string                     `json:"installation_state"`
+	InstallationScope ExtensionInstallationScope `json:"installation_scope"`
 	// Direct dependency package ids mapped to requested SemVer constraints
 	Dependencies  map[string]string      `json:"dependencies"`
 	DependencyOf  []string               `json:"dependency_of,omitempty"`

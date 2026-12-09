@@ -60,14 +60,6 @@ func WorkerResultStatusReactable(status string) bool {
 	return status == "" || WorkerSummaryStatus(status).IsReactable()
 }
 
-// ExecutionTarget routes worker jobs to local or remote executors.
-type ExecutionTarget string
-
-const (
-	ExecutionTargetLocal  ExecutionTarget = "local"
-	ExecutionTargetRunner ExecutionTarget = "runner"
-)
-
 // TaskScopeMode selects read-only or write-overlay worker behavior.
 type TaskScopeMode string
 

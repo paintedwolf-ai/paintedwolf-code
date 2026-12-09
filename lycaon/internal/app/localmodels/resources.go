@@ -26,12 +26,12 @@ func AllocateResources(ram uint64, device inference.DeviceFacts, decision bialy.
 	if device.RecommendedBytes == 0 || device.RecommendedBytes > device.TotalBytes || decision.HostBytes == 0 || decision.DeviceBytes == 0 || decision.MaxRows != 2 {
 		return nil, errors.New("local models: unsupported resource plan")
 	}
-	if decision.WorkspaceBytes > 0 && (device.PhysicalDevice.Kind != "apple_silicon" || decision.WorkspaceBytes >= decision.DeviceBytes) {
+	if decision.WorkspaceBytes > 0 && (!device.PhysicalDevice.Kind.HostMemory() || decision.WorkspaceBytes >= decision.DeviceBytes) {
 		return nil, errors.New("local models: unsupported shared workspace plan")
 	}
 	hostCapacity := ram - max(uint64(2<<30), ram/4)
 	deviceCapacity := device.RecommendedBytes
-	if device.PhysicalDevice.Kind == "apple_silicon" && device.UnifiedMemory {
+	if device.PhysicalDevice.Kind.HostMemory() && device.UnifiedMemory {
 		// Metal's recommendation describes performance, while physical RAM,
 		// the host reserve and live-pressure checks bound actual admission.
 		deviceCapacity = min(device.TotalBytes, hostCapacity)
@@ -53,7 +53,7 @@ func AllocateResources(ram uint64, device inference.DeviceFacts, decision bialy.
 	if _, err := devices.Bind(device.PhysicalDevice); err != nil {
 		return nil, err
 	}
-	if device.PhysicalDevice.Kind == "apple_silicon" && !device.UnifiedMemory {
+	if device.PhysicalDevice.Kind.HostMemory() && !device.UnifiedMemory {
 		return nil, errors.New("local models: Apple silicon requires unified memory accounting")
 	}
 	generationHost, _ := inference.NewMemoryBudget(hostCapacity - decisionHost)

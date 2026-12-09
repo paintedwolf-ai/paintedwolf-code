@@ -10796,7 +10796,10 @@ export interface components {
             hint_code?: string;
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
         };
-        /** @enum {string} */
+        /**
+         * @description Where a worker job runs.
+         * @enum {string}
+         */
         ExecutionTarget: "local" | "runner";
         /** @enum {string} */
         SpawnReason: "initial" | "retry" | "human_request" | "closeout";
@@ -17901,6 +17904,11 @@ export interface components {
             provider: string;
             results: components["schemas"]["ContributionSearchResult"][];
         };
+        /**
+         * @description How an installed extension pack came to be present.
+         * @enum {string}
+         */
+        ExtensionInstallationScope: "stock" | "device" | "transitive";
         /** @enum {string} */
         ExtensionPackKind: "stock" | "git" | "path";
         /** @enum {string} */
@@ -17920,8 +17928,7 @@ export interface components {
             extension_api: string;
             /** @enum {string} */
             installation_state: "stock" | "release" | "pinned" | "development";
-            /** @enum {string} */
-            installation_scope: "stock" | "device" | "transitive";
+            installation_scope: components["schemas"]["ExtensionInstallationScope"];
             /** @description Direct dependency package ids mapped to requested SemVer constraints */
             dependencies: {
                 [key: string]: string;
@@ -34679,6 +34686,7 @@ export type ContributionChoiceResponse = components["schemas"]["ContributionChoi
 export type ContributionSearchRequest = components["schemas"]["ContributionSearchRequest"];
 export type ContributionSearchResult = components["schemas"]["ContributionSearchResult"];
 export type ContributionSearchResponse = components["schemas"]["ContributionSearchResponse"];
+export type ExtensionInstallationScope = components["schemas"]["ExtensionInstallationScope"];
 export type ExtensionPackKind = components["schemas"]["ExtensionPackKind"];
 export type ExtensionBlockedReason = components["schemas"]["ExtensionBlockedReason"];
 export type ExtensionPackSummary = components["schemas"]["ExtensionPackSummary"];

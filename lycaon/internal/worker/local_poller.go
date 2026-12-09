@@ -411,11 +411,11 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 	if cause := context.Cause(execCtx); errors.Is(cause, ErrClaimLost) || errors.Is(cause, context.Canceled) || errors.Is(cause, lifecycle.ErrStopping) {
 		err = cause
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, lifecycle.ErrStopping) || (err == nil && result.Status == "canceled") || p.isCancellationRequested(parentCtx, task) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, lifecycle.ErrStopping) || (err == nil && result.Status == string(api.WorkerStatusCanceled)) || p.isCancellationRequested(parentCtx, task) {
 		settleCtx, cancel := terminalOutcomeContext(parentCtx)
 		defer cancel()
 		var report *api.WorkerResult
-		if err == nil && result.Status == "canceled" {
+		if err == nil && result.Status == string(api.WorkerStatusCanceled) {
 			report = &result
 		}
 		p.settleCancellation(settleCtx, task, report)
@@ -436,7 +436,7 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		}
 		return
 	}
-	if strings.TrimSpace(result.Status) == "waiting" {
+	if strings.TrimSpace(result.Status) == string(api.WorkerStatusWaiting) {
 		if won, parkErr := p.Queue.Park(parentCtx, task); parkErr != nil || !won {
 			if errors.Is(parkErr, lifecycle.ErrStopping) || p.isCancellationRequested(parentCtx, task) {
 				settleCtx, cancel := terminalOutcomeContext(parentCtx)

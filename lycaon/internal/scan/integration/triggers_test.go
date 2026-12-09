@@ -87,7 +87,7 @@ func TestPrepareOverlayPromotionFullRootKeepsExactAttribution(t *testing.T) {
 	dir := testProjectDir(t)
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
 	gates := scancfg.DefaultGatesConfig()
-	gates.Gates.LandedChange.Scope = scancfg.LandedChangeScopeFullRoot
+	gates.Gates.LandedChange.Scope = api.LandedChangeScopeFullRoot
 
 	plan, err := (&scan.TriggerService{Registry: sastRegistry("sast-one"), Gates: gates}).PrepareOverlayPromotion(
 		context.Background(), promotionTask(dir, "dep-full"), []string{"main.go"}, nil,

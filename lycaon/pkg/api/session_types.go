@@ -663,11 +663,27 @@ const (
 	FailureClassHostFault = "host_fault"
 )
 
+// failureClassCallerFault declares, for each failure class, whether the
+// outcome describes something the caller did. Only caller faults belong in
+// repetition accounting.
+var failureClassCallerFault = map[string]bool{
+	FailureClassOwnerError:             false,
+	FailureClassHostRejection:          true,
+	FailureClassPolicyRejection:        true,
+	FailureClassContentPolicyRejection: true,
+	FailureClassIsolationRejection:     true,
+	FailureClassHostFault:              false,
+}
+
 // CallerFault reports whether this outcome describes something the caller did.
-// Only these belong in repetition accounting. An outcome with no failure
-// recorded is a plain rejection and counts.
+// An outcome with no failure recorded is a plain rejection and counts; so does
+// a class nothing declares, since repetition accounting must not miss it.
 func (f *InvocationFailure) CallerFault() bool {
-	return f == nil || (f.Class != FailureClassOwnerError && f.Class != FailureClassHostFault)
+	if f == nil {
+		return true
+	}
+	fault, declared := failureClassCallerFault[f.Class]
+	return fault || !declared
 }
 
 // SourceVerdict enumerates the terminal readings of a source run.

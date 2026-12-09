@@ -26704,8 +26704,7 @@ components:
         - strict
     LandedChangeScope:
       type: string
-      description: |
-        Landed-change scan width. path_scoped scans the changed paths; full_root scans the project root.
+      description: Landed-change scan width. path_scoped scans the changed paths; full_root scans the project root.
       enum:
         - path_scoped
         - full_root
@@ -28190,6 +28189,7 @@ components:
           $ref: '#/components/schemas/WorkerPolicyFeedback'
     ExecutionTarget:
       type: string
+      description: Where a worker job runs.
       enum:
         - local
         - runner
@@ -45071,6 +45071,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ContributionSearchResult'
+    ExtensionInstallationScope:
+      type: string
+      description: How an installed extension pack came to be present.
+      enum:
+        - stock
+        - device
+        - transitive
     ExtensionPackKind:
       type: string
       enum:
@@ -45134,11 +45141,7 @@ components:
             - pinned
             - development
         installation_scope:
-          type: string
-          enum:
-            - stock
-            - device
-            - transitive
+          $ref: '#/components/schemas/ExtensionInstallationScope'
         dependencies:
           type: object
           additionalProperties:

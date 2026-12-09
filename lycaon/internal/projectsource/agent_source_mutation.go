@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"io"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -56,10 +57,11 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 	if s == nil || s.Journal.db == nil || s.recorder == nil || effect.Record.ProjectID == "" {
 		return nil, fmt.Errorf("durable source mutation service required")
 	}
-	kind := string(effect.Record.Op)
-	if kind != "create" && kind != "write" && kind != "rename" && kind != "delete" {
-		return nil, fmt.Errorf("unsupported native source effect %q", kind)
+	if !slices.Contains(api.AllSourceChangeOpValues(), effect.Record.Op) {
+		return nil, fmt.Errorf("unsupported native source effect %q", effect.Record.Op)
 	}
+	// Each source change op names the plan kind that records it.
+	kind := sourcePlanKind(effect.Record.Op)
 	effect.Record.BeforeSize = max(effect.Record.BeforeSize, int64(len(effect.Record.Before)))
 	effect.Record.AfterSize = max(effect.Record.AfterSize, int64(len(effect.Record.After)))
 	if len(effect.Record.Before) > sourceblob.MaxRevisionContentBytes {

@@ -78,8 +78,7 @@ components:
           type: string
           enum: [stock, release, pinned, development]
         installation_scope:
-          type: string
-          enum: [stock, device, transitive]
+          $ref: extension-installation-scope.generated.yaml#/components/schemas/ExtensionInstallationScope
         dependencies:
           type: object
           additionalProperties:

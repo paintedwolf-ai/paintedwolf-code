@@ -95,7 +95,7 @@ type sourceMutationPlan struct {
 	sourceMutationRecovery
 	sourceMutationAttribution
 	AgentEffect       *sourceeffect.Plan   `json:"agent_effect,omitempty"`
-	Kind              string               `json:"kind"`
+	Kind              sourcePlanKind       `json:"kind"`
 	RootID            string               `json:"root_id"`
 	RootPath          string               `json:"root_path"`
 	Path              string               `json:"path,omitempty"`
@@ -118,7 +118,8 @@ type sourceMutationPlan struct {
 type sourceMutationRow struct {
 	memory                           sourceeffect.Memory
 	freshOperation                   bool
-	ID, ProjectID, Kind, InputDigest string
+	ID, ProjectID, InputDigest       string
+	Kind                             sourcePlanKind
 	Plan                             sourceMutationPlan
 	Status                           SourceMutationStatus
 	Response                         json.RawMessage
