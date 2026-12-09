@@ -3958,13 +3958,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
-        - name: workspace_key
-          in: query
-          required: false
-          description: Worker workspace selector; always refused with 403 source_read_only.
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/SourceReadOnlyWorkspaceKeyQuery'
       requestBody:
         required: true
         content:
@@ -4075,13 +4069,7 @@ paths:
           description: Required true when deleting a non-empty folder
           schema:
             type: boolean
-        - name: workspace_key
-          in: query
-          required: false
-          description: Worker workspace selector; always refused with 403 source_read_only.
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/SourceReadOnlyWorkspaceKeyQuery'
       responses:
         '202':
           description: Accepted durable file operation. Read status using operation_id; disconnecting does not cancel it.
@@ -16282,6 +16270,14 @@ components:
       description: |
         Expected opaque incarnation token for workspace_key. Returns 409
         worker_workspace_replaced if the workspace was replaced.
+    SourceReadOnlyWorkspaceKeyQuery:
+      name: workspace_key
+      in: query
+      required: false
+      schema:
+        type: string
+        format: uuid
+      description: Worker workspace selector; always refused with 403 source_read_only.
     SourceRootIdQuery:
       name: root_id
       in: query

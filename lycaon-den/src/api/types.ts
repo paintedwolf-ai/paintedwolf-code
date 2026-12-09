@@ -19652,6 +19652,8 @@ export interface components {
          *     worker_workspace_replaced if the workspace was replaced.
          */
         SourceExpectedIncarnationQuery: string;
+        /** @description Worker workspace selector; always refused with 403 source_read_only. */
+        SourceReadOnlyWorkspaceKeyQuery: string;
         /** @description Attached root to browse; defaults to the primary root when omitted */
         SourceRootIdQuery: string;
         /** @description Root-relative, slash-separated directory; "." or omitted means the root folder */
@@ -22987,7 +22989,7 @@ export interface operations {
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
                 /** @description Worker workspace selector; always refused with 403 source_read_only. */
-                workspace_key?: string;
+                workspace_key?: components["parameters"]["SourceReadOnlyWorkspaceKeyQuery"];
             };
             header?: never;
             path: {
@@ -23186,7 +23188,7 @@ export interface operations {
                 /** @description Required true when deleting a non-empty folder */
                 recursive?: boolean;
                 /** @description Worker workspace selector; always refused with 403 source_read_only. */
-                workspace_key?: string;
+                workspace_key?: components["parameters"]["SourceReadOnlyWorkspaceKeyQuery"];
             };
             header?: never;
             path: {
