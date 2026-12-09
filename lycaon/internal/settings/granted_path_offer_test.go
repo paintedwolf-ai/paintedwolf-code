@@ -378,6 +378,7 @@ func TestFilesystemLadderCompilesIntoAPlan(t *testing.T) {
 			dayOpt = option
 		case hitl.ApprovalRungChat:
 			chatOpt = option
+		default:
 		}
 	}
 	if dayOpt.ID == "" || chatOpt.ID == "" {

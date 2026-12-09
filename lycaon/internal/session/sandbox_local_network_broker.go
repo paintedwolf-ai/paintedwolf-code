@@ -385,8 +385,8 @@ func (b *LocalNetworkCheckpointBroker) buildPortCard(
 	for _, lp := range subjects {
 		details := lp.TargetDetails()
 		var holderPorts []uint16
-		if lp.Port > 0 {
-			holderPorts = []uint16{uint16(lp.Port)}
+		if port, ok := lp.Number(); ok {
+			holderPorts = []uint16{port}
 		}
 		if part := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, holderPorts, details); part != "" {
 			if _, dup := seenLeads[part]; !dup {

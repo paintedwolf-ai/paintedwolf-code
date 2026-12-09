@@ -11,10 +11,10 @@ import (
 // sourceIndexCoverageObserver publishes each root's coverage change as a
 // source_index event. Coverage is rebuilt on demand, so the event is not durable.
 // The hub refuses catalogs keyed by a folder rather than a project.
-func sourceIndexCoverageObserver(hub events.EventHub) func(sourcecatalog.CoverageChange) {
+func sourceIndexCoverageObserver(ctx context.Context, hub events.EventHub) func(sourcecatalog.CoverageChange) {
 	return func(change sourcecatalog.CoverageChange) {
 		status := change.Status
-		_ = hub.Publish(context.Background(), api.EventTopicSourceIndex,
+		_ = hub.Publish(ctx, api.EventTopicSourceIndex,
 			events.PublishKey{Project: change.ProjectID},
 			api.SourceIndexCoverageEvent{
 				ProjectID:         change.ProjectID,

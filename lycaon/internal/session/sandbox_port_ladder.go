@@ -29,6 +29,8 @@ func portAuthorityLadder(action hitl.ProposedAction, ports []hitl.LocalPort) []h
 			idChat, idProject := chatSessionID, action.Scope.ProjectID
 			grantChat, grantProject, grantProjectDir := chatSessionID, action.Scope.ProjectID, action.Scope.ProjectDir
 			switch scope {
+			case hitl.ApprovalGrantScopeOnce, hitl.ApprovalGrantScopeChat:
+				// Bound to this chat and project.
 			case hitl.ApprovalGrantScopeProject:
 				idChat, grantChat = "", ""
 			case hitl.ApprovalGrantScopeDevice:

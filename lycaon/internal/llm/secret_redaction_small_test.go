@@ -315,6 +315,7 @@ func messageEnumValues(t *testing.T) map[string][]string {
 				walk(rt.Field(i).Type, open)
 			}
 			delete(open, rt)
+		default:
 		}
 	}
 	walk(reflect.TypeFor[api.Message](), map[reflect.Type]bool{})

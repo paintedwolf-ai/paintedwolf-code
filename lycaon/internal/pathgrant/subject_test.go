@@ -47,6 +47,8 @@ func assertI3(t *testing.T, s pathgrant.Subject) {
 
 // TestSubjectI3Property verifies invariant I3 across every structured input kind,
 // with bundled key-material and credential-store packs loaded.
+//
+//nolint:funlen // One randomized property over every subject input.
 func TestSubjectI3Property(t *testing.T) {
 	floortest.UseBundled(t)
 

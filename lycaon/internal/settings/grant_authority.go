@@ -231,6 +231,8 @@ func (g *RuleApprovalGate) makeGrantOffer(action hitl.ProposedAction, rule Appro
 	}
 	var rung hitl.ApprovalOptionRung
 	switch scope {
+	case hitl.ApprovalGrantScopeOnce:
+		// Single-use permits are minted per call, never offered as a lease.
 	case hitl.ApprovalGrantScopeChat:
 		rung = hitl.ApprovalRungChat
 		grant.Title = hitl.TitleAllowForThisChat
@@ -304,6 +306,8 @@ func (g *RuleApprovalGate) writeRootOffers(action hitl.ProposedAction, rawRoot s
 		}
 		var rung hitl.ApprovalOptionRung
 		switch scope {
+		case hitl.ApprovalGrantScopeOnce:
+			// Single-use permits are minted per call, never offered as a lease.
 		case hitl.ApprovalGrantScopeChat:
 			rung = hitl.ApprovalRungChat
 			grant.Title = hitl.TitleAllowForThisChat
@@ -526,8 +530,8 @@ func (g *RuleApprovalGate) PathGrants(session, project string) []pathgrant.Path 
 				if project != "" && grant.ProjectID == project {
 					out = append(out, *grant.Path)
 				}
-			case hitl.ApprovalGrantScopeChat:
-				// Chat grants are read from the session store.
+			case hitl.ApprovalGrantScopeOnce, hitl.ApprovalGrantScopeChat:
+				// Single-use and chat grants are read from the session store.
 			}
 		}
 	}
@@ -566,6 +570,8 @@ func (g *RuleApprovalGate) PortGrants(session, project string) []hitl.LocalPort 
 				if project != "" && grant.ProjectID == project {
 					out = append(out, *grant.LocalPort)
 				}
+			case hitl.ApprovalGrantScopeOnce, hitl.ApprovalGrantScopeChat:
+				// Single-use and chat grants are read from the session store.
 			}
 		}
 	}

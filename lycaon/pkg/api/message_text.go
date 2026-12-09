@@ -308,6 +308,7 @@ func wholeValues(v reflect.Value) []string {
 				walk(iter.Key())
 				walk(iter.Value())
 			}
+		default:
 		}
 	}
 	walk(v)

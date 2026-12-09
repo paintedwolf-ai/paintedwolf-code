@@ -406,6 +406,8 @@ func generateDeclaredForm(rng *rand.Rand, host string, form int) string {
 // confined_proxy), all declared-destination forms (URL, plain http URL, host,
 // host:port, IP literal), package-execution vs non-package calls, and all
 // posture levels.
+//
+//nolint:funlen // One randomized property comparing pre-run and in-run egress verdicts.
 func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 	seed := int64(20261207)
 	if raw := strings.TrimSpace(os.Getenv("UA06_EGRESS_PARITY_SEED")); raw != "" {
@@ -423,7 +425,7 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 	testutil.FailErr(t, "load shipped detection catalog", err)
 	egressSource := detectionpack.NewEgressSource(detectionpack.NewMatcher(cat))
 
-	var currentPosture gate.Posture = gate.PostureBalanced
+	currentPosture := gate.PostureBalanced
 	denyHosts := map[string]bool{}
 	askHosts := map[string]bool{}
 

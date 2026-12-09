@@ -355,6 +355,8 @@ func (p ApprovalPlan) validateGrantSubject(option ApprovalOption, delta Approval
 		if pred.Category != ApprovalGrantCategoryLocalPort || pred.LocalPort == nil || !pred.LocalPort.Valid() {
 			return fmt.Errorf("grant category %q does not match local_port subject", pred.Category)
 		}
+	default:
+		// validateTypedGrantPredicate already bound the other subjects.
 	}
 	return nil
 }

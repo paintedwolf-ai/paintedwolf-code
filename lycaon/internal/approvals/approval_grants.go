@@ -308,10 +308,9 @@ func pathScopeSummary(canonical string, tree bool) string {
 func populateExecutionCapabilitySubject(row *wire.ApprovalGrant, grant hitl.ApprovalGrant) {
 	capability := strings.TrimSpace(grant.Predicate.Pattern)
 	kind := wire.ApprovalSubjectKindHostExecution
-	label := hitl.HostExecutionTitle
+	var label string
 	switch capability {
 	case "host_execution":
-		kind = wire.ApprovalSubjectKindHostExecution
 		label = hitl.HostExecutionTitle
 	case "process_control":
 		kind = wire.ApprovalSubjectKindProcessControl

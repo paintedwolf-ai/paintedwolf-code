@@ -632,6 +632,8 @@ func TestAbsorbedHostResourceOffersDeviceOnUnobservedChannel(t *testing.T) {
 			sawProject = true
 		case hitl.ApprovalGrantScopeChat:
 			sawTask = true
+		case hitl.ApprovalGrantScopeOnce:
+			t.Fatalf("a lease ladder offered a single-use grant: %+v", offer)
 		}
 	}
 	if !sawTask || !sawDevice || sawProject {

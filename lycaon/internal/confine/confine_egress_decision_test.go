@@ -429,7 +429,7 @@ func TestI11ConfinedProxyPreRunMatchesDecideVerdictEndpointProperty(t *testing.T
 		t.Fatal("shipped detection catalog contained no egress_observed rules")
 	}
 
-	var currentPosture gate.Posture = gate.PostureBalanced
+	currentPosture := gate.PostureBalanced
 	denyHosts := map[string]bool{}
 	askHosts := map[string]bool{}
 	var resolverCalls atomic.Int32

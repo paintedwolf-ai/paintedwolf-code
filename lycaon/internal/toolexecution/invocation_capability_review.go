@@ -267,40 +267,9 @@ func collectPreInvokeApprovals(
 	}
 
 	// 1. File access: write roots, read paths, native control-plane reads.
-	if request != nil && prepTC.Invocation.Contract.Supports(toolcontract.CapabilityWriteRoot) {
-		before := len(out.reviews)
-		for _, root := range request.WriteRoots {
-			if _, err := collect(e.Boundary.preflightWriteRootPath(prepCtx, tool, inspectArgs, &prepTC, root)); err != nil {
-				return out, err
-			}
-		}
-		if len(out.reviews) > before {
-			canonRoots := make([]string, 0, len(request.WriteRoots))
-			for _, root := range request.WriteRoots {
-				if c := pathgrant.Canonical(root); c != "" {
-					canonRoots = append(canonRoots, c)
-				} else {
-					canonRoots = append(canonRoots, root)
-				}
-			}
-			prepCtx = context.WithValue(prepCtx, capabilityReviewRootsKey{}, canonRoots)
-		}
-	}
-	if request != nil && prepTC.Invocation.Contract.Supports(toolcontract.CapabilityReadPath) {
-		for _, path := range request.ReadPaths {
-			if _, err := collect(e.Boundary.authorizeReadPath(prepCtx, tool, inspectArgs, &prepTC, path)); err != nil {
-				return out, err
-			}
-		}
-	}
-	if _, err := collect(e.Boundary.preflightNativeControlPlaneReads(prepCtx, tool, inspectArgs, &prepTC)); err != nil {
+	prepCtx, err = e.Boundary.collectFileAccessReviews(prepCtx, tool, inspectArgs, &prepTC, request, collect)
+	if err != nil {
 		return out, err
-	}
-	if e.Boundary.sessionReadOverlay != nil {
-		prepTC.Files.SessionReadPaths = append([]string(nil), e.Boundary.sessionReadOverlay(prepCtx, prepTC.Identity.SessionID, prepTC.Identity.ParentSessionID)...)
-	}
-	if request != nil && len(request.ReadPaths) > 0 {
-		prepTC.Files.SessionReadPaths = append(prepTC.Files.SessionReadPaths, request.ReadPaths...)
 	}
 
 	// 2. Socket capability.
@@ -500,6 +469,56 @@ func collectPreInvokeApprovals(
 	}
 
 	return out, nil
+}
+
+// collectFileAccessReviews prepares the write-root, read-path and control-plane
+// read reviews. Reviewed write roots are recorded on the returned context so
+// later capabilities see the roots the card will grant.
+func (b *Boundary) collectFileAccessReviews(
+	ctx context.Context,
+	tool string,
+	inspectArgs map[string]any,
+	tc *tools.ToolContext,
+	request *capabilityrequest.CapabilityRequest,
+	collect func(error) (*hitl.PreparedApproval, error),
+) (context.Context, error) {
+	if request != nil && tc.Invocation.Contract.Supports(toolcontract.CapabilityWriteRoot) {
+		reviewed := false
+		for _, root := range request.WriteRoots {
+			review, err := collect(b.preflightWriteRootPath(ctx, tool, inspectArgs, tc, root))
+			if err != nil {
+				return ctx, err
+			}
+			reviewed = reviewed || review != nil
+		}
+		if reviewed {
+			canonRoots := make([]string, 0, len(request.WriteRoots))
+			for _, root := range request.WriteRoots {
+				if c := pathgrant.Canonical(root); c != "" {
+					root = c
+				}
+				canonRoots = append(canonRoots, root)
+			}
+			ctx = context.WithValue(ctx, capabilityReviewRootsKey{}, canonRoots)
+		}
+	}
+	if request != nil && tc.Invocation.Contract.Supports(toolcontract.CapabilityReadPath) {
+		for _, path := range request.ReadPaths {
+			if _, err := collect(b.authorizeReadPath(ctx, tool, inspectArgs, tc, path)); err != nil {
+				return ctx, err
+			}
+		}
+	}
+	if _, err := collect(b.preflightNativeControlPlaneReads(ctx, tool, inspectArgs, tc)); err != nil {
+		return ctx, err
+	}
+	if b.sessionReadOverlay != nil {
+		tc.Files.SessionReadPaths = append([]string(nil), b.sessionReadOverlay(ctx, tc.Identity.SessionID, tc.Identity.ParentSessionID)...)
+	}
+	if request != nil && len(request.ReadPaths) > 0 {
+		tc.Files.SessionReadPaths = append(tc.Files.SessionReadPaths, request.ReadPaths...)
+	}
+	return ctx, nil
 }
 
 func bindPreflightNativeOperation(evalTool, opCommand string, evalTC tools.ToolContext) *toolcontract.BoundOperation {

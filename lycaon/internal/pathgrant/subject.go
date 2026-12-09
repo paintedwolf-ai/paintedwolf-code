@@ -104,6 +104,8 @@ func BuildSubject(req SubjectRequest) (Subject, error) {
 		access = AccessWrite
 	case InputInputRedirect:
 		access = AccessRead
+	case InputFileTool, InputCapabilityRequest, InputBoundaryRefusal:
+		// The request names its access.
 	}
 	if !access.Valid() {
 		return Subject{}, &SubjectError{
@@ -145,6 +147,8 @@ func BuildSubject(req SubjectRequest) (Subject, error) {
 	exact := false
 	classified := confine.ClassifyBlockedWrite(canonical)
 	switch classified.Kind {
+	case confine.WriteSubjectOrdinary:
+		// Ordinary paths may widen to an ancestor.
 	case confine.WriteSubjectKeyMaterial:
 		exact = true
 	case confine.WriteSubjectCredentialStore:

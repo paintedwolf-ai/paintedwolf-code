@@ -126,6 +126,8 @@ func (c *i6Checkpoints) SessionApprovalDenied(_ context.Context, _ string) (bool
 //     no card, and the write actually succeeds inside the live sandbox.
 //   - Approve on a command write card, then run a native write to the same place:
 //     no card, and native resolution succeeds.
+//
+//nolint:funlen // One shared grant followed through native and command cards.
 func TestUA04_I6_NativeAndCommandWriteCardsShareGrants(t *testing.T) {
 	admissiontest.Enable(t)
 
@@ -760,6 +762,8 @@ func TestUA04_I2_NativeGateAndBoundaryVerdictAgreement(t *testing.T) {
 // TestUA04_I4_FloorsHoldAfterPathGrants verifies Invariant I4 through the
 // unified PathGrants(session, project) input path, both against the boundary
 // model/native gate and inside a real confined process.
+//
+//nolint:funlen // One floor table checked after each kind of path grant.
 func TestUA04_I4_FloorsHoldAfterPathGrants(t *testing.T) {
 	f := newUA04Fixture(t)
 

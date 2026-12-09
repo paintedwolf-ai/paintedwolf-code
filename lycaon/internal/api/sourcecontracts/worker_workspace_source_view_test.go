@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -70,6 +71,31 @@ func acquireTreePresentationForTest(t *testing.T, srv *hostapi.Server, projectID
 	})
 	pres := contractfixture.PresentationForTest(t, srv, projectID, viewID, state.IntentRevision)
 	return pres.ID, *pres.View.Tree
+}
+
+// awaitTreeRowForTest reads a fresh presentation each time the view's
+// projection advances, until a row matches. Presentations are created only
+// for new projections, so the wait stays within the host's request limits.
+func awaitTreeRowForTest(t *testing.T, srv *hostapi.Server, projectID, viewID, step string, match func(wire.SourceTreeRow) bool) (string, wire.SourceTreeFrame) {
+	t.Helper()
+	var presID, seen string
+	var frame wire.SourceTreeFrame
+	testutil.WaitFor(t, step, func() bool {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+projectID+"/source/views/"+viewID, nil))
+		var out wire.SourceView
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil || out.Tree == nil || out.Tree.State != "ready" {
+			return false
+		}
+		if presID != "" && out.Tree.ProjectionRevision == seen {
+			return false
+		}
+		seen = out.Tree.ProjectionRevision
+		presID = contractfixture.PresentationForTest(t, srv, projectID, viewID, out.Tree.IntentRevision).ID
+		frame = readTreeFrameForTest(t, srv, projectID, viewID, presID, nil)
+		return slices.ContainsFunc(frame.Rows, match)
+	})
+	return presID, frame
 }
 
 func readTreeFrameForTest(t *testing.T, srv *hostapi.Server, projectID, viewID, presID string, q url.Values) wire.SourceTreeFrame {
@@ -197,17 +223,8 @@ func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndChatSwitch(t *testing.T) 
 			Address: wire.SourceTreeAddress{WorkspaceKey: key1, RootID: key1, Path: "."},
 		},
 	})
-	var expandedPres string
-	var expandedFrame wire.SourceTreeFrame
-	testutil.WaitFor(t, "expanded worker workspace lists worker1.ts", func() bool {
-		expandedPres, _ = acquireTreePresentationForTest(t, srv, p.ID, view.ID)
-		expandedFrame = readTreeFrameForTest(t, srv, p.ID, view.ID, expandedPres, nil)
-		for _, row := range expandedFrame.Rows {
-			if row.Address.WorkspaceKey == key1 && row.Address.RootID == rootID && row.Address.Path == "worker1.ts" {
-				return true
-			}
-		}
-		return false
+	expandedPres, _ := awaitTreeRowForTest(t, srv, p.ID, view.ID, "expanded worker workspace lists worker1.ts", func(row wire.SourceTreeRow) bool {
+		return row.Address.WorkspaceKey == key1 && row.Address.RootID == rootID && row.Address.Path == "worker1.ts"
 	})
 
 	// Locate worker1.ts via encoded anchor carrying workspace_key.
@@ -247,15 +264,8 @@ func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndChatSwitch(t *testing.T) 
 		Origin:        wire.SourceChangeOriginAgent,
 		JobID:         job1,
 	})
-	testutil.WaitFor(t, "worker-kind source event refreshes disclosed workspace", func() bool {
-		pid, _ := acquireTreePresentationForTest(t, srv, p.ID, view.ID)
-		f := readTreeFrameForTest(t, srv, p.ID, view.ID, pid, nil)
-		for _, row := range f.Rows {
-			if row.Address.WorkspaceKey == key1 && row.Address.Path == "live-update.ts" {
-				return true
-			}
-		}
-		return false
+	awaitTreeRowForTest(t, srv, p.ID, view.ID, "worker-kind source event refreshes disclosed workspace", func(row wire.SourceTreeRow) bool {
+		return row.Address.WorkspaceKey == key1 && row.Address.Path == "live-update.ts"
 	})
 
 	// 5. Switch chat to chat2 (equal outside locations = empty, different workers) -> alpha replaced by beta!

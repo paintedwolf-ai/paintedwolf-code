@@ -83,6 +83,8 @@ func fillField(v reflect.Value, text string, open map[reflect.Type]bool) {
 			}
 		}
 		delete(open, t)
+	default:
+		// Channels, functions and other kinds carry no text.
 	}
 }
 
@@ -124,6 +126,7 @@ func FindText(v any, needle string) []string {
 				}
 				walk(iter.Value(), path+"["+key.String()+"]")
 			}
+		default:
 		}
 	}
 	walk(reflect.ValueOf(&v).Elem(), "")

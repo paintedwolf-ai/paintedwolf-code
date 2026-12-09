@@ -3,6 +3,7 @@
 package enginework
 
 import (
+	"math"
 	"runtime/metrics"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
@@ -32,8 +33,8 @@ func Read() wire.EngineWork {
 	metrics.Read(samples)
 	counters := workcount.Snapshot()
 	counters["runtime"] = map[string]int64{
-		"goroutines_created": int64(samples[1].Value.Uint64()),
-		"gc_cycles":          int64(samples[2].Value.Uint64()),
+		"goroutines_created": sampleCount(samples[1]),
+		"gc_cycles":          sampleCount(samples[2]),
 	}
 	counters["store"] = db.ProcessWork().Counters()
 	periods, peaks, statements := workcount.PeriodicGauges()
@@ -42,11 +43,20 @@ func Read() wire.EngineWork {
 		Sequence: sequence,
 		Counters: counters,
 		Gauges: map[string]map[string]int64{
-			"runtime":                      {"goroutines": int64(samples[0].Value.Uint64())},
+			"runtime":                      {"goroutines": sampleCount(samples[0])},
 			"periodic_period_ms":           periods,
 			"periodic_peak_instances":      peaks,
 			"periodic_statements_per_wake": statements,
 			"broker_capacity":              backgroundwork.Process().Capacity(),
 		},
 	}
+}
+
+// sampleCount reads a runtime counter, saturating at the wire's int64 range.
+func sampleCount(sample metrics.Sample) int64 {
+	v := sample.Value.Uint64()
+	if v > math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return int64(v)
 }

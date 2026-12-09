@@ -61,6 +61,8 @@ func revokeGrantHTTP(t *testing.T, h *Handler, id string) wire.ApprovalGrantRevo
 // TestSavedApprovalsI8AcrossKindsAndScopes proves I8 across every grant kind
 // and scope (chat, project, device, plus attached external path grants), and
 // verifies that once grants are never listed.
+//
+//nolint:funlen // One table walk over every saved approval kind and scope.
 func TestSavedApprovalsI8AcrossKindsAndScopes(t *testing.T) {
 	admissiontest.Enable(t)
 	testutil.RequireConfinement(t, confine.Available())

@@ -123,16 +123,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if err != nil {
 		return nil, tc, false, err
 	}
-	if socketPreflight != nil {
-		tc.Socket.SocketGrants = append([]confine.SocketGrant(nil), socketPreflight.SocketGrants...)
-		tc.Socket.DurableSocketGrants = append([]confine.SocketGrant(nil), socketPreflight.DurableSocketGrants...)
-		tc.Socket.AuthorizedSocketDigests = append([]string(nil), socketPreflight.AuthorizedSocketDigests...)
-		tc.Socket.SocketActionDigest = socketPreflight.ActionDigest
-		tc.Socket.SocketCapabilityRuntime = e.Capabilities.socketRuntime
-		tc.Socket.SocketAuthorizationSource = socketPreflight.AuthorizationSource
-		tc.Socket.SocketScopes = append([]string(nil), socketPreflight.SocketScopes...)
-		tc.Socket.SocketGrantStates = append([]string(nil), socketPreflight.SocketGrantStates...)
-	}
+	e.applySocketPreflight(&tc, socketPreflight)
 	tc.Local.AuthzRecorder = e.Approvals.authzRecorder
 	directPreflight, err := e.Capabilities.preflightDirectIPCapability(
 		ctx,
@@ -144,17 +135,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if err != nil {
 		return nil, tc, false, err
 	}
-	if directPreflight != nil {
-		tc.Direct.DirectIPRequested = directPreflight.Requested
-		tc.Direct.DirectIPDeclared = append([]string(nil), directPreflight.Declared...)
-		tc.Direct.DirectIPActionDigest = directPreflight.ActionDigest
-		tc.Direct.DirectIPRequestDigest = directPreflight.RequestDigest
-		tc.Direct.DirectIPConfineDigest = directPreflight.ConfineDigest
-		tc.Direct.DirectIPAuthorized = directPreflight.Authorized
-		tc.Direct.DirectIPCapabilityRuntime = e.Capabilities.directIPRuntime
-		tc.Direct.DirectIPLifecycle = e.Capabilities.directIPLifecycle
-		tc.Direct.DirectIPBackground = capabilityrequest.BoolArg(args, "background")
-	}
+	e.applyDirectIPPreflight(&tc, directPreflight, args)
 	// Live leases first, then combined or single-axis preflight.
 	e.Boundary.applySessionListenGrant(ctx, &tc)
 	e.Boundary.applySessionLoopbackGrant(ctx, &tc)
@@ -162,17 +143,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	if err != nil {
 		return nil, tc, false, err
 	}
-	if listenPreflight != nil && listenPreflight.Authorized {
-		tc.Local.LocalListenGranted = true
-		tc.Local.LocalListenPorts = append([]uint16(nil), listenPreflight.Ports...)
-	}
-	if connectPreflight != nil && connectPreflight.Authorized && connectPreflight.RequiresOwnedListener {
-		tc.Local.OwnedLoopbackPorts = append([]uint16(nil), connectPreflight.Ports...)
-	}
-	if connectPreflight != nil && connectPreflight.Authorized && !connectPreflight.RequiresOwnedListener {
-		tc.Local.LoopbackConnectGranted = true
-		tc.Local.LoopbackConnectPorts = append([]uint16(nil), connectPreflight.Ports...)
-	}
+	applyLocalNetworkPreflight(&tc, listenPreflight, connectPreflight)
 	if err := e.Process.preflightExecutionCapability(ctx, tool, inspectArgs, &tc); err != nil {
 		return nil, tc, false, err
 	}
@@ -264,16 +235,7 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	if err != nil {
 		return ctx, nil, tc, err
 	}
-	if socketPreflight != nil {
-		tc.Socket.SocketGrants = append([]confine.SocketGrant(nil), socketPreflight.SocketGrants...)
-		tc.Socket.DurableSocketGrants = append([]confine.SocketGrant(nil), socketPreflight.DurableSocketGrants...)
-		tc.Socket.AuthorizedSocketDigests = append([]string(nil), socketPreflight.AuthorizedSocketDigests...)
-		tc.Socket.SocketActionDigest = socketPreflight.ActionDigest
-		tc.Socket.SocketCapabilityRuntime = e.Capabilities.socketRuntime
-		tc.Socket.SocketAuthorizationSource = socketPreflight.AuthorizationSource
-		tc.Socket.SocketScopes = append([]string(nil), socketPreflight.SocketScopes...)
-		tc.Socket.SocketGrantStates = append([]string(nil), socketPreflight.SocketGrantStates...)
-	}
+	e.applySocketPreflight(&tc, socketPreflight)
 	tc.Local.AuthzRecorder = e.Approvals.authzRecorder
 	directPreflight, err := e.Capabilities.preflightDirectIPCapability(
 		ctx,
@@ -285,34 +247,14 @@ func (e *Executor) ReviewProgramCallCapabilities(
 	if err != nil {
 		return ctx, nil, tc, err
 	}
-	if directPreflight != nil {
-		tc.Direct.DirectIPRequested = directPreflight.Requested
-		tc.Direct.DirectIPDeclared = append([]string(nil), directPreflight.Declared...)
-		tc.Direct.DirectIPActionDigest = directPreflight.ActionDigest
-		tc.Direct.DirectIPRequestDigest = directPreflight.RequestDigest
-		tc.Direct.DirectIPConfineDigest = directPreflight.ConfineDigest
-		tc.Direct.DirectIPAuthorized = directPreflight.Authorized
-		tc.Direct.DirectIPCapabilityRuntime = e.Capabilities.directIPRuntime
-		tc.Direct.DirectIPLifecycle = e.Capabilities.directIPLifecycle
-		tc.Direct.DirectIPBackground = capabilityrequest.BoolArg(args, "background")
-	}
+	e.applyDirectIPPreflight(&tc, directPreflight, args)
 	e.Boundary.applySessionListenGrant(ctx, &tc)
 	e.Boundary.applySessionLoopbackGrant(ctx, &tc)
 	listenPreflight, connectPreflight, err := e.Capabilities.preflightLocalNetworkCapability(ctx, tool, args, tc)
 	if err != nil {
 		return ctx, nil, tc, err
 	}
-	if listenPreflight != nil && listenPreflight.Authorized {
-		tc.Local.LocalListenGranted = true
-		tc.Local.LocalListenPorts = append([]uint16(nil), listenPreflight.Ports...)
-	}
-	if connectPreflight != nil && connectPreflight.Authorized && connectPreflight.RequiresOwnedListener {
-		tc.Local.OwnedLoopbackPorts = append([]uint16(nil), connectPreflight.Ports...)
-	}
-	if connectPreflight != nil && connectPreflight.Authorized && !connectPreflight.RequiresOwnedListener {
-		tc.Local.LoopbackConnectGranted = true
-		tc.Local.LoopbackConnectPorts = append([]uint16(nil), connectPreflight.Ports...)
-	}
+	applyLocalNetworkPreflight(&tc, listenPreflight, connectPreflight)
 	if err := e.Process.preflightExecutionCapability(ctx, tool, inspectArgs, &tc); err != nil {
 		return ctx, nil, tc, err
 	}
@@ -452,4 +394,52 @@ func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args ma
 		return err
 	}
 	return b.preflightNativeControlPlaneReads(ctx, tool, args, tc)
+}
+
+// applySocketPreflight carries the socket preflight's authority into the call.
+func (e *Executor) applySocketPreflight(tc *tools.ToolContext, preflight *socketCapabilityPreflightResult) {
+	if preflight == nil {
+		return
+	}
+	tc.Socket.SocketGrants = append([]confine.SocketGrant(nil), preflight.SocketGrants...)
+	tc.Socket.DurableSocketGrants = append([]confine.SocketGrant(nil), preflight.DurableSocketGrants...)
+	tc.Socket.AuthorizedSocketDigests = append([]string(nil), preflight.AuthorizedSocketDigests...)
+	tc.Socket.SocketActionDigest = preflight.ActionDigest
+	tc.Socket.SocketCapabilityRuntime = e.Capabilities.socketRuntime
+	tc.Socket.SocketAuthorizationSource = preflight.AuthorizationSource
+	tc.Socket.SocketScopes = append([]string(nil), preflight.SocketScopes...)
+	tc.Socket.SocketGrantStates = append([]string(nil), preflight.SocketGrantStates...)
+}
+
+// applyDirectIPPreflight carries the direct-network preflight into the call.
+func (e *Executor) applyDirectIPPreflight(tc *tools.ToolContext, preflight *directIPCapabilityPreflightResult, args map[string]any) {
+	if preflight == nil {
+		return
+	}
+	tc.Direct.DirectIPRequested = preflight.Requested
+	tc.Direct.DirectIPDeclared = append([]string(nil), preflight.Declared...)
+	tc.Direct.DirectIPActionDigest = preflight.ActionDigest
+	tc.Direct.DirectIPRequestDigest = preflight.RequestDigest
+	tc.Direct.DirectIPConfineDigest = preflight.ConfineDigest
+	tc.Direct.DirectIPAuthorized = preflight.Authorized
+	tc.Direct.DirectIPCapabilityRuntime = e.Capabilities.directIPRuntime
+	tc.Direct.DirectIPLifecycle = e.Capabilities.directIPLifecycle
+	tc.Direct.DirectIPBackground = capabilityrequest.BoolArg(args, "background")
+}
+
+// applyLocalNetworkPreflight carries authorized local ports into the call.
+func applyLocalNetworkPreflight(tc *tools.ToolContext, listen *tools.LocalListenResult, connect *tools.LoopbackConnectResult) {
+	if listen != nil && listen.Authorized {
+		tc.Local.LocalListenGranted = true
+		tc.Local.LocalListenPorts = append([]uint16(nil), listen.Ports...)
+	}
+	if connect == nil || !connect.Authorized {
+		return
+	}
+	if connect.RequiresOwnedListener {
+		tc.Local.OwnedLoopbackPorts = append([]uint16(nil), connect.Ports...)
+		return
+	}
+	tc.Local.LoopbackConnectGranted = true
+	tc.Local.LoopbackConnectPorts = append([]uint16(nil), connect.Ports...)
 }

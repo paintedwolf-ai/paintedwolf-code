@@ -104,29 +104,9 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	if b == nil || b.Checkpoints == nil || b.Runtime == nil {
 		return out, nil
 	}
-	var pathSubject pathgrant.Subject
-	var subErr error
-	switch {
-	case in.Subject != nil:
-		pathSubject = *in.Subject
-	case in.AfterRefusal:
-		pathSubject, subErr = pathgrant.BoundaryRefusalSubject(in.ProposedWriteRoot, pathgrant.AccessWrite, in.CreateDirectory)
-	default:
-		raw := in.ProposedWriteRoot
-		if in.CreateDirectory && !strings.HasSuffix(raw, "/") {
-			raw += "/"
-		}
-		pathSubject, subErr = pathgrant.CapabilityRequestSubject(raw, pathgrant.AccessWrite)
-	}
-	if pathgrant.IsPathTooLong(subErr) {
-		return command.SandboxWriteRootResult{
-			Denied:            true,
-			DenialCause:       isolation.PathDenialPathTooLong,
-			ProposedWriteRoot: in.ProposedWriteRoot,
-		}, nil
-	}
-	if subErr != nil {
-		return out, nil
+	pathSubject, unusable, ok := writeRootAskSubject(in)
+	if !ok {
+		return unusable, nil
 	}
 	proposed := pathSubject.Path
 	if confine.ControlPlaneWriteRootDenied(proposed, in.SessionScratchRoot) {
@@ -169,31 +149,11 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		return out, err
 	}
 	inRoots := confine.PathWithinRoots(proposed, writeRoots)
-	for _, g := range b.gatePathGrants(rootSessionID, in.ProjectID) {
-		if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessWrite) {
-			continue
-		}
-		if subject.Kind != confine.WriteSubjectOrdinary && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
-			continue
-		}
-		return command.SandboxWriteRootResult{
-			Authorized:        true,
-			ProposedWriteRoot: g.Path,
-		}, nil
+	if covering, ok := b.coveringWriteGrant(rootSessionID, in.ProjectID, proposed, subject.Kind, grants); ok {
+		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: covering}, nil
 	}
-	if subject.Kind == confine.WriteSubjectOrdinary {
-		// Ordinary paths can use a covering chat grant.
-		for _, root := range grants {
-			if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}, proposed, pathgrant.AccessWrite) {
-				return command.SandboxWriteRootResult{
-					Authorized:        true,
-					ProposedWriteRoot: root,
-				}, nil
-			}
-		}
-		if inRoots {
-			return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
-		}
+	if subject.Kind == confine.WriteSubjectOrdinary && inRoots {
+		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
 	}
 	var userRule *gate.UserRule
 	var approvalMatches []hitl.ApprovalRuleMatch
@@ -287,6 +247,61 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	}
 
 	return b.raiseWriteRootCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, subject, decision, approvalMatches, creations)
+}
+
+// writeRootAskSubject builds the reviewed subject. ok is false when the
+// request names no usable path; the result then refuses a path past the
+// length limit and otherwise leaves the request unauthorized.
+func writeRootAskSubject(in command.SandboxWriteRootAsk) (pathgrant.Subject, command.SandboxWriteRootResult, bool) {
+	if in.Subject != nil {
+		return *in.Subject, command.SandboxWriteRootResult{}, true
+	}
+	var subject pathgrant.Subject
+	var err error
+	if in.AfterRefusal {
+		subject, err = pathgrant.BoundaryRefusalSubject(in.ProposedWriteRoot, pathgrant.AccessWrite, in.CreateDirectory)
+	} else {
+		raw := in.ProposedWriteRoot
+		if in.CreateDirectory && !strings.HasSuffix(raw, "/") {
+			raw += "/"
+		}
+		subject, err = pathgrant.CapabilityRequestSubject(raw, pathgrant.AccessWrite)
+	}
+	switch {
+	case pathgrant.IsPathTooLong(err):
+		return pathgrant.Subject{}, command.SandboxWriteRootResult{
+			Denied:            true,
+			DenialCause:       isolation.PathDenialPathTooLong,
+			ProposedWriteRoot: in.ProposedWriteRoot,
+		}, false
+	case err != nil:
+		return pathgrant.Subject{}, command.SandboxWriteRootResult{}, false
+	}
+	return subject, command.SandboxWriteRootResult{}, true
+}
+
+// coveringWriteGrant returns the granted path that already covers proposed.
+// A protected subject needs a grant that names protected authority; ordinary
+// paths may also use a covering chat write root.
+func (b *WriteRootCheckpointBroker) coveringWriteGrant(rootSessionID, projectID, proposed string, kind confine.WriteSubjectKind, chatRoots []string) (string, bool) {
+	for _, g := range b.gatePathGrants(rootSessionID, projectID) {
+		if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessWrite) {
+			continue
+		}
+		if kind != confine.WriteSubjectOrdinary && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
+			continue
+		}
+		return g.Path, true
+	}
+	if kind != confine.WriteSubjectOrdinary {
+		return "", false
+	}
+	for _, root := range chatRoots {
+		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}, proposed, pathgrant.AccessWrite) {
+			return root, true
+		}
+	}
+	return "", false
 }
 
 // raiseWriteRootCard builds and awaits a write-root checkpoint.
