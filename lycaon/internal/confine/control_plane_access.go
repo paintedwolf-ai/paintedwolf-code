@@ -258,7 +258,7 @@ func (c *Confinement) bindControlPlaneAccess(command EgressCommand) error {
 
 func (c Confinement) controlPlaneAccessScope() ControlPlaneAccessScope {
 	return ControlPlaneAccessScope{
-		Roots: c.Roots, View: c.View, SessionScratch: c.Workspaces.SessionScratch, SessionOutput: c.sessionOutputRoot,
+		Roots: c.Roots, View: c.View, SessionScratch: c.Workspaces.SessionScratch, SessionOutput: c.Workspaces.SessionOutput,
 	}
 }
 

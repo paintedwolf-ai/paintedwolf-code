@@ -73,7 +73,7 @@ func HostTemporaryLocations() []string {
 
 // A cache grant can overlap shared temp in either direction.
 func (r *FilesystemRules) closeTemporaryCacheOverlap(c Confinement, roots []string) {
-	explicit := resolveEach(slices.Concat(c.Roots, c.GrantedWriteRoots, grantedWriteRoots(c.ProjectID), environmentWriteRoots(), c.privateWorkRoots()))
+	explicit := resolveEach(slices.Concat(c.Roots, c.GrantedWriteRoots, environmentWriteRoots(), c.privateWorkRoots()))
 	for _, location := range HostTemporaryLocations() {
 		if underAny(location, explicit) {
 			continue

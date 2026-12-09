@@ -16,7 +16,7 @@ import (
 
 func TestStateTreeAncestorStillDeniesRelocation(t *testing.T) {
 	self := requireLiveBoundary(t)
-	for _, lane := range []string{"attached", "reviewed", "scratch", "durable"} {
+	for _, lane := range []string{"attached", "reviewed", "scratch"} {
 		t.Run(lane, func(t *testing.T) {
 			base := t.TempDir()
 			parent := filepath.Join(base, "parent")
@@ -31,9 +31,6 @@ func TestStateTreeAncestorStillDeniesRelocation(t *testing.T) {
 				c.GrantedWriteRoots = []string{base}
 			case "scratch":
 				c.Workspaces.SessionScratch = base
-			case "durable":
-				confine.SetGrantedWriteRootsSource(func(string) []string { return []string{base} })
-				t.Cleanup(func() { confine.SetGrantedWriteRootsSource(nil) })
 			}
 			moved := filepath.Join(base, "moved")
 			ordinary := filepath.Join(base, "ordinary")

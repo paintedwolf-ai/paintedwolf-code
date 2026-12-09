@@ -14,40 +14,19 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestGrantedWriteRootsSourceUnionedIntoWriteRoots(t *testing.T) {
-	// A synthetic path outside temp/cache so the union is what puts it in-root.
+func TestGrantedWriteRootsUnionedIntoWriteRoots(t *testing.T) {
+	// A synthetic path outside temp/cache so the explicit grant is what puts it in-root.
 	granted := "/opt/lycaon-test-durable-cache"
-	SetGrantedWriteRootsSource(func(string) []string { return []string{granted} })
-	t.Cleanup(func() { SetGrantedWriteRootsSource(nil) })
-
-	roots, err := WriteRootsForBoundary("", nil, nil, "")
-	testutil.FailErr(t, "admit write roots", err)
-	if !PathWithinRoots(granted, roots) {
-		t.Fatalf("durable write_root grant %q not unioned into write roots: %v", granted, roots)
-	}
-}
-
-func TestGrantedWriteRootsSourceReadLive(t *testing.T) {
-	granted := "/opt/lycaon-test-later-cache"
-	var enabled bool
-	SetGrantedWriteRootsSource(func(string) []string {
-		if enabled {
-			return []string{granted}
-		}
-		return nil
-	})
-	t.Cleanup(func() { SetGrantedWriteRootsSource(nil) })
 
 	roots, err := WriteRootsForBoundary("", nil, nil, "")
 	testutil.FailErr(t, "admit initial roots", err)
 	if PathWithinRoots(granted, roots) {
-		t.Fatal("grant must not be present before it is enabled")
+		t.Fatal("grant must not be present before it is passed")
 	}
-	enabled = true
-	roots, err = WriteRootsForBoundary("", nil, nil, "")
-	testutil.FailErr(t, "admit updated roots", err)
+	roots, err = WriteRootsForBoundary("", nil, []string{granted}, "")
+	testutil.FailErr(t, "admit write roots", err)
 	if !PathWithinRoots(granted, roots) {
-		t.Fatal("grant must be picked up live on the next resolve (Revoke drops it likewise)")
+		t.Fatalf("granted write root %q not unioned into write roots: %v", granted, roots)
 	}
 }
 

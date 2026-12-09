@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -35,24 +34,17 @@ func TestBoundReadRechecksReusableGrantWithoutRevokingCurrentAction(t *testing.T
 			const contents = "independently observed source bytes"
 			testutil.FailErr(t, "seed external source", os.WriteFile(target, []byte(contents), 0o600))
 			granted := true
-			runtime := grantedpath.NewRuntime()
-			runtime.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
-				if !granted || session != "chat" {
-					return nil
-				}
-				return []pathgrant.Path{{Path: pathgrant.Canonical(target), Access: pathgrant.AccessRead, Tree: false}}
-			})
-			t.Cleanup(projectpaths.SetGrantedAccessSource(func(session, project, path string, write bool) (projectpaths.Access, bool) {
-				mode := grantedpath.ModeRead
-				if write {
-					mode = grantedpath.ModeWrite
-				}
-				g, ok := runtime.Covers(session, project, path, mode)
-				return projectpaths.Access{Path: g.Path, Tree: g.Tree}, ok
-			}))
 			tc := tools.ToolContext{
 				Identity: tools.InvocationIdentity{SessionID: "chat"},
 				Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}}, ActiveRootID: "root"},
+				Files: tools.InvocationFiles{
+					PathGrantsSource: func(session, _ string) []pathgrant.Path {
+						if !granted || session != "chat" {
+							return nil
+						}
+						return []pathgrant.Path{{Path: pathgrant.Canonical(target), Access: pathgrant.AccessRead, Tree: false}}
+					},
+				},
 			}
 			if currentAction {
 				tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: pathgrant.Canonical(target), Access: pathgrant.AccessRead}}

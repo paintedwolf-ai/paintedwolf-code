@@ -2,7 +2,6 @@
 package tools
 
 import (
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"sync"
 	"sync/atomic"
 
@@ -24,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -296,12 +296,15 @@ type InvocationFiles struct {
 	// PreparedFileAccess permits staging; FileChangeReview authorizes the mutation.
 	PreparedFileAccess []pathgrant.Path
 	// GrantedWriteRoots holds this invocation’s reviewed write roots.
-	GrantedWriteRoots    []string
-	ProtectedWriteGrants []confine.ProtectedPathGrant
-	PolicyWriteGrants    []confine.ProtectedPathGrant
-	ControlPlanePermits  []*confine.ControlPlanePermit
-	FileChangeReview     FileChangeReviewer
-	contentReviews       *contentReviews
+	GrantedWriteRoots []string
+	// PathGrants holds active session and project path grants from the gate.
+	PathGrants []pathgrant.Path
+	// PathGrantsSource queries live path grants for this invocation's session and project.
+	PathGrantsSource    func(session, project string) []pathgrant.Path `json:"-"`
+	PolicyWriteGrants   []confine.ProtectedPathGrant
+	ControlPlanePermits []*confine.ControlPlanePermit
+	FileChangeReview    FileChangeReviewer
+	contentReviews      *contentReviews
 	// SessionReadPaths are exact protected-read grants.
 	SessionReadPaths []string
 	// ReadRoots are host-selected read-only confinement exceptions.

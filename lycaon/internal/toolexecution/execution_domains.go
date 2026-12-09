@@ -132,7 +132,6 @@ type Boundary struct {
 	Metadata             *Metadata
 	Rejections           *Rejections
 	sessionOverlay       SessionWriteRootOverlay
-	sessionExactWrites   func(context.Context, string, string) []confine.ProtectedPathGrant
 	sessionListenGrant   tools.SessionListenGrant
 	sessionLoopbackGrant tools.SessionLoopbackGrant
 	writeRootPreflight   WriteRootPreflight
@@ -140,6 +139,7 @@ type Boundary struct {
 	packageExecution     *packageexec.Service
 	packageExecutionErr  error
 	sessionReadOverlay   SessionReadPathOverlay
+	pathGrantsSource     PathGrantsSource
 }
 
 // Secrets owns screening, resolution and held-value release.

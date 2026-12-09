@@ -116,23 +116,6 @@ func (r *SandboxPathGrantRuntime) SessionWriteRoots(rootSessionID, projectID str
 	return roots
 }
 
-// SessionExactWriteGrants preserves file scope through boundary preparation.
-func (r *SandboxPathGrantRuntime) SessionExactWriteGrants(rootSessionID, projectID string) []confine.ProtectedPathGrant {
-	grants, access := r.sessionPathGrants(rootSessionID, projectID)
-	if access != pathgrant.AccessWrite {
-		return nil
-	}
-	var exact []confine.ProtectedPathGrant
-	for _, grant := range grants {
-		if grant.Access == access && !grant.Tree && grant.Path != "" {
-			file := confine.NewProtectedPathGrant(grant.Path)
-			file.Subtree = false
-			exact = append(exact, file)
-		}
-	}
-	return exact
-}
-
 func (r *SandboxPathGrantRuntime) sessionPathGrants(rootSessionID, projectID string) ([]pathgrant.Path, pathgrant.Access) {
 	if r == nil {
 		return nil, ""

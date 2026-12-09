@@ -26,11 +26,12 @@ func addControlPlaneReadFloor(rules *FilesystemRules, c Confinement) {
 	}
 	rules.add(fsRule{op: opRead, matches: subpathMatches(denied, FloorReadControlPlane)})
 	allowed := append(workspaceReadAllowBacks(c), resolveEach(c.ReadRoots)...)
+	allowed = append(allowed, ordinaryGrantedReadRoots(c)...)
 	allowed = append(allowed, c.privateWorkRoots()...)
 	addManagedReadRoots(rules, append(subpathMatches(denied, FloorReadControlPlane), readDenyMatches(c)...), allowed)
 	var matches []fsMatch
 	reachable := append([]string(nil), allowed...)
-	for _, g := range excludedWorkspaceGrants(c) {
+	for _, g := range protectedReadGrantsSurvivingControlPlane(c, denied) {
 		reachable = append(reachable, g.ResolvedPath)
 		if g.Subtree {
 			matches = append(matches, fsMatch{subpath: g.ResolvedPath})
@@ -80,6 +81,55 @@ func addManagedReadRoots(rules *FilesystemRules, denied []fsMatch, managed []str
 	rules.add(fsRule{op: opRead, allow: true, matches: subpathMatches(inner, "")})
 }
 
+// ordinaryGrantedReadRoots returns canonical tree read grants that lie outside
+// the control-plane and key-material read floors.
+func ordinaryGrantedReadRoots(c Confinement) []string {
+	if len(c.GrantedPaths.ReadRoots) == 0 {
+		return nil
+	}
+	var out []string
+	for _, p := range resolveEach(c.GrantedPaths.ReadRoots) {
+		if ControlPlaneReadDenied(p) || ClassifyBlockedWrite(p).Kind == WriteSubjectKeyMaterial {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// reopenedOrdinaryReadFiles returns canonical literal read files that reopen
+// beneath configured read denials without lifting protected or control-plane floors.
+func reopenedOrdinaryReadFiles(deny []fsMatch, files []string) []string {
+	if len(files) == 0 || len(deny) == 0 {
+		return nil
+	}
+	var configured, floors []string
+	for _, m := range deny {
+		p := matchPath(m)
+		if p == "" {
+			continue
+		}
+		if m.layer == FloorReadConfigured {
+			configured = append(configured, p)
+		} else {
+			floors = append(floors, p)
+		}
+	}
+	if len(configured) == 0 {
+		return nil
+	}
+	var out []string
+	for _, p := range resolveEach(files) {
+		if ControlPlaneReadDenied(p) || ClassifyBlockedWrite(p).Kind == WriteSubjectKeyMaterial {
+			continue
+		}
+		if underAny(p, configured) && !underAny(p, floors) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func matchPath(m fsMatch) string {
 	if m.literal != "" {
 		return m.literal
@@ -110,18 +160,34 @@ func workspaceReadAllowBacks(c Confinement) []string {
 	return out
 }
 
-// excludedWorkspaceGrants lists approved reads inside an excluded workspace. The
-// control-plane floor would otherwise take them back; everywhere else inside the
-// state tree it still wins over a grant.
-func excludedWorkspaceGrants(c Confinement) []ProtectedPathGrant {
+// protectedReadGrantsSurvivingControlPlane returns approved protected read
+// grants that survive addControlPlaneReadFloor: grants disjoint from the state
+// tree (which addManagedReadRoots would otherwise re-deny beneath wider ordinary
+// read roots like home) and grants inside an excluded workspace allow-back.
+// Grants inside the state tree or spanning over it never override the
+// control-plane floor.
+func protectedReadGrantsSurvivingControlPlane(c Confinement, denied []string) []ProtectedPathGrant {
 	excluded := resolveEach(c.ReadDenyPaths)
 	var out []ProtectedPathGrant
 	for _, g := range c.ProtectedReadGrants {
-		if underSecretReadAllowBack(g.ResolvedPath) && underAny(g.ResolvedPath, excluded) {
-			out = append(out, g)
+		if underAny(g.ResolvedPath, denied) && !(underSecretReadAllowBack(g.ResolvedPath) && underAny(g.ResolvedPath, excluded)) {
+			continue
 		}
+		if g.Subtree && anyStrictlyUnder(denied, g.ResolvedPath) {
+			continue
+		}
+		out = append(out, g)
 	}
 	return out
+}
+
+func anyStrictlyUnder(paths []string, ancestor string) bool {
+	for _, p := range paths {
+		if PathAtOrUnder(p, ancestor) && !PathEqual(p, ancestor) {
+			return true
+		}
+	}
+	return false
 }
 
 // WorkerReadDenyRoots lists the managed workspaces a worker never reads: every
