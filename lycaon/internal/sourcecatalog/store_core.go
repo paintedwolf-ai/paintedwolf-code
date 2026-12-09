@@ -135,13 +135,7 @@ func (s *storeCore) recordChanges(paths []string) {
 	}
 }
 
-// setStatus releases readers after publication.
-func (s *storeCore) setStatus(status TreeStatus) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.setStatusLocked(status)
-}
-
+// setStatusLocked releases readers after publication.
 func (s *storeCore) setStatusLocked(status TreeStatus) {
 	s.status = status
 	s.releaseReadableLocked()
@@ -360,8 +354,9 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 	}
 	core.mu.Unlock()
 	var err error
+	index, indexed := s.(*indexStore)
 	// Index discovery uses shared directory observations, which admit each I/O quantum.
-	if _, indexed := s.(*indexStore); !indexed {
+	if !indexed {
 		var release func()
 		ctx, release, err = admitMetadata(ctx, broker, backgroundwork.Request{Key: s.workKey(), Epoch: epoch.Value, Lane: core.root.Path, Priority: priority, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
 		if err == nil {
@@ -370,6 +365,12 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 	}
 	for {
 		if err == nil {
+			if indexed {
+				core.mu.Lock()
+				start := core.coverageLocked()
+				core.mu.Unlock()
+				index.stores.notifyCoverage(start)
+			}
 			err = s.reconcile(ctx, epoch)
 		}
 		core.mu.Lock()
@@ -379,6 +380,7 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 			epoch = repochange.CurrentEpoch(core.root.Path)
 			continue
 		}
+		failed := err != nil && ctx.Err() == nil
 		if err != nil {
 			core.full = true
 			core.status.Error = err.Error()
@@ -387,6 +389,7 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 			}
 		}
 		core.building = false
+		change := core.coverageLocked()
 		core.releaseReadableLocked()
 		if core.cancel != nil {
 			core.cancel()
@@ -394,6 +397,10 @@ func refreshStore(ctx context.Context, s projectionStore, broker *backgroundwork
 		}
 		close(core.done)
 		core.mu.Unlock()
+		// A canceled pass is drained or suspended, not failed.
+		if failed && indexed {
+			index.stores.notifyCoverage(change)
+		}
 		return
 	}
 }

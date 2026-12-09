@@ -31,6 +31,7 @@ import { createPresentationWaiting } from "../../ui/presentation.ts";
 import { observeWorkspaceInvalidation } from "../../files/source/workspace-invalidation.ts";
 import { workspaceRootCheckout } from "../../files/source/files-checkout-scope.ts";
 import { subscribeSourceInvalidation } from "../../files/source/source-invalidation.ts";
+import { subscribeSourceIndexCoverage } from "../../files/source/source-index-events.ts";
 import { SOURCE_REFRESH_IDLE_MS, SOURCE_REFRESH_MAX_WAIT_MS } from "../../files/source/source-refresh.ts";
 import { createAdaptivePoller } from "../../store/adaptive-poller.ts";
 import { createBoundedDebouncedAsyncScheduler } from "../../store/coalesced-async.ts";
@@ -289,21 +290,28 @@ export function ProjectRootSummary(props: Props) {
   const inventory = createRetainedMemo(() => query.value()?.inventory ?? null);
   const agentContext = createRetainedMemo(() => query.value()?.agentContext ?? null);
   const live = useResidentLive();
-  // Only a fact the host has not settled is polled.
-  const pendingFacts = createMemo<RootFact[]>((previous = []) => {
-    const facts: RootFact[] = [];
-    if (query.value() !== undefined) {
-      if (git()?.statusPending === true) facts.push("git");
-      if (inventory()?.warming === true) facts.push("inventory");
-    }
-    return facts.length === previous.length && facts.every((fact, index) => previous[index] === fact) ? previous : facts;
-  });
+  // Pending Git status settles by polling.
+  const gitPending = createMemo(() => query.value() !== undefined && git()?.statusPending === true);
   const pendingRefresh = createAdaptivePoller(async () => {
-    await refreshFacts(untrack(pendingFacts));
+    await refreshFacts(["git"]);
   }, 250, 2_000);
   onCleanup(pendingRefresh.cancel);
-  createEffect(() => live() && pendingFacts().length > 0, (enabled) => {
+  createEffect(() => live() && gitPending(), (enabled) => {
     pendingRefresh.setEnabled(enabled);
+  });
+  // Index coverage changes arrive as events; a hidden summary re-reads on activation.
+  let inventoryStale = false;
+  const refreshInventory = () => {
+    inventoryStale = false;
+    void refreshFacts(["inventory"]);
+  };
+  onCleanup(subscribeSourceIndexCoverage((event) => {
+    if (event.project_id !== props.projectId || event.root_id !== props.root.id) return;
+    inventoryStale = true;
+    if (untrack(live)) refreshInventory();
+  }));
+  createEffect(live, (active) => {
+    if (active && inventoryStale) refreshInventory();
   });
   // Hidden summaries revalidate on activation.
   const sourceRefresh = createBoundedDebouncedAsyncScheduler(async () => {
@@ -337,7 +345,7 @@ export function ProjectRootSummary(props: Props) {
     const count = inventory()?.count;
     return count == null ? "—" : `${new Intl.NumberFormat().format(count)} indexed`;
   };
-  // Rows keep their identity across index polls so the list does not remount.
+  // Rows keep their identity across index reads so the list does not remount.
   const resources = createMemo<Resource[]>((previous = []) => {
     const next = inventory()?.resources ?? [];
     if (
