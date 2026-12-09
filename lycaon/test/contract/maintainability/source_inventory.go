@@ -57,6 +57,11 @@ func languageOf(relative string) string {
 		return "python"
 	case ".sh", ".bash":
 		return "bash"
+	case ".md":
+		// Only design docs carry a word budget.
+		if strings.HasPrefix(relative, "docs/") {
+			return "markdown"
+		}
 	}
 	if relative == "task" {
 		return "bash"
