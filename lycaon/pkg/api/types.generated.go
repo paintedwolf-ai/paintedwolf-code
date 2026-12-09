@@ -726,9 +726,9 @@ type ApprovalSubject struct {
 
 // ApprovalTarget
 type ApprovalTarget struct {
-	Kind    string         `json:"kind"`
-	Label   string         `json:"label"`
-	Details map[string]any `json:"details,omitempty"`
+	Kind    ApprovalTargetKind `json:"kind"`
+	Label   string             `json:"label"`
+	Details map[string]any     `json:"details,omitempty"`
 }
 
 // ArtifactEvent A durable visual artifact was written or deleted. Clients re-read the artifact list for metadata and reference counts; written events carry content_hash so byte caches only invalidate when stored bytes change.

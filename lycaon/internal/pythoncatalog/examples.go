@@ -19,65 +19,9 @@ type CapabilityExample struct {
 }
 
 // TaskSummaryForDistribution returns a concise task-oriented discovery phrase
-// for a normalized distribution name, or "" if none is registered.
+// for a normalized distribution name, or "" if none is declared.
 func TaskSummaryForDistribution(normalizedName string) string {
-	switch normalizedName {
-	case "pyyaml":
-		return "read and write YAML configs"
-	case "openpyxl":
-		return "read, edit and chart Excel workbooks (.xlsx)"
-	case "pytest":
-		return "run Python tests"
-	case "tomlkit":
-		return "edit TOML files preserving formatting"
-	case "ruamel-yaml":
-		return "round-trip YAML preserving comments and anchors"
-	case "packaging":
-		return "parse PEP 440 versions, specifiers and markers"
-	case "jsonschema":
-		return "validate JSON against Draft 2020-12 schemas"
-	case "asttokens":
-		return "map Python AST nodes to source token ranges"
-	case "jinja2":
-		return "render Jinja2 templates"
-	case "beautifulsoup4":
-		return "parse HTML and query with CSS selectors"
-	case "markdown-it-py":
-		return "parse CommonMark Markdown with token line maps"
-	case "requests":
-		return "send synchronous HTTP requests through the host under the native curl rules"
-	case "pypdf":
-		return "extract text, inspect metadata, merge PDFs and verify written PDFs"
-	case "json5":
-		return "parse JSON5 configs with comments and trailing commas"
-	case "tzdata":
-		return "convert timezones using named IANA zones (zoneinfo)"
-	case "python-dateutil":
-		return "calculate calendar recurrences and reporting periods"
-	case "sympy":
-		return "solve and verify exact symbolic math"
-	case "pillow":
-		return "inspect, resize and convert PNG/JPEG images"
-	case "lxml":
-		return "query XML with XPath and namespaces"
-	case "python-docx":
-		return "read or write a Word document (.docx)"
-	case "python-pptx":
-		return "read and write a slide deck (.pptx)"
-	case "fpdf2":
-		return "lay out simple PDF reports with Unicode text"
-	case "reportlab":
-		return "author coordinate PDFs (Canvas) and flowing multi-page reports (Platypus) with Unicode fonts"
-	case "pygments":
-		return "tokenize source code across languages"
-	case "charset-normalizer":
-		return "detect legacy text encoding candidates"
-	default:
-		if s := taskSummaryForPY11Distribution(normalizedName); s != "" {
-			return s
-		}
-		return taskSummaryForPY12Distribution(normalizedName)
-	}
+	return mustDistributionGuidance().Summaries[normalizedName]
 }
 
 // OnDemandExamples returns the curated on-demand examples for PY10/PY11 capabilities
@@ -204,7 +148,6 @@ func OnDemandExamples() []CapabilityExample {
 	return append(base, py12OnDemandExamples()...)
 }
 
-const managedRequestExample = "The environment holds the reference. Pass it to requests:\n```python\nimport os, requests\nrequests.get(url, auth=(\"admin\", os.environ[\"NAME\"]))\n```\n"
 
 // RenderPackageExamples renders concise on-demand usage examples filtered to
 // capabilities actually installed in manifest. When query is non-empty, only

@@ -7,11 +7,25 @@ import (
 	"strings"
 )
 
+// ImportKind names what an ImportRef declares.
+type ImportKind string
+
+const (
+	// ImportKindPackage is the source's own package clause, not a dependency.
+	ImportKindPackage    ImportKind = "package"
+	ImportKindImport     ImportKind = "import"
+	ImportKindFromImport ImportKind = "from_import"
+	ImportKindLoad       ImportKind = "load"
+)
+
+// Dependency reports whether the ref names a module the source depends on.
+func (k ImportKind) Dependency() bool { return k != ImportKindPackage }
+
 // ImportRef is a compact language-neutral dependency declaration extracted
 // from a syntax tree.
 type ImportRef struct {
 	Lang      string
-	Kind      string
+	Kind      ImportKind
 	Path      string
 	From      string
 	Name      string
@@ -129,7 +143,7 @@ func extractGoImportNode(n *Node, lang *Language, source []byte, refs *[]ImportR
 		if name := firstDescendantText(n, lang, source, "package_identifier", "identifier"); name != "" {
 			*refs = append(*refs, ImportRef{
 				Lang:      lang.Name,
-				Kind:      "package",
+				Kind:      ImportKindPackage,
 				Name:      name,
 				StartByte: n.StartByte(),
 				EndByte:   n.EndByte(),
@@ -152,7 +166,7 @@ func extractGoImportNode(n *Node, lang *Language, source []byte, refs *[]ImportR
 			}
 			ref := ImportRef{
 				Lang:      lang.Name,
-				Kind:      "import",
+				Kind:      ImportKindImport,
 				Path:      path,
 				Name:      lastDottedName(path),
 				Alias:     goImportAlias(spec, pathNode, lang, source),
@@ -194,7 +208,7 @@ func extractGoImportsFromSourceWithReport(lang *Language, source []byte) ImportE
 	if file.Name != nil {
 		refs = append(refs, ImportRef{
 			Lang:      lang.Name,
-			Kind:      "package",
+			Kind:      ImportKindPackage,
 			Name:      file.Name.Name,
 			StartByte: tokenOffset(fset, file.Name.Pos()),
 			EndByte:   tokenOffset(fset, file.Name.End()),
@@ -210,7 +224,7 @@ func extractGoImportsFromSourceWithReport(lang *Language, source []byte) ImportE
 		}
 		ref := ImportRef{
 			Lang:      lang.Name,
-			Kind:      "import",
+			Kind:      ImportKindImport,
 			Path:      path,
 			Name:      lastDottedName(path),
 			StartByte: tokenOffset(fset, spec.Pos()),
@@ -247,7 +261,7 @@ func extractJavaImportNode(n *Node, lang *Language, source []byte, refs *[]Impor
 		if text != "" {
 			*refs = append(*refs, ImportRef{
 				Lang:      lang.Name,
-				Kind:      "package",
+				Kind:      ImportKindPackage,
 				Path:      text,
 				Name:      lastDottedName(text),
 				StartByte: n.StartByte(),
@@ -261,7 +275,7 @@ func extractJavaImportNode(n *Node, lang *Language, source []byte, refs *[]Impor
 		text = strings.TrimSuffix(strings.TrimSpace(text), ";")
 		ref := ImportRef{
 			Lang:      lang.Name,
-			Kind:      "import",
+			Kind:      ImportKindImport,
 			StartByte: n.StartByte(),
 			EndByte:   n.EndByte(),
 		}
@@ -299,7 +313,7 @@ func extractJavaImportsFromSource(lang *Language, source []byte) []ImportRef {
 			if text != "" {
 				refs = append(refs, ImportRef{
 					Lang:      lang.Name,
-					Kind:      "package",
+					Kind:      ImportKindPackage,
 					Path:      text,
 					Name:      lastDottedName(text),
 					StartByte: uint32(start),
@@ -323,7 +337,7 @@ func javaImportRefFromText(lang *Language, text string, startByte, endByte uint3
 	text = strings.TrimSuffix(strings.TrimSpace(text), ";")
 	ref := ImportRef{
 		Lang:      lang.Name,
-		Kind:      "import",
+		Kind:      ImportKindImport,
 		StartByte: startByte,
 		EndByte:   endByte,
 	}
@@ -406,7 +420,7 @@ func extractPythonImportsFromSourceWithReport(lang *Language, source []byte) Imp
 				}
 				refs = append(refs, ImportRef{
 					Lang:      lang.Name,
-					Kind:      "import",
+					Kind:      ImportKindImport,
 					Path:      path,
 					Name:      lastDottedName(path),
 					Alias:     alias,
@@ -440,7 +454,7 @@ func appendPythonFromImportRefs(lang *Language, text string, startByte, endByte 
 		}
 		ref := ImportRef{
 			Lang:      lang.Name,
-			Kind:      "from_import",
+			Kind:      ImportKindFromImport,
 			From:      from,
 			Name:      name,
 			Alias:     alias,
@@ -570,7 +584,7 @@ func appendStarlarkLoadRefs(lang *Language, text string, startByte, endByte uint
 		}
 		*refs = append(*refs, ImportRef{
 			Lang:      lang.Name,
-			Kind:      "load",
+			Kind:      ImportKindLoad,
 			Path:      from + ":" + name,
 			From:      from,
 			Name:      name,

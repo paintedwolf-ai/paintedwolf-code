@@ -247,7 +247,7 @@ func wireSiblingSearchTest(t *testing.T, f *programtest.Fixture, files *credenti
 				if prepErr != nil {
 					return command.NativePrepared{}, prepErr
 				}
-				return command.NativePrepared{Mode: search.EffectMode(prepared.Argv), Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
+				return command.NativePrepared{Mode: prepared.Mode(), Review: prepared.Review, Invoke: prepared.InvokeOwner}, nil
 			}}
 		}
 		return command.ProgramOwners{Natives: natives}, nil

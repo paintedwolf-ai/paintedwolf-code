@@ -194,7 +194,7 @@ func (e *Executor) validateInvocation(
 			return reject
 		}
 		plan, parseErr := commandsurface.ParsePlan(args)
-		if parseErr == nil && hasCommandCaptureFlag(args, "terminal_capture") {
+		if parseErr == nil && tools.CommandArgSet(args, tools.CommandTerminalCapture) {
 			parseErr = validateTerminalCapturePlan(plan)
 		}
 		if reject := toolcommand.ArgvShapeObservation(qualifiedName, parseErr); reject != nil {
@@ -241,24 +241,10 @@ func stampAskModeRejectState(ctx context.Context, tc tools.ToolContext, reject *
 	}
 }
 
-func hasCommandCaptureFlag(args map[string]any, key string) bool {
-	value, exists := args[key]
-	return exists && value != nil && value != false && value != ""
-}
-
 func validateCommandCaptureArgs(args map[string]any) *toolrejection.ToolReject {
-	if hasCommandCaptureFlag(args, "terminal_capture") {
-		for _, key := range []string{"snapshot_capture", "progress_update", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
-			if hasCommandCaptureFlag(args, key) {
-				return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "terminal_capture_incompatible", "field": key})
-			}
-		}
-	}
-	if hasCommandCaptureFlag(args, "snapshot_capture") {
-		for _, key := range []string{"terminal_capture", "progress_update", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
-			if hasCommandCaptureFlag(args, key) {
-				return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "snapshot_capture_incompatible", "field": key})
-			}
+	for _, capture := range []string{tools.CommandTerminalCapture, tools.CommandSnapshotCapture} {
+		if field := tools.CommandCaptureConflict(args, capture); field != "" {
+			return toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": capture + "_incompatible", "field": field})
 		}
 	}
 	return nil

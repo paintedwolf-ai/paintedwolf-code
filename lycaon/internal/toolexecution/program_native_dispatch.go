@@ -191,7 +191,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 	}
 	// The external operation is bound to the command owner. Retain the
 	// entry's validated recipients only when this launch consumes a reference.
-	if bound.Command() == "external" {
+	if toolcontract.IsExternalLaunchForm(bound.Command()) {
 		if _, hasRaw := arguments.values["secret_use"]; hasRaw {
 			secretUse, err := parseSecretUse(facts.Identity, facts.Contract, arguments.values)
 			if err != nil {
@@ -398,18 +398,15 @@ func stageMatchesOperation(bound toolcontract.BoundOperation, argv []string) boo
 // external launch runs the launched program's own argv, so its stage starts
 // with that program rather than the external selector.
 func stageMatchesCommand(command string, commands []toolcontract.CommandSpecification, argv []string) bool {
-	if command == "external" {
+	if toolcontract.IsExternalLaunchForm(command) {
 		return len(argv) > 0 && argv[0] != ""
-	}
-	if nativeCommandPrefix(command, argv) {
-		return true
 	}
 	for _, spec := range commands {
 		if spec.Name != command {
 			continue
 		}
-		for _, alias := range spec.Aliases {
-			if nativeCommandPrefix(alias, argv) {
+		for _, name := range append([]string{spec.Name}, spec.Aliases...) {
+			if nativeCommandPrefix(spec, name, argv) {
 				return true
 			}
 		}
@@ -418,26 +415,15 @@ func stageMatchesCommand(command string, commands []toolcontract.CommandSpecific
 }
 
 // Command prefixes come from the immutable catalog, never parsed command prose.
-// Multi-word git commands admit global flags (-C, -c, --no-pager) before the subcommand.
-func nativeCommandPrefix(command string, argv []string) bool {
+// A subcommand form admits its declared global options before the subcommand.
+func nativeCommandPrefix(spec toolcontract.CommandSpecification, command string, argv []string) bool {
 	parts := strings.Split(command, " ")
 	if len(argv) < len(parts) || len(parts) == 0 || parts[0] == "" || argv[0] != parts[0] {
 		return false
 	}
 	idx := 1
-	if parts[0] == "git" && len(parts) > 1 {
-		for idx < len(argv) {
-			word := argv[idx]
-			switch {
-			case word == "-C" || word == "-c":
-				idx += 2
-				continue
-			case strings.HasPrefix(word, "-C") || strings.HasPrefix(word, "-c") || word == "--no-pager":
-				idx++
-				continue
-			}
-			break
-		}
+	if len(parts) > 1 {
+		idx += spec.GlobalOptionWords(argv[1:])
 	}
 	if len(argv)-idx < len(parts)-1 {
 		return false

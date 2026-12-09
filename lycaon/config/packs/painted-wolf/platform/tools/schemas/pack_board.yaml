@@ -1,4 +1,5 @@
 description: "Inspect the worker roster and project state. Recent and unresolved workers appear first; use cursor for older workers and plan to filter by Blueprint."
+path_arguments: []
 schema:
   type: object
   properties:

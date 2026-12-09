@@ -69,6 +69,9 @@ type Request struct {
 	ProcessControl  bool
 	CredentialStore bool
 	HostExecution   bool
+	// OSCredentialStores are the key-material pack's declared OS credential
+	// stores, passed from boot.
+	OSCredentialStores OSCredentialStores
 	// ProjectID is an opaque write-root routing key.
 	ProjectID string
 	// Roots are attached jail identity (project trees and draft scratch).

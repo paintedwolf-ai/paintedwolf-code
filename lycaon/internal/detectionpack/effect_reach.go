@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/egress"
 )
 
@@ -71,31 +73,38 @@ func resolveCommandEffectReach(tool, cmd string, args map[string]any, projectDir
 	return EffectReachUnproven
 }
 
+// loadExplicitEndpoints reads the bundled action semantics' endpoint
+// declarations. LoadActionSemantics refuses a bundled file that does not
+// parse or declares none at boot; here such a file declares no endpoint, so
+// every action keeps its unproven reach.
+var loadExplicitEndpoints = sync.OnceValue(func() explicitEndpoints {
+	data, err := config.Read(config.DetectionActionSemantics)
+	if err != nil {
+		return explicitEndpoints{}
+	}
+	_, endpoints, err := parseActionSemantics(data, "bundled")
+	if err != nil {
+		return explicitEndpoints{}
+	}
+	return endpoints
+})
+
 // resolveExplicitEndpointReach reads declared endpoint options and environment.
 func resolveExplicitEndpointReach(cmd string, args map[string]any, roots []string) (string, bool) {
-	for _, flag := range []string{"--endpoint-url", "--endpoint", "--base-url"} {
+	declared := loadExplicitEndpoints()
+	for _, flag := range declared.Options {
 		if v := flagValue(cmd, flag); v != "" {
 			return classifyDestination(v, roots), true
 		}
 	}
-	for _, path := range []string{
-		"endpoint_url", "endpoint", "base_url",
-		"config.endpoint_url", "config.endpoint", "config.base_url",
-		"client.endpoint_url", "client.endpoint", "client.base_url",
-	} {
+	for _, path := range declared.ArgumentPaths {
 		if value, ok := lookupArgPath(args, path); ok {
 			if raw, ok := value.(string); ok && strings.TrimSpace(raw) != "" {
 				return classifyDestination(raw, roots), true
 			}
 		}
 	}
-	for _, key := range []string{
-		"AWS_ENDPOINT_URL",
-		"AWS_ENDPOINT_URL_S3",
-		"AWS_ENDPOINT_URL_IAM",
-		"LOCALSTACK_HOSTNAME",
-		"LOCALSTACK_HOST",
-	} {
+	for _, key := range declared.Environment {
 		if v := argEnv(args, key); v != "" {
 			if !strings.Contains(v, "://") {
 				v = "http://" + v

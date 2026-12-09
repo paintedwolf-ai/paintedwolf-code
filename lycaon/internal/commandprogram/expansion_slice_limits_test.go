@@ -40,7 +40,7 @@ func TestSubstringAdmitsSourceDecodingBeforeReturningSmallResult(t *testing.T) {
 	scope := testScope(t, memory, []string{"V=" + strings.Repeat("x", 512)})
 	_, err = expander.ExpandFields(t.Context(), scope, parsedWords(t, `: "${V:1:1}"`)[1])
 	var exhausted *toolcontract.ProgramMemoryLimitError
-	if !errors.As(err, &exhausted) || exhausted.Account != "working" {
+	if !errors.As(err, &exhausted) || exhausted.LimitID != toolcontract.MemoryAccountLimitID(toolcontract.MemoryAccountWorking) {
 		t.Fatalf("substring error=%v, want working memory refusal", err)
 	}
 	if used := memory.InUse(); used.Working != 0 {

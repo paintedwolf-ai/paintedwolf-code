@@ -1,6 +1,12 @@
 version: 1
 
 # Identifies package-manager actions that execute remote code.
+#
+# spec_syntax: how a package operand names its version.
+#   at_suffix      name@version; a leading @ belongs to a scoped name.
+#   double_equals  name==version.
+#   coordinates    group:artifact:version.
+#   name_only      the operand names the package; a version comes from a flag.
 wrappers:
   - executable: env
     mode: command_after_options_and_assignments
@@ -38,10 +44,16 @@ wrappers:
 # `registry` names an entry in package-registries.yaml. download_hosts are
 # general-purpose sites a manager also fetches from; only a recognized package
 # action's boundary allows them.
+# cache_environment maps a manager's cache variables to directories below the
+# OS cache convention; a package execution sets them so its stores land in a
+# default write root rather than inside the tool's home.
 managers:
   - id: npm
     system: NPM
+    spec_syntax: at_suffix
     registry: npm
+    cache_environment:
+      npm_config_cache: npm
     commands:
       - executable: npx
         operation: remote_execute
@@ -77,7 +89,10 @@ managers:
 
   - id: pnpm
     system: NPM
+    spec_syntax: at_suffix
     registry: npm
+    cache_environment:
+      npm_config_store_dir: pnpm/store
     commands:
       - executable: pnpx
         operation: remote_execute
@@ -107,7 +122,10 @@ managers:
 
   - id: yarn
     system: NPM
+    spec_syntax: at_suffix
     registry: npm
+    cache_environment:
+      YARN_CACHE_FOLDER: yarn
     commands:
       - executable: yarn
         verbs: [dlx]
@@ -125,7 +143,10 @@ managers:
 
   - id: bun
     system: NPM
+    spec_syntax: at_suffix
     registry: npm
+    cache_environment:
+      BUN_INSTALL_CACHE_DIR: bun
     commands:
       - executable: bunx
         operation: remote_execute
@@ -153,7 +174,10 @@ managers:
 
   - id: pip
     system: PYPI
+    spec_syntax: double_equals
     registry: pypi
+    cache_environment:
+      PIP_CACHE_DIR: pip
     commands:
       - executable: pip
         verbs: [install]
@@ -260,6 +284,7 @@ managers:
 
   - id: pipx
     system: PYPI
+    spec_syntax: double_equals
     registry: pypi
     commands:
       - executable: pipx
@@ -272,7 +297,10 @@ managers:
 
   - id: uv
     system: PYPI
+    spec_syntax: double_equals
     registry: pypi
+    cache_environment:
+      UV_CACHE_DIR: uv
     commands:
       - executable: uvx
         operation: remote_execute
@@ -309,6 +337,7 @@ managers:
 
   - id: poetry
     system: PYPI
+    spec_syntax: double_equals
     registry: pypi
     commands:
       - executable: poetry
@@ -319,6 +348,7 @@ managers:
 
   - id: pdm
     system: PYPI
+    spec_syntax: double_equals
     registry: pypi
     commands:
       - executable: pdm
@@ -329,7 +359,10 @@ managers:
 
   - id: cargo
     system: CARGO
+    spec_syntax: at_suffix
     registry: crates
+    cache_environment:
+      CARGO_HOME: cargo
     commands:
       - executable: cargo
         verbs: [install]
@@ -346,7 +379,10 @@ managers:
 
   - id: go
     system: GO
+    spec_syntax: at_suffix
     registry: go
+    cache_environment:
+      GOCACHE: go-build
     commands:
       - executable: go
         verbs: [install]
@@ -366,7 +402,11 @@ managers:
 
   - id: dotnet
     system: NUGET
+    spec_syntax: name_only
     registry: nuget
+    cache_environment:
+      NUGET_HTTP_CACHE_PATH: NuGet/http-cache
+      NUGET_PLUGINS_CACHE_PATH: NuGet/plugin-cache
     commands:
       - executable: dotnet
         verbs: [tool, install]
@@ -390,6 +430,7 @@ managers:
 
   - id: gem
     system: RUBYGEMS
+    spec_syntax: name_only
     registry: rubygems
     commands:
       - executable: gem
@@ -416,6 +457,7 @@ managers:
 
   - id: maven
     system: MAVEN
+    spec_syntax: coordinates
     registry: maven-central
     commands:
       - executable: mvn
@@ -428,6 +470,7 @@ managers:
         value_flags: [-f, --file, -s, --settings, -P, --activate-profiles]
 
   - id: composer
+    spec_syntax: at_suffix
     registry: packagist
     download_hosts: [github.com, api.github.com]
     commands:
@@ -448,6 +491,7 @@ managers:
         value_flags: [--repository]
 
   - id: coursier
+    spec_syntax: at_suffix
     registry: maven-central
     commands:
       - executable: cs
@@ -464,6 +508,7 @@ managers:
         value_flags: [--install-dir, --scala-version, --jvm]
 
   - id: pub
+    spec_syntax: at_suffix
     registry: pub
     commands:
       - executable: dart
@@ -484,6 +529,7 @@ managers:
         value_flags: [--directory, -C, --path, --git-url, --git-ref, --git-path, --hosted-url]
 
   - id: hex
+    spec_syntax: at_suffix
     registry: hex
     commands:
       - executable: mix
@@ -498,6 +544,7 @@ managers:
         value_flags: [--organization, --repo]
 
   - id: cpan
+    spec_syntax: at_suffix
     registry: cpan
     commands:
       - executable: cpanm
@@ -511,6 +558,7 @@ managers:
         value_flags: [-j]
 
   - id: luarocks
+    spec_syntax: at_suffix
     registry: luarocks
     commands:
       - executable: luarocks
@@ -521,6 +569,7 @@ managers:
         value_flags: [--tree, --lua-version]
 
   - id: opam
+    spec_syntax: at_suffix
     registry: opam
     commands:
       - executable: opam
@@ -530,6 +579,7 @@ managers:
         value_flags: [--switch, --root, --repos]
 
   - id: conan
+    spec_syntax: at_suffix
     registry: conan
     commands:
       - executable: conan
@@ -540,6 +590,7 @@ managers:
         value_flags: [--remote, -r, --profile, -pr, --settings, -s, --options, -o, --build, --output-folder, -of]
 
   - id: scarb
+    spec_syntax: at_suffix
     registry: scarbs
     commands:
       - executable: scarb
@@ -549,6 +600,7 @@ managers:
         value_flags: [--package, -p, --path, --git, --branch, --tag, --rev, --manifest-path]
 
   - id: powershell-gallery
+    spec_syntax: at_suffix
     registry: powershell-gallery
     commands:
       - executable: Install-Module

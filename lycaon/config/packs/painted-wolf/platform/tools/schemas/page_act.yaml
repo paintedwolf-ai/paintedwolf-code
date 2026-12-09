@@ -3,6 +3,7 @@ description: >-
   Drive a held page with trusted input. Each step aims where its target receives the pointer; the
   result reports that point plus the requests, errors, and console output the drive caused. With
   record, the drive is also a timeline seen as a labeled contact sheet.
+path_arguments: []
 schema:
   type: object
   properties:

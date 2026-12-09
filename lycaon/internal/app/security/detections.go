@@ -23,6 +23,8 @@ type detectionGeneration struct {
 type Detections struct {
 	current   atomic.Pointer[detectionGeneration]
 	semantics *detectionpack.ActionSemanticsCatalog
+	// osCredentialStores is set once by LoadFloors, before the tool runtime is built.
+	osCredentialStores confine.OSCredentialStores
 }
 
 func (r *Detections) Publish(matcher *detectionpack.Matcher) {

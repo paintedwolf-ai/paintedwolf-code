@@ -26,6 +26,14 @@ type SessionWriteRootOverlay func(ctx context.Context, sessionID, parentSessionI
 // WriteRootPreflight resolves one explicit root before process spawn.
 type WriteRootPreflight func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, root string) (PathPreflightResult, error)
 
+// SetOSCredentialStores records the key-material pack's declared OS credential
+// stores that boot loaded; every invocation's confinement request carries them.
+func (e *Boundary) SetOSCredentialStores(stores confine.OSCredentialStores) {
+	if e != nil {
+		e.osCredentialStores = stores
+	}
+}
+
 func (e *Boundary) SetWriteRootPreflight(fn WriteRootPreflight) {
 	if e != nil {
 		e.writeRootPreflight = fn

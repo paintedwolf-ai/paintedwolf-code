@@ -292,8 +292,8 @@ recovery and replay release each record before reading the next. Rejection and
 session stop do not require restoring grant authority.
 
 Capacity failures preserve the pending decision and install no authority. The
-API returns `approval_capacity_exceeded` with bounded-account facts and a
-non-retryable notice that identifies rejection and stopping as available exits.
+API returns `approval_capacity_exceeded` with the exceeded limit's `limit_id`,
+`maximum` and `observed` facts and a non-retryable notice that identifies rejection and stopping as available exits.
 
 ---
 

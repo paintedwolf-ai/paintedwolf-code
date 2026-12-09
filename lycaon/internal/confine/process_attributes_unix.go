@@ -16,23 +16,27 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-var limitResourceIDs = map[string]int{
-	"core": unix.RLIMIT_CORE, "fsize": unix.RLIMIT_FSIZE, "nofile": unix.RLIMIT_NOFILE, "stack": unix.RLIMIT_STACK,
-	"cpu": unix.RLIMIT_CPU, "nproc": unix.RLIMIT_NPROC, "as": unix.RLIMIT_AS,
+// limitResourceIDs are the platform identifiers of limitResources, in order.
+var limitResourceIDs = [len(limitResources)]int{
+	unix.RLIMIT_CORE, unix.RLIMIT_FSIZE, unix.RLIMIT_NOFILE, unix.RLIMIT_STACK,
+	unix.RLIMIT_CPU, unix.RLIMIT_NPROC, unix.RLIMIT_AS,
 }
 
 // declaredResourceLimits: macOS, Linux and the other Unix platforms query
 // each resource and start a launched program with a raised or lowered soft
 // limit or a lowered hard one.
 func declaredResourceLimits() map[string]LimitCapability {
-	full := LimitQuery | LimitSetSoft | LimitSetHard
-	return map[string]LimitCapability{"core": full, "fsize": full, "nofile": full, "stack": full, "cpu": full, "nproc": full, "as": full}
+	out := make(map[string]LimitCapability, len(limitResources))
+	for _, resource := range limitResources {
+		out[resource] = LimitQuery | LimitSetSoft | LimitSetHard
+	}
+	return out
 }
 
 // ChildResourceLimit reports the limit a program launched with none set
 // receives for resource.
 func ChildResourceLimit(ctx context.Context, resource string) (ResourceLimit, error) {
-	id, ok := limitResourceIDs[resource]
+	index, ok := limitResourceIndex(resource)
 	if !ok {
 		return ResourceLimit{}, fmt.Errorf("unknown resource %q", resource)
 	}
@@ -40,7 +44,7 @@ func ChildResourceLimit(ctx context.Context, resource string) (ResourceLimit, er
 		return ResourceLimit{}, ErrLimitUnsupported
 	}
 	var raw syscall.Rlimit
-	if err := syscall.Getrlimit(id, &raw); err != nil {
+	if err := syscall.Getrlimit(limitResourceIDs[index], &raw); err != nil {
 		return ResourceLimit{}, err
 	}
 	limit := ResourceLimit{Resource: resource, Soft: fromPlatformLimit(raw.Cur), Hard: fromPlatformLimit(raw.Max)}
@@ -85,8 +89,12 @@ func parseChildLimit(report string) (uint64, error) {
 // own descriptor limit across exec, so the target starts with exactly these.
 func applyProcessAttributes(a ProcessAttributes) error {
 	for _, limit := range a.Limits {
+		index, ok := limitResourceIndex(limit.Resource)
+		if !ok {
+			return fmt.Errorf("unknown resource %q", limit.Resource)
+		}
 		raw := syscall.Rlimit{Cur: toPlatformLimit(limit.Soft), Max: toPlatformLimit(limit.Hard)}
-		if err := syscall.Setrlimit(limitResourceIDs[limit.Resource], &raw); err != nil {
+		if err := syscall.Setrlimit(limitResourceIDs[index], &raw); err != nil {
 			return fmt.Errorf("set %s limit: %w", limit.Resource, err)
 		}
 	}

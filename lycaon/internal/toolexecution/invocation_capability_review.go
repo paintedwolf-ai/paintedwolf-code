@@ -84,7 +84,7 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 		}
 		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, args, toolrejection.ApprovalPlanInvalid())
 	}
-	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == "secret" })
+	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == api.ApprovalTargetKindSecret })
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
 		Action: action, Plan: plan, Decision: decision, Title: plan.Subject.Title,
 		ToolCallID: tc.Identity.ToolCallID, ProjectID: tc.Identity.ProjectID,
@@ -123,25 +123,50 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 	return ctx, nil
 }
 
+// capabilityTargetDenial is the refusal a declined capability card reports for
+// a target kind; withPath also names the target's label.
+type capabilityTargetDenial struct {
+	code     string
+	withPath bool
+}
+
+// capabilityTargetDenials covers every approval target kind; a kind with no
+// capability refusal of its own maps to the zero value.
+var capabilityTargetDenials = map[api.ApprovalTargetKind]capabilityTargetDenial{
+	api.ApprovalTargetKindWriteRoot:         {isolation.CodeWriteRootDenied, true},
+	api.ApprovalTargetKindCredentialFile:    {isolation.CodeWriteRootDenied, true},
+	api.ApprovalTargetKindKeyMaterial:       {isolation.CodeWriteRootDenied, true},
+	api.ApprovalTargetKindReadPath:          {isolation.CodeReadPathDenied, true},
+	api.ApprovalTargetKindSocket:            {isolation.CodeSocketPathDenied, true},
+	api.ApprovalTargetKindProcessControl:    {isolation.CodeExecutionCapabilityDenied, false},
+	api.ApprovalTargetKindCredentialStore:   {isolation.CodeExecutionCapabilityDenied, false},
+	api.ApprovalTargetKindHostExecution:     {isolation.CodeExecutionCapabilityDenied, false},
+	api.ApprovalTargetKindDirectIP:          {isolation.CodeDirectIPDenied, false},
+	api.ApprovalTargetKindLocalListen:       {isolation.CodeLocalNetworkDenied, false},
+	api.ApprovalTargetKindLoopbackConnect:   {isolation.CodeLocalNetworkDenied, false},
+	api.ApprovalTargetKindAction:            {},
+	api.ApprovalTargetKindPackage:           {},
+	api.ApprovalTargetKindDestination:       {},
+	api.ApprovalTargetKindSecret:            {},
+	api.ApprovalTargetKindProcessInventory:  {},
+	api.ApprovalTargetKindProcess:           {},
+	api.ApprovalTargetKindControlPlaneRead:  {},
+	api.ApprovalTargetKindControlPlaneWrite: {},
+}
+
 func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string) {
 	if plan == nil {
 		return isolation.CodeApprovalUnavailable, ""
 	}
 	for _, target := range plan.Subject.Targets {
-		switch target.Kind {
-		case "write_root", "credential_file", "key_material":
-			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
-		case "read_path":
-			return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
-		case "socket":
-			return isolation.CodeSocketPathDenied, strings.TrimSpace(target.Label)
-		case "process_control", "credential_store", "host_execution":
-			return isolation.CodeExecutionCapabilityDenied, ""
-		case "direct_ip":
-			return isolation.CodeDirectIPDenied, ""
-		case "local_listen", "loopback_connect":
-			return isolation.CodeLocalNetworkDenied, ""
+		denial := capabilityTargetDenials[target.Kind]
+		if denial.code == "" {
+			continue
 		}
+		if denial.withPath {
+			return denial.code, strings.TrimSpace(target.Label)
+		}
+		return denial.code, ""
 	}
 	return isolation.CodeApprovalUnavailable, ""
 }
@@ -248,7 +273,7 @@ func (e *Executor) prepareInvocationCapabilities(ctx context.Context, tool strin
 func reviewsCoverDirectIP(reviews []*hitl.PreparedApproval) bool {
 	for _, review := range reviews {
 		for _, target := range review.Request.ApprovalPlan.Subject.Targets {
-			if target.Kind == "direct_ip" {
+			if target.Kind == api.ApprovalTargetKindDirectIP {
 				return true
 			}
 		}

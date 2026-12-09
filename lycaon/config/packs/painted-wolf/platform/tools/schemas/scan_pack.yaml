@@ -10,6 +10,7 @@ description: >-
   as pending with no scan_id until then — scan_summary with pass_id reads the
   pass at any point. Categories with no installed engine are rejected with
   SCAN_PACK_NO_HOST_ENGINE.
+path_arguments: [paths]
 schema:
   type: object
   properties:

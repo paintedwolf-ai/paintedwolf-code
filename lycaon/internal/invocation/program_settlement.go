@@ -118,7 +118,7 @@ func recordConsumerClosures(ctx context.Context, tx *sql.Tx, program, execution,
 	if len(ids) == 0 {
 		return nil
 	}
-	if operation != "program |" || !in.Result.Complete || in.Result.Terminal != toolcontract.ProducerCompleted || in.Result.StopCode != "" || in.HostStopCode != "" {
+	if operation != toolcontract.ProgramConstructOperation(toolcontract.ConstructPipeline) || !in.Result.Complete || in.Result.Terminal != toolcontract.ProducerCompleted || in.Result.StopCode != "" || in.HostStopCode != "" {
 		return fmt.Errorf("consumer closure requires a complete pipeline settlement")
 	}
 	encoded, err := json.Marshal(ids)

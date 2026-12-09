@@ -110,7 +110,7 @@ func (s *streamScreen) write(ctx context.Context, dst io.Writer, value string) e
 		end := min(len(value), streamReadBytes)
 		observed := s.result.OutputBytes + int64(end)
 		if observed > s.bounds.OutputBytes {
-			return &StreamLimitError{"screen_output_bytes", s.bounds.OutputBytes, observed}
+			return &StreamLimitError{ScreenOutputBytes, s.bounds.OutputBytes, observed}
 		}
 		n, err := io.WriteString(dst, value[:end])
 		if n < 0 || n > end {
