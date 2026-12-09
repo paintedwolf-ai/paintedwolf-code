@@ -20,7 +20,12 @@ export type GitProjection = {
   sessionViewEpoch: number;
   /** No newer projection, scope pin, or session view (or, for a read, board event) has replaced this one. */
   current: () => boolean;
+  /** Expired by a board event or a pick with no newer projection to publish in its place: its read must run again. */
+  orphaned: () => boolean;
 };
+
+/** Orders a repository set against every projection without displacing the status read in flight. */
+type GitRepoSetOrder = Pick<GitProjection, "order" | "sessionViewEpoch">;
 
 const gitStatusFlights = new WeakMap<AppStore, Map<string, GitStatusFlight>>();
 const gitProjections = new WeakMap<AppStore, GitProjection>();
@@ -44,14 +49,16 @@ function beginGitProjection(appStore: AppStore, kind: "read" | "write" = "read")
   const pin = appStore.state.gitScopePin;
   const worktreeEpoch = appStore.state.gitWorktreeEpoch ?? 0;
   const boardEpoch = appStore.state.boardEventEpoch;
+  const sameView = () => appStore.state.sessionViewEpoch === epoch && appStore.state.gitScopePin === pin;
+  const latest = () => gitProjections.get(appStore) === projection;
   const projection: GitProjection = {
     order: ++gitProjectionOrder,
     sessionViewEpoch: epoch,
-    current: () => appStore.state.sessionViewEpoch === epoch &&
+    current: () => sameView() &&
       (kind === "write" || appStore.state.boardEventEpoch === boardEpoch) &&
-      appStore.state.gitScopePin === pin &&
       (appStore.state.gitWorktreeEpoch ?? 0) === worktreeEpoch &&
-      gitProjections.get(appStore) === projection,
+      latest(),
+    orphaned: () => sameView() && latest() && !projection.current(),
   };
   gitProjections.set(appStore, projection);
   return projection;
@@ -86,7 +93,7 @@ export async function settleGitWrites(appStore: AppStore): Promise<void> {
  * Board events, scope pins, and newer status reads do not change which repositories exist,
  * so a superseded read still publishes its set unless a later-begun projection already has.
  */
-function applyGitRepoSet(appStore: AppStore, projection: GitProjection, view: GitReposView): void {
+function applyGitRepoSet(appStore: AppStore, projection: GitRepoSetOrder, view: GitReposView): void {
   if (appStore.state.sessionViewEpoch !== projection.sessionViewEpoch) return;
   if ((gitRepoSetOrders.get(appStore) ?? 0) > projection.order) return;
   gitRepoSetOrders.set(appStore, projection.order);
@@ -113,7 +120,7 @@ export async function refreshGitRepos(
   client: LycaonClient,
   projectId: string,
   sessionId?: string,
-  projection: GitProjection = beginGitProjection(appStore),
+  projection: GitRepoSetOrder = { order: ++gitProjectionOrder, sessionViewEpoch: appStore.state.sessionViewEpoch },
 ): Promise<{ repos: GitRepoEntry[]; active_repo_id: string }> {
   if (!projectId.trim()) {
     return { repos: [], active_repo_id: "" };
@@ -192,14 +199,20 @@ export async function refreshGitStatus(
   const isCurrent = () => projection.current() && flights?.get(key)?.promise === flight;
   flights.set(key, { client, promise: flight, isCurrent });
   setFlightsRevision((n) => n + 1);
+  let status: GitWorkspaceStatus | undefined;
   try {
-    return await flight;
+    status = await flight;
   } finally {
     if (flights.get(key)?.promise === flight) {
       flights.delete(key);
       setFlightsRevision((n) => n + 1);
     }
   }
+  if (!projection.orphaned()) return status;
+  // Nothing newer will publish the shown status, so this read runs again; a write's read follows the write.
+  const { projection: _write, ...read } = options ?? {};
+  const reread = refreshGitStatus(appStore, client, projectId, sessionId, read);
+  return options?.projection ? status : reread;
 }
 
 async function loadGitStatus(
