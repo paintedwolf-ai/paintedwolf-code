@@ -3,12 +3,15 @@
 from pathlib import Path
 from io import StringIO
 import json
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import ExitStack
 from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
 
 from scripts.linux_release import (repository_installation, repository_installation as repository_origin,
                                    repository_rehearsal, repository_r2, repository_setup_rehearsal)
@@ -98,6 +101,27 @@ class RepositoryInstallationContracts(unittest.TestCase):
 
 
 class RepositoryOriginContracts(unittest.TestCase):
+    def test_tls_origin_ends_the_response_with_close_notify(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            with repository_origin.serve(work) as (url, certificate):
+                (work / "origin/Release").write_bytes(b"fixture metadata")
+                peer = urlsplit(url)
+                trust = ssl.create_default_context(cafile=str(certificate))
+                with socket.create_connection((peer.hostname, peer.port)) as tcp:
+                    with trust.wrap_socket(tcp, server_hostname=peer.hostname, suppress_ragged_eofs=False) as tls:
+                        tls.sendall(b"GET /Release HTTP/1.0\r\n\r\n")
+                        response = b"".join(iter(lambda: tls.recv(4096), b""))
+                        self.assertTrue(response.endswith(b"\r\n\r\nfixture metadata"))
+                        tls.unwrap().close()
+
+    def test_tls_origin_closes_after_peer_disconnects(self):
+        server = repository_origin.RepositoryTLSServer.__new__(repository_origin.RepositoryTLSServer)
+        peer = Mock()
+        peer.unwrap.side_effect = ConnectionResetError()
+        server.shutdown_request(peer)
+        peer.close.assert_called_once()
+
     def test_tls_origin_starts_and_releases_owned_server(self):
         with tempfile.TemporaryDirectory() as temporary:
             server = Mock(server_port=38671)
@@ -107,7 +131,7 @@ class RepositoryOriginContracts(unittest.TestCase):
             context.wrap_socket.return_value = Mock()
             with patch.object(repository_origin.subprocess, "run") as openssl, \
                  patch.object(repository_origin.ssl, "SSLContext", return_value=context), \
-                 patch.object(repository_origin, "ThreadingHTTPServer", return_value=server), \
+                 patch.object(repository_origin, "RepositoryTLSServer", return_value=server), \
                  patch.object(repository_origin.threading, "Thread") as thread:
                 with repository_origin.serve(Path(temporary)) as (url, certificate):
                     self.assertEqual(url, "https://127.0.0.1:38671")
