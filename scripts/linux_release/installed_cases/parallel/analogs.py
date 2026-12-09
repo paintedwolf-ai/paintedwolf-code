@@ -67,11 +67,12 @@ def index_stores(config: Path) -> list[dict]:
     return stores
 
 
-def engine_work(opened: dict, finished: dict, searches: list, root_id: str) -> dict:
+def engine_work(opened: dict, finished: dict, searches: list, search_opening: list, root_id: str) -> dict:
     """Counted engine work: from project open to scan finished, per search, and since engine start; lease waits
     are kept as evidence when the engine reports capacity."""
     work = {'root_id': root_id, 'workload': work_snapshot.between(opened, finished),
             'searches': [work_snapshot.between(before, after) for before, after in searches],
+            'search_opening': work_snapshot.between(*search_opening),
             'since_start': finished['counters'], 'finished': {'counters': finished['counters'],
                                                               'gauges': finished['gauges']}}
     if work_snapshot.lease_bounds_read(work['finished']):
