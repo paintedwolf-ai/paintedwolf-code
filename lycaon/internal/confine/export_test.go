@@ -2,6 +2,8 @@ package confine
 
 import (
 	"os"
+
+	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 // LineageMarkerForTest returns the descendant marker a confined launch hands its
@@ -19,5 +21,5 @@ func BuildSeatbeltProfile(c Confinement) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return renderSeatbeltProfile(c)
+	return renderSeatbeltProfile(c, socketref.Platform())
 }

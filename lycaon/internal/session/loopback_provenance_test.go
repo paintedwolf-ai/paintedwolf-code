@@ -14,6 +14,7 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -540,22 +541,35 @@ func TestLoopbackOwnershipFollowsARealLaunch(t *testing.T) {
 	}
 }
 
+// Every registered Docker context's endpoint is discovered, the current one
+// first, after the endpoints the environment names and before the clients'
+// default service sockets.
 func TestLoopbackProvenanceDockerContextDiscovery(t *testing.T) {
-	tempHome := t.TempDir()
-	dockerDir := filepath.Join(tempHome, ".docker")
-	contextName := "test-context"
-	sum := sha256.Sum256([]byte(contextName))
-	metaDir := filepath.Join(dockerDir, "contexts", "meta", hex.EncodeToString(sum[:]))
-	testutil.FailErr(t, "create context metadata dir", os.MkdirAll(metaDir, 0o755))
-
-	expectedSocket := filepath.Join(tempHome, "test-context.sock")
-	metaJSON := fmt.Sprintf(`{"Name":%q,"Endpoints":{"docker":{"Host":%q}}}`, contextName, "unix://"+expectedSocket)
-	testutil.FailErr(t, "write context metadata", os.WriteFile(filepath.Join(metaDir, "meta.json"), []byte(metaJSON), 0o644))
-	configJSON := fmt.Sprintf(`{"currentContext":%q}`, contextName)
-	testutil.FailErr(t, "write docker config", os.WriteFile(filepath.Join(dockerDir, "config.json"), []byte(configJSON), 0o644))
-
-	if resolved := resolveDockerContextSocket(tempHome); resolved != expectedSocket {
-		t.Fatalf("expected resolved socket %q, got %q", expectedSocket, resolved)
+	for i, current := range []string{"", "colima", "orbstack"} {
+		home := t.TempDir()
+		dockerDir := filepath.Join(home, ".docker")
+		contexts := map[string]string{}
+		for _, name := range []string{"colima", "orbstack"} {
+			sum := sha256.Sum256([]byte(name))
+			metaDir := filepath.Join(dockerDir, "contexts", "meta", hex.EncodeToString(sum[:]))
+			testutil.FailErr(t, "create context metadata dir", os.MkdirAll(metaDir, 0o755))
+			contexts[name] = filepath.Join(home, name+".sock")
+			metaJSON := fmt.Sprintf(`{"Name":%q,"Endpoints":{"docker":{"Host":%q}}}`, name, "unix://"+contexts[name])
+			testutil.FailErr(t, "write context metadata", os.WriteFile(filepath.Join(metaDir, "meta.json"), []byte(metaJSON), 0o644))
+		}
+		testutil.FailErr(t, "write docker config", os.WriteFile(filepath.Join(dockerDir, "config.json"), fmt.Appendf(nil, `{"currentContext":%q}`, current), 0o644))
+		env := map[string]string{"HOME": home, "DOCKER_HOST": "unix:///named/docker.sock"}
+		if i%2 == 0 {
+			// Podman's runtime directory defaults to the account's.
+			env["XDG_RUNTIME_DIR"] = "/run/user/1000"
+		}
+		got := dockerSockets(func(key string) string { return env[key] }, 1000)
+		if len(got) != 6 || got[0] != "/named/docker.sock" || got[3] != "/var/run/docker.sock" || got[4] != "/run/user/1000/podman/podman.sock" || got[5] != "/run/podman/podman.sock" {
+			t.Fatalf("current %q: sockets %q", current, got)
+		}
+		if !slices.Contains(got[1:3], contexts["colima"]) || !slices.Contains(got[1:3], contexts["orbstack"]) || (current != "" && got[1] != contexts[current]) {
+			t.Fatalf("current %q: context sockets %q", current, got[1:3])
+		}
 	}
 }
 

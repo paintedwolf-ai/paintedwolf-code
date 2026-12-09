@@ -2,10 +2,11 @@ package gitexec
 
 import (
 	"os"
-	"runtime"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitengine"
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 func resolveLFSPath() (string, error) {
@@ -17,7 +18,7 @@ func resolveLFSPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if st.IsDir() || (runtime.GOOS != "windows" && st.Mode()&0o111 == 0) {
+	if st.IsDir() || !hostos.Host{}.Conventions().Executable(st.Mode()) {
 		return "", os.ErrNotExist
 	}
 	return path, nil
@@ -39,14 +40,9 @@ func (e execution) lfsFilterArgs() []string {
 	}
 }
 
-// shellQuote renders s as a single POSIX shell word.
-func shellQuote(s string) string {
-	return shellQuoteForOS(s, runtime.GOOS)
-}
-
-func shellQuoteForOS(s, goos string) string {
-	if goos == "windows" {
-		s = strings.ReplaceAll(s, `\`, "/")
-	}
+// shellQuote renders path as a single POSIX shell word, with slash
+// separators the toolchain's shell reads on every platform.
+func shellQuote(path string) string {
+	s := filepath.ToSlash(path)
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

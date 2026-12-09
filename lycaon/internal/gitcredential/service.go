@@ -183,3 +183,7 @@ func Forward(operation, socketPath string, in io.Reader, out io.Writer) error {
 	_, err = io.Copy(out, io.LimitReader(conn, maxCredentialInputBytes+1))
 	return err
 }
+
+// ServesUnconfigured reports whether the host's vault helper serves Git when
+// a person configured no credential helper or the plaintext store.
+func ServesUnconfigured() bool { return servesUnconfigured }

@@ -139,10 +139,10 @@ var approvedHostLaunches = []invariants.Exemption{
 
 // platformAdapters own platform differences under internal/ and report them
 // as typed facts, unsupported included.
-var platformAdapters = []string{"confine", "exec", "fseffect", "fspath", "hostos", "hostprocess", "lineage", "osprocess", "pythonnative"}
+var platformAdapters = []string{"confine", "configlayout", "exec", "fseffect", "fspath", "gitcredential", "hostos", "hostprocess", "httpclient", "lineage", "nixgeneration", "osprocess", "pythonnative", "socketref"}
 
 // platformConsumers consume adapter facts and never branch on the platform.
-var platformConsumers = []string{"commandsurface", "commandprogram", "portablepython", "pythonruntime", "tools", "toolhost"}
+var platformConsumers = []string{"app/localmodels", "browser", "commandsurface", "commandprogram", "logview", "portablepython", "projectroot", "pythonruntime", "tools", "toolhost"}
 
 var (
 	platformOSNames = []string{

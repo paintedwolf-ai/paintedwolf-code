@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -18,8 +18,8 @@ func TestResolvePrefersStructuredEngineRoot(t *testing.T) {
 
 	engineRoot := t.TempDir()
 	t.Setenv("LYCAON_ENGINE_ROOT", engineRoot)
-	gitRel, _ := engineBinaryPaths(runtime.GOOS)
-	bin := filepath.Join(engineRoot, "gitengine", gitRel)
+	layout := pinnedLayout(t)
+	bin := filepath.Join(engineRoot, "gitengine", filepath.FromSlash(layout.Git))
 	testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(bin), 0o755))
 	writeStubGit(t, bin, pinnedReportedVersion(t))
 	path, err := resolve()
@@ -27,36 +27,62 @@ func TestResolvePrefersStructuredEngineRoot(t *testing.T) {
 	if path.binary != bin {
 		t.Fatalf("binary = %q, want engine-root binary %q", path.binary, bin)
 	}
-	_, lfsRel := engineBinaryPaths(runtime.GOOS)
-	if want := filepath.Join(engineRoot, "gitengine", lfsRel); path.lfs != want {
+	if want := filepath.Join(engineRoot, "gitengine", filepath.FromSlash(layout.LFS)); path.lfs != want {
 		t.Fatalf("LFS path = %q, want %q", path.lfs, want)
 	}
 }
 
-func TestBundleLayoutByOperatingSystem(t *testing.T) {
+// Every pinned platform's layout locates its binaries from the git
+// executable, and a bundled binary is found only when the platform's
+// conventions let it run.
+func TestEachPinnedLayoutLocatesItsToolchain(t *testing.T) {
 	t.Parallel()
-	root := filepath.Join("root", "app")
-	tests := []struct {
-		goos   string
-		gitRel string
-		lfsRel string
-	}{
-		{goos: "darwin", gitRel: filepath.Join("bin", "git"), lfsRel: filepath.Join("bin", "git-lfs")},
-		{goos: "linux", gitRel: filepath.Join("bin", "git"), lfsRel: filepath.Join("bin", "git-lfs")},
-		{goos: "windows", gitRel: filepath.Join("cmd", "git.exe"), lfsRel: filepath.Join("mingw64", "libexec", "git-core", "git-lfs.exe")},
+	layouts, err := DeclaredLayouts()
+	testutil.FailErr(t, "read pinned layouts", err)
+	conventions := hostos.DeclaredConventions()
+	for key, layout := range layouts {
+		root := filepath.Join(t.TempDir(), "engine")
+		toolchain := filepath.Join(root, "gitengine")
+		bin := filepath.Join(toolchain, filepath.FromSlash(layout.Git))
+		if got := layout.Root(bin); got != toolchain {
+			t.Errorf("%s root of %q = %q, want %q", key, bin, got, toolchain)
+		}
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(bin), 0o755))
+		testutil.FailErr(t, "write", os.WriteFile(bin, nil, 0o644))
+		for platform, c := range conventions {
+			want := ""
+			if !c.PermissionBits {
+				want = bin
+			}
+			if got := bundledBinary(root, layout, c); got != want {
+				t.Errorf("%s under %s conventions found %q, want %q", key, platform, got, want)
+			}
+		}
+		testutil.FailErr(t, "chmod", os.Chmod(bin, 0o755))
+		for platform, c := range conventions {
+			if got := bundledBinary(root, layout, c); got != bin {
+				t.Errorf("%s under %s conventions missed the executable: %q", key, platform, got)
+			}
+		}
 	}
-	for _, tt := range tests {
-		t.Run(tt.goos, func(t *testing.T) {
-			t.Parallel()
-			gitRel, lfsRel := engineBinaryPaths(tt.goos)
-			if gitRel != tt.gitRel || lfsRel != tt.lfsRel {
-				t.Fatalf("engineBinaryPaths(%q) = %q, %q; want %q, %q", tt.goos, gitRel, lfsRel, tt.gitRel, tt.lfsRel)
-			}
-			gitBin := filepath.Join(root, gitRel)
-			if got := lfsForBinary(gitBin, tt.goos); got != filepath.Join(root, lfsRel) {
-				t.Fatalf("lfsForBinary(%q, %q) = %q, want %q", gitBin, tt.goos, got, filepath.Join(root, lfsRel))
-			}
-		})
+}
+
+// A layout path outside the toolchain root is refused.
+func TestPinRefusesLayoutOutsideTheRoot(t *testing.T) {
+	t.Parallel()
+	valid := platformPin{ReportedVersion: "2.56.1", Git: "bin/git", LFS: "bin/git-lfs", ExecPath: "libexec/git-core"}
+	for _, broken := range []func(*platformPin){
+		func(p *platformPin) { p.Git = "" },
+		func(p *platformPin) { p.LFS = "../git-lfs" },
+		func(p *platformPin) { p.ExecPath = "/libexec/git-core" },
+		func(p *platformPin) { p.RuntimePath = []string{"usr/bin", "../bin"} },
+	} {
+		pin := valid
+		broken(&pin)
+		p := pinFile{GitVersion: "2.56.1", Platforms: map[string]platformPin{"linux-amd64": pin}}
+		if _, err := resolvePlatform(p, "linux", "amd64"); err == nil {
+			t.Errorf("accepted layout %+v", pin)
+		}
 	}
 }
 
@@ -235,6 +261,13 @@ func writeStubGit(t *testing.T, path, version string) {
 	testutil.FailErr(t, "write stub", os.WriteFile(path, []byte(script), 0o755))
 }
 
+func pinnedLayout(t *testing.T) Layout {
+	t.Helper()
+	layout, err := PinnedLayout()
+	testutil.FailErr(t, "load pinned layout", err)
+	return layout
+}
+
 func pinnedReportedVersion(t *testing.T) string {
 	t.Helper()
 	version, err := loadPinnedReportedVersion()
@@ -246,8 +279,7 @@ func stageEngineGit(t *testing.T, version string) (engineRoot, bin string) {
 	t.Helper()
 	engineRoot = t.TempDir()
 	t.Setenv("LYCAON_ENGINE_ROOT", engineRoot)
-	gitRel, _ := engineBinaryPaths(runtime.GOOS)
-	bin = filepath.Join(engineRoot, "gitengine", gitRel)
+	bin = filepath.Join(engineRoot, "gitengine", filepath.FromSlash(pinnedLayout(t).Git))
 	testutil.FailErr(t, "mkdir staged Git", os.MkdirAll(filepath.Dir(bin), 0o755))
 	writeStubGit(t, bin, version)
 	return engineRoot, bin
@@ -270,8 +302,9 @@ func TestEmbeddedPinDecodesPerPlatformOverridesAndInheritedVersions(t *testing.T
 		{goos: "linux", goarch: "arm64"},
 		{goos: "windows", goarch: "amd64"},
 	} {
-		gitV, lfsV, reported, err := resolvePlatformVersions(p, tc.goos, tc.goarch)
+		platform, err := resolvePlatform(p, tc.goos, tc.goarch)
 		testutil.FailErr(t, "resolve inherited platform "+tc.goos+"/"+tc.goarch, err)
+		gitV, lfsV, reported := platform.gitVersion, platform.lfsVersion, platform.reportedVersion
 		if gitV != p.GitVersion || lfsV != p.LFSVersion {
 			t.Fatalf("%s/%s = (%q, %q), want inherited (%q, %q)", tc.goos, tc.goarch, gitV, lfsV, p.GitVersion, p.LFSVersion)
 		}
@@ -281,39 +314,36 @@ func TestEmbeddedPinDecodesPerPlatformOverridesAndInheritedVersions(t *testing.T
 	}
 
 	// Explicit per-platform overrides (synthetic)
+	layout := platformPin{Git: "bin/git", LFS: "bin/git-lfs", ExecPath: "libexec/git-core"}
+	linux, darwin, windows := layout, layout, layout
+	linux.GitVersion, linux.LFSVersion, linux.ReportedVersion = "2.53.0", "3.7.1", "2.53.0"
+	darwin.ReportedVersion = "2.56.1"
+	windows.ReportedVersion = "2.56.1.windows.1"
 	synthetic := pinFile{
 		GitVersion: "2.56.1",
 		LFSVersion: "3.8.1",
-		Platforms: map[string]platformPin{
-			"linux-amd64": {
-				GitVersion:      "2.53.0",
-				LFSVersion:      "3.7.1",
-				ReportedVersion: "2.53.0",
-			},
-			"darwin-arm64": {
-				ReportedVersion: "2.56.1",
-			},
-			"windows-amd64": {
-				ReportedVersion: "2.56.1.windows.1",
-			},
-		},
+		Platforms:  map[string]platformPin{"linux-amd64": linux, "darwin-arm64": darwin, "windows-amd64": windows},
 	}
-	gitV, lfsV, reported, err := resolvePlatformVersions(synthetic, "linux", "amd64")
+	versions := func(goos, goarch string) (string, string, string, error) {
+		platform, err := resolvePlatform(synthetic, goos, goarch)
+		return platform.gitVersion, platform.lfsVersion, platform.reportedVersion, err
+	}
+	gitV, lfsV, reported, err := versions("linux", "amd64")
 	testutil.FailErr(t, "resolve overridden linux/amd64", err)
 	if gitV != "2.53.0" || lfsV != "3.7.1" || reported != "2.53.0" {
 		t.Fatalf("linux/amd64 = (%q, %q, %q), want (2.53.0, 3.7.1, 2.53.0)", gitV, lfsV, reported)
 	}
-	gitV, lfsV, reported, err = resolvePlatformVersions(synthetic, "darwin", "arm64")
+	gitV, lfsV, reported, err = versions("darwin", "arm64")
 	testutil.FailErr(t, "resolve inherited darwin/arm64", err)
 	if gitV != "2.56.1" || lfsV != "3.8.1" || reported != "2.56.1" {
 		t.Fatalf("darwin/arm64 = (%q, %q, %q), want (2.56.1, 3.8.1, 2.56.1)", gitV, lfsV, reported)
 	}
-	gitV, lfsV, reported, err = resolvePlatformVersions(synthetic, "windows", "amd64")
+	gitV, lfsV, reported, err = versions("windows", "amd64")
 	testutil.FailErr(t, "resolve inherited windows/amd64", err)
 	if gitV != "2.56.1" || lfsV != "3.8.1" || reported != "2.56.1.windows.1" {
 		t.Fatalf("windows/amd64 = (%q, %q, %q), want (2.56.1, 3.8.1, 2.56.1.windows.1)", gitV, lfsV, reported)
 	}
-	if _, _, _, err := resolvePlatformVersions(synthetic, "freebsd", "amd64"); err == nil {
+	if _, _, _, err := versions("freebsd", "amd64"); err == nil {
 		t.Fatal("expected error for missing platform entry")
 	}
 }

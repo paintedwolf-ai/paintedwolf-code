@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -852,14 +851,14 @@ func ProcessEnvironment(base []string, c Confinement) []string {
 	if c.Network == NetworkProxyOnly {
 		clean = OverlayEnv(clean, ProxyEnv(c))
 	}
-	return withDarwinXcrunCacheEnv(clean, c)
+	return withXcrunCacheEnv(clean, c, platformRealization)
 }
 
-// withDarwinXcrunCacheEnv redirects Apple's xcrun lookup cache out of
+// withXcrunCacheEnv redirects Apple's xcrun lookup cache out of
 // DARWIN_USER_TEMP_DIR into a confined writable root so cold developer shims
 // do not attempt shared-temp cache writes under Seatbelt.
-func withDarwinXcrunCacheEnv(env []string, c Confinement) []string {
-	if runtime.GOOS != "darwin" {
+func withXcrunCacheEnv(env []string, c Confinement, platform realization) []string {
+	if !platform.xcrunCache {
 		return env
 	}
 	return applyDarwinXcrunCacheEnv(env, c, platformUserCache())

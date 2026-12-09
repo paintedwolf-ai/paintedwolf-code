@@ -1,7 +1,7 @@
 { lib, source, system }:
 let
   fingerprints = {
-    "lycaon/config/gitengine/pin.yaml" = "c93afb1ae736d03504df78ff36b4e8a6979c04b87b88e0133810cd474372c127";
+    "lycaon/config/gitengine/pin.yaml" = "c21a211806c858d9d67fc00e6fdee62bcdbf0849fae6f1408dc9de2cd4affccd";
     "lycaon/config/runtime/ocrengine/pin.yaml" = "ba93db87f0dd1e9203b6b7cdce87778eadffa8375392c45f0ad544133b06024b";
     "lycaon/internal/browserengine/chrome_pin.go" = "051dcbd662384c9ba772a5331ef48574528ab6197f6c49139cefce56aae3c072";
     "lycaon/internal/decide/bialy/models.go" = "e1d59b931389b1b8edd1dd54a497eb9fde89476ca62742e8087d7a9e1d0d59b9";

@@ -66,22 +66,13 @@ valid_version_token() {
   [[ "${value}" =~ ^[0-9]+(\.[0-9]+)+([+-][A-Za-z0-9._-]+)?$ ]]
 }
 
+# The pin declares each platform's staged layout.
 git_path() {
-  local root="$1"
-  if [[ "${LAYOUT}" == "windows" ]]; then
-    printf '%s\n' "${root}/cmd/git.exe"
-  else
-    printf '%s\n' "${root}/bin/git"
-  fi
+  printf '%s\n' "$1/${GIT_REL}"
 }
 
 lfs_path() {
-  local root="$1"
-  if [[ "${LAYOUT}" == "windows" ]]; then
-    printf '%s\n' "${root}/mingw64/libexec/git-core/git-lfs.exe"
-  else
-    printf '%s\n' "${root}/bin/git-lfs"
-  fi
+  printf '%s\n' "$1/${LFS_REL}"
 }
 
 PLATFORM_GIT_VERSION="$(read_platform git_version)"
@@ -92,10 +83,12 @@ URL_TMPL="$(read_platform url)"
 BUILD="$(read_platform build)"
 REPORTED_VERSION="$(read_platform reported_version)"
 EXPECTED_SHA="$(read_platform sha256)"
+GIT_REL="$(read_platform git)"
+LFS_REL="$(read_platform lfs)"
 
-if [[ -z "${GIT_VERSION}" || -z "${LFS_VERSION}" || -z "${URL_TMPL}" || -z "${BUILD}" || -z "${REPORTED_VERSION}" || -z "${EXPECTED_SHA}" ]]; then
+if [[ -z "${GIT_VERSION}" || -z "${LFS_VERSION}" || -z "${URL_TMPL}" || -z "${BUILD}" || -z "${REPORTED_VERSION}" || -z "${EXPECTED_SHA}" || -z "${GIT_REL}" || -z "${LFS_REL}" ]]; then
   echo "error: incomplete ${PLATFORM_KEY} pin in ${PIN}" >&2
-  echo "  git_version=${GIT_VERSION:-<empty>} lfs_version=${LFS_VERSION:-<empty>} build=${BUILD:-<empty>} reported_version=${REPORTED_VERSION:-<empty>} sha256=${EXPECTED_SHA:-<empty>}" >&2
+  echo "  git_version=${GIT_VERSION:-<empty>} lfs_version=${LFS_VERSION:-<empty>} build=${BUILD:-<empty>} reported_version=${REPORTED_VERSION:-<empty>} sha256=${EXPECTED_SHA:-<empty>} git=${GIT_REL:-<empty>} lfs=${LFS_REL:-<empty>}" >&2
   exit 1
 fi
 

@@ -1,17 +1,14 @@
 package browser
 
 import (
-	"runtime"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestParseChordReadsModifiersThenOneKey(t *testing.T) {
-	mod := "Control"
-	if runtime.GOOS == "darwin" {
-		mod = "Meta"
-	}
+	mod := modifierKeys[string(hostKeyboard.ShortcutModifier)].name
 	cases := []struct {
 		chord     string
 		modifiers []string
@@ -64,5 +61,22 @@ func TestEditingCommandsFollowTheModifierOrderOfTheCommandTable(t *testing.T) {
 	}
 	if macEditingCommands[editingCommandKey(stroke)][0] != "redo" {
 		t.Fatalf("Shift+Meta+Z does not redo")
+	}
+}
+
+// Mod is each platform's declared shortcut modifier, and only platforms whose
+// text fields run editing commands receive them.
+func TestKeyboardFollowsThePlatformConvention(t *testing.T) {
+	undo, err := parseChord("Meta+z")
+	testutil.FailErr(t, "parseChord failed", err)
+	for platform, keyboard := range hostos.DeclaredConventions() {
+		mod, ok := modifierWith("Mod", keyboard)
+		want, declared := modifierKeys[string(keyboard.ShortcutModifier)]
+		if !ok || !declared || mod.name != want.name {
+			t.Errorf("%s: Mod = %q (%v), want %q", platform, mod.name, ok, want.name)
+		}
+		if got := editingCommands(undo, keyboard); (len(got) > 0) != keyboard.TextEditingCommands {
+			t.Errorf("%s: editing commands %v with text editing commands %v", platform, got, keyboard.TextEditingCommands)
+		}
 	}
 }

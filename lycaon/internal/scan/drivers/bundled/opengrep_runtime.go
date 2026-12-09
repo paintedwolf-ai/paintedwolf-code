@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -24,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 )
@@ -491,7 +491,8 @@ func verifyPreparedRuntime(targetDir, expectedBinarySHA256 string, metadataOnly 
 	if !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
 		return empty, fmt.Errorf("runtime root is not a real directory")
 	}
-	if runtime.GOOS != "windows" && rootInfo.Mode().Perm()&0o222 != 0 {
+	conventions := hostos.Host{}.Conventions()
+	if conventions.Writable(rootInfo.Mode()) {
 		return empty, fmt.Errorf("runtime root is writable (%o)", rootInfo.Mode().Perm())
 	}
 
@@ -503,7 +504,7 @@ func verifyPreparedRuntime(targetDir, expectedBinarySHA256 string, metadataOnly 
 	if !manifestInfo.Mode().IsRegular() || manifestInfo.Mode()&os.ModeSymlink != 0 {
 		return empty, fmt.Errorf("runtime manifest is not a regular file")
 	}
-	if runtime.GOOS != "windows" && manifestInfo.Mode().Perm()&0o222 != 0 {
+	if conventions.Writable(manifestInfo.Mode()) {
 		return empty, fmt.Errorf("runtime manifest is writable (%o)", manifestInfo.Mode().Perm())
 	}
 	raw, err := os.ReadFile(manifestPath) // #nosec G304 -- validated host-owned runtime manifest
@@ -551,7 +552,7 @@ func verifyPreparedRuntime(targetDir, expectedBinarySHA256 string, metadataOnly 
 		if err != nil {
 			return err
 		}
-		if runtime.GOOS != "windows" && info.Mode().Perm()&0o222 != 0 {
+		if conventions.Writable(info.Mode()) {
 			return fmt.Errorf("runtime entry is writable (%o): %s", info.Mode().Perm(), path)
 		}
 		if d.IsDir() {

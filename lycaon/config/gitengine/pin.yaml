@@ -1,4 +1,8 @@
 # Pinned Git toolchain that ./task gitengine:fetch downloads and verifies.
+# Each platform also declares its staged layout, relative to the toolchain
+# root, which the fetch script verifies and gitengine reads: git, lfs and
+# exec_path; runtime_path lists helper directories ahead of the host's PATH;
+# host_ca_bundle marks a toolchain that needs the host's CA bundle.
 git_version: "2.56.1"
 lfs_version: "3.8.1"
 platforms:
@@ -8,20 +12,35 @@ platforms:
     build: "238326e"
     reported_version: "2.56.1"
     sha256: "a882ec6882416b57d212a22bac845ae27944f96cf73453a864f6a12c17863a79"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
+    exec_path: "libexec/git-core"
   # Linux uses the portable paintedwolf-git build: curl, OpenSSL and zlib are
-  # linked statically and no CA bundle ships (gitexec selects the host's).
+  # linked statically and no CA bundle ships, so it takes the host's.
   linux-amd64:
     url: "https://github.com/paintedwolf-ai/paintedwolf-git/releases/download/v{git_version}+{build}/paintedwolf-git-{git_version}+{build}-linux-amd64.tar.gz"
     build: "paintedwolf.1"
     reported_version: "2.56.1"
     sha256: "3f697fcd7a5cc288ddaef8cf40c085a0e597b47add5418b4610c0b80eeb0c522"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
+    exec_path: "libexec/git-core"
+    host_ca_bundle: true
   linux-arm64:
     url: "https://github.com/paintedwolf-ai/paintedwolf-git/releases/download/v{git_version}+{build}/paintedwolf-git-{git_version}+{build}-linux-arm64.tar.gz"
     build: "paintedwolf.1"
     reported_version: "2.56.1"
     sha256: "ac29e31fbe2370a26bb0c56832b8b7cf847b3db8a933f12fa78937fd848a94ca"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
+    exec_path: "libexec/git-core"
+    host_ca_bundle: true
   windows-amd64:
     url: "https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v{git_version}-{build}-windows-x64.tar.gz"
     build: "238326e"
     reported_version: "2.56.1.windows.1"
     sha256: "e9fa2c78952aa2c2154c26dbd4999f93269896e9fc902fa9fe840412d4ffdb04"
+    git: "cmd/git.exe"
+    lfs: "mingw64/libexec/git-core/git-lfs.exe"
+    exec_path: "mingw64/libexec/git-core"
+    runtime_path: ["mingw64/bin", "usr/bin"]

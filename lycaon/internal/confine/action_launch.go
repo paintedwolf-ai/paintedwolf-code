@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -94,7 +93,7 @@ func (l *ActionLease) bindSockets(c *Confinement) error {
 		l.socketOwners = append(l.socketOwners, owner)
 		for _, network := range []string{"unix", "unixgram"} {
 			path := grant.ResolvedPath
-			if runtime.GOOS == "darwin" {
+			if socketref.Platform().CommandEndpoint {
 				path, err = owner.Endpoint(network)
 				if err != nil {
 					return &SocketResolveError{Code: SocketResolveRefused, Path: grant.ApprovedPath, Err: fmt.Errorf("prepare retained service endpoint: %w", err)}

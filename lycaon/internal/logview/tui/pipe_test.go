@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 func openTurnDetail(t *testing.T) *Model {
@@ -140,9 +142,25 @@ func TestPipeClipboardErrorSurfaces(t *testing.T) {
 	}
 }
 
-func TestPipeShellHelper(t *testing.T) {
-	shell, args := pipeShell("wc -l")
-	if len(args) != 2 || args[1] != "wc -l" {
-		t.Fatalf("unexpected shell args: %q %v", shell, args)
+// Each platform's interpreter runs the command line, named by its variable or
+// else its default.
+func TestPipeShellFollowsThePlatformInterpreter(t *testing.T) {
+	for platform, conventions := range hostos.DeclaredConventions() {
+		interpreter := conventions.Shell
+		for _, named := range []string{"", "/opt/shell"} {
+			shell, args := pipeShell("wc -l", interpreter, func(key string) string {
+				if key == interpreter.Variable {
+					return named
+				}
+				return ""
+			})
+			want := named
+			if want == "" {
+				want = interpreter.Default
+			}
+			if shell != want || len(args) != 2 || args[0] != interpreter.CommandFlag || args[1] != "wc -l" {
+				t.Errorf("%s with %q: %q %v", platform, named, shell, args)
+			}
+		}
 	}
 }

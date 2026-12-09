@@ -9,38 +9,43 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
+// Each case is checked under both declarations of whether the vault serves
+// unconfigured Git.
 func TestCredentialHelperResolutionPerPlatform(t *testing.T) {
 	e := productionExecution()
 	e.executablePath = func() (string, error) { return "/opt/painted-wolf-code/pw", nil }
 	vault := "!'/opt/painted-wolf-code/pw' git-credential-vault"
 	keychain := "!'/opt/painted-wolf-code/pw' git-credential-osxkeychain"
-	for _, tc := range []struct {
-		goos, helper, want string
-		served             hostHelper
-	}{
-		{"linux", "", vault, hostHelperVault},
-		{"linux", "store", vault, hostHelperVault},
-		{"linux", " store ", vault, hostHelperVault},
-		{"linux", "cache --timeout=900", "cache --timeout=900", hostHelperNone},
-		{"linux", "/usr/lib/git-core/git-credential-libsecret", "/usr/lib/git-core/git-credential-libsecret", hostHelperNone},
-		{"linux", "osxkeychain", keychain, hostHelperKeychain},
-		{"darwin", "", "", hostHelperNone},
-		{"darwin", "store", "store", hostHelperNone},
-		{"darwin", "osxkeychain", keychain, hostHelperKeychain},
-		{"windows", "", "", hostHelperNone},
-		{"windows", "manager", "manager", hostHelperNone},
-	} {
-		got, served, err := e.resolveCredentialHelperFor(tc.helper, tc.goos)
-		testutil.FailErr(t, tc.goos+" "+tc.helper, err)
-		if got != tc.want || served != tc.served {
-			t.Fatalf("%s helper %q = %q (%q), want %q (%q)", tc.goos, tc.helper, got, served, tc.want, tc.served)
+	for _, vaultServes := range []bool{true, false} {
+		for _, tc := range []struct {
+			helper      string
+			unconfigured bool
+		}{
+			{"", true}, {"store", true}, {" store ", true},
+			{"cache --timeout=900", false},
+			{"/usr/lib/git-core/git-credential-libsecret", false},
+			{"manager", false},
+			{"osxkeychain", false},
+		} {
+			want, served := strings.TrimSpace(tc.helper), hostHelperNone
+			switch {
+			case tc.helper == "osxkeychain":
+				want, served = keychain, hostHelperKeychain
+			case tc.unconfigured && vaultServes:
+				want, served = vault, hostHelperVault
+			}
+			got, gotServed, err := e.resolveCredentialHelperFor(tc.helper, vaultServes)
+			testutil.FailErr(t, tc.helper, err)
+			if got != want || gotServed != served {
+				t.Fatalf("vault serves unconfigured %v, helper %q = %q (%q), want %q (%q)", vaultServes, tc.helper, got, gotServed, want, served)
+			}
 		}
 	}
 	e.executablePath = func() (string, error) { return "", errors.New("unknown executable") }
-	if _, _, err := e.resolveCredentialHelperFor("", "linux"); err == nil {
+	if _, _, err := e.resolveCredentialHelperFor("", true); err == nil {
 		t.Fatal("host helper resolved without an executable path")
 	}
-	if got, _, err := e.resolveCredentialHelperFor("manager", "linux"); err != nil || got != "manager" {
+	if got, _, err := e.resolveCredentialHelperFor("manager", true); err != nil || got != "manager" {
 		t.Fatalf("user helper = %q, %v", got, err)
 	}
 }

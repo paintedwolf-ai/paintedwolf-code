@@ -82,6 +82,8 @@ platforms:
     build: "f49d009"
     reported_version: "2.53.0"
     sha256: "{darwin_sha}"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
   linux-amd64:
     git_version: "2.56.1"
     lfs_version: "3.8.1"
@@ -89,6 +91,8 @@ platforms:
     build: "paintedwolf.1"
     reported_version: "2.56.1"
     sha256: "{linux_sha}"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
 """,
                 encoding="utf-8",
             )
@@ -125,6 +129,8 @@ platforms:
     build: "paintedwolf.1"
     reported_version: "2.56.1"
     sha256: "{bad_lfs_sha}"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
 """,
                 encoding="utf-8",
             )
@@ -147,6 +153,8 @@ platforms:
     build: "paintedwolf.2"
     reported_version: "2.56.1"
     sha256: "{bad_git_sha}"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
 """,
                 encoding="utf-8",
             )
@@ -167,6 +175,8 @@ platforms:
     build: "paintedwolf.1"
     reported_version: "2.56.1"
     sha256: "{bad_lfs_sha}"
+    git: "bin/git"
+    lfs: "bin/git-lfs"
 """,
                 encoding="utf-8",
             )

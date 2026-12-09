@@ -8,6 +8,10 @@ import (
 	"slices"
 )
 
+// helperLaunch: Windows launches without the helper and has neither resource
+// limits nor SIGHUP.
+const helperLaunch = false
+
 // ChildResourceLimit reports ErrLimitUnsupported: Windows has no per-process
 // resource limits.
 func ChildResourceLimit(_ context.Context, resource string) (ResourceLimit, error) {

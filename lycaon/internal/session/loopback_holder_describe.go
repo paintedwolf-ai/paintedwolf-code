@@ -130,9 +130,15 @@ func describeSingleHolder(port uint16, h LoopbackHolder, includeAddr bool) strin
 	}
 }
 
-// discoverDockerSockets returns container engine sockets named by the
-// environment, the active docker context, and standard runtime paths.
+// discoverDockerSockets returns the container engine sockets the Docker and
+// Podman clients reach: the endpoints their environment names, every
+// registered Docker context (Docker Desktop, Colima, OrbStack and Rancher
+// Desktop each register one), and each client's default service socket.
 func discoverDockerSockets() []string {
+	return dockerSockets(os.Getenv, os.Getuid())
+}
+
+func dockerSockets(getenv func(string) string, uid int) []string {
 	var sockets []string
 	seen := make(map[string]bool)
 	addSocket := func(sock string) {
@@ -142,29 +148,51 @@ func discoverDockerSockets() []string {
 			sockets = append(sockets, sock)
 		}
 	}
-	addSocket(os.Getenv("DOCKER_HOST"))
-	addSocket(os.Getenv("CONTAINER_HOST"))
-	if home := os.Getenv("HOME"); home != "" {
-		addSocket(resolveDockerContextSocket(home))
-		for _, c := range []string{
-			".colima/default/docker.sock",
-			".docker/run/docker.sock",
-			".orbstack/run/docker.sock",
-			".rd/docker.sock",
-			".local/share/containers/podman/machine/podman.sock",
-			".local/share/containers/podman/machine/qemu/podman.sock",
-			".local/share/containers/podman/machine/applehv/podman.sock",
-		} {
-			addSocket(filepath.Join(home, c))
+	addSocket(getenv("DOCKER_HOST"))
+	addSocket(getenv("CONTAINER_HOST"))
+	if home := getenv("HOME"); home != "" {
+		for _, sock := range dockerContextSockets(home) {
+			addSocket(sock)
 		}
-		addSocket(fmt.Sprintf("/run/user/%d/podman/podman.sock", os.Getuid()))
 	}
 	addSocket("/var/run/docker.sock")
+	runtimeDir := getenv("XDG_RUNTIME_DIR")
+	if runtimeDir == "" {
+		runtimeDir = fmt.Sprintf("/run/user/%d", uid)
+	}
+	addSocket(filepath.Join(runtimeDir, "podman", "podman.sock"))
 	addSocket("/run/podman/podman.sock")
 	return sockets
 }
 
-func resolveDockerContextSocket(homeDir string) string {
+// dockerContextSockets lists the Docker endpoint of every registered context,
+// the current context first.
+func dockerContextSockets(homeDir string) []string {
+	metaDir := filepath.Join(homeDir, ".docker", "contexts", "meta")
+	var sockets []string
+	if current := currentDockerContext(homeDir); current != "" {
+		// Docker names a context's metadata directory by the digest of its name.
+		sum := sha256.Sum256([]byte(current))
+		if sock := readSocketFromMetaJSON(filepath.Join(metaDir, hex.EncodeToString(sum[:]), "meta.json")); sock != "" {
+			sockets = append(sockets, sock)
+		}
+	}
+	entries, err := os.ReadDir(metaDir)
+	if err != nil {
+		return sockets
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		if sock := readSocketFromMetaJSON(filepath.Join(metaDir, e.Name(), "meta.json")); sock != "" {
+			sockets = append(sockets, sock)
+		}
+	}
+	return sockets
+}
+
+func currentDockerContext(homeDir string) string {
 	configData, err := os.ReadFile(filepath.Join(homeDir, ".docker", "config.json")) // #nosec G304 G703 -- fixed user docker config path
 	if err != nil {
 		return ""
@@ -172,28 +200,10 @@ func resolveDockerContextSocket(homeDir string) string {
 	var cfg struct {
 		CurrentContext string `json:"currentContext"`
 	}
-	if err := json.Unmarshal(configData, &cfg); err != nil || cfg.CurrentContext == "" {
+	if err := json.Unmarshal(configData, &cfg); err != nil {
 		return ""
 	}
-	// Docker names a context's metadata directory by the digest of its name.
-	sum := sha256.Sum256([]byte(cfg.CurrentContext))
-	metaDir := filepath.Join(homeDir, ".docker", "contexts", "meta")
-	if sock := readSocketFromMetaJSON(filepath.Join(metaDir, hex.EncodeToString(sum[:]), "meta.json")); sock != "" {
-		return sock
-	}
-	entries, err := os.ReadDir(metaDir)
-	if err != nil {
-		return ""
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		if sock := readSocketFromMetaJSON(filepath.Join(metaDir, e.Name(), "meta.json")); sock != "" {
-			return sock
-		}
-	}
-	return ""
+	return cfg.CurrentContext
 }
 
 func readSocketFromMetaJSON(metaFile string) string {
