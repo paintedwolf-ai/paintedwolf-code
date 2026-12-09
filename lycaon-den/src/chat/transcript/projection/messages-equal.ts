@@ -54,7 +54,7 @@ export function messageLiveFieldsEqual(left: Message, right: Message): boolean {
     left.host_signal_id !== right.host_signal_id ||
     left.workflow_run_id !== right.workflow_run_id ||
     left.compaction_checkpoint !== right.compaction_checkpoint ||
-    left.diet_stamp !== right.diet_stamp ||
+    left.note_carrier_id !== right.note_carrier_id ||
     left.draft_version_count !== right.draft_version_count ||
     left.draft_status !== right.draft_status
   ) {
@@ -68,6 +68,7 @@ export function messageLiveFieldsEqual(left: Message, right: Message): boolean {
   if (!jsonMetaEqual(left.index_warming, right.index_warming)) return false;
   if (!jsonMetaEqual(left.workflow_explain, right.workflow_explain)) return false;
   if (!jsonMetaEqual(left.compacted_chunk, right.compacted_chunk)) return false;
+  if (!jsonMetaEqual(left.diet, right.diet)) return false;
   if (
     !jsonMetaEqual(left.host_secret_redaction, right.host_secret_redaction)
   ) {

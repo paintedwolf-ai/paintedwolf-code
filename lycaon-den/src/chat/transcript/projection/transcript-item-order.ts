@@ -22,16 +22,18 @@ export function buildTranscriptOrder(
 ): TranscriptOrder {
   const ordById = new Map<string, number>();
   const noteIds = new Set<string>();
-  for (const msg of messages) ordById.set(msg.id, msg.ord ?? 0);
-  if (messages.some((msg) => msg.kind === "agent_note")) {
-    const ordered = [...messages].sort((a, b) => (a.ord ?? 0) - (b.ord ?? 0));
-    ordered.forEach((msg, at) => {
-      const carrier = ordered[at - 1];
-      if (msg.kind === "agent_note" && carrier?.role === "assistant" && carrier.tool_calls?.length) {
-        ordById.set(msg.id, carrier.ord ?? 0);
-        noteIds.add(msg.id);
-      }
-    });
+  const byId = new Map<string, Message>();
+  for (const msg of messages) {
+    ordById.set(msg.id, msg.ord ?? 0);
+    byId.set(msg.id, msg);
+  }
+  // A note sits with the carrier the host named; one without a stored carrier keeps its own place.
+  for (const msg of messages) {
+    const carrier = msg.kind === "agent_note" && msg.note_carrier_id ? byId.get(msg.note_carrier_id) : undefined;
+    if (carrier?.tool_calls?.length) {
+      ordById.set(msg.id, carrier.ord ?? 0);
+      noteIds.add(msg.id);
+    }
   }
   const view = { verboseMode: opts.verboseMode ?? false, layout: opts.layout ?? "chat" } as const;
   return { ordById, noteIds, drawsWhileRunning: (tool) => toolDrawsWhileRunning(tool, view) };

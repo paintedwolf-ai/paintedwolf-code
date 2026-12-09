@@ -1218,6 +1218,7 @@ type Messages struct {
 	ReasoningJson           sql.NullString `json:"reasoning_json"`
 	CompletionReportJson    sql.NullString `json:"completion_report_json"`
 	SecretScreenGeneration  int64          `json:"secret_screen_generation"`
+	NoteCarrierID           string         `json:"note_carrier_id"`
 }
 
 type MessagesFts struct {

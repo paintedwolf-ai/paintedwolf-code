@@ -41,10 +41,11 @@ function assistantCallsMsg(
   };
 }
 
-function noteMsg(id: string, ord: number, content: string): Message {
+function noteMsg(id: string, ord: number, content: string, carrier: string): Message {
   return {
     id,
     ord,
+    note_carrier_id: carrier,
     role: "assistant",
     kind: "agent_note",
     origin: "model",
@@ -178,7 +179,7 @@ describe("projectActivityGroups", () => {
         [{ id: "call-wait", name: "wait", args: { seconds: 5 } }],
         "Starting wait for worker.",
       ),
-      noteMsg("n364", 364, "Starting wait for worker."),
+      noteMsg("n364", 364, "Starting wait for worker.", "a363"),
       toolResultMsg("r365", 365, "a363", "call-wait", "wait"),
       {
         id: "w366",

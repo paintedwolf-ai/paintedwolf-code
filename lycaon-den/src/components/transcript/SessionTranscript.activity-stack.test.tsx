@@ -284,6 +284,7 @@ function buildMultiIntervalTurnFixture(baseOrd = 1297): Message[] {
       id: "note-364",
       role: "assistant",
       kind: "agent_note",
+      note_carrier_id: "carrier-363",
       origin: "model",
       authority: "none",
       trust_tier: "trusted",

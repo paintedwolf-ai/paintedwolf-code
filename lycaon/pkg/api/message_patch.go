@@ -12,11 +12,8 @@ func MergeMessagePatch(existing, patch Message) Message {
 	merged.ContentParts = patch.ContentParts
 	merged.ModelReasoning = patch.ModelReasoning
 	// Live patches do not clear compaction stamps.
-	if patch.DietStamp != "" {
-		merged.DietStamp = patch.DietStamp
-	}
-	if patch.DietStampSource != "" {
-		merged.DietStampSource = patch.DietStampSource
+	if patch.Diet != nil {
+		merged.Diet = patch.Diet
 	}
 	if patch.ToolCalls != nil {
 		merged.ToolCalls = patch.ToolCalls

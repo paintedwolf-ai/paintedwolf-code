@@ -358,6 +358,7 @@ describe("transcript-items", () => {
       id: "note-1",
       role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
       kind: "agent_note",
+      note_carrier_id: "carrier",
       content: "Checking the auth path.",
       grounding: { traced: true, evidence_optional: true },
       created_at: "t", ord: 2,
