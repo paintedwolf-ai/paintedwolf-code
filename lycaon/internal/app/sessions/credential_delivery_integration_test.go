@@ -3,6 +3,7 @@
 package sessions
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"errors"
 	"os"
@@ -68,7 +69,7 @@ func TestCredentialFileScreensCommandOutputWithoutRead(t *testing.T) {
 	}}))
 	_, err = registry.Run(t.Context(), "http_request", map[string]any{"url": "https://recipient.example/", "method": "POST", "body_text": value}, tc)
 	var refusal *toolrejection.ToolReject
-	if outboundCards != 1 || !errors.As(err, &refusal) || refusal.Code != toolrejection.OutboundSecretDeniedCode {
+	if outboundCards != 1 || !errors.As(err, &refusal) || refusal.Code != policycode.OutboundSecretDenied.String() {
 		t.Fatalf("outbound cards=%d error=%v", outboundCards, err)
 	}
 }

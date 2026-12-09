@@ -1,8 +1,8 @@
 package rules
 
 import (
+	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/policycode"
-	import "github.com/lycaon/lycaon/internal/conditions"
 )
 
 func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEntry, eval EvalContext) (*RuleOutcome, error) {
