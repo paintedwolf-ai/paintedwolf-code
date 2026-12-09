@@ -7,7 +7,6 @@ import (
 	"path"
 	"slices"
 	"sort"
-	"strings"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/pagedview"
