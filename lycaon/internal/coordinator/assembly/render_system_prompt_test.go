@@ -122,18 +122,32 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 		},
 	}))
 	surface := testPromptSurface(engine)
+	contract, err := prompts.LoadPersonaContract()
+	testutil.FailErr(t, "persona contract", err)
 	distinct := map[int]bool{}
-	for id, parent := range parents {
-		enforced := limits.WorkerSummaryMaxChars(t.Context(), parent)
-		distinct[enforced] = true
-		sess := &api.Session{ID: "worker-" + id, ParentSessionID: id, AgentType: "implementer", Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir()}
-		pe, _, err := surface.projectPromptsSnapshot(t.Context(), sess)
-		testutil.FailErr(t, "prompt snapshot", err)
-		out, err := surface.renderSystemPromptWithEngine(t.Context(), pe, sess, inject.CoordinatorTurnFrame{}, nil, "", map[string]any{"project_dir": sess.WorkspacePath})
-		testutil.FailErr(t, "render worker prompt", err)
-		if !strings.Contains(out, "**"+strconv.Itoa(enforced)+"**") {
-			t.Errorf("window %d: worker prompt does not render the enforced brief limit %d", windows[parent.Model], enforced)
+	reporting := 0
+	for _, agent := range contract.WorkerAgentIDs() {
+		for id, parent := range parents {
+			enforced := limits.WorkerSummaryMaxChars(t.Context(), parent)
+			distinct[enforced] = true
+			sess := &api.Session{ID: agent + "-" + id, ParentSessionID: id, AgentType: agent, Posture: api.SessionPostureBuild, WorkspacePath: t.TempDir()}
+			reader, err := surface.workerTurnReader(t.Context(), sess, inject.CoordinatorTurnFrame{}, nil)
+			testutil.FailErr(t, "worker reader", err)
+			if !reader.Held()["complete_leg"] {
+				continue
+			}
+			reporting++
+			pe, _, err := surface.projectPromptsSnapshot(t.Context(), sess)
+			testutil.FailErr(t, "prompt snapshot", err)
+			out, err := surface.renderSystemPromptWithEngine(t.Context(), pe, sess, inject.CoordinatorTurnFrame{}, nil, "", map[string]any{"project_dir": sess.WorkspacePath})
+			testutil.FailErr(t, "render worker prompt", err)
+			if !strings.Contains(out, "**"+strconv.Itoa(enforced)+"**") {
+				t.Errorf("%s, window %d: worker prompt does not render the enforced brief limit %d", agent, windows[parent.Model], enforced)
+			}
 		}
+	}
+	if reporting == 0 {
+		t.Fatal("no worker agent holds complete_leg")
 	}
 	if len(distinct) < 2 {
 		t.Fatalf("brief limits %v do not follow the receiving coordinator's window", distinct)
