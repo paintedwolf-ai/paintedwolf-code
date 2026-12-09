@@ -21,8 +21,12 @@ import { fileOpenTarget } from "../source/file-open-target.ts";
 import { filesContextMenuItems, type FilesContextMenuActions } from "../commands/project-files-context-menu.ts";
 import {
   clearWorkerWorkspacesForTests,
+  notifyWorkerRoundCompleted,
+  notifyWorkerSourceChanges,
+  recordWorkerTreeRows,
   recordWorkerWorkspaces,
 } from "../source/worker-workspaces.ts";
+import { openSourceInFilesStage } from "../components/project-files-open.ts";
 
 const copyTextToClipboard = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../../utils/clipboard.ts", () => ({ copyTextToClipboard }));
@@ -484,5 +488,174 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     if (infoWorker) fireEvent.click(infoWorker);
     expect(openCurrentProjectFile).toHaveBeenCalledTimes(2);
     expect(onOpenWorker).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows 'Changed in this workspace' when opened from a transcript place on a changed file, and never defaults to 'Not changed'", () => {
+    recordWorkerWorkspaces("p1", [
+      {
+        workspace_key: "ws-1",
+        binding_job_id: "job-1",
+        state: "ready",
+        incarnation: "inc-1",
+        worker_name: "worker-a",
+        roots: [{ captured_root_id: "r1", label: "app", is_primary: true, display_prefix: "" }],
+      },
+    ]);
+    recordWorkerTreeRows("p1", [
+      {
+        address: { workspace_key: "ws-1", root_id: "r1", path: "src/config.ts" },
+        name: "config.ts",
+        depth: 2,
+        kind: "file",
+        expanded: false,
+        worker_change: "changed",
+      },
+    ]);
+
+    openSourceInFilesStage({
+      request: {
+        projectId: "p1",
+        rootId: "r1",
+        path: "src/config.ts",
+        absolutePath: "/repo/app/src/config.ts",
+        workspaceKey: "ws-1",
+        intent: "permanent",
+        line: 2,
+        endLine: 3,
+      },
+      rootLabelFor: () => "app",
+      navigate: () => {},
+    });
+    const opened = Object.values(projectFilesState("p1").byKey)[0]!;
+    expect(opened.workerLabel).toBe("worker-a");
+    expect(opened.workerChange).toBe("changed");
+
+    const { unmount } = render(() => (
+      <WorkerDocumentBanner
+        projectId="p1"
+        sessionId="chat-1"
+        buffer={opened}
+        roots={ROOTS}
+      />
+    ));
+    expect(screen.getByTestId("files-editor-worker-label").textContent).toBe("worker-a · read-only");
+    expect(screen.getByTestId("files-editor-worker-change-status").textContent).toBe("Changed in this workspace");
+    unmount();
+
+    // When the workspace is cleared, change status is omitted rather than showing "Not changed".
+    recordWorkerWorkspaces("p1", [
+      {
+        workspace_key: "ws-1",
+        binding_job_id: "job-1",
+        state: "cleared",
+        worker_name: "worker-a",
+        roots: [{ captured_root_id: "r1", label: "app", is_primary: true, display_prefix: "" }],
+      },
+    ]);
+    const clearedBuf = openWorkerBuffer({
+      path: "src/unknown.ts",
+      workerLabel: undefined,
+      workerChange: undefined,
+      workerChangesUnavailable: undefined,
+    });
+    render(() => (
+      <WorkerDocumentBanner
+        projectId="p1"
+        sessionId="chat-1"
+        buffer={clearedBuf}
+        roots={ROOTS}
+      />
+    ));
+    expect(screen.queryByTestId("files-editor-worker-change-status")).toBeNull();
+  });
+
+  it("clears cached unchanged file status on round completion and worker source events", () => {
+    recordWorkerWorkspaces("p1", [
+      {
+        workspace_key: "ws-1",
+        binding_job_id: "job-1",
+        state: "ready",
+        incarnation: "inc-1",
+        worker_name: "worker-a",
+        roots: [{ captured_root_id: "r1", label: "app", is_primary: true, display_prefix: "" }],
+      },
+    ]);
+    recordWorkerTreeRows("p1", [
+      {
+        address: { workspace_key: "ws-1", root_id: "r1", path: "src/plain.ts" },
+        name: "plain.ts",
+        depth: 2,
+        kind: "file",
+        expanded: false,
+      },
+    ]);
+
+    // Round finishes: cached unchanged row must be invalidated so reopening does not claim "Not changed".
+    notifyWorkerRoundCompleted("job-1", "p1");
+
+    openSourceInFilesStage({
+      request: {
+        projectId: "p1",
+        rootId: "r1",
+        path: "src/plain.ts",
+        absolutePath: "/repo/app/src/plain.ts",
+        workspaceKey: "ws-1",
+        intent: "permanent",
+      },
+      rootLabelFor: () => "app",
+      navigate: () => {},
+    });
+    const openedAfterRound = Object.values(projectFilesState("p1").byKey)[0]!;
+    const first = render(() => (
+      <WorkerDocumentBanner
+        projectId="p1"
+        sessionId="chat-1"
+        buffer={openedAfterRound}
+        roots={ROOTS}
+      />
+    ));
+    expect(screen.queryByTestId("files-editor-worker-change-status")).toBeNull();
+    first.unmount();
+
+    // Re-record unchanged row, then fire a worker-kind source event for the binding.
+    clearFilesStoresForTests();
+    recordWorkerTreeRows("p1", [
+      {
+        address: { workspace_key: "ws-1", root_id: "r1", path: "src/plain.ts" },
+        name: "plain.ts",
+        depth: 2,
+        kind: "file",
+        expanded: false,
+      },
+    ]);
+    notifyWorkerSourceChanges("p1", {
+      project_id: "p1",
+      workspace_id: "ws-1",
+      workspace_kind: "worker",
+      resync: false,
+      changes: [{ root_id: "r1", path: "src/plain.ts", op: "write", origin: "agent", worker_id: "job-1", changed_at: "2026-01-01T00:00:00Z" }],
+    });
+    openSourceInFilesStage({
+      request: {
+        projectId: "p1",
+        rootId: "r1",
+        path: "src/plain.ts",
+        absolutePath: "/repo/app/src/plain.ts",
+        workspaceKey: "ws-1",
+        intent: "permanent",
+      },
+      rootLabelFor: () => "app",
+      navigate: () => {},
+    });
+    const openedAfterEvent = Object.values(projectFilesState("p1").byKey)[0]!;
+    render(() => (
+      <WorkerDocumentBanner
+        projectId="p1"
+        sessionId="chat-1"
+        buffer={openedAfterEvent}
+        roots={ROOTS}
+      />
+    ));
+    expect(screen.queryByTestId("files-editor-worker-change-status")).toBeNull();
   });
 });

@@ -81,6 +81,8 @@ export type FileBuffer = {
   workerRenamedFrom?: string;
   /** True when change status could not be computed for this worker workspace. */
   workerChangesUnavailable?: boolean;
+  /** True when change status was observed for this worker file in a ready workspace. */
+  workerChangeKnown?: boolean;
   /** Typed lifecycle fault on an open worker document. */
   workerFault?: "replaced" | "cleared" | "gone" | "volume_unavailable" | null;
   /** Scroll and emphasis target, cleared after presentation. */

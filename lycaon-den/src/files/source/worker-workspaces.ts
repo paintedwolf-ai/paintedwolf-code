@@ -2,12 +2,28 @@ import { createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type {
   RestoreWorkerWorkspaceResponse,
+  SourceTreeRow,
   WorkerWorkspaceChangeKind,
   WorkerWorkspaceChangeSummary,
   WorkerWorkspaceDescriptor,
   WorkerWorkspaceRoot,
   WorkerWorkspaceState,
 } from "../../api/types.ts";
+
+export type WorkerFileChangeFact = {
+  workerChange?: WorkerWorkspaceChangeKind;
+  renamedFrom?: string;
+  changesUnavailable?: boolean;
+};
+
+export type ResolvedWorkerBufferFacts = {
+  workerLabel?: string;
+  workerDisplayPrefix?: string;
+  workerChange?: WorkerWorkspaceChangeKind;
+  workerRenamedFrom?: string;
+  workerChangesUnavailable?: boolean;
+  workerChangeKnown?: boolean;
+};
 
 type WorkerRestoreReport = {
   unavailableFiles: string[];
@@ -23,6 +39,7 @@ export type WorkerRestoreState = {
 type ProjectWorkerState = {
   descriptors: Map<string, WorkerWorkspaceDescriptor>;
   order: string[];
+  fileChanges: Map<string, WorkerFileChangeFact>;
   restore: Map<string, WorkerRestoreState>;
   inFlightRestore: Map<string, Promise<RestoreWorkerWorkspaceResponse>>;
 };
@@ -51,21 +68,68 @@ export function onWorkerSourceChanges(
   };
 }
 
-/** Routes a worker-kind source event to subscribed tree views. */
+/** Routes a worker-kind source event to subscribed tree views and invalidates cached file change facts. */
 export function notifyWorkerSourceChanges(
   projectId: string,
   event: import("../../api/types.ts").SourceChangesEvent,
 ): void {
-  const listeners = workerSourceListeners.get(projectId.trim());
+  const pid = projectId.trim();
+  if (pid) {
+    const state = byProject.get(pid);
+    if (state) {
+      const workspaceId = event.workspace_id?.trim();
+      const changedWorkerIds = new Set(
+        event.changes.map((c) => c.worker_id?.trim()).filter((id): id is string => Boolean(id)),
+      );
+      let cleared = false;
+      if (workspaceId && state.descriptors.has(workspaceId)) {
+        cleared = clearWorkspaceFileChanges(state, workspaceId) || cleared;
+      }
+      for (const workerId of changedWorkerIds) {
+        for (const [wsKey, desc] of state.descriptors) {
+          if (desc.binding_job_id === workerId) {
+            cleared = clearWorkspaceFileChanges(state, wsKey) || cleared;
+          }
+        }
+      }
+      if (!cleared && !workspaceId && changedWorkerIds.size === 0 && state.fileChanges.size > 0) {
+        state.fileChanges.clear();
+        cleared = true;
+      }
+      if (cleared) bump();
+    }
+  }
+  const listeners = workerSourceListeners.get(pid);
   if (!listeners) return;
   for (const listener of [...listeners]) listener(event);
+}
+
+/** Clears cached tree file change facts for a worker binding when its round finishes. */
+export function notifyWorkerRoundCompleted(
+  workerId: string,
+  projectId?: string,
+): void {
+  const id = workerId.trim();
+  if (!id) return;
+  const projects = projectId?.trim()
+    ? [byProject.get(projectId.trim())].filter((s): s is ProjectWorkerState => s != null)
+    : [...byProject.values()];
+  let cleared = false;
+  for (const state of projects) {
+    for (const [wsKey, desc] of state.descriptors) {
+      if (desc.binding_job_id === id) {
+        cleared = clearWorkspaceFileChanges(state, wsKey) || cleared;
+      }
+    }
+  }
+  if (cleared) bump();
 }
 
 function projectState(projectId: string): ProjectWorkerState {
   const pid = projectId.trim();
   let state = byProject.get(pid);
   if (!state) {
-    state = { descriptors: new Map(), order: [], restore: new Map(), inFlightRestore: new Map() };
+    state = { descriptors: new Map(), order: [], fileChanges: new Map(), restore: new Map(), inFlightRestore: new Map() };
     byProject.set(pid, state);
   }
   return state;
@@ -73,6 +137,22 @@ function projectState(projectId: string): ProjectWorkerState {
 
 function bump(): void {
   setRevision((value) => value + 1);
+}
+
+function workerFileChangeKey(workspaceKey: string, rootId: string, path: string): string {
+  return `${workspaceKey}\0${rootId}\0${path}`;
+}
+
+function clearWorkspaceFileChanges(state: ProjectWorkerState, workspaceKey: string): boolean {
+  const prefix = `${workspaceKey}\0`;
+  let removed = false;
+  for (const key of [...state.fileChanges.keys()]) {
+    if (key.startsWith(prefix)) {
+      state.fileChanges.delete(key);
+      removed = true;
+    }
+  }
+  return removed;
 }
 
 /** Records the current chat family's worker workspaces reported by the paged tree view. */
@@ -104,16 +184,121 @@ export function recordWorkerWorkspaces(
     ) {
       changed = true;
     }
+    if (
+      ws.state !== "ready" ||
+      (prev &&
+        (prev.incarnation !== ws.incarnation ||
+          prev.changes_unavailable !== ws.changes_unavailable ||
+          prev.change_summary?.changed !== ws.change_summary?.changed ||
+          prev.change_summary?.deleted !== ws.change_summary?.deleted))
+    ) {
+      if (clearWorkspaceFileChanges(state, ws.workspace_key)) changed = true;
+    }
     state.descriptors.set(ws.workspace_key, ws);
   }
   for (const key of [...state.descriptors.keys()]) {
     if (!nextKeys.has(key)) {
       state.descriptors.delete(key);
+      clearWorkspaceFileChanges(state, key);
       changed = true;
     }
   }
   state.order = nextOrder;
   if (changed) bump();
+}
+
+/** Records file-level worker change facts observed in paged Files tree frames. */
+export function recordWorkerTreeRows(
+  projectId: string,
+  rows: readonly SourceTreeRow[],
+): void {
+  const pid = projectId.trim();
+  if (!pid || rows.length === 0) return;
+  const state = projectState(pid);
+  let changed = false;
+  for (const row of rows) {
+    if (row.kind !== "file") continue;
+    const workspaceKey = (row.address.workspace_key || row.workspace_key || "").trim();
+    const rootId = row.address.root_id?.trim() ?? "";
+    const path = row.address.path?.trim() ?? "";
+    if (!workspaceKey || !rootId || !path || path === ".") continue;
+    const key = workerFileChangeKey(workspaceKey, rootId, path);
+    const next: WorkerFileChangeFact = {
+      ...(row.worker_change ? { workerChange: row.worker_change } : {}),
+      ...(row.renamed_from ? { renamedFrom: row.renamed_from } : {}),
+      ...(row.changes_unavailable ? { changesUnavailable: true } : {}),
+    };
+    const prev = state.fileChanges.get(key);
+    if (
+      !prev ||
+      prev.workerChange !== next.workerChange ||
+      prev.renamedFrom !== next.renamedFrom ||
+      prev.changesUnavailable !== next.changesUnavailable
+    ) {
+      state.fileChanges.set(key, next);
+      changed = true;
+    }
+  }
+  if (changed) bump();
+}
+
+/** Returns the last observed tree change status for a worker file, if known. */
+export function workerFileChangeFact(
+  projectId: string,
+  workspaceKey: string | undefined,
+  rootId: string | undefined,
+  path: string | undefined,
+): WorkerFileChangeFact | undefined {
+  revision();
+  const wsKey = workspaceKey?.trim();
+  const rid = rootId?.trim();
+  const rel = path?.trim();
+  if (!wsKey || !rid || !rel) return undefined;
+  return byProject.get(projectId.trim())?.fileChanges.get(workerFileChangeKey(wsKey, rid, rel));
+}
+
+/**
+ * Resolves worker document chrome facts from caller overrides, the workspace
+ * descriptor, and any observed tree row so every open path stays consistent.
+ */
+export function resolveWorkerBufferFacts(
+  projectId: string,
+  args: {
+    workspaceKey: string;
+    rootId: string;
+    path: string;
+    workerLabel?: string;
+    workerDisplayPrefix?: string;
+    workerChange?: WorkerWorkspaceChangeKind;
+    workerRenamedFrom?: string;
+    workerChangesUnavailable?: boolean;
+    workerChangeKnown?: boolean;
+  },
+): ResolvedWorkerBufferFacts {
+  const wsKey = args.workspaceKey.trim();
+  const desc = workerWorkspaceDescriptor(projectId, wsKey);
+  const root = workerWorkspaceRoot(projectId, wsKey, args.rootId);
+  const rowFact = workerFileChangeFact(projectId, wsKey, args.rootId, args.path);
+
+  const workerLabel = args.workerLabel?.trim() || (desc ? workerWorkspaceLabel(desc) : undefined);
+  const workerDisplayPrefix = args.workerDisplayPrefix ?? root?.display_prefix;
+  const workerChange = args.workerChange ?? rowFact?.workerChange;
+  const workerRenamedFrom = args.workerRenamedFrom ?? rowFact?.renamedFrom;
+  const workerChangesUnavailable =
+    args.workerChangesUnavailable ?? rowFact?.changesUnavailable ?? desc?.changes_unavailable;
+  const workerChangeKnown =
+    args.workerChangeKnown === true ||
+    args.workerChange !== undefined ||
+    rowFact !== undefined;
+
+  return {
+    ...(workerLabel ? { workerLabel } : {}),
+    ...(workerDisplayPrefix !== undefined ? { workerDisplayPrefix } : {}),
+    ...(workerChange !== undefined ? { workerChange } : {}),
+    ...(workerRenamedFrom !== undefined ? { workerRenamedFrom } : {}),
+    ...(workerChangesUnavailable !== undefined ? { workerChangesUnavailable } : {}),
+    ...(workerChangeKnown ? { workerChangeKnown: true } : {}),
+  };
 }
 
 export function workerWorkspacesForProject(projectId: string): WorkerWorkspaceDescriptor[] {
@@ -311,13 +496,20 @@ export function workerDocumentChangeStatusCopy(args: {
   workerChange?: WorkerWorkspaceChangeKind;
   renamedFrom?: string;
   changesUnavailable?: boolean;
+  changeStatusKnown?: boolean;
+  workspaceState?: WorkerWorkspaceState;
+  hasFault?: boolean;
 }): string {
+  if (args.hasFault || (args.workspaceState && args.workspaceState !== "ready")) {
+    return "";
+  }
   if (args.changesUnavailable) return "Change status unavailable";
   if (args.workerChange === "renamed" && args.renamedFrom?.trim()) {
     return `Renamed from ${args.renamedFrom.trim()}`;
   }
   if (args.workerChange) return "Changed in this workspace";
-  return "Not changed in this workspace";
+  if (args.changeStatusKnown) return "Not changed in this workspace";
+  return "";
 }
 
 /** Worker "Copy path" format: `<worker label>: <display_prefix><path>`. */

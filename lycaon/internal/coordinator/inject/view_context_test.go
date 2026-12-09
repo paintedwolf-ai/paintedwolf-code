@@ -102,3 +102,148 @@ func TestRenderViewContextBlockNeverNamesRetiredReadTool(t *testing.T) {
 		t.Fatalf("view-context lost editor fact: %q", got)
 	}
 }
+
+// TestRenderViewContextBlockP1RenderMatrix verifies every row of the L1/P1
+// render matrix in oar-and-prompts-contract.md.
+func TestRenderViewContextBlockP1RenderMatrix(t *testing.T) {
+	const header = "## In view\n\nWhat the person had in view when they sent the next message, most recently focused first within each kind:\n"
+
+	cases := []struct {
+		name string
+		view api.ViewContext
+		want string
+	}{
+		{
+			name: "project editor only",
+			view: api.ViewContext{
+				Editors:  []api.ViewEditor{{DisplayPath: "src/config.ts"}},
+				Diffs:    []api.ViewPath{},
+				Findings: []api.ViewFinding{},
+			},
+			want: header + "- Editor: src/config.ts",
+		},
+		{
+			name: "outside file editor",
+			view: api.ViewContext{
+				Editors:  []api.ViewEditor{{DisplayPath: "/outside/notes.md"}},
+				Diffs:    []api.ViewPath{},
+				Findings: []api.ViewFinding{},
+			},
+			want: header + "- Editor: /outside/notes.md",
+		},
+		{
+			name: "worker file only",
+			view: api.ViewContext{
+				Editors:     []api.ViewEditor{},
+				WorkerFiles: []api.ViewWorkerFile{{WorkspaceKey: "ws-a", WorkerName: "worker-a", DisplayPath: "src/config.ts"}},
+				Diffs:       []api.ViewPath{},
+				Findings:    []api.ViewFinding{},
+			},
+			want: header + "- Worker file: src/config.ts in worker worker-a's workspace, a read-only copy and not the project file",
+		},
+		{
+			name: "worker file with cursor",
+			view: api.ViewContext{
+				Editors: []api.ViewEditor{},
+				WorkerFiles: []api.ViewWorkerFile{{
+					WorkspaceKey: "ws-a", WorkerName: "worker-a", DisplayPath: "src/config.ts",
+					Selection: &api.ViewSelection{StartLine: 13, EndLine: 13, Cursor: true},
+				}},
+				Diffs:    []api.ViewPath{},
+				Findings: []api.ViewFinding{},
+			},
+			want: header + "- Worker file: src/config.ts in worker worker-a's workspace, a read-only copy and not the project file, cursor on line 13",
+		},
+		{
+			name: "worker file with single line selected",
+			view: api.ViewContext{
+				Editors: []api.ViewEditor{},
+				WorkerFiles: []api.ViewWorkerFile{{
+					WorkspaceKey: "ws-a", WorkerName: "worker-a", DisplayPath: "src/config.ts",
+					Selection: &api.ViewSelection{StartLine: 7, EndLine: 7},
+				}},
+				Diffs:    []api.ViewPath{},
+				Findings: []api.ViewFinding{},
+			},
+			want: header + "- Worker file: src/config.ts in worker worker-a's workspace, a read-only copy and not the project file, line 7 selected",
+		},
+		{
+			name: "worker file with line range selected and multi-root @label path",
+			view: api.ViewContext{
+				Editors: []api.ViewEditor{},
+				WorkerFiles: []api.ViewWorkerFile{{
+					WorkspaceKey: "ws-a", WorkerName: "worker-a", DisplayPath: "@R2/src/config.ts",
+					Selection: &api.ViewSelection{StartLine: 42, EndLine: 88},
+				}},
+				Diffs:    []api.ViewPath{},
+				Findings: []api.ViewFinding{},
+			},
+			want: header + "- Worker file: @R2/src/config.ts in worker worker-a's workspace, a read-only copy and not the project file, lines 42-88 selected",
+		},
+		{
+			name: "worker folder selected",
+			view: api.ViewContext{
+				Editors:  []api.ViewEditor{},
+				Diffs:    []api.ViewPath{},
+				Folder:   &api.ViewPath{DisplayPath: "src/api", WorkspaceKey: "ws-a", WorkerName: "worker-a"},
+				Findings: []api.ViewFinding{},
+			},
+			want: header + "- File tree, folder last opened: src/api in worker worker-a's workspace",
+		},
+		{
+			name: "project folder selected",
+			view: api.ViewContext{
+				Editors:  []api.ViewEditor{},
+				Diffs:    []api.ViewPath{},
+				Folder:   &api.ViewPath{DisplayPath: "src/api"},
+				Findings: []api.ViewFinding{},
+			},
+			want: header + "- File tree, folder last opened: src/api",
+		},
+		{
+			name: "project editor, two worker files, diff, and worker folder in L1 order",
+			view: api.ViewContext{
+				Editors: []api.ViewEditor{{DisplayPath: "src/config.ts"}},
+				WorkerFiles: []api.ViewWorkerFile{
+					{WorkspaceKey: "ws-b", WorkerName: "worker-b", DisplayPath: "src/b.ts"},
+					{WorkspaceKey: "ws-a", WorkerName: "worker-a", DisplayPath: "@R2/src/a.ts"},
+				},
+				Diffs:    []api.ViewPath{{DisplayPath: "src/diff.ts"}},
+				Folder:   &api.ViewPath{DisplayPath: "src", WorkspaceKey: "ws-a", WorkerName: "worker-a"},
+				Findings: []api.ViewFinding{},
+			},
+			want: header +
+				"- Editor: src/config.ts\n" +
+				"- Worker file: src/b.ts in worker worker-b's workspace, a read-only copy and not the project file\n" +
+				"- Worker file: @R2/src/a.ts in worker worker-a's workspace, a read-only copy and not the project file\n" +
+				"- Diff: src/diff.ts\n" +
+				"- File tree, folder last opened: src in worker worker-a's workspace",
+		},
+		{
+			name: "redacted worker path via MapText",
+			view: api.ViewContext{
+				Editors: []api.ViewEditor{},
+				WorkerFiles: []api.ViewWorkerFile{{
+					WorkspaceKey: "ws-a",
+					WorkerName:   "worker-a",
+					Path:         "secrets/ghp_secret_value.txt",
+					DisplayPath:  "secrets/ghp_secret_value.txt",
+				}},
+				Diffs:    []api.ViewPath{},
+				Findings: []api.ViewFinding{},
+			}.MapText(func(_, value string) string {
+				return strings.ReplaceAll(value, "ghp_secret_value", "[REDACTED]")
+			}),
+			want: header + "- Worker file: secrets/[REDACTED].txt in worker worker-a's workspace, a read-only copy and not the project file",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := render(t, tc.view)
+			if got != tc.want {
+				t.Fatalf("render mismatch\ngot:\n%s\n\nwant:\n%s", got, tc.want)
+			}
+		})
+	}
+}

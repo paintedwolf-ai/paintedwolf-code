@@ -24,6 +24,14 @@ func RenderViewContextBlock(ctx context.Context, renderer *prompts.InjectRendere
 		}
 		editors = append(editors, row)
 	}
+	workerFiles := make([]map[string]any, 0, len(view.WorkerFiles))
+	for _, w := range view.WorkerFiles {
+		row := map[string]any{"worker": w.WorkerName, "path": w.DisplayPath, "selected": w.Selection != nil}
+		if s := w.Selection; s != nil {
+			row["start_line"], row["end_line"], row["cursor"] = s.StartLine, s.EndLine, s.Cursor
+		}
+		workerFiles = append(workerFiles, row)
+	}
 	diffs := make([]string, 0, len(view.Diffs))
 	for _, d := range view.Diffs {
 		diffs = append(diffs, d.DisplayPath)
@@ -32,9 +40,19 @@ func RenderViewContextBlock(ctx context.Context, renderer *prompts.InjectRendere
 	for _, f := range view.Findings {
 		findings = append(findings, map[string]any{"rule_id": f.RuleID, "level": string(f.Level), "location": locationText(f.Location)})
 	}
-	vars := map[string]any{"editors": editors, "diffs": diffs, "findings": findings, "folder": "", "search_query": "", "search_hit": ""}
+	vars := map[string]any{
+		"editors":       editors,
+		"worker_files":  workerFiles,
+		"diffs":         diffs,
+		"findings":      findings,
+		"folder":        "",
+		"folder_worker": "",
+		"search_query":  "",
+		"search_hit":    "",
+	}
 	if view.Folder != nil {
 		vars["folder"] = view.Folder.DisplayPath
+		vars["folder_worker"] = view.Folder.WorkerName
 	}
 	if view.Search != nil {
 		// Quoted so the person's query reads as data.

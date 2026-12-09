@@ -30,8 +30,9 @@ import (
 func viewContextCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) {
 	knobs := []casegen.Knob{
 		indexKnob("editors", []string{"editors"}, []string{"", "one"}),
+		indexKnob("worker_files", []string{"worker_files"}, []string{"", "one"}),
 		indexKnob("diffs", []string{"diffs"}, []string{"", "one"}),
-		indexKnob("folder", []string{"folder"}, []string{"", "set"}),
+		indexKnob("folder", []string{"folder", "folder_worker"}, []string{"", "project", "worker"}),
 		indexKnob("search", []string{"search_query", "search_hit"}, []string{"", "query", "hit"}),
 		indexKnob("findings", []string{"findings"}, []string{"", "one"}),
 	}
@@ -42,11 +43,17 @@ func viewContextCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 			if knobValue[int](knobs, set, "editors") == 1 {
 				view.Editors = []api.ViewEditor{{DisplayPath: "a.go", Selection: &api.ViewSelection{StartLine: 2, EndLine: 4}}}
 			}
+			if knobValue[int](knobs, set, "worker_files") == 1 {
+				view.WorkerFiles = []api.ViewWorkerFile{{WorkerName: "worker-1", DisplayPath: "a.go", Selection: &api.ViewSelection{StartLine: 2, EndLine: 4}}}
+			}
 			if knobValue[int](knobs, set, "diffs") == 1 {
 				view.Diffs = []api.ViewPath{{DisplayPath: "a.go"}}
 			}
-			if knobValue[int](knobs, set, "folder") == 1 {
+			switch knobValue[int](knobs, set, "folder") {
+			case 1:
 				view.Folder = &api.ViewPath{DisplayPath: "src/"}
+			case 2:
+				view.Folder = &api.ViewPath{DisplayPath: "src/", WorkerName: "worker-1"}
 			}
 			switch knobValue[int](knobs, set, "search") {
 			case 1:

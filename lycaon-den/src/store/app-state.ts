@@ -1,4 +1,5 @@
 import { indexTranscriptToolCallRows, updateTranscriptToolCallRows } from "../chat/session/transcript-tool-call-rows.ts";
+import { notifyWorkerRoundCompleted } from "../files/source/worker-workspaces.ts";
 import { applyActionContinuation, applyContinuationNotice } from "../notices/continuation-notices.ts";
 import { mergeSessionMode, replaceSessionWithMode, sessionReceivesMode } from "../chat/session/session-mode-projection.ts";
 import { settleSessionModeIntent } from "../chat/session/session-mode-state.ts";
@@ -763,6 +764,9 @@ export function createAppStore(
         (event as unknown as { task_id?: string }).task_id
       )?.trim();
       if (!taskId) return;
+      if (event.status === "complete" || event.status === "failed" || event.status === "canceled") {
+        notifyWorkerRoundCompleted(taskId);
+      }
       let boundChildSessionId: string | undefined;
       setState((draft) => {
         const idx = draft.workers.findIndex((w) => w.id === taskId);

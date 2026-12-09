@@ -20,6 +20,18 @@ describe("composeViews", () => {
     expect(views.get("p")).toEqual({ editor: { document_id: "doc" }, folder: { root_id: "r", path: "src" } });
     expect(views.get("q")).toEqual({});
   });
+
+  it("merges worker preview facets", () => {
+    const preview = { workspace_key: "ws-1", incarnation: "inc-1", root_id: "r1", path: "src/config.ts" };
+    const views = composeViews([
+      offerFor("p", () => ({ preview })),
+      offerFor("p", () => ({ folder: { root_id: "r1", path: "src", workspace_key: "ws-1", incarnation: "inc-1" } })),
+    ]);
+    expect(views.get("p")).toEqual({
+      preview,
+      folder: { root_id: "r1", path: "src", workspace_key: "ws-1", incarnation: "inc-1" },
+    });
+  });
 });
 
 describe("startViewReporter", () => {
