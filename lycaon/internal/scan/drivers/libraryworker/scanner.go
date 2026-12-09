@@ -12,9 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/scanworker"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/workscope"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // stderrTail bounds the diagnostics kept from a worker.

@@ -17,8 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/toolschema"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func loadCommandOutputSchemas(t *testing.T) (rawSchema, projectedSchema map[string]any) {

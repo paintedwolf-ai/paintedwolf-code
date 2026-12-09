@@ -11,8 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 type stubWindowSourceObserver struct {

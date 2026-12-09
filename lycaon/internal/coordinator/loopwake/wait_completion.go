@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // waitAlreadySatisfied returns a satisfied subscription without sleeping.

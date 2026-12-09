@@ -3,8 +3,8 @@ package webresearch
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"net/http"
 	"net/url"
 	"strings"

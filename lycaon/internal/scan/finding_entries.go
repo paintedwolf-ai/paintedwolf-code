@@ -6,8 +6,8 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func loadFindingEntries(ctx context.Context, q *db.Queries, setID string) ([]api.SecurityFinding, error) {

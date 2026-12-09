@@ -15,8 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/contactsheet"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/visual"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Recording is a drive recorded as a timeline: what the drive did, the archive a reader

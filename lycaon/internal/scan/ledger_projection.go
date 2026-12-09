@@ -7,8 +7,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 type ledgerRowFacts struct {

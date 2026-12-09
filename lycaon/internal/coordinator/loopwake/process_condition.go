@@ -11,8 +11,8 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func validateCompletionWait(ctx context.Context, loop *WaitSubscriptions, tc tools.ToolContext, args map[string]any, profiles map[string]map[string]bool, conditions []awaitstore.Condition) error {

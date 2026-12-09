@@ -11,8 +11,8 @@ import (
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanignore "github.com/lycaon/lycaon/internal/scan/ignores"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // SecretIgnoreSource supplies active exact-value declarations for an attributed scan root.

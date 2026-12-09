@@ -3,6 +3,7 @@
 package api
 
 import "time"
+import "github.com/lycaon/lycaon/pkg/literaljson"
 
 // AbortSessionRequest
 type AbortSessionRequest struct {
@@ -57,7 +58,7 @@ func (v ActionDescriptor) MarshalJSON() ([]byte, error) {
 	if value.Links == nil {
 		value.Links = []ActionLink{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ActionFact One typed fact. The fields a kind uses are listed on each field; Den formats the values and owns the label for each kind.
@@ -326,7 +327,7 @@ func (v AgentIntent) MarshalJSON() ([]byte, error) {
 	if value.Ranges == nil {
 		value.Ranges = []AgentTextRange{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // AgentPresenceEvent One session's complete presence, replacing any earlier value for that session.
@@ -352,7 +353,7 @@ func (v AgentPresenceSnapshot) MarshalJSON() ([]byte, error) {
 	if value.Sessions == nil {
 		value.Sessions = []AgentSessionPresence{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // AgentRead Text a read-family tool call returned to the model in this turn, after host output limits. Output that spilled to a preview records no ranges.
@@ -386,7 +387,7 @@ func (v AgentRead) MarshalJSON() ([]byte, error) {
 	if value.Ranges == nil {
 		value.Ranges = []AgentTextRange{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // AgentSessionPresence Everything one chat is doing in the project's files right now, including the workers it dispatched. A chat is its root session; worker child sessions fold into it and are identified per item by worker_id. Every list empty means the chat has no presence.
@@ -419,7 +420,7 @@ func (v AgentSessionPresence) MarshalJSON() ([]byte, error) {
 	if value.WorkerDrafts == nil {
 		value.WorkerDrafts = []AgentWorkerDraft{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // AgentStandingDraft
@@ -473,7 +474,7 @@ func (v AgentWatch) MarshalJSON() ([]byte, error) {
 	if value.Conditions == nil {
 		value.Conditions = []WatchCondition{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // AgentWatchListResponse
@@ -488,7 +489,7 @@ func (v AgentWatchListResponse) MarshalJSON() ([]byte, error) {
 	if value.Watches == nil {
 		value.Watches = []AgentWatch{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // AgentWatchReceipt
@@ -525,7 +526,7 @@ func (v AgentWorkerDraft) MarshalJSON() ([]byte, error) {
 	if value.Ranges == nil {
 		value.Ranges = []AgentTextRange{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ApprovalConfigResponse
@@ -562,7 +563,7 @@ func (v ApprovalConfigResponse) MarshalJSON() ([]byte, error) {
 	if value.ManagedRules == nil {
 		value.ManagedRules = []ManagedApprovalRule{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ApprovalDefaults
@@ -689,7 +690,7 @@ func (v ApprovalGrantsResponse) MarshalJSON() ([]byte, error) {
 	if value.Grants == nil {
 		value.Grants = []ApprovalGrant{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ApprovalHeldRelease Values a person stored that an approving option would hand to the listed recipients. They leave only while the person's chat is unlocked: while it is locked, every option whose decision_action is approve needs the person's verified presence on this device, which also unlocks the chat, and the API bearer alone cannot answer it. A redacted send hands over nothing and needs none.
@@ -712,7 +713,7 @@ func (v ApprovalHeldRelease) MarshalJSON() ([]byte, error) {
 	if value.Recipients == nil {
 		value.Recipients = []ApprovalSecretRecipient{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ApprovalHeldSecret One value a person stored that this approval would send.
@@ -782,7 +783,7 @@ func (v ApprovalPlan) MarshalJSON() ([]byte, error) {
 	if value.Options == nil {
 		value.Options = []ApprovalOption{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ApprovalPlanPresentation
@@ -844,7 +845,7 @@ func (v ApprovalRecentAsksResponse) MarshalJSON() ([]byte, error) {
 	if value.Asks == nil {
 		value.Asks = []ApprovalRecentAskRow{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ApprovalRepeat
@@ -899,7 +900,7 @@ func (v ApprovalSubject) MarshalJSON() ([]byte, error) {
 	if value.Targets == nil {
 		value.Targets = []ApprovalTarget{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ApprovalTarget
@@ -935,7 +936,7 @@ func (v ArtifactListFacets) MarshalJSON() ([]byte, error) {
 	if value.SessionIDs == nil {
 		value.SessionIDs = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ArtifactListItem Metadata-only durable artifact row (no bytes, no host paths)
@@ -976,7 +977,7 @@ func (v ArtifactListResponse) MarshalJSON() ([]byte, error) {
 	if value.Artifacts == nil {
 		value.Artifacts = []ArtifactListItem{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ArtifactReferenceCount
@@ -1068,7 +1069,7 @@ func (v AttachmentCapabilities) MarshalJSON() ([]byte, error) {
 	if value.TextBasenames == nil {
 		value.TextBasenames = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // AttachmentUploadResponse Receipt for one materialized attachment body.
@@ -1119,7 +1120,7 @@ func (v AttentionView) MarshalJSON() ([]byte, error) {
 	if value.Rows == nil {
 		value.Rows = []AttentionRow{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // BackgroundProcess
@@ -1176,7 +1177,7 @@ func (v BackgroundProcessListResponse) MarshalJSON() ([]byte, error) {
 	if value.Processes == nil {
 		value.Processes = []BackgroundProcess{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // BackgroundProcessOutput The screened tail of one process's retained output, bounded by the host. It is a snapshot, not a page: live output continues on the process event topic.
@@ -1198,7 +1199,7 @@ func (v BackgroundProcessOutput) MarshalJSON() ([]byte, error) {
 	if value.Chunks == nil {
 		value.Chunks = []BackgroundProcessChunk{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // BackgroundProcessStage
@@ -1300,7 +1301,7 @@ func (v BlueprintListResponse) MarshalJSON() ([]byte, error) {
 	if value.Blueprints == nil {
 		value.Blueprints = []BlueprintSummary{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // BlueprintMeta
@@ -1353,7 +1354,7 @@ func (v BoardForensicWorkers) MarshalJSON() ([]byte, error) {
 	if value.Tasks == nil {
 		value.Tasks = []WorkerTask{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // BoardGitRepoLine
@@ -1390,7 +1391,7 @@ func (v BoardGitSlice) MarshalJSON() ([]byte, error) {
 	if value.Others == nil {
 		value.Others = []BoardGitRepoLine{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // BoardGitWorktree The session's own checkout when it has one. Absent for a session working directly in the project's folders.
@@ -1581,7 +1582,7 @@ func (v BriefingRecord) MarshalJSON() ([]byte, error) {
 	if value.Sections == nil {
 		value.Sections = []BriefingRecordSection{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // BriefingRecordItem
@@ -1630,7 +1631,7 @@ func (v BriefingResult) MarshalJSON() ([]byte, error) {
 	if value.Summary == nil {
 		value.Summary = []BriefingSummarySection{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // BriefingSectionFailure
@@ -1683,7 +1684,7 @@ func (v BriefingSnapshot) MarshalJSON() ([]byte, error) {
 	if value.SectionFailures == nil {
 		value.SectionFailures = []BriefingSectionFailure{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // BriefingSummarySection
@@ -1707,7 +1708,7 @@ func (v BriefingSummarySection) MarshalJSON() ([]byte, error) {
 	if value.EvidenceQuality == nil {
 		value.EvidenceQuality = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CLIOpenEvent A `lycaon open` invocation that the host resolved but did not enact. Device-scoped, so it reaches the window whatever project it is showing. `open` names a project that already exists and may be switched to directly — the human typing the command is the explicit action. `create` only proposes a root: minting a project is a durable act that needs trust, so Den confirms rather than the CLI deciding.
@@ -1799,7 +1800,7 @@ func (v ChatContentPage) MarshalJSON() ([]byte, error) {
 	if value.Spans == nil {
 		value.Spans = []RedactedSpan{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ChatContentReference Retained screened content; the inline field is a bounded preview, never a replacement for this revision.
@@ -1829,7 +1830,7 @@ func (v ChatContentRow) MarshalJSON() ([]byte, error) {
 	if value.Spans == nil {
 		value.Spans = []RedactedSpan{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ChatContentSearchPage
@@ -1846,7 +1847,7 @@ func (v ChatContentSearchPage) MarshalJSON() ([]byte, error) {
 	if value.Matches == nil {
 		value.Matches = []ChatContentMatch{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ChatVault Whether a chat may send values a person stored to recipients it already approved. Times are present only while unlocked.
@@ -1905,7 +1906,7 @@ func (v CheckpointListResponse) MarshalJSON() ([]byte, error) {
 	if value.Checkpoints == nil {
 		value.Checkpoints = []CheckpointEvent{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CheckpointResponse
@@ -2058,7 +2059,7 @@ func (v CodeScanEvent) MarshalJSON() ([]byte, error) {
 	if value.Categories == nil {
 		value.Categories = []ScanCategory{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CodeScanPage Stable newest-first keyset page of project scan history.
@@ -2075,7 +2076,7 @@ func (v CodeScanPage) MarshalJSON() ([]byte, error) {
 	if value.Scans == nil {
 		value.Scans = []CodeScan{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CommandActivity
@@ -2121,7 +2122,7 @@ func (v CommandActivity) MarshalJSON() ([]byte, error) {
 	if value.Spans == nil {
 		value.Spans = []CommandActivitySpan{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CommandActivitySpan
@@ -2306,7 +2307,7 @@ func (v CommandObservationStatus) MarshalJSON() ([]byte, error) {
 	if value.Coverage == nil {
 		value.Coverage = []CommandFolderCoverage{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CommandProgramNode
@@ -2413,7 +2414,7 @@ func (v CommandProgramReceiptPage) MarshalJSON() ([]byte, error) {
 	if value.Nodes == nil {
 		value.Nodes = []CommandProgramNode{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CommandReceiptDocumentPage
@@ -2438,7 +2439,7 @@ func (v CommandReceiptDocumentPage) MarshalJSON() ([]byte, error) {
 	if value.Rows == nil {
 		value.Rows = []CommandReceiptRow{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CommandReceiptMatch
@@ -2471,7 +2472,7 @@ func (v CommandReceiptSearchPage) MarshalJSON() ([]byte, error) {
 	if value.Matches == nil {
 		value.Matches = []CommandReceiptMatch{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CommandRevisionConflict Typed stale-destination fact from the destination owner. A conflict requires fresh preparation; it is never refreshed or replayed.
@@ -2623,7 +2624,7 @@ func (v ComposeDecisionPhase) MarshalJSON() ([]byte, error) {
 	if value.Options == nil {
 		value.Options = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ComposeEffectiveSummary
@@ -2648,7 +2649,7 @@ func (v ComposeEffectiveSummary) MarshalJSON() ([]byte, error) {
 	if value.Phases == nil {
 		value.Phases = []ComposePhaseSummary{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ComposeExecutionModeTransition
@@ -2676,7 +2677,7 @@ func (v ComposeFromTemplateRequest) MarshalJSON() ([]byte, error) {
 	if value.Params == nil {
 		value.Params = map[string]any{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ComposePhaseOnEnter
@@ -2712,7 +2713,7 @@ func (v ComposeValidationDetails) MarshalJSON() ([]byte, error) {
 	if value.Errors == nil {
 		value.Errors = []ComposeValidationError{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ComposeValidationError
@@ -2756,7 +2757,7 @@ func (v ContentApplyPayload) MarshalJSON() ([]byte, error) {
 	if value.Hunks == nil {
 		value.Hunks = []ContentApplyHunk{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ContentReviewRule
@@ -2800,7 +2801,7 @@ func (v ContributionBindingDefault) MarshalJSON() ([]byte, error) {
 	if value.Candidates == nil {
 		value.Candidates = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ContributionChoice
@@ -2831,7 +2832,7 @@ func (v ContributionChoiceResponse) MarshalJSON() ([]byte, error) {
 	if value.Choices == nil {
 		value.Choices = []ContributionChoice{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ContributionChoiceSource
@@ -2898,7 +2899,7 @@ func (v ContributionConfigurationProperty) MarshalJSON() ([]byte, error) {
 	if value.Scope == nil {
 		value.Scope = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ContributionEditorAction
@@ -2963,7 +2964,7 @@ func (v ContributionFrameResponse) MarshalJSON() ([]byte, error) {
 	if value.Notes == nil {
 		value.Notes = []ContributionNote{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ContributionIconNode One shape in a themed glyph, already validated against the host's closed element and attribute vocabularies. Den builds an element from this and sets each attribute individually — no authored string ever becomes markup, so there is no sanitizer to get wrong.
@@ -3007,7 +3008,7 @@ func (v ContributionInteraction) MarshalJSON() ([]byte, error) {
 	if value.Steps == nil {
 		value.Steps = []ContributionInteractionStep{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ContributionInteractionPredicate
@@ -3048,7 +3049,7 @@ func (v ContributionKeybinding) MarshalJSON() ([]byte, error) {
 	if value.Bindings == nil {
 		value.Bindings = map[string][]string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ContributionMenu
@@ -3118,7 +3119,7 @@ func (v ContributionSearchResponse) MarshalJSON() ([]byte, error) {
 	if value.Results == nil {
 		value.Results = []ContributionSearchResult{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ContributionSearchResult
@@ -3183,7 +3184,7 @@ func (v ContributionTheme) MarshalJSON() ([]byte, error) {
 	if value.Syntax == nil {
 		value.Syntax = map[string]ContributionSyntaxStyle{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ContributionWindowColors Theme-authored OKLCH color family for editor windows. Den samples this recipe by stable window identity and enforces display contrast.
@@ -3202,7 +3203,7 @@ func (v ContributionWindowColors) MarshalJSON() ([]byte, error) {
 	if value.Anchors == nil {
 		value.Anchors = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CoordinatorLoopProgress
@@ -3324,7 +3325,7 @@ func (v CostSummary) MarshalJSON() ([]byte, error) {
 	if value.PricingProvenance == nil {
 		value.PricingProvenance = []CostPricingProvenance{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CoverageAssessment
@@ -3343,7 +3344,7 @@ func (v CoverageAssessment) MarshalJSON() ([]byte, error) {
 	if value.CitedEvidence == nil {
 		value.CitedEvidence = []CitationGroundingCitedEvidence{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CoverageReview
@@ -3359,7 +3360,7 @@ func (v CoverageReview) MarshalJSON() ([]byte, error) {
 	if value.Assessments == nil {
 		value.Assessments = []CoverageAssessment{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CreateApprovalGrantRequest Deliberate Settings creation of one durable grant with scope project or device. Category socket_path takes socket_path; category host takes host_pattern. Execution cards and model tools cannot call this.
@@ -3427,7 +3428,7 @@ func (v CreateCustomScannerRequest) MarshalJSON() ([]byte, error) {
 	if value.Categories == nil {
 		value.Categories = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CreateManagedSecretRequest Stores a value a person entered in project settings. This is the one managed-secret path where a credential travels in a request body: every other path either generates the bytes host-side or slices them from a document the host already holds. The response carries only the capability. Ordinary reads never return the value; authenticated reveal is the sole disclosure path.
@@ -3558,7 +3559,7 @@ func (v CreateStandingWatchRequest) MarshalJSON() ([]byte, error) {
 	if value.Conditions == nil {
 		value.Conditions = []WatchCondition{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // CredentialIndexingProgress One attached root's credential-file pass that a session waits on. Counts cover the current pass and are observations, not a completion estimate.
@@ -3604,7 +3605,7 @@ func (v DenPerfEventsRequest) MarshalJSON() ([]byte, error) {
 	if value.Events == nil {
 		value.Events = []DenPerfEvent{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // DetectionMatch
@@ -3643,7 +3644,7 @@ func (v DetectionPack) MarshalJSON() ([]byte, error) {
 	if value.Rules == nil {
 		value.Rules = []DetectionRuleSummary{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // DetectionPackImportRequest
@@ -3674,7 +3675,7 @@ func (v DetectionPackImportResult) MarshalJSON() ([]byte, error) {
 	if value.Ignored == nil {
 		value.Ignored = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // DetectionPackList
@@ -3694,7 +3695,7 @@ func (v DetectionPackList) MarshalJSON() ([]byte, error) {
 	if value.Rejected == nil {
 		value.Rejected = map[string]DetectionPackRejectedRow{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // DetectionPackRejectedRow
@@ -3748,7 +3749,7 @@ func (v DraftVersionsResponse) MarshalJSON() ([]byte, error) {
 	if value.Versions == nil {
 		value.Versions = []DraftVersion{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // EditorCommandHistory Exact text transition of an explicit editor command, replayable independently of later shared edits.
@@ -3807,7 +3808,7 @@ func (v EditorDocument) MarshalJSON() ([]byte, error) {
 	if value.Participants == nil {
 		value.Participants = []EditorParticipant{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // EditorDocumentChange
@@ -3840,7 +3841,7 @@ func (v EditorDocumentChanges) MarshalJSON() ([]byte, error) {
 	if value.Changes == nil {
 		value.Changes = []EditorDocumentChange{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // EditorDocumentCommandRequest
@@ -3930,7 +3931,7 @@ func (v EditorDocumentStatuses) MarshalJSON() ([]byte, error) {
 	if value.Missing == nil {
 		value.Missing = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // EditorDocumentStatusesRequest
@@ -3945,7 +3946,7 @@ func (v EditorDocumentStatusesRequest) MarshalJSON() ([]byte, error) {
 	if value.DocumentIds == nil {
 		value.DocumentIds = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // EditorParticipant
@@ -3966,7 +3967,7 @@ func (v EditorParticipant) MarshalJSON() ([]byte, error) {
 	if value.Ranges == nil {
 		value.Ranges = []EditorPresenceRange{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // EditorPresenceRange
@@ -4020,7 +4021,7 @@ func (v EditorReplicaFrame) MarshalJSON() ([]byte, error) {
 	if value.Participants == nil {
 		value.Participants = []EditorParticipant{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // EffectComparisonSource
@@ -4046,7 +4047,7 @@ func (v ElevatedAccessRecord) MarshalJSON() ([]byte, error) {
 	if value.Effects == nil {
 		value.Effects = []ElevatedAccessEffect{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ElevatedAccessRevokeResult
@@ -4077,7 +4078,7 @@ func (v ElevatedAccessSummary) MarshalJSON() ([]byte, error) {
 	if value.SharedScopes == nil {
 		value.SharedScopes = []ApprovalGrantScope{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ErrorResponse Every API error body. `code` identifies the condition and maps to exactly one HTTP status; clients branch on it, never on `message` or the status alone. The presentation fields are rendered from the host notice catalog.
@@ -4119,7 +4120,7 @@ func (v ExcludedWorkflow) MarshalJSON() ([]byte, error) {
 	if value.Errors == nil {
 		value.Errors = []ComposeValidationError{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ExtensionConfigurationRequest
@@ -4173,7 +4174,7 @@ func (v ExtensionDesiredState) MarshalJSON() ([]byte, error) {
 	if value.Own == nil {
 		value.Own = map[string]string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ExtensionDiagnostic
@@ -4248,7 +4249,7 @@ func (v ExtensionMetaPackSummary) MarshalJSON() ([]byte, error) {
 	if value.Diagnostics == nil {
 		value.Diagnostics = []ExtensionDiagnostic{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ExtensionMutationResponse The catalog generation this mutation committed, plus what only a write can report. A caller applies this and is current; it never has to read back the state it just wrote.
@@ -4319,7 +4320,7 @@ func (v ExtensionPackSummary) MarshalJSON() ([]byte, error) {
 	if value.MetaPackIDs == nil {
 		value.MetaPackIDs = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ExtensionPackUpdateStatus
@@ -4341,7 +4342,7 @@ func (v ExtensionPackUpdateStatus) MarshalJSON() ([]byte, error) {
 	if value.Changes == nil {
 		value.Changes = []ExtensionPackageChange{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ExtensionPackageChange
@@ -4390,7 +4391,7 @@ func (v ExtensionSuggestionsAcceptRequest) MarshalJSON() ([]byte, error) {
 	if value.PackIDs == nil {
 		value.PackIDs = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ExtensionSuggestionsResponse
@@ -4408,7 +4409,7 @@ func (v ExtensionSuggestionsResponse) MarshalJSON() ([]byte, error) {
 	if value.Suggestions == nil {
 		value.Suggestions = []ExtensionSuggestion{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ExtensionUnitContribution
@@ -4440,7 +4441,7 @@ func (v ExtensionUnitDetail) MarshalJSON() ([]byte, error) {
 	if value.Contributions == nil {
 		value.Contributions = []ExtensionUnitContribution{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ExtensionUnitSummary
@@ -4462,7 +4463,7 @@ func (v ExtensionUnitSummary) MarshalJSON() ([]byte, error) {
 	if value.Contributions == nil {
 		value.Contributions = []ExtensionUnitContribution{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ExtensionsCatalogView One catalog generation, whole. Packs, the units they resolve to, the diagnostics against them, and the desired state that selected them come from one resolve, so no two fields can disagree about the same pack. Every mutation returns this too — a write reports the catalog in force exactly as a read does, which is what lets a client apply the result instead of asking again.
@@ -4498,7 +4499,7 @@ func (v ExtensionsCatalogView) MarshalJSON() ([]byte, error) {
 	if value.Units == nil {
 		value.Units = []ExtensionUnitSummary{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ExternalAccess
@@ -4522,7 +4523,7 @@ func (v ExternalAccess) MarshalJSON() ([]byte, error) {
 	if value.Modes == nil {
 		value.Modes = []ExternalAccessMode{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ExternalAccessDetection
@@ -4655,7 +4656,7 @@ func (v FileBriefingResponse) MarshalJSON() ([]byte, error) {
 	if value.Sections == nil {
 		value.Sections = []FileBriefingSection{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // FileBriefingSection
@@ -4779,7 +4780,7 @@ func (v FindingIgnoreListResponse) MarshalJSON() ([]byte, error) {
 	if value.Rules == nil {
 		value.Rules = []FindingIgnoreRule{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // FindingIgnoreRule One loaded entry with the provenance a client needs to know whether it can withdraw it. Bundled entries ship with the binary and belong to no project. `id` is the host's key and is always present, so a listing and a ledger row agree about which decision they mean; an entry written by hand without an `id` of its own is keyed by its predicates and is not withdrawable through this API.
@@ -4873,7 +4874,7 @@ func (v FindingLedgerResponse) MarshalJSON() ([]byte, error) {
 	if value.ByLevel == nil {
 		value.ByLevel = map[string]int{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // FindingsDigest
@@ -4889,7 +4890,7 @@ func (v FindingsDigest) MarshalJSON() ([]byte, error) {
 	if value.Findings == nil {
 		value.Findings = []Finding{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // FindingsEvent
@@ -4931,7 +4932,7 @@ func (v FolderDetectProject) MarshalJSON() ([]byte, error) {
 	if value.Roots == nil {
 		value.Roots = []ProjectRoot{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // FormatSettings Settings in effect under a tool's configuration, in one vocabulary
@@ -4968,7 +4969,7 @@ func (v FormatSettingsSource) MarshalJSON() ([]byte, error) {
 	if value.Configs == nil {
 		value.Configs = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // FullScanRequest A complete pass of every admitted file by the named scanners, or by every selected scanner when none are named. The only way a full pass starts; automatic scanning is incremental.
@@ -4991,7 +4992,7 @@ func (v FullScanResponse) MarshalJSON() ([]byte, error) {
 	if value.Passes == nil {
 		value.Passes = []SecurityFullPass{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // GitBranchEntry
@@ -5013,7 +5014,7 @@ func (v GitBranchesView) MarshalJSON() ([]byte, error) {
 	if value.Branches == nil {
 		value.Branches = []GitBranchEntry{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // GitChangeComparisonSource
@@ -5043,7 +5044,7 @@ func (v GitChangesPage) MarshalJSON() ([]byte, error) {
 	if value.Files == nil {
 		value.Files = []GitFileEntry{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // GitCheckoutRequest
@@ -5107,7 +5108,7 @@ func (v GitDiffView) MarshalJSON() ([]byte, error) {
 	if value.Files == nil {
 		value.Files = []GitDiffStatItem{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // GitFileEntry
@@ -5184,7 +5185,7 @@ func (v GitRepoEntry) MarshalJSON() ([]byte, error) {
 	if value.RootIDs == nil {
 		value.RootIDs = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // GitReposView
@@ -5201,7 +5202,7 @@ func (v GitReposView) MarshalJSON() ([]byte, error) {
 	if value.Repos == nil {
 		value.Repos = []GitRepoEntry{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // GitStashEntry
@@ -5234,7 +5235,7 @@ func (v GitStashesView) MarshalJSON() ([]byte, error) {
 	if value.Stashes == nil {
 		value.Stashes = []GitStashEntry{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // GitStatusSummary
@@ -5267,7 +5268,7 @@ func (v GitStatusSummary) MarshalJSON() ([]byte, error) {
 	if value.RootIDs == nil {
 		value.RootIDs = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // GitWorktreeBindRequest Creates a worktree for a chat in one project repository.
@@ -5316,7 +5317,7 @@ func (v GitWorktreeEntry) MarshalJSON() ([]byte, error) {
 	if value.WorkerIDs == nil {
 		value.WorkerIDs = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // GitWorktreeLandResult Outcome of landing a session branch into the recorded base branch in the project folder. landed false with reason nothing_to_land is success with nothing to do; other reasons are refusals.
@@ -5338,7 +5339,7 @@ func (v GitWorktreeLandResult) MarshalJSON() ([]byte, error) {
 	if value.Conflicts == nil {
 		value.Conflicts = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // GitWorktreeView One chat's worktree binding. When bound is false, every other field is absent or zero except session_id. State is absent when unbound.
@@ -5385,7 +5386,7 @@ func (v GitWorktreesView) MarshalJSON() ([]byte, error) {
 	if value.Worktrees == nil {
 		value.Worktrees = []GitWorktreeEntry{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // GroundingEvent
@@ -5490,7 +5491,7 @@ func (v HistoryRetentionPreview) MarshalJSON() ([]byte, error) {
 	if value.Candidates == nil {
 		value.Candidates = []HistoryPruneCandidate{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // HistoryRetentionRequest
@@ -5534,7 +5535,7 @@ func (v HistoryStorageStatus) MarshalJSON() ([]byte, error) {
 	if value.Protections == nil {
 		value.Protections = []HistoryProtection{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // HomeStart The caller's view of one Home submission. IDs appear once their rows are committed; revision increases with every change.
@@ -5612,7 +5613,7 @@ func (v HostInfo) MarshalJSON() ([]byte, error) {
 	if value.Capabilities == nil {
 		value.Capabilities = []HostCapability{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // HostResource
@@ -5645,7 +5646,7 @@ func (v HostResource) MarshalJSON() ([]byte, error) {
 	if value.Connections == nil {
 		value.Connections = []HostResourceConnection{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // HostResourceConnection
@@ -5681,7 +5682,7 @@ func (v HostResourcesResponse) MarshalJSON() ([]byte, error) {
 	if value.Diagnostics == nil {
 		value.Diagnostics = []HostResourceDiagnostic{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // HostSecretRedactionMeta Host-recorded provenance for spans replaced in this message copy. Presence is authoritative; literal marker text in content is not a redaction signal. Every replacement in this copy is listed, so a client renders from the list rather than by searching content, and the list describes this copy alone rather than accumulating across projections of one message.
@@ -5696,7 +5697,7 @@ func (v HostSecretRedactionMeta) MarshalJSON() ([]byte, error) {
 	if value.Spans == nil {
 		value.Spans = []RedactedSpan{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // IndexWarmingMeta
@@ -5773,7 +5774,7 @@ func (v InvocationReceiptList) MarshalJSON() ([]byte, error) {
 	if value.Invocations == nil {
 		value.Invocations = []InvocationReceipt{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // KeepWatchRequest
@@ -5878,7 +5879,7 @@ func (v LocalDataClearResponse) MarshalJSON() ([]byte, error) {
 	if value.Results == nil {
 		value.Results = []LocalDataClearResult{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // LocalDataClearResult
@@ -5902,7 +5903,7 @@ func (v LocalDataStatus) MarshalJSON() ([]byte, error) {
 	if value.Buckets == nil {
 		value.Buckets = []LocalDataBucketStatus{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // LocalGenerationRepairResult
@@ -6007,7 +6008,7 @@ func (v LogDigestFacet) MarshalJSON() ([]byte, error) {
 	if value.Values == nil {
 		value.Values = []LogDigestFacetValue{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // LogDigestFacetValue
@@ -6164,7 +6165,7 @@ func (v ManagedSecretList) MarshalJSON() ([]byte, error) {
 	if value.Secrets == nil {
 		value.Secrets = []ManagedSecret{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ManagedSecretRevealChallenge One short-lived request for native user-presence authentication. The proof payload is opaque canonical bytes; the native shell signs it only after the operating system verifies the device user.
@@ -6220,7 +6221,7 @@ func (v ManagedSecretUseList) MarshalJSON() ([]byte, error) {
 	if value.Uses == nil {
 		value.Uses = []ManagedSecretUse{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ManagedSecretUseRecipient
@@ -6241,7 +6242,7 @@ func (v McpCheckResponse) MarshalJSON() ([]byte, error) {
 	if value.Providers == nil {
 		value.Providers = []McpCheckRow{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // McpCheckRow
@@ -6333,7 +6334,7 @@ func (v McpProviderListResponse) MarshalJSON() ([]byte, error) {
 	if value.Providers == nil {
 		value.Providers = []McpProvider{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // McpRecipe
@@ -6371,7 +6372,7 @@ func (v McpRecipeCatalogResponse) MarshalJSON() ([]byte, error) {
 	if value.Recipes == nil {
 		value.Recipes = []McpRecipe{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // McpRecipeEnvKey
@@ -6399,7 +6400,7 @@ func (v McpToolListResponse) MarshalJSON() ([]byte, error) {
 	if value.Tools == nil {
 		value.Tools = []McpToolInfo{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // MessageContentPart
@@ -6457,7 +6458,7 @@ func (v MessageNavigationResponse) MarshalJSON() ([]byte, error) {
 	if value.References == nil {
 		value.References = []NavigationReference{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ModelPolicy An absent coordinator or lite assigns no model at this layer.
@@ -6656,7 +6657,7 @@ func (v OverlayMergeSharedPath) MarshalJSON() ([]byte, error) {
 	if value.OverlayIDs == nil {
 		value.OverlayIDs = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // OverlayPromotion Project file snapshots recorded by the host at the merge event.
@@ -6673,7 +6674,7 @@ func (v OverlayPromotion) MarshalJSON() ([]byte, error) {
 	if value.Files == nil {
 		value.Files = []FileEditSnapshot{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // PendingFeedback Live coordinator→human ask awaiting a response.
@@ -6797,7 +6798,7 @@ func (v PreflightReport) MarshalJSON() ([]byte, error) {
 	if value.Probes == nil {
 		value.Probes = []PreflightProbe{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // PresenceChallenge One short-lived request for native user-presence verification. The proof payload is opaque canonical bytes naming its purpose and subject; the native shell signs it only after the operating system verifies the device user. The API bearer can begin a challenge but cannot complete one.
@@ -6877,7 +6878,7 @@ func (v PreviewListResponse) MarshalJSON() ([]byte, error) {
 	if value.Previews == nil {
 		value.Previews = []PreviewAttachment{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // PreviewWatchRequest
@@ -6928,7 +6929,7 @@ func (v ProgressCompleteMeta) MarshalJSON() ([]byte, error) {
 	if value.Steps == nil {
 		value.Steps = []ProgressStep{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProgressDigest
@@ -6944,7 +6945,7 @@ func (v ProgressDigest) MarshalJSON() ([]byte, error) {
 	if value.Steps == nil {
 		value.Steps = []ProgressStep{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProgressEvent
@@ -7023,7 +7024,7 @@ func (v Project) MarshalJSON() ([]byte, error) {
 	if value.Roots == nil {
 		value.Roots = []ProjectRoot{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProjectAgentContext Actual repository guidance available at one root-relative path. Built by the same AGENTS.md and project-skill resolvers used for model context.
@@ -7047,7 +7048,7 @@ func (v ProjectAgentContext) MarshalJSON() ([]byte, error) {
 	if value.Skills == nil {
 		value.Skills = []AgentContextSkill{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProjectBackgroundEvent Project-scoped background command lifecycle or listening port change.
@@ -7092,7 +7093,7 @@ func (v ProjectBackgroundProcess) MarshalJSON() ([]byte, error) {
 	if value.Ports == nil {
 		value.Ports = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProjectBackgroundProcessListResponse
@@ -7109,7 +7110,7 @@ func (v ProjectBackgroundProcessListResponse) MarshalJSON() ([]byte, error) {
 	if value.Processes == nil {
 		value.Processes = []ProjectBackgroundProcess{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProjectCostReport
@@ -7137,7 +7138,7 @@ func (v ProjectCostReport) MarshalJSON() ([]byte, error) {
 	if value.Sessions == nil {
 		value.Sessions = []ProjectCostSession{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProjectCostSession
@@ -7167,7 +7168,7 @@ func (v ProjectListResponse) MarshalJSON() ([]byte, error) {
 	if value.Projects == nil {
 		value.Projects = []Project{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProjectPromotion
@@ -7201,7 +7202,7 @@ func (v ProjectRemovalAssessment) MarshalJSON() ([]byte, error) {
 	if value.Extensions == nil {
 		value.Extensions = []ProjectRemovalExtension{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProjectRemovalCheck
@@ -7228,7 +7229,7 @@ func (v ProjectRemovalExtension) MarshalJSON() ([]byte, error) {
 	if value.Reasons == nil {
 		value.Reasons = []ProjectRemovalReason{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProjectRemovalProgress Live host-owned progress; absent once the recorded operation settles.
@@ -7259,7 +7260,7 @@ func (v ProjectRemovalRequest) MarshalJSON() ([]byte, error) {
 	if value.RemoveExtensions == nil {
 		value.RemoveExtensions = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProjectRemovalResult
@@ -7290,7 +7291,7 @@ func (v ProjectRemovalResult) MarshalJSON() ([]byte, error) {
 	if value.Extensions == nil {
 		value.Extensions = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProjectRoot
@@ -7408,7 +7409,7 @@ func (v ProjectTrust) MarshalJSON() ([]byte, error) {
 	if value.Surfaces == nil {
 		value.Surfaces = []ProjectTrustSurface{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProjectTrustReview The shared Trust comparison. Marking it read preserves its identity and files.
@@ -7425,7 +7426,7 @@ func (v ProjectTrustReview) MarshalJSON() ([]byte, error) {
 	if value.Changes == nil {
 		value.Changes = []TrustFileChange{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProjectTrustSurface One discovered surface joined to what the human enabled and last read.
@@ -7451,7 +7452,7 @@ func (v ProjectTrustSurface) MarshalJSON() ([]byte, error) {
 	if value.Items == nil {
 		value.Items = []TrustSurfaceItem{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProjectWatch
@@ -7481,7 +7482,7 @@ func (v ProjectWatchListResponse) MarshalJSON() ([]byte, error) {
 	if value.Watches == nil {
 		value.Watches = []ProjectWatch{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // PromoteProjectRequest
@@ -7601,7 +7602,7 @@ func (v ProviderKindListResponse) MarshalJSON() ([]byte, error) {
 	if value.Kinds == nil {
 		value.Kinds = []ProviderKindTemplate{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProviderKindTemplate
@@ -7630,7 +7631,7 @@ func (v ProviderListResponse) MarshalJSON() ([]byte, error) {
 	if value.Providers == nil {
 		value.Providers = []ProviderMeta{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProviderMeta
@@ -7686,7 +7687,7 @@ func (v ProviderMeta) MarshalJSON() ([]byte, error) {
 	if value.Models == nil {
 		value.Models = []ProviderModelMeta{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ProviderModelCapabilities
@@ -7786,7 +7787,7 @@ func (v QueueDraft) MarshalJSON() ([]byte, error) {
 	if value.QueueItems == nil {
 		value.QueueItems = []QueueItem{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // QueueEvent
@@ -7902,7 +7903,7 @@ func (v ReplaceEditorDocumentRetentionRequest) MarshalJSON() ([]byte, error) {
 	if value.DocumentIds == nil {
 		value.DocumentIds = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ReplaceManagedSecretValueRequest Puts new bytes behind an unchanged reference, or restores a capability whose stored value went missing. Supported agent tooling already holding the reference keeps working. Only Painted Wolf's protected copy changes: this does not modify a project file, rotate an external credential, revoke it, or activate the replacement at its provider. The replaced value is retired, not deleted: its bytes stay readable to provider screening so a credential the agent has already seen keeps being redacted, but a retired value never resolves again.
@@ -7930,7 +7931,7 @@ func (v ReplaceProjectViewRequest) MarshalJSON() ([]byte, error) {
 	if value.Findings == nil {
 		value.Findings = []ViewReportFinding{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // RepoBrief Project orientation summary — languages detected by content via enry, listed in dominant-bytes order.
@@ -7952,7 +7953,7 @@ func (v RepoBrief) MarshalJSON() ([]byte, error) {
 	if value.Languages == nil {
 		value.Languages = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // RepoLayout Orientation-tier layout sample — Files for tiny repos, TopLevel for small/medium.
@@ -8077,7 +8078,7 @@ func (v ReviewSettingsResponse) MarshalJSON() ([]byte, error) {
 	if value.MergedFrom == nil {
 		value.MergedFrom = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ReviewedComparisonSource
@@ -8099,7 +8100,7 @@ func (v RevokeApprovalGrantsRequest) MarshalJSON() ([]byte, error) {
 	if value.IDs == nil {
 		value.IDs = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // RevokeApprovalGrantsResponse
@@ -8114,7 +8115,7 @@ func (v RevokeApprovalGrantsResponse) MarshalJSON() ([]byte, error) {
 	if value.Results == nil {
 		value.Results = []ApprovalGrantRevokeResult{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // RevokeElevatedAccessResponse
@@ -8130,7 +8131,7 @@ func (v RevokeElevatedAccessResponse) MarshalJSON() ([]byte, error) {
 	if value.Results == nil {
 		value.Results = []ElevatedAccessRevokeResult{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // RewindIssue
@@ -8171,7 +8172,7 @@ func (v RewindPreviewResponse) MarshalJSON() ([]byte, error) {
 	if value.Issues == nil {
 		value.Issues = []RewindIssue{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // RewindSessionRequest
@@ -8206,7 +8207,7 @@ func (v RewindSessionResponse) MarshalJSON() ([]byte, error) {
 	if value.RestoredPaths == nil {
 		value.RestoredPaths = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SaveEditorDocumentRequest
@@ -8337,7 +8338,7 @@ func (v ScanQueryResponse) MarshalJSON() ([]byte, error) {
 	if value.Guidance == nil {
 		value.Guidance = []ScanGuidanceSummary{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ScanRuntimePolicy
@@ -8400,7 +8401,7 @@ func (v ScannerCatalogEntry) MarshalJSON() ([]byte, error) {
 	if value.Categories == nil {
 		value.Categories = []ScanCategory{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ScannerCatalogResponse
@@ -8415,7 +8416,7 @@ func (v ScannerCatalogResponse) MarshalJSON() ([]byte, error) {
 	if value.Scanners == nil {
 		value.Scanners = []ScannerCatalogEntry{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ScannerCheckResponse
@@ -8430,7 +8431,7 @@ func (v ScannerCheckResponse) MarshalJSON() ([]byte, error) {
 	if value.Rows == nil {
 		value.Rows = []ScannerCheckRow{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ScannerCheckRow
@@ -8462,7 +8463,7 @@ func (v ScannerListResponse) MarshalJSON() ([]byte, error) {
 	if value.Rejected == nil {
 		value.Rejected = map[string]ScannerRejectedRow{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ScannerRejectedRow
@@ -8506,7 +8507,7 @@ func (v ScannerSummary) MarshalJSON() ([]byte, error) {
 	if value.Categories == nil {
 		value.Categories = []ScanCategory{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ScopeComparisonSource
@@ -8545,7 +8546,7 @@ func (v SearchFacet) MarshalJSON() ([]byte, error) {
 	if value.Values == nil {
 		value.Values = []SearchFacetValue{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SearchFacetValue
@@ -8642,7 +8643,7 @@ func (v SearchReplaceApplyFile) MarshalJSON() ([]byte, error) {
 	if value.Hunks == nil {
 		value.Hunks = []int{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SearchReplaceApplyRequest
@@ -8667,7 +8668,7 @@ func (v SearchReplaceApplyRequest) MarshalJSON() ([]byte, error) {
 	if value.Files == nil {
 		value.Files = []SearchReplaceApplyFile{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SearchReplaceApplyResponse
@@ -8684,7 +8685,7 @@ func (v SearchReplaceApplyResponse) MarshalJSON() ([]byte, error) {
 	if value.Files == nil {
 		value.Files = []SearchReplaceFileOutcome{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SearchReplaceFileOutcome
@@ -8712,7 +8713,7 @@ func (v SearchReplaceFilePreview) MarshalJSON() ([]byte, error) {
 	if value.Hunks == nil {
 		value.Hunks = []SearchReplaceHunk{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SearchReplaceHunk
@@ -8761,7 +8762,7 @@ func (v SearchReplacePreviewResponse) MarshalJSON() ([]byte, error) {
 	if value.Issues == nil {
 		value.Issues = []SearchIssue{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SearchRequest
@@ -8808,7 +8809,7 @@ func (v SearchResponse) MarshalJSON() ([]byte, error) {
 	if value.Hits == nil {
 		value.Hits = []SearchHit{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SecretIgnoreCandidate
@@ -8836,7 +8837,7 @@ func (v SecretIgnoreList) MarshalJSON() ([]byte, error) {
 	if value.Rules == nil {
 		value.Rules = []SecretIgnoreRule{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SecretIgnoreRule
@@ -8952,7 +8953,7 @@ func (v SecurityFinding) MarshalJSON() ([]byte, error) {
 	if value.Locations == nil {
 		value.Locations = []SecurityFindingLocation{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SecurityFindingCallTrace
@@ -9025,7 +9026,7 @@ func (v SecurityFullPass) MarshalJSON() ([]byte, error) {
 	if value.Members == nil {
 		value.Members = []SecurityFullPassMember{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SecurityFullPassMember One scanner of a full pass and how far it has come.
@@ -9055,7 +9056,7 @@ func (v SecurityOverview) MarshalJSON() ([]byte, error) {
 	if value.Scanners == nil {
 		value.Scanners = []SecurityScannerState{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SecurityScannerState
@@ -9082,7 +9083,7 @@ func (v SecurityScannerState) MarshalJSON() ([]byte, error) {
 	if value.Categories == nil {
 		value.Categories = []ScanCategory{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SecurityScannersSettingsResponse
@@ -9103,7 +9104,7 @@ func (v SecurityScannersSettingsResponse) MarshalJSON() ([]byte, error) {
 	if value.MergedFrom == nil {
 		value.MergedFrom = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SelectScannerSlotRequest
@@ -9209,7 +9210,7 @@ func (v SessionBootstrap) MarshalJSON() ([]byte, error) {
 	if value.Previews == nil {
 		value.Previews = []PreviewAttachment{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SessionCompactResponse
@@ -9298,7 +9299,7 @@ func (v SessionListPage) MarshalJSON() ([]byte, error) {
 	if value.Sessions == nil {
 		value.Sessions = []SessionSummary{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SessionProtectionState Persistent app/session protection chrome. Mediation unavailable and full sandbox bypass are distinct — never one ambiguous uncontained banner.
@@ -9380,7 +9381,7 @@ func (v SessionTranscriptPage) MarshalJSON() ([]byte, error) {
 	if value.TurnLoads == nil {
 		value.TurnLoads = map[string][]TurnLoad{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SessionUiState
@@ -9473,7 +9474,7 @@ func (v SettingsLimitsResponse) MarshalJSON() ([]byte, error) {
 	if value.MergedFrom == nil {
 		value.MergedFrom = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SettingsPricing
@@ -9505,7 +9506,7 @@ func (v SettingsPricingResponse) MarshalJSON() ([]byte, error) {
 	if value.AvailableSources == nil {
 		value.AvailableSources = []PricingSourceMeta{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SettingsPricingSource
@@ -9556,7 +9557,7 @@ func (v SourceAttributedText) MarshalJSON() ([]byte, error) {
 	if value.Contributors == nil {
 		value.Contributors = []SourceContributor{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceAttributionInterval Inclusive 1-based line span containing text attributed to an agent change. Spans may overlap when several agents contributed to the same line.
@@ -9586,7 +9587,7 @@ func (v SourceAttributionResponse) MarshalJSON() ([]byte, error) {
 	if value.Intervals == nil {
 		value.Intervals = []SourceAttributionInterval{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceChange One host-authoritative or external filesystem transition. Rename carries from_path; agent/user changes may carry attribution and after_sha256.
@@ -9630,7 +9631,7 @@ func (v SourceChangesEvent) MarshalJSON() ([]byte, error) {
 	if value.Changes == nil {
 		value.Changes = []SourceChange{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceChatLocation A place outside the project where a root chat has worked. A Files tree view for the chat lists each visible location as a root whose id is the location id; its rows address files by the location and their path under the anchor.
@@ -9792,7 +9793,7 @@ func (v SourceComparisonAttribution) MarshalJSON() ([]byte, error) {
 	if value.After == nil {
 		value.After = []SourceAttributedText{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceComparisonDetails
@@ -9834,7 +9835,7 @@ func (v SourceComparisonDigestRequest) MarshalJSON() ([]byte, error) {
 	if value.Sources == nil {
 		value.Sources = []SourceComparisonSelector{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceComparisonDigests
@@ -9850,7 +9851,7 @@ func (v SourceComparisonDigests) MarshalJSON() ([]byte, error) {
 	if value.Digests == nil {
 		value.Digests = []SourceComparisonDigest{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceComparisonFold
@@ -9880,7 +9881,7 @@ func (v SourceComparisonFrame) MarshalJSON() ([]byte, error) {
 	if value.Rows == nil {
 		value.Rows = []SourceReaderRow{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceComparisonIntent
@@ -9916,7 +9917,7 @@ func (v SourceComparisonSearchPage) MarshalJSON() ([]byte, error) {
 	if value.Matches == nil {
 		value.Matches = []SourceReaderMatch{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceComparisonSide One exact immutable endpoint. Availability is explicit because version
@@ -9956,7 +9957,7 @@ func (v SourceComparisonSummary) MarshalJSON() ([]byte, error) {
 	if value.ChangeAreas == nil {
 		value.ChangeAreas = []SourceReaderChangeArea{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceComparisonView
@@ -10007,7 +10008,7 @@ func (v SourceContext) MarshalJSON() ([]byte, error) {
 	if value.Locations == nil {
 		value.Locations = []NavigationTarget{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceContributor One author of a change. Identity fields the contribution does not have are omitted.
@@ -10068,7 +10069,7 @@ func (v SourceDefinitionResponse) MarshalJSON() ([]byte, error) {
 	if value.Candidates == nil {
 		value.Candidates = []SourceDefinitionCandidate{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceDeletedFile The last recorded deletion at this exact path in this workspace, with its preceding immutable state. Never an editable working file.
@@ -10105,7 +10106,7 @@ func (v SourceDirListing) MarshalJSON() ([]byte, error) {
 	if value.Entries == nil {
 		value.Entries = []SourceDirEntry{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceFileCommit One commit of the file's git lineage, followed across renames. A
@@ -10213,7 +10214,7 @@ func (v SourceFileVersionsResponse) MarshalJSON() ([]byte, error) {
 	if value.Arrivals == nil {
 		value.Arrivals = []SourceGitChange{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceFormatSettings Formatting settings that each tool's configuration declares for one
@@ -10241,7 +10242,7 @@ func (v SourceFormatSettings) MarshalJSON() ([]byte, error) {
 	if value.ConfigNames == nil {
 		value.ConfigNames = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceGitChange One observed git ref movement, stated from git's own records (HEAD and
@@ -10289,7 +10290,7 @@ func (v SourceGitCommitDetails) MarshalJSON() ([]byte, error) {
 	if value.Parents == nil {
 		value.Parents = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceGitReview
@@ -10316,7 +10317,7 @@ func (v SourceGitReview) MarshalJSON() ([]byte, error) {
 	if value.Files == nil {
 		value.Files = []SourceGitReviewFile{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceGitReviewFile
@@ -10406,7 +10407,7 @@ func (v SourceIndexRootSummary) MarshalJSON() ([]byte, error) {
 	if value.Resources == nil {
 		value.Resources = []SourceIndexResource{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceIndexSummary Counts and resources from readable generations, with explicit omissions and pending work for every selected root.
@@ -10431,7 +10432,7 @@ func (v SourceIndexSummary) MarshalJSON() ([]byte, error) {
 	if value.Roots == nil {
 		value.Roots = []SourceIndexRootSummary{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceInventoryState Project-scoped background source inventory lifecycle. Session creation never waits for this state.
@@ -10477,7 +10478,7 @@ func (v SourceOperationList) MarshalJSON() ([]byte, error) {
 	if value.Operations == nil {
 		value.Operations = []SourceOperationStatus{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceOperationStatus Durable file operation identified by its mutation operation_id. Disconnects leave accepted work running; terminal results survive restart.
@@ -10541,7 +10542,7 @@ func (v SourcePinList) MarshalJSON() ([]byte, error) {
 	if value.Pins == nil {
 		value.Pins = []SourcePin{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourcePinUpdate
@@ -10626,7 +10627,7 @@ func (v SourceReaderRow) MarshalJSON() ([]byte, error) {
 	if value.Changed == nil {
 		value.Changed = []SourceReaderSpan{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceReaderSide
@@ -10691,7 +10692,7 @@ func (v SourceRevisionReview) MarshalJSON() ([]byte, error) {
 	if value.Files == nil {
 		value.Files = []SourceGitReviewFile{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceRevisionsResponse
@@ -10707,7 +10708,7 @@ func (v SourceRevisionsResponse) MarshalJSON() ([]byte, error) {
 	if value.Comparisons == nil {
 		value.Comparisons = []SourceRevisionComparison{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceSearchHighlight A half-open range of Unicode code point offsets into a matched path or name.
@@ -10738,7 +10739,7 @@ func (v SourceSearchMatch) MarshalJSON() ([]byte, error) {
 	if value.Highlights == nil {
 		value.Highlights = []SourceSearchHighlight{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceSearchOutside An absolute query that exists on this host outside every selected root.
@@ -10773,7 +10774,7 @@ func (v SourceSearchResponse) MarshalJSON() ([]byte, error) {
 	if value.Matches == nil {
 		value.Matches = []SourceSearchMatch{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceSeenFile A file whose latest look is still current, with the effects that look covered.
@@ -10799,7 +10800,7 @@ func (v SourceSeenFile) MarshalJSON() ([]byte, error) {
 	if value.Effects == nil {
 		value.Effects = []SourceWalkEffect{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceSeenList
@@ -10817,7 +10818,7 @@ func (v SourceSeenList) MarshalJSON() ([]byte, error) {
 	if value.Files == nil {
 		value.Files = []SourceSeenFile{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceStepBriefingScope
@@ -10835,7 +10836,7 @@ func (v SourceStepBriefingScope) MarshalJSON() ([]byte, error) {
 	if value.RootIds == nil {
 		value.RootIds = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceStepBriefingTarget
@@ -10880,7 +10881,7 @@ func (v SourceSymbolsResponse) MarshalJSON() ([]byte, error) {
 	if value.Symbols == nil {
 		value.Symbols = []SourceSymbol{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceTip What a file ends at. A deletion is an outcome, not a missing one: state
@@ -10918,7 +10919,7 @@ func (v SourceTreeDisclose) MarshalJSON() ([]byte, error) {
 	if value.Disclosures == nil {
 		value.Disclosures = []SourceTreeDisclosure{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceTreeDisclosure
@@ -10960,7 +10961,7 @@ func (v SourceTreeFrame) MarshalJSON() ([]byte, error) {
 	if value.Ancestors == nil {
 		value.Ancestors = []SourceTreeAncestor{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceTreeFramePrefix
@@ -11047,7 +11048,7 @@ func (v SourceTreeSearchPage) MarshalJSON() ([]byte, error) {
 	if value.Matches == nil {
 		value.Matches = []SourceTreeSearchMatch{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceTreeSelectChat
@@ -11094,7 +11095,7 @@ func (v SourceTreeView) MarshalJSON() ([]byte, error) {
 	if value.OutsideLocations == nil {
 		value.OutsideLocations = []SourceChatLocation{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceTreeViewCreate
@@ -11231,7 +11232,7 @@ func (v SourceWalkEffect) MarshalJSON() ([]byte, error) {
 	if value.Contributors == nil {
 		value.Contributors = []SourceContributor{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceWalkFile
@@ -11259,7 +11260,7 @@ func (v SourceWalkFile) MarshalJSON() ([]byte, error) {
 	if value.Effects == nil {
 		value.Effects = []SourceWalkEffect{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceWalkResponse
@@ -11312,7 +11313,7 @@ func (v SourceWalkResponse) MarshalJSON() ([]byte, error) {
 	if value.Commands == nil {
 		value.Commands = []SourceCommandWindow{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceWalkSummary
@@ -11327,7 +11328,7 @@ func (v SourceWalkSummary) MarshalJSON() ([]byte, error) {
 	if value.Turns == nil {
 		value.Turns = []SourceWalkTurnSummary{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceWalkTurn The opening user message and complete-transcript ordinal for a recorded turn.
@@ -11407,7 +11408,7 @@ func (v SourceWorkspace) MarshalJSON() ([]byte, error) {
 	if value.Roots == nil {
 		value.Roots = []SourceWorkspaceRoot{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SourceWorkspaceRoot
@@ -11463,7 +11464,7 @@ func (v StandingWatch) MarshalJSON() ([]byte, error) {
 	if value.Conditions == nil {
 		value.Conditions = []WatchCondition{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // StandingWatchOrigin
@@ -11525,7 +11526,7 @@ func (v StorageUsageReport) MarshalJSON() ([]byte, error) {
 	if value.Lanes == nil {
 		value.Lanes = []StorageUsageLane{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // SubmitEditorDocumentUpdateRequest
@@ -11662,7 +11663,7 @@ func (v ToolActivityBriefingTarget) MarshalJSON() ([]byte, error) {
 	if value.ToolCallIds == nil {
 		value.ToolCallIds = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ToolApprovalPayload
@@ -11708,7 +11709,7 @@ func (v ToolCall) MarshalJSON() ([]byte, error) {
 	if value.Args == nil {
 		value.Args = map[string]any{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ToolCompletion A call's lifecycle outcome as its producer states it. State `parked` with resource_kind `wait` means the call ended its turn on the session's wait lease (resource_id): a `wait` call, or a `command` call whose program keeps running while it waits. The lease's awaiting_wake activity carries the call's tool_call_id; when that activity closes, the wait has ended and the call's outcome arrives in a later message.
@@ -11842,7 +11843,7 @@ func (v TrustFileChange) MarshalJSON() ([]byte, error) {
 	if value.SurfaceIds == nil {
 		value.SurfaceIds = []TrustSurfaceId{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // TrustSettingsResponse Device-wide off switches for what any project may supply. A quiet kill switch, not the primary UX — day-to-day choices are per project.
@@ -11857,7 +11858,7 @@ func (v TrustSettingsResponse) MarshalJSON() ([]byte, error) {
 	if value.Surfaces == nil {
 		value.Surfaces = []TrustSurfaceSetting{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // TrustSurfaceItem One concrete thing a surface supplies.
@@ -11948,7 +11949,7 @@ func (v TurnLoad) MarshalJSON() ([]byte, error) {
 	if value.Tools == nil {
 		value.Tools = []TurnLoadTool{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // TurnLoadBoundary Expected reuse of the standing prefix when the turn opened; history compaction does not expire this tier.
@@ -11995,7 +11996,7 @@ func (v TurnLoadMatch) MarshalJSON() ([]byte, error) {
 	if value.Names == nil {
 		value.Names = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // TurnLoadSkill The skill automatically read for this turn.
@@ -12057,7 +12058,7 @@ func (v UpdateEditorDocumentPresenceRequest) MarshalJSON() ([]byte, error) {
 	if value.Ranges == nil {
 		value.Ranges = []EditorPresenceRange{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // UpdateExtensionMetaPackRequest expected_revision and at least one change.
@@ -12324,7 +12325,7 @@ func (v ViewContext) MarshalJSON() ([]byte, error) {
 	if value.Findings == nil {
 		value.Findings = []ViewFinding{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // ViewEditor
@@ -12452,7 +12453,7 @@ func (v WatchCalendarSchedule) MarshalJSON() ([]byte, error) {
 	if value.Times == nil {
 		value.Times = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WatchCondition
@@ -12535,7 +12536,7 @@ func (v WatchRunListResponse) MarshalJSON() ([]byte, error) {
 	if value.Runs == nil {
 		value.Runs = []WatchRun{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WebResearchCredentialRejection The provider rejected the credential currently in this slot. Clears when the credential changes or the provider is tested.
@@ -12592,7 +12593,7 @@ func (v WebResearchIndexStatus) MarshalJSON() ([]byte, error) {
 	if value.Activity == nil {
 		value.Activity = []WebResearchWarmActivity{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WebResearchProviderMeta
@@ -12619,7 +12620,7 @@ func (v WebResearchProviderMeta) MarshalJSON() ([]byte, error) {
 	if value.Roles == nil {
 		value.Roles = []WebResearchProviderRole{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WebResearchProvidersResponse
@@ -12635,7 +12636,7 @@ func (v WebResearchProvidersResponse) MarshalJSON() ([]byte, error) {
 	if value.Providers == nil {
 		value.Providers = []WebResearchProviderMeta{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WebResearchSettings
@@ -12656,7 +12657,7 @@ func (v WebResearchSettings) MarshalJSON() ([]byte, error) {
 	if value.EnabledProviders == nil {
 		value.EnabledProviders = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WebResearchWarmActivity
@@ -12758,7 +12759,7 @@ func (v WorkerDecisionRequest) MarshalJSON() ([]byte, error) {
 	if value.Options == nil {
 		value.Options = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WorkerDependency
@@ -12892,7 +12893,7 @@ func (v WorkerHistoryResponse) MarshalJSON() ([]byte, error) {
 	if value.Messages == nil {
 		value.Messages = []WorkerHistoryMessage{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WorkerHistoryRound
@@ -12938,7 +12939,7 @@ func (v WorkerJobChangesResponse) MarshalJSON() ([]byte, error) {
 	if value.Files == nil {
 		value.Files = []WorkerJobChangedFile{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WorkerListResponse
@@ -12954,7 +12955,7 @@ func (v WorkerListResponse) MarshalJSON() ([]byte, error) {
 	if value.Workers == nil {
 		value.Workers = []WorkerTask{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WorkerPolicyFeedback Policy feedback frozen when the worker report was evaluated; retained through queue persistence and parent delivery.
@@ -12972,7 +12973,7 @@ func (v WorkerPolicyFeedback) MarshalJSON() ([]byte, error) {
 	if value.Copy == nil {
 		value.Copy = map[string]string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WorkerPromoteJobPathStatus
@@ -13114,7 +13115,7 @@ func (v WorkflowExplainTopology) MarshalJSON() ([]byte, error) {
 	if value.Stages == nil {
 		value.Stages = []string{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WorkflowFailure
@@ -13163,7 +13164,7 @@ func (v WorkflowListResponse) MarshalJSON() ([]byte, error) {
 	if value.Workflows == nil {
 		value.Workflows = []WorkflowSummary{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WorkflowPresetSummary
@@ -13245,7 +13246,7 @@ func (v WorkflowRunPage) MarshalJSON() ([]byte, error) {
 	if value.Runs == nil {
 		value.Runs = []WorkflowRun{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WorkflowRunUi
@@ -13311,7 +13312,7 @@ func (v WorkflowTemplateListResponse) MarshalJSON() ([]byte, error) {
 	if value.Templates == nil {
 		value.Templates = []WorkflowTemplateSummary{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WorkflowTemplateParameter
@@ -13335,7 +13336,7 @@ func (v WorkflowTemplateSummary) MarshalJSON() ([]byte, error) {
 	if value.Parameters == nil {
 		value.Parameters = map[string]WorkflowTemplateParameter{}
 	}
-	return marshalWireValue(value)
+	return literaljson.Marshal(value)
 }
 
 // WorkflowTopologyLeg

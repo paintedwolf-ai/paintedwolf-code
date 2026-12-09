@@ -17,8 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	terminaltool "github.com/lycaon/lycaon/internal/tools/native/terminal"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // DeclaredVerifyCommand resolves the project's verification command.

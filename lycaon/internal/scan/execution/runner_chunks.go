@@ -15,8 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // chunkSpillDir retains completed chunks for resumption after a restart.

@@ -8,8 +8,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // MessageCoordinatorTool is the worker-to-coordinator message tool name.
