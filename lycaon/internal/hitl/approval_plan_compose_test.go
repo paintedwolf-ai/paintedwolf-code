@@ -101,6 +101,24 @@ func TestCapabilityCompositionPreservesIndependentPathAuthority(t *testing.T) {
 	}
 }
 
+// A composed plan is published with the action it is bound to, whether it
+// keeps a single review's plan or combines several.
+func TestComposedPlanBindsItsPublishedAction(t *testing.T) {
+	for _, count := range []int{1, 2} {
+		reviews := []*PreparedApproval{capabilityPathReview(t, false), capabilityPathReview(t, true)}[:count]
+		action := ProposedAction{
+			Invocation:   ActionInvocation{Tool: "command", Args: map[string]any{"command": "later"}, ActionID: "call"},
+			Presentation: ActionPresentation{Command: "later"},
+			Scope:        ActionScope{SessionID: "session", ProjectID: "project"},
+		}
+		plan, _, err := ComposeCapabilityApprovals(action, reviews)
+		testutil.FailErr(t, "compose path approvals", err)
+		if published := ComposedApprovalAction(action, reviews); plan.ActionDigest != GrantKey(published) {
+			t.Fatalf("%d reviews: plan digest %q does not bind the published action", count, plan.ActionDigest)
+		}
+	}
+}
+
 func TestCapabilityCompositionRefusesForeignInvocation(t *testing.T) {
 	review := capabilityPathReview(t, true)
 	action := *review.Request.ProposedAction

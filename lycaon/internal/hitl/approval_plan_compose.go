@@ -14,7 +14,17 @@ import (
 // ErrNoCommonApprovalDuration keeps incompatible reviews separate.
 var ErrNoCommonApprovalDuration = errors.New("capabilities have no common approval duration")
 
-// ComposeCapabilityApprovals intersects durations and preserves each plan’s authority.
+// ComposedApprovalAction is the action a composed plan is bound to: a single
+// review keeps its own plan, so it keeps its own action too.
+func ComposedApprovalAction(action ProposedAction, reviews []*PreparedApproval) ProposedAction {
+	if len(reviews) == 1 && reviews[0].Request.ProposedAction != nil {
+		return *reviews[0].Request.ProposedAction
+	}
+	return action
+}
+
+// ComposeCapabilityApprovals intersects durations and preserves each plan’s
+// authority. Publish the plan with ComposedApprovalAction.
 func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApproval) (*ApprovalPlan, *gate.Decision, error) {
 	if len(reviews) == 0 {
 		return nil, nil, fmt.Errorf("capability review has no plans")
