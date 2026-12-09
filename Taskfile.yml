@@ -1539,6 +1539,7 @@ tasks:
       - lycaon-den/src/api/operations.generated.ts
       - lycaon/internal/api/operations.generated.go
       - lycaon/pkg/api/types.generated.go
+      - lycaon/pkg/api/types_index.generated_test.go
     cmds:
       - bash {{.SCRIPTS_DIR}}/repo-snapshot-lock.sh generate -- bash {{.SCRIPTS_DIR}}/codegen-den-wire.sh
 
