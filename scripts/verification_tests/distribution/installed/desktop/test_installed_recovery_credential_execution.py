@@ -58,8 +58,8 @@ class RecoveryCredentialTests(unittest.TestCase):
             return call
         corpus = {"schema_identity":{"revision":4},"app_version":"1.0.2","project_id":"project","session_id":"session"}
         self.enterContext(patch.object(case,"require_owned_guest"))
-        self.enterContext(patch.object(case.recovery_corpus,"seed",return_value=(corpus,Path("fixture"))))
-        self.enterContext(patch.object(case.recovery_corpus,"stored",side_effect=revisions or [(4,"old"),(5,"old"),(5,"old")]))
+        self.enterContext(patch.object(case.interrupted_recovery,"seed",return_value=(corpus,Path("fixture"))))
+        self.enterContext(patch.object(case.interrupted_recovery,"stored",side_effect=revisions or [(4,"old"),(5,"old"),(5,"old")]))
         self.enterContext(patch.object(case.ProviderFixture,"gui",return_value=nullcontext(object())))
         self.enterContext(patch.object(case,"InstalledApp",return_value=real))
         self.enterContext(patch.object(case,"interactive_window"))
@@ -69,7 +69,7 @@ class RecoveryCredentialTests(unittest.TestCase):
             "provider_id":"device-provider","turn":{"tool_call_id":"tool-before"}})))
         self.enterContext(patch.object(case,"vault_custody",side_effect=note("custody",{"mode":"0o600"})))
         self.enterContext(patch.object(case,"engine_stopped",side_effect=note("stopped")))
-        self.enterContext(patch.object(case.recovery_corpus,"incompatible_copy",side_effect=note("negative_control")))
+        self.enterContext(patch.object(case.interrupted_recovery,"incompatible_copy",side_effect=note("negative_control")))
         ui = MagicMock()
         ui.__enter__.return_value.click.side_effect = note("public_restore")
         self.enterContext(patch.object(case,"DesktopUI",return_value=ui))
