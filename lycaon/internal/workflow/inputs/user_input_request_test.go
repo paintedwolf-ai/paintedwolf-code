@@ -42,7 +42,7 @@ func TestRequestUserInputPendingVarsAndAnnounce(t *testing.T) {
 
 	request := workflowinputs.UserInputRequest{
 		Prompt:       "Which API?",
-		ResponseType: workflowdef.FeedbackResponseText,
+		ResponseType: api.FeedbackResponseText,
 		ToolCallID:   "ask-call-1",
 	}
 	handle, err := mgr.Asks.RequestUserInput(ctx, "sess-1", request)
@@ -168,7 +168,7 @@ func TestRequestUserInputParallelOnePending(t *testing.T) {
 			defer wg.Done()
 			h, e := mgr.Asks.RequestUserInput(ctx, "sess-1", workflowinputs.UserInputRequest{
 				Prompt:       fmt.Sprintf("parallel-%d", i),
-				ResponseType: workflowdef.FeedbackResponseSingleChoice,
+				ResponseType: api.FeedbackResponseSingleChoice,
 				Options:      []string{"a", "b"},
 			})
 			results[i] = result{handle: h, err: e}
@@ -224,14 +224,14 @@ func TestRequestUserInputChoicePending(t *testing.T) {
 
 	handle, err := mgr.Asks.RequestUserInput(ctx, "sess-1", workflowinputs.UserInputRequest{
 		Prompt:       "Pick one",
-		ResponseType: workflowdef.FeedbackResponseSingleChoice,
+		ResponseType: api.FeedbackResponseSingleChoice,
 		Options:      []string{"REST", "GraphQL"},
 	})
 	testutil.FailErr(t, "RequestUserInput choice", err)
 	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	ask, ok := runstate.CoordinatorAskPendingFromVars(vars)
-	if !ok || ask.ID != handle.PhaseID || ask.ResponseType != workflowdef.FeedbackResponseSingleChoice {
+	if !ok || ask.ID != handle.PhaseID || ask.ResponseType != api.FeedbackResponseSingleChoice {
 		t.Fatalf("pending choice ask = %+v ok=%v", ask, ok)
 	}
 }

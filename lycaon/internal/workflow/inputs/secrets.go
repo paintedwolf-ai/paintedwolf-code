@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/people"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -78,7 +77,7 @@ func (m *Asks) ResolveUserSecret(
 		return nil, err
 	}
 	ask, ok := runstate.CoordinatorAskPendingFromVars(vars)
-	if !ok || ask.ID != phaseID || ask.ResponseType != workflowdef.FeedbackResponseSecret || ask.Secret == nil {
+	if !ok || ask.ID != phaseID || ask.ResponseType != api.FeedbackResponseSecret || ask.Secret == nil {
 		return nil, runstate.ErrFeedbackNotPending
 	}
 	if err := runstate.ValidateCoordinatorAskForResolution(run, ask, phaseID); err != nil {
@@ -119,7 +118,7 @@ func (m *Asks) ResolveUserSecret(
 	var answered runstate.CoordinatorAsk
 	stamped, err := m.Vars.Stamp(ctx, runID, func(_ context.Context, current *api.WorkflowRun, currentVars map[string]any) (map[string]any, bool, error) {
 		pending, ok := runstate.CoordinatorAskPendingFromVars(currentVars)
-		if !ok || pending.ID != phaseID || pending.ResponseType != workflowdef.FeedbackResponseSecret {
+		if !ok || pending.ID != phaseID || pending.ResponseType != api.FeedbackResponseSecret {
 			return nil, false, runstate.ErrFeedbackNotPending
 		}
 		if err := runstate.ValidateCoordinatorAskForResolution(current, pending, phaseID); err != nil {
@@ -127,7 +126,7 @@ func (m *Asks) ResolveUserSecret(
 		}
 		now := time.Now().UTC()
 		pending.State = runstate.CoordinatorAskAnswered
-		pending.AnswerType = workflowdef.FeedbackResponseSecret
+		pending.AnswerType = api.FeedbackResponseSecret
 		pending.Response = result.Reference
 		pending.SecretVariable = result.Variable
 		pending.ResolvedBy, pending.ResolvedByPersonID = "user", answerer.ID

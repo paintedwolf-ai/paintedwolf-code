@@ -194,7 +194,7 @@ func sessionRegisterManifests(s *conformanceSweep) error {
 				ID: "confirm", CompleteWhen: "user_decision:confirm,yes",
 				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
 				OnEnter: workflowdef.PhaseOnEnter{RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
-					Prompt: "Proceed?", ResponseType: workflowdef.FeedbackResponseSingleChoice, Options: []string{"yes", "no"},
+					Prompt: "Proceed?", ResponseType: wire.FeedbackResponseSingleChoice, Options: []string{"yes", "no"},
 				}},
 			}},
 		})
@@ -395,7 +395,7 @@ func sessionPrepareWorkflowSecret(ctx context.Context, s *conformanceSweep, op *
 		return successInputs{}, err
 	}
 	ask, err := s.host.Workflows.Manager.Asks.RequestUserInput(s.host.OwnerCtx(s.fixture.t, ctx), run.session, workflowinputs.UserInputRequest{
-		Prompt: "Provide the registry key", ResponseType: workflowdef.FeedbackResponseSecret, ToolCallID: "conformance-" + sessionSuffix(),
+		Prompt: "Provide the registry key", ResponseType: wire.FeedbackResponseSecret, ToolCallID: "conformance-" + sessionSuffix(),
 		Secret: &workflowdef.SecretInputSpec{Name: "Registry key", Purpose: "Publish the fixture", Scope: "chat"},
 	})
 	if err != nil {

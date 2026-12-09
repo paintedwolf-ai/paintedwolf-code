@@ -1,6 +1,7 @@
 package runstate
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 	"time"
 
@@ -9,9 +10,9 @@ import (
 
 func TestCoordinatorAskKeepsQuestionAndAnswerForms(t *testing.T) {
 	states := []CoordinatorAskState{CoordinatorAskPending, CoordinatorAskAnswered}
-	answers := append([]workflowdef.FeedbackResponseType{""}, workflowdef.AllFeedbackResponseTypes()...)
+	answers := append([]api.FeedbackResponseType{""}, workflowdef.AllFeedbackResponseTypeValues()...)
 	for _, state := range states {
-		for _, requested := range workflowdef.AllFeedbackResponseTypes() {
+		for _, requested := range workflowdef.AllFeedbackResponseTypeValues() {
 			for _, answered := range answers {
 				ask := CoordinatorAsk{ID: "ask", RunID: "run", Prompt: "question", State: state,
 					ResponseType: requested, AnswerType: answered, CreatedAt: time.Unix(0, 0)}

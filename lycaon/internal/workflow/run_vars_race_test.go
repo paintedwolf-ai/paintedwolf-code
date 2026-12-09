@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"sync"
 	"testing"
 
@@ -42,7 +43,7 @@ func TestAskInjectSurvivesConcurrentBatchWrites(t *testing.T) {
 
 	handle, err := mgr.Asks.RequestUserInput(ctx, "sess-1", workflowinputs.UserInputRequest{
 		Prompt:       "Which layout should the CLI use?",
-		ResponseType: workflowdef.FeedbackResponseText,
+		ResponseType: api.FeedbackResponseText,
 	})
 	testutil.FailErr(t, "RequestUserInput", err)
 	close(stop)

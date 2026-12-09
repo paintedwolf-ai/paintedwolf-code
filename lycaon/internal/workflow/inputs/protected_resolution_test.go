@@ -1,6 +1,7 @@
 package inputs_test
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,7 +23,7 @@ func TestSecretResolutionRetainsOnlyReferenceAndRollsBackFailedCapture(t *testin
 			if err != nil {
 				t.Fatalf("operation failed: %v", err)
 			}
-			ask, err := mgr.Asks.RequestUserInput(ctx, "sess-1", workflowinputs.UserInputRequest{Prompt: "Provide registry key", ResponseType: workflowdef.FeedbackResponseSecret, Secret: &workflowdef.SecretInputSpec{Name: "Registry key", Purpose: "Publish artifact", Scope: "chat"}, ToolCallID: "capture-call"})
+			ask, err := mgr.Asks.RequestUserInput(ctx, "sess-1", workflowinputs.UserInputRequest{Prompt: "Provide registry key", ResponseType: api.FeedbackResponseSecret, Secret: &workflowdef.SecretInputSpec{Name: "Registry key", Purpose: "Publish artifact", Scope: "chat"}, ToolCallID: "capture-call"})
 			if err != nil {
 				t.Fatalf("operation failed: %v", err)
 			}

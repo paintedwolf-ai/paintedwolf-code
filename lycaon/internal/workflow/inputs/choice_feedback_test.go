@@ -1,6 +1,7 @@
 package inputs_test
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"context"
 	"errors"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
@@ -29,7 +30,7 @@ func TestResolveMultiChoiceAdvancesAndStampsAnswer(t *testing.T) {
 				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
 				OnEnter: workflowdef.PhaseOnEnter{RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
 					Prompt:       "Pick colors",
-					ResponseType: workflowdef.FeedbackResponseMultiChoice,
+					ResponseType: api.FeedbackResponseMultiChoice,
 					Options:      []string{"red", "blue", "green"},
 					AllowOther:   true,
 				}},
@@ -81,7 +82,7 @@ func TestResolveSingleChoiceRejectsUnknownWithoutAllowOther(t *testing.T) {
 				CompleteWhen: "user_decision_received:pick",
 				OnEnter: workflowdef.PhaseOnEnter{RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
 					Prompt:       "Pick one",
-					ResponseType: workflowdef.FeedbackResponseSingleChoice,
+					ResponseType: api.FeedbackResponseSingleChoice,
 					Options:      []string{"red", "blue"},
 				}},
 				Next: "done",

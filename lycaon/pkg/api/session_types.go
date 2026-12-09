@@ -354,15 +354,10 @@ const (
 	PromptCacheTierHistory PromptCacheTier = "history"
 )
 
-// FeedbackResponseType selects the workflow feedback input shape.
-type FeedbackResponseType string
-
-const (
-	FeedbackResponseText         FeedbackResponseType = "text"
-	FeedbackResponseSingleChoice FeedbackResponseType = "single_choice"
-	FeedbackResponseMultiChoice  FeedbackResponseType = "multi_choice"
-	FeedbackResponseSecret       FeedbackResponseType = "secret"
-)
+// IsChoice reports whether the response is one of the structured-option types.
+func (t FeedbackResponseType) IsChoice() bool {
+	return t == FeedbackResponseSingleChoice || t == FeedbackResponseMultiChoice
+}
 
 // MaxMessageNavigationRefs bounds durable interaction metadata per message.
 const MaxMessageNavigationRefs = 128

@@ -1,6 +1,7 @@
 package inputs_test
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"context"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"testing"
@@ -21,7 +22,7 @@ func TestPendingFeedbackFromVarsIncludesChoice(t *testing.T) {
 
 	handle, err := mgr.Asks.RequestUserInput(ctx, "sess-1", workflowinputs.UserInputRequest{
 		Prompt:       "Pick a color",
-		ResponseType: workflowdef.FeedbackResponseSingleChoice,
+		ResponseType: api.FeedbackResponseSingleChoice,
 		Options:      []string{"red", "green"},
 	})
 	testutil.FailErr(t, "RequestUserInput", err)
@@ -33,7 +34,7 @@ func TestPendingFeedbackFromVarsIncludesChoice(t *testing.T) {
 		t.Fatalf("runstate.PendingFeedbackFromVars = %+v ok=%v", pf, ok)
 	}
 	// Response type selects the answer endpoint; options define the available choices.
-	if pf.ResponseType != string(workflowdef.FeedbackResponseSingleChoice) {
+	if pf.ResponseType != string(api.FeedbackResponseSingleChoice) {
 		t.Fatalf("response_type = %q want single_choice", pf.ResponseType)
 	}
 	if len(pf.Options) != 2 || pf.Options[0] != "red" || pf.Options[1] != "green" {
@@ -44,7 +45,7 @@ func TestPendingFeedbackFromVarsIncludesChoice(t *testing.T) {
 	if ui == nil || ui.PendingFeedback == nil || ui.PendingFeedback.PhaseID != handle.PhaseID {
 		t.Fatalf("run UI pending_feedback = %+v", ui)
 	}
-	if ui.PendingFeedback.ResponseType != string(workflowdef.FeedbackResponseSingleChoice) || len(ui.PendingFeedback.Options) != 2 {
+	if ui.PendingFeedback.ResponseType != string(api.FeedbackResponseSingleChoice) || len(ui.PendingFeedback.Options) != 2 {
 		t.Fatalf("run UI pending_feedback missing choice meta: %+v", ui.PendingFeedback)
 	}
 }
@@ -59,7 +60,7 @@ func TestPendingFeedbackFromVarsTextResponseType(t *testing.T) {
 
 	handle, err := mgr.Asks.RequestUserInput(ctx, "sess-1", workflowinputs.UserInputRequest{
 		Prompt:       "Describe the goal",
-		ResponseType: workflowdef.FeedbackResponseText,
+		ResponseType: api.FeedbackResponseText,
 	})
 	testutil.FailErr(t, "RequestUserInput", err)
 
@@ -69,7 +70,7 @@ func TestPendingFeedbackFromVarsTextResponseType(t *testing.T) {
 	if !ok || pf.PhaseID != handle.PhaseID {
 		t.Fatalf("runstate.PendingFeedbackFromVars = %+v ok=%v", pf, ok)
 	}
-	if pf.ResponseType != string(workflowdef.FeedbackResponseText) || len(pf.Options) != 0 {
+	if pf.ResponseType != string(api.FeedbackResponseText) || len(pf.Options) != 0 {
 		t.Fatalf("text ask projection = %+v want response_type=text, no options", pf)
 	}
 }

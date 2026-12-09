@@ -20,29 +20,39 @@ const (
 	TurnHostSignal TurnKind = "host_signal"
 )
 
-// AllTurnKinds lists every turn kind.
-func AllTurnKinds() []TurnKind { return []TurnKind{TurnUser, TurnRecovery, TurnHostSignal} }
+// turnKindFacts declares each turn kind once with the one payload it carries.
+var turnKindFacts = []struct {
+	kind       TurnKind
+	recovery   bool
+	hostSignal bool
+}{
+	{TurnUser, false, false},
+	{TurnRecovery, true, false},
+	{TurnHostSignal, false, true},
+}
+
+// AllTurnKinds lists every turn kind in declaration order.
+func AllTurnKinds() []TurnKind {
+	out := make([]TurnKind, 0, len(turnKindFacts))
+	for _, fact := range turnKindFacts {
+		out = append(out, fact.kind)
+	}
+	return out
+}
 
 // Validate refuses an unknown kind and a kind whose own payload is missing or
 // that carries another kind's payload.
 func (in Input) Validate() error {
-	switch in.TurnKind {
-	case TurnUser:
-		if in.Recovery != nil || in.HostSignal != nil {
-			return fmt.Errorf("user turn carries a recovery or host signal payload")
+	for _, fact := range turnKindFacts {
+		if fact.kind != in.TurnKind {
+			continue
 		}
-	case TurnRecovery:
-		if in.Recovery == nil || in.HostSignal != nil {
-			return fmt.Errorf("recovery turn needs exactly its recovery payload")
+		if fact.recovery != (in.Recovery != nil) || fact.hostSignal != (in.HostSignal != nil) {
+			return fmt.Errorf("%s turn carries the wrong recovery or host signal payload", in.TurnKind)
 		}
-	case TurnHostSignal:
-		if in.HostSignal == nil || in.Recovery != nil {
-			return fmt.Errorf("host turn needs exactly its host signal")
-		}
-	default:
-		return fmt.Errorf("unknown turn kind %q", in.TurnKind)
+		return nil
 	}
-	return nil
+	return fmt.Errorf("unknown turn kind %q", in.TurnKind)
 }
 
 // IsHostTurn reports whether the host opened the turn.
@@ -62,20 +72,16 @@ func (in Input) ReceiptIdentity() Input {
 	return in
 }
 
-// releasedTurnKind reads the journal shape released builds wrote: the same input
-// without a stored kind, when the optional payload alone said who opened the
-// turn. decodeJournal reads it once, through releasedTurnKind.
+// releasedTurnKind reads the journal shape v1.0.2 wrote: the same input
+// without a stored kind, where the payload it carried was the kind's only
+// record. decodeJournal reads it once; a shape no kind declares is refused.
 func releasedTurnKind(in Input) (TurnKind, error) {
-	switch {
-	case in.HostSignal != nil && in.Recovery != nil:
-		return "", fmt.Errorf("released journal carries both a host signal and a recovery")
-	case in.HostSignal != nil:
-		return TurnHostSignal, nil
-	case in.Recovery != nil:
-		return TurnRecovery, nil
-	default:
-		return TurnUser, nil
+	for _, fact := range turnKindFacts {
+		if fact.recovery == (in.Recovery != nil) && fact.hostSignal == (in.HostSignal != nil) {
+			return fact.kind, nil
+		}
 	}
+	return "", fmt.Errorf("released journal carries both a host signal and a recovery")
 }
 
 func decodeJournal(data string, in *Input) error {

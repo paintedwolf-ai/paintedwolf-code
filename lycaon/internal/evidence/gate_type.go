@@ -85,20 +85,38 @@ const (
 	GateVerdictNeedsChangesOverridden GateVerdict = "needs_changes_overridden"
 )
 
-// AllGateVerdicts returns every GateVerdict.
+// gateVerdictFacts declares each verdict once: whether it can satisfy a gate
+// once the gate's anchors are present.
+var gateVerdictFacts = []struct {
+	verdict GateVerdict
+	passes  bool
+}{
+	{GateVerdictPassed, true},
+	{GateVerdictFailed, false},
+	{GateVerdictUnverifiable, false},
+	{GateVerdictApproved, true},
+	{GateVerdictNeedsChanges, false},
+	{GateVerdictNeedsChangesOverridden, false},
+}
+
+// AllGateVerdicts returns every GateVerdict in declaration order.
 func AllGateVerdicts() []GateVerdict {
-	return []GateVerdict{GateVerdictPassed, GateVerdictFailed, GateVerdictUnverifiable, GateVerdictApproved, GateVerdictNeedsChanges, GateVerdictNeedsChangesOverridden}
+	out := make([]GateVerdict, 0, len(gateVerdictFacts))
+	for _, fact := range gateVerdictFacts {
+		out = append(out, fact.verdict)
+	}
+	return out
 }
 
 // Passes reports whether the verdict can satisfy a gate once its anchors are
 // present; an unknown verdict cannot.
 func (v GateVerdict) Passes() bool {
-	switch v {
-	case GateVerdictPassed, GateVerdictApproved:
-		return true
-	default:
-		return false
+	for _, fact := range gateVerdictFacts {
+		if fact.verdict == v {
+			return fact.passes
+		}
 	}
+	return false
 }
 
 // GateRecommendedAgent returns the recommended worker agent id for a gate type.

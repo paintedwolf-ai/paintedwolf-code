@@ -1,0 +1,15 @@
+name: FeedbackResponseType
+go_const_prefix: FeedbackResponse
+description: >
+  How a workflow ask collects its answer, and which resolve endpoint takes it:
+  text answers go to feedback, choices to decisions, and secret values to the
+  protected secret endpoint.
+values:
+  - id: text
+    comment: "is open-ended freeform input."
+  - id: single_choice
+    comment: "is one option from the ask's options."
+  - id: multi_choice
+    comment: "is any number of options from the ask's options."
+  - id: secret
+    comment: "collects a value through the protected secret path. It is valid for coordinator ask_user only, never manifest feedback."

@@ -28,10 +28,10 @@ type CoordinatorAsk struct {
 	IssuedRevision int64  `json:"issued_revision"`
 	Prompt         string `json:"prompt"`
 	// ResponseType is the question's requested answer form; it never changes.
-	ResponseType workflowdef.FeedbackResponseType `json:"response_type"`
+	ResponseType api.FeedbackResponseType `json:"response_type"`
 	// AnswerType is the form the person answered in, set at resolution: a
 	// secure question may receive an ordinary text answer.
-	AnswerType     workflowdef.FeedbackResponseType `json:"answer_type,omitempty"`
+	AnswerType     api.FeedbackResponseType `json:"answer_type,omitempty"`
 	Options        []string                         `json:"options,omitempty"`
 	AllowOther     bool                             `json:"allow_other"`
 	ArtifactID     string                           `json:"artifact_id,omitempty"`
@@ -59,7 +59,7 @@ func CoordinatorAskFromVars(vars map[string]any) (CoordinatorAsk, bool) {
 	}
 	ask := CoordinatorAsk{
 		ID: strings.TrimSpace(StringValue(raw["id"])), RunID: strings.TrimSpace(StringValue(raw["run_id"])),
-		Prompt: strings.TrimSpace(StringValue(raw["prompt"])), ResponseType: workflowdef.FeedbackResponseType(strings.TrimSpace(StringValue(raw["response_type"]))),
+		Prompt: strings.TrimSpace(StringValue(raw["prompt"])), ResponseType: api.FeedbackResponseType(strings.TrimSpace(StringValue(raw["response_type"]))),
 		Options: CleanAskOptions(StringSlice(raw["options"])), AllowOther: BoolValue(raw["allow_other"]),
 		ArtifactID: strings.TrimSpace(StringValue(raw["artifact_id"])), ArtifactIDs: CleanAskOptions(StringSlice(raw["artifact_ids"])),
 		Purpose: strings.TrimSpace(StringValue(raw["purpose"])), ToolCallID: strings.TrimSpace(StringValue(raw["tool_call_id"])),
@@ -67,9 +67,9 @@ func CoordinatorAskFromVars(vars map[string]any) (CoordinatorAsk, bool) {
 		Response: strings.TrimSpace(StringValue(raw["response"])), SecretVariable: strings.TrimSpace(StringValue(raw["secret_variable"])), Choices: CleanAskOptions(StringSlice(raw["choices"])),
 		ResolvedBy: strings.TrimSpace(StringValue(raw["resolved_by"])), ResolvedByPersonID: strings.TrimSpace(StringValue(raw["resolved_by_person_id"])),
 		ClosedReason: strings.TrimSpace(StringValue(raw["closed_reason"])),
-		AnswerType:   workflowdef.FeedbackResponseType(strings.TrimSpace(StringValue(raw["answer_type"]))),
+		AnswerType:   api.FeedbackResponseType(strings.TrimSpace(StringValue(raw["answer_type"]))),
 	}
-	// Released builds answered every question in its requested form and stored
+	// v1.0.2 answered every question in its requested form and stored
 	// no separate answer form.
 	if ask.State == CoordinatorAskAnswered && ask.AnswerType == "" {
 		ask.AnswerType = ask.ResponseType

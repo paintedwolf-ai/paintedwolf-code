@@ -22,12 +22,7 @@ components:
     WorkflowBoundaryKind:
       $ref: ../workflow-boundary-kind.generated.yaml#/components/schemas/WorkflowBoundaryKind
     FeedbackResponseType:
-      type: string
-      enum:
-      - text
-      - single_choice
-      - multi_choice
-      - secret
+      $ref: '../feedback-response-type.generated.yaml#/components/schemas/FeedbackResponseType'
     WorkflowExplainMeta:
       x-go-generate: true
       type: object

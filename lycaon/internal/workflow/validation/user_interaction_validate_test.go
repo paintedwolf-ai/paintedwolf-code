@@ -1,6 +1,7 @@
 package validation
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"testing"
 
@@ -81,7 +82,7 @@ func TestValidateUserInteractionGatesRejectsDecisionMismatch(t *testing.T) {
 			OnEnter: workflowdef.PhaseOnEnter{
 				RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
 					Prompt:       "Proceed?",
-					ResponseType: workflowdef.FeedbackResponseSingleChoice,
+					ResponseType: api.FeedbackResponseSingleChoice,
 					Options:      []string{"yes", "no"},
 				},
 			},

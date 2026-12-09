@@ -18,6 +18,7 @@ var factValues = map[string]map[string]struct{}{
 	"status":        setOf("queued", "running", "completed", "failed", "canceled", "aborted"),
 	"promote_order": setOf("independent", "clean_if_first", "sequential", "clean_after"),
 	"profile":       setOf("coordinator", "worker", "implementer", "reviewer"),
+	"session_role":  setOf(SessionRoleCoordinator, SessionRoleWorker),
 }
 
 func surfaceFactVocabulary() map[string]struct{} {
