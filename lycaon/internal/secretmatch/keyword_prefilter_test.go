@@ -56,9 +56,11 @@ func TestKeywordPrefilterMatchesPerKeywordContainment(t *testing.T) {
 			}
 		}
 		unmetered := map[string]bool{}
+		//nolint:staticcheck // The detector does not expose a replacement fragment.
 		for _, f := range probe.DetectContext(ctx, detect.Fragment{Raw: text}) {
 			unmetered[f.RuleID] = true
 		}
+		//nolint:staticcheck // The detector does not expose a replacement fragment.
 		bounded, err := probe.DetectBounded(ctx, detect.Fragment{Raw: text}, prefilterLimits(1<<40))
 		testutil.FailErr(t, "bounded prefilter", err)
 		metered := map[string]bool{}
@@ -109,9 +111,11 @@ func TestKeywordPrefilterWorkIsIndependentOfKeywordCount(t *testing.T) {
 			for _, keyword := range keywords {
 				want += overlappingOccurrences(normalized, keyword)
 			}
+			//nolint:staticcheck // The detector does not expose a replacement fragment.
 			if _, err := d.DetectBounded(ctx, detect.Fragment{Raw: text}, prefilterLimits(want)); err != nil {
 				t.Fatalf("%s keywords: prefilter over %d bytes exceeded %d work: %v", name, len(normalized), want, err)
 			}
+			//nolint:staticcheck // The detector does not expose a replacement fragment.
 			_, err := d.DetectBounded(ctx, detect.Fragment{Raw: text}, prefilterLimits(want-1))
 			var refused *budget.Error
 			if !errors.As(err, &refused) || refused.Resource != "work" {
