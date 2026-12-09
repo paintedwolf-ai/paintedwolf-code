@@ -165,6 +165,26 @@ def lease_evidence(work: dict, finished: dict) -> dict:
             for resource in sorted(set(work.get('broker_acquired', {})) | set(work.get('broker_waited', {})))}
 
 
+def search_budgets_read(counters: dict) -> bool:
+    """Whether the engine counts search queries by budget and their answers' issues."""
+    return 'search_queries_by_budget' in counters
+
+
+def judge_search_budgets(work: dict, window: str) -> list[dict]:
+    """One window of searches: exactly one interactive query, and complete refinements only after an
+    interactive answer that reported an issue. Which issues Den refines on is product logic; the reasons
+    are recorded, not judged."""
+    interactive = _count(work, 'search_queries_by_budget', 'interactive')
+    complete = _count(work, 'search_queries_by_budget', 'complete')
+    issues = {key.split('.', 1)[1]: value for key, value in work.get('search_answer_issues', {}).items()
+              if key.startswith('interactive.') and value}
+    with_issue = min(interactive, 1) if issues else 0
+    if interactive != 1 or complete > with_issue:
+        return [{'analog': 'search.unexpected-queries', 'window': window, 'interactive': interactive,
+                 'complete': complete, 'interactive_issues': issues}]
+    return []
+
+
 def judge_scan(work: dict) -> list[dict]:
     """Broker leases over the window, per resource: no grant delayed while a slot was free, and every
     acquisition released by the end."""
