@@ -6,7 +6,7 @@ import { FORM_PROGRAM_TOOLS } from "./command-activity-facts.ts";
 import { commandActivityHeadline, commandActivityRank, createCommandActivityProjection } from "./command-activity-model.ts";
 
 function fact(id: string, overrides: Partial<CommandActivity> = {}): CommandActivity {
-  return { id, group: "Exploring project files", phase: "inspect", label: "Read source", subject: "source.rs", state: "completed", outcome: "Exited 0", status_code: 0, execution_ids: [id], spans: [], ...overrides };
+  return { id, group: "Exploring project files", headline_tier: 1, phase: "inspect", label: "Read source", subject: "source.rs", state: "completed", outcome: "Exited 0", status_code: 0, execution_ids: [id], spans: [], ...overrides };
 }
 function step(id: string): CommandActivityStep {
   return { id, command: `run ${id}`, count: 1, running: 0, waiting: 0, failed: 0, refused: 0, interrupted: 0, state: "completed", outcome: "Exited 0" };
@@ -204,18 +204,21 @@ it("advances the headline by phase and never downgrades", () => {
  expect(commandActivityHeadline([], "Inspecting changes")).toBe("Inspecting changes");
 });
 
-it("ranks the span headline by two-level phase and group tiers (AT-ACT-HEAD-01)", () => {
+it("ranks the span headline by the declared phase, then the declared tier", () => {
  const headline = (...facts: CommandActivity[]) => commandActivityHeadline(createCommandActivityProjection()(facts.map(f => entry(f.id, [f]))), "Working");
- expect(headline(fact("a", { group: "Reading files", label: "Read files" }), fact("b", { group: "Searching codebase", label: "Search codebase" }))).toBe("Reading files");
- expect(headline(fact("a", { group: "Searching codebase", label: "Search codebase" }), fact("b", { group: "Mapping codebase", label: "Map codebase" }))).toBe("Mapping codebase");
- expect(headline(fact("a", { group: "Mapping codebase", label: "Map codebase" }), fact("b", { group: "Reading files", label: "Read files" }))).toBe("Mapping codebase");
- expect(headline(fact("a", { group: "Managing files", label: "Manage files", phase: "mutate" }), fact("b", { group: "Editing files", label: "Edit files", phase: "mutate" }))).toBe("Editing files");
- expect(headline(fact("a", { group: "Running commands", label: "Run command", phase: "execute" }), fact("b", { group: "Running programs", label: "Run program", phase: "execute" }))).toBe("Running programs");
- expect(commandActivityRank(fact("x", { group: "Unlisted inspection" }))).toBe(11);
- expect(commandActivityRank(fact("x", { group: "Unlisted execution", phase: "execute" }))).toBe(20);
- expect(commandActivityRank(fact("x", { group: "Unlisted mutation", phase: "mutate" }))).toBe(30);
- expect(commandActivityRank(fact("x", { group: "Unlisted", phase: undefined }))).toBe(0);
- expect(headline(fact("a", { group: "Editing files", label: "Edit files", phase: "mutate" }), fact("b", { group: "Unlisted", phase: undefined }))).toBe("Editing files");
+ const phases = [undefined, "inspect", "execute", "mutate", "future_phase"] as const;
+ const tiers = [0, 1, 2] as const;
+ const ranked = phases.flatMap(phase => tiers.map(tier => ({ phase, tier, rank: commandActivityRank(fact("x", { phase: phase as CommandActivity["phase"], headline_tier: tier })) })));
+ for (const a of ranked) {
+  const known = a.phase === "inspect" || a.phase === "execute" || a.phase === "mutate";
+  if (!known) expect(a.rank).toBe(0);
+  for (const b of ranked) {
+   if (a.phase === b.phase && known) expect(Math.sign(a.rank - b.rank)).toBe(Math.sign(a.tier - b.tier));
+  }
+ }
+ expect(commandActivityRank(fact("x", { phase: "mutate", headline_tier: 0 }))).toBeGreaterThan(commandActivityRank(fact("y", { phase: "execute", headline_tier: 2 })));
+ expect(headline(fact("a", { group: "First", headline_tier: 1 }), fact("b", { group: "Second", headline_tier: 1 }))).toBe("First");
+ expect(headline(fact("a", { group: "Lower", headline_tier: 0 }), fact("b", { group: "Higher", headline_tier: 2 }))).toBe("Higher");
 });
 
 it("holds running FormTool calls back and coalesces the settled inspect sequence (AT-ACT-PROJ-01)", () => {

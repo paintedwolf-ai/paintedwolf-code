@@ -1,3 +1,4 @@
+import { watchTimerSchedule, type WatchTimerSchedule } from "../../watches/watch-timer-schedule.ts";
 import { For, Show } from "solid-js";
 import type { WatchCalendarSchedule, WatchCondition } from "../../api/types.ts";
 import { formatEveryMinutes } from "../../watches/watch-format.ts";
@@ -31,10 +32,18 @@ const CALENDAR_DAY_OPTIONS = [
   { value: "sunday", label: "Sunday" },
 ] as const;
 
+// The editor starts a timer it cannot read as exactly one standing schedule on the
+// same interval mode a new condition starts with.
+const EDITOR_TIMER_SUBKIND = {
+  calendar: "calendar",
+  at: "at",
+  every: "every_minutes",
+  delay: "every_minutes",
+  unknown: "every_minutes",
+} as const satisfies Record<WatchTimerSchedule["mode"], TimerSubkind>;
+
 function timerSubkindOf(c: WatchCondition): TimerSubkind {
-  if (c.calendar) return "calendar";
-  if (c.at) return "at";
-  return "every_minutes";
+  return EDITOR_TIMER_SUBKIND[watchTimerSchedule(c).mode];
 }
 
 type Props = {

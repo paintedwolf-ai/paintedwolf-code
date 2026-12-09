@@ -1,4 +1,5 @@
 import { LycaonApiError } from "../api/http.ts";
+import { watchTimerSchedule } from "./watch-timer-schedule.ts";
 import type {
   StandingWatch,
   WatchCalendarSchedule,
@@ -79,27 +80,31 @@ function formatWatchCondition(
   const tz = opts?.timeZone?.trim();
   switch (cond.kind) {
     case "timer": {
-      if (cond.calendar) return formatCalendarSchedule(cond.calendar, tz);
-      if (cond.every_minutes != null && cond.every_minutes > 0) {
-        return formatEveryMinutes(cond.every_minutes);
-      }
-      if (cond.at) {
-        const suffix = tz ? ` (${tz})` : "";
-        return `At ${cond.at.replace("T", " ")}${suffix}`;
-      }
-      if (cond.delay_ms != null && cond.delay_ms > 0) {
-        if (cond.delay_ms % 60_000 === 0) {
-          const mins = cond.delay_ms / 60_000;
-          return opts?.repeat
-            ? formatEveryMinutes(mins)
-            : mins === 1
-              ? "In 1 minute"
-              : `In ${mins} minutes`;
+      const schedule = watchTimerSchedule(cond);
+      switch (schedule.mode) {
+        case "calendar":
+          return formatCalendarSchedule(schedule.calendar, tz);
+        case "every":
+          return formatEveryMinutes(schedule.everyMinutes);
+        case "at": {
+          const suffix = tz ? ` (${tz})` : "";
+          return `At ${schedule.at.replace("T", " ")}${suffix}`;
         }
-        const secs = Math.round(cond.delay_ms / 1_000);
-        return opts?.repeat ? `Every ${secs}s` : `In ${secs}s`;
+        case "delay": {
+          if (schedule.delayMs % 60_000 === 0) {
+            const mins = schedule.delayMs / 60_000;
+            return opts?.repeat
+              ? formatEveryMinutes(mins)
+              : mins === 1
+                ? "In 1 minute"
+                : `In ${mins} minutes`;
+          }
+          const secs = Math.round(schedule.delayMs / 1_000);
+          return opts?.repeat ? `Every ${secs}s` : `In ${secs}s`;
+        }
+        case "unknown":
+          return "Timer";
       }
-      return "Timer";
     }
     case "git_ref":
       return `When \`${cond.ref ?? "HEAD"}\` changes`;

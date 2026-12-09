@@ -10,6 +10,7 @@ import { useTranscriptEntry } from "../../chat/transcript/presentation/transcrip
 import {
   findSessionWorker,
   matchWorkerForTask,
+  summaryRowStatus,
   type OpenWorkerOptions,
 } from "../../chat/worker/workers-model.ts";
 import { boardWorkerForTask } from "../../store/workers-board-sync.ts";
@@ -50,15 +51,17 @@ function clipText(value: string, max = 140): string {
 
 function parseInstructReceipt(output?: string | null): InstructReceipt | null {
   const raw = output?.trim();
-  if (!raw || !raw.startsWith("{")) return null;
+  if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const receipt = parsed as Record<string, unknown>;
     return {
-      worker: typeof parsed.worker === "string" ? parsed.worker.trim() : undefined,
-      outcome: typeof parsed.outcome === "string" ? parsed.outcome.trim() : undefined,
-      round: typeof parsed.round === "number" ? parsed.round : undefined,
+      worker: typeof receipt.worker === "string" ? receipt.worker.trim() : undefined,
+      outcome: typeof receipt.outcome === "string" ? receipt.outcome.trim() : undefined,
+      round: typeof receipt.round === "number" ? receipt.round : undefined,
       instruction_seq:
-        typeof parsed.instruction_seq === "number" ? parsed.instruction_seq : undefined,
+        typeof receipt.instruction_seq === "number" ? receipt.instruction_seq : undefined,
     };
   } catch {
     return null;
@@ -115,20 +118,20 @@ export function collaborationNoticeForToolPart(
       typeof receipt?.instruction_seq === "number" && receipt.instruction_seq > 0
         ? receipt.instruction_seq
         : undefined;
+    // A declared settlement status means the instructed round ran.
+    const settled = summaryRowStatus(part.workerSummary?.status);
     const instructionStatus: WorkerInstructionStatus | undefined =
       part.status === "error" || part.outcome === "rejected" || part.outcome === "error"
         ? "not_applied"
         : receipt?.outcome === "queued"
           ? "queued"
-          : receipt?.outcome === "started" || part.workerSummary != null
+          : receipt?.outcome === "started" || settled !== undefined
             ? "applied"
             : undefined;
     const decisionQuestion =
       part.workerSummary?.decision_request?.question?.trim() || bw?.question?.trim();
     const settledAsking =
-      part.workerSummary?.decision_request != null ||
-      part.workerSummary?.status === "held" ||
-      (part.workerSummary != null && bw?.state === "asking");
+      settled === "needs_decision" || (settled !== undefined && bw?.state === "asking");
     const instructions = stringArg(part.args?.instructions);
     const headline = settledAsking
       ? `${workerLabel} needs an answer`
@@ -188,8 +191,7 @@ export function collaborationNoticeForToolPart(
     const decisionQuestion =
       part.workerSummary?.decision_request?.question?.trim() || bw?.question?.trim();
     const asking =
-      part.workerSummary?.decision_request != null ||
-      part.workerSummary?.status === "held" ||
+      summaryRowStatus(part.workerSummary?.status) === "needs_decision" ||
       bw?.state === "asking";
     const detail = asking
       ? decisionQuestion

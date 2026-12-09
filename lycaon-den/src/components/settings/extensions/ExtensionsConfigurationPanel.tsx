@@ -1,10 +1,11 @@
 import { ShowLatest } from "../../primitives/ShowLatest.tsx";
 import { createSurfaceQuery } from "../../../ui/surface-query.ts";
 import { PreparedSurface } from "../../primitives/PreparedSurface.tsx";
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, For, Match, Show, Switch } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type {
   ContributionConfigurationProperty,
+  ContributionInputField,
   ExtensionConfigurationValue,
 } from "../../../api/types.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
@@ -175,6 +176,24 @@ export function ExtensionsConfigurationPanel(props: Props) {
   );
 }
 
+type ConfigurationWidget = "checkbox" | "select" | "number" | "text" | "list";
+
+// Configuration properties use the contribution property types the input fields declare.
+const CONFIGURATION_WIDGET = {
+  boolean: "checkbox",
+  enum: "select",
+  number: "number",
+  string: "text",
+  project_path: "text",
+  string_list: "list",
+} as const satisfies Record<ContributionInputField["type"], ConfigurationWidget>;
+
+function configurationWidget(type: string): ConfigurationWidget | "unsupported" {
+  return Object.hasOwn(CONFIGURATION_WIDGET, type)
+    ? CONFIGURATION_WIDGET[type as ContributionInputField["type"]]
+    : "unsupported";
+}
+
 function ConfigurationControl(props: {
   property: ContributionConfigurationProperty;
   value: ExtensionConfigurationValue;
@@ -182,10 +201,10 @@ function ConfigurationControl(props: {
   onChange: (value: ExtensionConfigurationValue) => void;
 }) {
   const testId = () => `extensions-configuration-input-${props.property.id}`;
+  const widget = () => configurationWidget(props.property.type);
   return (
-    <Show
-      when={props.property.type !== "boolean"}
-      fallback={
+    <Switch>
+      <Match when={widget() === "checkbox"}>
         <DenCheckbox
           data-testid={testId()}
           aria-label={props.property.id}
@@ -193,62 +212,54 @@ function ConfigurationControl(props: {
           disabled={props.disabled}
           onChange={(e) => props.onChange(e.currentTarget.checked)}
         />
-      }
-    >
-      <Show
-        when={props.property.type !== "enum"}
-        fallback={
-          <DenSelect
-            data-testid={testId()}
-            aria-label={props.property.id}
-            value={typeof props.value === "string" ? props.value : ""}
-            disabled={props.disabled}
-            options={(props.property.enum ?? []).map((option) => ({
-              value: option,
-              label: option,
-            }))}
-            onValueChange={props.onChange}
-          />
-        }
-      >
-        <Show
-          when={props.property.type !== "number"}
-          fallback={
-            <DenNumberInput
-              data-testid={testId()}
-              aria-label={props.property.id}
-              value={typeof props.value === "number" ? String(props.value) : ""}
-              min={props.property.min}
-              max={props.property.max}
-              disabled={props.disabled}
-              onChange={(e) => {
-                const next = fieldNumber(e.currentTarget);
-                if (next != null) props.onChange(next);
-              }}
-            />
+      </Match>
+      <Match when={widget() === "select"}>
+        <DenSelect
+          data-testid={testId()}
+          aria-label={props.property.id}
+          value={typeof props.value === "string" ? props.value : ""}
+          disabled={props.disabled}
+          options={(props.property.enum ?? []).map((option) => ({
+            value: option,
+            label: option,
+          }))}
+          onValueChange={props.onChange}
+        />
+      </Match>
+      <Match when={widget() === "number"}>
+        <DenNumberInput
+          data-testid={testId()}
+          aria-label={props.property.id}
+          value={typeof props.value === "number" ? String(props.value) : ""}
+          min={props.property.min}
+          max={props.property.max}
+          disabled={props.disabled}
+          onChange={(e) => {
+            const next = fieldNumber(e.currentTarget);
+            if (next != null) props.onChange(next);
+          }}
+        />
+      </Match>
+      <Match when={widget() === "text" || widget() === "list"}>
+        <DenInput
+          data-testid={testId()}
+          aria-label={props.property.id}
+          value={configurationText(props.value)}
+          disabled={props.disabled}
+          placeholder={widget() === "list" ? C.configurationListPlaceholder : undefined}
+          onChange={(e) =>
+            props.onChange(
+              widget() === "list"
+                ? splitList(e.currentTarget.value)
+                : e.currentTarget.value,
+            )
           }
-        >
-          <DenInput
-            data-testid={testId()}
-            aria-label={props.property.id}
-            value={configurationText(props.value)}
-            disabled={props.disabled}
-            placeholder={
-              props.property.type === "string_list"
-                ? C.configurationListPlaceholder
-                : undefined
-            }
-            onChange={(e) =>
-              props.onChange(
-                props.property.type === "string_list"
-                  ? splitList(e.currentTarget.value)
-                  : e.currentTarget.value,
-              )
-            }
-          />
-        </Show>
-      </Show>
-    </Show>
+        />
+      </Match>
+      <Match when={widget() === "unsupported"}>
+        <span data-testid={testId()} class="den-settings-hint">{C.configurationUnsupported}</span>
+      </Match>
+    </Switch>
   );
 }
 

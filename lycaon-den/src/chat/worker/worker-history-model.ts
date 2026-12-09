@@ -69,14 +69,8 @@ export function workerRoundDisposition(
   agentType: string,
 ): WorkerDispositionBadge | undefined {
   return workerDispositionPresentation({
-    id: round.worker_id,
-    agent_type: agentType,
-    status: round.status ?? "complete",
-    created_at: round.created_at,
-    result_handle: round.result_handle,
     result_disposition: round.result_disposition,
     shelve_reason: round.shelve_reason,
-    result: round.result,
   });
 }
 

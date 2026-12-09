@@ -8,15 +8,46 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Phase is the typed fold and headline key; group is its display name.
+// activityGroupDef is a display group and its headline tier within a phase:
+// 0 for setup and bookkeeping, 1 for the main work, 2 for codebase-wide passes.
+type activityGroupDef struct {
+	name         string
+	headlineTier int
+}
+
+var (
+	groupProcessingOutput      = activityGroupDef{name: "Processing output", headlineTier: 0}
+	groupInspectingEnvironment = activityGroupDef{name: "Inspecting environment", headlineTier: 0}
+	groupInspectingProcesses   = activityGroupDef{name: "Inspecting processes", headlineTier: 0}
+	groupCheckingFileMetadata  = activityGroupDef{name: "Checking file metadata", headlineTier: 0}
+	groupSearchingCodebase     = activityGroupDef{name: "Searching codebase", headlineTier: 1}
+	groupReadingFiles          = activityGroupDef{name: "Reading files", headlineTier: 1}
+	groupComparingFiles        = activityGroupDef{name: "Comparing files", headlineTier: 1}
+	groupInspectingGit         = activityGroupDef{name: "Inspecting Git", headlineTier: 1}
+	groupMappingCodebase       = activityGroupDef{name: "Mapping codebase", headlineTier: 2}
+	groupSummarizingSource     = activityGroupDef{name: "Summarizing source", headlineTier: 2}
+	groupRunningCommands       = activityGroupDef{name: "Running commands", headlineTier: 0}
+	groupControllingProcesses  = activityGroupDef{name: "Controlling processes", headlineTier: 0}
+	groupAccessingTheNetwork   = activityGroupDef{name: "Accessing the network", headlineTier: 0}
+	groupSyncingGitRemote      = activityGroupDef{name: "Syncing Git remote", headlineTier: 0}
+	groupRunningPrograms       = activityGroupDef{name: "Running programs", headlineTier: 1}
+	groupManagingFiles         = activityGroupDef{name: "Managing files", headlineTier: 0}
+	groupArchivingFiles        = activityGroupDef{name: "Archiving files", headlineTier: 0}
+	groupManagingGitBranches   = activityGroupDef{name: "Managing Git branches", headlineTier: 0}
+	groupEditingFiles          = activityGroupDef{name: "Editing files", headlineTier: 1}
+	groupRecordingGitChanges   = activityGroupDef{name: "Recording Git changes", headlineTier: 1}
+)
+
+// Phase is the typed fold and headline key; group names the display group.
 // process marks an external process launch so folding, subjects, and row
 // targets never compare display labels.
 type activityRule struct {
-	role, group, label, phase string
-	process                   bool
+	role, label, phase string
+	group              activityGroupDef
+	process            bool
 }
 
-func makeActivityRule(role, group, label, phase string) activityRule {
+func makeActivityRule(role string, group activityGroupDef, label, phase string) activityRule {
 	return activityRule{role: role, group: group, label: label, phase: phase}
 }
 
@@ -32,122 +63,122 @@ func activityPresentation(input activityInput) activityRule {
 	isReadOnly := receipt.Lifecycle == "read_only" || hasActivityClass(receipt, "read_only")
 	isMutation := hasActivityClass(receipt, "mutation")
 	if input.operation == "program &" {
-		return makeActivityRule("primary", "Running programs", "Start background job", "execute")
+		return makeActivityRule("primary", groupRunningPrograms, "Start background job", "execute")
 	}
 	if strings.HasPrefix(input.operation, "program ") {
-		return makeActivityRule("container", "Running commands", "Run command", "execute")
+		return makeActivityRule("container", groupRunningCommands, "Run command", "execute")
 	}
 	if receipt.EffectMode == "external" || cmd == "external" || (input.operation == "command" && receipt.Owner == "processes") {
-		return activityRule{role: "primary", group: "Running programs", label: "Run process", phase: "execute", process: true}
+		return activityRule{role: "primary", group: groupRunningPrograms, label: "Run process", phase: "execute", process: true}
 	}
 	if input.operation == "cd" || cmd == "cd" {
-		return makeActivityRule("context", "Inspecting environment", "Change directory", "inspect")
+		return makeActivityRule("context", groupInspectingEnvironment, "Change directory", "inspect")
 	}
 	if input.operation == "survey_repo" || cmd == "repo-map" || cmd == "survey-repo" {
-		return makeActivityRule("primary", "Mapping codebase", "Map repository", "inspect")
+		return makeActivityRule("primary", groupMappingCodebase, "Map repository", "inspect")
 	}
 	if cmd == "outline" {
-		return makeActivityRule("primary", "Mapping codebase", "Outline symbols", "inspect")
+		return makeActivityRule("primary", groupMappingCodebase, "Outline symbols", "inspect")
 	}
 	if input.operation == "summarize" || cmd == "summarize" {
-		return makeActivityRule("primary", "Summarizing source", "Summarize source", "inspect")
+		return makeActivityRule("primary", groupSummarizingSource, "Summarize source", "inspect")
 	}
 	if strings.HasPrefix(input.operation, "git") || input.family == "git" {
 		switch {
 		case cmd == "git grep":
-			return makeActivityRule("primary", "Searching codebase", "Search text", "inspect")
+			return makeActivityRule("primary", groupSearchingCodebase, "Search text", "inspect")
 		case cmd == "git fetch" || cmd == "git pull" || cmd == "git push" || cmd == "git clone" || cmd == "git ls-remote":
-			return makeActivityRule("primary", "Syncing Git remote", "Sync Git remote", "execute")
+			return makeActivityRule("primary", groupSyncingGitRemote, "Sync Git remote", "execute")
 		case input.operation == "git_commit" || cmd == "git commit":
-			return makeActivityRule("primary", "Recording Git changes", "Create commit", "mutate")
+			return makeActivityRule("primary", groupRecordingGitChanges, "Create commit", "mutate")
 		case (input.operation == "git_add" || cmd == "git add" || cmd == "git rm" || cmd == "git mv") && !isReadOnly:
-			return makeActivityRule("primary", "Recording Git changes", "Stage changes", "mutate")
+			return makeActivityRule("primary", groupRecordingGitChanges, "Stage changes", "mutate")
 		case (input.operation == "git_checkout" || cmd == "git checkout" || cmd == "git switch" || cmd == "git worktree") && !isReadOnly:
-			return makeActivityRule("primary", "Managing Git branches", "Switch branch", "mutate")
+			return makeActivityRule("primary", groupManagingGitBranches, "Switch branch", "mutate")
 		case (input.operation == "git_merge" || cmd == "git merge" || cmd == "git rebase" || cmd == "git cherry-pick" || cmd == "git apply") && !isReadOnly:
-			return makeActivityRule("primary", "Managing Git branches", "Merge or rebase", "mutate")
+			return makeActivityRule("primary", groupManagingGitBranches, "Merge or rebase", "mutate")
 		case (input.operation == "git_restore" || input.operation == "git_stash" || cmd == "git restore" || cmd == "git stash" || cmd == "git reset" || cmd == "git revert" || cmd == "git clean") && !isReadOnly:
-			return makeActivityRule("primary", "Managing Git branches", "Stash or restore", "mutate")
+			return makeActivityRule("primary", groupManagingGitBranches, "Stash or restore", "mutate")
 		case !isReadOnly:
-			return makeActivityRule("primary", "Recording Git changes", "Change Git state", "mutate")
+			return makeActivityRule("primary", groupRecordingGitChanges, "Change Git state", "mutate")
 		case input.operation == "git_status" || cmd == "git status":
-			return makeActivityRule("primary", "Inspecting Git", "Check Git status", "inspect")
+			return makeActivityRule("primary", groupInspectingGit, "Check Git status", "inspect")
 		case input.operation == "git_diff" || input.operation == "git_show" || cmd == "git diff" || cmd == "git show" || cmd == "git cat-file" || cmd == "git apply":
-			return makeActivityRule("primary", "Inspecting Git", "Compare Git changes", "inspect")
+			return makeActivityRule("primary", groupInspectingGit, "Compare Git changes", "inspect")
 		case input.operation == "git_log" || input.operation == "git_blame" || cmd == "git log" || cmd == "git blame" || cmd == "git reflog" || cmd == "git shortlog" || strings.HasPrefix(cmd, "git bisect"):
-			return makeActivityRule("primary", "Inspecting Git", "Read Git history", "inspect")
+			return makeActivityRule("primary", groupInspectingGit, "Read Git history", "inspect")
 		default:
-			return makeActivityRule("primary", "Inspecting Git", "List Git refs", "inspect")
+			return makeActivityRule("primary", groupInspectingGit, "List Git refs", "inspect")
 		}
 	}
 	if isMutation {
 		switch {
 		case input.operation == "code_rewrite" || cmd == "code-rewrite":
-			return makeActivityRule("primary", "Editing files", "Rewrite code", "mutate")
+			return makeActivityRule("primary", groupEditingFiles, "Rewrite code", "mutate")
 		case input.operation == "jq_edit" || cmd == "jq-edit":
-			return makeActivityRule("primary", "Editing files", "Update data file", "mutate")
+			return makeActivityRule("primary", groupEditingFiles, "Update data file", "mutate")
 		case input.operation == "edit" || input.operation == "replace_lines" || cmd == "edit" || cmd == "replace-lines" || cmd == "patch" || cmd == "sed":
-			return makeActivityRule("primary", "Editing files", "Edit file", "mutate")
+			return makeActivityRule("primary", groupEditingFiles, "Edit file", "mutate")
 		case input.operation == "write" || cmd == "write" || cmd == "tee" || cmd == "touch":
-			return makeActivityRule("primary", "Editing files", "Write file", "mutate")
+			return makeActivityRule("primary", groupEditingFiles, "Write file", "mutate")
 		case input.family == "archive" || input.operation == "extract_archive" || cmd == "tar" || cmd == "unzip" || cmd == "zip" || cmd == "gzip" || cmd == "gunzip":
-			return makeActivityRule("primary", "Archiving files", "Extract or archive", "mutate")
+			return makeActivityRule("primary", groupArchivingFiles, "Extract or archive", "mutate")
 		case input.operation == "mkdir" || cmd == "mkdir" || cmd == "mktemp":
-			return makeActivityRule("primary", "Managing files", "Create directory", "mutate")
+			return makeActivityRule("primary", groupManagingFiles, "Create directory", "mutate")
 		case input.operation == "move" || input.operation == "copy" || cmd == "mv" || cmd == "cp" || cmd == "ln":
-			return makeActivityRule("primary", "Managing files", "Move or copy files", "mutate")
+			return makeActivityRule("primary", groupManagingFiles, "Move or copy files", "mutate")
 		case input.operation == "delete" || cmd == "rm" || cmd == "rmdir":
-			return makeActivityRule("primary", "Managing files", "Remove files", "mutate")
+			return makeActivityRule("primary", groupManagingFiles, "Remove files", "mutate")
 		case input.operation == "chmod" || input.operation == "chown" || cmd == "chmod" || cmd == "chown":
-			return makeActivityRule("primary", "Managing files", "Change permissions", "mutate")
+			return makeActivityRule("primary", groupManagingFiles, "Change permissions", "mutate")
 		case len(activityPaths(input.arguments, "write")) == 0:
 			// A producer whose only mutation is its redirect supports the write that names the file.
-			return makeActivityRule("support", "Editing files", "Write file", "mutate")
+			return makeActivityRule("support", groupEditingFiles, "Write file", "mutate")
 		default:
-			return makeActivityRule("primary", "Editing files", "Write file", "mutate")
+			return makeActivityRule("primary", groupEditingFiles, "Write file", "mutate")
 		}
 	}
 	if hasActivityClass(receipt, "network_egress") || input.operation == "http_request" || cmd == "curl" {
-		return makeActivityRule("primary", "Accessing the network", "Fetch URL", "execute")
+		return makeActivityRule("primary", groupAccessingTheNetwork, "Fetch URL", "execute")
 	}
 	if input.operation == "process_signal" || cmd == "kill" || cmd == "pkill" {
-		return makeActivityRule("primary", "Controlling processes", "Stop process", "execute")
+		return makeActivityRule("primary", groupControllingProcesses, "Stop process", "execute")
 	}
 	if cmd == "wait" || cmd == "sleep" || cmd == "timeout" {
-		return makeActivityRule("primary", "Controlling processes", "Wait for process", "execute")
+		return makeActivityRule("primary", groupControllingProcesses, "Wait for process", "execute")
 	}
 	reads := activityPaths(input.arguments, "read")
 	switch {
 	case input.operation == "find" || input.operation == "list_dir" || cmd == "find" || cmd == "ls" || cmd == "tree":
-		return makeActivityRule("primary", "Searching codebase", "Find files", "inspect")
+		return makeActivityRule("primary", groupSearchingCodebase, "Find files", "inspect")
 	case input.operation == "grep" || cmd == "grep" || cmd == "rg" || (input.family == "search" && len(reads) > 0):
-		return makeActivityRule("primary", "Searching codebase", "Search text", "inspect")
+		return makeActivityRule("primary", groupSearchingCodebase, "Search text", "inspect")
 	case (input.operation == "jq" || cmd == "jq" || cmd == "yq" || input.family == "query") && len(reads) > 0 && !input.pipeline:
-		return makeActivityRule("primary", "Searching codebase", "Query data", "inspect")
+		return makeActivityRule("primary", groupSearchingCodebase, "Query data", "inspect")
 	case input.operation == "diff" || cmd == "diff" || cmd == "cmp" || (cmd == "comm" && len(reads) > 0):
-		return makeActivityRule("primary", "Comparing files", "Compare files", "inspect")
+		return makeActivityRule("primary", groupComparingFiles, "Compare files", "inspect")
 	case (input.family == "archive" || cmd == "tar" || cmd == "unzip" || cmd == "zip") && cmd != "zcat":
-		return makeActivityRule("primary", "Checking file metadata", "List archive", "inspect")
+		return makeActivityRule("primary", groupCheckingFileMetadata, "List archive", "inspect")
 	case input.operation == "stat" || cmd == "stat" || cmd == "du" || cmd == "df" || cmd == "readlink" || cmd == "realpath" || cmd == "md5sum" || cmd == "sha1sum" || cmd == "sha256sum" || cmd == "sha512sum" || cmd == "shasum" || ((input.operation == "wc" || cmd == "wc") && len(reads) > 0 && !input.pipeline):
-		return makeActivityRule("primary", "Checking file metadata", "Check file info", "inspect")
+		return makeActivityRule("primary", groupCheckingFileMetadata, "Check file info", "inspect")
 	case (cmd == "hexdump" || cmd == "od" || cmd == "xxd" || cmd == "base64" || cmd == "file") && len(reads) > 0 && !input.pipeline:
-		return makeActivityRule("primary", "Reading files", "Inspect binary", "inspect")
+		return makeActivityRule("primary", groupReadingFiles, "Inspect binary", "inspect")
 	case (input.family == "inspect" || input.family == "sed" || isReadOnly) && len(reads) > 0:
-		return makeActivityRule("primary", "Reading files", "Read file", "inspect")
+		return makeActivityRule("primary", groupReadingFiles, "Read file", "inspect")
 	}
 	if input.operation == "process_list" || cmd == "ps" || cmd == "pgrep" || cmd == "lsof" || cmd == "jobs" {
-		return makeActivityRule("primary", "Inspecting processes", "Check processes", "inspect")
+		return makeActivityRule("primary", groupInspectingProcesses, "Check processes", "inspect")
 	}
 	if !input.pipeline && (cmd == "pwd" || cmd == "env" || cmd == "printenv" || cmd == "uname" || cmd == "hostname" || cmd == "whoami" || cmd == "id" || cmd == "nproc" || cmd == "ulimit" || cmd == "which" || cmd == "type" || cmd == "date") {
-		return makeActivityRule("primary", "Inspecting environment", "Check environment", "inspect")
+		return makeActivityRule("primary", groupInspectingEnvironment, "Check environment", "inspect")
 	}
 	if isReadOnly {
 		if input.pipeline || len(reads) == 0 {
-			return makeActivityRule("support", "Processing output", "Filter output", "inspect")
+			return makeActivityRule("support", groupProcessingOutput, "Filter output", "inspect")
 		}
-		return makeActivityRule("primary", "Processing output", "Filter output", "inspect")
+		return makeActivityRule("primary", groupProcessingOutput, "Filter output", "inspect")
 	}
-	return makeActivityRule("primary", "Running commands", "Run command", "execute")
+	return makeActivityRule("primary", groupRunningCommands, "Run command", "execute")
 }
 
 // Steps read as actions: label with subject when the operation has one.

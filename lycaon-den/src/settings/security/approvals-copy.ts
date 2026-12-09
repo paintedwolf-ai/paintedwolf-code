@@ -55,7 +55,10 @@ export const APPROVALS_COPY = {
       runCommand: "Run command",
       useTool: (tool: string) => `Use ${tool}`,
       applyChanges: "Apply changes",
+      /** A checkpoint kind this version cannot show. */
+      unknown: "Review a request",
     },
+    unknownKind: "This version of Painted Wolf Code can't show this request. Update the app to decide it.",
     /** Primary verbs: Allow for permissions, Apply for bytes; kind-specific only
      * when the verb is the meaning. */
     allow: "Allow",
@@ -217,6 +220,8 @@ export const APPROVALS_COPY = {
           "The service runs outside the sandbox with your permissions. It may act on files, processes, devices, or the network on this command's behalf, and those inner actions may not be visible here.",
         direct_ip:
           "The app cannot observe or check the destinations this command reaches.",
+        /** A consequence this version does not know. */
+        unknown: "This version of Painted Wolf Code can't describe this risk. Review the details before you allow it.",
       },
     },
     decision: {

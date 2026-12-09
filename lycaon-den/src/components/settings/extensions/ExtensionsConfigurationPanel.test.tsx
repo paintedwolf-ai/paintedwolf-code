@@ -122,6 +122,22 @@ describe("ExtensionsConfigurationPanel", () => {
     expect(select.textContent).toContain("deep");
   });
 
+  it("gives every declared property type a control and refuses to edit an unknown type", async () => {
+    const declared = ["boolean", "string", "number", "enum", "string_list", "project_path"] as const;
+    const { client } = clientWith(
+      frameWith([
+        ...declared.map((type) => property({ id: `acme/a:${type}`, type })),
+        property({ id: "acme/a:future", type: "future_type" }),
+      ]),
+    );
+    mount(client);
+    const unknown = await screen.findByTestId("extensions-configuration-input-acme/a:future");
+    expect(unknown.tagName).toBe("SPAN");
+    for (const type of declared) {
+      expect(screen.getByTestId(`extensions-configuration-input-acme/a:${type}`).tagName).not.toBe("SPAN");
+    }
+  });
+
   it("saves every declaring pack in one atomic device transaction", async () => {
     const setConfiguration = vi.fn<SetConfiguration>(async () => ({
       revision: "rev-next",

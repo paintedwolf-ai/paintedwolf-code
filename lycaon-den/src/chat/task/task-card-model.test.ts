@@ -7,6 +7,8 @@ import {
 } from "./task-card-model.ts";
 import type { ToolPartView } from "../tool/tool-part-model.ts";
 import type { Message, WorkerSummaryMeta, WorkerTask } from "../../api/types.ts";
+import { allWorkerSummaryStatuses } from "../../api/enum-registries.ts";
+import type { WorkerRowStatus } from "../worker/workers-model.ts";
 
 function taskPart(overrides: Partial<ToolPartView> = {}): ToolPartView {
   return {
@@ -34,6 +36,16 @@ function workerSummary(status: WorkerSummaryMeta["status"]): WorkerSummaryMeta {
 }
 
 describe("task-card-model", () => {
+  it("shows an unknown summary status as unknown, distinct from every declared status", () => {
+    const declared = allWorkerSummaryStatuses().map((status) => taskCardStatus(taskPart({ workerSummary: workerSummary(status) })));
+    expect(declared).not.toContain("unknown");
+    const unknown = taskCardStatus(taskPart({ workerSummary: workerSummary("future_status" as WorkerSummaryMeta["status"]) }));
+    expect(unknown).toBe("unknown");
+    const rows: WorkerRowStatus[] = [...new Set<WorkerRowStatus>([...declared, "running", "error", "canceled", unknown])];
+    const lines = rows.map((workerStatus) => taskActivityDisplay(taskPart({ output: "" }), { workerStatus }));
+    expect(new Set(lines).size).toBe(rows.length);
+  });
+
   it.each([
     ["canceled", "canceled"],
     ["failed", "error"],

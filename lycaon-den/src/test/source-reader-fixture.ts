@@ -36,7 +36,7 @@ export function sourceReaderFixture(resolve?: (project: string, source: SourceCo
       added: rows.filter(row => row.kind === "insert").length, removed: rows.filter(row => row.kind === "delete").length };
     const document: Document = { summary, rows, before, after, details: { summary, in_range: true, location_changed: false } };
     const view = create(document, { mode: "changes" });
-    return { view, source: { kind: "text", path, before, after } };
+    return { kind: "reference", view, source: { kind: "text", path, before, after } };
   };
   function projected(document: Document, intent: SourceComparisonIntent): SourceReaderRow[] {
     const visible = new Set<number>();

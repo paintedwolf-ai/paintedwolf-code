@@ -34,6 +34,8 @@ export const MODELS_SETTINGS_COPY = {
   providerRegionLabel: "Region",
   providerDerivedEndpointHint:
     "The endpoint is derived from the ambient credential configuration.",
+  providerEndpointUnknownHint:
+    "This version of Painted Wolf Code can't edit this provider's endpoint.",
   providerDeploymentsLabel: "Deployment names",
   providerDeploymentsPlaceholder:
     "chat-prod=gpt-5.6-sol, summarizer=gpt-5.4-mini",

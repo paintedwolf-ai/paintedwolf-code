@@ -30,6 +30,7 @@ import {
   PROVIDER_LABEL_MAX,
   contextWindowStateCopy,
   endpointLabel,
+  editableEndpointStyle,
   endpointStyle,
   providerFeedStatusHints,
   toolCallStateCopy,
@@ -189,7 +190,11 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         <p class="den-settings-hint" data-testid={`provider-context-window-${provider().id}`} data-context-window="unknown">{contextWindowStateCopy(provider())}</p>
       </Show>
 
-      <Show when={endpointStyle(provider().endpoint_style) !== "derived"}>
+      <Show when={endpointStyle(provider().endpoint_style) === "unknown"}>
+        <p class="den-settings-hint">{MODELS_SETTINGS_COPY.providerEndpointUnknownHint}</p>
+      </Show>
+      <Show when={editableEndpointStyle(provider().endpoint_style)}>
+        {(style) => <>
         <Show when={provider().kind === "cloudflare-workers-ai"}>
           <CloudflareAccountField
             baseUrl={props.card(provider().id).baseUrl}
@@ -197,7 +202,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             onInput={(baseUrl) => props.patchCard(provider().id, { baseUrl })}
           />
         </Show>
-        <DenField label={endpointLabel(endpointStyle(provider().endpoint_style))}>
+        <DenField label={endpointLabel(style())}>
           <DenInput
             type="text"
             autocomplete="off"
@@ -236,6 +241,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             {MODELS_SETTINGS_COPY.saveEndpoint}
           </DenButton>
         </div>
+        </>}
       </Show>
       <Show when={endpointStyle(provider().endpoint_style) === "derived"}>
         <p class="den-settings-hint">

@@ -18,6 +18,7 @@ import {
   workerRowTitle,
   workerRowTitleDisambiguated,
   workersForSession,
+  summaryRowStatus,
   workerRowStatus,
   workerDependencyLabel,
   workerStoreFingerprint,
@@ -29,6 +30,7 @@ import {
   taskDispatchCallForWorker,
 } from "./workers-model.ts";
 import type { TranscriptItem } from "../transcript/projection/transcript-item-model.ts";
+import { allWorkerStatuses, allWorkerSummaryStatuses } from "../../api/enum-registries.ts";
 
 function worker(
   id: string,
@@ -223,6 +225,26 @@ describe("workers-model", () => {
         result: { status: "open", summary: "Created game.py" },
       }),
     ).toBe("open");
+  });
+
+  it("names a row status for every declared status and keeps an unknown one unknown", () => {
+    for (const status of allWorkerSummaryStatuses()) {
+      expect(summaryRowStatus(status)).not.toBe("unknown");
+    }
+    expect(summaryRowStatus(undefined)).toBeUndefined();
+    expect(summaryRowStatus("future_status")).toBe("unknown");
+    for (const status of allWorkerStatuses()) {
+      expect(workerRowStatus(worker(`job-${status}`, status))).not.toBe("unknown");
+    }
+    expect(workerRowStatus(worker("job-future", "future_status" as WorkerTask["status"]))).toBe("unknown");
+  });
+
+  it("lets a completed job's declared result outrank the overlay", () => {
+    for (const status of allWorkerSummaryStatuses()) {
+      const declared = summaryRowStatus(status);
+      const row = workerRowStatus({ ...worker(`job-${status}`, "complete"), merge_status: "pending", result: { status, summary: "s" } });
+      expect(row).toBe(declared === "done" ? "open" : declared);
+    }
   });
 
   it("sorts running workers before completed", () => {
