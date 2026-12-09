@@ -66,6 +66,7 @@ func newStructuralSegments(dir string, memoryLimit int64) (*structuralSegments, 
 	if dir == "" || memoryLimit < 0 {
 		return nil, os.ErrInvalid
 	}
+	holds.filesystemCall()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
@@ -446,6 +447,7 @@ func newStructuralSegmentWriterTarget(dir string, memoryLimit, targetBytes int64
 	if dir == "" || memoryLimit < 0 || targetBytes <= 0 {
 		return nil, os.ErrInvalid
 	}
+	holds.filesystemCall()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}

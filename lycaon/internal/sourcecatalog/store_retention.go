@@ -33,17 +33,22 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 	if c == nil || policy.retention <= 0 {
 		return 0, nil
 	}
-	c.treeLifecycle.Lock()
-	defer c.treeLifecycle.Unlock()
 	dir, err := c.treeDirPath()
 	if err != nil {
 		return 0, err
 	}
+	holds.filesystemCall()
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
 	if err != nil {
+		return 0, err
+	}
+	// Generations no store has open are claimed before their files are
+	// checkpointed or removed; a store opening one waits for this pass.
+	gate := &treeGate{}
+	if err := c.lockGate(ctx, gate); err != nil {
 		return 0, err
 	}
 	c.mu.Lock()
@@ -55,6 +60,15 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 		}
 	}
 	c.mu.Unlock()
+	gate.files = map[string]bool{}
+	for _, entry := range entries {
+		file := filepath.Join(dir, entry.Name())
+		if _, live := open[file]; !live {
+			gate.files[file] = true
+		}
+	}
+	c.treeLifecycle.Unlock()
+	defer c.closeGate(gate)
 	cutoff := time.Now().Add(-policy.retention)
 	removed := 0
 	var errs []error
@@ -80,6 +94,7 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 			if err != nil || time.Since(info.ModTime()) < structuralScratchGrace {
 				continue
 			}
+			holds.filesystemCall()
 			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 				errs = append(errs, err)
 				continue
@@ -129,6 +144,7 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 
 // treeStoreBytes is the size of a generation with its sidecars.
 func treeStoreBytes(file string) int64 {
+	holds.filesystemCall()
 	var total int64
 	for _, candidate := range append([]string{file}, treeSidecarPaths(file)...) {
 		if info, err := os.Stat(candidate); err == nil {
@@ -145,8 +161,12 @@ func (c *TreeStores) ClearTreeStores(ctx context.Context, clearStorage func() er
 	if c == nil {
 		return nil
 	}
-	c.treeLifecycle.Lock()
-	defer c.treeLifecycle.Unlock()
+	gate := &treeGate{}
+	if err := c.lockGate(ctx, gate); err != nil {
+		return err
+	}
+	c.treeLifecycle.Unlock()
+	defer c.closeGate(gate)
 	cleanupCtx := context.WithoutCancel(ctx)
 	c.mu.Lock()
 	for _, store := range c.trees {
@@ -170,12 +190,12 @@ func (c *TreeStores) ClearTreeStores(ctx context.Context, clearStorage func() er
 	defer releaseWriters()
 	c.mu.Lock()
 	c.trees = nil
-	var err error
-	if clearStorage != nil {
-		err = clearStorage()
-	}
 	c.mu.Unlock()
-	return err
+	if clearStorage == nil {
+		return nil
+	}
+	holds.filesystemCall()
+	return clearStorage()
 }
 
 // ReleaseTreeRoot retires rebuildable stores after the last project detaches a
@@ -189,10 +209,14 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	if rootPath == "" || rootPath == "." {
 		return nil
 	}
-	c.treeLifecycle.Lock()
-	defer c.treeLifecycle.Unlock()
-
-	return c.beginRootRetirement("", rootPath).finish(ctx)
+	gate := &treeGate{root: rootPath}
+	if err := c.lockGate(ctx, gate); err != nil {
+		return err
+	}
+	retirement := c.beginRootRetirement("", rootPath)
+	c.treeLifecycle.Unlock()
+	defer c.closeGate(gate)
+	return retirement.finish(ctx)
 }
 
 // beginRootRetirement runs with the tree lifecycle locked. Physical checkpoint
@@ -202,6 +226,7 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string) rootRetirem
 	var pending []<-chan struct{}
 	var files []string
 	var retiredStores []projectionStore
+	var closes deferredCloses
 	c.mu.Lock()
 	for key, store := range c.trees {
 		core := store.core()
@@ -224,11 +249,7 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string) rootRetirem
 				pending = append(pending, index.diagDone)
 			}
 			index.pins.drained = true
-			if index.structure != nil && index.pins.held[index.structure.id] == nil {
-				index.structure.close()
-				index.structure = nil
-			}
-			index.releaseCompletedStructureLocked()
+			closes = append(closes, index.detachStructuresLocked())
 			if idle := index.navigation.Drain(); idle != nil {
 				pending = append(pending, idle)
 			}
@@ -254,16 +275,19 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string) rootRetirem
 		}
 	}
 	c.mu.Unlock()
-	return rootRetirement{pending: pending, files: files, stores: retiredStores}
+	return rootRetirement{pending: pending, files: files, stores: retiredStores, closes: closes}
 }
 
 type rootRetirement struct {
 	pending []<-chan struct{}
 	files   []string
 	stores  []projectionStore
+	// closes release structures taken under the tree locks.
+	closes deferredCloses
 }
 
 func (r rootRetirement) finish(ctx context.Context) error {
+	r.closes.run()
 	var cancelErr error
 	for _, done := range r.pending {
 		if cancelErr == nil {
@@ -323,6 +347,7 @@ func lockProjectionWriters(ctx context.Context, stores []projectionStore) func()
 
 // lastTreeUse is the newest modification among a generation's files.
 func lastTreeUse(file string) time.Time {
+	holds.filesystemCall()
 	var newest time.Time
 	for _, candidate := range append([]string{file}, treeSidecarPaths(file)...) {
 		if info, err := os.Stat(candidate); err == nil && info.ModTime().After(newest) {
@@ -341,6 +366,7 @@ func treeSidecarPaths(file string) []string {
 }
 
 func removeTreeStore(file string) error {
+	holds.filesystemCall()
 	var errs []error
 	for _, candidate := range append([]string{file}, treeSidecarPaths(file)...) {
 		if err := os.Remove(candidate); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -350,13 +376,18 @@ func removeTreeStore(file string) error {
 	return errors.Join(errs...)
 }
 
-// Rate-limited timestamps keep actively read generations eligible for retention.
-func (s *storeCore) touch(now time.Time) {
+// Rate-limited timestamps keep actively read generations eligible for
+// retention. The returned stamp runs after the store is unlocked.
+func (s *storeCore) touchLocked(now time.Time) func() {
 	if now.Sub(s.touched) < treeTouchInterval {
-		return
+		return func() {}
 	}
 	s.touched = now
-	_ = os.Chtimes(s.file, now, now)
+	file := s.file
+	return func() {
+		holds.filesystemCall()
+		_ = os.Chtimes(file, now, now)
+	}
 }
 
 // SuspendProjectStores retires in-memory projection stores for a parked project
@@ -369,22 +400,32 @@ func (c *TreeStores) SuspendProjectStores(projectID string) {
 	if projectID == "" {
 		return
 	}
+	var closes deferredCloses
+	defer func() { closes.run() }()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for key, s := range c.trees {
 		core := s.core()
-		if core.projectID == projectID {
-			if retireTreeStore(s) {
-				delete(c.trees, key)
-			}
+		if core.projectID != projectID {
+			continue
+		}
+		core.mu.Lock()
+		retired, release := retireTreeStoreLocked(s)
+		core.mu.Unlock()
+		closes = append(closes, release)
+		if retired {
+			delete(c.trees, key)
 		}
 	}
 }
 
-func (c *TreeStores) evictTreeStores(keep string) {
+// evictTreeStores runs under the map lock; the returned close releases the
+// evicted stores' structures once the caller unlocks.
+func (c *TreeStores) evictTreeStores(keep string) func() {
+	var closes deferredCloses
 	limit := max(1, c.limit)
 	if len(c.trees) <= limit {
-		return
+		return closes.run
 	}
 	candidates := make([]string, 0, len(c.trees)-1)
 	for key := range c.trees {
@@ -404,15 +445,17 @@ func (c *TreeStores) evictTreeStores(keep string) {
 		if !core.mu.TryLock() {
 			continue
 		}
-		retired := retireTreeStoreLocked(store)
+		retired, release := retireTreeStoreLocked(store)
 		core.mu.Unlock()
+		closes = append(closes, release)
 		if retired {
 			delete(c.trees, key)
 			if len(c.trees) <= limit {
-				return
+				return closes.run
 			}
 		}
 	}
+	return closes.run
 }
 
 // Drain cancels in-flight catalog builds and waits for them and the tree
@@ -449,6 +492,7 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 	if c == nil {
 		return nil
 	}
+	var closes deferredCloses
 	c.mu.Lock()
 	var pending []<-chan struct{}
 	for _, s := range c.trees {
@@ -468,11 +512,7 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 				pending = append(pending, index.diagDone)
 			}
 			index.pins.drained = true
-			index.releaseCompletedStructureLocked()
-			if index.structure != nil && index.pins.held[index.structure.id] == nil {
-				index.structure.close()
-				index.structure = nil
-			}
+			closes = append(closes, index.detachStructuresLocked())
 			if idle := index.navigation.Drain(); idle != nil {
 				pending = append(pending, idle)
 			}
@@ -488,6 +528,7 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 		core.mu.Unlock()
 	}
 	c.mu.Unlock()
+	closes.run()
 	for _, done := range pending {
 		select {
 		case <-ctx.Done():
@@ -500,12 +541,15 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 
 // TreeStores owns rebuildable disk generations and their writer lifetimes.
 type TreeStores struct {
-	mu              sync.Mutex
-	trees           map[string]projectionStore
-	limit           int
-	treeDir         string
-	treeLifecycle   sync.RWMutex
-	fenced          map[rootBinding]int
+	mu            treeMutex
+	trees         map[string]projectionStore
+	limit         int
+	treeDir       string
+	treeLifecycle treeRWMutex
+	fenced        map[rootBinding]int
+	// gates hold new stores back while lifecycle work does its file I/O
+	// outside the tree locks. Guarded by treeLifecycle.
+	gates           map[*treeGate]struct{}
 	broker          *backgroundwork.Broker
 	Directories     *Directories
 	scopesMu        sync.RWMutex

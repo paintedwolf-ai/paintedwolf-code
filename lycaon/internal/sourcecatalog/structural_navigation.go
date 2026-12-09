@@ -29,13 +29,50 @@ func (c *Directories) OpenCompletedNavigation(ctx context.Context, project strin
 }
 
 func (s *indexStore) releaseCompletedStructureLocked() {
-	if s.pins.drained {
-		s.copySpace.Close()
-		noteStructuralProgress()
+	s.detachCompletedStructureLocked()()
+}
+
+// detachCompletedStructureLocked takes the completed structure, and the copy
+// space once pins are drained, from the store. The returned close releases
+// their files and must run after the caller's locks are released.
+func (s *indexStore) detachCompletedStructureLocked() func() {
+	drained, completed := s.pins.drained, s.completed
+	s.completed = nil
+	return func() {
+		if drained {
+			s.copySpace.Close()
+			noteStructuralProgress()
+		}
+		if completed != nil {
+			completed.close()
+		}
 	}
-	if s.completed != nil {
-		s.completed.close()
-		s.completed = nil
+}
+
+// detachStructuresLocked takes the completed structure and, unless a reader
+// pins it, the published one. The returned close runs after unlocking.
+func (s *indexStore) detachStructuresLocked() func() {
+	closeCompleted := s.detachCompletedStructureLocked()
+	published := s.structure
+	if published != nil && s.pins.held[published.id] == nil {
+		s.structure = nil
+	} else {
+		published = nil
+	}
+	return func() {
+		closeCompleted()
+		if published != nil {
+			published.close()
+		}
+	}
+}
+
+// deferredCloses collects file releases taken under tree-store locks.
+type deferredCloses []func()
+
+func (d deferredCloses) run() {
+	for _, release := range d {
+		release()
 	}
 }
 

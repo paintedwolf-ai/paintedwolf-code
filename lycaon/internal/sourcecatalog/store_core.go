@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
@@ -62,11 +61,13 @@ func publishGeneration(ctx context.Context, tx *sql.Tx, complete bool) (TreeStat
 type storeCore struct {
 	instance  uint64
 	projectID string
-	mu        sync.Mutex
+	mu        storeMutex
 	root      Root
 	file      string
 	status    TreeStatus
-	building  bool
+	// loading is open while the first opener reads the store's file.
+	loading  chan struct{}
+	building bool
 	// settled means the running pass published its final generation and
 	// recorded the epoch that generation observed; nothing newer is pending
 	// unless that epoch asked for another pass.
@@ -199,6 +200,7 @@ func openTreeDB(ctx context.Context, file string) (*sql.DB, error) {
 // openTreeDBWaiting opens a tree store whose statements wait busyMS for a lock;
 // zero never waits.
 func openTreeDBWaiting(ctx context.Context, file string, busyMS int) (*sql.DB, error) {
+	holds.filesystemCall()
 	u := url.URL{Scheme: "file", Path: file}
 	db, err := catalogdb.OpenCatalog(u.String() + fmt.Sprintf("?_pragma=auto_vacuum(INCREMENTAL)&_pragma=recursive_triggers(1)&_pragma=busy_timeout(%d)&_pragma=cache_size(-4096)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=journal_size_limit(%d)&_pragma=temp_store(MEMORY)", busyMS, treeJournalSizeLimit))
 	if err != nil {
@@ -227,28 +229,34 @@ func (c *TreeStores) treeDirPath() (string, error) {
 
 // A store without a published generation remains warming.
 func loadStore(ctx context.Context, s projectionStore) error {
-	core := s.core()
-	db, err := openTreeDB(ctx, core.file)
+	status, err := readStoreStatus(ctx, s)
+	if err == nil {
+		s.core().status = status
+	}
+	return err
+}
+
+// readStoreStatus reads a store's published generation from its file.
+func readStoreStatus(ctx context.Context, s projectionStore) (TreeStatus, error) {
+	db, err := openTreeDB(ctx, s.core().file)
 	if err != nil {
-		return err
+		return TreeStatus{}, err
 	}
 	defer func() { _ = db.Close() }()
 	if _, err = db.ExecContext(ctx, s.schema()); err != nil {
-		return err
+		return TreeStatus{}, err
 	}
 	var revision uint64
 	var validated int64
 	var complete bool
 	err = db.QueryRowContext(ctx, "SELECT revision, validated, complete FROM meta WHERE id=1").Scan(&revision, &validated, &complete)
 	if errors.Is(err, sql.ErrNoRows) {
-		core.status = TreeStatus{State: StateWarming}
-		return nil
+		return TreeStatus{State: StateWarming}, nil
 	}
 	if err != nil {
-		return err
+		return TreeStatus{}, err
 	}
-	core.status = TreeStatus{State: StateReady, Revision: revision, Complete: complete, ValidatedAt: time.Unix(0, validated)}
-	return nil
+	return TreeStatus{State: StateReady, Revision: revision, Complete: complete, ValidatedAt: time.Unix(0, validated)}, nil
 }
 
 // readTx pins one read-only transaction against the published generation.
@@ -284,17 +292,47 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 		core.mu.Unlock()
 		return TreeStatus{}, pagedview.ErrExpired
 	}
-	var err error
-	if core.status.State == "" {
-		err = loadStore(ctx, s)
-	}
-	if err != nil {
+	// The first opener reads the store's file with the store unlocked; others
+	// see it warming, or wait for the read when they asked to wait.
+	for core.status.State == "" {
+		if core.loading == nil {
+			loading := make(chan struct{})
+			core.loading = loading
+			core.mu.Unlock()
+			status, err := readStoreStatus(ctx, s)
+			core.mu.Lock()
+			core.loading = nil
+			close(loading)
+			if err != nil {
+				core.mu.Unlock()
+				return TreeStatus{}, err
+			}
+			if core.status.State == "" {
+				core.status = status
+			}
+			continue
+		}
+		loading, instance := core.loading, core.instance
 		core.mu.Unlock()
-		return TreeStatus{}, err
+		if wait <= 0 {
+			return TreeStatus{State: StateWarming, Instance: instance, Refreshing: true}, nil
+		}
+		workcount.Waited(ctx, workcount.WaitCatalogReadiness)
+		select {
+		case <-ctx.Done():
+			return TreeStatus{}, ctx.Err()
+		case <-loading:
+		}
+		core.mu.Lock()
+		if core.retired {
+			core.mu.Unlock()
+			return TreeStatus{}, pagedview.ErrExpired
+		}
 	}
 	epoch := repochange.CurrentEpoch(core.root.Path)
+	touch := func() {}
 	if core.status.State == StateReady {
-		core.touch(time.Now())
+		touch = core.touchLocked(time.Now())
 	}
 	// A settled pass still running its tail picks up the request before it exits.
 	if !core.publishingLocked() && core.status.State == StateReady && !repochange.EpochCurrent(core.root.Path, core.epoch) && len(core.dirty) == 0 {
@@ -310,6 +348,7 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 	}
 	done, readable, building := core.done, core.readable, core.building
 	core.mu.Unlock()
+	touch()
 	if building && wait > 0 && !closed(done) && !closed(readable) {
 		workcount.Waited(ctx, workcount.WaitCatalogReadiness)
 		timer := time.NewTimer(wait)
