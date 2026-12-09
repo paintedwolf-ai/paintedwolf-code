@@ -70,6 +70,10 @@ CREATE TRIGGER IF NOT EXISTS totals_update AFTER UPDATE OF regular,indexed,hidde
 
 `
 
+// walkBookkeepingTables are the indexSchema tables keyed by path that record
+// walk progress rather than physical facts. Removing a subtree drains each.
+var walkBookkeepingTables = []string{"frontier", "faults", "charges"}
+
 // The persistent frontier supports partial queries and resumes interrupted discovery.
 type indexStore struct {
 	writer             writeAdmission

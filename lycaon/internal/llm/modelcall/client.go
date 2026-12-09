@@ -115,6 +115,8 @@ type CompletionRequest struct {
 	Composition RequestComposition
 	// Think is the call site's reasoning directive.
 	Think ThinkLevel
+	// TurnClass is the declared class of a coordinator surface turn.
+	TurnClass TurnClass `json:"-" yaml:"-"`
 	// AgentToolAttempt identifies an executable Agent round projected by the coordinator.
 	AgentToolAttempt bool `json:"-" yaml:"-"`
 	// MaxTokens caps completion output when positive.

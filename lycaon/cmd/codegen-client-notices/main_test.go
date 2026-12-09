@@ -26,3 +26,14 @@ func TestRenderTypeScriptNormalizesCatalogEntries(t *testing.T) {
 		t.Fatalf("generated TypeScript uses an open catalog key type:\n%s", got)
 	}
 }
+
+func TestClientNoticeActionTypeIsTheDeclaredActions(t *testing.T) {
+	none := &clientnotice.Catalog{Notices: []clientnotice.Notice{{Kind: "a"}}}
+	if got := clientNoticeActionType(none); got != "never" {
+		t.Fatalf("no actions = %s", got)
+	}
+	two := &clientnotice.Catalog{Notices: []clientnotice.Notice{{Kind: "a", Action: "prompt_retry"}, {Kind: "b", Action: "open_ai_providers"}, {Kind: "c", Action: "prompt_retry"}}}
+	if got := clientNoticeActionType(two); got != `"open_ai_providers" | "prompt_retry"` {
+		t.Fatalf("actions = %s", got)
+	}
+}

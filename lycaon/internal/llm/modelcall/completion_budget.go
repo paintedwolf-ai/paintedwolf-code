@@ -134,22 +134,30 @@ const (
 	OrchestrationMaxTokens = 16384
 )
 
-var openTurnSurfaces = map[string]struct{}{
-	"implement_routing":   {},
-	"implement_synthesis": {},
+// TurnClasses lists every turn class.
+func TurnClasses() []TurnClass {
+	return []TurnClass{TurnClassOrchestration, TurnClassOpen}
 }
 
-// ClassifyTurn derives the turn class from tool presence and coordinator surface.
+// ValidTurnClass reports whether c is a declared turn class.
+func ValidTurnClass(c TurnClass) bool {
+	for _, known := range TurnClasses() {
+		if c == known {
+			return true
+		}
+	}
+	return false
+}
+
+// ClassifyTurn returns the class the caller declared for a request that offers
+// tools. A request without tools is open; one with tools and no declared class
+// is orchestration, the class of worker and utility tool turns.
 func ClassifyTurn(req CompletionRequest) TurnClass {
 	if len(req.Tools) == 0 {
 		return TurnClassOpen
 	}
-	surface := strings.TrimSpace(req.Debug.Surface)
-	if surface == "" {
-		return TurnClassOrchestration
-	}
-	if _, ok := openTurnSurfaces[surface]; ok {
-		return TurnClassOpen
+	if req.TurnClass != "" {
+		return req.TurnClass
 	}
 	return TurnClassOrchestration
 }

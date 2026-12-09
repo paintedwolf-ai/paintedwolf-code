@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -49,6 +50,7 @@ func TestCatalogRejectsAmbiguousPlacement(t *testing.T) {
 	configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: `
 test:
   mode_ref: test
+  turn_class: orchestration
   floor: [request_tools, scan_list]
   loadable: [scan_list, scan_query]
 no_folder_allowlist:
@@ -64,6 +66,7 @@ func TestCatalogRejectsUnreachableLoadableTools(t *testing.T) {
 	configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: `
 test:
   mode_ref: test
+  turn_class: orchestration
   floor: [recall]
   loadable: [scan_list]
 no_folder_allowlist:
@@ -79,6 +82,7 @@ func TestCatalogRejectsLoadableRootlessFloor(t *testing.T) {
 	configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: `
 test:
   mode_ref: test
+  turn_class: orchestration
   floor: [recall]
 no_folder_allowlist:
   floor: [recall, request_tools]
@@ -114,10 +118,28 @@ func TestCatalogRejectsCommandOperations(t *testing.T) {
 		"floor":    "floor: [request_tools, read]",
 		"loadable": "floor: [request_tools]\n  loadable: [git_log]",
 	} {
-		configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: "test:\n  mode_ref: test\n  " + placement + "\nno_folder_allowlist:\n  floor: [recall]\n"})
+		configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: "test:\n  mode_ref: test\n  turn_class: orchestration\n  " + placement + "\nno_folder_allowlist:\n  floor: [recall]\n"})
 		_, err := Load()
 		if err == nil || !strings.Contains(err.Error(), "runs only through command") {
 			t.Fatalf("%s: Load error = %v", name, err)
+		}
+	}
+}
+
+func TestCatalogAdmitsExactlyTheDeclaredTurnClasses(t *testing.T) {
+	values := append(modelcall.TurnClasses(), "", "unknown_class")
+	for _, value := range values {
+		configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: "test:\n  mode_ref: test\n  turn_class: \"" + string(value) + "\"\n  floor: [recall]\nno_folder_allowlist:\n  floor: [recall]\n"})
+		catalog, err := Load()
+		if got, want := err == nil, modelcall.ValidTurnClass(value); got != want {
+			t.Fatalf("turn_class %q: loaded=%v want %v (err %v)", value, got, want, err)
+		}
+		if err == nil {
+			row, rowErr := catalog.Surface("test")
+			testutil.FailErr(t, "surface", rowErr)
+			if row.TurnClass != value {
+				t.Fatalf("turn_class %q decoded as %q", value, row.TurnClass)
+			}
 		}
 	}
 }

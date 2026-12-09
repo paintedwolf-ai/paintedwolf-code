@@ -12,7 +12,7 @@ import (
 const maxGroupOwners = 128
 
 func (s *Service) groupCandidate(ctx context.Context, item candidate, projectID, before string) (candidate, error) {
-	if item.Class != "checkpoints" && item.Class != "source_revisions" && item.Class != "recordings" {
+	if item.Class != ClassCheckpoints && item.Class != ClassSourceRevisions && item.Class != ClassRecordings {
 		return item, nil
 	}
 	members := []candidate{item}
@@ -66,10 +66,10 @@ func (s *Service) connectedCandidates(ctx context.Context, item candidate, membe
 	}
 	related := `sha = ?`
 	key := item.SHA
-	if item.Class == "recordings" {
+	if item.Class == ClassRecordings {
 		projectID = item.ProjectID
 	}
-	if item.Class == "checkpoints" {
+	if item.Class == ClassCheckpoints {
 		related = `EXISTS(SELECT 1 FROM checkpoint_object_refs mine JOIN checkpoint_object_refs other ON other.sha256=mine.sha256 WHERE mine.session_id=candidate.session_id AND mine.anchor_id=candidate.anchor_id AND other.session_id || ':' || other.anchor_id IN (SELECT value FROM json_each(?)))`
 		key = ids
 	}
@@ -107,7 +107,7 @@ func groupReclaimable(ctx context.Context, database db.DBTX, class string, membe
 	if err != nil {
 		return 0, err
 	}
-	if class == "recordings" {
+	if class == ClassRecordings {
 		var size int64
 		err := database.QueryRowContext(ctx, `SELECT COALESCE(MAX(a.stored_size),0) FROM artifacts a WHERE a.id IN (SELECT value FROM json_each(?))
    AND NOT EXISTS(SELECT 1 FROM artifacts other WHERE other.project_id=a.project_id AND other.content_hash=a.content_hash AND other.deleted_at IS NULL AND other.id NOT IN (SELECT value FROM json_each(?)))
@@ -116,7 +116,7 @@ func groupReclaimable(ctx context.Context, database db.DBTX, class string, membe
 	}
 	refs := `SELECT sha256 FROM checkpoint_object_refs WHERE session_id || ':' || anchor_id IN (SELECT value FROM json_each(?))`
 	outside := `NOT EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.sha256=b.sha256 AND r.session_id || ':' || r.anchor_id NOT IN (SELECT value FROM json_each(?))) AND NOT EXISTS(SELECT 1 FROM source_versions v WHERE v.content_sha256=b.sha256 AND v.capture_state='stored')`
-	if class == "source_revisions" {
+	if class == ClassSourceRevisions {
 		refs = `SELECT content_sha256 FROM source_versions WHERE id IN (SELECT value FROM json_each(?)) AND capture_state='stored'`
 		outside = `NOT EXISTS(SELECT 1 FROM source_versions v WHERE v.content_sha256=b.sha256 AND v.capture_state='stored' AND v.id NOT IN (SELECT value FROM json_each(?))) AND NOT EXISTS(SELECT 1 FROM checkpoint_object_refs r WHERE r.sha256=b.sha256)`
 	}

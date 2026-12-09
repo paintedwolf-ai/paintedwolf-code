@@ -4,6 +4,7 @@ paths:
       tags:
         - "projects"
       operationId: "createSourceView"
+      x-rate-limit: source
       x-person-action: none
       summary: "Create a source view"
       parameters:
@@ -57,6 +58,7 @@ paths:
       tags:
         - "projects"
       operationId: "digestSourceComparisons"
+      x-rate-limit: source
       x-person-action: none
       summary: "Measure comparisons without opening views"
       parameters:
@@ -145,6 +147,7 @@ paths:
       tags:
         - "projects"
       operationId: "releaseSourceView"
+      x-rate-limit: exempt
       x-person-action: none
       x-idempotent-release: true
       summary: "Release a source view and its work interests"
@@ -177,6 +180,7 @@ paths:
       tags:
         - "projects"
       operationId: "applySourceViewIntent"
+      x-rate-limit: source
       x-person-action: none
       summary: "Change source presentation intent"
       parameters:
@@ -484,6 +488,7 @@ paths:
     post:
       tags: [projects]
       operationId: createSourcePresentation
+      x-rate-limit: source
       x-person-action: none
       summary: Acquire an immutable source presentation
       description: Retain complete coordinates for the requested intent revision. Preparation returns source_view_preparing without acquiring a resource. Retrying operation_id returns the same retained resource. Progress events cannot replace this presentation.
@@ -534,6 +539,7 @@ paths:
     delete:
       tags: [projects]
       operationId: releaseSourcePresentation
+      x-rate-limit: exempt
       x-person-action: none
       x-idempotent-release: true
       summary: Release a source presentation
@@ -576,6 +582,7 @@ paths:
           schema: {type: string, format: uuid}
       tags: [projects]
       operationId: replaceSourceViewportInterest
+      x-rate-limit: source
       x-person-action: none
       summary: Replace source viewport demand
       description: Newer sequences supersede previous demand for this consumer. Preparation is bounded and never changes presentation coordinates. Reordered older requests are ignored. Interests expire after thirty seconds without replacement. A presentation_id this view no longer presents answers source_view_revision_changed, as a navigation basis does.
@@ -629,6 +636,7 @@ paths:
           schema: {type: string, format: uuid}
       tags: [projects]
       operationId: releaseSourceViewportInterest
+      x-rate-limit: exempt
       x-person-action: none
       x-idempotent-release: true
       summary: Release source viewport demand
