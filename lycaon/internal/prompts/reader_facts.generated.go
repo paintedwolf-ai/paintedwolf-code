@@ -2,10 +2,7 @@
 
 package prompts
 
-import (
-	"maps"
-	"strings"
-)
+import "maps"
 
 var declaredReaderFactScalarNames = []string{
 	"agent_tools",
@@ -218,6 +215,11 @@ var reservedReaderFactPrefixes = []string{
 	"can_git_",
 	"can_spawn_",
 	"can_run",
+}
+
+var capabilityBindingPrefixes = []string{
+	"can_",
+	"has_",
 }
 
 // ReaderFacts holds the typed values produced by Reader.Facts().
@@ -526,28 +528,6 @@ func (f ReaderFacts) Map() map[string]any {
 		out["can_run"] = maps.Clone(f.CanRun)
 	} else {
 		out["can_run"] = map[string]bool{}
-	}
-	return out
-}
-
-func withAgentSkillMembershipVars(data map[string]any) map[string]any {
-	out := make(map[string]any, len(data)+8)
-	for key, value := range data {
-		if strings.HasPrefix(key, agentSkillMembershipPrefix) {
-			out[key] = false
-		} else {
-			out[key] = value
-		}
-	}
-	for _, key := range stockSkillMembershipKeys() {
-		if _, ok := out[key]; !ok {
-			out[key] = false
-		}
-	}
-	for _, skill := range agentSkillViewsFromVars(data) {
-		if key := agentSkillMembershipKey(skill.Name); key != "" {
-			out[key] = true
-		}
 	}
 	return out
 }
