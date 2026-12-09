@@ -35,8 +35,6 @@ WITHHELD = frozenset({
     "GITHUB_ACTIONS", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "RUNNER_ENVIRONMENT",
     # Release storage transport, endpoint and the S3 keys derived from the storage token; only publication reads them.
     "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "R2_S3_ENDPOINT", "RELEASE_R2_TRANSPORT",
-    # The verification scheduler's progress file; the Nix runner writes it, Nix never reads it.
-    "PW_TEST_STAGE_PROGRESS",
 })
 
 

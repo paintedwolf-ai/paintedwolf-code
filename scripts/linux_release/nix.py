@@ -15,7 +15,8 @@ import time
 from ..artifact_paths import artifact_root
 from .build_environment import allowlisted
 from . import nix_closure_notices as nix_scanner_tools, nix_runner, release_source as factory_source
-from .nix_runner import NIX, SYSTEMS
+from .nix_closure_notices import SYSTEMS
+from .nix_runner import NIX
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPONENTS = ("default", "bun-lock", "frontend", "shell", "engine", "bound-engine", "bialy", "nativegen", "model-bundle", "generation-seed-check", "document-core",

@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 import re
 import stat
 
-from scripts.linux_release.nix_runner import SYSTEMS
+from scripts.linux_release.nix_closure_notices import SYSTEMS
 from scripts.release_semver import parse
 
 

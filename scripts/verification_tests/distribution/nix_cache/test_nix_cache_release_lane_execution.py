@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.linux_release.nix_runner import SYSTEMS
+from scripts.linux_release.nix_closure_notices import SYSTEMS
 from scripts.nix_cache import release_lane, withdrawal
 from scripts.verification_tests.distribution.repository_fixture_support import halt_distribution
 from scripts.verification_tests.distribution.distribution_document_fixtures import cache_receipt

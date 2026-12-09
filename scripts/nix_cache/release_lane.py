@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 from . import adapter, publication, release_authority
-from scripts.linux_release.nix_runner import SYSTEMS
+from scripts.linux_release.nix_closure_notices import SYSTEMS
 
 from .admission import public_key, validate_scope
 from .r2 import R2Transport

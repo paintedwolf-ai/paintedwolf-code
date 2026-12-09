@@ -2,7 +2,7 @@
 import hashlib
 import json
 
-from scripts.linux_release.nix_runner import SYSTEMS
+from scripts.linux_release.nix_closure_notices import SYSTEMS
 
 from .admission import validate_request, validate_scope
 from .publication import encoded, validate_availability, withdraw as retract

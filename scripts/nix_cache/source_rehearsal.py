@@ -7,7 +7,7 @@ import platform
 import subprocess
 import tempfile
 
-from scripts.linux_release.nix_runner import SYSTEMS
+from scripts.linux_release.nix_closure_notices import SYSTEMS
 
 from .adapter import nix
 from .rehearsal import must_refuse

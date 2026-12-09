@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.linux_release.nix_runner import SYSTEMS
+from scripts.linux_release.nix_closure_notices import SYSTEMS
 from scripts.linux_release.pacman_publication import configuration
 from scripts.linux_release.repository_objects import encoded
 from scripts.linux_release.repository_operations import identity, transition

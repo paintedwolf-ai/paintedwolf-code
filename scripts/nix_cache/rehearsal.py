@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import shutil
 
-from scripts.linux_release.nix_runner import SYSTEMS
+from scripts.linux_release.nix_closure_notices import SYSTEMS
 
 from .adapter import construct, nix, path_info, verify
 from .admission import inventory, validate_request

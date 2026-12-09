@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 import re
 from urllib.parse import urlsplit
 
-from linux_release.nix_runner import SYSTEMS
+from linux_release.nix_closure_notices import SYSTEMS
 from release_semver import parse
 
 PLATFORMS = {"darwin-aarch64": ("darwin", "aarch64", {"dmg"}),
