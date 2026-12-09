@@ -479,6 +479,7 @@ var (
 	ScanPackNoHostEngine                        = codevalue.New("SCAN_PACK_NO_HOST_ENGINE", api.ToolResultUiVisibilityBenign)
 	ScanPassNotFound                            = codevalue.New("SCAN_PASS_NOT_FOUND", api.ToolResultUiVisibilityBenign)
 	ScanProjectDirHost                          = codevalue.New("SCAN_PROJECT_DIR_HOST", api.ToolResultUiVisibilityBenign)
+	ScanQueryAccountingInactive                 = codevalue.New("SCAN_QUERY_ACCOUNTING_INACTIVE", api.ToolResultUiVisibilityBenign)
 	SecretGenerateInvalid                       = codevalue.New("SECRET_GENERATE_INVALID", api.ToolResultUiVisibilityBenign)
 	SecretRedactedReceipt                       = codevalue.New("SECRET_REDACTED_RECEIPT", api.ToolResultUiVisibilityBenign)
 	SecretReferenceAgentUseExpired              = codevalue.New("SECRET_REFERENCE_AGENT_USE_EXPIRED", api.ToolResultUiVisibilityBenign)

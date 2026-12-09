@@ -2749,6 +2749,12 @@
       "emit": "guard:scan_drilldown",
       "summary": "Scan tool received project_dir {{ paintedwolf.supplied }} but scans are keyed to the session folder."
     },
+    "SCAN_QUERY_ACCOUNTING_INACTIVE": {
+      "branch_instruction": "Do not start or replace a workflow merely to make the accounting view available.",
+      "category": "recoverable",
+      "emit": "guard:workflow",
+      "summary": "The accounting view of scan_query has no active workflow run to account for."
+    },
     "SECRET_GENERATE_INVALID": {
       "branch_instruction": "Keep the value host-generated and use the documented bounds",
       "category": "recoverable",
