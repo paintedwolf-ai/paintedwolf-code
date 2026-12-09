@@ -250,3 +250,34 @@ func TestSearchPageCachePrunesExpiredGenerations(t *testing.T) {
 		t.Fatalf("expired generation survived: %d entries", len(cache.entries))
 	}
 }
+
+// A fresh query counts under its budget and counts each reason its answer
+// reports once, however many issues carry that reason.
+func TestFreshQueryCountsBudgetAndIssueReasons(t *testing.T) {
+	interactive, complete := searchQueriesByBudget.Count("interactive"), searchQueriesByBudget.Count("complete")
+	limit := searchAnswerIssues.Count("interactive.result_limit")
+	skipped := searchAnswerIssues.Count("interactive.files_skipped")
+	completeLimit := searchAnswerIssues.Count("complete.result_limit")
+
+	countFreshQuery(search.BudgetInteractive, []wire.SearchIssue{
+		{Reason: wire.SearchIssueReasonResultLimit},
+		{Reason: wire.SearchIssueReasonResultLimit},
+		{Reason: wire.SearchIssueReasonFilesSkipped},
+	})
+	countFreshQuery(search.BudgetComplete, nil)
+
+	for _, c := range []struct {
+		name      string
+		got, want int64
+	}{
+		{"interactive queries", searchQueriesByBudget.Count("interactive") - interactive, 1},
+		{"complete queries", searchQueriesByBudget.Count("complete") - complete, 1},
+		{"interactive result_limit", searchAnswerIssues.Count("interactive.result_limit") - limit, 1},
+		{"interactive files_skipped", searchAnswerIssues.Count("interactive.files_skipped") - skipped, 1},
+		{"complete result_limit", searchAnswerIssues.Count("complete.result_limit") - completeLimit, 0},
+	} {
+		if c.got != c.want {
+			t.Fatalf("%s counted %d, want %d", c.name, c.got, c.want)
+		}
+	}
+}

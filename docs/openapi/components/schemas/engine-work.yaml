@@ -47,7 +47,11 @@ components:
             (root_dispatches, claims_deferred), `search` (queries, pages) and
             `catalog_write_admissions` (acquired, waited). Families keyed by
             label value: `periodic_wakes` by loop name, counting each wake of
-            a loop that runs on a fixed period; `scheduled_wakes` by loop name,
+            a loop that runs on a fixed period; `search_queries_by_budget` by
+            budget (interactive, complete), counting fresh queries;
+            `search_answer_issues` by `<budget>.<reason>`, counting each issue
+            reason a fresh query's answer reports, once per query;
+            `scheduled_wakes` by loop name,
             counting wakes such a loop armed sooner for due work;
             `process_launches_by_program` by the executable base name a
             launch runs; `process_launches_by_kind` by the launch kind of a
