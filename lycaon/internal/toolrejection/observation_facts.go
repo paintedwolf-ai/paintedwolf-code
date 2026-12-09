@@ -41,6 +41,7 @@ var rejectCodeObservation = map[string]string{
 	"CAPTURE_MODE_INVALID":                      "mode_invalid",
 	"CAPTURE_NAVIGATION_DENIED":                 "policy_denied",
 	"CAPTURE_OUTPUT_OVERSIZED":                  "resource_limit",
+	"CAPTURE_DOWNLOAD_DIR_DENIED":               "download_dir_denied",
 	"CAPTURE_PROCESS_NOT_RUNNING":               "not_running",
 	"CAPTURE_PROJECT_DIR_INVALID":               "project_dir_invalid",
 	"CAPTURE_PROJECT_DIR_MISSING":               "missing",
