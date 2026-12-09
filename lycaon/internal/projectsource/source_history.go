@@ -391,7 +391,7 @@ func (s *SourceHistory) planSourceHistory(ctx context.Context, operationID strin
 			EntryKind:                 original.EntryKind,
 			Changed:                   true,
 		}
-		kind := original.Kind
+		kind := string(original.Kind)
 		return sourceHistoryPlans{
 			undo: historyPlan(undo), redo: historyPlan(redo), kind: kind,
 			undoLabel: "Undo " + kind + " of " + name, redoLabel: "Redo " + kind + " of " + name,
@@ -474,6 +474,7 @@ func nativeCreationHistory(original sourceMutationPlan) (sourceHistoryPlans, err
 	redo := undo
 	redo.Kind = "restore"
 	name := filepath.Base(filepath.FromSlash(original.Path))
-	return sourceHistoryPlans{undo: historyPlan(undo), redo: historyPlan(redo), kind: original.Kind,
-		undoLabel: "Undo " + original.Kind + " of " + name, redoLabel: "Redo " + original.Kind + " of " + name}, nil
+	kind := string(original.Kind)
+	return sourceHistoryPlans{undo: historyPlan(undo), redo: historyPlan(redo), kind: kind,
+		undoLabel: "Undo " + kind + " of " + name, redoLabel: "Redo " + kind + " of " + name}, nil
 }
