@@ -38,8 +38,8 @@ type ReceiptReader interface {
 // ControlledHeader) are excluded.
 type ReceiptStop struct {
 	Code   policycode.Code `json:"code"`
-	Reason string                 `json:"reason,omitempty"`
-	At     *time.Time             `json:"at,omitempty"`
+	Reason string          `json:"reason,omitempty"`
+	At     *time.Time      `json:"at,omitempty"`
 }
 
 // PythonReceipt is the single bounded, screened durable receipt persisted at
@@ -118,7 +118,7 @@ type ReceiptConflict struct {
 	Target           pythonruntime.CanonicalTarget `json:"target"`
 	ExpectedRevision string                        `json:"expected_revision"`
 	ActualRevision   string                        `json:"actual_revision"`
-	StopCode         policycode.Code        `json:"stop_code"`
+	StopCode         policycode.Code               `json:"stop_code"`
 }
 
 // ReceiptFailedAttempt records one settlement attempt that did not commit a
@@ -139,7 +139,7 @@ type ReceiptRefusal struct {
 	Operation   string                        `json:"operation"`
 	Target      pythonruntime.CanonicalTarget `json:"target"`
 	Decision    pythonruntime.DecisionKind    `json:"decision"`
-	StopCode    policycode.Code        `json:"stop_code,omitempty"`
+	StopCode    policycode.Code               `json:"stop_code,omitzero"`
 	Reason      string                        `json:"reason,omitempty"`
 }
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -48,8 +49,8 @@ rules:
 	if allow.Allowed {
 		t.Fatal("expected project overlay deny on write")
 	}
-	if allow.Code.String() != "PROJECT_DENY_WRITE" {
-		t.Fatalf("code = %q", allow.Code)
+	if allow.Code != policycode.ApprovalRuleDenied || allow.Message != "project blocks write" {
+		t.Fatalf("undeclared project code raised %q with message %q", allow.Code, allow.Message)
 	}
 
 	stillAllow, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureBuild, ToolName: "plan_from_blueprint", ProjectDir: dir, ProjectID: "p1"}})

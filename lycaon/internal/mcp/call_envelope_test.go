@@ -51,8 +51,8 @@ func TestCallToolBridgesDeclaredCode(t *testing.T) {
 	_, err = reg.Calls.CallTool(context.Background(), CallScope{}, "fixture", "fail_coded", nil)
 	tr := toolrejection.AsToolReject(err)
 	want := MCPServerCodePrefix + "FIXTURE_MCP_DENIED"
-	if tr == nil || tr.Code.String() != want {
-		t.Fatalf("err = %v want ToolReject %s", err, want)
+	if tr == nil || tr.Code != policycode.McpToolError || tr.MCPServerCode != want {
+		t.Fatalf("err = %v want ToolReject %s with server code %s", err, policycode.McpToolError, want)
 	}
 	if tr.MachineErrorCode() != want {
 		t.Fatalf("MachineErrorCode = %q", tr.MachineErrorCode())

@@ -139,7 +139,7 @@ type ConflictProjection struct {
 	Target            pythonruntime.CanonicalTarget `json:"target"`
 	ExpectedRevision  string                        `json:"expected_revision"`
 	ActualRevision    string                        `json:"actual_revision"`
-	StopCode          policycode.Code        `json:"stop_code"`
+	StopCode          policycode.Code               `json:"stop_code"`
 }
 
 // RefusedChildProjection captures a refused reached operation (for example
@@ -151,7 +151,7 @@ type RefusedChildProjection struct {
 	Operation         string                        `json:"operation"`
 	Target            pythonruntime.CanonicalTarget `json:"target"`
 	Decision          pythonruntime.DecisionKind    `json:"decision"`
-	StopCode          policycode.Code        `json:"stop_code,omitempty"`
+	StopCode          policycode.Code               `json:"stop_code,omitzero"`
 	Reason            string                        `json:"reason,omitempty"`
 	Frame             AttributedFrame               `json:"frame"`
 }

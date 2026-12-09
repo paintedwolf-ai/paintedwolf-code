@@ -46,8 +46,8 @@ func TestConfinedMCPSeamConformance(t *testing.T) {
 
 	_, err = reg.Calls.CallTool(context.Background(), CallScope{}, "fixture", "fail_coded", nil)
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code.String() != MCPServerCodePrefix+"FIXTURE_MCP_DENIED" {
-		t.Fatalf("err = %v want %sFIXTURE_MCP_DENIED", err, MCPServerCodePrefix)
+	if tr == nil || tr.Code != policycode.McpToolError || tr.MCPServerCode != MCPServerCodePrefix+"FIXTURE_MCP_DENIED" {
+		t.Fatalf("err = %v want %s with server code %sFIXTURE_MCP_DENIED", err, policycode.McpToolError, MCPServerCodePrefix)
 	}
 	if got := oar.MCPMachineErrorCode(err); got != MCPServerCodePrefix+"FIXTURE_MCP_DENIED" {
 		t.Fatalf("mcp_error_code = %q", got)

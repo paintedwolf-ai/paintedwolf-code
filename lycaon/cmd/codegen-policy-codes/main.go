@@ -141,6 +141,9 @@ func declaredCodes(registry []byte, outcomes *approvaloutcome.Config, vocabulary
 	}
 	var out []declared
 	for id, row := range reg.HintCodes {
+		if strings.TrimSpace(row.Category) == "" {
+			return nil, fmt.Errorf("%s: stock policy declares no category", id)
+		}
 		visibility, err := vocabulary.Visibility(policycode.Metadata{Category: row.Category, Severity: row.Severity, Emit: row.Emit})
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", id, err)

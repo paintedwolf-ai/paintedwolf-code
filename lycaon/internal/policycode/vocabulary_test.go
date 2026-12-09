@@ -7,8 +7,8 @@ import (
 )
 
 // Every combination of declared category, severity and emit channel is benign
-// exactly when one of them declares benign; an undeclared value or a missing
-// category is refused.
+// exactly when one of them declares benign, with or without a category; an
+// undeclared value is refused.
 func TestVocabularyVisibilityFollowsDeclaredValues(t *testing.T) {
 	v, err := LoadVocabulary()
 	if err != nil {
@@ -19,7 +19,7 @@ func TestVocabularyVisibilityFollowsDeclaredValues(t *testing.T) {
 	}
 	severities := append([]string{""}, keys(v.Severities)...)
 	channels := append([]string{""}, keys(v.EmitChannels)...)
-	for category := range v.Categories {
+	for _, category := range append([]string{""}, keys(v.Categories)...) {
 		for _, severity := range severities {
 			for _, channel := range channels {
 				got, err := v.Visibility(Metadata{Category: category, Severity: severity, Emit: channel + ":example"})
@@ -38,7 +38,6 @@ func TestVocabularyVisibilityFollowsDeclaredValues(t *testing.T) {
 	}
 	category := keys(v.Categories)[0]
 	for _, m := range []Metadata{
-		{},
 		{Category: "undeclared_category"},
 		{Category: category, Severity: "undeclared_severity"},
 		{Category: category, Emit: "undeclared_channel:x"},

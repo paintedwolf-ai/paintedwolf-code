@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -26,10 +27,10 @@ type ProjectRules struct {
 
 // RuleDefinition is one machine-evaluated project deny rule.
 type RuleDefinition struct {
-	When          string          `yaml:"when"`
+	When          string `yaml:"when"`
 	Code          string `yaml:"code"`
-	Message       string          `yaml:"message,omitempty"`
-	PhaseRequired string          `yaml:"phase_required,omitempty"`
+	Message       string `yaml:"message,omitempty"`
+	PhaseRequired string `yaml:"phase_required,omitempty"`
 }
 
 // ProjectRulesDir is <overlay>/rules under a project root.
@@ -211,8 +212,12 @@ func (o *ProjectRulesOverlay) Evaluate(reg *conditions.ConditionRegistry, eval E
 		if msg == "" {
 			msg = def.Code
 		}
-		// Loading refused a code the effective registry does not declare.
-		code, _ := registered.Lookup(def.Code)
+		// A project code the effective registry does not declare is raised as
+		// an approval rule deny; the message, or the code itself, keeps it.
+		code, ok := registered.Lookup(def.Code)
+		if !ok {
+			code = policycode.ApprovalRuleDenied
+		}
 		return &RuleOutcome{Allowed: false, Code: code, Message: msg}, nil
 	}
 	return &RuleOutcome{Allowed: true}, nil
@@ -288,7 +293,7 @@ func normalizeProjectRules(cfg ProjectRules) ProjectRules {
 	out := make([]RuleDefinition, 0, len(cfg.Rules))
 	for _, r := range cfg.Rules {
 		r.When = strings.TrimSpace(r.When)
-
+		r.Code = strings.TrimSpace(r.Code)
 		r.Message = strings.TrimSpace(r.Message)
 		r.PhaseRequired = strings.TrimSpace(r.PhaseRequired)
 		out = append(out, r)
@@ -331,9 +336,6 @@ func validateProjectRules(reg *conditions.ConditionRegistry, defs []RuleDefiniti
 		}
 		if def.Code == "" {
 			return fmt.Errorf("rule %d: code is required", i)
-		}
-		if _, ok := registered.Lookup(def.Code); !ok {
-			return fmt.Errorf("rule %d: code %s has no policy registry row", i, def.Code)
 		}
 		if err := ValidateWhenExpr(reg, def.When); err != nil {
 			return fmt.Errorf("rule %d (%s): %w", i, def.Code, err)

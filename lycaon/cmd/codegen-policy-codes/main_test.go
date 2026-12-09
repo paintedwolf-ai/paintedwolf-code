@@ -60,6 +60,7 @@ func TestDeclaredCodesCarryDeclaredVisibility(t *testing.T) {
 func TestDeclaredCodesRefuseInvalidRows(t *testing.T) {
 	for name, registry := range map[string]string{
 		"undeclared category": `{"hint_codes":{"A_B":{"category":"nope"}}}`,
+		"missing category":    `{"hint_codes":{"A_B":{"emit":"guard:tool"}}}`,
 		"collision":           `{"hint_codes":{"A_B":{"category":"recoverable"},"A__B":{"category":"recoverable"}}}`,
 		"reserved":            `{"hint_codes":{"RESOLVE":{"category":"recoverable"}}}`,
 		"not json":            `{`,

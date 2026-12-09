@@ -51,7 +51,7 @@ type ErrnoOutcomeEntry struct {
 	Disposition     OutcomeDisposition         `json:"disposition"`
 	Decision        pythonruntime.DecisionKind `json:"decision"`
 	Errno           pythonruntime.Errno        `json:"errno,omitempty"`
-	StopCode        policycode.Code     `json:"stop_code,omitempty"`
+	StopCode        policycode.Code            `json:"stop_code,omitzero"`
 	PythonException string                     `json:"python_exception,omitempty"`
 	Summary         string                     `json:"summary"`
 }

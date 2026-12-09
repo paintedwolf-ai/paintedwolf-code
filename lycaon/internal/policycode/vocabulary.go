@@ -60,13 +60,11 @@ func (v *Vocabulary) validate() error {
 }
 
 // Visibility returns the result visibility m implies: benign when its
-// category, severity or emit channel declares benign. It refuses a missing
-// category and any undeclared value.
+// category, severity or emit channel declares benign, otherwise normal. It
+// refuses any undeclared value. Installed packs from released builds may omit
+// the category; such a code shows its results, the restrictive visibility.
 func (v *Vocabulary) Visibility(m Metadata) (api.ToolResultUiVisibility, error) {
 	category := strings.TrimSpace(m.Category)
-	if category == "" {
-		return "", fmt.Errorf("no category declared")
-	}
 	values := []api.ToolResultUiVisibility{}
 	pick := func(kind string, declared map[string]VocabularyValue, name string) error {
 		if name == "" {

@@ -399,7 +399,7 @@ func TestInvocationReceiptRejectsMalformedTerminalIsolation(t *testing.T) {
 			'attempt', 'abandon', 'completed', 1, 'attempt',
 			?, 'control_plane', '2026-01-01T00:00:00Z'
 		)
-	`, testdbseed.DefaultProjectID, policycode.SandboxControlPlaneDenied)
+	`, testdbseed.DefaultProjectID, policycode.SandboxControlPlaneDenied.String())
 	assertConstraintContains(t, err, "CHECK constraint failed")
 
 	_, err = sqlDB.ExecContext(t.Context(), `
@@ -417,7 +417,7 @@ func TestInvocationReceiptRejectsMalformedTerminalIsolation(t *testing.T) {
 			?, 'isolation_rejection', 0,
 			'2026-01-01T00:00:00Z'
 		)
-	`, testdbseed.DefaultProjectID, policycode.SandboxControlPlaneDenied, policycode.SandboxControlPlaneDenied)
+	`, testdbseed.DefaultProjectID, policycode.SandboxControlPlaneDenied.String(), policycode.SandboxControlPlaneDenied.String())
 	assertConstraintContains(t, err, "CHECK constraint failed")
 }
 
@@ -446,7 +446,7 @@ func TestInvocationReceiptAcceptsOwnerSeamTerminalRejection(t *testing.T) {
 				'2026-01-01T00:00:00Z'
 			)
 		`, fmt.Sprintf("receipt-%d", invoked), testdbseed.DefaultProjectID, fmt.Sprintf("call-%d", invoked), invoked,
-			policycode.SandboxControlPlaneDenied, policycode.SandboxControlPlaneDenied)
+			policycode.SandboxControlPlaneDenied.String(), policycode.SandboxControlPlaneDenied.String())
 		testutil.FailErr(t, fmt.Sprintf("insert terminal rejection invoked=%d", invoked), err)
 	}
 }
