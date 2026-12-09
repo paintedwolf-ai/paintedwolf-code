@@ -5,7 +5,7 @@ mod native {
     use std::time::{Duration, Instant};
 
     use block2::RcBlock;
-    use composite_layers::{AnimatedLayer, Composite, PageRect};
+    use composite_layers::{rotation_at, PageRect, SpinnerRotation};
     use objc2::rc::{autoreleasepool, Retained};
     use objc2::runtime::AnyObject;
     use objc2::{msg_send, MainThreadMarker, MainThreadOnly};
@@ -20,7 +20,6 @@ mod native {
     /// Not a multiple of the 0.75 s turn, so a running rotation presents a new angle each sample.
     const SAMPLE: Duration = Duration::from_millis(275);
     const SAMPLES: usize = 12;
-    const TOLERANCE: f64 = 1.0;
 
     struct Page {
         app: Retained<NSApplication>,
@@ -32,17 +31,34 @@ mod native {
         let mtm = MainThreadMarker::new().expect("web view tests run on the main thread");
         autoreleasepool(|_| {
             let page = open(mtm);
-            let spinners = generated_spinners();
-            page.load(&spinners);
-            let virtual_machine = hypervisor_guest();
-            if virtual_machine && composite_layers::read(&page.web) == Composite::OutOfProcess {
-                println!("webkit layer checks: this virtual machine composites out of process");
+            page.load(&generated_spinners());
+            let rects = page.spinner_rects();
+            if rects.iter().any(|rect| rotation_at(&page.web, *rect, None) == SpinnerRotation::OutOfProcess) {
+                let virtual_machine = composite_layers::virtual_machine().expect("read kern.hv_vmm_present");
+                assert!(virtual_machine, "WebKit composited out of process on physical hardware");
+                skip_on_virtual_machine();
                 return;
             }
-            each_spinner_rotates_at_its_page_rect(&page, spinners.len());
+            each_spinner_rotates_at_its_page_rect(&page);
             a_natively_removed_animation_leaves_no_rotation_at_its_rect(&page);
+            println!("webkit layer checks: 2 passed");
         });
-        println!("webkit layer checks: 2 passed");
+    }
+
+    fn skip_on_virtual_machine() {
+        println!("SKIP: this virtual machine's WebKit composites in its web content process, so there are no layers to read");
+        if std::env::var("GITHUB_ACTIONS").as_deref() == Ok("true") {
+            println!("::notice title=WebKit composited layers::Skipped: this virtual machine's WebKit composites in its web content process");
+            if let Ok(summary) = std::env::var("GITHUB_STEP_SUMMARY") {
+                use std::io::Write;
+                if let Ok(mut file) = std::fs::OpenOptions::new().append(true).create(true).open(summary) {
+                    let _ = writeln!(
+                        file,
+                        "\n### WebKit composited layers\n\nThe reader compiled and the host check completed. Its web view checks were **skipped** because this virtual machine composites in the web content process. Run `./task den:test:rust` on a physical Mac to verify them."
+                    );
+                }
+            }
+        }
     }
 
     /// Spinner boxes spread over the page, then scrolled, so page coordinates are
@@ -51,23 +67,18 @@ mod native {
         (0..6u32).map(|i| (17 + i * 97 % 640, 23 + i * 131 % 900, 10 + 2 * (i % 4))).collect()
     }
 
-    fn each_spinner_rotates_at_its_page_rect(page: &Page, count: usize) {
-        let mut previous: Vec<Option<f64>> = vec![None; count];
+    fn each_spinner_rotates_at_its_page_rect(page: &Page) {
+        let rects = page.spinner_rects();
+        let mut previous: Vec<Option<f64>> = vec![None; rects.len()];
         for sample in 0..SAMPLES {
-            let rects = page.spinner_rects();
-            let composite = composite_layers::read(&page.web);
-            for (index, rect) in rects.iter().enumerate() {
-                let layer = layer_at(&composite, rect)
-                    .unwrap_or_else(|| panic!("sample {sample}: no animated layer at spinner {index} {rect:?} in {composite:?}"));
-                assert!(!layer.animation_keys.is_empty());
-                let angle = layer.rotation_degrees.expect("presented rotation");
-                if let Some(before) = previous[index] {
-                    assert!(
-                        angle_moved(before, angle),
-                        "sample {sample}: spinner {index} stayed at {angle} degrees"
-                    );
-                }
-                previous[index] = Some(angle);
+            for (index, rect) in page.spinner_rects().into_iter().enumerate() {
+                let rotation = rotation_at(&page.web, rect, previous[index]);
+                let degrees = match (rotation, previous[index]) {
+                    (SpinnerRotation::First { degrees }, None) => degrees,
+                    (SpinnerRotation::Advanced { degrees }, Some(_)) => degrees,
+                    _ => panic!("sample {sample}: spinner {index} at {rect:?} after {:?}: {rotation:?}", previous[index]),
+                };
+                previous[index] = Some(degrees);
             }
             page.spin(SAMPLE);
         }
@@ -75,24 +86,18 @@ mod native {
 
     fn a_natively_removed_animation_leaves_no_rotation_at_its_rect(page: &Page) {
         let rects = page.spinner_rects();
+        let before: Vec<_> = rects.iter().map(|rect| rotation_at(&page.web, *rect, None)).collect();
         let removed = remove_all_animations(&page.web.layer().expect("web view layer"));
         assert!(removed >= rects.len(), "removed animations from {removed} layers");
 
-        let composite = composite_layers::read(&page.web);
-        for rect in &rects {
-            assert!(layer_at(&composite, rect).is_none(), "rotation at {rect:?} survived removal: {composite:?}");
+        for (rect, before) in rects.iter().zip(before) {
+            let previous = match before {
+                SpinnerRotation::First { degrees } => Some(degrees),
+                other => panic!("spinner at {rect:?} before removal: {other:?}"),
+            };
+            assert_eq!(rotation_at(&page.web, *rect, previous), SpinnerRotation::Missing, "at {rect:?}");
         }
         assert_eq!(page.eval("String(document.getElementById('s0').getAnimations()[0].playState)"), "running");
-    }
-
-    fn layer_at<'a>(composite: &'a Composite, rect: &PageRect) -> Option<&'a AnimatedLayer> {
-        let Composite::Layers { layers } = composite else { return None };
-        layers.iter().find(|layer| layer.frame.matches(rect, TOLERANCE))
-    }
-
-    fn angle_moved(before: f64, after: f64) -> bool {
-        let delta = (after - before).rem_euclid(360.0);
-        delta.min(360.0 - delta) > 1.0
     }
 
     /// Drops every animation in the tree, as Core Animation would if it lost them,
@@ -166,9 +171,9 @@ body {{ margin: 0; height: 2400px }}
             }
             self.eval("window.scrollTo(0, 20); 0");
             let all_composited = |page: &Page| {
-                let rects = page.spinner_rects();
-                let composite = composite_layers::read(&page.web);
-                composite == Composite::OutOfProcess || rects.iter().all(|rect| layer_at(&composite, rect).is_some())
+                page.spinner_rects().into_iter().all(|rect| {
+                    !matches!(rotation_at(&page.web, rect, None), SpinnerRotation::Missing)
+                })
             };
             let deadline = Instant::now() + Duration::from_secs(10);
             while !all_composited(self) && Instant::now() < deadline {
@@ -224,22 +229,6 @@ body {{ margin: 0; height: 2400px }}
             let text = result.borrow_mut().take().expect("script result");
             text
         }
-    }
-
-    fn hypervisor_guest() -> bool {
-        let mut value: libc::c_int = 0;
-        let mut size = std::mem::size_of::<libc::c_int>();
-        // SAFETY: a sysctl that writes one int into `value`.
-        let status = unsafe {
-            libc::sysctlbyname(
-                c"kern.hv_vmm_present".as_ptr(),
-                (&mut value as *mut libc::c_int).cast(),
-                &mut size,
-                std::ptr::null_mut(),
-                0,
-            )
-        };
-        status == 0 && value == 1
     }
 }
 

@@ -4,13 +4,13 @@
 //! inline for the full inline wait and then parks, while the label changes, the
 //! composer grows and shrinks, transcript disclosures above it open and close,
 //! and the window resizes. On every sample where the spinner's CSS animation
-//! runs and the spinner is visible, a composited layer at its rect must carry a
-//! rotation whose angle differs from the previous sample's.
+//! runs and the spinner is visible, the shared reader must find the rotation at
+//! its rect advanced since the previous sample (or first seen after a gap).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use composite_layers::{Composite, PageRect};
+use composite_layers::{rotation_at, PageRect, SpinnerRotation};
 use objc2::MainThreadMarker;
 use objc2_foundation::NSSize;
 use serde::{Deserialize, Serialize};
@@ -30,7 +30,6 @@ const SETTLE_SAMPLES: usize = 40;
 const MAX_SAMPLES: usize = (SLEEP_SECONDS as usize + 90) * 4;
 /// Checked samples the command's run must cover, inline and parked.
 const REQUIRED_CHECKED: usize = (SLEEP_SECONDS as usize - 5) * 4;
-const RECT_TOLERANCE: f64 = 1.0;
 
 #[derive(Deserialize)]
 struct Sample {
@@ -47,10 +46,10 @@ struct Sample {
 #[serde(rename_all = "camelCase")]
 struct Failure {
     sample: usize,
-    element: Option<u32>,
-    rect: Option<PageRect>,
-    reason: &'static str,
-    composite: Composite,
+    element: u32,
+    rect: PageRect,
+    previous: Option<f64>,
+    rotation: SpinnerRotation,
 }
 
 #[derive(Default, Serialize)]
@@ -61,7 +60,7 @@ struct Evidence {
     required_checked: usize,
     elements: u32,
     labels: BTreeMap<String, usize>,
-    composite_kinds: BTreeMap<&'static str, usize>,
+    rotations: BTreeMap<&'static str, usize>,
     actions: Vec<(usize, &'static str)>,
     woke: bool,
     failures: usize,
@@ -101,17 +100,15 @@ fn perform(den: &Driver, action: &str) {
     }
 }
 
-fn kind(composite: &Composite) -> &'static str {
-    match composite {
-        Composite::Layers { .. } => "layers",
-        Composite::OutOfProcess => "outOfProcess",
-        Composite::Unsupported => "unsupported",
+fn kind(rotation: &SpinnerRotation) -> &'static str {
+    match rotation {
+        SpinnerRotation::Advanced { .. } => "advanced",
+        SpinnerRotation::First { .. } => "first",
+        SpinnerRotation::Frozen { .. } => "frozen",
+        SpinnerRotation::Missing => "missing",
+        SpinnerRotation::OutOfProcess => "outOfProcess",
+        SpinnerRotation::Unsupported => "unsupported",
     }
-}
-
-fn angle_moved(before: f64, after: f64) -> bool {
-    let delta = (after - before).rem_euclid(360.0);
-    delta.min(360.0 - delta) > 1.0
 }
 
 pub fn run(url: &str) -> i32 {
@@ -154,9 +151,7 @@ pub fn run(url: &str) -> i32 {
             eprintln!("FAIL: sample {index} unreadable: {raw}");
             return 1;
         };
-        let composite = composite_layers::read(&den.web);
         evidence.samples += 1;
-        *evidence.composite_kinds.entry(kind(&composite)).or_default() += 1;
         evidence.woke |= sample.woke;
         if let Some(label) = &sample.label {
             *evidence.labels.entry(label.clone()).or_default() += 1;
@@ -177,26 +172,19 @@ pub fn run(url: &str) -> i32 {
         evidence.checked += 1;
         let element = sample.element.expect("present spinner has an element");
         let rect = sample.rect.expect("present spinner has a rect");
-        let rotation = match &composite {
-            Composite::Layers { layers } => layers
-                .iter()
-                .find(|layer| layer.frame.matches(&rect, RECT_TOLERANCE))
-                .map(|layer| layer.rotation_degrees),
-            _ => None,
+        let before = previous.filter(|(was, _)| *was == element).map(|(_, degrees)| degrees);
+        let rotation = rotation_at(&den.web, rect, before);
+        *evidence.rotations.entry(kind(&rotation)).or_default() += 1;
+        let (passed, seen) = match rotation {
+            SpinnerRotation::First { degrees } | SpinnerRotation::Advanced { degrees } => (true, Some(degrees)),
+            SpinnerRotation::Frozen { degrees } => (false, Some(degrees)),
+            _ => (false, None),
         };
-        let reason = match (rotation, previous) {
-            (None, _) => Some("no composited layer at the spinner's rect"),
-            (Some(None), _) => Some("the layer at the spinner's rect presents no rotation"),
-            (Some(Some(angle)), Some((was, before))) if was == element && !angle_moved(before, angle) => {
-                Some("the presented angle did not change since the previous sample")
-            }
-            _ => None,
-        };
-        previous = rotation.flatten().map(|angle| (element, angle));
-        if let Some(reason) = reason {
+        previous = seen.map(|degrees| (element, degrees));
+        if !passed {
             evidence.failures += 1;
             if evidence.first_failures.len() < 10 {
-                evidence.first_failures.push(Failure { sample: index, element: Some(element), rect: Some(rect), reason, composite });
+                evidence.first_failures.push(Failure { sample: index, element, rect, previous: before, rotation });
             }
         }
     }

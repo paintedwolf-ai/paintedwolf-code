@@ -125,7 +125,7 @@ pub fn run() {
             notifications::den_set_badge_count,
             windows::accessibility_text_size::accessibility_preferred_text_size,
             windows::web_engine::den_web_engine,
-            windows::composited_animations::composited_animations,
+            windows::spinner_rotation::spinner_rotation,
             windows::accessibility_announce::den_announce,
             windows::system_appearance::system_appearance,
             clipboard::read_clipboard_text,

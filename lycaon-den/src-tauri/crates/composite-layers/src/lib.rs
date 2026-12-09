@@ -1,38 +1,21 @@
-//! The single reader of the animations WebKit runs in Core Animation. Given a
-//! web view, it reports every layer carrying an animation as typed facts: its
-//! frame in page coordinates, its animation keys and its presented rotation.
+//! The single reader and judge of the rotations WebKit composites in a web
+//! view's Core Animation layers. Callers name a box in page coordinates and the
+//! angle they saw before; the reader says whether a layer there still turns.
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(target_os = "macos", test))]
+mod judge;
 #[cfg(target_os = "macos")]
 mod macos;
 
 #[cfg(target_os = "macos")]
-pub use macos::read;
+pub use macos::{rotation_at, virtual_machine};
 
-/// What this process can see of a web view's composited animations.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum Composite {
-    /// Every layer in the web view's tree that carries an animation.
-    Layers { layers: Vec<AnimatedLayer> },
-    /// WebKit composites in its web content process and shows the result
-    /// through a layer host, so the animated layers are not in this process.
-    OutOfProcess,
-    /// This platform's web engine exposes no composited layers.
-    Unsupported,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AnimatedLayer {
-    /// The layer's untransformed box, in the page's CSS pixels from its top left.
-    pub frame: PageRect,
-    pub animation_keys: Vec<String>,
-    /// The rotation about the layer's z axis as presented now, in degrees
-    /// within (-180, 180]; absent until Core Animation presents the layer.
-    pub rotation_degrees: Option<f64>,
-}
+/// Edge tolerance, in CSS pixels, for a layer to sit at a page box.
+pub const RECT_TOLERANCE_PX: f64 = 1.0;
+/// Smallest change, in degrees, that counts as the rotation having moved.
+pub const ANGLE_TOLERANCE_DEG: f64 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PageRect {
@@ -42,15 +25,22 @@ pub struct PageRect {
     pub height: f64,
 }
 
-impl PageRect {
-    /// Whether `other` is the same box within `tolerance` CSS pixels on every edge.
-    pub fn matches(&self, other: &PageRect, tolerance: f64) -> bool {
-        (self.x - other.x).abs() <= tolerance
-            && (self.y - other.y).abs() <= tolerance
-            && (self.width - other.width).abs() <= tolerance
-            && (self.height - other.height).abs() <= tolerance
-    }
+/// The composited rotation at a page box, against the angle seen before.
+/// Angles are degrees within (-180, 180].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SpinnerRotation {
+    /// A layer at the box presents an angle that moved since the previous one.
+    Advanced { degrees: f64 },
+    /// A layer at the box presents an angle, and there was no previous one to compare.
+    First { degrees: f64 },
+    /// A layer at the box presents the previous angle.
+    Frozen { degrees: f64 },
+    /// No layer at the box carries a presented animation.
+    Missing,
+    /// WebKit composites in its web content process and shows the result through
+    /// a layer host, so the animated layers are not in this process.
+    OutOfProcess,
+    /// This platform's web engine exposes no composited layers.
+    Unsupported,
 }
-
-#[cfg(test)]
-mod tests;

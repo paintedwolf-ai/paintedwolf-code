@@ -7,7 +7,7 @@ const capture = vi.hoisted(() => ({
 }));
 
 const shell = vi.hoisted(() => ({
-  invoke: vi.fn<(command: string) => Promise<unknown>>(),
+  invoke: vi.fn<(command: string, args: unknown) => Promise<unknown>>(),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: shell.invoke }));
@@ -24,43 +24,37 @@ import {
   SPINNER_WATCH_START,
   judgeSpinnerSample,
   registerComposerSpinner,
-  type CompositeFacts,
   type PageRect,
+  type SpinnerRotation,
   type SpinnerSample,
 } from "./spinner-composite-watch.ts";
 
 const RECT: PageRect = { x: 40, y: 600, width: 12, height: 12 };
-/** Degrees a 0.75 s turn advances per sampling tick. */
-const STEP_DEG = ((SPINNER_SAMPLE_MS / 750) * 360) % 360;
 
 type Segment =
-  | { kind: "rotating" | "missing" | "frozen" | "idle" | "hidden" | "outOfProcess"; length: number }
+  | { kind: "rotating" | "frozen" | "missing" | "idle" | "hidden" | "outOfProcess"; length: number }
   | { kind: "split"; before: number; after: number };
 
 function random(seed: number) {
   let state = seed;
   return (max: number) => {
-    state = (state * 1103515245 + 12345) % 2147483648;
+    state = (state * 48271) % 2147483647;
     return state % max;
   };
 }
 
-function layerAt(angle: number): CompositeFacts {
-  return {
-    kind: "layers",
-    layers: [
-      { frame: { x: 300, y: 80, width: 12, height: 12 }, animationKeys: ["transform"], rotationDegrees: 10 },
-      { frame: { ...RECT, x: RECT.x + 0.5 }, animationKeys: ["transform"], rotationDegrees: angle },
-    ],
-  };
-}
+const turning = (kind: "first" | "advanced" | "frozen", degrees: number): SpinnerSample => ({
+  cssRunning: true, visible: true, rotation: { kind, degrees },
+});
+const read = (rotation: SpinnerRotation): SpinnerSample => ({ cssRunning: true, visible: true, rotation });
+const IDLE: SpinnerSample = { cssRunning: false, visible: true, rotation: null };
+const HIDDEN: SpinnerSample = { cssRunning: true, visible: false, rotation: null };
+const MISSING = read({ kind: "missing" });
 
-const NO_LAYER: CompositeFacts = { kind: "layers", layers: [] };
-
-/** Samples for each segment, and the stall count the sequence holds. */
+/** Verdict sequences the shell could return, and the stalls they hold. */
 function generate(seed: number): { samples: SpinnerSample[]; stalls: number; firstStallAt: number | null } {
   const next = random(seed);
-  const kinds = ["missing", "frozen", "idle", "hidden", "outOfProcess", "split"] as const;
+  const kinds = ["frozen", "missing", "idle", "hidden", "outOfProcess", "split"] as const;
   const segments: Segment[] = [];
   for (let i = 0, count = 1 + next(6); i < count; i++) {
     segments.push({ kind: "rotating", length: 2 + next(5) });
@@ -72,14 +66,11 @@ function generate(seed: number): { samples: SpinnerSample[]; stalls: number; fir
   segments.push({ kind: "rotating", length: 2 });
 
   const samples: SpinnerSample[] = [];
-  let angle = next(360) - 179;
+  let angle: number | null = null;
   let stalls = 0;
   let firstStallAt: number | null = null;
-  const push = (sample: Omit<SpinnerSample, "rect">) => samples.push({ rect: RECT, ...sample });
-  const lostRun = (length: number, missing: boolean) => {
-    for (let i = 0; i < length; i++) {
-      push({ cssRunning: true, visible: true, facts: missing ? NO_LAYER : layerAt(angle) });
-    }
+  const repeat = (sample: SpinnerSample, length: number) => {
+    for (let i = 0; i < length; i++) samples.push(sample);
   };
   const noteStall = (start: number, length: number) => {
     if (length < SPINNER_LOST_SAMPLES) return false;
@@ -92,29 +83,33 @@ function generate(seed: number): { samples: SpinnerSample[]; stalls: number; fir
     switch (segment.kind) {
       case "rotating":
         for (let i = 0; i < segment.length; i++) {
-          angle = ((angle + STEP_DEG + 180) % 360) - 180;
-          push({ cssRunning: true, visible: true, facts: layerAt(angle) });
+          // The shell answers `first` when it was given no previous angle.
+          const kind = angle === null ? "first" : "advanced";
+          angle = next(360) - 179;
+          samples.push(turning(kind, angle));
         }
         break;
-      case "missing":
       case "frozen":
-        lostRun(segment.length, segment.kind === "missing");
+        repeat(turning("frozen", angle ?? 0), segment.length);
+        noteStall(start, segment.length);
+        break;
+      case "missing":
+        repeat(MISSING, segment.length);
+        angle = null;
         noteStall(start, segment.length);
         break;
       case "idle":
-        for (let i = 0; i < segment.length; i++) push({ cssRunning: false, visible: true, facts: NO_LAYER });
-        break;
       case "hidden":
-        for (let i = 0; i < segment.length; i++) push({ cssRunning: true, visible: false, facts: NO_LAYER });
-        break;
       case "outOfProcess":
-        for (let i = 0; i < segment.length; i++) push({ cssRunning: true, visible: true, facts: { kind: "outOfProcess" } });
+        repeat(segment.kind === "idle" ? IDLE : segment.kind === "hidden" ? HIDDEN : read({ kind: "outOfProcess" }), segment.length);
+        angle = null;
         break;
       case "split":
         // A pause between two short runs is not one stall; without rotation between them, one stall records once.
-        lostRun(segment.before, true);
-        push({ cssRunning: false, visible: true, facts: NO_LAYER });
-        lostRun(segment.after, true);
+        repeat(MISSING, segment.before);
+        samples.push(IDLE);
+        repeat(MISSING, segment.after);
+        angle = null;
         if (!noteStall(start, segment.before)) noteStall(start + segment.before + 1, segment.after);
         break;
     }
@@ -122,40 +117,48 @@ function generate(seed: number): { samples: SpinnerSample[]; stalls: number; fir
   return { samples, stalls, firstStallAt };
 }
 
-function recordsOf(samples: readonly SpinnerSample[]): number[] {
+function fold(samples: readonly SpinnerSample[]) {
   let state = SPINNER_WATCH_START;
   const records: number[] = [];
+  const previous: (number | null)[] = [];
   samples.forEach((sample, index) => {
+    previous.push(state.previousAngle);
     const step = judgeSpinnerSample(state, sample);
     state = step.state;
     if (step.record) records.push(index);
   });
-  return records;
+  return { records, previous };
 }
 
 describe("spinner composite judgment", () => {
-  it("records once per run of lost samples reaching the threshold, and never otherwise", () => {
+  it("records once per run of lost verdicts reaching the threshold, and never otherwise", () => {
     for (let seed = 1; seed <= 400; seed++) {
       const { samples, stalls, firstStallAt } = generate(seed);
-      const records = recordsOf(samples);
+      const { records } = fold(samples);
       expect(records.length, `seed ${seed}`).toBe(stalls);
       expect(records[0] ?? null, `seed ${seed}`).toBe(firstStallAt);
     }
   });
 
+  it("passes the shell back the angle it presented last, and none after a reset or a missing layer", () => {
+    for (let seed = 1; seed <= 100; seed++) {
+      const { samples } = generate(seed);
+      const { previous } = fold(samples);
+      previous.forEach((angle, index) => {
+        const before = samples[index - 1]?.rotation;
+        expect(angle, `seed ${seed} sample ${index}`).toBe(before && "degrees" in before ? before.degrees : null);
+      });
+    }
+  });
+
   it("re-arms only when rotation resumes", () => {
-    const lost: SpinnerSample = { rect: RECT, cssRunning: true, visible: true, facts: NO_LAYER };
-    const idle: SpinnerSample = { ...lost, cssRunning: false };
-    const turning = (angle: number): SpinnerSample => ({ ...lost, facts: layerAt(angle) });
-    const stall = Array<SpinnerSample>(SPINNER_LOST_SAMPLES).fill(lost);
-    expect(recordsOf([...stall, idle, ...stall, idle, ...stall])).toHaveLength(1);
-    expect(recordsOf([...stall, turning(0), turning(STEP_DEG), ...stall])).toHaveLength(2);
+    const stall = Array<SpinnerSample>(SPINNER_LOST_SAMPLES).fill(MISSING);
+    expect(fold([...stall, IDLE, ...stall, IDLE, ...stall]).records).toHaveLength(1);
+    expect(fold([...stall, turning("first", 0), turning("advanced", 168), ...stall]).records).toHaveLength(2);
   });
 
   it("stops judging where the shell reads no composited layers", () => {
-    const step = judgeSpinnerSample(SPINNER_WATCH_START, {
-      rect: RECT, cssRunning: true, visible: true, facts: { kind: "unsupported" },
-    });
+    const step = judgeSpinnerSample(SPINNER_WATCH_START, read({ kind: "unsupported" }));
     expect(step).toMatchObject({ verdict: "unsupported", record: false });
   });
 });
@@ -163,8 +166,9 @@ describe("spinner composite judgment", () => {
 describe("registered composer spinner", () => {
   let ticks: (() => void) | null;
   let stops: number;
-  let reads: number;
-  let facts: CompositeFacts[];
+  let reads: { rect: PageRect; previous: number | null }[];
+  let answers: SpinnerRotation[];
+  let running: boolean;
 
   const deps = {
     every: (ms: number, tick: () => void) => {
@@ -175,9 +179,9 @@ describe("registered composer spinner", () => {
         ticks = null;
       };
     },
-    read: () => {
-      reads++;
-      return Promise.resolve(facts.shift() ?? NO_LAYER);
+    read: (rect: PageRect, previous: number | null) => {
+      reads.push({ rect, previous });
+      return Promise.resolve(answers.shift() ?? { kind: "missing" as const });
     },
   };
 
@@ -195,7 +199,7 @@ describe("registered composer spinner", () => {
       <div class="den-composer-chrome-slot" data-slot="checkpoint"></div>
       <p data-testid="composer-pause-hint"></p></div></footer>`;
     const el = document.getElementById("spinner")!;
-    el.getAnimations = () => [{ playState: "running" } as unknown as Animation];
+    el.getAnimations = () => (running ? [{ playState: "running" } as unknown as Animation] : []);
     el.getBoundingClientRect = () => ({ ...RECT }) as DOMRect;
     return el;
   }
@@ -205,58 +209,79 @@ describe("registered composer spinner", () => {
     capture.record.mockClear();
     ticks = null;
     stops = 0;
-    reads = 0;
-    facts = [];
+    reads = [];
+    answers = [];
+    running = true;
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
   });
 
   it("records one stall with its page and composer context, and samples until unregistered", async () => {
     const el = spinner();
     const unregister = registerComposerSpinner(el, deps);
-    facts = [layerAt(0), layerAt(STEP_DEG), ...Array<CompositeFacts>(6).fill(NO_LAYER), layerAt(30), layerAt(30 + STEP_DEG)];
-    await sampleTicks(facts.length);
+    answers = [
+      { kind: "first", degrees: 0 },
+      { kind: "advanced", degrees: 168 },
+      ...Array<SpinnerRotation>(SPINNER_LOST_SAMPLES + 3).fill({ kind: "frozen", degrees: 168 }),
+      { kind: "advanced", degrees: -24 },
+    ];
+    const sampled = answers.length;
+    await sampleTicks(sampled);
 
+    expect(reads.map((r) => r.previous)).toEqual([null, 0, ...Array<number>(SPINNER_LOST_SAMPLES + 4).fill(168)]);
+    expect(reads.every((r) => r.rect.x === RECT.x && r.rect.width === RECT.width)).toBe(true);
     expect(capture.record).toHaveBeenCalledTimes(1);
     expect(capture.record.mock.calls[0]).toEqual(["spinner-composite-lost", expect.objectContaining({
       lost_samples: SPINNER_LOST_SAMPLES,
-      layer_at_rect: false,
+      rotation: "frozen",
       visibility: "visible",
       focused: document.hasFocus(),
       chrome: "checkpoint,composer-pause-hint",
       recent: "composer-resize@-40",
     })]);
 
-    const readsBefore = reads;
-    facts = Array<CompositeFacts>(SPINNER_LOST_SAMPLES).fill(NO_LAYER);
+    answers = Array<SpinnerRotation>(SPINNER_LOST_SAMPLES).fill({ kind: "missing" });
     ticks?.();
     unregister();
     await sampleTicks(SPINNER_LOST_SAMPLES);
     expect(stops).toBe(1);
-    expect(reads).toBe(readsBefore + 1);
+    expect(reads).toHaveLength(sampled + 1);
     expect(capture.record).toHaveBeenCalledTimes(1);
   });
 
-  it("stops at the first unsupported read without recording", async () => {
+  it("does not ask the shell while the CSS animation is idle", async () => {
+    running = false;
     registerComposerSpinner(spinner(), deps);
-    facts = [{ kind: "unsupported" }];
     await sampleTicks(SPINNER_LOST_SAMPLES + 2);
-    expect({ stops, reads, records: capture.record.mock.calls.length }).toEqual({ stops: 1, reads: 1, records: 0 });
+    expect({ reads: reads.length, records: capture.record.mock.calls.length }).toEqual({ reads: 0, records: 0 });
+  });
+
+  it("stops at the first unsupported verdict without recording", async () => {
+    registerComposerSpinner(spinner(), deps);
+    answers = [{ kind: "unsupported" }];
+    await sampleTicks(SPINNER_LOST_SAMPLES + 2);
+    expect({ stops, reads: reads.length, records: capture.record.mock.calls.length }).toEqual({ stops: 1, reads: 1, records: 0 });
   });
 
   it("stops when the shell cannot be read", async () => {
-    registerComposerSpinner(spinner(), { ...deps, read: () => { reads++; return Promise.reject(new Error("closed")); } });
+    registerComposerSpinner(spinner(), {
+      ...deps,
+      read: (rect, previous) => {
+        reads.push({ rect, previous });
+        return Promise.reject(new Error("closed"));
+      },
+    });
     await sampleTicks(SPINNER_LOST_SAMPLES + 2);
-    expect({ stops, reads, records: capture.record.mock.calls.length }).toEqual({ stops: 1, reads: 1, records: 0 });
+    expect({ stops, reads: reads.length, records: capture.record.mock.calls.length }).toEqual({ stops: 1, reads: 1, records: 0 });
   });
 
   it("does not sample while perf capture is off", async () => {
     capture.enabled = false;
     registerComposerSpinner(spinner(), deps);
     await sampleTicks(SPINNER_LOST_SAMPLES + 2);
-    expect({ ticking: ticks !== null, reads }).toEqual({ ticking: false, reads: 0 });
+    expect({ ticking: ticks !== null, reads: reads.length }).toEqual({ ticking: false, reads: 0 });
   });
 
-  it("samples the shell on its own interval and stops where the window has no composited layers", async () => {
+  it("asks the shell on its own interval for the spinner's box and stops where it reads no layers", async () => {
     vi.useFakeTimers();
     const tauri = window as unknown as { __TAURI_INTERNALS__?: object };
     tauri.__TAURI_INTERNALS__ = {};
@@ -265,7 +290,7 @@ describe("registered composer spinner", () => {
     try {
       registerComposerSpinner(spinner());
       await vi.advanceTimersByTimeAsync(SPINNER_SAMPLE_MS * 4);
-      expect(shell.invoke.mock.calls).toEqual([["composited_animations"]]);
+      expect(shell.invoke.mock.calls).toEqual([["spinner_rotation", { rect: RECT, previous: null }]]);
       expect(capture.record).not.toHaveBeenCalled();
     } finally {
       delete tauri.__TAURI_INTERNALS__;

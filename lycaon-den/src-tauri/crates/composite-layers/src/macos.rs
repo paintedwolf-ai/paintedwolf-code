@@ -1,21 +1,51 @@
+use std::ffi::CStr;
+
 use objc2::rc::Retained;
 use objc2_core_foundation::CGPoint;
 use objc2_quartz_core::CALayer;
 use objc2_web_kit::WKWebView;
 
-use crate::{AnimatedLayer, Composite, PageRect};
+use crate::judge::{judge, AnimatedLayer, Layers};
+use crate::{PageRect, SpinnerRotation};
 
-/// Reads `web`'s composited animations. Runs on the main thread, which owns the web view.
-pub fn read(web: &WKWebView) -> Composite {
+/// The composited rotation at `rect` in `web`'s page, against the `previous`
+/// angle the caller saw there. Runs on the main thread, which owns the web view.
+pub fn rotation_at(web: &WKWebView, rect: PageRect, previous: Option<f64>) -> SpinnerRotation {
+    judge(&read(web), &rect, previous)
+}
+
+/// The kernel's own record of running under a hypervisor, where WebKit builds
+/// no scrolling tree and may composite outside this process.
+pub fn virtual_machine() -> Result<bool, std::io::Error> {
+    const NAME: &CStr = c"kern.hv_vmm_present";
+    let mut value: libc::c_int = 0;
+    let mut size = std::mem::size_of::<libc::c_int>();
+    // SAFETY: an integer sysctl read into a buffer of its size.
+    let status = unsafe {
+        libc::sysctlbyname(
+            NAME.as_ptr(),
+            (&mut value as *mut libc::c_int).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(value == 1)
+}
+
+fn read(web: &WKWebView) -> Layers {
     let Some(root) = web.layer() else {
-        return Composite::Layers { layers: Vec::new() };
+        return Layers::InProcess(Vec::new());
     };
     let mut walk = Walk { root: &root, layers: Vec::new(), hosted: false };
     walk.visit(&root);
     if walk.hosted && walk.layers.is_empty() {
-        return Composite::OutOfProcess;
+        return Layers::OutOfProcess;
     }
-    Composite::Layers { layers: walk.layers }
+    Layers::InProcess(walk.layers)
 }
 
 struct Walk<'a> {
@@ -29,10 +59,9 @@ impl Walk<'_> {
         if layer.class().name().to_bytes() == b"CALayerHost" {
             self.hosted = true;
         }
-        if let Some(keys) = layer.animationKeys().filter(|keys| keys.count() > 0) {
+        if layer.animationKeys().is_some_and(|keys| keys.count() > 0) {
             self.layers.push(AnimatedLayer {
                 frame: self.page_frame(layer),
-                animation_keys: keys.iter().map(|key| key.to_string()).collect(),
                 rotation_degrees: presented_rotation(layer),
             });
         }
