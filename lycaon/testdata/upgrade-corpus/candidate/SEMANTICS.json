@@ -1,0 +1,80 @@
+{
+  "artifact": {
+    "id": "a4cc1960-35bb-4ce6-af90-965ec1fa8395",
+    "mime": "image/png",
+    "sha256": "cd08723e6cfd3f359d7994f4e64d439e7f75ec22080e760be1bb993b40fbe900"
+  },
+  "grant": {
+    "category": "host",
+    "expires_at": "2099-01-01T00:00:00Z",
+    "granted_at": "2026-12-08T23:49:05.385327655Z",
+    "id": "grant_vZryNRplPGGrAtV-Z93HbKuK3SxTPEYb3EnTg_rEkU0",
+    "pattern": "*.example.com",
+    "scope": "device"
+  },
+  "messages": [
+    {
+      "content": ">>> Tool feedback\nThe report has no citations although recorded tool observations are available.\n\n\nCause: The report cited none of the tool evidence observed this turn.\n\nWhy: Observed sample: README.md\nFix: The host preserves the report and attaches a bounded sample of observed paths, handles, or URLs when available, without requesting another model turn.\nNext: The preserved report remains untraced and marked host_assembled. Attached observations do not establish that they support its claims.\nCode: INVEST_CITATIONS_REQUIRED\n\n{\"anchor\":\"coordinator.closeout_check\",\"rule\":\"INVEST_CITATIONS_REQUIRED\",\"effect\":\"warn\",\"code\":\"INVEST_CITATIONS_REQUIRED\",\"details\":{\"document_citation_targets\":null,\"observed_handles_omitted\":0,\"observed_handles_sample\":\"command#1, read#1\",\"observed_paths_count\":1,\"observed_paths_omitted\":0,\"observed_paths_sample\":\"README.md\",\"observed_urls_count\":0,\"observed_urls_omitted\":0,\"observed_urls_sample\":\"\",\"offender_count\":0,\"offenders_omitted\":0,\"offenders_sample\":\"\",\"profile\":\"coordinator\",\"repair_observations\":\"[]\",\"repair_targets\":null,\"retained_document\":\"\",\"worker_leg\":false},\"subject\":{\"kind\":\"session\",\"id\":\"fa1324e2-86b0-4c52-9e2c-9953de1f8cac\"}}",
+      "id": "00e9292f-50de-4c19-8f68-fadd282e50dd",
+      "role": "user"
+    },
+    {
+      "content": "[read#1 README.md:1]\n[command#1]\n{\"program_id\":\"af4ea4c7-584b-4a8a-bdec-8dbf593bbef6\",\"detail_ref\":\"output:program-source:af4ea4c7-584b-4a8a-bdec-8dbf593bbef6\",\"state\":\"completed\",\"status\":0,\"stdout\":\"# corpus seed\\n\",\"stderr\":\"\",\"stdout_ref\":\"output:program:af4ea4c7-584b-4a8a-bdec-8dbf593bbef6:stdout\",\"outputs\":[{\"stream\":\"stdout\",\"ref\":\"output:program:af4ea4c7-584b-4a8a-bdec-8dbf593bbef6:stdout\",\"output_path\":\"$output/af4ea4c7-584b-4a8a-bdec-8dbf593bbef6.stdout\",\"total_bytes\":14,\"total_lines\":1,\"complete\":true,\"truncated\":false,\"head_end_byte\":0,\"head_end_line\":0,\"tail_start_byte\":0,\"tail_start_line\":0,\"omitted_bytes\":0,\"omitted_lines\":0,\"inline_budget_bytes\":32768}],\"executed_children\":1,\"completed_effects\":0,\"uncertain_effects\":0,\"replay_available\":false}",
+      "id": "34c77695-8be9-4b34-b9bc-18c346910451",
+      "role": "tool"
+    },
+    {
+      "content": "corpus seed",
+      "id": "38e29345-67e9-4082-9acf-81f24333293d",
+      "role": "user"
+    },
+    {
+      "content": "",
+      "id": "42de2716-b054-419c-8352-baac969ad2f4",
+      "role": "assistant"
+    },
+    {
+      "content": "Corpus seed turn complete.",
+      "id": "6a8dd893-3080-47e3-833b-378b69e6ddb2",
+      "role": "assistant"
+    },
+    {
+      "content": "",
+      "id": "ef28e9f4-6c99-57c2-bf74-5ae7a2897495",
+      "role": "system"
+    }
+  ],
+  "project_id": "ab7e5e5d-d079-46fe-914b-22b26c14660c",
+  "trust_read": {
+    "review": {
+      "changes": [
+        {
+          "after": "# Retained configuration change.\nformat: 1\ndisabled: []\n",
+          "before": "format: 1\ndisabled: []\n",
+          "id": "67090481-75f1-55ac-a172-2441d6db15e7",
+          "kind": "modified",
+          "path": ".paintedwolf/extensions.yaml",
+          "root_id": "f6b7576d-0ed0-4fc2-ad9f-b73bf1c96725",
+          "root_label": "seed-project",
+          "surface_ids": [
+            "extension_config",
+            "extension_suggestions"
+          ]
+        }
+      ],
+      "id": "1171813b-e1f3-51ef-984c-520abf460e78",
+      "project_id": "ab7e5e5d-d079-46fe-914b-22b26c14660c"
+    },
+    "surfaces": {
+      "agents_md": true,
+      "extension_config": true,
+      "extension_suggestions": true,
+      "project_mcp": true,
+      "project_settings": true,
+      "prompt_overrides": true,
+      "scan_config": true,
+      "skills": true
+    },
+    "unread_count": 0
+  }
+}

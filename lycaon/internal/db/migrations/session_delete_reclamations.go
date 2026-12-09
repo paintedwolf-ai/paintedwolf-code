@@ -9,7 +9,9 @@ import (
 //go:embed session_delete_reclamations.sql
 var sessionDeleteReclamationsSQL []byte
 
-func sessionDeleteReclamationsPart() Part {
+// SessionDeleteReclamations decouples source_chat_files from session cascades
+// and adds durable session delete reclamation tracking.
+func SessionDeleteReclamations() Part {
 	return Part{
 		Source:        sessionDeleteReclamationsSQL,
 		RebuildTables: true,

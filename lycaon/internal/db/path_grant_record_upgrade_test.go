@@ -2,13 +2,11 @@ package db
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -68,51 +66,15 @@ func countChatGrantKinds(t *testing.T, conn *sql.DB) map[string]int {
 	return counts
 }
 
-// TestPathGrantRecordUpgradeFromRevision4AndPreviousHead verifies D12 end-to-end:
-// a revision-4 store (v1.0.3-rc1) and both previous revision-5 shapes with rows
-// of every old kind upgrade to the path-grant-record shape, retain revision 5,
-// and enforce the chat_grants CHECK constraint afterwards.
-func TestPathGrantRecordUpgradeFromRevision4AndPreviousHead(t *testing.T) {
-	ctx := t.Context()
-	root := pathgrant.Canonical(t.TempDir())
-
-	t.Run("revision_4_store", func(t *testing.T) {
-		dbPath := copyCorpusStore(t, "1.0.3-rc1")
-		before := seedLegacyChatGrantRows(t, dbPath, root)
-		t.Logf("rev4 before chat_grants kinds: %v", before)
-
-		testutil.FailErr(t, "UpgradeStaged rev4 -> path-grant-record", UpgradeStaged(ctx, dbPath))
-		verifyUpgradedPathGrantStore(t, dbPath)
-	})
-
-	var released []migrations.Baseline
-	testutil.FailErr(t, "decode released baselines", json.Unmarshal(releasedBaselinesJSON, &released))
-	resultPaths := migrations.ToolResultPaths()
-	steps := []migrations.Step{
-		migrations.SourceNamespace(), migrations.PresenceAuthenticators(resultPaths.From), resultPaths,
-		migrations.Revision5(migrations.ComposedRecoveryFormatSource()),
-	}
-	for _, prior := range []struct {
-		name, shape string
-		extend      func(*migrations.Registry, migrations.Baseline) (*migrations.Registry, error)
-	}{
-		{"session_delete_reclamations", "4a11c8aa801cdc94df38e339d9426b292f5ae76a85bb4a0e90df18499810eff6", (*migrations.Registry).WithSessionDeleteReclamations},
-		{"checkpoint_family_scopes", "f3a6d62659eb067bca3fd4034003186c7a98aa610badb8b11e363c6dbb84e795", (*migrations.Registry).WithCheckpointFamilyScopes},
-	} {
-		t.Run(prior.name, func(t *testing.T) {
-			dbPath := copyCorpusStore(t, "1.0.3-rc1")
-			baseReg, err := migrations.New(migrations.ComposedRecoveryFormatSource(), released, steps)
-			testutil.FailErr(t, "build base registry", err)
-			prevReg, err := prior.extend(baseReg, migrations.Baseline{Revision: 5, Shape: prior.shape})
-			testutil.FailErr(t, "build previous shape registry", err)
-			testutil.FailErr(t, "upgrade to previous shape", upgradeExistingUsing(ctx, dbPath, UpgradeHooks{}, true, prevReg))
-
-			before := seedLegacyChatGrantRows(t, dbPath, root)
-			t.Logf("before chat_grants kinds: %v", before)
-			testutil.FailErr(t, "upgrade previous shape to path-grant-record", UpgradeStaged(ctx, dbPath))
-			verifyUpgradedPathGrantStore(t, dbPath)
-		})
-	}
+// A revision-4 store (v1.0.3-rc1) with rows of every old grant kind upgrades
+// to revision 5 with unified path grant records and the chat_grants CHECK
+// constraint enforced.
+func TestPathGrantRecordUpgradeFromRevision4(t *testing.T) {
+	dbPath := copyCorpusStore(t, "1.0.3-rc1")
+	before := seedLegacyChatGrantRows(t, dbPath, pathgrant.Canonical(t.TempDir()))
+	t.Logf("revision 4 chat_grants kinds: %v", before)
+	testutil.FailErr(t, "upgrade revision 4 store", UpgradeStaged(t.Context(), dbPath))
+	verifyUpgradedPathGrantStore(t, dbPath)
 }
 
 func verifyUpgradedPathGrantStore(t *testing.T, dbPath string) {

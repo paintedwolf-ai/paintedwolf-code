@@ -5,36 +5,34 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/db/migrations"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-func TestReleaseCandidateCorpusIdentity(t *testing.T) {
+// The candidate fixture's payloads match its manifest and hold the current
+// schema. internal/db checks that the manifest's identity is current.
+func TestCandidateCorpusPayloads(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
-	version := strings.TrimSpace(contractcheck.ReadRepoFile(t, root, "VERSION"))
-	fixture := filepath.Join(root, "lycaon", "testdata", "upgrade-corpus", version)
+	fixture := filepath.Join(root, "lycaon", "testdata", "upgrade-corpus", "candidate")
 	raw, err := os.ReadFile(filepath.Join(fixture, "MANIFEST.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		// A published current revision has a versioned fixture instead.
+		return
+	}
 	contractcheck.FailErr(t, "read candidate corpus manifest", err)
 	var manifest struct {
-		AppVersion     string              `json:"app_version"`
-		SchemaIdentity migrations.Baseline `json:"schema_identity"`
-		StoreSHA       string              `json:"store_sha256"`
-		BackupSHA      string              `json:"backup_sha256"`
-		SemanticsSHA   string              `json:"semantics_sha256"`
+		StoreSHA     string `json:"store_sha256"`
+		BackupSHA    string `json:"backup_sha256"`
+		SemanticsSHA string `json:"semantics_sha256"`
 	}
 	contractcheck.FailErr(t, "decode candidate corpus manifest", json.Unmarshal(raw, &manifest))
-	current, err := db.CurrentBaseline(t.Context())
-	contractcheck.FailErr(t, "read current schema baseline", err)
-	if manifest.AppVersion != version || manifest.SchemaIdentity != current {
-		t.Fatalf("candidate corpus is stale: version %s, schema %+v; want %s, %+v; refresh the unreleased fixture", manifest.AppVersion, manifest.SchemaIdentity, version, current)
-	}
 	for name, want := range map[string]string{
 		"store.db": manifest.StoreSHA, "backup.zip": manifest.BackupSHA, "SEMANTICS.json": manifest.SemanticsSHA,
 	} {

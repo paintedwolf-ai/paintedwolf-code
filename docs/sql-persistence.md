@@ -47,7 +47,7 @@ The schema is organized around lifetime parentage:
 
 A relationship with its own meaningful lifetime is explicit; a child that is meaningless without its parent gets a foreign key and a deletion policy.
 
-Schema changes, the released baseline, migration steps and the refusal of unknown shapes are owned by [Compatibility](compatibility.md#main-store-durable-db). In short: record the released baseline once, advance the schema version once, register one migration step, no dual reads, and refuse unknown or newer shapes without mutation.
+Schema changes follow the one [schema change rule](compatibility.md#schema-changes); the refusal of unknown shapes is in [Compatibility](compatibility.md#main-store-durable-db). In short: a listed revision advances once with one adjacent step, an unlisted one changes in place with a re-seeded candidate fixture, no dual reads, and unknown or newer shapes are refused without mutation.
 
 ### Marker versus shape
 
