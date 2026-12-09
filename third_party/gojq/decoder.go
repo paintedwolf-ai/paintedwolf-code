@@ -37,7 +37,7 @@ type inputExtent struct {
 func (in *inputExtent) Read(p []byte) (int, error) {
 	n, err := in.r.Read(p)
 	for i := n - 1; i >= 0; i-- {
-		if !isJSONSpace(p[i]) {
+		if !IsWhitespace(p[i]) {
 			in.contentEnd = in.read + int64(i) + 1
 			break
 		}
@@ -48,8 +48,6 @@ func (in *inputExtent) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
-
-func isJSONSpace(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == '\r' }
 
 // truncated reports a syntax error positioned at or past the end of all
 // content in an exhausted input: the value is incomplete, not malformed. The

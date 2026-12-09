@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -155,9 +156,9 @@ func (inv *invocation) recordPin(pin toolcontract.ExecutionRevision) error {
 
 // ordinaryCodes are owner refusals the utilities report on stderr and survive.
 var ordinaryCodes = map[string]string{
-	"DELETE_NOT_FOUND": "No such file or directory", "MOVE_NOT_FOUND": "No such file or directory", "COPY_NOT_FOUND": "No such file or directory",
-	"READ_PATH_NOT_FOUND": "No such file or directory", "DELETE_NOT_EMPTY": "Directory not empty", "DELETE_IS_DIRECTORY": "Is a directory",
-	"MOVE_IS_DIRECTORY": "Is a directory", "COPY_IS_DIRECTORY": "Is a directory", "MKDIR_FILE_EXISTS": "File exists",
+	"DELETE_NOT_FOUND": projectpaths.UtilityMessage(syscall.ENOENT), "MOVE_NOT_FOUND": projectpaths.UtilityMessage(syscall.ENOENT), "COPY_NOT_FOUND": projectpaths.UtilityMessage(syscall.ENOENT),
+	"READ_PATH_NOT_FOUND": projectpaths.UtilityMessage(syscall.ENOENT), "DELETE_NOT_EMPTY": projectpaths.UtilityMessage(syscall.ENOTEMPTY), "DELETE_IS_DIRECTORY": projectpaths.UtilityMessage(syscall.EISDIR),
+	"MOVE_IS_DIRECTORY": projectpaths.UtilityMessage(syscall.EISDIR), "COPY_IS_DIRECTORY": projectpaths.UtilityMessage(syscall.EISDIR), "MKDIR_FILE_EXISTS": projectpaths.UtilityMessage(syscall.EEXIST),
 }
 
 // ordinary classifies an operand failure the utility survives. Authority,
@@ -172,10 +173,10 @@ func ordinary(err error) (string, bool) {
 		return "", false
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return "No such file or directory", true
+		return projectpaths.UtilityMessage(syscall.ENOENT), true
 	}
 	if errors.Is(err, os.ErrExist) {
-		return "File exists", true
+		return projectpaths.UtilityMessage(syscall.EEXIST), true
 	}
 	return "", false
 }

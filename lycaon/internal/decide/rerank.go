@@ -138,7 +138,7 @@ func (r Reranker) Rerank(ctx context.Context, site Site, task string, lexical []
 	scores, engine, err := r.rankWithin(ctx, headForSite(site), policy, task, scored)
 	outcome.Engine = engine
 	if err != nil {
-		outcome.Reason = abstainReason(err)
+		outcome.Reason = AbstainReasonFor(err)
 		if outcome.Reason == AbstainEngineFault {
 			outcome.Fault = err.Error()
 		}
@@ -260,7 +260,9 @@ func unitRelevance(score float64) float64 {
 	return math.Min(math.Max(score/rankScoreCeiling, 0), 1)
 }
 
-func abstainReason(err error) AbstainReason {
+// AbstainReasonFor classifies an engine error. It is the one classification of
+// engine failures; turn loading projects its ranking failures from it.
+func AbstainReasonFor(err error) AbstainReason {
 	switch {
 	case errors.Is(err, ErrDisabled):
 		return AbstainEngineDisabled

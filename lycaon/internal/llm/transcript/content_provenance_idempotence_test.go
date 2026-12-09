@@ -113,12 +113,12 @@ func TestProjectForEveryAudienceCarriesOneTypedNotice(t *testing.T) {
 		return n
 	}
 	for name, input := range inputs {
-		for _, first := range contentAudiences {
+		for first := range audienceToolTextNotices {
 			once := ProjectFor(first, input)
 			if n := countNotices(once); n != 1 {
 				t.Fatalf("%s for %s: %d notices, want 1", name, first, n)
 			}
-			for _, second := range contentAudiences {
+			for second := range audienceToolTextNotices {
 				twice := ProjectFor(second, once)
 				if n := countNotices(twice); n != 1 || len(twice) != len(once) {
 					t.Fatalf("%s for %s then %s: %d notices in %d messages, want 1 in %d", name, first, second, n, len(twice), len(once))
@@ -131,4 +131,19 @@ func TestProjectForEveryAudienceCarriesOneTypedNotice(t *testing.T) {
 			}
 		}
 	}
+}
+
+// An audience the table does not declare is refused rather than given a
+// default notice.
+func TestContentAuthorityNoticeRefusesUndeclaredAudience(t *testing.T) {
+	undeclared := ContentAudience("undeclared")
+	if _, declared := audienceToolTextNotices[undeclared]; declared {
+		t.Fatalf("%q is declared", undeclared)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatalf("%q produced a notice", undeclared)
+		}
+	}()
+	ContentAuthorityNotice(undeclared)
 }

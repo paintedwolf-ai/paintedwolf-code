@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/lycaon/lycaon/internal/linuxbus"
 	"golang.org/x/sys/unix"
 )
 
@@ -96,13 +97,13 @@ func shouldFallbackSession(ctx context.Context, primary provider, err error, por
 	case ReasonNotServed, ReasonUnsupportedOperation, ReasonNoApplicationID:
 		return true
 	case ReasonPermissionDenied:
-		return portalCannotAttribute && callErrorName(err) == dbusAccessDenied
+		return portalCannotAttribute && callErrorName(err) == linuxbus.ErrorAccessDenied
 	case ReasonCanceled, ReasonQueryFailed,
 		ReasonBusUnreachable, ReasonNoDescriptorPassing, ReasonOwnUserOverride, ReasonPlatform:
 		return false
 	case ReasonDisconnected:
 		switch callErrorName(err) {
-		case "org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner":
+		case linuxbus.ErrorServiceUnknown, linuxbus.ErrorNameHasNoOwner:
 			return true
 		}
 		return false

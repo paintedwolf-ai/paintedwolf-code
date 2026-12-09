@@ -26,23 +26,26 @@ const (
 	AudiencePrivate ContentAudience = "private"
 )
 
-// contentAudiences lists every ContentAudience.
-var contentAudiences = []ContentAudience{AudienceUtility, AudiencePublisher, AudiencePrivate}
+// audienceToolTextNotices defines every ContentAudience by the tool-text
+// notice it appends to the authority notice; nil appends none.
+var audienceToolTextNotices = map[ContentAudience]*string{
+	AudienceUtility:   nil,
+	AudiencePublisher: &publisherToolTextNotice,
+	AudiencePrivate:   &privateToolTextNotice,
+}
 
 // ContentAuthorityNotice loads the instruction/data notice for an audience,
 // panicking if unavailable.
 func ContentAuthorityNotice(audience ContentAudience) string {
 	loadContentAuthority()
-	switch audience {
-	case AudiencePublisher:
-		return contentAuthorityNotice + " " + publisherToolTextNotice
-	case AudiencePrivate:
-		return contentAuthorityNotice + " " + privateToolTextNotice
-	case AudienceUtility:
-		return contentAuthorityNotice
-	default:
+	toolText, ok := audienceToolTextNotices[audience]
+	if !ok {
 		panic(fmt.Errorf("unknown content audience %q", audience))
 	}
+	if toolText == nil {
+		return contentAuthorityNotice
+	}
+	return contentAuthorityNotice + " " + *toolText
 }
 
 // CheckpointRejectionNotice frames a human denial even without free-text guidance.

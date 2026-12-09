@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/lycaon/lycaon/internal/linuxbus"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -56,7 +57,7 @@ func serveGnomeSession(t *testing.T, path string) *fixtureGnomeSession {
 // portalAttributionDenied is the D-Bus error the portal returns when it cannot
 // open /proc/<pid>/root for the caller.
 var portalAttributionDenied = dbus.Error{
-	Name: "org.freedesktop.DBus.Error.AccessDenied",
+	Name: linuxbus.ErrorAccessDenied,
 	Body: []any{"Portal operation not allowed: Unable to open /proc/82968/root"},
 }
 
@@ -225,7 +226,7 @@ func TestGnomeSessionFallbackDoesNotBypassPortalRefusalOrCancellation(t *testing
 	t.Run("dbus AccessDenied on check and acquire", func(t *testing.T) {
 		path := fixtureBus(t)
 		gnome := serveGnomeSession(t, path)
-		accessDenied := dbus.NewError("org.freedesktop.DBus.Error.AccessDenied", []any{"policy denied"})
+		accessDenied := dbus.NewError(linuxbus.ErrorAccessDenied, []any{"policy denied"})
 		connect := connectTo(path)
 
 		chainCheck := sessionProviderChain{
@@ -325,7 +326,7 @@ func TestGnomeSessionFallbackHandlesRealDBusAccessDeniedProcRoot(t *testing.T) {
 	connect := connectTo(path)
 
 	procRootAccessDenied := dbus.Error{
-		Name: "org.freedesktop.DBus.Error.AccessDenied",
+		Name: linuxbus.ErrorAccessDenied,
 		Body: []any{"Portal operation not allowed: Unable to open /proc/82569/root"},
 	}
 	layers := sleepLayers{
@@ -361,15 +362,15 @@ func TestGnomeSessionFallbackHandlesRealDBusAccessDeniedProcRoot(t *testing.T) {
 
 	// Only a portal AccessDenied received while the portal cannot attribute
 	// this process falls back; the message text never decides.
-	var pointerDenied error = &dbus.Error{Name: "org.freedesktop.DBus.Error.AccessDenied", Body: []any{"any text"}}
+	var pointerDenied error = &dbus.Error{Name: linuxbus.ErrorAccessDenied, Body: []any{"any text"}}
 	for _, tc := range []struct {
 		err          error
 		accessDenied bool
 	}{
 		{fmt.Errorf("portal inhibit: %w", procRootAccessDenied), true},
 		{fmt.Errorf("portal inhibit: %w", pointerDenied), true},
-		{dbus.Error{Name: "org.freedesktop.DBus.Error.AccessDenied", Body: []any{"Policy denied"}}, true},
-		{dbus.Error{Name: "org.freedesktop.DBus.Error.AuthFailed", Body: []any{"Unable to open /proc/82569/root"}}, false},
+		{dbus.Error{Name: linuxbus.ErrorAccessDenied, Body: []any{"Policy denied"}}, true},
+		{dbus.Error{Name: linuxbus.ErrorAuthFailed, Body: []any{"Unable to open /proc/82569/root"}}, false},
 		{unavailable(ReasonPermissionDenied, "Unable to open /proc/82569/root"), false},
 		{unavailable(ReasonCanceled, "Unable to open /proc/82569/root"), false},
 		{errors.New("Portal operation not allowed: Unable to open /proc/82569/root"), false},

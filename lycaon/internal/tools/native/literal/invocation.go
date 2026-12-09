@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"sync"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -134,14 +135,14 @@ func platformUnavailable(command, capability string) error {
 }
 
 // failureReason is the cause a utility prints for an operand it skips. The
-// constants below are the one definition of the ordinary causes; utilities
-// that word a cause differently switch on them.
+// ordinary causes are the operating system's errno messages; utilities that
+// word a cause differently switch on these values.
 type failureReason string
 
-const (
-	reasonNotFound    failureReason = "No such file or directory"
-	reasonIsDirectory failureReason = "Is a directory"
-	reasonPermission  failureReason = "Permission denied"
+var (
+	reasonNotFound    = failureReason(projectpaths.UtilityMessage(syscall.ENOENT))
+	reasonIsDirectory = failureReason(projectpaths.UtilityMessage(syscall.EISDIR))
+	reasonPermission  = failureReason(projectpaths.UtilityMessage(syscall.EACCES))
 )
 
 // ordinary classifies an input failure the utility reports on stderr and

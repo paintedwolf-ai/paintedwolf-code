@@ -176,9 +176,6 @@ func unavailable(code ProviderReasonCode, format string, args ...any) error {
 	return &unavailableProvider{code: code, err: fmt.Errorf(format, args...)}
 }
 
-// dbusAccessDenied is the D-Bus standard error name for a refused call.
-const dbusAccessDenied = "org.freedesktop.DBus.Error.AccessDenied"
-
 func reasonFor(candidate provider, err error) ProviderReason {
 	code := ReasonQueryFailed
 	var classified *unavailableProvider
@@ -186,11 +183,11 @@ func reasonFor(candidate provider, err error) ProviderReason {
 		code = classified.code
 	}
 	switch callErrorName(err) {
-	case dbusAccessDenied, "org.freedesktop.DBus.Error.AuthFailed", "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired":
+	case linuxbus.ErrorAccessDenied, linuxbus.ErrorAuthFailed, linuxbus.ErrorInteractiveAuthorizationRequired:
 		code = ReasonPermissionDenied
-	case "org.freedesktop.DBus.Error.UnknownMethod", "org.freedesktop.DBus.Error.UnknownInterface", "org.freedesktop.DBus.Error.NotSupported":
+	case linuxbus.ErrorUnknownMethod, linuxbus.ErrorUnknownInterface, linuxbus.ErrorNotSupported:
 		code = ReasonUnsupportedOperation
-	case "org.freedesktop.DBus.Error.Disconnected", "org.freedesktop.DBus.Error.NameHasNoOwner", "org.freedesktop.DBus.Error.ServiceUnknown":
+	case linuxbus.ErrorDisconnected, linuxbus.ErrorNameHasNoOwner, linuxbus.ErrorServiceUnknown:
 		code = ReasonDisconnected
 	}
 	if errors.Is(err, dbus.ErrClosed) || errors.Is(err, net.ErrClosed) {
