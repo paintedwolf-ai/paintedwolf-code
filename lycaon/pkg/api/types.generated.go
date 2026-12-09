@@ -9154,8 +9154,8 @@ type StandingWatchRevisionRequest struct {
 
 // StandingWatchTarget
 type StandingWatchTarget struct {
-	Kind      string `json:"kind"`
-	SessionID string `json:"session_id,omitempty"`
+	Kind      StandingWatchTargetKind `json:"kind"`
+	SessionID string                  `json:"session_id,omitempty"`
 }
 
 // StartWorkflowRunRequest
@@ -10020,7 +10020,7 @@ type WatchCalendarSchedule struct {
 
 // WatchCondition
 type WatchCondition struct {
-	Kind         string                 `json:"kind"`
+	Kind         WatchConditionKind     `json:"kind"`
 	ProcessID    string                 `json:"process_id,omitempty"`
 	Cursor       int64                  `json:"cursor,omitempty"`
 	URL          string                 `json:"url,omitempty"`
@@ -10051,11 +10051,11 @@ type WatchEvent struct {
 
 // WatchGate
 type WatchGate struct {
-	Kind   string `json:"kind"`
-	RootID string `json:"root_id,omitempty"`
-	Path   string `json:"path,omitempty"`
-	Glob   string `json:"glob,omitempty"`
-	Ref    string `json:"ref,omitempty"`
+	Kind   WatchGateKind `json:"kind"`
+	RootID string        `json:"root_id,omitempty"`
+	Path   string        `json:"path,omitempty"`
+	Glob   string        `json:"glob,omitempty"`
+	Ref    string        `json:"ref,omitempty"`
 }
 
 // WatchRun

@@ -6349,6 +6349,12 @@ export interface components {
         /** @enum {string} */
         WakeState: "received" | "queued" | "deferred" | "delivered" | "consumed" | "routed_to_wait" | "held" | "skipped" | "denied" | "dropped" | "superseded";
         /** @enum {string} */
+        WatchConditionKind: "next_worker_done" | "all_workers_idle" | "overlay_promote_pending" | "scan_done" | "process_done" | "http_ready" | "port_ready" | "worker_decision_needed" | "worker_failed" | "process_output" | "file_change" | "git_ref" | "timer";
+        /** @enum {string} */
+        WatchGateKind: "file_change" | "git_ref";
+        /** @enum {string} */
+        StandingWatchTargetKind: "new_chat" | "existing_chat";
+        /** @enum {string} */
         WakeReason: "worker_cycle" | "prompt_active" | "turn_blocked" | "human_approval_awaiting" | "host_obligation_held" | "pending_user_input" | "active_hold" | "workflow_terminal" | "non_actionable" | "batch_closed" | "turn_rearm" | "no_request" | "loop_disabled" | "wrong_session_role" | "escalated" | "policy_denied" | "stale_batch" | "precedence_busy" | "job_terminal" | "budget_exhausted" | "session_closed" | "session_missing" | "no_active_run" | "lookup_failed" | "prompt_interrupted" | "user_stopped" | "rewound" | "turn_settled" | "defect";
         /** @enum {string} */
         TurnOutcomeKind: "completed" | "failed" | "canceled" | "refused";
@@ -11428,8 +11434,7 @@ export interface components {
             times: string[];
         };
         WatchCondition: {
-            /** @enum {string} */
-            kind: "process_done" | "process_output" | "next_worker_done" | "all_workers_idle" | "overlay_promote_pending" | "worker_decision_needed" | "worker_failed" | "scan_done" | "http_ready" | "port_ready" | "timer" | "file_change" | "git_ref";
+            kind: components["schemas"]["WatchConditionKind"];
             process_id?: string;
             /** Format: int64 */
             cursor?: number;
@@ -11449,16 +11454,14 @@ export interface components {
             ref?: string;
         };
         WatchGate: {
-            /** @enum {string} */
-            kind: "git_ref" | "file_change";
+            kind: components["schemas"]["WatchGateKind"];
             root_id?: string;
             path?: string;
             glob?: string;
             ref?: string;
         };
         StandingWatchTarget: {
-            /** @enum {string} */
-            kind: "new_chat" | "existing_chat";
+            kind: components["schemas"]["StandingWatchTargetKind"];
             /** Format: uuid */
             session_id?: string;
         };
@@ -33496,6 +33499,9 @@ export type ReadOutlineResponse = components["schemas"]["ReadOutlineResponse"];
 export type Error = components["schemas"]["Error"];
 export type NoticeCopy = components["schemas"]["NoticeCopy"];
 export type WakeState = components["schemas"]["WakeState"];
+export type WatchConditionKind = components["schemas"]["WatchConditionKind"];
+export type WatchGateKind = components["schemas"]["WatchGateKind"];
+export type StandingWatchTargetKind = components["schemas"]["StandingWatchTargetKind"];
 export type WakeReason = components["schemas"]["WakeReason"];
 export type TurnOutcomeKind = components["schemas"]["TurnOutcomeKind"];
 export type TurnCancellationSource = components["schemas"]["TurnCancellationSource"];
