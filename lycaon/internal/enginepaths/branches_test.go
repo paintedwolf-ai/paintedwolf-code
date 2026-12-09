@@ -13,7 +13,7 @@ func TestIsWorkerBranchPath(t *testing.T) {
 		"/Users/me/.config/paintedwolf-dev/worker-branches/deadbeef/uuid/main.py": true,
 		"/tmp/override/worker-branches/ab12cd34/job-1/foo.go":                     true,
 		settingsoverlay.Rel("blueprints/feature.md"):                              false,
-		"shellsim/builtins.py":                                  false,
+		"shellsim/builtins.py": false,
 		"/Users/me/git/lycaon/internal/worker/promote_ready.go": false,
 		"": false,
 	}

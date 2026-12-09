@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/theme"
 )
 
@@ -131,21 +132,13 @@ func TestNewThemeRunsOutsideCheckout(t *testing.T) {
 		t.Fatalf("new-theme: %v", err)
 	}
 	body, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "read file", err)
 	decl, err := contribution.DecodeTheme(body)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "contribution.DecodeTheme failed", err)
 	got, err := decl.Compiled()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "decl.Compiled failed", err)
 	stock, err := compileStockTheme("charcoal")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "compileStockTheme failed", err)
 	if got.Appearance != stock.Appearance {
 		t.Errorf("appearance = %s, want %s", got.Appearance, stock.Appearance)
 	}
