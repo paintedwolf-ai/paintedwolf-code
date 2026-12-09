@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/turnclass"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -18,7 +18,7 @@ func TestTurnClassIsTheSurfaceDeclaration(t *testing.T) {
 		if got != row.TurnClass {
 			t.Fatalf("surface %q turn class %q, declared %q", id, got, row.TurnClass)
 		}
-		if id != surfacecatalog.NoFolderAllowlistID && !modelcall.ValidTurnClass(got) {
+		if id != surfacecatalog.NoFolderAllowlistID && !turnclass.Valid(got) {
 			t.Fatalf("surface %q has undeclared turn class %q", id, got)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/turnclass"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -116,7 +117,7 @@ type CompletionRequest struct {
 	// Think is the call site's reasoning directive.
 	Think ThinkLevel
 	// TurnClass is the declared class of a coordinator surface turn.
-	TurnClass TurnClass `json:"-" yaml:"-"`
+	TurnClass turnclass.Class `json:"-" yaml:"-"`
 	// AgentToolAttempt identifies an executable Agent round projected by the coordinator.
 	AgentToolAttempt bool `json:"-" yaml:"-"`
 	// MaxTokens caps completion output when positive.

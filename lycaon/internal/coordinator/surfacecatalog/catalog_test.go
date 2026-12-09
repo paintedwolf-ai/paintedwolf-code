@@ -6,7 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/config/configtest"
-	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/turnclass"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -127,11 +127,11 @@ func TestCatalogRejectsCommandOperations(t *testing.T) {
 }
 
 func TestCatalogAdmitsExactlyTheDeclaredTurnClasses(t *testing.T) {
-	values := append(modelcall.TurnClasses(), "", "unknown_class")
+	values := append(turnclass.All(), "", "unknown_class")
 	for _, value := range values {
 		configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: "test:\n  mode_ref: test\n  turn_class: \"" + string(value) + "\"\n  floor: [recall]\nno_folder_allowlist:\n  floor: [recall]\n"})
 		catalog, err := Load()
-		if got, want := err == nil, modelcall.ValidTurnClass(value); got != want {
+		if got, want := err == nil, turnclass.Valid(value); got != want {
 			t.Fatalf("turn_class %q: loaded=%v want %v (err %v)", value, got, want, err)
 		}
 		if err == nil {
