@@ -573,6 +573,7 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
     const keys = itemKeys();
     return (index: number) => keys[index] ?? index;
   });
+  let boundScrollElement: HTMLElement | null = null;
   const virtualizer = createElementVirtualizer({
     get count() {
       return opts.items().length;
@@ -593,7 +594,10 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
     // Each adjustment is relative to the current virtual offset.
     scrollToFn: (offset, { adjustments, behavior }, instance) => {
       if (adjustments === undefined) {
-        opts.revealOffset(offset, behavior === "smooth");
+        const attaching = instance.scrollElement !== boundScrollElement;
+        boundScrollElement = instance.scrollElement;
+        // A core clamp retry has no requested behavior. The scrollport already owns that correction.
+        if (attaching || behavior !== undefined) opts.revealOffset(offset, behavior === "smooth");
         return;
       }
       if (measurementDepth > 0) {
@@ -862,6 +866,7 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
   const setOptions = virtualizer.setOptions;
   let measuredBasis = untrack(() => opts.estimateBasis?.());
   virtualizer.setOptions = (next) => {
+    if (!next.getScrollElement()) boundScrollElement = null;
     synchronizeScrollOffset();
     const anchor = readingAnchor(virtualizer);
     const countBefore = virtualizer.options.count;
