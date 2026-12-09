@@ -2,17 +2,18 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createRoot, flush } from "solid-js";
 import { valueOf } from "../../store/load-state.ts";
 import { createChatGitBinding } from "./chat-git-binding.ts";
-import { gitStatusRefreshPending } from "../../chat/actions/git-status-reads.ts";
+import { gitStatusRefreshPending, refreshGitRepos } from "../../chat/actions/git-status-reads.ts";
 import { maybeRefreshGitAfterBoard } from "../../chat/actions/board-actions.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { registerOpenFilesSurfaceSink } from "../../platform/navigation/open-files-surface.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import type { BoardView, GitMutationResult, GitRepoEntry, GitReposView, GitStatusSummary, Project } from "../../api/types.ts";
-import { clearRepoWorktreePick, pickRepoWorktree } from "../git/git-worktree-inspection.ts";
+import { clearRepoWorktreePick, pickRepoWorktree, repoWorktreeChoice } from "../git/git-worktree-inspection.ts";
 import { createWorktreeChoiceScope, loadWorktreeInventory, resetWorktreeInventoryForTests, worktreeInventoryView } from "../git/worktree-inventory.ts";
 import { WORKTREE_INVENTORY_SHAPES, catalogDefault, catalogSession } from "../../test/worktree-catalog.ts";
 import type { createProjectsStore } from "../../store/projects-store.ts";
+import type { LycaonClient } from "../../api/client.ts";
 
 const REPO_ID = "repo-1";
 const repo: GitRepoEntry = {
@@ -473,6 +474,65 @@ describe("chat Git binding", () => {
       }
       scope.dispose();
       setLycaonClientForTest(null);
+    }
+  });
+
+  const interruptions = [
+    { name: "a board event", run: (appStore: ReturnType<typeof createAppStore>) => appStore.actions.setBoard(undefined) },
+    { name: "another repository's pick", run: (appStore: ReturnType<typeof createAppStore>) =>
+      appStore.actions.setGitWorktreeTarget(project.id, "chat-a", "repo-other", "wt-other") },
+    { name: "a repository set load", run: (appStore: ReturnType<typeof createAppStore>, client: LycaonClient) =>
+      void refreshGitRepos(appStore, client, project.id, "chat-a") },
+  ] as const;
+
+  it("shows the picked worktree's status whatever lands while its read is in flight", async () => {
+    for (const shape of WORKTREE_INVENTORY_SHAPES) {
+      const shapeRepo = shape.repos[0];
+      const v = shapeRepo?.views["chat-a"];
+      if (!shapeRepo || !v) continue;
+      const repoId = shapeRepo.repoId;
+      for (const entry of v.worktrees.filter((e) => e.available && e.worktree_id !== catalogDefault(v))) {
+        // Each host answer is held until the test releases it, so an interruption lands between any two answers.
+        for (const interruption of interruptions) {
+          for (let landsAfter = 0; landsAfter < 2; landsAfter += 1) {
+            resetWorktreeInventoryForTests();
+            const held: Array<() => void> = [];
+            const hold = <T>(answer: () => T) => new Promise<T>((resolve) => { held.push(() => resolve(answer())); });
+            const client = stubClient({
+              getGitStatus: vi.fn((_p: string, rid: string, _s?: string, wt?: string) =>
+                hold(() => summaryOf({ repo_id: rid, worktree_id: wt }))),
+              listGitChanges: vi.fn((_p: string, rid: string) =>
+                hold(() => ({ repo_id: rid, revision: 1, refreshing: false, files: [] }))),
+              listGitRepos: vi.fn(async () => repoSet({ repo_id: repoId })),
+            });
+            setLycaonClientForTest(client);
+            const appStore = createAppStore();
+            appStore.actions.setGitRepos([{ ...repo, repo_id: repoId }], repoId);
+            appStore.actions.setCurrentSession(catalogSession("chat-a", project.id));
+            const scope = createWorktreeChoiceScope({ appStore, client: () => null, activeProjectId: () => null, loadRepos: async () => [] });
+            await loadWorktreeInventory({ listGitWorktrees: async () => v }, project.id, "chat-a", repoId);
+            flush();
+            bindingFor(client, appStore, vi.fn());
+            await drain();
+
+            pickRepoWorktree(appStore, project.id, "chat-a", repoId, entry.worktree_id);
+            await drain();
+            for (let answers = 0; held.length > 0 && answers < 20; answers += 1) {
+              if (answers === landsAfter) interruption.run(appStore, client);
+              held.shift()?.();
+              await drain();
+            }
+
+            const label = `${shape.name}, ${entry.worktree_id}, ${interruption.name} after ${landsAfter} answers`;
+            expect(held, label).toHaveLength(0);
+            expect(gitStatusRefreshPending(appStore), label).toBe(false);
+            expect(valueOf(appStore.state.gitStatus)?.worktree_id, label)
+              .toBe(repoWorktreeChoice(appStore, project.id, repoId, "chat-a").shownWorktreeId);
+            scope.dispose();
+            setLycaonClientForTest(null);
+          }
+        }
+      }
     }
   });
 });
