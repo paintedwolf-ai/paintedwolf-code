@@ -528,8 +528,7 @@ components:
           type: string
           format: uuid
         state:
-          type: string
-          enum: [ready, waiting, blocked]
+          $ref: worker-dependency-state.generated.yaml#/components/schemas/WorkerDependencyState
     WorkerTask:
       type: object
       required:

@@ -58,3 +58,26 @@ func TestCommandProgramStateIsEitherActiveOrTerminal(t *testing.T) {
 		t.Fatal("an undeclared program state must belong to no group")
 	}
 }
+
+func TestWorkerOutputStateIsDeclaredForEveryWorkerAndResultStatus(t *testing.T) {
+	statuses := append(AllWorkerStatusValues(), WorkerStatus("undeclared"))
+	results := []string{"", "undeclared"}
+	for _, status := range AllWorkerSummaryStatusValues() {
+		results = append(results, string(status))
+	}
+	for _, status := range statuses {
+		for _, result := range results {
+			task := &WorkerTask{Status: status, Result: &WorkerResult{Status: result}}
+			state := WorkerOutputState(task)
+			if !slices.Contains(AllWorkerDependencyStateValues(), state) {
+				t.Fatalf("status %q, result %q: undeclared output state %q", status, result, state)
+			}
+			if state == WorkerDependencyStateReady && !WorkerSummaryStatus(result).IsSucceeded() {
+				t.Fatalf("status %q, result %q: ready without a succeeded result", status, result)
+			}
+			if !slices.Contains(AllWorkerStatusValues(), status) && state != WorkerDependencyStateBlocked {
+				t.Fatalf("undeclared worker status %q reads as %q", status, state)
+			}
+		}
+	}
+}

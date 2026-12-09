@@ -69,6 +69,10 @@ func DecisionOccurrenceID(jobID string, req api.WorkerDecisionRequest) string {
 	return "worker_decision:" + strings.TrimSpace(jobID) + ":" + hex.EncodeToString(sum[:8])
 }
 
+// decisionStatusOpen is the only decision status a worker watch records: a
+// decision the worker is still waiting on.
+const decisionStatusOpen = "open"
+
 func decisionStatusCursorKey(workerHandle string) string {
 	return "decision_status:" + strings.TrimSpace(workerHandle)
 }
@@ -111,7 +115,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				}
 				occ := DecisionOccurrenceID(dec.JobID, dec.Request)
 				handle := nonEmptyHandle(dec.WorkerHandle, dec.JobID)
-				cursors[decisionStatusCursorKey(handle)] = "open"
+				cursors[decisionStatusCursorKey(handle)] = decisionStatusOpen
 				out = append(out, MatchInput{
 					SourceKind:   "worker_decision_needed",
 					OccurrenceID: occ,
@@ -123,7 +127,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 						"question":        dec.Request.Question,
 						"options":         dec.Request.Options,
 						"blocker_class":   string(dec.Request.BlockerClass),
-						"decision_status": "open",
+						"decision_status": decisionStatusOpen,
 					},
 				})
 				if !req.Repeat {
@@ -135,7 +139,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				continue
 			}
 			for _, w := range snap.SettledWorkers {
-				if w.Status != "failed" || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
+				if api.WorkerStatus(w.Status) != api.WorkerStatusFailed || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
 					continue
 				}
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
@@ -164,7 +168,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				}
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
 				outcome := awaitstore.OutcomeSatisfied
-				if w.Status == "failed" {
+				if api.WorkerStatus(w.Status) == api.WorkerStatusFailed {
 					outcome = awaitstore.OutcomeFailed
 				}
 				out = append(out, MatchInput{
@@ -276,9 +280,9 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 					"worker":          handle,
 					"job_id":          jobID,
 					"question":        req.Question,
-					"decision_status": "open",
+					"decision_status": decisionStatusOpen,
 				},
-			}, map[string]string{decisionStatusCursorKey(handle): "open"}, dec.ExistingReceiptID)
+			}, map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen}, dec.ExistingReceiptID)
 			claimedAny = true
 			continue
 		}
@@ -303,9 +307,9 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 					"question":        req.Question,
 					"options":         req.Options,
 					"blocker_class":   string(req.BlockerClass),
-					"decision_status": "open",
+					"decision_status": decisionStatusOpen,
 				},
-			}, map[string]string{decisionStatusCursorKey(handle): "open"})
+			}, map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen})
 			if rErr != nil {
 				return claimedAny, rErr
 			}
@@ -415,7 +419,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					}
 				}
 			case "worker_failed":
-				if ev.Kind == "terminal" && (awaitstore.Outcome(ev.Outcome) == awaitstore.OutcomeFailed || ev.Status == "failed") &&
+				if ev.Kind == "terminal" && (awaitstore.Outcome(ev.Outcome) == awaitstore.OutcomeFailed || api.WorkerSummaryStatus(ev.Status) == api.WorkerSummaryStatusFailed) &&
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
 					failOcc := occ
 					if failOcc == "" {

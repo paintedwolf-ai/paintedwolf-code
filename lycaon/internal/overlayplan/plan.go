@@ -2,7 +2,6 @@ package overlayplan
 
 import (
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 
@@ -132,8 +131,8 @@ func unfinishedOverlayLeg(task api.WorkerTask) bool {
 		return false
 	}
 	// A result status this build does not declare is held back like unfinished work.
-	status := api.WorkerSummaryStatus(strings.TrimSpace(task.Result.Status))
-	return status.IsUnfinished() || (status != "" && !slices.Contains(api.AllWorkerSummaryStatusValues(), status))
+	status, declared := api.ParseWorkerSummaryStatus(strings.TrimSpace(task.Result.Status))
+	return status.IsUnfinished() || (!declared && strings.TrimSpace(task.Result.Status) != "")
 }
 
 func planPaths(task api.WorkerTask) []string {

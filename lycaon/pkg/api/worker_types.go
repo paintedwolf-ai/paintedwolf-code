@@ -530,25 +530,25 @@ func WorkerOutputReady(task *WorkerTask) bool {
 }
 
 // WorkerOutputState distinguishes work in progress from outcomes requiring intervention.
-func WorkerOutputState(task *WorkerTask) string {
+func WorkerOutputState(task *WorkerTask) WorkerDependencyState {
 	if WorkerOutputReady(task) {
-		return "ready"
+		return WorkerDependencyStateReady
 	}
 	if task == nil || !slices.Contains(AllWorkerStatusValues(), task.Status) {
-		return "blocked"
+		return WorkerDependencyStateBlocked
 	}
 	if task.Status.IsTerminal() && task.Status != WorkerStatusComplete {
-		return "blocked"
+		return WorkerDependencyStateBlocked
 	}
 	if task.Status == WorkerStatusComplete {
 		if task.Result == nil || !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
-			return "blocked"
+			return WorkerDependencyStateBlocked
 		}
 		if task.MergeStatus == WorkerMergeStatusRejected || task.MergeStatus == WorkerMergeStatusAborted || task.MergeStatus == WorkerMergeStatusOrphaned {
-			return "blocked"
+			return WorkerDependencyStateBlocked
 		}
 	}
-	return "waiting"
+	return WorkerDependencyStateWaiting
 }
 
 // WorkerTaskLegStatus is the host-graded leg outcome, or the lifecycle state while unfinished.
