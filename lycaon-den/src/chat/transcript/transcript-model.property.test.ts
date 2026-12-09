@@ -172,17 +172,21 @@ function hostQuery(
   return hostPage(host, Math.max(0, n - limit), n);
 }
 
-/** Consecutive tool rows form one activity span keyed by its first entry. */
+/** Consecutive tool rows form one activity group keyed by its first entry. */
 function groupRows(rows: readonly Message[]): TranscriptItem[] {
   const items: TranscriptItem[] = [];
   let span: string[] = [];
   const flush = () => {
     if (span.length === 0) return;
     items.push({
-      kind: "activity_span",
-      key: span[0]!,
-      label: "activity",
+      kind: "activity_group",
+      key: `activity-group:${span[0]!}`,
+      sectionOrder: ["activities"],
+      approvals: [],
+      folds: [],
+      headline: "activity",
       entries: span.map((key) => ({ kind: "index_warming", key, meta: {} as never })),
+      anchorMessageId: span[0]!,
     });
     span = [];
   };
@@ -201,7 +205,7 @@ function groupRows(rows: readonly Message[]): TranscriptItem[] {
 function locate(items: readonly TranscriptItem[], id: string): { index: number; entry: number } | undefined {
   for (let index = 0; index < items.length; index++) {
     const item = items[index]!;
-    if (item.kind === "activity_span") {
+    if (item.kind === "activity_group") {
       const entry = item.entries.findIndex((e) => activitySpanEntryKey(e) === id);
       if (entry >= 0) return { index, entry };
     } else if (item.key === id) {
@@ -258,8 +262,8 @@ function mountView(store: AppStore): View {
       items,
       scrollElement: () => el,
       resolveLostAnchor: resolve,
-      rowSizeHint: (item) => (item.kind === "activity_span" ? item.entries.length * ENTRY_PX : ROW_PX),
-      contentRevision: (item) => (item.kind === "activity_span" ? String(item.entries.length) : item.kind),
+      rowSizeHint: (item) => (item.kind === "activity_group" ? item.entries.length * ENTRY_PX : ROW_PX),
+      contentRevision: (item) => (item.kind === "activity_group" ? String(item.entries.length) : item.kind),
       unloadedOrds: unloaded,
       revealOffset: (offset) => {
         domOffset = offset;

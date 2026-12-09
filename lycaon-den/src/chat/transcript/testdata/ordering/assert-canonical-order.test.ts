@@ -37,8 +37,8 @@ describe("ordering golden fixture", () => {
 
   it("synthesized/child items derive ord from constituents/backing", () => {
     const byKind = new Map(fixture.canonical_order.map((row) => [row.kind, row]));
-    // activity_span ord = min constituent ord (m4=4, m5=5 → 4).
-    expect(byKind.get("activity_span")?.ord).toBe(4);
+    // activity_group ord = min constituent ord (m4=4, m5=5 → 4).
+    expect(byKind.get("activity_group")?.ord).toBe(4);
     // worker_file_edit ord = the promotion result row (m19=19).
     expect(byKind.get("worker_file_edit")?.ord).toBe(19);
     // inline checkpoint inherits its backing tool row's ord (m10=10).

@@ -106,9 +106,6 @@ export type UseTranscriptProjectionModelOptions = {
 export function useTranscriptProjectionModel(options: UseTranscriptProjectionModelOptions) {
   const projectTranscript = createTranscriptDisplayProjector();
   const transcriptItemsModel = createMemo((): TranscriptItemsModel => {
-    const common = {
-      layout: options.layout(),
-    };
     return measureSync(
       "transcript.rebuild",
       () => {
@@ -120,7 +117,6 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
           transcriptSpans?.map((span) => span.items) ??
           (transcriptItems ? [transcriptItems] : undefined);
         const projected = projectTranscript(messages, spans, {
-          ...common,
           sessionId: options.sessionId() ?? undefined,
           verboseMode: verboseModePref(),
           turnLoads: options.turnLoads(),
@@ -241,13 +237,12 @@ export function useTranscriptProjectionModel(options: UseTranscriptProjectionMod
   const spanIndexByItemKey = () => timedItemsModel().spanIndexByItemKey;
 
   // Each terminal assistant row's reviewable turn, resolved once for the whole transcript.
+  // Turn review belongs to the chat stream; the worker drawer has no walk.
   const reviewTurns = createMemo(
-    () =>
-      reviewTurnsByAssistant(
-        items(),
-        messageById(),
-        options.visibleTurnActive(),
-      ),
+    (): ReadonlyMap<string, string> =>
+      options.layout() === "chat"
+        ? reviewTurnsByAssistant(items(), messageById(), options.visibleTurnActive())
+        : new Map(),
     { equals: sameMapEntries },
   );
 

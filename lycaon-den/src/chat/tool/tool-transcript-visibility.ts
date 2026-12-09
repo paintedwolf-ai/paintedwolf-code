@@ -1,5 +1,4 @@
 import type { Message } from "../../api/types.ts";
-import type { TranscriptLayout } from "../transcript/layout/transcript-layout.ts";
 import { COORDINATOR_INTERNAL_TOOLS, LONG_RUNNING_COORDINATOR_TOOLS } from "./tool-presentation.generated.ts";
 
 export const FORM_PROGRAM_TOOLS: ReadonlySet<string> = new Set([
@@ -52,7 +51,6 @@ export function isCoordinatorInternalTool(toolName: string): boolean {
 
 type ToolPartTranscriptOmitOptions = {
   verboseMode: boolean;
-  layout?: TranscriptLayout;
   shownInFlight?: boolean;
 };
 
@@ -65,10 +63,8 @@ type ToolTranscriptVisibility =
 function toolTranscriptVisibility(
   resultMsg: Message | undefined,
   toolName: string,
-  layout: TranscriptLayout,
   shownInFlight: boolean,
 ): ToolTranscriptVisibility {
-  if (layout === "worker") return "visible";
   if (isCoordinatorInternalTool(toolName)) return "hidden";
   if (shownInFlight || isLifecycleVisibleTool(toolName)) return "visible";
   if (!resultMsg) return "verbose_only";
@@ -84,8 +80,7 @@ export function shouldOmitToolPartFromTranscript(
   toolName: string,
   options: ToolPartTranscriptOmitOptions,
 ): boolean {
-  const layout = options.layout ?? "chat";
-  const visibility = toolTranscriptVisibility(resultMsg, toolName, layout, options.shownInFlight ?? false);
+  const visibility = toolTranscriptVisibility(resultMsg, toolName, options.shownInFlight ?? false);
   if (visibility === "visible") return false;
   if (visibility === "hidden") return true;
   return !options.verboseMode;

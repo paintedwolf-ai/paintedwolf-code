@@ -102,7 +102,7 @@ describe("transcript scale bounds", () => {
 
   it("bounds expanded 300-command 45-file activity groups, preserves proportional ord span, and avoids collapsed estimate misses", () => {
     const heavy = heavyActivityGroupMessages(300, 45);
-    const items = createTranscriptDisplayProjector()(heavy, undefined, { layout: "chat" })[0] ?? [];
+    const items = createTranscriptDisplayProjector()(heavy, undefined, {})[0] ?? [];
     const group = items.find((item) => item.kind === "activity_group");
     expect(group?.kind).toBe("activity_group");
     expect(transcriptRowOrdSpan(group!)).toBeGreaterThanOrEqual(300);

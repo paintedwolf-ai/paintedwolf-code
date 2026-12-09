@@ -81,7 +81,7 @@ function Fixture() {
    <button type="button" onClick={()=>setWidth(400)}>Narrow</button>{" "}<button type="button" onClick={()=>setWidth(640)}>Wide</button>
    <button type="button" onClick={()=>setApprovals(value=>!value)}>Show {approvals() ? "tools" : "approvals"}</button>
    <p>Content requests: <output data-testid="content-request-count">{requests()}</output></p>
-   <Show when={approvals()} fallback={<ActivitySpanCard label="Read files" entries={entries} layout="chat" sessionId="fixture" entryKey="fixture-actions" renderToolEntry={part=><ToolPartCard part={part()} layout="chat" sessionId="fixture" projectId="fixture" client={client} />} />}>
+   <Show when={approvals()} fallback={<ActivitySpanCard label="Read files" entries={entries} sessionId="fixture" entryKey="fixture-actions" renderToolEntry={part=><ToolPartCard part={part()} sessionId="fixture" projectId="fixture" client={client} />} />}>
     <output data-testid="approval-decision-count">{decisions()}</output>
     <ApprovalCard projectId="fixture" sessionId="fixture" checkpoint={{checkpointId:"approval-fixture",sessionId:"fixture",kind:"tool_approval",status:"pending",issuedAt:new Date().toISOString(),
       tool_approval:toolApprovalFixture({subject:{kind:"destination_set",title:"Allow network: 1000 configured endpoints",targets:Array.from({length:1000},(_,index)=>({kind:"destination",label:`host-${index}.example`}))},

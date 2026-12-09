@@ -32,8 +32,8 @@ function toolIds(entries: readonly ActivitySpanEntry[]): string[] {
 }
 
 function projectChat(messages: readonly Message[]) {
-  const raw = messagesToTranscriptItems(messages, { layout: "chat", verboseMode: false });
-  return finalizeTranscriptItems(raw, { layout: "chat", verboseMode: false, messages });
+  const raw = messagesToTranscriptItems(messages, { verboseMode: false });
+  return finalizeTranscriptItems(raw, { verboseMode: false, messages });
 }
 
 describe("ordinary worker rows projection", () => {
@@ -223,7 +223,7 @@ describe("ordinary worker rows projection", () => {
     expect(toolIds(group.entries)).toEqual(["tc-1", "tc-2", "tc-3", "tc-4", "tc-5"]);
   });
 
-  it("projects nested dispatches inside a worker transcript into the ordinary activity span", () => {
+  it("projects nested dispatches inside a worker transcript into the ordinary activity group", () => {
     const messages: Message[] = [
       { ...USER_BASE, id: "w-u1", ord: 1, content: "Do nested work", created_at: "2026-01-01T00:00:01Z" },
       {
@@ -262,14 +262,9 @@ describe("ordinary worker rows projection", () => {
       },
     ];
 
-    const raw = messagesToTranscriptItems(messages, { layout: "worker", verboseMode: false });
-    const projected = finalizeTranscriptItems(raw, { layout: "worker", verboseMode: false, messages });
-    expect(projected.map((item) => item.kind)).toEqual(["user", "activity_span"]);
-    const span = projected[1];
-    expect(span?.kind).toBe("activity_span");
-    if (span?.kind === "activity_span") {
-      expect(toolIds(span.entries)).toEqual(["w-read", "w-task"]);
-    }
+    const projected = projectChat(messages);
+    expect(projected.map((item) => item.kind)).toEqual(["user", "activity_group"]);
+    expect([...toolIds((projected[1] as ActivityGroupItem).entries)].sort()).toEqual(["w-read", "w-task"]);
   });
 
   it("preserves identical projection across live replay and earlier-page prepend", () => {
@@ -347,9 +342,9 @@ describe("ordinary worker rows projection", () => {
     const full = [...earlierPage, ...laterPage];
     const projector = createTranscriptDisplayProjector();
     // Simulate later page loaded first, then earlier page prepended.
-    projector(laterPage, undefined, { layout: "chat", verboseMode: false });
-    const afterPrepend = projector(full, undefined, { layout: "chat", verboseMode: false })[0]!;
-    const freshReplay = createTranscriptDisplayProjector()(full, undefined, { layout: "chat", verboseMode: false })[0]!;
+    projector(laterPage, undefined, { verboseMode: false });
+    const afterPrepend = projector(full, undefined, { verboseMode: false })[0]!;
+    const freshReplay = createTranscriptDisplayProjector()(full, undefined, { verboseMode: false })[0]!;
 
     expect(afterPrepend.map((i) => ({ kind: i.kind, key: i.key }))).toEqual(
       freshReplay.map((i) => ({ kind: i.kind, key: i.key })),

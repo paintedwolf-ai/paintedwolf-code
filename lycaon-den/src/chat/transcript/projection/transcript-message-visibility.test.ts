@@ -238,41 +238,6 @@ describe("transcript-items", () => {
     expect(items).toEqual([]);
   });
 
-  it("worker layout shows git_status tool cards without coordinator placeholder", () => {
-    const items = messagesToTranscriptItems(
-      [
-        {
-          id: "a1",
-          role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-          content: "",
-          tool_calls: [
-            { id: "tc1", name: "find", args: { path: "." } },
-            { id: "tc2", name: "git_status", args: {} },
-          ],
-          created_at: "t",
-        },
-        {
-          id: "tr1",
-          role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
-          content: '{"paths":[]}',
-          tool_result: { content: '{"paths":[]}' },
-          created_at: "t",
-        },
-        {
-          id: "tr2",
-          role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
-          content: "branch main",
-          tool_result: { content: "branch main" },
-          created_at: "t",
-        },
-      ],
-      { layout: "worker" },
-    );
-    expect(items.some((i) => i.kind === "assistant")).toBe(false);
-    const tools = items.filter((i) => i.kind === "tool");
-    expect(tools.map((t) => t.part.tool)).toEqual(["find", "git_status"]);
-  });
-
   it("chat layout shows only visible tools when a turn mixes worker and orientation tools", () => {
     const items = messagesToTranscriptItems([
       {

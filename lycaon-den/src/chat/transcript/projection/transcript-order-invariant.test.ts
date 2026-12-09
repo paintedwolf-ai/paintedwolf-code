@@ -34,13 +34,7 @@ function placedRows(
       ];
       return sortTranscriptItemsByOrd(members, messages, verbose);
     }
-    if (item.kind === "activity_span") {
-      return item.entries.map((entry) =>
-        entry.kind === "tool" ? { ...entry, key: entry.part.id } : entry,
-      );
-    }
     switch (item.kind) {
-      case "file_edit":
       case "pending_user":
       case "time_marker":
       case "unread_marker":

@@ -41,7 +41,7 @@ function dragWorkerToolOutput(worker: WorkerTask): unknown {
     authority: "none", trust_tier: "untrusted", worker_id: worker.id,
     content: "worker output", created_at: "2026-01-01T00:00:01Z",
     tool_result: { content: "worker output", tool: "command", tool_call_id: "worker-command-chat",
-      assistant_message_id: "worker-assistant-chat", ui_visibility: "benign" },
+      assistant_message_id: "worker-assistant-chat" },
   }]);
   const view = render(() => <WorkerTranscript workerId={worker.id} workers={[worker]}
     appStore={appStore} projectDir="/tmp/p" />);
@@ -69,7 +69,7 @@ describe("WorkerTranscript", () => {
       authority: "none", trust_tier: "untrusted", worker_id: "job-output",
       content: "worker output", created_at: "2026-01-01T00:00:01Z",
       tool_result: { content: "worker output", tool: "command", tool_call_id: "worker-command-output",
-        assistant_message_id: "worker-assistant-output", ui_visibility: "benign" },
+        assistant_message_id: "worker-assistant-output" },
     }]);
     const view = render(() => <WorkerTranscript workerId="job-output"
       workers={[{ ...completeWorker("job-output"), child_session_id: "child-output", project_id: "project-output" }]}
@@ -201,10 +201,9 @@ describe("WorkerTranscript", () => {
     const appStore = createAppStore();
     appStore.actions.applyWorkerTranscriptRows("job-1", [
       {
-        id: "a1",
-        role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-        content: "",
-        tool_calls: [{ id: "tc1", name: "read", args: { path: "main.go" } }],
+        id: "u1",
+        role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const,
+        kind: "worker_assignment", content: "Read main.go",
         created_at: "2026-01-01T00:00:00Z",
       },
     ]);
@@ -246,10 +245,9 @@ describe("WorkerTranscript", () => {
       "../../chat/worker/worker-transcript-coalesce.ts"
     );
     queueWorkerTranscriptPatch(appStore, "job-1", {
-      id: "a1",
-      role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-      content: "",
-      tool_calls: [{ id: "tc1", name: "command", args: { command: "echo hi" } }],
+      id: "u1",
+      role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const,
+      kind: "worker_assignment", content: "Say hi",
       created_at: "2026-01-01T00:00:00Z",
     });
 

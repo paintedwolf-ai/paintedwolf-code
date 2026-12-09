@@ -1,7 +1,6 @@
 import type { Message, MessageContentPart, CheckpointDecisionMeta, IndexWarmingMeta, CitationGrounding, NavigationReference, BlueprintMeta, ProgressChange, ProgressStep, TurnLoad } from "../../../api/types.ts";
 import type { PendingSend } from "../../send/pending-sends.ts";
 import type { FileEditFold } from "../../file-edit/file-edit-fold.ts";
-import type { TranscriptLayout } from "../layout/transcript-layout.ts";
 import { type ToolPartView } from "../../tool/tool-part-model.ts";
 import type { TurnLoadRow } from "../../turnload/turn-load-rows.ts";
 
@@ -55,6 +54,8 @@ export type TranscriptItem =
       text: string;
       contentParts?: MessageContentPart[];
       artifactIds?: string[];
+      /** Set when the request came from the coordinator rather than a person. */
+      from?: "coordinator";
     }
   | {
       /** Local presentation, never a host message or turn boundary. */
@@ -69,6 +70,8 @@ export type TranscriptItem =
       text: string;
       grounding?: CitationGrounding;
       navigationRefs?: NavigationReference[];
+      /** A check-in the sender sent while it kept working; it reads as a note. */
+      note?: { needsReply: boolean };
     }
   | {
       kind: "draft";
@@ -118,29 +121,12 @@ export type TranscriptItem =
     }
   | ActivityGroupItem
   | {
-      kind: "activity_span";
-      key: string;
-      /** Weighted, catalog-authored summary of the work in this span. */
-      label: string;
-      entries: ActivitySpanEntry[];
-    }
-  | {
       kind: "worker_file_edit";
       key: string;
       anchorMessageId: string;
       /** Project snapshots from the committed promotion. */
       folds: FileEditFold[];
       ts: string;
-    }
-  | {
-      /** One folded diff per path, anchored at its first write. */
-      kind: "file_edit";
-      key: string;
-      folds: FileEditFold[];
-      /** Changes the turn's calls made past their results' bounds; they have no diff here. */
-      omitted?: number;
-      /** Row id of the first write — the item's immutable ord anchor. */
-      anchorMessageId: string;
     }
   | {
       kind: "blueprint_card";
@@ -208,7 +194,7 @@ export type TranscriptTimeItem =
 
 export type RawTranscriptItem = Exclude<
   TranscriptItem,
-  { kind: "activity_group" | "activity_span" | "file_edit" | "pending_user" } | TranscriptTimeItem
+  { kind: "activity_group" | "pending_user" } | TranscriptTimeItem
 >;
 
 export type DisplayTranscriptItem = Exclude<
@@ -220,8 +206,6 @@ export type TranscriptBuildOptions = {
   sessionId?: string;
   /** Shows benign tool activity when enabled. */
   verboseMode?: boolean;
-  /** Controls tool visibility by transcript surface. */
-  layout?: TranscriptLayout;
   /** Decision-engine receipts keyed by the user message that opened their turn. */
   turnLoads?: Readonly<Record<string, readonly TurnLoad[]>>;
   /** Backing messages for ordinal and call resolution during projection. */

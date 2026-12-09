@@ -91,7 +91,7 @@ function toolCards(
   return items.flatMap((item) =>
     item.kind === "tool" && (!tool || item.part.tool === tool)
       ? [{ kind: "tool" as const, part: item.part }]
-      : item.kind === "activity_span" || item.kind === "activity_group"
+      : item.kind === "activity_group"
       ? item.entries.filter(
           (
             entry,

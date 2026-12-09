@@ -33,7 +33,7 @@ describe("ToolPartCard", () => {
       error: null,
     };
     const { container } = render(() => (
-      <ToolPartCard part={enqueuedTask} layout="chat" />
+      <ToolPartCard part={enqueuedTask} />
     ));
     const card = container.querySelector('[data-testid="action-card"]');
     expect(card).toBeTruthy();
@@ -70,7 +70,7 @@ describe("ToolPartCard", () => {
       error: "Code: TASK_BRIEF_INCOMPLETE",
     };
     const { container } = render(() => (
-      <ToolPartCard part={rejectedTask} layout="chat" />
+      <ToolPartCard part={rejectedTask} />
     ));
     const card = container.querySelector('[data-testid="action-card"]');
     expect(card).toBeTruthy();
@@ -108,7 +108,7 @@ describe("ToolPartCard", () => {
       error: null,
     };
     const { container } = render(() => (
-      <ToolPartCard part={legacyDispatch} layout="chat" />
+      <ToolPartCard part={legacyDispatch} />
     ));
     const card = container.querySelector('[data-testid="action-card"]');
     expect(card).toBeTruthy();
@@ -135,7 +135,7 @@ describe("ToolPartCard", () => {
       args: { task: "What is this repo's purpose…", paths: ["README.md"] },
     };
     const { container } = render(() => (
-      <ToolPartCard part={part} layout="chat" />
+      <ToolPartCard part={part} />
     ));
     const card = container.querySelector('[data-testid="action-card"]');
     expect(card?.getAttribute("data-status")).toBe("running");

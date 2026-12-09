@@ -1,5 +1,4 @@
 import type { Message } from "../../../api/types.ts";
-import { activitySpanToolParts } from "../../tool/activity-span-model.ts";
 import { PROGRAM_ACTIVITY_TOOLS, toolDrawsWhileRunning } from "../../tool/tool-transcript-visibility.ts";
 import type { ToolPartView } from "../../tool/tool-part-model.ts";
 import type { RawTranscriptItem, TranscriptBuildOptions, TranscriptItem } from "./transcript-item-model.ts";
@@ -33,7 +32,7 @@ export function buildTranscriptOrder(
       }
     });
   }
-  const view = { verboseMode: opts.verboseMode ?? false, layout: opts.layout ?? "chat" } as const;
+  const view = { verboseMode: opts.verboseMode ?? false };
   return { ordById, noteIds, drawsWhileRunning: (tool) => toolDrawsWhileRunning(tool, view) };
 }
 
@@ -133,11 +132,8 @@ export function transcriptRowMessageIds(item: TranscriptItem): string[] {
       }
       return [...ids];
     }
-    case "activity_span":
-      return activitySpanToolParts(item.entries).map((part) => part.messageId);
     case "turn_load":
       return [item.row.anchorMessageId];
-    case "file_edit":
     case "worker_file_edit":
     case "time_marker":
     case "unread_marker":

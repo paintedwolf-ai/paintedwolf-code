@@ -117,6 +117,27 @@ func TestValidateStatusRequiresDeclaration(t *testing.T) {
 	}
 }
 
+// Every MessageKind value declares model_history, and no other vocabulary may.
+func TestValidateModelHistoryRequiresDeclaration(t *testing.T) {
+	cases := []struct {
+		name  string
+		def   EnumDef
+		valid bool
+	}{
+		{"declared", EnumDef{Name: "MessageKind", Values: []EnumValue{{ID: "a", ModelHistory: "included"}, {ID: "b", ModelHistory: "excluded"}}}, true},
+		{"missing", EnumDef{Name: "MessageKind", Values: []EnumValue{{ID: "a", ModelHistory: "included"}, {ID: "b"}}}, false},
+		{"unknown value", EnumDef{Name: "MessageKind", Values: []EnumValue{{ID: "a", ModelHistory: "hidden"}}}, false},
+		{"other vocabulary", EnumDef{Name: "FindingKind", Values: []EnumValue{{ID: "a", ModelHistory: "included"}}}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.def.validate(tc.def.Name + ".yaml"); (err == nil) != tc.valid {
+				t.Fatalf("validate() = %v, valid = %t", err, tc.valid)
+			}
+		})
+	}
+}
+
 func TestRenderTSStateMachineProjectsForApplyingClients(t *testing.T) {
 	e := EnumDef{
 		Name: "SessionStatus",

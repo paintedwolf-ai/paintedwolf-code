@@ -95,7 +95,7 @@ function WorkerTranscriptListScope(props: WorkerTranscriptListProps & { disclosu
                 `[data-worker-item-key="${CSS.escape(item.key)}"]`,
               );
               const tool =
-                item.kind === "activity_span"
+                item.kind === "activity_group"
                   ? row?.querySelector<HTMLElement>(".den-activity-span")
                   : row?.querySelector<HTMLElement>(
                       `[data-tool-call-id="${CSS.escape(match.toolCallId)}"]`,
@@ -113,11 +113,7 @@ function WorkerTranscriptListScope(props: WorkerTranscriptListProps & { disclosu
                 data-worker-item-key={item().key}
                 data-seam={props.seamForItem(item().key)}
               >
-                <TranscriptItemRow
-                  {...props}
-                  item={item}
-                  layout="worker"
-                />
+                <TranscriptItemRow {...props} item={item} />
               </div>
             )}
           </VirtualCardList>

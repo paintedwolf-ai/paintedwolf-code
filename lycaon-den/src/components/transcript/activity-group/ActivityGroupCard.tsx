@@ -15,7 +15,7 @@ import { scrollportMotionForViewport } from "../../../platform/scrolling/scrollp
 import type { AppStore } from "../../../store/app-state-model.ts";
 import { CommandActivitySpan } from "../../tool/CommandActivitySpan.tsx";
 import { TranscriptDiffGroup } from "../TranscriptDiffGroup.tsx";
-import { ActivityToolEntry } from "../WorkerTranscriptRows.tsx";
+import { ActivityToolEntry } from "../ActivityToolEntry.tsx";
 import { ActivityGroupApprovals } from "./ActivityGroupApprovals.tsx";
 
 type Props = {
@@ -165,7 +165,6 @@ export function ActivityGroupCard(props: Props) {
                   disclosureKey={transcriptDisclosureKey.activityGroupActivities(props.item.key)}
                   label={props.item.headline}
                   entries={props.item.entries}
-                  layout="chat"
                   sessionId={props.sessionId ?? undefined}
                   entryKey={props.item.key}
                   messages={props.messages}
@@ -175,7 +174,6 @@ export function ActivityGroupCard(props: Props) {
                       part={part()}
                       appStore={props.appStore}
                       messages={props.messages}
-                      layout="chat"
                       sessionId={props.sessionId}
                       projectId={props.projectId}
                       rootRefs={props.rootRefs}
@@ -201,7 +199,6 @@ export function ActivityGroupCard(props: Props) {
                   disclosureKey={transcriptDisclosureKey.activityGroupFiles(props.item.key)}
                   folds={props.item.folds}
                   omitted={props.item.filesOmitted}
-                  layout="chat"
                   sessionId={props.sessionId}
                   projectId={props.projectId}
                   rootRefs={props.rootRefs}

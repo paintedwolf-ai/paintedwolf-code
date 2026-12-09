@@ -84,7 +84,6 @@ function reconcileProse(
 
 type SpanProjection = {
   verboseMode: boolean;
-  layout: string;
   raw: readonly RawTranscriptItem[];
   items: DisplayTranscriptItem[];
 };
@@ -101,7 +100,7 @@ export function createTranscriptDisplayProjector() {
     spans: readonly (readonly RawTranscriptItem[])[] | undefined,
     options: TranscriptBuildOptions = {},
   ): DisplayTranscriptItem[][] => {
-    const buildOpts = { verboseMode: options.verboseMode ?? false, layout: options.layout ?? "chat" } as const;
+    const buildOpts = { verboseMode: options.verboseMode ?? false };
     const freshItems = messagesToTranscriptItems(messages, {
       ...buildOpts,
       sessionId: options.sessionId,
@@ -121,7 +120,7 @@ export function createTranscriptDisplayProjector() {
       raw = sortItemsInOrder(raw, order);
       // Visibility options change rendering without changing rows.
       const prior = previous[index];
-      if (prior && prior.verboseMode === buildOpts.verboseMode && prior.layout === buildOpts.layout &&
+      if (prior && prior.verboseMode === buildOpts.verboseMode &&
         sameWireValue(prior.raw, raw)) return prior;
       const items = retainTranscriptItemIdentity(
         previousByKey,

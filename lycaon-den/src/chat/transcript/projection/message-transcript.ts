@@ -2,7 +2,7 @@ import type { Message } from "../../../api/types.ts";
 
 /** Span bookkeeping row hidden from chat and model history. */
 export function isWorkflowBoundaryMessage(msg: Message): boolean {
-  return msg.kind === "workflow_boundary" || msg.workflow_boundary != null;
+  return msg.kind === "workflow_boundary";
 }
 
 /** Host row hidden from Den chat (internal kicks, ambient boundaries). */

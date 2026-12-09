@@ -96,7 +96,6 @@ const NON_ORDINAL_ROW_KINDS: ReadonlySet<string> = new Set([
   "unread_marker",
   "turn_tail",
   "pending_user",
-  "file_edit",
   "worker_file_edit",
   "checkpoint",
   "turn_load",
@@ -110,7 +109,7 @@ export function transcriptRowOrdSpan(
   const kind = item.kind;
   if (!kind) return 1;
   if (NON_ORDINAL_ROW_KINDS.has(kind)) return 0;
-  if ((kind === "activity_span" || kind === "activity_group") && item.entries) {
+  if (kind === "activity_group" && item.entries) {
     const ids = new Set<string>();
     let workEntries = 0;
     for (const entry of item.entries) {

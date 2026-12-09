@@ -6,13 +6,13 @@ import { searchToolPart } from "../tool/tool-part-find.ts";
 
 /** Comparison readers keep their existing search and reveal contract. */
 export function workerItemHasExternalFind(item: DisplayTranscriptItem): boolean {
-  return item.kind === "file_edit" || item.kind === "worker_file_edit";
+  return item.kind === "worker_file_edit";
 }
 
 export async function searchWorkerItem(item: DisplayTranscriptItem, sessionId: string | undefined, query: string, sensitive: boolean, signal: AbortSignal): Promise<VirtualListMatch[]> {
   if (workerItemHasExternalFind(item)) return [];
   const parts = item.kind === "tool" ? [item.part] :
-    item.kind === "activity_span" ? item.entries.flatMap(entry => entry.kind === "tool" ? [entry.part] : []) : [];
+    item.kind === "activity_group" ? item.entries.flatMap(entry => entry.kind === "tool" ? [entry.part] : []) : [];
   if (parts.length) {
     const found: VirtualListMatch[] = [];
     for (const part of parts) {

@@ -72,12 +72,6 @@ function collectItemKeys(messages: readonly Message[]): Set<string> {
       for (const approval of item.approvals) keys.add(approval.key);
       for (const fold of item.folds) keys.add(fold.key);
     }
-    if (item.kind === "activity_span") {
-      keys.add(activitySpanEnterFadeKey(item.key));
-      for (const entry of item.entries) {
-        if (entry.kind === "tool") keys.add(entry.part.id);
-      }
-    }
   }
   return keys;
 }
@@ -96,7 +90,7 @@ describe("entry fade key invariant", () => {
   });
 
   it("tool transcript rows use stable part.id equal to item.key", () => {
-    const items = messagesToTranscriptItems(toolFixture(), { layout: "chat" });
+    const items = messagesToTranscriptItems(toolFixture(), {});
     const tools = items.filter((item) => item.kind === "tool");
     expect(tools.length).toBeGreaterThan(0);
     for (const item of tools) {

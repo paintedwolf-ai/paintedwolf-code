@@ -49,12 +49,16 @@ function item(
       return { kind, key, text: key };
     case "assistant":
       return { kind, key, text: key };
-    case "activity_span":
+    case "activity_group":
       return {
         kind,
         key,
-        label: key,
+        sectionOrder: ["activities"],
+        approvals: [],
+        folds: [],
+        headline: key,
         entries: [],
+        anchorMessageId: key,
       };
     case "worker_file_edit":
       return {
@@ -112,7 +116,6 @@ function mockScrollEl(height: number): HTMLElement {
 describe("transcriptRowEstimatedHeight", () => {
   it("seeds per-kind estimate priors", () => {
     expect(transcriptRowEstimatedHeight({ kind: "worker_file_edit" })).toBe(120);
-    expect(transcriptRowEstimatedHeight({ kind: "activity_span" })).toBe(64);
     expect(transcriptRowEstimatedHeight({ kind: "tool" })).toBe(72);
     expect(transcriptRowEstimatedHeight({ kind: "assistant" })).toBe(72);
     expect(transcriptRowEstimatedHeight({ kind: "user" })).toBe(72);
@@ -524,7 +527,7 @@ describe("createTranscriptVirtualizer", () => {
     const scrollEl = mockScrollEl(300);
     const scrollTo = vi.fn();
     scrollEl.scrollTo = scrollTo;
-    const items = [item("assistant", "a1"), item("activity_span", "tools")];
+    const items = [item("assistant", "a1"), item("activity_group", "tools")];
     createRoot((dispose) => {
       disposers.push(dispose);
       const virtualizer = createTestTranscriptVirtualizer({
@@ -565,7 +568,7 @@ describe("createTranscriptVirtualizer", () => {
 
   it("uses persisted size hints for its first reload placement", () => {
     const scrollEl = mockScrollEl(300);
-    const items = [item("activity_span", "visuals"), item("assistant", "summary")];
+    const items = [item("activity_group", "visuals"), item("assistant", "summary")];
     createRoot((dispose) => {
       disposers.push(dispose);
       const virtualizer = createTestTranscriptVirtualizer({
@@ -728,7 +731,7 @@ describe("createTranscriptVirtualizer", () => {
 
   it("measures an animating row at its live height", () => {
     const scrollEl = mockScrollEl(300);
-    const items = [item("activity_span", "tools")];
+    const items = [item("activity_group", "tools")];
     createRoot((dispose) => {
       disposers.push(dispose);
       const virtualizer = createTestTranscriptVirtualizer({

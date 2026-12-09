@@ -13,8 +13,6 @@ import {
 import type { ActivityGroupItem, TranscriptItem } from "./transcript-item-model.ts";
 
 export type TranscriptSpanState = {
-  entryToSpanKey: ReadonlyMap<string, string>;
-  spanEntries: ReadonlyMap<string, readonly string[]>;
   memberToGroupKey: ReadonlyMap<string, string>;
   groupEntries: ReadonlyMap<string, readonly string[]>;
   groupFoldPaths: ReadonlyMap<string, readonly string[]>;
@@ -22,8 +20,6 @@ export type TranscriptSpanState = {
 };
 
 export const EMPTY_TRANSCRIPT_SPAN_STATE: TranscriptSpanState = {
-  entryToSpanKey: new Map(),
-  spanEntries: new Map(),
   memberToGroupKey: new Map(),
   groupEntries: new Map(),
   groupFoldPaths: new Map(),
@@ -48,7 +44,7 @@ export function transcriptItemToolCallIds(item: TranscriptItem): string | undefi
     }
     return ids.size > 0 ? [...ids].join(" ") : undefined;
   }
-  if (item.kind === "file_edit" || item.kind === "worker_file_edit") {
+  if (item.kind === "worker_file_edit") {
     return [...new Set(item.folds.flatMap((fold) =>
       fold.steps.flatMap((step) => step.toolCallId ? [step.toolCallId] : []),
     ))].join(" ") || undefined;
@@ -62,15 +58,12 @@ export function transcriptItemContainsMessage(item: TranscriptItem, messageId: s
   if (!id || item.kind === "pending_user") return false;
   if (item.key === id) return true;
   if (item.kind === "activity_group") return activityGroupContainsMessage(item, id);
-  if (item.kind === "file_edit" || item.kind === "worker_file_edit") {
+  if (item.kind === "worker_file_edit") {
     return item.anchorMessageId === id || item.folds.some((fold) =>
       fold.steps.some((step) => step.messageId === id),
     );
   }
   if (item.kind === "tool") return item.part.messageId === id;
-  if (item.kind === "activity_span") {
-    return activitySpanToolParts(item.entries).some((part) => part.messageId === id);
-  }
   return false;
 }
 
@@ -80,34 +73,17 @@ type ReconcileGroupRename = (
   foldPaths: readonly string[],
 ) => void;
 
-/** Carries open state when activity spans or groups grow, shrink, or merge across page changes. */
-export function reconcileRegroupedActivitySpans(
+/** Carries open state when activity groups grow, shrink, or merge across page changes. */
+function reconcileRegroupedActivityGroups(
   items: readonly TranscriptItem[],
   previous: TranscriptSpanState,
-  renameSpan: (fromItemKey: string, toItemKey: string) => void,
-  renameGroup?: ReconcileGroupRename,
+  renameGroup: ReconcileGroupRename,
 ): TranscriptSpanState {
-  const entryToSpanKey = new Map<string, string>();
-  const spanEntries = new Map<string, readonly string[]>();
   const memberToGroupKey = new Map<string, string>();
   const groupEntries = new Map<string, readonly string[]>();
   const groupFoldPaths = new Map<string, readonly string[]>();
   const firstRowKey = items.find((i) => i.kind !== "time_marker" && i.kind !== "unread_marker")?.key;
   for (const item of items) {
-    if (item.kind === "activity_span") {
-      const keys = item.entries.map(activitySpanEntryKey);
-      spanEntries.set(item.key, keys);
-      const transferred = new Set<string>();
-      for (const entryKey of keys) {
-        entryToSpanKey.set(entryKey, item.key);
-        const prevSpanKey = previous.entryToSpanKey.get(entryKey);
-        if (prevSpanKey && prevSpanKey !== item.key && !transferred.has(prevSpanKey)) {
-          transferred.add(prevSpanKey);
-          renameSpan(prevSpanKey, item.key);
-        }
-      }
-      continue;
-    }
     if (item.kind === "activity_group") {
       const entries = item.entries.map(activitySpanEntryKey);
       const members = activityGroupMembers(item);
@@ -119,51 +95,19 @@ export function reconcileRegroupedActivitySpans(
         const prevGroupKey = previous.memberToGroupKey.get(member);
         if (prevGroupKey && prevGroupKey !== item.key && !transferred.has(prevGroupKey)) {
           transferred.add(prevGroupKey);
-          renameGroup?.(prevGroupKey, item.key, previous.groupFoldPaths.get(prevGroupKey) ?? []);
-          renameSpan(prevGroupKey, item.key);
+          renameGroup(prevGroupKey, item.key, previous.groupFoldPaths.get(prevGroupKey) ?? []);
         }
       }
     }
   }
-  return { entryToSpanKey, spanEntries, memberToGroupKey, groupEntries, groupFoldPaths, firstRowKey };
-}
-
-function measureActivitySpanEntryOffsetPx(
-  root: ParentNode | null | undefined,
-  entryKey: string,
-  relativeToFirstEntry: boolean,
-  includeRowSeam = false,
-): number | undefined {
-  if (!root) return undefined;
-  let targetEl: HTMLElement | null = null;
-  for (const el of root.querySelectorAll<HTMLElement>("[data-activity-entry-key]")) {
-    if (el.dataset.activityEntryKey === entryKey) {
-      targetEl = el;
-      break;
-    }
-  }
-  if (!targetEl) return undefined;
-  const spanEl = targetEl.closest<HTMLElement>(".den-activity-span");
-  if (spanEl instanceof HTMLDetailsElement && !spanEl.open) return 0;
-  const rowEl = targetEl.closest<HTMLElement>("[data-msg-id]");
-  const baseEl = relativeToFirstEntry
-    ? (spanEl ?? root).querySelector<HTMLElement>("[data-activity-entry-key]")
-    : (rowEl ?? spanEl);
-  if (!baseEl || baseEl === targetEl) return undefined;
-  const seamPx = includeRowSeam && relativeToFirstEntry && spanEl && rowEl
-    ? Math.max(0, spanEl.getBoundingClientRect().top - rowEl.getBoundingClientRect().top)
-    : 0;
-  const rectDelta = targetEl.getBoundingClientRect().top - baseEl.getBoundingClientRect().top;
-  if (rectDelta > 0) return rectDelta + seamPx;
-  const offsetDelta = targetEl.offsetTop - (relativeToFirstEntry ? baseEl.offsetTop : 0);
-  return offsetDelta > 0 ? offsetDelta + seamPx : undefined;
+  return { memberToGroupKey, groupEntries, groupFoldPaths, firstRowKey };
 }
 
 /** Finds the row that absorbed or succeeded a vanished anchor key and the offset within it. */
 export function resolveTranscriptItemAnchor(
   items: readonly TranscriptItem[],
   rowKey: string,
-  isSpanOpen: (spanItemKey: string) => boolean,
+  isGroupOpen: (groupKey: string) => boolean,
   entryEstimatePx = ACTIVITY_SPAN_ENTRY_ESTIMATE_PX,
   options?: { previous?: TranscriptSpanState; root?: () => ParentNode | null },
 ): ResolvedTranscriptAnchor | undefined {
@@ -171,22 +115,6 @@ export function resolveTranscriptItemAnchor(
   const needle = wasGroupKey ? rowKey.slice(ACTIVITY_GROUP_KEY_PREFIX.length) : rowKey;
 
   for (const item of items) {
-    if (item.kind === "activity_span") {
-      const index = item.entries.findIndex(
-        (e) => activitySpanEntryKey(e) === rowKey || (e.kind === "tool" && e.part.messageId === rowKey),
-      );
-      if (index < 0) continue;
-      const entryKey = activitySpanEntryKey(item.entries[index]!);
-      const wasSpan = options?.previous ? options.previous.spanEntries.has(rowKey) : true;
-      const wasFirstRow = options?.previous?.firstRowKey === rowKey;
-      const measureOffsetPx = () =>
-        isSpanOpen(item.key) ? measureActivitySpanEntryOffsetPx(options?.root?.(), entryKey, wasSpan, wasFirstRow) : 0;
-      return {
-        rowKey: item.key,
-        offsetPx: isSpanOpen(item.key) ? (measureOffsetPx() ?? index * entryEstimatePx) : 0,
-        measureOffsetPx,
-      };
-    }
     if (item.kind === "activity_group" && item.key !== rowKey) {
       const entryIndex = item.entries.findIndex(
         (e) => activitySpanEntryKey(e) === needle || (e.kind === "tool" && e.part.messageId === needle),
@@ -197,20 +125,12 @@ export function resolveTranscriptItemAnchor(
       const memberKey = entryIndex >= 0 ? activitySpanEntryKey(item.entries[entryIndex]!) : needle;
       const wasFirstRow = options?.previous?.firstRowKey === rowKey;
       const measureOffsetPx = () =>
-        measureActivityGroupMemberOffsetPx(options?.root?.(), item.key, memberKey, isSpanOpen(item.key), wasGroupKey, wasFirstRow);
-      const fallbackOffset = entryIndex >= 0 && isSpanOpen(item.key) ? entryIndex * entryEstimatePx : 0;
+        measureActivityGroupMemberOffsetPx(options?.root?.(), item.key, memberKey, isGroupOpen(item.key), wasGroupKey, wasFirstRow);
+      const fallbackOffset = entryIndex >= 0 && isGroupOpen(item.key) ? entryIndex * entryEstimatePx : 0;
       return { rowKey: item.key, offsetPx: measureOffsetPx() ?? fallbackOffset, measureOffsetPx };
     }
     if (item.key !== rowKey && transcriptItemContainsMessage(item, rowKey)) {
       return { rowKey: item.key, offsetPx: 0 };
-    }
-  }
-
-  const previousEntries = options?.previous?.spanEntries.get(rowKey);
-  if (previousEntries) {
-    for (let removed = 1; removed < previousEntries.length; removed += 1) {
-      const surviving = items.find((item) => item.kind === "activity_span" && item.key === previousEntries[removed]);
-      if (surviving) return { rowKey: surviving.key, offsetPx: isSpanOpen(surviving.key) ? -removed * entryEstimatePx : 0 };
     }
   }
 
@@ -223,13 +143,13 @@ export function resolveTranscriptItemAnchor(
           item.kind === "activity_group" &&
           (item.key === `${ACTIVITY_GROUP_KEY_PREFIX}${candidateMember}` || activityGroupMembers(item).includes(candidateMember)),
       );
-      if (surviving) return { rowKey: surviving.key, offsetPx: isSpanOpen(surviving.key) ? -removed * entryEstimatePx : 0 };
+      if (surviving) return { rowKey: surviving.key, offsetPx: isGroupOpen(surviving.key) ? -removed * entryEstimatePx : 0 };
     }
   }
   return undefined;
 }
 
-/** Tracks activity-span and activity-group regrouping for a transcript item stream. */
+/** Tracks activity-group regrouping for a transcript item stream. */
 export function bindTranscriptSpanAnchors(options: {
   items: () => readonly TranscriptItem[];
   isOpen: (key: TranscriptDisclosureKey) => boolean;
@@ -244,14 +164,9 @@ export function bindTranscriptSpanAnchors(options: {
     syncedItems = current;
     untrack(() => {
       previous = currentState;
-      currentState = reconcileRegroupedActivitySpans(
+      currentState = reconcileRegroupedActivityGroups(
         current,
         currentState,
-        (from, to) => {
-          if (!from.startsWith(ACTIVITY_GROUP_KEY_PREFIX) && !to.startsWith(ACTIVITY_GROUP_KEY_PREFIX)) {
-            options.rename(transcriptDisclosureKey.activitySpan(from), transcriptDisclosureKey.activitySpan(to));
-          }
-        },
         (fromGroup, toGroup, foldPaths) => {
           options.rename(transcriptDisclosureKey.activityGroupApprovals(fromGroup), transcriptDisclosureKey.activityGroupApprovals(toGroup));
           options.rename(transcriptDisclosureKey.activityGroupFiles(fromGroup), transcriptDisclosureKey.activityGroupFiles(toGroup));
@@ -271,9 +186,7 @@ export function bindTranscriptSpanAnchors(options: {
     return resolveTranscriptItemAnchor(
       current,
       rowKey,
-      (key) => key.startsWith(ACTIVITY_GROUP_KEY_PREFIX)
-        ? options.isOpen(transcriptDisclosureKey.activityGroupActivities(key))
-        : options.isOpen(transcriptDisclosureKey.activitySpan(key)),
+      (key) => options.isOpen(transcriptDisclosureKey.activityGroupActivities(key)),
       ACTIVITY_SPAN_ENTRY_ESTIMATE_PX,
       { previous, root: options.root },
     );

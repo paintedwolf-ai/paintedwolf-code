@@ -72,7 +72,7 @@ describe("transcript viewport reveal", () => {
     const scrollToIndex = vi.fn();
     controller.attachVirtualWindow(virtualWindow({
       items: () => [userItem("prompt"), {
-        kind: "file_edit", key: "fold", anchorMessageId: "first-write",
+        kind: "worker_file_edit", key: "fold", anchorMessageId: "first-write", ts: "t",
         folds: [{
           key: "first", path: "a.ts", net: fileEditPreviewFixture({ path: "a.ts", before: "", after: "two" }),
           steps: [{
@@ -280,13 +280,17 @@ describe("transcript stable identity", () => {
     expect(transcriptItemContainsMessage(item, "missing")).toBe(false);
   });
 
-  it("finds a result message inside an activity span", () => {
+  it("finds a result message inside an activity group", () => {
     const child = toolItem("assistant-1:call-9", "call-9", "tool-result-1");
     const group: TranscriptItem = {
-      kind: "activity_span",
-      key: "group-1",
-      label: "terminal",
+      kind: "activity_group",
+      key: "activity-group:group-1",
+      sectionOrder: ["activities"],
+      approvals: [],
+      folds: [],
+      headline: "terminal",
       entries: [{ kind: "tool", part: child.part }],
+      anchorMessageId: "assistant-1",
     };
     expect(transcriptItemContainsMessage(group, "tool-result-1")).toBe(true);
   });

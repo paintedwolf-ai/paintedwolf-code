@@ -29,10 +29,13 @@ type Input struct {
 	// AuthorPersonID is the sender recorded on the admission receipt.
 	AuthorPersonID string `json:"-"`
 	// WorkerJobID binds retry attempts to one semantic worker turn.
-	WorkerJobID  string                   `json:"worker_job_id,omitempty"`
-	Text         string                   `json:"text"`
-	ArtifactIDs  []string                 `json:"artifact_ids,omitempty"`
-	ContentParts []api.MessageContentPart `json:"content_parts,omitempty"`
+	WorkerJobID string `json:"worker_job_id,omitempty"`
+	// WorkerAssignment marks the text as the coordinator's instruction for a
+	// worker round.
+	WorkerAssignment bool                     `json:"worker_assignment,omitempty"`
+	Text             string                   `json:"text"`
+	ArtifactIDs      []string                 `json:"artifact_ids,omitempty"`
+	ContentParts     []api.MessageContentPart `json:"content_parts,omitempty"`
 	// ToolProfile overrides the session tool profile for this turn.
 	ToolProfile string `json:"tool_profile,omitempty"`
 	// WritePinRootID and WritePinGlobs constrain writes under one root.

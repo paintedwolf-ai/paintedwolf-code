@@ -263,7 +263,7 @@
     { "kind": "user", "key": "m1", "ord": 1, "sub": 0 },
     { "kind": "workflow_boundary", "key": "m2", "ord": 2, "sub": 0 },
     { "kind": "assistant", "key": "m3", "ord": 3, "sub": 0 },
-    { "kind": "activity_span", "key": "group:m4:m5", "ord": 4, "sub": 0 },
+    { "kind": "activity_group", "key": "group:m4:m5", "ord": 4, "sub": 0 },
     { "kind": "index_warming", "key": "m6", "ord": 6, "sub": 0 },
     { "kind": "progress_update", "key": "m7", "ord": 7, "sub": 0 },
     { "kind": "progress_complete", "key": "m8", "ord": 8, "sub": 0 },
