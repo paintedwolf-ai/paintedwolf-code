@@ -1529,7 +1529,7 @@ export interface paths {
          *     never rebuild an evicted tree. Pass expected_incarnation to detect a
          *     replaced workspace (409 worker_workspace_replaced). Combining
          *     workspace_key with file_id, worktree_id, or include_deleted, or passing
-         *     the retired worker_id parameter, is rejected with 400 invalid_request.
+         *     the removed worker_id parameter, is rejected with 400 invalid_request.
          *
          *     Pass root_id to pin the read to one attached root. Omitted, every root
          *     is searched primary-first — ambiguous when two roots hold the same
@@ -2643,7 +2643,7 @@ export interface paths {
         };
         /**
          * Get the AI briefing for one exact source presentation
-         * @description current accepts worker_id; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
+         * @description current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
          */
         get: operations["getFileBriefing"];
         put?: never;
@@ -7249,8 +7249,13 @@ export interface components {
             presentation: "current" | "document" | "version";
             /** @enum {string} */
             trigger: "automatic" | "manual";
-            /** Format: uuid */
-            worker_id?: string;
+            /**
+             * Format: uuid
+             * @description A worker's own copy of the project, for the current presentation.
+             */
+            workspace_key?: string;
+            /** @description Expected incarnation token for workspace_key. */
+            expected_incarnation?: string;
             /** Format: uuid */
             document_id?: string;
             document_revision?: number;
@@ -19636,6 +19641,18 @@ export interface components {
         RootId: string;
         /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
         SourceWorktreeIdQuery: string[];
+        /**
+         * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+         *     the session family of session_id. Resolution is strict: the read never
+         *     falls back to the project's copy. The removed worker_id selector is
+         *     refused with 400 invalid_request.
+         */
+        WorkerWorkspaceKeyQuery: string;
+        /**
+         * @description Expected opaque incarnation token for workspace_key. Returns 409
+         *     worker_workspace_replaced if the workspace was replaced.
+         */
+        WorkerExpectedIncarnationQuery: string;
         /** @description Attached root to browse; defaults to the primary root when omitted */
         SourceRootIdQuery: string;
         /** @description Root-relative, slash-separated directory; "." or omitted means the root folder */
@@ -22857,15 +22874,17 @@ export interface operations {
                 /** @description Attached root to pin the read to; omitted searches every root primary-first */
                 root_id?: string;
                 /**
-                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the
-                 *     request's session family. Strict resolution with no project fallback.
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+                 *     the session family of session_id. Resolution is strict: the read never
+                 *     falls back to the project's copy. The removed worker_id selector is
+                 *     refused with 400 invalid_request.
                  */
-                workspace_key?: string;
+                workspace_key?: components["parameters"]["WorkerWorkspaceKeyQuery"];
                 /**
                  * @description Expected opaque incarnation token for workspace_key. Returns 409
                  *     worker_workspace_replaced if the workspace was replaced.
                  */
-                expected_incarnation?: string;
+                expected_incarnation?: components["parameters"]["WorkerExpectedIncarnationQuery"];
                 /** @description Open retained deletion history when the exact root-addressed path is absent. Existing files always take precedence. Requires root_id or file_id; does not search history for other paths. */
                 include_deleted?: boolean;
                 /**
@@ -24607,10 +24626,18 @@ export interface operations {
                 path?: string;
                 /** @description Attached root to pin the read to */
                 root_id?: string;
-                /** @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the session family */
-                workspace_key?: string;
-                /** @description Expected opaque incarnation token for workspace_key */
-                expected_incarnation?: string;
+                /**
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+                 *     the session family of session_id. Resolution is strict: the read never
+                 *     falls back to the project's copy. The removed worker_id selector is
+                 *     refused with 400 invalid_request.
+                 */
+                workspace_key?: components["parameters"]["WorkerWorkspaceKeyQuery"];
+                /**
+                 * @description Expected opaque incarnation token for workspace_key. Returns 409
+                 *     worker_workspace_replaced if the workspace was replaced.
+                 */
+                expected_incarnation?: components["parameters"]["WorkerExpectedIncarnationQuery"];
             };
             header?: never;
             path: {
@@ -26018,7 +26045,20 @@ export interface operations {
                 root_id: string;
                 path: string;
                 presentation: "current" | "document" | "version";
-                worker_id?: string;
+                /** @description Optional session whose bound checkout supplies the project roots */
+                session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /**
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+                 *     the session family of session_id. Resolution is strict: the read never
+                 *     falls back to the project's copy. The removed worker_id selector is
+                 *     refused with 400 invalid_request.
+                 */
+                workspace_key?: components["parameters"]["WorkerWorkspaceKeyQuery"];
+                /**
+                 * @description Expected opaque incarnation token for workspace_key. Returns 409
+                 *     worker_workspace_replaced if the workspace was replaced.
+                 */
+                expected_incarnation?: components["parameters"]["WorkerExpectedIncarnationQuery"];
                 document_id?: string;
                 document_revision?: number;
                 version_id?: string;
@@ -26061,7 +26101,10 @@ export interface operations {
     };
     requestFileBriefing: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional session whose bound checkout supplies the project roots */
+                session_id?: components["parameters"]["SourceSessionIdQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ProjectId"];
