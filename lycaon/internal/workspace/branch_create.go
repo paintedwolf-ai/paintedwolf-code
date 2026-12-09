@@ -120,7 +120,7 @@ func acquireWorkspaceProvisionLock(ctx context.Context, branchRoot string) (func
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("workspace.acquireWorkspaceProvisionLock", 10*time.Millisecond)
+	tick := workcount.StartPoll(ctx, "workspace.acquireWorkspaceProvisionLock", 10*time.Millisecond)
 	defer tick.Stop()
 	for {
 		held, lockErr := filelock.TryExclusive(file)

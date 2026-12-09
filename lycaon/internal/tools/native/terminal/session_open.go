@@ -171,7 +171,7 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		switch in.Observe {
 		case terminalObserveAck:
 		case terminalObserveDelta:
-			delta, err := readTerminal(bg, tctx, OpenToolName, handle, 0, 0, defaultTerminalReadBytes, true)
+			delta, err := readTerminal(ctx, bg, tctx, OpenToolName, handle, 0, 0, defaultTerminalReadBytes, true)
 			if err != nil {
 				return "", err
 			}

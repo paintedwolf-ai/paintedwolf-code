@@ -27,7 +27,10 @@ var (
 
 // Cache shares refresh work and retains the last usable model catalog.
 type Cache struct {
-	now     func() time.Time
+	now func() time.Time
+	// lasting keys name listings, and listing failures, that change only by
+	// an event that invalidates them, so they do not expire.
+	lasting func(key string) bool
 	mu      sync.Mutex
 	entries map[string]discoveryCacheEntry
 	flights map[string]*discoveryFlight
@@ -48,12 +51,15 @@ type discoveryFlight struct {
 	err    error
 }
 
-// NewCache uses the wall clock when now is nil.
-func NewCache(now func() time.Time) *Cache {
+// NewCache uses the wall clock when now is nil; lasting may be nil.
+func NewCache(now func() time.Time, lasting func(key string) bool) *Cache {
 	if now == nil {
 		now = time.Now
 	}
-	return &Cache{now: now, entries: make(map[string]discoveryCacheEntry), flights: make(map[string]*discoveryFlight)}
+	if lasting == nil {
+		lasting = func(string) bool { return false }
+	}
+	return &Cache{now: now, lasting: lasting, entries: make(map[string]discoveryCacheEntry), flights: make(map[string]*discoveryFlight)}
 }
 
 // Snapshot retains the last usable catalog while a failed entry is retried.
@@ -65,7 +71,7 @@ func (c *Cache) Snapshot(key string) (models []modelinfo.Entry, present, valid b
 	if !ok {
 		return nil, false, false, nil
 	}
-	return modelinfo.CloneEntries(entry.models), true, c.validLocked(entry), entry.err
+	return modelinfo.CloneEntries(entry.models), true, c.validLocked(key, entry), entry.err
 }
 
 // Get returns the valid catalog for key, or the error its last fetch recorded.
@@ -77,8 +83,8 @@ func (c *Cache) Get(key string) (models []modelinfo.Entry, valid bool, lastErr e
 	return models, valid, lastErr
 }
 
-func (c *Cache) validLocked(entry discoveryCacheEntry) bool {
-	return entry.err == nil || c.now().Sub(entry.fetched) < ErrorRetryDelay
+func (c *Cache) validLocked(key string, entry discoveryCacheEntry) bool {
+	return c.lasting(key) || entry.err == nil || c.now().Sub(entry.fetched) < ErrorRetryDelay
 }
 
 func (c *Cache) Put(key string, models []modelinfo.Entry, err error) {
@@ -102,7 +108,10 @@ func (c *Cache) Load(ctx context.Context, key string, fetch func(context.Context
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	flight := c.start(ctx, key, fetch)
+	flight, fetching := c.start(ctx, key, fetch)
+	if fetching {
+		workcount.Waited(ctx, workcount.WaitDiscoveryFetch)
+	}
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -114,37 +123,39 @@ func (c *Cache) Load(ctx context.Context, key string, fetch func(context.Context
 // Refresh starts at most one bounded request and returns immediately.
 func (c *Cache) Refresh(ctx context.Context, key string, fetch func(context.Context) ([]modelinfo.Entry, error)) {
 	if ctx.Err() == nil {
-		c.start(ctx, key, fetch)
+		_, _ = c.start(ctx, key, fetch)
 	}
 }
 
-func (c *Cache) start(ctx context.Context, key string, fetch func(context.Context) ([]modelinfo.Entry, error)) *discoveryFlight {
+// start reports whether the returned flight is a fetch still running, which
+// a caller then waits on.
+func (c *Cache) start(ctx context.Context, key string, fetch func(context.Context) ([]modelinfo.Entry, error)) (*discoveryFlight, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return completedDiscovery(nil, context.Canceled)
+		return completedDiscovery(nil, context.Canceled), false
 	}
 	provider, _, _ := strings.Cut(key, "\x00")
-	if entry, ok := c.entries[key]; ok && c.validLocked(entry) {
+	if entry, ok := c.entries[key]; ok && c.validLocked(key, entry) {
 		discoveryCacheHits.Inc(provider)
 		if entry.err != nil {
-			return completedDiscovery(nil, entry.err)
+			return completedDiscovery(nil, entry.err), false
 		}
-		return completedDiscovery(entry.models, nil)
+		return completedDiscovery(entry.models, nil), false
 	}
 	if flight := c.flights[key]; flight != nil {
 		discoveryJoins.Inc(provider)
-		return flight
+		return flight, true
 	}
 	discoveryFetches.Inc(provider)
 	// Discovery has provider-specific network deadlines. The cache owns its
 	// lifetime so a prompt's cancellation cannot strand another caller's refresh.
-	workCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	workCtx, cancel := context.WithCancel(workcount.Detached(context.WithoutCancel(ctx)))
 	flight := &discoveryFlight{done: make(chan struct{}), cancel: cancel}
 	c.flights[key] = flight
 	c.workers.Add(1)
 	go c.fetch(workCtx, key, flight, fetch)
-	return flight
+	return flight, true
 }
 
 func completedDiscovery(models []modelinfo.Entry, err error) *discoveryFlight {

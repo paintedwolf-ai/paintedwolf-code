@@ -40,7 +40,7 @@ type TerminalReadResult struct {
 
 // ReadHandler builds the terminal_read handler.
 func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
-	return func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+	return func(ctx context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
 		in, err := parseTerminalReadArgs(args)
 		if err != nil {
 			return "", err
@@ -50,7 +50,7 @@ func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		}
 		subject, _ := bg.CommandLine(tctx.Identity.SessionID, in.ID)
 		tctx.SetDisplaySubject(subject)
-		payload, err := readTerminal(bg, tctx, ReadToolName, in.ID, in.IdleMS, in.TimeoutMS, in.MaxBytes, false)
+		payload, err := readTerminal(ctx, bg, tctx, ReadToolName, in.ID, in.IdleMS, in.TimeoutMS, in.MaxBytes, false)
 		if err != nil {
 			return "", err
 		}
@@ -59,7 +59,7 @@ func ReadHandler(bg *bgprocess.Registry) tools.ToolHandler {
 	}
 }
 
-func readTerminal(bg *bgprocess.Registry, tctx tools.ToolContext, tool, id string, idleMS, timeoutMS, maxBytes int, waitForOutput bool) (TerminalReadResult, error) {
+func readTerminal(ctx context.Context, bg *bgprocess.Registry, tctx tools.ToolContext, tool, id string, idleMS, timeoutMS, maxBytes int, waitForOutput bool) (TerminalReadResult, error) {
 	opts := bgprocess.PTYReadOpts{MaxBytes: maxBytes, WaitForOutput: waitForOutput}
 	if opts.MaxBytes <= 0 {
 		opts.MaxBytes = defaultTerminalReadBytes
@@ -70,7 +70,7 @@ func readTerminal(bg *bgprocess.Registry, tctx tools.ToolContext, tool, id strin
 	if timeoutMS > 0 {
 		opts.Timeout = time.Duration(timeoutMS) * time.Millisecond
 	}
-	res, err := bg.Terminal.ReadPTY(tctx.Identity.SessionID, id, opts)
+	res, err := bg.Terminal.ReadPTY(ctx, tctx.Identity.SessionID, id, opts)
 	if err != nil {
 		return TerminalReadResult{}, mapTerminalLifecycleReject(err, id)
 	}

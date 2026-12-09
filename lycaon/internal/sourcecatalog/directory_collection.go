@@ -133,6 +133,7 @@ func acquireObservationRoot(ctx context.Context, store *indexStore) (*os.Root, f
 	if err != nil {
 		return nil, nil, err
 	}
+	holds.filesystemCall()
 	current, err := os.Stat(store.root.Path)
 	if err == nil {
 		var held os.FileInfo

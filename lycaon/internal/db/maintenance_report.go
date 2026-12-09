@@ -28,7 +28,7 @@ const (
 const maintenanceRebuildAction = "free pages return when an upgrade or backup restore rebuilds the store"
 
 type maintenanceCounters struct {
-	wakes, drains, drainsDone, turns, busyTicks           int64
+	wakes, drains, drainsDone, turns, deferrals           int64
 	forcedAdmissions                                      int64
 	passes, vacuumPasses, rowRounds, rowsDeleted          int64
 	peakPassPages                                         int64
@@ -53,10 +53,10 @@ func (m *maintenanceState) add(update func(*maintenanceCounters)) {
 	update(&m.counters)
 }
 
-func (m *maintenanceState) noteTurn(ticks int64, forced bool) {
+func (m *maintenanceState) noteTurn(deferrals int64, forced bool) {
 	m.add(func(c *maintenanceCounters) {
 		c.turns++
-		c.busyTicks += ticks - 1
+		c.deferrals += deferrals
 		if forced {
 			c.forcedAdmissions++
 		}
@@ -120,7 +120,7 @@ type MaintenanceProgress struct {
 	WALBytes       int64
 
 	Wakes, Drains, Turns                                  int64
-	BusyTicks, ForcedAdmissions                           int64
+	Deferrals, ForcedAdmissions                           int64
 	Passes, RowRounds, RowsDeleted                        int64
 	VacuumSlices, PagesRequested, PagesReclaimed          int64
 	ReclaimedBytes                                        int64
@@ -162,7 +162,7 @@ func (s *Store) MaintenanceProgress(ctx context.Context, cfg RetentionConfig) (M
 	c := s.maintenanceState.counters
 	s.maintenanceState.mu.Unlock()
 	out.Wakes, out.Drains, out.Turns = c.wakes, c.drains, c.turns
-	out.BusyTicks, out.ForcedAdmissions = c.busyTicks, c.forcedAdmissions
+	out.Deferrals, out.ForcedAdmissions = c.deferrals, c.forcedAdmissions
 	out.Passes, out.RowRounds, out.RowsDeleted = c.passes, c.rowRounds, c.rowsDeleted
 	out.VacuumSlices, out.PagesRequested, out.PagesReclaimed = c.vacuumSlices, c.pagesRequested, c.pagesReclaimed
 	out.ReclaimedBytes = c.pagesReclaimed * out.PageSize
@@ -205,7 +205,7 @@ func (s *Store) logMaintenance(ctx context.Context, cfg RetentionConfig, drained
 		"used_bytes", progress.UsedBytes, "free_bytes", progress.FreeBytes,
 		"database_bytes", progress.DatabaseBytes, "wal_bytes", progress.WALBytes,
 		"wakes", progress.Wakes, "drains", progress.Drains, "turns", progress.Turns,
-		"busy_ticks", progress.BusyTicks, "forced_admissions", progress.ForcedAdmissions,
+		"deferrals", progress.Deferrals, "forced_admissions", progress.ForcedAdmissions,
 		"passes", progress.Passes, "row_rounds", progress.RowRounds, "rows_deleted", progress.RowsDeleted,
 		"vacuum_slices", progress.VacuumSlices, "pages_requested", progress.PagesRequested,
 		"pages_reclaimed", progress.PagesReclaimed, "reclaimed_bytes", progress.ReclaimedBytes,

@@ -47,6 +47,7 @@ func Read() wire.EngineWork {
 			"periodic_peak_instances":      peaks,
 			"periodic_statements_per_wake": statements,
 			"broker_capacity":              backgroundwork.Process().Capacity(),
+			"declared_waits":               workcount.DeclaredWaits(),
 		},
 	}
 }

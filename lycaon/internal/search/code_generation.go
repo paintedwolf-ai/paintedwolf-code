@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/litprefilter"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // codeFile is one regular file the code engine may read.
@@ -81,6 +82,7 @@ func resolveSearchCodeGeneration(ctx context.Context, catalog *sourcecatalog.Cat
 		freshnessEnd = wallEnd
 	}
 	barrierCtx, cancel := context.WithDeadline(ctx, freshnessEnd)
+	workcount.Waited(ctx, workcount.WaitWatcherSettle)
 	settled := repochange.SettleRootStatus(barrierCtx, path, time.Until(freshnessEnd))
 	cancel()
 	if ctx.Err() == nil && (settled != repochange.SettleQuiet || !repochange.Coverage(path).Complete) {

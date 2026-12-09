@@ -97,7 +97,7 @@ func publishIncludedModelFixture(t *testing.T, registry *Registry, provider mode
 		Configured: current.cloneConfigured(), Readiness: current.cloneReadiness(),
 		DefaultID: current.defaultID,
 	}))
-	registry.discovery = discovery.NewCache(nil)
+	registry.discovery = discovery.NewCache(nil, nil)
 	t.Cleanup(func() { _ = registry.discovery.Close(context.Background()) })
 	entry := nativegen.DefaultModelEntry()
 	entry.ContextLength = 16384
