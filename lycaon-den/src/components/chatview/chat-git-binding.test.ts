@@ -483,18 +483,24 @@ describe("chat Git binding", () => {
       appStore.actions.setGitWorktreeTarget(project.id, "chat-a", "repo-other", "wt-other") },
     { name: "a repository set load", run: (appStore: ReturnType<typeof createAppStore>, client: LycaonClient) =>
       void refreshGitRepos(appStore, client, project.id, "chat-a") },
+    { name: "a board pulse for the chat's own checkout", run: (appStore: ReturnType<typeof createAppStore>, client: LycaonClient) => {
+      const repoId = appStore.state.gitActiveRepoId;
+      appStore.actions.setBoard({ git: { available: true, repo_id: repoId, label: "app", branch: "main", dirty: false,
+        staged_count: 0, unstaged_count: 0, others: [], others_truncated: 0 } } as unknown as BoardView);
+      void maybeRefreshGitAfterBoard(appStore, client, "/work/app", [project]);
+    } },
   ] as const;
 
-  it("shows the picked worktree's status whatever lands while its read is in flight", async () => {
+  it("shows only the picked worktree's status whatever lands before, during or after its read", async () => {
     for (const shape of WORKTREE_INVENTORY_SHAPES) {
       const shapeRepo = shape.repos[0];
       const v = shapeRepo?.views["chat-a"];
       if (!shapeRepo || !v) continue;
       const repoId = shapeRepo.repoId;
       for (const entry of v.worktrees.filter((e) => e.available && e.worktree_id !== catalogDefault(v))) {
-        // Each host answer is held until the test releases it, so an interruption lands between any two answers.
+        // Each host answer is held until the test releases it, so an interruption lands between any two answers or after the last.
         for (const interruption of interruptions) {
-          for (let landsAfter = 0; landsAfter < 2; landsAfter += 1) {
+          for (let landsAfter = 0; landsAfter < 3; landsAfter += 1) {
             resetWorktreeInventoryForTests();
             const held: Array<() => void> = [];
             const hold = <T>(answer: () => T) => new Promise<T>((resolve) => { held.push(() => resolve(answer())); });
@@ -515,19 +521,26 @@ describe("chat Git binding", () => {
             bindingFor(client, appStore, vi.fn());
             await drain();
 
+            const published = vi.spyOn(appStore.actions, "setGitStatus");
             pickRepoWorktree(appStore, project.id, "chat-a", repoId, entry.worktree_id);
             await drain();
-            for (let answers = 0; held.length > 0 && answers < 20; answers += 1) {
-              if (answers === landsAfter) interruption.run(appStore, client);
-              held.shift()?.();
+            for (let answers = 0; answers < 20; answers += 1) {
+              if (answers === landsAfter) {
+                interruption.run(appStore, client);
+                await drain();
+              }
+              const answer = held.shift();
+              if (!answer) break;
+              answer();
               await drain();
             }
 
             const label = `${shape.name}, ${entry.worktree_id}, ${interruption.name} after ${landsAfter} answers`;
             expect(held, label).toHaveLength(0);
             expect(gitStatusRefreshPending(appStore), label).toBe(false);
-            expect(valueOf(appStore.state.gitStatus)?.worktree_id, label)
-              .toBe(repoWorktreeChoice(appStore, project.id, repoId, "chat-a").shownWorktreeId);
+            const shown = repoWorktreeChoice(appStore, project.id, repoId, "chat-a").shownWorktreeId;
+            expect(valueOf(appStore.state.gitStatus)?.worktree_id, label).toBe(shown);
+            expect(new Set(published.mock.calls.map(([status]) => status.worktree_id)), label).toEqual(new Set([shown]));
             scope.dispose();
             setLycaonClientForTest(null);
           }
