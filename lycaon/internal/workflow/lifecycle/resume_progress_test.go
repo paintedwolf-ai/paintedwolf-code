@@ -19,7 +19,7 @@ func TestResumeReconcilesTopologyCompletedWhilePaused(t *testing.T) {
 		stages   []string
 		next     string
 	}{
-		{"options", "1.0.0", []string{"fan_out"}, "judge"},
+		{"options", "1.0.1", []string{"fan_out"}, "judge"},
 		{"bugbash", "1.1.0", []string{"hunt_correctness", "hunt_edges", "hunt_races"}, "triage"},
 	} {
 		for _, restart := range []bool{false, true} {

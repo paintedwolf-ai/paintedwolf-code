@@ -48,12 +48,12 @@ func overrideTestManifest(mgr *workflow.RunManager, manifest workflowdef.Manifes
 
 func TestPauseHonorsManifestWorkerControls(t *testing.T) {
 	mgr, _, _, _ := testManagerWithRegistry(t)
-	manifest, err := mgr.Resolver.Overlay.Get("options", "1.0.0")
+	manifest, err := mgr.Resolver.Overlay.Get("options", "1.0.1")
 	testutil.FailErr(t, "Get options manifest", err)
 	manifest.Controls.OnPause = &workflowdef.PauseControls{HoldPending: false, CancelRunning: true}
 	overrideTestManifest(mgr, manifest)
 	ctx := context.Background()
-	run, err := startRun(ctx, mgr, "sess-1", "options", "1.0.0")
+	run, err := startRun(ctx, mgr, "sess-1", "options", "1.0.1")
 	testutil.FailErr(t, "startRun", err)
 	stop := &teardownStopStub{}
 	mgr.Controls.Cleanup.Workers = stop
@@ -96,7 +96,7 @@ func TestExitPersistsAndRecoversTeardown(t *testing.T) {
 
 func TestExitHonorsNoTeardownControls(t *testing.T) {
 	mgr, sessionID, _, _ := testWorkflowManager(t)
-	manifest, err := mgr.Resolver.Overlay.Get("options", "1.0.0")
+	manifest, err := mgr.Resolver.Overlay.Get("options", "1.0.1")
 	testutil.FailErr(t, "Get options manifest", err)
 	manifest.Controls.OnStop = &workflowdef.StopControls{}
 	overrideTestManifest(mgr, manifest)
