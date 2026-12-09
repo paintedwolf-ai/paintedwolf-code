@@ -86,6 +86,9 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 	if e == nil {
 		return &RuleOutcome{Allowed: true}, nil
 	}
+	if eval.Ctx == nil {
+		eval.Ctx = ctx
+	}
 	if eval.SessionPosture == "" {
 		return &RuleOutcome{
 			Allowed: false,

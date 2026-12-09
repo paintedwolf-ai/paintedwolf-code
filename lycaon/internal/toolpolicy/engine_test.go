@@ -3,21 +3,26 @@ package toolpolicy
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolfeedback"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
+	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/rules"
+	"github.com/lycaon/lycaon/internal/rules/rulestest"
+	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -335,5 +340,38 @@ func TestEngineEvaluateInvokeAllowsOverlayRemediationOnFormatInvalid(t *testing.
 
 	if err := eng.EvaluateInvoke(context.Background(), sess, "read", map[string]any{"path": settingsoverlay.Rel(settingsoverlay.FormatFileName)}); !errors.Is(err, settingsoverlay.ErrFormatInvalid) {
 		t.Fatalf("expected ErrFormatInvalid for read, got %v", err)
+	}
+}
+
+type sessionCatalog map[string][]hintregistry.Entry
+
+func (c sessionCatalog) PolicyCode(_ context.Context, sessionID, id string) (policycode.Code, bool) {
+	return registered.In(c[sessionID], id)
+}
+
+// A project rule's code that the session's catalog declares reaches the
+// refusal with its identity; a code nothing declares is the generic rule denial.
+func TestProjectRuleRefusalKeepsTheCodeTheSessionCatalogDeclares(t *testing.T) {
+	const code = "PROJECT_DENY_WRITE"
+	row := hintregistry.Entry{Code: code, Properties: hintregistry.Properties{UIVisibility: api.ToolResultUiVisibilityBenign}}
+	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
+	testutil.FailErr(t, "build conditions registry", err)
+	testutil.FailErr(t, "register rule conditions", rules.RegisterRuleConditions(reg))
+	posture := rulestest.BundledEngine(t, reg)
+	posture.Overlay = rules.NewProjectRulesOverlay(reg, sessionCatalog{"declares": {row}})
+	posture.ProjectSettingsApply = func(context.Context, string) bool { return true }
+	dir := t.TempDir()
+	rulesDir := rules.ProjectRulesDir(dir)
+	testutil.FailErr(t, "create rules directory", os.MkdirAll(rulesDir, 0o755))
+	testutil.FailErr(t, "write project rule", os.WriteFile(filepath.Join(rulesDir, "house.yaml"),
+		[]byte("rules:\n  - when: tool_is_write\n    code: "+code+"\n"), 0o644))
+	eng := NewEngine(EngineDeps{Rules: posture})
+
+	for session, want := range map[string]policycode.Code{"declares": registered.Row(row), "undeclared": policycode.ApprovalRuleDenied} {
+		err := eng.EvaluateInvoke(t.Context(), &api.Session{ID: session, Posture: api.SessionPostureBuild, WorkspacePath: dir}, "write", nil)
+		refusal, ok := guidance.RefusalFromError(err)
+		if !ok || refusal.Code() != want || toolrejection.AsToolReject(err).Code != want {
+			t.Fatalf("session %s: refusal = %v, want code %v", session, err, want)
+		}
 	}
 }

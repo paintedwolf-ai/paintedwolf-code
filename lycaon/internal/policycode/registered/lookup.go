@@ -3,12 +3,19 @@
 package registered
 
 import (
+	"context"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/policycode/internal/codevalue"
 )
+
+// SessionCodes resolves a code identifier against the policy rows of the
+// catalog in effect for a session: device, pack and project rows.
+type SessionCodes interface {
+	PolicyCode(ctx context.Context, sessionID, id string) (policycode.Code, bool)
+}
 
 // Lookup returns the code id names in the device catalog: a row of its policy
 // registry, or a stock catalog code such as an approval outcome or a retired

@@ -16,7 +16,9 @@ func NewEvalContext(sess *api.Session, toolName string, args map[string]any, pha
 	var sessionMode api.SessionMode
 	projectDir := ""
 	projectID := ""
+	sessionID := ""
 	if sess != nil {
+		sessionID = sess.ID
 		mode = sess.Posture
 		sessionMode = sess.Mode
 		projectDir = sess.WorkspacePath
@@ -24,6 +26,7 @@ func NewEvalContext(sess *api.Session, toolName string, args map[string]any, pha
 		projectID = sess.ProjectID
 	}
 	return EvalContext{EvalContext: conditions.EvalContext{
+		SessionID:      sessionID,
 		SessionPosture: mode,
 		SessionMode:    sessionMode,
 		Phase:          phase,
