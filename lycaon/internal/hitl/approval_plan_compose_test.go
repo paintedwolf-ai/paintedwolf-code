@@ -33,7 +33,7 @@ func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRu
 	}
 	action := ProposedAction{
 		Invocation: ActionInvocation{
-			Tool:     target,
+			Tool:     string(target),
 			Args:     map[string]any{"path": path},
 			ActionID: "call",
 		},
