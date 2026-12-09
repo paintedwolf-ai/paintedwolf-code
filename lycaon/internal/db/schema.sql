@@ -1311,8 +1311,9 @@ CREATE TABLE IF NOT EXISTS prompt_submissions (
     input_json TEXT NOT NULL CHECK (input_json = '' OR json_valid(input_json)),
     status TEXT NOT NULL CHECK (
         status IN (
-        -- values:internal/session/store.PromptSubmissionStatus
+        -- codegen:PromptSubmissionStatus:start
         'queued', 'running', 'complete', 'failed', 'interrupted', 'canceled'
+        -- codegen:PromptSubmissionStatus:end
     )
     ),
     claim_token TEXT,
@@ -1350,15 +1351,17 @@ CREATE TABLE IF NOT EXISTS turns (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     origin TEXT NOT NULL CHECK (
         origin IN (
-        -- values:internal/session/store.TurnOrigin
+        -- codegen:TurnOrigin:start
         'user', 'loop_wake', 'worker', 'worker_closeout', 'grounding_retry'
+        -- codegen:TurnOrigin:end
     )
     ),
     input_json TEXT NOT NULL CHECK (input_json = '' OR json_valid(input_json)),
     status TEXT NOT NULL CHECK (
         status IN (
-        -- values:internal/session/store.TurnStatus
+        -- codegen:TurnStatus:start
         'running', 'recovering', 'complete', 'failed', 'interrupted'
+        -- codegen:TurnStatus:end
     )
     ),
     revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
@@ -1407,7 +1410,11 @@ CREATE TABLE IF NOT EXISTS turn_attempts (
     id TEXT PRIMARY KEY,
     turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
     attempt INTEGER NOT NULL CHECK (attempt > 0),
-    status TEXT NOT NULL CHECK (status IN ('running', 'complete', 'failed', 'interrupted')),
+    status TEXT NOT NULL CHECK (status IN (
+        -- codegen:TurnStatus.attempt:start
+        'running', 'complete', 'failed', 'interrupted'
+        -- codegen:TurnStatus.attempt:end
+    )),
     phase TEXT NOT NULL CHECK (
         phase IN (
         -- values:internal/session/store.TurnPhase
@@ -1741,8 +1748,9 @@ CREATE TABLE IF NOT EXISTS invocation_receipts (
         'none', 'owner', 'journal', 'resume', 'abandon'
     )),
     status TEXT NOT NULL CHECK (status IN (
-        -- values:pkg/api.InvocationStatus
+        -- codegen:InvocationStatus:start
         'running', 'completed', 'rejected', 'error', 'interrupted'
+        -- codegen:InvocationStatus:end
     )),
     invoked INTEGER NOT NULL DEFAULT 0 CHECK (invoked IN (0,1)),
     evidence_kind TEXT NOT NULL DEFAULT '',
@@ -2246,8 +2254,9 @@ CREATE TABLE IF NOT EXISTS code_scans (
     lease_expires_at TEXT,
     status TEXT NOT NULL DEFAULT 'pending' CHECK (
         status IN (
-        -- values:pkg/api.CodeScanStatus
+        -- codegen:CodeScanStatus:start
         'pending', 'running', 'complete', 'failed', 'timed_out', 'canceled', 'superseded'
+        -- codegen:CodeScanStatus:end
     )
     ),
     result_json TEXT CHECK (result_json = '' OR json_valid(result_json)),
@@ -2417,8 +2426,9 @@ CREATE TABLE IF NOT EXISTS scan_finding_sets (
     execution_fingerprint TEXT NOT NULL,
     fingerprint_scheme TEXT NOT NULL,
     coverage_status TEXT NOT NULL CHECK (coverage_status IN (
-        -- values:pkg/api.ScanCoverageStatus
+        -- codegen:ScanCoverageStatus:start
         'complete', 'bounded', 'partial', 'unavailable'
+        -- codegen:ScanCoverageStatus:end
     )),
     warnings_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(warnings_json)),
     created_at TEXT NOT NULL
@@ -4787,9 +4797,17 @@ SELECT
              AND series.last_covered_execution_fingerprint != ''
              AND ledger.left_execution != series.last_covered_execution_fingerprint THEN 'unverified'
         WHEN ledger.left_target_kind = 'paths'
-             AND ledger.left_coverage IN ('complete', 'bounded') THEN 'fixed'
+             AND ledger.left_coverage IN (
+                 -- codegen:ScanCoverageStatus.establishes_absence:start
+                 'complete', 'bounded'
+                 -- codegen:ScanCoverageStatus.establishes_absence:end
+             ) THEN 'fixed'
         WHEN ledger.left_coverage = 'complete' THEN 'fixed'
-        WHEN ledger.left_coverage IN ('bounded', 'partial') THEN 'not_observed'
+        WHEN ledger.left_coverage IN (
+                 -- codegen:ScanCoverageStatus.incomplete_observation:start
+                 'bounded', 'partial'
+                 -- codegen:ScanCoverageStatus.incomplete_observation:end
+             ) THEN 'not_observed'
         ELSE 'unverified'
     END AS TEXT) AS ledger_state
 FROM scan_finding_ledger AS ledger

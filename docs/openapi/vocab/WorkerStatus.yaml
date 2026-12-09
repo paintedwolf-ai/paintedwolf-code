@@ -2,14 +2,21 @@ name: WorkerStatus
 go_const_prefix: WorkerStatus
 groups:
   terminal: The worker has settled; nothing more runs for it.
+  unsuccessful: The worker ended without a result, so work waiting on it cannot proceed.
+  unleased: No process holds the worker, so a cancellation settles it at once.
+  executing: The worker has started and not settled, so stopping its workflow asks it to cancel.
 values:
   - id: pending
+    groups: [unleased]
   - id: running
+    groups: [executing]
   - id: waiting
+    groups: [unleased, executing]
   - id: complete
     groups: [terminal]
   - id: failed
-    groups: [terminal]
+    groups: [terminal, unsuccessful]
   - id: canceled
-    groups: [terminal]
+    groups: [terminal, unsuccessful]
   - id: held
+    groups: [unleased]

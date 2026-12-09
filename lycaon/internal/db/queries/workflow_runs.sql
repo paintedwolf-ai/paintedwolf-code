@@ -193,7 +193,11 @@ WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND status NOT IN (
 -- name: RequestRunningWorkflowWorkerCancellation :exec
 UPDATE worker_jobs
 SET cancel_requested_at = COALESCE(cancel_requested_at, sqlc.arg(requested_at))
-WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND status IN ('running', 'waiting');
+WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND status IN (
+    -- codegen:WorkerStatus.executing:start
+    'running', 'waiting'
+    -- codegen:WorkerStatus.executing:end
+);
 
 -- name: InsertWorkflowTeardownOperation :exec
 INSERT INTO workflow_teardown_operations(

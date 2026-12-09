@@ -595,7 +595,11 @@ ORDER BY admission_seq;
 -- name: ListUnsettledUserPromptSubmissionIDs :many
 SELECT id
 FROM prompt_submissions
-WHERE session_id = ? AND status IN ('queued', 'running') AND origin = 'user'
+WHERE session_id = ? AND status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin = 'user'
 ORDER BY admission_seq;
 
 -- The status transition and claim token fence execution and closeout.
@@ -640,7 +644,11 @@ WHERE status = 'running' AND origin = 'user';
 UPDATE prompt_submissions
 SET status = 'interrupted', error = 'host stopped during a host-initiated turn',
     completed_at = ?
-WHERE status IN ('queued', 'running') AND origin != 'user';
+WHERE status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin != 'user';
 
 -- name: ListQueuedUserPromptSubmissionIDs :many
 SELECT id FROM prompt_submissions
