@@ -116,6 +116,39 @@ kind TEXT NOT NULL CHECK (kind IN (
 )),
 ```
 
+Other region forms:
+
+- `-- codegen:<Enum>=<value>` holds one current value, for a comparison with a
+  single value such as `role = 'assistant'`.
+- `-- codegen:<Enum>#<rank>` holds one `WHEN '<value>' THEN <position>` arm per
+  value for the surrounding `CASE`. A rank is declared under `ranks:` with what
+  it orders, and every value gives its position with `rank: {<rank>: <n>}`.
+- `-- codegen:<Predicate>[@<alias>]` holds a predicate from `predicates/`,
+  written over that row alias. A predicate is a conjunction of clauses: a
+  column `in` or `not_in` values of a vocabulary, or a flag or payload column
+  that is `absent`. The generator also emits `Is<Predicate>` over the Go row
+  type, so SQL and Go classify rows by the same definition.
+
+The `sqlschema` invariant `vocabulary-lists-have-declared-sources` refuses a
+schema list of identifier values that is neither a region nor a `values:` list.
+An empty value, which names an unset column, may stand beside a region.
+
+## Storage vocabularies (`go_package`)
+
+A vocabulary that is only stored, never on the wire, sets `go_package:` to the
+repository directory of the package that uses its values. It renders no
+OpenAPI schema, and its Go goes into that package. Such a vocabulary may also:
+
+- set `go_type:` when the package names the Go type differently from the
+  vocabulary;
+- set `go_untyped: true` when the package keeps the values as plain string
+  constants, so the generator emits only the constants;
+- store the empty string as a value with an explicit `go:` name.
+
+A value that a published build wrote but no current build writes is marked
+`retired: true`. It stays in full SQL lists, so stored rows remain valid, and
+is left out of OpenAPI, `All<Enum>Values` and groups.
+
 ## Den label tables (`ts_labels`)
 
 An enum may declare a generated, exhaustive id → label table for Den.
