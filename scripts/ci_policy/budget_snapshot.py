@@ -3,11 +3,9 @@ import hashlib
 import json
 import re
 
-from .budget_review import has_review_shape, validate_review
+from .budget_categories import CATEGORIES, scope, shaped
+from .budget_review import validate_review
 
-CATEGORIES = frozenset({'source_files', 'test_files', 'source_directories', 'test_directories',
-                        'go_struct_fields', 'go_receiver_methods', 'go_receiver_lines', 'ts_local_dependencies',
-                        'package_memory_ordinary', 'package_memory_race'})
 SHA = re.compile(r'[0-9a-f]{40}')
 
 
@@ -73,14 +71,14 @@ def validate(report, sha, tree):
         spans = row.get('spans')
         if not isinstance(spans, list) or len(spans) > 10000:
             raise ValueError('invalid source spans')
-        if row['category'].startswith('go_') and not spans:
+        if scope(row['category']) == 'type' and not spans:
             raise ValueError('missing Go artifact source spans')
         for span in spans:
             if (not isinstance(span, dict) or span.get('file') not in sources
                     or type(span.get('first')) is not int or type(span.get('last')) is not int
                     or not 0 < span['first'] <= span['last']):
                 raise ValueError('invalid source span')
-        if 'shape' in row and (not has_review_shape(row['category']) or not isinstance(row['shape'], str)
+        if 'shape' in row and (not shaped(row['category']) or not isinstance(row['shape'], str)
                                or not re.fullmatch('[0-9a-f]{64}', row['shape'])):
             raise ValueError('invalid artifact structural shape')
         if 'review' in row:

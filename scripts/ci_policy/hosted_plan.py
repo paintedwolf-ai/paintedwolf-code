@@ -5,7 +5,8 @@ import re
 
 from ci_policy.hosted_schedule import order, PRIORITIES
 from ci_policy.timings import row_key
-from ci_policy.native_admission import runs_package_metadata
+from ci_policy.native_admission import admission_runs
+from ci_policy.native_impact import DEPENDENCIES as NATIVE_DEPENDENCIES
 from verification_plan import EVERY_SUITE, catalog, expand
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,19 +32,28 @@ QUEUE_LEAVES = {"lint:full", "arch-lint:changes", "comments:check", "test:fail-m
 CHANGE_GATES = {"den:coverage:changes": [["den:test"]], "den:knip:changes": [],
                 "scripts:coverage:changes": [["test:runner", "--", EVERY_SUITE]]}
 BASED_PROFILES = {"fast", GATE}
-# The setup inputs a lane can need, as the catalog's `provisions` declares them; `engine_free` names
-# targets that run without the runtime engines every other target needs.
-# Change areas a lane declares in `changes`; the change planner selects the lanes of each area it finds.
-AREAS = {"always", "go", "go-code", "den", "den-tests", "scripts", "dependencies", "confinement", "command-language",
-         "command-scale", "shell-native", "updater-native", "decide-native",
-         "documentcore-native", "nativegen-macos"}
+# Change areas the change planner computes from the Go module and Den trees; the plan's `impact` section
+# declares the areas paths select, and native dependencies declare their own.
+COMPUTED_AREAS = {"always", "go", "go-code", "den", "den-tests"}
 # Execution a lane declares in `phases`: admission's check phases, admission's test phases, the Go packages
 # a change affects, or the Go packages whose source it edits. Each belongs to one lane.
 PHASES = {"admission", "admission-tests", "affected-packages", "changed-packages"}
-INPUTS = ("containers", "browser", "managed_browser", "playwright", "userlands", "repository_tools", "nix", "linux_launch",
-          "notices", "analysis_lint", "analysis_vulnerabilities")
+# The setup inputs a lane can need are the catalog's `provisions`, each a matrix field the verification workflow
+# reads; `engine_free` names targets that run without the runtime engines every other target needs, and the
+# two analysis inputs combine into the analysis setup's one choice.
+ENGINE_FREE = "engine_free"
+ANALYSIS = ("analysis_lint", "analysis_vulnerabilities")
 # The check gate's own platform: a lane there repeating a gate stage would run it twice.
 GATE_PLATFORM = "linux"
+
+
+def areas():
+    """Every change area a lane may declare in `changes`; the change planner selects the lanes of each area it finds."""
+    return COMPUTED_AREAS | set(catalog()["impact"]["areas"]) | {value["area"] for value in NATIVE_DEPENDENCIES.values()}
+
+
+def inputs():
+    return [name for name in catalog()["provisions"] if name != ENGINE_FREE]
 
 
 def supplemental(lane):
@@ -65,6 +75,7 @@ def profile_targets(lane, profile):
 
 def lanes():
     values = catalog()["ci"]
+    known_areas = areas()
     taskfile = (ROOT / "Taskfile.yml").read_text()
     targets = set(re.findall(r"^  ([\w:-]+):$", taskfile, re.M))
     for name, lane in values.items():
@@ -82,7 +93,7 @@ def lanes():
             if not lane.get("arguments") or not {"integration", "nightly", "release"}.issubset(lane["profiles"]):
                 raise ValueError(f"CI lane {name} requires explicit scale scope and complete qualification profiles")
         changes = lane.get("changes", [])
-        if (not isinstance(changes, list) or not set(changes) <= AREAS or len(set(changes)) != len(changes)
+        if (not isinstance(changes, list) or not set(changes) <= known_areas or len(set(changes)) != len(changes)
                 or not changes and set(lane["profiles"]) & {"fast", "integration"}):
             raise ValueError(f"CI lane {name} needs the change areas that select it")
         if lane.get("phases", "admission") not in PHASES:
@@ -98,8 +109,13 @@ def lanes():
         admission = lane.get('admission_checks', [])
         if ('admission_checks' in lane and lane.get('phases') != 'admission'
                 or not isinstance(admission, list)
-                or admission not in ([], [['test:confine:linux', '--', 'supervisor']])):
-            raise ValueError(f'CI lane {name} has invalid early native checks')
+                or not all(isinstance(check, dict) and set(check) == {'run', 'inputs'}
+                           and isinstance(check['run'], list) and check['run'] and check['run'][0] in targets
+                           and all(isinstance(item, str) and item for item in check['run'])
+                           and isinstance(check['inputs'], list) and check['inputs']
+                           and all(isinstance(item, str) and item for item in check['inputs'])
+                           for check in admission)):
+            raise ValueError(f'CI lane {name} has invalid early checks: each runs a task when its input globs change')
 
         if lane.get("priority", "normal") not in PRIORITIES:
             raise ValueError(f"CI lane {name} has an invalid scheduling priority")
@@ -138,6 +154,7 @@ def lanes():
         if sum(lane.get("phases") == phase for lane in values.values()) > 1:
             raise ValueError(f"CI phases {phase} belong to one lane")
     validate_provisions(values, targets)
+    validate_areas(values)
     expected = Counter(stage["name"] for stage in expand([GATE]))
     actual = Counter(stage["name"] for lane in values.values() if GATE in lane["profiles"]
                      for stage in expand(lane["targets"]))
@@ -181,9 +198,21 @@ def lanes():
     return values
 
 
-def lanes_of(values, areas):
-    """The lanes a change in any of `areas` selects."""
-    return {name for name, lane in values.items() if set(lane.get("changes", [])) & set(areas)}
+def validate_areas(values):
+    """Every area the plan selects by path is one a lane declares, so no input glob selects nothing; an area
+    reached through lane arguments has a lane that passes Go packages."""
+    named = {area for lane in values.values() for area in lane.get("changes", [])}
+    for name, area in catalog()["impact"]["areas"].items():
+        if name not in named:
+            raise ValueError(f"impact area {name} selects no CI lane")
+        if area.get("lane_arguments") and not any(name in lane.get("changes", []) and lane.get("arguments")
+                                                  for lane in values.values()):
+            raise ValueError(f"impact area {name} is reached through lane arguments no lane declares")
+
+
+def lanes_of(values, selected):
+    """The lanes a change in any of the `selected` areas selects."""
+    return {name for name, lane in values.items() if set(lane.get("changes", [])) & set(selected)}
 
 
 def max_parallel(profile):
@@ -228,8 +257,8 @@ def provisioned(lane, profile=GATE):
         return any(selects_package(pattern, needed) for pattern in packages for needed in provision.get("packages", []))
 
     provisions = catalog()["provisions"]
-    result = {name: name in provisions and needs(provisions[name]) for name in INPUTS}
-    free = provisions.get("engine_free", {"targets": {}})["targets"]
+    result = {name: needs(provisions[name]) for name in inputs()}
+    free = provisions.get(ENGINE_FREE, {"targets": {}})["targets"]
     result["runtime_engines"] = not all(name in free and (not free[name] or set(free[name]) & set(arguments))
                                         for name in names)
     return result
@@ -238,9 +267,10 @@ def provisioned(lane, profile=GATE):
 def validate_provisions(values, targets):
     """Each provision names real targets and packages, and some lane needs it."""
     declared = targets | set(catalog()["groups"]) | set(catalog()["go"]) | set(catalog()["tasks"])
-    unknown = sorted(set(catalog()["provisions"]) - {*INPUTS, "engine_free"})
-    if unknown:
-        raise ValueError(f"no setup input is named {', '.join(unknown)}")
+    workflow = (ROOT / ".github" / "workflows" / "verification.yml").read_text()
+    unread = sorted(name for name in inputs() if name not in ANALYSIS and f"matrix.{name}" not in workflow)
+    if unread:
+        raise ValueError(f"the verification workflow reads no matrix field for provisions {', '.join(unread)}")
     needed = {name: False for name in catalog()["provisions"]}
     for name, provision in catalog()["provisions"].items():
         missing = sorted(set(provision["targets"]) - declared)
@@ -253,9 +283,9 @@ def validate_provisions(values, targets):
             for name, used in provisioned({**lane, "arguments": []}, profile).items():
                 if name in needed:
                     needed[name] = needed[name] or used
-            if "engine_free" in needed:
+            if ENGINE_FREE in needed:
                 # The engine-free declaration serves a lane that runs without the engines.
-                needed["engine_free"] = needed["engine_free"] or not provisioned(lane, profile)["runtime_engines"]
+                needed[ENGINE_FREE] = needed[ENGINE_FREE] or not provisioned(lane, profile)["runtime_engines"]
     unused = sorted(name for name, used in needed.items() if not used)
     if unused:
         raise ValueError(f"no lane runs what these provisions serve: {', '.join(unused)}")
@@ -290,6 +320,12 @@ def matrix(profile, suite="all", scope=None, platform=False, timings=None):
                                       max_parallel(profile))
             count = len(shares)
         needs = provisioned(lane, profile)
+        if lane.get("phases") == "admission":
+            # The early checks a change selects run in this lane, so they need what their targets declare.
+            for run in admission_runs(lane, scope):
+                early = provisioned({"targets": run[:1], "arguments": run[2:] if run[1:2] == ["--"] else run[1:]},
+                                    profile)
+                needs = {name: used or name != "runtime_engines" and early[name] for name, used in needs.items()}
         ci_input_profile = "go-tests" if lane.get("phases") == "admission-tests" else "verification"
         for index in range(1, count + 1):
             result.append({"lane": name, "packages": shares[index - 1],
@@ -298,19 +334,9 @@ def matrix(profile, suite="all", scope=None, platform=False, timings=None):
                            "minutes": lane["minutes"], "step_minutes": lane["minutes"] + 1, "job_minutes": lane["minutes"] + 30,
                            "setup": lane["setup"],
                            "ci_input_profile": ci_input_profile,
-                           "runtime_engines": needs["runtime_engines"],
-                           "notices": needs["notices"],
-                           "containers": needs["containers"],
-                           "browser": needs["browser"],
-                           "managed_browser": needs["managed_browser"],
-                           "playwright": needs["playwright"],
-                           "userlands": needs["userlands"],
-                           "linux_launch": needs["linux_launch"],
-                           "repository_tools": needs["repository_tools"]
-                           or (lane.get("phases") == "admission" and runs_package_metadata(scope)),
-                           "nix": needs["nix"],
+                           **{name: used for name, used in needs.items() if name not in ANALYSIS},
                            "analysis": {(True, True): "all", (True, False): "lint", (False, True): "vulnerabilities",
-                                        (False, False): "none"}[needs["analysis_lint"], needs["analysis_vulnerabilities"]],
+                                        (False, False): "none"}[tuple(needs[name] for name in ANALYSIS)],
                            "runner": lane.get("runner", "ubuntu-24.04")})
     # Only a pull request of prose alone has no lane: the static job verifies it.
     if not result and not prose:

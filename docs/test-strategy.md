@@ -1011,7 +1011,10 @@ Each job's overall timeout adds 30 minutes to its verification budget for setup
 and reporting.
 
 The real Linux supervisor/native-privilege leg runs early in admission for Go
-or CI changes, preserving required credential, effect and revocation assertions.
+or CI changes, preserving required credential, effect and revocation assertions;
+the Linux package metadata lint does the same for packaging changes. Each early
+check is an `admission_checks` entry of the admission lane, with the input globs
+that select it.
 Native Rust compilation and execution occur together in the landing native lane;
 ready admission does not repeat a compile-only copy. Standalone compile-only
 selection remains available for focused local diagnosis.
@@ -1048,7 +1051,11 @@ Lanes are named once, in `scripts/verification-plan.json`. Each declares in
 execution of its own: admission's check phases, admission's test phases, the Go
 packages a change affects, or the Go packages whose source it edits. The planner maps changed paths to
 areas and selects the lanes that declare them, so no script names a lane and a
-rename touches only the plan.
+rename touches only the plan. The plan's `impact` section declares the input
+globs of each area paths select (an area may instead be reached through the Go
+packages its lanes run), the machinery's Go tests, and the tooling a
+qualification controller must share with its source; the plan refuses an area
+no lane declares.
 
 The integration gate uses a conservative change planner. It always compiles
 the host and runs repository contracts and smoke tests. Go changes add integration-enabled reverse import
@@ -1161,8 +1168,7 @@ any measurement. A small change stays one job. The `dependencies` lane runs the
 vulnerability scan and the third-party notices when a dependency graph, the
 vulnerability database or allowlist, the licensing catalog or their scripts
 change, and nightly. `command-scale` runs the scale tests and the allocation- and
-byte-gated benchmarks of the command entry, `toolhost` and `jq` when those
-packages change. `confinement-macos` runs the applied Seatbelt confinement suites on
+byte-gated benchmarks of the packages it names when those packages change. `confinement-macos` runs the applied Seatbelt confinement suites on
 `macos-15` for the same sources as `confinement-arm64`, in the merge queue;
 nightly and dispatched checks run every applied Seatbelt suite in their platform
 job instead. macOS
@@ -1267,8 +1273,10 @@ follow the runner's distribution repositories.
 A lane's setup inputs (container images, the pinned confinement browser, the
 development browser cache, the reference userlands,
 repository tools, Nix, the protected-launch display and native libraries, notices
-tools, analysis tool sets, and whether it needs the runtime engines) are derived
-from what it runs. `provisions` in `scripts/verification-plan.json` names, once, the
+tools, analysis tool sets, Portable Python, the prepared decision engine, coverage
+inputs, the Den comparison base, fuzz findings, and whether it needs the runtime
+engines) are derived from what it runs, and each is a matrix field the
+verification workflow reads. `provisions` in `scripts/verification-plan.json` names, once, the
 targets (and, where a script runs legs, the arguments) and the Go packages that
 need each input; the plan refuses a provision naming a target or package that does
 not exist or that no lane runs, so an input cannot drift from the lane that needs it.

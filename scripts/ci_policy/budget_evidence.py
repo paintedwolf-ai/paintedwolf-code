@@ -5,6 +5,7 @@ import subprocess
 import zipfile
 
 from .github import pages, repository
+from .budget_categories import LANES
 from .budget_snapshot import key, validate
 from . import memory_budgets
 
@@ -27,7 +28,7 @@ def _read_compact_memory(raw, sha, tree):
                     or payload.get('source_sha') != sha or payload.get('source_tree') != tree):
                 continue
             for obs in payload.get('observations', []):
-                if (not isinstance(obs, dict) or obs.get('lane') not in {'ordinary', 'race'}
+                if (not isinstance(obs, dict) or obs.get('lane') not in LANES
                         or not isinstance(obs.get('package'), str)
                         or type(obs.get('peak_bytes')) is not int or obs['peak_bytes'] <= 0
                         or type(obs.get('limit_bytes')) is not int or obs['limit_bytes'] <= 0):
@@ -57,7 +58,7 @@ def _merge_hosted_memory_artifacts(run, tree, all_artifacts, artifacts, repo_roo
             prev = measured.get(obs_key)
             if prev is None or obs['peak_bytes'] > prev['peak_bytes']:
                 measured[obs_key] = obs
-    observed = {(f"package_memory_{lane}", memory_budgets.artifact_id(pkg)) for lane, pkg in measured}
+    observed = {(LANES[lane], memory_budgets.artifact_id(pkg)) for lane, pkg in measured}
     if not measured:
         return observed
     root = repo_root or memory_budgets.ROOT

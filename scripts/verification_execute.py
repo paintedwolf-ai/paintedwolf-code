@@ -548,7 +548,7 @@ class Executor:
         if spec.get("progress"):
             env["PW_TEST_STAGE_PROGRESS"] = str(self.directory / (stage_id + "-progress.log"))
         artifacts = None
-        if first["name"] == "den:harness:test":
+        if spec.get("browser_artifacts"):
             artifacts = str(self.directory / (stage_id + "-browser"))
             env.setdefault("LYCAON_E2E_OUTPUT_DIR", artifacts)
             artifacts = env["LYCAON_E2E_OUTPUT_DIR"]

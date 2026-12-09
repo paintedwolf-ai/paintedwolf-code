@@ -2,7 +2,8 @@
 import json
 import re
 
-from .budget_snapshot import CATEGORIES, key, relative
+from .budget_categories import CATEGORIES
+from .budget_snapshot import key, relative
 
 START = '<!-- paintedwolf-maintainability:v1 -->'
 END = '<!-- /paintedwolf-maintainability -->'

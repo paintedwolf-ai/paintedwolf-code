@@ -2,6 +2,8 @@
 platform, tags, mode, package and name selection, and environment its tests see."""
 
 from dataclasses import dataclass, field
+from functools import cache
+from pathlib import PurePosixPath
 import re
 import shlex
 
@@ -16,8 +18,23 @@ RUNNERS = {"macos": ("darwin", "arm64"), "ubuntu-24.04-arm": ("linux", "arm64"),
            "windows": ("windows", "amd64")}
 # A shell expansion, or an element a list literal computes; regex anchors stay literal.
 DYNAMIC = re.compile(r"\$[{(A-Za-z_]")
-# The bundled-scanner wrapper sets these inside the stage, after the scheduler's environment filter.
-BUNDLED_ENVIRONMENT = {"LYCAON_SCANNER_SUITE_REQUIRED": "1", "LYCAON_ENGINE_ROOT": None}
+# The bundled-scanner wrapper exports its variables inside the stage, after the scheduler's environment filter.
+BUNDLED_WRAPPER = ROOT / "scripts" / "with-bundled-scanners.sh"
+EXPORT = re.compile(r"\s*export\s+([A-Za-z_][A-Za-z0-9_]*)=(.*)")
+
+
+@cache
+def bundled_environment():
+    """What the wrapper exports: each literal value, or None for one it computes."""
+    exports = {}
+    for line in BUNDLED_WRAPPER.read_text().splitlines():
+        match = EXPORT.fullmatch(line)
+        if match:
+            value = match.group(2)
+            exports[match.group(1)] = None if DYNAMIC.search(value) else " ".join(shlex.split(value))
+    if not exports:
+        raise ValueError(f"{BUNDLED_WRAPPER.name} exports nothing")
+    return exports
 
 
 @dataclass
@@ -89,7 +106,7 @@ def stage_runs(label, stage, goos, goarch, environment, module):
     if "-tags" in flags:
         tags.update(flags["-tags"].split(","))
     if stage.get("bundled"):
-        environment = {**environment, **BUNDLED_ENVIRONMENT}
+        environment = {**environment, **bundled_environment()}
     return Run(f"{label}: {stage['name']}", goos, goarch, frozenset(tags),
                "--full" not in options and "-short=false" not in stage["flags"], environment,
                list(stage["packages"]), stage.get("exclude", ""), flags.get("-run"), flags.get("-skip"), module)
@@ -195,7 +212,8 @@ def digest_calls(text, literal=False):
             continue
         cut = next((i for i, w in enumerate(words) if w in {"|", "||", "&&", ";", ")"}), len(words))
         assigned = dict(w.split("=", 1) for w in before if re.fullmatch(r"[A-Z_][A-Z0-9_]*=.*", w))
-        calls.append(interpret(assigned, words[:cut], "with-bundled-scanners.sh" in line))
+        bundled = any(PurePosixPath(word).name == BUNDLED_WRAPPER.name for word in before)
+        calls.append(interpret(assigned, words[:cut], bundled))
     return calls
 
 
@@ -219,7 +237,7 @@ def interpret(assigned, words, bundled):
         index += 1
     environment = {k: (None if DYNAMIC.search(v) else v) for k, v in assigned.items()}
     if bundled:
-        environment.update(BUNDLED_ENVIRONMENT)
+        environment.update(bundled_environment())
     return frozenset(tags), "--full" not in options, environment, packages or (["./..."] if dynamic or not rest else []), run
 
 

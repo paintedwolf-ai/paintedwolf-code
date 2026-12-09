@@ -50,12 +50,18 @@ def commands(script):
     return found
 
 
+# Interpreters a command names to run a script or module, by their exact program names.
+PYTHON = re.compile(r"python(\d+(\.\d+)?)?")
+SHELLS = {"bash", "sh"}
+
+
 def invocation(argv):
     """The program a command runs and its arguments: interpreters and `./task` are looked through."""
     program, rest = argv[0], argv[1:]
-    if program.startswith("python") and rest[:1] == ["-m"]:
+    python = PYTHON.fullmatch(program) is not None
+    if python and rest[:1] == ["-m"]:
         return (rest[1], rest[2:]) if len(rest) > 1 else (program, rest)
-    if program.startswith(("python", "bash", "sh")) or program in {"./task", "task"}:
+    if python or program in SHELLS or program in {"./task", "task"}:
         rest = [token for token in rest if token != "--"]
         return (rest[0], rest[1:]) if rest else (program, rest)
     return program, rest

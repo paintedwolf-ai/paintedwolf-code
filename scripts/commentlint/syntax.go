@@ -41,7 +41,7 @@ func parseComments(engine syntaxParser, language string, src []byte) (comments [
 			return
 		}
 		kind := node.Type(engine.language)
-		if text, ok := commentText(language, kind, node, src); ok {
+		if text, ok := commentText(language, node, src); ok {
 			start := node.StartPoint()
 			comments = append(comments, comment{
 				Language: language,
@@ -60,14 +60,23 @@ func parseComments(engine syntaxParser, language string, src []byte) (comments [
 	return comments, false, nil
 }
 
-func commentText(language, kind string, node *gotreesitter.Node, src []byte) (string, bool) {
-	if strings.Contains(strings.ToLower(kind), "comment") {
+// commentText reads a comment node: a named extra, which is how grammars
+// declare comments, or for a markup grammar a node delimited by its declared
+// comment block.
+func commentText(language string, node *gotreesitter.Node, src []byte) (string, bool) {
+	if node.IsExtra() && node.IsNamed() {
 		return node.Text(src), true
 	}
-	if language != "html" && language != "markdown" && language != "xml" {
+	syntax := lexicalSyntaxFor(language)
+	if !syntax.markup {
 		return "", false
 	}
 	text := node.Text(src)
 	trimmed := strings.TrimSpace(text)
-	return text, strings.HasPrefix(trimmed, "<!--") && strings.HasSuffix(trimmed, "-->")
+	for _, block := range syntax.blocks {
+		if strings.HasPrefix(trimmed, block.start) && strings.HasSuffix(trimmed, block.end) {
+			return text, true
+		}
+	}
+	return "", false
 }

@@ -887,7 +887,8 @@ through the shared `repository-tools` setup for both targets before going offlin
 `./task decide:test -- --compile-only` compile all normal test targets without
 executing them. They use the same resources and pinned features as the complete
 test targets; a compile-only pass does not establish runtime verification.
-No other native selection flags are accepted.
+No other native selection flags are accepted: the catalog's
+`passthrough_arguments` section lists the only argument lists such a target takes.
 
 `./task test:runner -- -k terminal -k test_cancel_execution` selects unittest
 cases by their fully qualified test names. Repeated `-k <nonempty pattern>`

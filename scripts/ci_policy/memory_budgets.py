@@ -6,6 +6,8 @@ import re
 
 from change_report import Finding
 from ci_policy import budget_snapshot, resources
+from ci_policy.budget_categories import LANES
+from verification_plan import catalog
 
 ROOT = Path(__file__).resolve().parents[2]
 WARNING_PERCENT = 80
@@ -43,8 +45,10 @@ def _ordinary_budget(policy, package):
     return rss_mib * MIB if type(rss_mib) is int and rss_mib >= 64 else None
 
 
-def _lane_for(stage, names, package, limit_bytes, policy):
-    if "race" in stage.lower() or any(isinstance(n, str) and "race" in n.lower() for n in names):
+def _lane_for(stage, package, limit_bytes, policy, recipes):
+    """A stage's declared Go recipe says whether it runs the race detector; outside the catalog, a limit above
+    the package's ordinary budget can only be the race one."""
+    if "--race" in recipes.get(stage, {}).get("options", []):
         return "race"
     ordinary = _ordinary_budget(policy, package)
     return "race" if ordinary is not None and limit_bytes > ordinary else "ordinary"
@@ -56,10 +60,9 @@ def artifact_id(package):
     return package
 
 
-def collect_receipt_observations(record, label, latest, policy):
+def collect_receipt_observations(record, label, latest, policy, recipes):
     """Merge memory observations from one validated passing receipt into `latest`."""
     stamp = (float(record.get("finished_at") or record.get("started_at") or 0), str(label))
-    names = record.get("names") if isinstance(record.get("names"), list) else []
     for evidence in record.get("evidence", []):
         stage = str(evidence.get("stage") or "")
         for package, result in evidence.get("results", {}).items():
@@ -69,7 +72,7 @@ def collect_receipt_observations(record, label, latest, policy):
             limit = memory.get("limit_bytes")
             if type(limit) is not int or limit <= 0:
                 continue
-            lane = _lane_for(stage, names, package, limit, policy)
+            lane = _lane_for(stage, package, limit, policy, recipes)
             obs_key = (lane, package)
             previous = latest.get(obs_key)
             if previous is None or stamp >= previous[0]:
@@ -102,6 +105,7 @@ def latest_observations(artifact_dir, tree_sha):
     if not verification_dir.is_dir():
         return {}, {}
     policy = load_policy()
+    recipes = catalog()["go"]
     latest = {}
     for batch_dir in sorted(p for p in verification_dir.iterdir() if p.is_dir()):
         if not _batch_matches_tree(batch_dir, tree_sha):
@@ -115,7 +119,7 @@ def latest_observations(artifact_dir, tree_sha):
                 continue
             if record.get("status") != "passed" or record.get("source_tree") != tree_sha:
                 continue
-            collect_receipt_observations(record, receipt, latest, policy)
+            collect_receipt_observations(record, receipt, latest, policy, recipes)
     measured = {}
     unavailable = {}
     for obs_key, (_, obs) in sorted(latest.items()):
@@ -137,7 +141,7 @@ def _validate_review(review, limit_bytes):
         raise ValueError("invalid memory review shape")
     if not isinstance(review["package"], str) or not review["package"].strip():
         raise ValueError("invalid memory review package")
-    if not isinstance(review["lane"], str) or review["lane"] not in {"ordinary", "race"}:
+    if not isinstance(review["lane"], str) or review["lane"] not in LANES:
         raise ValueError("invalid memory review lane")
     if not isinstance(review["workstream"], str) or not re.fullmatch("[a-z0-9-]{1,80}", review["workstream"]):
         raise ValueError("invalid memory review workstream")
@@ -175,7 +179,7 @@ def load_reviews(reviews_dir):
             continue
         lane = data.get("lane") if isinstance(data, dict) else None
         package = data.get("package") if isinstance(data, dict) else None
-        if not isinstance(package, str) or not isinstance(lane, str) or lane not in {"ordinary", "race"}:
+        if not isinstance(package, str) or not isinstance(lane, str) or lane not in LANES:
             errors.append((path, "missing or invalid package or lane"))
             continue
         review_key = (lane, package)
@@ -212,7 +216,7 @@ def tracking_artifacts_from_measured(repo_root, measured, reviews_dir=REVIEWS_DI
         if not budget_snapshot.relative(artifact):
             continue
         row = {
-            "category": f"package_memory_{obs['lane']}",
+            "category": LANES[obs["lane"]],
             "id": artifact,
             "touched": True,
             "measured": obs["peak_bytes"],

@@ -126,6 +126,7 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(api.call_args.args[:2], ('repos/o/r/issues/3/comments', 'POST'))
 
     def test_checks_require_both_combined_success_and_original_commit_certification(self):
+        self.enterContext(patch.object(gh, 'required_checks', return_value={'check', 'DCO-owned'}))
         runs = [{'id': 1, 'name': 'check', 'status': 'completed', 'conclusion': 'failure'},
                 {'id': 2, 'name': 'check', 'status': 'completed', 'conclusion': 'success'}]
         with patch.object(gh, 'pages', return_value=runs), patch.object(gh, 'api', return_value={'statuses': [{'context': 'DCO-owned', 'state': 'success'}]}):
@@ -305,6 +306,7 @@ class GitHubBoundaryTests(unittest.TestCase):
             withdraw.assert_called_once_with('o/r', row(3))
 
     def test_pending_certification_cannot_admit_a_batch(self):
+        self.enterContext(patch.object(gh, 'required_checks', return_value={'check', 'DCO-owned'}))
         runs = [{'name': 'check', 'id': 1, 'status': 'completed', 'conclusion': 'success'}]
         with patch.object(gh, 'pages', return_value=runs), patch.object(gh, 'api', return_value={'statuses': []}):
             self.assertEqual(gh.checks('o/r', SHA), 'pending')

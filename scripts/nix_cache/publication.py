@@ -11,7 +11,7 @@ import tempfile
 import uuid
 
 from .adapter import path_info, verify
-from .admission import closure_projection, inventory, validate_request, nar_sha256
+from .admission import OBJECT_HEADERS, closure_projection, inventory, validate_request, nar_sha256
 
 
 def encoded(value: dict) -> bytes:
@@ -82,10 +82,9 @@ def validate_availability(record, policy=None):
         name = row['name']
         if (not isinstance(name, str) or not name or PurePosixPath(name).is_absolute() or '..' in PurePosixPath(name).parts
                 or PurePosixPath(name).as_posix() != name or name in seen
-                or row['phase'] not in {'nar', 'narinfo', 'cache-info'} or type(row['bytes']) is not int or row['bytes'] <= 0
+                or row['phase'] not in OBJECT_HEADERS or type(row['bytes']) is not int or row['bytes'] <= 0
                 or not isinstance(row['sha256'], str) or not re.fullmatch('[a-f0-9]{64}', row['sha256'])
-                or row['content_type'] != ('application/octet-stream' if row['phase'] == 'nar' else 'text/plain; charset=utf-8')
-                or row['cache_control'] != ('public, max-age=31536000, immutable' if row['phase'] == 'nar' else 'no-cache, no-store, must-revalidate')):
+                or {key: row[key] for key in OBJECT_HEADERS[row['phase']]} != OBJECT_HEADERS[row['phase']]):
             raise ValueError('cache availability has inconsistent object metadata')
         seen.add(name)
     expected_metadata = {Path(path).name.split('-', 1)[0] + '.narinfo' for path in closure} | {'nix-cache-info'}
