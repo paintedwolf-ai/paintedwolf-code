@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -34,18 +33,6 @@ type ScenarioEntry struct {
 	ID   string         `yaml:"id"`
 	Vars map[string]any `yaml:"vars"`
 }
-
-// Visibility returns the visibility the shipped catalog declares for code.
-func Visibility(code string) (api.ToolResultUiVisibility, bool) {
-	cfg, err := loadShipped()
-	if err != nil {
-		return "", false
-	}
-	entry, ok := cfg.Outcomes[code]
-	return entry.UIVisibility, ok
-}
-
-var loadShipped = sync.OnceValues(Load)
 
 // Load reads and validates the shipped outcome catalog.
 func Load() (*Config, error) {

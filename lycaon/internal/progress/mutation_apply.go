@@ -17,12 +17,6 @@ type rowEditOutcome struct {
 func applyRowMutation(before Snapshot, m Mutation, basis PreparedProgressBasis) (rowEditOutcome, error) {
 	seq := before.NextItemSeq()
 	if !m.HasRowEdits() {
-		if basis.HasBasis && basis.CheckDocumentVersion && before.DocumentVersion() != basis.ExpectedDocumentVersion {
-			return rowEditOutcome{}, &MutationRejection{
-				Code: policycode.ProgressStaleBasis,
-				Data: map[string]any{"changed_ids": []string{}},
-			}
-		}
 		return rowEditOutcome{
 			rows:       slices.Clone(before.Rows),
 			nextSeq:    seq,

@@ -189,6 +189,43 @@ func TestWorkflowTransitionInactive(t *testing.T) {
 	}
 }
 
+// TestWorkflowTransitionRefusesWithoutAnIDOrARunningRun checks the code a
+// coordinator gets for a missing transition id and for a paused active run.
+func TestWorkflowTransitionRefusesWithoutAnIDOrARunningRun(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		args  map[string]any
+		pause bool
+		want  policycode.Code
+	}{
+		{"missing id", map[string]any{}, false, policycode.WorkflowTransitionUnknown},
+		{"blank id", map[string]any{"transition_id": "  "}, false, policycode.WorkflowTransitionUnknown},
+		{"paused run", map[string]any{"transition_id": "critique"}, true, policycode.WorkflowTransitionInactive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, sessStore, _ := choiceTransitionsTestMgr(t)
+			reg := registerTransitionToolTestRegistry(t, mgr)
+			ctx := context.Background()
+			sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			run, err := mgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+				WorkflowID: "choice-transitions-fixture", WorkflowVersion: "1.0.0",
+				Request: "Review the fixture and choose the next step.",
+			})
+			testutil.FailErr(t, "StartHuman", err)
+			if tc.pause {
+				_, err = mgr.Controls.Pause(ctx, run.ID, "hold")
+				testutil.FailErr(t, "pause run", err)
+			}
+			_, err = reg.Run(ctx, "workflow_transition", tc.args, toolContext("coordinator", sess.ID, sess.WorkspacePath))
+			var reject *toolrejection.ToolReject
+			if !errors.As(err, &reject) || reject.Code != tc.want {
+				t.Fatalf("err = %v want %s", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestRegisterTransitionToolRequiresDeps(t *testing.T) {
 	if err := workflowphases.RegisterTransitionTool(nil, &workflowphases.Service{}); err == nil {
 		t.Fatal("expected error for nil registry")
