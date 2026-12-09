@@ -20,9 +20,9 @@ import (
 // the synthetic transcript messages.
 func catalogTexts(t *testing.T) (positives, others []string) {
 	t.Helper()
-	examples := kingfisherPositiveExamples(t)
+	examples := kingfisherExamplesByRule(t)
 	for _, id := range slices.Sorted(maps.Keys(examples)) {
-		positives = append(positives, examples[id]...)
+		positives = append(positives, examples[id].Positive...)
 	}
 	others = goldenLines(t, "negatives.txt")
 	for _, message := range syntheticTranscript(180 << 10) {
@@ -77,7 +77,7 @@ func TestKeywordPrefilterMatchesPerKeywordContainment(t *testing.T) {
 	probe := gateProbe(keywords)
 	ctx := context.Background()
 	for _, text := range keywordCorpus(t) {
-		normalized := detect.FoldKeywordText(text)
+		normalized := gconfig.FoldKeyword(text)
 		want := map[string]bool{}
 		for i, keyword := range keywords {
 			if strings.Contains(normalized, keyword) {
@@ -134,7 +134,7 @@ func TestKeywordPrefilterWorkIsIndependentOfKeywordCount(t *testing.T) {
 		}
 		d := detect.NewDetector(cfg)
 		for _, text := range corpus {
-			normalized := detect.FoldKeywordText(text)
+			normalized := gconfig.FoldKeyword(text)
 			want := int64(len(normalized))
 			for _, keyword := range keywords {
 				want += overlappingOccurrences(normalized, keyword)

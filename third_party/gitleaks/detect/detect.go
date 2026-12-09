@@ -22,7 +22,6 @@ import (
 	"github.com/fatih/semgroup"
 	"github.com/rs/zerolog"
 	"github.com/spf13/viper"
-	"golang.org/x/exp/maps"
 )
 
 const (
@@ -88,8 +87,12 @@ type Detector struct {
 	// matching given a set of words (keywords from the rules in the config)
 	prefilter ahocorasick.Trie
 
-	// prefilterIndex maps each keyword to its prefilter pattern number.
-	prefilterIndex map[string]int
+	// prefilterSize is the number of prefilter patterns.
+	prefilterSize int
+
+	// ruleGates holds the prefilter pattern numbers of each keyword-gated
+	// rule, keyed like Config.Rules.
+	ruleGates map[string][]int
 
 	// a list of known findings that should be ignored
 	baseline []report.Finding
@@ -123,10 +126,26 @@ func NewDetector(cfg config.Config) *Detector {
 // NewDetectorContext is the same as NewDetector but supports passing in a
 // context to use for timeouts
 func NewDetectorContext(ctx context.Context, cfg config.Config) *Detector {
-	keywords := maps.Keys(cfg.Keywords)
-	index := make(map[string]int, len(keywords))
-	for i, keyword := range keywords {
-		index[keyword] = i
+	index := map[string]int{}
+	var keywords []string
+	pattern := func(keyword string) int {
+		keyword = config.FoldKeyword(keyword)
+		i, ok := index[keyword]
+		if !ok {
+			i = len(keywords)
+			index[keyword] = i
+			keywords = append(keywords, keyword)
+		}
+		return i
+	}
+	for keyword := range cfg.Keywords {
+		pattern(keyword)
+	}
+	gates := make(map[string][]int, len(cfg.Rules))
+	for id, rule := range cfg.Rules {
+		for _, keyword := range rule.Keywords {
+			gates[id] = append(gates[id], pattern(keyword))
+		}
 	}
 	return &Detector{
 		commitMap:      make(map[string]bool),
@@ -136,7 +155,8 @@ func NewDetectorContext(ctx context.Context, cfg config.Config) *Detector {
 		findings:       make([]report.Finding, 0),
 		Config:         cfg,
 		prefilter:      *ahocorasick.NewTrieBuilder().AddStrings(keywords).Build(),
-		prefilterIndex: index,
+		prefilterSize:  len(keywords),
+		ruleGates:      gates,
 		Sema:           semgroup.NewGroup(ctx, 40),
 	}
 }
@@ -333,14 +353,15 @@ ScanLoop:
 			break ScanLoop
 		default:
 			meter.Allocate(int64(len(currentRaw)) * 4)
-			present := d.presentKeywords(FoldKeywordText(currentRaw), meter)
+			present := d.presentKeywords(config.FoldKeyword(currentRaw), meter)
 
-			for _, rule := range d.Config.Rules {
+			for id, rule := range d.Config.Rules {
 				select {
 				case <-ctx.Done():
 					break ScanLoop
 				default:
-					if len(rule.Keywords) == 0 {
+					gates, gated := d.ruleGates[id]
+					if !gated {
 						// if no keywords are associated with the rule always scan the
 						// fragment using the rule
 						findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
@@ -348,8 +369,8 @@ ScanLoop:
 					}
 
 					// check if keywords are in the fragment
-					for _, k := range rule.Keywords {
-						if i, ok := d.prefilterIndex[FoldKeywordText(k)]; ok && present[i] {
+					for _, i := range gates {
+						if present[i] {
 							findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
 							break
 						}

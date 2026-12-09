@@ -1,4 +1,4 @@
-package detect
+package config
 
 import (
 	"strings"
@@ -27,10 +27,10 @@ func newFoldReplacer() *strings.Replacer {
 	return strings.NewReplacer(pairs...)
 }
 
-// FoldKeywordText normalizes text for keyword search so it agrees with (?i)
-// regex matching: each rune becomes the lowercase ASCII member of its simple
-// fold orbit when one exists, and its unicode.ToLower otherwise. Prefilter
-// text and indexed keywords both pass through it.
-func FoldKeywordText(s string) string {
+// FoldKeyword normalizes keywords and the text searched for them so keyword
+// search agrees with (?i) regex matching: each rune becomes the lowercase
+// ASCII member of its simple fold orbit when one exists, and its
+// unicode.ToLower otherwise.
+func FoldKeyword(s string) string {
 	return foldReplacer.Replace(strings.ToLower(s))
 }
