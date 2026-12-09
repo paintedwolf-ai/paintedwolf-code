@@ -164,6 +164,7 @@ func TestKingfisherKeywordGatesOpenOnlyOnTheirKeywords(t *testing.T) {
 			for _, keyword := range rule.Keywords {
 				prefilterWork += overlappingOccurrences(folded[i], keyword)
 			}
+			//nolint:staticcheck // The detector does not expose a replacement fragment.
 			_, err := d.DetectBounded(ctx, detect.Fragment{Raw: text}, prefilterLimits(prefilterWork))
 			var refused *budget.Error
 			evaluated := errors.As(err, &refused) && refused.Resource == "work"
@@ -258,6 +259,7 @@ func matchScreen(screen func(ctx context.Context, label, text string) []Match) f
 
 func detectorScreen(d *detect.Detector) func(*testing.T, string) []string {
 	return func(_ *testing.T, text string) []string {
+		//nolint:staticcheck // The detector does not expose a replacement fragment.
 		return findingKeys(d.DetectContext(context.Background(), detect.Fragment{Raw: text}))
 	}
 }
