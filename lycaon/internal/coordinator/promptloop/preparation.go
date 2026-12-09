@@ -15,8 +15,7 @@ import (
 
 // TurnTools is the tool projection of one model request.
 type TurnTools struct {
-	CompactNative bool
-	ProfileID     string
+	ProfileID string
 	// SurfaceID is empty outside coordinator profiles.
 	SurfaceID string
 	// Metas are the callable provider-projected tools.
@@ -44,7 +43,6 @@ func (t TurnTools) Projection(callable []tools.ToolMeta) prompts.TurnProjection 
 		profileID = prompts.CoordinatorProfileID
 	}
 	return prompts.TurnProjection{
-		CompactNative:    t.CompactNative,
 		ProfileID:        profileID,
 		SurfaceID:        t.SurfaceID,
 		Plan:             t.Plan,
