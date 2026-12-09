@@ -1,5 +1,5 @@
 {
-  "$comment": "Authoring schema for one Sigma detection-rule file (locked subset). internal/detectionpack enforces the same semantic contract at load time; contract tests keep its closed field projection synchronized. Unsupported subset constructs load as Supported=false with a reason — never silently non-matching. Product rules live in docs/security.md § Detection packs.",
+  "$comment": "Authoring schema for one Sigma detection-rule file (locked subset). internal/detectionpack enforces the same semantic contract at load time; contract tests keep its closed field projection synchronized. Unsupported subset constructs load as Supported=false with a reason — never silently non-matching. Product rules live in docs/detection-packs.md.",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lycaon.dev/schemas/host/detection-rule.schema.json",
   "title": "DetectionRule",
