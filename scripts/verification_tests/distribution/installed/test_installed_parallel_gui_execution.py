@@ -16,9 +16,10 @@ SETTLED = {
                               {'scanner_id': 'b', 'status': 'complete', 'attempt': 1, 'replaced': False}]},
 }
 CEILINGS = {'index_ready_ms': 2000.0, 'search_result_ms': 1000.0, 'scan_complete_ms': 24000.0}
-ONE_SEARCH = {'api_requests': {'search': 1}, 'search': {'queries': 1}}
+ONE_SEARCH = {'api_requests': {'search': 1}, 'search': {'queries': 1}, 'search_queries_by_budget': {'interactive': 1}}
 COUNTED = {**SETTLED, 'engine_work': {
-    'root_id': 'root-1', 'searches': [ONE_SEARCH] * 5, 'since_start': {'startup_tasks': {'boot-recovery': 1}},
+    'root_id': 'root-1', 'searches': [ONE_SEARCH] * 5, 'search_opening': {'search_queries_by_budget': {'interactive': 1}},
+    'since_start': {'startup_tasks': {'boot-recovery': 1}, 'search_queries_by_budget': {'interactive': 6}},
     'finished': {'counters': {'broker_released': {}}, 'gauges': {'broker_capacity': {'cpu': 2}}},
     'workload': {'catalog_walks_started': {'root-1': 1}, 'catalog_walks_completed': {'root-1': 1},
                  'catalog_walks_full': {'root-1': 1}, 'api_requests': {'getProjectSourceIndex': 3}}}}

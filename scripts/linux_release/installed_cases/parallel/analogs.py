@@ -107,6 +107,10 @@ def judge(result: dict) -> list[dict]:
         failures.extend(work_snapshot.judge_index(work['workload'], work['root_id']))
         for index, searched in enumerate(work['searches']):
             failures.extend(work_snapshot.judge_search(searched, index))
+        if work_snapshot.search_budgets_read(work['since_start']):
+            failures.extend(work_snapshot.judge_search_budgets(work['search_opening'], 'opening'))
+            for index, searched in enumerate(work['searches']):
+                failures.extend(work_snapshot.judge_search_budgets(searched, f'query-{index}'))
         failures.extend(work_snapshot.judge_claims(work['workload']))
         if work_snapshot.lease_bounds_read(work['finished']):
             failures.extend(work_snapshot.judge_scan(work['workload']))
@@ -138,6 +142,8 @@ def covered(result: dict) -> dict:
         'scan_ledger': result.get('scan_ledger') is not None,
         'engine_work': result.get('engine_work') is not None
                        and len(result['engine_work']['searches']) == len(workload.SEARCH_TARGETS),
+        'search_budgets': result.get('engine_work') is not None
+                          and work_snapshot.search_budgets_read(result['engine_work']['since_start']),
         'lease_bounds': result.get('engine_work') is not None
                         and work_snapshot.lease_bounds_read(result['engine_work']['finished']),
     }
