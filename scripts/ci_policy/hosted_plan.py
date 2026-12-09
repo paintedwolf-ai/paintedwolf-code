@@ -7,7 +7,7 @@ from ci_policy.hosted_schedule import order, PRIORITIES
 from ci_policy.timings import row_key
 from ci_policy.native_admission import admission_runs
 from ci_policy.native_impact import DEPENDENCIES as NATIVE_DEPENDENCIES
-from verification_plan import EVERY_SUITE, catalog, expand
+from verification_plan import EVERY_SUITE, catalog, expand, strings
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULE = "github.com/lycaon/lycaon"
@@ -32,15 +32,13 @@ QUEUE_LEAVES = {"lint:full", "arch-lint:changes", "comments:check", "test:fail-m
 CHANGE_GATES = {"den:coverage:changes": [["den:test"]], "den:knip:changes": [],
                 "scripts:coverage:changes": [["test:runner", "--", EVERY_SUITE]]}
 BASED_PROFILES = {"fast", GATE}
-# Change areas the change planner computes from the Go module and Den trees; the plan's `impact` section
-# declares the areas paths select, and native dependencies declare their own.
+# Areas computed from the Go and Den trees; the plan's `impact` and the native dependencies declare the rest.
 COMPUTED_AREAS = {"always", "go", "go-code", "den", "den-tests"}
 # Execution a lane declares in `phases`: admission's check phases, admission's test phases, the Go packages
 # a change affects, or the Go packages whose source it edits. Each belongs to one lane.
 PHASES = {"admission", "admission-tests", "affected-packages", "changed-packages"}
-# The setup inputs a lane can need are the catalog's `provisions`, each a matrix field the verification workflow
-# reads; `engine_free` names targets that run without the runtime engines every other target needs, and the
-# two analysis inputs combine into the analysis setup's one choice.
+# Setup inputs are the catalog's `provisions`, each a workflow matrix field; `engine_free` names targets that
+# need no runtime engines, and the two analysis inputs combine into the analysis setup's one choice.
 ENGINE_FREE = "engine_free"
 ANALYSIS = ("analysis_lint", "analysis_vulnerabilities")
 # The check gate's own platform: a lane there repeating a gate stage would run it twice.
@@ -109,12 +107,8 @@ def lanes():
         admission = lane.get('admission_checks', [])
         if ('admission_checks' in lane and lane.get('phases') != 'admission'
                 or not isinstance(admission, list)
-                or not all(isinstance(check, dict) and set(check) == {'run', 'inputs'}
-                           and isinstance(check['run'], list) and check['run'] and check['run'][0] in targets
-                           and all(isinstance(item, str) and item for item in check['run'])
-                           and isinstance(check['inputs'], list) and check['inputs']
-                           and all(isinstance(item, str) and item for item in check['inputs'])
-                           for check in admission)):
+                or not all(isinstance(check, dict) and set(check) == {'run', 'inputs'} and strings(check['run'])
+                           and check['run'][0] in targets and strings(check['inputs']) for check in admission)):
             raise ValueError(f'CI lane {name} has invalid early checks: each runs a task when its input globs change')
 
         if lane.get("priority", "normal") not in PRIORITIES:
@@ -199,8 +193,7 @@ def lanes():
 
 
 def validate_areas(values):
-    """Every area the plan selects by path is one a lane declares, so no input glob selects nothing; an area
-    reached through lane arguments has a lane that passes Go packages."""
+    """Each declared area selects a lane, and one reached through lane arguments has a lane passing them."""
     named = {area for lane in values.values() for area in lane.get("changes", [])}
     for name, area in catalog()["impact"]["areas"].items():
         if name not in named:
