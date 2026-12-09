@@ -465,3 +465,26 @@ func TestCheckTemplateVocabularyRejectsCapabilitySetDerivations(t *testing.T) {
 		})
 	}
 }
+
+// A stock Markdown unit under every reader-template kind root has its
+// reader-fact references checked.
+func TestEveryReaderTemplateRootChecksStockUnits(t *testing.T) {
+	eff, err := extpacks.CatalogForConsumers()
+	testutil.FailErr(t, "CatalogForConsumers", err)
+	for _, root := range extpacks.ReaderTemplateRoots() {
+		t.Run(root, func(t *testing.T) {
+			clone := *eff
+			clone.Loaded = maps.Clone(eff.Loaded)
+			id := root + "/synthetic/stock-typo"
+			clone.Loaded[id] = extpacks.UnitEffective{
+				ID:           id,
+				Kind:         root,
+				WinnerPackID: "painted-wolf/platform",
+				Content:      []byte("{% if profile_has_nonexistent_typo_tool %}bad{% endif %}"),
+			}
+			if _, err := prompts.CheckTemplateVocabulary(&clone); err == nil {
+				t.Fatalf("%s: undeclared reader fact accepted", id)
+			}
+		})
+	}
+}
