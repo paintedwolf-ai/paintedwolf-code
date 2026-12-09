@@ -272,6 +272,9 @@ facts:
   - name: web_search_enabled
     type: bool
     states: Web search and fetch are enabled for this session.
+  - name: worker_check_ins
+    type: "[]map[string]any"
+    states: Worker tools, offered or loadable, that reach the coordinator, each with the chat item its presentation catalog entry declares (note or question); empty for coordinators.
   - name: write_globs
     type: "[]string"
     states: Writable path globs for this reader scope.
