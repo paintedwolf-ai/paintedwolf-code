@@ -31,6 +31,21 @@ func AllWorkerStatusValues() []WorkerStatus {
 	return append([]WorkerStatus(nil), allWorkerStatusValues...)
 }
 
+// IsContends reports whether the value is in the contends group: The job runs
+// or waits for a lease, so it contends for its provider route.
+func (v WorkerStatus) IsContends() bool {
+	switch v {
+	case WorkerStatusPending, WorkerStatusRunning:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusContendsValues returns the contends group in vocab order.
+func WorkerStatusContendsValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusPending, WorkerStatusRunning}
+}
+
 // IsExecuting reports whether the value is in the executing group: The worker
 // has started and not settled, so stopping its workflow asks it to cancel.
 func (v WorkerStatus) IsExecuting() bool {

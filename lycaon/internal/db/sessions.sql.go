@@ -1130,7 +1130,14 @@ func (q *Queries) InvalidateMessageCompactionView(ctx context.Context, arg Inval
 
 const lastAssistantMessageContent = `-- name: LastAssistantMessageContent :one
 SELECT content FROM messages
-WHERE session_id = ? AND role = 'assistant' AND visibility = 'transcript'
+WHERE session_id = ? AND role =
+    -- codegen:MessageRole=assistant:start
+    'assistant'
+    -- codegen:MessageRole=assistant:end
+AND visibility =
+    -- codegen:MessageVisibility=transcript:start
+    'transcript'
+    -- codegen:MessageVisibility=transcript:end
 ORDER BY ord DESC
 LIMIT 1
 `
@@ -1144,7 +1151,11 @@ func (q *Queries) LastAssistantMessageContent(ctx context.Context, sessionID str
 
 const lastTurnMessageContent = `-- name: LastTurnMessageContent :one
 SELECT content FROM messages
-WHERE session_id = ? AND role IN ('user', 'assistant') AND visibility = 'transcript'
+WHERE session_id = ? AND role IN (
+    -- codegen:MessageRole.conversational:start
+    'user', 'assistant'
+    -- codegen:MessageRole.conversational:end
+) AND visibility = 'transcript'
 ORDER BY ord DESC
 LIMIT 1
 `
@@ -1675,7 +1686,11 @@ const listRewindOperationsForRecovery = `-- name: ListRewindOperationsForRecover
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
        COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
 FROM rewind_operations
-WHERE status IN ('prepared', 'applying', 'files_applied')
+WHERE status IN (
+    -- codegen:RewindStatus.recoverable:start
+    'prepared', 'applying', 'files_applied'
+    -- codegen:RewindStatus.recoverable:end
+)
 ORDER BY created_at, id
 `
 
@@ -1730,7 +1745,11 @@ const listRewindOperationsForRecoverySession = `-- name: ListRewindOperationsFor
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
        COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
 FROM rewind_operations
-WHERE status IN ('prepared', 'applying', 'files_applied') AND session_id = ?
+WHERE status IN (
+    -- codegen:RewindStatus.recoverable:start
+    'prepared', 'applying', 'files_applied'
+    -- codegen:RewindStatus.recoverable:end
+) AND session_id = ?
 ORDER BY created_at, id
 `
 

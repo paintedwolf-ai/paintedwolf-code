@@ -246,7 +246,11 @@ func (q *Queries) CommitWorkflowRunState(ctx context.Context, arg CommitWorkflow
 const commitWorkflowVerdictOperation = `-- name: CommitWorkflowVerdictOperation :execrows
 UPDATE workflow_verdict_operations
 SET status = 'committed', response_json = ?, updated_at = ?
-WHERE tool_call_id = ? AND status IN ('prepared', 'evidence_applied')
+WHERE tool_call_id = ? AND status IN (
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:start
+    'prepared', 'evidence_applied'
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:end
+)
 `
 
 type CommitWorkflowVerdictOperationParams struct {
@@ -808,7 +812,11 @@ const listPendingWorkflowVerdictOperations = `-- name: ListPendingWorkflowVerdic
 SELECT tool_call_id, run_id, source_revision, phase, input_digest, evidence_record_id,
        evidence_json, status, response_json, error, created_at, updated_at, evidence_published
 FROM workflow_verdict_operations
-WHERE status IN ('prepared', 'evidence_applied') OR (status = 'committed' AND evidence_published = 0)
+WHERE status IN (
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:start
+    'prepared', 'evidence_applied'
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:end
+) OR (status = 'committed' AND evidence_published = 0)
 ORDER BY created_at, tool_call_id
 `
 
@@ -1231,7 +1239,11 @@ func (q *Queries) PrepareWorkflowVerdictOperation(ctx context.Context, arg Prepa
 const rebaseWorkflowVerdictOperation = `-- name: RebaseWorkflowVerdictOperation :execrows
 UPDATE workflow_verdict_operations
 SET source_revision = ?, updated_at = ?
-WHERE tool_call_id = ? AND status IN ('prepared', 'evidence_applied')
+WHERE tool_call_id = ? AND status IN (
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:start
+    'prepared', 'evidence_applied'
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:end
+)
 `
 
 type RebaseWorkflowVerdictOperationParams struct {
@@ -1368,7 +1380,11 @@ func (q *Queries) RequestWorkflowWorkerCancellation(ctx context.Context, arg Req
 const resolveWorkflowVerdictOperationDiverged = `-- name: ResolveWorkflowVerdictOperationDiverged :execrows
 UPDATE workflow_verdict_operations
 SET status = 'diverged', error = ?, updated_at = ?
-WHERE tool_call_id = ? AND status IN ('prepared', 'evidence_applied')
+WHERE tool_call_id = ? AND status IN (
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:start
+    'prepared', 'evidence_applied'
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:end
+)
 `
 
 type ResolveWorkflowVerdictOperationDivergedParams struct {

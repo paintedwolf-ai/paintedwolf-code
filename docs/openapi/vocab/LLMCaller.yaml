@@ -2,6 +2,7 @@
 # where an empty caller is an untagged call.
 name: LLMCaller
 go_package: lycaon/internal/cost
+go_file: llm_caller_ids.generated.go
 go_untyped: true
 go_const_prefix: Caller
 description: Caller bucket tags for usage events.

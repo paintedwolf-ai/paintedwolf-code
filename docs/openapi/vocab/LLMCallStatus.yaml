@@ -1,6 +1,7 @@
 # LLMCallStatus: stored in llm_calls.status.
 name: LLMCallStatus
 go_package: lycaon/internal/db
+go_file: llm_call_status_ids.generated.go
 go_const_prefix: LLMCallStatus
 description: Whether a model call's usage was reported.
 values:
