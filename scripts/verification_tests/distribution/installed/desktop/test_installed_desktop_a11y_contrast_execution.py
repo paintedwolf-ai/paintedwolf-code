@@ -133,6 +133,21 @@ class InstalledDesktopA11yContrastTests(unittest.TestCase):
             self.assertEqual(round(sample["contrast_ratio"], 2), cutoff)
             self.assertLess(sample["contrast_ratio"], cutoff)
             self.assertFalse(sample["wcag_aa_pass"])
+    def test_contrast_excludes_embedded_object_streams_and_uses_unrounded_limits(self):
+        colors = {"fg-color": "110,108,103", "bg-color": "255,255,255", "size": "12pt"}
+        metrics = {"text_samples": [
+            {"text": "\ufffcDialog group\ufffc", "default_attributes": colors},
+            {"text": "How do you want to work?", "default_attributes": colors},
+        ]}
+        with (
+            patch.object(a11y, "_collect_surface_metrics", return_value=metrics),
+            patch.object(contrast, "wcag_contrast_ratio", return_value=4.499),
+        ):
+            result = contrast.measure_surface_contrast(MagicMock(), {}, screenshot_bytes=b"")
+        self.assertEqual(result["measured_count"], 1)
+        self.assertEqual(result["aa_fail_count"], 1)
+        self.assertEqual(result["samples"][0]["text"], "How do you want to work?")
+        self.assertEqual(result["samples"][0]["contrast_ratio"], 4.499)
 
     def test_contrast_and_reduced_motion_passes_end_to_end_and_restores_settings(self):
         hc_state = {"value": "false"}
