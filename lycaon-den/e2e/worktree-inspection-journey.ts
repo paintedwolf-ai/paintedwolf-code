@@ -84,9 +84,9 @@ async function openGitPanel(page: Page) {
   await dismissTips(page);
 }
 
-/** The current chat's Git panel; other chats keep their hidden Git tabs mounted. */
+/** The current chat's Git panel; other chats keep their hidden Git tabs mounted, and another stage carries the tab in its title bar. */
 async function shownGitPanel(page: Page, label: string): Promise<Locator> {
-  const tab = page.getByTestId("tab-git").filter({ visible: true }).first();
+  const tab = page.locator('[data-testid="tab-git"], [data-testid="stage-tab-git"]').filter({ visible: true }).first();
   await expect(tab).toBeVisible({ timeout: 20_000 });
   if ((await tab.getAttribute("aria-expanded")) !== "true") await tab.click();
   await expect(tab).toHaveAttribute("aria-expanded", "true");
@@ -357,12 +357,17 @@ export async function runWorktreeInspectionQualificationJourney(args: {
     await setBranchMenuOpen(panel, true);
     await captureScreens(page, testInfo, "git-panel-worktrees", { keepViewport: true });
     await setBranchMenuOpen(panel, false);
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
 
     // Show project folder returns chat A's root to its default.
     await openRootMenu();
     await page.getByTestId("files-ctx-show-default-worktree").click();
     await expect(alphaTag).toHaveCount(0, { timeout: 30_000 });
+    panel = await shownGitPanel(page, "repo-alpha");
     await expect(panel.getByTestId("git-branch")).toContainText("main", { timeout: 20_000 });
+    await page.keyboard.press("Escape");
+    await expect(panel).toBeHidden();
 
     // A picked worktree whose folder is removed drops back to the default, and the tree still loads.
     await chooseRootWorktree("feat/worker-two");
