@@ -1,6 +1,7 @@
 // Package watchkind holds the host properties of wait and watch condition
-// kinds. Its table is generated from the x-paintedwolf-condition-kinds maps in
-// the wait and watch tool schemas; every consumer reads it here.
+// kinds and of worker watch events. The condition table is generated from the
+// x-paintedwolf-condition-kinds maps in the wait and watch tool schemas; every
+// consumer reads it here.
 package watchkind
 
 import (
