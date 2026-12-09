@@ -249,7 +249,6 @@ func benchMatcher(b *testing.B) *Matcher {
 func BenchmarkScreenRequestContextCold(b *testing.B) {
 	check := benchMatcher(b)
 	unkeyed := unkeyedRegexRules(check.detector.Config)
-	b.Logf("%d regex rules have no keywords and run on every message: %s", len(unkeyed), strings.Join(unkeyed, ", "))
 	for _, gen := range transcriptGenerators {
 		for _, size := range []int{64 << 10, 180 << 10, 450 << 10} {
 			name := gen.name + "-" + strconv.Itoa(size>>10) + "KB"
@@ -265,6 +264,9 @@ func BenchmarkScreenRequestContextCold(b *testing.B) {
 					b.StartTimer()
 					screenTranscript(b, m, msgs)
 				}
+				// Unkeyed rules run on every message whatever it contains.
+				b.ReportMetric(float64(len(unkeyed)), "unkeyed-regex-rules")
+				b.Logf("regex rules without keywords: %s", strings.Join(unkeyed, ", "))
 			})
 		}
 	}
