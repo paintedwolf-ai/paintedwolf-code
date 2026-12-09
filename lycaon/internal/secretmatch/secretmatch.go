@@ -3,7 +3,9 @@
 package secretmatch
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -478,16 +480,13 @@ func dedupeOverlaps(hits []Match) []Match {
 	if len(hits) <= 1 {
 		return hits
 	}
-	ordered := append([]Match(nil), hits...)
-	sort.Slice(ordered, func(i, j int) bool {
-		a, b := &ordered[i], &ordered[j]
-		if a.Start != b.Start {
-			return a.Start < b.Start
-		}
-		if a.End != b.End {
-			return a.End > b.End
-		}
-		return a.RuleID < b.RuleID
+	ordered := slices.Clone(hits)
+	slices.SortFunc(ordered, func(a, b Match) int {
+		return cmp.Or(
+			cmp.Compare(a.Start, b.Start),
+			cmp.Compare(b.End, a.End),
+			cmp.Compare(a.RuleID, b.RuleID),
+		)
 	})
 	kept := make([]Match, 0, len(ordered))
 	for _, h := range ordered {
