@@ -3,12 +3,22 @@ package migrations
 import (
 	"context"
 	"crypto/sha1" //nolint:gosec // RFC 9562 version 5 names an identity; it protects nothing.
+	"crypto/sha256"
 	"database/sql"
 	_ "embed"
 	"errors"
 	"fmt"
 	"math"
 )
+
+const noteCarrierShape = "b27d54b73db3a40219a5c4a23a8c4f1c099ce8a56c285c4c9d1352168009cc76"
+
+var noteCarrierStep = Step{
+	ID:       "note-carrier",
+	From:     Baseline{Revision: 5, Shape: checkpointFamilyScopesShape},
+	To:       Baseline{Revision: 5, Shape: noteCarrierShape},
+	Checksum: "a4259fabef34c8f13d4c7ff896eddd3eeaf2b971f9082a9466d4868943d1e7e9",
+}
 
 //go:embed note_carrier.sql
 var noteCarrierSQL []byte
@@ -18,6 +28,22 @@ var noteCarrierSQL []byte
 // the backfill recovers every carrier still stored.
 func NoteCarrier() Part {
 	return Part{Source: noteCarrierSQL, Apply: migrateNoteCarrier, Validate: validateNoteCarrier, Writes: noteCarrierWrites}
+}
+
+// WithNoteCarrier extends every registered revision-5 format through checkpoint
+// family scopes to record each agent note's carrier.
+func (r *Registry) WithNoteCarrier(target Baseline) (*Registry, error) {
+	previous := noteCarrierStep.From
+	sealed, err := r.WithCheckpointFamilyScopes(previous)
+	if err != nil {
+		return nil, err
+	}
+	if target != noteCarrierStep.To || fmt.Sprintf("%x", sha256.Sum256(noteCarrierSQL)) != noteCarrierStep.Checksum {
+		return nil, fmt.Errorf("unrecognized note carrier storage format (got %s, want %s)", target.Shape, noteCarrierStep.To.Shape)
+	}
+	sealed.formatSteps[previous] = composeStep(noteCarrierStep, NoteCarrier())
+	sealed.current = target
+	return sealed, nil
 }
 
 // noteCarrierNames freezes the shipped note-id derivations: the carrier's own
