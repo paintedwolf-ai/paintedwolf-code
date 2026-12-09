@@ -133,7 +133,9 @@ margin: 8px 0 0;
 
 
 @utility den-worker-transcript-pane {
-  --worker-header-h: 32px;
+  /* A section title is one caption line, so the pinned stack grows with the reader's text size. */
+  --worker-header-line-h: calc(var(--text-den-caption) * 1.5);
+  --worker-header-h: calc(var(--worker-header-line-h) + 16px);
   min-width: 0;
   min-height: 0;
 }
@@ -328,18 +330,6 @@ margin-left: 8px;
 
 @utility den-worker-round-actions {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-@utility den-worker-round-selector {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-@utility den-worker-detail-toolbar {
-  display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
@@ -424,6 +414,7 @@ margin-left: 8px;
 
 .den-worker-transcript-section-summary .transcript-pane__subhead {
   margin: 0;
+  line-height: var(--worker-header-line-h);
 }
 
 .den-worker-transcript-task .markdown-body,

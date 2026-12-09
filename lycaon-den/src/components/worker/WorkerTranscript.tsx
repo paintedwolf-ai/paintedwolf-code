@@ -2,18 +2,14 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack, 
 import type { FindingsDigest, Message, WorkerHistoryMessage, WorkerHistoryRound, WorkerSummaryMeta, WorkerTask } from "../../api/types.ts";
 import { workerRoundJoin, type WorkerRoundJoin } from "../../chat/worker/worker-round-join.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
-import { citationGroundingPresent } from "../../chat/grounding/citation-grounding-model.ts";
 import {
-  buildWorkerEvidenceFallbackView,
-  resolveCitationGrounding,
+  workerRoundHasEvidence,
   workerEvidenceSectionId,
-  workerReviewedResultHandle,
 } from "../../chat/worker/worker-evidence-model.ts";
 import {
   findSessionWorker,
   workerJobRef,
   workerDispatchParamRows,
-  workerDispatchBrief,
   workerRowStatus,
   type WorkerDrawerFocus,
 } from "../../chat/worker/workers-model.ts";
@@ -44,7 +40,7 @@ import {
   type WorkerSectionKey,
 } from "./WorkerTranscriptSection.tsx";
 import { WorkerSummarySection } from "./WorkerSummarySection.tsx";
-import { WorkerRoundActions } from "./WorkerRoundActions.tsx";
+import { WorkerRoundEntryActions } from "./WorkerRoundEntryActions.tsx";
 import { WorkerWorkingIndicator } from "./WorkerWorkingIndicator.tsx";
 import {
   pinDrawerTranscriptSection,
@@ -74,22 +70,18 @@ type WorkerTranscriptPaneProps = {
   isWorking: Accessor<boolean>;
   generatingTokens: Accessor<number>;
   findingsDigest: Accessor<FindingsDigest | undefined>;
-  rounds: Accessor<readonly WorkerHistoryRound[]>;
-  selectedRound: Accessor<WorkerHistoryRound | undefined>;
   selectedJobId: Accessor<string>;
   onRoundsChange: (rounds: readonly WorkerHistoryRound[]) => void;
   onHistoryMessagesChange: (messages: readonly WorkerHistoryMessage[]) => void;
-  roundJoin: Accessor<WorkerRoundJoin>;
-  onSelectRound: (ordinal: number) => void;
+  onBriefChange: (brief: string | undefined) => void;
+  roundJoin: Accessor<WorkerRoundJoin | undefined>;
   summaryMeta: Accessor<WorkerSummaryMeta | undefined>;
-  hasEvidence: Accessor<boolean>;
-  onOpenEvidence: () => void;
+  onOpenEvidence: (round: WorkerHistoryRound) => void;
   evidenceHighlight: Accessor<boolean>;
   historyFocus: Accessor<WorkerHistoryFocusTarget | null>;
   onHistoryFocusHandled?: () => void;
   activityPreview: Accessor<string | null>;
   selectSection: (key: WorkerSectionKey) => void;
-  setSummaryShown: (shown: boolean) => void;
 };
 
 function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
@@ -152,18 +144,7 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
         props.setPaneEl(el);
       }}
     >
-      <WorkerRoundActions
-        worker={props.worker()}
-        rounds={props.rounds()}
-        selectedRound={props.selectedRound()}
-        onSelectRound={props.onSelectRound}
-        summaryMeta={props.summaryMeta()}
-        hasEvidence={props.hasEvidence()}
-        onOpenEvidence={props.onOpenEvidence}
-        rootRefs={props.rootRefs}
-        chatDestination={chatDestinationOf(props.worker().project_id, props.worker().parent_session_id)}
-      />
-      <WorkerSummarySection worker={props.worker} onSelect={() => props.selectSection("summary")} onPresence={props.setSummaryShown} />
+      <WorkerSummarySection worker={props.worker} onSelect={() => props.selectSection("summary")} />
       <Show when={props.dispatchPrompt()}>
         <WorkerTranscriptSection
           title="Task"
@@ -201,8 +182,17 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
         onSelect={() => props.selectSection("history")}
         onRoundsChange={props.onRoundsChange}
         onMessagesChange={props.onHistoryMessagesChange}
-        selectedRoundOrdinal={() => props.selectedRound()?.ordinal}
-        onSelectRound={props.onSelectRound}
+        onBriefChange={props.onBriefChange}
+        roundActions={(round) => (
+          <WorkerRoundEntryActions
+            worker={props.worker()}
+            round={round}
+            hasEvidence={workerRoundHasEvidence(props.worker(), round)}
+            onOpenEvidence={props.onOpenEvidence}
+            rootRefs={props.rootRefs}
+            chatDestination={chatDestinationOf(props.worker().project_id, props.worker().parent_session_id)}
+          />
+        )}
       />
       <WorkerTranscriptSection
         title="Activity"
@@ -285,6 +275,7 @@ export function WorkerTranscript(props: Props) {
   const [rounds, setRounds] = createSignal<readonly WorkerHistoryRound[]>([]);
   const [selectedRoundOrdinal, setSelectedRoundOrdinal] = createSignal<number | undefined>();
   const [historyMessages, setHistoryMessages] = createSignal<readonly WorkerHistoryMessage[]>([]);
+  const [brief, setBrief] = createSignal<string | undefined>();
 
   const worker = createMemo(() => {
     const id = props.workerId?.trim();
@@ -297,11 +288,12 @@ export function WorkerTranscript(props: Props) {
   createEffect(workerJobId, () => {
     setRounds([]);
     setHistoryMessages([]);
+    setBrief(undefined);
     setSelectedRoundOrdinal(undefined);
   });
 
   const roundJoin = createMemo(() =>
-    workerRoundJoin({ rounds: rounds(), messages: historyMessages(), jobs: [...props.workers, ...props.appStore.state.workers] }),
+    worker() ? workerRoundJoin({ rounds: rounds(), messages: historyMessages() }) : undefined,
   );
 
   const selectedRound = createMemo<WorkerHistoryRound | undefined>(() => {
@@ -347,11 +339,8 @@ export function WorkerTranscript(props: Props) {
     liveGeneratingTokensFromMessages(displayMessages()),
   );
 
-  const dispatchPrompt = createMemo(() => {
-    const row = worker();
-    if (!row) return "";
-    return workerDispatchBrief(row);
-  });
+  // Task is the worker's standing brief; each round's own brief is its assignment.
+  const dispatchPrompt = createMemo(() => brief()?.trim() ?? "");
 
   const dispatchParams = createMemo(() => {
     const row = worker();
@@ -363,17 +352,6 @@ export function WorkerTranscript(props: Props) {
     () => valueOf(props.appStore.state.findings) ?? undefined,
   );
 
-  const hasEvidenceSection = createMemo(() => {
-    const row = worker();
-    if (!row) return false;
-    const meta = summaryMeta();
-    const jobId = selectedJobId() || row.id;
-    if (selectedRound()?.review_of?.trim() || workerReviewedResultHandle(meta, row)) return true;
-    const grounding = resolveCitationGrounding(meta, row);
-    if (grounding && citationGroundingPresent(grounding)) return true;
-    return Boolean(buildWorkerEvidenceFallbackView(meta, row, jobId));
-  });
-
   const historyFocus = createMemo<WorkerHistoryFocusTarget | null>(() => {
     const focus = props.scrollToFocus;
     if (focus && typeof focus === "object" && focus.section === "history") {
@@ -382,67 +360,53 @@ export function WorkerTranscript(props: Props) {
     return null;
   });
 
-  const [summaryShown, setSummaryShown] = createSignal(false);
-  const sectionOrder = createMemo((): WorkerSectionKey[] => {
-    const keys: WorkerSectionKey[] = [];
-    if (summaryShown()) keys.push("summary");
-    if (dispatchPrompt()) keys.push("task");
-    keys.push("history");
-    keys.push("activity");
-    keys.push("coordination");
-    if (hasEvidenceSection()) keys.push("evidence");
-    return keys;
-  });
-
-  const sectionIndex = (key: WorkerSectionKey) => sectionOrder().indexOf(key);
-
   // Section bodies align below the sticky headers.
   const selectSection = (key: WorkerSectionKey) => {
-    void pinDrawerTranscriptSection({
-      pane: paneEl,
-      sectionKey: key,
-      sectionIndex: sectionIndex(key),
-    });
+    void pinDrawerTranscriptSection(paneEl, key);
   };
 
-  const focusEvidenceSection = (jobId: string) => {
-    const id = jobId.trim();
-    if (!id) return;
-    const el = document.getElementById(workerEvidenceSectionId(id));
-    if (el) {
-      void revealDrawerTranscriptEntry(el);
-      setHighlightedWorkerId(id);
-      window.clearTimeout(evidenceHighlightTimer);
-      evidenceHighlightTimer = window.setTimeout(() => setHighlightedWorkerId(undefined), 1200);
-    }
-  };
-
-  createEffect(() => props.scrollToFocus === "evidence" ? (selectedJobId() || props.workerId?.trim()) : undefined, (id) => {
-    if (!id) return;
+  /** Reveals a job's Evidence entry once it renders, then calls `done` either way. */
+  const revealEvidence = (jobId: string, done?: () => void) => {
     let pendingFrame: number | undefined;
     let disposed = false;
-    const scrollToEvidence = (attemptsLeft: number) => {
+    const attempt = (attemptsLeft: number) => {
       if (disposed) return;
-      const el = document.getElementById(workerEvidenceSectionId(id));
+      const el = document.getElementById(workerEvidenceSectionId(jobId));
       if (el) {
         void revealDrawerTranscriptEntry(el);
-        setHighlightedWorkerId(id);
+        setHighlightedWorkerId(jobId);
         window.clearTimeout(evidenceHighlightTimer);
         evidenceHighlightTimer = window.setTimeout(() => setHighlightedWorkerId(undefined), 1200);
-        props.onScrollToFocusHandled?.();
+        done?.();
         return;
       }
       if (attemptsLeft > 0) {
-        pendingFrame = requestAnimationFrame(() => scrollToEvidence(attemptsLeft - 1));
+        pendingFrame = requestAnimationFrame(() => attempt(attemptsLeft - 1));
         return;
       }
-      props.onScrollToFocusHandled?.();
+      done?.();
     };
-    queueMicrotask(() => scrollToEvidence(8));
+    queueMicrotask(() => attempt(8));
     return () => {
       disposed = true;
       if (pendingFrame !== undefined) cancelAnimationFrame(pendingFrame);
     };
+  };
+
+  let cancelEvidenceReveal: (() => void) | undefined;
+  onCleanup(() => cancelEvidenceReveal?.());
+  // The Evidence section follows the round whose entry asked for it.
+  const openRoundEvidence = (round: WorkerHistoryRound) => {
+    const id = round.worker_id.trim();
+    if (!id) return;
+    setSelectedRoundOrdinal(round.ordinal);
+    cancelEvidenceReveal?.();
+    cancelEvidenceReveal = revealEvidence(id);
+  };
+
+  createEffect(() => props.scrollToFocus === "evidence" ? (selectedJobId() || props.workerId?.trim()) : undefined, (id) => {
+    if (!id) return;
+    return revealEvidence(id, () => props.onScrollToFocusHandled?.());
   }, { schedule: true });
 
   createEffect(() => props.workerId?.trim(), (id) => {
@@ -494,21 +458,17 @@ export function WorkerTranscript(props: Props) {
               generatingTokens={generatingTokens}
               activityPreview={activityPreview}
               findingsDigest={findingsDigest}
-              rounds={rounds}
-              selectedRound={selectedRound}
               selectedJobId={selectedJobId}
               onRoundsChange={setRounds}
               onHistoryMessagesChange={setHistoryMessages}
+              onBriefChange={setBrief}
               roundJoin={roundJoin}
-              onSelectRound={setSelectedRoundOrdinal}
               summaryMeta={summaryMeta}
-              hasEvidence={hasEvidenceSection}
-              onOpenEvidence={() => focusEvidenceSection(selectedJobId())}
+              onOpenEvidence={openRoundEvidence}
               evidenceHighlight={evidenceHighlight}
               historyFocus={historyFocus}
               onHistoryFocusHandled={props.onScrollToFocusHandled}
               selectSection={selectSection}
-              setSummaryShown={setSummaryShown}
             />
           </ChatDestinationScope>
         </Show>

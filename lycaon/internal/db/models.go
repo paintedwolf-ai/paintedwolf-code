@@ -2684,6 +2684,7 @@ type WorkerRounds struct {
 	CreatedAt           string         `json:"created_at"`
 	SettledAt           sql.NullString `json:"settled_at"`
 	CheckpointID        string         `json:"checkpoint_id"`
+	Brief               string         `json:"brief"`
 }
 
 type WorkerTurns struct {

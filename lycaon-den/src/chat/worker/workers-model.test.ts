@@ -11,7 +11,6 @@ import {
   sortWorkerTasks,
   syncWorkerFromTaskToolMessage,
   workerDispatchParamRows,
-  workerDispatchBrief,
   workerRowTitle,
   workerRowTitleDisambiguated,
   workersForSession,
@@ -309,7 +308,7 @@ describe("workers-model", () => {
     expect(sessionWorkers(store, "sess-1")).toHaveLength(1);
   });
 
-  it("resolves the persisted brief and parent dispatch params", () => {
+  it("resolves the parent dispatch params", () => {
     const row = {
       ...worker("job-1", "running"),
       agent_type: "implementer",
@@ -354,20 +353,11 @@ describe("workers-model", () => {
         created_at: "t",
       },
     ];
-    expect(workerDispatchBrief(row)).toBe("## Goal\nAdd tests");
     expect(workerDispatchParamRows(row, messages)).toEqual([
       { label: "Agent", value: "implementer" },
       { label: "Scope", value: "write · focus: src/foo.ts" },
       { label: "Files", value: "src/foo.ts" },
     ]);
-  });
-
-  it("uses the persisted worker brief", () => {
-    const row = {
-      ...worker("job-1", "running"),
-      brief: "Composed worker brief",
-    };
-    expect(workerDispatchBrief(row)).toBe("Composed worker brief");
   });
 
   it("normalizeWorkerEvent fills parent_session_id from active session", () => {

@@ -9,6 +9,7 @@ import type {
   SourceTreeRow,
   SourceTreeSection,
   SourceTreeView,
+  WorkerHistoryRound,
   WorkerTask,
   WorkerWorkspaceDescriptor,
 } from "../../api/types.ts";
@@ -34,7 +35,7 @@ import { WorkerDocumentBanner } from "../editor/WorkerDocumentBanner.tsx";
 import { clearFilesStoresForTests, projectFilesState } from "../documents/files-buffer-state.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { applyProjectSourceLoadFailure } from "../components/project-files-load-error.ts";
-import { WorkerRoundActions } from "../../components/worker/WorkerRoundActions.tsx";
+import { WorkerRoundEntryActions } from "../../components/worker/WorkerRoundEntryActions.tsx";
 import {
   registerOpenFilesSurfaceSink,
   resetOpenFilesSurfaceForTests,
@@ -121,6 +122,11 @@ function workerDescriptor(overrides: Partial<WorkerWorkspaceDescriptor> = {}): W
     roots: [{ captured_root_id: "r1", label: "app", is_primary: true, display_prefix: "" }],
     ...overrides,
   };
+}
+
+/** The History round of the worker's live job. */
+function jobRound(worker: WorkerTask): WorkerHistoryRound {
+  return { ordinal: worker.round ?? 1, worker_id: worker.id, created_at: worker.created_at };
 }
 
 describe("buildPagedTreeModel with Workers section", () => {
@@ -734,7 +740,7 @@ describe("FilesTree Workers section UI", () => {
       created_at: "2026-12-01T00:00:00Z",
     };
     const { unmount } = render(() => (
-      <WorkerRoundActions worker={worker} rounds={[]} onSelectRound={vi.fn()} hasEvidence={false} onOpenEvidence={vi.fn()} />
+      <WorkerRoundEntryActions worker={worker} round={jobRound(worker)} hasEvidence={false} onOpenEvidence={vi.fn()} />
     ));
     expect(screen.queryByTestId("worker-detail-uses-project-files")).toBeNull();
     fireEvent.click(screen.getByTestId("worker-detail-show-in-files"));
@@ -769,10 +775,9 @@ describe("FilesTree Workers section UI", () => {
       created_at: "2026-12-01T00:00:00Z",
     };
     const { unmount } = render(() => (
-      <WorkerRoundActions
+      <WorkerRoundEntryActions
         worker={worker}
-        rounds={[]}
-        onSelectRound={vi.fn()}
+        round={jobRound(worker)}
         hasEvidence={false}
         onOpenEvidence={vi.fn()}
         rootRefs={[{ id: "r2", path: "/repo/lib" }, { id: "r1", path: "/repo/app", is_primary: true }]}
@@ -815,10 +820,9 @@ describe("FilesTree Workers section UI", () => {
     };
 
     const { unmount } = render(() => (
-      <WorkerRoundActions
+      <WorkerRoundEntryActions
         worker={worker}
-        rounds={[]}
-        onSelectRound={vi.fn()}
+        round={jobRound(worker)}
         hasEvidence={false}
         onOpenEvidence={vi.fn()}
       />
@@ -973,10 +977,9 @@ describe("FilesTree Workers section UI", () => {
     };
 
     const { unmount } = render(() => (
-      <WorkerRoundActions
+      <WorkerRoundEntryActions
         worker={worker}
-        rounds={[]}
-        onSelectRound={vi.fn()}
+        round={jobRound(worker)}
         hasEvidence={false}
         onOpenEvidence={vi.fn()}
       />
