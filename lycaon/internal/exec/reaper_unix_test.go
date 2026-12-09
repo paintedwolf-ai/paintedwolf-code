@@ -532,3 +532,39 @@ func TestEnsureReaperStartsAndReplacesCompanion(t *testing.T) {
 		t.Fatal("sendReaper succeeded on closed pipe")
 	}
 }
+
+// Each launched child counts once, whether it registers as a process or a group.
+func TestProcessLaunchesCountEachRegisteredChild(t *testing.T) {
+	leader, _ := startGroup(t)
+	single := exec.Command("sleep", "30")
+	testutil.FailErr(t, "start single process", single.Start())
+	t.Cleanup(func() { _ = single.Process.Kill(); _ = single.Wait() })
+	before := processLaunches.Count("launches")
+	TrackProcess(single.Process.Pid)()
+	inc, ok := osprocess.IncarnationOf(leader)
+	if !ok {
+		t.Fatal("group leader has no incarnation")
+	}
+	trackIncarnation(reaperGroup, inc)()
+	// A child that exited before its start time was read still counts.
+	TrackProcess(1 << 30)()
+	if got := processLaunches.Count("launches") - before; got != 3 {
+		t.Fatalf("three registered children counted %d launches", got)
+	}
+}
+
+// A guarded launch counts once under its program's base name.
+func TestGuardedLaunchCountsItsProgram(t *testing.T) {
+	guard, err := newRunGuard(ProcessPriorityNormal)
+	testutil.FailErr(t, "newRunGuard", err)
+	defer guard.release()
+	cmd := exec.CommandContext(t.Context(), "true")
+	before := programLaunches.Count("true")
+	guard.configure(cmd)
+	testutil.FailErr(t, "start true", cmd.Start())
+	testutil.FailErr(t, "guard onStarted", guard.onStarted(cmd))
+	_ = guard.wait(cmd)
+	if got := programLaunches.Count("true") - before; got != 1 {
+		t.Fatalf("one launch of true counted %d", got)
+	}
+}

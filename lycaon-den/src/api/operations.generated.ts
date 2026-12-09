@@ -216,6 +216,7 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string"},
   ] },
   getElevatedAccess: { method: "GET", path: "/v1/sessions/{id}/elevated-access" },
+  getEngineWork: { method: "GET", path: "/v1/diagnostics/work" },
   getExtensionPackUpdate: { method: "GET", path: "/v1/extensions/packs/{pack_id}/update" },
   getExtensionSuggestions: { method: "GET", path: "/v1/extensions/suggestions", query: [
     {"name":"project_id","type":"string","required":true},
@@ -981,6 +982,7 @@ export type OperationPathParameters = {
   getCoordinatorContext: { id: string | number; };
   getCostSummary: Record<string, never>;
   getElevatedAccess: { id: string | number; };
+  getEngineWork: Record<string, never>;
   getExtensionPackUpdate: { pack_id: string | number; };
   getExtensionSuggestions: Record<string, never>;
   getExtensionUnit: { unit_id: string | number; };

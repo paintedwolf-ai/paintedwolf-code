@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 type branchClaimRecord struct {
@@ -119,6 +120,8 @@ func acquireWorkspaceProvisionLock(ctx context.Context, branchRoot string) (func
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("workspace.acquireWorkspaceProvisionLock", 10*time.Millisecond)
+	defer tick.Stop()
 	for {
 		held, lockErr := filelock.TryExclusive(file)
 		if lockErr != nil {
@@ -136,6 +139,7 @@ func acquireWorkspaceProvisionLock(ctx context.Context, branchRoot string) (func
 			_ = file.Close()
 			return nil, ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcecomparison"
 	"github.com/lycaon/lycaon/internal/sourcetree"
+	"github.com/lycaon/lycaon/internal/workcount"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -144,12 +145,15 @@ func (s *Views) sourceViewRegistry() *sourceViewService {
 		s.background.GoService(context.Background(), func(ctx context.Context) {
 			ticker := time.NewTicker(time.Minute)
 			defer ticker.Stop()
+			tick := workcount.StartPeriodic("api/sourceapi.Views.sourceViewRegistry", time.Minute)
+			defer tick.Stop()
 			defer service.close()
 			for {
 				select {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
+					tick.Wake()
 					service.sweep()
 					s.sourceReaders.Sweep()
 				}

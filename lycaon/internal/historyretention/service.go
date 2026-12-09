@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/visual"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -316,12 +317,15 @@ func (s *Service) Run(ctx context.Context) error {
 	}
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("historyretention.Service.Run", time.Hour)
+	defer tick.Stop()
 	var lastPrune time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 		if s.Artifacts != nil {
 			if err := s.Artifacts.CollectGarbage(ctx); err != nil {

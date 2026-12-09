@@ -14,6 +14,7 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // Timeline recording bounds.
@@ -262,6 +263,8 @@ func (s *recorderSession) sampleRegions(ctx context.Context, page *rod.Page) fun
 		defer close(done)
 		ticker := time.NewTicker(regionSampleInterval)
 		defer ticker.Stop()
+		tick := workcount.StartPeriodic("browser.recorderSession.sampleRegions", regionSampleInterval)
+		defer tick.Stop()
 		sampledEpoch := s.currentGeometryEpoch()
 		sampledAt := time.Now()
 		take(pageIn(page, ctx))
@@ -270,6 +273,7 @@ func (s *recorderSession) sampleRegions(ctx context.Context, page *rod.Page) fun
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				tick.Wake()
 				epoch := s.currentGeometryEpoch()
 				if epoch == sampledEpoch && time.Since(sampledAt) < regionSampleFloor {
 					continue

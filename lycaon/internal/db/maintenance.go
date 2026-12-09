@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // A long drain reports its progress rather than only its end.
@@ -99,6 +101,8 @@ func AdmitMaintenance(ctx context.Context, database Handle) error {
 func waitForMaintenanceTurn(ctx context.Context, store *Store) error {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("db.waitForMaintenanceTurn", 100*time.Millisecond)
+	defer tick.Stop()
 	writes := store.writeCount.Load()
 	busyTurns := 0
 	for {
@@ -106,6 +110,7 @@ func waitForMaintenanceTurn(ctx context.Context, store *Store) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 			current := store.writeCount.Load()
 			quiet := current == writes && store.writer.Stats().InUse == 0
 			writes = current
