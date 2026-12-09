@@ -102,7 +102,15 @@ def measure(surface: Surface, clock: Callable[[], float] = time.monotonic,
     result['index_ready_ms'] = (ready - started) * 1000
     result['index_count_mounts'] = mounts('Project root details', lambda label: bool(INDEXED.match(label)))
     result['search_rows'], result['search_row_mounts'] = [], []
+    opening = work() if work is not None else None
     surface.press('Search')
+    # The view opens with its own project search; entered queries are counted once it has rendered.
+    if until(lambda: bool(surface.labels_within('Search results')), STEP_SECONDS) is None:
+        result['errors'].append('search-view-opening-not-shown')
+        result['outline'] = surface.outline()
+        return result
+    if work is not None:
+        result['search_opening_snapshots'] = [opening, work()]
     for directory, file in SEARCH_TARGETS:
         wanted = f'file_{file}.py'
         before = work() if work is not None else None
