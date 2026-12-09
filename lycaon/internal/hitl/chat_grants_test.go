@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -185,5 +186,38 @@ func TestDayRungKeepsItsDeadlineAcrossRestart(t *testing.T) {
 	remaining := time.Duration(restored.TTLSeconds) * time.Second
 	if remaining <= 0 || remaining > time.Until(approvedAt.Add(hitl.DayRungTTLSeconds*time.Second))+2*time.Second {
 		t.Fatalf("restored day grant has %s left, want the remainder of its original day", remaining)
+	}
+}
+
+func TestRecordChatGrantPersistsOutsideACheckpoint(t *testing.T) {
+	sqlDB, mgr, sessionID := newTestManager(t)
+	ctx := testdbseed.OwnerCaller(t, context.Background(), sqlDB)
+	insertSession(t, sqlDB, sessionID)
+	path := &pathgrant.Path{Path: "/outside/notes.txt", Access: pathgrant.AccessRead}
+	grant := hitl.ApprovalGrant{
+		ID: "grant_attached", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: sessionID,
+		Title: hitl.TitleAllowFor1Day, TTLSeconds: hitl.DayRungTTLSeconds,
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: path.Path, Path: path},
+	}
+
+	for _, incomplete := range []hitl.ApprovalGrant{
+		{ID: grant.ID, Scope: hitl.ApprovalGrantScopeProject, ChatSessionID: sessionID},
+		{ID: grant.ID, Scope: hitl.ApprovalGrantScopeChat},
+		{Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: sessionID},
+	} {
+		if err := mgr.Authority.RecordChatGrant(ctx, "", incomplete); err == nil {
+			t.Fatalf("RecordChatGrant(%+v) accepted an incomplete chat identity", incomplete)
+		}
+	}
+	testutil.FailErr(t, "RecordChatGrant", mgr.Authority.RecordChatGrant(ctx, "checkpoint-1", grant))
+
+	restored := &recordingInstaller{}
+	mgr.Authority.SetApprovalAuthorityInstaller(restored)
+	testutil.FailErr(t, "RestoreChatGrants", mgr.Authority.RestoreChatGrants(ctx))
+	if got := restored.grantIDs(); len(got) != 1 || got[0] != grant.ID {
+		t.Fatalf("restored grants = %v, want [%s]", got, grant.ID)
+	}
+	if got := restored.installed[0].Authority[0].Grant; got == nil || got.Predicate.Path == nil || *got.Predicate.Path != *path {
+		t.Fatalf("restored path predicate = %+v, want %+v", got, path)
 	}
 }
