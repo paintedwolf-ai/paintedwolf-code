@@ -471,13 +471,7 @@ export function createAppStore(
           const existing = draft.messages[idx]!;
           // Events are full-row snapshots; the newest seq is the row.
           if (latestMessageSnapshot(existing, message) === existing) return;
-          if (messageLiveFieldsEqual(existing, message)) {
-            // Sequence and ordinal changes do not invalidate rendered content.
-            patchRowInWindow(draft.transcript, message);
-            updateTranscriptToolCallRows(draft.transcriptToolCallRows, message, existing);
-            draft.messages[idx] = message;
-            return;
-          }
+          if (messageLiveFieldsEqual(existing, message)) return;
           if (!patchRowInWindow(draft.transcript, message)) {
             // Missing sparse rows cannot be appended at the live tip.
             observedRevisions.note(draft.transcriptSessionId, message);
