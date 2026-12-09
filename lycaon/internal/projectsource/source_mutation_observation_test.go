@@ -22,7 +22,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func pendingObservationWrite(t *testing.T, status sourceMutationStatus) (*SourceMutationService, *Project, *sourceMutationRow) {
+func pendingObservationWrite(t *testing.T, status SourceMutationStatus) (*SourceMutationService, *Project, *sourceMutationRow) {
 	t.Helper()
 	service, p, root, _ := sourceMutationFixture(t)
 	for _, name := range []string{"a.txt", "unrelated.txt"} {
@@ -62,7 +62,7 @@ func observeMutationPaths(t *testing.T, service *SourceMutationService, p *Proje
 }
 
 func TestPendingMutationDefersOnlyItsAffectedPath(t *testing.T) {
-	for _, status := range []sourceMutationStatus{sourceMutationPrepared, sourceMutationFileApplied} {
+	for _, status := range []SourceMutationStatus{sourceMutationPrepared, sourceMutationFileApplied} {
 		t.Run(string(status), func(t *testing.T) {
 			service, p, row := pendingObservationWrite(t, status)
 			testutil.FailErr(t, "write unrelated outside change", os.WriteFile(filepath.Join(p.Roots[0].Path, "unrelated.txt"), []byte("outside"), 0o600))

@@ -16,11 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 )
 
-const (
-	journalPrepared     = "prepared"
-	journalFilesApplied = "files_applied"
-)
-
 // SQLJournal persists extension operations in extension_operations.
 type SQLJournal struct {
 	db db.Handle

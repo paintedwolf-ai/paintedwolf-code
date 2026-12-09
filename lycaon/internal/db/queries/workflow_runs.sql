@@ -279,23 +279,39 @@ WHERE tool_call_id = ? AND status = 'committed';
 SELECT tool_call_id, run_id, source_revision, phase, input_digest, evidence_record_id,
        evidence_json, status, response_json, error, created_at, updated_at, evidence_published
 FROM workflow_verdict_operations
-WHERE status IN ('prepared', 'evidence_applied') OR (status = 'committed' AND evidence_published = 0)
+WHERE status IN (
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:start
+    'prepared', 'evidence_applied'
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:end
+) OR (status = 'committed' AND evidence_published = 0)
 ORDER BY created_at, tool_call_id;
 
 -- name: CommitWorkflowVerdictOperation :execrows
 UPDATE workflow_verdict_operations
 SET status = 'committed', response_json = ?, updated_at = ?
-WHERE tool_call_id = ? AND status IN ('prepared', 'evidence_applied');
+WHERE tool_call_id = ? AND status IN (
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:start
+    'prepared', 'evidence_applied'
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:end
+);
 
 -- name: ResolveWorkflowVerdictOperationDiverged :execrows
 UPDATE workflow_verdict_operations
 SET status = 'diverged', error = ?, updated_at = ?
-WHERE tool_call_id = ? AND status IN ('prepared', 'evidence_applied');
+WHERE tool_call_id = ? AND status IN (
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:start
+    'prepared', 'evidence_applied'
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:end
+);
 
 -- name: RebaseWorkflowVerdictOperation :execrows
 UPDATE workflow_verdict_operations
 SET source_revision = ?, updated_at = ?
-WHERE tool_call_id = ? AND status IN ('prepared', 'evidence_applied');
+WHERE tool_call_id = ? AND status IN (
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:start
+    'prepared', 'evidence_applied'
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:end
+);
 
 -- name: CancelActiveWorkflowLineage :execrows
 UPDATE workflow_runs

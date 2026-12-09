@@ -1,0 +1,10 @@
+# SourceVerdict: stored in invocation_receipts.source_verdict.
+name: SourceVerdict
+go_package: lycaon/pkg/api
+go_untyped: true
+go_const_prefix: SourceVerdict
+description: The verdict on a tool call's source evidence.
+values:
+  - id: passed
+  - id: failed
+  - id: unverifiable

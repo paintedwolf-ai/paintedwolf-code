@@ -96,7 +96,11 @@ WHERE id = sqlc.arg(turn_id) AND active_attempt_id = sqlc.arg(attempt_id)
             'error', 'interrupted'
             -- codegen:InvocationStatus.settled_by_failure:end
         ) AND r.invoked = 1
-             AND r.lifecycle NOT IN ('read_only', 'ephemeral_control') AND r.settled_at >= turns.created_at))
+             AND r.lifecycle NOT IN (
+                 -- codegen:InvocationLifecycle.no_effect:start
+                 'read_only', 'ephemeral_control'
+                 -- codegen:InvocationLifecycle.no_effect:end
+             ) AND r.settled_at >= turns.created_at))
   );
 
 -- name: LinkPortableReplacement :execrows
@@ -178,14 +182,42 @@ JOIN messages result ON result.session_id = turn.session_id AND result.role = 't
     AND json_extract(result.tool_result_json, '$.tool_call_id') = receipt.tool_call_id
 WHERE turn.id = sqlc.arg(turn_id) AND turn.active_attempt_id = sqlc.arg(attempt_id)
     AND turn.origin = 'user' AND turn.status = 'running'
-    AND receipt.tool_name IN ('command', 'python') AND receipt.status = 'completed'
+    AND receipt.tool_name IN (sqlc.slice(portable_tools)) AND receipt.status = 'completed'
     AND receipt.invoked = 1 AND receipt.failure_code = ''
     AND NOT EXISTS (
         SELECT 1 FROM messages next WHERE next.session_id = turn.session_id AND next.ord > result.ord
           AND CASE next.role
-            WHEN 'user' THEN NOT (next.origin = 'host' AND next.visibility = 'internal' AND next.kind = 'coordinator_guidance')
-            WHEN 'tool' THEN COALESCE(json_extract(next.tool_result_json, '$.tool'), '') <> 'update_progress'
-            WHEN 'assistant' THEN next.draft_status <> 'withdrawn' AND NOT (
+            WHEN
+              -- codegen:MessageRole=user:start
+              'user'
+              -- codegen:MessageRole=user:end
+          THEN NOT (next.origin =
+              -- codegen:MessageOrigin=host:start
+              'host'
+              -- codegen:MessageOrigin=host:end
+          AND next.visibility =
+              -- codegen:MessageVisibility=internal:start
+              'internal'
+              -- codegen:MessageVisibility=internal:end
+          AND next.kind =
+              -- codegen:MessageKind=coordinator_guidance:start
+              'coordinator_guidance'
+              -- codegen:MessageKind=coordinator_guidance:end
+          )
+            WHEN
+              -- codegen:MessageRole=tool:start
+              'tool'
+              -- codegen:MessageRole=tool:end
+          THEN COALESCE(json_extract(next.tool_result_json, '$.tool'), '') <> 'update_progress'
+            WHEN
+              -- codegen:MessageRole=assistant:start
+              'assistant'
+              -- codegen:MessageRole=assistant:end
+          THEN next.draft_status <>
+              -- codegen:DraftStatus=withdrawn:start
+              'withdrawn'
+              -- codegen:DraftStatus=withdrawn:end
+          AND NOT (
                 next.content = '' AND COALESCE(json_array_length(next.tool_calls_json), 0) > 0 AND NOT EXISTS (
                     SELECT 1 FROM json_each(next.tool_calls_json) calls
                     WHERE COALESCE(json_extract(calls.value, '$.name'), '') <> 'update_progress'

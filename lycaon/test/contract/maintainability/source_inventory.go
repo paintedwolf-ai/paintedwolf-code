@@ -136,6 +136,7 @@ func generatedOutputs(tree *workingTree) (map[string]bool, error) {
 		var entry struct {
 			Name         string
 			GoFile       string `yaml:"go_file"`
+			GoPackage    string `yaml:"go_package"`
 			StateMachine *struct {
 				TSFile string `yaml:"ts_file"`
 			} `yaml:"state_machine"`
@@ -161,7 +162,11 @@ func generatedOutputs(tree *workingTree) (map[string]bool, error) {
 			}
 			entry.GoFile = snake.String() + "_ids.generated.go"
 		}
-		out["lycaon/pkg/api/"+entry.GoFile] = true
+		goDir := "lycaon/pkg/api"
+		if entry.GoPackage != "" {
+			goDir = entry.GoPackage
+		}
+		out[goDir+"/"+entry.GoFile] = true
 		if entry.StateMachine != nil {
 			out[entry.StateMachine.TSFile] = true
 		}
@@ -172,6 +177,11 @@ func generatedOutputs(tree *workingTree) (map[string]bool, error) {
 			out["lycaon-den/src/api/event-topics.generated.ts"] = true
 			out["lycaon-den/src/api/event-payloads.generated.ts"] = true
 		}
+	}
+	if predicates, err := glob(tree, "docs/openapi/vocab/predicates/*.yaml"); err != nil {
+		return nil, err
+	} else if len(predicates) > 0 {
+		out["lycaon/pkg/api/predicates.generated.go"] = true
 	}
 	return out, nil
 }

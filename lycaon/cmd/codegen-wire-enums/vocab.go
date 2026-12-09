@@ -27,6 +27,12 @@ type EnumDef struct {
 	// storage vocabulary. Such a vocabulary is not on the wire: it renders Go
 	// into that package and SQL regions, and no OpenAPI schema.
 	GoPackage string `yaml:"go_package"`
+	// GoUntyped renders a storage vocabulary's constants without a named
+	// type, for a package whose fields hold these values as plain strings.
+	GoUntyped bool `yaml:"go_untyped"`
+	// GoType names a storage vocabulary's Go type when the owning package
+	// already names it differently from the vocabulary.
+	GoType string `yaml:"go_type"`
 	// Groups names subsets of the values, each with the property its members
 	// share. Each value lists the groups it belongs to.
 	Groups map[string]string `yaml:"groups"`
@@ -117,10 +123,18 @@ func (e *EnumDef) validate(fileName string) error {
 	if len(e.Values) == 0 {
 		return fmt.Errorf("values required")
 	}
+	if e.GoType != "" && e.GoPackage == "" {
+		return fmt.Errorf("go_type needs go_package")
+	}
+	if e.GoUntyped && (e.GoPackage == "" || e.StateMachine != nil || e.HTTPStatus || e.TSLabels != nil) {
+		return fmt.Errorf("go_untyped needs go_package and no state machine, HTTP status or labels")
+	}
 	seen := map[string]struct{}{}
 	for i := range e.Values {
 		id := strings.TrimSpace(e.Values[i].ID)
-		if id == "" {
+		// A storage vocabulary may store the empty string for "none yet";
+		// its constant needs an explicit name.
+		if id == "" && (e.GoPackage == "" || strings.TrimSpace(e.Values[i].Go) == "") {
 			return fmt.Errorf("values[%d]: id required", i)
 		}
 		if _, dup := seen[id]; dup {
@@ -401,6 +415,14 @@ func (e EnumDef) goDir() string {
 		return e.GoPackage
 	}
 	return "lycaon/pkg/api"
+}
+
+// goTypeName is the Go type the vocabulary renders.
+func (e EnumDef) goTypeName() string {
+	if e.GoType != "" {
+		return e.GoType
+	}
+	return e.Name
 }
 
 func (e EnumDef) goFileName() string {

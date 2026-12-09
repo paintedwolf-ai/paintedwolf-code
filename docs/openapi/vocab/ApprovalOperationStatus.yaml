@@ -1,0 +1,9 @@
+# ApprovalOperationStatus: stored in approval_operations.status.
+name: ApprovalOperationStatus
+go_package: lycaon/internal/db
+go_const_prefix: ApprovalOperationStatus
+description: How far an approval operation reached.
+values:
+  - id: prepared
+  - id: committed
+  - id: rolled_back

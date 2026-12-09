@@ -211,3 +211,76 @@ func TestPredicatesRenderEveryClauseInSQLAndGo(t *testing.T) {
 		t.Fatal("predicate naming an undeclared value accepted")
 	}
 }
+
+// A value region renders each current value alone and refuses a retired or
+// undeclared one.
+func TestSQLValueRegionsRenderOnlyCurrentValues(t *testing.T) {
+	e := rankedFixture()
+	enums := map[string]EnumDef{e.Name: e}
+	for _, value := range e.Values {
+		source := "x = \n-- codegen:LedgerState=" + value.ID + ":start\n-- codegen:LedgerState=" + value.ID + ":end\n"
+		out, _, err := renderSQLRegions(enums, nil, []byte(source))
+		if value.Retired {
+			if err == nil {
+				t.Fatalf("retired value %q rendered", value.ID)
+			}
+			continue
+		}
+		testutil.FailErr(t, "render value "+value.ID, err)
+		if strings.Count(string(out), sqlLiteral(value.ID)) != 1 {
+			t.Fatalf("value %q not rendered once:\n%s", value.ID, out)
+		}
+	}
+	if _, _, err := renderSQLRegions(enums, nil, []byte("-- codegen:LedgerState=unknown:start\n-- codegen:LedgerState=unknown:end\n")); err == nil {
+		t.Fatal("undeclared value rendered")
+	}
+}
+
+// An untyped vocabulary renders its constants as plain strings and nothing
+// that needs a named type.
+func TestUntypedVocabularyRendersPlainConstants(t *testing.T) {
+	e := rankedFixture()
+	e.GoUntyped, e.GoPackage, e.goPackageName, e.GoConstPrefix = true, "lycaon/internal/example", "example", "ledger"
+	out, err := renderGo(e)
+	testutil.FailErr(t, "render untyped", err)
+	for _, value := range e.Values {
+		name, err := e.constName(value)
+		testutil.FailErr(t, "const name", err)
+		if !strings.Contains(string(out), fmt.Sprintf("%s = %q", name, value.ID)) {
+			t.Fatalf("constant %s missing:\n%s", name, out)
+		}
+	}
+	if strings.Contains(string(out), "type "+e.Name) || strings.Contains(string(out), "func ") {
+		t.Fatalf("untyped vocabulary rendered a type or function:\n%s", out)
+	}
+}
+
+// A storage vocabulary may rename its Go type and store an empty value with
+// an explicit constant; neither is open to a wire vocabulary.
+func TestStorageVocabularyGoShapes(t *testing.T) {
+	storage := func() EnumDef {
+		return EnumDef{Name: "WatchState", GoPackage: "lycaon/internal/watch", GoType: "State", GoConstPrefix: "State",
+			Values: []EnumValue{{ID: "", Go: "None"}, {ID: "live"}}}
+	}
+	e := storage()
+	testutil.FailErr(t, "valid storage vocabulary", e.validate("WatchState.yaml"))
+	e.goPackageName = "watch"
+	out, err := renderGo(e)
+	testutil.FailErr(t, "render", err)
+	if !strings.Contains(string(out), "type State string") || !strings.Contains(string(out), `StateNone State = ""`) {
+		t.Fatalf("renamed type or empty constant missing:\n%s", out)
+	}
+	for name, mutate := range map[string]func(*EnumDef){
+		"wire go_type":        func(e *EnumDef) { e.GoPackage = "" },
+		"wire untyped":        func(e *EnumDef) { e.GoPackage, e.GoType, e.GoUntyped = "", "", true },
+		"empty id without go": func(e *EnumDef) { e.Values[0].Go = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := storage()
+			mutate(&e)
+			if err := e.validate("WatchState.yaml"); err == nil {
+				t.Fatal("validate accepted")
+			}
+		})
+	}
+}

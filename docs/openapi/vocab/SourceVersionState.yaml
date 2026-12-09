@@ -5,9 +5,16 @@
 name: SourceVersionState
 description: What a retained file state holds. A link state is a symbolic link; its content is the link target.
 go_const_prefix: SourceVersionState
+groups:
+  contentless: The state stores no bytes.
+  content_bearing: "The state stores bytes: file content or a link target."
 values:
   - id: content
+    groups: [content_bearing]
   - id: directory
+    groups: [contentless]
   - id: link
+    groups: [content_bearing]
   - id: absent
+    groups: [contentless]
   - id: unresolved

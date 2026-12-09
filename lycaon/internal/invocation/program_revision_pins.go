@@ -24,7 +24,6 @@ import (
 // Segments cascade with their execution, as rows do.
 const (
 	revisionPinSegment  = 1024
-	revisionPinEncoding = "gzip-json-v1"
 	// maxSegmentBody bounds one segment's decompressed body.
 	maxSegmentBody = 16 << 20
 )

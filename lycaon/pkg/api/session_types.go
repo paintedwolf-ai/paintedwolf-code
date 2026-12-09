@@ -656,13 +656,6 @@ func (f *InvocationFailure) CallerFault() bool {
 	return f == nil || (f.Class != FailureClassOwnerError && f.Class != FailureClassHostFault)
 }
 
-// SourceVerdict enumerates the terminal readings of a source run.
-const (
-	SourceVerdictPassed       = "passed"
-	SourceVerdictFailed       = "failed"
-	SourceVerdictUnverifiable = "unverifiable"
-)
-
 // VisualArtifactSource names the producer of a VisualArtifact.
 type VisualArtifactSource string
 

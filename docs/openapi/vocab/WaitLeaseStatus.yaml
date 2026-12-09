@@ -1,0 +1,15 @@
+# WaitLeaseStatus: stored in wait_leases.status.
+name: WaitLeaseStatus
+go_package: lycaon/internal/db
+go_const_prefix: WaitLeaseStatus
+description: The state of a worker's wait lease.
+groups:
+  woken: The wait ended by a result or a timeout, so the worker resumes.
+values:
+  - id: armed
+  - id: resolved
+    groups: [woken]
+  - id: timed_out
+    groups: [woken]
+  - id: interrupted
+  - id: canceled

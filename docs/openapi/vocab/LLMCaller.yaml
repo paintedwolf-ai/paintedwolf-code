@@ -1,0 +1,15 @@
+# LLMCaller: the caller bucket of a model call. Stored in llm_calls.caller,
+# where an empty caller is an untagged call.
+name: LLMCaller
+go_package: lycaon/internal/cost
+go_untyped: true
+go_const_prefix: Caller
+description: Caller bucket tags for usage events.
+groups:
+  conversation: The call carries a chat's conversation, so request comparisons read it.
+values:
+  - id: coordinator
+    groups: [conversation]
+  - id: worker
+    groups: [conversation]
+  - id: summarizer

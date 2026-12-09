@@ -61,7 +61,11 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
                                  ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
        FROM worker_jobs probe
-       WHERE probe.status IN ('running', 'pending') AND probe.cancel_requested_at IS NULL
+       WHERE probe.status IN (
+           -- codegen:WorkerStatus.contends:start
+           'pending', 'running'
+           -- codegen:WorkerStatus.contends:end
+       ) AND probe.cancel_requested_at IS NULL
          AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
          AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
     ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
@@ -92,7 +96,11 @@ WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
                                  ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
        FROM worker_jobs probe
-       WHERE probe.status IN ('running', 'pending') AND probe.cancel_requested_at IS NULL
+       WHERE probe.status IN (
+           -- codegen:WorkerStatus.contends:start
+           'pending', 'running'
+           -- codegen:WorkerStatus.contends:end
+       ) AND probe.cancel_requested_at IS NULL
          AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
          AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
     ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
@@ -473,7 +481,11 @@ WHERE status = 'armed' AND worker_job_id IS NOT NULL
 SELECT DISTINCT wl.worker_job_id
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
-WHERE wl.status IN ('resolved', 'timed_out')
+WHERE wl.status IN (
+    -- codegen:WaitLeaseStatus.woken:start
+    'resolved', 'timed_out'
+    -- codegen:WaitLeaseStatus.woken:end
+)
   AND wl.resume_delivered_at IS NULL
   AND w.status = 'waiting'
 ORDER BY wl.worker_job_id;

@@ -65,3 +65,29 @@ func stringConstants(r *invariants.Run, dir, name string) []string {
 	slices.Sort(out)
 	return out
 }
+
+var (
+	codegenRegion = regexp.MustCompile(`(?s)--\s*codegen:(\S+):start[^\n]*\n.*?--\s*codegen:(\S+):end`)
+	markedList    = regexp.MustCompile(`--\s*values:\S+[ \t]*\n\s*(?:'[^']*'\s*,\s*)*'[^']*'`)
+	columnList    = regexp.MustCompile(`([A-Za-z_][\w.]*)\s+(?:NOT\s+)?IN\s*\(\s*((?:'[^']*'\s*,\s*)*'[^']*')\s*\)`)
+	vocabularyID  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+)
+
+// Every list of identifier values a schema column is compared with comes from
+// a declared vocabulary: a codegen region or a Go-typed values: list. An empty
+// value names an unset column and may stand beside the declared list.
+func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
+	text := codegenRegion.ReplaceAllString(r.Text(invariants.SchemaPath), "")
+	text = markedList.ReplaceAllString(text, "")
+	for _, m := range columnList.FindAllStringSubmatch(text, -1) {
+		var declared []string
+		for _, literal := range strings.Split(m[2], ",") {
+			if value := strings.Trim(strings.TrimSpace(literal), "'"); value != "" {
+				declared = append(declared, value)
+			}
+		}
+		if len(declared) > 0 && !slices.ContainsFunc(declared, func(v string) bool { return !vocabularyID.MatchString(v) }) {
+			r.Report("%s compares %s with a literal list (%s); declare it in a vocabulary and render it in a codegen region", invariants.SchemaPath, m[1], strings.Join(declared, ", "))
+		}
+	}
+}

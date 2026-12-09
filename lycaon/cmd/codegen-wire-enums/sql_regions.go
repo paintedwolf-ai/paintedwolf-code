@@ -21,18 +21,19 @@ func sqlRegionFiles(absRoot string) ([]string, error) {
 }
 
 var (
-	sqlRegionStart = regexp.MustCompile(`^([ \t]*)-- codegen:([A-Za-z0-9]+)(?:([.#@])([A-Za-z0-9_]+))?:start[ \t]*$`)
-	sqlRegionEnd   = regexp.MustCompile(`^[ \t]*-- codegen:([A-Za-z0-9]+(?:[.#@][A-Za-z0-9_]+)?):end[ \t]*$`)
+	sqlRegionStart = regexp.MustCompile(`^([ \t]*)-- codegen:([A-Za-z0-9]+)(?:([.#@=])([A-Za-z0-9_]+))?:start[ \t]*$`)
+	sqlRegionEnd   = regexp.MustCompile(`^[ \t]*-- codegen:([A-Za-z0-9]+(?:[.#@=][A-Za-z0-9_]+)?):end[ \t]*$`)
 )
 
 // renderSQLRegions rewrites every region between
 //
-//	-- codegen:<Enum>[.<group>|#<rank>]:start
-//	-- codegen:<Enum>[.<group>|#<rank>]:end
+//	-- codegen:<Enum>[.<group>|#<rank>|=<value>]:start
+//	-- codegen:<Enum>[.<group>|#<rank>|=<value>]:end
 //
 // to one line. A list region holds the enum's values, or one group's, as
 // quoted SQL literals in vocab order; the surrounding SQL supplies the column
-// and the IN or NOT IN. A rank region holds one WHEN arm per value for the
+// and the IN or NOT IN. A value region holds one value the enum declares,
+// for a comparison with a single value. A rank region holds one WHEN arm per value for the
 // surrounding CASE. A predicate region, <Predicate>[@<alias>], holds the
 // predicate's expression over that row alias. It returns the number of
 // regions rendered.
@@ -96,6 +97,14 @@ func renderSQLRegions(enums map[string]EnumDef, predicates map[string]PredicateD
 // sqlRegionBody renders one region's line: a list of values, or the WHEN arms
 // of a rank.
 func (e EnumDef) sqlRegionBody(kind, member string) (string, error) {
+	if kind == "=" {
+		for _, value := range e.wireValues() {
+			if value.ID == member {
+				return sqlLiteral(value.ID), nil
+			}
+		}
+		return "", fmt.Errorf("%s declares no current value %q", e.Name, member)
+	}
 	if kind == "#" {
 		if _, ok := e.Ranks[member]; !ok {
 			return "", fmt.Errorf("%s declares no rank %q", e.Name, member)

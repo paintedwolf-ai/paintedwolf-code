@@ -26,6 +26,7 @@ var schemaRules = []invariants.Invariant{
 	{Name: "person-actor-vocabulary-names-the-person", Anchors: []invariants.Anchor{schema}, Exempt: derivedPersonTables, Check: personActorVocabularyNamesThePerson},
 	{Name: "every-table-declares-its-lifetime", Anchors: []invariants.Anchor{schema}, Check: everyTableDeclaresItsLifetime},
 	{Name: "enum-columns-match-go", Anchors: []invariants.Anchor{schema}, Check: enumColumnsMatchGo},
+	{Name: "vocabulary-lists-have-declared-sources", Anchors: []invariants.Anchor{schema}, Check: vocabularyListsHaveDeclaredSources},
 }
 
 // Session deletion spans rows without shared foreign keys, so one function
