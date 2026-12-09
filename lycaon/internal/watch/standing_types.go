@@ -60,7 +60,7 @@ const (
 
 type StandingTarget struct {
 	Kind      api.StandingWatchTargetKind `json:"kind"`
-	SessionID string `json:"session_id,omitempty"`
+	SessionID string                      `json:"session_id,omitempty"`
 }
 
 type StandingKeptFrom struct {

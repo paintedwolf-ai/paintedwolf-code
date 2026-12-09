@@ -242,7 +242,6 @@ func (s *Store) DismissedStandingDraftHandle(ctx context.Context, sessionID stri
 	return "", rows.Err()
 }
 
-
 func collectInitialProcessMatches(ctx context.Context, s *Store, req RegisterRequest) ([]MatchInput, error) {
 	var out []MatchInput
 	seen := map[string]bool{}
