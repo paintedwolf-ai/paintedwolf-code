@@ -9,9 +9,9 @@ import (
 // them from the schema the model reads and keeps them in Entry.Egress; the
 // generated HTTP argument table in secretmatch derives from them.
 const (
-	egressKey     = "x-paintedwolf-egress"
-	egressPartKey = "x-paintedwolf-egress-part"
-	egressWhenKey = "x-paintedwolf-egress-when"
+	EgressKey     = "x-paintedwolf-egress"
+	EgressPartKey = "x-paintedwolf-egress-part"
+	EgressWhenKey = "x-paintedwolf-egress-when"
 )
 
 // Request parts an egress argument is sent in.
@@ -101,10 +101,10 @@ func egressWalkObject(node map[string]any, path []string, property bool, declare
 	}
 	if has {
 		if !property {
-			return nil, fmt.Errorf("%s: %s is declared on schema properties only", name, egressKey)
+			return nil, fmt.Errorf("%s: %s is declared on schema properties only", name, EgressKey)
 		}
 		if declared != "" {
-			return nil, fmt.Errorf("%s: %s is already declared by %s", name, egressKey, declared)
+			return nil, fmt.Errorf("%s: %s is already declared by %s", name, EgressKey, declared)
 		}
 		out[name] = decl
 		declared = name
@@ -116,7 +116,7 @@ func egressWalkObject(node map[string]any, path []string, property bool, declare
 		var walked any
 		props, isProps := child.(map[string]any)
 		switch {
-		case key == egressKey || key == egressPartKey || key == egressWhenKey:
+		case key == EgressKey || key == EgressPartKey || key == EgressWhenKey:
 			continue
 		case key == "properties" && property && isProps:
 			walked, err = egressWalkProperties(props, path, declared, out)
@@ -175,34 +175,34 @@ func refuseEgress(node map[string]any, name string) error {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	if has {
-		return fmt.Errorf("%s: %s is declared on schema properties only", name, egressKey)
+		return fmt.Errorf("%s: %s is declared on schema properties only", name, EgressKey)
 	}
 	return nil
 }
 
 func parseEgress(node map[string]any) (ArgumentEgress, bool, error) {
-	raw, has := node[egressKey]
-	rawPart, hasPart := node[egressPartKey]
-	rawWhen, hasWhen := node[egressWhenKey]
+	raw, has := node[EgressKey]
+	rawPart, hasPart := node[EgressPartKey]
+	rawWhen, hasWhen := node[EgressWhenKey]
 	if !has {
 		if hasPart || hasWhen {
-			return ArgumentEgress{}, false, fmt.Errorf("%s and %s need %s", egressPartKey, egressWhenKey, egressKey)
+			return ArgumentEgress{}, false, fmt.Errorf("%s and %s need %s", EgressPartKey, EgressWhenKey, EgressKey)
 		}
 		return ArgumentEgress{}, false, nil
 	}
 	egress, ok := raw.(bool)
 	if !ok {
-		return ArgumentEgress{}, true, fmt.Errorf("%s must be true or false", egressKey)
+		return ArgumentEgress{}, true, fmt.Errorf("%s must be true or false", EgressKey)
 	}
 	if !egress {
 		if hasPart || hasWhen {
-			return ArgumentEgress{}, true, fmt.Errorf("an argument with %s: false declares no %s or %s", egressKey, egressPartKey, egressWhenKey)
+			return ArgumentEgress{}, true, fmt.Errorf("an argument with %s: false declares no %s or %s", EgressKey, EgressPartKey, EgressWhenKey)
 		}
 		return ArgumentEgress{}, true, nil
 	}
 	part, _ := rawPart.(string)
 	if part != EgressPartHead && part != EgressPartBody {
-		return ArgumentEgress{}, true, fmt.Errorf("%s must be %s or %s", egressPartKey, EgressPartHead, EgressPartBody)
+		return ArgumentEgress{}, true, fmt.Errorf("%s must be %s or %s", EgressPartKey, EgressPartHead, EgressPartBody)
 	}
 	decl := ArgumentEgress{Egress: true, Part: part}
 	if hasWhen {
@@ -218,20 +218,20 @@ func parseEgress(node map[string]any) (ArgumentEgress, bool, error) {
 func parseEgressCondition(raw any) (*EgressCondition, error) {
 	fields, ok := raw.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("%s must be an object", egressWhenKey)
+		return nil, fmt.Errorf("%s must be an object", EgressWhenKey)
 	}
 	var when EgressCondition
 	for key, value := range fields {
 		if key == "empty" {
 			if value != true {
-				return nil, fmt.Errorf("%s.empty must be true", egressWhenKey)
+				return nil, fmt.Errorf("%s.empty must be true", EgressWhenKey)
 			}
 			when.Empty = true
 			continue
 		}
 		text, ok := value.(string)
 		if !ok || strings.TrimSpace(text) == "" {
-			return nil, fmt.Errorf("%s.%s must be a non-empty string", egressWhenKey, key)
+			return nil, fmt.Errorf("%s.%s must be a non-empty string", EgressWhenKey, key)
 		}
 		switch key {
 		case "sibling":
@@ -239,14 +239,14 @@ func parseEgressCondition(raw any) (*EgressCondition, error) {
 		case "equals":
 			when.Equals = text
 		default:
-			return nil, fmt.Errorf("%s: unknown key %q", egressWhenKey, key)
+			return nil, fmt.Errorf("%s: unknown key %q", EgressWhenKey, key)
 		}
 	}
 	if when.Sibling == "" {
-		return nil, fmt.Errorf("%s needs sibling", egressWhenKey)
+		return nil, fmt.Errorf("%s needs sibling", EgressWhenKey)
 	}
 	if when.Empty && when.Equals != "" {
-		return nil, fmt.Errorf("%s declares equals or empty, not both", egressWhenKey)
+		return nil, fmt.Errorf("%s declares equals or empty, not both", EgressWhenKey)
 	}
 	return &when, nil
 }

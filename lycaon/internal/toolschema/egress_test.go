@@ -10,13 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
-const egressKeyPrefix = "x-paintedwolf-egress"
-
 func findEgressKeys(value any, path string, found *[]string) {
 	switch v := value.(type) {
 	case map[string]any:
 		for key, child := range v {
-			if strings.HasPrefix(key, egressKeyPrefix) {
+			if strings.HasPrefix(key, toolschema.EgressKey) {
 				*found = append(*found, path+"/"+key)
 			}
 			findEgressKeys(child, path+"/"+key, found)
@@ -104,7 +102,7 @@ func TestEgressDeclarationGrammar(t *testing.T) {
 		for _, part := range partValues {
 			for _, when := range whenValues {
 				fields := map[string]any{}
-				for key, value := range map[string]any{egressKeyPrefix: egress, egressKeyPrefix + "-part": part, egressKeyPrefix + "-when": when} {
+				for key, value := range map[string]any{toolschema.EgressKey: egress, toolschema.EgressPartKey: part, toolschema.EgressWhenKey: when} {
 					if value != nil {
 						fields[key] = value
 					}
@@ -139,7 +137,7 @@ func TestEgressDeclarationGrammar(t *testing.T) {
 }
 
 func TestEgressDeclarationPlacement(t *testing.T) {
-	declared := map[string]any{egressKeyPrefix: false}
+	declared := map[string]any{toolschema.EgressKey: false}
 	object := func(props map[string]any) map[string]any {
 		return map[string]any{"type": "object", "properties": props}
 	}
@@ -167,11 +165,11 @@ func TestEgressDeclarationPlacement(t *testing.T) {
 		"oneOf branch": object(map[string]any{"a": map[string]any{"oneOf": []any{egressProperty(declared)}}}),
 		"oneOf object": object(map[string]any{"a": map[string]any{"oneOf": []any{object(map[string]any{"b": egressProperty(declared)})}}}),
 		"beneath declared": object(map[string]any{"a": map[string]any{
-			egressKeyPrefix: false, "type": "object", "properties": map[string]any{"b": egressProperty(declared)},
+			toolschema.EgressKey: false, "type": "object", "properties": map[string]any{"b": egressProperty(declared)},
 		}}),
-		"part on root": map[string]any{"type": "object", egressKeyPrefix + "-part": toolschema.EgressPartHead},
+		"part on root": map[string]any{"type": "object", toolschema.EgressPartKey: toolschema.EgressPartHead},
 		"part on items": object(map[string]any{"a": map[string]any{
-			"type": "array", "items": map[string]any{"type": "string", egressKeyPrefix + "-part": toolschema.EgressPartHead},
+			"type": "array", "items": map[string]any{"type": "string", toolschema.EgressPartKey: toolschema.EgressPartHead},
 		}}),
 	}
 	for name, schema := range refused {
