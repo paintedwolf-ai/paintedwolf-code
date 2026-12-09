@@ -54,11 +54,16 @@ func egressProperty(fields map[string]any) map[string]any {
 
 func parseSchema(t *testing.T, schema map[string]any) (toolschema.Entry, error) {
 	t.Helper()
+	return parseToolSchema(t, "probe", schema)
+}
+
+func parseToolSchema(t *testing.T, name string, schema map[string]any) (toolschema.Entry, error) {
+	t.Helper()
 	data, err := yaml.Marshal(map[string]any{"description": "probe", "schema": schema})
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
 	}
-	return toolschema.ParseEntry("probe", data)
+	return toolschema.ParseEntry(name, data)
 }
 
 func TestEgressDeclarationGrammar(t *testing.T) {
@@ -70,6 +75,9 @@ func TestEgressDeclarationGrammar(t *testing.T) {
 		map[string]any{"sibling": "mode", "equals": "on"},
 		map[string]any{"equals": "on"},
 		map[string]any{"sibling": "mode", "unless": "on"},
+		map[string]any{"sibling": "mode", "empty": true},
+		map[string]any{"sibling": "mode", "empty": false},
+		map[string]any{"sibling": "mode", "equals": "on", "empty": true},
 		map[string]any{"sibling": ""},
 		"mode",
 	}
@@ -79,6 +87,12 @@ func TestEgressDeclarationGrammar(t *testing.T) {
 			return false
 		}
 		for key, value := range fields {
+			if key == "empty" {
+				if value != true || fields["equals"] != nil {
+					return false
+				}
+				continue
+			}
 			text, _ := value.(string)
 			if (key != "sibling" && key != "equals") || text == "" {
 				return false
@@ -163,6 +177,47 @@ func TestEgressDeclarationPlacement(t *testing.T) {
 	for name, schema := range refused {
 		if _, err := parseSchema(t, schema); err == nil {
 			t.Errorf("%s: declaration accepted", name)
+		}
+	}
+}
+
+// mapNodes returns every object in value, so a test can change each one.
+func mapNodes(value any) []map[string]any {
+	var out []map[string]any
+	switch v := value.(type) {
+	case map[string]any:
+		out = append(out, v)
+		for _, child := range v {
+			out = append(out, mapNodes(child)...)
+		}
+	case []any:
+		for _, child := range v {
+			out = append(out, mapNodes(child)...)
+		}
+	}
+	return out
+}
+
+func TestSchemaLoadRefusesNullValuedKeys(t *testing.T) {
+	schemas, err := toolschema.LoadBundled()
+	if err != nil {
+		t.Fatalf("LoadBundled: %v", err)
+	}
+	const probe = "null_probe"
+	for name, entry := range schemas.Tools {
+		if entry.Schema == nil {
+			continue
+		}
+		if _, err := parseToolSchema(t, name, entry.Schema); err != nil {
+			t.Fatalf("%s: shipped schema does not reparse: %v", name, err)
+		}
+		for i, node := range mapNodes(entry.Schema) {
+			node[probe] = nil
+			_, err := parseToolSchema(t, name, entry.Schema)
+			delete(node, probe)
+			if err == nil {
+				t.Errorf("%s: null-valued key in object %d accepted", name, i)
+			}
 		}
 	}
 }

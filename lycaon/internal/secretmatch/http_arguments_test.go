@@ -109,6 +109,13 @@ type siblingState struct {
 
 // siblingStates lists the condition sibling's possible states.
 func siblingStates(when *toolschema.EgressCondition, sibling map[string]any) []siblingState {
+	if when.Empty {
+		return []siblingState{
+			{extra: nil, sent: true},
+			{extra: map[string]any{when.Sibling: ""}, sent: true},
+			{extra: map[string]any{when.Sibling: "present"}, sent: false},
+		}
+	}
 	states := []siblingState{{extra: nil, sent: false}}
 	values := []any{"present"}
 	if enum, ok := sibling["enum"].([]any); ok {

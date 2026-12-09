@@ -24,7 +24,7 @@ var httpArguments = httpArgumentNode{children: map[string]httpArgumentNode{
 		"content_type": {part: httpArgumentBody, when: &httpArgumentCondition{sibling: "path"}},
 		"filename":     {part: httpArgumentBody, when: &httpArgumentCondition{sibling: "path"}},
 		"name":         {part: httpArgumentBody},
-		"path":         {part: httpArgumentExempt},
+		"path":         {part: httpArgumentBody, when: &httpArgumentCondition{sibling: "filename", empty: true}},
 		"value":        {part: httpArgumentBody},
 	}},
 	"headers": {items: true, children: map[string]httpArgumentNode{

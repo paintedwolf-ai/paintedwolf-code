@@ -1,9 +1,9 @@
 # Each argument declares x-paintedwolf-egress: whether its value leaves the host,
 # with x-paintedwolf-egress-part (head or body) and an optional
-# x-paintedwolf-egress-when sibling condition. Parsing removes these keys from the
-# model's schema; ./task codegen:native-tool-contracts derives the request
-# screening table in internal/secretmatch from them and refuses an undeclared
-# argument.
+# x-paintedwolf-egress-when sibling condition (present, equals a value, or
+# empty). Parsing removes these keys from the model's schema;
+# ./task codegen:native-tool-contracts derives the request screening table in
+# internal/secretmatch from them and refuses an undeclared argument.
 tags: [network, http]
 description: "Send one bounded request to an API, webhook, or service endpoint and return its status, headers, and raw body."
 schema:
@@ -28,7 +28,7 @@ schema:
         type: object
         properties:
           name: {type: string, minLength: 1, maxLength: 256, description: Parameter name., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head}
-          value: {type: string, maxLength: 8192, description: Parameter value, unencoded., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head}
+          value: {type: string, maxLength: 8192, description: "Parameter value, unencoded.", x-paintedwolf-egress: true, x-paintedwolf-egress-part: head}
         required: [name, value]
         additionalProperties: false
     headers:
@@ -47,7 +47,7 @@ schema:
       description: Host authorization; supports {{paintedwolf-secret:…}}. Excludes Authorization header.
       properties:
         scheme: {type: string, enum: [basic, bearer], description: basic encodes username:password; bearer sends token., x-paintedwolf-egress: false}
-        username: {type: string, maxLength: 512, description: Basic username, no colon., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-when: {sibling: scheme, equals: basic}}
+        username: {type: string, maxLength: 512, description: "Basic username, no colon.", x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-when: {sibling: scheme, equals: basic}}
         password: {type: string, maxLength: 8192, description: Basic password., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-when: {sibling: scheme, equals: basic}}
         token: {type: string, maxLength: 8192, description: Bearer token., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-when: {sibling: scheme, equals: bearer}}
       required: [scheme]
@@ -79,7 +79,7 @@ schema:
         type: object
         properties:
           name: {type: string, minLength: 1, maxLength: 256, description: Field name., x-paintedwolf-egress: true, x-paintedwolf-egress-part: body}
-          value: {type: string, maxLength: 5242880, description: Literal field value, unencoded., x-paintedwolf-egress: true, x-paintedwolf-egress-part: body}
+          value: {type: string, maxLength: 5242880, description: "Literal field value, unencoded.", x-paintedwolf-egress: true, x-paintedwolf-egress-part: body}
         required: [name, value]
         additionalProperties: false
     form:
@@ -91,7 +91,7 @@ schema:
         properties:
           name: {type: string, minLength: 1, maxLength: 256, description: Field name., x-paintedwolf-egress: true, x-paintedwolf-egress-part: body}
           value: {type: string, maxLength: 5242880, description: Literal field value., x-paintedwolf-egress: true, x-paintedwolf-egress-part: body}
-          path: {type: string, x-paintedwolf-egress: false, description: "Part file relative to the session folder, `$name/path` for any attached folder, `$output/path` for session output, or absolute."}
+          path: {type: string, x-paintedwolf-egress: true, x-paintedwolf-egress-part: body, x-paintedwolf-egress-when: {sibling: filename, empty: true}, description: "Part file relative to the session folder, `$name/path` for any attached folder, `$output/path` for session output, or absolute."}
           filename: {type: string, maxLength: 256, description: Sent filename; defaults to file name., x-paintedwolf-egress: true, x-paintedwolf-egress-part: body, x-paintedwolf-egress-when: {sibling: path}}
           content_type: {type: string, maxLength: 128, description: Part content type; defaults to application/octet-stream., x-paintedwolf-egress: true, x-paintedwolf-egress-part: body, x-paintedwolf-egress-when: {sibling: path}}
         required: [name]

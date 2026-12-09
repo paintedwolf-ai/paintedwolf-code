@@ -30,11 +30,13 @@ type ArgumentEgress struct {
 	When   *EgressCondition
 }
 
-// EgressCondition limits egress to requests whose sibling property is present
-// and, when Equals is set, equals it ignoring case and surrounding space.
+// EgressCondition limits egress by a sibling property: by default the sibling
+// is present; with Equals it equals that value ignoring case and surrounding
+// space; with Empty it is absent or the empty string.
 type EgressCondition struct {
 	Sibling string
 	Equals  string
+	Empty   bool
 }
 
 // EgressPath joins argument path segments; EgressItems stands for array elements.
@@ -48,8 +50,8 @@ func extractEgress(schema map[string]any) (map[string]any, map[string]ArgumentEg
 	if schema == nil {
 		return nil, nil, nil
 	}
-	if _, has, err := parseEgress(schema); has || err != nil {
-		return nil, nil, fmt.Errorf("%s is declared on schema properties only", egressKey)
+	if err := refuseEgress(schema, "schema"); err != nil {
+		return nil, nil, err
 	}
 	out := map[string]ArgumentEgress{}
 	clean := make(map[string]any, len(schema))
@@ -134,8 +136,8 @@ func egressWalkObject(node map[string]any, path []string, property bool, declare
 // egressWalkItems walks an array property's element schema: its properties
 // may declare, the element itself may not.
 func egressWalkItems(items map[string]any, path []string, declared string, out map[string]ArgumentEgress) (any, error) {
-	if _, has, err := parseEgress(items); has || err != nil {
-		return nil, fmt.Errorf("%s: %s is declared on schema properties only", EgressPath(path...), egressKey)
+	if err := refuseEgress(items, EgressPath(path...)); err != nil {
+		return nil, err
 	}
 	copied := make(map[string]any, len(items))
 	for key, child := range items {
@@ -164,6 +166,18 @@ func egressWalkProperties(props map[string]any, path []string, declared string, 
 		walked[prop] = child
 	}
 	return walked, nil
+}
+
+// refuseEgress fails for a node that may not declare egress but does.
+func refuseEgress(node map[string]any, name string) error {
+	_, has, err := parseEgress(node)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if has {
+		return fmt.Errorf("%s: %s is declared on schema properties only", name, egressKey)
+	}
+	return nil
 }
 
 func parseEgress(node map[string]any) (ArgumentEgress, bool, error) {
@@ -208,6 +222,13 @@ func parseEgressCondition(raw any) (*EgressCondition, error) {
 	}
 	var when EgressCondition
 	for key, value := range fields {
+		if key == "empty" {
+			if value != true {
+				return nil, fmt.Errorf("%s.empty must be true", egressWhenKey)
+			}
+			when.Empty = true
+			continue
+		}
 		text, ok := value.(string)
 		if !ok || strings.TrimSpace(text) == "" {
 			return nil, fmt.Errorf("%s.%s must be a non-empty string", egressWhenKey, key)
@@ -223,6 +244,9 @@ func parseEgressCondition(raw any) (*EgressCondition, error) {
 	}
 	if when.Sibling == "" {
 		return nil, fmt.Errorf("%s needs sibling", egressWhenKey)
+	}
+	if when.Empty && when.Equals != "" {
+		return nil, fmt.Errorf("%s declares equals or empty, not both", egressWhenKey)
 	}
 	return &when, nil
 }

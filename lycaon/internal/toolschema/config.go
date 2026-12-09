@@ -62,6 +62,9 @@ func ParseEntry(name string, data []byte) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
+	if err := refuseNullKeys(entry.Schema, "schema"); err != nil {
+		return Entry{}, err
+	}
 	entry.Schema, entry.Egress, err = extractEgress(entry.Schema)
 	if err != nil {
 		return Entry{}, err
@@ -125,6 +128,30 @@ func ConfigFromEntries(entries map[string]Entry) *Config {
 		out[name] = entry
 	}
 	return &Config{Tools: out}
+}
+
+// refuseNullKeys fails for any schema key whose value is null. A JSON Schema
+// keyword never needs one; YAML yields one when unquoted flow text holds a
+// separator, which would silently cut a model-facing description.
+func refuseNullKeys(value any, path string) error {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, child := range v {
+			if child == nil {
+				return fmt.Errorf("%s/%s: null value", path, key)
+			}
+			if err := refuseNullKeys(child, path+"/"+key); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for i, child := range v {
+			if err := refuseNullKeys(child, fmt.Sprintf("%s/%d", path, i)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // LoadSchemaDir walks dir for *.yaml Entry-at-root files (same on-disk shape as pack units).

@@ -27,11 +27,13 @@ type httpArgumentNode struct {
 	children map[string]httpArgumentNode
 }
 
-// httpArgumentCondition limits egress to requests whose sibling property is
-// present and, when equals is set, equals it ignoring case and surrounding space.
+// httpArgumentCondition limits egress by a sibling property: by default the
+// sibling is present; with equals it equals that value ignoring case and
+// surrounding space; with empty it is absent or the empty string.
 type httpArgumentCondition struct {
 	sibling string
 	equals  string
+	empty   bool
 }
 
 // httpArgumentPartAt resolves a JSON pointer into args against the declarations.
@@ -71,6 +73,9 @@ func httpArgumentPartAt(args map[string]any, path string) httpArgumentPart {
 func (c httpArgumentCondition) holds(parent any) bool {
 	object, _ := parent.(map[string]any)
 	sibling, present := object[c.sibling]
+	if c.empty {
+		return !present || sibling == ""
+	}
 	if !present {
 		return false
 	}

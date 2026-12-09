@@ -120,6 +120,9 @@ func renderHTTPArgument(b *bytes.Buffer, node *httpArgument) {
 			if when.Equals != "" {
 				fmt.Fprintf(b, ", equals: %s", strconv.Quote(when.Equals))
 			}
+			if when.Empty {
+				b.WriteString(", empty: true")
+			}
 			b.WriteString("}")
 		}
 		b.WriteString("}")
