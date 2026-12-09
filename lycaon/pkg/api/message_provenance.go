@@ -133,7 +133,6 @@ func ExternallyAuthored(origin MessageOrigin) bool {
 	return messageOrigins[origin].external
 }
 
-
 // trustRank orders tiers so a floor can be composed. Unknown sits between: not
 // established, which is neither safe nor known-hostile.
 func trustRank(tier ContentTrustTier) int {

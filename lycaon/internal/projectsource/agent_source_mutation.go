@@ -60,8 +60,7 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 	if !slices.Contains(api.AllSourceChangeOpValues(), effect.Record.Op) {
 		return nil, fmt.Errorf("unsupported native source effect %q", effect.Record.Op)
 	}
-	// Each source change op names the plan kind that records it.
-	kind := sourcePlanKind(effect.Record.Op)
+	kind := string(effect.Record.Op)
 	effect.Record.BeforeSize = max(effect.Record.BeforeSize, int64(len(effect.Record.Before)))
 	effect.Record.AfterSize = max(effect.Record.AfterSize, int64(len(effect.Record.After)))
 	if len(effect.Record.Before) > sourceblob.MaxRevisionContentBytes {
@@ -132,9 +131,10 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 	effect.Record.OperationID = id
 	effect.Record.TS = now
 	effect.Change.TS = now
+	// Each source change op names the plan kind that records it.
 	plan := sourceMutationPlan{
 		sourceMutationAttribution: sourceMutationAttribution{ProjectID: effect.Record.ProjectID},
-		Kind:                      kind,
+		Kind:                      sourcePlanKind(kind),
 		Changed:                   true,
 		AgentEffect:               &effect,
 		Response:                  json.RawMessage(`{}`),
