@@ -34,7 +34,7 @@ The catalog is data. The adapter is code. Orchestration never branches on displa
 
 Sources merge by explicit precedence. A higher-priority source may override permitted fields for the same identity but cannot change the provider kind or reinterpret an id, and every effective field keeps its provenance.
 
-Discovery is evidence, not authority. It can add observed model ids and availability but cannot invent trusted feature flags, coordinator suitability, pricing or protocol behavior. A model feed failure leaves the last valid catalog in force. Undeclared features are false, and a listing that names an id proves none of them. Den keeps no model-family table.
+Discovery is evidence, not authority. It can add observed model ids and availability but cannot invent trusted feature flags, coordinator suitability, pricing or protocol behavior. A model feed failure leaves the last valid catalog in force. A successful discovery stays valid until something that can change it happens (a provider, credential, endpoint or profile change, a connectivity test, an included-runtime change, or an explicit model refresh), so models that change server-side appear after a refresh; elapsed time only spaces retries of a failed discovery, since no event announces recovery. Undeclared features are false, and a listing that names an id proves none of them. Den keeps no model-family table.
 
 ## Readiness
 
