@@ -128,9 +128,11 @@ func TestDeclaredAbsentWriteRootCreatesOnlyAfterApproval(t *testing.T) {
 				"capability_request": map[string]any{"write_root": root + "/"},
 			}, wire.CreateSessionRequest{}, "")
 			cards := runCommandWithApprovals(t, s, answer)
-			targets := cards[0].ToolApproval.Plan.Subject.Targets
-			if len(targets) != 1 || targets[0].Label != root || targets[0].Details["creates_folder"] != true {
-				t.Fatalf("approval did not disclose the exact folder creation: %+v", targets)
+			plan := cards[0].ToolApproval.Plan
+			targets, subjects := plan.Subject.Targets, plan.PathSubjects
+			if len(targets) != 1 || targets[0].Label != root || len(subjects) != 1 || !subjects[0].Folder ||
+				!slices.Contains(subjects[0].Create, root) {
+				t.Fatalf("approval did not disclose the exact folder creation: %+v %+v", targets, subjects)
 			}
 			if answer == "decline" {
 				if _, err := os.Lstat(root); !os.IsNotExist(err) {

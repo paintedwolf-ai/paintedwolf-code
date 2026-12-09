@@ -648,10 +648,10 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 				t.Fatalf("emitted reviews = %d, want 1", len(f.checkpoints.requests))
 			}
 			plan := f.checkpoints.requests[0].ApprovalPlan
-			if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != wantRoot ||
-				(plan.Subject.Targets[0].Details["creates_folder"] == true) != tc.directory {
-				t.Fatalf("unexpected review targets = %+v, want label=%s creates_folder=%v",
-					plan.Subject.Targets, wantRoot, tc.directory)
+			if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != wantRoot || len(plan.PathSubjects) != 1 ||
+				(plan.PathSubjects[0].Folder && slices.Contains(plan.PathSubjects[0].Create, wantRoot)) != tc.directory {
+				t.Fatalf("unexpected review targets = %+v subjects = %+v, want label=%s creating a folder=%v",
+					plan.Subject.Targets, plan.PathSubjects, wantRoot, tc.directory)
 			}
 			opt, ok := plan.Option(plan.RecommendedOptionID)
 			if !ok || len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGrant ||
