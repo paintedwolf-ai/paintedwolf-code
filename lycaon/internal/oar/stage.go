@@ -1,6 +1,9 @@
 package oar
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Stage groups anchors for rendering and conformance reports.
 type Stage string
@@ -17,16 +20,21 @@ var stages = map[Stage]bool{StagePreInvoke: true, StageToolHandler: true, StageP
 
 // StageFromAnchor returns the lifecycle stage the installed engine
 // declaration assigns an anchor (anchor_stages), resolving a core anchor id to
-// its local anchor first. An anchor the declaration does not stage returns "";
-// the declaration refuses to load with a declared anchor unstaged.
+// its local anchor first. The declaration refuses to load with a declared
+// anchor unstaged, so a missing declaration or an anchor it does not declare is
+// a host defect and is refused.
 func StageFromAnchor(anchor string) Stage {
 	anchor = strings.TrimSpace(anchor)
 	d := InstalledEngineDeclaration()
 	if d == nil {
-		return ""
+		panic("oar engine declaration is not installed")
 	}
 	if local, ok := d.ProfileMap.Core[anchor]; ok {
 		anchor = local
 	}
-	return d.AnchorStages[anchor]
+	stage, ok := d.AnchorStages[anchor]
+	if !ok {
+		panic(fmt.Sprintf("oar engine declaration does not stage anchor %q", anchor))
+	}
+	return stage
 }

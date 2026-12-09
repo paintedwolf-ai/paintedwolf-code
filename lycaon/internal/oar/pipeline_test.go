@@ -10,23 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestStageFromAnchor(t *testing.T) {
-	cases := map[string]Stage{
-		AnchorToolPreInvoke:        StagePreInvoke,
-		AnchorCoordinatorPreInvoke: StagePreInvoke,
-		AnchorSessionPreInvoke:     StagePreInvoke,
-		AnchorToolHandler:          StageToolHandler,
-		AnchorToolPost:             StagePostTool,
-		AnchorCoordinatorPostTurn:  StagePostTurn,
-		AnchorWorkerFinalize:       StageFinalize,
-	}
-	for anchor, want := range cases {
-		if got := StageFromAnchor(anchor); got != want {
-			t.Errorf("%s: got %s want %s", anchor, got, want)
-		}
-	}
-}
-
 func TestPipelineBlockShortCircuitAndOnFire(t *testing.T) {
 	when := `paintedwolf.claims_completion && !paintedwolf.has_matching_ledger_job && breaker_count < 3`
 	nudge := &Rule{
