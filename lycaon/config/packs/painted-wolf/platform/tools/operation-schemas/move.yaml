@@ -1,6 +1,6 @@
 tags: [filesystem]
 description: "Rename files within write scope; a replaced destination can be undone."
-path_arguments: [moves.[].from, moves.[].to]
+path_arguments: ["moves.[].from", "moves.[].to"]
 schema:
   type: object
   properties:

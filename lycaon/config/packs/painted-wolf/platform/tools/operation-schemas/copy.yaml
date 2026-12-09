@@ -1,6 +1,6 @@
 tags: [filesystem]
 description: "Copy files within write scope (files only)."
-path_arguments: [copies.[].from, copies.[].to]
+path_arguments: ["copies.[].from", "copies.[].to"]
 schema:
   type: object
   properties:
