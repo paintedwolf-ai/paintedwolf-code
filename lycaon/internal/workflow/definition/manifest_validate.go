@@ -2,6 +2,7 @@ package definition
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -159,12 +160,8 @@ func validatePhaseDef(p PhaseDef) error {
 			return fmt.Errorf("phase %q: parallel_task.max_write_workers must be >= 0", p.ID)
 		}
 	}
-	if p.AdvanceWhenGateMet != "" {
-		switch p.AdvanceWhenGateMet {
-		case api.AdvanceWhenGateMetAuto, api.AdvanceWhenGateMetCoordinator:
-		default:
-			return fmt.Errorf("phase %q: invalid advance.when_gate_met %q", p.ID, p.AdvanceWhenGateMet)
-		}
+	if p.AdvanceWhenGateMet != "" && !slices.Contains(api.AllAdvanceWhenGateMetValues(), p.AdvanceWhenGateMet) {
+		return fmt.Errorf("phase %q: invalid advance.when_gate_met %q", p.ID, p.AdvanceWhenGateMet)
 	}
 	if p.LoopExit != "" {
 		switch p.LoopExit {

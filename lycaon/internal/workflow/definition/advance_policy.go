@@ -103,12 +103,14 @@ func parseAdvanceWhenGateMet(phaseID, raw string) (api.AdvanceWhenGateMet, error
 	if raw == "" {
 		return "", nil
 	}
-	switch api.AdvanceWhenGateMet(raw) {
-	case api.AdvanceWhenGateMetAuto, api.AdvanceWhenGateMetCoordinator:
-		return api.AdvanceWhenGateMet(raw), nil
-	default:
-		return "", phaseFieldEnumError(phaseID, "advance.when_gate_met", raw, "auto", "coordinator")
+	allowed := make([]string, 0, len(api.AllAdvanceWhenGateMetValues()))
+	for _, mode := range api.AllAdvanceWhenGateMetValues() {
+		if api.AdvanceWhenGateMet(raw) == mode {
+			return mode, nil
+		}
+		allowed = append(allowed, string(mode))
 	}
+	return "", phaseFieldEnumError(phaseID, "advance.when_gate_met", raw, allowed...)
 }
 
 func parseLoopExit(phaseID, raw string) (LoopExit, error) {
