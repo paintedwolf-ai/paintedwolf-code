@@ -1,0 +1,21 @@
+package launchbroker
+
+// The call-channel reports are portable so the desktop shell's reader can be
+// checked against them on every platform.
+
+// PeerMatch reports the broker's fail-closed attribution decision.
+type PeerMatch struct {
+	Matched bool   `json:"matched"`
+	PID     int    `json:"pid,omitempty"`
+	Handle  uint64 `json:"handle,omitempty"`
+}
+
+// Event is one report on a call channel.
+type Event struct {
+	Started int        `json:"started,omitempty"`
+	Exited  bool       `json:"exited,omitempty"`
+	Code    int        `json:"code,omitempty"`
+	Signal  int        `json:"signal,omitempty"`
+	Error   string     `json:"error,omitempty"`
+	Peer    *PeerMatch `json:"peer,omitempty"`
+}

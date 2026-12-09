@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
@@ -358,7 +359,7 @@ func TestSerializedPromotionAndActiveExecutionRaces(t *testing.T) {
 
 	var receipt2 map[string]any
 	testutil.FailErr(t, "decode r2", json.Unmarshal([]byte(instructOut), &receipt2))
-	if receipt2["outcome"] != string(workerops.OutcomeStarted) || receipt2["round"] != float64(2) {
+	if receipt2["outcome"] != string(api.WorkerInstructOutcomeStarted) || receipt2["round"] != float64(2) {
 		t.Fatalf("round 2 receipt = %s", instructOut)
 	}
 	job2 := e.claimAndBranch(t, instructEffects.Dispatch.WorkerID, "")
@@ -493,8 +494,8 @@ func TestRejectionResetAndConcurrentIdleInstructions(t *testing.T) {
 		}(i, text)
 	}
 	wg.Wait()
-	if !((outcomes[0] == string(workerops.OutcomeStarted) && outcomes[1] == string(workerops.OutcomeQueued)) ||
-		(outcomes[1] == string(workerops.OutcomeStarted) && outcomes[0] == string(workerops.OutcomeQueued))) {
+	if !((outcomes[0] == string(api.WorkerInstructOutcomeStarted) && outcomes[1] == string(api.WorkerInstructOutcomeQueued)) ||
+		(outcomes[1] == string(api.WorkerInstructOutcomeStarted) && outcomes[0] == string(api.WorkerInstructOutcomeQueued))) {
 		t.Fatalf("concurrent idle instructions outcomes = %v, want one started and one queued", outcomes)
 	}
 

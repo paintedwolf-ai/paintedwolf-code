@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   AttachmentKind,
+  BriefingTextForm,
   CheckpointStatus,
   MessageKind,
   ApprovalGrantCategory,
@@ -127,6 +128,11 @@ export function allAttachmentKinds(): readonly AttachmentKind[] {
   return wireEnumValues<AttachmentKind>("AttachmentKind");
 }
 
+/** Every BriefingTextForm on the wire. */
+export function allBriefingTextForms(): readonly BriefingTextForm[] {
+  return wireEnumValues<BriefingTextForm>("BriefingTextForm");
+}
+
 /** Schema names defined by this registry surface (self-updating coverage guard). */
 export const WIRE_ENUM_REGISTRY_NAMES = [
   "CheckpointStatus",
@@ -143,4 +149,5 @@ export const WIRE_ENUM_REGISTRY_NAMES = [
   "WorkflowBoundaryKind",
   "PackageIdentityStatus",
   "AttachmentKind",
+  "BriefingTextForm",
 ] as const;

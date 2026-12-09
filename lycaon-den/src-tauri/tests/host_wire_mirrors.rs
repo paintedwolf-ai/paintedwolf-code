@@ -10,10 +10,6 @@ use serde_json::Value;
 const FIXTURES: &str = "tests/host_wire_fixtures.json";
 const GO_FIXTURE_TEST: &str = "lycaon/test/contract/wire/rust_host_wire_fixtures_contract_test.go";
 
-/// A source file is host-facing when it talks to the engine or lives in the
-/// sidecar module that reads the engine's files and startup stream.
-const HOST_FACING_MARKERS: &[&str] = &["api_token", "/v1/", "SidecarInfo", "SidecarState"];
-
 enum Binding {
     /// Reads one host JSON object.
     Mirror {
@@ -45,6 +41,15 @@ struct Entry {
     rust_type: &'static str,
     binding: Binding,
 }
+
+/// Why a shell-read type carries no engine output.
+const FRONTEND_ARGUMENT: &str = "an argument the desktop's own frontend sends to a native command, never engine output";
+const SHELL_RECORD: &str = "a record the desktop writes and reads back itself, never engine output";
+const UPDATE_FEED: &str = "the signed release feed, verified before it is read, never engine output";
+const PACKAGE_LAYOUT: &str = "the installed package's own layout and launcher records, never engine output";
+const SYSTEM_PACKAGE_MANAGER: &str = "the system package manager's query output, never engine output";
+const DESKTOP_SETTING: &str = "a desktop environment setting, never engine output";
+const SHARED_CONTRACT: &str = "the engine and shell contract file both compile in; unknown keys are refused";
 
 const HOST_WIRE_MIRRORS: &[Entry] = &[
     Entry {
@@ -257,6 +262,305 @@ const HOST_WIRE_MIRRORS: &[Entry] = &[
             field: "kind",
         },
     },
+    Entry {
+        file: "src/app_menu.rs",
+        rust_type: "MenuItemSpec",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/app_menu.rs",
+        rust_type: "MenuSectionSpec",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/app_state/shared_composer_documents.rs",
+        rust_type: "ComposerDocumentSeed",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/app_state/shared_composer_documents.rs",
+        rust_type: "ComposerAttachment",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/app_state/shared_composer_documents.rs",
+        rust_type: "ComposerAttachmentKind",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/app_state/document_outbox/transaction.rs",
+        rust_type: "Retention",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/files/open_local_path.rs",
+        rust_type: "Destination",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/files/open_local_path.rs",
+        rust_type: "Formats",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/files/pick_path.rs",
+        rust_type: "PickOptions",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/files/pick_path.rs",
+        rust_type: "PickTarget",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/files/pick_path.rs",
+        rust_type: "PickFilter",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/files/pick_path.rs",
+        rust_type: "PickMultiOptions",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/windows/accessibility_announce.rs",
+        rust_type: "Politeness",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/windows/item_windows.rs",
+        rust_type: "WorkspaceContext",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/windows/window_backdrop.rs",
+        rust_type: "BackdropColor",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
+        file: "src/app_state/document_outbox.rs",
+        rust_type: "Format",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/app_state/document_outbox.rs",
+        rust_type: "Frame",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/app_state/document_outbox.rs",
+        rust_type: "Header",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/backup_transfer/journal.rs",
+        rust_type: "Identity",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/backup_transfer/journal.rs",
+        rust_type: "Receipt",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/windows/window_geometry.rs",
+        rust_type: "WindowGeometry",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/windows/window_geometry.rs",
+        rust_type: "StoredWindowGeometry",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/windows/window_backdrop.rs",
+        rust_type: "MemoFile",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/error.rs",
+        rust_type: "UpdateErrorCode",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/error.rs",
+        rust_type: "UpdateError",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/persistence.rs",
+        rust_type: "InstallSourceReceipt",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/persistence.rs",
+        rust_type: "InstallSourceReceiptKind",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/persistence.rs",
+        rust_type: "Preferences",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/persistence.rs",
+        rust_type: "LegacyPreferences",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/staging.rs",
+        rust_type: "Staged",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/staging.rs",
+        rust_type: "LegacyStaged",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/staging.rs",
+        rust_type: "ReadyRecord",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/staging.rs",
+        rust_type: "Rejected",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/feed_state.rs",
+        rust_type: "FeedState",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/model.rs",
+        rust_type: "InstallSource",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/model.rs",
+        rust_type: "UpdateChannel",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/model.rs",
+        rust_type: "Discovery",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/model.rs",
+        rust_type: "Installation",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/model.rs",
+        rust_type: "RolloutEligibility",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/model.rs",
+        rust_type: "Candidate",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/transaction/journal.rs",
+        rust_type: "Phase",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/transaction/journal.rs",
+        rust_type: "Transaction",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/transaction/journal/legacy.rs",
+        rust_type: "LegacyTransaction",
+        binding: Binding::NotHostWire { reason: SHELL_RECORD },
+    },
+    Entry {
+        file: "src/update_service/feed.rs",
+        rust_type: "Manifest",
+        binding: Binding::NotHostWire { reason: UPDATE_FEED },
+    },
+    Entry {
+        file: "src/update_service/feed.rs",
+        rust_type: "PlatformEntry",
+        binding: Binding::NotHostWire { reason: UPDATE_FEED },
+    },
+    Entry {
+        file: "src/update_service/feed.rs",
+        rust_type: "UpdateKeys",
+        binding: Binding::NotHostWire { reason: UPDATE_FEED },
+    },
+    Entry {
+        file: "src/update_service/verification.rs",
+        rust_type: "Limits",
+        binding: Binding::NotHostWire { reason: UPDATE_FEED },
+    },
+    Entry {
+        file: "src/linux_generation.rs",
+        rust_type: "LayoutReceipt",
+        binding: Binding::NotHostWire { reason: PACKAGE_LAYOUT },
+    },
+    Entry {
+        file: "src/linux_generation/retention.rs",
+        rust_type: "Ready",
+        binding: Binding::NotHostWire { reason: PACKAGE_LAYOUT },
+    },
+    Entry {
+        file: "src/protected_launch/generation.rs",
+        rust_type: "Entry",
+        binding: Binding::NotHostWire { reason: PACKAGE_LAYOUT },
+    },
+    Entry {
+        file: "src/protected_launch/generation.rs",
+        rust_type: "Policy",
+        binding: Binding::NotHostWire { reason: PACKAGE_LAYOUT },
+    },
+    Entry {
+        file: "src/protected_launch/generation.rs",
+        rust_type: "Image",
+        binding: Binding::NotHostWire { reason: PACKAGE_LAYOUT },
+    },
+    Entry {
+        file: "src/linux_install/source/apt.rs",
+        rust_type: "Apt",
+        binding: Binding::NotHostWire { reason: SYSTEM_PACKAGE_MANAGER },
+    },
+    Entry {
+        file: "src/linux_install/source/apt.rs",
+        rust_type: "Candidate",
+        binding: Binding::NotHostWire { reason: SYSTEM_PACKAGE_MANAGER },
+    },
+    Entry {
+        file: "src/linux_install/source/apt.rs",
+        rust_type: "Origin",
+        binding: Binding::NotHostWire { reason: SYSTEM_PACKAGE_MANAGER },
+    },
+    Entry {
+        file: "src/linux_install/source/dnf.rs",
+        rust_type: "DnfCandidate",
+        binding: Binding::NotHostWire { reason: SYSTEM_PACKAGE_MANAGER },
+    },
+    Entry {
+        file: "src/windows/linux_decorations.rs",
+        rust_type: "TitlebarAction",
+        binding: Binding::NotHostWire { reason: DESKTOP_SETTING },
+    },
+    Entry {
+        file: "src/sidecar/startup.rs",
+        rust_type: "ShellContract",
+        binding: Binding::NotHostWire { reason: SHARED_CONTRACT },
+    },
+    Entry {
+        file: "src/external_launch.rs",
+        rust_type: "Event",
+        binding: Binding::Mirror {
+            fixture: "launch_broker_event",
+            ignored: &[("peer", "only the engine's peer inspection asks for attribution; the desktop's launches never do")],
+            forward: None,
+        },
+    },
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -390,12 +694,6 @@ fn production_source(path: &Path) -> Option<String> {
         Some(end) => raw[..end].to_string(),
         None => raw,
     })
-}
-
-fn is_host_facing(relative: &str, source: &str) -> bool {
-    relative.starts_with("src/sidecar/")
-        || relative == "src/http_transport/linux_proxy.rs"
-        || HOST_FACING_MARKERS.iter().any(|marker| source.contains(marker))
 }
 
 fn item_header(line: &str) -> Option<(Kind, String)> {
@@ -719,9 +1017,6 @@ fn host_wire_mirrors_match_the_go_host_types() {
     for path in paths {
         let relative = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
         let Some(text) = production_source(&path) else { continue };
-        if !is_host_facing(&relative, &text) {
-            continue;
-        }
         let source = Source { items: parse_items(&text) };
         for item in source.items.iter().filter(|item| item.derives("Deserialize")) {
             let registered = HOST_WIRE_MIRRORS
@@ -729,7 +1024,7 @@ fn host_wire_mirrors_match_the_go_host_types() {
                 .any(|entry| entry.file == relative && entry.rust_type == item.name);
             if !registered {
                 violations.push(format!(
-                    "{relative}: {} derives Deserialize in a host-facing file but has no entry in \
+                    "{relative}: {} derives Deserialize but has no entry in \
                      HOST_WIRE_MIRRORS (tests/host_wire_mirrors.rs). Every type the shell reads from the \
                      engine must be checked against the Go type the host writes.\n    \
                      Fix: add the Go type to {GO_FIXTURE_TEST}, refresh with \
@@ -745,7 +1040,7 @@ fn host_wire_mirrors_match_the_go_host_types() {
     for entry in HOST_WIRE_MIRRORS {
         let Some(item) = sources.get(entry.file).and_then(|source| source.item(entry.rust_type)) else {
             violations.push(format!(
-                "{}: {} is registered in HOST_WIRE_MIRRORS but no longer found in a host-facing file.\n    \
+                "{}: {} is registered in HOST_WIRE_MIRRORS but no longer found.\n    \
                  Fix: update or remove its entry in tests/host_wire_mirrors.rs.",
                 entry.file, entry.rust_type
             ));

@@ -63,7 +63,7 @@ var sessionRecipes = map[string]successRecipe{
 	"getWorkerChanges":       {prepare: sessionPrepareWorkerChanges},
 	"getWorkerHistory":       {prepare: sessionPrepareWorkerHistory},
 	"getWorkerJobWorkspace":  {prepare: sessionPrepareWorkerJobWorkspace},
-	"restoreWorkerWorkspace": {prepare: sessionPrepareRestoreWorkerWorkspace},
+	"restoreWorkerWorkspace": {prepare: sessionPrepareRestoreWorkerWorkspace, after: sessionSettleRestoreWorker},
 	// Other deletes address the fixture chat, so it goes last.
 	"deleteSession":         {stage: stageDelete, order: 1},
 	"dispatchDelegationLeg": {prepare: sessionPrepareDispatchLeg},

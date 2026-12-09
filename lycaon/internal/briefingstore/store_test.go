@@ -33,7 +33,7 @@ func newFixture(t *testing.T) fixture {
 
 func manifest(section, text string) briefing.Manifest {
 	return briefing.Manifest{ProfileID: "tool_activity", ProfileVersion: "1", SectionID: section, Template: briefing.Template{ID: section, Version: "1"}, Contract: briefing.OneSentence,
-		Items: []briefing.Item{{Key: "evidence", Role: briefing.RoleObservation, SourceKind: "receipt", Inclusion: briefing.IncludedWhole, Text: text}}}
+		Items: []briefing.Item{{Key: "evidence", Role: briefing.RoleObservation, SourceKind: "receipt", TextForm: api.BriefingTextFormLiteral, Inclusion: briefing.IncludedWhole, Text: text}}}
 }
 
 func hashOf(t *testing.T, m briefing.Manifest) string {

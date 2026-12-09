@@ -52,7 +52,7 @@ func (s *WorkerWorkspaces) HandleRestoreWorkerWorkspace(w http.ResponseWriter, r
 		workerworkspace.IntentRestore,
 	)
 	if err != nil {
-		s.writeWorkspaceError(w, r, err)
+		s.writeRestoreError(w, r, err)
 		return
 	}
 	defer resolved.Release()
@@ -79,9 +79,9 @@ func (s *WorkerWorkspaces) HandleRestoreWorkerWorkspace(w http.ResponseWriter, r
 // writes, so links that carry only the job can read and list that workspace.
 func (s *WorkerWorkspaces) HandleGetWorkerJobWorkspace(w http.ResponseWriter, r *http.Request) {
 	sessionID := strings.TrimSpace(chi.URLParam(r, "id"))
-	jobID := strings.TrimSpace(chi.URLParam(r, "job_id"))
+	jobID := strings.TrimSpace(chi.URLParam(r, "worker_id"))
 	if uuid.Validate(jobID) != nil {
-		s.responses.InvalidField(w, "job_id", "must be a UUID")
+		s.responses.InvalidField(w, "worker_id", "must be a UUID")
 		return
 	}
 	sess, err := s.SessionStore.Get(r.Context(), sessionID)
@@ -99,13 +99,27 @@ func (s *WorkerWorkspaces) HandleGetWorkerJobWorkspace(w http.ResponseWriter, r 
 	}
 	desc, err := s.Workspaces.DescriptorForJob(r.Context(), requestscope.Caller(r), sess.ProjectID, sessionID, jobID)
 	if err != nil {
-		s.writeWorkspaceError(w, r, err)
+		s.writeJobWorkspaceError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, toWorkerWorkspaceDescriptorDTO(desc))
 }
 
-func (s *WorkerWorkspaces) writeWorkspaceError(w http.ResponseWriter, r *http.Request, err error) {
+// writeJobWorkspaceError maps the faults DescriptorForJob returns: a job
+// without its own workspace is not found, and any other fault is transient.
+func (s *WorkerWorkspaces) writeJobWorkspaceError(w http.ResponseWriter, r *http.Request, err error) {
+	var fault *workerworkspace.Fault
+	switch {
+	case errors.As(err, &fault) && fault.Kind == workerworkspace.FaultNotFound:
+		s.responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceNotFound, "worker workspace not found")
+	case fault != nil, errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		s.responses.Fail(w, wire.ApiErrorCodeSourceUnavailable, "worker workspace is temporarily unavailable")
+	default:
+		s.responses.InternalError(w, r, err)
+	}
+}
+
+func (s *WorkerWorkspaces) writeRestoreError(w http.ResponseWriter, r *http.Request, err error) {
 	var fault *workerworkspace.Fault
 	if errors.As(err, &fault) {
 		switch fault.Kind {

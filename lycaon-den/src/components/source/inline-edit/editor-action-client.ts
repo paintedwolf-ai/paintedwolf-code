@@ -27,12 +27,13 @@ export function nextTranscriptPosition(
 
 const DEFAULT_TIMEOUT_MS = 180_000;
 
-/** Route inspect output to prose and write output to hunk review. */
-export function editorActionOutput(commandId: string): EditorActionOutput {
+/** A writing action's output goes to hunk review and a read-only one's to prose; an undeclared action has none. */
+export function editorActionOutput(commandId: string): EditorActionOutput | undefined {
   const frame = contributionFrame();
   const command = frame?.commands.find((c) => c.id === commandId);
   const action = frame?.editor_actions.find((a) => a.id === command?.action_ref);
-  return action?.preset === "inspect_file" ? "prose" : "edits";
+  if (!action) return undefined;
+  return action.writes ? "edits" : "prose";
 }
 
 export async function runEditorAction(args: {

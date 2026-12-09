@@ -1308,6 +1308,8 @@ type BriefingRecordItem struct {
 	Reason     string `json:"reason,omitempty"`
 	// The excerpt submitted; absent for items that were not sent.
 	Text string `json:"text,omitempty"`
+	// How the stored text reads; absent on records stored before the host declared it.
+	TextForm BriefingTextForm `json:"text_form,omitempty"`
 }
 
 // BriefingRecordSection
@@ -2386,11 +2388,13 @@ type ContributionConfigurationProperty struct {
 
 // ContributionEditorAction
 type ContributionEditorAction struct {
-	ID             string `json:"id"`
-	Title          string `json:"title"`
-	TargetKind     string `json:"target_kind"`
-	TargetRequired bool   `json:"target_required,omitempty"`
-	Preset         string `json:"preset"`
+	ID             string             `json:"id"`
+	Title          string             `json:"title"`
+	TargetKind     string             `json:"target_kind"`
+	TargetRequired bool               `json:"target_required,omitempty"`
+	Preset         EditorActionPreset `json:"preset"`
+	// True when the preset's boundary lets the action write; a read-only action answers in prose.
+	Writes bool `json:"writes"`
 }
 
 // ContributionFrameResponse One complete projection of a captured contribution frame. Pure projection; never an independent source of truth.
@@ -3724,7 +3728,7 @@ type FileEditPreview struct {
 	Path string `json:"path"`
 	// Attached folder containing the file. Absent for edits outside attached folders.
 	RootID       string            `json:"root_id,omitempty"`
-	Checkout     FileEditCheckout  `json:"checkout,omitempty"`
+	Checkout     *FileEditCheckout `json:"checkout,omitempty"`
 	Reference    FileEditReference `json:"reference"`
 	Added        int               `json:"added"`
 	Removed      int               `json:"removed"`
@@ -3748,11 +3752,11 @@ type FileEditSnapshot struct {
 	// Attached folder containing the file. Absent for edits outside attached folders.
 	RootID string `json:"root_id,omitempty"`
 	// The write removed the file; its diff has no current file target.
-	Deleted  bool             `json:"deleted,omitempty"`
-	Path     string           `json:"path"`
-	Checkout FileEditCheckout `json:"checkout,omitempty"`
-	Before   *string          `json:"before,omitempty"`
-	After    string           `json:"after"`
+	Deleted  bool              `json:"deleted,omitempty"`
+	Path     string            `json:"path"`
+	Checkout *FileEditCheckout `json:"checkout,omitempty"`
+	Before   *string           `json:"before,omitempty"`
+	After    string            `json:"after"`
 }
 
 // FileSummariesSettingsResponse
@@ -9486,6 +9490,8 @@ type ToolResult struct {
 	UiVisibility ToolResultUiVisibility `json:"ui_visibility,omitempty"`
 	// Producer-stated worker dispatch identity.
 	Dispatch *WorkerDispatch `json:"dispatch,omitempty"`
+	// What an instruct_worker call did.
+	Instruction *WorkerInstructReceipt `json:"instruction,omitempty"`
 	// Producer-stated asynchronous or lifecycle completion fact.
 	Completion *ToolCompletion `json:"completion,omitempty"`
 	// Report accepted against this worker job's observations and policy.
@@ -10455,6 +10461,15 @@ type WorkerHistoryRound struct {
 	Failure             *WorkerFailure          `json:"failure,omitempty"`
 	CreatedAt           string                  `json:"created_at"`
 	SettledAt           string                  `json:"settled_at,omitempty"`
+}
+
+// WorkerInstructReceipt
+type WorkerInstructReceipt struct {
+	Outcome WorkerInstructOutcome `json:"outcome"`
+	// The worker round the instruction reached.
+	Round int64 `json:"round,omitempty"`
+	// The instruction's place in the worker conversation.
+	InstructionSeq int64 `json:"instruction_seq"`
 }
 
 // WorkerJobChangedFile One overlay-modified file, addressed by root.

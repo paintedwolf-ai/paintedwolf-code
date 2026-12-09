@@ -237,6 +237,7 @@ describe("ProvidersPanel configured actions", () => {
       configured: true,
       ready_to_assign: true,
       credential_present: false,
+      credential_source: "none",
       requires_api_key: false,
       features: {
         tool_calls: true,
@@ -329,6 +330,7 @@ describe("ProvidersPanel configured actions", () => {
       configured: true,
       ready_to_assign: false,
       credential_present: true,
+      credential_source: "stored",
       requires_api_key: true,
       features: {
         tool_calls: true,
@@ -386,6 +388,7 @@ describe("ProvidersPanel configured actions", () => {
       configured: true,
       ready_to_assign: true,
       credential_present: true,
+      credential_source: "stored",
       requires_api_key: true,
       features: {
         tool_calls: true,

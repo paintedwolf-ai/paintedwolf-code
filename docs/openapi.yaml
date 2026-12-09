@@ -732,7 +732,7 @@ paths:
                 $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
-  /v1/sessions/{id}/workers/{job_id}/workspace:
+  /v1/sessions/{id}/workers/{worker_id}/workspace:
     get:
       tags:
         - sessions
@@ -746,7 +746,7 @@ paths:
         reviews a result) has no worker workspace.
       parameters:
         - $ref: '#/components/parameters/SessionId'
-        - name: job_id
+        - name: worker_id
           in: path
           required: true
           description: Worker job in the session family.
@@ -20346,6 +20346,9 @@ components:
         text:
           type: string
           description: The excerpt submitted; absent for items that were not sent.
+        text_form:
+          $ref: '#/components/schemas/BriefingTextForm'
+          description: How the stored text reads; absent on records stored before the host declared it.
     BriefingRecordSection:
       x-go-generate: true
       type: object
@@ -23847,6 +23850,10 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerDispatch'
           description: Producer-stated worker dispatch identity.
+        instruction:
+          x-go-pointer: true
+          $ref: '#/components/schemas/WorkerInstructReceipt'
+          description: What an instruct_worker call did.
         completion:
           x-go-pointer: true
           $ref: '#/components/schemas/ToolCompletion'
@@ -33213,6 +33220,32 @@ components:
         leg_id:
           type: string
           pattern: ^[A-Za-z0-9_.:-]+$
+    WorkerInstructOutcome:
+      type: string
+      description: What an instruction to a worker did.
+      enum:
+        - queued
+        - started
+    WorkerInstructReceipt:
+      x-go-generate: true
+      type: object
+      required:
+        - outcome
+        - instruction_seq
+      additionalProperties: false
+      properties:
+        outcome:
+          $ref: '#/components/schemas/WorkerInstructOutcome'
+        round:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The worker round the instruction reached.
+        instruction_seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The instruction's place in the worker conversation.
     ToolCompletion:
       x-go-generate: true
       type: object
@@ -33609,6 +33642,7 @@ components:
           format: uuid
           description: Attached folder containing the file. Absent for edits outside attached folders.
         checkout:
+          x-go-pointer: true
           $ref: '#/components/schemas/FileEditCheckout'
         reference:
           $ref: '#/components/schemas/FileEditReference'
@@ -33646,6 +33680,7 @@ components:
         path:
           type: string
         checkout:
+          x-go-pointer: true
           $ref: '#/components/schemas/FileEditCheckout'
         before:
           type:
@@ -41416,6 +41451,17 @@ components:
           type: string
         changed:
           type: boolean
+    BriefingTextForm:
+      type: string
+      description: How a briefing input's stored text reads. The host declares it for every input it records.
+      enum:
+        - prose
+        - literal
+        - recent_results
+        - action
+        - receipts
+        - call_result
+        - diffs
     SourceSeenFile:
       x-go-generate: true
       type: object
@@ -44785,6 +44831,14 @@ components:
           type: array
           items:
             type: string
+    EditorActionPreset:
+      type: string
+      description: The host-managed execution boundary an editor action selects. Packs choose a preset and can never widen its boundary.
+      enum:
+        - inspect_file
+        - edit_file
+        - edit_sibling
+        - fix_finding
     ContributionEditorAction:
       x-go-generate: true
       type: object
@@ -44794,6 +44848,7 @@ components:
         - title
         - target_kind
         - preset
+        - writes
       properties:
         id:
           type: string
@@ -44805,7 +44860,10 @@ components:
         target_required:
           type: boolean
         preset:
-          type: string
+          $ref: '#/components/schemas/EditorActionPreset'
+        writes:
+          type: boolean
+          description: True when the preset's boundary lets the action write; a read-only action answers in prose.
     ContributionSyntaxStyle:
       x-go-generate: true
       type: object

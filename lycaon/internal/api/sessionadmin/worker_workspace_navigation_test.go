@@ -100,7 +100,7 @@ func TestWorkerWorkspaceRestoreErrorPathsAndDTO(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/v1/sessions/s1/workers/"+jobID+"/workspace", nil)
 			route := chi.NewRouteContext()
 			route.URLParams.Add("id", "s1")
-			route.URLParams.Add("job_id", jobID)
+			route.URLParams.Add("worker_id", jobID)
 			return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, route))
 		}
 		cases := []struct {
@@ -124,7 +124,29 @@ func TestWorkerWorkspaceRestoreErrorPathsAndDTO(t *testing.T) {
 		}
 	})
 
-	t.Run("writeWorkspaceError maps every fault and cancellation kind", func(t *testing.T) {
+	t.Run("writeJobWorkspaceError maps every fault and cancellation kind", func(t *testing.T) {
+		h := &WorkerWorkspaces{responses: responses}
+		cases := []struct {
+			name string
+			err  error
+			want wire.ApiErrorCode
+		}{
+			{"not_found", &workerworkspace.Fault{Kind: workerworkspace.FaultNotFound}, wire.ApiErrorCodeWorkerWorkspaceNotFound},
+			{"unavailable", &workerworkspace.Fault{Kind: workerworkspace.FaultUnavailable}, wire.ApiErrorCodeSourceUnavailable},
+			{"canceled", context.Canceled, wire.ApiErrorCodeSourceUnavailable},
+			{"deadline", context.DeadlineExceeded, wire.ApiErrorCodeSourceUnavailable},
+			{"unexpected", errors.New("boom"), wire.ApiErrorCodeInternalError},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				rec := httptest.NewRecorder()
+				h.writeJobWorkspaceError(rec, makeReq("s1", validKey), tc.err)
+				assertSessionRefusal(t, rec, tc.want)
+			})
+		}
+	})
+
+	t.Run("writeRestoreError maps every fault and cancellation kind", func(t *testing.T) {
 		h := &WorkerWorkspaces{responses: responses}
 		cases := []struct {
 			name string
@@ -143,7 +165,7 @@ func TestWorkerWorkspaceRestoreErrorPathsAndDTO(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				rec := httptest.NewRecorder()
-				h.writeWorkspaceError(rec, makeReq("s1", validKey), tc.err)
+				h.writeRestoreError(rec, makeReq("s1", validKey), tc.err)
 				assertSessionRefusal(t, rec, tc.want)
 			})
 		}

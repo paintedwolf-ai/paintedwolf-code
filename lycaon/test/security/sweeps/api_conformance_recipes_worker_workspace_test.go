@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -24,21 +25,36 @@ func sessionPrepareWorkerJobWorkspace(ctx context.Context, s *conformanceSweep, 
 	if err != nil {
 		return successInputs{}, err
 	}
-	id, err := sessionOnce(s, "workspace-worker", func() (string, error) { return sessionBranchWorker(ctx, s, chat) })
+	id, err := sessionOnce(s, "workspace-worker", func() (string, error) {
+		id, err := sessionBranchWorker(ctx, s, chat)
+		if err != nil {
+			return "", err
+		}
+		return id, s.host.Workers.Queue.Cancel(ctx, id, nil)
+	})
 	if err != nil {
 		return successInputs{}, err
 	}
-	return successInputs{params: map[string]string{"id": chat, "job_id": id}}, nil
+	return successInputs{params: map[string]string{"id": chat, "worker_id": id}}, nil
 }
 
-// sessionPrepareRestoreWorkerWorkspace restores the branch worker's workspace
-// while its tree is still on disk, which answers restored: false.
+// sessionPrepareRestoreWorkerWorkspace restores a branch worker's workspace
+// while its tree is on disk, which answers restored: false. A canceled job's
+// branch is cleared, so this worker is held instead: it keeps its branch and
+// is never claimed. sessionSettleRestoreWorker cancels it once restore answers,
+// so it holds no project root for later probes.
 func sessionPrepareRestoreWorkerWorkspace(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
 	chat, err := sessionWorkflowChat(ctx, s)
 	if err != nil {
 		return successInputs{}, err
 	}
-	id, err := sessionOnce(s, "workspace-worker", func() (string, error) { return sessionBranchWorker(ctx, s, chat) })
+	id, err := sessionOnce(s, "restore-worker", func() (string, error) {
+		id, err := sessionBranchWorker(ctx, s, chat)
+		if err != nil {
+			return "", err
+		}
+		return id, s.host.Workers.Queue.Hold(ctx, id)
+	})
 	if err != nil {
 		return successInputs{}, err
 	}
@@ -50,8 +66,16 @@ func sessionPrepareRestoreWorkerWorkspace(ctx context.Context, s *conformanceSwe
 	return successInputs{params: map[string]string{"id": chat, "workspace_key": key}}, nil
 }
 
+func sessionSettleRestoreWorker(s *conformanceSweep) {
+	cached, ok := s.memo.load("session:restore-worker")
+	if !ok || s.host == nil {
+		return
+	}
+	testutil.FailErr(s.fixture.t, "cancel the restore worker", s.host.Workers.Queue.Cancel(s.fixture.t.Context(), cached.(string), nil))
+}
+
 // sessionBranchWorker queues a write worker and binds it to a branch whose
-// topology names the fixture project's primary root.
+// topology names the fixture project's primary root. The caller settles it.
 func sessionBranchWorker(ctx context.Context, s *conformanceSweep, chat string) (string, error) {
 	if len(s.fixture.project.Roots) == 0 {
 		return "", errors.New("the fixture project has no root")
@@ -97,5 +121,5 @@ func sessionBranchWorker(ctx context.Context, s *conformanceSweep, chat string) 
 	if !bound {
 		return "", errors.New("the worker branch was not bound")
 	}
-	return id, s.host.Workers.Queue.Cancel(ctx, id, nil)
+	return id, nil
 }

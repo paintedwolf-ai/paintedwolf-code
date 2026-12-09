@@ -1,4 +1,4 @@
-import type { BriefingRecordItem } from "../api/types.ts";
+import type { BriefingRecordItem, BriefingTextForm } from "../api/types.ts";
 import { briefingCopy } from "./briefing-copy.ts";
 
 const copy = briefingCopy.evidence;
@@ -19,14 +19,9 @@ function block(stored: string, head?: readonly [string, string]): EvidenceInputP
   return { ...(head ? { head } : {}), text: stored, ...(language ? { language } : {}) };
 }
 
-const PROSE_KEYS: ReadonlySet<string> = new Set([
-  "user_intent", "worker_brief", "tracked_plan", "assistant_note", "assistant_reasoning", "phase_scope",
-  "steps", "policy", "state", "effects", "assignment", "outcome", "report",
-]);
-
-/** Whether an input reads as sentences; everything else is shown literally. */
-export function evidenceInputIsProse(key: string): boolean {
-  return PROSE_KEYS.has(key);
+/** Whether the host declared an input as sentences; everything else is shown literally. */
+export function evidenceInputIsProse(item: Pick<BriefingRecordItem, "text_form">): boolean {
+  return item.text_form === "prose";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -79,19 +74,23 @@ function diffs(stored: string): EvidenceInputPart[] {
   return [{ text: stored, language: "diff" }];
 }
 
-const SHAPES: Readonly<Record<string, (stored: string) => EvidenceInputPart[] | undefined>> = {
-  recent_results: recentResults, action, receipts, call_result: callResult, diffs,
-};
+const literal = (stored: string): EvidenceInputPart[] => [block(stored)];
+
+const SHAPES = {
+  prose: literal, literal, recent_results: recentResults, action, receipts, call_result: callResult, diffs,
+} as const satisfies Record<BriefingTextForm, (stored: string) => EvidenceInputPart[] | undefined>;
 
 /**
- * Splits an input's stored text into the blocks it is read as. Text that is
- * not in its key's stored form, such as a cut one, is one block exactly as stored.
+ * Splits an input's stored text into the blocks its declared form reads as.
+ * Text with no known form, or not in its form, such as a cut one, is one block
+ * exactly as stored.
  */
-export function evidenceInputParts(item: Pick<BriefingRecordItem, "key" | "text">): EvidenceInputPart[] {
+export function evidenceInputParts(item: Pick<BriefingRecordItem, "text" | "text_form">): EvidenceInputPart[] {
   const stored = item.text ?? "";
   if (!stored) return [];
+  const form = item.text_form;
   try {
-    return SHAPES[item.key]?.(stored) ?? [block(stored)];
+    return (form !== undefined && Object.hasOwn(SHAPES, form) ? SHAPES[form](stored) : undefined) ?? [block(stored)];
   } catch {
     return [{ text: stored }];
   }

@@ -60,6 +60,23 @@
         }
       ]
     },
+    "launch_broker_event": {
+      "source": "internal/launchbroker.Event",
+      "examples": [
+        {
+          "code": 1,
+          "error": "error",
+          "exited": true,
+          "peer": {
+            "handle": 1,
+            "matched": true,
+            "pid": 1
+          },
+          "signal": 1,
+          "started": 1
+        }
+      ]
+    },
     "managed_secret_reveal_response": {
       "source": "pkg/api.ManagedSecretRevealResponse",
       "examples": [

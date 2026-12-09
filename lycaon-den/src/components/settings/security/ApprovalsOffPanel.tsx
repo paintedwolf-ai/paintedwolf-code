@@ -78,7 +78,7 @@ export function ApprovalsOffPanel(props: Props) {
     >
       <h3 class="den-settings-subhead">{settingLabel("never-ask")}</h3>
 
-      <Show when={neverAsk() === false}>
+      <Show when={neverAsk() !== true}>
         <p class="den-settings-hint">{NEVER_ASK_COPY.hint}</p>
 
         <Show

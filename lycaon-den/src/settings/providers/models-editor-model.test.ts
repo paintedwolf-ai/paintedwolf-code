@@ -1193,7 +1193,7 @@ describe("providerStatusLabel", () => {
       configured: false,
       ready_to_assign: false,
       credential_present: false,
-      credential_source: "none",
+      credential_source: "none" as const,
     };
     expect(providerStatusLabel(missingKey)).toBe(MODELS_SETTINGS_COPY.statusNeedsApiKey);
     expect(providerObservedStatusHints(missingKey)).toEqual([]);

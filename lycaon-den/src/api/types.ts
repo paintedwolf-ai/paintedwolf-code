@@ -258,7 +258,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/sessions/{id}/workers/{job_id}/workspace": {
+    "/v1/sessions/{id}/workers/{worker_id}/workspace": {
         parameters: {
             query?: never;
             header?: never;
@@ -7506,6 +7506,8 @@ export interface components {
             reason?: string;
             /** @description The excerpt submitted; absent for items that were not sent. */
             text?: string;
+            /** @description How the stored text reads; absent on records stored before the host declared it. */
+            text_form?: components["schemas"]["BriefingTextForm"];
         };
         BriefingRecordSection: {
             section_id: string;
@@ -8931,6 +8933,8 @@ export interface components {
             ui_visibility?: components["schemas"]["ToolResultUiVisibility"];
             /** @description Producer-stated worker dispatch identity. */
             dispatch?: components["schemas"]["WorkerDispatch"];
+            /** @description What an instruct_worker call did. */
+            instruction?: components["schemas"]["WorkerInstructReceipt"];
             /** @description Producer-stated asynchronous or lifecycle completion fact. */
             completion?: components["schemas"]["ToolCompletion"];
             /** @description Report accepted against this worker job's observations and policy. */
@@ -12644,6 +12648,24 @@ export interface components {
             agent_type?: string;
             delegation_id?: string;
             leg_id?: string;
+        };
+        /**
+         * @description What an instruction to a worker did.
+         * @enum {string}
+         */
+        WorkerInstructOutcome: "queued" | "started";
+        WorkerInstructReceipt: {
+            outcome: components["schemas"]["WorkerInstructOutcome"];
+            /**
+             * Format: int64
+             * @description The worker round the instruction reached.
+             */
+            round?: number;
+            /**
+             * Format: int64
+             * @description The instruction's place in the worker conversation.
+             */
+            instruction_seq: number;
         };
         /** @description A call's lifecycle outcome as its producer states it. State `parked` with resource_kind `wait` means the call ended its turn on the session's wait lease (resource_id): a `wait` call, or a `command` call whose program keeps running while it waits. The lease's awaiting_wake activity carries the call's tool_call_id; when that activity closes, the wait has ended and the call's outcome arrives in a later message. */
         ToolCompletion: {
@@ -16366,6 +16388,11 @@ export interface components {
             sha256?: string;
             changed: boolean;
         };
+        /**
+         * @description How a briefing input's stored text reads. The host declares it for every input it records.
+         * @enum {string}
+         */
+        BriefingTextForm: "prose" | "literal" | "recent_results" | "action" | "receipts" | "call_result" | "diffs";
         /** @description A file whose latest look is still current, with the effects that look covered. */
         SourceSeenFile: {
             /** Format: uuid */
@@ -17760,12 +17787,19 @@ export interface components {
             active?: string;
             candidates: string[];
         };
+        /**
+         * @description The host-managed execution boundary an editor action selects. Packs choose a preset and can never widen its boundary.
+         * @enum {string}
+         */
+        EditorActionPreset: "inspect_file" | "edit_file" | "edit_sibling" | "fix_finding";
         ContributionEditorAction: {
             id: string;
             title: string;
             target_kind: string;
             target_required?: boolean;
-            preset: string;
+            preset: components["schemas"]["EditorActionPreset"];
+            /** @description True when the preset's boundary lets the action write; a read-only action answers in prose. */
+            writes: boolean;
         };
         /** @description One compiled syntax scope. Colors are literal; the three flags are the complete typography surface of a theme. */
         ContributionSyntaxStyle: {
@@ -20291,7 +20325,7 @@ export interface operations {
             path: {
                 id: components["parameters"]["SessionId"];
                 /** @description Worker job in the session family. */
-                job_id: string;
+                worker_id: string;
             };
             cookie?: never;
         };
@@ -34464,6 +34498,8 @@ export type FeedbackSubject = components["schemas"]["FeedbackSubject"];
 export type ToolFeedback = components["schemas"]["ToolFeedback"];
 export type ToolResultUiVisibility = components["schemas"]["ToolResultUiVisibility"];
 export type WorkerDispatch = components["schemas"]["WorkerDispatch"];
+export type WorkerInstructOutcome = components["schemas"]["WorkerInstructOutcome"];
+export type WorkerInstructReceipt = components["schemas"]["WorkerInstructReceipt"];
 export type ToolCompletion = components["schemas"]["ToolCompletion"];
 export type WorkerFindingDisposition = components["schemas"]["WorkerFindingDisposition"];
 export type WorkerCoverageGap = components["schemas"]["WorkerCoverageGap"];
@@ -34757,6 +34793,7 @@ export type SourceVersionRestoreRequest = components["schemas"]["SourceVersionRe
 export type SourceVersionRestoreResponse = components["schemas"]["SourceVersionRestoreResponse"];
 export type SourceCommitRestoreRequest = components["schemas"]["SourceCommitRestoreRequest"];
 export type SourceCommitRestoreResponse = components["schemas"]["SourceCommitRestoreResponse"];
+export type BriefingTextForm = components["schemas"]["BriefingTextForm"];
 export type SourceSeenFile = components["schemas"]["SourceSeenFile"];
 export type SourceSeenList = components["schemas"]["SourceSeenList"];
 export type SourcePresentationCompletion = components["schemas"]["SourcePresentationCompletion"];
@@ -34913,6 +34950,7 @@ export type ContributionCommand = components["schemas"]["ContributionCommand"];
 export type ContributionMenu = components["schemas"]["ContributionMenu"];
 export type ContributionKeybinding = components["schemas"]["ContributionKeybinding"];
 export type ContributionBindingDefault = components["schemas"]["ContributionBindingDefault"];
+export type EditorActionPreset = components["schemas"]["EditorActionPreset"];
 export type ContributionEditorAction = components["schemas"]["ContributionEditorAction"];
 export type ContributionSyntaxStyle = components["schemas"]["ContributionSyntaxStyle"];
 export type ContributionIconNode = components["schemas"]["ContributionIconNode"];

@@ -183,6 +183,7 @@ describe("persistent worker collaboration UI", () => {
           tool_call_id: "tc-instruct",
           assistant_message_id: "a2",
           dispatch: { worker_id: "job-r2", child_session_id: "child-auth", agent_type: "implementer" },
+          instruction: { outcome: "started", round: 2, instruction_seq: 3 },
         },
         worker_summary: {
           worker_id: "job-r2",

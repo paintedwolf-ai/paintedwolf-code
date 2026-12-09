@@ -1,5 +1,5 @@
 paths:
-  /v1/sessions/{id}/workers/{job_id}/workspace:
+  /v1/sessions/{id}/workers/{worker_id}/workspace:
     get:
       tags:
       - sessions
@@ -13,7 +13,7 @@ paths:
         reviews a result) has no worker workspace.
       parameters:
       - $ref: ../../components/parameters.yaml#/components/parameters/SessionId
-      - name: job_id
+      - name: worker_id
         in: path
         required: true
         description: Worker job in the session family.

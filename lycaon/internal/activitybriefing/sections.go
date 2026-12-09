@@ -83,9 +83,9 @@ func phaseScope(ev evidence) string {
 func changeSection(ctx context.Context, ev evidence) (briefing.SectionPlan, error) {
 	vars := map[string]any{}
 	var items []briefing.Item
-	add := func(key string, role briefing.Role, kind, ref, text string, truncated bool) {
+	add := func(key string, role briefing.Role, kind, ref, text string, truncated bool, form wire.BriefingTextForm) {
 		text = observability.RedactCaptureText(strings.TrimSpace(text))
-		item := briefing.Item{Key: key, Role: role, SourceKind: kind, Ref: ref, Audience: ev.target.SessionID}
+		item := briefing.Item{Key: key, Role: role, SourceKind: kind, Ref: ref, TextForm: form, Audience: ev.target.SessionID}
 		switch {
 		case text == "":
 			item.Inclusion, item.Reason = briefing.Unavailable, "absent"
@@ -98,13 +98,13 @@ func changeSection(ctx context.Context, ev evidence) (briefing.SectionPlan, erro
 		}
 		items = append(items, item)
 	}
-	add("steps", briefing.RoleStructure, "activity_steps", "", formatSteps(ev.facts.activities), false)
+	add("steps", briefing.RoleStructure, "activity_steps", "", formatSteps(ev.facts.activities), false, wire.BriefingTextFormProse)
 	receipts, receiptsCut := formatReceipts(ev.executions)
-	add("receipts", briefing.RoleObservation, "command_receipts", programRefs(ev.target), receipts, receiptsCut)
+	add("receipts", briefing.RoleObservation, "command_receipts", programRefs(ev.target), receipts, receiptsCut, wire.BriefingTextFormReceipts)
 	output, outputCut := formatOutput(ev.executions)
-	add("output", briefing.RoleObservation, "command_output", "", output, outputCut)
+	add("output", briefing.RoleObservation, "command_output", "", output, outputCut, wire.BriefingTextFormLiteral)
 	if result := ev.cause.Call.Result; result != nil {
-		add("call_result", briefing.RoleObservation, "tool_result", result.Ref, result.Outcome+": "+result.Content, len(result.Content) >= briefing.ResultReadChars)
+		add("call_result", briefing.RoleObservation, "tool_result", result.Ref, result.Outcome+": "+result.Content, len(result.Content) >= briefing.ResultReadChars, wire.BriefingTextFormCallResult)
 	}
 	system, err := prompts.RenderUtilityPrompt(ctx, guidance.UtilityActivityChangeSystemRef, nil)
 	if err != nil {
@@ -203,7 +203,7 @@ const nothingRanText = "Nothing ran."
 
 func nothingRanSection(ev evidence) briefing.SectionPlan {
 	items := []briefing.Item{
-		{Key: "state", Role: briefing.RoleObservation, SourceKind: "activity_state", Inclusion: briefing.IncludedWhole, Text: outcomeText(ev), Audience: ev.target.SessionID},
+		{Key: "state", Role: briefing.RoleObservation, SourceKind: "activity_state", TextForm: wire.BriefingTextFormProse, Inclusion: briefing.IncludedWhole, Text: outcomeText(ev), Audience: ev.target.SessionID},
 	}
 	manifest := briefing.Manifest{ProfileID: ProfileID, ProfileVersion: profileVersion, SectionID: "change", Template: briefing.Template{ID: "activity_nothing_ran", Version: "1"},
 		Contract: briefing.OneSentence, Items: items}.Sealed()
@@ -213,8 +213,8 @@ func nothingRanSection(ev evidence) briefing.SectionPlan {
 func outcomeSection(ev evidence, choice decision) briefing.SectionPlan {
 	text := outcomeText(ev)
 	items := []briefing.Item{
-		{Key: "policy", Role: briefing.RoleContext, SourceKind: "generation_policy", Inclusion: briefing.IncludedWhole, Text: string(choice.row)},
-		{Key: "state", Role: briefing.RoleObservation, SourceKind: "activity_state", Inclusion: briefing.IncludedWhole, Text: text, Audience: ev.target.SessionID},
+		{Key: "policy", Role: briefing.RoleContext, SourceKind: "generation_policy", TextForm: wire.BriefingTextFormProse, Inclusion: briefing.IncludedWhole, Text: string(choice.row)},
+		{Key: "state", Role: briefing.RoleObservation, SourceKind: "activity_state", TextForm: wire.BriefingTextFormProse, Inclusion: briefing.IncludedWhole, Text: text, Audience: ev.target.SessionID},
 	}
 	manifest := briefing.Manifest{ProfileID: ProfileID, ProfileVersion: profileVersion, SectionID: "outcome", Template: briefing.Template{ID: "activity_outcome", Version: "1"},
 		Contract: briefing.OneSentence, Items: items}.Sealed()

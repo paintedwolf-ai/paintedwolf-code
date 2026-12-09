@@ -7,7 +7,7 @@ package editorturn
 import (
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // InspectToolProfileID is the read-only surface for inspect presets.
@@ -34,23 +34,23 @@ type PresetBoundary struct {
 }
 
 // presetBoundaries is the closed preset implementation table.
-var presetBoundaries = map[contribution.PresetID]PresetBoundary{
-	contribution.PresetInspectFile: {
+var presetBoundaries = map[api.EditorActionPreset]PresetBoundary{
+	api.EditorActionPresetInspectFile: {
 		ToolProfile:    InspectToolProfileID,
 		RequiresTarget: true,
 	},
-	contribution.PresetEditFile: {
+	api.EditorActionPresetEditFile: {
 		ToolProfile:    ToolProfileID,
 		RequiresTarget: true,
 		Writes:         true,
 	},
-	contribution.PresetEditSibling: {
+	api.EditorActionPresetEditSibling: {
 		ToolProfile:    ToolProfileID,
 		RequiresTarget: true,
 		Writes:         true,
 		SiblingWrites:  true,
 	},
-	contribution.PresetFixFinding: {
+	api.EditorActionPresetFixFinding: {
 		ToolProfile:     ToolProfileID,
 		RequiresTarget:  true,
 		RequiresFinding: true,
@@ -59,7 +59,7 @@ var presetBoundaries = map[contribution.PresetID]PresetBoundary{
 }
 
 // PresetBoundaryFor returns the boundary for one closed preset id.
-func PresetBoundaryFor(preset contribution.PresetID) (PresetBoundary, bool) {
+func PresetBoundaryFor(preset api.EditorActionPreset) (PresetBoundary, bool) {
 	boundary, ok := presetBoundaries[preset]
 	return boundary, ok
 }

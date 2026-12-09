@@ -32,13 +32,6 @@ interface WorkerCollaborationNoticeView {
   instructionStatus?: WorkerInstructionStatus;
 }
 
-type InstructReceipt = {
-  worker?: string;
-  outcome?: string;
-  round?: number;
-  instruction_seq?: number;
-};
-
 function stringArg(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -47,25 +40,6 @@ function clipText(value: string, max = 140): string {
   const singleLine = value.replace(/\s+/g, " ").trim();
   if (singleLine.length <= max) return singleLine;
   return `${singleLine.slice(0, max - 1).trimEnd()}…`;
-}
-
-function parseInstructReceipt(output?: string | null): InstructReceipt | null {
-  const raw = output?.trim();
-  if (!raw) return null;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-    const receipt = parsed as Record<string, unknown>;
-    return {
-      worker: typeof receipt.worker === "string" ? receipt.worker.trim() : undefined,
-      outcome: typeof receipt.outcome === "string" ? receipt.outcome.trim() : undefined,
-      round: typeof receipt.round === "number" ? receipt.round : undefined,
-      instruction_seq:
-        typeof receipt.instruction_seq === "number" ? receipt.instruction_seq : undefined,
-    };
-  } catch {
-    return null;
-  }
 }
 
 function instructionStatusLabel(status: WorkerInstructionStatus): string {
@@ -89,14 +63,13 @@ export function collaborationNoticeForToolPart(
   },
 ): WorkerCollaborationNoticeView | null {
   if (part.tool === "instruct_worker") {
-    const receipt = parseInstructReceipt(part.output);
+    const receipt = part.instruction ?? undefined;
     const argWorker = stringArg(part.args?.worker);
     const workerRef =
       part.workerSummary?.worker_record_id?.trim() ||
       part.workerSummary?.worker_name?.trim() ||
       part.workerSummary?.worker_id?.trim() ||
       part.jobId?.trim() ||
-      receipt?.worker ||
       argWorker;
     const worker = findSessionWorker(opts.sessionWorkers, workerRef);
     const bw = boardWorkerForTask(opts.board, worker);
@@ -104,7 +77,6 @@ export function collaborationNoticeForToolPart(
       bw?.name?.trim() ||
       worker?.worker_name?.trim() ||
       part.workerSummary?.worker_name?.trim() ||
-      receipt?.worker ||
       argWorker ||
       worker?.agent_type?.trim() ||
       "worker";
@@ -114,10 +86,7 @@ export function collaborationNoticeForToolPart(
       part.workerSummary?.round ??
       receipt?.round ??
       (receipt?.outcome === "started" ? worker?.round : undefined);
-    const messageSeq =
-      typeof receipt?.instruction_seq === "number" && receipt.instruction_seq > 0
-        ? receipt.instruction_seq
-        : undefined;
+    const messageSeq = receipt?.instruction_seq;
     // A declared settlement status means the instructed round ran.
     const settled = summaryRowStatus(part.workerSummary?.status);
     const instructionStatus: WorkerInstructionStatus | undefined =

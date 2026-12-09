@@ -2,6 +2,7 @@ package contribframe
 
 import (
 	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/internal/editorturn"
 	"github.com/lycaon/lycaon/internal/theme"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -78,12 +79,17 @@ func Project(f *Frame) api.ContributionFrameResponse {
 	}
 
 	for _, action := range set.EditorActions() {
+		boundary, ok := editorturn.PresetBoundaryFor(action.Execution.Preset)
+		if !ok {
+			continue
+		}
 		out.EditorActions = append(out.EditorActions, api.ContributionEditorAction{
 			ID:             action.ID,
 			Title:          action.Title,
 			TargetKind:     string(action.Target.Kind),
 			TargetRequired: action.Target.Required,
-			Preset:         string(action.Execution.Preset),
+			Preset:         action.Execution.Preset,
+			Writes:         boundary.Writes,
 		})
 	}
 

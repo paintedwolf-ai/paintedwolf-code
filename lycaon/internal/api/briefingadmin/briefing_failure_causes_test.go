@@ -82,7 +82,7 @@ func (p twoSectionProfile) Resolve(_ context.Context, target briefing.Target) (b
 			Manifest: briefing.Manifest{
 				ProfileID: "tool_activity", ProfileVersion: "1", SectionID: id,
 				Template: briefing.Template{ID: id, Version: "1"}, Contract: briefing.OneSentence,
-				Items: []briefing.Item{{Key: id, Role: briefing.RoleObservation, SourceKind: "receipt", Inclusion: briefing.IncludedWhole, Text: text}},
+				Items: []briefing.Item{{Key: id, Role: briefing.RoleObservation, SourceKind: "receipt", TextForm: wire.BriefingTextFormLiteral, Inclusion: briefing.IncludedWhole, Text: text}},
 			},
 			Prompt: briefing.Prompt{System: "Summarize.", User: text, MaxTokens: 50},
 		}

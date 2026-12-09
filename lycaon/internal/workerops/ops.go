@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Refusal is an operation the worker's state does not admit.
@@ -50,17 +51,6 @@ func (r *Refusal) Error() string {
 	return "worker " + r.Worker + " is " + string(r.View.State) + " and does not admit " + string(r.Op)
 }
 
-// Outcome says what an instruction did.
-type Outcome string
-
-const (
-	// OutcomeQueued delivers the instruction to the running round before its
-	// next model call.
-	OutcomeQueued Outcome = "queued"
-	// OutcomeStarted admitted a new round in the same conversation.
-	OutcomeStarted Outcome = "started"
-)
-
 // Instruction is what the coordinator sends.
 type Instruction struct {
 	Worker       string
@@ -90,12 +80,12 @@ type AgentLane func(agentType string) (write, ok bool)
 
 // Receipt says what an instruction did.
 type Receipt struct {
-	Worker         string            `json:"worker"`
-	Outcome        Outcome           `json:"outcome"`
-	State          workerstate.State `json:"state"`
-	Round          int64             `json:"round,omitempty"`
-	JobID          string            `json:"-"`
-	InstructionSeq int64             `json:"instruction_seq"`
+	Worker         string                    `json:"worker"`
+	Outcome        api.WorkerInstructOutcome `json:"outcome"`
+	State          workerstate.State         `json:"state"`
+	Round          int64                     `json:"round,omitempty"`
+	JobID          string                    `json:"-"`
+	InstructionSeq int64                     `json:"instruction_seq"`
 	// Accounted names the result this instruction accounted for.
 	Accounted string `json:"accounted,omitempty"`
 }
@@ -213,7 +203,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 				return Receipt{}, err
 			}
 		}
-		return Receipt{Worker: w.Name, Outcome: OutcomeQueued, State: view.State, Round: latest.Ordinal, JobID: latest.JobID, InstructionSeq: m.Seq}, nil
+		return Receipt{Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: view.State, Round: latest.Ordinal, JobID: latest.JobID, InstructionSeq: m.Seq}, nil
 	}
 	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Brief: in.Brief, AgentType: in.AgentType, ScopeMode: scope})
 	if err != nil {
@@ -226,7 +216,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if err != nil {
 		return Receipt{}, err
 	}
-	receipt := Receipt{Worker: w.Name, Outcome: OutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: jobID, InstructionSeq: start.InstructionSeq}
+	receipt := Receipt{Worker: w.Name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: jobID, InstructionSeq: start.InstructionSeq}
 	if err := s.Release(ctx, jobID); err != nil {
 		return Receipt{}, err
 	}
@@ -256,7 +246,7 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if err := json.Unmarshal(raw, &start); err != nil {
 			return Receipt{}, false, err
 		}
-		receipt := Receipt{Worker: name, Outcome: OutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: start.JobID, InstructionSeq: start.InstructionSeq}
+		receipt := Receipt{Worker: name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: start.JobID, InstructionSeq: start.InstructionSeq}
 		if err := s.Release(ctx, start.JobID); err != nil {
 			return Receipt{}, false, err
 		}
@@ -275,7 +265,7 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if err := json.Unmarshal(raw, &m); err != nil {
 			return Receipt{}, false, err
 		}
-		receipt := Receipt{Worker: name, Outcome: OutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal, InstructionSeq: m.Seq}
+		receipt := Receipt{Worker: name, Outcome: api.WorkerInstructOutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal, InstructionSeq: m.Seq}
 		for _, r := range snap.Rounds {
 			if r.Ordinal == m.RoundOrdinal {
 				receipt.JobID = r.JobID
