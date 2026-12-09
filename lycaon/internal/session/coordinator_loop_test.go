@@ -188,7 +188,7 @@ func TestShouldLoopWakeDeniesHumanApprovalAwaiting(t *testing.T) {
 	}
 	vars, err := fix.wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "GetScaffoldVars", err)
-	vars = runstate.StampHumanApprovalPhase(vars, "approve", &workflowdef.HumanApprovalConfig{}, run.BlueprintPath)
+	vars = runstate.StampHumanApprovalPhase(vars, &workflowdef.HumanApprovalConfig{}, run.BlueprintPath)
 	vars = runstate.SetHumanApprovalReady(vars, true)
 	testutil.FailErr(t, "UpdateVars", fix.wfMgr.Store.State.UpdateVars(ctx, run, t.TempDir(), vars))
 	allow, reason, err := fix.mgr.Coordinator.Runtime.CoordinatorLoop().Admission.ShouldLoopWake(ctx, fix.sess.ID, anchor.LegFinished)

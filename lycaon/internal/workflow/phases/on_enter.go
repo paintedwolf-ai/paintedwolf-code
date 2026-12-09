@@ -57,7 +57,7 @@ func ApplyPhaseOnEnter(ctx context.Context, req PhaseEnterRequest) (map[string]a
 		}
 	}
 	if def.HumanApproval != nil {
-		vars = runstate.StampHumanApprovalPhase(vars, def.ID, def.HumanApproval, req.BlueprintPath)
+		vars = runstate.StampHumanApprovalPhase(vars, def.HumanApproval, req.BlueprintPath)
 		projectDir := ""
 		if req.Sessions != nil && strings.TrimSpace(req.SessionID) != "" {
 			if sess, err := req.Sessions.Get(ctx, req.SessionID); err == nil && sess != nil {
@@ -93,11 +93,12 @@ func RefreshHumanApprovalReady(ctx context.Context, reg *conditions.ConditionReg
 		return runstate.SetHumanApprovalReady(vars, false)
 	}
 	ec := conditions.EvalContext{
-		Ctx:           ctx,
-		Vars:          vars,
-		Phase:         def.ID,
-		BlueprintPath: strings.TrimSpace(blueprintPath),
-		ProjectDir:    strings.TrimSpace(projectDir),
+		Ctx:                        ctx,
+		Vars:                       vars,
+		Phase:                      def.ID,
+		PhaseDeclaresHumanApproval: true,
+		BlueprintPath:              strings.TrimSpace(blueprintPath),
+		ProjectDir:                 strings.TrimSpace(projectDir),
 	}
 	materialized, err := reg.Evaluate("blueprint_materialized", ec)
 	if err != nil || !materialized {

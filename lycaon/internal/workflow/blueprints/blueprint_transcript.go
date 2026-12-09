@@ -15,7 +15,7 @@ import (
 // buildBlueprintTranscriptMeta projects the run's current phase onto the
 // blueprint card. phase is the manifest's declaration of that phase; its
 // activity label names the card's progress, and its role and terminal flag
-// pick the card phase.
+// pick the card phase. A phase with no declared role is shown as unknown.
 func buildBlueprintTranscriptMeta(
 	run *api.WorkflowRun,
 	phase workflowdef.PhaseDef,
@@ -53,7 +53,7 @@ func buildBlueprintTranscriptMeta(
 		meta.Status = api.BlueprintTranscriptStatusProposed
 	}
 
-	meta.Phase = api.BlueprintCardPhaseDrafting
+	meta.Phase = api.BlueprintCardPhaseUnknown
 	meta.PhaseLabel = phase.ActivityLabel
 	if meta.PhaseLabel == "" {
 		meta.PhaseLabel = "Blueprint"
@@ -80,6 +80,8 @@ func buildBlueprintTranscriptMeta(
 			meta.Phase = api.BlueprintCardPhaseReady
 			meta.PhaseLabel = "Ready for review"
 		}
+	case phase.Role == workflowdef.PhaseRoleDraft:
+		meta.Phase = api.BlueprintCardPhaseDrafting
 	}
 
 	meta.CanApprove = awaitingApproval && !ended
