@@ -35,6 +35,7 @@ func TestEvaluateRefusalsCarryTheirCode(t *testing.T) {
 		code    policycode.Code
 	}{
 		{"read into an invalid name", "read 1bad < input.txt", nil, policycode.CommandOperandInvalid},
+		{"attached value for a delimited option", "zip -r out.zip dir --exclude=a", nil, policycode.CommandOperandInvalid},
 		{"unsupported ps option", "ps -z", nil, policycode.CommandOptionUnsupported},
 		{"sourced unit beyond its byte bound", "source -- ./big.sh", nil, policycode.CommandLimitExceeded},
 		{"eval body needing an absent publication", "eval 'echo b > out'", noPublication, policycode.CommandSyntaxUnsupported},
