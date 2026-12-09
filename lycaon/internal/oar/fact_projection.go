@@ -396,6 +396,8 @@ func strList(s []string) []string {
 // surfaceExecutionMode is the execution-mode family a coordinator surface
 // declares. The surface fact also carries anchor-plane surfaces such as the
 // worker surface, which are not coordinator surfaces and have no family.
+// OAR reads an absent declared fact as its typed zero, so leaving the fact
+// unwritten would read the same "": membership is checked explicitly instead.
 func surfaceExecutionMode(surface string) string {
 	if !surfacecatalog.Declares(surface) {
 		return ""
