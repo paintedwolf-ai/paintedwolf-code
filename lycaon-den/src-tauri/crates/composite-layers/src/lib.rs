@@ -10,7 +10,7 @@ mod judge;
 mod macos;
 
 #[cfg(target_os = "macos")]
-pub use macos::{rotation_at, virtual_machine};
+pub use macos::rotation_at;
 
 /// Edge tolerance, in CSS pixels, for a layer to sit at a page box.
 pub const RECT_TOLERANCE_PX: f64 = 1.0;

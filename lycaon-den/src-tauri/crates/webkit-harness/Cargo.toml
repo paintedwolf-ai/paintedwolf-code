@@ -10,6 +10,7 @@ publish = false
 wheel-glide = { path = "../wheel-glide" }
 composite-layers = { path = "../composite-layers" }
 block2.workspace = true
+libc.workspace = true
 objc2.workspace = true
 objc2-app-kit.workspace = true
 objc2-core-foundation.workspace = true

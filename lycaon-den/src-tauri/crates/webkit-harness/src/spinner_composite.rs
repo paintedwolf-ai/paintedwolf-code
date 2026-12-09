@@ -6,6 +6,8 @@
 //! and the window resizes. On every sample where the spinner's CSS animation
 //! runs and the spinner is visible, the shared reader must find the rotation at
 //! its rect advanced since the previous sample (or first seen after a gap).
+//! This is the manual qualification of that reader against real WebKit, so it
+//! needs a Mac with its console unlocked and fails at once on a hidden page.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -27,6 +29,8 @@ const SLEEP_SECONDS: u32 = 75;
 const SAMPLE: Duration = Duration::from_millis(250);
 /// Samples once the turn has resumed after the command, so the spinner's exit is seen.
 const SETTLE_SAMPLES: usize = 40;
+/// WebKit composites no animation for a hidden page, so the run cannot qualify the reader.
+const HIDDEN: &str = "the page is hidden; run with the window on screen and the console unlocked";
 const MAX_SAMPLES: usize = (SLEEP_SECONDS as usize + 90) * 4;
 /// Checked samples the command's run must cover, inline and parked.
 const REQUIRED_CHECKED: usize = (SLEEP_SECONDS as usize - 5) * 4;
@@ -35,6 +39,7 @@ const REQUIRED_CHECKED: usize = (SLEEP_SECONDS as usize - 5) * 4;
 struct Sample {
     present: bool,
     woke: bool,
+    hidden: bool,
     element: Option<u32>,
     rect: Option<PageRect>,
     running: Option<bool>,
@@ -128,6 +133,10 @@ pub fn run(url: &str) -> i32 {
         return 1;
     }
     den.eval(PAGE);
+    if den.eval("document.visibilityState").as_deref() != Some("visible") {
+        eprintln!("FAIL: {HIDDEN}");
+        return 1;
+    }
     if let Err(err) = den.eval_async(
         &format!("window.__spinnerComposite.start({SLEEP_SECONDS})"),
         Duration::from_secs(120),
@@ -151,6 +160,10 @@ pub fn run(url: &str) -> i32 {
             eprintln!("FAIL: sample {index} unreadable: {raw}");
             return 1;
         };
+        if sample.hidden {
+            eprintln!("FAIL: sample {index}: {HIDDEN}");
+            return 1;
+        }
         evidence.samples += 1;
         evidence.woke |= sample.woke;
         if let Some(label) = &sample.label {

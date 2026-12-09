@@ -48,16 +48,18 @@ window.__spinnerComposite = {
 
   sample() {
     const spinner = document.querySelector('[data-testid="thinking-spinner"]');
-    if (!spinner) return JSON.stringify({ present: false, woke: this.woke });
+    const hidden = document.visibilityState !== "visible";
+    if (!spinner) return JSON.stringify({ present: false, woke: this.woke, hidden });
     if (!spinner.__spinnerCompositeId) spinner.__spinnerCompositeId = ++this.elements;
     const r = spinner.getBoundingClientRect();
     return JSON.stringify({
       present: true,
       woke: this.woke,
+      hidden,
       element: spinner.__spinnerCompositeId,
       rect: { x: r.x, y: r.y, width: r.width, height: r.height },
       running: spinner.getAnimations().some((a) => a.playState === "running"),
-      visible: document.visibilityState === "visible" && r.width > 0 && r.height > 0,
+      visible: !hidden && r.width > 0 && r.height > 0,
       label: document.querySelector(".den-composer-activity-label")?.textContent ?? "",
     });
   },

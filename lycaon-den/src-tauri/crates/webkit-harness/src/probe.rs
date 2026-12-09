@@ -3,6 +3,7 @@
 //! scrolling tree, so there is nothing to check there; every physical Mac
 //! builds one, so a missing tree on hardware is a failure.
 
+use std::ffi::CStr;
 use std::time::{Duration, Instant};
 
 use objc2::MainThreadMarker;
@@ -31,7 +32,7 @@ pub fn run() -> i32 {
         driver.spin(POLL);
         threaded = !driver.scrolling_tree().trim().is_empty();
     }
-    let virtual_machine = match composite_layers::virtual_machine() {
+    let virtual_machine = match hypervisor_guest() {
         Ok(value) => value,
         Err(error) => {
             println!("FAIL: could not read kern.hv_vmm_present: {error}");
@@ -62,4 +63,25 @@ fn yes_no(value: bool) -> &'static str {
     } else {
         "no"
     }
+}
+
+/// The kernel's own record of running under a hypervisor.
+fn hypervisor_guest() -> Result<bool, std::io::Error> {
+    const NAME: &CStr = c"kern.hv_vmm_present";
+    let mut value: libc::c_int = 0;
+    let mut size = std::mem::size_of::<libc::c_int>();
+    // SAFETY: an integer sysctl read into a buffer of its size.
+    let status = unsafe {
+        libc::sysctlbyname(
+            NAME.as_ptr(),
+            (&mut value as *mut libc::c_int).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(value == 1)
 }
