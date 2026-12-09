@@ -2,12 +2,14 @@ package rules
 
 import (
 	"maps"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/vocabulary"
 )
 
 // malformedWhenValues are values of every YAML type other than the declared
@@ -86,6 +88,25 @@ func TestShippedWhenValuesAreTypedAndMalformedValuesAreRefused(t *testing.T) {
 						t.Errorf("%s: value %v asserts the condition = %v", where, want, asserted)
 					}
 				}
+			}
+		}
+	}
+}
+
+// Every host-only condition in the vocabulary catalog is refused as a when key,
+// whatever its value.
+func TestHostOnlyConditionsAreRefusedAsWhenKeys(t *testing.T) {
+	for _, entry := range vocabulary.ExportCatalog() {
+		key := entry.ID
+		if entry.Parameterized {
+			key = strings.TrimSuffix(key, "*") + "x"
+		}
+		if !vocabulary.IsHostOnlyCondition(key) {
+			continue
+		}
+		for _, val := range []any{true, false} {
+			if _, err := CanonicalWhenLeaves(map[string]any{key: val}); err == nil {
+				t.Errorf("host-only key %q with %v produced leaves", key, val)
 			}
 		}
 	}

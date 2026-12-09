@@ -67,6 +67,24 @@ func TestApprovalRejectsUnencodableIdentityBeforeCoalescing(t *testing.T) {
 	}
 }
 
+// For each blank chat session, an approval is refused before any card is
+// minted, so no other chatless session can join or answer it.
+func TestApprovalWithoutAChatSessionIsRefusedBeforeMinting(t *testing.T) {
+	for _, chat := range []string{"", " "} {
+		e := NewExecutor(nil, nil, "")
+		e.Approvals.checkpointMgr = identityCheckpointManager{}
+		e.Approvals.approvalCoalesce = approvalstate.NewToolApprovalCoalesce()
+		action := hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "true"}},
+			Scope:      hitl.ActionScope{SessionID: chat},
+		}
+		response, err := e.Approvals.raiseAndWaitToolApproval(t.Context(), toolApprovalRaise{Action: action})
+		if !errors.Is(err, approvalstate.ErrNoChatSession) || response != nil {
+			t.Fatalf("chat %q: response=%+v err=%v", chat, response, err)
+		}
+	}
+}
+
 func (identityCheckpointManager) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
 	return false, nil
 }

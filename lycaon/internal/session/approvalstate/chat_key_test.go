@@ -61,3 +61,23 @@ func TestGateRepeatLedgerKeepsNoChatlessRepeats(t *testing.T) {
 		ledger.ForgetSession(chat)
 	}
 }
+
+// A chat session is required even without coalescing state; with one, a nil
+// coalescer mints and a restored card is joined.
+func TestToolApprovalCoalesceKeysByChatSession(t *testing.T) {
+	var none *approvalstate.ToolApprovalCoalesce
+	if _, _, err := none.Begin("", "key"); !errors.Is(err, approvalstate.ErrNoChatSession) {
+		t.Fatalf("nil coalescer without a chat: %v", err)
+	}
+	if begin, id, err := none.Begin("chat", "key"); begin != approvalstate.ToolApprovalCoalesceMint || id != "" || err != nil {
+		t.Fatalf("nil coalescer: %v %q %v", begin, id, err)
+	}
+	rt := approvalstate.NewToolApprovalCoalesce()
+	rt.RestorePending("chat", "key", "cp-1", 2, []string{"tc-1"})
+	if begin, id, err := rt.Begin("chat", "key"); begin != approvalstate.ToolApprovalCoalesceJoin || id != "cp-1" || err != nil {
+		t.Fatalf("restored card: %v %q %v", begin, id, err)
+	}
+	if begin, _, err := rt.Begin("other-chat", "key"); begin != approvalstate.ToolApprovalCoalesceMint || err != nil {
+		t.Fatalf("another chat joined a restored card: %v %v", begin, err)
+	}
+}
