@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -138,9 +139,9 @@ func capitalizeFirst(s string) string {
 func ordinary(err error) (string, bool) {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		switch reject.Code {
-		case "READ_PATH_NOT_FOUND":
+		case policycode.ReadPathNotFound:
 			return "No such file or directory", true
-		case "READ_IS_DIRECTORY":
+		case policycode.ReadIsDirectory:
 			return "Is a directory", true
 		}
 		return "", false
@@ -173,7 +174,7 @@ func patternRejection(err error) error {
 		if errors.As(err, &stop) {
 			maps.Copy(data, stop.facts())
 		}
-		return errors.Join(err, &toolrejection.ToolReject{Code: textsearch.CodeMatchBudget, Data: data})
+		return errors.Join(err, &toolrejection.ToolReject{Code: policycode.GrepMatchBudget, Data: data})
 	}
 	return err
 }
@@ -252,7 +253,7 @@ func (inv *invocation) readAll(r io.Reader) ([]byte, error) {
 // settle projects the run onto the producer contract.
 func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 	var pattern *textsearch.PatternError
-	if errors.As(err, &pattern) && pattern.Code == textsearch.CodeRegexInvalid {
+	if errors.As(err, &pattern) && pattern.Code.String() == policycode.GrepRegexInvalid.String() {
 		if inv.spec.Name == "find" {
 			inv.fail(false, "failed to compile regular expression '%s': %s", pattern.Pattern, capitalizeFirst(pattern.Detail))
 		} else {
@@ -273,7 +274,7 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 			result.Status, result.Terminal, result.StopCode = 2, toolcontract.ProducerRefused, reject.Code
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, ""
+			result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, policycode.Code{}
 		}
 		if inv.effects != toolcontract.NoEffect {
 			result.EffectCertainty = toolcontract.EffectUnknown

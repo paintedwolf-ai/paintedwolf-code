@@ -13,7 +13,8 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -135,11 +136,11 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		if !errors.As(err, &reject) || reject == nil {
 			t.Fatalf("%s: expected *toolrejection.ToolReject, got %v", name, err)
 		}
-		if reject.Code != wantCode {
+		if reject.Code.String() != wantCode {
 			t.Fatalf("%s: reject code = %q, want %q", name, reject.Code, wantCode)
 		}
 		witnesses = append(witnesses, rejectinventory.Witness{
-			Code:     reject.Code,
+			Code:     reject.Code.String(),
 			Decision: decision,
 		})
 	}
@@ -194,7 +195,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"direct_ip missing runtime authorization",
 		err,
-		isolation.CodeDirectIPAuthorizationChanged,
+		policycode.SandboxDirectIpAuthorizationChanged.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.Capabilities.directIPRuntime",
 	)
 
@@ -212,7 +213,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"direct_ip checkpoint rejected",
 		err,
-		isolation.CodeDirectIPDenied,
+		policycode.SandboxDirectIpDenied.String(),
 		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
 	)
 
@@ -231,7 +232,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"direct_ip checkpoint unapproved default branch",
 		err,
-		isolation.CodeDirectIPDenied,
+		policycode.SandboxDirectIpDenied.String(),
 		"github.com/lycaon/lycaon/internal/hitl.NewApprovalPlan",
 	)
 
@@ -264,7 +265,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"socket_approval checkpoint rejected",
 		err,
-		isolation.CodeSocketPathDenied,
+		policycode.SandboxSocketPathDenied.String(),
 		"github.com/lycaon/lycaon/internal/hitl.CheckpointAuthorizes",
 	)
 
@@ -283,7 +284,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"prepared approval answers changed before execution",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"github.com/lycaon/lycaon/internal/hitl.HasPreparedApprovalAnswers",
 	)
 
@@ -312,7 +313,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"combined invocation capability non-human refusal",
 		err,
-		isolation.CodeExecutionCapabilityDenied,
+		policycode.SandboxExecutionCapabilityDenied.String(),
 		"(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).raiseAndWaitToolApproval",
 	)
 
@@ -332,7 +333,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		t.Fatalf("combined invocation capability human refusal: got %v", err)
 	}
 	witnesses = append(witnesses, rejectinventory.Witness{
-		Code:     combReject.Code,
+		Code:     combReject.Code.String(),
 		Decision: "(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).raiseAndWaitToolApproval",
 	})
 
@@ -378,13 +379,13 @@ func TestBatch7RemainingHITLRefusalWitnessGateDetectsUnwitnessedSite(t *testing.
 	}{
 		{
 			name:     "drop socket_approval CheckpointAuthorizes witness",
-			code:     isolation.CodeSocketPathDenied,
+			code:     policycode.SandboxSocketPathDenied.String(),
 			decision: "github.com/lycaon/lycaon/internal/hitl.CheckpointAuthorizes",
 			wantFile: "internal/toolexecution/socket_approval.go",
 		},
 		{
 			name:     "drop executor_tool_approval HasPreparedApprovalAnswers witness",
-			code:     isolation.CodeApprovalUnavailable,
+			code:     policycode.SandboxApprovalUnavailable.String(),
 			decision: "github.com/lycaon/lycaon/internal/hitl.HasPreparedApprovalAnswers",
 			wantFile: "internal/toolexecution/executor_tool_approval.go",
 		},

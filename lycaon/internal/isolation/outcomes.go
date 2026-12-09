@@ -1,6 +1,8 @@
 // Package isolation defines the closed outcome vocabulary for agent isolation.
 package isolation
 
+import "github.com/lycaon/lycaon/internal/policycode"
+
 // Disposition distinguishes observations from isolation stop conditions.
 type Disposition string
 
@@ -17,7 +19,7 @@ const (
 
 // Outcome binds an agent-public code to its authorization disposition.
 type Outcome struct {
-	Code        string
+	Code        policycode.Code
 	Disposition Disposition
 }
 
@@ -38,103 +40,53 @@ const (
 	PathDenialControlPlanePolicy PathDenialCause = "control_plane_policy"
 )
 
-// Agent isolation outcome codes.
-const (
-	CodeExecutionBoundaryUnavailable       = "SANDBOX_EXECUTION_BOUNDARY_UNAVAILABLE"
-	CodeExecutionCapabilityDenied          = "SANDBOX_EXECUTION_CAPABILITY_DENIED"
-	CodeExecutionAuthorizationChanged      = "SANDBOX_EXECUTION_AUTHORIZATION_CHANGED"
-	CodeApprovalUnavailable                = "SANDBOX_APPROVAL_UNAVAILABLE"
-	CodeBoundaryRefused                    = "SANDBOX_BOUNDARY_REFUSED"
-	CodeCapabilityRequestInvalid           = "SANDBOX_CAPABILITY_REQUEST_INVALID"
-	CodeTerminalOperationRefused           = "SANDBOX_TERMINAL_OPERATION_REFUSED"
-	CodeTerminalPathRefused                = "SANDBOX_TERMINAL_PATH_REFUSED"
-	CodeControlPlaneDenied                 = "SANDBOX_CONTROL_PLANE_DENIED"
-	CodeDirectIPDenied                     = "SANDBOX_DIRECT_IP_DENIED"
-	CodeDirectIPAuthorizationChanged       = "SANDBOX_DIRECT_IP_AUTHORIZATION_CHANGED"
-	CodeDirectIPRequestInvalid             = "SANDBOX_DIRECT_IP_REQUEST_INVALID"
-	CodeLocalListenDenied                  = "SANDBOX_LOCAL_LISTEN_DENIED"
-	CodeLocalListenRequestInvalid          = "SANDBOX_LOCAL_LISTEN_REQUEST_INVALID"
-	CodeLocalNetworkDenied                 = "SANDBOX_LOCAL_NETWORK_DENIED"
-	CodeLoopbackConnectDenied              = "SANDBOX_LOOPBACK_CONNECT_DENIED"
-	CodeLoopbackConnectRequestInvalid      = "SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID"
-	CodeReadPathDenied                     = "SANDBOX_READ_PATH_DENIED"
-	CodeSocketPathDenied                   = "SANDBOX_SOCKET_PATH_DENIED"
-	CodeSocketPermitRequired               = "SANDBOX_SOCKET_PERMIT_REQUIRED"
-	CodeSocketPathChanged                  = "SANDBOX_SOCKET_PATH_CHANGED"
-	CodeSocketPathInvalid                  = "SANDBOX_SOCKET_PATH_INVALID"
-	CodeSocketPathLimit                    = "SANDBOX_SOCKET_PATH_LIMIT"
-	CodeSocketPathNotFound                 = "SANDBOX_SOCKET_PATH_NOT_FOUND"
-	CodeSocketPathNotSocket                = "SANDBOX_SOCKET_PATH_NOT_SOCKET"
-	CodeSocketPathRefused                  = "SANDBOX_SOCKET_PATH_REFUSED"
-	CodeSocksProxyInvalid                  = "SANDBOX_SOCKS_PROXY_INVALID"
-	CodeTryCapabilities                    = "SANDBOX_TRY_CAPABILITIES"
-	CodeTryCredentialStore                 = "SANDBOX_TRY_CREDENTIAL_STORE"
-	CodeTryHostExecution                   = "SANDBOX_TRY_HOST_EXECUTION"
-	CodeTryLocalNetwork                    = "SANDBOX_TRY_LOCAL_NETWORK"
-	CodeTryLoopbackConnect                 = "SANDBOX_TRY_LOOPBACK_CONNECT"
-	CodeTryProcessControl                  = "SANDBOX_TRY_PROCESS_CONTROL"
-	CodeTryReadPath                        = "SANDBOX_TRY_READ_PATH"
-	CodeTrySocketPath                      = "SANDBOX_TRY_SOCKET_PATH"
-	CodeTryWriteRoot                       = "SANDBOX_TRY_WRITE_ROOT"
-	CodeWriteRootDenied                    = "SANDBOX_WRITE_ROOT_DENIED"
-	CodeWorktreeBehindIndex                = "SANDBOX_WORKTREE_BEHIND_INDEX"
-	CodeRemotePackageCapabilityDenied      = "REMOTE_PACKAGE_EXECUTION_CAPABILITY_DENIED"
-	CodeRemotePackageDestinationDenied     = "REMOTE_PACKAGE_EXECUTION_DESTINATION_DENIED"
-	CodeRemotePackageRequiresFreshBoundary = "REMOTE_PACKAGE_EXECUTION_REQUIRES_FRESH_BOUNDARY"
-	CodeSSHHostKeyChanged                  = "SSH_HOST_KEY_CHANGED"
-	CodeSSHHostKeyUnverified               = "SSH_HOST_KEY_UNVERIFIED"
-	CodeSSHAgentIdentitiesRequested        = "SSH_AGENT_IDENTITIES_REQUESTED"
-	CodeSSHAgentUnavailable                = "SSH_AGENT_UNAVAILABLE"
-	CodeSSHRemoteAuthRejected              = "SSH_REMOTE_AUTH_REJECTED"
-)
-
 var outcomes = [...]Outcome{
-	{CodeExecutionBoundaryUnavailable, DispositionRetry},
-	{CodeExecutionCapabilityDenied, DispositionHumanDecision},
-	{CodeExecutionAuthorizationChanged, DispositionRetry},
-	{CodeApprovalUnavailable, DispositionRetry},
-	{CodeBoundaryRefused, DispositionRetry},
-	{CodeCapabilityRequestInvalid, DispositionRetry},
-	{CodeControlPlaneDenied, DispositionControlPlane},
-	{CodeTerminalOperationRefused, DispositionRetry},
-	{CodeTerminalPathRefused, DispositionControlPlane},
-	{CodeDirectIPDenied, DispositionHumanDecision},
-	{CodeDirectIPAuthorizationChanged, DispositionRetry},
-	{CodeDirectIPRequestInvalid, DispositionRetry},
-	{CodeLocalListenDenied, DispositionHumanDecision},
-	{CodeLocalListenRequestInvalid, DispositionRetry},
-	{CodeLocalNetworkDenied, DispositionHumanDecision},
-	{CodeLoopbackConnectDenied, DispositionHumanDecision},
-	{CodeLoopbackConnectRequestInvalid, DispositionRetry},
-	{CodeReadPathDenied, DispositionHumanDecision},
-	{CodeSocketPathDenied, DispositionHumanDecision},
-	{CodeSocketPathChanged, DispositionRetry},
-	{CodeSocketPermitRequired, DispositionRetry},
-	{CodeSocketPathInvalid, DispositionRetry},
-	{CodeSocketPathLimit, DispositionRetry},
-	{CodeSocketPathNotFound, DispositionRetry},
-	{CodeSocketPathNotSocket, DispositionRetry},
-	{CodeSocketPathRefused, DispositionRetry},
-	{CodeSocksProxyInvalid, DispositionRetry},
-	{CodeTryCredentialStore, DispositionRetry},
-	{CodeTryCapabilities, DispositionRetry},
-	{CodeTryHostExecution, DispositionRetry},
-	{CodeTryLocalNetwork, DispositionRetry},
-	{CodeTryLoopbackConnect, DispositionRetry},
-	{CodeTryProcessControl, DispositionRetry},
-	{CodeTryReadPath, DispositionRetry},
-	{CodeTrySocketPath, DispositionRetry},
-	{CodeTryWriteRoot, DispositionRetry},
-	{CodeWriteRootDenied, DispositionHumanDecision},
-	{CodeWorktreeBehindIndex, DispositionRetry},
-	{CodeRemotePackageCapabilityDenied, DispositionRetry},
-	{CodeRemotePackageDestinationDenied, DispositionRetry},
-	{CodeRemotePackageRequiresFreshBoundary, DispositionRetry},
-	{CodeSSHHostKeyChanged, DispositionRetry},
-	{CodeSSHHostKeyUnverified, DispositionRetry},
-	{CodeSSHAgentIdentitiesRequested, DispositionRetry},
-	{CodeSSHAgentUnavailable, DispositionRetry},
-	{CodeSSHRemoteAuthRejected, DispositionRetry},
+	{policycode.SandboxExecutionBoundaryUnavailable, DispositionRetry},
+	{policycode.SandboxExecutionCapabilityDenied, DispositionHumanDecision},
+	{policycode.SandboxExecutionAuthorizationChanged, DispositionRetry},
+	{policycode.SandboxApprovalUnavailable, DispositionRetry},
+	{policycode.SandboxBoundaryRefused, DispositionRetry},
+	{policycode.SandboxCapabilityRequestInvalid, DispositionRetry},
+	{policycode.SandboxControlPlaneDenied, DispositionControlPlane},
+	{policycode.SandboxTerminalOperationRefused, DispositionRetry},
+	{policycode.SandboxTerminalPathRefused, DispositionControlPlane},
+	{policycode.SandboxDirectIpDenied, DispositionHumanDecision},
+	{policycode.SandboxDirectIpAuthorizationChanged, DispositionRetry},
+	{policycode.SandboxDirectIpRequestInvalid, DispositionRetry},
+	{policycode.SandboxLocalListenDenied, DispositionHumanDecision},
+	{policycode.SandboxLocalListenRequestInvalid, DispositionRetry},
+	{policycode.SandboxLocalNetworkDenied, DispositionHumanDecision},
+	{policycode.SandboxLoopbackConnectDenied, DispositionHumanDecision},
+	{policycode.SandboxLoopbackConnectRequestInvalid, DispositionRetry},
+	{policycode.SandboxReadPathDenied, DispositionHumanDecision},
+	{policycode.SandboxSocketPathDenied, DispositionHumanDecision},
+	{policycode.SandboxSocketPathChanged, DispositionRetry},
+	{policycode.SandboxSocketPermitRequired, DispositionRetry},
+	{policycode.SandboxSocketPathInvalid, DispositionRetry},
+	{policycode.SandboxSocketPathLimit, DispositionRetry},
+	{policycode.SandboxSocketPathNotFound, DispositionRetry},
+	{policycode.SandboxSocketPathNotSocket, DispositionRetry},
+	{policycode.SandboxSocketPathRefused, DispositionRetry},
+	{policycode.SandboxSocksProxyInvalid, DispositionRetry},
+	{policycode.SandboxTryCredentialStore, DispositionRetry},
+	{policycode.SandboxTryCapabilities, DispositionRetry},
+	{policycode.SandboxTryHostExecution, DispositionRetry},
+	{policycode.SandboxTryLocalNetwork, DispositionRetry},
+	{policycode.SandboxTryLoopbackConnect, DispositionRetry},
+	{policycode.SandboxTryProcessControl, DispositionRetry},
+	{policycode.SandboxTryReadPath, DispositionRetry},
+	{policycode.SandboxTrySocketPath, DispositionRetry},
+	{policycode.SandboxTryWriteRoot, DispositionRetry},
+	{policycode.SandboxWriteRootDenied, DispositionHumanDecision},
+	{policycode.SandboxWorktreeBehindIndex, DispositionRetry},
+	{policycode.RemotePackageExecutionCapabilityDenied, DispositionRetry},
+	{policycode.RemotePackageExecutionDestinationDenied, DispositionRetry},
+	{policycode.RemotePackageExecutionRequiresFreshBoundary, DispositionRetry},
+	{policycode.SshHostKeyChanged, DispositionRetry},
+	{policycode.SshHostKeyUnverified, DispositionRetry},
+	{policycode.SshAgentIdentitiesRequested, DispositionRetry},
+	{policycode.SshAgentUnavailable, DispositionRetry},
+	{policycode.SshRemoteAuthRejected, DispositionRetry},
 }
 
 // Outcomes returns the closed isolation outcome inventory.
@@ -145,7 +97,7 @@ func Outcomes() []Outcome {
 // Lookup returns the registered disposition for code.
 func Lookup(code string) (Outcome, bool) {
 	for _, outcome := range outcomes {
-		if outcome.Code == code {
+		if outcome.Code.String() == code {
 			return outcome, true
 		}
 	}

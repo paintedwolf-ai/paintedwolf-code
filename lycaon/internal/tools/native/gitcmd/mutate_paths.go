@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -103,7 +104,7 @@ func repoRelPaths(ctx context.Context, p Prepared, dir, repoRoot string, rawPath
 		}
 		rel, err := filepath.Rel(cleanRepo, bound.Resolved.Abs)
 		if err != nil || sandbox.HasParentTraversal(rel) {
-			return nil, &toolrejection.ToolReject{Code: "GIT_PATH_DENIED", Data: map[string]any{"path": raw, "tool": p.command.spec.Name}}
+			return nil, &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": raw, "tool": p.command.spec.Name}}
 		}
 		out = append(out, filepath.ToSlash(rel))
 	}

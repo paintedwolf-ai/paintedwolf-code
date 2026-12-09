@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,7 +32,7 @@ func (s *Stash) Put(sessionID, toolCallID, code, block string) {
 	if s == nil || sessionID == "" || toolCallID == "" || block == "" {
 		return
 	}
-	if !strings.HasPrefix(code, "SPEC_") {
+	if !hintregistry.InFamily(code, hintregistry.FamilySpecPosture) {
 		return
 	}
 	s.mu.Lock()
@@ -91,7 +92,7 @@ func EnrichHistory(sessionID string, history []api.Message, stash *Stash) []api.
 			if !ok {
 				continue
 			}
-			if msg.ToolResult != nil && strings.HasPrefix(strings.TrimSpace(msg.ToolResult.PrimaryCode()), "SPEC_") {
+			if msg.ToolResult != nil && hintregistry.InFamily(msg.ToolResult.PrimaryCode(), hintregistry.FamilySpecPosture) {
 				continue
 			}
 			if msg.ToolResult == nil || msg.ToolResult.Outcome != api.ToolResultOutcomeRejected {

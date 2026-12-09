@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SURVEY_PATH_ESCAPE"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:survey
+x-paintedwolf-families: [peer_shared]
 message: survey path escapes project sandbox
 what: '{{ tool }} could not establish path authority for {{ paintedwolf.path }}.'
 cause: This path is outside the attached folders and current access grants.

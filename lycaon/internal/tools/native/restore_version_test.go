@@ -5,20 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/toolsurface"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -123,7 +124,7 @@ func TestRestoreVersionBaseMismatchRejected(t *testing.T) {
 	}
 
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SOURCE_VERSION_BASE_MISMATCH" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SourceVersionBaseMismatch {
 		t.Fatalf("err = %v, want SOURCE_VERSION_BASE_MISMATCH reject", err)
 	}
 }
@@ -151,7 +152,7 @@ func TestRestoreVersionNotFoundRejected(t *testing.T) {
 	}
 
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SOURCE_VERSION_NOT_FOUND" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SourceVersionNotFound {
 		t.Fatalf("err = %v, want SOURCE_VERSION_NOT_FOUND reject", err)
 	}
 }
@@ -182,7 +183,7 @@ func TestRestoreVersionNoPredecessorRejected(t *testing.T) {
 	}
 
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "SOURCE_VERSION_NO_PREDECESSOR" {
+	if !errors.As(err, &reject) || reject.Code != policycode.SourceVersionNoPredecessor {
 		t.Fatalf("err = %v, want SOURCE_VERSION_NO_PREDECESSOR reject", err)
 	}
 }
@@ -219,7 +220,7 @@ func TestRestoreVersionRejectsStateWhetherThePlanOffersSourceHistory(t *testing.
 				}
 				_, err := (&RestoreVersionTool{Boundary: boundary}).Run(context.Background(), tc.args, tctx)
 				var reject *toolrejection.ToolReject
-				if !errors.As(err, &reject) || reject.Code != tc.code || reject.Data["source_history_offered"] != offered {
+				if !errors.As(err, &reject) || reject.Code.String() != tc.code || reject.Data["source_history_offered"] != offered {
 					t.Fatalf("restore = %v, want %s with source_history_offered %v", err, tc.code, offered)
 				}
 			})

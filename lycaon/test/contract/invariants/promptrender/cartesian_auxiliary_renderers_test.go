@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/turnnudges"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -249,7 +250,7 @@ func TestContinuationAndSettledPolicyBlockCartesianWitness(t *testing.T) {
 	// toolfeedback.ProgramPolicyBlock.RenderSettled via real oar.GuardPipeline + BlockPlane.EvaluateProgram.
 	ruleDir := t.TempDir()
 	ruleYAML := `spec_version: '1.0'
-id: CARTESIAN_SETTLED_TEST
+id: APPROVAL_RULE_DENIED
 kind: policy
 on: tool.pre_invoke
 selector: {}
@@ -279,26 +280,26 @@ fix: "Use the permitted route."
 	}
 
 	settledErr := block.RenderSettled(t.Context(), renderer, &toolrejection.ToolReject{
-		Code: "CARTESIAN_SETTLED_TEST",
+		Code: policycode.ApprovalRuleDenied,
 		Data: map[string]any{"detail": "admitted"},
 	})
 	var refusal *guidance.Refusal
 	if !errors.As(settledErr, &refusal) || refusal == nil {
 		t.Fatalf("RenderSettled returned %T (%v), want *guidance.Refusal", settledErr, settledErr)
 	}
-	if refusal.Code() != "CARTESIAN_SETTLED_TEST" || !strings.Contains(refusal.Error(), "Blocked by Cartesian settled policy witness.") {
+	if refusal.Code() != policycode.ApprovalRuleDenied || !strings.Contains(refusal.Error(), "Blocked by Cartesian settled policy witness.") {
 		t.Errorf("RenderSettled refusal = code=%q text=%q", refusal.Code(), refusal.Error())
 	}
 
 	// Negative fail-closed cases: mismatched code, nil reject, nil block.
-	if err := block.RenderSettled(t.Context(), renderer, &toolrejection.ToolReject{Code: "OTHER_CODE"}); err == nil {
+	if err := block.RenderSettled(t.Context(), renderer, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid}); err == nil {
 		t.Errorf("RenderSettled(mismatched code) succeeded, want error")
 	}
 	if err := block.RenderSettled(t.Context(), renderer, nil); err == nil {
 		t.Errorf("RenderSettled(nil reject) succeeded, want error")
 	}
 	var nilBlock *toolfeedback.ProgramPolicyBlock
-	if err := nilBlock.RenderSettled(t.Context(), renderer, &toolrejection.ToolReject{Code: "CARTESIAN_SETTLED_TEST"}); err == nil {
+	if err := nilBlock.RenderSettled(t.Context(), renderer, &toolrejection.ToolReject{Code: policycode.ApprovalRuleDenied}); err == nil {
 		t.Errorf("RenderSettled(nil block) succeeded, want error")
 	}
 }

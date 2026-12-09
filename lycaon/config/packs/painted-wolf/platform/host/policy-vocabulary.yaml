@@ -1,0 +1,37 @@
+# Values policy documents use for host metadata, each with the visibility a
+# tool result carrying the code takes in Den. A result is benign (quiet chrome,
+# shown in verbose views) when the code's category, severity or emit channel
+# declares benign, and normal otherwise. Every code declares a category;
+# loading refuses a category, severity or emit channel not listed here.
+#
+# OAR documents carry these as x-paintedwolf-category, x-paintedwolf-severity
+# and x-paintedwolf-emit; copy-only units as category, severity and emit. The
+# emit channel is the part before the first colon (guard:command -> guard).
+
+categories:
+  # The call can be repaired and retried.
+  recoverable: {ui_visibility: normal}
+  # A host or policy refusal the agent cannot repair.
+  blocked: {ui_visibility: normal}
+  policy: {ui_visibility: normal}
+  control-plane: {ui_visibility: normal}
+  # The person decides.
+  user-decision: {ui_visibility: normal}
+  # Notes about expected host behaviour, not a failure.
+  informational: {ui_visibility: benign}
+  advisory: {ui_visibility: benign}
+  expected_behavior: {ui_visibility: benign}
+
+severities:
+  critical: {ui_visibility: normal}
+  error: {ui_visibility: normal}
+  warning: {ui_visibility: benign}
+  info: {ui_visibility: benign}
+
+emit_channels:
+  # Native guard refusals: the agent repairs them inside the turn.
+  guard: {ui_visibility: benign}
+  rule: {ui_visibility: normal}
+  banner: {ui_visibility: normal}
+  inject: {ui_visibility: normal}
+  ui: {ui_visibility: normal}

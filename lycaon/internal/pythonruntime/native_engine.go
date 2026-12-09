@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonnative"
 )
 
@@ -499,7 +500,7 @@ func (r *NativeEngineRuntime) cancelledNativeInvocation(ctx context.Context, inv
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		reason = "execution timed out"
 	}
-	latch.Trigger(TerminalStop{Code: StopCancelled, Reason: reason})
+	latch.Trigger(TerminalStop{Code: policycode.PythonCancelled, Reason: reason})
 	res := &ExecutionResult{
 		ExecutionID:     inv.ExecutionID,
 		Backend:         BackendNativeAOT,
@@ -543,7 +544,7 @@ func (r *NativeEngineRuntime) classifyNativeOutcome(
 		res.CleanCompletion = runRes.ExitCode == 0
 	case pythonnative.StatusFuelExhausted:
 		latch.Trigger(TerminalStop{
-			Code:   StopWorkLimitExceeded,
+			Code:   policycode.PythonWorkLimitExceeded,
 			Reason: fmt.Sprintf("guest work fuel exhausted (limit %d)", fuelBudget),
 		})
 		res.Stop = latch.Stop()
@@ -554,13 +555,13 @@ func (r *NativeEngineRuntime) classifyNativeOutcome(
 		if execCtx.Err() == context.DeadlineExceeded {
 			reason = "execution timed out"
 		}
-		latch.Trigger(TerminalStop{Code: StopCancelled, Reason: reason})
+		latch.Trigger(TerminalStop{Code: policycode.PythonCancelled, Reason: reason})
 		res.Stop = latch.Stop()
 		res.ExitCode = 1
 		res.CleanCompletion = false
 	case pythonnative.StatusMemoryLimit:
 		latch.Trigger(TerminalStop{
-			Code:   StopMemoryLimitExceeded,
+			Code:   policycode.PythonMemoryLimitExceeded,
 			Reason: "guest linear memory limit exceeded",
 		})
 		res.Stop = latch.Stop()
@@ -568,7 +569,7 @@ func (r *NativeEngineRuntime) classifyNativeOutcome(
 		res.CleanCompletion = false
 	case pythonnative.StatusHostStop:
 		latch.Trigger(TerminalStop{
-			Code:   StopEffectNotAllowed,
+			Code:   policycode.CommandEffectNotAllowed,
 			Reason: "host stopped guest execution",
 		})
 		res.Stop = latch.Stop()

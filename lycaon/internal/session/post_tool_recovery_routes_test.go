@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -28,17 +29,19 @@ func TestSandboxRecoveryRoutesDeclaredCapabilityFacts(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
 	mgr := newPostToolGuidanceManager(t)
 	for _, tc := range []struct {
-		name, code, capability string
-		refusal                confine.SandboxRefusal
+		name       string
+		code       policycode.Code
+		capability string
+		refusal    confine.SandboxRefusal
 	}{
-		{"protected read", "SANDBOX_TRY_READ_PATH", "read_path", confine.SandboxRefusal{Operation: "file-read-data", Target: "/protected/input", Grant: "/protected/input", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath}},
-		{"credential store", "SANDBOX_TRY_CREDENTIAL_STORE", "credential_store", confine.SandboxRefusal{Operation: "file-read-data", Target: "/Users/person/Library/Keychains/login.keychain-db", Grant: "/Users/person/Library/Keychains/login.keychain-db", Layer: confine.FloorReadCredentialStore, Recovery: confine.RecoverCredentialStore}},
-		{"outside write", "SANDBOX_TRY_WRITE_ROOT", "write_root", confine.SandboxRefusal{Operation: "file-write-data", Target: "/outside/output", Grant: "/outside", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot}},
-		{"socket", "SANDBOX_TRY_SOCKET_PATH", "socket_paths", confine.SandboxRefusal{Operation: "network-outbound", Target: "/tmp/service.sock", Grant: "/tmp/service.sock", Recovery: confine.RecoverSocketPath}},
-		{"listener", "SANDBOX_TRY_LOCAL_NETWORK", "local_listen", confine.SandboxRefusal{Operation: "network-bind", Target: "local:*:8080", Recovery: confine.RecoverLocalListen}},
-		{"outbound port without address", "SANDBOX_TRY_LOCAL_NETWORK", "", confine.SandboxRefusal{Operation: "network-outbound", Target: "remote:*:5432", Recovery: confine.RecoverOutboundPort}},
-		{"process control", "SANDBOX_TRY_PROCESS_CONTROL", "process_control", confine.SandboxRefusal{Operation: "signal", Target: "4121", Recovery: confine.RecoverProcessControl}},
-		{"host execution", "SANDBOX_TRY_HOST_EXECUTION", "host_execution", confine.SandboxRefusal{Operation: "iokit-open", Target: "AppleUSBHostDevice", Recovery: confine.RecoverHostExecution}},
+		{"protected read", policycode.SandboxTryReadPath, "read_path", confine.SandboxRefusal{Operation: "file-read-data", Target: "/protected/input", Grant: "/protected/input", Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath}},
+		{"credential store", policycode.SandboxTryCredentialStore, "credential_store", confine.SandboxRefusal{Operation: "file-read-data", Target: "/Users/person/Library/Keychains/login.keychain-db", Grant: "/Users/person/Library/Keychains/login.keychain-db", Layer: confine.FloorReadCredentialStore, Recovery: confine.RecoverCredentialStore}},
+		{"outside write", policycode.SandboxTryWriteRoot, "write_root", confine.SandboxRefusal{Operation: "file-write-data", Target: "/outside/output", Grant: "/outside", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot}},
+		{"socket", policycode.SandboxTrySocketPath, "socket_paths", confine.SandboxRefusal{Operation: "network-outbound", Target: "/tmp/service.sock", Grant: "/tmp/service.sock", Recovery: confine.RecoverSocketPath}},
+		{"listener", policycode.SandboxTryLocalNetwork, "local_listen", confine.SandboxRefusal{Operation: "network-bind", Target: "local:*:8080", Recovery: confine.RecoverLocalListen}},
+		{"outbound port without address", policycode.SandboxTryLocalNetwork, "", confine.SandboxRefusal{Operation: "network-outbound", Target: "remote:*:5432", Recovery: confine.RecoverOutboundPort}},
+		{"process control", policycode.SandboxTryProcessControl, "process_control", confine.SandboxRefusal{Operation: "signal", Target: "4121", Recovery: confine.RecoverProcessControl}},
+		{"host execution", policycode.SandboxTryHostExecution, "host_execution", confine.SandboxRefusal{Operation: "iokit-open", Target: "AppleUSBHostDevice", Recovery: confine.RecoverHostExecution}},
 	} {
 		for _, tool := range []string{"command", "verify"} {
 			for _, state := range []string{"running", "failed", "succeeded"} {
@@ -109,10 +112,10 @@ func TestInterfaceStateRefusalsNeverRecommendHostExecution(t *testing.T) {
 					obs.FailedStages = []string{"python3 -m http.server 8765"}
 				}
 				_, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})), &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-				if facts.HasCode("SANDBOX_TRY_HOST_EXECUTION") || facts.HasCode("SANDBOX_TRY_CAPABILITIES") {
+				if facts.HasCode(policycode.SandboxTryHostExecution) || facts.HasCode(policycode.SandboxTryCapabilities) {
 					t.Errorf("probes %b listener=%v running=%v: host execution or a multi-capability recovery delivered", mask, withListener, running)
 				}
-				if facts.HasCode("SANDBOX_TRY_LOCAL_NETWORK") != withListener {
+				if facts.HasCode(policycode.SandboxTryLocalNetwork) != withListener {
 					t.Errorf("probes %b listener=%v running=%v: listen recovery delivered=%v", mask, withListener, running, !withListener)
 				}
 			}
@@ -139,7 +142,7 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 			}}
 			ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
 			out, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-			if !facts.HasCode("SANDBOX_TRY_READ_PATH") || !strings.Contains(out, "Do not start replacement work while this job is running") {
+			if !facts.HasCode(policycode.SandboxTryReadPath) || !strings.Contains(out, "Do not start replacement work while this job is running") {
 				t.Fatalf("running refusal lost its dependency: %s", out)
 			}
 			for _, control := range []string{"command_stop", "command_output"} {
@@ -153,7 +156,7 @@ func TestSandboxRecoveryPreservesRunningJobDependency(t *testing.T) {
 
 func TestOptionalProtectedReadNoticePreservesSuccessfulCommand(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
-	const code = "OPTIONAL_PROTECTED_READ_WITHHELD"
+	code := policycode.OptionalProtectedReadWithheld
 	const original = `{"exit":0}`
 	const path = "/fixture/preferences"
 	sess := &api.Session{ID: t.Name()}
@@ -165,7 +168,7 @@ func TestOptionalProtectedReadNoticePreservesSuccessfulCommand(t *testing.T) {
 	}}
 	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"}))
 	out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", nil, original, 1, raised)
-	if !facts.Succeeded() || !slices.Equal(facts.Codes, []string{code}) || invocation.SettlementIsolation(nil, facts.Codes) != nil {
+	if !facts.Succeeded() || !slices.Equal(facts.Codes, []policycode.Code{code}) || invocation.SettlementIsolation(nil, facts.Codes) != nil {
 		t.Fatalf("successful command became an isolation stop: %+v", facts)
 	}
 	paths, _ := facts.FeedbackFor(code).Details["paths"].([]string)
@@ -432,7 +435,7 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 		1,
 		guidance.ToolResultFacts{Confine: ownObs},
 	)
-	if !facts.HasCode("SANDBOX_TRY_SOCKET_PATH") {
+	if !facts.HasCode(policycode.SandboxTrySocketPath) {
 		t.Fatalf("expected SANDBOX_TRY_SOCKET_PATH, got codes=%v out=%s", facts.Codes, out)
 	}
 	for _, want := range []string{wantRef, wantURL, "with no approval"} {
@@ -471,7 +474,7 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 		1,
 		guidance.ToolResultFacts{Confine: otherObs},
 	)
-	if !otherFacts.HasCode("SANDBOX_TRY_SOCKET_PATH") {
+	if !otherFacts.HasCode(policycode.SandboxTrySocketPath) {
 		t.Fatalf("other-chat socket refusal lost SANDBOX_TRY_SOCKET_PATH: codes=%v out=%s", otherFacts.Codes, otherOut)
 	}
 	if !strings.Contains(otherOut, "capability_request.socket_paths") || strings.Contains(otherOut, "with no approval") {

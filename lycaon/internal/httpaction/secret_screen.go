@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -93,7 +94,7 @@ func primaryMatch(matches []secretmatch.Match) secretmatch.Match {
 
 func screenFaultReject(stage string) *toolrejection.ToolReject {
 	return &toolrejection.ToolReject{
-		Code: toolrejection.OutboundSecretScreenFailedCode,
+		Code: policycode.OutboundSecretScreenFailed,
 		Data: map[string]any{"surface": "http_request", "fault_stage": stage},
 	}
 }
@@ -152,7 +153,7 @@ func screenRequest(ctx context.Context, deps Deps, spec requestSpec, args map[st
 	}
 	if resolution.Decision.Blocks() {
 		tc.Effects.Secrets.Withhold(ctx)
-		reject := &toolrejection.ToolReject{Code: toolrejection.OutboundSecretDeniedCode, Data: map[string]any{
+		reject := &toolrejection.ToolReject{Code: policycode.OutboundSecretDenied, Data: map[string]any{
 			"surface": "http_request", "rule_id": match.RuleID, "host": destinationLabel, "shape": match.GenericShape,
 		}}
 		toolrejection.AttachUserGuidance(reject, resolution.Guidance)

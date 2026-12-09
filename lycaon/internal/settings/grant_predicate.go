@@ -27,7 +27,7 @@ func GrantPredicateForAction(action hitl.ProposedAction) ApprovalRule {
 	case tool == "write_root":
 		root, _ := action.Invocation.Args["proposed_write_root"].(string)
 		return ApprovalRule{Category: ApprovalCategoryWriteRoot, Pattern: strings.TrimSpace(root)}
-	case tool == "network":
+	case tool == hitl.NetworkEgressTool:
 		host, _ := action.Invocation.Args["host"].(string)
 		if strings.TrimSpace(host) == "" {
 			// A declared set has no single host to widen from.

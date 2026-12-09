@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -49,14 +50,14 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 		out := &tools.ToolInvocationOut{}
 		statePythonCardFactsWithCode(out, &portablepython.ToolResponse{
 			ExitCode: 1,
-			Stop:     &pythonruntime.TerminalStop{Code: pythonruntime.StopWorkLimitExceeded},
+			Stop:     &pythonruntime.TerminalStop{Code: policycode.PythonWorkLimitExceeded},
 		}, "")
 		rf, ok := findFact(out.CardFacts, api.ActionFactResult)
 		if !ok || rf.Outcome != "failed" || rf.ExitCode != nil {
 			t.Fatalf("host stop result fact = %+v", out.CardFacts)
 		}
 		sf, ok := findFact(out.CardFacts, api.ActionFactStoppedBy)
-		if !ok || sf.By != "host_stop" || sf.Code != string(pythonruntime.StopWorkLimitExceeded) {
+		if !ok || sf.By != "host_stop" || sf.Code != policycode.PythonWorkLimitExceeded.String() {
 			t.Fatalf("host stop stopped_by fact = %+v", out.CardFacts)
 		}
 	})
@@ -66,7 +67,7 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 		out := &tools.ToolInvocationOut{}
 		statePythonCardFactsWithCode(out, &portablepython.ToolResponse{
 			ExitCode: 1,
-			Stop:     &pythonruntime.TerminalStop{Code: pythonruntime.StopCancelled},
+			Stop:     &pythonruntime.TerminalStop{Code: policycode.PythonCancelled},
 		}, "")
 		rf, ok := findFact(out.CardFacts, api.ActionFactResult)
 		if !ok || rf.Outcome != "interrupted" || rf.ExitCode != nil {

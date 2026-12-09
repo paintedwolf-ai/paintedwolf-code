@@ -1,10 +1,10 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"testing"
@@ -47,7 +47,7 @@ func TestParseLocalListenShapes(t *testing.T) {
 	} {
 		if _, reject := capabilityrequest.ParseCapabilityRequest(map[string]any{
 			"capability_request": map[string]any{"local_listen": listen},
-		}); reject == nil || reject.Code != "SANDBOX_LOCAL_LISTEN_REQUEST_INVALID" {
+		}); reject == nil || reject.Code != policycode.SandboxLocalListenRequestInvalid {
 			t.Fatalf("%s: expected SANDBOX_LOCAL_LISTEN_REQUEST_INVALID, got %+v", name, reject)
 		}
 	}
@@ -85,7 +85,7 @@ func TestLocalListenRequestRequiresApprovalBroker(t *testing.T) {
 
 	result, err := executor.Capabilities.preflightLocalListenCapability(context.Background(), "command", args, tc)
 	var reject *toolrejection.ToolReject
-	if result != nil || !errors.As(err, &reject) || reject.Code != "SANDBOX_APPROVAL_UNAVAILABLE" {
+	if result != nil || !errors.As(err, &reject) || reject.Code != policycode.SandboxApprovalUnavailable {
 		t.Fatalf("result=%+v error=%v", result, err)
 	}
 }

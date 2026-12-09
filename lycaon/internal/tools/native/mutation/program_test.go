@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -47,7 +48,7 @@ func (d programDispatch) Invoke(ctx context.Context, request commandprogram.Oper
 	}
 	prepared, err := d.h.owners.Prepare(d.h.program, request)
 	if err != nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: "COMMAND_OPTION_UNSUPPORTED", EffectCertainty: toolcontract.NoEffect}, err
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandOptionUnsupported, EffectCertainty: toolcontract.NoEffect}, err
 	}
 	return prepared.InvokeOwner(ctx, d.h.tc, streams)
 }
@@ -153,7 +154,7 @@ func TestProgramRedirectAndMutationUseSessionScratch(t *testing.T) {
 
 	sharedFile := filepath.Join(t.TempDir(), "unapproved")
 	out, err = h.evaluate("echo nope > " + sharedFile)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" || out.Stop == nil {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SurveyPathEscape || out.Stop == nil {
 		t.Fatalf("shared temp redirect: err=%v stop=%+v", err, out.Stop)
 	}
 	if _, err := os.Lstat(sharedFile); !os.IsNotExist(err) {
@@ -162,7 +163,7 @@ func TestProgramRedirectAndMutationUseSessionScratch(t *testing.T) {
 
 	redirectTarget := filepath.Join(outsideDir, "redirect.txt")
 	out, err = h.evaluate("echo nope > " + redirectTarget)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" || out.Stop == nil {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SurveyPathEscape || out.Stop == nil {
 		t.Fatalf("outside redirect was not refused with SURVEY_PATH_ESCAPE: err=%v stop=%+v", err, out.Stop)
 	}
 	if _, statErr := os.Lstat(redirectTarget); !os.IsNotExist(statErr) {
@@ -171,7 +172,7 @@ func TestProgramRedirectAndMutationUseSessionScratch(t *testing.T) {
 
 	mkdirTarget := filepath.Join(outsideDir, "created-dir")
 	out, err = h.evaluate("mkdir " + mkdirTarget)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" || out.Stop == nil {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SurveyPathEscape || out.Stop == nil {
 		t.Fatalf("outside mkdir was not refused with SURVEY_PATH_ESCAPE: err=%v stop=%+v", err, out.Stop)
 	}
 	if _, statErr := os.Lstat(mkdirTarget); !os.IsNotExist(statErr) {
@@ -180,7 +181,7 @@ func TestProgramRedirectAndMutationUseSessionScratch(t *testing.T) {
 
 	teeTarget := filepath.Join(outsideDir, "tee.txt")
 	out, err = h.evaluate("echo nope | tee " + teeTarget)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" || out.Stop == nil {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SurveyPathEscape || out.Stop == nil {
 		t.Fatalf("outside tee was not refused with SURVEY_PATH_ESCAPE: err=%v stop=%+v", err, out.Stop)
 	}
 	if _, statErr := os.Lstat(teeTarget); !os.IsNotExist(statErr) {

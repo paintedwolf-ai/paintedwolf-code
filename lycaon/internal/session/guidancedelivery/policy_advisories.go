@@ -35,8 +35,8 @@ func (m *Service) queuePolicy(_ context.Context, sessionID, anchor string, decis
 		retain = api.PolicyFeedbackRetainNextTurn
 	}
 	m.kicks.QueuePolicyFeedback(sessionID, []guidance.PolicyFeedback{{
-		Anchor: anchor, Rule: decision.Rule, Effect: string(decision.Effect), Retain: retain, Copy: decision.Copy,
-		ToolFeedback: api.ToolFeedback{Code: decision.Code, Details: decision.Data, Subject: policyfeedback.Subject(sessionID, decision.Data)},
+		Anchor: anchor, Rule: decision.Rule, Effect: string(decision.Effect), Retain: retain, Copy: decision.Copy, PolicyCode: decision.Code,
+		ToolFeedback: api.ToolFeedback{Code: decision.Code.String(), Details: decision.Data, Subject: policyfeedback.Subject(sessionID, decision.Data)},
 	}})
 	return nil
 }
@@ -75,7 +75,7 @@ func (m *Service) policyMessage(ctx context.Context, lease kick.PolicyFeedbackLe
 			return api.Message{}, fmt.Errorf("policy feedback renderer unavailable")
 		}
 		rendered, err := m.renderer.Render(ctx, oar.StageFromAnchor(entry.Anchor), &oar.Decision{
-			Effect: oar.Effect(entry.Effect), Code: entry.Code, Rule: entry.Rule, Copy: entry.Copy, Data: entry.Details,
+			Effect: oar.Effect(entry.Effect), Code: entry.PolicyCode, Rule: entry.Rule, Copy: entry.Copy, Data: entry.Details,
 		})
 		if err != nil {
 			return api.Message{}, err

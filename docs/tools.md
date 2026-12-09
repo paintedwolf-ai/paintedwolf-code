@@ -733,6 +733,8 @@ This page does not reproduce the roster. The effective catalog changes through g
 
 Catalog-backed registration fails when metadata, schema, contract, and handler do not close over the same name. Dynamic MCP definitions publish one immutable generation so approval and dispatch see the same sanitized tool.
 
+Tool classes are declared in the manifest's `tool_classes` lists, and each list is the only definition of its class. OAR facts such as `tool_is_task` and `tool_is_delegation`, the matching workflow conditions, guards, execution state and prompt facts read them through the generated contracts. `tool_is_state` and `tool_is_handoff` follow the contract owner (`workflow_state`, `handoff`). A tool outside the catalog, including an MCP or extension tool whose name starts with `state_` or `handoff_`, is in no class. A tool changes files when its contract declares the `file_change` capability; high-risk conditions, execution state and worker completion all read that one capability. Code generation refuses a class member with no contract.
+
 ### Sibling execution
 
 One assistant response may carry multiple tool calls. Every tool declares one `batch_policy` from a closed set, and that class decides which consecutive calls may execute together:

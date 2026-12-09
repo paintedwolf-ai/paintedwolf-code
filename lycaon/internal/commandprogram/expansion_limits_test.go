@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -31,7 +32,7 @@ func expandAt(t *testing.T, files commandsurface.GlobFiles, source, value string
 		return len(fields), ""
 	}
 	var refused *ExpansionError
-	if !errors.As(err, &refused) || refused.Code != codeLimitExceeded || refused.Span != word.Span || refused.Observed <= refused.Maximum {
+	if !errors.As(err, &refused) || refused.Code.String() != policycode.CommandLimitExceeded.String() || refused.Span != word.Span || refused.Observed <= refused.Maximum {
 		t.Fatalf("%s: err = %v, want a located limit refusal", source, err)
 	}
 	return 0, refused.Limit

@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -43,16 +44,16 @@ func TestGuestHTTPHostErrorsLatchBeforeReply(t *testing.T) {
 		name, raw string
 		observer  admissionResult
 		review    error
-		code      pythonruntime.StopCode
+		code      policycode.Code
 	}{
-		{"invalid JSON", "{", allow, nil, pythonruntime.StopEffectNotAllowed},
-		{"invalid prepared body", `{"url":"http://127.0.0.1","body_base64":"!"}`, allow, nil, pythonruntime.StopEffectNotAllowed},
-		{"invalid URL", `{"url":"http://%zz"}`, allow, nil, pythonruntime.StopEffectNotAllowed},
-		{"observer error", `{"url":"http://127.0.0.1"}`, admissionResult{err: errors.New("unpublished error")}, nil, pythonruntime.StopEffectNotAllowed},
-		{"observer stop", `{"url":"http://127.0.0.1"}`, admissionResult{decision: pythonruntime.OperationDecision{Kind: pythonruntime.DecisionStop, Stop: &pythonruntime.TerminalStop{Code: pythonruntime.StopWorkLimitExceeded}}}, nil, pythonruntime.StopWorkLimitExceeded},
-		{"untyped policy error", `{"url":"http://127.0.0.1"}`, allow, errors.New("unpublished decision failure"), pythonruntime.StopEffectNotAllowed},
-		{"cancelled approval", `{"url":"http://127.0.0.1"}`, allow, context.Canceled, pythonruntime.StopCancelled},
-		{"typed policy error", `{"url":"http://127.0.0.1"}`, allow, toolrejection.RefuseControlledHeader("Upgrade"), "HTTP_REQUEST_HEADER_CONTROLLED"},
+		{"invalid JSON", "{", allow, nil, policycode.CommandEffectNotAllowed},
+		{"invalid prepared body", `{"url":"http://127.0.0.1","body_base64":"!"}`, allow, nil, policycode.CommandEffectNotAllowed},
+		{"invalid URL", `{"url":"http://%zz"}`, allow, nil, policycode.CommandEffectNotAllowed},
+		{"observer error", `{"url":"http://127.0.0.1"}`, admissionResult{err: errors.New("unpublished error")}, nil, policycode.CommandEffectNotAllowed},
+		{"observer stop", `{"url":"http://127.0.0.1"}`, admissionResult{decision: pythonruntime.OperationDecision{Kind: pythonruntime.DecisionStop, Stop: &pythonruntime.TerminalStop{Code: policycode.PythonWorkLimitExceeded}}}, nil, policycode.PythonWorkLimitExceeded},
+		{"untyped policy error", `{"url":"http://127.0.0.1"}`, allow, errors.New("unpublished decision failure"), policycode.CommandEffectNotAllowed},
+		{"cancelled approval", `{"url":"http://127.0.0.1"}`, allow, context.Canceled, policycode.PythonCancelled},
+		{"typed policy error", `{"url":"http://127.0.0.1"}`, allow, toolrejection.RefuseControlledHeader("Upgrade"), policycode.HttpRequestHeaderControlled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			authority := pyhttpfixture.Authority(t)
@@ -135,7 +136,7 @@ func TestGuestHTTPScreenerErrorStopsBeforeDispatch(t *testing.T) {
 	raw, err := json.Marshal(pythonhttp.GuestHTTPRequest{Method: "GET", URL: receiver.URL, Headers: map[string]string{"X-Subscription-Token": (rand.Text() + rand.Text())[:32]}})
 	testutil.FailErr(t, "encode prepared request", err)
 	_, _ = adapter.HandleJSON(t.Context(), raw)
-	if stop := latch.Stop(); stop == nil || stop.Code != toolrejection.OutboundSecretScreenFailedCode || asks.Load() != 1 || hits.Load() != 0 {
+	if stop := latch.Stop(); stop == nil || stop.Code.String() != policycode.OutboundSecretScreenFailed.String() || asks.Load() != 1 || hits.Load() != 0 {
 		t.Fatalf("screen stop=%v asks=%d dispatches=%d", stop, asks.Load(), hits.Load())
 	}
 }

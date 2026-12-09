@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -249,7 +250,7 @@ func (s *MergeService) beginMergeClaim(ctx context.Context, jobID string) (*merg
 		return nil, nil, err
 	}
 	if !claimed {
-		return nil, nil, s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{"job_id": jobID})
+		return nil, nil, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID})
 	}
 	claimCtx, cancel := context.WithCancelCause(ctx)
 	claim := &mergeApplyClaim{jobID: jobID, token: token, cancel: cancel}
@@ -345,7 +346,7 @@ func (s *MergeService) holdBranch(ctx context.Context, jobID string) (*BranchLea
 			if checkpointed {
 				return LeaseExistingBranch(ctx, task)
 			}
-			return nil, s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{
+			return nil, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
 				"job_id": jobID, "reason": "overlay workspace unavailable",
 			})
 		}

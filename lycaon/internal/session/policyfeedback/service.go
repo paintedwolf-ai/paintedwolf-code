@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,7 +25,7 @@ func (m *Service) RenderResult(ctx context.Context, anchor string, res *oar.Pipe
 	blocks := res.Decision.Effect == oar.EffectBlock
 	var fallback *guidance.Refusal
 	if blocks {
-		fallback = guidance.NewRefusal(res.Decision.Code, res.Decision.Code).WithPolicyCopy(res.Decision.Copy).
+		fallback = guidance.NewRefusal(res.Decision.Code, res.Decision.Code.String()).WithPolicyCopy(res.Decision.Copy).
 			WithDetails(Details(res.Decision.Rule, res.Decision.Data), Subject("", res.Decision.Data))
 	}
 	if m.renderer == nil {
@@ -44,7 +45,7 @@ func (m *Service) RenderResult(ctx context.Context, anchor string, res *oar.Pipe
 		}
 	}
 	if len(bodies) > 0 {
-		ref := guidance.NewRefusal("", strings.Join(bodies, "\n")).WithPolicyCopy(res.Decision.Copy)
+		ref := guidance.NewRefusal(policycode.Code{}, strings.Join(bodies, "\n")).WithPolicyCopy(res.Decision.Copy)
 		if !blocks {
 			ref.Facts.Outcome = api.ToolResultOutcomeCompleted
 		}

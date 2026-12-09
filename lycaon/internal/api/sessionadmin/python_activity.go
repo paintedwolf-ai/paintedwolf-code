@@ -101,7 +101,7 @@ func buildPythonProgramReceiptPage(
 		state = "stopped"
 	}
 	if proj.Stop != nil {
-		stopCode = string(proj.Stop.Code)
+		stopCode = proj.Stop.Code.String()
 	}
 
 	activities := make([]wire.CommandActivity, 0, len(proj.PublishedDiffs)+len(proj.RefusedChildren))
@@ -125,7 +125,7 @@ func buildPythonProgramReceiptPage(
 			ID:             ref.OperationID,
 			Group:          "refusal",
 			Phase:          "admission",
-			Label:          string(ref.StopCode),
+			Label:          ref.StopCode.String(),
 			Subject:        ref.Target.RelPath,
 			Outcome:        "refused",
 			State:          "refused",

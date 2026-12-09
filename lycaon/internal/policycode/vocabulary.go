@@ -1,0 +1,96 @@
+package policycode
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// Vocabulary is the declared set of policy categories, severities and emit
+// channels, each with the result visibility it implies.
+type Vocabulary struct {
+	Categories   map[string]VocabularyValue `yaml:"categories"`
+	Severities   map[string]VocabularyValue `yaml:"severities"`
+	EmitChannels map[string]VocabularyValue `yaml:"emit_channels"`
+}
+
+// VocabularyValue is one declared value.
+type VocabularyValue struct {
+	UIVisibility api.ToolResultUiVisibility `yaml:"ui_visibility"`
+}
+
+// Metadata is the host metadata one code declares.
+type Metadata struct {
+	Category string
+	Severity string
+	Emit     string
+}
+
+// LoadVocabulary reads the shipped policy vocabulary.
+var LoadVocabulary = sync.OnceValues(func() (*Vocabulary, error) {
+	raw, err := config.Read(config.PolicyVocabulary)
+	if err != nil {
+		return nil, err
+	}
+	var v Vocabulary
+	if err := config.DecodeYAML(raw, &v); err != nil {
+		return nil, fmt.Errorf("policy vocabulary: %w", err)
+	}
+	if err := v.validate(); err != nil {
+		return nil, err
+	}
+	return &v, nil
+})
+
+func (v *Vocabulary) validate() error {
+	for key, values := range map[string]map[string]VocabularyValue{"categories": v.Categories, "severities": v.Severities, "emit_channels": v.EmitChannels} {
+		if len(values) == 0 {
+			return fmt.Errorf("policy vocabulary: %s declares no values", key)
+		}
+		for name, value := range values {
+			if value.UIVisibility != api.ToolResultUiVisibilityNormal && value.UIVisibility != api.ToolResultUiVisibilityBenign {
+				return fmt.Errorf("policy vocabulary: %s.%s: ui_visibility %q is not a tool result visibility", key, name, value.UIVisibility)
+			}
+		}
+	}
+	return nil
+}
+
+// Visibility returns the result visibility m implies: benign when its
+// category, severity or emit channel declares benign, otherwise normal. It
+// refuses any undeclared value. Installed packs from released builds may omit
+// the category; such a code shows its results, the restrictive visibility.
+func (v *Vocabulary) Visibility(m Metadata) (api.ToolResultUiVisibility, error) {
+	category := strings.TrimSpace(m.Category)
+	values := []api.ToolResultUiVisibility{}
+	pick := func(kind string, declared map[string]VocabularyValue, name string) error {
+		if name == "" {
+			return nil
+		}
+		value, ok := declared[name]
+		if !ok {
+			return fmt.Errorf("unknown %s %q", kind, name)
+		}
+		values = append(values, value.UIVisibility)
+		return nil
+	}
+	channel, _, _ := strings.Cut(strings.TrimSpace(m.Emit), ":")
+	if err := pick("category", v.Categories, category); err != nil {
+		return "", err
+	}
+	if err := pick("severity", v.Severities, strings.TrimSpace(m.Severity)); err != nil {
+		return "", err
+	}
+	if err := pick("emit channel", v.EmitChannels, channel); err != nil {
+		return "", err
+	}
+	for _, value := range values {
+		if value == api.ToolResultUiVisibilityBenign {
+			return value, nil
+		}
+	}
+	return api.ToolResultUiVisibilityNormal, nil
+}

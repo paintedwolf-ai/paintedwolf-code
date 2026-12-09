@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -89,8 +90,8 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 			result: PathPreflightResult{
 				DenialCause: isolation.PathDenialControlPlanePolicy,
 			},
-			wantWriteCode: isolation.CodeControlPlaneDenied,
-			wantReadCode:  isolation.CodeControlPlaneDenied,
+			wantWriteCode: policycode.SandboxControlPlaneDenied.String(),
+			wantReadCode:  policycode.SandboxControlPlaneDenied.String(),
 		},
 		{
 			name: "user_declined",
@@ -98,8 +99,8 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 				DenialCause:  isolation.PathDenialUserDeclined,
 				UserGuidance: "Keep writes inside the project workspace.",
 			},
-			wantWriteCode: isolation.CodeWriteRootDenied,
-			wantReadCode:  isolation.CodeReadPathDenied,
+			wantWriteCode: policycode.SandboxWriteRootDenied.String(),
+			wantReadCode:  policycode.SandboxReadPathDenied.String(),
 			wantGuidance:  "Keep writes inside the project workspace.",
 		},
 		{
@@ -107,16 +108,16 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 			result: PathPreflightResult{
 				DenialCause: isolation.PathDenialPriorUserDeclined,
 			},
-			wantWriteCode: isolation.CodeWriteRootDenied,
-			wantReadCode:  isolation.CodeReadPathDenied,
+			wantWriteCode: policycode.SandboxWriteRootDenied.String(),
+			wantReadCode:  policycode.SandboxReadPathDenied.String(),
 		},
 		{
 			name: "nonhuman_or_unattributed_rejected",
 			result: PathPreflightResult{
 				DenialCause: isolation.PathDenialNonHumanRejected,
 			},
-			wantWriteCode: isolation.CodeApprovalUnavailable,
-			wantReadCode:  isolation.CodeApprovalUnavailable,
+			wantWriteCode: policycode.SandboxApprovalUnavailable.String(),
+			wantReadCode:  policycode.SandboxApprovalUnavailable.String(),
 		},
 		{
 			name: "approval_unavailable_and_unknown_cause",
@@ -124,8 +125,8 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 				Authorized:  false,
 				DenialCause: isolation.PathDenialCause("unexpected_cause"),
 			},
-			wantWriteCode: isolation.CodeApprovalUnavailable,
-			wantReadCode:  isolation.CodeApprovalUnavailable,
+			wantWriteCode: policycode.SandboxApprovalUnavailable.String(),
+			wantReadCode:  policycode.SandboxApprovalUnavailable.String(),
 		},
 	}
 
@@ -168,11 +169,11 @@ func assertPathDenialPreflights(
 	checkErr := func(label string, err error, wantCode string) {
 		t.Helper()
 		refusal, ok := guidance.RefusalFromError(err)
-		if !ok || refusal == nil || refusal.Code() != wantCode {
+		if !ok || refusal == nil || refusal.Code().String() != wantCode {
 			t.Fatalf("%s refusal = %v, want code %s", label, err, wantCode)
 		}
 		cause := toolrejection.AsToolReject(err)
-		if cause == nil || cause.Code != wantCode {
+		if cause == nil || cause.Code.String() != wantCode {
 			t.Fatalf("%s underlying ToolReject = %+v, want code %s", label, cause, wantCode)
 		}
 		if got, _ := cause.Data[toolrejection.UserGuidanceKey].(string); got != wantGuidance {
@@ -208,7 +209,7 @@ func assertPathDenialPreflights(
 	_, redirectErr := exec.Boundary.ReviewRedirectRoot(t.Context(), toolCtx, "redirect-effect", ">", filepath.Join(target, "file.txt"), target)
 	if !wantRuleFields {
 		checkErr("ReviewRedirectRoot", redirectErr, wantWriteCode)
-	} else if refusal, ok := guidance.RefusalFromError(redirectErr); !ok || refusal.Code() != wantWriteCode {
+	} else if refusal, ok := guidance.RefusalFromError(redirectErr); !ok || refusal.Code().String() != wantWriteCode {
 		t.Fatalf("ReviewRedirectRoot refusal = %v, want %s", redirectErr, wantWriteCode)
 	}
 

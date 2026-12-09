@@ -6,7 +6,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -81,8 +83,9 @@ func pairedExecutionReceipt(result *api.ToolResult) bool {
 		result.ToolCallID != "" && len(result.ToolCallID) <= 128 && result.Invocation.ToolCallID == result.ToolCallID && result.Invocation.Tool == result.Tool
 }
 
-func isChangeTool(tool string) bool {
-	return tool == "write" || tool == "edit" || tool == "replace_lines"
+// prerequisiteTool is the tool whose completed call clears code's rejection.
+func prerequisiteTool(code string) string {
+	return hintregistry.PropertiesOf(code).PrerequisiteTool
 }
 
 func lastExecutionRows(rows []executionStateRow) []executionStateRow {
@@ -136,21 +139,15 @@ func commandProgramSubject(program *api.CommandProgramReceipt) string {
 	return ""
 }
 
+// rejectedChange reports a rejected file change, or a call rejected until a
+// checklist update lands.
 func rejectedChange(result *api.ToolResult) bool {
 	if program, ok := rejectedCommandProgram(result); ok {
-		return program.StopCode == "PROGRESS_MISSING" || program.StopCode == "PROGRESS_ITEM_NOT_CLOSED" || program.StopCode == "PROGRESS_RECONCILIATION_REQUIRED"
+		return prerequisiteTool(program.StopCode) == toolcontract.ToolUpdateProgress
 	}
 	receipt := result.Invocation
 	if receipt.Status != api.InvocationStatusRejected || receipt.Failure == nil {
 		return false
 	}
-	if receipt.Failure.Code == "PROGRESS_MISSING" || receipt.Failure.Code == "PROGRESS_ITEM_NOT_CLOSED" || receipt.Failure.Code == "PROGRESS_RECONCILIATION_REQUIRED" {
-		return true
-	}
-	switch result.Tool {
-	case "write", "edit", "replace_lines":
-		return true
-	default:
-		return false
-	}
+	return prerequisiteTool(receipt.Failure.Code) == toolcontract.ToolUpdateProgress || toolcontract.ChangesFiles(result.Tool)
 }

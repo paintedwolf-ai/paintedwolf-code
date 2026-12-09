@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -65,7 +66,7 @@ func TestTerminalWriteRootCannotAuthorizeInstructionChanges(t *testing.T) {
 	err := executor.Boundary.preflightWriteRoot(t.Context(), "terminal_open", map[string]any{
 		"capability_request": map[string]any{"write_root": filepath.Join(project, "AGENTS.md")},
 	}, &tc)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "POLICY_WRITE_REQUIRES_COMMAND" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.PolicyWriteRequiresCommand {
 		t.Fatalf("terminal policy write = %v, want policy-write refusal", err)
 	}
 	if len(tc.Files.PolicyWriteGrants) != 0 {

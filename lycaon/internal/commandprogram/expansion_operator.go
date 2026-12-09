@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"mvdan.cc/sh/v3/expand"
 )
 
@@ -162,7 +163,7 @@ func (r *expansionRun) operand(ctx context.Context, word *commandsurface.Deferre
 		case commandsurface.SubstitutionPart:
 			err = r.substitution(ctx, inner, true)
 		default:
-			err = &ExpansionError{Code: codeSyntaxUnsupported, Span: r.span, Expected: "a version 1 word part"}
+			err = &ExpansionError{Code: policycode.CommandSyntaxUnsupported, Span: r.span, Expected: "a version 1 word part"}
 		}
 		if err != nil {
 			return err

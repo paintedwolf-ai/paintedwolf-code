@@ -13,6 +13,8 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"gopkg.in/yaml.v3"
@@ -210,7 +212,13 @@ func (o *ProjectRulesOverlay) Evaluate(reg *conditions.ConditionRegistry, eval E
 		if msg == "" {
 			msg = def.Code
 		}
-		return &RuleOutcome{Allowed: false, Code: def.Code, Message: msg}, nil
+		// A project code the effective registry does not declare is raised as
+		// an approval rule deny; the message, or the code itself, keeps it.
+		code, ok := registered.Lookup(def.Code)
+		if !ok {
+			code = policycode.ApprovalRuleDenied
+		}
+		return &RuleOutcome{Allowed: false, Code: code, Message: msg}, nil
 	}
 	return &RuleOutcome{Allowed: true}, nil
 }

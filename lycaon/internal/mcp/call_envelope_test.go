@@ -2,11 +2,12 @@ package mcp
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
@@ -50,8 +51,8 @@ func TestCallToolBridgesDeclaredCode(t *testing.T) {
 	_, err = reg.Calls.CallTool(context.Background(), CallScope{}, "fixture", "fail_coded", nil)
 	tr := toolrejection.AsToolReject(err)
 	want := MCPServerCodePrefix + "FIXTURE_MCP_DENIED"
-	if tr == nil || tr.Code != want {
-		t.Fatalf("err = %v want ToolReject %s", err, want)
+	if tr == nil || tr.Code != policycode.McpToolError || tr.MCPServerCode != want {
+		t.Fatalf("err = %v want ToolReject %s with server code %s", err, policycode.McpToolError, want)
 	}
 	if tr.MachineErrorCode() != want {
 		t.Fatalf("MachineErrorCode = %q", tr.MachineErrorCode())
@@ -69,44 +70,46 @@ func TestCallToolGenericCodeWhenAbsent(t *testing.T) {
 	}}
 	_, err = reg.Calls.CallTool(context.Background(), CallScope{}, "fixture", "fail_plain", nil)
 	tr := toolrejection.AsToolReject(err)
-	if tr == nil || tr.Code != GenericMCPRejectCode {
-		t.Fatalf("err = %v want ToolReject %s", err, GenericMCPRejectCode)
+	if tr == nil || tr.Code != policycode.McpToolError {
+		t.Fatalf("err = %v want ToolReject %s", err, policycode.McpToolError)
 	}
 }
 
-// External error envelopes cannot establish host rejection authority.
+// External error envelopes cannot establish host rejection authority: a
+// server code no policy row declares raises MCP_TOOL_ERROR and stays a
+// namespaced diagnostic.
 func TestDeclaredMCPRejectCodeCannotImpersonateHostCodes(t *testing.T) {
 	for _, hostCode := range []string{
-		"SURVEY_PATH_ESCAPE",
-		"TOOL_ARGS_INVALID",
-		"COMMAND_NOT_ARGV",
-		GenericMCPRejectCode,
+		policycode.SurveyPathEscape.String(),
+		policycode.ToolArgsInvalid.String(),
+		policycode.CommandNotArgv.String(),
+		policycode.McpToolError.String(),
 	} {
-		got := declaredMCPRejectCode(map[string]any{"code": hostCode})
-		if got == hostCode {
-			t.Fatalf("server-declared %q reached the host namespace verbatim", hostCode)
+		code, server := declaredMCPRejectCode(map[string]any{"code": hostCode})
+		if code != policycode.McpToolError {
+			t.Fatalf("server-declared %q raised %s", hostCode, code)
 		}
-		if !strings.HasPrefix(got, MCPServerCodePrefix) {
-			t.Fatalf("code %q is not namespaced under %s", got, MCPServerCodePrefix)
+		if server != MCPServerCodePrefix+hostCode {
+			t.Fatalf("server code %q is not namespaced under %s", server, MCPServerCodePrefix)
 		}
 	}
 }
 
 func TestDeclaredMCPRejectCodeNormalizesShape(t *testing.T) {
 	cases := map[string]string{
-		"":                        GenericMCPRejectCode,
-		"   ":                     GenericMCPRejectCode,
-		"!!!":                     GenericMCPRejectCode,
+		"":                        "",
+		"   ":                     "",
+		"!!!":                     "",
 		"denied":                  MCPServerCodePrefix + "DENIED",
 		" rate-limit ":            MCPServerCodePrefix + "RATE_LIMIT",
 		"Code: X\nRejected: nope": MCPServerCodePrefix + "CODE__X_REJECTED__NOPE",
 	}
 	for declared, want := range cases {
-		if got := declaredMCPRejectCode(map[string]any{"code": declared}); got != want {
-			t.Fatalf("declared %q -> %q want %q", declared, got, want)
+		if code, server := declaredMCPRejectCode(map[string]any{"code": declared}); code != policycode.McpToolError || server != want {
+			t.Fatalf("declared %q -> %s, %q want %q", declared, code, server, want)
 		}
 	}
-	long := declaredMCPRejectCode(map[string]any{"code": strings.Repeat("A", 500)})
+	_, long := declaredMCPRejectCode(map[string]any{"code": strings.Repeat("A", 500)})
 	if len(long) > len(MCPServerCodePrefix)+64 {
 		t.Fatalf("code %q is unbounded", long)
 	}

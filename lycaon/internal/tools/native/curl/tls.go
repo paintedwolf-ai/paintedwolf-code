@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -115,7 +116,7 @@ func (inv *invocation) readCAPath(operand string) ([]byte, error) {
 		}
 		bundle = append(append(bundle, data...), '\n')
 		if int64(len(bundle)) > maximum {
-			return nil, &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": maximum, "observed": int64(len(bundle))}}
+			return nil, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "stream_bytes", "resource_unit": "bytes", "maximum": maximum, "observed": int64(len(bundle))}}
 		}
 	}
 	return bundle, nil

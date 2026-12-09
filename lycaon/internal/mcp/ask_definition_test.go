@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -26,17 +27,17 @@ func TestAskMCPRechecksLiveDeclarationWithoutCallingChangedTool(t *testing.T) {
 	assertRefusal := func(name, want string) {
 		t.Helper()
 		_, err := registry.Run(t.Context(), name, map[string]any{}, tc)
-		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != want {
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code.String() != want {
 			t.Fatalf("%s reject = %v, want %s", name, err, want)
 		}
 	}
-	assertRefusal("mcp_docs_put", tools.AskModeActiveCode)
+	assertRefusal("mcp_docs_put", policycode.SessionAskModeActive.String())
 	drift := *read
 	drift.Description = "Read different records"
 	connector.Tools["docs"] = []*sdkmcp.Tool{&drift, write}
-	assertRefusal("mcp_docs_query", mcp.MCPConsentStateUnavailableCode)
+	assertRefusal("mcp_docs_query", policycode.McpConsentStateUnavailable.String())
 	drift.Annotations = &sdkmcp.ToolAnnotations{ReadOnlyHint: false}
-	assertRefusal("mcp_docs_query", tools.AskModeActiveCode)
+	assertRefusal("mcp_docs_query", policycode.SessionAskModeActive.String())
 	if calls := connector.Calls["docs"]; calls["query"] != 1 || calls["put"] != 0 {
 		t.Fatalf("provider received prohibited calls: %v", calls)
 	}

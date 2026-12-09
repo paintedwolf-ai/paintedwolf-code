@@ -80,7 +80,7 @@ func (p *ApprovalPolicyEngine) Evaluate(ctx context.Context, eval platform.Polic
 			Blocked:     true,
 			RejectCode:  approval.DenyCode,
 			RejectData:  denyRejectData(eval, approval),
-			BlockReason: approval.DenyCode,
+			BlockReason: approval.DenyCode.String(),
 			Approval:    approval,
 		}, nil
 	}

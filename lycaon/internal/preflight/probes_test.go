@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/ocrengine"
 	"github.com/lycaon/lycaon/internal/platformfloor"
+	"github.com/lycaon/lycaon/internal/policycode"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/userpath"
@@ -338,8 +339,8 @@ func TestBrowserEngineProbe(t *testing.T) {
 		got := run(t, browserEngineProbe{}, Env{
 			CheckBrowser: func(context.Context) (BrowserReason, error) { return ReasonBrowserUnusable, errBrowserProbe },
 		})
-		if got.Status != StatusDegraded || got.Code != CodeBrowserEngineUnavailable || got.Detail["reason"] != string(ReasonBrowserUnusable) {
-			t.Fatalf("got %q/%q/%v, want degraded/%s/%s", got.Status, got.Code, got.Detail, CodeBrowserEngineUnavailable, ReasonBrowserUnusable)
+		if got.Status != StatusDegraded || got.Code != policycode.BrowserEngineUnavailable.String() || got.Detail["reason"] != string(ReasonBrowserUnusable) {
+			t.Fatalf("got %q/%q/%v, want degraded/%s/%s", got.Status, got.Code, got.Detail, policycode.BrowserEngineUnavailable, ReasonBrowserUnusable)
 		}
 	})
 
@@ -348,8 +349,8 @@ func TestBrowserEngineProbe(t *testing.T) {
 			got := run(t, browserEngineProbe{}, Env{
 				CheckBrowser: func(context.Context) (BrowserReason, error) { return reason, errBrowserProbe },
 			})
-			if got.Status != StatusDegraded || got.Code != CodeBrowserEngineUnavailable || got.Detail["reason"] != string(reason) {
-				t.Fatalf("got %q/%q/%v, want degraded/%s/%s", got.Status, got.Code, got.Detail, CodeBrowserEngineUnavailable, reason)
+			if got.Status != StatusDegraded || got.Code != policycode.BrowserEngineUnavailable.String() || got.Detail["reason"] != string(reason) {
+				t.Fatalf("got %q/%q/%v, want degraded/%s/%s", got.Status, got.Code, got.Detail, policycode.BrowserEngineUnavailable, reason)
 			}
 		})
 	}

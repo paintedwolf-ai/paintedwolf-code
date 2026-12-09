@@ -3,9 +3,8 @@ package promptloop
 import (
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/policycode"
 
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,7 +16,7 @@ func TestBatchHasUnsettledOwnerFromCodes(t *testing.T) {
 			ToolResult: &api.ToolResult{
 				AssistantMessageID: "a1",
 				Outcome:            api.ToolResultOutcomeError,
-				Codes:              []string{toolrejection.ToolOwnerFailedCode},
+				Codes:              []string{policycode.ToolOwnerFailed.String()},
 			},
 		},
 	}
@@ -36,7 +35,7 @@ func TestBatchHasUnsettledOwnerFromInvocation(t *testing.T) {
 			AssistantMessageID: "a1",
 			Outcome:            api.ToolResultOutcomeError,
 			Invocation: &api.InvocationReceipt{
-				Failure: &api.InvocationFailure{Code: toolrejection.ToolOwnerFailedCode, Class: "owner_error"},
+				Failure: &api.InvocationFailure{Code: policycode.ToolOwnerFailed.String(), Class: "owner_error"},
 			},
 		},
 	}}
@@ -51,7 +50,7 @@ func TestBatchHasUnsettledOwnerIgnoresCompletedUnverifiable(t *testing.T) {
 		ToolResult: &api.ToolResult{
 			AssistantMessageID: "a1",
 			Outcome:            api.ToolResultOutcomeCompleted,
-			Codes:              []string{toolrejection.VerifyUnverifiableCode, isolation.CodeBoundaryRefused},
+			Codes:              []string{policycode.VerifyUnverifiable.String(), policycode.SandboxBoundaryRefused.String()},
 		},
 	}}
 	if batchHasUnsettledOwner(history, "a1") {
@@ -65,7 +64,7 @@ func TestBatchHasUnsettledOwnerIgnoresCompletedOwnerCode(t *testing.T) {
 		ToolResult: &api.ToolResult{
 			AssistantMessageID: "a1",
 			Outcome:            api.ToolResultOutcomeCompleted,
-			Codes:              []string{toolrejection.ToolOwnerFailedCode},
+			Codes:              []string{policycode.ToolOwnerFailed.String()},
 		},
 	}}
 	if batchHasUnsettledOwner(history, "a1") {

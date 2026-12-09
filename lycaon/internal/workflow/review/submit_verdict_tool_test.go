@@ -6,16 +6,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
-	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
+	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
+	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -99,7 +99,7 @@ func TestSubmitVerdictRejectsNonTerminalPastIterationCap(t *testing.T) {
 	}
 
 	out, err := reg.Run(ctx, "submit_verdict", args, tctxFor("verdict-call-4"))
-	reject := requireVerdictRejection(t, out, err, workflowreview.SubmitVerdictIterationCapCode)
+	reject := requireVerdictRejection(t, out, err, policycode.SubmitVerdictIterationCap.String())
 	if reject.Data["attempt"] != 3 || reject.Data["review_iteration_cap"] != 3 {
 		t.Fatalf("cap observation = %+v", reject.Data)
 	}
@@ -179,7 +179,7 @@ func TestSubmitVerdictRejectsOffReviewLoopPhase(t *testing.T) {
 	out, err := reg.Run(ctx, "submit_verdict", map[string]any{
 		"verdict": map[string]any{"verdict": "APPROVED", "bullets": "x"},
 	}, toolContext("coordinator", "sess-1", projectDir))
-	_ = requireVerdictRejection(t, out, err, workflowreview.SubmitVerdictUnavailableCode)
+	_ = requireVerdictRejection(t, out, err, policycode.SubmitVerdictUnavailable.String())
 }
 
 func TestSubmitVerdictInvalidEchoesSchema(t *testing.T) {
@@ -194,12 +194,12 @@ func TestSubmitVerdictInvalidEchoesSchema(t *testing.T) {
 	out, err := reg.Run(ctx, "submit_verdict", map[string]any{
 		"verdict": map[string]any{"verdict": "SHIP_IT"},
 	}, tctx)
-	reject := requireVerdictRejection(t, out, err, workflowvalidation.ReviewLoopVerdictInvalidCode)
+	reject := requireVerdictRejection(t, out, err, policycode.SubmitVerdictInvalid.String())
 	expected, _ := reject.Data["expected_call"].(string)
 	if !strings.Contains(expected, "APPROVED|NEEDS_REVISION") || !strings.Contains(expected, "bullets") {
 		t.Fatalf("expected_call must echo the expected schema, got %q", expected)
 	}
-	if tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected || tctx.Effects.Out.Facts.PrimaryCode() != workflowvalidation.ReviewLoopVerdictInvalidCode {
+	if tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected || tctx.Effects.Out.Facts.PrimaryCode().String() != policycode.SubmitVerdictInvalid.String() {
 		t.Fatalf("facts = %+v", tctx.Effects.Out.Facts)
 	}
 
@@ -209,8 +209,8 @@ func TestSubmitVerdictInvalidEchoesSchema(t *testing.T) {
 			"cited_evidence": []any{map[string]any{"handle": "reviewer:read#1"}},
 		},
 	}, tctx)
-	reject = requireVerdictRejection(t, out, err, workflowvalidation.ReviewLoopVerdictInvalidCode)
-	if reject.Code != workflowvalidation.ReviewLoopVerdictInvalidCode || !strings.Contains(reject.Data["reason"].(string), "cited_evidence") {
+	reject = requireVerdictRejection(t, out, err, policycode.SubmitVerdictInvalid.String())
+	if reject.Code != policycode.SubmitVerdictInvalid || !strings.Contains(reject.Data["reason"].(string), "cited_evidence") {
 		t.Fatalf("nested citation rejection = %+v", reject)
 	}
 
@@ -226,7 +226,7 @@ func TestSubmitVerdictGroundingRejectReturnsRecoverableCode(t *testing.T) {
 	mgr, _, blueprintMgr, projectDir := testManagerWithRegistry(t)
 	mgr.Verdicts.VerdictGrounding = func(context.Context, string, []api.CitationGroundingCitedEvidence, []string, []string) (guidance.VerdictGroundingEval, error) {
 		return guidance.VerdictGroundingEval{
-			Code:            guidance.VerdictCitationsRequiredCode,
+			Code:            policycode.SubmitVerdictCitationsRequired,
 			ObservedHandles: []string{"reviewer-1:read#1"},
 		}, nil
 	}
@@ -240,12 +240,12 @@ func TestSubmitVerdictGroundingRejectReturnsRecoverableCode(t *testing.T) {
 	out, err := reg.Run(ctx, "submit_verdict", map[string]any{
 		"verdict": map[string]any{"verdict": "APPROVED", "bullets": "scope matches the goal"},
 	}, tctx)
-	reject := requireVerdictRejection(t, out, err, guidance.VerdictCitationsRequiredCode)
+	reject := requireVerdictRejection(t, out, err, policycode.SubmitVerdictCitationsRequired.String())
 	expected, _ := reject.Data["expected_call"].(string)
 	if !strings.Contains(expected, `"handle":"<observed-handle>"`) {
 		t.Fatalf("expected_call = %q, want handle citation contract", expected)
 	}
-	if tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected || tctx.Effects.Out.Facts.PrimaryCode() != guidance.VerdictCitationsRequiredCode {
+	if tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected || tctx.Effects.Out.Facts.PrimaryCode().String() != policycode.SubmitVerdictCitationsRequired.String() {
 		t.Fatalf("facts = %+v", tctx.Effects.Out.Facts)
 	}
 	after, err := mgr.Store.Runs.Get(ctx, run.ID)
@@ -362,7 +362,7 @@ func TestRecoverVerdictOperationUndecodableInputResolves(t *testing.T) {
 func requireVerdictRejection(t *testing.T, output string, err error, code string) *toolrejection.ToolReject {
 	t.Helper()
 	reject := toolrejection.AsToolReject(err)
-	if output != "" || reject == nil || reject.Code != code {
+	if output != "" || reject == nil || reject.Code.String() != code {
 		t.Fatalf("verdict refusal: output=%q error=%v want %s", output, err, code)
 	}
 	return reject

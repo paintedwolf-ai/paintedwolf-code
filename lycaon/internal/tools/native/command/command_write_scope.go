@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -40,7 +41,7 @@ func assertResolvedProfileWriteScope(ctx context.Context, boundary *sandbox.Boun
 	if profile == coordinatorProfileID && surface.SurfaceAdmitsProductWrites(tctx.Turn.TurnSurfaceID) {
 		if progress.IsShadowBoardPath(path) {
 			return &toolrejection.ToolReject{
-				Code: "COORDINATOR_PROGRESS_SHADOW_BOARD",
+				Code: policycode.CoordinatorProgressShadowBoard,
 				Data: map[string]any{
 					"path": path,
 					"tool": tool,
@@ -97,7 +98,7 @@ func orchestrateCommandWriteDenied(turn tools.InvocationTurn, path, profileID, t
 		data["kind"] = kind
 	}
 	return &toolrejection.ToolReject{
-		Code: "COORDINATOR_ORCHESTRATE_WRITE_DENIED",
+		Code: policycode.CoordinatorOrchestrateWriteDenied,
 		Data: data,
 	}
 }
@@ -118,14 +119,14 @@ func normalizeOrchestrateProgramCause(tctx tools.ToolContext, cause error) (*too
 }
 
 func mapOrchestrateCommandEffectReject(tctx tools.ToolContext, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
-	if reject == nil || (reject.Code != "COMMAND_EFFECT_NOT_ALLOWED" && reject.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED") {
+	if reject == nil || (reject.Code != policycode.CommandEffectNotAllowed && reject.Code != policycode.CoordinatorOrchestrateWriteDenied) {
 		return nil
 	}
 	if !isOrchestrateCoordinatorTurn(tctx.ProfileID(), tctx.Turn.TurnSurfaceID) {
 		return nil
 	}
 	clone := *reject
-	clone.Code = "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
+	clone.Code = policycode.CoordinatorOrchestrateWriteDenied
 	clone.Data = maps.Clone(reject.Data)
 	if clone.Data == nil {
 		clone.Data = map[string]any{}
@@ -160,7 +161,7 @@ func redirectWriteScopeReject(ctx context.Context, boundary *sandbox.Boundary, t
 		profileID = toolprofiles.DefaultToolProfileID
 	}
 	return &toolrejection.ToolReject{
-		Code: "WRITE_SCOPE_DENIED",
+		Code: policycode.WriteScopeDenied,
 		Data: map[string]any{
 			"path":           path,
 			"tool":           tool,

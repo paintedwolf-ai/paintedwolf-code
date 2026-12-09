@@ -41,10 +41,10 @@ func portableTool(name string) bool { return name == "command" || name == "pytho
 func (r *portableRecovery) feedback(ctx context.Context, l *modelTurn, sess *api.Session, stage string) (api.Message, bool) {
 	observation := oar.PortableRecoveryObservation{ModelTier: r.failure.ModelTier, Tool: r.failure.ToolName, NoCallsReleased: r.failure.NoCallsReleased, Stage: stage}
 	reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentOutput, oar.ContentObservation{PortableRecovery: &observation}, "", nil)
-	if !blocked || reject == nil || reject.Code() != "PORTABLE_RECOVERY_"+strings.ToUpper(stage) {
+	if !blocked || reject == nil || reject.Code().String() != "PORTABLE_RECOVERY_"+strings.ToUpper(stage) {
 		return api.Message{}, false
 	}
-	return newHostNudge(HostNudge{Content: reject.Body, SignalID: reject.Code()}, api.MessageKindHostNudge), true
+	return newHostNudge(HostNudge{Content: reject.Body, SignalID: reject.Code().String()}, api.MessageKindHostNudge), true
 }
 
 func (l *turnNudges) offerPortableRecovery(ctx context.Context, sess *api.Session, st *promptLoopTurnState, fault *failure.ProviderOutputTruncatedError) (bool, error) {

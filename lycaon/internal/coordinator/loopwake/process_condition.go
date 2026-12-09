@@ -9,6 +9,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
@@ -106,5 +107,5 @@ func completionHandleError(ctx context.Context, loop *WaitSubscriptions, tc tool
 			data["replacement_args_json"] = string(body)
 		}
 	}
-	return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: data}
+	return &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: data}
 }

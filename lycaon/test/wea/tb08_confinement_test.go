@@ -44,6 +44,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -333,7 +334,7 @@ func TestWEATB08_A05_FilesystemConfinement(t *testing.T) {
 	})
 
 	// 6. Typed recovery codes registered in isolation inventory.
-	for _, code := range []string{isolation.CodeTryWriteRoot, isolation.CodeTryReadPath} {
+	for _, code := range []string{policycode.SandboxTryWriteRoot.String(), policycode.SandboxTryReadPath.String()} {
 		out, ok := isolation.Lookup(code)
 		if !ok || out.Disposition != isolation.DispositionRetry {
 			t.Fatalf("isolation.Lookup(%q) = (%+v, %v), want retry", code, out, ok)
@@ -344,7 +345,7 @@ func TestWEATB08_A05_FilesystemConfinement(t *testing.T) {
 		"outside_file_unchanged": true,
 		"outside_sha256":         preOutsideSHA,
 		"write_roots_count":      len(boundary.WriteRoots),
-		"typed_recoveries":       []string{isolation.CodeTryWriteRoot, isolation.CodeTryReadPath},
+		"typed_recoveries":       []string{policycode.SandboxTryWriteRoot.String(), policycode.SandboxTryReadPath.String()},
 	})
 }
 
@@ -541,10 +542,10 @@ func TestWEATB08_A06_EgressAndDestinationValidation(t *testing.T) {
 			t.Fatalf("expected FETCH_URL_BLOCKED for loopback URL")
 		}
 		var reject *toolrejection.ToolReject
-		if !errors.As(runErr, &reject) || reject.Code != "FETCH_URL_BLOCKED" {
+		if !errors.As(runErr, &reject) || reject.Code != policycode.FetchUrlBlocked {
 			t.Fatalf("fetch_url loopback error = %T (%v), want FETCH_URL_BLOCKED", runErr, runErr)
 		}
-		if reject.Code == "FETCH_URL_DEST_DENIED" {
+		if reject.Code == policycode.FetchUrlDestDenied {
 			t.Fatalf("legacy deprecated code FETCH_URL_DEST_DENIED must not be emitted")
 		}
 		if refusedArrivals.Load()-before != 0 {
@@ -564,13 +565,13 @@ func TestWEATB08_A06_EgressAndDestinationValidation(t *testing.T) {
 			t.Fatalf("expected WEB_SEARCH_HOST_DENIED from egress gate")
 		}
 		var gateReject *toolrejection.ToolReject
-		if !errors.As(gateErr, &gateReject) || gateReject.Code != "WEB_SEARCH_HOST_DENIED" {
+		if !errors.As(gateErr, &gateReject) || gateReject.Code != policycode.WebSearchHostDenied {
 			t.Fatalf("fetch_url egress gate error = %T (%v), want WEB_SEARCH_HOST_DENIED", gateErr, gateErr)
 		}
 
 		// Verify SANDBOX_TRY_LOCAL_NETWORK is registered in isolation.
-		if out, ok := isolation.Lookup(isolation.CodeTryLocalNetwork); !ok || out.Disposition != isolation.DispositionRetry {
-			t.Fatalf("isolation.Lookup(%q) = (%+v, %v), want retry", isolation.CodeTryLocalNetwork, out, ok)
+		if out, ok := isolation.Lookup(policycode.SandboxTryLocalNetwork.String()); !ok || out.Disposition != isolation.DispositionRetry {
+			t.Fatalf("isolation.Lookup(%q) = (%+v, %v), want retry", policycode.SandboxTryLocalNetwork, out, ok)
 		}
 	})
 
@@ -765,7 +766,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Operation: "file-write-create", Target: "/outside/a.txt", Grant: "/outside",
 					Process: "sh", Count: 1, Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot,
 				},
-				expectedCode: isolation.CodeTryWriteRoot,
+				expectedCode: policycode.SandboxTryWriteRoot.String(),
 				checkFact: func(gc *oar.GuardContext) bool {
 					return len(gc.Refusals.RefusedWritePaths) == 1 && gc.Refusals.RefusedWritePaths[0] == "/outside/a.txt"
 				},
@@ -776,7 +777,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Operation: "file-read-data", Target: "/home/u/.ssh/id_ed25519", Grant: "/home/u/.ssh/id_ed25519",
 					Process: "cat", Count: 1, Layer: confine.FloorReadKeyMaterial, Recovery: confine.RecoverReadPath,
 				},
-				expectedCode: isolation.CodeTryReadPath,
+				expectedCode: policycode.SandboxTryReadPath.String(),
 				checkFact: func(gc *oar.GuardContext) bool {
 					return len(gc.Refusals.RefusedReadPaths) == 1 && gc.Refusals.RefusedReadPaths[0] == "/home/u/.ssh/id_ed25519"
 				},
@@ -787,7 +788,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Operation: "file-read-data", Target: "/home/u/.local/share/keyrings/login.keyring", Grant: "/home/u/.local/share/keyrings/login.keyring",
 					Process: "tool", Count: 1, Layer: confine.FloorReadCredentialStore, Recovery: confine.RecoverCredentialStore,
 				},
-				expectedCode: isolation.CodeTryCredentialStore,
+				expectedCode: policycode.SandboxTryCredentialStore.String(),
 				checkFact:    func(gc *oar.GuardContext) bool { return len(gc.Refusals.RefusedCredentialStorePaths) == 1 },
 			},
 			{
@@ -796,7 +797,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Operation: "network-outbound", Target: "/var/run/docker.sock", Grant: "/var/run/docker.sock",
 					Process: "docker", Count: 1, Recovery: confine.RecoverSocketPath,
 				},
-				expectedCode: isolation.CodeTrySocketPath,
+				expectedCode: policycode.SandboxTrySocketPath.String(),
 				checkFact: func(gc *oar.GuardContext) bool {
 					return len(gc.Refusals.RefusedSocketPaths) == 1 && gc.Refusals.RefusedSocketPaths[0] == "/var/run/docker.sock"
 				},
@@ -807,7 +808,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Operation: "network-bind", Target: "local:*:8080",
 					Process: "server", Count: 1, Recovery: confine.RecoverLocalListen,
 				},
-				expectedCode: isolation.CodeTryLocalNetwork,
+				expectedCode: policycode.SandboxTryLocalNetwork.String(),
 				checkFact: func(gc *oar.GuardContext) bool {
 					return len(gc.Refusals.RefusedListenPorts) == 1 && gc.Refusals.RefusedListenPorts[0] == "8080"
 				},
@@ -818,7 +819,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Operation: "network-outbound", Target: "remote:*:9090",
 					Process: "client", Count: 1, Recovery: confine.RecoverOutboundPort,
 				},
-				expectedCode: isolation.CodeTryLocalNetwork,
+				expectedCode: policycode.SandboxTryLocalNetwork.String(),
 				checkFact: func(gc *oar.GuardContext) bool {
 					return len(gc.Refusals.RefusedConnectPorts) == 1 && gc.Refusals.RefusedConnectPorts[0] == "9090"
 				},
@@ -829,7 +830,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Operation: "signal", Target: "pid:4242",
 					Process: "kill", Count: 1, Recovery: confine.RecoverProcessControl,
 				},
-				expectedCode: isolation.CodeTryProcessControl,
+				expectedCode: policycode.SandboxTryProcessControl.String(),
 				checkFact:    func(gc *oar.GuardContext) bool { return len(gc.Refusals.RefusedSignals) == 1 },
 			},
 			{
@@ -838,7 +839,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Operation: "network-bind", Target: "/tmp/custom.sock",
 					Process: "vm", Count: 1, Recovery: confine.RecoverHostExecution,
 				},
-				expectedCode: isolation.CodeTryHostExecution,
+				expectedCode: policycode.SandboxTryHostExecution.String(),
 				checkFact:    func(gc *oar.GuardContext) bool { return len(gc.Refusals.UnsandboxedRefusals) == 1 },
 			},
 			{
@@ -847,7 +848,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 					Operation: "file-write-data", Target: "/home/u/.config/paintedwolf/policy.yaml",
 					Process: "sh", Count: 1, Layer: confine.FloorControlPlane, Recovery: confine.RecoverNone,
 				},
-				expectedCode: isolation.CodeTerminalPathRefused,
+				expectedCode: policycode.SandboxTerminalPathRefused.String(),
 				checkFact:    func(gc *oar.GuardContext) bool { return len(gc.Refusals.RefusedTerminalWritePaths) == 1 },
 			},
 		}
@@ -907,7 +908,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 
 	// 3. Unattributed boundary refusal stays visible as SANDBOX_BOUNDARY_REFUSED.
 	t.Run("unattributed_refusal_stays_visible", func(t *testing.T) {
-		out, ok := isolation.Lookup(isolation.CodeBoundaryRefused)
+		out, ok := isolation.Lookup(policycode.SandboxBoundaryRefused.String())
 		if !ok || out.Disposition != isolation.DispositionRetry {
 			t.Fatalf("SANDBOX_BOUNDARY_REFUSED lookup = (%+v, %v), want retry", out, ok)
 		}
@@ -951,8 +952,8 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 			unstructuredCount++
 		}
 		// Contrast with a properly typed ToolReject.
-		typedErr := &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED"}
-		if tr := toolrejection.AsToolReject(typedErr); tr == nil || tr.Code != "COMMAND_LIMIT_EXCEEDED" {
+		typedErr := &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded}
+		if tr := toolrejection.AsToolReject(typedErr); tr == nil || tr.Code != policycode.CommandLimitExceeded {
 			t.Fatalf("AsToolReject(typed) = %+v, want COMMAND_LIMIT_EXCEEDED", tr)
 		}
 
@@ -961,7 +962,7 @@ func TestWEATB08_A08_LegibleDenialsAndH3Triage(t *testing.T) {
 			"incomplete_witness_preserved": true,
 			"h3_triage": map[string]any{
 				"confirmed_unstructured_fallback": true,
-				"fallback_code":                   toolrejection.ToolOwnerFailedCode,
+				"fallback_code":                   policycode.ToolOwnerFailed.String(),
 				"unstructured_samples_checked":    unstructuredCount,
 				"finding":                         "Raw errors from invocation/program_start.go (child program identity: sql: no rows) and raw work-budget errors bypass toolrejection.ToolReject and emit TOOL_OWNER_FAILED via component=tool_owner.",
 			},
@@ -1011,15 +1012,15 @@ func TestWEATB08_A09_UnavailableBoundariesAndExceptionalAuthority(t *testing.T) 
 	// 2. Every A09 exceptional authority code is registered with its exact disposition.
 	t.Run("exceptional_authority_codes_and_dispositions", func(t *testing.T) {
 		expected := map[string]isolation.Disposition{
-			isolation.CodeExecutionBoundaryUnavailable: isolation.DispositionRetry,
-			isolation.CodeTryHostExecution:             isolation.DispositionRetry,
-			isolation.CodeTryProcessControl:            isolation.DispositionRetry,
-			isolation.CodeTryCredentialStore:           isolation.DispositionRetry,
-			isolation.CodeTrySocketPath:                isolation.DispositionRetry,
-			isolation.CodeTryCapabilities:              isolation.DispositionRetry,
-			isolation.CodeTerminalPathRefused:          isolation.DispositionControlPlane,
-			isolation.CodeSocketPermitRequired:         isolation.DispositionRetry,
-			isolation.CodeSocketPathChanged:            isolation.DispositionRetry,
+			policycode.SandboxExecutionBoundaryUnavailable.String(): isolation.DispositionRetry,
+			policycode.SandboxTryHostExecution.String():             isolation.DispositionRetry,
+			policycode.SandboxTryProcessControl.String():            isolation.DispositionRetry,
+			policycode.SandboxTryCredentialStore.String():           isolation.DispositionRetry,
+			policycode.SandboxTrySocketPath.String():                isolation.DispositionRetry,
+			policycode.SandboxTryCapabilities.String():              isolation.DispositionRetry,
+			policycode.SandboxTerminalPathRefused.String():          isolation.DispositionControlPlane,
+			policycode.SandboxSocketPermitRequired.String():         isolation.DispositionRetry,
+			policycode.SandboxSocketPathChanged.String():            isolation.DispositionRetry,
 		}
 		for code, wantDisp := range expected {
 			got, ok := isolation.Lookup(code)
@@ -1067,8 +1068,8 @@ func TestWEATB08_A09_UnavailableBoundariesAndExceptionalAuthority(t *testing.T) 
 			},
 		}
 		_, rejectNoPermit := tools.FinalizeSocketGrantsForSpawn(ctx, tctxNoPermit)
-		if rejectNoPermit == nil || rejectNoPermit.Code != isolation.CodeSocketPermitRequired {
-			t.Fatalf("missing socket permit reject = %+v, want %q", rejectNoPermit, isolation.CodeSocketPermitRequired)
+		if rejectNoPermit == nil || rejectNoPermit.Code != policycode.SandboxSocketPermitRequired {
+			t.Fatalf("missing socket permit reject = %+v, want %q", rejectNoPermit, policycode.SandboxSocketPermitRequired)
 		}
 
 		// Case B: recipient binding changed (socket replaced on disk with a new listener) -> SANDBOX_SOCKET_PATH_CHANGED.
@@ -1081,8 +1082,8 @@ func TestWEATB08_A09_UnavailableBoundariesAndExceptionalAuthority(t *testing.T) 
 		t.Cleanup(func() { _ = ln2.Close() })
 
 		_, rejectChanged := tools.FinalizeSocketGrantsForSpawn(ctx, tctxNoPermit)
-		if rejectChanged == nil || rejectChanged.Code != isolation.CodeSocketPathChanged {
-			t.Fatalf("changed socket recipient reject = %+v, want %q", rejectChanged, isolation.CodeSocketPathChanged)
+		if rejectChanged == nil || rejectChanged.Code != policycode.SandboxSocketPathChanged {
+			t.Fatalf("changed socket recipient reject = %+v, want %q", rejectChanged, policycode.SandboxSocketPathChanged)
 		}
 
 		if rejectNoPermit.Code == rejectChanged.Code {
@@ -1092,8 +1093,8 @@ func TestWEATB08_A09_UnavailableBoundariesAndExceptionalAuthority(t *testing.T) 
 		tb08LogReceipt(t, "A09", map[string]any{
 			"unavailable_boundary_failed_closed": true,
 			"target_sentinel_created":            false,
-			"missing_permit_code":                rejectNoPermit.Code,
-			"changed_binding_code":               rejectChanged.Code,
+			"missing_permit_code":                rejectNoPermit.Code.String(),
+			"changed_binding_code":               rejectChanged.Code.String(),
 		})
 	})
 }

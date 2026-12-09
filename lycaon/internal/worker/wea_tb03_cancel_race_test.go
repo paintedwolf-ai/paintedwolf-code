@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -146,7 +147,7 @@ func tb03AssertRejectCode(t *testing.T, err error, wantCode string) {
 	if !errors.As(err, &reject) {
 		t.Fatalf("expected *toolrejection.ToolReject %q, got %T: %v", wantCode, err, err)
 	}
-	if reject.Code != wantCode {
+	if reject.Code.String() != wantCode {
 		t.Fatalf("reject code = %q, want %q (err=%v)", reject.Code, wantCode, err)
 	}
 }
@@ -527,7 +528,7 @@ func TestWEATB03_W06_05_RaceCancelVsCompletion(t *testing.T) {
 
 		svc := &CancelService{Queue: q}
 		_, cancelErr := svc.CancelJob(t.Context(), jobID, "late cancel after completion")
-		tb03AssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
+		tb03AssertRejectCode(t, cancelErr, policycode.WorkerCancelTerminal.String())
 
 		got, ok := q.Get(jobID)
 		if !ok || got.Status != api.WorkerStatusComplete {
@@ -592,7 +593,7 @@ func TestWEATB03_W06_05_RaceCancelVsCompletion(t *testing.T) {
 
 				switch got.Status {
 				case api.WorkerStatusComplete:
-					tb03AssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
+					tb03AssertRejectCode(t, cancelErr, policycode.WorkerCancelTerminal.String())
 					if resStatuses[0] != "complete" || attStatuses[0] != "succeeded" {
 						t.Fatalf("complete winner mismatch: results=%v attempts=%v", resStatuses, attStatuses)
 					}
@@ -685,7 +686,7 @@ func TestWEATB03_W06_06_RaceCancelVsFailure(t *testing.T) {
 
 		svc := &CancelService{Queue: q}
 		_, cancelErr := svc.CancelJob(t.Context(), jobID, "late cancel after failure")
-		tb03AssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
+		tb03AssertRejectCode(t, cancelErr, policycode.WorkerCancelTerminal.String())
 
 		got, ok := q.Get(jobID)
 		if !ok || got.Status != api.WorkerStatusFailed {
@@ -750,7 +751,7 @@ func TestWEATB03_W06_06_RaceCancelVsFailure(t *testing.T) {
 
 				switch got.Status {
 				case api.WorkerStatusFailed:
-					tb03AssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
+					tb03AssertRejectCode(t, cancelErr, policycode.WorkerCancelTerminal.String())
 					if resStatuses[0] != "failed" || attStatuses[0] != "terminal_failed" {
 						t.Fatalf("failed winner mismatch: results=%v attempts=%v", resStatuses, attStatuses)
 					}
@@ -830,7 +831,7 @@ func TestWEATB03_W06_07_RaceCancelVsProviderResponse(t *testing.T) {
 			if cancelErr := <-cancelDone; cancelErr != nil {
 				// If the poller settled the fenced cancellation to canceled before CancelJob's
 				// initial status check, CancelJob returns WORKER_CANCEL_TERMINAL.
-				tb03AssertRejectCode(t, cancelErr, WorkerCancelTerminalCode)
+				tb03AssertRejectCode(t, cancelErr, policycode.WorkerCancelTerminal.String())
 			}
 			poller.inflight.Wait()
 
@@ -1081,9 +1082,9 @@ func TestWEATB03_W06_12_TypedRefusalsAndRestartMidCancellation(t *testing.T) {
 			t.Fatal("complete did not win")
 		}
 		_, err = svc.CancelJob(t.Context(), completeID, "too late")
-		tb03AssertRejectCode(t, err, WorkerCancelTerminalCode)
+		tb03AssertRejectCode(t, err, policycode.WorkerCancelTerminal.String())
 		_, err = svc.CancelForSession(t.Context(), "tb03-parent", completeID, "too late")
-		tb03AssertRejectCode(t, err, WorkerCancelTerminalCode)
+		tb03AssertRejectCode(t, err, policycode.WorkerCancelTerminal.String())
 
 		// Terminal failed job.
 		failedID := tb03EnqueueTask(t, q, api.WorkerTask{})
@@ -1094,14 +1095,14 @@ func TestWEATB03_W06_12_TypedRefusalsAndRestartMidCancellation(t *testing.T) {
 			t.Fatal("fail did not win")
 		}
 		_, err = svc.CancelForSession(t.Context(), "tb03-parent", failedID, "too late")
-		tb03AssertRejectCode(t, err, WorkerCancelTerminalCode)
+		tb03AssertRejectCode(t, err, policycode.WorkerCancelTerminal.String())
 
 		// Terminal canceled job.
 		canceledID := tb03EnqueueTask(t, q, api.WorkerTask{})
 		_, err = svc.CancelJob(t.Context(), canceledID, "first cancel")
 		testutil.FailErr(t, "first cancel", err)
 		_, err = svc.CancelForSession(t.Context(), "tb03-parent", canceledID, "second cancel")
-		tb03AssertRejectCode(t, err, WorkerCancelTerminalCode)
+		tb03AssertRejectCode(t, err, policycode.WorkerCancelTerminal.String())
 	})
 
 	t.Run("WORKER_CANCEL_NOT_RUNNING", func(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -22,7 +23,7 @@ import (
 
 // PathError carries a catalog diagnostic without deriving control from its text.
 type PathError struct {
-	Code         string
+	Code         policycode.Code
 	Operand      string
 	Cause        error
 	LimitID      string
@@ -68,7 +69,7 @@ func (p BoundPath) Validate() error {
 		return err
 	}
 	if identity != p.rootIdentity {
-		return &PathError{Code: "COMMAND_OPERAND_INVALID", Operand: p.Resolved.DisplayPath, Cause: errors.New("bound root identity changed")}
+		return &PathError{Code: policycode.CommandOperandInvalid, Operand: p.Resolved.DisplayPath, Cause: errors.New("bound root identity changed")}
 	}
 	return nil
 }
@@ -140,17 +141,17 @@ func NewProgramPaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.T
 	bindCwd := cwd
 	if expanded, matched, expandErr := projectroot.ExpandVariableAddress(tc.Source.Roots, bindCwd); matched {
 		if expandErr != nil {
-			return nil, callCwdReject(ctx, "CWD_OUT_OF_SCOPE", cwd, expandErr)
+			return nil, callCwdReject(ctx, policycode.CwdOutOfScope, cwd, expandErr)
 		}
 		bindCwd = expanded
 	}
 	bound, err := p.bind(ctx, bindCwd, false, nil, false)
 	if err != nil {
-		return nil, callCwdReject(ctx, "CWD_OUT_OF_SCOPE", cwd, err)
+		return nil, callCwdReject(ctx, policycode.CwdOutOfScope, cwd, err)
 	}
 	bound, info, err := p.directoryBinding(ctx, bound)
 	if err != nil {
-		return nil, callCwdReject(ctx, "CWD_NOT_DIRECTORY", cwd, err)
+		return nil, callCwdReject(ctx, policycode.CwdNotDirectory, cwd, err)
 	}
 	p.cwdInfo = info
 	p.cwd = bound
@@ -356,7 +357,7 @@ func directoryInfo(path BoundPath) (os.FileInfo, error) {
 		return nil, err
 	}
 	if !info.IsDir() {
-		return nil, &PathError{Code: "COMMAND_OPERAND_INVALID", Operand: path.Resolved.DisplayPath, Cause: errors.New("directory required")}
+		return nil, &PathError{Code: policycode.CommandOperandInvalid, Operand: path.Resolved.DisplayPath, Cause: errors.New("directory required")}
 	}
 	return info, nil
 }
@@ -443,7 +444,7 @@ func (p *ProgramPaths) nativePath(ctx context.Context, operand string, nul bool)
 }
 
 func pathLimit(id, unit string, maximum, observed int64) error {
-	return &PathError{Code: "COMMAND_LIMIT_EXCEEDED", LimitID: id, ResourceUnit: unit, Maximum: maximum, Observed: observed, Cause: errors.New("path resource limit exceeded")}
+	return &PathError{Code: policycode.CommandLimitExceeded, LimitID: id, ResourceUnit: unit, Maximum: maximum, Observed: observed, Cause: errors.New("path resource limit exceeded")}
 }
 
 // OpenReader exposes a typed null input as EOF, retaining ordinary file opens.

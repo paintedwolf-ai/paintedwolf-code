@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
@@ -35,7 +36,7 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 		}
 		gitPath, ok := gitRelativeWritePath(hostRoot, resolved.Abs)
 		if !ok {
-			return nil, &toolrejection.ToolReject{Code: "GIT_RESTORE_PATH_DENIED", Data: map[string]any{"path": relPath}}
+			return nil, &toolrejection.ToolReject{Code: policycode.GitRestorePathDenied, Data: map[string]any{"path": relPath}}
 		}
 		gitPaths = append(gitPaths, gitPath)
 		restored = append(restored, filepath.ToSlash(relPath))
@@ -68,7 +69,7 @@ func assertGitRestorePath(
 	relPath, profileID string,
 ) error {
 	_, err := assertWritePath(ctx, boundary, tctx, relPath, profileID, "git_restore", func(path string) error {
-		return &toolrejection.ToolReject{Code: "GIT_RESTORE_PATH_DENIED", Data: map[string]any{"path": path}}
+		return &toolrejection.ToolReject{Code: policycode.GitRestorePathDenied, Data: map[string]any{"path": path}}
 	})
 	return err
 }
@@ -159,7 +160,7 @@ func assertGitCommitPath(
 	relPath, profileID string,
 ) error {
 	deny := func(path string) error {
-		return &toolrejection.ToolReject{Code: "GIT_COMMIT_PATH_DENIED", Data: map[string]any{"path": path}}
+		return &toolrejection.ToolReject{Code: policycode.GitCommitPathDenied, Data: map[string]any{"path": path}}
 	}
 	if sandbox.HasParentTraversal(relPath) {
 		return deny(filepath.ToSlash(relPath))

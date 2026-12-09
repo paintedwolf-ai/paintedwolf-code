@@ -3,14 +3,15 @@ package worker
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	"github.com/lycaon/lycaon/internal/session/decisions/decisionstest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -80,12 +81,12 @@ func TestAnswerDecisionNeedsAShownQuestion(t *testing.T) {
 	svc.Shown.(*shownOnce).hidden["job-1"] = true
 	_, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "yes", "")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != DecisionNotShownCode || len(resolver.appended) != 0 {
+	if !errors.As(err, &reject) || reject.Code != policycode.DecisionNotShown || len(resolver.appended) != 0 {
 		t.Fatalf("unshown answer = %v appended = %d", err, len(resolver.appended))
 	}
 	delete(svc.Shown.(*shownOnce).hidden, "job-1")
 	svc.Shown.(*shownOnce).taken["job-1"] = true
-	if _, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "yes", ""); !errors.As(err, &reject) || reject.Code != DecisionNotShownCode {
+	if _, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "yes", ""); !errors.As(err, &reject) || reject.Code != policycode.DecisionNotShown {
 		t.Fatalf("second answer = %v", err)
 	}
 }
@@ -126,7 +127,7 @@ func TestAnswerDecisionValidation(t *testing.T) {
 	svc, _ := answerDecisionService(t, q, decisions)
 	_, err := svc.AnswerJob(context.Background(), "parent-1", "fixer", "job-1", "a", "")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != DecisionNotFoundCode || reject.Data["worker"] != "fixer" {
+	if !errors.As(err, &reject) || reject.Code != policycode.DecisionNotFound || reject.Data["worker"] != "fixer" {
 		t.Fatalf("mismatched decision: %v", err)
 	}
 	testutil.FailErr(t, "store matching decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
@@ -162,7 +163,7 @@ func TestAnswerDecisionMissingJobRetainsTypedDecisionFacts(t *testing.T) {
 	svc, _ := answerDecisionService(t, &answerStubQueue{}, decisionstest.New(t))
 	_, err := svc.AnswerJob(t.Context(), "parent", "fixer", "missing", "a", "coordinator")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != DecisionNotFoundCode || reject.Data["worker"] != "fixer" {
+	if !errors.As(err, &reject) || reject.Code != policycode.DecisionNotFound || reject.Data["worker"] != "fixer" {
 		t.Fatalf("lost decision refusal: %#v / %v", reject, err)
 	}
 }
@@ -198,5 +199,38 @@ func TestAnswerDecisionOpenQuestionTakesFreeText(t *testing.T) {
 	testutil.FailErr(t, "answer", err)
 	if out.Option != "2" || len(resolver.appended) != 1 || !strings.HasPrefix(resolver.appended[0].Content, DecisionAnswerCoordinator+": 2\n") {
 		t.Fatalf("answer = %+v appended = %+v", out, resolver.appended)
+	}
+}
+
+type failingResolver struct{ err error }
+
+func (r failingResolver) Resolve(context.Context, api.WorkerDecisionRequest, api.Message) error {
+	return r.err
+}
+
+// A resolution that finds the decision gone, moved or not suspended refuses
+// with that typed code, as does an answer that names no job.
+func TestAnswerDecisionResolutionFailuresRaiseTheirCode(t *testing.T) {
+	notSuspended := &DecisionStateError{JobID: "job-1", Status: "running"}
+	for err, want := range map[error]policycode.Code{
+		errDecisionMissing:     policycode.DecisionNotFound,
+		errDecisionJobMismatch: policycode.DecisionNotFound,
+		errDecisionChanged:     policycode.DecisionChanged,
+		notSuspended:           policycode.DecisionNotSuspended,
+	} {
+		q := &answerStubQueue{task: &api.WorkerTask{ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1"}}
+		decisions := decisionstest.New(t, decisionstest.Job{ID: "job-1", Child: "child-1"})
+		testutil.FailErr(t, "store decision", decisions.Put(context.Background(), api.WorkerDecisionRequest{
+			ChildSessionID: "child-1", WorkerID: "job-1", Question: "q", BlockerClass: api.WorkerBlockerDecision,
+		}))
+		svc, _ := answerDecisionService(t, q, decisions)
+		svc.Resolver = failingResolver{err: err}
+		_, got := svc.AnswerJob(t.Context(), "parent-1", "fixer", "job-1", "yes", "")
+		if reject := toolrejection.AsToolReject(got); reject == nil || reject.Code != want {
+			t.Fatalf("resolution failure %v = %v, want %s", err, got, want)
+		}
+		if _, got := svc.AnswerJob(t.Context(), "parent-1", "fixer", " ", "yes", ""); toolrejection.AsToolReject(got) == nil || toolrejection.AsToolReject(got).Code != policycode.DecisionNotFound {
+			t.Fatalf("answer without a job = %v, want %s", got, policycode.DecisionNotFound)
+		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -190,7 +191,7 @@ func TestSigningUnsupportedNeedsBothFacts(t *testing.T) {
 	if !strings.Contains(err.Detail, string(signingSubjectCommit)) {
 		t.Fatalf("Detail = %q, want the signed object named", err.Detail)
 	}
-	if err.Code() != "GIT_SIGNING_UNSUPPORTED" {
+	if err.Code() != policycode.GitSigningUnsupported {
 		t.Fatalf("Code() = %q", err.Code())
 	}
 }

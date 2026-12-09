@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -51,7 +52,7 @@ func TestBrowserBatchFailureAcrossCaptureModes(t *testing.T) {
 				_, err = (&CapturePool{Pool: pool}).Capture(t.Context(), req)
 			}
 			var rej *browserengine.RejectError
-			if !errors.As(err, &rej) || rej.Code != "CAPTURE_ACTION_FAILED" || rej.Data["index"] != 1 {
+			if !errors.As(err, &rej) || rej.Code != policycode.CaptureActionFailed || rej.Data["index"] != 1 {
 				t.Fatalf("batch failure identity = %v", err)
 			}
 			if got := rej.Data["completed_actions"].([]completedAction); len(got) != 1 || got[0].Locators != "selector=#check" {

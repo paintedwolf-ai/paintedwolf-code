@@ -93,7 +93,7 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 			status = "partial"
 		}
 		if hintCode == "" {
-			hintCode = eval.HintCode
+			hintCode = eval.HintCode.String()
 			feedback = eval.PolicyFeedback()
 		}
 		summary = eval.Summary

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
@@ -93,7 +94,7 @@ print("screened-location")`
 		t.Fatal("unexpected redirect request count")
 	}
 	result := lastPythonResponse(t, run)
-	if follow && (result.Stop == nil || result.Stop.Code != "HTTP_REQUEST_FAILED") {
+	if follow && (result.Stop == nil || result.Stop.Code != policycode.HttpRequestFailed) {
 		t.Fatal("protected location did not stop the run")
 	}
 	wantURL := ""

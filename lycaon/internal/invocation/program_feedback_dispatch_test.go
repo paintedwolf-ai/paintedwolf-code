@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -99,8 +100,8 @@ func TestProgramPolicyBlockSettlesBeforeRenderingEarlierEffects(t *testing.T) {
 	testutil.FailErr(t, "freeze actual profile", err)
 	testutil.FailErr(t, "install policy anchors", anchorcatalog.InstallBundled())
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
-	const code = "FIXTURE_NATIVE_POLICY_STOP"
-	rule := &oar.Rule{ID: code, Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke, Effect: oar.EffectBlock, Enforcement: "enforce", When: `tool == "command" && paintedwolf.native_operation == "read" && paintedwolf.tool_arg_string("command") == "${op} arg"`, Copy: oar.Copy{What: "Frozen actual policy occurrence", Fix: "Inspect the existing result before preparing remaining work."}}
+	code := policycode.ApprovalRuleDenied.String()
+	rule := &oar.Rule{ID: code, Code: policycode.ApprovalRuleDenied, Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke, Effect: oar.EffectBlock, Enforcement: "enforce", When: `tool == "command" && paintedwolf.native_operation == "read" && paintedwolf.tool_arg_string("command") == "${op} arg"`, Copy: oar.Copy{What: "Frozen actual policy occurrence", Fix: "Inspect the existing result before preparing remaining work."}}
 	pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, nil)
 	pipeline.EnableAnchor(oar.AnchorToolPreInvoke)
 	executor.Rejections.SetBlockPlane(&toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(nil, nil)})
@@ -125,7 +126,7 @@ func TestProgramPolicyBlockSettlesBeforeRenderingEarlierEffects(t *testing.T) {
 	executor.Rejections.SetBlockPlane(&toolfeedback.BlockPlane{Pipeline: oar.NewGuardPipeline(oar.NewRuleSet(nil), nil, nil), Renderer: oar.NewRenderer(nil, nil)})
 	rendered := executor.Rejections.RenderProgramFailure(t.Context(), frame, tc, prepared)
 	refusal, ok := guidance.RefusalFromError(rendered)
-	if !ok || refusal.Code() != code || !strings.Contains(refusal.Body, "Frozen actual policy occurrence") || refusal.Facts.Feedback[0].Details["program_completed_effects"] != 1 || refusal.Facts.Feedback[0].Details["program_replay_available"] != false {
+	if !ok || refusal.Code().String() != code || !strings.Contains(refusal.Body, "Frozen actual policy occurrence") || refusal.Facts.Feedback[0].Details["program_completed_effects"] != 1 || refusal.Facts.Feedback[0].Details["program_replay_available"] != false {
 		t.Fatalf("settled policy lost frozen copy or earlier effects: %v", rendered)
 	}
 	baseline := memory.Reservations()
@@ -181,7 +182,7 @@ func TestProgramNativeDispatchRealEntryFixtures(t *testing.T) {
 		t.Cleanup(prepared.Close)
 		rendered := executor.Rejections.RenderProgramFailure(t.Context(), frame, tc, prepared)
 		refusal, ok := guidance.RefusalFromError(rendered)
-		if !ok || refusal.Code() != wantCode {
+		if !ok || refusal.Code().String() != wantCode {
 			t.Fatalf("expected rendered refusal %s, got %v (err=%v)", wantCode, refusal, rendered)
 		}
 		msg := api.Message{ID: "m1", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "actual-model-call", Outcome: api.ToolResultOutcomeRejected, Feedback: []api.ToolFeedback{{Code: wantCode, Details: prepared.Rejection.Data}}}}
@@ -209,13 +210,15 @@ func TestProgramNativeDispatchRealEntryFixtures(t *testing.T) {
 	}
 
 	cases := []struct {
-		op, cmd, code string
-		offered       []string
-		reject        *toolrejection.ToolReject
+		op      string
+		cmd     string
+		code    policycode.Code
+		offered []string
+		reject  *toolrejection.ToolReject
 	}{
-		{op: "move", cmd: "mv", code: "MOVE_PATH_DENIED", reject: &toolrejection.ToolReject{Code: "MOVE_PATH_DENIED", Data: map[string]any{"path": "../outside", "reason": "outside project root", "scope": "project root"}}},
-		{op: "write", cmd: "tee", code: "TEXT_WRITE_CONFLICT", reject: &toolrejection.ToolReject{Code: "TEXT_WRITE_CONFLICT", Data: map[string]any{"path": "input", "text_base_changed": true}}},
-		{op: "write", cmd: "tee", code: "TOOL_NOT_OFFERED", offered: []string{"command", "request_tools"}, reject: &toolrejection.ToolReject{Code: "TOOL_NOT_OFFERED", Data: map[string]any{"tool": "write", "tool_loadable": true}}},
+		{op: "move", cmd: "mv", code: policycode.MovePathDenied, reject: &toolrejection.ToolReject{Code: policycode.MovePathDenied, Data: map[string]any{"path": "../outside", "reason": "outside project root", "scope": "project root"}}},
+		{op: "write", cmd: "tee", code: policycode.TextWriteConflict, reject: &toolrejection.ToolReject{Code: policycode.TextWriteConflict, Data: map[string]any{"path": "input", "text_base_changed": true}}},
+		{op: "write", cmd: "tee", code: policycode.ToolNotOffered, offered: []string{"command", "request_tools"}, reject: &toolrejection.ToolReject{Code: policycode.ToolNotOffered, Data: map[string]any{"tool": "write", "tool_loadable": true}}},
 	}
 	for _, tcCase := range cases {
 		fc := newProgramReceiptFixture(t)
@@ -223,8 +226,8 @@ func TestProgramNativeDispatchRealEntryFixtures(t *testing.T) {
 		res, ex, fr, tc, mem, invokeErr := runNative(t, fc, "fixture", child.Effects(), child, []string{tcCase.cmd, "input"}, tcCase.offered, func(context.Context, tools.ToolContext) (toolcontract.ProducerResult, error) {
 			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: tcCase.code, EffectCertainty: toolcontract.NoEffect}, tcCase.reject
 		})
-		refusal, proj := assertRenderedFeedback(t, fc, child, res, invokeErr, ex, fr, tc, mem, "rejected", tcCase.code)
-		if tcCase.code == "TOOL_NOT_OFFERED" && (!strings.Contains(refusal.Body, "request_tools") || !strings.Contains(proj, `"tool_loadable":true`)) {
+		refusal, proj := assertRenderedFeedback(t, fc, child, res, invokeErr, ex, fr, tc, mem, "rejected", tcCase.code.String())
+		if tcCase.code == policycode.ToolNotOffered && (!strings.Contains(refusal.Body, "request_tools") || !strings.Contains(proj, `"tool_loadable":true`)) {
 			t.Fatalf("deferred domain tool lost request_tools recovery: body=%q proj=%s", refusal.Body, proj)
 		}
 	}
@@ -239,9 +242,9 @@ func TestProgramNativeDispatchRealEntryFixtures(t *testing.T) {
 	testutil.FailErr(t, "settle completed write", f5.recorder.SettleChild(t.Context(), w5.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: resW.Producer, OwnerInvoked: resW.OwnerInvoked, DetailReference: "output:w5", AcceptedRevision: "rev2", PublishedRevision: "rev2"}))
 	h5 := f5.childFor(t, "http_request")
 	resH, exH, frH, tcH, memH, errH := runNative(t, f5, "fixture", h5.Effects(), h5, []string{"curl", "input"}, nil, func(context.Context, tools.ToolContext) (toolcontract.ProducerResult, error) {
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, StopCode: toolrejection.ToolOwnerFailedCode, EffectCertainty: toolcontract.EffectUnknown}, &toolrejection.ToolReject{Code: toolrejection.ToolOwnerFailedCode, Data: map[string]any{"reason": "transport dropped"}}
+		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, StopCode: policycode.ToolOwnerFailed, EffectCertainty: toolcontract.EffectUnknown}, &toolrejection.ToolReject{Code: policycode.ToolOwnerFailed, Data: map[string]any{"reason": "transport dropped"}}
 	})
-	_, proj5 := assertRenderedFeedback(t, f5, h5, resH, errH, exH, frH, tcH, memH, "failed", toolrejection.ToolOwnerFailedCode)
+	_, proj5 := assertRenderedFeedback(t, f5, h5, resH, errH, exH, frH, tcH, memH, "failed", policycode.ToolOwnerFailed.String())
 	for _, want := range []string{`"program_completed_effects":1`, `"program_uncertain_effects":1`, `"program_replay_available":false`} {
 		if !strings.Contains(proj5, want) {
 			t.Fatalf("partial write + unknown HTTP projection missing %s: %s", want, proj5)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -75,7 +76,7 @@ func TestCapturedSourceRejectsIncompleteIdentityAndUnsupportedRepresentation(t *
 			var integrity *SourceIntegrityError
 			var diagnostic *commandsurface.SyntaxDiagnostic
 			if tc.operand {
-				if !errors.As(err, &diagnostic) || diagnostic.Code != "COMMAND_OPERAND_INVALID" {
+				if !errors.As(err, &diagnostic) || diagnostic.Code != policycode.CommandOperandInvalid {
 					t.Fatalf("encoding refusal=%v", err)
 				}
 			} else if !errors.As(err, &integrity) {

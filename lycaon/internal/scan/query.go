@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/paginate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -68,13 +69,13 @@ func (c *CoordinatorImpl) Query(ctx context.Context, req QueryRequest) (*api.Sca
 	}
 	if scan == nil {
 		return nil, &DrilldownReject{
-			Code: DrilldownRejectNotFound,
+			Code: policycode.ScanNotFound,
 			Data: map[string]any{"scan_id": scanID},
 		}
 	}
 	if scan.Status != api.CodeScanStatusComplete {
 		return nil, &DrilldownReject{
-			Code: DrilldownRejectNotComplete,
+			Code: policycode.ScanNotComplete,
 			Data: map[string]any{
 				"scan_id": scanID,
 				"status":  string(scan.Status),

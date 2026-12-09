@@ -330,17 +330,6 @@ const (
 	BlueprintCardPhaseRejected BlueprintCardPhase = "rejected"
 )
 
-// CompletionReportDefectCode is the rejection code of a document requirement
-// a stored run report failed.
-type CompletionReportDefectCode string
-
-const (
-	CompletionReportDefectCodeFenceUnreadable      CompletionReportDefectCode = "REPORT_FENCE_UNREADABLE"
-	CompletionReportDefectCodeDocumentInvalid      CompletionReportDefectCode = "REPORT_DOCUMENT_INVALID"
-	CompletionReportDefectCodeClaimUnreported      CompletionReportDefectCode = "REPORT_CLAIM_UNREPORTED"
-	CompletionReportDefectCodeInventoryUnaccounted CompletionReportDefectCode = "REPORT_INVENTORY_UNACCOUNTED"
-)
-
 // PromptCacheTier names the stable boundary a prompt-cache breakpoint closes.
 type PromptCacheTier string
 

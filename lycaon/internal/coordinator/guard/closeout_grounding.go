@@ -119,12 +119,12 @@ func FormatCloseoutGroundingReject(
 	var reject string
 	var err error
 	if decision.Copy != nil {
-		reject, err = guidance.RenderPolicyCopy(ctx, decision.Code, string(oar.EffectBlock), decision.Copy, decision.Data)
+		reject, err = guidance.RenderPolicyCopy(ctx, decision.Code.String(), string(oar.EffectBlock), decision.Copy, decision.Data)
 	} else {
 		if rejectFmt == nil {
 			return "", fmt.Errorf("reject formatter required")
 		}
-		reject, err = rejectFmt.Format(decision.Code, decision.Data)
+		reject, err = rejectFmt.Format(decision.Code.String(), decision.Data)
 	}
 	data := decision.Data
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -147,7 +148,7 @@ func TestFileMutationDenialAndLaterIndexFailure(t *testing.T) {
 				original := h.git("ls-files", "--stage")
 				h.tc.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
 					if !later || len(changes) > 0 && changes[0].Preview.Target == "index" {
-						return &toolrejection.ToolReject{Code: "GIT_OPERATION_PRECONDITION", Data: map[string]any{"reason": "fixture_denial"}}
+						return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "fixture_denial"}}
 					}
 					return nil
 				}
@@ -276,7 +277,7 @@ func TestCachedRemovalRechecksSavedContentAtIndexReview(t *testing.T) {
 		return nil
 	}
 	got := h.exec("git", "rm", "--cached", "--", "a.txt")
-	if got.err == nil || got.result.StopCode != "GIT_OPERATION_PRECONDITION" || got.result.EffectCertainty != toolcontract.NoEffect || h.git("ls-files", "--stage") != before {
+	if got.err == nil || got.result.StopCode != policycode.GitOperationPrecondition || got.result.EffectCertainty != toolcontract.NoEffect || h.git("ls-files", "--stage") != before {
 		t.Fatalf("cached stale safety %+v %v", got.result, got.err)
 	}
 }
@@ -386,7 +387,7 @@ func TestMoveRefusesDestinationCreatedDuringReview(t *testing.T) {
 		return nil
 	}
 	got := h.exec("git", "mv", "--", "sub/b.txt", "destination")
-	if got.result.StopCode != "GIT_OPERATION_PRECONDITION" || got.result.EffectCertainty != toolcontract.NoEffect || h.read("sub/b.txt") != "bee\n" || h.read("destination") != "created during review\n" || h.git("ls-files", "--stage") != before {
+	if got.result.StopCode != policycode.GitOperationPrecondition || got.result.EffectCertainty != toolcontract.NoEffect || h.read("sub/b.txt") != "bee\n" || h.read("destination") != "created during review\n" || h.git("ls-files", "--stage") != before {
 		t.Fatalf("concurrent destination %+v %v", got.result, got.err)
 	}
 }

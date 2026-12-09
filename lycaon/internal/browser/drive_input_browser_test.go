@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -171,7 +172,7 @@ func TestPointerLandsWhereTheTargetReceivesItOrFailsWhereNoReaderCouldClick(t *t
 	}
 	_, err = held.Act(t.Context(), []CaptureAction{{Type: "click", ActionLocator: ActionLocator{Selector: "#covered"}}}, nil)
 	var rej *browserengine.RejectError
-	if !errors.As(err, &rej) || rej.Code != "CAPTURE_ACTION_FAILED" || rej.Data["error"] != "target obscured" {
+	if !errors.As(err, &rej) || rej.Code != policycode.CaptureActionFailed || rej.Data["error"] != "target obscured" {
 		t.Fatalf("clicking a covered button = %v", err)
 	}
 	if rej.Data["step_timeout_ms"] != float64(targetTimeoutMS) || rej.Data["step_deadline_expired"] != true {

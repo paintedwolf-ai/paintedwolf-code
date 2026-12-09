@@ -287,7 +287,7 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 				}
 				return l.Closeout.applyAssembledFinalTurn(ctx, sess, sessionID, surfaceID, st, read.Draft, assistantMsg.Content, refusal)
 			}
-			if refusal != nil && !sess.IsWorkerChild() && st.noteBlockedBatch(refusal.Code(), "") {
+			if refusal != nil && !sess.IsWorkerChild() && st.noteBlockedBatch(refusal.Code().String(), "") {
 				out.breakLoop = true
 				out.exit = loopExitBlockedLoop
 				return out, nil

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -39,11 +40,11 @@ func extractProgramProgressUpdate(tool string, args map[string]any) (*toolexecut
 		return nil, nil
 	}
 	if tool != "command" {
-		return nil, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"field": "progress_update"})
+		return nil, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"field": "progress_update"})
 	}
 	payload, ok := raw.(map[string]any)
 	if !ok {
-		return nil, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"field": "progress_update"})
+		return nil, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"field": "progress_update"})
 	}
 	return &toolexecution.ProgramProgressUpdate{
 		ExecutionID: uuid.NewString(),
@@ -128,11 +129,11 @@ func settleFailedProgramProgress(
 	detailRef string,
 	applyErr error,
 ) error {
-	stopCode := toolrejection.ToolOwnerFailedCode
+	stopCode := policycode.ToolOwnerFailed
 	state := "unknown"
 	tr := toolrejection.AsToolReject(applyErr)
 	if tr != nil {
-		if tr.Code != "" {
+		if !tr.Code.IsZero() {
 			stopCode = tr.Code
 		}
 		state = "rejected"
@@ -152,7 +153,7 @@ func settleFailedProgramProgress(
 	}
 	if pErr := r.Recorder.SettleProgram(ctx, run.root.Identity.ProgramID, toolcontract.ProgramSettlement{
 		State:           "rejected",
-		StopCode:        stopCode,
+		StopCode:        stopCode.String(),
 		DetailReference: detailRef,
 	}); pErr != nil {
 		settleErrs = append(settleErrs, fmt.Errorf("settle program receipt: %w", pErr))
@@ -207,7 +208,7 @@ func recoverCommittedProgressSettlementFault(
 		data["settlement_error"] = recoverErr.Error()
 	}
 	return &toolrejection.ToolReject{
-		Code:         toolrejection.ToolOwnerFailedCode,
+		Code:         policycode.ToolOwnerFailed,
 		OwnerRef:     "progress",
 		FailureClass: api.FailureClassOwnerError,
 		BeforeEffect: !res.Outcome.Updated,

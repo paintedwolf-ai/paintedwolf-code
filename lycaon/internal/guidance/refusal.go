@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,11 +44,11 @@ func (r *Refusal) Unwrap() error {
 }
 
 // NewRefusal initializes rejected facts.
-func NewRefusal(code, body string) *Refusal {
+func NewRefusal(code policycode.Code, body string) *Refusal {
 	body = strings.TrimSpace(body)
-	code = strings.TrimSpace(code)
+
 	if body == "" {
-		body = code
+		body = code.String()
 	}
 	return &Refusal{
 		Body: body,
@@ -60,10 +61,10 @@ func NewRefusal(code, body string) *Refusal {
 
 // WithDetails binds typed producer facts to this refusal's primary code.
 func (r *Refusal) WithDetails(details map[string]any, subject *api.FeedbackSubject) *Refusal {
-	if r == nil || r.Code() == "" {
+	if r == nil || r.Code().IsZero() {
 		return r
 	}
-	item := api.ToolFeedback{Code: r.Code(), Details: cloneDetails(details), Subject: cloneFeedbackSubject(subject)}
+	item := api.ToolFeedback{Code: r.Code().String(), Details: cloneDetails(details), Subject: cloneFeedbackSubject(subject)}
 	if len(r.Facts.Feedback) == 0 {
 		r.Facts.Feedback = []api.ToolFeedback{item}
 		return r
@@ -80,9 +81,9 @@ func (r *Refusal) Error() string {
 }
 
 // Code is the code this refusal raised, or empty when the refusal carried none.
-func (r *Refusal) Code() string {
+func (r *Refusal) Code() policycode.Code {
 	if r == nil {
-		return ""
+		return policycode.Code{}
 	}
 	return r.Facts.PrimaryCode()
 }
@@ -96,11 +97,11 @@ func RefusalFromError(err error) (*Refusal, bool) {
 	return nil, false
 }
 
-func nonEmptyCodes(code string) []string {
-	if code == "" {
+func nonEmptyCodes(code policycode.Code) []policycode.Code {
+	if code.IsZero() {
 		return nil
 	}
-	return []string{code}
+	return []policycode.Code{code}
 }
 
 // WithPolicyCopy preserves the evaluated recovery, including an empty copy.

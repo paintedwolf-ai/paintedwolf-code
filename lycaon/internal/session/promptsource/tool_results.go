@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/guidancedelivery"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/toolpresentation"
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -47,7 +49,7 @@ func (m *ToolResults) AfterTool(
 	out *tools.ToolInvocationOut,
 ) string {
 	output = toolpresentation.SanitizeForCoordinator(sess, tool, output)
-	if tool == "task" && succeeded && out != nil && out.Dispatch != nil {
+	if toolcontract.IsClass(tool, toolcontract.ClassTaskDispatch) && succeeded && out != nil && out.Dispatch != nil {
 		if jobID := strings.TrimSpace(out.Dispatch.WorkerID); jobID != "" {
 			agentType, _ := args["agent_type"].(string)
 			m.Batch.TaskEnqueued(ctx, sess.ID, agentType)
@@ -112,7 +114,7 @@ func (m *ToolResults) EnrichTool(
 		Workflow: wfEval, BatchPhase: batchPhase, Facts: facts,
 	})
 	merged := facts.Merge(enriched.Facts)
-	if merged.HasCode("WORKFLOW_GATE_BLOCKED") {
+	if merged.HasCode(policycode.WorkflowGateBlocked) {
 		m.Guidance.Emit(ctx, sess.ID, anchor.GateBlocked, anchor.Envelope{})
 		_ = m.Runtime.CoordinatorLoop().Nudges.Nudge(ctx, sess.ID, anchor.PhaseAdvanced, anchor.GateBlocked, "", anchor.Envelope{})
 	}

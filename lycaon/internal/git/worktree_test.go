@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -331,7 +332,7 @@ func TestLandWorktree_conflictAborts(t *testing.T) {
 	if !found {
 		t.Fatalf("paths = %v want a.txt", conflict.Paths)
 	}
-	if conflict.Code() != "GIT_MERGE_CONFLICT" {
+	if conflict.Code() != policycode.GitMergeConflict {
 		t.Fatalf("code = %q", conflict.Code())
 	}
 

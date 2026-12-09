@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,8 +12,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/argv"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/terminal"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
@@ -128,7 +129,7 @@ func TestTerminalOpenRejectsOversizedWinSize(t *testing.T) {
 		"command": "echo hi", "winsize": map[string]any{"cols": 241.0, "rows": 24.0},
 	}, tctx)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" || reject.Data["reason"] != "winsize_out_of_range" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["reason"] != "winsize_out_of_range" {
 		t.Fatalf("oversized winsize reject = %#v (err = %v)", reject, err)
 	}
 }

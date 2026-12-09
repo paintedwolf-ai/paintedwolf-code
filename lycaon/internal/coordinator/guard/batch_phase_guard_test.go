@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/guardtest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -28,7 +29,7 @@ func TestObserveHostNoToolTurn_batchAlreadyClosedInTurnLatch(t *testing.T) {
 		fmt,
 		guard.BatchTurnGuard{SynthesisAcceptedThisTurn: true})
 
-	if !block || !strings.Contains(reject, guard.CoordinatorBatchAlreadyClosedCode) {
+	if !block || !strings.Contains(reject, policycode.CoordinatorBatchAlreadyClosed.String()) {
 		t.Fatalf("reject=%q block=%v", reject, block)
 	}
 }
@@ -48,7 +49,7 @@ func TestObserveHostNoToolTurn_batchAlreadyClosedPhase(t *testing.T) {
 		fmt,
 		guard.BatchTurnGuard{})
 
-	if !block || !strings.Contains(reject, guard.CoordinatorBatchAlreadyClosedCode) {
+	if !block || !strings.Contains(reject, policycode.CoordinatorBatchAlreadyClosed.String()) {
 		t.Fatalf("reject=%q block=%v", reject, block)
 	}
 }
@@ -85,8 +86,8 @@ func TestObserveCoordinatorBatchPhaseTool_synthesizePackBoard(t *testing.T) {
 		guard.BatchTurnGuard{},
 		gc,
 	)
-	if !observeHasCode(t, gc, guard.CoordinatorBatchWrongPhaseCode) {
-		t.Fatalf("want %s in %v", guard.CoordinatorBatchWrongPhaseCode, gc.Invocation.ArgValidationErrors)
+	if !observeHasCode(t, gc, policycode.CoordinatorBatchWrongPhase.String()) {
+		t.Fatalf("want %s in %v", policycode.CoordinatorBatchWrongPhase, gc.Invocation.ArgValidationErrors)
 	}
 }
 
@@ -100,8 +101,8 @@ func TestObserveCoordinatorBatchPhaseTool_closedPackBoard(t *testing.T) {
 		guard.BatchTurnGuard{},
 		gc,
 	)
-	if !observeHasCode(t, gc, guard.CoordinatorBatchAlreadyClosedCode) {
-		t.Fatalf("want %s in %v", guard.CoordinatorBatchAlreadyClosedCode, gc.Invocation.ArgValidationErrors)
+	if !observeHasCode(t, gc, policycode.CoordinatorBatchAlreadyClosed.String()) {
+		t.Fatalf("want %s in %v", policycode.CoordinatorBatchAlreadyClosed, gc.Invocation.ArgValidationErrors)
 	}
 }
 
@@ -115,8 +116,8 @@ func TestObserveCoordinatorBatchPhaseTool_latchBlocksPackBoard(t *testing.T) {
 		guard.BatchTurnGuard{SynthesisAcceptedThisTurn: true},
 		gc,
 	)
-	if !observeHasCode(t, gc, guard.CoordinatorBatchAlreadyClosedCode) {
-		t.Fatalf("want %s in %v", guard.CoordinatorBatchAlreadyClosedCode, gc.Invocation.ArgValidationErrors)
+	if !observeHasCode(t, gc, policycode.CoordinatorBatchAlreadyClosed.String()) {
+		t.Fatalf("want %s in %v", policycode.CoordinatorBatchAlreadyClosed, gc.Invocation.ArgValidationErrors)
 	}
 }
 
@@ -140,7 +141,7 @@ func TestFormatHostNoToolTurnReject_secondProseAfterLatchWithPriorTools(t *testi
 		fmt,
 		guard.BatchTurnGuard{SynthesisAcceptedThisTurn: true})
 
-	if !block || !strings.Contains(reject, guard.CoordinatorBatchAlreadyClosedCode) {
+	if !block || !strings.Contains(reject, policycode.CoordinatorBatchAlreadyClosed.String()) {
 		t.Fatalf("reject=%q block=%v want second prose blocked by latch even with turnTools", reject, block)
 	}
 }

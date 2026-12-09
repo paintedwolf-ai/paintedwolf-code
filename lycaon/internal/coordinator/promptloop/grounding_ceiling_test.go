@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonshape"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func citationBudget(attempt, limit, remaining int) closeoutRetryBudget {
@@ -90,7 +91,7 @@ func TestCloseoutRetryBudget_WorkflowConfiguredLimit(t *testing.T) {
 			},
 		},
 	}
-	budget := loop.Closeout.closeoutRetryBudget(t.Context(), "sess-1", stDefault, guidance.ReportFenceUnreadableCode, guidance.CloseoutDraft{})
+	budget := loop.Closeout.closeoutRetryBudget(t.Context(), "sess-1", stDefault, policycode.ReportFenceUnreadable.String(), guidance.CloseoutDraft{})
 	if budget.limit != 3 {
 		t.Fatalf("expected default limit 3, got %d", budget.limit)
 	}
@@ -103,7 +104,7 @@ func TestCloseoutRetryBudget_WorkflowConfiguredLimit(t *testing.T) {
 			},
 		},
 	}
-	budget5 := loop.Closeout.closeoutRetryBudget(t.Context(), "sess-1", stConfigured, guidance.ReportFenceUnreadableCode, guidance.CloseoutDraft{})
+	budget5 := loop.Closeout.closeoutRetryBudget(t.Context(), "sess-1", stConfigured, policycode.ReportFenceUnreadable.String(), guidance.CloseoutDraft{})
 	if budget5.limit != 5 {
 		t.Fatalf("expected configured limit 5, got %d", budget5.limit)
 	}

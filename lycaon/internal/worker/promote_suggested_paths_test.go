@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -153,8 +154,8 @@ func TestPromoteOverlaySyntaxRefusalCountsAndDropClearsRefusal(t *testing.T) {
 	if rej == nil {
 		t.Fatalf("expected *toolrejection.ToolReject, got %T: %v", err, err)
 	}
-	if rej.Code != worker.OverlayPromoteSyntaxUnhealthyCode {
-		t.Fatalf("reject code = %q, want %q", rej.Code, worker.OverlayPromoteSyntaxUnhealthyCode)
+	if rej.Code != policycode.OverlayPromoteSyntaxUnhealthy {
+		t.Fatalf("reject code = %q, want %q", rej.Code, policycode.OverlayPromoteSyntaxUnhealthy)
 	}
 	if rej.Data["unhealthy_count"] != 3 {
 		t.Fatalf("unhealthy_count = %v, want 3 (data=%+v)", rej.Data["unhealthy_count"], rej.Data)
@@ -183,7 +184,7 @@ func TestPromoteOverlaySyntaxRefusalCountsAndDropClearsRefusal(t *testing.T) {
 		t.Fatal("expected syntax refusal after partial drop, got nil")
 	}
 	rej = toolrejection.AsToolReject(err)
-	if rej == nil || rej.Code != worker.OverlayPromoteSyntaxUnhealthyCode {
+	if rej == nil || rej.Code != policycode.OverlayPromoteSyntaxUnhealthy {
 		t.Fatalf("expected OVERLAY_PROMOTE_SYNTAX_UNHEALTHY after partial drop, got %v", err)
 	}
 	if rej.Data["unhealthy_count"] != 1 || rej.Data["unhealthy_in_scope_count"] != 1 {
@@ -260,7 +261,7 @@ func TestPromoteOverlaySyntaxCanceledContextPreservesCancellationGuidance(t *tes
 		t.Fatal("expected refusal for canceled context, got nil")
 	}
 	if rej := toolrejection.AsToolReject(err); rej != nil {
-		if rej.Code == worker.OverlayPromoteSyntaxUnhealthyCode {
+		if rej.Code == policycode.OverlayPromoteSyntaxUnhealthy {
 			if rej.Data["parse_syntax_error"] != false || rej.Data["parse_canceled"] != true {
 				t.Fatalf("canceled syntax check misreported facts: %+v", rej.Data)
 			}

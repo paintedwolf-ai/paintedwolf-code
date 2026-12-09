@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -30,8 +31,8 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 		return observation, nil
 	}
 	if embeds := guidance.CloseoutMarkdownArtifactEmbedIDs(draft.Parsed); len(embeds) > 0 {
-		gc.Rejection.RejectObservation = guidance.PresentationObservation(guidance.PresentMarkdownEmbedCode)
-		gc.PutRejectData(guidance.PresentMarkdownEmbedCode, guidance.OffenderHintData(embeds))
+		gc.Rejection.RejectObservation = guidance.PresentationObservation(policycode.PresentMarkdownEmbed.String())
+		gc.PutRejectData(policycode.PresentMarkdownEmbed.String(), guidance.OffenderHintData(embeds))
 		return observation, nil
 	}
 	unobserved, err := l.unobservedImageSources(ctx, sess, history, draft.Parsed)
@@ -39,8 +40,8 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 		return observation, err
 	}
 	if len(unobserved) > 0 {
-		gc.Rejection.RejectObservation = guidance.PresentationObservation(guidance.PresentImageUnobservedCode)
-		gc.PutRejectData(guidance.PresentImageUnobservedCode, guidance.OffenderHintData(unobserved))
+		gc.Rejection.RejectObservation = guidance.PresentationObservation(policycode.PresentImageUnobserved.String())
+		gc.PutRejectData(policycode.PresentImageUnobserved.String(), guidance.OffenderHintData(unobserved))
 		return observation, nil
 	}
 	if deliversRunReport && l.Deps.CheckRunReportDocument != nil {
@@ -59,11 +60,11 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 	}
 	observation.citations = verdict
 	if len(read.RepairDefects) > 0 {
-		putCitationDefect(gc, "citation_repair_invalid", guidance.CitationRepairInvalidCode, verdict.HintData, guidance.CitationRepairRefusalData(read.RepairDefects))
+		putCitationDefect(gc, "citation_repair_invalid", policycode.CitationRepairInvalid.String(), verdict.HintData, guidance.CitationRepairRefusalData(read.RepairDefects))
 		return observation, nil
 	}
 	if len(draft.Issues) > 0 {
-		putCitationDefect(gc, "citation_syntax_invalid", guidance.CitationSyntaxInvalidCode, verdict.HintData, guidance.CitationSyntaxRefusalData(draft.Issues))
+		putCitationDefect(gc, "citation_syntax_invalid", policycode.CitationSyntaxInvalid.String(), verdict.HintData, guidance.CitationSyntaxRefusalData(draft.Issues))
 		return observation, nil
 	}
 	guard.PublishCloseoutGrounding(gc, surfaceID, draft, verdict)
@@ -112,7 +113,7 @@ func (l *turnCloseout) unobservedImageSources(ctx context.Context, sess *api.Ses
 // The first defect selects policy; every defect accompanies the repair.
 func putReportFieldRefusals(gc *oar.GuardContext, issues []guidance.ReportDocumentIssue) {
 	issue := issues[0]
-	gc.Rejection.RejectObservation = guidance.ReportDocumentObservation(issue.Code)
+	gc.Rejection.RejectObservation = guidance.ReportDocumentObservation(issue.Code.String())
 	data := guidance.OffenderHintData(issue.Offenders)
 	// The issue samples its subjects; the refusal counts every one of them.
 	if extra := issue.Count - len(issue.Offenders); extra > 0 {
@@ -125,5 +126,5 @@ func putReportFieldRefusals(gc *oar.GuardContext, issues []guidance.ReportDocume
 		listed = append(listed, map[string]any{"reason": each.Reason, "offenders": each.Offenders})
 	}
 	data["document_issues"] = listed
-	gc.PutRejectData(issue.Code, data)
+	gc.PutRejectData(issue.Code.String(), data)
 }

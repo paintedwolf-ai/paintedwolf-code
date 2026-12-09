@@ -1,11 +1,11 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestCapabilityDenialRequiresExactInvocationIdentity(t *testing.T) {
@@ -74,7 +74,7 @@ func TestCapabilityDenialRecordedWithoutGuidanceOrError(t *testing.T) {
 }
 
 func TestAttachUserGuidanceSetsAgentPublicKey(t *testing.T) {
-	reject := &toolrejection.ToolReject{Code: "OUTBOUND_SECRET_DENIED"}
+	reject := &toolrejection.ToolReject{Code: policycode.OutboundSecretDenied}
 	toolrejection.AttachUserGuidance(reject, "  Use the public endpoint.  ")
 	if got := reject.Data[toolrejection.UserGuidanceKey]; got != "Use the public endpoint." {
 		t.Fatalf("reject guidance = %#v", got)
@@ -86,11 +86,11 @@ func TestAttachUserGuidanceSetsAgentPublicKey(t *testing.T) {
 }
 
 func TestIsolationCheckpointRejectDistinguishesHumanDecisionFromUnavailability(t *testing.T) {
-	denied := isolationCheckpointReject(isolation.CodeDirectIPDenied, &hitl.CheckpointResponse{
+	denied := isolationCheckpointReject(policycode.SandboxDirectIpDenied, &hitl.CheckpointResponse{
 		Status: hitl.DecisionStatusRejected,
 		Result: &hitl.DecisionResult{Comments: "Use mediated egress."},
 	})
-	if denied.Code != isolation.CodeDirectIPDenied || denied.Data[toolrejection.UserGuidanceKey] != "Use mediated egress." {
+	if denied.Code != policycode.SandboxDirectIpDenied || denied.Data[toolrejection.UserGuidanceKey] != "Use mediated egress." {
 		t.Fatalf("human decision reject = %+v", denied)
 	}
 	for name, response := range map[string]*hitl.CheckpointResponse{
@@ -100,8 +100,8 @@ func TestIsolationCheckpointRejectDistinguishesHumanDecisionFromUnavailability(t
 		"pending":  {Status: hitl.DecisionStatusPending},
 	} {
 		t.Run(name, func(t *testing.T) {
-			reject := isolationCheckpointReject(isolation.CodeDirectIPDenied, response)
-			if reject.Code != isolation.CodeApprovalUnavailable {
+			reject := isolationCheckpointReject(policycode.SandboxDirectIpDenied, response)
+			if reject.Code != policycode.SandboxApprovalUnavailable {
 				t.Fatalf("unavailable approval reject = %+v", reject)
 			}
 		})

@@ -9,6 +9,7 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 	"github.com/lycaon/lycaon/internal/litprefilter"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 type engine interface {
@@ -38,7 +39,7 @@ func budgetError(err error) error {
 func parseError(pattern string, err error) error {
 	var invalid *regexp2.SyntaxParseError
 	if errors.As(err, &invalid) {
-		return &PatternError{Code: CodeRegexInvalid, Pattern: pattern, Detail: invalid.Error()}
+		return &PatternError{Code: policycode.GrepRegexInvalid, Pattern: pattern, Detail: invalid.Error()}
 	}
 	return budgetError(err)
 }
@@ -198,7 +199,7 @@ func compilePerl(ctx context.Context, patterns []string, spec Spec, limits Limit
 		if errors.As(err, &budget) {
 			return nil, budgetError(err)
 		}
-		return nil, &PatternError{Code: CodeRegexInvalid, Pattern: strings.Join(patterns, "\n"), Detail: err.Error()}
+		return nil, &PatternError{Code: policycode.GrepRegexInvalid, Pattern: strings.Join(patterns, "\n"), Detail: err.Error()}
 	}
 	var literal *literalEngine
 	if len(patterns) == 1 && offset == 0 {

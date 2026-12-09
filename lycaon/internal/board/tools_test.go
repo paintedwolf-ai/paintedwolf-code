@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/packboard"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -114,7 +115,7 @@ func TestPackBoardSchemaRejectsUnknownArguments(t *testing.T) {
 	}
 	for _, field := range []string{"finding_id", "findings_after"} {
 		rej := tools.ValidateCallArguments("pack_board", map[string]any{field: 1}, meta.ArgsSchema, tools.ToolContext{})
-		if rej == nil || rej.Code != "TOOL_ARGS_INVALID" || rej.Data["argument_schema_tool"] != "pack_board" {
+		if rej == nil || rej.Code != policycode.ToolArgsInvalid || rej.Data["argument_schema_tool"] != "pack_board" {
 			t.Fatalf("%s: reject = %+v", field, rej)
 		}
 	}

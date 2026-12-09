@@ -7,9 +7,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
-
-const FindingUngroundedCode = "FINDING_UNGROUNDED"
 
 // TypedCitation is one typed citation from a record_finding ref.
 type TypedCitation struct {
@@ -25,7 +24,7 @@ type TypedCitation struct {
 // Typed citation failures warn or block per grounding.yaml. Prose leaks are advisory:
 // observed tokens in narrative never trigger FINDING_UNGROUNDED.
 type FindingGroundingEval struct {
-	Code                 string
+	Code                 policycode.Code
 	Offenders            []string
 	Grounded             bool
 	ProseDuplicateTokens []string
@@ -72,7 +71,7 @@ func evaluateNarrative(projectDir, narrative string, typed []TypedCitation, ev e
 
 	if len(offenders) > 0 {
 		return FindingGroundingEval{
-			Code:                 FindingUngroundedCode,
+			Code:                 policycode.FindingUngrounded,
 			Offenders:            offenders,
 			ProseDuplicateTokens: append([]string(nil), proseEval.DuplicateTokens...),
 			ProseDuplicateCount:  len(proseEval.DuplicateTokens),

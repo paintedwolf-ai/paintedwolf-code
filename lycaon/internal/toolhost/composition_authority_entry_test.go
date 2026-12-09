@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // compositionForms wrap one child command in each way a program can reach it.
@@ -57,8 +57,8 @@ func TestCompositionFormsPreserveChildAuthority(t *testing.T) {
 			if _, err := os.Stat(denied); !os.IsNotExist(err) {
 				t.Fatalf("%s wrote into a detached root: %v", form.name, err)
 			}
-			if outcome.Refusal.Code != tools.RootNotAttachedCode {
-				t.Fatalf("%s refused with %s, want %s", form.name, outcome.Refusal.Code, tools.RootNotAttachedCode)
+			if outcome.Refusal.Code != policycode.RootNotAttached.String() {
+				t.Fatalf("%s refused with %s, want %s", form.name, outcome.Refusal.Code, policycode.RootNotAttached)
 			}
 			if !strings.Contains(outcome.Refusal.Feedback, outcome.Refusal.Code) {
 				t.Fatalf("%s refusal feedback %q omits its code", form.name, outcome.Refusal.Feedback)

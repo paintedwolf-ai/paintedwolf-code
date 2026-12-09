@@ -8,7 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -104,15 +105,15 @@ func TestSocketOnlyToolRefusesDirectIPRequest(t *testing.T) {
 
 	_, err := executor.Invoke(ctx, "terminal_open", args, capabilityAuthorityContext(t, "terminal_open", dir))
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != isolation.CodeCapabilityRequestInvalid || reject.Data["capability"] != "direct_ip" {
-		t.Fatalf("terminal_open with direct_ip = %v, want %s for direct_ip", err, isolation.CodeCapabilityRequestInvalid)
+	if reject == nil || reject.Code != policycode.SandboxCapabilityRequestInvalid || reject.Data["capability"] != "direct_ip" {
+		t.Fatalf("terminal_open with direct_ip = %v, want %s for direct_ip", err, policycode.SandboxCapabilityRequestInvalid)
 	}
 	if entered["terminal_open"] {
 		t.Fatal("refused terminal_open reached dispatch")
 	}
 
 	_, err = executor.Invoke(ctx, "command", args, capabilityAuthorityContext(t, "command", dir))
-	if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == isolation.CodeCapabilityRequestInvalid {
+	if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.SandboxCapabilityRequestInvalid {
 		t.Fatalf("command declares direct IP but was refused against its contract: %+v", reject)
 	}
 }
@@ -154,8 +155,8 @@ func TestNeverAskStandsDownSocketCardButKeepsValidationAndRecord(t *testing.T) {
 
 	entered["command"] = false
 	_, err = executor.Invoke(ctx, "command", request(filepath.Join(dir, "missing.sock")), capabilityAuthorityContext(t, "command", dir))
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != isolation.CodeSocketPathNotFound {
-		t.Fatalf("missing socket under never_ask = %v, want %s", err, isolation.CodeSocketPathNotFound)
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SandboxSocketPathNotFound {
+		t.Fatalf("missing socket under never_ask = %v, want %s", err, policycode.SandboxSocketPathNotFound)
 	}
 	if entered["command"] {
 		t.Fatal("invalid socket request reached dispatch under never_ask")

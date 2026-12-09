@@ -6,10 +6,6 @@ import (
 	"sort"
 )
 
-// CookieNotHeldCode rejects a reference to a cookie the jar does not carry to
-// this URL.
-const CookieNotHeldCode = "HTTP_REQUEST_COOKIE_NOT_HELD"
-
 // cookieReference lets a request echo a cookie it may not read, as a
 // double-submit CSRF token requires. The host places the value, so it reaches
 // the wire without entering the tool arguments or the transcript.
