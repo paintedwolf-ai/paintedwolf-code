@@ -118,13 +118,7 @@ func (s *Service) Resolve(
 	if err != nil {
 		return nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
 	}
-	var matched *laneBinding
-	for i := range bindings {
-		if bindings[i].descriptor.WorkspaceKey == workspaceKey {
-			matched = &bindings[i]
-			break
-		}
-	}
+	matched := bindingForKey(bindings, workspaceKey)
 	if matched == nil {
 		return nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
@@ -332,17 +326,53 @@ func (s *Service) runRestoreFlight(flightCtx context.Context, key string, f *res
 // ResolveForJob resolves a specific job's worker workspace if it is a
 // member of the session family. Used by navigation resolution.
 func (s *Service) ResolveForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (*Resolved, *wire.WorkerTask, error) {
+	key, task, err := s.jobWorkspaceKey(projectID, jobID)
+	if err != nil {
+		return nil, nil, err
+	}
+	resolved, err := s.Resolve(ctx, person, projectID, sessionID, key, "", IntentLive)
+	return resolved, task, err
+}
+
+// jobWorkspaceKey names the workspace key of jobID's worker record.
+func (s *Service) jobWorkspaceKey(projectID, jobID string) (string, *wire.WorkerTask, error) {
 	jobID = strings.TrimSpace(jobID)
 	if jobID == "" || s == nil || s.workers == nil {
-		return nil, nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
+		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
 	task, ok := s.workers.Get(jobID)
 	if !ok || task == nil {
-		return nil, nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
+		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
-	key := Key(projectID, task.WorkerRecordID, task.ID)
-	resolved, err := s.Resolve(ctx, person, projectID, sessionID, key, "", IntentLive)
-	return resolved, task, err
+	return Key(projectID, task.WorkerRecordID, task.ID), task, nil
+}
+
+// DescriptorForJob returns the worker workspace that holds jobID's writes in
+// the session family, from database facts only: no lease and no rebuild. A
+// job without its own workspace (shared scope or review) is FaultNotFound.
+func (s *Service) DescriptorForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (Descriptor, error) {
+	key, _, err := s.jobWorkspaceKey(projectID, jobID)
+	if err != nil {
+		return Descriptor{}, err
+	}
+	bindings, err := s.familyBindings(ctx, person, projectID, sessionID)
+	if err != nil {
+		return Descriptor{}, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
+	}
+	matched := bindingForKey(bindings, key)
+	if matched == nil {
+		return Descriptor{}, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
+	}
+	return matched.descriptor, nil
+}
+
+func bindingForKey(bindings []laneBinding, workspaceKey string) *laneBinding {
+	for i := range bindings {
+		if bindings[i].descriptor.WorkspaceKey == workspaceKey {
+			return &bindings[i]
+		}
+	}
+	return nil
 }
 
 func mapBranchLeaseError(err error) error {

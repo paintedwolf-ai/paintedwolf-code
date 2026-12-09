@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -93,7 +94,7 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	workertest.BindBranch(t, database, jobA, branchA)
 
 	// Shared-scope job: must be excluded.
-	_, err = q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
+	sharedJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		Prompt: "shared", Brief: "shared", ProjectID: p.ID, ParentSessionID: sess.ID, WorkspacePath: primary,
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeRead, Paths: []string{"."}},
 	})
@@ -135,6 +136,26 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	testutil.FailErr(t, "descriptors", err)
 	if len(descs) != 1 || descs[0].BindingJobID != jobA || descs[0].State != workerworkspace.StateReady {
 		t.Fatalf("descriptors = %+v, want only jobA ready", descs)
+	}
+
+	// Every job's own lookup agrees with the family listing: the listed
+	// descriptor for a job that has one, FaultNotFound for every other job.
+	owner := people.Person{ID: sess.OwnerPersonID}
+	for _, jobID := range []string{jobA, sharedJob, revJob, jobOther, uuid.NewString()} {
+		got, err := svc.DescriptorForJob(t.Context(), owner, p.ID, sess.ID, jobID)
+		var want *workerworkspace.Descriptor
+		for i := range descs {
+			if descs[i].BindingJobID == jobID {
+				want = &descs[i]
+			}
+		}
+		var fault *workerworkspace.Fault
+		switch {
+		case want != nil && (err != nil || got.WorkspaceKey != want.WorkspaceKey || got.Incarnation != want.Incarnation):
+			t.Fatalf("DescriptorForJob(%s) = %+v, %v; want %+v", jobID, got, err, *want)
+		case want == nil && (!errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound):
+			t.Fatalf("DescriptorForJob(%s) = %+v, %v; want FaultNotFound", jobID, got, err)
+		}
 	}
 
 	// Resolving otherSess's key under sess must return FaultNotFound.

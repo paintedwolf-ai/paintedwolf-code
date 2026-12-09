@@ -80,6 +80,7 @@ export interface SessionsClient {
   ): Promise<SessionListPage>;
   resolveMessageNavigation(sessionId: string, req: import("../types.ts").ResolveMessageNavigationRequest, signal?: AbortSignal): Promise<import("../types.ts").MessageNavigationResponse>;
   restoreWorkerWorkspace(sessionId: string, workspaceKey: string, signal?: AbortSignal): Promise<import("../types.ts").RestoreWorkerWorkspaceResponse>;
+  getWorkerJobWorkspace(sessionId: string, jobId: string, signal?: AbortSignal): Promise<import("../types.ts").WorkerWorkspaceDescriptor>;
   listSessionMessages(
     sessionId: string,
     opts?: {
@@ -232,6 +233,8 @@ export function createSessionsClient(j: JsonRequester, connection: BackendConnec
       j(`/v1/sessions/${sessionId}/navigation`, { ...jsonRequest("POST", req), signal }),
     restoreWorkerWorkspace: (sessionId, workspaceKey, signal) =>
       j(`/v1/sessions/${sessionId}/worker-workspaces/${encodeURIComponent(workspaceKey)}/restore`, { method: "POST", signal }),
+    getWorkerJobWorkspace: (sessionId, jobId, signal) =>
+      j(`/v1/sessions/${sessionId}/workers/${encodeURIComponent(jobId)}/workspace`, { signal }),
     listSessionMessages: (sessionId, opts) =>
       j(
         `/v1/sessions/${sessionId}/messages${formatQuery({

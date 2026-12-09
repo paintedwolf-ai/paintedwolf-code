@@ -95,7 +95,36 @@ func TestWorkerWorkspaceRestoreErrorPathsAndDTO(t *testing.T) {
 		assertSessionRefusal(t, rec, wire.ApiErrorCodeWorkerWorkspaceNotFound)
 	})
 
-	t.Run("writeRestoreError maps every fault and cancellation kind", func(t *testing.T) {
+	t.Run("job workspace lookup refuses before the service is asked", func(t *testing.T) {
+		jobReq := func(jobID string) *http.Request {
+			req := httptest.NewRequest(http.MethodGet, "/v1/sessions/s1/workers/"+jobID+"/workspace", nil)
+			route := chi.NewRouteContext()
+			route.URLParams.Add("id", "s1")
+			route.URLParams.Add("job_id", jobID)
+			return req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, route))
+		}
+		cases := []struct {
+			name     string
+			sessions stubRestoreSessions
+			jobID    string
+			want     wire.ApiErrorCode
+		}{
+			{"malformed job", stubRestoreSessions{}, "not-a-uuid", wire.ApiErrorCodeInvalidRequest},
+			{"missing session", stubRestoreSessions{err: store.ErrSessionNotFound}, validKey, wire.ApiErrorCodeSessionNotFound},
+			{"session store error", stubRestoreSessions{err: errors.New("db offline")}, validKey, wire.ApiErrorCodeInternalError},
+			{"no workspace service", stubRestoreSessions{sess: &wire.Session{ID: "s1", ProjectID: "p1"}}, validKey, wire.ApiErrorCodeWorkerWorkspaceNotFound},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				h := &WorkerWorkspaces{SessionStore: tc.sessions, responses: responses}
+				rec := httptest.NewRecorder()
+				h.HandleGetWorkerJobWorkspace(rec, jobReq(tc.jobID))
+				assertSessionRefusal(t, rec, tc.want)
+			})
+		}
+	})
+
+	t.Run("writeWorkspaceError maps every fault and cancellation kind", func(t *testing.T) {
 		h := &WorkerWorkspaces{responses: responses}
 		cases := []struct {
 			name string
@@ -114,7 +143,7 @@ func TestWorkerWorkspaceRestoreErrorPathsAndDTO(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				rec := httptest.NewRecorder()
-				h.writeRestoreError(rec, makeReq("s1", validKey), tc.err)
+				h.writeWorkspaceError(rec, makeReq("s1", validKey), tc.err)
 				assertSessionRefusal(t, rec, tc.want)
 			})
 		}

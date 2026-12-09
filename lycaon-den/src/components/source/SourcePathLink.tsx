@@ -105,6 +105,11 @@ export function SourcePathLink(props: SourcePathLinkProps) {
   const rootRefs = () => props.rootRefs ?? source()?.rootRefs;
   const jobId = () =>
     props.jobId === undefined ? source()?.jobId : props.jobId ?? undefined;
+  // The context names the workspace only for its own job.
+  const workerWorkspace = () => {
+    const id = jobId();
+    return id && source()?.jobId === id ? source()?.workerWorkspace : undefined;
+  };
   const scopedDestination = useChatDestinationScope();
   const chatDestination = () =>
     props.chatDestination === undefined ? scopedDestination() : props.chatDestination;
@@ -161,6 +166,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       line: props.line,
       endLine: props.endLine,
       jobId: jobId(),
+      ...workerWorkspace(),
       ...sessionScope(),
       ...(repoId ? { repoId } : {}),
       ...(worktreeId ? { worktreeId, selectCheckout: props.selectCheckout ?? true } : {}),

@@ -73,6 +73,8 @@ type Props = {
   /** Session's active root; bare paths in this transcript resolve against it. */
   activeRootId?: string;
   branchJobId?: string;
+  /** The host's workspace for `branchJobId`. */
+  branchWorkspace?: import("../../chat/worker/worker-job-workspace.ts").WorkerJobWorkspace;
   exploreContext?: CitationExploreContext;
   onExploreInSearch?: (query: string) => void;
   blueprint?: ChatBlueprintState;
@@ -523,6 +525,7 @@ export function SessionTranscript(props: Props) {
     projectId: props.projectId?.trim() ?? "",
     rootRefs: props.rootRefs,
     jobId: props.branchJobId,
+    workerWorkspace: props.branchWorkspace,
   }));
 
   return (

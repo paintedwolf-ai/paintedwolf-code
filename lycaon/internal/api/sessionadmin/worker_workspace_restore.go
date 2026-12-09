@@ -52,7 +52,7 @@ func (s *WorkerWorkspaces) HandleRestoreWorkerWorkspace(w http.ResponseWriter, r
 		workerworkspace.IntentRestore,
 	)
 	if err != nil {
-		s.writeRestoreError(w, r, err)
+		s.writeWorkspaceError(w, r, err)
 		return
 	}
 	defer resolved.Release()
@@ -75,7 +75,37 @@ func (s *WorkerWorkspaces) HandleRestoreWorkerWorkspace(w http.ResponseWriter, r
 	})
 }
 
-func (s *WorkerWorkspaces) writeRestoreError(w http.ResponseWriter, r *http.Request, err error) {
+// HandleGetWorkerJobWorkspace names the worker workspace that holds a job's
+// writes, so links that carry only the job can read and list that workspace.
+func (s *WorkerWorkspaces) HandleGetWorkerJobWorkspace(w http.ResponseWriter, r *http.Request) {
+	sessionID := strings.TrimSpace(chi.URLParam(r, "id"))
+	jobID := strings.TrimSpace(chi.URLParam(r, "job_id"))
+	if uuid.Validate(jobID) != nil {
+		s.responses.InvalidField(w, "job_id", "must be a UUID")
+		return
+	}
+	sess, err := s.SessionStore.Get(r.Context(), sessionID)
+	if err != nil {
+		if errors.Is(err, store.ErrSessionNotFound) {
+			s.responses.Fail(w, wire.ApiErrorCodeSessionNotFound, "chat not found")
+			return
+		}
+		s.responses.InternalError(w, r, err)
+		return
+	}
+	if s.Workspaces == nil {
+		s.responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceNotFound, "worker workspace not found")
+		return
+	}
+	desc, err := s.Workspaces.DescriptorForJob(r.Context(), requestscope.Caller(r), sess.ProjectID, sessionID, jobID)
+	if err != nil {
+		s.writeWorkspaceError(w, r, err)
+		return
+	}
+	httpio.WriteJSON(w, http.StatusOK, toWorkerWorkspaceDescriptorDTO(desc))
+}
+
+func (s *WorkerWorkspaces) writeWorkspaceError(w http.ResponseWriter, r *http.Request, err error) {
 	var fault *workerworkspace.Fault
 	if errors.As(err, &fault) {
 		switch fault.Kind {
