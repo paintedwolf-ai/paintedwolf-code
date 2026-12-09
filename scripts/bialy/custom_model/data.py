@@ -47,30 +47,16 @@ def check_quality(quality, capture, target):
 
 
 def check_row(row):
-    """Admit only an eligible training row or a validated preference pair."""
+    """Admit only an eligible, reviewed training row."""
     capture = row["request_capture"]
     check_capture(row, capture)
-    if row["schema"] == "pw-training-row/1":
-        check("training-row", row)
-        target = row["target"]
-        if row["response_sha256"] != digest(target):
-            raise ValueError("response binding mismatch")
-        check_quality(row["quality"], capture, target)
-    elif row["schema"] == "pw-custom-dpo/1":
-        validation = row["validation"]
-        if validation.get("schema") != "pw-training-validation/1" or validation["request_sha256"] != capture["sha256"]:
-            raise ValueError("request mismatch")
-        for key in ("host_revision", "epoch", "contract_sha256", "state_sha256", "catalog_sha256"):
-            if not capture.get(key) or validation.get(key) != capture[key]:
-                raise ValueError("validation identity mismatch")
-        target = row["chosen"]
-        check_quality(validation.get("quality", {}), capture, target)
-        if (validation.get("chosen_outcome") != "accepted" or validation.get("rejected_outcome") != "rejected"
-                or validation.get("preference") != "chosen" or row["chosen"] == row["rejected"]
-                or any(validation.get(k + "_sha256") != digest(row[k]) for k in ("chosen", "rejected"))):
-            raise ValueError("preference acceptance mismatch")
-    else:
+    if row["schema"] != "pw-training-row/1":
         raise ValueError("unknown training schema")
+    check("training-row", row)
+    target = row["target"]
+    if row["response_sha256"] != digest(target):
+        raise ValueError("response binding mismatch")
+    check_quality(row["quality"], capture, target)
     schemas = {}
     for tool in capture["tools"]:
         function = tool["function"]
