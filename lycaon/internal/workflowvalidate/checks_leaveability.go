@@ -14,12 +14,12 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func checkLeaveability(path string, m workflowdef.Manifest) []api.ComposeValidationError {
+func checkLeaveability(m workflowdef.Manifest) []api.ComposeValidationError {
 	var out []api.ComposeValidationError
 	surfaces, err := surface.CompileToolPlans(1)
 	if err != nil {
-		out = append(out, workflowdiag.InFile(path, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "surfaces",
-			map[string]any{"detail": err.Error()})))
+		out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "surfaces",
+			map[string]any{"detail": err.Error()}))
 		return out
 	}
 	topoStages := map[string]map[string]struct{}{}
@@ -27,8 +27,8 @@ func checkLeaveability(path string, m workflowdef.Manifest) []api.ComposeValidat
 	if tid := strings.TrimSpace(m.Topology); tid != "" {
 		stages, profile, err := loadTopologyDispatch(tid)
 		if err != nil {
-			out = append(out, workflowdiag.InFile(path, workflowdiag.EmitDefault(workflowdiag.MustCode("topology_missing"), "topology",
-				map[string]any{"topology": tid})))
+			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("topology_missing"), "topology",
+				map[string]any{"topology": tid}))
 		} else {
 			topoStages[tid] = stages
 			fanOutProfile = profile
@@ -42,12 +42,8 @@ func checkLeaveability(path string, m workflowdef.Manifest) []api.ComposeValidat
 		}
 		surfID := strings.TrimSpace(binding.CoordinatorSurface)
 		tools := surfaces[surfID].AddressableNames()
-		for _, d := range workflowvalidation.ValidateResolvedSurfaceTools(m, p, surfID, tools) {
-			out = append(out, workflowdiag.InFile(path, d))
-		}
-		for _, d := range workflowvalidation.ValidatePhaseSpawnRoster(m, p, surfID, fanOutProfile) {
-			out = append(out, workflowdiag.InFile(path, d))
-		}
+		out = append(out, workflowvalidation.ValidateResolvedSurfaceTools(m, p, surfID, tools)...)
+		out = append(out, workflowvalidation.ValidatePhaseSpawnRoster(m, p, surfID, fanOutProfile)...)
 
 		bind := strings.TrimSpace(p.BindTopologyStage)
 		if bind != "" {
@@ -55,13 +51,13 @@ func checkLeaveability(path string, m workflowdef.Manifest) []api.ComposeValidat
 			stages, ok := topoStages[tid]
 			if !ok {
 				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("topology_missing"),
-					fmt.Sprintf("%s: phases[%s].bind_topology_stage", path, p.ID),
+					fmt.Sprintf("phases[%s].bind_topology_stage", p.ID),
 					map[string]any{"topology": tid}))
 			} else if len(stages) > 0 {
 				// Pipeline bindings name a declared stage.
 				if _, ok := stages[bind]; !ok {
 					out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("topology_bind_unknown"),
-						fmt.Sprintf("%s: phases[%s].bind_topology_stage", path, p.ID),
+						fmt.Sprintf("phases[%s].bind_topology_stage", p.ID),
 						map[string]any{"phase": p.ID, "stage": bind, "topology": tid}))
 				}
 			}
@@ -69,7 +65,7 @@ func checkLeaveability(path string, m workflowdef.Manifest) []api.ComposeValidat
 		for _, g := range p.Gates {
 			if vocabulary.PropertiesOf(g).BindsTopologyStage && bind == "" {
 				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("topology_stage_complete_unbound"),
-					fmt.Sprintf("%s: phases[%s].gates", path, p.ID),
+					fmt.Sprintf("phases[%s].gates", p.ID),
 					map[string]any{"phase": p.ID}))
 			}
 		}
