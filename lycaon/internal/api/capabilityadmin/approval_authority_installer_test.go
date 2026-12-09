@@ -138,22 +138,40 @@ func TestTaskApprovalDoesNotReplaceLiveWriteAuthority(t *testing.T) {
 }
 
 func TestTaskApprovalRenewsExpiredListenAuthority(t *testing.T) {
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open store", err)
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	runtime := approvalstate.NewSandboxPortGrantRuntime()
+	runtime.SetPortGrantsSource(gate.PortGrants, approvalstate.PortDirectionListen)
 	past := time.Now().UTC().Add(-time.Minute)
-	runtime.GrantChat("chat-1", []uint16{8000}, "grant_a", "checkpoint-old", &past)
-	s := &Installation{Listen: runtime, authorityMu: &sync.Mutex{}}
-	grant := hitl.ApprovalGrant{ID: "grant_a"}
+	_, err = gate.ApplyGrant(hitl.ApprovalGrant{
+		ID: "grant_a", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
+		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)", LocalPort: &hitl.LocalPort{Port: 8000, Listen: true}},
+		Title:            hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000",
+		ExpiresAt:        &past,
+		OwnerOperationID: "checkpoint-old",
+	})
+	testutil.FailErr(t, "seed expired listen grant", err)
+	s := &Installation{Gate: gate, Listen: runtime, authorityMu: &sync.Mutex{}}
+	grant := hitl.ApprovalGrant{
+		ID: "grant_a", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat-1",
+		Predicate:  hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8000 (listen)", LocalPort: &hitl.LocalPort{Port: 8000, Listen: true}},
+		Title:      hitl.TitleAllowFor1Day, Coverage: "listening on local port 8000",
+		TTLSeconds: 60,
+	}
 	option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{{
-		Kind: hitl.AuthorityLocalListenChat, Grant: &grant,
-		ChatSessionID: "chat-1", ListenPorts: []uint16{8000}, TTLSeconds: 60,
+		Kind: hitl.AuthorityGenericGrant, Grant: &grant,
 	}}}
 
-	_, err := s.InstallApprovalOption(t.Context(), "checkpoint-new", option)
+	_, err = s.InstallApprovalOption(t.Context(), "checkpoint-new", option)
 	testutil.FailErr(t, "renew listen approval", err)
-	grants := runtime.ListChatGrants("chat-1")
-	if len(grants) != 1 || grants[0].SourceCheckpointID != "checkpoint-new" ||
+	grants := gate.ListGrants("chat-1")
+	if len(grants) != 1 || grants[0].OwnerOperationID != "checkpoint-new" ||
 		grants[0].ExpiresAt == nil || !grants[0].ExpiresAt.After(time.Now().UTC()) {
 		t.Fatalf("renewed authority = %+v", grants)
+	}
+	if ok, ports := runtime.SessionPorts("chat-1"); !ok || len(ports) != 1 || ports[0] != 8000 {
+		t.Fatalf("listen view after renew = (%v, %v)", ok, ports)
 	}
 }
 

@@ -51,11 +51,12 @@ func (r *canaryReview) RequestCheckpoint(_ context.Context, req hitl.CheckpointR
 			case hitl.AuthorityGenericGrant:
 				_, err := r.authority.ApplyGrant(*delta.Grant)
 				testutil.FailErr(r.t, "install reviewed grant", err)
-			case hitl.AuthorityLoopbackConnectChat:
-				r.ports = append(r.ports, delta.ConnectPorts...)
+				if delta.Grant.Predicate.Category == hitl.ApprovalGrantCategoryLocalPort && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Connect {
+					r.ports = append(r.ports, uint16(delta.Grant.Predicate.LocalPort.Port))
+				}
 			case hitl.AuthorityCurrentAction, hitl.AuthoritySocketPermit, hitl.AuthoritySocketChat,
 				hitl.AuthorityDirectIPPermit, hitl.AuthorityDirectIPChat, hitl.AuthorityWriteRootChat,
-				hitl.AuthorityReadPathChat, hitl.AuthorityLocalListenChat, hitl.AuthorityGrantedPath,
+				hitl.AuthorityReadPathChat, hitl.AuthorityLocalListenChat, hitl.AuthorityLoopbackConnectChat, hitl.AuthorityGrantedPath,
 				hitl.AuthorityAskQuiet, hitl.AuthorityTrustDestination, hitl.AuthorityControlPlanePermit:
 			}
 		}

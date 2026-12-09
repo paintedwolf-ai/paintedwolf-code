@@ -28,6 +28,7 @@ import type { ApprovalCardProps } from "./approval-card-types.ts";
 import { effectiveConsequence, useHighRisk } from "./approval-consequence.ts";
 import { useToolApprovalChoices } from "./tool-approval-choices.ts";
 import { approvalEvidenceRows } from "./approval-evidence.ts";
+import { formatLocalPortTarget } from "./local-port-format.ts";
 
 function approvalLocationRows(loc: {
   destination: string;
@@ -104,7 +105,11 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     };
   });
   const displayedTargets = createMemo(() => {
-    if (plan()?.subject.kind !== "action_set" || !location()?.secretNames.length) return targets();
+    const kind = plan()?.subject.kind;
+    if (kind === "local_port") {
+      return targets().map((target) => ({ ...target, label: formatLocalPortTarget(target) }));
+    }
+    if (kind !== "action_set" || !location()?.secretNames.length) return targets();
     return targets().filter((target) => target.kind !== "secret");
   });
   const showInChat = (toolCallId: string) => {

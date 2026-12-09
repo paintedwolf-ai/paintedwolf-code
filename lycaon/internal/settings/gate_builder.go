@@ -14,6 +14,9 @@ var (
 	_ hitl.PathGrantReader = (*DeferredGate)(nil)
 	_ hitl.PathGrantReader = (*RuleApprovalGate)(nil)
 	_ hitl.PathGrantReader = BypassApprovalGate{}
+	_ hitl.PortGrantReader = (*DeferredGate)(nil)
+	_ hitl.PortGrantReader = (*RuleApprovalGate)(nil)
+	_ hitl.PortGrantReader = BypassApprovalGate{}
 )
 
 // DeferredGate requires approval until Seal attaches the policy producers.
@@ -137,6 +140,19 @@ func (d *DeferredGate) PathGrants(session, project string) []pathgrant.Path {
 		return nil
 	}
 	return reader.PathGrants(session, project)
+}
+
+// PortGrants delegates to the sealed inner gate and returns nothing before the seal.
+func (d *DeferredGate) PortGrants(session, project string) []hitl.LocalPort {
+	inner := d.inner()
+	if inner == nil {
+		return nil
+	}
+	reader, ok := inner.(hitl.PortGrantReader)
+	if !ok {
+		return nil
+	}
+	return reader.PortGrants(session, project)
 }
 
 // An unsealed gate cannot confirm secret authority.

@@ -59,40 +59,6 @@ func (s *Installation) installChatApprovalDelta(ctx context.Context, checkpointI
 			return nil, nil
 		}
 		return func() { _, _ = s.DirectIP.RevokeByIDInstalledBy(delta.Grant.ID, checkpointID) }, nil
-	case hitl.AuthorityLocalListenChat:
-		if s.Listen == nil || delta.Grant == nil {
-			return nil, fmt.Errorf("local-listen approval authority is not configured")
-		}
-		if existing, root, exists := s.Listen.FindByID(delta.Grant.ID); exists {
-			if root != chatSessionID || approvalstate.PortGrantKey(existing.Ports) != approvalstate.PortGrantKey(delta.ListenPorts) {
-				return nil, fmt.Errorf("local-listen task authority id is already installed for other ports")
-			}
-			if existing.ExpiresAt == nil || existing.ExpiresAt.After(time.Now().UTC()) {
-				return nil, nil
-			}
-		}
-		if !s.Listen.GrantChat(chatSessionID, delta.ListenPorts, delta.Grant.ID, checkpointID, chatExpiry(delta.TTLSeconds)) {
-			return nil, nil
-		}
-		grantID := delta.Grant.ID
-		return func() { _, _ = s.Listen.RevokeByIDInstalledBy(grantID, checkpointID) }, nil
-	case hitl.AuthorityLoopbackConnectChat:
-		if s.Loopback == nil || delta.Grant == nil {
-			return nil, fmt.Errorf("loopback-connect approval authority is not configured")
-		}
-		if existing, root, exists := s.Loopback.FindByID(delta.Grant.ID); exists {
-			if root != chatSessionID || approvalstate.PortGrantKey(existing.Ports) != approvalstate.PortGrantKey(delta.ConnectPorts) {
-				return nil, fmt.Errorf("loopback-connect task authority id is already installed for other ports")
-			}
-			if existing.ExpiresAt == nil || existing.ExpiresAt.After(time.Now().UTC()) {
-				return nil, nil
-			}
-		}
-		if !s.Loopback.GrantChat(chatSessionID, delta.ConnectPorts, delta.Grant.ID, checkpointID, chatExpiry(delta.TTLSeconds)) {
-			return nil, nil
-		}
-		grantID := delta.Grant.ID
-		return func() { _, _ = s.Loopback.RevokeByIDInstalledBy(grantID, checkpointID) }, nil
 	default:
 		return nil, fmt.Errorf("unsupported task approval authority delta %q", delta.Kind)
 	}
