@@ -88,6 +88,9 @@ type Detector struct {
 	// matching given a set of words (keywords from the rules in the config)
 	prefilter ahocorasick.Trie
 
+	// prefilterIndex maps each keyword to its prefilter pattern number.
+	prefilterIndex map[string]int
+
 	// a list of known findings that should be ignored
 	baseline []report.Finding
 
@@ -120,6 +123,11 @@ func NewDetector(cfg config.Config) *Detector {
 // NewDetectorContext is the same as NewDetector but supports passing in a
 // context to use for timeouts
 func NewDetectorContext(ctx context.Context, cfg config.Config) *Detector {
+	keywords := maps.Keys(cfg.Keywords)
+	index := make(map[string]int, len(keywords))
+	for i, keyword := range keywords {
+		index[keyword] = i
+	}
 	return &Detector{
 		commitMap:      make(map[string]bool),
 		gitleaksIgnore: make(map[string]struct{}),
@@ -127,7 +135,8 @@ func NewDetectorContext(ctx context.Context, cfg config.Config) *Detector {
 		commitMutex:    &sync.Mutex{},
 		findings:       make([]report.Finding, 0),
 		Config:         cfg,
-		prefilter:      *ahocorasick.NewTrieBuilder().AddStrings(maps.Keys(cfg.Keywords)).Build(),
+		prefilter:      *ahocorasick.NewTrieBuilder().AddStrings(keywords).Build(),
+		prefilterIndex: index,
 		Sema:           semgroup.NewGroup(ctx, 40),
 	}
 }
@@ -323,25 +332,8 @@ ScanLoop:
 		case <-ctx.Done():
 			break ScanLoop
 		default:
-			// build keyword map for prefiltering rules
-			keywords := make(map[string]bool)
 			meter.Allocate(int64(len(currentRaw)) * 4)
-			normalizedRaw := FoldKeywordText(currentRaw)
-			if meter == nil {
-				matches := d.prefilter.MatchString(normalizedRaw)
-				for _, m := range matches {
-					keywords[normalizedRaw[m.Pos():int(m.Pos())+len(m.Match())]] = true
-				}
-			} else {
-				// Presence, not occurrence enumeration, is the prefilter policy.
-				for key := range d.Config.Keywords {
-					meter.Allocate(int64(len(key)) + 64)
-					meter.Work(int64(len(normalizedRaw)) + int64(len(key)))
-					if strings.Contains(normalizedRaw, key) {
-						keywords[key] = true
-					}
-				}
-			}
+			present := d.presentKeywords(FoldKeywordText(currentRaw), meter)
 
 			for _, rule := range d.Config.Rules {
 				select {
@@ -357,7 +349,7 @@ ScanLoop:
 
 					// check if keywords are in the fragment
 					for _, k := range rule.Keywords {
-						if _, ok := keywords[FoldKeywordText(k)]; ok {
+						if i, ok := d.prefilterIndex[FoldKeywordText(k)]; ok && present[i] {
 							findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
 							break
 						}
