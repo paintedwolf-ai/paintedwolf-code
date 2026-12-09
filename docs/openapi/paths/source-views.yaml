@@ -367,10 +367,7 @@ paths:
           name: "side"
           in: "query"
           schema:
-            type: "string"
-            enum:
-              - "before"
-              - "after"
+            $ref: "../components/schemas/source-comparison-line-side.generated.yaml#/components/schemas/SourceComparisonLineSide"
           description: "Required with line."
       responses:
         "200":

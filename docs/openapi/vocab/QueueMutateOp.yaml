@@ -1,0 +1,13 @@
+# QueueMutateOp — one mutation of a session's queued sends.
+name: QueueMutateOp
+go_const_prefix: QueueMutateOp
+values:
+  - id: reorder
+  - id: link
+  - id: unlink
+  - id: remove
+  - id: update
+  - id: hold
+  - id: fire_now
+  - id: send
+  - id: cancel_send

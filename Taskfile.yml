@@ -1164,19 +1164,29 @@ tasks:
       - go run ./cmd/codegen-approval-explanations --check
 
   codegen:vocabulary-catalog:
-    desc: Regenerate the committed workflow vocabulary catalog snapshot
+    desc: Regenerate the committed workflow vocabulary catalog snapshot and denied term table
     dir: '{{.GO_DIR}}'
     sources:
       - internal/vocabulary/**
       - cmd/codegen-vocabulary-catalog/**/*
+      - ../schemas/agent-public-retirements.json
     cmds:
-      - go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json
+      - >-
+        go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json
+        --denials ./internal/vocabulary/denied_terms.yaml
+        --retirements ../schemas/agent-public-retirements.json
+        --out-denials-go ./internal/vocabulary/denied_terms.generated.go
 
   codegen:vocabulary-catalog:check:
     desc: Fail if the workflow vocabulary catalog snapshot is stale
     dir: '{{.GO_DIR}}'
     cmds:
-      - go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json --check
+      - >-
+        go run ./cmd/codegen-vocabulary-catalog --out ../schemas/workflow_vocabulary.json
+        --denials ./internal/vocabulary/denied_terms.yaml
+        --retirements ../schemas/agent-public-retirements.json
+        --out-denials-go ./internal/vocabulary/denied_terms.generated.go
+        --check
 
   codegen:native-tool-contracts:
     desc: >-
@@ -1370,14 +1380,17 @@ tasks:
     sources:
       - cmd/codegen-contribution-facts/**/*
       - internal/contribution/vocabulary.go
+      - internal/contribution/shell_vocabulary.go
     generates:
       - ../lycaon-den/src/contributions/contribution-facts.generated.ts
       - ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+      - ../lycaon-den/shared/shell-vocabulary.generated.ts
     cmds:
       - >-
         go run ./cmd/codegen-contribution-facts
         --out-ts ../lycaon-den/src/contributions/contribution-facts.generated.ts
         --out-reserved-ts ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+        --out-shell-ts ../lycaon-den/shared/shell-vocabulary.generated.ts
 
   codegen:contribution-facts:check:
     desc: Fail if the contribution fact or reserved-chord codegen output is stale
@@ -1387,6 +1400,7 @@ tasks:
         go run ./cmd/codegen-contribution-facts
         --out-ts ../lycaon-den/src/contributions/contribution-facts.generated.ts
         --out-reserved-ts ../lycaon-den/src/shortcuts/reserved-chords.generated.ts
+        --out-shell-ts ../lycaon-den/shared/shell-vocabulary.generated.ts
         --check
 
   codegen:browser-driver:

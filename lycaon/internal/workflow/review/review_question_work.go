@@ -231,7 +231,7 @@ func questionBlocked(tasks []api.WorkerTask, phase, id string) bool {
 
 func questionCoverageFact(q reviewQuestionWork, tasks []api.WorkerTask, phase workflowdef.PhaseDef) reviewcoverage.Fact {
 	completed, active := questionAttempts(tasks, phase.ID, q.ID)
-	fact := reviewcoverage.Fact{ID: q.ID, Kind: "review_question", Subject: q.ClaimID, Question: q.MissingFact, Obligations: q.Obligations, InvestigationAttempts: completed, FollowupLimit: phase.ReviewLoop.FollowupAttempts, InvestigationActive: active, ReviewRequired: completed > 0 && !questionReviewed(tasks, phase.ID, q.ID, phase.ReviewLoop.RequiredAgents)}
+	fact := reviewcoverage.Fact{ID: q.ID, Kind: reviewcoverage.FactReviewQuestion, Subject: q.ClaimID, Question: q.MissingFact, Obligations: q.Obligations, InvestigationAttempts: completed, FollowupLimit: phase.ReviewLoop.FollowupAttempts, InvestigationActive: active, ReviewRequired: completed > 0 && !questionReviewed(tasks, phase.ID, q.ID, phase.ReviewLoop.RequiredAgents)}
 	for _, task := range tasks {
 		if task.WorkflowPhase == phase.ID && (task.WorkflowWorkID == q.ID || task.WorkflowWorkID == questionReviewWorkID(q.ID)) {
 			fact.Tasks = append(fact.Tasks, task.ID)

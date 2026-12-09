@@ -22,7 +22,7 @@ type Projection struct {
 	index    pagedview.RangeIndex[displaySpan]
 	spans    []displaySpan
 	pages    *pagedview.MemoryPages[displaySpan]
-	mode     string
+	mode     displayModeSpec
 	screens  *projectionScreens
 }
 
@@ -46,10 +46,9 @@ type ComparisonAnchor struct{ Row int }
 
 var ErrMode = errors.New("unknown comparison display mode")
 
-func (d *Document) Project(ctx context.Context, mode string, expanded []Fold, reserve func(int64) error) (*Projection, error) {
-	switch mode {
-	case "full", "changes", "split", "before", "after":
-	default:
+func (d *Document) Project(ctx context.Context, displayMode api.SourceComparisonDisplayMode, expanded []Fold, reserve func(int64) error) (*Projection, error) {
+	mode, ok := displayModes[displayMode]
+	if !ok {
 		return nil, ErrMode
 	}
 	d.prepare()
@@ -97,10 +96,9 @@ func (d *Document) Project(ctx context.Context, mode string, expanded []Fold, re
 // collapsed runs within Rows.
 type DisplayExtent struct{ Rows, Folds int }
 
-func (d *Document) DisplayExtent(ctx context.Context, mode string) (DisplayExtent, error) {
-	switch mode {
-	case "full", "changes", "split", "before", "after":
-	default:
+func (d *Document) DisplayExtent(ctx context.Context, displayMode api.SourceComparisonDisplayMode) (DisplayExtent, error) {
+	mode, ok := displayModes[displayMode]
+	if !ok {
 		return DisplayExtent{}, ErrMode
 	}
 	d.prepare()
@@ -117,7 +115,7 @@ func (d *Document) DisplayExtent(ctx context.Context, mode string) (DisplayExten
 }
 
 // walkDisplaySpans emits compact display runs without retaining a second plan.
-func (d *Document) walkDisplaySpans(ctx context.Context, mode string, folds []Fold, emit func(displaySpan)) error {
+func (d *Document) walkDisplaySpans(ctx context.Context, mode displayModeSpec, folds []Fold, emit func(displaySpan)) error {
 	foldIndex, foldEnd := 0, 0
 	var held displaySpan
 	for at, row := range d.rows {
@@ -130,10 +128,10 @@ func (d *Document) walkDisplaySpans(ctx context.Context, mode string, folds []Fo
 			foldEnd = max(foldEnd, folds[foldIndex].End)
 			foldIndex++
 		}
-		if mode == "before" && row.BeforeLine == 0 || mode == "after" && row.AfterLine == 0 || mode == "split" && row.Kind == "insert" && row.peer >= 0 {
+		if mode.hidden(row) {
 			continue
 		}
-		collapsed := (mode == "changes" || mode == "split") && !row.visible && at >= foldEnd
+		collapsed := mode.Folds && !row.visible && at >= foldEnd
 		if held.end > held.start && held.end == at && held.collapsed == collapsed {
 			held.end++
 			continue
@@ -171,7 +169,7 @@ func (p *Projection) Locate(ctx context.Context, sourceRow int) (int64, Comparis
 	if sourceRow < 0 || sourceRow >= len(p.document.rows) {
 		return 0, ComparisonAnchor{}, pagedview.ErrRange
 	}
-	if p.mode == "split" {
+	if p.mode.Paired {
 		sourceRow = p.document.DisplayRow(sourceRow)
 	}
 	if len(p.spans) == 0 {
@@ -215,7 +213,7 @@ func (p *Projection) Frame(ctx context.Context, offset int64, limit int) ([]Proj
 		span := item.Value
 		if span.collapsed {
 			row := p.document.row(span.start)
-			row.Kind, row.End, row.Text = "gap", span.end, ""
+			row.Kind, row.End, row.Text = api.SourceReaderRowKindGap, span.end, ""
 			rows = append(rows, ProjectedRow{Rank: rank, Source: row})
 			rank++
 			continue
@@ -225,7 +223,7 @@ func (p *Projection) Frame(ctx context.Context, offset int64, limit int) ([]Proj
 				return nil, 0, err
 			}
 			row := p.document.materialize(index, p.screens)
-			if peer := p.document.rows[index].peer; p.mode == "split" && peer >= 0 {
+			if peer := p.document.rows[index].peer; p.mode.Paired && peer >= 0 {
 				counterpart := p.document.materialize(peer, p.screens)
 				row.Peer = &counterpart
 			}

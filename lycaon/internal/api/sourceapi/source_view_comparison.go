@@ -59,24 +59,24 @@ func (s *ComparisonViews) prepareComparisonContent(ctx context.Context, view *so
 		}
 		held.mu.Lock()
 		current := held.comparisonData.current
-		if current != nil && source.Comparison == "before" {
+		if current != nil && source.Comparison == wire.SourceRetainedComparisonBefore {
 			current.retain()
 		}
 		held.mu.Unlock()
 		if current != nil {
 			if err := validateSourceTreeAddress(scoped, wire.SourceTreeAddress{RootID: current.stream.RootID, Path: current.stream.Path}); err != nil {
-				if source.Comparison == "before" {
+				if source.Comparison == wire.SourceRetainedComparisonBefore {
 					current.close()
 				}
 				return err
 			}
 			if !current.stream.Current() {
-				if source.Comparison == "before" {
+				if source.Comparison == wire.SourceRetainedComparisonBefore {
 					current.close()
 				}
 				return currentSourceChanged()
 			}
-			if source.Comparison != "before" {
+			if source.Comparison != wire.SourceRetainedComparisonBefore {
 				return rejectedSourceIntent("A current file snapshot has no historical comparison.")
 			}
 			s.installCurrentSource(view, current)
@@ -190,13 +190,13 @@ func (s *ComparisonViews) loadRetainedViewComparison(ctx context.Context, p *pro
 		chat = held.comparisonData.comparisonSource.Chat
 	}
 	held.mu.Unlock()
-	if source.Comparison == "current" {
+	if source.Comparison == wire.SourceRetainedComparisonCurrent {
 		before, err = s.Comparisons.readerCurrentSide(ctx, p, outsideaccess.Address{RootID: source.RootID, Path: source.Path, FileID: source.FileID})
 		if err != nil {
 			return wire.SourceComparison{}, err
 		}
 		attribution = nil
-	} else if source.Comparison != "before" {
+	} else if source.Comparison != wire.SourceRetainedComparisonBefore {
 		return wire.SourceComparison{}, &comparisonFailure{wire.ApiErrorCodeInvalidRequest, "Unknown comparison mode."}
 	}
 	view.mu.Lock()

@@ -116,15 +116,15 @@ func BuildCoverageFacts(manifest workflowdef.Manifest, vars map[string]any, task
 						subj += " · host check: " + guidance.HintCodeUILabel(lastTask.Result.HintCode)
 					}
 				}
-				facts.Obligations = append(facts.Obligations, reviewcoverage.Fact{Blocking: leg.Status != "complete" && leg.Status != "partial", ID: phase.ID + "/" + leg.ID, Kind: "planned_area", Subject: subj, Question: plan.Legs[i].Prompt, Scope: plan.Legs[i].Scope, Tasks: leg.Attempts, Evidence: legEvidence(leg.Attempts, taskByID)})
+				facts.Obligations = append(facts.Obligations, reviewcoverage.Fact{Blocking: leg.Status != "complete" && leg.Status != "partial", ID: phase.ID + "/" + leg.ID, Kind: reviewcoverage.FactPlannedArea, Subject: subj, Question: plan.Legs[i].Prompt, Scope: plan.Legs[i].Scope, Tasks: leg.Attempts, Evidence: legEvidence(leg.Attempts, taskByID)})
 			}
 		} else if workflowdef.PhaseHasGate(phase, "worker_cycle_ready") {
-			facts.Obligations = append(facts.Obligations, reviewcoverage.Fact{ID: phase.ID + "/plan", Kind: "planned_area", Subject: "The planned review is unavailable", Blocking: true})
+			facts.Obligations = append(facts.Obligations, reviewcoverage.Fact{ID: phase.ID + "/plan", Kind: reviewcoverage.FactPlannedArea, Subject: "The planned review is unavailable", Blocking: true})
 		}
 		if phase.ReviewLoop != nil && phase.ReviewLoop.FollowupAttempts > 0 {
 			questions, err := reviewQuestions(vars, phase.ID)
 			if err != nil {
-				facts.Gaps = append(facts.Gaps, reviewcoverage.Fact{ID: phase.ID + "/questions-unavailable", Kind: "review_state", Subject: err.Error(), Blocking: true})
+				facts.Gaps = append(facts.Gaps, reviewcoverage.Fact{ID: phase.ID + "/questions-unavailable", Kind: reviewcoverage.FactReviewState, Subject: err.Error(), Blocking: true})
 			}
 			for _, q := range questions {
 				facts.Gaps = append(facts.Gaps, questionCoverageFact(q, tasks, phase))
@@ -137,7 +137,7 @@ func BuildCoverageFacts(manifest workflowdef.Manifest, vars map[string]any, task
 					ids = append(ids, scan.ID)
 				}
 				slices.Sort(ids)
-				facts.Obligations = append(facts.Obligations, reviewcoverage.Fact{ID: phase.ID + "/scans", Kind: "scan_inventory", EvidenceRevision: scanReviewRevision(scans), Subject: "Assess the required scanner inventory", Scans: ids})
+				facts.Obligations = append(facts.Obligations, reviewcoverage.Fact{ID: phase.ID + "/scans", Kind: reviewcoverage.FactScanInventory, EvidenceRevision: scanReviewRevision(scans), Subject: "Assess the required scanner inventory", Scans: ids})
 				break
 			}
 		}
@@ -206,16 +206,16 @@ func scanCoverageFacts(scans []api.CodeScan) []reviewcoverage.Fact {
 		if path == "" {
 			subject, paths = "Changed source with unknown affected paths", nil
 		}
-		gaps = append(gaps, coverageGap("source_changed", subject, paths, ids, ids))
+		gaps = append(gaps, coverageGap(reviewcoverage.FactSourceChanged, subject, paths, ids, ids))
 	}
 	for _, s := range scan.UnrecoveredScans(scans) {
-		fact := coverageGap("scan_failed", s.ScannerID, s.TargetPaths, []string{s.ID}, s.Status)
+		fact := coverageGap(reviewcoverage.FactScanFailed, s.ScannerID, s.TargetPaths, []string{s.ID}, s.Status)
 		fact.Blocking = true
 		gaps = append(gaps, fact)
 	}
 	for _, s := range scans {
 		if s.SourceCaptureQuality == "observed" || s.CoverageStatus == api.ScanCoverageBounded || (s.CoverageStatus == api.ScanCoveragePartial && len(s.Warnings) == 0) {
-			gaps = append(gaps, coverageGap("source_scope", s.ScannerID, nil, []string{s.ID}, struct{ Quality, Admission, Coverage string }{s.SourceCaptureQuality, s.SourceAdmissionMode, string(s.CoverageStatus)}))
+			gaps = append(gaps, coverageGap(reviewcoverage.FactSourceScope, s.ScannerID, nil, []string{s.ID}, struct{ Quality, Admission, Coverage string }{s.SourceCaptureQuality, s.SourceAdmissionMode, string(s.CoverageStatus)}))
 		}
 		byKind := map[string][]api.ScanWarning{}
 		for _, w := range s.Warnings {
@@ -249,7 +249,7 @@ func workerCoverageFacts(tasks []api.WorkerTask) []reviewcoverage.Fact {
 	for _, task := range tasks {
 		if task.Result != nil && task.Result.CompletionReport != nil {
 			for _, gap := range task.Result.CompletionReport.CoverageGaps {
-				gaps = append(gaps, reviewcoverage.Fact{ID: "worker/" + task.ID + "/" + gap.ID, Kind: "worker_scope", Subject: gap.Subject, Paths: gap.Paths, Question: gap.Reason, Tasks: []string{task.ID}, Phase: task.WorkflowPhase})
+				gaps = append(gaps, reviewcoverage.Fact{ID: "worker/" + task.ID + "/" + gap.ID, Kind: reviewcoverage.FactWorkerScope, Subject: gap.Subject, Paths: gap.Paths, Question: gap.Reason, Tasks: []string{task.ID}, Phase: task.WorkflowPhase})
 			}
 		}
 		if task.WorkflowWorkID != "" {
@@ -258,7 +258,7 @@ func workerCoverageFacts(tasks []api.WorkerTask) []reviewcoverage.Fact {
 		if api.WorkerTaskLegStatus(task) == "complete" {
 			continue
 		}
-		fact := coverageGap("supporting_work", task.AgentType, nil, nil, task)
+		fact := coverageGap(reviewcoverage.FactSupportingWork, task.AgentType, nil, nil, task)
 		fact.Tasks = []string{task.ID}
 		fact.Phase = task.WorkflowPhase
 		gaps = append(gaps, fact)

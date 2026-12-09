@@ -1,7 +1,7 @@
 import { createRoot, createSignal, flush, onCleanup } from "solid-js";
 import { expect, it, vi } from "vitest";
-import type { ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { createContextReorder } from "./context-reorder.ts";
+import type { ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type DragEvent = {
   canceled?: boolean;

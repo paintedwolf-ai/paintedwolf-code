@@ -1,15 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import {
-  CONTEXT_NAV_CATALOG,
-  type ContextNavItemId,
-} from "../../../shared/app-state-types.ts";
 import { SECURITY_SCANNERS_SECTION_LABEL } from "../../settings/settings-nav-model.ts";
 import {
   STAGE_REGISTRY,
   availabilityFromProject,
   stageLabelFor,
 } from "./stage-registry.tsx";
+import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 describe("stage registry", () => {
   it("is the sole label / navTestId / feature SSOT for every ContextNavItemId", () => {

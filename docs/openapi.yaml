@@ -15396,10 +15396,7 @@ paths:
         - name: side
           in: query
           schema:
-            type: string
-            enum:
-              - before
-              - after
+            $ref: '#/components/schemas/SourceComparisonLineSide'
           description: Required with line.
       responses:
         '200':
@@ -25201,17 +25198,7 @@ components:
           $ref: '#/components/schemas/SessionMode'
           description: Upgrade the session to Agent when sending queued prompts.
         op:
-          type: string
-          enum:
-            - reorder
-            - link
-            - unlink
-            - remove
-            - update
-            - hold
-            - fire_now
-            - send
-            - cancel_send
+          $ref: '#/components/schemas/QueueMutateOp'
         expected_revision:
           x-go-type: uint64
           type: integer
@@ -35920,6 +35907,18 @@ components:
         count:
           type: integer
           minimum: 0
+    QueueMutateOp:
+      type: string
+      enum:
+        - reorder
+        - link
+        - unlink
+        - remove
+        - update
+        - hold
+        - fire_now
+        - send
+        - cancel_send
     CheckpointListResponse:
       x-go-generate: true
       type: object
@@ -46128,6 +46127,11 @@ components:
             - 'null'
           description: Null means the file is absent; an empty string is a present empty file.
           maxLength: 4194304
+    SourceRetainedComparison:
+      type: string
+      enum:
+        - before
+        - current
     RetainedComparisonSource:
       x-go-generate: true
       type: object
@@ -46145,10 +46149,7 @@ components:
           type: string
           format: uuid
         comparison:
-          type: string
-          enum:
-            - before
-            - current
+          $ref: '#/components/schemas/SourceRetainedComparison'
         file_id:
           type: string
           format: uuid
@@ -46194,6 +46195,14 @@ components:
           chat: '#/components/schemas/ChatComparisonSource'
           text: '#/components/schemas/TextComparisonSource'
           retained: '#/components/schemas/RetainedComparisonSource'
+    SourceComparisonDisplayMode:
+      type: string
+      enum:
+        - changes
+        - split
+        - full
+        - before
+        - after
     SourceComparisonFold:
       x-go-generate: true
       type: object
@@ -46216,13 +46225,7 @@ components:
         - mode
       properties:
         mode:
-          type: string
-          enum:
-            - changes
-            - split
-            - full
-            - before
-            - after
+          $ref: '#/components/schemas/SourceComparisonDisplayMode'
         expanded:
           type: array
           items:
@@ -46959,6 +46962,13 @@ components:
         row:
           type: integer
           minimum: 0
+    SourceReaderRowKind:
+      type: string
+      enum:
+        - equal
+        - insert
+        - delete
+        - gap
     SourceReaderRow:
       x-go-generate: true
       type: object
@@ -46979,12 +46989,7 @@ components:
           type: integer
           minimum: 0
         kind:
-          type: string
-          enum:
-            - equal
-            - insert
-            - delete
-            - gap
+          $ref: '#/components/schemas/SourceReaderRowKind'
         text:
           type: string
         peer:
@@ -47111,6 +47116,11 @@ components:
         mapping:
           tree: '#/components/schemas/SourceTreeFrame'
           comparison: '#/components/schemas/SourceComparisonFrame'
+    SourceComparisonLineSide:
+      type: string
+      enum:
+        - before
+        - after
     SourceTreeLocation:
       x-go-generate: true
       type: object

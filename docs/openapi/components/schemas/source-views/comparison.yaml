@@ -22,13 +22,7 @@ components:
         - "mode"
       properties:
         mode:
-          type: "string"
-          enum:
-            - "changes"
-            - "split"
-            - "full"
-            - "before"
-            - "after"
+          $ref: "../source-comparison-display-mode.generated.yaml#/components/schemas/SourceComparisonDisplayMode"
         expanded:
           type: "array"
           items:
@@ -330,10 +324,7 @@ components:
           type: "string"
           format: "uuid"
         comparison:
-          type: "string"
-          enum:
-            - "before"
-            - "current"
+          $ref: "../source-retained-comparison.generated.yaml#/components/schemas/SourceRetainedComparison"
         file_id:
           type: "string"
           format: "uuid"

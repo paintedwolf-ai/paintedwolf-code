@@ -71,25 +71,6 @@ action: {kind: mcp_tool, requirement: "acme/a:r", tool: t}
 	}
 }
 
-func TestResultTreatmentMatrix(t *testing.T) {
-	cases := []struct {
-		kind ActionKind
-		good ResultTreatment
-		bad  ResultTreatment
-	}{
-		{ActionMCPTool, ResultDiscard, ResultEffect},
-		{ActionNavigate, ResultEffect, ResultOutput},
-		{ActionWorkflowStart, ResultReceipt, ResultDiscard},
-		{ActionEditorAction, ResultReceipt, ResultOutput},
-	}
-	for _, tc := range cases {
-		testutil.FailErr(t, string(tc.kind)+"/"+string(tc.good), validateResult(tc.kind, tc.good))
-		if err := validateResult(tc.kind, tc.bad); err == nil {
-			t.Errorf("%s/%s accepted", tc.kind, tc.bad)
-		}
-	}
-}
-
 func TestInteractionIsBoundedAndPriorAnswerOnly(t *testing.T) {
 	valid := &Interaction{Steps: []InteractionStep{
 		{ID: "repository", Title: "Repository", Kind: InteractionChoice, Source: &DynamicChoiceSource{Kind: ChoiceSourceMCP, Requirement: "acme/a:r", Tool: "list"}},

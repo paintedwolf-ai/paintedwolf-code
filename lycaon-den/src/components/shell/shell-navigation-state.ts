@@ -1,13 +1,13 @@
 import { DEFAULT_HOME_SECTION, type HomeSection } from "../../home/home-model.ts";
 import { createEffect, createSignal, createStore, onCleanup } from "solid-js";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { focusWithoutScroll } from "../../platform/interaction/focus.ts";
-import { DEFAULT_PROJECT_CONTEXT_SECTION, DEFAULT_SETTINGS_SECTION, type AdvancedSettingsTab, type GeneralSettingsTab, type ProjectContextSection, type SettingsSection } from "../../settings/settings-nav-model.ts";
+import { DEFAULT_PROJECT_CONTEXT_SECTION, DEFAULT_SETTINGS_SECTION, type AdvancedSettingsTab, type GeneralSettingsTab, type ProjectContextSection } from "../../settings/settings-nav-model.ts";
 import { navDockTray, type NavDockTray } from "../../shell/nav-dock-tray.ts";
 import { routedReturnFor, type RoutedReturn } from "../../shell/routed-return.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import { createPresentationIntent } from "../../ui/presentation.ts";
 import { isPresented } from "../../ui/presented.ts";
+import type { ContextNavItemId, SettingsSection } from "../../../shared/shell-vocabulary.generated.ts";
 
 // Full-stage navigation has one foreground value.
 export type ShellNav =
