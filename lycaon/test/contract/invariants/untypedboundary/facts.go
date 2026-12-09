@@ -2,6 +2,7 @@ package untypedboundary
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -215,8 +216,12 @@ func (c *factCheck) variable(site funcSite, obj types.Object) {
 		switch s := n.(type) {
 		case *ast.AssignStmt:
 			for i, lhs := range s.Lhs {
-				if index, ok := lhs.(*ast.IndexExpr); ok && paramObject(site.pkg, index.X) == obj && i < len(s.Rhs) {
-					c.value(site, s.Rhs[i])
+				if index, ok := lhs.(*ast.IndexExpr); ok && paramObject(site.pkg, index.X) == obj {
+					if len(s.Lhs) == len(s.Rhs) {
+						c.value(site, s.Rhs[i])
+					} else if tuple, ok := site.pkg.Info.TypeOf(s.Rhs[0]).(*types.Tuple); ok {
+						c.typed(lhs.Pos(), tuple.At(i).Type())
+					}
 					continue
 				}
 				id, ok := lhs.(*ast.Ident)
@@ -258,8 +263,11 @@ func (c *factCheck) value(site funcSite, expr ast.Expr) {
 		c.literal(site, lit)
 		return
 	}
-	tv := site.pkg.Info.Types[expr]
-	t := tv.Type
+	c.typed(expr.Pos(), site.pkg.Info.Types[expr].Type)
+}
+
+// typed checks one fact value's type.
+func (c *factCheck) typed(pos token.Pos, t types.Type) {
 	if t == nil || types.IsInterface(t) || isNil(t) {
 		return
 	}
@@ -271,5 +279,5 @@ func (c *factCheck) value(site funcSite, expr ast.Expr) {
 			return
 		}
 	}
-	c.r.ReportAt(expr.Pos(), "fact value of type %s is not a type the rule evaluator reads; convert it (for example with String()) where the fact is written", t)
+	c.r.ReportAt(pos, "fact value of type %s is not a type the rule evaluator reads; convert it (for example with String()) where the fact is written", t)
 }
