@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func mustParseURL(t *testing.T, raw string) *url.URL {
@@ -54,7 +55,7 @@ func TestWebSearchDestinationBindsResolvedProviderSet(t *testing.T) {
 	}
 
 	withDirect := base
-	withDirect.EnabledProviders = []string{directWireProviderID}
+	withDirect.EnabledProviders = []string{string(api.WebSearchProviderDirect)}
 	expandDirectBundledResults(&withDirect, cat)
 	fanout := webSearchDestination(withDirect, reg)
 	if fanout.id == none.id {
