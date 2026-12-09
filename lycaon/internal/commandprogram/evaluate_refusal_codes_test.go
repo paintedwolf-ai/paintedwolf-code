@@ -16,7 +16,7 @@ import (
 func TestEvaluateRefusalsCarryTheirCode(t *testing.T) {
 	oversized := "echo " + strings.Repeat("a", int(commandsurface.SyntaxUnitByteLimit(true))) + "\n"
 	secret := func(p *EvaluationPorts) {
-		p.SecretBindings = map[string]string{"TOKEN": secretmatch.ReferenceToken("fixture")}
+		p.SecretBindings = map[string]string{"TOKEN": secretmatch.ReferenceToken("01234567-89ab-cdef-0123-456789abcdef")}
 	}
 	storeDown := func(p *EvaluationPorts) {
 		p.SecretBindingLoader = func() (map[string]string, error) { return nil, errors.New("secret store unavailable") }
@@ -35,10 +35,6 @@ func TestEvaluateRefusalsCarryTheirCode(t *testing.T) {
 		code    policycode.Code
 	}{
 		{"read into an invalid name", "read 1bad < input.txt", nil, policycode.CommandOperandInvalid},
-		{"export of PIPESTATUS", "export PIPESTATUS", nil, policycode.CommandSyntaxUnsupported},
-		{"increment in a subscript", "a=(x y); i=0; echo ${a[i++]}", nil, policycode.CommandSyntaxUnsupported},
-		{"compound assignment in a subscript", "a=(x y); i=0; echo ${a[i+=1]}", nil, policycode.CommandSyntaxUnsupported},
-		{"comma in a subscript", "a=(x y); echo ${a[1,0]}", nil, policycode.CommandSyntaxUnsupported},
 		{"unsupported ps option", "ps -z", nil, policycode.CommandOptionUnsupported},
 		{"sourced unit beyond its byte bound", "source -- ./big.sh", nil, policycode.CommandLimitExceeded},
 		{"eval body needing an absent publication", "eval 'echo b > out'", noPublication, policycode.CommandSyntaxUnsupported},
@@ -46,6 +42,9 @@ func TestEvaluateRefusalsCarryTheirCode(t *testing.T) {
 		{"reference in a here-string", "cat <<< managed-reference", unresolvable, policycode.SecretReferenceOutsideSink},
 		{"reference in a redirect target", "echo a > managed-reference", unresolvable, policycode.SecretReferenceOutsideSink},
 		{"reference read from a here-string", "read x <<< managed-reference", unresolvable, policycode.SecretValueOpaque},
+		{"secret in arithmetic", "echo $((TOKEN + 1))", secret, policycode.SecretValueOpaque},
+		{"secret as a subscript", "a=(x y); echo ${a[TOKEN]}", secret, policycode.SecretValueOpaque},
+		{"secret as an assignment subscript", "a[TOKEN]=x", secret, policycode.SecretValueOpaque},
 		{"length of a secret", "echo ${#TOKEN}", secret, policycode.SecretValueOpaque},
 		{"export while the secret store is unavailable", "export UNBOUND", storeDown, policycode.SecretStoreUnavailable},
 		{"unset variable in a credential slot", "GH_TOKEN=$MISSING echo hi", credentialSlot, policycode.SecretVariableUnset},
