@@ -10,9 +10,9 @@ import (
 
 func TestSyncReaderFactsGeneratesAndChecksStockCatalog(t *testing.T) {
 	t.Parallel()
-	moduleRoot, _, err := resolvePaths(filepath.Clean(filepath.Join("..", "..")))
+	moduleRoot, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
-		t.Fatalf("resolvePaths: %v", err)
+		t.Fatal(err)
 	}
 	committedPath := filepath.Join(moduleRoot, "internal", "prompts", "reader_facts.generated.go")
 	if err := syncReaderFacts(moduleRoot, committedPath, true); err != nil {

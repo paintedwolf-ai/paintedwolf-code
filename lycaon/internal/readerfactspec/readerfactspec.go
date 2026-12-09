@@ -1,6 +1,6 @@
 // Package readerfactspec holds the shapes of the bundled reader-fact and
 // reader-free template catalogs (platform/host/reader-facts.yaml and
-// platform/host/reader-free-templates.yaml). codegen-guidance-registry reads
+// platform/host/reader-free-templates.yaml). codegen-reader-facts reads
 // the catalogs with these shapes and generates the prompts package tables.
 package readerfactspec
 

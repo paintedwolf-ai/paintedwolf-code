@@ -1098,12 +1098,14 @@ tasks:
       - internal/prompts/reader_facts.generated.go
       - internal/prompts/reader_free_templates.generated.go
     cmds:
+      - go run ./cmd/codegen-reader-facts --root .
       - go run ./cmd/codegen-guidance-registry --root .
 
   codegen:guidance-registry:check:
-    desc: Fail if guidance_registry.json is stale vs stock pack policy/
+    desc: Fail if guidance_registry.json or the generated reader-fact tables are stale
     dir: '{{.GO_DIR}}'
     cmds:
+      - go run ./cmd/codegen-reader-facts --root . --check
       - go run ./cmd/codegen-guidance-registry --root . --check
 
   oar:vendor:
