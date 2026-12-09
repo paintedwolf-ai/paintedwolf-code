@@ -2,7 +2,7 @@
 
 How a condition becomes an in-app notice: four tiers by how much the user can still do, one tier per condition, and where a notice renders once its tier is decided.
 
-**See also:** [Den](den.md#notifications) · [First run](first-run.md) · [Host contract](host-contract.md) · [Accessibility](accessibility.md)
+**See also:** [Den](den.md#notifications) · [First run](providers.md#first-run) · [Host contract](host-contract.md) · [Accessibility](accessibility.md)
 
 **Machine truth:** host notice copy, actions, and delivery surfaces in [`platform/host/user-notices/`](../lycaon/config/packs/painted-wolf/platform/host/user-notices) · client-decided notices in [`platform/host/client-notices/`](../lycaon/config/packs/painted-wolf/platform/host/client-notices), generated into [`client-notices.generated.ts`](../lycaon-den/src/notices/client-notices.generated.ts) by `./task codegen:client-notices` · routing in [`notices/`](../lycaon-den/src/notices) · stop selection in [`critical-stop-model.ts`](../lycaon-den/src/notices/critical-stop-model.ts) · the tier partition in `lycaon-den/src/notices/notification-tier-invariants.test.ts`
 
