@@ -227,6 +227,48 @@ const (
 	ToolWrite                       = "write"
 )
 
+// Contract owners and control families declared in the catalog.
+const (
+	OwnerBlueprints       = "blueprints"
+	OwnerBoard            = "board"
+	OwnerBrowser          = "browser"
+	OwnerCheckpoints      = "checkpoints"
+	OwnerFilesystem       = "filesystem"
+	OwnerFindings         = "findings"
+	OwnerGit              = "git"
+	OwnerHandoff          = "handoff"
+	OwnerHeldCalls        = "held_calls"
+	OwnerLoopWake         = "loop_wake"
+	OwnerOutboundHttp     = "outbound_http"
+	OwnerProcesses        = "processes"
+	OwnerProgress         = "progress"
+	OwnerScans            = "scans"
+	OwnerSecrets          = "secrets"
+	OwnerSessions         = "sessions"
+	OwnerSkills           = "skills"
+	OwnerSourceLedger     = "source_ledger"
+	OwnerSummarization    = "summarization"
+	OwnerSurvey           = "survey"
+	OwnerTerminals        = "terminals"
+	OwnerToolSurface      = "tool_surface"
+	OwnerVisual           = "visual"
+	OwnerWatches          = "watches"
+	OwnerWebResearch      = "web_research"
+	OwnerWorkerDecisions  = "worker_decisions"
+	OwnerWorkerMerge      = "worker_merge"
+	OwnerWorkers          = "workers"
+	OwnerWorkflowState    = "workflow_state"
+	OwnerWorkflowVerdicts = "workflow_verdicts"
+	OwnerWorkflows        = "workflows"
+	FamilyCommandJob      = "command_job"
+	FamilyHeldCall        = "held_call"
+	FamilyPage            = "page"
+	FamilyProcesses       = "processes"
+	FamilyTerminal        = "terminal"
+	FamilyWatch           = "watch"
+	FamilyWebResearch     = "web_research"
+)
+
 // Tool classes declared under tool_classes.
 const (
 	ClassDefersPhaseExit Class = 1 << iota
@@ -238,7 +280,6 @@ const (
 	ClassPartialFileChange
 	ClassPollsWork
 	ClassProgramExecution
-	ClassProjectFile
 	ClassPythonExecution
 	ClassResumesWorker
 	ClassScanDrilldown
@@ -251,63 +292,36 @@ var compiledClasses = map[string]Class{
 	"answer_decision":     ClassResumesWorker | ClassWorkerLifecycle,
 	"ask_user":            ClassDefersPhaseExit,
 	"capture_page":        ClassPageView,
-	"chmod":               ClassProjectFile,
-	"chown":               ClassProjectFile,
-	"code_rewrite":        ClassPartialFileChange | ClassProjectFile,
-	"command":             ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution | ClassProjectFile,
+	"code_rewrite":        ClassPartialFileChange,
+	"command":             ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
 	"command_output":      ClassExecutionReceipt | ClassPollsWork,
-	"copy":                ClassProjectFile,
-	"delete":              ClassProjectFile,
-	"diff":                ClassInlineSurvey | ClassProjectFile,
-	"edit":                ClassPartialFileChange | ClassProjectFile,
-	"extract_archive":     ClassProjectFile,
-	"find":                ClassInlineSurvey | ClassProjectFile,
-	"git_blame":           ClassInlineSurvey,
-	"git_branches":        ClassInlineSurvey,
-	"git_compare":         ClassInlineSurvey,
-	"git_diff":            ClassInlineSurvey,
-	"git_log":             ClassInlineSurvey,
-	"git_ref":             ClassInlineSurvey,
-	"git_show":            ClassInlineSurvey,
-	"git_stash_list":      ClassInlineSurvey,
-	"git_status":          ClassInlineSurvey,
-	"grep":                ClassInlineSurvey | ClassProjectFile,
+	"edit":                ClassPartialFileChange,
 	"held_result":         ClassPollsWork,
 	"instruct_worker":     ClassDelegation | ClassStartsWorkerRound,
-	"jq":                  ClassInlineSurvey | ClassProjectFile,
-	"jq_edit":             ClassPartialFileChange | ClassProjectFile,
-	"list_dir":            ClassInlineSurvey | ClassProjectFile,
-	"mkdir":               ClassProjectFile,
-	"move":                ClassProjectFile,
+	"jq_edit":             ClassPartialFileChange,
 	"pack_board":          ClassInlineSurvey | ClassWorkerLifecycle,
 	"page_open":           ClassPageView,
 	"plan_from_blueprint": ClassDelegation,
 	"preview_overlay":     ClassWorkerLifecycle,
 	"promote_overlay":     ClassWorkerLifecycle,
 	"python":              ClassPythonExecution,
-	"read":                ClassInlineSurvey | ClassProjectFile,
 	"reject_overlay":      ClassWorkerLifecycle,
-	"replace_lines":       ClassPartialFileChange | ClassProjectFile,
-	"restore_version":     ClassProjectFile,
+	"replace_lines":       ClassPartialFileChange,
 	"scan_list":           ClassScanDrilldown,
 	"scan_query":          ClassScanDrilldown,
 	"scan_summary":        ClassScanDrilldown,
 	"shelve_overlay":      ClassWorkerLifecycle,
-	"source_history":      ClassProjectFile,
-	"stat":                ClassInlineSurvey | ClassProjectFile,
 	"submit_verdict":      ClassDefersPhaseExit,
-	"survey_repo":         ClassProjectFile,
 	"task":                ClassStartsWorkerRound | ClassTaskDispatch,
 	"terminal_open":       ClassExecutionReceipt | ClassHeldTerminalView,
 	"terminal_read":       ClassExecutionReceipt | ClassPollsWork,
 	"terminal_snapshot":   ClassHeldTerminalView | ClassPollsWork,
 	"verify":              ClassExecutionReceipt | ClassProgramExecution,
 	"wait":                ClassPollsWork | ClassWorkerLifecycle,
-	"wc":                  ClassInlineSurvey | ClassProjectFile,
 	"worker_history":      ClassWorkerLifecycle,
 	"workflow_advance":    ClassDefersPhaseExit,
 	"workflow_transition": ClassDefersPhaseExit,
-	"write":               ClassProjectFile,
+	"delegate_dispatch":   ClassStartsWorkerRound, // retired
 }
 
 var compiledClassMembers = map[Class][]string{
@@ -315,12 +329,11 @@ var compiledClassMembers = map[Class][]string{
 	ClassDelegation:        {"plan_from_blueprint", "instruct_worker"},
 	ClassExecutionReceipt:  {"command", "verify", "terminal_open", "command_output", "terminal_read"},
 	ClassHeldTerminalView:  {"terminal_open", "terminal_snapshot"},
-	ClassInlineSurvey:      {"command", "pack_board", "diff", "find", "git_blame", "git_branches", "git_compare", "git_diff", "git_log", "git_ref", "git_show", "git_stash_list", "git_status", "grep", "jq", "list_dir", "read", "stat", "wc"},
+	ClassInlineSurvey:      {"command", "pack_board"},
 	ClassPageView:          {"capture_page", "page_open"},
 	ClassPartialFileChange: {"edit", "replace_lines", "jq_edit", "code_rewrite"},
 	ClassPollsWork:         {"command_output", "terminal_read", "terminal_snapshot", "held_result", "wait"},
 	ClassProgramExecution:  {"command", "verify"},
-	ClassProjectFile:       {"command", "chmod", "chown", "code_rewrite", "copy", "delete", "diff", "edit", "extract_archive", "find", "grep", "jq", "jq_edit", "list_dir", "mkdir", "move", "read", "replace_lines", "restore_version", "source_history", "stat", "survey_repo", "wc", "write"},
 	ClassPythonExecution:   {"python"},
 	ClassResumesWorker:     {"answer_decision"},
 	ClassScanDrilldown:     {"scan_list", "scan_summary", "scan_query"},
