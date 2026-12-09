@@ -627,8 +627,10 @@ type ApprovalGrant struct {
 	ProjectID string `json:"project_id,omitempty"`
 	// A folder the lease was granted from, for display only. Absent for a project with no folders attached.
 	ProjectDir string `json:"project_dir,omitempty"`
-	// True when the granted target no longer exists on this host — a write_root whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked.
+	// True when the granted target no longer exists on this host — a path grant whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked.
 	Unavailable bool `json:"unavailable,omitempty"`
+	// Canonical path predicate for category path grants.
+	Path *ApprovalGrantPath `json:"path,omitempty"`
 	// Number of exact actions an action_set lease covers. Exact action identities are host-only opaque digests and never cross the wire.
 	ActionCount int `json:"action_count,omitempty"`
 	// Host resource ids for host_resource leases. Coverage composes per id.
@@ -652,6 +654,15 @@ type ApprovalGrant struct {
 	SessionTitle string `json:"session_title,omitempty"`
 	// Host copy for revoke consequences. Socket grants use "Applies to the next local-service operation. Already-running processes and admitted requests retain access."
 	RevokeAppliesTo string `json:"revoke_applies_to,omitempty"`
+}
+
+// ApprovalGrantPath
+type ApprovalGrantPath struct {
+	// Canonical path covered by this grant.
+	Path   string `json:"path"`
+	Access string `json:"access"`
+	// True when the grant covers the folder and every descendant; false for exact path only.
+	Tree bool `json:"tree"`
 }
 
 // ApprovalGrantRevokeResult
@@ -8583,7 +8594,8 @@ type SearchHit struct {
 	SymbolKind SourceSymbolKind `json:"symbol_kind,omitempty"`
 	// Code point ranges of `title` the query matched; symbol hits carry them.
 	TitleHighlights []SourceSearchHighlight `json:"title_highlights,omitempty"`
-	CreatedAt       time.Time               `json:"created_at,omitempty"`
+	// When the hit's source was recorded; omitted when the source has no timestamp.
+	CreatedAt *time.Time `json:"created_at,omitempty"`
 }
 
 // SearchInterpretation
@@ -10916,25 +10928,19 @@ type SourceTreeDisclosure struct {
 	Recursive bool              `json:"recursive"`
 }
 
-// SourceTreeFilter
-type SourceTreeFilter struct {
-	Kind  string `json:"kind"`
-	Query string `json:"query"`
-}
-
 // SourceTreeFrame
 type SourceTreeFrame struct {
 	Kind               string `json:"kind"`
 	ViewID             string `json:"view_id"`
 	IntentRevision     string `json:"intent_revision"`
 	ProjectionRevision string `json:"projection_revision"`
-	// Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
+	// Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none.
 	OutsideStart *int64           `json:"outside_start,omitempty"`
 	Extent       SourceViewExtent `json:"extent"`
 	Span         SourceViewSpan   `json:"span"`
 	// Resolved anchor plus offset before subtracting before, in this snapshot. Present on anchored reads, including when leading context is clamped at the beginning.
 	Target *int64 `json:"target,omitempty"`
-	// Reusable prefix proof for this frame. May be absent for filtered or review projections.
+	// Reusable prefix proof for this frame. May be absent for review projections.
 	Prefix *SourceTreeFramePrefix `json:"prefix,omitempty"`
 	// Largest supplied prefix proven unchanged in this snapshot. Cached rows below end retain their positions; ancestor bounds beyond end require fresh context.
 	RetainedPrefix *SourceTreeFramePrefix `json:"retained_prefix,omitempty"`
@@ -10968,7 +10974,6 @@ type SourceTreeFramePrefix struct {
 // SourceTreeIntent
 type SourceTreeIntent struct {
 	Disclosures []SourceTreeDisclosure `json:"disclosures,omitempty"`
-	Filter      string                 `json:"filter,omitempty"`
 	Review      *SourceTreeReviewScope `json:"review,omitempty"`
 	// Chat whose outside locations are shown. Omit for project folders only.
 	ChatID string `json:"chat_id,omitempty"`

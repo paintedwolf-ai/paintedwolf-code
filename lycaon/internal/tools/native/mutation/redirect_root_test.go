@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -74,7 +74,7 @@ func TestRedirectInputBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 					return tc, declined
 				}
 				if outcome == "approved" {
-					tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: target}}
+					tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: target, Access: pathgrant.AccessRead}}
 				}
 				return tc, nil
 			}

@@ -642,7 +642,7 @@ Domain tools expose intent and consequences as fields. `command` expresses progr
 
 ### Root-scope guards
 
-Native file tools may change files in attached folders, session scratch, and locations covered by a reviewed grant. Strict also reviews confined writes. A write to another absolute path requires approval at every posture. Paths are normalized, symlink escapes are refused, and write scope is checked at the final mutation boundary. See [filesystem grants](authorization.md#the-filesystem-axis).
+Native file tools may change files in attached folders, session scratch, and locations covered by a reviewed grant. Strict also reviews confined writes. A write to another absolute path requires approval at every posture. Paths are normalized, symlink escapes are refused, and write scope is checked at the final mutation boundary. See [path grants](authorization.md#path-grants).
 
 Native reads also resolve under the operating system’s temporary, cache, and tool data folders. Protected-path and worker restrictions still apply. Scratch files stay outside project identity, editor presence, and rewind, and show in Files and Review under the chat's `@scratch` location; files in `@scratch/.tmp` do not.
 
@@ -703,7 +703,7 @@ Dispatch selects one complete definition (metadata, schema, handler, contract, p
 | Failed | The owner ran but could not complete its operation |
 | Interrupted | The process or host boundary ended before settlement |
 
-The ledger records only settlements that satisfy the receipt rules. A settlement it refuses is a host fault, not an outcome of the call. The receipt settles as failed with class `host_fault` and code `INVOCATION_SETTLEMENT_REFUSED`, keeping the owner's `invoked` fact. The call's result states that code in place of the owner's output, which never crossed result delivery. The batch's remaining calls settle as `TOOL_BATCH_NOT_RUN`, and the turn ends with the [`host_fault`](den-notices.md#host_error-the-session-notice-roster) notice, so no tool call is left without a result. A ledger that cannot write at all ends the turn the same way. That receipt stays running until the session stops or the engine restarts, and either settles it as interrupted. A host fault is never counted as the caller's repetition.
+The ledger records only settlements that satisfy the receipt rules. A settlement it refuses is a host fault, not an outcome of the call. The receipt settles as failed with class `host_fault` and code `INVOCATION_SETTLEMENT_REFUSED`, keeping the owner's `invoked` fact. The call's result states that code in place of the owner's output, which never crossed result delivery. The batch's remaining calls settle as `TOOL_BATCH_NOT_RUN`, and the turn ends with the [`host_fault`](den-notices.md#tiers) notice, so no tool call is left without a result. A ledger that cannot write at all ends the turn the same way. That receipt stays running until the session stops or the engine restarts, and either settles it as interrupted. A host fault is never counted as the caller's repetition.
 
 Result prose is presentation. Outcome, reject codes, process handles, source verdicts, owner references, and evidence ride typed receipt and result fields, so compaction or truncation cannot change their meaning.
 

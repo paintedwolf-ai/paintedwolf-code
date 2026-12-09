@@ -169,7 +169,7 @@ func validateSourceViewCreate(p *project.Project, request wire.SourceViewCreate)
 		if request.Tree.WorkspaceID == "" {
 			return rejectedSourceIntent("workspace_id is required.")
 		}
-		if len(request.Tree.Intent.Disclosures) > 2048 || len(request.Tree.Intent.Filter) > 4096 {
+		if len(request.Tree.Intent.Disclosures) > 2048 {
 			return pagedview.ErrBudget
 		}
 		for _, disclosure := range request.Tree.Intent.Disclosures {

@@ -160,8 +160,9 @@ describe("SavedApprovalsPanel", () => {
           id: "p1",
           scope: "project",
           project_dir: "/Users/me/proj",
-          category: "write_root",
+          category: "path",
           pattern: "/Users/me/Library/Caches/pnpm",
+          path: { path: "/Users/me/Library/Caches/pnpm", access: "write", tree: true },
         }),
         grant({
           id: "d1",
@@ -227,8 +228,9 @@ describe("SavedApprovalsPanel", () => {
           grant({ id: "g2", category: "tool", pattern: "write" }),
           grant({
             id: "g3",
-            category: "write_root",
+            category: "path",
             pattern: "/tmp/x",
+            path: { path: "/tmp/x", access: "write", tree: true },
           }),
         ],
       }),
@@ -241,10 +243,10 @@ describe("SavedApprovalsPanel", () => {
     });
     expect(screen.getByTestId("saved-approvals-category-all").textContent).toMatch(/3/);
     expect(screen.getByTestId("saved-approvals-category-tool").textContent).toMatch(/2/);
-    expect(screen.getByTestId("saved-approvals-category-write_root").textContent).toMatch(/1/);
+    expect(screen.getByTestId("saved-approvals-category-path").textContent).toMatch(/1/);
     expect(screen.queryByTestId("saved-approvals-category-socket_path")).toBeNull();
 
-    fireEvent.click(screen.getByTestId("saved-approvals-category-write_root"));
+    fireEvent.click(screen.getByTestId("saved-approvals-category-path"));
     flush();
     expect(screen.getAllByTestId("saved-approvals-row")).toHaveLength(1);
     expect(screen.getByTestId("saved-approvals-count").textContent).toBe(
@@ -363,8 +365,9 @@ describe("SavedApprovalsPanel", () => {
       }),
       grant({
         id: "gone",
-        category: "write_root",
+        category: "path",
         pattern: "/gone",
+        path: { path: "/gone", access: "write", tree: true },
         unavailable: true,
       }),
     ];

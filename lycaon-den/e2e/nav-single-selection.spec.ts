@@ -43,6 +43,15 @@ webE2e.describe("nav single selection", () => {
     const searchSurface = page.locator('[data-resident-key$=":search"]');
     await expect(searchSurface).toHaveAttribute("data-resident", "active");
     await expect(config).not.toHaveAttribute("aria-pressed", "true");
+
+    const query = searchSurface.getByRole("combobox", { name: "Search query" });
+    await query.fill("ki");
+    await expect(query).toBeFocused();
+    await expect(query).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(query).toHaveAttribute("aria-expanded", "false");
+    await expect(searchSurface).toHaveAttribute("data-resident", "active");
+
     await page.keyboard.press("Escape");
     await expect(searchSurface).toHaveAttribute("data-resident", "idle");
     await expect(searchSurface).toHaveAttribute("inert", "");

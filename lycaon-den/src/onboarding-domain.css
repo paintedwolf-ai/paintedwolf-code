@@ -149,11 +149,9 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .onboarding-gate__page {
-    transition: none;
     opacity: 1;
   }
   .onboarding-gate__progress {
-    transition: none;
     opacity: 1;
   }
 }

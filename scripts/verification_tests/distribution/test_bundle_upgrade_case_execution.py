@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import release_upgrade.case as driver
+from release_upgrade import semantics
 from verification_tests.distribution.test_bundle_upgrade_prepare_execution import manifest
 
 
@@ -19,7 +20,7 @@ class CaseTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name).resolve()
-        work, config, evidence = root / "work", root / "config", root / "evidence"
+        work, config, evidence = root / "work", root / ".config/paintedwolf", root / "evidence"
         work.mkdir()
         app = work / "Product.app"
         executable = app / "Contents/MacOS/Product"
@@ -65,7 +66,8 @@ class CaseTests(unittest.TestCase):
                 (records / "transaction.json").write_text(json.dumps(transaction))
         installation.launch.side_effect = launch
         installation.healthy.side_effect = lambda version: {"health": {"version": version, "status": "ok",
-            "schema_version": 6 if fault == "schema" and version == "1.1.0" else 5}, "port": 1234}
+            "schema_version": 6 if fault == "schema" and version == "1.1.0" else 5}, "port": 1234,
+            "engine_executable": str(app / "Contents/MacOS/pw")}
         def run(arguments, stdout=None, **_):
             if arguments[1:2] == ["--apply-update"]:
                 self.assertEqual(arguments[0], str(executable))
@@ -77,7 +79,9 @@ class CaseTests(unittest.TestCase):
             stdout.write(f"{phase} verified against {arguments[arguments.index('--base') + 1]}\n".encode())
             if phase == failing_phase:
                 raise subprocess.CalledProcessError(1, arguments)
-        with patch.object(driver, "materialize", side_effect=lambda *_: config.mkdir()), \
+        with patch.object(driver, "materialize", side_effect=lambda *_: config.mkdir(parents=True)), \
+             patch.object(driver.subprocess, "Popen"), \
+             patch.object(semantics, "owned_endpoint", return_value="http://127.0.0.1:1234"), \
              patch.object(driver.subprocess, "run", side_effect=run), \
              patch.object(driver, "Installation", return_value=installation):
             if helper_status != 1:
@@ -178,20 +182,52 @@ class CaseTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "write failed"):
                 driver.finish_case(installation, Path("config"), Path("records"), Path("evidence"), None)
 
-    def test_semantics_verification_syncs_the_desktop_engine_token(self):
+    def test_reader_requires_its_own_live_process_and_observed_schema(self):
+        from io import BytesIO
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        child = Mock(pid=112)
+        child.poll.return_value = None
+        expected = {"version": "1.1.0", "schema_version": 5}
+        record = root / "daemon.json"
+        record.write_text(json.dumps({"pid": 113, "port": 1234}))
+        self.assertIsNone(semantics.owned_endpoint(child, root, expected))
+        record.write_text(json.dumps({"pid": 112, "port": 0}))
+        with self.assertRaisesRegex(ValueError, "invalid port"):
+            semantics.owned_endpoint(child, root, expected)
+        record.write_text(json.dumps({"pid": 112, "port": 1234}))
+        with patch.object(semantics.urllib.request, "build_opener") as opener:
+            opener.return_value.open.side_effect = [
+                OSError("not yet bound"), BytesIO(b'{"status":"starting"}'),
+                BytesIO(json.dumps({"status": "ok", **expected, "schema_version": 4}).encode()),
+                BytesIO(json.dumps({"status": "ok", **expected}).encode()),
+            ]
+            self.assertIsNone(semantics.owned_endpoint(child, root, expected))
+            self.assertIsNone(semantics.owned_endpoint(child, root, expected))
+            with self.assertRaisesRegex(ValueError, "version or schema"):
+                semantics.owned_endpoint(child, root, expected)
+            self.assertEqual(semantics.owned_endpoint(child, root, expected), "http://127.0.0.1:1234")
+        child.poll.return_value = 1
+        with self.assertRaisesRegex(ValueError, "exited"):
+            semantics.owned_endpoint(child, root, expected)
+
+    def test_semantics_gives_only_its_own_reader_a_new_ephemeral_credential(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            config, fixture, evidence = root / "config", root / "fixture", root / "evidence"
-            for path in (config, fixture, evidence):
-                path.mkdir()
-            outputs = [unittest.mock.Mock(stdout="/Applications/Painted Wolf Code.app/Contents/MacOS/pw serve LYCAON_ADDR=127.0.0.1:0 LYCAON_API_TOKEN=desktop-bearer-token\n"),
-                       unittest.mock.Mock()]
-            with patch.object(driver.subprocess, "run", side_effect=outputs) as calls:
-                driver.verify_semantics(config, fixture, {"engine_pid": 42, "port": 1234}, evidence, "prior")
-            self.assertEqual((config / "api.token").read_text(), "desktop-bearer-token")
-            self.assertEqual((config / "api.token").stat().st_mode & 0o777, 0o600)
-            self.assertEqual(calls.call_count, 2)
-
+            observed = {"engine_executable": "/owned/pw", "health": {"version": "1.1.0", "schema_version": 5}}
+            child = Mock(pid=111)
+            child.poll.return_value = None
+            with patch.object(semantics.subprocess, "Popen", return_value=child) as launch, \
+                 patch.object(semantics, "owned_endpoint", return_value="http://127.0.0.1:4444"), \
+                 patch.object(semantics.subprocess, "run") as verify:
+                config = root / ".config/paintedwolf"
+                driver.verify_semantics(config, root, observed, root, "activated")
+            self.assertEqual(launch.call_args.args[0], ["/owned/pw", "serve", "--db", str(config / "store.db")])
+            self.assertEqual(verify.call_args.kwargs['input'].decode(), launch.call_args.kwargs['env']['LYCAON_API_TOKEN'])
+            self.assertIn("--token-stdin", verify.call_args.args[0])
+            self.assertEqual(launch.call_args.kwargs["env"]["HOME"], str(root))
+            self.assertFalse((config / "api.token").exists())
+            child.terminate.assert_called_once()
+            child.wait.assert_called_once_with(timeout=15)
 
 
 class PriorAppSemanticsTests(unittest.TestCase):
@@ -257,14 +293,20 @@ class PriorAppSemanticsTests(unittest.TestCase):
         (self.outbox / header["log"]).write_bytes(log)
         (self.outbox / "header.json").write_text(json.dumps({**header, "synchronized": True, "frames": frames, "logBytes": len(log)}))
 
-    def verify(self):
+    def verify(self, token=None):
         return subprocess.run(["node", str(driver.SCRIPTS / "upgrade-editor-fixture.mjs"), "verify", self.base,
-                               str(self.config), str(self.manifest), str(self.config / "project")],
-                              capture_output=True, text=True)
+                               str(self.config), str(self.manifest), "--token-stdin" if token else str(self.config / "project")],
+                              input=token, capture_output=True, text=True)
 
     def test_an_acknowledged_relay_passes_the_prior_app_check(self):
         self.relay()
         result = self.verify()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_relay_verifies_using_the_supplied_reader_credential(self):
+        self.relay()
+        (self.config / "api.token").write_text("stale-credential")
+        result = self.verify("fixture-token")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_compacted_relay_passes_the_prior_app_check(self):

@@ -1,3 +1,5 @@
+import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
+import { activityFact } from "../../test/command-activity-fixtures.ts";
 import { createSignal, flush } from "solid-js";
 import { fireEvent, render, waitFor } from "@solidjs/testing-library";
 import { describe, expect, it, vi } from "vitest";
@@ -274,6 +276,56 @@ describe("ActionCard", () => {
     open(recorded.container);
     expect(recorded.container.querySelector('[data-testid="action-process"]')).toBeNull();
     expect(recorded.container.querySelector('[data-testid="action-facts"]')?.textContent).toContain("5173");
+  });
+
+  it.each(["activity", "record"])("stops only the live %s job in its owning session", async (source) => {
+    const sessionId = "command-stop-" + source;
+    const stopBackgroundProcess = vi.fn().mockResolvedValue(undefined);
+    // The recorded card prepares its bounded output; keep it pending so only process events drive the control.
+    const getSessionBackgroundProcessOutput = vi.fn(() => new Promise<never>(() => {}));
+    setLycaonClientForTest(stubClient({ stopBackgroundProcess, getSessionBackgroundProcessOutput }));
+    const fact = activityFact("launch", { job_handle: "owned-job", phase: "execute", state: "running" });
+    const command: ToolPartView = source === "activity"
+      ? { ...part(), commandActivity: { fact, members: [fact], calls: [], receiptScopes: [] } }
+      : { ...part(), process: { handle: "owned-job", running: false } };
+    const view = render(() => <ActionCard part={command} action={descriptor} layout="chat" sessionId={sessionId} />);
+    open(view.container);
+    const apply = (id: string, running: boolean) => flush(() => applyBackgroundProcessEvent({
+      session_id: sessionId, process_id: id, running, stream: running ? "stdout" : "exit", end_offset: 0,
+    }));
+    apply("other-job", true);
+    expect(view.queryByTestId("background-process-stop")).toBeNull();
+    apply("owned-job", true);
+    expect(view.getByTestId("background-process-stop").textContent).toBe("Stop");
+    try {
+      fireEvent.click(view.getByTestId("background-process-stop"));
+      await waitFor(() => expect(stopBackgroundProcess).toHaveBeenCalledWith(sessionId, "owned-job"));
+      expect(stopBackgroundProcess).toHaveBeenCalledTimes(1);
+    } finally {
+      setLycaonClientForTest(null);
+    }
+    apply("owned-job", false);
+    expect(view.queryByTestId("background-process-stop")).toBeNull();
+    expect(view.getByTestId("background-process-ended")).toBeTruthy();
+    resetBackgroundProcessStoreForTests();
+  });
+
+  it("offers Stop for a silent job that started after its session hydrated", async () => {
+    const sessionId = "command-stop-silent";
+    applyBackgroundProcessOutputs(sessionId, []);
+    const getSessionBackgroundProcessOutput = vi.fn().mockResolvedValue({ process_id: "silent-job", running: true, chunks: [] });
+    setLycaonClientForTest(stubClient({ getSessionBackgroundProcessOutput }));
+    const fact = activityFact("launch", { job_handle: "silent-job", phase: "execute", state: "running" });
+    const command: ToolPartView = { ...part(), commandActivity: { fact, members: [fact], calls: [], receiptScopes: [] } };
+    try {
+      const view = render(() => <ActionCard part={command} action={descriptor} layout="chat" sessionId={sessionId} />);
+      open(view.container);
+      await waitFor(() => expect(view.getByTestId("background-process-stop").textContent).toBe("Stop"));
+      expect(getSessionBackgroundProcessOutput).toHaveBeenCalledWith(sessionId, "silent-job");
+    } finally {
+      setLycaonClientForTest(null);
+      resetBackgroundProcessStoreForTests();
+    }
   });
 
   it("draws only a fold's newest capture", () => {

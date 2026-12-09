@@ -1,6 +1,7 @@
 package searchadmin
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -27,7 +28,7 @@ func TestSearchPagesThroughOneRetainedGeneration(t *testing.T) {
 		t.Fatalf("first page lost facets or histogram: %+v", first)
 	}
 	for _, hit := range first.Hits {
-		if hit.ProjectID != alpha.ID || hit.ProjectName != "Alpha App" || hit.CreatedAt.IsZero() {
+		if hit.ProjectID != alpha.ID || hit.ProjectName != "Alpha App" || hit.CreatedAt == nil {
 			t.Fatalf("hit lost project identity or timestamp: %+v", hit)
 		}
 	}
@@ -200,7 +201,7 @@ func TestWireSearchResponseCarriesInterpretationAndAggregates(t *testing.T) {
 			Filters: []search.InterpretedFilter{{Field: "kind", Value: "web", Negated: true}},
 		},
 	})
-	if !response.Hits[0].CreatedAt.Equal(ts) || len(response.Hits[0].TitleHighlights) != 1 || !response.Hits[1].CreatedAt.IsZero() {
+	if response.Hits[0].CreatedAt == nil || !response.Hits[0].CreatedAt.Equal(ts) || len(response.Hits[0].TitleHighlights) != 1 || response.Hits[1].CreatedAt != nil {
 		t.Fatalf("hits = %+v", response.Hits)
 	}
 	if len(response.Facets) != 1 || response.Facets[0].Values[0].Count != 2 || len(response.Histogram) != 1 {
@@ -208,6 +209,24 @@ func TestWireSearchResponseCarriesInterpretationAndAggregates(t *testing.T) {
 	}
 	if f := response.Interpreted.Filters; len(f) != 1 || f[0].Field != "kind" || !f[0].Negated {
 		t.Fatalf("filters = %+v", f)
+	}
+}
+
+func TestWireSearchHitOmitsCreatedAtWithoutARealTimestamp(t *testing.T) {
+	zero := time.Time{}.Format(time.RFC3339Nano)
+	response := toWireSearchResponse(&search.Result{Hits: []search.Hit{
+		{ID: "missing"}, {ID: "unparseable", TS: "not a time"}, {ID: "zero", TS: zero},
+	}})
+	for _, hit := range response.Hits {
+		encoded, err := json.Marshal(hit)
+		testutil.FailErr(t, "json.Marshal failed", err)
+		var fields map[string]any
+		if err := json.Unmarshal(encoded, &fields); err != nil {
+			testutil.FailErr(t, "unmarshal JSON document", err)
+		}
+		if value, ok := fields["created_at"]; ok {
+			t.Fatalf("hit %s created_at = %v, want omitted", hit.HitID, value)
+		}
 	}
 }
 

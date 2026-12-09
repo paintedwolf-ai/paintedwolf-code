@@ -5,7 +5,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/pagedview"
-	"github.com/lycaon/lycaon/internal/sourcetree"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -71,17 +70,7 @@ func (view *sourceViewRead) locateTree(r *http.Request, encoded string) (*wire.S
 	if anchor == nil {
 		return nil, pagedview.ErrRange
 	}
-	var location sourcetree.Location
-	var revision pagedview.Revision
-	if view.navigation.treeIntent.Filter != "" {
-		if view.filtering.filtered == nil {
-			return nil, &comparisonFailure{wire.ApiErrorCodeSourceViewPreparing, "The source filter is being prepared."}
-		}
-		location, err = view.filtering.filtered.Locate(r.Context(), treeAddress(*anchor))
-		revision, _ = view.filtering.filtered.Revision()
-	} else {
-		location, revision, err = view.presentation.Locate(r.Context(), treeAddress(*anchor))
-	}
+	location, revision, err := view.presentation.Locate(r.Context(), treeAddress(*anchor))
 	if err != nil {
 		return nil, err
 	}

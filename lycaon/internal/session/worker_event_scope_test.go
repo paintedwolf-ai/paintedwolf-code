@@ -248,8 +248,8 @@ func TestTaskObservationBlocksPendingPhaseObligation(t *testing.T) {
 			Phase: "ingest", PhaseObligationPending: true, PendingObligationKinds: []string{"scan"},
 		}
 	}}
-	if err := workeradmission.ObserveCoordinatorTaskInFlight(context.Background(), deps, sess, "task", workeradmission.TaskIdentity{}, gc); err != nil {
-		t.Fatalf("workeradmission.ObserveCoordinatorTaskInFlight: %v", err)
+	if err := workeradmission.ObserveTaskDispatch(context.Background(), deps, sess, "task", workeradmission.TaskIdentity{}, gc); err != nil {
+		t.Fatalf("workeradmission.ObserveTaskDispatch: %v", err)
 	}
 	if !gc.Workflow.PhaseObligationPending || gc.Workflow.PhaseObligationKinds != "scan" {
 		t.Fatal("phase obligation facts were not published")
@@ -270,7 +270,7 @@ func TestTaskPolicyRejectsPendingPhaseObligation(t *testing.T) {
 		context.Background(), oar.AnchorCoordinatorPreInvoke, sess, "task",
 		map[string]any{"agent_type": "security-reviewer"},
 		func(gc *oar.GuardContext) error {
-			return workeradmission.ObserveCoordinatorTaskInFlight(context.Background(), deps, sess, "task", workeradmission.TaskIdentity{}, gc)
+			return workeradmission.ObserveTaskDispatch(context.Background(), deps, sess, "task", workeradmission.TaskIdentity{}, gc)
 		},
 	)
 	if err != nil {

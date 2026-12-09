@@ -13,7 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -62,9 +62,9 @@ func TestGlobFilesMatchConfinedLogicalPaths(t *testing.T) {
 			}
 		})
 	}
-	tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{
-		{Path: fspath.CanonicalPath(outside)},
-		{Path: fspath.CanonicalPath(filepath.Join(outside, "o.go"))},
+	tc.Files.ApprovedFileAccess = []pathgrant.Path{
+		{Path: fspath.CanonicalPath(outside), Access: pathgrant.AccessRead},
+		{Path: fspath.CanonicalPath(filepath.Join(outside, "o.go")), Access: pathgrant.AccessRead},
 	}
 	paths, err = projectpaths.NewProgramPaths(t.Context(), nil, tc, "")
 	testutil.FailErr(t, "program paths with reviewed read paths", err)

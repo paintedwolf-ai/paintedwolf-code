@@ -119,9 +119,6 @@
     animation: none;
     opacity: 0;
   }
-  .den-retained-presentation {
-    transition: none;
-  }
 }
 
 .den-transcript-day {
@@ -433,12 +430,6 @@
   transition: opacity 80ms ease;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .den-tooltip,
-  .den-msg-actions {
-    transition: none;
-  }
-}
 
 .bubble--assistant {
   align-self: flex-start;

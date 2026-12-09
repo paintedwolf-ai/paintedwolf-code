@@ -75,9 +75,7 @@ const (
 	ApprovalCategoryPath    ApprovalCategory = "path"
 	// ApprovalCategoryHost gates outbound network by hostname — the network parallel to
 	// `path`. Pattern is a host glob; the in-app egress proxy consults these rules.
-	ApprovalCategoryHost ApprovalCategory = "host"
-	// ApprovalCategoryWriteRoot is a bounded write-root approval lease.
-	ApprovalCategoryWriteRoot    ApprovalCategory = "write_root"
+	ApprovalCategoryHost         ApprovalCategory = "host"
 	ApprovalCategoryHostResource ApprovalCategory = "host_resource"
 )
 
@@ -103,7 +101,6 @@ const (
 	ApprovalGrantCategoryMCP          ApprovalGrantCategory = "mcp"
 	ApprovalGrantCategoryPath         ApprovalGrantCategory = "path"
 	ApprovalGrantCategoryHost         ApprovalGrantCategory = "host"
-	ApprovalGrantCategoryWriteRoot    ApprovalGrantCategory = "write_root"
 	ApprovalGrantCategoryActionSet    ApprovalGrantCategory = "action_set"
 	ApprovalGrantCategorySocketPath   ApprovalGrantCategory = "socket_path"
 	ApprovalGrantCategoryHostResource ApprovalGrantCategory = "host_resource"

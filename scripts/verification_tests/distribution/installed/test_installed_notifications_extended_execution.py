@@ -353,12 +353,44 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
         unhealthy = self._exec("inhibition-and-service-loss", app=_FakeApp(health_status=200, post_health=503))
         self.assertEqual(unhealthy["status"], "failed")
 
+    def test_trigger_selects_visible_test_button_and_refuses_duplicate_or_stale_controls(self):
+        ui = mock.MagicMock()
+        ui.__enter__.return_value = ui
+        ui.api.ROLE_PUSH_BUTTON = 43
+        ui.windows.return_value = [({"pid": 71}, object())]
+
+        def button(name):
+            node = mock.MagicMock()
+            node.name = name
+            node.getRole.return_value = 43
+            node.queryAction.return_value.nActions = 1
+            node.queryAction.return_value.doAction.return_value = True
+            return node
+
+        send, settings = button("Send test notification"), button("Settings")
+        with mock.patch.object(ne, "DesktopUI", return_value=ui), mock.patch.object(ne, "dismiss_first_run_gate", return_value=[]):
+            ui.descendants.return_value = [settings, send]
+            self.assertTrue(ne._open_notifications_settings_and_trigger(_FakeApp())["clicked_send_test"])
+            settings.queryAction.assert_not_called()
+            send.queryAction.return_value.doAction.assert_called_once_with(0)
+            ui.descendants.return_value = [send, button("Send test notification")]
+            result = ne._open_notifications_settings_and_trigger(_FakeApp())
+            self.assertEqual(result["ambiguous_control"], "Send test notification")
+            send.queryAction.return_value.doAction.assert_called_once()
+            ui.windows.side_effect = CaseUnavailable("normal-native-window-observation-deadline")
+            result = ne._open_notifications_settings_and_trigger(_FakeApp())
+            self.assertEqual(result["inventory_error"], "normal-native-window-observation-deadline")
+            self.assertFalse(result["clicked_send_test"])
+
     def test_atspi_settings_trigger_and_wait_helpers(self):
         clicked: list[str] = []
 
         class _Node:
             def __init__(self, name: str):
                 self.name = name
+
+            def getRole(self):
+                return 43
 
             def queryAction(self):
                 name = self.name
@@ -373,6 +405,8 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
                 return _Act()
 
         class _FakeUI:
+            api = type("API", (), {"ROLE_PUSH_BUTTON": 43, "ROLE_PAGE_TAB": 37, "ROLE_TOGGLE_BUTTON": 60})
+
             def __init__(self, app):
                 self.app = app
                 self._stage = 0
@@ -398,6 +432,7 @@ class ExtendedNotificationExecutionTests(unittest.TestCase):
 
         with (
             mock.patch.object(ne, "DesktopUI", _FakeUI),
+            mock.patch.object(ne, "dismiss_first_run_gate", return_value=[]),
             mock.patch.object(ne.time, "sleep", return_value=None),
         ):
             steps = ne._open_notifications_settings_and_trigger(_FakeApp())

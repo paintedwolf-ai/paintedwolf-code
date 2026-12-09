@@ -210,7 +210,7 @@ func (r *SandboxPortGrantRuntime) RevokeByID(id string) (PortLeaseChatGrant, boo
 	if r == nil {
 		return PortLeaseChatGrant{}, false
 	}
-	return r.guard.revokeByID(id, "")
+	return revokeByID(&r.guard, id, "")
 }
 
 // RevokeByIDInstalledBy checks the installing checkpoint before revocation.
@@ -219,7 +219,7 @@ func (r *SandboxPortGrantRuntime) RevokeByIDInstalledBy(id, checkpointID string)
 	if r == nil || checkpointID == "" {
 		return PortLeaseChatGrant{}, false
 	}
-	return r.guard.revokeByID(id, checkpointID)
+	return revokeByID(&r.guard, id, checkpointID)
 }
 
 // ReleaseRun clears one run's reviews and run grants; approved grants last for the chat.

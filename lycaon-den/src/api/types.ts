@@ -7991,7 +7991,10 @@ export interface components {
             symbol_kind?: components["schemas"]["SourceSymbolKind"];
             /** @description Code point ranges of `title` the query matched; symbol hits carry them. */
             title_highlights?: components["schemas"]["SourceSearchHighlight"][];
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When the hit's source was recorded; omitted when the source has no timestamp.
+             */
             created_at?: string;
         };
         SearchFacet: {
@@ -10050,7 +10053,7 @@ export interface components {
             model: string;
         };
         /** @enum {string} */
-        ApprovalCategory: "tool" | "command" | "mcp" | "path" | "host" | "write_root" | "host_resource";
+        ApprovalCategory: "tool" | "command" | "mcp" | "path" | "host" | "host_resource";
         ApprovalConfigResponse: {
             scope: components["schemas"]["SettingsScope"];
             rules: components["schemas"]["ApprovalRule"][];
@@ -10202,8 +10205,10 @@ export interface components {
             project_id?: string;
             /** @description A folder the lease was granted from, for display only. Absent for a project with no folders attached. */
             project_dir?: string;
-            /** @description True when the granted target no longer exists on this host — a write_root whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked. */
+            /** @description True when the granted target no longer exists on this host — a path grant whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked. */
             unavailable?: boolean;
+            /** @description Canonical path predicate for category path grants. */
+            path?: components["schemas"]["ApprovalGrantPath"];
             /** @description Number of exact actions an action_set lease covers. Exact action identities are host-only opaque digests and never cross the wire. */
             action_count?: number;
             /** @description Host resource ids for host_resource leases. Coverage composes per id. */
@@ -10237,7 +10242,7 @@ export interface components {
          * @description Categories that can carry reusable lease authority.
          * @enum {string}
          */
-        ApprovalGrantCategory: "tool" | "mcp" | "path" | "host" | "write_root" | "action_set" | "socket_path" | "host_resource" | "secret" | "secret_redact" | "direct_ip" | "local_listen" | "loopback_connect" | "egress_command" | "execution_capability" | "agent_policy" | "package_coordinate";
+        ApprovalGrantCategory: "tool" | "mcp" | "path" | "host" | "action_set" | "socket_path" | "host_resource" | "secret" | "secret_redact" | "direct_ip" | "local_listen" | "loopback_connect" | "egress_command" | "execution_capability" | "agent_policy" | "package_coordinate";
         ApprovalGrantsResponse: {
             grants: components["schemas"]["ApprovalGrant"][];
             /** @description Live ask quiets for the listed chats (suppression, not authority). */
@@ -17195,6 +17200,15 @@ export interface components {
             detail: string;
         };
         /** @enum {string} */
+        ApprovalGrantPathAccess: "read" | "write";
+        ApprovalGrantPath: {
+            /** @description Canonical path covered by this grant. */
+            path: string;
+            access: components["schemas"]["ApprovalGrantPathAccess"];
+            /** @description True when the grant covers the folder and every descendant; false for exact path only. */
+            tree: boolean;
+        };
+        /** @enum {string} */
         SocketCapabilityAuthority: "outside_sandbox_daemon";
         /** @description One chat-keyed ask suppression (not authority). Listed beside grants by GET /v1/approval-grants; revoked via the same bulk revoke endpoint using quiet_ ids. */
         AskQuiet: {
@@ -18096,7 +18110,6 @@ export interface components {
         };
         SourceTreeIntent: {
             disclosures?: components["schemas"]["SourceTreeDisclosure"][];
-            filter?: string;
             review?: components["schemas"]["SourceTreeReviewScope"];
             /**
              * Format: uuid
@@ -18476,14 +18489,6 @@ export interface components {
             kind: "reveal";
             address: components["schemas"]["SourceTreeAddress"];
         };
-        SourceTreeFilter: {
-            /**
-             * @description discriminator enum property added by openapi-typescript
-             * @enum {string}
-             */
-            kind: "filter";
-            query: string;
-        };
         SourceTreeReview: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -18492,7 +18497,7 @@ export interface components {
             kind: "review";
             scope?: components["schemas"]["SourceTreeReviewScope"];
         };
-        SourceTreeCommand: components["schemas"]["SourceTreeToggle"] | components["schemas"]["SourceTreeDisclose"] | components["schemas"]["SourceTreeReveal"] | components["schemas"]["SourceTreeFilter"] | components["schemas"]["SourceTreeReview"] | components["schemas"]["SourceTreeSelectChat"];
+        SourceTreeCommand: components["schemas"]["SourceTreeToggle"] | components["schemas"]["SourceTreeDisclose"] | components["schemas"]["SourceTreeReveal"] | components["schemas"]["SourceTreeReview"] | components["schemas"]["SourceTreeSelectChat"];
         SourceTreeViewUpdate: {
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -18586,7 +18591,7 @@ export interface components {
             projection_revision: string;
             /**
              * Format: int64
-             * @description Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
+             * @description Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none.
              */
             outside_start?: number;
             extent: components["schemas"]["SourceViewExtent"];
@@ -18596,7 +18601,7 @@ export interface components {
              * @description Resolved anchor plus offset before subtracting before, in this snapshot. Present on anchored reads, including when leading context is clamped at the beginning.
              */
             target?: number;
-            /** @description Reusable prefix proof for this frame. May be absent for filtered or review projections. */
+            /** @description Reusable prefix proof for this frame. May be absent for review projections. */
             prefix?: components["schemas"]["SourceTreeFramePrefix"];
             /** @description Largest supplied prefix proven unchanged in this snapshot. Cached rows below end retain their positions; ancestor bounds beyond end require fresh context. */
             retained_prefix?: components["schemas"]["SourceTreeFramePrefix"];
@@ -34469,6 +34474,8 @@ export type ThinkingOverride = components["schemas"]["ThinkingOverride"];
 export type ApprovalRuleScope = components["schemas"]["ApprovalRuleScope"];
 export type ManagedApprovalRule = components["schemas"]["ManagedApprovalRule"];
 export type ApprovalOverlayRejectedRow = components["schemas"]["ApprovalOverlayRejectedRow"];
+export type ApprovalGrantPathAccess = components["schemas"]["ApprovalGrantPathAccess"];
+export type ApprovalGrantPath = components["schemas"]["ApprovalGrantPath"];
 export type SocketCapabilityAuthority = components["schemas"]["SocketCapabilityAuthority"];
 export type AskQuiet = components["schemas"]["AskQuiet"];
 export type RevokeApprovalGrantsRequest = components["schemas"]["RevokeApprovalGrantsRequest"];
@@ -34611,7 +34618,6 @@ export type SourceTreeSelectChat = components["schemas"]["SourceTreeSelectChat"]
 export type SourceTreeToggle = components["schemas"]["SourceTreeToggle"];
 export type SourceTreeDisclose = components["schemas"]["SourceTreeDisclose"];
 export type SourceTreeReveal = components["schemas"]["SourceTreeReveal"];
-export type SourceTreeFilter = components["schemas"]["SourceTreeFilter"];
 export type SourceTreeReview = components["schemas"]["SourceTreeReview"];
 export type SourceTreeCommand = components["schemas"]["SourceTreeCommand"];
 export type SourceTreeViewUpdate = components["schemas"]["SourceTreeViewUpdate"];

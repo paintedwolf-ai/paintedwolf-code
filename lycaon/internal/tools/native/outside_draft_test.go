@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -29,7 +29,7 @@ func TestSaveDraftsSavesOrRejectsAGrantedOutsideDescendant(t *testing.T) {
 	draft := openDoc("outside-editor", "unsaved\n", true)
 	draft.Diverged, draft.BaseSHA256 = true, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	tc.Source.EditorDocuments = &fakeEditorDocuments{docs: map[string]*tools.EditorDocumentText{tc.Source.OutsideRoot.ID + "/" + rel: draft}}
-	tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: dir, Write: true}, {Path: file, Write: true}}
+	tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: dir, Access: pathgrant.AccessWrite}, {Path: file, Access: pathgrant.AccessWrite}}
 	revisions := ExecutionRevisions{Boundary: nativefixture.Boundary(t)}
 
 	testutil.FailErr(t, "save just the outside folder", revisions.SaveDrafts(t.Context(), tc, dir, false))

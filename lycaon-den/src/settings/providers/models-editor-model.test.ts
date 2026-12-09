@@ -135,7 +135,7 @@ describe("models-editor-model", () => {
       ...providers[0]!,
       id: "nativegen",
       kind: "nativegen",
-      label: "Included model",
+      label: "Local model",
       configured: false,
       ready_to_assign: false,
       discovery_status: "ok",
@@ -1300,7 +1300,7 @@ describe("--- inherit / unset slots", () => {
   });
 
   it("copy describes automatic summarizer selection", () => {
-    expect(MODELS_SETTINGS_COPY.summarizerModelHintTail).toContain("included model when available");
+    expect(MODELS_SETTINGS_COPY.summarizerModelHintTail).toContain("local model when available");
     expect(MODELS_SETTINGS_COPY.summarizerModelHintTail).toContain("otherwise your default model");
   });
 

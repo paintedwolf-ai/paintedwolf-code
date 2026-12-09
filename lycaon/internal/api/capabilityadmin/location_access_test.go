@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 type locationGrantFixture struct {
@@ -22,15 +23,15 @@ func TestLocationAccessFollowsLiveSavedApprovals(t *testing.T) {
 	after := time.Now().Add(time.Hour)
 	gate := &locationGrantFixture{grants: []hitl.ApprovalGrant{
 		{Scope: hitl.ApprovalGrantScopeProject, ProjectID: "foreign",
-			GrantedPath: &hitl.GrantedPathDelta{Path: anchor, Write: true, Tree: true}},
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: anchor, Path: &pathgrant.Path{Path: anchor, Access: pathgrant.AccessWrite, Tree: true}}},
 		{Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "other",
-			GrantedPath: &hitl.GrantedPathDelta{Path: anchor, Write: true, Tree: true}},
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: anchor, Path: &pathgrant.Path{Path: anchor, Access: pathgrant.AccessWrite, Tree: true}}},
 		{Scope: hitl.ApprovalGrantScopeDevice, ExpiresAt: &before,
-			GrantedPath: &hitl.GrantedPathDelta{Path: anchor, Write: true, Tree: true}},
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: anchor, Path: &pathgrant.Path{Path: anchor, Access: pathgrant.AccessWrite, Tree: true}}},
 		{Scope: hitl.ApprovalGrantScopeProject, ProjectID: "project",
-			GrantedPath: &hitl.GrantedPathDelta{Path: anchor, Tree: true}},
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: anchor, Path: &pathgrant.Path{Path: anchor, Access: pathgrant.AccessRead, Tree: true}}},
 		{Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "current", ExpiresAt: &after,
-			GrantedPath: &hitl.GrantedPathDelta{Path: file, Write: true}},
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryPath, Pattern: file, Path: &pathgrant.Path{Path: file, Access: pathgrant.AccessWrite}}},
 	}}
 	inventory := &Inventory{Gate: gate}
 	access := inventory.SourceLocationAccess("current", "project", anchor, false)

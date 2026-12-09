@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -33,12 +34,30 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "ssh-proxy-command" {
 		os.Exit(runSSHProxyCommand(os.Args[2:]))
 	}
+	// On Linux, let the supervisor inspect the helper's connect and let the
+	// broker verify its identity before the helper makes itself non-dumpable.
+	// The helper handles credential bytes only after protecting its memory.
+	if runtime.GOOS == "linux" && len(os.Args) > 1 && os.Args[1] == "git-credential-vault" && !configdir.IsDevelopmentBuild() {
+		os.Exit(runGitCredentialVault(os.Args[2:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == execpkg.ReaperCommand {
 		os.Exit(execpkg.RunReaper(os.Stdin))
 	}
 	confine.EnableAutoConfine()
 
 	os.Exit(runCLI(os.Args[1:]))
+}
+
+func runGitCredentialVault(args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintln(os.Stderr, "pw: usage: pw git-credential-vault {get|store|erase}")
+		return 1
+	}
+	if err := gitcredential.ForwardProtected(args[0], os.Getenv(gitcredential.SocketEnv), os.Stdin, os.Stdout); err != nil {
+		fmt.Fprintf(os.Stderr, "pw: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 // runCLI manages the signal-aware process context.

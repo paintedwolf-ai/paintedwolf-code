@@ -437,7 +437,11 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 			return err
 		}
 		if started != nil {
-			started(wired[i].cmd.Process.Pid)
+			pid := peekSupervisorPID(wired[i].cmd)
+			if pid <= 0 {
+				pid = wired[i].cmd.Process.Pid
+			}
+			started(pid)
 		}
 	}
 	// Parent pipe handles must close after every stage starts.

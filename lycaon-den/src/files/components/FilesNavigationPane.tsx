@@ -18,8 +18,7 @@ type Props = Omit<ComponentProps<typeof FilesTreePane>, "tree" | "review"> &
     "workspaceId" | "roots" | "sessionId" | "worktreeIds" | "retainPresentation" |
     "navigationRevision" | "navigationOrigin" | "onRevealMotionStart" |
     "selectedEntry" | "onSelectEntry" | "agentPresenceForPath" | "onOpenFile" |
-    "onRevertFile" | "createEntry" | "filterQuery" | "onFilterQueryChange" |
-    "filterOpen" | "onFilterClose" | "renaming" | "onCommitRename" |
+    "onRevertFile" | "createEntry" | "renaming" | "onCommitRename" |
     "onCancelRename" | "onMovePath" | "onReady" | "onRowMenu" |
     "onWorkspaceMismatch" | "workspaceReady" | "onInitialLoadSettled"> & {
       navigationRevision: number;
@@ -140,10 +139,6 @@ export function FilesNavigationPane(props: Props) {
               props.onRevertFile?.(address.rootId, address.path);
             } : undefined}
             createEntry={props.createEntry}
-            filterQuery={props.filterQuery}
-            onFilterQueryChange={props.onFilterQueryChange}
-            filterOpen={props.filterOpen}
-            onFilterClose={props.onFilterClose}
             renaming={props.renaming}
             onCommitRename={props.onCommitRename}
             onCancelRename={props.onCancelRename}

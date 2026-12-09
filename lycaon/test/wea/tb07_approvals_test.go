@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -459,7 +460,7 @@ func TestWEATB07_A02_GrantScopesBoundariesAndManualClockExpiry(t *testing.T) {
 		t.Fatalf("expired project grant MUST NOT cover action")
 	}
 
-	// 4. GrantedPath runtime: exact vs tree + expiry + cross-chat isolation.
+	// 4. GrantedPath runtime: exact file, read-only, and cross-chat isolation.
 	gpRuntime := grantedpath.NewRuntime()
 	outsideFile := filepath.Join(tmp, "outside", "secret-free.txt")
 	if err := os.MkdirAll(filepath.Dir(outsideFile), 0o755); err != nil {
@@ -468,11 +469,13 @@ func TestWEATB07_A02_GrantScopesBoundariesAndManualClockExpiry(t *testing.T) {
 	if err := os.WriteFile(outsideFile, []byte("ok\n"), 0o644); err != nil {
 		t.Fatalf("write outside file: %v", err)
 	}
-	if _, err := gpRuntime.Grant("chat-alpha", grantedpath.Grant{
-		ID: "gp-1", Path: outsideFile, Mode: grantedpath.ModeRead, Tree: false, ExpiresAt: &future,
-	}); err != nil {
-		t.Fatalf("gpRuntime.Grant: %v", err)
-	}
+	// The unified grant store answers per session; expiry is the store's concern.
+	gpRuntime.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+		if session != "chat-alpha" {
+			return nil
+		}
+		return []pathgrant.Path{{Path: pathgrant.Canonical(outsideFile), Access: pathgrant.AccessRead}}
+	})
 	if _, ok := gpRuntime.Covers("chat-alpha", "proj-a", outsideFile, grantedpath.ModeRead); !ok {
 		t.Fatalf("expected grantedpath to cover exact file in chat-alpha")
 	}

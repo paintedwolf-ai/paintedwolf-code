@@ -2,7 +2,7 @@
 
 The project space is Den's coherent view of one focused project: its identity, project-scoped context, and sessions. A session remains the unit of conversation; the project is the durable organizing boundary around it.
 
-**See also:** [Projects](projects.md) · [Den](den.md) · [Den session switch](den-session-switch.md) · [Project overlay](project-overlay.md) · [Keyboard shortcuts](keyboard-shortcuts.md)
+**See also:** [Projects](projects.md) · [Den](den.md) · [Project overlay](project-overlay.md) · [Keyboard shortcuts](keyboard-shortcuts.md)
 
 ## Chat-first entry
 
@@ -113,7 +113,7 @@ stateDiagram-v2
 
 A monotonically increasing switch generation prevents an older in-flight hydrate from writing after a newer choice. Cross-project switches clear the outgoing chat projection before hydration; same-project session switches may hold the old presentation until the new session is coherent.
 
-The cache, generation, and hydration protocol is in [Den session switch](den-session-switch.md). This page defines the product invariant: no mixed project scope is rendered.
+The generation and hydration rules are in [Den § Switching sessions](den.md#switching-sessions). This page defines the product invariant: no mixed project scope is rendered.
 
 ## Region readiness
 

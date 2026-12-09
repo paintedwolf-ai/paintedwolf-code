@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 // socketPermitDelta is the current-call authority that releases a held socket_set.
@@ -79,33 +80,44 @@ func attachRealizationWriteRoots(options []hitl.ApprovalOption, action hitl.Prop
 	if len(roots) == 0 {
 		return options
 	}
-	grant := realizationWriteRootGrant(action, roots)
 	for i := range options {
 		if options[i].Kind != hitl.ApprovalOptionLease {
 			continue
 		}
-		delta := hitl.ApprovalAuthorityDelta{
-			Kind: hitl.AuthorityWriteRootChat, Grant: &grant,
-			ChatSessionID: action.Scope.ChatSession(), WriteRoots: append([]string(nil), roots...),
+		for _, root := range roots {
+			grant := realizationWriteRootGrant(action, root)
+			if options[i].Rung == hitl.ApprovalRungDay {
+				grant.TTLSeconds = hitl.DayRungTTLSeconds
+			}
+			delta := hitl.ApprovalAuthorityDelta{
+				Kind: hitl.AuthorityGenericGrant, Grant: &grant,
+			}
+			if options[i].Rung == hitl.ApprovalRungDay {
+				delta.TTLSeconds = hitl.DayRungTTLSeconds
+			}
+			options[i].Authority = append(options[i].Authority, delta)
 		}
-		if options[i].Rung == hitl.ApprovalRungDay {
-			delta.TTLSeconds = hitl.DayRungTTLSeconds
-		}
-		options[i].Authority = append(options[i].Authority, delta)
 	}
 	return options
 }
 
-func realizationWriteRootGrant(action hitl.ProposedAction, roots []string) hitl.ApprovalGrant {
-	pattern := strings.Join(roots, "\x1e")
+func realizationWriteRootGrant(action hitl.ProposedAction, root string) hitl.ApprovalGrant {
+	canonical := pathgrant.Canonical(root)
+	if canonical == "" {
+		canonical = strings.TrimSpace(root)
+	}
 	raw := strings.Join([]string{
-		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryWriteRoot,
-		pattern, action.Scope.ChatSession(),
+		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryPath,
+		canonical, string(pathgrant.AccessWrite), "tree", action.Scope.ChatSession(),
 	}, "\x00")
 	sum := sha256.Sum256([]byte(raw))
 	return hitl.ApprovalGrant{
 		ID: "grant_" + hex.EncodeToString(sum[:8]), Scope: hitl.ApprovalGrantScopeChat,
-		Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryWriteRoot, Pattern: pattern},
+		Predicate: hitl.ApprovalGrantPredicate{
+			Category: hitl.ApprovalGrantCategoryPath,
+			Pattern:  canonical,
+			Path:     &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: true},
+		},
 		ChatSessionID: action.Scope.ChatSession(), ProjectID: action.Scope.ProjectID, ProjectDir: action.Scope.ProjectDir,
 		Title: hitl.TitleAllowForThisChat, Coverage: "writes required by the reviewed local service",
 		GrantedAt: time.Now().UTC(), ExpiresWhen: hitl.ExpiresWhenChatDeleted,
