@@ -33,7 +33,7 @@ func TestRenderTypeScriptNormalizesCatalogEntries(t *testing.T) {
 
 func TestRenderTypeScriptEmitsEveryStartFailureFact(t *testing.T) {
 	cat := &clientnotice.Catalog{}
-	for _, recovery := range clientnotice.StartFailureRecoveries {
+	for _, recovery := range clientnotice.StartFailureRecoveries() {
 		for _, resettable := range []bool{false, true} {
 			for _, show := range []bool{false, true} {
 				kind := fmt.Sprintf("%s_%t_%t", recovery, resettable, show)
@@ -47,7 +47,7 @@ func TestRenderTypeScriptEmitsEveryStartFailureFact(t *testing.T) {
 	cat.Notices = append(cat.Notices, clientnotice.Notice{Kind: "plain", Scope: clientnotice.ScopeApp, Title: "Title", Message: "Message."})
 
 	got := renderTypeScript(cat)
-	for _, recovery := range clientnotice.StartFailureRecoveries {
+	for _, recovery := range clientnotice.StartFailureRecoveries() {
 		if !strings.Contains(got, "  | \""+string(recovery)+"\"") {
 			t.Fatalf("recovery %q missing from StartFailureRecovery:\n%s", recovery, got)
 		}

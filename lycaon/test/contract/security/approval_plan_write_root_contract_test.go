@@ -3,6 +3,7 @@ package contract_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -106,16 +107,19 @@ func TestWriteRootCardAlwaysHasAnOption(t *testing.T) {
 		t.Fatalf("floor card missing options: %+v", event.ToolApproval)
 	}
 	plan := event.ToolApproval.Plan
-	if plan.Options[0].Rung != api.ApprovalOptionRung(hitl.ApprovalRungChat) {
-		t.Fatalf("floor rung = %s, want task", plan.Options[0].Rung)
+	chat := slices.IndexFunc(plan.Options, func(o api.ApprovalOption) bool {
+		return o.Rung == api.ApprovalOptionRung(hitl.ApprovalRungChat)
+	})
+	if chat < 0 {
+		t.Fatalf("floor card has no chat rung: %+v", plan.Options)
 	}
-	if plan.Options[0].Title != hitl.TitleAllowForThisChat {
-		t.Fatalf("floor title = %q", plan.Options[0].Title)
+	if plan.Options[chat].Title != hitl.TitleAllowForThisChat {
+		t.Fatalf("floor title = %q", plan.Options[chat].Title)
 	}
-	if plan.RecommendedOptionID != plan.Options[0].ID {
-		t.Fatalf("face = %q, want %q", plan.RecommendedOptionID, plan.Options[0].ID)
+	if plan.RecommendedOptionID != plan.Options[chat].ID {
+		t.Fatalf("face = %q, want %q", plan.RecommendedOptionID, plan.Options[chat].ID)
 	}
-	_, err := mgr.Authority.ResolveApprovalOption(owner, "session-floor", event.ID, plan.Options[0].ID)
+	_, err := resolveExactPath(owner, mgr, "session-floor", event, plan.Options[chat].ID)
 	testutil.FailErr(t, "resolve floor option", err)
 	<-resultCh
 }
@@ -187,7 +191,7 @@ func TestWriteRootBrokerRaisesBalancedCardOutsideRoots(t *testing.T) {
 	if event.ToolApproval.Plan.Subject.Targets[0].Label != blocked {
 		t.Fatalf("card target = %q want %q", event.ToolApproval.Plan.Subject.Targets[0].Label, blocked)
 	}
-	_, err := mgr.Authority.ResolveApprovalOption(owner, "session-balanced-outside-roots", event.ID, event.ToolApproval.Plan.Options[0].ID)
+	_, err := resolveExactPath(owner, mgr, "session-balanced-outside-roots", event, event.ToolApproval.Plan.Options[0].ID)
 	testutil.FailErr(t, "resolve outside-root option", err)
 	result := <-resultCh
 	if !result.Raised || !result.Authorized || result.ProposedWriteRoot != blocked {
@@ -272,7 +276,7 @@ func TestWriteRootUsesToolApprovalPlanAndInstallsBeforeRelease(t *testing.T) {
 	if quiet != 0 {
 		t.Fatalf("write-root card with task lease unexpectedly carried quiet rung: %+v", plan.Options)
 	}
-	_, err := mgr.Authority.ResolveApprovalOption(owner, "session", event.ID, affirmative[0].ID)
+	_, err := resolveExactPath(owner, mgr, "session", event, affirmative[0].ID)
 	testutil.FailErr(t, "resolve write-root option", err)
 	approvedRoot := plan.Subject.Targets[0].Label
 	if roots := runtime.SessionWriteRoots("session", ""); len(roots) != 1 || roots[0] != approvedRoot {
@@ -334,9 +338,16 @@ func TestWriteRootRulesEnforceDenyAndRouteAskThroughGate(t *testing.T) {
 	if event.ToolApproval == nil || event.ToolApproval.Plan.Presentation.Gate != api.GateUserRule {
 		t.Fatalf("ask-rule event = %+v", event)
 	}
-	_, err = mgr.Authority.ResolveApprovalOption(owner, "session", event.ID, event.ToolApproval.Plan.Options[0].ID)
+	_, err = resolveExactPath(owner, mgr, "session", event, event.ToolApproval.Plan.Options[0].ID)
 	testutil.FailErr(t, "resolve ask-rule checkpoint", err)
 	if result := <-resultCh; !result.Raised || !result.Authorized {
 		t.Fatalf("ask result = %+v", result)
 	}
+}
+
+// resolveExactPath answers a card at the exact path it shows: rung 0 for each
+// path subject.
+func resolveExactPath(ctx context.Context, mgr *hitl.Checkpoints, sessionID string, event api.CheckpointEvent, optionID string) (*hitl.CheckpointResponse, error) {
+	rungs := make([]int, len(event.ToolApproval.Plan.PathSubjects))
+	return mgr.Authority.ResolveApprovalOptionBy(ctx, sessionID, event.ID, optionID, hitl.HumanApproval().WithPathRungs(rungs))
 }

@@ -392,8 +392,9 @@ func collectPreInvokeApprovals(
 	// to the in-run check.
 	if includeToolPolicy {
 		var resolvedOps []commandprogram.ResolvedNativeOperation
-		if tool == "command" && tc.Invocation.NativeOperation == nil && e.Approvals.approvalGate != nil {
-			res, resolveErr := commandprogram.ResolveNativeOperations(ctx, commandsurface.PrimaryCommandLine(inspectArgs, nil))
+		line := commandsurface.PrimaryCommandLine(inspectArgs, nil)
+		if tc.Invocation.Contract.Owner == "processes" && line != "" && tc.Invocation.NativeOperation == nil && e.Approvals.approvalGate != nil {
+			res, resolveErr := commandprogram.ResolveNativeOperations(ctx, line)
 			if resolveErr != nil {
 				return out, resolveErr
 			}

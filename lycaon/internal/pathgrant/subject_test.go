@@ -7,25 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/floortest"
 )
-
-func installBundledFloorPacks(t *testing.T) {
-	t.Helper()
-	keys, err := detectionpack.BundledKeyMaterialPaths()
-	testutil.FailErr(t, "load key-material pack", err)
-	stores, err := detectionpack.BundledCredentialStorePaths()
-	testutil.FailErr(t, "load credential-store pack", err)
-	prevKeys := confine.SetKeyMaterialPathsSource(func() []string { return keys })
-	prevStores := confine.SetCredentialStorePathsSource(func() []string { return stores })
-	t.Cleanup(func() {
-		confine.SetKeyMaterialPathsSource(prevKeys)
-		confine.SetCredentialStorePathsSource(prevStores)
-	})
-}
 
 // assertI3 checks systemic invariant I3 on any Subject:
 // - Rungs[0] == Subject.Path (canonical)
@@ -63,7 +48,7 @@ func assertI3(t *testing.T, s pathgrant.Subject) {
 // TestSubjectI3Property verifies invariant I3 across every structured input kind,
 // with bundled key-material and credential-store packs loaded.
 func TestSubjectI3Property(t *testing.T) {
-	installBundledFloorPacks(t)
+	floortest.UseBundled(t)
 
 	home := pathgrant.Canonical(t.TempDir())
 	t.Setenv("HOME", home)
@@ -356,7 +341,7 @@ func TestSubjectMaxCanonicalPathBytes(t *testing.T) {
 }
 
 func TestSubjectFileCreationModeAndIsFile(t *testing.T) {
-	installBundledFloorPacks(t)
+	floortest.UseBundled(t)
 	home := pathgrant.Canonical(t.TempDir())
 	t.Setenv("HOME", home)
 	testutil.FailErr(t, "mkdir .ssh", os.MkdirAll(filepath.Join(home, ".ssh"), 0o700))
@@ -420,7 +405,7 @@ func TestFileToolSubjectDecidesFolderFromToolIdentityAndDisk(t *testing.T) {
 // TestSixMockupScenarioFixtures exercises the six UA02/UA05 mockup scenarios
 // through pathgrant.BuildSubject with bundled floor packs installed.
 func TestSixMockupScenarioFixtures(t *testing.T) {
-	installBundledFloorPacks(t)
+	floortest.UseBundled(t)
 
 	home := pathgrant.Canonical(t.TempDir())
 	t.Setenv("HOME", home)

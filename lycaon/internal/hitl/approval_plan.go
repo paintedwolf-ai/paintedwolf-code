@@ -305,6 +305,21 @@ type ApprovalPlan struct {
 
 // NewApprovalPlan validates, orders, and selects the recommended option.
 func NewApprovalPlan(action ProposedAction, stage ApprovalStage, subject ApprovalSubject, presentation ApprovalPresentation, reasons []api.ApprovalGate, options []ApprovalOption, face FaceContext) (*ApprovalPlan, error) {
+	return NewApprovalPlanWithPathSubjects(action, stage, subject, presentation, reasons, options, nil, face)
+}
+
+// NewApprovalPlanWithPathSubjects constructs a validated ApprovalPlan carrying
+// explicit canonical path_subjects.
+func NewApprovalPlanWithPathSubjects(
+	action ProposedAction,
+	stage ApprovalStage,
+	subject ApprovalSubject,
+	presentation ApprovalPresentation,
+	reasons []api.ApprovalGate,
+	options []ApprovalOption,
+	pathSubjects []ApprovalPathSubject,
+	face FaceContext,
+) (*ApprovalPlan, error) {
 	digest := GrantKey(action)
 	if digest == "" {
 		return nil, fmt.Errorf("approval action identity cannot be encoded")
@@ -322,6 +337,7 @@ func NewApprovalPlan(action ProposedAction, stage ApprovalStage, subject Approva
 		Presentation:        presentation,
 		Reasons:             compactReasons,
 		Options:             sorted,
+		PathSubjects:        cloneApprovalPathSubjects(pathSubjects),
 		RecommendedOptionID: faceID,
 	}
 	id, err := candidate.canonicalID()
