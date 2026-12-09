@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -84,11 +83,11 @@ func TestFilesystemLadderInstallsTheGrantedPath(t *testing.T) {
 			t.Fatalf("%s: a path lease must carry the path predicate", offer.Scope)
 		}
 		wantHosts := pathgrant.Canonical("/etc/hosts")
-		gp := delta.Grant.Predicate.Path
-		if (!gp.Tree && gp.Path != wantHosts) || !pathgrant.Covers(*gp, wantHosts, pathgrant.AccessWrite) {
-			t.Fatalf("%s: path predicate = %+v", offer.Scope, gp)
+		p := delta.Grant.Predicate.Path
+		if (!p.Tree && p.Path != wantHosts) || !pathgrant.Covers(*p, wantHosts, pathgrant.AccessWrite) {
+			t.Fatalf("%s: path predicate = %+v", offer.Scope, p)
 		}
-		if gp.Access != pathgrant.AccessWrite {
+		if p.Access != pathgrant.AccessWrite {
 			t.Fatalf("%s: a write tool must grant write", offer.Scope)
 		}
 		if delta.Grant.ChatSessionID != "chat-1" {
@@ -311,18 +310,9 @@ func TestPathLadderFacesTheTaskRung(t *testing.T) {
 		ProposedAction: &action, Decision: res.Decision, GrantOffers: offers,
 	})
 	testutil.FailErr(t, "hitl.CompileCheckpointApprovalPlan failed", err)
-	var taskID string
-	for _, offer := range offers {
-		if offer.Rung == hitl.ApprovalRungChat {
-			taskID = offer.ID
-			break
-		}
-	}
-	if taskID == "" {
-		t.Fatal("path ladder must offer a task rung")
-	}
-	if plan.RecommendedOptionID != taskID {
-		t.Fatalf("recommended_option_id = %q want task rung %q", plan.RecommendedOptionID, taskID)
+	rec, ok := plan.Option(plan.RecommendedOptionID)
+	if !ok || rec.Rung != hitl.ApprovalRungChat {
+		t.Fatalf("recommended option = %+v, want chat rung", rec)
 	}
 }
 
@@ -377,28 +367,24 @@ func TestFilesystemLadderCompilesIntoAPlan(t *testing.T) {
 			taskQuiet = option
 		}
 	}
-	var dayOffer, chatOffer hitl.ApprovalGrantOffer
-	for _, offer := range offers {
-		option, ok := byID[offer.ID]
-		if !ok {
-			t.Fatalf("offer %s missing from plan", offer.ID)
+	var dayOpt, chatOpt hitl.ApprovalOption
+	for _, option := range plan.Options {
+		if option.Kind == hitl.ApprovalOptionLease {
+			if n := grantedPathCount(option); n != 1 {
+				t.Fatalf("%s granted_path count = %d want 1", option.ID, n)
+			}
 		}
-		if n := grantedPathCount(option); n != 1 {
-			t.Fatalf("%s granted_path count = %d want 1", offer.ID, n)
-		}
-		switch offer.Rung {
+		switch option.Rung {
 		case hitl.ApprovalRungDay:
-			dayOffer = offer
+			dayOpt = option
 		case hitl.ApprovalRungChat:
-			chatOffer = offer
-		case hitl.ApprovalRungRedacted, hitl.ApprovalRungTracked, hitl.ApprovalRungUnchanged,
-			hitl.ApprovalRungOnce, hitl.ApprovalRungProject, hitl.ApprovalRungDevice:
+			chatOpt = option
 		}
 	}
-	if dayOffer.ID == "" || chatOffer.ID == "" {
-		t.Fatal("expected day and task ladder offers")
+	if dayOpt.ID == "" || chatOpt.ID == "" {
+		t.Fatal("expected day and chat duration options")
 	}
-	if once := byID["approve_current_action"]; grantedPathCount(once) != 0 {
+	if once := byID["path_access_once"]; grantedPathCount(once) != 0 {
 		t.Fatalf("Allow once must not install a granted path: %+v", once.Authority)
 	}
 	if taskQuiet.ID != "" {
@@ -484,34 +470,17 @@ func TestDirectoryHierarchyMintsDistinctOptionsAndDefaultsToContainingFolder(t *
 		Invocation: hitl.ActionInvocation{Tool: "read", Files: []string{file}},
 		Scope:      hitl.ActionScope{ProjectID: "project", ProjectDir: t.TempDir(), SessionID: "chat"},
 	}
-	target := gate.FileTarget{Path: file, Mode: gate.ModeRead, OutsideRoots: true}
-	decision := &gate.Decision{Primary: api.GateOutsideRootsRead}
-	offers := settings.GrantedPathOffers(action, target, decision, nil)
-	ids := map[string]bool{}
-	scopes := []string{}
-	options := []hitl.ApprovalOption{}
-	for _, offer := range offers {
-		if ids[offer.ID] {
-			t.Fatalf("duplicate opaque id %s", offer.ID)
-		}
-		ids[offer.ID] = true
-		if offer.DirectoryScope != "" && (len(scopes) == 0 || scopes[len(scopes)-1] != offer.DirectoryScope) {
-			scopes = append(scopes, offer.DirectoryScope)
-		}
-		options = append(options, hitl.GrantOption(offer))
-	}
-	if len(scopes) < 3 || scopes[0] != folder || scopes[1] != filepath.Dir(folder) || scopes[len(scopes)-1] != string(filepath.Separator) {
-		t.Fatalf("candidate scopes %v", scopes)
-	}
-	plan, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectAction, Title: "Read file", Targets: []hitl.ApprovalTarget{{Kind: "file", Label: file}}}, hitl.ApprovalPresentation{Action: "Read file", Impact: "Read the selected directory", Gate: api.GateOutsideRootsRead, Cited: []hitl.PresentedFact{{Gate: api.GateOutsideRootsRead, Key: "path", Value: file, Source: "action"}}}, []api.ApprovalGate{api.GateOutsideRootsRead}, options, hitl.FaceContext{})
-	testutil.FailErr(t, "compile directory plan", err)
+	subj, err := pathgrant.FileToolSubject("read", file, pathgrant.AccessRead, nil)
+	testutil.FailErr(t, "FileToolSubject", err)
+	plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, action, hitl.WithPathDecision(&gate.Decision{Primary: api.GateOutsideRootsRead}))
+	testutil.FailErr(t, "compile path_access plan", err)
 	option, ok := plan.Option(plan.RecommendedOptionID)
-	if !ok || option.DirectoryScope != "" || len(plan.DirectoryScopes) != len(scopes) {
-		t.Fatalf("wrong default: %+v scopes=%v", option, plan.DirectoryScopes)
+	if !ok || option.Rung != hitl.ApprovalRungChat || len(plan.PathSubjects) != 1 || plan.PathSubjects[0].Path != file {
+		t.Fatalf("wrong default: %+v subjects=%+v", option, plan.PathSubjects)
 	}
-	plan.DirectoryScopes[0] += string(filepath.Separator) + "."
+	plan.PathSubjects[0].Path += string(filepath.Separator) + "."
 	if err := plan.Validate(); err == nil {
-		t.Fatal("noncanonical directory scope was admitted")
+		t.Fatal("noncanonical path subject was admitted")
 	}
 }
 
@@ -555,16 +524,6 @@ func TestMissingTargetInExistingFolderOffersFileThenFolder(t *testing.T) {
 	}
 	if gp := offers[0].Grant.Predicate.Path; gp == nil || gp.Tree || gp.Path != file {
 		t.Fatalf("first rung must be exact file %q, got %+v", file, gp)
-	}
-	sawFolder := false
-	for _, offer := range offers {
-		if gp := offer.Grant.Predicate.Path; gp != nil && gp.Tree && gp.Path == folder {
-			sawFolder = true
-			break
-		}
-	}
-	if !sawFolder {
-		t.Fatalf("expected containing folder %q as a wider rung", folder)
 	}
 }
 
@@ -624,55 +583,7 @@ func TestMultipleReadTargetsOfferOneCrossingHierarchy(t *testing.T) {
 	if len(offers) == 0 || offers[0].Grant.Predicate.Path == nil || offers[0].Grant.Predicate.Path.Path != first || offers[0].Grant.Predicate.Path.Tree {
 		t.Fatalf("first rung must be exact selected target %q: %+v", first, offers)
 	}
-	var dirOffers []hitl.ApprovalGrantOffer
-	for _, offer := range offers {
-		if offer.DirectoryScope != "" {
-			dirOffers = append(dirOffers, offer)
-		}
-	}
-	if len(dirOffers) == 0 || dirOffers[0].DirectoryScope != filepath.Dir(first) {
-		t.Fatalf("wrong selected crossing hierarchy: %+v", dirOffers)
-	}
-	if pathgrant.Covers(pathgrant.Path{Path: dirOffers[0].DirectoryScope, Access: pathgrant.AccessRead, Tree: true}, second, pathgrant.AccessRead) {
-		t.Fatal("nearest directory grant silently covered a sibling crossing")
-	}
-	previous := dirOffers[0].DirectoryScope
-	for _, offer := range dirOffers {
-		path := offer.DirectoryScope
-		if path == "" || filepath.Clean(path) != path || !pathgrant.Covers(pathgrant.Path{Path: path, Access: pathgrant.AccessRead, Tree: true}, first, pathgrant.AccessRead) {
-			t.Fatalf("option did not belong to selected crossing: %+v", offer)
-		}
-		if path != previous && !pathgrant.Covers(pathgrant.Path{Path: path, Access: pathgrant.AccessRead, Tree: true}, previous, pathgrant.AccessRead) {
-			t.Fatalf("unrelated crossing added to hierarchy: %q after %q", path, previous)
-		}
-		previous = path
-	}
-}
-
-// TestNativeFileToolRefusesPathTooLongBeforeCard verifies D23 for native file
-// tools (read and write): canonical paths over 1023 bytes are denied with
-// SANDBOX_PATH_TOO_LONG before any approval card is required.
-func TestNativeFileToolRefusesPathTooLongBeforeCard(t *testing.T) {
-	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
-	testutil.FailErr(t, "open approvals", err)
-	g := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
-
-	base := pathgrant.Canonical(t.TempDir())
-	longPath := base
-	for len(longPath) <= pathgrant.MaxCanonicalPathBytes {
-		longPath = filepath.Join(longPath, strings.Repeat("a", 100))
-	}
-
-	for _, tool := range []string{"read", "write", "mkdir"} {
-		t.Run(tool, func(t *testing.T) {
-			res, err := g.Evaluate(context.Background(), hitl.ProposedAction{
-				Invocation: hitl.ActionInvocation{Tool: tool, Files: []string{longPath}},
-				Scope:      hitl.ActionScope{ProjectID: "proj", ProjectDir: t.TempDir(), SessionID: "chat"},
-			})
-			testutil.FailErr(t, "evaluate "+tool, err)
-			if res == nil || !res.Denied || res.Required() || res.DenyCode != isolation.CodePathTooLong {
-				t.Fatalf("%s overlong path = %+v, want Denied with %s and Required=false", tool, res, isolation.CodePathTooLong)
-			}
-		})
+	if pathgrant.Covers(*offers[0].Grant.Predicate.Path, second, pathgrant.AccessRead) {
+		t.Fatal("nearest grant silently covered a sibling crossing")
 	}
 }

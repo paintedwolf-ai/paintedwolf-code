@@ -11,6 +11,8 @@ export type ContentResolveBody = {
 
 export type ApprovalResolveOptions = {
   optionId?: string;
+  /** Chosen rung per entry in plan.path_subjects (0 = requested path). */
+  pathRungs?: number[];
   /** True when the No button carried the composer draft as guidance. */
   withGuidance?: boolean;
 };

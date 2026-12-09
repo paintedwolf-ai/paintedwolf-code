@@ -21,15 +21,14 @@ func planFixture(t *testing.T, kind hitl.ApprovalSubjectKind, options []hitl.App
 	case hitl.ApprovalSubjectSecret:
 		gateName = api.GateSecretOutbound
 		stage = hitl.ApprovalStagePreSend
-	case hitl.ApprovalSubjectWriteRootSet:
+	case hitl.ApprovalSubjectPathAccess:
 		gateName = api.GateSensitiveLocation
 	case hitl.ApprovalSubjectPackageSet:
 		gateName = api.GateRemotePackageExecution
 	case hitl.ApprovalSubjectDestinationSet:
 		gateName = api.GateFirstHost
 		stage = hitl.ApprovalStagePreDial
-	case hitl.ApprovalSubjectProcessControl, hitl.ApprovalSubjectCredentialStore, hitl.ApprovalSubjectHostExecution, hitl.ApprovalSubjectLocalPort,
-		hitl.ApprovalSubjectReadPathSet:
+	case hitl.ApprovalSubjectProcessControl, hitl.ApprovalSubjectCredentialStore, hitl.ApprovalSubjectHostExecution, hitl.ApprovalSubjectLocalPort:
 	}
 	target := hitl.ApprovalTarget{Kind: "t", Label: "x"}
 	if kind == hitl.ApprovalSubjectSecret {

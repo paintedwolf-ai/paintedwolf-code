@@ -60,7 +60,6 @@ func creationCoveredByRoots(entry hitl.ApprovedWriteRootCreation, roots []string
 	}
 	return false
 }
-
 func realizeApprovedEntry(ctx context.Context, entry hitl.ApprovedWriteRootCreation, parentID string) (string, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return "", nil, err

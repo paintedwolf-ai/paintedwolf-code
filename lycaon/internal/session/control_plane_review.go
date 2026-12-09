@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -172,11 +173,11 @@ func buildControlPlaneCard(
 	binding confine.ControlPlaneAccessBinding,
 	digest string,
 ) (sandboxAskCard, error) {
-	mode, kind := gate.ModeRead, hitl.ApprovalSubjectReadPathSet
+	mode, access := gate.ModeRead, pathgrant.AccessRead
 	title, impact, consequence := "Read a protected host file", "Read this exact host file once.", "The command can copy the contents of the file."
 	allow := "reading " + binding.Path
 	if binding.Access == confine.AccessWrite {
-		mode, kind = gate.ModeWrite, hitl.ApprovalSubjectWriteRootSet
+		mode, access = gate.ModeWrite, pathgrant.AccessWrite
 		title, impact = "Write to a protected host file", "Write to this exact host file once."
 		consequence, allow = controlPlaneWriteConsequence(binding.Subject), "writing to "+binding.Path
 		if binding.EntryIdentity == "" {
@@ -197,16 +198,28 @@ func buildControlPlaneCard(
 		ActionDigest:       digest,
 		ControlPlaneAccess: &hitl.ApprovalControlPlaneAccess{ProjectID: in.identity.ProjectID, NativeRead: in.identity.NativeRead, Binding: binding},
 	}}
-	subject := hitl.ApprovalSubject{Kind: kind, Title: title, Targets: []hitl.ApprovalTarget{{
+	canonPath := pathgrant.Canonical(binding.Path)
+	if canonPath == "" {
+		canonPath = binding.Path
+	}
+	pathSubject := hitl.ApprovalPathSubject{
+		Path:   canonPath,
+		Access: access,
+		Exact:  true,
+	}
+	if binding.Path != canonPath {
+		pathSubject.Requested = binding.Path
+	}
+	subject := hitl.ApprovalSubject{Kind: hitl.ApprovalSubjectPathAccess, Title: title, Targets: []hitl.ApprovalTarget{{
 		Kind: "control_plane_" + string(binding.Access), Label: binding.Path, Details: map[string]any{
 			"subject": binding.Subject, "access": binding.Access, "create": binding.EntryIdentity == "",
 		},
 	}}}
 	primary, cited, reasons := hitl.PresentDecision(decision)
-	plan, err := hitl.NewApprovalPlan(action, hitl.ApprovalStagePreSpawn, subject, hitl.ApprovalPresentation{
+	plan, err := hitl.NewApprovalPlanWithPathSubjects(action, hitl.ApprovalStagePreSpawn, subject, hitl.ApprovalPresentation{
 		Action: title, Tool: in.tool, Command: action.Presentation.Command, Who: "this command",
 		Impact: impact, IfWrong: consequence, AllowLine: allow, Gate: primary, Cited: cited,
-	}, reasons, []hitl.ApprovalOption{option}, hitl.FaceContext{})
+	}, reasons, []hitl.ApprovalOption{option}, []hitl.ApprovalPathSubject{pathSubject}, hitl.FaceContext{})
 	if err != nil {
 		return sandboxAskCard{}, toolrejection.ApprovalPlanInvalid()
 	}
