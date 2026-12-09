@@ -31,10 +31,10 @@ func SeedDelegations(t *testing.T, database *sql.DB) {
 	)
 	testutil.FailErr(t, "seed released delegation", err)
 	for _, leg := range []struct {
-		id, title                        string
-		status                           api.LegStatus
-		deps, files, criteria, prompt    string
-		workerID                         string
+		id, title                     string
+		status                        api.LegStatus
+		deps, files, criteria, prompt string
+		workerID                      string
 	}{
 		{"leg-1", "Update README", api.LegStatusComplete, "", `["README.md"]`, `[{"type":"file:modified","target":"README.md"}]`, "Update README", jobID},
 		{"leg-2", "Write worker note", api.LegStatusPending, `["leg-1"]`, `["worker-note.txt"]`, `[{"type":"file:modified","target":"worker-note.txt"}]`, "Write worker note", ""},
