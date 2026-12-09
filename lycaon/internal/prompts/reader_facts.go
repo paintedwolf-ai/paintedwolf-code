@@ -99,7 +99,20 @@ func hasProfileID(profiles []sandbox.ToolProfile, id string) bool {
 // tool or command, excluding non-file tools such as secret_list, terminal_open,
 // and page_open.
 func IsProjectFileTool(name string) bool {
-	return toolcontract.IsClass(strings.TrimSpace(name), toolcontract.ClassProjectFile)
+	name = strings.TrimSpace(name)
+	if name == toolcontract.ToolCommand {
+		return true
+	}
+	contract, ok := toolcontract.Lookup(name)
+	if !ok {
+		return false
+	}
+	switch contract.Owner {
+	case toolcontract.OwnerFilesystem, toolcontract.OwnerSourceLedger, toolcontract.OwnerSurvey:
+		return true
+	default:
+		return false
+	}
 }
 
 func hasOfferedProjectFileTool(offeredSet map[string]bool) bool {

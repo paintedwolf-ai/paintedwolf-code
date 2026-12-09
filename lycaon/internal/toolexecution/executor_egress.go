@@ -43,7 +43,7 @@ func (e *Network) resolveEgress(ctx context.Context, cmd confine.EgressCommand, 
 	subject := egressAskFor(cmd, ep, detection)
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
-			Tool:     networkEgressTool,
+			Tool:     hitl.NetworkEgressTool,
 			Args:     subject.Args,
 			ActionID: cmd.EffectActionID(),
 		},

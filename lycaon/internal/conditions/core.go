@@ -477,6 +477,12 @@ func isHighRiskTool(name string, args map[string]any) bool {
 	if classes.State || classes.Handoff || classes.Delegation {
 		return true
 	}
+	return NamedAgentChangesFiles(name, args)
+}
+
+// NamedAgentChangesFiles reports a worker-round call whose named agent's tool
+// profile grants a tool that changes files.
+func NamedAgentChangesFiles(name string, args map[string]any) bool {
 	agent, ok := namedAgent(name, args)
 	return ok && agentProfileChangesFiles(agent)
 }

@@ -14,14 +14,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Tool IDs required by host leaveability rules.
-const (
-	ToolWorkflowAdvance = toolcontract.ToolWorkflowAdvance
-	ToolAskUser         = toolcontract.ToolAskUser
-	ToolWait            = toolcontract.ToolWait
-	ToolSubmitVerdict   = toolcontract.ToolSubmitVerdict
-)
-
 // ValidateBlueprintWritePhases checks that authoring phases can write.
 func ValidateBlueprintWritePhases(m workflowdef.Manifest) []api.ComposeValidationError {
 	writers := make([]workflowdef.PhaseDef, 0, len(m.PhaseDefs))
@@ -141,15 +133,15 @@ func RequiredSurfaceToolsForPhase(m workflowdef.Manifest, p workflowdef.PhaseDef
 		out = append(out, tool)
 	}
 	if workflowdef.EffectiveAdvancePolicy(m, p) == workflowdef.AdvanceWhenGateMetCoordinator {
-		add(ToolWorkflowAdvance)
+		add(toolcontract.ToolWorkflowAdvance)
 	}
 	if PhaseImpliesHITLTools(p) {
-		add(ToolAskUser)
-		add(ToolWait)
+		add(toolcontract.ToolAskUser)
+		add(toolcontract.ToolWait)
 	}
 	// Review loops leave through a recorded verdict.
 	if p.ReviewLoop != nil {
-		add(ToolSubmitVerdict)
+		add(toolcontract.ToolSubmitVerdict)
 	}
 	return out
 }
@@ -175,15 +167,15 @@ func ValidateResolvedSurfaceTools(m workflowdef.Manifest, p workflowdef.PhaseDef
 		}
 		field := fmt.Sprintf("phases[%s]", p.ID)
 		switch tool {
-		case ToolWorkflowAdvance:
+		case toolcontract.ToolWorkflowAdvance:
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_tool_for_advance_policy"),
 				field+".advance",
 				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
-		case ToolAskUser, ToolWait:
+		case toolcontract.ToolAskUser, toolcontract.ToolWait:
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_hitl_tools"),
 				field+".gates",
 				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
-		case ToolSubmitVerdict:
+		case toolcontract.ToolSubmitVerdict:
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_review_verdict_tool"),
 				field+".review_loop",
 				map[string]any{"phase": p.ID, "tool": tool, "surface": surfaceID}))
@@ -197,7 +189,7 @@ func ValidateResolvedSurfaceTools(m workflowdef.Manifest, p workflowdef.PhaseDef
 // ValidateGatedCloseoutAsk requires a human-input path for gated closeout.
 func ValidateGatedCloseoutAsk(p workflowdef.PhaseDef, surfaceID string, surfaceTools []string) []api.ComposeValidationError {
 	surfaceID = strings.TrimSpace(surfaceID)
-	if !p.Closeout.Gated() || surfaceID == "" || containsToolID(surfaceTools, ToolAskUser) {
+	if !p.Closeout.Gated() || surfaceID == "" || containsToolID(surfaceTools, toolcontract.ToolAskUser) {
 		return nil
 	}
 	return []api.ComposeValidationError{workflowdiag.EmitDefault(

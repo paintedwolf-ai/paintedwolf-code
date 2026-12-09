@@ -176,14 +176,6 @@ func ContractNames() []string {
 	return slices.Sorted(maps.Keys(compiledContracts))
 }
 
-// Catalog owner and family values host code reads.
-const (
-	OwnerWorkflowState = "workflow_state"
-	OwnerHandoff       = "handoff"
-	FamilyWebResearch  = "web_research"
-	FamilyPage         = "page"
-)
-
 // InvocationClasses are the class facts published for one invoked tool. OAR
 // facts and workflow conditions both read them, so the two always agree.
 type InvocationClasses struct {

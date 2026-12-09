@@ -11,10 +11,8 @@ const HumanApprovalLeaf = "human_approval"
 
 const evidencePassedPrefix = "evidence_passed:"
 
-const workflowAdvanceTool = toolcontract.ToolWorkflowAdvance
-
 func IsWorkflowAdvance(tool string) bool {
-	return strings.EqualFold(strings.TrimSpace(tool), workflowAdvanceTool)
+	return strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolWorkflowAdvance)
 }
 
 // ActionableFailedLeaves is the failed-leaf set for this tool's gate banner.

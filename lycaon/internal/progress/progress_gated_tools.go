@@ -99,7 +99,7 @@ func IsProgressGatedTool(name string) bool {
 }
 
 // SurfaceMissingUpdateProgress reports whether tools include any progress-gated
-// tool but omit AuthoringToolID (update_progress), using the same gated set as
+// tool but omit update_progress, using the same gated set as
 // session host gating.
 func SurfaceMissingUpdateProgress(tools []string) bool {
 	gated := false
@@ -112,7 +112,7 @@ func SurfaceMissingUpdateProgress(tools []string) bool {
 		if IsProgressGatedTool(tool) {
 			gated = true
 		}
-		if tool == AuthoringToolID {
+		if tool == toolcontract.ToolUpdateProgress {
 			hasAuthoring = true
 		}
 	}

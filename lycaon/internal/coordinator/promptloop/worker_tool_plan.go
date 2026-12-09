@@ -170,7 +170,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 	if ask {
 		plan = clampAskMode(plan, all)
 		if frame.RunContext.RunID == "" {
-			plan = plan.Without("ask_user", progress.AuthoringToolID)
+			plan = plan.Without("ask_user", toolcontract.ToolUpdateProgress)
 		}
 		all = ProjectAskToolMetas(all)
 	}
@@ -466,7 +466,7 @@ func (l *promptContext) orchestrateSessionState(ctx context.Context, sess *api.S
 }
 
 func projectCoordinatorCommandProgress(meta tools.ToolMeta, plan toolsurface.Plan) tools.ToolMeta {
-	if !plan.Immediate(progress.AuthoringToolID) {
+	if !plan.Immediate(toolcontract.ToolUpdateProgress) {
 		meta.ArgsSchema = toolschema.NarrowToolSchema(meta.Name, meta.ArgsSchema, toolschema.ProjectOptions{
 			CommandHideProgress: true,
 		})

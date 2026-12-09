@@ -249,6 +249,35 @@ func (c Config) ValidateToolClasses(known func(string) bool) error {
 			return err
 		}
 	}
+	return c.validateExecutionReceipts()
+}
+
+// ValidateRetiredToolClasses requires each retired_tool_classes entry to name
+// a retired tool with no live row, and declared classes.
+func (c Config) ValidateRetiredToolClasses(retired, known func(string) bool) error {
+	for tool, classes := range c.RetiredToolClasses {
+		if !retired(tool) || known(tool) {
+			return fmt.Errorf("retired_tool_classes: %s is not a retired tool without a live row", tool)
+		}
+		for _, class := range classes {
+			if _, ok := c.ToolClasses[class]; !ok {
+				return fmt.Errorf("retired_tool_classes.%s: unknown class %q", tool, class)
+			}
+		}
+	}
+	return nil
+}
+
+// validateExecutionReceipts requires every execution_receipt tool to start a
+// host process or poll work one started: a receipt row reports a program run.
+// A spawning tool need not produce one; renderers and page tools spawn
+// helpers without running the caller's program.
+func (c Config) validateExecutionReceipts() error {
+	for _, tool := range c.ToolClasses["execution_receipt"] {
+		if !slices.Contains(c.SpawnsProcess, tool) && !slices.Contains(c.ToolClasses["polls_work"], tool) {
+			return fmt.Errorf("tool_classes.execution_receipt: %s neither spawns a process nor polls work", tool)
+		}
+	}
 	return nil
 }
 

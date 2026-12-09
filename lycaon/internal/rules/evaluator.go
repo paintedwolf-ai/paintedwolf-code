@@ -1,10 +1,6 @@
 package rules
 
-import (
-	"strings"
-
-	"github.com/lycaon/lycaon/internal/conditions"
-)
+import "github.com/lycaon/lycaon/internal/conditions"
 
 func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEntry, eval EvalContext) (*RuleOutcome, error) {
 	for _, rule := range rules {
@@ -31,9 +27,10 @@ func truthy(v any) bool {
 	}
 }
 
-func isImplementerTask(args map[string]any) bool {
-	agent, _ := args["agent_type"].(string)
-	return strings.EqualFold(agent, "implementer")
+// fileChangingWorkerTask reports a worker-round call whose named agent's
+// tool profile grants a tool that changes files.
+func fileChangingWorkerTask(tool string, args map[string]any) bool {
+	return conditions.NamedAgentChangesFiles(tool, args)
 }
 
 func outcomeFromThen(rule RuleEntry) *RuleOutcome {

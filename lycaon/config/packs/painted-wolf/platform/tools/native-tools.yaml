@@ -410,53 +410,18 @@ tool_classes:
   held_terminal_view:
     - terminal_open
     - terminal_snapshot
-  # Surveys the lane inline without dispatching a worker.
+  # Surveys the lane inline without dispatching a worker, beside the
+  # read-only filesystem and git rows, which survey by their contract.
   inline_survey:
     - command
     - pack_board
-    - diff
-    - find
-    - git_blame
-    - git_branches
-    - git_compare
-    - git_diff
-    - git_log
-    - git_ref
-    - git_show
-    - git_stash_list
-    - git_status
-    - grep
-    - jq
-    - list_dir
-    - read
-    - stat
-    - wc
-  # Reads, writes or searches project files.
-  project_file:
-    - command
-    - chmod
-    - chown
-    - code_rewrite
-    - copy
-    - delete
-    - diff
-    - edit
-    - extract_archive
-    - find
-    - grep
-    - jq
-    - jq_edit
-    - list_dir
-    - mkdir
-    - move
-    - read
-    - replace_lines
-    - restore_version
-    - source_history
-    - stat
-    - survey_repo
-    - wc
-    - write
+
+# Classes a retired tool held when a published build shipped it. Replayed
+# transcript rows read them; the retirement catalog still refuses new calls,
+# and no class member list or offer includes these tools.
+# Codegen: ./task codegen:native-tool-contracts
+retired_tool_classes:
+  delegate_dispatch: [starts_worker_round]
 
 # In-process tools execute synchronously within the caller's context deadline.
 # Codegen: ./task codegen:native-tool-contracts

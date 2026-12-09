@@ -2,11 +2,31 @@ package main
 
 import (
 	"bytes"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 )
+
+// renderCatalogNames emits one constant per contract owner and control family,
+// so host code that reads a catalog value names it from the catalog.
+func renderCatalogNames(b *bytes.Buffer, cfg nativemanifest.Config, rows []nativemanifest.ToolContractRow) {
+	owners := map[string]struct{}{}
+	for _, row := range rows {
+		owners[row.Owner] = struct{}{}
+	}
+	b.WriteString("// Contract owners and control families declared in the catalog.\n")
+	b.WriteString("const (\n")
+	for _, owner := range slices.Sorted(maps.Keys(owners)) {
+		b.WriteString("\tOwner" + camelIdent(owner) + " = " + strconv.Quote(owner) + "\n")
+	}
+	for _, family := range slices.Sorted(maps.Keys(cfg.Families)) {
+		b.WriteString("\tFamily" + camelIdent(family) + " = " + strconv.Quote(family) + "\n")
+	}
+	b.WriteString(")\n\n")
+}
 
 // renderToolNames emits one name constant per contract row, so code keyed on
 // one tool's own behaviour names it from the catalog.
@@ -53,6 +73,18 @@ func renderToolClasses(b *bytes.Buffer, cfg nativemanifest.Config, rows []native
 		b.WriteString(": ")
 		b.WriteString(strings.Join(idents, " | "))
 		b.WriteString(",\n")
+	}
+	retiredTools := slices.Sorted(maps.Keys(cfg.RetiredToolClasses))
+	for _, tool := range retiredTools {
+		idents := make([]string, 0, len(cfg.RetiredToolClasses[tool]))
+		for _, class := range slices.Sorted(slices.Values(cfg.RetiredToolClasses[tool])) {
+			idents = append(idents, classIdent(class))
+		}
+		b.WriteString("\t")
+		b.WriteString(strconv.Quote(tool))
+		b.WriteString(": ")
+		b.WriteString(strings.Join(idents, " | "))
+		b.WriteString(", // retired\n")
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("var compiledClassMembers = map[Class][]string{\n")
