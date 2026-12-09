@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -52,7 +53,7 @@ func TestHostPresentationPreservesOmittedAndEmptyCopyMembers(t *testing.T) {
 
 func TestEvaluatedRuleWithoutCopyDoesNotConsultFallbackCatalog(t *testing.T) {
 	setupAuthorCheckRenderer(t)
-	rule := &Rule{ID: "FIXTURE", Effect: EffectBlock}
+	rule := &Rule{ID: "FIXTURE", Code: policycodetest.Declare(t, "FIXTURE"), Effect: EffectBlock}
 	decision := decisionFromRule(t.Context(), rule, NewGuardContext(), nil)
 	if decision.Copy == nil || len(decision.Copy) != 0 {
 		t.Fatalf("omitted rule copy was not frozen: %#v", decision.Copy)

@@ -4,6 +4,7 @@ import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"strings"
@@ -24,7 +25,7 @@ func TestWorkerReportChecksProduceOneOccurrence(t *testing.T) {
 		{name: "over budget", report: workercompletion.WorkerCompletionReport{LegStatus: "partial", Brief: "☃🚀☃🚀"}, max: 3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rule := &oar.Rule{SpecVersion: "1.0", ID: "REPORT_OCCURRENCE", Kind: oar.KindPolicy, Anchor: oar.AnchorWorkerReportCheck, Effect: oar.EffectAllow, Enforcement: "enforce", OnError: "fail_closed", OnFire: []oar.OnFireAction{oar.OnFireIncrementCounter}}
+			rule := &oar.Rule{SpecVersion: "1.0", ID: "REPORT_OCCURRENCE", Code: policycodetest.Declare(t, "REPORT_OCCURRENCE"), Kind: oar.KindPolicy, Anchor: oar.AnchorWorkerReportCheck, Effect: oar.EffectAllow, Enforcement: "enforce", OnError: "fail_closed", OnFire: []oar.OnFireAction{oar.OnFireIncrementCounter}}
 			pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, oar.NewCounterStore())
 			pipeline.EnableAnchor(oar.AnchorWorkerReportCheck)
 			result, err := workercompletion.EvaluateWorkerSummary(t.Context(), workercompletion.WorkerSummaryEvalInput{AgentType: "security-reviewer", ChildSessionID: t.Name(), Report: tc.report, MissingReport: tc.missing, MaxChars: tc.max, Pipeline: pipeline})

@@ -256,7 +256,7 @@ func TestEarlyCloseoutFinishBlockAssembles(t *testing.T) {
 	reject := "Rejected: open progress\n\nCode: PROGRESS_OPEN_BEFORE_CLOSEOUT\n"
 
 	hist, aid, content, err := l.Closeout.emitEarlyCloseoutAfterFinishBlock(
-		context.Background(), sess, "s1", "implement_investigate", draft, markdownRead(draft, true).Draft, refusalForTest(reject), st, history,
+		context.Background(), sess, "s1", "implement_investigate", draft, markdownRead(draft, true).Draft, guidance.NewRefusal(policycode.ProgressOpenBeforeCloseout, reject), st, history,
 	)
 	testutil.FailErr(t, "emitEarlyCloseoutAfterFinishBlock", err)
 	if aid == "" {
