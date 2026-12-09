@@ -12,11 +12,13 @@ import (
 // on the order of the raw hits for any catalog example or negative.
 func TestDedupeAndSortIsIndependentOfHitOrder(t *testing.T) {
 	m := loadBundled(t)
+	tried := 0
 	for _, text := range catalogScreeningCorpus(t) {
 		raw := m.screenLabeledRaw(t.Context(), "", text)
 		if len(raw) < 2 {
 			continue
 		}
+		tried++
 		want := DedupeAndSort(slices.Clone(raw))
 		for i, perm := range hitPermutations(raw) {
 			if got := DedupeAndSort(perm); !reflect.DeepEqual(got, want) {
@@ -24,6 +26,9 @@ func TestDedupeAndSortIsIndependentOfHitOrder(t *testing.T) {
 					i, len(raw), text, findingSpans(got), findingSpans(want))
 			}
 		}
+	}
+	if tried == 0 {
+		t.Fatal("no catalog string produced two or more raw hits; the property was not exercised")
 	}
 }
 
