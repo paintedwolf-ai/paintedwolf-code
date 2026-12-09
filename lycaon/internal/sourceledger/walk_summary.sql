@@ -5,6 +5,7 @@ WITH numbered AS MATERIALIZED (
  JOIN session_source_turns t ON t.opening_message_id = m.id
  WHERE m.session_id = ? AND s.project_id = ? AND
    -- codegen:UserIntentMessage@m:start
+   m.role IN ('user') AND m.visibility NOT IN ('internal') AND m.kind NOT IN ('workflow_boundary', 'user_continuation') AND COALESCE(m.workflow_boundary_json, '') = '' AND m.compaction_checkpoint = 0
    -- codegen:UserIntentMessage@m:end
 ), requested AS MATERIALIZED (
  SELECT id, session_id, project_id, turn FROM numbered WHERE id IN (SELECT value FROM json_each(?))
