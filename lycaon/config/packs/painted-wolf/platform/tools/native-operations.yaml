@@ -404,8 +404,8 @@ lifecycle:
   write: effect_attempt
 
 # Command activity rows (lycaon/internal/invocation) present each execution
-# by the entries of its operation, here; otherwise by its command's catalog
-# activity entries
+# by the entries of its operation, here, when its receipt's owner is the
+# operation's owner; otherwise by its command's catalog activity entries
 # (command-language-v1). An operation that is also a catalog command is
 # declared there only. Stages and fields: lycaon/internal/nativemanifest/activity.go.
 command_activity:

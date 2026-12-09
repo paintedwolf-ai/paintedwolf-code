@@ -19,7 +19,7 @@ func capabilityPathReview(t *testing.T, read bool) *PreparedApproval {
 func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRung) *PreparedApproval {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "state")
-	kind, target, subject := AuthorityWriteRootChat, "write_root", ApprovalSubjectWriteRootSet
+	kind, target, subject := AuthorityWriteRootChat, api.ApprovalTargetKindWriteRoot, ApprovalSubjectWriteRootSet
 	category := ApprovalGrantCategoryWriteRoot
 	scope := ApprovalGrantScopeChat
 	title := TitleAllowForThisChat
@@ -29,7 +29,7 @@ func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRu
 		expires = ExpiresIn1DayOrChatDeleted
 	}
 	if read {
-		kind, target, subject, category = AuthorityReadPathChat, "read_path", ApprovalSubjectReadPathSet, ApprovalGrantCategoryReadPath
+		kind, target, subject, category = AuthorityReadPathChat, api.ApprovalTargetKindReadPath, ApprovalSubjectReadPathSet, ApprovalGrantCategoryReadPath
 	}
 	action := ProposedAction{
 		Invocation: ActionInvocation{
@@ -43,7 +43,7 @@ func capabilityPathReviewWithRung(t *testing.T, read bool, rung ApprovalOptionRu
 		},
 	}
 	grant := ApprovalGrant{
-		ID: "grant_" + target, Scope: scope, ChatSessionID: "session", ProjectID: "project",
+		ID: "grant_" + string(target), Scope: scope, ChatSessionID: "session", ProjectID: "project",
 		Predicate: ApprovalGrantPredicate{Category: category, Pattern: path},
 		Title:     title, Coverage: path, GrantedAt: time.Now().UTC(),
 		ExpiresWhen: expires, ReaskWhen: "a different path is requested",

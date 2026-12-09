@@ -31,11 +31,12 @@ func ruleOf(entry nativemanifest.ActivityEntry) activityRule {
 var backgroundOperation = toolcontract.ProgramConstructOperation(toolcontract.ConstructBackground)
 
 // activityDeclarations are the activity entries the command language catalog
-// declares per command and native-operations.yaml per operation, and the
-// declared fact presentations.
+// declares per command and native-operations.yaml per operation, with the
+// operations' owners and the declared fact presentations.
 type activityDeclarations struct {
 	commands   map[string][]nativemanifest.ActivityEntry
 	operations map[string][]nativemanifest.ActivityEntry
+	owners     map[string]string
 	defaults   map[string]nativemanifest.ActivityEntry
 }
 
@@ -48,7 +49,7 @@ var loadActivityDeclarations = sync.OnceValues(func() (activityDeclarations, err
 	if err != nil {
 		return activityDeclarations{}, err
 	}
-	out := activityDeclarations{commands: map[string][]nativemanifest.ActivityEntry{}, operations: manifest.CommandActivity, defaults: manifest.CommandActivityDefaults}
+	out := activityDeclarations{commands: map[string][]nativemanifest.ActivityEntry{}, operations: manifest.CommandActivity, owners: manifest.Owner, defaults: manifest.CommandActivityDefaults}
 	for _, spec := range catalog.Commands {
 		if len(spec.Activity) == 0 {
 			continue
@@ -66,12 +67,18 @@ var loadActivityDeclarations = sync.OnceValues(func() (activityDeclarations, err
 })
 
 // activityEntries returns the entries presenting the execution: its
-// operation's, else its native command's, else the command its operation
-// names. An operation and a command never declare the same name.
+// operation's when the receipt's owner is the operation's owner or, with no
+// owner recorded, no catalog command presents it; else its
+// native command's, else the command its operation names.
 func activityEntries(declared activityDeclarations, input activityInput) []nativemanifest.ActivityEntry {
 	receipt := input.receipt
 	if entries, ok := declared.operations[input.operation]; ok {
-		return entries
+		if receipt.Owner != "" && receipt.Owner == declared.owners[input.operation] {
+			return entries
+		}
+		if _, command := declared.commands[receipt.NativeCommand]; receipt.Owner == "" && !command {
+			return entries
+		}
 	}
 	if receipt.NativeCommand != "" {
 		return declared.commands[receipt.NativeCommand]

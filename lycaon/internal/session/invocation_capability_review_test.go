@@ -37,6 +37,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type capabilityReviewCheckpoints struct {
@@ -238,7 +239,7 @@ func TestInvocationCapabilitiesShareOneReviewAndReuseAuthority(t *testing.T) {
 	if !slices.Equal(reviewedWriteRoots, f.writeRoots) {
 		t.Fatalf("reviewed roots = %v, want %v", reviewedWriteRoots, f.writeRoots)
 	}
-	for _, kind := range []string{"read_path", "socket", "local_listen", "loopback_connect"} {
+	for _, kind := range []api.ApprovalTargetKind{api.ApprovalTargetKindReadPath, api.ApprovalTargetKindSocket, api.ApprovalTargetKindLocalListen, api.ApprovalTargetKindLoopbackConnect} {
 		if !slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == kind }) {
 			t.Errorf("combined review omitted %s", kind)
 		}
@@ -443,7 +444,7 @@ func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 	if req.ToolCallID != in.ToolCallID || req.ProposedAction.Invocation.ActionID != in.ActionID {
 		t.Fatalf("review lost the finished action identity: %+v", req.ProposedAction.Invocation)
 	}
-	targets := map[string]string{}
+	targets := map[api.ApprovalTargetKind]string{}
 	for _, target := range req.ApprovalPlan.Subject.Targets {
 		targets[target.Kind] = target.Label
 	}
