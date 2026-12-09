@@ -5,10 +5,10 @@ import "sync"
 // GrepStoppedFile is one input of a multi-file grep whose search stopped on a
 // record budget. LinesEmitted counts the lines it printed before the stop.
 type GrepStoppedFile struct {
-	Path         string
-	Line         int
-	RecordBytes  int64
-	Resource     string
+	Path        string
+	Line        int
+	RecordBytes int64
+	Resource    string
 	// Memory marks a stop on the working memory account.
 	Memory       bool
 	LinesEmitted int

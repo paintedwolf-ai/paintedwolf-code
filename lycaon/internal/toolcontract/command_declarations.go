@@ -104,19 +104,19 @@ type ChildCommand struct {
 
 // Child command sources.
 const (
-	ChildFromOperands           = "operands"
-	ChildAfterAssignments       = "after_assignments"
-	ChildFromSubcommand         = "subcommand"
-	ChildFromOptionValues       = "option_values"
-	FileCustodyRemove           = "remove"
-	FileCustodyCopy             = "copy"
-	FileCustodyMove             = "move"
-	PathFrameReviewed           = "reviewed"
-	PathFrameDirect             = "direct"
-	OptionGrammarLeadingFlags   = "leading-flags"
-	OptionGrammarOperandsOnly   = "operands-only"
-	OptionGrammarFlagClusters   = "flag-clusters"
-	OptionGrammarInterpreter    = "interpreter"
+	ChildFromOperands         = "operands"
+	ChildAfterAssignments     = "after_assignments"
+	ChildFromSubcommand       = "subcommand"
+	ChildFromOptionValues     = "option_values"
+	FileCustodyRemove         = "remove"
+	FileCustodyCopy           = "copy"
+	FileCustodyMove           = "move"
+	PathFrameReviewed         = "reviewed"
+	PathFrameDirect           = "direct"
+	OptionGrammarLeadingFlags = "leading-flags"
+	OptionGrammarOperandsOnly = "operands-only"
+	OptionGrammarFlagClusters = "flag-clusters"
+	OptionGrammarInterpreter  = "interpreter"
 )
 
 // ValueRole declares how the host treats an option value of a role.

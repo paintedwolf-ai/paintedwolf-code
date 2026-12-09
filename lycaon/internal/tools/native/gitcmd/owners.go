@@ -230,8 +230,8 @@ type Prepared struct {
 	Argv          commandprogram.BoundArgv
 	Review        commandprogram.ArgvReview
 	command       *command
-	owners    *Owners
-	paths     *projectpaths.ProgramPaths
+	owners        *Owners
+	paths         *projectpaths.ProgramPaths
 	// filesystem supplies the program's shared file effects and pinned inputs.
 	filesystem *mutation.Owners
 	// execution records the pinned file inputs.
@@ -278,14 +278,14 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, filesystem *mutation.
 		Operation:     o.ops[spec.Name],
 		Mode:          mode,
 		operationMode: operation,
-		Argv:       bound,
-		Review:     review,
-		command:    parsed,
-		owners:     o,
-		paths:      paths,
-		filesystem: filesystem,
-		execution:  request.Invocation.Identity.ExecutionID,
-		request:    request,
+		Argv:          bound,
+		Review:        review,
+		command:       parsed,
+		owners:        o,
+		paths:         paths,
+		filesystem:    filesystem,
+		execution:     request.Invocation.Identity.ExecutionID,
+		request:       request,
 	}, nil
 }
 

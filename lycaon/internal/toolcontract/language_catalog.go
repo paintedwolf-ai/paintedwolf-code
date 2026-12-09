@@ -89,7 +89,7 @@ type CommandSpecification struct {
 	OptionGrammar string `json:"option_grammar,omitempty"`
 	// ExplicitEnvironment marks an owner that receives only the environment
 	// entries a request names beyond the base environment.
-	ExplicitEnvironment bool             `json:"explicit_environment,omitempty"`
+	ExplicitEnvironment bool `json:"explicit_environment,omitempty"`
 }
 
 // RejectionFixture specifies a real refused operand/form, rather than treating all dash words as flags.
