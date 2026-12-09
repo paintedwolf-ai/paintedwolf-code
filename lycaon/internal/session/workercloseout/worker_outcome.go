@@ -178,12 +178,12 @@ func FinalizeWorkerSummaryForCanceled(
 }
 
 func canceledWorkerOutcome(outcome WorkerSummaryOutcome, reason string) WorkerSummaryOutcome {
-	outcome.Status = "partial"
+	outcome.Status = string(api.WorkerSummaryStatusPartial)
 	if outcome.Report.DeclaredLegStatus == "" {
 		outcome.Report.DeclaredLegStatus = outcome.Report.LegStatus
 	}
-	if outcome.Report.LegStatus == "" || outcome.Report.LegStatus == "complete" {
-		outcome.Report.LegStatus = "partial"
+	if outcome.Report.LegStatus == "" || outcome.Report.LegStatus == workercompletion.LegStatusComplete {
+		outcome.Report.LegStatus = workercompletion.LegStatusPartial
 	}
 	outcome.Report.RemainingRisk = AppendRemainingRisk(outcome.Report.RemainingRisk, reason)
 	return outcome

@@ -30,10 +30,11 @@ type WorkerCompletionEnvelope struct {
 
 // FormatWorkerCompletionEnvelope renders the parent <task> block from env.
 func FormatWorkerCompletionEnvelope(env WorkerCompletionEnvelope) string {
-	state := NormalizeWorkerCompletionState(env.State)
-	if state == "" {
+	status, ok := api.ParseWorkerSummaryStatus(env.State)
+	if !ok {
 		return ""
 	}
+	state := string(status)
 	summary := strings.TrimSpace(env.Summary)
 	if summary == "" {
 		summary = defaultWorkerCompletionSummary(state, env.AgentType)
@@ -107,7 +108,7 @@ func ParseWorkerCompletionEnvelope(content string) (WorkerCompletionEnvelope, bo
 	env := WorkerCompletionEnvelope{
 		Worker:      strings.TrimSpace(doc.Worker),
 		AgentType:   strings.TrimSpace(doc.AgentType),
-		State:       NormalizeWorkerCompletionState(doc.State),
+		State:       parsedEnvelopeState(doc.State),
 		MergeStatus: strings.TrimSpace(doc.MergeStatus),
 		HintCode:    strings.TrimSpace(doc.HintCode),
 		Summary:     strings.TrimSpace(doc.Summary),
@@ -142,7 +143,7 @@ func defaultWorkerCompletionSummary(state, agentType string) string {
 	if agent == "" {
 		agent = "worker"
 	}
-	switch NormalizeWorkerCompletionState(state) {
+	switch api.WorkerSummaryStatus(state) {
 	case string(api.WorkerSummaryStatusComplete):
 		return fmt.Sprintf("%s finished", agent)
 	case string(api.WorkerSummaryStatusPartial):
@@ -160,4 +161,11 @@ func defaultWorkerCompletionSummary(state, agentType string) string {
 	default:
 		return ""
 	}
+}
+
+// parsedEnvelopeState reads the state attribute of a host-written envelope;
+// a value outside the settlement vocabulary reads as no state.
+func parsedEnvelopeState(raw string) string {
+	status, _ := api.ParseWorkerSummaryStatus(strings.TrimSpace(raw))
+	return string(status)
 }

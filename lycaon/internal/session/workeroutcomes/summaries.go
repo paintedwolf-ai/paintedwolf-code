@@ -82,8 +82,8 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		if in.GroundingOut != nil {
 			*in.GroundingOut = eval.Grounding
 		}
-		if eval.Status == "partial" {
-			status = "partial"
+		if eval.Status == string(api.WorkerSummaryStatusPartial) {
+			status = string(api.WorkerSummaryStatusPartial)
 		}
 		if hintCode == "" {
 			hintCode = eval.HintCode
@@ -114,7 +114,6 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 // declaredSummaryStatus reads the settlement status from the declared status,
 // else from the report's leg status. Summary text never decides it.
 func declaredSummaryStatus(declared, legStatus string) (string, error) {
-	declared = strings.TrimSpace(declared)
 	if declared != "" {
 		if _, ok := api.ParseWorkerSummaryStatus(declared); !ok {
 			return "", fmt.Errorf("worker summary status %q is not a settlement status", declared)
@@ -160,9 +159,8 @@ func (m *Summaries) completeWorkerSummary(
 		draft.hintCode = ""
 		draft.summary, draft.body = FormatWorkerDecision(draft.input.AgentType, *decisionReq)
 	}
-	draft.status = workercompletion.NormalizeWorkerCompletionState(draft.status)
-	if draft.status == "" {
-		return "", fmt.Errorf("worker summary status invalid")
+	if _, ok := api.ParseWorkerSummaryStatus(draft.status); !ok {
+		return "", fmt.Errorf("worker summary status %q is not a settlement status", draft.status)
 	}
 	proof := draft.proof
 	draft.report = workercompletion.EnrichWorkerCompletionReport(draft.report, proof, draft.status)

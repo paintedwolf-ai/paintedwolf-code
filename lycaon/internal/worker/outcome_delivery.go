@@ -55,7 +55,7 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	if len(errs) > 0 || !ok || parentID == "" {
 		return errors.Join(errs...)
 	}
-	if status != "needs_decision" && b.OnJobRetired != nil {
+	if status != string(api.WorkerSummaryStatusNeedsDecision) && b.OnJobRetired != nil {
 		b.OnJobRetired(ctx, task.ChildSessionID, jobID)
 	}
 	watchClaimed := false
@@ -88,7 +88,7 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 	if projectErr := b.Results.ProjectFailure(ctx, task, err); projectErr != nil {
 		return fmt.Errorf("project worker failure: %w", projectErr)
 	}
-	if proofErr := b.Results.RecordTerminalProof(ctx, parentID, jobID, "failed"); proofErr != nil {
+	if proofErr := b.Results.RecordTerminalProof(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed)); proofErr != nil {
 		return fmt.Errorf("record worker failure proof: %w", proofErr)
 	}
 	if b.Inner != nil {
@@ -110,10 +110,10 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 		}
 		watchClaimed := false
 		if b.OnWorkerWatchTerminal != nil {
-			watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, "failed", summary)
+			watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed), summary)
 		}
 		if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
-			b.scheduleParentWake(ctx, task, jobID, "failed")
+			b.scheduleParentWake(ctx, task, jobID, string(api.WorkerSummaryStatusFailed))
 		}
 	}
 	return errors.Join(errs...)
@@ -230,10 +230,10 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 			return fmt.Errorf("deliver failure for %s: %w", task.ID, err)
 		}
 	case api.WorkerStatusCanceled:
-		result := api.WorkerResult{Status: "canceled", Response: "canceled"}
+		result := api.WorkerResult{Status: string(api.WorkerSummaryStatusCanceled), Response: "canceled"}
 		if task.Result != nil {
 			result = *task.Result
-			result.Status = "canceled"
+			result.Status = string(api.WorkerSummaryStatusCanceled)
 		}
 		if err := p.Outcomes.OnWorkerComplete(ctx, task.ID, result); err != nil {
 			return fmt.Errorf("deliver cancellation for %s: %w", task.ID, err)
