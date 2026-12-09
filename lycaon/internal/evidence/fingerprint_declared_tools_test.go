@@ -1,11 +1,13 @@
 package evidence_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // Every native tool the evidence catalog declares captures something citable
@@ -36,5 +38,31 @@ func TestDeclaredNativeEvidenceToolsCaptureContent(t *testing.T) {
 	}
 	if native == 0 {
 		t.Fatal("evidence catalog declares no native tools")
+	}
+}
+
+// Every native tool the evidence catalog declares has a dispatch arm: its
+// record states a fidelity. A declared tool that changes files records the
+// path it was handed.
+func TestDeclaredNativeEvidenceToolsHaveADispatchArm(t *testing.T) {
+	binding, err := evidence.LoadBinding()
+	testutil.FailErr(t, "LoadBinding", err)
+	const path = "pkg/main.go"
+	args := map[string]any{"path": path, "paths": []any{path}, "dest": path, "url": "https://docs.example.test/page"}
+	content := `{"path":"pkg/main.go","outcome":"accepted"}`
+	for _, tool := range binding.DeclaredToolNames() {
+		if ingestion.IsMCPToolName(tool) {
+			continue
+		}
+		rec := evidence.BuildEvidenceRecord("", tool, args, content)
+		if rec.Kind == "" {
+			continue
+		}
+		if rec.Fidelity == "" {
+			t.Errorf("%s: declared tool has no dispatch arm", tool)
+		}
+		if toolcontract.ChangesFiles(tool) && !slices.Contains(evidence.IndexedPathsForRecord(rec), path) {
+			t.Errorf("%s changes files but recorded paths %v, want %s", tool, evidence.IndexedPathsForRecord(rec), path)
+		}
 	}
 }
