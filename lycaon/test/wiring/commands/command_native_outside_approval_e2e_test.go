@@ -59,8 +59,11 @@ func runCommandWithApprovals(t *testing.T, s *commandProgramSession, options ...
 				testutil.FailErr(t, "decline approval", err)
 				continue
 			}
-			if option == "recommended" {
+			switch option {
+			case "recommended":
 				option = checkpoint.ToolApproval.Plan.RecommendedOptionID
+			case "once":
+				option = onceOptionID(checkpoint.ToolApproval.Plan)
 			}
 			if !slices.ContainsFunc(checkpoint.ToolApproval.Plan.Options, func(candidate wire.ApprovalOption) bool { return candidate.ID == option }) {
 				t.Fatalf("approval option %q missing from plan: %+v", option, checkpoint.ToolApproval.Plan)
@@ -256,7 +259,7 @@ func TestNativeOutsideReadUsesFolderApprovalAndAdmittedPathFrame(t *testing.T) {
 			name    string
 			options []string
 		}{
-			{name: "once", options: []string{"approve_current_action", "approve_current_action"}},
+			{name: "once", options: []string{"once", "once"}},
 			{name: "chat", options: []string{"recommended"}},
 		} {
 			t.Run(string(posture)+"/"+choice.name, func(t *testing.T) {
@@ -476,4 +479,15 @@ func TestYqExpressionAndFileApprovalCounts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// onceOptionID is the card's own one-shot option: the current action on an
+// ordinary card, or this exact access on a path card.
+func onceOptionID(plan wire.ApprovalPlan) string {
+	for _, option := range plan.Options {
+		if option.Rung == wire.ApprovalOptionRungOnce && !option.Disabled {
+			return option.ID
+		}
+	}
+	return ""
 }

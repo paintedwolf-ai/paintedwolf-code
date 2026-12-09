@@ -50,6 +50,9 @@ type ApprovalResolver struct {
 	proof *presence.Proof
 	// pathRungs selects one rung per entry in plan.PathSubjects.
 	pathRungs []int
+	// exactPaths answers every path subject at its exact path, the narrowest
+	// rung, when no rungs were chosen.
+	exactPaths bool
 }
 
 // HumanApproval resolves as the deciding person.
@@ -82,10 +85,13 @@ func (o ApprovalOption) grantedBy(resolution Resolution) ApprovalOption {
 	return o
 }
 
-// ResolveApprovalOption installs authority before committing the checkpoint.
+// ResolveApprovalOption installs authority before committing the checkpoint
+// as the deciding person, granting any path at its exact path.
 // A failed commit rolls back the installed authority.
 func (m *ApprovalAuthority) ResolveApprovalOption(ctx context.Context, sessionID, checkpointID, optionID string) (*CheckpointResponse, error) {
-	return m.ResolveApprovalOptionBy(ctx, sessionID, checkpointID, optionID, HumanApproval())
+	resolver := HumanApproval()
+	resolver.exactPaths = true
+	return m.ResolveApprovalOptionBy(ctx, sessionID, checkpointID, optionID, resolver)
 }
 
 // ResolveApprovalOptionBy installs authority before committing the checkpoint as the given resolver.
@@ -139,6 +145,9 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 	}
 	if display.Disabled {
 		return nil, ErrApprovalOptionUnavailable
+	}
+	if resolver.exactPaths && resolver.pathRungs == nil {
+		resolver.pathRungs = make([]int, len(plan.PathSubjects))
 	}
 	// Validate path_rungs (I9) before preparing or installing any authority.
 	if _, err := materializePathRungs(plan, display, resolver.pathRungs); err != nil {

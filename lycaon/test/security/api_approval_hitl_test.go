@@ -118,6 +118,34 @@ func (h *approvalHITLHarness) waitPending(t *testing.T, done <-chan error) strin
 	return checkpointID
 }
 
+// approveOnceBody approves the pending card with its own one-shot option,
+// granting any path it names at that exact path.
+func (h *approvalHITLHarness) approveOnceBody(t *testing.T, checkpointID string) string {
+	t.Helper()
+	kind := wire.CheckpointKindToolApproval
+	pending, err := h.checkpointMgr.ListPending(h.ctx, h.sess.ID, &kind)
+	testutil.FailErr(t, "list pending approvals", err)
+	for _, checkpoint := range pending {
+		if checkpoint.ID != checkpointID || checkpoint.ToolApproval == nil {
+			continue
+		}
+		plan := checkpoint.ToolApproval.Plan
+		for _, option := range plan.Options {
+			if option.Rung != wire.ApprovalOptionRungOnce || option.Disabled {
+				continue
+			}
+			body, err := json.Marshal(wire.ResolveCheckpointRequest{
+				Kind: wire.CheckpointKindToolApproval, Action: wire.ApprovalActionApprove,
+				OptionID: option.ID, PathRungs: make([]int, len(plan.PathSubjects)),
+			})
+			testutil.FailErr(t, "encode approval", err)
+			return string(body)
+		}
+	}
+	t.Fatalf("approval %s offers no one-shot option", checkpointID)
+	return ""
+}
+
 func (h *approvalHITLHarness) runPrompt(t *testing.T) chan error {
 	t.Helper()
 	done := make(chan error, 1)
@@ -134,7 +162,7 @@ func TestApprovalHITLApproveCompletesTool(t *testing.T) {
 	done := h.runPrompt(t)
 	decisionID := h.waitPending(t, done)
 
-	req := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+h.sess.ID+"/checkpoints/"+decisionID, strings.NewReader(`{"kind":"tool_approval","action":"approve","option_id":"approve_current_action"}`))
+	req := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+h.sess.ID+"/checkpoints/"+decisionID, strings.NewReader(h.approveOnceBody(t, decisionID)))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	h.srv.ServeHTTP(w, req)
@@ -216,7 +244,7 @@ func TestApprovalHITLRejectsClientAuthoredEdit(t *testing.T) {
 		t.Fatalf("edit status = %d body = %s, want 400", w.Code, w.Body.String())
 	}
 
-	approve := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+h.sess.ID+"/checkpoints/"+decisionID, strings.NewReader(`{"kind":"tool_approval","action":"approve","option_id":"approve_current_action"}`))
+	approve := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+h.sess.ID+"/checkpoints/"+decisionID, strings.NewReader(h.approveOnceBody(t, decisionID)))
 	approve.Header.Set("Content-Type", "application/json")
 	approved := httptest.NewRecorder()
 	h.srv.ServeHTTP(approved, approve)

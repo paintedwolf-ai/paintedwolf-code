@@ -652,15 +652,34 @@ func sessionPrepareCancelWorker(ctx context.Context, s *conformanceSweep, _ *con
 func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
 	type bound struct{ chat, key string }
 	ws, err := sessionOnce(s, "restore-workspace", func() (bound, error) {
-		root := s.fixture.project.Roots[0]
-		chat, err := sessionNewChat(ctx, s, s.fixture.project.ID, string(wire.SessionPostureBuild))
+		t, err := hostRecipeT(s)
 		if err != nil {
 			return bound{}, err
 		}
-		// A published branch of a settled worker is the restorable workspace a
-		// person reopens; production lays it out and seals it.
+		// The worker stays pending on a project of its own, so its write
+		// scope never holds the fixture project's root.
+		dir := s.host.ProjectDir(t, hostRecipeID("conformance-restore"))
+		body, err := json.Marshal(map[string]any{"roots": []any{map[string]any{"path": dir}}})
+		if err != nil {
+			return bound{}, err
+		}
+		created, err := s.prerequisite(ctx, "createProject", successInputs{body: body, contentType: "application/json"})
+		if err != nil {
+			return bound{}, err
+		}
+		var proj wire.Project
+		if raw, err := json.Marshal(created); err != nil || json.Unmarshal(raw, &proj) != nil || len(proj.Roots) == 0 {
+			return bound{}, fmt.Errorf("the restore project has no root: %v", created)
+		}
+		root := proj.Roots[0]
+		chat, err := sessionNewChat(ctx, s, proj.ID, string(wire.SessionPostureBuild))
+		if err != nil {
+			return bound{}, err
+		}
+		// A published branch the workspace manager laid out is the
+		// restorable workspace a person reopens.
 		jobID := uuid.NewString()
-		roots := []projectroot.RootRef{{ID: root.ID, Label: root.Label, Path: s.fixture.projectDir, IsPrimary: true}}
+		roots := []projectroot.RootRef{{ID: root.ID, Label: root.Label, Path: root.Path, IsPrimary: true}}
 		branch, _, err := s.host.Workers.Workspace.CreateWorkerBranch(ctx, roots, root.ID, jobID)
 		if err != nil {
 			return bound{}, err
@@ -670,7 +689,7 @@ func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ 
 		}
 		job, err := s.host.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
 			ID: jobID, Prompt: "conformance", Brief: "conformance", ParentSessionID: chat,
-			ProjectID: s.fixture.project.ID, WorkspacePath: s.fixture.projectDir, WorkspaceRoot: branch.Root,
+			ProjectID: proj.ID, WorkspacePath: root.Path, WorkspaceRoot: branch.Root,
 			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 		})
 		if err != nil {
@@ -679,10 +698,7 @@ func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ 
 		if err := workertest.Bind(ctx, s.host.DB, job, branch.Root); err != nil {
 			return bound{}, err
 		}
-		if err := s.host.Workers.Queue.Cancel(ctx, job, nil); err != nil {
-			return bound{}, err
-		}
-		return bound{chat: chat, key: workerworkspace.Key(s.fixture.project.ID, "", job)}, nil
+		return bound{chat: chat, key: workerworkspace.Key(proj.ID, "", job)}, nil
 	})
 	if err != nil {
 		return successInputs{}, err
