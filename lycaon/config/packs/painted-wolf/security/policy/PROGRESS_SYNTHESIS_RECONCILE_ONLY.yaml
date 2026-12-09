@@ -17,3 +17,6 @@ fix: Update existing rows with `update` (`state` set to `"done"` or `"na"`) only
 instead: Reconcile existing rows in place with `update` (`state` set to `"done"` or `"na"` only), then deliver the final report
 x-paintedwolf-scenarios:
   - id: new_scope
+    vars:
+      surface: implement_synthesis
+      surface_execution_mode: wrapup
