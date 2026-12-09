@@ -43,7 +43,6 @@ class CaptureBoundaryTests(TerminalFixture):
         # FD200 belongs to the outer managed test. Only the separately spawned
         # real batch supervisor owns/restores that reserved number.
         with patch.dict(os.environ, PW_TEST_EXECUTION_FD=str(cap.file.fileno())), \
-                patch.object(batch, "child_options", return_value={"start_new_session": True, "pass_fds": (cap.file.fileno(),)}), \
                 patch.object(batch, "restore_batch_descriptor"):
             code, commit = batch.capture_source(self.queue, directory, cap)
         self.assertEqual((code, commit), (0, "b" * 40))
@@ -96,7 +95,7 @@ class CaptureBoundaryTests(TerminalFixture):
             publisher = Publisher("source")
             self.assertNotIn("PW_TEST_COMPLETION_FD", os.environ)
             self.assertFalse(os.get_inheritable(publisher.file.fileno()))
-            self.assertNotIn(publisher.file.fileno(), batch.child_options().get("pass_fds", ()))
+            self.assertNotIn(publisher.file.fileno(), batch.inherited_custody(os.environ))
         witness.launched("source")
         publisher.finish(1)
         witness.drain()
