@@ -324,7 +324,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"combined invocation capability non-human refusal",
 		err,
-		isolation.CodeExecutionCapabilityDenied,
+		isolation.CodeApprovalUnavailable,
 		"(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).raiseAndWaitToolApproval",
 	)
 
