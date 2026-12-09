@@ -37,7 +37,7 @@ func (c *Catalog) InvalidateProject(projectID string) {
 	}
 	c.mu.Unlock()
 	for root := range roots {
-		c.Trees.invalidateTrees(root, nil)
+		c.Trees.invalidateTrees(root, nil, repochange.Epoch{})
 		c.Literals.cache.invalidate(root, nil)
 		c.Trees.invalidateContent(root)
 	}
@@ -98,11 +98,11 @@ func (c *Catalog) invalidateRootContent(rootPath string, paths []string) string 
 
 func (c *Catalog) invalidateRootStructure(rootPath string, structural repochange.StructuralPathSet) {
 	if structural.Full {
-		c.Trees.invalidateTrees(rootPath, nil)
+		c.Trees.invalidateTrees(rootPath, nil, structural.Through)
 		return
 	}
 	if len(structural.Paths) > 0 {
-		c.Trees.invalidateTrees(rootPath, structural.Paths)
+		c.Trees.invalidateTrees(rootPath, structural.Paths, structural.Through)
 		return
 	}
 	c.Trees.observeTreeEpoch(rootPath)

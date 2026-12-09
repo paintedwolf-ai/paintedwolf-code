@@ -30,7 +30,7 @@ func (s *indexStore) reconcile(ctx context.Context, epoch repochange.Epoch) erro
 		return err
 	}
 	catalogWalksStarted.Inc(s.root.ID)
-	full, changed := s.takeWork()
+	full, changed := s.takeWork(epoch)
 	db, root, releaseResources, err := s.acquireIndex(ctx)
 	if err != nil {
 		return err

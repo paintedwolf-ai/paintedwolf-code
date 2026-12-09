@@ -95,10 +95,30 @@ type WatchCoverage struct {
 	// Recursive means one root registration observes every descendant, so
 	// Watched counts registrations rather than covered directories.
 	Recursive bool
+	// Opened is the generation of the watch's opening resync; every later
+	// change reaches observers as an event.
+	Opened Epoch
 }
 
 // Coverage reports one root's watch registration state.
 func Coverage(root string) WatchCoverage { return processWatchers().Coverage(root) }
+
+// NotifyCoverageResync tells observers whose state predates root's watch that
+// they may have missed changes. A healthy watch stamps the resync with its
+// opening: every change after it reaches observers as an event.
+func NotifyCoverageResync(ctx context.Context, root string) {
+	processWatchers().NotifyCoverageResync(ctx, root)
+}
+
+// NotifyCoverageResync is the instance form of the package-level NotifyCoverageResync.
+func (r *watcherRegistry) NotifyCoverageResync(ctx context.Context, root string) {
+	ev := Event{ProjectDir: root, Kind: WorktreeChanged, Source: SourceWatcher,
+		Changes: []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}}
+	if c := r.Coverage(root); c.Watching && !c.Faulted && c.Truncated == 0 {
+		ev.OpenedEpoch = c.Opened.Value
+	}
+	Notify(ctx, ev)
+}
 
 // Coverage reports one root's watch registration state.
 func (r *watcherRegistry) Coverage(root string) WatchCoverage {
@@ -230,6 +250,9 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		"root", key, "recursive", coverage.Recursive, "complete", coverage.Complete)
 	// Reopening coverage must account for changes from the unwatched interval.
 	initial := w.debounce.NotifyWorktreeChanges(loopCtx, key, []WorktreeChange{{Path: ".", Kind: WorktreeChangeResync}}, SourceWatcher)
+	w.mu.Lock()
+	w.opened = CurrentEpoch(key)
+	w.mu.Unlock()
 	go func() {
 		defer finish()
 		select {
