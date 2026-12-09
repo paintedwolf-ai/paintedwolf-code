@@ -222,8 +222,10 @@ class DesktopUI:
         _, node = self._find_owned(role, name, require_showing=require_showing, dialog_name=dialog_name)
         return node
 
-    def click(self, name: str, *, require_showing: bool = True, dialog_name: str | None = None):
-        node = self.find(self.api.ROLE_PUSH_BUTTON, name, require_showing=require_showing, dialog_name=dialog_name)
+    def click(self, name: str, *, require_showing: bool = True, dialog_name: str | None = None,
+              role: int | None = None):
+        role = self.api.ROLE_PUSH_BUTTON if role is None else role
+        node = self.find(role, name, require_showing=require_showing, dialog_name=dialog_name)
         try:
             action = node.queryAction()
             if action.nActions != 1 or action.doAction(0) is not True:
