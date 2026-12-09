@@ -2,12 +2,12 @@ package inputs
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestNormalizeSecretAskRejectsUnusableLifecycleMetadataBeforePrompting(t *testing.T) {

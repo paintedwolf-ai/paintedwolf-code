@@ -1,9 +1,10 @@
 package runstate
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func FeedbackPending(vars map[string]any, phaseID string) bool {

@@ -3,12 +3,12 @@ package inputs_test
 import (
 	"context"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
-	"github.com/lycaon/lycaon/pkg/api"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestPendingFeedbackFromVarsIncludesChoice(t *testing.T) {

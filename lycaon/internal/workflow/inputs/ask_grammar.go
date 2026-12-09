@@ -1,7 +1,6 @@
 package inputs
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -9,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func askUserInputDigest(norm normalizedAskUser) (string, error) {
@@ -71,7 +71,7 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 	}
 
 	rawRT := req.ResponseType
-	if rawRT != "" && !slices.Contains(workflowdef.AllFeedbackResponseTypeValues(), rawRT) {
+	if rawRT != "" && !slices.Contains(api.AllFeedbackResponseTypeValues(), rawRT) {
 		return normalizedAskUser{}, askUserReject("ASK_USER_RESPONSE_TYPE_INVALID", map[string]any{"response_type": string(rawRT)})
 	}
 	if rawRT == api.FeedbackResponseSecret && n > 0 {

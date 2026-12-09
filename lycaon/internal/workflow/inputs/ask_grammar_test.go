@@ -3,11 +3,11 @@ package inputs
 import (
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestAskUserNormalizeArgsValidation(t *testing.T) {

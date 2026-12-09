@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"sync"
 	"testing"
 
@@ -10,6 +9,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // An ask injected while turn-boundary batch events write the same scaffold blob

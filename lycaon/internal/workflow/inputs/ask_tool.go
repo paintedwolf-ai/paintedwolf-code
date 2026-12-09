@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workflow/toolguard"
-	"github.com/lycaon/lycaon/pkg/api"
 	"math"
 	"strings"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // RegisterAskUserTool registers coordinator-only ask_user. Workspace image
