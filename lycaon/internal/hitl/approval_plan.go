@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
-
 	"slices"
 	"strings"
 
@@ -17,11 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/socketref"
-
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/socketref"
-
-	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
