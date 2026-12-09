@@ -16,11 +16,12 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcescope"
 )
 
-// Delta capture settles through the watcher barrier up to deltaQuietWait,
-// falling back to a deltaQuietGrace timed wait when a root's barrier cannot be proven.
+// A capture settles through the watcher barrier up to QuietWait, falling back
+// to a QuietGrace timed wait when a root's barrier cannot be proven. Every
+// reader of the source tree that settles on the watcher uses these.
 const (
-	deltaQuietGrace = 150 * time.Millisecond
-	deltaQuietWait  = 750 * time.Millisecond
+	QuietGrace = 150 * time.Millisecond
+	QuietWait  = 750 * time.Millisecond
 )
 
 type rootCapture struct {
@@ -60,7 +61,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 		} else if req.Unwatched {
 			plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
 		} else {
-			switch repochange.SettleRootStatus(ctx, root.Path, deltaQuietWait) {
+			switch repochange.SettleRootStatus(ctx, root.Path, QuietWait) {
 			case repochange.SettleQuiet, repochange.SettleUnwatched:
 				plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
 			case repochange.SettleUnproven:
@@ -70,7 +71,7 @@ func (s *Store) converge(ctx context.Context, req Request, onReadStart func()) (
 					rootReq.Verify = VerifyContent
 					plan = deltaPlan{upTo: s.deltas.sequence(), reason: SurveyIncompleteWatcher}
 				} else {
-					if !repochange.WaitQuiet(ctx, root.Path, deltaQuietGrace, deltaQuietWait) {
+					if !repochange.WaitQuiet(ctx, root.Path, QuietGrace, QuietWait) {
 						unsettledWait = true
 					}
 					plan = s.deltas.begin(root.Path, s.scopeFor(ctx, req, root).Identity())
