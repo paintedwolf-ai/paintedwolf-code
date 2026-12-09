@@ -56,7 +56,7 @@ export function createSearchResultsController(options: Options) {
   let searchGeneration = 0;
   let pageLoadGeneration: number | undefined;
   let searchController: AbortController | undefined;
-  const searchRefresh = createSearchRefresh();
+  const searchRefresh = createSearchRefresh({ retryCatalog: false });
   let foregroundSearchGeneration: number | null = null;
   onCleanup(() => { searchGeneration++; options.stopPreview(); searchController?.abort(); searchRefresh.clear(); });
   const runSearch = async (
@@ -179,6 +179,7 @@ export function createSearchResultsController(options: Options) {
   createSourceSearchRefresh(
     () => options.residentLive() && !options.replaceMode() && !!options.query().trim(),
     () => runSearch(options.query(), "background"),
+    { revalidateOnReturn: false },
   );
 
   let resultsViewport: HTMLDivElement | undefined;
@@ -262,9 +263,9 @@ export function createSearchResultsController(options: Options) {
     }
     untrack(() => {
       if (options.replaceMode() && !options.previewCurrent()) void options.runReplacePreview();
-      const result = response();
+      // Index events missed while hidden: one request revalidates the view.
       const requestChanged = searchRequestChanged();
-      if ((result && searchWarming(result)) || requestChanged) {
+      if (requestChanged || (!options.replaceMode() && options.query().trim())) {
         void runSearch(options.query(), requestChanged ? "foreground" : "background");
       }
     }, false);
