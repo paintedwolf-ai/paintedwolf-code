@@ -183,4 +183,3 @@ type Finding struct {
 	Reason        string         `json:"reason,omitempty"`
 	DroppedCount  int64          `json:"dropped_count,omitempty"`
 }
-

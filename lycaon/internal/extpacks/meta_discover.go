@@ -376,4 +376,3 @@ func trimSortUnique(in []string) []string {
 	sort.Strings(out)
 	return out
 }
-

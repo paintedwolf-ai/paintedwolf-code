@@ -21,14 +21,14 @@ func TestParseDenialsRefusesEveryBrokenRule(t *testing.T) {
 		t.Fatalf("valid catalog refused: %v", err)
 	}
 	mutations := map[string][2]string{
-		"unknown key":                 {"default_hint: see docs", "default_hint: see docs\nextra: 1"},
-		"missing default hint":        {"default_hint: see docs", "default_hint: \"\""},
-		"unanchored pattern":          {"^old_([a-z]+)$", "old_([a-z]+)"},
-		"invalid pattern":             {"^old_([a-z]+)$", "^old_([a-z]+$"},
-		"id with argument":            {"id: legacy_term", "id: legacy_term:x"},
-		"empty id":                    {"id: legacy_term", "id: \"\""},
-		"term without hint":           {"    hint: new_term\n", ""},
-		"argument hint without slot":  {"new_term:{argument}", "new_term:x"},
+		"unknown key":                  {"default_hint: see docs", "default_hint: see docs\nextra: 1"},
+		"missing default hint":         {"default_hint: see docs", "default_hint: \"\""},
+		"unanchored pattern":           {"^old_([a-z]+)$", "old_([a-z]+)"},
+		"invalid pattern":              {"^old_([a-z]+)$", "^old_([a-z]+$"},
+		"id with argument":             {"id: legacy_term", "id: legacy_term:x"},
+		"empty id":                     {"id: legacy_term", "id: \"\""},
+		"term without hint":            {"    hint: new_term\n", ""},
+		"argument hint without slot":   {"new_term:{argument}", "new_term:x"},
 		"term also matched by pattern": {"id: legacy_term", "id: old_abc"},
 	}
 	for name, m := range mutations {

@@ -15,16 +15,16 @@ import (
 
 // Command pairs immutable presentation metadata with exactly one typed action.
 type Command struct {
-	ID         string          `yaml:"id" json:"id"`
-	Title      string          `yaml:"title" json:"title"`
-	Category   string          `yaml:"category,omitempty" json:"category,omitempty"`
-	Scope      string          `yaml:"scope,omitempty" json:"scope,omitempty"`
-	Keywords   []string        `yaml:"keywords,omitempty" json:"keywords,omitempty"`
-	Icon       string          `yaml:"icon,omitempty" json:"icon,omitempty"`
-	Palette    *bool           `yaml:"palette,omitempty" json:"palette,omitempty"`
-	When       *Condition      `yaml:"when,omitempty" json:"when,omitempty"`
-	Enablement *Condition      `yaml:"enablement,omitempty" json:"enablement,omitempty"`
-	Action     Action          `yaml:"action" json:"action"`
+	ID         string                          `yaml:"id" json:"id"`
+	Title      string                          `yaml:"title" json:"title"`
+	Category   string                          `yaml:"category,omitempty" json:"category,omitempty"`
+	Scope      string                          `yaml:"scope,omitempty" json:"scope,omitempty"`
+	Keywords   []string                        `yaml:"keywords,omitempty" json:"keywords,omitempty"`
+	Icon       string                          `yaml:"icon,omitempty" json:"icon,omitempty"`
+	Palette    *bool                           `yaml:"palette,omitempty" json:"palette,omitempty"`
+	When       *Condition                      `yaml:"when,omitempty" json:"when,omitempty"`
+	Enablement *Condition                      `yaml:"enablement,omitempty" json:"enablement,omitempty"`
+	Action     Action                          `yaml:"action" json:"action"`
 	Result     api.ContributionResultTreatment `yaml:"result,omitempty" json:"result,omitempty"`
 	// HostInvoked permits stock panel activation.
 	HostInvoked bool         `yaml:"host_invoked,omitempty"`
@@ -38,14 +38,14 @@ func (c Command) InPalette() bool { return c.Palette == nil || *c.Palette }
 // Action is the closed union; exactly the fields its kind declares are legal.
 type Action struct {
 	Kind        api.ContributionActionKind `yaml:"kind" json:"kind"`
-	Ref         string     `yaml:"ref,omitempty" json:"ref,omitempty"`
-	Workflow    string     `yaml:"workflow,omitempty" json:"workflow,omitempty"`
-	Requirement string     `yaml:"requirement,omitempty" json:"requirement,omitempty"`
-	Tool        string     `yaml:"tool,omitempty" json:"tool,omitempty"`
-	Text        string     `yaml:"text,omitempty" json:"text,omitempty"`
-	Destination string     `yaml:"destination,omitempty" json:"destination,omitempty"`
-	URL         string     `yaml:"url,omitempty" json:"url,omitempty"`
-	Handler     string     `yaml:"handler,omitempty" json:"handler,omitempty"`
+	Ref         string                     `yaml:"ref,omitempty" json:"ref,omitempty"`
+	Workflow    string                     `yaml:"workflow,omitempty" json:"workflow,omitempty"`
+	Requirement string                     `yaml:"requirement,omitempty" json:"requirement,omitempty"`
+	Tool        string                     `yaml:"tool,omitempty" json:"tool,omitempty"`
+	Text        string                     `yaml:"text,omitempty" json:"text,omitempty"`
+	Destination string                     `yaml:"destination,omitempty" json:"destination,omitempty"`
+	URL         string                     `yaml:"url,omitempty" json:"url,omitempty"`
+	Handler     string                     `yaml:"handler,omitempty" json:"handler,omitempty"`
 }
 
 // InputField types one human argument for a host-backed action.
@@ -137,10 +137,10 @@ type SearchActivation struct {
 
 // Operation is a presentation-free, typed, composable action.
 type Operation struct {
-	ID     string          `yaml:"id"`
-	Input  []InputField    `yaml:"input,omitempty"`
-	Output []OutputField   `yaml:"output,omitempty"`
-	Action Action          `yaml:"action"`
+	ID     string                          `yaml:"id"`
+	Input  []InputField                    `yaml:"input,omitempty"`
+	Output []OutputField                   `yaml:"output,omitempty"`
+	Action Action                          `yaml:"action"`
 	Result api.ContributionResultTreatment `yaml:"result,omitempty"`
 }
 

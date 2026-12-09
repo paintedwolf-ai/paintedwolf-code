@@ -52,8 +52,8 @@ type CompactedChunkMeta struct {
 	Kind            ChunkKind `json:"kind"`
 	// Strategy is a ChunkStrategy or the transcript diet that shaped the
 	// chunk; empty means the chunk was kept as is.
-	Strategy        string    `json:"strategy"`
-	At              time.Time `json:"at"`
+	Strategy string    `json:"strategy"`
+	At       time.Time `json:"at"`
 }
 
 // ChunkCompactor shrinks individual oversized message blocks.

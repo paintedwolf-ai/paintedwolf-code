@@ -36,7 +36,6 @@ type Service struct {
 	Documents Documents
 }
 
-
 // Phase is where one rewind operation stands.
 type Phase string
 

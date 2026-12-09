@@ -39,7 +39,7 @@ const (
 	// CapabilityRequestFields holds the capability_request field schemas tools share.
 	CapabilityRequestFields = PlatformTools + "/capability-request-fields.yaml"
 	// WireBodyFields names the tool-result fields that carry body text.
-	WireBodyFields          = PlatformTools + "/wire-body-fields.yaml"
+	WireBodyFields = PlatformTools + "/wire-body-fields.yaml"
 	// SkillHostResources renders the host-resource header of a gated skill.
 	SkillHostResources = PlatformHost + "/skill-host-resources.md"
 

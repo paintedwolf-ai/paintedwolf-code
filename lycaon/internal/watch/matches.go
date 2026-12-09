@@ -458,7 +458,6 @@ func compactBufferedMatchesTx(ctx context.Context, tx *sql.Tx, reg Registration,
 	return err
 }
 
-
 func loadRegistrationByIDTx(ctx context.Context, tx *sql.Tx, watchID string) (Registration, error) {
 	return scanRegistration(tx.QueryRowContext(ctx,
 		`SELECT `+registrationColumns+` FROM watch_registrations WHERE watch_id = ?`, watchID))

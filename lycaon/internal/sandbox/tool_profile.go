@@ -110,19 +110,19 @@ func (m *ToolMode) UnmarshalYAML(node *yaml.Node) error {
 }
 
 type toolProfileFile struct {
-	ID              string                            `yaml:"id"`
-	Description     string                            `yaml:"description"`
-	Tools           map[string]ToolMode               `yaml:"tools"`
-	DenyTools       []string                          `yaml:"deny_tools"`
-	MCPDeny         []string                          `yaml:"mcp_deny"`
-	ReadScope       string                            `yaml:"read_scope"`
-	WriteScope      string                            `yaml:"write_scope"`
-	ReadScopes      []string                          `yaml:"read_scopes"`
-	WriteScopes     []string                          `yaml:"write_scopes"`
-	WaitConditions  []string                          `yaml:"wait_conditions"`
-	WatchConditions []string                          `yaml:"watch_conditions"`
-	CommandEffects  []toolcontract.CommandEffectClass `yaml:"command_effects"`
-	MergeReconcileWrites bool                          `yaml:"merge_reconcile_writes"`
+	ID                   string                            `yaml:"id"`
+	Description          string                            `yaml:"description"`
+	Tools                map[string]ToolMode               `yaml:"tools"`
+	DenyTools            []string                          `yaml:"deny_tools"`
+	MCPDeny              []string                          `yaml:"mcp_deny"`
+	ReadScope            string                            `yaml:"read_scope"`
+	WriteScope           string                            `yaml:"write_scope"`
+	ReadScopes           []string                          `yaml:"read_scopes"`
+	WriteScopes          []string                          `yaml:"write_scopes"`
+	WaitConditions       []string                          `yaml:"wait_conditions"`
+	WatchConditions      []string                          `yaml:"watch_conditions"`
+	CommandEffects       []toolcontract.CommandEffectClass `yaml:"command_effects"`
+	MergeReconcileWrites bool                              `yaml:"merge_reconcile_writes"`
 }
 
 // ParseToolProfile parses profile YAML and resolves read_scope / write_scope via scopes.
@@ -176,18 +176,18 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		sticky["request_tools"] = true
 	}
 	return ToolProfile{
-		ID:              raw.ID,
-		Description:     raw.Description,
-		Tools:           tools,
-		StickyTools:     sticky,
-		DeferredTools:   deferred,
-		DenyTools:       raw.DenyTools,
-		MCPDeny:         raw.MCPDeny,
-		ReadGlobs:       readGlobs,
-		WriteGlobs:      writeGlobs,
-		WaitConditions:  append([]string(nil), raw.WaitConditions...),
-		WatchConditions: append([]string(nil), raw.WatchConditions...),
-		CommandEffects:  effects,
+		ID:                   raw.ID,
+		Description:          raw.Description,
+		Tools:                tools,
+		StickyTools:          sticky,
+		DeferredTools:        deferred,
+		DenyTools:            raw.DenyTools,
+		MCPDeny:              raw.MCPDeny,
+		ReadGlobs:            readGlobs,
+		WriteGlobs:           writeGlobs,
+		WaitConditions:       append([]string(nil), raw.WaitConditions...),
+		WatchConditions:      append([]string(nil), raw.WatchConditions...),
+		CommandEffects:       effects,
 		MergeReconcileWrites: raw.MergeReconcileWrites,
 	}, nil
 }

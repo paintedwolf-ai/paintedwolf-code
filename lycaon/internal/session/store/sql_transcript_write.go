@@ -255,21 +255,21 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}
 	msg.Seq = seq
 	n, err := qtx.UpdateMessage(ctx, db.UpdateMessageParams{
-		Role:                    string(msg.Role),
-		Content:                 msg.Content,
-		Origin:                  string(msg.Origin),
-		Authority:               string(msg.Authority),
-		TrustTier:               string(msg.TrustTier),
-		Kind:                    string(msg.Kind),
-		HostSignalID:            msg.HostSignalID,
-		NavigationRefsJson:      encoded.NavigationRefsJson,
-		CompactionCheckpoint:    int64(boolToInt(msg.CompactionCheckpoint)),
-		Visibility:              messageVisibilityColumn(msg.Visibility),
-		DraftVersionCount:       int64(msg.DraftVersionCount),
-		DraftStatus:             string(msg.DraftStatus),
-		Seq:                     seq,
-		SessionID:               sessionID,
-		ID:                      messageID,
+		Role:                 string(msg.Role),
+		Content:              msg.Content,
+		Origin:               string(msg.Origin),
+		Authority:            string(msg.Authority),
+		TrustTier:            string(msg.TrustTier),
+		Kind:                 string(msg.Kind),
+		HostSignalID:         msg.HostSignalID,
+		NavigationRefsJson:   encoded.NavigationRefsJson,
+		CompactionCheckpoint: int64(boolToInt(msg.CompactionCheckpoint)),
+		Visibility:           messageVisibilityColumn(msg.Visibility),
+		DraftVersionCount:    int64(msg.DraftVersionCount),
+		DraftStatus:          string(msg.DraftStatus),
+		Seq:                  seq,
+		SessionID:            sessionID,
+		ID:                   messageID,
 	})
 	if err != nil {
 		return api.Message{}, err
