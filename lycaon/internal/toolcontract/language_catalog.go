@@ -90,6 +90,9 @@ type CommandSpecification struct {
 	// ExplicitEnvironment marks an owner that receives only the environment
 	// entries a request names beyond the base environment.
 	ExplicitEnvironment bool `json:"explicit_environment,omitempty"`
+	// CapabilityGroups names the capabilities this command is one of the
+	// required forms of.
+	CapabilityGroups []string `json:"capability_groups,omitempty"`
 }
 
 // RejectionFixture specifies a real refused operand/form, rather than treating all dash words as flags.
@@ -333,6 +336,7 @@ func cloneCommandSpecification(c CommandSpecification) CommandSpecification {
 	c.Child = clonePointer(c.Child)
 	c.ReadsWorktree = clonePointer(c.ReadsWorktree)
 	c.PlatformCapabilities = cloneStringSlice(c.PlatformCapabilities)
+	c.CapabilityGroups = cloneStringSlice(c.CapabilityGroups)
 	c.Limits = cloneStringSlice(c.Limits)
 	c.Example = cloneRawBytes(c.Example)
 	c.Reuse.Tests = cloneStringSlice(c.Reuse.Tests)

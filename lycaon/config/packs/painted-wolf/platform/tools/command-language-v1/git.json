@@ -351,7 +351,12 @@
         "git status-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "capability_groups": [
+        "git-read",
+        "git-commit",
+        "git-bisect"
+      ]
     },
     {
       "name": "git diff",
@@ -649,6 +654,11 @@
         {
           "mode": "worktree"
         }
+      ],
+      "capability_groups": [
+        "git-read",
+        "git-commit",
+        "git-bisect"
       ]
     },
     {
@@ -1015,7 +1025,11 @@
         "git log-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "capability_groups": [
+        "git-read",
+        "git-commit"
+      ]
     },
     {
       "name": "git show",
@@ -1223,7 +1237,10 @@
         "git show-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "capability_groups": [
+        "git-read"
+      ]
     },
     {
       "name": "git blame",
@@ -1409,6 +1426,9 @@
           "mode": "unscoped",
           "reads_worktree": false
         }
+      ],
+      "capability_groups": [
+        "git-read"
       ]
     },
     {
@@ -1632,7 +1652,10 @@
         "git branch-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "capability_groups": [
+        "git-read"
+      ]
     },
     {
       "name": "git tag",
@@ -1994,7 +2017,10 @@
         "git rev-parse-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "capability_groups": [
+        "git-read"
+      ]
     },
     {
       "name": "git rev-list",
@@ -2190,7 +2216,10 @@
         "git rev-list-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "capability_groups": [
+        "git-read"
+      ]
     },
     {
       "name": "git merge-base",
@@ -3422,7 +3451,10 @@
         "git grep-option-e-pattern"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "capability_groups": [
+        "git-read"
+      ]
     },
     {
       "name": "git describe",
@@ -3672,7 +3704,10 @@
           "reads_worktree": false
         }
       ],
-      "reads_worktree": true
+      "reads_worktree": true,
+      "capability_groups": [
+        "git-read"
+      ]
     },
     {
       "name": "git reflog",
@@ -3835,7 +3870,10 @@
         "git reflog-option-oneline"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "capability_groups": [
+        "git-read"
+      ]
     },
     {
       "name": "git shortlog",
@@ -4225,7 +4263,10 @@
         "git ls-tree-option-abbrev"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "capability_groups": [
+        "git-read"
+      ]
     },
     {
       "name": "git cat-file",
@@ -4394,7 +4435,10 @@
         "git cat-file-option-e-exists"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "capability_groups": [
+        "git-read"
+      ]
     },
     {
       "name": "git show-ref",
@@ -5331,7 +5375,10 @@
         "git add-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "capability_groups": [
+        "git-commit"
+      ]
     },
     {
       "name": "git mv",
@@ -5896,7 +5943,10 @@
         "git bisect start-option-term-new"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "capability_groups": [
+        "git-bisect"
+      ]
     },
     {
       "name": "git bisect",
@@ -6021,7 +6071,10 @@
         "git bisect-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "capability_groups": [
+        "git-bisect"
+      ]
     },
     {
       "name": "git bisect skip",
@@ -6272,7 +6325,10 @@
         "git bisect run-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "capability_groups": [
+        "git-bisect"
+      ]
     },
     {
       "name": "git bisect reset",
@@ -6397,7 +6453,10 @@
         "git bisect reset-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "capability_groups": [
+        "git-bisect"
+      ]
     },
     {
       "name": "git bisect log",
@@ -6518,7 +6577,10 @@
         "git bisect log-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "capability_groups": [
+        "git-bisect"
+      ]
     },
     {
       "name": "git bisect terms",
@@ -7120,7 +7182,10 @@
         "git commit-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "capability_groups": [
+        "git-commit"
+      ]
     },
     {
       "name": "git restore",
@@ -9192,6 +9257,9 @@
           "mode": "prune",
           "reads_worktree": false
         }
+      ],
+      "capability_groups": [
+        "git-bisect"
       ]
     },
     {
