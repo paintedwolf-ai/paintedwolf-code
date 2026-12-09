@@ -73,7 +73,7 @@ func fetchProgramObservation(ctx context.Context, reader programDiagnosticReader
 			}
 			seenExecs[ex.ID] = struct{}{}
 			execs = append(execs, executionFactFromReceipt(ex))
-			if ex.EffectCertainty == "completed" && ex.PublishedRevision != "" && pinChecks < diagMaxPinChecks {
+			if toolcontract.EffectCertainty(ex.EffectCertainty) == toolcontract.EffectCompleted && ex.PublishedRevision != "" && pinChecks < diagMaxPinChecks {
 				pinChecks++
 				link, failed := linkedOperationFact(ctx, reader, sessionID, ex)
 				if failed {
@@ -141,13 +141,11 @@ func executionFactFromReceipt(ex api.CommandExecutionReceipt) cmddiag.ExecutionF
 }
 
 func isAdmittedExecution(ex api.CommandExecutionReceipt) bool {
-	if ex.State != "prepared" && ex.State != "refused" {
+	if !ex.State.IsUnadmitted() {
 		return true
 	}
 	return ex.OwnerStarted || ex.ApprovalRef != "" ||
-		ex.EffectCertainty == "completed" ||
-		ex.EffectCertainty == "unknown" ||
-		ex.EffectCertainty == "attempted"
+		toolcontract.EffectCertainty(ex.EffectCertainty) != toolcontract.NoEffect
 }
 
 // linkedOperationFact extracts an opaque source digest from the execution's

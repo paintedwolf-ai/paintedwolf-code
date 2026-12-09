@@ -32,7 +32,7 @@ type ComparisonSide struct {
 	VersionID    string
 	RootID       string
 	Path         string
-	State        string
+	State        api.SourceVersionState
 	SHA256       string
 	SizeBytes    int64
 	Availability ContentAvailability

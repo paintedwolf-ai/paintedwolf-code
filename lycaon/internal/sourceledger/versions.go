@@ -18,7 +18,8 @@ type Version struct {
 	ID, FileID, ProjectID, ParentVersionID                   string
 	DerivedFromVersionID, OperationID, EffectID              string
 	BranchID                                                 sourcebranch.ID
-	RootID, Path, State, ContentSHA256                       string
+	RootID, Path, ContentSHA256                              string
+	State                                                    api.SourceVersionState
 	ByteSize                                                 int64
 	CaptureState, CaptureReason, CaptureQuality              string
 	Op                                                       api.SourceChangeOp
@@ -48,7 +49,8 @@ type FileVersionsResult struct {
 
 // BranchHead is the tracked current state of one logical file on a branch.
 type BranchHead struct {
-	FileID, VersionID, RootID, Path, State, SHA256 string
+	FileID, VersionID, RootID, Path, SHA256 string
+	State                                   api.SourceVersionState
 }
 
 // ErrVersionUnavailable reports missing exact bytes for a retained state.
@@ -56,13 +58,14 @@ var ErrVersionUnavailable = errors.New("source version unavailable")
 
 // RestorableVersion holds one immutable state and its exact on-disk bytes.
 type RestorableVersion struct {
-	ID, FileID, ProjectID, RootID, Path, State, SHA256 string
-	Content                                            []byte
+	ID, FileID, ProjectID, RootID, Path, SHA256 string
+	State                                       api.SourceVersionState
+	Content                                     []byte
 }
 
 // Text decodes a retained text state.
 func (v RestorableVersion) Text() (string, bool) {
-	if v.State != "content" {
+	if v.State != api.SourceVersionStateContent {
 		return "", false
 	}
 	return decodeTextSnapshot(v.Content)
@@ -107,9 +110,10 @@ func (s *History) ReadRestorableVersion(
 
 // VersionGitSource names a version's repository object.
 type VersionGitSource struct {
-	VersionID, FileID, RootID, Path, State, SHA256 string
-	ByteSize                                       int64
-	Commit                                         string
+	VersionID, FileID, RootID, Path, SHA256 string
+	State                                   api.SourceVersionState
+	ByteSize                                int64
+	Commit                                  string
 }
 
 // ReadVersionGitSource resolves one retained state's repository source.

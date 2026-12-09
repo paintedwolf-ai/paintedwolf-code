@@ -16,21 +16,17 @@ type activityInput struct {
 	pipeline                 bool
 }
 
-func activityOutcome(state string, status *int) string {
+func activityOutcome(state api.CommandActivityState, status *int) string {
 	switch state {
-	case "prepared":
-		return "Preparing"
-	case "completed", "failed":
-		if status != nil && (state == "completed" || *status != 0) {
+	case api.CommandActivityStateCompleted, api.CommandActivityStateFailed:
+		if status != nil && (state == api.CommandActivityStateCompleted || *status != 0) {
 			return fmt.Sprintf("Exited %d", *status)
 		}
-		return activityStateOutcome(state)
-	case "running", "waiting", "refused", "interrupted":
-		return activityStateOutcome(state)
-	default:
-		return "Outcome unknown"
 	}
+	return activityStateOutcome(state)
 }
+
+const preparingActivityOutcome = "Preparing"
 
 func failedActivityOutcome(activity api.CommandActivity) string {
 	if activity.FailedCount == 1 && activity.Repetitions == 1 {
@@ -43,7 +39,7 @@ func failedActivityOutcome(activity api.CommandActivity) string {
 	if activity.FailedCount < activity.ExecutionCount {
 		return fmt.Sprintf("Finished · %d steps reported failure", activity.FailedCount)
 	}
-	return activityStateOutcome("failed")
+	return activityStateOutcome(api.CommandActivityStateFailed)
 }
 
 func readProgramActivities(ctx context.Context, tx *sql.Tx, program api.CommandProgramReceipt, display func(string) string) ([]api.CommandActivity, error) {
@@ -52,22 +48,19 @@ func readProgramActivities(ctx context.Context, tx *sql.Tx, program api.CommandP
 		return nil, err
 	}
 	state := activityProgramSettled
-	if program.State == "running" || program.State == "waiting" {
+	if program.State.IsActive() {
 		state = activityProgramRunning
-	} else if program.State == "completed" && program.StatusCode != nil && *program.StatusCode == 0 {
+	} else if program.State == api.CommandProgramStateCompleted && program.StatusCode != nil && *program.StatusCode == 0 {
 		state = activityProgramSucceeded
 	}
 	activities := composeActivityGroups(groups, state)
 	if len(activities) == 0 && state != activityProgramRunning {
-		state := program.State
-		switch {
-		case state == "rejected":
-			state = "refused"
-		case state == "completed" && program.StatusCode != nil && *program.StatusCode != 0:
-			state = "failed"
+		state := program.State.SettledActivityState()
+		if state == api.CommandActivityStateCompleted && program.StatusCode != nil && *program.StatusCode != 0 {
+			state = api.CommandActivityStateFailed
 		}
 		outcome := activityOutcome(state, program.StatusCode)
-		activities = []api.CommandActivity{{ID: program.ID, Group: "Running commands", Phase: "execute", Label: "Run command", Subject: program.StopCode, State: state, Outcome: outcome, StatusCode: program.StatusCode, ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Steps: []api.CommandActivityStep{}}}
+		activities = []api.CommandActivity{{ID: program.ID, Group: "Running commands", Phase: api.CommandActivityPhaseExecute, Label: "Run command", Subject: program.StopCode, State: state, Outcome: outcome, StatusCode: program.StatusCode, ExecutionIDs: []string{}, Spans: []api.CommandActivitySpan{}, Steps: []api.CommandActivityStep{}}}
 	}
 	return activities, nil
 }

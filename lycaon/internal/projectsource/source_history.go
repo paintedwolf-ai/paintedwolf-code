@@ -282,7 +282,7 @@ func (s *SourceMutationService) validatePendingHistoryHead(ctx context.Context, 
 	if found && row.InputDigest != digest {
 		return ErrSourceMutationConflict
 	}
-	if !found || row.Status == sourceMutationCommitted || row.Plan.EffectStarted {
+	if !found || row.Status == SourceMutationCommitted || row.Plan.EffectStarted {
 		return nil
 	}
 	state, order := "applied", "DESC"

@@ -14,7 +14,8 @@ import (
 
 type versionSpec struct {
 	FileID, ProjectID, ParentVersionID, DerivedFromVersionID string
-	OperationID, RootID, Path, EntryKind, State, SHA256      string
+	OperationID, RootID, Path, EntryKind, SHA256             string
+	State                                                    api.SourceVersionState
 	BranchID                                                 sourcebranch.ID
 	Object                                                   *db.UpsertSourceBlobObjectParams
 	Size                                                     int64

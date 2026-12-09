@@ -164,7 +164,7 @@ func loadReceiptDocument(ctx context.Context, tx *sql.Tx, sessionID string, scop
 		}
 		part.first = document.total
 		document.total += part.rows()
-		if part.program.State == "running" || part.program.State == "waiting" {
+		if part.program.State.IsActive() {
 			document.settled = false
 		}
 		writeReceiptRevision(digest, part)
