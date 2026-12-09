@@ -7764,7 +7764,7 @@ export interface components {
             code: string;
             message: string;
             fix?: string;
-            severity?: string;
+            severity?: components["schemas"]["ScanGuidanceSeverity"];
             rule_id?: string;
             file?: string;
             line?: number;
@@ -12890,9 +12890,13 @@ export interface components {
             /** @description Host citation audit of the verdict's cited evidence. */
             grounding?: components["schemas"]["CitationGrounding"];
         };
+        /**
+         * @description Who holds a listening loopback port an exchange reached.
+         * @enum {string}
+         */
+        LoopbackHolderKind: "this_session" | "other_session" | "container_forwarder" | "external_process" | "unknown";
         LoopbackListenerHolder: {
-            /** @enum {string} */
-            kind: "this_session" | "other_session" | "container_forwarder" | "external_process" | "unknown";
+            kind: components["schemas"]["LoopbackHolderKind"];
             address?: string;
             pid?: number;
             process_name?: string;
@@ -12917,8 +12921,7 @@ export interface components {
         };
         /** @description Host-observed loopback listener attribution for an http_request whose first hop connected to a loopback address. */
         LoopbackListenerFact: {
-            /** @enum {string} */
-            kind?: "this_session" | "other_session" | "container_forwarder" | "external_process" | "unknown";
+            kind?: components["schemas"]["LoopbackHolderKind"];
             address?: string;
             connected_address?: string;
             pid?: number;
@@ -16350,6 +16353,11 @@ export interface components {
             completed: number;
             files: number;
         };
+        /**
+         * @description The compact severity scan guidance reports; an error blocks the scan gate.
+         * @enum {string}
+         */
+        ScanGuidanceSeverity: "error" | "warning" | "info";
         SecurityFindingCallTrace: {
             location: components["schemas"]["SecurityFindingLocation"];
             intermediates?: components["schemas"]["SecurityFindingLocation"][];
@@ -34198,6 +34206,7 @@ export type CheckpointDecisionMeta = components["schemas"]["CheckpointDecisionMe
 export type SkillActivation = components["schemas"]["SkillActivation"];
 export type ToolProcessHandle = components["schemas"]["ToolProcessHandle"];
 export type VerdictOutcome = components["schemas"]["VerdictOutcome"];
+export type LoopbackHolderKind = components["schemas"]["LoopbackHolderKind"];
 export type LoopbackListenerHolder = components["schemas"]["LoopbackListenerHolder"];
 export type LoopbackPublishedContainer = components["schemas"]["LoopbackPublishedContainer"];
 export type LoopbackListenerFact = components["schemas"]["LoopbackListenerFact"];
@@ -34480,6 +34489,7 @@ export type ScanRuntimePolicy = components["schemas"]["ScanRuntimePolicy"];
 export type ScanTargetKind = components["schemas"]["ScanTargetKind"];
 export type ScanExecutionManifest = components["schemas"]["ScanExecutionManifest"];
 export type ScanProgress = components["schemas"]["ScanProgress"];
+export type ScanGuidanceSeverity = components["schemas"]["ScanGuidanceSeverity"];
 export type SecurityFindingCallTrace = components["schemas"]["SecurityFindingCallTrace"];
 export type SecurityFindingDataflow = components["schemas"]["SecurityFindingDataflow"];
 export type ScanWarningSummary = components["schemas"]["ScanWarningSummary"];

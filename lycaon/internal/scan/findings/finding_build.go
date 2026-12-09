@@ -137,32 +137,18 @@ func NormalizeVendorSeverity(severity string) api.FindingLevel {
 	}
 }
 
-// GuidanceSeverity is the compact severity scan guidance reports.
-type GuidanceSeverity string
-
-const (
-	GuidanceError   GuidanceSeverity = "error"
-	GuidanceWarning GuidanceSeverity = "warning"
-	GuidanceInfo    GuidanceSeverity = "info"
-)
-
-// AllGuidanceSeverities returns every GuidanceSeverity.
-func AllGuidanceSeverities() []GuidanceSeverity {
-	return []GuidanceSeverity{GuidanceError, GuidanceWarning, GuidanceInfo}
-}
-
 // LevelToGuidanceSeverity maps FindingLevel to the compact guidance severity.
 // An unknown or undeclared level reports as an error.
-func LevelToGuidanceSeverity(level api.FindingLevel) GuidanceSeverity {
+func LevelToGuidanceSeverity(level api.FindingLevel) api.ScanGuidanceSeverity {
 	switch level {
 	case api.FindingLevelCritical, api.FindingLevelHigh:
-		return GuidanceError
+		return api.ScanGuidanceSeverityError
 	case api.FindingLevelMedium:
-		return GuidanceWarning
+		return api.ScanGuidanceSeverityWarning
 	case api.FindingLevelLow, api.FindingLevelInfo:
-		return GuidanceInfo
+		return api.ScanGuidanceSeverityInfo
 	default:
-		return GuidanceError
+		return api.ScanGuidanceSeverityError
 	}
 }
 

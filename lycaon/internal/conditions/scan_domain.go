@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
-	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -191,7 +190,7 @@ func scanHasBlockingError(scan *api.CodeScan) bool {
 		return false
 	}
 	for _, g := range scan.Guidance {
-		if scanfindings.GuidanceSeverity(strings.ToLower(strings.TrimSpace(g.Severity))) == scanfindings.GuidanceError {
+		if g.Severity == api.ScanGuidanceSeverityError {
 			return true
 		}
 	}

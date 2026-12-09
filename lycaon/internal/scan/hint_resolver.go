@@ -36,7 +36,7 @@ func (r *ScanHintResolver) Resolve(findings []api.SecurityFinding) []api.ScanGui
 			Code:     code,
 			Message:  msg,
 			Fix:      entry.Fix,
-			Severity: string(guidanceSeverity(entry.Severity, f.Level)),
+			Severity: guidanceSeverity(entry.Severity, f.Level),
 			RuleID:   f.RuleID,
 			File:     scanfindings.PrimaryURI(f),
 			Line:     scanfindings.PrimaryLine(f),
@@ -63,7 +63,7 @@ func (r *ScanHintResolver) ResolveWithHintCodes(findings []api.SecurityFinding) 
 			Code:     code,
 			Message:  msg,
 			Fix:      entry.Fix,
-			Severity: string(guidanceSeverity(entry.Severity, f.Level)),
+			Severity: guidanceSeverity(entry.Severity, f.Level),
 			RuleID:   f.RuleID,
 			File:     scanfindings.PrimaryURI(f),
 			Line:     scanfindings.PrimaryLine(f),
@@ -118,21 +118,21 @@ func (r *ScanHintResolver) hintFor(code string) hints.HintEntry {
 	}
 	return hints.HintEntry{
 		Message:  "Security finding",
-		Severity: string(scanfindings.GuidanceWarning),
+		Severity: string(api.ScanGuidanceSeverityWarning),
 	}
 }
 
 // guidanceSeverity prefers the hint's declared severity; a hint severity
 // outside the vocabulary reports as an error.
-func guidanceSeverity(hintSev string, level api.FindingLevel) scanfindings.GuidanceSeverity {
-	s := scanfindings.GuidanceSeverity(strings.ToLower(strings.TrimSpace(hintSev)))
+func guidanceSeverity(hintSev string, level api.FindingLevel) api.ScanGuidanceSeverity {
+	s := api.ScanGuidanceSeverity(strings.ToLower(strings.TrimSpace(hintSev)))
 	switch {
 	case s == "":
 		return scanfindings.LevelToGuidanceSeverity(level)
-	case slices.Contains(scanfindings.AllGuidanceSeverities(), s):
+	case slices.Contains(api.AllScanGuidanceSeverityValues(), s):
 		return s
 	default:
-		return scanfindings.GuidanceError
+		return api.ScanGuidanceSeverityError
 	}
 }
 

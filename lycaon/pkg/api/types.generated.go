@@ -4794,7 +4794,7 @@ type LogDigestTimeSpan struct {
 
 // LoopbackListenerFact Host-observed loopback listener attribution for an http_request whose first hop connected to a loopback address.
 type LoopbackListenerFact struct {
-	Kind               string                      `json:"kind,omitempty"`
+	Kind               LoopbackHolderKind          `json:"kind,omitempty"`
 	Address            string                      `json:"address,omitempty"`
 	ConnectedAddress   string                      `json:"connected_address,omitempty"`
 	PID                int                         `json:"pid,omitempty"`
@@ -4818,19 +4818,19 @@ type LoopbackListenerFact struct {
 
 // LoopbackListenerHolder
 type LoopbackListenerHolder struct {
-	Kind          string `json:"kind"`
-	Address       string `json:"address,omitempty"`
-	PID           int    `json:"pid,omitempty"`
-	ProcessName   string `json:"process_name,omitempty"`
-	SessionID     string `json:"session_id,omitempty"`
-	SessionTitle  string `json:"session_title,omitempty"`
-	ProjectID     string `json:"project_id,omitempty"`
-	ProjectName   string `json:"project_name,omitempty"`
-	Handle        string `json:"handle,omitempty"`
-	Command       string `json:"command,omitempty"`
-	Background    bool   `json:"background,omitempty"`
-	ContainerID   string `json:"container_id,omitempty"`
-	ContainerName string `json:"container_name,omitempty"`
+	Kind          LoopbackHolderKind `json:"kind"`
+	Address       string             `json:"address,omitempty"`
+	PID           int                `json:"pid,omitempty"`
+	ProcessName   string             `json:"process_name,omitempty"`
+	SessionID     string             `json:"session_id,omitempty"`
+	SessionTitle  string             `json:"session_title,omitempty"`
+	ProjectID     string             `json:"project_id,omitempty"`
+	ProjectName   string             `json:"project_name,omitempty"`
+	Handle        string             `json:"handle,omitempty"`
+	Command       string             `json:"command,omitempty"`
+	Background    bool               `json:"background,omitempty"`
+	ContainerID   string             `json:"container_id,omitempty"`
+	ContainerName string             `json:"container_name,omitempty"`
 }
 
 // LoopbackPublishedContainer
@@ -6615,14 +6615,14 @@ type ScanExecutionManifest struct {
 
 // ScanGuidanceSummary
 type ScanGuidanceSummary struct {
-	Code     string `json:"code"`
-	Message  string `json:"message"`
-	Fix      string `json:"fix,omitempty"`
-	Severity string `json:"severity,omitempty"`
-	RuleID   string `json:"rule_id,omitempty"`
-	File     string `json:"file,omitempty"`
-	Line     int    `json:"line,omitempty"`
-	Count    int    `json:"count,omitempty"`
+	Code     string               `json:"code"`
+	Message  string               `json:"message"`
+	Fix      string               `json:"fix,omitempty"`
+	Severity ScanGuidanceSeverity `json:"severity,omitempty"`
+	RuleID   string               `json:"rule_id,omitempty"`
+	File     string               `json:"file,omitempty"`
+	Line     int                  `json:"line,omitempty"`
+	Count    int                  `json:"count,omitempty"`
 }
 
 // ScanIgnoredFinding A finding one of the project's ignore entries covered. The finding stays in the scan's set; this says which decision kept it out of the agent's view, and why.

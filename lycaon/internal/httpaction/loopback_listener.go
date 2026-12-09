@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/osprocess"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
-	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -173,9 +172,9 @@ func observeLoopbackEndpointFallback(tctx tools.ToolContext, peer netip.AddrPort
 			owner := line.Owner()
 			same := (callerSession != "" && sessionID == callerSession) ||
 				(callerRoot != "" && sessionID == callerRoot)
-			kind := "other_session"
+			kind := api.LoopbackHolderKindOtherSession
 			if same {
-				kind = "this_session"
+				kind = api.LoopbackHolderKindThisSession
 			}
 			var cmdStr string
 			if cmd, ok := confine.CommandForLineage(lineageID); ok {
@@ -199,7 +198,7 @@ func observeLoopbackEndpointFallback(tctx tools.ToolContext, peer netip.AddrPort
 			continue
 		}
 		holders = append(holders, api.LoopbackListenerHolder{
-			Kind:        "external_process",
+			Kind:        api.LoopbackHolderKindExternalProcess,
 			Address:     addrStr,
 			PID:         l.PID,
 			ProcessName: procName,
@@ -304,10 +303,10 @@ func ReportLoopbackListener(tctx tools.ToolContext, fact *api.LoopbackListenerFa
 		return
 	}
 	tctx.Effects.Out.Listener = fact
-	hasOtherSession := session.LoopbackHolderKind(fact.Kind) == session.HolderOtherSession
+	hasOtherSession := fact.Kind == api.LoopbackHolderKindOtherSession
 	if !hasOtherSession {
 		for _, h := range fact.Holders {
-			if session.LoopbackHolderKind(h.Kind) == session.HolderOtherSession {
+			if h.Kind == api.LoopbackHolderKindOtherSession {
 				hasOtherSession = true
 				break
 			}

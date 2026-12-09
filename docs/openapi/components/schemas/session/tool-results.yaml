@@ -649,8 +649,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum: [this_session, other_session, container_forwarder, external_process, unknown]
+          $ref: ../loopback-holder-kind.generated.yaml#/components/schemas/LoopbackHolderKind
         address:
           type: string
         pid:
@@ -711,8 +710,7 @@ components:
         first hop connected to a loopback address.
       properties:
         kind:
-          type: string
-          enum: [this_session, other_session, container_forwarder, external_process, unknown]
+          $ref: ../loopback-holder-kind.generated.yaml#/components/schemas/LoopbackHolderKind
         address:
           type: string
         connected_address:
