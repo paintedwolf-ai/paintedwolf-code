@@ -22,10 +22,11 @@ import {
   pickRepoWorktree,
   recoverPickRefusal,
   repoWorktreeChoice,
-  type CarriedWorktrees,
 } from "./git-worktree-inspection.ts";
 import { useGitCheckoutWorktrees } from "./useGitCheckoutWorktrees.ts";
 import { createWorktreeChoiceScope, loadWorktreeInventory, resetWorktreeInventoryForTests } from "./worktree-inventory.ts";
+
+type CarriedWorktrees = string | readonly string[] | undefined;
 
 afterEach(() => resetWorktreeInventoryForTests());
 

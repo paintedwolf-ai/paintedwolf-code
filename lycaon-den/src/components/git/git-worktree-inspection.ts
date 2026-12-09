@@ -191,7 +191,7 @@ export async function pickNavigatedWorktree(appStore: AppStore, projectId: strin
   if (found) pickRepoWorktree(appStore, pid, currentChatId(appStore.state, pid), found.repoId, wid);
 }
 
-export type CarriedWorktrees = string | readonly string[] | undefined;
+type CarriedWorktrees = string | readonly string[] | undefined;
 
 function carriedList(ids: CarriedWorktrees): string[] {
   if (!ids) return [];

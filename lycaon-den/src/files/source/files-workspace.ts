@@ -27,7 +27,7 @@ import { workspaceMismatchId } from "./source-workspace-identity.ts";
 import { resolveSourceWorkspaceRoots } from "./source-workspace-roots.ts";
 import { recordOutsideRoot } from "./outside-namespace.ts";
 import { observeWorkspaceInvalidation } from "./workspace-invalidation.ts";
-import { recoverPickRefusal, type CarriedWorktrees } from "../../components/git/git-worktree-inspection.ts";
+import { dropRefusedPicks, isPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 
 type FilesWorkspacePresentation = {
   client: LycaonClient | null;
@@ -63,12 +63,6 @@ export function createFilesWorkspace(options: {
   const client = options.client;
   const chatSessionId = options.chatSessionId;
   const worktrees = () => { const ids = options.worktreeIds?.(); return ids && ids.length > 0 ? ids : undefined; };
-  const lookupWorkspace = (c: LycaonClient, sessionId: string | undefined, wt: CarriedWorktrees) =>
-    recoverPickRefusal("read", { projectId: options.projectId, worktreeIds: wt }, (ids) =>
-      ids ? c.getSourceWorkspace(options.projectId, sessionId, ids) : c.getSourceWorkspace(options.projectId, sessionId));
-  const browseRoot = (c: LycaonClient, rootId: string, dir: string, address: string | undefined, wt: CarriedWorktrees) =>
-    recoverPickRefusal("read", { projectId: options.projectId, worktreeIds: wt }, (ids) =>
-      ids ? c.browseProjectSource(options.projectId, { rootId, dir }, address, ids) : c.browseProjectSource(options.projectId, { rootId, dir }, address));
   let previousRootIds: Set<string> | undefined;
   createEffect(() => new Set(options.roots().map((root) => root.id)), (current) => {
     if (previousRootIds) {
@@ -116,7 +110,7 @@ export function createFilesWorkspace(options: {
     const sessionId = untrack(chatSessionId);
     const wt = untrack(worktrees);
     const request = workspaceRequest;
-    const workspace = await lookupWorkspace(c, sessionId, wt);
+    const workspace = wt ? await c.getSourceWorkspace(options.projectId, sessionId, wt) : await c.getSourceWorkspace(options.projectId, sessionId);
     if (request !== workspaceRequest || c !== client() || sessionId !== untrack(chatSessionId)) return;
     recordWatchCoverage(workspace.roots);
   };
@@ -197,7 +191,7 @@ export function createFilesWorkspace(options: {
     let identityReconciliations = 0;
     const resolveWorkspace = (attempt: number) => {
       if (disposed || request !== workspaceRequest) return;
-      void lookupWorkspace(c, sessionId, wt)
+      void (wt ? c.getSourceWorkspace(options.projectId, sessionId, wt) : c.getSourceWorkspace(options.projectId, sessionId))
         .then(async (workspace: SourceWorkspace) => {
           if (disposed || request !== workspaceRequest) return;
           const workspaceId = workspace.workspace_id.trim();
@@ -219,7 +213,8 @@ export function createFilesWorkspace(options: {
             projectId: options.projectId,
             workspaceId,
             rootIds: resolvedRoots.map((root) => root.id),
-            browse: (rootId, dir) => browseRoot(c, rootId, dir, address, wt),
+            browse: (rootId, dir) =>
+              wt ? c.browseProjectSource(options.projectId, { rootId, dir }, address, wt) : c.browseProjectSource(options.projectId, { rootId, dir }, address),
           });
           if (disposed || request !== workspaceRequest) return;
           adoptFilesWorkspaceRoots(options.projectId, workspace);
@@ -248,6 +243,8 @@ export function createFilesWorkspace(options: {
         .catch((err: unknown) => {
           if (disposed || request !== workspaceRequest) return;
           setWorkspaceSettled(false);
+          // Dropping a refused pick changes the carried ids, and that change is the one retry.
+          if (isPickRefusal(err) && wt) return void dropRefusedPicks({ projectId: options.projectId, worktreeIds: wt });
           if (
             workspaceMismatchId(err) &&
             identityReconciliations < WORKSPACE_IDENTITY_RECONCILE_LIMIT
@@ -291,7 +288,7 @@ export function createFilesWorkspace(options: {
     const connection = connectSourceTreeWorkspace({
       projectId: options.projectId,
       workspaceId,
-      browse: (rootId, dir) => browseRoot(c, rootId, dir, address, wt),
+      browse: (rootId, dir) => wt ? c.browseProjectSource(options.projectId, { rootId, dir }, address, wt) : c.browseProjectSource(options.projectId, { rootId, dir }, address),
     });
     // Read the same projection as the tree without adding watched directories.
     setListingConnection(connection);
