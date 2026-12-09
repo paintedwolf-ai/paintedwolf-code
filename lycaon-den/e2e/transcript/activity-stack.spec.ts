@@ -30,7 +30,7 @@ modelIndependentWebE2e(
     const activities: CommandActivity[] = [
       {
         id: "act-run",
-        group: "Running programs",
+        group: "Running programs", headline_tier: 1,
         label: "Run build",
         subject: "make build",
         directory: ".",
@@ -42,7 +42,7 @@ modelIndependentWebE2e(
       },
       {
         id: "act-edit",
-        group: "Editing files",
+        group: "Editing files", headline_tier: 1,
         label: "Update report",
         subject: "/external/report.txt",
         directory: ".",
