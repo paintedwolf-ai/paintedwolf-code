@@ -143,7 +143,21 @@
         "git init-option-bare"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git status",
@@ -356,6 +370,20 @@
         "git-read",
         "git-commit",
         "git-bisect"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Check Git status",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -659,6 +687,20 @@
         "git-read",
         "git-commit",
         "git-bisect"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Compare Git changes",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1029,6 +1071,20 @@
       "capability_groups": [
         "git-read",
         "git-commit"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Read Git history",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1240,6 +1296,20 @@
       "reads_worktree": false,
       "capability_groups": [
         "git-read"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Compare Git changes",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1429,6 +1499,20 @@
       ],
       "capability_groups": [
         "git-read"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Read Git history",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1655,6 +1739,20 @@
       "reads_worktree": false,
       "capability_groups": [
         "git-read"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1788,7 +1886,21 @@
         "git tag-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git rev-parse",
@@ -2020,6 +2132,20 @@
       "reads_worktree": false,
       "capability_groups": [
         "git-read"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -2219,6 +2345,20 @@
       "reads_worktree": false,
       "capability_groups": [
         "git-read"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -2351,7 +2491,21 @@
         "git merge-base-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git remote",
@@ -2483,7 +2637,21 @@
         "git remote-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git config",
@@ -2655,7 +2823,21 @@
         "git config-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git stash list",
@@ -2775,7 +2957,21 @@
         "git stash list-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git worktree list",
@@ -2907,7 +3103,21 @@
         "git worktree list-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git ls-files",
@@ -3135,7 +3345,21 @@
           "reads_worktree": false
         }
       ],
-      "reads_worktree": true
+      "reads_worktree": true,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git grep",
@@ -3454,6 +3678,14 @@
       "reads_worktree": true,
       "capability_groups": [
         "git-read"
+      ],
+      "activity": [
+        {
+          "when": "always",
+          "group": "Searching codebase",
+          "label": "Search text",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -3707,6 +3939,20 @@
       "reads_worktree": true,
       "capability_groups": [
         "git-read"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -3873,6 +4119,20 @@
       "reads_worktree": false,
       "capability_groups": [
         "git-read"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Read Git history",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -4033,7 +4293,21 @@
         "git shortlog-option-e"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Read Git history",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git ls-tree",
@@ -4266,6 +4540,20 @@
       "reads_worktree": false,
       "capability_groups": [
         "git-read"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -4438,6 +4726,20 @@
       "reads_worktree": false,
       "capability_groups": [
         "git-read"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Compare Git changes",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -4647,7 +4949,21 @@
         "git show-ref-option-q"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git for-each-ref",
@@ -4880,7 +5196,21 @@
         "git for-each-ref-option-nocontains"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git apply",
@@ -5212,7 +5542,21 @@
         "git apply-option-v-verbose"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Managing Git branches",
+          "label": "Merge or rebase",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Compare Git changes",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git add",
@@ -5378,6 +5722,20 @@
       "reads_worktree": true,
       "capability_groups": [
         "git-commit"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Stage changes",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -5571,7 +5929,21 @@
         "git mv-option-v"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Stage changes",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git rm",
@@ -5788,7 +6160,21 @@
         "git rm-option-ignore-unmatch"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Stage changes",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git bisect start",
@@ -5946,6 +6332,20 @@
       "reads_worktree": true,
       "capability_groups": [
         "git-bisect"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Read Git history",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -6074,6 +6474,20 @@
       "reads_worktree": true,
       "capability_groups": [
         "git-bisect"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Read Git history",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -6199,7 +6613,21 @@
         "git bisect skip-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Read Git history",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git bisect run",
@@ -6328,6 +6756,20 @@
       "reads_worktree": true,
       "capability_groups": [
         "git-bisect"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Read Git history",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -6456,6 +6898,20 @@
       "reads_worktree": true,
       "capability_groups": [
         "git-bisect"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Read Git history",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -6580,6 +7036,20 @@
       "reads_worktree": false,
       "capability_groups": [
         "git-bisect"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Read Git history",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -6727,7 +7197,21 @@
         "git bisect terms-option-term-new"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Read Git history",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git bisect visualize",
@@ -6860,7 +7344,21 @@
         "git bisect visualize-option-oneline"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Read Git history",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git bisect view",
@@ -6993,7 +7491,21 @@
         "git bisect view-option-oneline"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "Read Git history",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git commit",
@@ -7185,6 +7697,14 @@
       "reads_worktree": true,
       "capability_groups": [
         "git-commit"
+      ],
+      "activity": [
+        {
+          "when": "always",
+          "group": "Recording Git changes",
+          "label": "Create commit",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -7368,6 +7888,20 @@
         },
         {
           "mode": "worktree"
+        }
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Managing Git branches",
+          "label": "Stash or restore",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
         }
       ]
     },
@@ -7560,6 +8094,20 @@
         {
           "mode": "switch-or-create"
         }
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Managing Git branches",
+          "label": "Switch branch",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -7725,7 +8273,21 @@
         "git switch-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Managing Git branches",
+          "label": "Switch branch",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git merge",
@@ -7961,7 +8523,21 @@
         "git merge-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Managing Git branches",
+          "label": "Merge or rebase",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git cherry-pick",
@@ -8134,7 +8710,21 @@
         "git cherry-pick-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Managing Git branches",
+          "label": "Merge or rebase",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git revert",
@@ -8319,7 +8909,21 @@
         "git revert-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Managing Git branches",
+          "label": "Stash or restore",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git rebase",
@@ -8479,7 +9083,21 @@
         "git rebase-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Managing Git branches",
+          "label": "Merge or rebase",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     },
     {
       "name": "git stash",
@@ -8683,6 +9301,20 @@
         },
         {
           "mode": "push-save-apply-pop"
+        }
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Managing Git branches",
+          "label": "Stash or restore",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
         }
       ]
     },
@@ -8899,6 +9531,20 @@
           "mode": "index-only",
           "reads_worktree": false
         }
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Managing Git branches",
+          "label": "Stash or restore",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -9090,6 +9736,20 @@
         {
           "mode": "force"
         }
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Managing Git branches",
+          "label": "Stash or restore",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -9260,6 +9920,20 @@
       ],
       "capability_groups": [
         "git-bisect"
+      ],
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Managing Git branches",
+          "label": "Switch branch",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -9436,7 +10110,15 @@
         "git fetch-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "always",
+          "group": "Syncing Git remote",
+          "label": "Sync Git remote",
+          "phase": "execute"
+        }
+      ]
     },
     {
       "name": "git clone",
@@ -9603,7 +10285,15 @@
         "git clone-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "always",
+          "group": "Syncing Git remote",
+          "label": "Sync Git remote",
+          "phase": "execute"
+        }
+      ]
     },
     {
       "name": "git pull",
@@ -9778,7 +10468,15 @@
         "git pull-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": true
+      "reads_worktree": true,
+      "activity": [
+        {
+          "when": "always",
+          "group": "Syncing Git remote",
+          "label": "Sync Git remote",
+          "phase": "execute"
+        }
+      ]
     },
     {
       "name": "git push",
@@ -9941,7 +10639,15 @@
         "git push-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "always",
+          "group": "Syncing Git remote",
+          "label": "Sync Git remote",
+          "phase": "execute"
+        }
+      ]
     },
     {
       "name": "git ls-remote",
@@ -10101,7 +10807,15 @@
         "git ls-remote-option-nopager-global"
       ],
       "explicit_environment": true,
-      "reads_worktree": false
+      "reads_worktree": false,
+      "activity": [
+        {
+          "when": "always",
+          "group": "Syncing Git remote",
+          "label": "Sync Git remote",
+          "phase": "execute"
+        }
+      ]
     },
     {
       "name": "git",
@@ -10221,7 +10935,21 @@
       "child": {
         "source": "subcommand"
       },
-      "explicit_environment": true
+      "explicit_environment": true,
+      "activity": [
+        {
+          "when": "not_read_only",
+          "group": "Recording Git changes",
+          "label": "Change Git state",
+          "phase": "mutate"
+        },
+        {
+          "when": "always",
+          "group": "Inspecting Git",
+          "label": "List Git refs",
+          "phase": "inspect"
+        }
+      ]
     }
   ]
 }

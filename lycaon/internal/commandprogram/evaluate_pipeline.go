@@ -48,7 +48,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	if int64(len(stages)) > f.e.limits["pipeline_stages"] {
 		return f.refuseLimit(s.SyntaxLocation, "pipeline_stages", int64(len(stages)))
 	}
-	run, err := f.beginRecorded(ctx, s.SyntaxLocation, "|")
+	run, err := f.beginRecorded(ctx, s.SyntaxLocation, toolcontract.ConstructPipeline)
 	if err != nil {
 		return err
 	}

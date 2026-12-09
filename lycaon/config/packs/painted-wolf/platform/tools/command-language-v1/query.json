@@ -359,6 +359,16 @@
         "jq-option-stream",
         "jq-option-yamlinput",
         "jq-option-yamloutput"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Searching codebase",
+          "label": "Query data",
+          "phase": "inspect",
+          "needs_reads": true,
+          "standalone": true
+        }
       ]
     },
     {
@@ -823,6 +833,16 @@
         "yq-option-R-rawinput",
         "yq-option-rawoutput0",
         "yq-option-stream"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Searching codebase",
+          "label": "Query data",
+          "phase": "inspect",
+          "needs_reads": true,
+          "standalone": true
+        }
       ]
     }
   ]

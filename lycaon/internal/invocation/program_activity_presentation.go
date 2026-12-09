@@ -3,8 +3,12 @@ package invocation
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
+	"sync"
 
+	"github.com/lycaon/lycaon/internal/nativemanifest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -12,142 +16,133 @@ import (
 // process marks an external process launch so folding, subjects, and row
 // targets never compare display labels.
 type activityRule struct {
-	role, group, label, phase string
-	process                   bool
+	role, group, label, phase, subject string
+	process                            bool
 }
 
 func makeActivityRule(role, group, label, phase string) activityRule {
 	return activityRule{role: role, group: group, label: label, phase: phase}
 }
 
-// Classification precedence: containers and launches, codebase mapping and
-// summarization, version control, file mutations, network and process control,
-// read-only file work, then environment inspection and pipeline output.
-func activityPresentation(input activityInput) activityRule {
+func ruleOf(entry nativemanifest.ActivityEntry) activityRule {
+	return activityRule{role: entry.RowRole(), group: entry.Group, label: entry.Label, phase: entry.Phase, subject: entry.Subject, process: entry.Process}
+}
+
+var (
+	backgroundOperation   = toolcontract.ProgramConstructOperation(toolcontract.ConstructBackground)
+	backgroundOperationSQL = "'" + strings.ReplaceAll(backgroundOperation, "'", "''") + "'"
+)
+
+// activityDeclarations are the activity entries the command language catalog
+// declares per command and native-operations.yaml per operation, with the
+// operations' owners and the declared fact presentations.
+type activityDeclarations struct {
+	commands   map[string][]nativemanifest.ActivityEntry
+	operations map[string][]nativemanifest.ActivityEntry
+	owners     map[string]string
+	defaults   map[string]nativemanifest.ActivityEntry
+}
+
+var loadActivityDeclarations = sync.OnceValues(func() (activityDeclarations, error) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	if err != nil {
+		return activityDeclarations{}, err
+	}
+	manifest, err := nativemanifest.Load()
+	if err != nil {
+		return activityDeclarations{}, err
+	}
+	out := activityDeclarations{commands: map[string][]nativemanifest.ActivityEntry{}, operations: manifest.CommandActivity, owners: manifest.Owner, defaults: manifest.CommandActivityDefaults}
+	for _, spec := range catalog.Commands {
+		if len(spec.Activity) == 0 {
+			continue
+		}
+		for _, name := range append([]string{spec.Name}, spec.Aliases...) {
+			out.commands[name] = spec.Activity
+		}
+	}
+	for operation := range out.operations {
+		if _, declared := out.commands[operation]; declared {
+			return activityDeclarations{}, fmt.Errorf("activity of %q is declared by both the command catalog and the operation manifest", operation)
+		}
+	}
+	return out, nil
+})
+
+// activityEntries returns the entries presenting the execution: its
+// operation's when the receipt's owner is the operation's owner, else its
+// native command's, else the command its operation names.
+func activityEntries(declared activityDeclarations, input activityInput) []nativemanifest.ActivityEntry {
 	receipt := input.receipt
-	cmd := receipt.NativeCommand
-	if cmd == "" {
-		cmd = input.operation
+	if entries, ok := declared.operations[input.operation]; ok && receipt.Owner != "" && receipt.Owner == declared.owners[input.operation] {
+		return entries
 	}
-	isReadOnly := receipt.Lifecycle == "read_only" || hasActivityClass(receipt, "read_only")
-	isMutation := hasActivityClass(receipt, "mutation")
-	if input.operation == "program &" {
-		return makeActivityRule("primary", "Running programs", "Start background job", "execute")
+	if receipt.NativeCommand != "" {
+		return declared.commands[receipt.NativeCommand]
 	}
-	if strings.HasPrefix(input.operation, "program ") {
-		return makeActivityRule("container", "Running commands", "Run command", "execute")
+	return declared.commands[input.operation]
+}
+
+// activityPresentation applies the declared entries in their stages, then the
+// declared presentation of the execution's typed effect facts.
+func activityPresentation(input activityInput) activityRule {
+	declared, err := loadActivityDeclarations()
+	if err != nil {
+		return activityRule{role: nativemanifest.ActivityRolePrimary, phase: nativemanifest.ActivityPhaseExecute}
 	}
-	if receipt.EffectMode == "external" || cmd == "external" || (input.operation == "command" && receipt.Owner == "processes") {
-		return activityRule{role: "primary", group: "Running programs", label: "Run process", phase: "execute", process: true}
-	}
-	if input.operation == "cd" || cmd == "cd" {
-		return makeActivityRule("context", "Inspecting environment", "Change directory", "inspect")
-	}
-	if input.operation == "survey_repo" || cmd == "repo-map" || cmd == "survey-repo" {
-		return makeActivityRule("primary", "Mapping codebase", "Map repository", "inspect")
-	}
-	if cmd == "outline" {
-		return makeActivityRule("primary", "Mapping codebase", "Outline symbols", "inspect")
-	}
-	if input.operation == "summarize" || cmd == "summarize" {
-		return makeActivityRule("primary", "Summarizing source", "Summarize source", "inspect")
-	}
-	if strings.HasPrefix(input.operation, "git") || input.family == "git" {
-		switch {
-		case cmd == "git grep":
-			return makeActivityRule("primary", "Searching codebase", "Search text", "inspect")
-		case cmd == "git fetch" || cmd == "git pull" || cmd == "git push" || cmd == "git clone" || cmd == "git ls-remote":
-			return makeActivityRule("primary", "Syncing Git remote", "Sync Git remote", "execute")
-		case input.operation == "git_commit" || cmd == "git commit":
-			return makeActivityRule("primary", "Recording Git changes", "Create commit", "mutate")
-		case (input.operation == "git_add" || cmd == "git add" || cmd == "git rm" || cmd == "git mv") && !isReadOnly:
-			return makeActivityRule("primary", "Recording Git changes", "Stage changes", "mutate")
-		case (input.operation == "git_checkout" || cmd == "git checkout" || cmd == "git switch" || cmd == "git worktree") && !isReadOnly:
-			return makeActivityRule("primary", "Managing Git branches", "Switch branch", "mutate")
-		case (input.operation == "git_merge" || cmd == "git merge" || cmd == "git rebase" || cmd == "git cherry-pick" || cmd == "git apply") && !isReadOnly:
-			return makeActivityRule("primary", "Managing Git branches", "Merge or rebase", "mutate")
-		case (input.operation == "git_restore" || input.operation == "git_stash" || cmd == "git restore" || cmd == "git stash" || cmd == "git reset" || cmd == "git revert" || cmd == "git clean") && !isReadOnly:
-			return makeActivityRule("primary", "Managing Git branches", "Stash or restore", "mutate")
-		case !isReadOnly:
-			return makeActivityRule("primary", "Recording Git changes", "Change Git state", "mutate")
-		case input.operation == "git_status" || cmd == "git status":
-			return makeActivityRule("primary", "Inspecting Git", "Check Git status", "inspect")
-		case input.operation == "git_diff" || input.operation == "git_show" || cmd == "git diff" || cmd == "git show" || cmd == "git cat-file" || cmd == "git apply":
-			return makeActivityRule("primary", "Inspecting Git", "Compare Git changes", "inspect")
-		case input.operation == "git_log" || input.operation == "git_blame" || cmd == "git log" || cmd == "git blame" || cmd == "git reflog" || cmd == "git shortlog" || strings.HasPrefix(cmd, "git bisect"):
-			return makeActivityRule("primary", "Inspecting Git", "Read Git history", "inspect")
-		default:
-			return makeActivityRule("primary", "Inspecting Git", "List Git refs", "inspect")
-		}
-	}
-	if isMutation {
-		switch {
-		case input.operation == "code_rewrite" || cmd == "code-rewrite":
-			return makeActivityRule("primary", "Editing files", "Rewrite code", "mutate")
-		case input.operation == "jq_edit" || cmd == "jq-edit":
-			return makeActivityRule("primary", "Editing files", "Update data file", "mutate")
-		case input.operation == "edit" || input.operation == "replace_lines" || cmd == "edit" || cmd == "replace-lines" || cmd == "patch" || cmd == "sed":
-			return makeActivityRule("primary", "Editing files", "Edit file", "mutate")
-		case input.operation == "write" || cmd == "write" || cmd == "tee" || cmd == "touch":
-			return makeActivityRule("primary", "Editing files", "Write file", "mutate")
-		case input.family == "archive" || input.operation == "extract_archive" || cmd == "tar" || cmd == "unzip" || cmd == "zip" || cmd == "gzip" || cmd == "gunzip":
-			return makeActivityRule("primary", "Archiving files", "Extract or archive", "mutate")
-		case input.operation == "mkdir" || cmd == "mkdir" || cmd == "mktemp":
-			return makeActivityRule("primary", "Managing files", "Create directory", "mutate")
-		case input.operation == "move" || input.operation == "copy" || cmd == "mv" || cmd == "cp" || cmd == "ln":
-			return makeActivityRule("primary", "Managing files", "Move or copy files", "mutate")
-		case input.operation == "delete" || cmd == "rm" || cmd == "rmdir":
-			return makeActivityRule("primary", "Managing files", "Remove files", "mutate")
-		case input.operation == "chmod" || input.operation == "chown" || cmd == "chmod" || cmd == "chown":
-			return makeActivityRule("primary", "Managing files", "Change permissions", "mutate")
-		case len(activityPaths(input.arguments, "write")) == 0:
-			// A producer whose only mutation is its redirect supports the write that names the file.
-			return makeActivityRule("support", "Editing files", "Write file", "mutate")
-		default:
-			return makeActivityRule("primary", "Editing files", "Write file", "mutate")
-		}
-	}
-	if hasActivityClass(receipt, "network_egress") || input.operation == "http_request" || cmd == "curl" {
-		return makeActivityRule("primary", "Accessing the network", "Fetch URL", "execute")
-	}
-	if input.operation == "process_signal" || cmd == "kill" || cmd == "pkill" {
-		return makeActivityRule("primary", "Controlling processes", "Stop process", "execute")
-	}
-	if cmd == "wait" || cmd == "sleep" || cmd == "timeout" {
-		return makeActivityRule("primary", "Controlling processes", "Wait for process", "execute")
-	}
-	reads := activityPaths(input.arguments, "read")
+	defaults := declared.defaults
 	switch {
-	case input.operation == "find" || input.operation == "list_dir" || cmd == "find" || cmd == "ls" || cmd == "tree":
-		return makeActivityRule("primary", "Searching codebase", "Find files", "inspect")
-	case input.operation == "grep" || cmd == "grep" || cmd == "rg" || (input.family == "search" && len(reads) > 0):
-		return makeActivityRule("primary", "Searching codebase", "Search text", "inspect")
-	case (input.operation == "jq" || cmd == "jq" || cmd == "yq" || input.family == "query") && len(reads) > 0 && !input.pipeline:
-		return makeActivityRule("primary", "Searching codebase", "Query data", "inspect")
-	case input.operation == "diff" || cmd == "diff" || cmd == "cmp" || (cmd == "comm" && len(reads) > 0):
-		return makeActivityRule("primary", "Comparing files", "Compare files", "inspect")
-	case (input.family == "archive" || cmd == "tar" || cmd == "unzip" || cmd == "zip") && cmd != "zcat":
-		return makeActivityRule("primary", "Checking file metadata", "List archive", "inspect")
-	case input.operation == "stat" || cmd == "stat" || cmd == "du" || cmd == "df" || cmd == "readlink" || cmd == "realpath" || cmd == "md5sum" || cmd == "sha1sum" || cmd == "sha256sum" || cmd == "sha512sum" || cmd == "shasum" || ((input.operation == "wc" || cmd == "wc") && len(reads) > 0 && !input.pipeline):
-		return makeActivityRule("primary", "Checking file metadata", "Check file info", "inspect")
-	case (cmd == "hexdump" || cmd == "od" || cmd == "xxd" || cmd == "base64" || cmd == "file") && len(reads) > 0 && !input.pipeline:
-		return makeActivityRule("primary", "Reading files", "Inspect binary", "inspect")
-	case (input.family == "inspect" || input.family == "sed" || isReadOnly) && len(reads) > 0:
-		return makeActivityRule("primary", "Reading files", "Read file", "inspect")
+	case input.operation == backgroundOperation:
+		return ruleOf(defaults[nativemanifest.ActivityDefaultBackgroundJob])
+	case toolcontract.IsProgramConstructOperation(input.operation):
+		return ruleOf(defaults[nativemanifest.ActivityDefaultConstruct])
 	}
-	if input.operation == "process_list" || cmd == "ps" || cmd == "pgrep" || cmd == "lsof" || cmd == "jobs" {
-		return makeActivityRule("primary", "Inspecting processes", "Check processes", "inspect")
-	}
-	if !input.pipeline && (cmd == "pwd" || cmd == "env" || cmd == "printenv" || cmd == "uname" || cmd == "hostname" || cmd == "whoami" || cmd == "id" || cmd == "nproc" || cmd == "ulimit" || cmd == "which" || cmd == "type" || cmd == "date") {
-		return makeActivityRule("primary", "Inspecting environment", "Check environment", "inspect")
-	}
-	if isReadOnly {
-		if input.pipeline || len(reads) == 0 {
-			return makeActivityRule("support", "Processing output", "Filter output", "inspect")
+	receipt := input.receipt
+	readOnly := receipt.Lifecycle == nativemanifest.LifecycleReadOnly || hasActivityClass(receipt, toolcontract.CommandReadOnly)
+	mutation := hasActivityClass(receipt, toolcontract.CommandMutation)
+	reads := len(activityPaths(input.arguments, "read")) > 0
+	entries := activityEntries(declared, input)
+	match := func(stage func(string) bool) (activityRule, bool) {
+		for _, entry := range entries {
+			if stage(entry.When) && (!entry.NeedsReads || reads) && (!entry.Standalone || !input.pipeline) {
+				return ruleOf(entry), true
+			}
 		}
-		return makeActivityRule("primary", "Processing output", "Filter output", "inspect")
+		return activityRule{}, false
 	}
-	return makeActivityRule("primary", "Running commands", "Run command", "execute")
+	if rule, ok := match(func(when string) bool {
+		return when == nativemanifest.ActivityAlways || (when == nativemanifest.ActivityReadOnly && readOnly) || (when == nativemanifest.ActivityNotReadOnly && !readOnly)
+	}); ok {
+		return rule
+	}
+	if mutation {
+		if rule, ok := match(func(when string) bool { return when == nativemanifest.ActivityMutation }); ok {
+			return rule
+		}
+		rule := ruleOf(defaults[nativemanifest.ActivityDefaultMutation])
+		if len(activityPaths(input.arguments, "write")) == 0 {
+			// A producer whose only mutation is its redirect supports the write that names the file.
+			rule.role = nativemanifest.ActivityRoleSupport
+		}
+		return rule
+	}
+	if hasActivityClass(receipt, toolcontract.CommandNetworkEgress) {
+		return ruleOf(defaults[nativemanifest.ActivityDefaultNetwork])
+	}
+	if rule, ok := match(func(when string) bool { return when == nativemanifest.ActivityOtherwise }); ok {
+		return rule
+	}
+	switch {
+	case readOnly && reads:
+		return ruleOf(defaults[nativemanifest.ActivityDefaultRead])
+	case readOnly:
+		rule := ruleOf(defaults[nativemanifest.ActivityDefaultFilter])
+		if input.pipeline || !reads {
+			rule.role = nativemanifest.ActivityRoleSupport
+		}
+		return rule
+	}
+	return ruleOf(defaults[nativemanifest.ActivityDefaultRun])
 }
 
 // Steps read as actions: label with subject when the operation has one.
@@ -162,13 +157,8 @@ func activityStepLabel(g activityGroup) string {
 	return rule.label
 }
 
-func hasActivityClass(receipt api.CommandExecutionReceipt, class string) bool {
-	for _, value := range receipt.EffectClasses {
-		if value == class {
-			return true
-		}
-	}
-	return false
+func hasActivityClass(receipt api.CommandExecutionReceipt, class toolcontract.CommandEffectClass) bool {
+	return slices.Contains(receipt.EffectClasses, string(class))
 }
 
 func stringArgument(arguments map[string]any, name string) string {
@@ -194,15 +184,16 @@ func activityPaths(arguments map[string]any, role string) []string {
 }
 
 func activitySubject(input activityInput) string {
-	if input.operation == "program &" {
+	if input.operation == backgroundOperation {
 		return ""
 	}
-	if input.operation == "summarize" || input.receipt.NativeCommand == "summarize" {
+	rule := activityPresentation(input)
+	switch rule.subject {
+	case nativemanifest.ActivitySubjectFocus:
 		if subject, ok := summarizeActivitySubject(input); ok {
 			return subject
 		}
-	}
-	if input.operation == "survey_repo" || input.receipt.NativeCommand == "repo-map" || input.receipt.NativeCommand == "survey-repo" {
+	case nativemanifest.ActivitySubjectBundle:
 		if subject, ok := surveyActivitySubject(input); ok {
 			return subject
 		}
@@ -219,7 +210,7 @@ func activitySubject(input activityInput) string {
 	if message := stringArgument(input.arguments, "message"); message != "" {
 		return boundedActivityText(message)
 	}
-	if activityPresentation(input).process {
+	if rule.process {
 		if command := stringArgument(input.arguments, "command"); command != "" {
 			return boundedActivityText(command)
 		}

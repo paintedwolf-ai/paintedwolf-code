@@ -8,6 +8,8 @@ import (
 	"io"
 	"maps"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 )
 
 // LanguageCatalog is a fresh snapshot of the versioned contract, not execution authority.
@@ -93,6 +95,9 @@ type CommandSpecification struct {
 	// CapabilityGroups names the capabilities this command is one of the
 	// required forms of.
 	CapabilityGroups []string `json:"capability_groups,omitempty"`
+	// Activity declares how the command's executions present in command
+	// activity rows.
+	Activity []nativemanifest.ActivityEntry `json:"activity,omitempty"`
 }
 
 // RejectionFixture specifies a real refused operand/form, rather than treating all dash words as flags.
@@ -337,6 +342,9 @@ func cloneCommandSpecification(c CommandSpecification) CommandSpecification {
 	c.ReadsWorktree = clonePointer(c.ReadsWorktree)
 	c.PlatformCapabilities = cloneStringSlice(c.PlatformCapabilities)
 	c.CapabilityGroups = cloneStringSlice(c.CapabilityGroups)
+	if c.Activity != nil {
+		c.Activity = append([]nativemanifest.ActivityEntry(nil), c.Activity...)
+	}
 	c.Limits = cloneStringSlice(c.Limits)
 	c.Example = cloneRawBytes(c.Example)
 	c.Reuse.Tests = cloneStringSlice(c.Reuse.Tests)

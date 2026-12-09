@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -12,7 +13,20 @@ import (
 
 func activityFixture(id, parent, operation, command string, start int) activityInput {
 	zero := 0
-	return activityInput{operation: operation, pipeline: parent != "root", arguments: map[string]any{}, receipt: api.CommandExecutionReceipt{ID: id, NodeID: id, ParentExecutionID: parent, NativeCommand: command, Command: command, State: "completed", StatusCode: &zero, Lifecycle: "read_only", EffectClasses: []string{"read_only"}}, span: api.CommandActivitySpan{SourceRef: "source", StartByte: start, EndByte: start + 3}}
+	return activityInput{operation: operation, pipeline: parent != "root", arguments: map[string]any{}, receipt: api.CommandExecutionReceipt{ID: id, NodeID: id, ParentExecutionID: parent, NativeCommand: command, Command: command, Owner: fixtureOwner(operation, command), State: "completed", StatusCode: &zero, Lifecycle: "read_only", EffectClasses: []string{"read_only"}}, span: api.CommandActivitySpan{SourceRef: "source", StartByte: start, EndByte: start + 3}}
+}
+
+// fixtureOwner is the manifest owner a native tool execution without a
+// catalog command records.
+func fixtureOwner(operation, command string) string {
+	if command != "" {
+		return ""
+	}
+	manifest, err := nativemanifest.Load()
+	if err != nil {
+		panic(err)
+	}
+	return manifest.Owner[operation]
 }
 
 func activityGroups(inputs ...activityInput) []activityGroup {
@@ -104,7 +118,6 @@ func TestRecordingPhaseFoldsAndRollsRefusal(t *testing.T) {
 
 func TestActivitiesUsePathsAndCatalogFacts(t *testing.T) {
 	read := activityFixture("read", "root", "sed", "sed", 0)
-	read.family = "sed"
 	read.arguments["path_targets"] = map[string]any{"read": []any{"file.rs"}}
 	external := activityFixture("external", "root", "command", "external", 10)
 	external.arguments["command"] = "custom-helper claim-tests-passed"
@@ -179,10 +192,8 @@ func TestActivityStructureKeepsStandaloneFailureAndBackgroundLaunch(t *testing.T
 func TestSequentialSameSubPhaseOperationsFoldAndSplits(t *testing.T) {
 	find := activityFixture("find", "root", "find", "find", 0)
 	grep := activityFixture("grep", "root", "grep", "grep", 10)
-	grep.family = "search"
 	grep.arguments["path_targets"] = map[string]any{"read": []any{"a.go"}}
 	sed := activityFixture("sed", "root", "sed", "sed", 20)
-	sed.family = "sed"
 	sed.arguments["path_targets"] = map[string]any{"read": []any{"b.go"}}
 	live := composeActivityGroups(activityGroups(find, grep), activityProgramRunning)
 	settled := composeActivityGroups(activityGroups(find, grep, sed), activityProgramSettled)
@@ -199,7 +210,6 @@ func TestSequentialSameSubPhaseOperationsFoldAndSplits(t *testing.T) {
 
 func TestPhaseTransitionsKeepSeparateRows(t *testing.T) {
 	read := activityFixture("sed", "root", "sed", "sed", 0)
-	read.family = "sed"
 	read.arguments["path_targets"] = map[string]any{"read": []any{"a.go"}}
 	write := activityFixture("write", "root", "write", "write", 10)
 	write.receipt.EffectClasses = []string{"mutation"}
@@ -234,7 +244,6 @@ func TestExternalProcessesAndLaunchesStaySeparateRows(t *testing.T) {
 
 func TestActivityStepsCarryActionLabels(t *testing.T) {
 	read := activityFixture("sed", "root", "sed", "sed", 0)
-	read.family = "sed"
 	read.arguments["path_targets"] = map[string]any{"read": []any{"b.go"}}
 	write := activityFixture("write", "root", "write", "write", 10)
 	write.receipt.EffectClasses = []string{"mutation"}
@@ -300,7 +309,6 @@ func TestActivityHostPresentationTaxonomy(t *testing.T) {
 		{"zcat", withReads(activityFixture("a2", "root", "command", "zcat", 0), "log.gz"), makeActivityRule("primary", "Reading files", "Read file", "inspect")},
 	}
 	for _, entry := range cases {
-		entry.input.family = map[string]string{"tree": "search", "tar-list": "archive", "zcat": "archive"}[entry.name]
 		assertActivityRule(t, entry.name, activityPresentation(entry.input), entry.rule)
 	}
 }
@@ -353,9 +361,6 @@ func TestActivityHostGitTaxonomy(t *testing.T) {
 		{"git-rm-dry-run", git("g36", "command", "git rm"), makeActivityRule("primary", "Inspecting Git", "List Git refs", "inspect")},
 	}
 	for _, entry := range cases {
-		if !strings.HasPrefix(entry.input.operation, "git") {
-			entry.input.family = "git"
-		}
 		assertActivityRule(t, entry.name, activityPresentation(entry.input), entry.rule)
 	}
 }
@@ -437,13 +442,11 @@ func TestActivityArgumentsExtractFocusAndBundleOptions(t *testing.T) {
 func TestActivityFoldSubPhasesAcrossProgram(t *testing.T) {
 	find := activityFixture("find", "root", "find", "find", 0)
 	rg := activityFixture("rg", "root", "grep", "rg", 10)
-	rg.family = "search"
 	rg = withReads(rg, "lycaon")
 	summarize := activityFixture("summarize", "root", "summarize", "summarize", 20)
 	summarize = withReads(summarize, "lycaon")
 	summarize.arguments["focus"] = "arch"
 	sed := activityFixture("sed", "root", "sed", "sed", 30)
-	sed.family = "sed"
 	sed = withReads(sed, "b.go")
 	values := composeActivityGroups(activityGroups(find, rg, summarize, sed), activityProgramSettled)
 	if len(values) != 3 {
@@ -521,7 +524,6 @@ func TestExternalProcessCarriesOwnExitCode(t *testing.T) {
 	okProc := externalProcessFixture("p0", "root", "gen-check-9f2a --verify", &zero, "completed", 0)
 	failProc := externalProcessFixture("p3", "root", "gen-check-9f2a --strict", &three, "failed", 10)
 	read := withReads(activityFixture("r1", "root", "sed", "sed", 20), "a.go")
-	read.family = "sed"
 
 	groups := activityGroups(okProc, failProc, read)
 	groups[1].counts.failed = 1
@@ -627,9 +629,7 @@ func TestRepeatedProcessOmitsSingleRunExitCode(t *testing.T) {
 func TestCompoundCommandPreservesRowsOrderIDsAndFolding(t *testing.T) {
 	zero, three := 0, 3
 	readA := withReads(activityFixture("read-a", "root", "sed", "sed", 0), "a.go")
-	readA.family = "sed"
 	readB := withReads(activityFixture("read-b", "root", "sed", "sed", 10), "b.go")
-	readB.family = "sed"
 	procA := externalProcessFixture("proc-a", "root", "gen-alpha", &zero, "completed", 20)
 	procB := externalProcessFixture("proc-b", "root", "gen-beta", &three, "failed", 30)
 	write := activityFixture("write-out", "root", "write", "write", 40)
@@ -668,9 +668,7 @@ func TestCompoundCommandPreservesRowsOrderIDsAndFolding(t *testing.T) {
 // propagates to background launches, preserves folding, and keeps screened text.
 func TestActivityProcessTargetRulesAndCompoundFolding(t *testing.T) {
 	read1 := withReads(activityFixture("r1", "root", "sed", "sed", 0), "a.go")
-	read1.family = "sed"
 	read2 := withReads(activityFixture("r2", "root", "sed", "sed", 5), "b.go")
-	read2.family = "sed"
 
 	build := activityFixture("p1", "root", "command", "external", 10)
 	build.arguments["command"] = "swift build"

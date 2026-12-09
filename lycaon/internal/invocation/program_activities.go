@@ -10,7 +10,7 @@ import (
 
 type activityInput struct {
 	receipt                  api.CommandExecutionReceipt
-	operation, family, scope string
+	operation, scope string
 	arguments                map[string]any
 	span                     api.CommandActivitySpan
 	pipeline                 bool

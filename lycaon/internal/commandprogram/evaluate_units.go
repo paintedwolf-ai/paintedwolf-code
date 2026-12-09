@@ -160,7 +160,7 @@ func (e *evaluation) recordSource(executionID string, pin toolcontract.SourcePin
 // and host-stop latch, and the streams the supervisor owns for it. The parent
 // continues at once with status 0 and $! naming the job's numeric ID.
 func (f *frame) background(ctx context.Context, s commandsurface.Statement) error {
-	run, err := f.beginRecorded(ctx, s.SyntaxLocation, "&")
+	run, err := f.beginRecorded(ctx, s.SyntaxLocation, toolcontract.ConstructBackground)
 	if err != nil {
 		return err
 	}

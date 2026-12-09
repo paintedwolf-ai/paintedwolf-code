@@ -219,7 +219,15 @@
         "sed-option-I",
         "sed-option-u-unbuffered"
       ],
-      "mode_selector": "sed-script"
+      "mode_selector": "sed-script",
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Editing files",
+          "label": "Edit file",
+          "phase": "mutate"
+        }
+      ]
     },
     {
       "name": "awk",
@@ -354,7 +362,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -461,7 +471,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -1844,7 +1856,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -1919,7 +1933,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -1994,7 +2010,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -2128,6 +2146,14 @@
       "fixture_ids": [
         "sleep-operands-valid",
         "sleep-rejection"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Controlling processes",
+          "label": "Wait for process",
+          "phase": "execute"
+        }
       ]
     },
     {
@@ -2205,6 +2231,15 @@
       "fixture_ids": [
         "which-operands-valid",
         "which-rejection"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -2405,6 +2440,15 @@
         "type-rejection",
         "type-option-a",
         "type-option-t"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -2450,7 +2494,9 @@
       "effects": [
         {
           "mode": "inspect",
-          "requires": ["pure"]
+          "requires": [
+            "pure"
+          ]
         },
         {
           "mode": "dispatch",
@@ -2523,7 +2569,16 @@
       ],
       "child": {
         "source": "after_assignments"
-      }
+      },
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
+      ]
     },
     {
       "name": "printenv",
@@ -2600,6 +2655,15 @@
       "fixture_ids": [
         "printenv-operands-valid",
         "printenv-rejection"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -2853,7 +2917,16 @@
         "pwd-operands-valid",
         "pwd-rejection"
       ],
-      "path_frame": "direct"
+      "path_frame": "direct",
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
+      ]
     },
     {
       "name": "uname",
@@ -2997,6 +3070,15 @@
         "uname-option-r",
         "uname-option-v",
         "uname-option-m"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -3074,6 +3156,15 @@
       "fixture_ids": [
         "whoami-operands-valid",
         "whoami-rejection"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -3196,6 +3287,15 @@
         "id-option-g",
         "id-option-G",
         "id-option-n"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -3273,6 +3373,15 @@
       "fixture_ids": [
         "hostname-operands-valid",
         "hostname-rejection"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -3466,6 +3575,15 @@
         "date-option-j",
         "date-option-f",
         "date-option-v"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -4015,6 +4133,15 @@
         "comm-option-i",
         "comm-option-checkorder",
         "comm-option-nocheckorder"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Comparing files",
+          "label": "Compare files",
+          "phase": "inspect",
+          "needs_reads": true
+        }
       ]
     },
     {
@@ -4648,6 +4775,15 @@
         "nproc-rejection",
         "nproc-option-all",
         "nproc-option-ignore"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -4839,7 +4975,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],

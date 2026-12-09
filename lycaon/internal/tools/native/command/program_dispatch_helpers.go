@@ -214,7 +214,7 @@ func (d *ProgramDispatcher) structuralDefinition(construct string) (toolcontract
 	}
 	var commands []toolcontract.CommandSpecification
 	definition, err := toolcontract.NewOperationDefinition(toolcontract.OperationFacts{
-		Identity: "program " + construct, Version: 1, Contract: contract, Arguments: json.RawMessage(`{"type":"object"}`),
+		Identity: toolcontract.ProgramConstructOperation(construct), Version: 1, Contract: contract, Arguments: json.RawMessage(`{"type":"object"}`),
 		Commands: commands, Resources: d.run.catalog.Language.Limits, ProgressGate: toolcontract.ProgressNotRequired, RejectionContract: "command",
 		Streams: toolcontract.StreamContract{Input: "program streams", Output: "program streams", Error: "typed owner rejection; prose is diagnostic", Statuses: map[int]string{0: "aggregate status of the construct"}},
 	})

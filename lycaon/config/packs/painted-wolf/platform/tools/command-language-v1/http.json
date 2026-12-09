@@ -683,7 +683,15 @@
         "curl-option-managed-token-jar",
         "curl-option-capture-token"
       ],
-      "mode_selector": "curl-transfer"
+      "mode_selector": "curl-transfer",
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Accessing the network",
+          "label": "Fetch URL",
+          "phase": "execute"
+        }
+      ]
     }
   ]
 }

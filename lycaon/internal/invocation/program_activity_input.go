@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -17,15 +18,13 @@ func readActivityInput(ctx context.Context, tx *sql.Tx, receipt api.CommandExecu
 	var body []byte
 	var digest string
 	err := tx.QueryRowContext(ctx, `SELECT e.operation_id,e.scope_json,s.detail_ref,n.start_byte,n.end_byte,
- COALESCE((SELECT json_extract(c.value,'$.family') FROM json_each(d.definition_json,'$.Commands') c WHERE json_extract(c.value,'$.name')=e.native_command LIMIT 1),''),
- COALESCE(o.inline_digest,''),o.inline_body,COALESCE(parent.operation_id='program |',0)
+ COALESCE(o.inline_digest,''),o.inline_body,COALESCE(parent.operation_id=?,0)
  FROM invocation_program_executions e
- JOIN invocation_program_definitions d ON d.program_id=e.program_id AND d.definition_digest=e.definition_digest
  JOIN invocation_program_nodes n ON n.program_id=e.program_id AND n.node_id=e.node_id
  JOIN invocation_program_sources s ON s.program_id=n.program_id AND s.source_unit_id=n.source_unit_id
  LEFT JOIN invocation_program_executions parent ON parent.program_id=e.program_id AND parent.id=e.parent_execution_id
  LEFT JOIN invocation_program_outputs o ON o.program_id=e.program_id AND o.reference=CASE WHEN e.reviewed_arguments_ref<>'' THEN e.reviewed_arguments_ref ELSE e.arguments_ref END
- WHERE e.program_id=? AND e.id=?`, receipt.ProgramID, receipt.ID).Scan(&input.operation, &input.scope, &input.span.SourceRef, &input.span.StartByte, &input.span.EndByte, &input.family, &digest, &body, &input.pipeline)
+ WHERE e.program_id=? AND e.id=?`, toolcontract.ProgramConstructOperation(toolcontract.ConstructPipeline), receipt.ProgramID, receipt.ID).Scan(&input.operation, &input.scope, &input.span.SourceRef, &input.span.StartByte, &input.span.EndByte, &digest, &body, &input.pipeline)
 	if err != nil {
 		return input, err
 	}
@@ -109,7 +108,7 @@ func activityArguments(ctx context.Context, body []byte, digest string) (map[str
 	defer releaseArguments()
 	// Keep only bounded presentation fields after releasing the inspection value.
 	result := map[string]any{}
-	for _, name := range []string{"command", "executable", "cwd", "path", "pattern", "query", "url", "message", "task", "focus", "bundle"} {
+	for _, name := range activityArgumentNames {
 		if value := stringArgument(arguments, name); value != "" {
 			result[name] = boundedActivityText(value)
 		}
@@ -129,14 +128,12 @@ func activityArguments(ctx context.Context, body []byte, digest string) (map[str
 	options, _ := arguments["options"].([]any)
 	for _, raw := range options {
 		option, _ := raw.(map[string]any)
-		if optionFlag(option, "--focus") {
-			if value := optionValue(option); value != "" {
-				result["focus"] = boundedActivityText(value)
-			}
-		}
-		if optionFlag(option, "--bundle") {
-			if value := optionValue(option); value != "" {
-				result["bundle"] = boundedActivityText(value)
+		for _, subject := range []string{nativemanifest.ActivitySubjectFocus, nativemanifest.ActivitySubjectBundle} {
+			// A declared subject argument is spelled as its long option.
+			if optionFlag(option, "--"+subject) {
+				if value := optionValue(option); value != "" {
+					result[subject] = boundedActivityText(value)
+				}
 			}
 		}
 		role := stringArgument(option, "value_role")
@@ -154,6 +151,10 @@ func activityArguments(ctx context.Context, body []byte, digest string) (map[str
 	result["path_targets"] = targets
 	return result, nil
 }
+
+// activityArgumentNames are the arguments activity rows present: their
+// subjects, process target and directory.
+var activityArgumentNames = []string{"command", "executable", "cwd", "path", "pattern", "query", "url", "message", "task", nativemanifest.ActivitySubjectFocus, nativemanifest.ActivitySubjectBundle}
 
 // optionFlag reports whether the restored option spells flag, by spellings or name.
 func optionFlag(option map[string]any, flag string) bool {

@@ -402,6 +402,11 @@ func (c LanguageCatalog) ValidateDeclarations() error {
 		if err := spec.validateDeclarations(); err != nil {
 			return err
 		}
+		for i, entry := range spec.Activity {
+			if err := entry.Validate(); err != nil {
+				return fmt.Errorf("command %q activity[%d]: %w", spec.Name, i, err)
+			}
+		}
 		for _, form := range spec.Forms {
 			used[form.ValueRole] = true
 		}
@@ -451,4 +456,23 @@ func CommandValueRole(role string) ValueRole {
 		return ValueRole{}
 	}
 	return language.Language.ValueRoles[role]
+}
+
+// Evaluator constructs the program records as executions of their own. A
+// construct's execution runs as the operation ProgramConstructOperation names.
+const (
+	ConstructPipeline   = "|"
+	ConstructBackground = "&"
+)
+
+const programConstructPrefix = "program "
+
+// ProgramConstructOperation is the operation identity of a construct's execution.
+func ProgramConstructOperation(construct string) string {
+	return programConstructPrefix + construct
+}
+
+// IsProgramConstructOperation reports whether operation is a construct's execution.
+func IsProgramConstructOperation(operation string) bool {
+	return strings.HasPrefix(operation, programConstructPrefix)
 }
