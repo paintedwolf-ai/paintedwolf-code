@@ -438,7 +438,7 @@ func TestMixedContentReceiptWaitsForPriorWorkerCycle(t *testing.T) {
 		ID: "job-1", ParentSessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: dir, Status: api.WorkerStatusRunning,
 	}}}, nil)
-	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "mixed", promptinput.Input{TurnKind: promptinput.TurnUser, 
+	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "mixed", promptinput.Input{TurnKind: promptinput.TurnUser,
 		Text: "inspect image", ArtifactIDs: []string{"artifact-1"},
 	})
 	testutil.FailErr(t, "admit mixed prompt", err)

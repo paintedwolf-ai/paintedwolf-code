@@ -54,7 +54,7 @@ func TestPromptAdmissionPreservesAuthorshipForEveryOrigin(t *testing.T) {
 			t.Run(string(origin)+"/"+name, func(t *testing.T) {
 				svc := newAuthorshipService(t, st, wantAuthor)
 				id := uuid.NewString()
-				in := promptinput.Input{TurnKind: promptinput.TurnHostSignal, 
+				in := promptinput.Input{TurnKind: promptinput.TurnHostSignal,
 					SubmissionID: id, Text: "host prompt", AuthorPersonID: wantAuthor,
 					HostSignal: &promptinput.HostSignal{
 						Kind: api.MessageKindHostNudge, ID: id,

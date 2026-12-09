@@ -42,7 +42,7 @@ func (m *Service) PromptWorker(ctx context.Context, id, jobID, text string) (*pr
 
 func (m *Service) PromptWorkerResume(ctx context.Context, id, jobID, leaseID string, winner awaitstore.Condition, onAdmitted func() error) (*promptresult.Result, error) {
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
-		TurnKind: promptinput.TurnHostSignal,
+		TurnKind:     promptinput.TurnHostSignal,
 		SubmissionID: strings.TrimSpace(leaseID), WorkerJobID: strings.TrimSpace(jobID), Text: loopwake.WaitEndedText(winner),
 		HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
 	}, m.waitObservation(ctx, id, strings.TrimSpace(leaseID), winner, onAdmitted))
@@ -59,7 +59,7 @@ func (m *Service) WaitResume(ctx context.Context, id string, delivery loopwake.W
 		return nil, nil
 	}
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
-		TurnKind: promptinput.TurnHostSignal,
+		TurnKind:     promptinput.TurnHostSignal,
 		SubmissionID: strings.TrimSpace(delivery.LeaseID), Text: loopwake.WaitEndedText(delivery.Condition),
 		HostSignal: &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},
 	}, m.waitObservation(ctx, id, strings.TrimSpace(delivery.LeaseID), delivery.Condition, delivery.Admitted))
@@ -92,7 +92,7 @@ func (m *Service) waitObservation(ctx context.Context, sessionID, leaseID string
 func (m *Service) LoopWake(ctx context.Context, id string) (*promptresult.Result, error) {
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
 		TurnKind: promptinput.TurnHostSignal,
-		Text: surface.HostLoopWakeSentinel,
+		Text:     surface.HostLoopWakeSentinel,
 		HostSignal: &promptinput.HostSignal{
 			Kind: api.MessageKindHostLoopWake,
 			ID:   string(anchor.LoopWake),
@@ -141,7 +141,7 @@ func (m *Service) AmbientWatchWake(ctx context.Context, id, submissionID, text s
 		return nil, nil
 	}
 	return m.HostTurnWithAdmission(ctx, id, store.PromptSubmissionOriginLoopWake, promptinput.Input{
-		TurnKind: promptinput.TurnHostSignal,
+		TurnKind:     promptinput.TurnHostSignal,
 		SubmissionID: strings.TrimSpace(submissionID),
 		Text:         strings.TrimSpace(text),
 		HostSignal:   &promptinput.HostSignal{Kind: api.MessageKindHostLoopWake, ID: string(anchor.LoopWake)},

@@ -167,8 +167,8 @@ func requestNativeSocketApproval(t *testing.T, ctx context.Context, host nativeA
 	grants := []confine.SocketGrant{{ApprovedPath: path, ResolvedPath: path, Binding: binding}}
 	response, err := requestExplicitApprovalCheckpoint(t, ctx, host.manager, hitl.CheckpointRequest{
 		SessionID: sessionID, Kind: api.CheckpointKindToolApproval, ToolCallID: "actual-model-call", ProposedAction: &action,
-		Payload: &hitl.SocketCapability{Targets: []hitl.SocketCapabilityTarget{{ApprovedPath: path, ResolvedPath: path, Binding: binding}}},
-		GrantOffers:      capabilitygrants.SocketExecutionGrantOffers(action, grants),
+		Payload:     &hitl.SocketCapability{Targets: []hitl.SocketCapabilityTarget{{ApprovedPath: path, ResolvedPath: path, Binding: binding}}},
+		GrantOffers: capabilitygrants.SocketExecutionGrantOffers(action, grants),
 	})
 	testutil.FailErr(t, "request native socket approval", err)
 	return response.CheckpointID
@@ -459,8 +459,8 @@ func TestNativeCapabilityCompositionKeepsEveryRawPathThroughRestart(t *testing.T
 	binding := nativeSocketBinding(t)
 	socketRequest := hitl.CheckpointRequest{
 		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, Kind: api.CheckpointKindToolApproval, ToolCallID: "actual-model-call", ProposedAction: &action, Decision: explicit,
-		Payload: &hitl.SocketCapability{Targets: []hitl.SocketCapabilityTarget{{ApprovedPath: socket, ResolvedPath: socket, Binding: binding}}},
-		GrantOffers:      capabilitygrants.SocketExecutionGrantOffers(action, []confine.SocketGrant{{ApprovedPath: socket, ResolvedPath: socket, Binding: binding}}),
+		Payload:     &hitl.SocketCapability{Targets: []hitl.SocketCapabilityTarget{{ApprovedPath: socket, ResolvedPath: socket, Binding: binding}}},
+		GrantOffers: capabilitygrants.SocketExecutionGrantOffers(action, []confine.SocketGrant{{ApprovedPath: socket, ResolvedPath: socket, Binding: binding}}),
 	}
 	socketPlan, err := hitl.CompileCheckpointApprovalPlan(socketRequest)
 	testutil.FailErr(t, "compile native socket review", err)

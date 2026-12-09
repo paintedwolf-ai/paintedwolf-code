@@ -28,16 +28,16 @@ type toolApprovalRaise struct {
 	Explanation     *hitl.ApprovalExplanation
 	Decision        *gate.Decision
 
-	Detection              *hitl.DetectionMatch
-	DetectionEndpoints     []authzledger.CapabilityEndpoint
-	SecretScreenHit        bool
-	AIRationalePending     bool
-	AttachRationale        bool
-	Rationale              toolapproval.AIRationaleAttachRequest
-	GrantOffers            []hitl.ApprovalGrantOffer
-	GrantDelta             string
-	ReviewKeys             []string
-	CoalesceKey            string
+	Detection          *hitl.DetectionMatch
+	DetectionEndpoints []authzledger.CapabilityEndpoint
+	SecretScreenHit    bool
+	AIRationalePending bool
+	AttachRationale    bool
+	Rationale          toolapproval.AIRationaleAttachRequest
+	GrantOffers        []hitl.ApprovalGrantOffer
+	GrantDelta         string
+	ReviewKeys         []string
+	CoalesceKey        string
 	// Payload is the card's typed subject, when it has one.
 	Payload                hitl.ApprovalPayload
 	ConsequenceBand        api.ConsequenceBand

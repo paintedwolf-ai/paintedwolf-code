@@ -63,7 +63,7 @@ func TestSW11StandingWatchesEndToEndWalkthrough(t *testing.T) {
 	}
 
 	// Agent collects the kept terminal receipt on its session owner.
-	batchKept, hasKept, err := watch.ReserveCollectBatch(ctx, h.store, watch.Owner{Kind: watch.OwnerSession, 
+	batchKept, hasKept, err := watch.ReserveCollectBatch(ctx, h.store, watch.Owner{Kind: watch.OwnerSession,
 		ProjectID: h.projectID,
 		SessionID: "chat-1",
 	}, "req:sw11:kept")

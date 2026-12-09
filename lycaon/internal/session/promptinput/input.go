@@ -20,7 +20,7 @@ type HostSignal struct {
 type Input struct {
 	// TurnKind says who opened the turn; Validate keeps the payloads consistent with it.
 	TurnKind               TurnKind `json:"turn_kind"`
-	RecoveryContinuationID string `json:"recovery_continuation_id,omitempty"`
+	RecoveryContinuationID string   `json:"recovery_continuation_id,omitempty"`
 	// ModeIntent applies only when the user submission is admitted.
 	ModeIntent    *api.SessionMode   `json:"-"`
 	SourceContext *api.SourceContext `json:"source_context,omitempty"`

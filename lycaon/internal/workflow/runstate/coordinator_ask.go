@@ -23,10 +23,10 @@ const (
 
 // CoordinatorAsk is the durable ask record.
 type CoordinatorAsk struct {
-	ID             string                           `json:"id"`
-	RunID          string                           `json:"run_id"`
-	IssuedRevision int64                            `json:"issued_revision"`
-	Prompt         string                           `json:"prompt"`
+	ID             string `json:"id"`
+	RunID          string `json:"run_id"`
+	IssuedRevision int64  `json:"issued_revision"`
+	Prompt         string `json:"prompt"`
 	// ResponseType is the question's requested answer form; it never changes.
 	ResponseType workflowdef.FeedbackResponseType `json:"response_type"`
 	// AnswerType is the form the person answered in, set at resolution: a

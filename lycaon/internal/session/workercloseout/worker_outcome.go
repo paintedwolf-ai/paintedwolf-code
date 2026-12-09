@@ -246,11 +246,11 @@ func missingReportOutcome(ctx context.Context, childSessionID, agentType string,
 		provenance = "spend_limit"
 	}
 	return WorkerSummaryOutcome{
-		Status:         string(api.WorkerSummaryStatusFailed),
-		HintCode:       evaluated.HintCode,
-		PolicyFeedback: evaluated.PolicyFeedback(),
-		Grounding:      &evaluated.Grounding,
+		Status:          string(api.WorkerSummaryStatusFailed),
+		HintCode:        evaluated.HintCode,
+		PolicyFeedback:  evaluated.PolicyFeedback(),
+		Grounding:       &evaluated.Grounding,
 		ReportEvaluated: true,
-		Provenance:     provenance,
+		Provenance:      provenance,
 	}, nil
 }
