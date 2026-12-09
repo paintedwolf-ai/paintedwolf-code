@@ -21647,8 +21647,10 @@ components:
           items:
             $ref: '#/components/schemas/SourceSearchHighlight'
         created_at:
+          x-go-pointer: true
           type: string
           format: date-time
+          description: When the hit's source was recorded; omitted when the source has no timestamp.
     SearchFacet:
       x-go-generate: true
       type: object
