@@ -21,19 +21,22 @@ func sqlRegionFiles(absRoot string) ([]string, error) {
 }
 
 var (
-	sqlRegionStart = regexp.MustCompile(`^([ \t]*)-- codegen:([A-Za-z0-9]+)(?:\.([a-z0-9_]+))?:start[ \t]*$`)
-	sqlRegionEnd   = regexp.MustCompile(`^[ \t]*-- codegen:([A-Za-z0-9]+(?:\.[a-z0-9_]+)?):end[ \t]*$`)
+	sqlRegionStart = regexp.MustCompile(`^([ \t]*)-- codegen:([A-Za-z0-9]+)(?:([.#@])([A-Za-z0-9_]+))?:start[ \t]*$`)
+	sqlRegionEnd   = regexp.MustCompile(`^[ \t]*-- codegen:([A-Za-z0-9]+(?:[.#@][A-Za-z0-9_]+)?):end[ \t]*$`)
 )
 
 // renderSQLRegions rewrites every region between
 //
-//	-- codegen:<Enum>[.<group>]:start
-//	-- codegen:<Enum>[.<group>]:end
+//	-- codegen:<Enum>[.<group>|#<rank>]:start
+//	-- codegen:<Enum>[.<group>|#<rank>]:end
 //
-// to one line listing the enum's values, or one group's, as quoted SQL
-// literals in vocab order. The surrounding SQL supplies the column and the
-// IN or NOT IN. It returns the number of regions rendered.
-func renderSQLRegions(enums map[string]EnumDef, source []byte) ([]byte, int, error) {
+// to one line. A list region holds the enum's values, or one group's, as
+// quoted SQL literals in vocab order; the surrounding SQL supplies the column
+// and the IN or NOT IN. A rank region holds one WHEN arm per value for the
+// surrounding CASE. A predicate region, <Predicate>[@<alias>], holds the
+// predicate's expression over that row alias. It returns the number of
+// regions rendered.
+func renderSQLRegions(enums map[string]EnumDef, predicates map[string]PredicateDef, source []byte) ([]byte, int, error) {
 	lines := bytes.SplitAfter(source, []byte("\n"))
 	var out bytes.Buffer
 	regions := 0
@@ -48,18 +51,21 @@ func renderSQLRegions(enums map[string]EnumDef, source []byte) ([]byte, int, err
 			out.Write(line)
 			continue
 		}
-		indent, name, group := m[1], m[2], m[3]
-		ref := name
-		if group != "" {
-			ref += "." + group
-		}
-		enum, ok := enums[name]
-		if !ok {
-			return nil, 0, fmt.Errorf("line %d: codegen region names unknown vocabulary %s", i+1, name)
-		}
-		values, err := enum.groupValues(group)
-		if err != nil {
-			return nil, 0, fmt.Errorf("line %d: %w", i+1, err)
+		indent, name, kind, member := m[1], m[2], m[3], m[4]
+		ref := name + kind + member
+		var body string
+		if predicate, ok := predicates[name]; ok && (kind == "" || kind == "@") {
+			body = predicate.sqlExpression(member)
+		} else {
+			enum, ok := enums[name]
+			if !ok || kind == "@" {
+				return nil, 0, fmt.Errorf("line %d: codegen region names unknown vocabulary or predicate %s", i+1, ref)
+			}
+			rendered, err := enum.sqlRegionBody(kind, member)
+			if err != nil {
+				return nil, 0, fmt.Errorf("line %d: %w", i+1, err)
+			}
+			body = rendered
 		}
 		end := -1
 		for j := i + 1; j < len(lines); j++ {
@@ -78,15 +84,39 @@ func renderSQLRegions(enums map[string]EnumDef, source []byte) ([]byte, int, err
 		if end < 0 {
 			return nil, 0, fmt.Errorf("line %d: codegen region %s has no end", i+1, ref)
 		}
-		literals := make([]string, len(values))
-		for k, value := range values {
-			literals[k] = "'" + strings.ReplaceAll(value.ID, "'", "''") + "'"
-		}
 		out.Write(line)
-		out.WriteString(indent + strings.Join(literals, ", ") + "\n")
+		out.WriteString(indent + body + "\n")
 		out.Write(lines[end])
 		i = end
 		regions++
 	}
 	return out.Bytes(), regions, nil
+}
+
+// sqlRegionBody renders one region's line: a list of values, or the WHEN arms
+// of a rank.
+func (e EnumDef) sqlRegionBody(kind, member string) (string, error) {
+	if kind == "#" {
+		if _, ok := e.Ranks[member]; !ok {
+			return "", fmt.Errorf("%s declares no rank %q", e.Name, member)
+		}
+		arms := make([]string, len(e.Values))
+		for k, value := range e.Values {
+			arms[k] = fmt.Sprintf("WHEN %s THEN %d", sqlLiteral(value.ID), value.Rank[member])
+		}
+		return strings.Join(arms, " "), nil
+	}
+	values, err := e.groupValues(member)
+	if err != nil {
+		return "", err
+	}
+	literals := make([]string, len(values))
+	for k, value := range values {
+		literals[k] = sqlLiteral(value.ID)
+	}
+	return strings.Join(literals, ", "), nil
+}
+
+func sqlLiteral(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
 }

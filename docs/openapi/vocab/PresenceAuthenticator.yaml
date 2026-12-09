@@ -1,0 +1,19 @@
+# PresenceAuthenticator: the verifier the desktop shell used. The vault unlock
+# and secret reveal audits store it; their CHECKs read this list.
+name: PresenceAuthenticator
+go_const_prefix: PresenceAuthenticator
+description: >-
+  User-presence verifier that confirmed the person before the shell signed
+  after fresh authentication through the operating system's native prompt.
+  Unavailable system authentication refuses the operation.
+values:
+  - id: macos_user_presence
+    go: MacOS
+  - id: windows_user_presence
+    go: Windows
+  - id: linux_user_presence
+    go: Linux
+  - id: linux_app_password
+    go: LinuxAppPassword
+    retired: true
+    comment: "an app-specific vault password, which builds through 1.0.3-rc1 accepted. Audit rows recorded with it keep it."

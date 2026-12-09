@@ -51,11 +51,17 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 
 	var outputs []outputFile
 	for _, e := range enums {
-		openapiPath := filepath.Join(absRoot, "docs", "openapi", "components", "schemas", e.openAPIFileName())
-		openapiBody := renderOpenAPI(e)
-		outputs = append(outputs, outputFile{path: openapiPath, body: openapiBody, hint: "OpenAPI " + e.Name})
+		if e.GoPackage == "" {
+			openapiPath := filepath.Join(absRoot, "docs", "openapi", "components", "schemas", e.openAPIFileName())
+			openapiBody := renderOpenAPI(e)
+			outputs = append(outputs, outputFile{path: openapiPath, body: openapiBody, hint: "OpenAPI " + e.Name})
+		}
 
-		goPath := filepath.Join(absRoot, "lycaon", "pkg", "api", e.goFileName())
+		goDir := filepath.Join(absRoot, filepath.FromSlash(e.goDir()))
+		if err := e.resolvePackage(goDir); err != nil {
+			return nil, err
+		}
+		goPath := filepath.Join(goDir, e.goFileName())
 		goBody, err := renderGo(e)
 		if err != nil {
 			return nil, err
@@ -83,7 +89,19 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 		}
 	}
 
-	sqlOutputs, err := planSQLOutputs(absRoot, enums)
+	predicates, err := loadPredicates(filepath.Join(vocabDir, "predicates"), enums)
+	if err != nil {
+		return nil, err
+	}
+	if len(predicates) > 0 {
+		body, err := renderGoPredicates(predicates, enums)
+		if err != nil {
+			return nil, err
+		}
+		outputs = append(outputs, outputFile{path: filepath.Join(absRoot, "lycaon", "pkg", "api", "predicates.generated.go"), body: body, hint: "pkg/api predicates"})
+	}
+
+	sqlOutputs, err := planSQLOutputs(absRoot, enums, predicates)
 	if err != nil {
 		return nil, err
 	}
@@ -133,10 +151,14 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 }
 
 // planSQLOutputs renders the codegen regions of every SQL source that has any.
-func planSQLOutputs(absRoot string, enums []EnumDef) ([]outputFile, error) {
+func planSQLOutputs(absRoot string, enums []EnumDef, predicates []PredicateDef) ([]outputFile, error) {
 	byName := make(map[string]EnumDef, len(enums))
 	for _, e := range enums {
 		byName[e.Name] = e
+	}
+	byPredicate := make(map[string]PredicateDef, len(predicates))
+	for _, p := range predicates {
+		byPredicate[p.Name] = p
 	}
 	paths, err := sqlRegionFiles(absRoot)
 	if err != nil {
@@ -148,7 +170,7 @@ func planSQLOutputs(absRoot string, enums []EnumDef) ([]outputFile, error) {
 		if err != nil {
 			return nil, err
 		}
-		body, regions, err := renderSQLRegions(byName, source)
+		body, regions, err := renderSQLRegions(byName, byPredicate, source)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}

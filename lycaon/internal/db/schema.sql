@@ -1007,7 +1007,11 @@ CREATE TABLE IF NOT EXISTS managed_secret_reveals (
     secret_id TEXT NOT NULL REFERENCES managed_secrets(id) ON DELETE CASCADE,
     version INTEGER NOT NULL CHECK (version >= 1),
     authenticator TEXT NOT NULL CHECK (
-        authenticator IN ('macos_user_presence', 'windows_user_presence', 'linux_user_presence', 'linux_app_password')
+        authenticator IN (
+            -- codegen:PresenceAuthenticator:start
+            'macos_user_presence', 'windows_user_presence', 'linux_user_presence', 'linux_app_password'
+            -- codegen:PresenceAuthenticator:end
+        )
     ),
     window_label TEXT NOT NULL CHECK (length(trim(window_label)) BETWEEN 1 AND 120),
     person_id TEXT NOT NULL REFERENCES people(id),
@@ -1030,7 +1034,11 @@ CREATE TABLE IF NOT EXISTS vault_unlocks (
     chat_session_id TEXT NOT NULL CHECK (length(trim(chat_session_id)) > 0),
     person_id TEXT NOT NULL REFERENCES people(id),
     authenticator TEXT NOT NULL CHECK (
-        authenticator IN ('macos_user_presence', 'windows_user_presence', 'linux_user_presence', 'linux_app_password')
+        authenticator IN (
+            -- codegen:PresenceAuthenticator:start
+            'macos_user_presence', 'windows_user_presence', 'linux_user_presence', 'linux_app_password'
+            -- codegen:PresenceAuthenticator:end
+        )
     ),
     window_label TEXT NOT NULL CHECK (length(trim(window_label)) BETWEEN 1 AND 120),
     unlocked_at TEXT NOT NULL CHECK (unlocked_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]Z'),
@@ -1598,9 +1606,11 @@ CREATE TABLE IF NOT EXISTS messages (
 ) STRICT;
 
 CREATE INDEX idx_messages_user_turn ON messages(session_id, ord, id)
-    WHERE role = 'user' AND visibility <> 'internal'
-      AND kind <> 'workflow_boundary' AND kind <> 'user_continuation'
-      AND workflow_boundary_json IS NULL;
+    WHERE
+    -- codegen:UserIntentMessage:start
+    role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND COALESCE(workflow_boundary_json, '') = '' AND compaction_checkpoint = 0
+    -- codegen:UserIntentMessage:end
+    ;
 CREATE INDEX IF NOT EXISTS idx_messages_session_ts ON messages(session_id, ts);
 CREATE INDEX IF NOT EXISTS idx_messages_session_ord ON messages(session_id, ord);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_session_ord_unique
@@ -1629,9 +1639,10 @@ CREATE TABLE IF NOT EXISTS session_source_turns (
 ) STRICT, WITHOUT ROWID;
 
 CREATE TRIGGER allocate_session_source_turn AFTER INSERT ON messages
-WHEN NEW.role = 'user' AND NEW.visibility <> 'internal'
- AND NEW.kind <> 'workflow_boundary' AND NEW.kind <> 'user_continuation'
- AND NEW.workflow_boundary_json IS NULL
+WHEN
+-- codegen:UserIntentMessage@NEW:start
+NEW.role IN ('user') AND NEW.visibility NOT IN ('internal') AND NEW.kind NOT IN ('workflow_boundary', 'user_continuation') AND COALESCE(NEW.workflow_boundary_json, '') = '' AND NEW.compaction_checkpoint = 0
+-- codegen:UserIntentMessage@NEW:end
 BEGIN
     INSERT INTO session_source_turns(session_id, opening_message_id, turn)
     SELECT NEW.session_id, NEW.id, COALESCE(MAX(turn), 0) + 1
@@ -2534,7 +2545,11 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     )
     ),
     status TEXT NOT NULL CHECK (
-        status IN ('pending', 'approved', 'rejected', 'edited', 'expired', 'challenged', 'canceled')
+        status IN (
+        -- codegen:CheckpointStatus:start
+        'pending', 'approved', 'rejected', 'expired', 'canceled'
+        -- codegen:CheckpointStatus:end
+    )
     ),
     type TEXT NOT NULL DEFAULT 'approve',
     title TEXT NOT NULL DEFAULT '',
@@ -2556,6 +2571,9 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     authority_format TEXT NOT NULL DEFAULT '' CHECK (authority_format IN ('', 'native_approval_authority_v1')),
     authority_digest TEXT NOT NULL DEFAULT '' CHECK ((authority_format = '') = (authority_digest = '') AND (authority_digest = '' OR length(authority_digest) = 64)),
     authority_body TEXT NOT NULL DEFAULT '' CHECK ((authority_format = '') = (authority_body = '') AND (authority_body = '' OR json_valid(authority_body))),
+    -- The person's resolution carries direction for the agent: decision
+    -- comments or content-apply guidance. The host writes it on resolution.
+    carries_guidance INTEGER NOT NULL DEFAULT 0 CHECK (carries_guidance IN (0, 1)),
     CHECK (
         (resolved_by IS NULL AND resolved_by_person_id IS NULL)
         OR (resolved_by IN ('expiry', 'host_stop', 'policy') AND resolved_by_person_id IS NULL)
@@ -3178,7 +3196,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS evidence_fts USING fts5(
 CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
     INSERT INTO messages_fts(rowid, content, kind)
     SELECT new.rowid, new.content, new.kind
-    WHERE new.visibility = 'transcript'
+    WHERE new.visibility IN (
+        -- codegen:MessageVisibility.searchable:start
+        'transcript'
+        -- codegen:MessageVisibility.searchable:end
+    )
       AND (new.kind != 'draft' OR new.draft_status IN (
           -- codegen:DraftStatus.settled:start
           'committed'
@@ -3189,7 +3211,11 @@ END;
 CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content, kind)
     SELECT 'delete', old.rowid, old.content, old.kind
-    WHERE old.visibility = 'transcript'
+    WHERE old.visibility IN (
+        -- codegen:MessageVisibility.searchable:start
+        'transcript'
+        -- codegen:MessageVisibility.searchable:end
+    )
       AND (old.kind != 'draft' OR old.draft_status IN (
           -- codegen:DraftStatus.settled:start
           'committed'
@@ -3200,7 +3226,11 @@ END;
 CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content, kind)
     SELECT 'delete', old.rowid, old.content, old.kind
-    WHERE old.visibility = 'transcript'
+    WHERE old.visibility IN (
+        -- codegen:MessageVisibility.searchable:start
+        'transcript'
+        -- codegen:MessageVisibility.searchable:end
+    )
       AND (old.kind != 'draft' OR old.draft_status IN (
           -- codegen:DraftStatus.settled:start
           'committed'
@@ -3208,7 +3238,11 @@ CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE ON messages BEGIN
       ));
     INSERT INTO messages_fts(rowid, content, kind)
     SELECT new.rowid, new.content, new.kind
-    WHERE new.visibility = 'transcript'
+    WHERE new.visibility IN (
+        -- codegen:MessageVisibility.searchable:start
+        'transcript'
+        -- codegen:MessageVisibility.searchable:end
+    )
       AND (new.kind != 'draft' OR new.draft_status IN (
           -- codegen:DraftStatus.settled:start
           'committed'

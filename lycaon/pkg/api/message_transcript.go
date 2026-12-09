@@ -46,25 +46,6 @@ func IsBlueprintMessage(msg Message) bool {
 	return msg.Kind == MessageKindBlueprint || msg.Blueprint != nil
 }
 
-// IsUserIntentMessage reports a message the user themselves sent — the rows that
-// open a turn. Host kicks, ambient boundaries, and workflow span bookkeeping are
-// user-role rows that carry no user intent.
-func IsUserIntentMessage(msg Message) bool {
-	return msg.Role == MessageRoleUser &&
-		msg.Kind != MessageKindUserContinuation &&
-		!msg.CompactionCheckpoint &&
-		!IsInternalTranscriptMessage(msg) &&
-		!IsWorkflowBoundaryMessage(msg)
-}
-
-// IsUserInstructionMessage reports visible user-authored direction.
-func IsUserInstructionMessage(msg Message) bool {
-	return msg.Role == MessageRoleUser &&
-		msg.Origin == MessageOriginUser &&
-		!IsInternalTranscriptMessage(msg) &&
-		!IsWorkflowBoundaryMessage(msg)
-}
-
 // UserIntentBoundary returns the history index after the most recent visible user
 // intent message. Internal host rows and workflow span boundaries are skipped.
 // Returns 0 when no visible user intent exists.

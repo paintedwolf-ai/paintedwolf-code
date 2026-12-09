@@ -1,9 +1,7 @@
 package migrations
 
 import (
-	"context"
 	"crypto/sha256"
-	"database/sql"
 	_ "embed"
 	"fmt"
 )
@@ -22,18 +20,17 @@ var declaredVocabularyListsStep = Step{
 
 func declaredVocabularyListsPart() Part {
 	return Part{
-		Source: declaredVocabularyListsSQL,
-		Writes: func(context.Context, DBTX, uint64) (uint64, error) { return 0, nil },
-		Apply: func(ctx context.Context, tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, string(declaredVocabularyListsSQL))
-			return err
-		},
+		Source:        append(append(append([]byte{}, declaredVocabularyListsImplementation...), declaredVocabularyListsSQL...), tableRebuildImplementation...),
+		RebuildTables: true,
+		Writes:        declaredVocabularyListsWrites,
+		Apply:         applyDeclaredVocabularyLists,
 	}
 }
 
 // WithDeclaredVocabularyLists extends every registered revision-5 format
 // through session entry slots so the status lists the schema keeps are the
-// ones their vocabularies declare.
+// ones their vocabularies declare, and checkpoints record whether their
+// resolution carries guidance.
 func (r *Registry) WithDeclaredVocabularyLists(target Baseline) (*Registry, error) {
 	previous := declaredVocabularyListsStep.From
 	sealed, err := r.WithSessionEntrySlots(previous)

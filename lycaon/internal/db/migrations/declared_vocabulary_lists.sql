@@ -13,24 +13,35 @@ DROP TRIGGER IF EXISTS messages_fts_insert;
 CREATE TRIGGER IF NOT EXISTS messages_fts_insert AFTER INSERT ON messages BEGIN
     INSERT INTO messages_fts(rowid, content, kind)
     SELECT new.rowid, new.content, new.kind
-    WHERE new.visibility = 'transcript'
+    WHERE new.visibility IN ('transcript')
       AND (new.kind != 'draft' OR new.draft_status IN ('committed'));
 END;
 DROP TRIGGER IF EXISTS messages_fts_delete;
 CREATE TRIGGER IF NOT EXISTS messages_fts_delete AFTER DELETE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content, kind)
     SELECT 'delete', old.rowid, old.content, old.kind
-    WHERE old.visibility = 'transcript'
+    WHERE old.visibility IN ('transcript')
       AND (old.kind != 'draft' OR old.draft_status IN ('committed'));
 END;
 DROP TRIGGER IF EXISTS messages_fts_update;
 CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, content, kind)
     SELECT 'delete', old.rowid, old.content, old.kind
-    WHERE old.visibility = 'transcript'
+    WHERE old.visibility IN ('transcript')
       AND (old.kind != 'draft' OR old.draft_status IN ('committed'));
     INSERT INTO messages_fts(rowid, content, kind)
     SELECT new.rowid, new.content, new.kind
-    WHERE new.visibility = 'transcript'
+    WHERE new.visibility IN ('transcript')
       AND (new.kind != 'draft' OR new.draft_status IN ('committed'));
+END;
+DROP INDEX IF EXISTS idx_messages_user_turn;
+CREATE INDEX idx_messages_user_turn ON messages(session_id, ord, id)
+    WHERE role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND COALESCE(workflow_boundary_json, '') = '' AND compaction_checkpoint = 0;
+DROP TRIGGER IF EXISTS allocate_session_source_turn;
+CREATE TRIGGER allocate_session_source_turn AFTER INSERT ON messages
+WHEN NEW.role IN ('user') AND NEW.visibility NOT IN ('internal') AND NEW.kind NOT IN ('workflow_boundary', 'user_continuation') AND COALESCE(NEW.workflow_boundary_json, '') = '' AND NEW.compaction_checkpoint = 0
+BEGIN
+    INSERT INTO session_source_turns(session_id, opening_message_id, turn)
+    SELECT NEW.session_id, NEW.id, COALESCE(MAX(turn), 0) + 1
+    FROM session_source_turns WHERE session_id = NEW.session_id;
 END;

@@ -23,11 +23,19 @@ type EnumDef struct {
 	HTTPStatus    bool          `yaml:"http_status"`
 	TSLabels      *TSLabels     `yaml:"ts_labels"`
 	StateMachine  *StateMachine `yaml:"state_machine"`
+	// GoPackage is the repository directory of the package that owns a
+	// storage vocabulary. Such a vocabulary is not on the wire: it renders Go
+	// into that package and SQL regions, and no OpenAPI schema.
+	GoPackage string `yaml:"go_package"`
 	// Groups names subsets of the values, each with the property its members
 	// share. Each value lists the groups it belongs to.
-	Groups     map[string]string `yaml:"groups"`
-	Values     []EnumValue       `yaml:"values"`
+	Groups map[string]string `yaml:"groups"`
+	// Ranks names orderings over the values, each with what it orders. Every
+	// value declares its position in every rank.
+	Ranks         map[string]string `yaml:"ranks"`
+	Values        []EnumValue       `yaml:"values"`
 	sourcePath    string
+	goPackageName string
 }
 
 type StateMachine struct {
@@ -56,6 +64,11 @@ type EnumValue struct {
 	Deprecated bool     `yaml:"deprecated"`
 	Successor  string   `yaml:"successor"`
 	Groups     []string `yaml:"groups"`
+	// Retired marks a value a published build wrote and nothing writes now.
+	// Stored rows keep it, so full SQL lists admit it; the wire, the Go value
+	// list and the groups do not.
+	Retired bool           `yaml:"retired"`
+	Rank    map[string]int `yaml:"rank"`
 }
 
 func loadVocabDir(dir string) ([]EnumDef, error) {
@@ -156,6 +169,9 @@ func (e *EnumDef) validate(fileName string) error {
 	if err := e.validateGroups(); err != nil {
 		return err
 	}
+	if err := e.validateRanks(); err != nil {
+		return err
+	}
 	return e.validateStateMachine(seen)
 }
 
@@ -222,6 +238,9 @@ func (e *EnumDef) validateGroups() error {
 		members[name] = 0
 	}
 	for _, value := range e.Values {
+		if value.Retired && len(value.Groups) > 0 {
+			return fmt.Errorf("retired value %q cannot belong to a group", value.ID)
+		}
 		seen := map[string]bool{}
 		for _, group := range value.Groups {
 			if _, ok := members[group]; !ok {
@@ -242,8 +261,52 @@ func (e *EnumDef) validateGroups() error {
 	return nil
 }
 
+// validateRanks requires each rank to be declared with what it orders and
+// every value to hold a distinct position in it.
+func (e *EnumDef) validateRanks() error {
+	for name, property := range e.Ranks {
+		if !groupName.MatchString(name) {
+			return fmt.Errorf("rank %q is not snake_case", name)
+		}
+		if strings.TrimSpace(property) == "" {
+			return fmt.Errorf("rank %q needs a description of what it orders", name)
+		}
+		positions := map[int]string{}
+		for _, value := range e.Values {
+			position, ok := value.Rank[name]
+			if !ok {
+				return fmt.Errorf("value %q has no position in rank %q", value.ID, name)
+			}
+			if other, dup := positions[position]; dup {
+				return fmt.Errorf("values %q and %q share position %d in rank %q", other, value.ID, position, name)
+			}
+			positions[position] = value.ID
+		}
+	}
+	for _, value := range e.Values {
+		for name := range value.Rank {
+			if _, ok := e.Ranks[name]; !ok {
+				return fmt.Errorf("value %q names undeclared rank %q", value.ID, name)
+			}
+		}
+	}
+	return nil
+}
+
+// wireValues returns the values a current build may write: every value but
+// the retired ones.
+func (e EnumDef) wireValues() []EnumValue {
+	out := make([]EnumValue, 0, len(e.Values))
+	for _, value := range e.Values {
+		if !value.Retired {
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
 // groupValues returns the values of one group in vocab order, or every value
-// when group is empty.
+// a stored row may hold, retired ones included, when group is empty.
 func (e EnumDef) groupValues(group string) ([]EnumValue, error) {
 	if group == "" {
 		return e.Values, nil
@@ -297,6 +360,47 @@ func (e *EnumDef) validateTSLabels() error {
 
 func (e EnumDef) openAPIFileName() string {
 	return kebabSchemaFile(e.Name) + ".generated.yaml"
+}
+
+// resolvePackage reads the package name from the Go sources in dir, so a
+// storage vocabulary renders into the package that owns it.
+func (e *EnumDef) resolvePackage(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return fmt.Errorf("%s: go package %s: %w", e.Name, e.goDir(), err)
+	}
+	for _, ent := range entries {
+		name := ent.Name()
+		if ent.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == e.goFileName() {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- repository Go source
+		if err != nil {
+			return err
+		}
+		if m := packageClause.FindSubmatch(data); m != nil {
+			e.goPackageName = string(m[1])
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: go package %s has no Go source to name its package", e.Name, e.goDir())
+}
+
+var packageClause = regexp.MustCompile(`(?m)^package ([a-z][a-z0-9_]*)\s*$`)
+
+func (e EnumDef) packageName() string {
+	if e.goPackageName != "" {
+		return e.goPackageName
+	}
+	return "api"
+}
+
+// goDir returns the repository directory the Go rendering belongs in.
+func (e EnumDef) goDir() string {
+	if e.GoPackage != "" {
+		return e.GoPackage
+	}
+	return "lycaon/pkg/api"
 }
 
 func (e EnumDef) goFileName() string {

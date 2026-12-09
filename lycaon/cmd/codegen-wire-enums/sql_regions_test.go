@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -23,7 +24,7 @@ func TestSQLRegionsListTheirGroupInVocabOrder(t *testing.T) {
 	e := groupedFixture()
 	enums := map[string]EnumDef{e.Name: e}
 	source := "SELECT 1 WHERE a IN (\n  -- codegen:MergeState.in_flight:start\n  'stale'\n  -- codegen:MergeState.in_flight:end\n) AND b NOT IN (\n\t-- codegen:MergeState:start\n\t-- codegen:MergeState:end\n);\n"
-	out, regions, err := renderSQLRegions(enums, []byte(source))
+	out, regions, err := renderSQLRegions(enums, nil, []byte(source))
 	testutil.FailErr(t, "render regions", err)
 	if regions != 2 {
 		t.Fatalf("regions = %d, want 2", regions)
@@ -40,12 +41,12 @@ func TestSQLRegionsListTheirGroupInVocabOrder(t *testing.T) {
 			t.Fatalf("group %q list %s missing from:\n%s", group, line, out)
 		}
 	}
-	again, _, err := renderSQLRegions(enums, out)
+	again, _, err := renderSQLRegions(enums, nil, out)
 	testutil.FailErr(t, "render rendered regions", err)
 	if string(again) != string(out) {
 		t.Fatalf("rendering is not stable:\n%s\n---\n%s", out, again)
 	}
-	plain, regions, err := renderSQLRegions(enums, []byte("SELECT 1;\n"))
+	plain, regions, err := renderSQLRegions(enums, nil, []byte("SELECT 1;\n"))
 	testutil.FailErr(t, "render plain SQL", err)
 	if regions != 0 || string(plain) != "SELECT 1;\n" {
 		t.Fatalf("SQL without regions changed: %q (%d regions)", plain, regions)
@@ -63,7 +64,7 @@ func TestSQLRegionsRefuseMalformedMarkers(t *testing.T) {
 		"-- codegen:MergeState:end\n",
 		"-- codegen:MergeState:start\n-- codegen:MergeState.done:start\n-- codegen:MergeState.done:end\n-- codegen:MergeState:end\n",
 	} {
-		if _, _, err := renderSQLRegions(enums, []byte(source)); err == nil {
+		if _, _, err := renderSQLRegions(enums, nil, []byte(source)); err == nil {
 			t.Fatalf("malformed regions rendered:\n%s", source)
 		}
 	}
@@ -114,5 +115,99 @@ func TestRenderGoEmitsGroupMembership(t *testing.T) {
 				t.Fatalf("missing %q in:\n%s", want, s)
 			}
 		}
+	}
+}
+
+func rankedFixture() EnumDef {
+	return EnumDef{
+		Name:   "LedgerState",
+		Ranks:  map[string]string{"sort": "display order"},
+		Groups: map[string]string{"live": "still reported"},
+		Values: []EnumValue{
+			{ID: "open", Groups: []string{"live"}, Rank: map[string]int{"sort": 1}},
+			{ID: "fixed", Rank: map[string]int{"sort": 0}},
+			{ID: "legacy", Retired: true, Rank: map[string]int{"sort": 2}},
+		},
+	}
+}
+
+// A rank region holds one arm per value, retired ones included, and a full
+// list admits retired values that the wire and groups leave out.
+func TestSQLRegionsRenderRanksAndRetiredValues(t *testing.T) {
+	e := rankedFixture()
+	testutil.FailErr(t, "valid ranks", e.validateRanks())
+	testutil.FailErr(t, "valid groups", e.validateGroups())
+	enums := map[string]EnumDef{e.Name: e}
+	source := "CASE s\n-- codegen:LedgerState#sort:start\n-- codegen:LedgerState#sort:end\nEND IN (\n-- codegen:LedgerState:start\n-- codegen:LedgerState:end\n)\n"
+	out, regions, err := renderSQLRegions(enums, nil, []byte(source))
+	testutil.FailErr(t, "render regions", err)
+	if regions != 2 {
+		t.Fatalf("regions = %d, want 2", regions)
+	}
+	for _, value := range e.Values {
+		arm := fmt.Sprintf("WHEN %s THEN %d", sqlLiteral(value.ID), value.Rank["sort"])
+		if !strings.Contains(string(out), arm) || strings.Count(string(out), sqlLiteral(value.ID)) != 2 {
+			t.Fatalf("value %q missing from rendered regions:\n%s", value.ID, out)
+		}
+	}
+	for _, value := range e.wireValues() {
+		if value.Retired {
+			t.Fatalf("wire values include retired %q", value.ID)
+		}
+	}
+	if len(e.wireValues()) != len(e.Values)-1 {
+		t.Fatalf("wire values = %d, want every value but the retired one", len(e.wireValues()))
+	}
+	if _, _, err := renderSQLRegions(enums, nil, []byte("-- codegen:LedgerState#unknown:start\n-- codegen:LedgerState#unknown:end\n")); err == nil {
+		t.Fatal("undeclared rank rendered")
+	}
+}
+
+func TestRanksRefuseMissingDuplicateAndUndeclaredPositions(t *testing.T) {
+	for name, mutate := range map[string]func(*EnumDef){
+		"missing position":   func(e *EnumDef) { e.Values[0].Rank = nil },
+		"duplicate position": func(e *EnumDef) { e.Values[1].Rank = map[string]int{"sort": 1} },
+		"undeclared rank":    func(e *EnumDef) { e.Values[0].Rank["other"] = 9 },
+		"no description":     func(e *EnumDef) { e.Ranks["sort"] = " " },
+		"retired in group":   func(e *EnumDef) { e.Values[2].Groups = []string{"live"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := rankedFixture()
+			mutate(&e)
+			if e.validateRanks() == nil && e.validateGroups() == nil {
+				t.Fatal("invalid vocabulary accepted")
+			}
+		})
+	}
+}
+
+// A predicate renders the same clauses into SQL over any alias and into Go,
+// and refuses values its vocabulary does not declare.
+func TestPredicatesRenderEveryClauseInSQLAndGo(t *testing.T) {
+	e := groupedFixture()
+	p := PredicateDef{Name: "OpenMerge", Description: "A merge still open.", GoType: "Row", All: []PredicateClause{
+		{Column: "state", Field: "State", Vocabulary: e.Name, NotIn: []string{"merged"}},
+		{Column: "held", Field: "Held", Absent: absentFlag},
+		{Column: "payload_json", Field: "Payload", Absent: absentPayload},
+	}}
+	testutil.FailErr(t, "valid predicate", p.validate("OpenMerge.yaml", map[string]EnumDef{e.Name: e}))
+	out, regions, err := renderSQLRegions(map[string]EnumDef{e.Name: e}, map[string]PredicateDef{p.Name: p},
+		[]byte("WHERE\n  -- codegen:OpenMerge@NEW:start\n  -- codegen:OpenMerge@NEW:end\n"))
+	testutil.FailErr(t, "render predicate region", err)
+	want := "NEW.state NOT IN ('merged') AND NEW.held = 0 AND COALESCE(NEW.payload_json, '') = ''"
+	if regions != 1 || !strings.Contains(string(out), want) {
+		t.Fatalf("predicate region = %q, want %q", out, want)
+	}
+	goSource, err := renderGoPredicates([]PredicateDef{p}, []EnumDef{e})
+	testutil.FailErr(t, "render Go predicate", err)
+	for _, term := range []string{"row.State != MergeStateMerged", "!row.Held", "row.Payload == nil"} {
+		if !strings.Contains(string(goSource), term) {
+			t.Fatalf("Go predicate lacks %q:\n%s", term, goSource)
+		}
+	}
+	bad := p
+	bad.All = []PredicateClause{{Column: "state", Field: "State", Vocabulary: e.Name, In: []string{"unknown"}}}
+	if bad.validate("OpenMerge.yaml", map[string]EnumDef{e.Name: e}) == nil {
+		t.Fatal("predicate naming an undeclared value accepted")
 	}
 }
