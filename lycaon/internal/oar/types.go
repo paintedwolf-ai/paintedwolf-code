@@ -116,7 +116,10 @@ type Rule struct {
 	Disabled    bool
 	SpecVersion string // the document's spec_version ([OAR-DOC-3])
 	ID          string
-	Namespace   string // publisher scope; empty means the loading host's own
+	// Code is the declared code the rule raises: the policy row it is
+	// compiled from.
+	Code      policycode.Code
+	Namespace string // publisher scope; empty means the loading host's own
 	// RequiresFacts are the facts and functions the rule reads beyond the core
 	// tier ([OAR-DOC-22]).
 	RequiresFacts []string

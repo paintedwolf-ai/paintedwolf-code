@@ -85,7 +85,7 @@ func TestEvaluateBlockDormantUntilAnchorEnabled(t *testing.T) {
 	p.EnableAnchor(AnchorToolPreInvoke)
 	res, err = p.EvaluateBlock(context.Background(), AnchorToolPreInvoke, NewGuardContext())
 	testutil.FailErr(t, "eval enabled", err)
-	if res.Decision == nil || res.Decision.Code.String() != "ALWAYS" {
+	if res.Decision == nil || res.Decision.Rule != "ALWAYS" {
 		t.Fatalf("enabled anchor did not decide: %#v", res)
 	}
 }
@@ -103,7 +103,7 @@ func TestEvaluateBlockEmptyWhenFires(t *testing.T) {
 	p.EnableAnchor(AnchorToolPreInvoke)
 	res, err := p.EvaluateBlock(context.Background(), AnchorToolPreInvoke, NewGuardContext())
 	testutil.FailErr(t, "eval", err)
-	if res.Decision == nil || res.Decision.Effect != EffectWarn || res.Decision.Code.String() != "ALWAYS" {
+	if res.Decision == nil || res.Decision.Effect != EffectWarn || res.Decision.Rule != "ALWAYS" {
 		t.Fatalf("empty when must fire: %#v", res.Decision)
 	}
 }

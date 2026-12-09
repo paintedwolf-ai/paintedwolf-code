@@ -36,7 +36,7 @@ func TestNewGuardPipelineWiresLoaderDetectors(t *testing.T) {
 	p.EnableAnchor(AnchorToolPreInvoke)
 	res, err := p.EvaluateBlock(context.Background(), AnchorToolPreInvoke, NewGuardContext())
 	testutil.FailErr(t, "eval", err)
-	if res.Decision == nil || res.Decision.Code.String() != "LATER" {
+	if res.Decision == nil || res.Decision.Rule != "LATER" {
 		t.Fatalf("decision = %+v, want LATER after fail_open detector", res.Decision)
 	}
 }

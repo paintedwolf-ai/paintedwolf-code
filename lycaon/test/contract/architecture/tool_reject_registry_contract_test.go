@@ -31,8 +31,9 @@ func scanToolRejectEmission(t *testing.T) rejectinventory.Inventory {
 	inv, err := rejectinventory.Scan(filepath.Join(contractcheck.RepoRoot(t), "lycaon"), rejectinventory.Options{
 		Patterns: []string{"./internal/...", "./pkg/..."},
 		Decoded: map[string]rejectinventory.Enumerator{
-			// A refusal carries an OAR decision only when the decision blocks.
-			"github.com/lycaon/lycaon/internal/oarcore.Rule.ID": func() ([]string, error) {
+			// A rule's code is the policy row it is compiled from; a refusal
+			// carries an OAR decision only when the decision blocks.
+			"github.com/lycaon/lycaon/internal/oar.Rule.Code": func() ([]string, error) {
 				var ids []string
 				for _, rule := range toolfixture.StockOARRules(t).All() {
 					if rule.Effect == oar.EffectBlock {

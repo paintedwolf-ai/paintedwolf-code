@@ -109,7 +109,7 @@ func TestDetectorFactsAreRuleLocal(t *testing.T) {
 	pipeline.EnableAnchor(AnchorContentOutput)
 	res, err := pipeline.EvaluateBlock(t.Context(), AnchorContentOutput, NewGuardContext())
 	testutil.FailErr(t, "evaluate detector rules", err)
-	if res.Decision == nil || res.Decision.Code.String() != "A_FIRST" {
+	if res.Decision == nil || res.Decision.Rule != "A_FIRST" {
 		t.Fatalf("decision = %#v, want A_FIRST", res.Decision)
 	}
 	if len(res.Trace.Entries) != 2 || res.Trace.Entries[1].Outcome != TracePassed {

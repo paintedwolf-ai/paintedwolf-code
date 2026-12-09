@@ -69,6 +69,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	// 1 & 2. toolfeedback/block_plane.go:61,73 — nil and empty renderer paths.
 	preInvokeRule := &oar.Rule{
 		ID:          policycode.ApprovalRuleDenied.String(),
+		Code:        policycode.ApprovalRuleDenied,
 		Kind:        oar.KindPolicy,
 		Anchor:      oar.AnchorToolPreInvoke,
 		Effect:      oar.EffectBlock,
@@ -88,6 +89,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 
 	postTurnRule := &oar.Rule{
 		ID:          policycode.ApprovalRuleDenied.String(),
+		Code:        policycode.ApprovalRuleDenied,
 		Kind:        oar.KindPolicy,
 		Anchor:      oar.AnchorCoordinatorPostTurn,
 		Effect:      oar.EffectBlock,
@@ -137,7 +139,8 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 
 	// 4. session/workercompletion/report_acceptance.go:26 — worker report rejected.
 	workerRule := &oar.Rule{
-		ID:          "WORKER_TURN_NO_PROSE",
+		ID:          policycode.WorkerTurnNoProse.String(),
+		Code:        policycode.WorkerTurnNoProse,
 		Kind:        oar.KindPolicy,
 		Anchor:      oar.AnchorWorkerReportCheck,
 		Effect:      oar.EffectBlock,

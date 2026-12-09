@@ -16,8 +16,14 @@ func Lookup(id string) (policycode.Code, bool) {
 	id = strings.TrimSpace(id)
 	if all, err := hintregistry.EffectiveProperties(); err == nil {
 		if props, ok := all[id]; ok {
-			return codevalue.New(id, props.UIVisibility), true
+			return Row(hintregistry.Entry{Code: id, Properties: props}), true
 		}
 	}
 	return policycode.Resolve(id)
+}
+
+// Row returns the code a policy registry row declares, for a consumer that
+// compiles the row itself, such as a policy rule.
+func Row(entry hintregistry.Entry) policycode.Code {
+	return codevalue.New(entry.Code, entry.Properties.UIVisibility)
 }
