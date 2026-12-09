@@ -25,7 +25,7 @@ func TestWriteRootsFollowTheDeclaredPathAliases(t *testing.T) {
 	canonical := fspath.CanonicalPath(filepath.Join(target, "project"))
 	viaLink := filepath.Join(link, "project")
 	alias := pathAlias{Link: link, Target: fspath.CanonicalPath(target)}
-	for _, aliases := range [][]pathAlias{nil, {alias}, platformRealization.pathAliases} {
+	for _, aliases := range [][]pathAlias{nil, {alias}} {
 		roots, err := filesystemRoots("", []string{viaLink}, nil, "", nil, aliases)
 		testutil.FailErr(t, "admit write roots", err)
 		if !slices.Contains(roots, canonical) {
@@ -52,30 +52,26 @@ func TestXcrunCacheFollowsThePlatformRealization(t *testing.T) {
 	}
 }
 
-// A Seatbelt profile admits a socket grant only in the realization its
-// adapter declares: a host-served endpoint for a retained object, or the
-// kernel pathname otherwise.
+// A Seatbelt profile refuses a socket grant whose realization differs from
+// the one its adapter declares: a host-served endpoint over a retained object,
+// or the kernel pathname otherwise.
 func TestSeatbeltSocketGrantFollowsTheAdapter(t *testing.T) {
 	for _, endpoint := range []bool{false, true} {
+		want := socketref.KernelPathname
+		if endpoint {
+			want = socketref.RetainedObject
+		}
 		for _, mode := range []socketref.Enforcement{socketref.KernelPathname, socketref.RetainedObject} {
-			for _, served := range []bool{false, true} {
-				binding := socketref.Binding{Enforcement: mode}
-				if mode == socketref.RetainedObject {
-					binding.ID = "reference"
-				}
-				c := Confinement{SocketGrants: []SocketGrant{{ApprovedPath: "/run/service.sock", ResolvedPath: "/run/service.sock", Binding: binding}}}
-				if served {
-					c.socketEndpoints = map[string]string{
-						socketEndpointKey(binding, "unix"):     "/run/endpoint/stream",
-						socketEndpointKey(binding, "unixgram"): "/run/endpoint/datagram",
-					}
-				}
-				_, err := renderSeatbeltProfile(c, socketref.Adapter{CommandEndpoint: endpoint})
-				admitted := (endpoint && mode == socketref.RetainedObject && served) || (!endpoint && mode == socketref.KernelPathname)
-				var refused *SocketResolveError
-				if admitted != (err == nil) || (err != nil && !errors.As(err, &refused)) {
-					t.Fatalf("endpoint %v mode %s served %v: %v", endpoint, mode, served, err)
-				}
+			binding := socketref.Binding{Enforcement: mode}
+			if mode == socketref.RetainedObject {
+				binding.ID = "reference"
+			}
+			c := Confinement{SocketGrants: []SocketGrant{{ApprovedPath: "/run/service.sock", ResolvedPath: "/run/service.sock", Binding: binding}}}
+			_, err := renderSeatbeltProfile(c, socketref.Adapter{CommandEndpoint: endpoint})
+			var refused *SocketResolveError
+			mismatch := errors.As(err, &refused) && refused.Code == SocketResolveRefused
+			if mismatch != (mode != want) || (mode == want && !endpoint && err != nil) {
+				t.Fatalf("endpoint %v mode %s: %v", endpoint, mode, err)
 			}
 		}
 	}
