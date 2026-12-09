@@ -117,7 +117,7 @@ type ToolsDeps struct {
 	RecordSourceRunEvidence     func(ctx context.Context, sessionID string, sess *api.Session, toolName string, run tools.SourceRunCapture)
 	// PolicyCode resolves a code carried by identifier against the policy rows
 	// of the session's catalog, including pack and project rows.
-	PolicyCode                  func(ctx context.Context, sessionID, id string) (policycode.Code, bool)
+	PolicyCode func(ctx context.Context, sessionID, id string) (policycode.Code, bool)
 }
 
 type CloseoutDeps struct {

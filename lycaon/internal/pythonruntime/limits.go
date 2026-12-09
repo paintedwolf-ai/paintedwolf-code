@@ -1,8 +1,8 @@
 package pythonruntime
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"sync/atomic"
 )
 

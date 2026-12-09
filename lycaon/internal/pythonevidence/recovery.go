@@ -57,7 +57,7 @@ func ReachableSurfaceFromRequest(req toolreach.Request, readOnly bool, admittedP
 // RecoveryStopContext captures the initiating tool, stopped stage/child facts,
 // and prior effects needed to populate pack-owned OAR recovery facts.
 type RecoveryStopContext struct {
-	PolicyCode            policycode.Code          `json:"policy_code"`
+	PolicyCode            policycode.Code                 `json:"policy_code"`
 	InitiatingTool        string                          `json:"initiating_tool,omitempty"`
 	StageName             string                          `json:"stage_name,omitempty"`
 	ChildOperation        string                          `json:"child_operation,omitempty"`
@@ -109,7 +109,7 @@ type NativeReadCallForm struct {
 // InitiatingTool (`Invocation.Tool`) and stage/runtime facts are preserved
 // independently; no inline Go recovery prose is generated.
 type OARRecoveryFacts struct {
-	PolicyCode             policycode.Code          `json:"policy_code"`
+	PolicyCode             policycode.Code                 `json:"policy_code"`
 	InitiatingTool         string                          `json:"initiating_tool,omitempty"`
 	StageName              string                          `json:"stage_name,omitempty"`
 	ChildOperation         string                          `json:"child_operation,omitempty"`

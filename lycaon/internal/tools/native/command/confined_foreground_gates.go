@@ -1,9 +1,9 @@
 package command
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // appendBoundaryNotes records refusal guidance without changing authority.
