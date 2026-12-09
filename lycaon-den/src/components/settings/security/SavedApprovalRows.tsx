@@ -211,10 +211,10 @@ export function SavedApprovalReviewGrantRow(props: {
         <span class="den-saved-approvals-priority-meta">
           {`${row().scope} · ${metaDetail()}`}
         </span>
-        <Show when={row().secondary}>
+        <Show when={row().secondary} keyed>
           {(secondary) => (
             <code class="den-saved-approvals-priority-pattern">
-              <BreakablePathText text={secondary()} />
+              <BreakablePathText text={secondary} />
             </code>
           )}
         </Show>

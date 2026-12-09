@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import type { MessageContentPart, ViewContext } from "../../api/types.ts";
+import { clearWorkerWorkspacesForTests, recordWorkerWorkspaces } from "../../files/source/worker-workspaces.ts";
 import { resetSharedResizeObserverForTests } from "../../layout/shared-resize-observer.ts";
 import { NoticeReporterProvider } from "../../notices/notice-reporter.tsx";
 
@@ -21,7 +22,24 @@ const outsideView: ViewContext = {
   findings: [],
 };
 
-function show(props: { viewContext?: ViewContext; contentParts?: MessageContentPart[] }) {
+const workerView: ViewContext = {
+  editors: [],
+  diffs: [],
+  findings: [],
+  worker_files: [{
+    workspace_key: "ws-1", worker_name: "worker-a", root_id: "r1", path: "src/config.ts",
+    display_path: "src/config.ts", selection: { start_line: 4, end_line: 9, cursor: false },
+  }],
+};
+
+function recordWorker(state: "ready" | "cleared") {
+  recordWorkerWorkspaces("project-1", [{
+    workspace_key: "ws-1", binding_job_id: "job-1", worker_name: "worker-a", state, incarnation: "inc-1",
+    roots: [{ captured_root_id: "r1", label: "app", is_primary: true, display_prefix: "" }],
+  }]);
+}
+
+function show(props: { viewContext?: ViewContext; contentParts?: MessageContentPart[]; attribution?: "Coordinator" }) {
   const publish = vi.fn();
   render(() => (
     <NoticeReporterProvider reporter={{ reportError: vi.fn(), publish }}>
@@ -41,6 +59,7 @@ afterEach(() => {
   cleanup();
   resetSharedResizeObserverForTests();
   openSourceLocation.mockReset();
+  clearWorkerWorkspacesForTests();
 });
 
 describe("opening a place from a user message", () => {
@@ -73,5 +92,41 @@ describe("opening a place from a user message", () => {
     expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
       rootId: "a", path: "src/main.go", entryKind: "file", line: 2, endLine: 5,
     }));
+  });
+});
+
+describe("opening a worker's file from a user message", () => {
+  it("opens the worker copy in its current incarnation", () => {
+    recordWorker("ready");
+    show({ viewContext: workerView });
+    fireEvent.click(screen.getByTestId("message-view"));
+    expect(openSourceLocation).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: "project-1", rootId: "r1", path: "src/config.ts",
+      workspaceKey: "ws-1", workerLabel: "worker-a", expectedIncarnation: "inc-1",
+    }));
+  });
+
+  it("warns instead of opening when the worker workspace is no longer ready", () => {
+    recordWorker("cleared");
+    const publish = show({ viewContext: workerView });
+    fireEvent.click(screen.getByTestId("message-view"));
+    expect(openSourceLocation).not.toHaveBeenCalled();
+    expect(publish).toHaveBeenCalledWith(expect.objectContaining({
+      severity: "warning", title: "worker-a workspace unavailable", message: "Cleared to save space",
+    }));
+  });
+});
+
+describe("who wrote a user message", () => {
+  it("names the coordinator when it wrote the message", () => {
+    show({ attribution: "Coordinator" });
+    expect(screen.getByTestId("transcript-user-attribution").textContent).toBe("Coordinator");
+    expect(screen.getByTestId("transcript-article-user").getAttribute("aria-label")).toBe("Coordinator");
+  });
+
+  it("speaks for the reader when no one else wrote it", () => {
+    show({});
+    expect(screen.queryByTestId("transcript-user-attribution")).toBeNull();
+    expect(screen.getByTestId("transcript-article-user").getAttribute("aria-label")).toBe("You");
   });
 });
