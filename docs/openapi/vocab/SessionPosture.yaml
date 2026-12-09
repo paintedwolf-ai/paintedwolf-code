@@ -1,0 +1,9 @@
+name: SessionPosture
+description: Coordinator stage a session runs in; session-postures.yaml declares each posture's rules.
+go_const_prefix: SessionPosture
+go_file: session_posture.generated.go
+values:
+  - id: spec
+  - id: build
+  - id: orchestrate
+  - id: vet

@@ -243,11 +243,11 @@ func (v ReaderFactVocabulary) AllowsReference(ref string) bool {
 		}
 		switch fam.Over {
 		case "tools":
-			if fam.Prefix == "receipt_kind" {
-				if v.ReceiptTools[member] {
-					return true
-				}
-			} else if v.Tools[member] {
+			if v.Tools[member] {
+				return true
+			}
+		case "receipt_tools":
+			if v.ReceiptTools[member] {
 				return true
 			}
 		case "evidence_kinds":

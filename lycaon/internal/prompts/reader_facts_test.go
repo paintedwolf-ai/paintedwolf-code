@@ -54,11 +54,9 @@ func expectedReaderFactKeySet(t *testing.T, eff *extpacks.EffectiveCatalog) (top
 			sub := make(map[string]bool)
 			switch fam.Over {
 			case "tools":
-				if fam.Prefix == "receipt_kind" {
-					maps.Copy(sub, vocab.ReceiptTools)
-				} else {
-					maps.Copy(sub, vocab.Tools)
-				}
+				maps.Copy(sub, vocab.Tools)
+			case "receipt_tools":
+				maps.Copy(sub, vocab.ReceiptTools)
 			case "evidence_kinds":
 				maps.Copy(sub, vocab.EvidenceKinds)
 			case "command_programs":

@@ -11,7 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
+	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -94,7 +94,7 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 	}
 	r.BundledRules = bundledRules
 
-	if err := rules.ValidatePostureRules(deps.Postures, sessionposture.AllSessionPostures(), r.BundledRules); err != nil {
+	if err := rules.ValidatePostureRules(deps.Postures, api.AllSessionPostureValues(), r.BundledRules); err != nil {
 		return fmt.Errorf("posture rules: %w", err)
 	}
 

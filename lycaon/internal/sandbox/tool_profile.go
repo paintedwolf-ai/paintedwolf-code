@@ -25,6 +25,9 @@ type ToolProfile struct {
 	WaitConditions  []string
 	WatchConditions []string
 	CommandEffects  toolcontract.CommandEffects
+	// MergeReconcileWrites lets the profile write the paths an overlay
+	// promotion registered as conflicts for its session, outside WriteGlobs.
+	MergeReconcileWrites bool
 }
 
 // ToolDeferred reports whether toolName loads on demand. Exact entries win
@@ -118,6 +121,7 @@ type toolProfileFile struct {
 	WaitConditions  []string                          `yaml:"wait_conditions"`
 	WatchConditions []string                          `yaml:"watch_conditions"`
 	CommandEffects  []toolcontract.CommandEffectClass `yaml:"command_effects"`
+	MergeReconcileWrites bool                          `yaml:"merge_reconcile_writes"`
 }
 
 // ParseToolProfile parses profile YAML and resolves read_scope / write_scope via scopes.
@@ -183,6 +187,7 @@ func ParseToolProfile(data []byte, scopes PathScopeRegistry) (ToolProfile, error
 		WaitConditions:  append([]string(nil), raw.WaitConditions...),
 		WatchConditions: append([]string(nil), raw.WatchConditions...),
 		CommandEffects:  effects,
+		MergeReconcileWrites: raw.MergeReconcileWrites,
 	}, nil
 }
 

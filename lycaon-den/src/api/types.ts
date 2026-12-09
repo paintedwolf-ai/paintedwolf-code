@@ -8714,7 +8714,10 @@ export interface components {
             compaction_generation: number;
             oversized_chunks: number;
         };
-        /** @enum {string} */
+        /**
+         * @description Coordinator stage a session runs in; session-postures.yaml declares each posture's rules.
+         * @enum {string}
+         */
         SessionPosture: "spec" | "build" | "orchestrate" | "vet";
         /**
          * @description Capability ceiling for a root chat and its workers.

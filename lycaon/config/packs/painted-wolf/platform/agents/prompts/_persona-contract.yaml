@@ -33,6 +33,7 @@ archetypes:
 
   explore_readonly:
     shell: agents/_shell.md
+    survey_evidence_required: true
     required_partials:
       - partials/coordination-loop.md
       - partials/tool-turn-batch.md
