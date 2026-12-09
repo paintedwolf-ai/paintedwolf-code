@@ -207,6 +207,14 @@ components:
       description: |
         Worker workspace key (UUIDv5) for a worker's own copy of the project in the
         request's session family. Strict resolution with no project fallback.
+    SourceReadOnlyWorkspaceKeyQuery:
+      name: workspace_key
+      in: query
+      required: false
+      schema:
+        type: string
+        format: uuid
+      description: Worker workspace selector; always refused with 403 source_read_only.
     SourceExpectedIncarnationQuery:
       name: expected_incarnation
       in: query
