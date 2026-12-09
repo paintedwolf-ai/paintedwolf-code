@@ -12,11 +12,22 @@ pub(crate) enum Layers {
     OutOfProcess,
 }
 
+fn centre(rect: &PageRect) -> (f64, f64) {
+    (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+}
+
+/// Centres only: a page box measured around a rotating element grows and
+/// shrinks with the turn, but a rotation about the centre leaves it in place.
 fn at(frame: &PageRect, rect: &PageRect) -> bool {
-    (frame.x - rect.x).abs() <= RECT_TOLERANCE_PX
-        && (frame.y - rect.y).abs() <= RECT_TOLERANCE_PX
-        && (frame.width - rect.width).abs() <= RECT_TOLERANCE_PX
-        && (frame.height - rect.height).abs() <= RECT_TOLERANCE_PX
+    let (fx, fy) = centre(frame);
+    let (rx, ry) = centre(rect);
+    (fx - rx).abs() <= RECT_TOLERANCE_PX && (fy - ry).abs() <= RECT_TOLERANCE_PX
+}
+
+fn centre_distance(frame: &PageRect, rect: &PageRect) -> f64 {
+    let (fx, fy) = centre(frame);
+    let (rx, ry) = centre(rect);
+    (fx - rx).hypot(fy - ry)
 }
 
 fn moved(before: f64, after: f64) -> bool {
@@ -33,7 +44,11 @@ pub(crate) fn judge(layers: &Layers, rect: &PageRect, previous: Option<f64>) -> 
         .filter(|layer| at(&layer.frame, rect))
         .find_map(|layer| layer.rotation_degrees)
     else {
-        return SpinnerRotation::Missing;
+        let nearest = layers
+            .iter()
+            .map(|layer| layer.frame)
+            .min_by(|a, b| centre_distance(a, rect).total_cmp(&centre_distance(b, rect)));
+        return SpinnerRotation::Missing { nearest };
     };
     match previous {
         None => SpinnerRotation::First { degrees },

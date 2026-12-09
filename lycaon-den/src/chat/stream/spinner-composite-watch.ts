@@ -21,7 +21,8 @@ export type SpinnerRotation =
   | { kind: "advanced"; degrees: number }
   | { kind: "first"; degrees: number }
   | { kind: "frozen"; degrees: number }
-  | { kind: "missing" }
+  /** `nearest` is the animated layer whose centre is closest to the box's. */
+  | { kind: "missing"; nearest: PageRect | null }
   | { kind: "outOfProcess" }
   | { kind: "unsupported" };
 
@@ -119,11 +120,15 @@ function mountedChrome(el: HTMLElement): string | undefined {
   return parts.join(",") || undefined;
 }
 
+const boxText = (rect: PageRect) =>
+  `${Math.round(rect.x)},${Math.round(rect.y)} ${Math.round(rect.width)}x${Math.round(rect.height)}`;
+
 function lostDetail(el: HTMLElement, rect: PageRect, rotation: SpinnerRotation, state: SpinnerWatchState) {
   return {
     lost_samples: state.lostRun,
     rotation: rotation.kind,
-    rect: `${Math.round(rect.x)},${Math.round(rect.y)} ${Math.round(rect.width)}x${Math.round(rect.height)}`,
+    rect: boxText(rect),
+    nearest_layer: rotation.kind === "missing" && rotation.nearest ? boxText(rotation.nearest) : undefined,
     visibility: document.visibilityState,
     focused: document.hasFocus(),
     chrome: mountedChrome(el),

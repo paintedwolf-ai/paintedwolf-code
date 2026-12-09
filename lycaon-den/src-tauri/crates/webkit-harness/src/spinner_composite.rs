@@ -110,7 +110,7 @@ fn kind(rotation: &SpinnerRotation) -> &'static str {
         SpinnerRotation::Advanced { .. } => "advanced",
         SpinnerRotation::First { .. } => "first",
         SpinnerRotation::Frozen { .. } => "frozen",
-        SpinnerRotation::Missing => "missing",
+        SpinnerRotation::Missing { .. } => "missing",
         SpinnerRotation::OutOfProcess => "outOfProcess",
         SpinnerRotation::Unsupported => "unsupported",
     }

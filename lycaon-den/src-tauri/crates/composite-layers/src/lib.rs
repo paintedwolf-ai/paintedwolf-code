@@ -1,6 +1,7 @@
 //! The single reader and judge of the rotations WebKit composites in a web
 //! view's Core Animation layers. Callers name a box in page coordinates and the
-//! angle they saw before; the reader says whether a layer there still turns.
+//! angle they saw before; the reader says whether a layer centred on that box
+//! still turns.
 
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +13,7 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::rotation_at;
 
-/// Edge tolerance, in CSS pixels, for a layer to sit at a page box.
+/// Tolerance, in CSS pixels, on each axis for a layer to be centred on a page box.
 pub const RECT_TOLERANCE_PX: f64 = 1.0;
 /// Smallest change, in degrees, that counts as the rotation having moved.
 pub const ANGLE_TOLERANCE_DEG: f64 = 1.0;
@@ -25,8 +26,10 @@ pub struct PageRect {
     pub height: f64,
 }
 
-/// The composited rotation at a page box, against the angle seen before.
-/// Angles are degrees within (-180, 180].
+/// The composited rotation centred on a page box, against the angle seen before.
+/// A layer is at the box when its centre is within `RECT_TOLERANCE_PX` of the
+/// box's centre on each axis; sizes are not compared, so a box measured around
+/// the rotating element matches at any angle. Angles are degrees within (-180, 180].
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SpinnerRotation {
@@ -36,8 +39,9 @@ pub enum SpinnerRotation {
     First { degrees: f64 },
     /// A layer at the box presents the previous angle.
     Frozen { degrees: f64 },
-    /// No layer at the box carries a presented animation.
-    Missing,
+    /// No layer at the box carries a presented animation. `nearest` is the
+    /// animated layer whose centre is closest to the box's, for diagnosis.
+    Missing { nearest: Option<PageRect> },
     /// WebKit composites in its web content process and shows the result through
     /// a layer host, so the animated layers are not in this process.
     OutOfProcess,

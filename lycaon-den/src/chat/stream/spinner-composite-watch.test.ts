@@ -49,7 +49,7 @@ const turning = (kind: "first" | "advanced" | "frozen", degrees: number): Spinne
 const read = (rotation: SpinnerRotation): SpinnerSample => ({ cssRunning: true, visible: true, rotation });
 const IDLE: SpinnerSample = { cssRunning: false, visible: true, rotation: null };
 const HIDDEN: SpinnerSample = { cssRunning: true, visible: false, rotation: null };
-const MISSING = read({ kind: "missing" });
+const MISSING = read({ kind: "missing", nearest: null });
 
 /** Verdict sequences the shell could return, and the stalls they hold. */
 function generate(seed: number): { samples: SpinnerSample[]; stalls: number; firstStallAt: number | null } {
@@ -181,7 +181,7 @@ describe("registered composer spinner", () => {
     },
     read: (rect: PageRect, previous: number | null) => {
       reads.push({ rect, previous });
-      return Promise.resolve(answers.shift() ?? { kind: "missing" as const });
+      return Promise.resolve(answers.shift() ?? { kind: "missing" as const, nearest: null });
     },
   };
 
@@ -239,7 +239,7 @@ describe("registered composer spinner", () => {
       recent: "composer-resize@-40",
     })]);
 
-    answers = Array<SpinnerRotation>(SPINNER_LOST_SAMPLES).fill({ kind: "missing" });
+    answers = Array<SpinnerRotation>(SPINNER_LOST_SAMPLES).fill({ kind: "missing", nearest: null });
     ticks?.();
     unregister();
     await sampleTicks(SPINNER_LOST_SAMPLES);
