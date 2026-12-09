@@ -49,6 +49,7 @@ func TestCatalogRejectsAmbiguousPlacement(t *testing.T) {
 	configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: `
 test:
   mode_ref: test
+  exit: none
   floor: [request_tools, scan_list]
   loadable: [scan_list, scan_query]
 no_folder_allowlist:
@@ -64,6 +65,7 @@ func TestCatalogRejectsUnreachableLoadableTools(t *testing.T) {
 	configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: `
 test:
   mode_ref: test
+  exit: none
   floor: [recall]
   loadable: [scan_list]
 no_folder_allowlist:
@@ -79,6 +81,7 @@ func TestCatalogRejectsLoadableRootlessFloor(t *testing.T) {
 	configtest.Only(t, map[config.Rel]string{config.CoordinatorSurface: `
 test:
   mode_ref: test
+  exit: none
   floor: [recall]
 no_folder_allowlist:
   floor: [recall, request_tools]

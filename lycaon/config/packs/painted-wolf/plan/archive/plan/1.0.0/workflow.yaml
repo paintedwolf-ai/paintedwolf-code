@@ -89,7 +89,6 @@ phases:
     next: approve
   - id: execute
     activity_label: Building the changes
-    role: build
     invoke_workflow:
       workflow_id: implement
       version: "1.0.0"

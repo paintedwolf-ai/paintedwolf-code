@@ -1,0 +1,11 @@
+id: parallel_stages_complete
+kind: topology-gate
+purpose: |
+  Every topology stage in the phase's parallel group must finish and record merged output before the workflow advances.
+missing_signals:
+  - id: pending
+    when: "true"
+    detail: "Parallel topology stages have not all completed yet."
+    fix: "Wait for the parallel topology legs to finish — the host marks each stage complete automatically."
+satisfy:
+  - "Topology orchestrator completes every bound stage and records topology_outputs."
