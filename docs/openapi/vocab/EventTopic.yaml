@@ -2,10 +2,13 @@
 name: EventTopic
 go_const_prefix: EventTopic
 json_schema: docs/schemas/events/event-topic.generated.json
+groups:
+  prompt_affecting: A publication on this topic can change a session's next prompt, so it invalidates prepared context.
 values:
   - id: session
     payload: session/events.yaml#/components/schemas/SessionEvent
   - id: message
+    groups: [prompt_affecting]
     payload: events.yaml#/components/schemas/MessageEvent
   - id: worker
     payload: events.yaml#/components/schemas/WorkerEvent
@@ -38,12 +41,16 @@ values:
   - id: scan
     payload: scan/execution.yaml#/components/schemas/CodeScanEvent
   - id: providers
+    groups: [prompt_affecting]
     payload: events.yaml#/components/schemas/ProviderEvent
   - id: model_policy
+    groups: [prompt_affecting]
     payload: events.yaml#/components/schemas/ModelPolicyEvent
   - id: settings
+    groups: [prompt_affecting]
     payload: events.yaml#/components/schemas/SettingsEvent
   - id: workflow
+    groups: [prompt_affecting]
     payload: workflow.yaml#/components/schemas/WorkflowEvent
   - id: grounding
     payload: settings/verification.yaml#/components/schemas/GroundingEvent
@@ -76,6 +83,7 @@ values:
       Device-scoped, like attention: `lycaon open` names a project the window
       may not currently be showing, so it cannot be filtered to one project.
   - id: source_changed
+    groups: [prompt_affecting]
     payload: events.yaml#/components/schemas/SourceChangesEvent
     comment: Project-scoped file changes. Session ids only attribute producers.
   - id: source_operation
