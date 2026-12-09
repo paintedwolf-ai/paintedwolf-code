@@ -28,6 +28,15 @@ func (p LocalPort) Valid() bool {
 	return p.Port >= 1 && p.Port <= 65535
 }
 
+// Number returns the single port this selector names, or false for any
+// port or an out-of-range value.
+func (p LocalPort) Number() (uint16, bool) {
+	if p.AnyPort || p.Port < 1 || p.Port > 65535 {
+		return 0, false
+	}
+	return uint16(p.Port), true
+}
+
 // Clone returns a heap copy of the pointer, or nil when p is nil.
 func (p *LocalPort) Clone() *LocalPort {
 	if p == nil {

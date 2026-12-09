@@ -100,11 +100,8 @@ func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID s
 		return nil, fmt.Errorf("no affirmative option in plan %s", plan.ID)
 	}
 	for _, delta := range chosen.Authority {
-		switch delta.Kind {
-		case hitl.AuthorityGrant:
-			if m.gate != nil && delta.Grant != nil {
-				_, _ = m.gate.ApplyGrant(*delta.Grant)
-			}
+		if delta.Kind == hitl.AuthorityGrant && m.gate != nil && delta.Grant != nil {
+			_, _ = m.gate.ApplyGrant(*delta.Grant)
 		}
 	}
 	_ = req
@@ -610,7 +607,6 @@ func stubNativeOwners(af *askComposedFixture) *reachedNatives {
 			return owners, err
 		}
 		for name, op := range owners.Natives {
-			op := op
 			prepare := op.Prepare
 			if prepare == nil {
 				continue

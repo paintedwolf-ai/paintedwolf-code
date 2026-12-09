@@ -394,37 +394,7 @@ func TestLocalPortGrantMigrationRandomizedI7Property(t *testing.T) {
 		testutil.FailErr(t, "apply LocalPortGrant", migrations.LocalPortGrant().Apply(t.Context(), tx))
 		testutil.FailErr(t, "commit trial migration tx", tx.Commit())
 
-		type mergeKey struct {
-			chatID, cpID string
-			anyPort      bool
-			port         int
-		}
-		seenMerge := map[mergeKey]bool{}
-		rewritten := map[string][]hitl.LocalPort{}
-
-		qRows, err := db.Query(`SELECT chat_session_id, id, checkpoint_id, delta_json FROM chat_grants`)
-		testutil.FailErr(t, "query trial rewritten rows", err)
-		for qRows.Next() {
-			var chatID, id, cpID, deltaJSON string
-			testutil.FailErr(t, "scan trial row", qRows.Scan(&chatID, &id, &cpID, &deltaJSON))
-			var delta hitl.ApprovalAuthorityDelta
-			testutil.FailErr(t, "unmarshal trial delta", json.Unmarshal([]byte(deltaJSON), &delta))
-			if string(delta.Kind) != "generic_grant" || delta.Grant == nil || delta.Grant.Predicate.LocalPort == nil {
-				t.Fatalf("trial %d: unexpected rewritten row %s: %s", trial, id, deltaJSON)
-			}
-			lp := *delta.Grant.Predicate.LocalPort
-			if !lp.Valid() || delta.Grant.Predicate.Category != hitl.ApprovalGrantCategoryLocalPort {
-				t.Fatalf("trial %d: invalid rewritten local_port %+v (category=%q)", trial, lp, delta.Grant.Predicate.Category)
-			}
-			mk := mergeKey{chatID: chatID, cpID: cpID, anyPort: lp.AnyPort, port: lp.Port}
-			if seenMerge[mk] {
-				t.Fatalf("trial %d: duplicate rewritten row for %+v (listen+connect did not merge)", trial, mk)
-			}
-			seenMerge[mk] = true
-			rewritten[chatID] = append(rewritten[chatID], lp)
-		}
-		testutil.FailErr(t, "iterate trial rows", qRows.Err())
-		_ = qRows.Close()
+		rewritten := readRewrittenLocalPorts(t, db, trial)
 		_ = db.Close()
 
 		for _, chatID := range chats {
@@ -497,4 +467,41 @@ func TestLocalPortGrantMigrationRandomizedI7Property(t *testing.T) {
 			_ = tx.Rollback()
 		})
 	}
+}
+
+// readRewrittenLocalPorts returns the trial's rewritten local_port grants by
+// chat, refusing duplicates that should have merged.
+func readRewrittenLocalPorts(t *testing.T, db *sql.DB, trial int) map[string][]hitl.LocalPort {
+	t.Helper()
+	type mergeKey struct {
+		chatID, cpID string
+		anyPort      bool
+		port         int
+	}
+	seenMerge := map[mergeKey]bool{}
+	rewritten := map[string][]hitl.LocalPort{}
+	qRows, err := db.Query(`SELECT chat_session_id, id, checkpoint_id, delta_json FROM chat_grants`)
+	testutil.FailErr(t, "query trial rewritten rows", err)
+	defer qRows.Close()
+	for qRows.Next() {
+		var chatID, id, cpID, deltaJSON string
+		testutil.FailErr(t, "scan trial row", qRows.Scan(&chatID, &id, &cpID, &deltaJSON))
+		var delta hitl.ApprovalAuthorityDelta
+		testutil.FailErr(t, "unmarshal trial delta", json.Unmarshal([]byte(deltaJSON), &delta))
+		if string(delta.Kind) != "generic_grant" || delta.Grant == nil || delta.Grant.Predicate.LocalPort == nil {
+			t.Fatalf("trial %d: unexpected rewritten row %s: %s", trial, id, deltaJSON)
+		}
+		lp := *delta.Grant.Predicate.LocalPort
+		if !lp.Valid() || delta.Grant.Predicate.Category != hitl.ApprovalGrantCategoryLocalPort {
+			t.Fatalf("trial %d: invalid rewritten local_port %+v (category=%q)", trial, lp, delta.Grant.Predicate.Category)
+		}
+		mk := mergeKey{chatID: chatID, cpID: cpID, anyPort: lp.AnyPort, port: lp.Port}
+		if seenMerge[mk] {
+			t.Fatalf("trial %d: duplicate rewritten row for %+v (listen+connect did not merge)", trial, mk)
+		}
+		seenMerge[mk] = true
+		rewritten[chatID] = append(rewritten[chatID], lp)
+	}
+	testutil.FailErr(t, "iterate trial rows", qRows.Err())
+	return rewritten
 }

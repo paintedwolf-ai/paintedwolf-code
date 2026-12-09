@@ -176,11 +176,8 @@ func (m *recordingCheckpointMgr) pickOption(plan *hitl.ApprovalPlan) (hitl.Appro
 func (m *recordingCheckpointMgr) installAuthority(_ hitl.CheckpointRequest, _ *hitl.ApprovalPlan, option hitl.ApprovalOption) {
 	for _, delta := range option.Authority {
 		m.installedDelt = append(m.installedDelt, delta.Kind)
-		switch delta.Kind {
-		case hitl.AuthorityGrant:
-			if m.gate != nil && delta.Grant != nil {
-				_, _ = m.gate.ApplyGrant(*delta.Grant)
-			}
+		if delta.Kind == hitl.AuthorityGrant && m.gate != nil && delta.Grant != nil {
+			_, _ = m.gate.ApplyGrant(*delta.Grant)
 		}
 	}
 }
@@ -199,14 +196,6 @@ func (m *recordingCheckpointMgr) cardCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return len(m.plans)
-}
-
-func (m *recordingCheckpointMgr) reset() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.requests = nil
-	m.plans = nil
-	m.installedDelt = nil
 }
 
 type ua06Harness struct {
@@ -401,6 +390,8 @@ func (h *ua06Harness) toolContext(callID string) tools.ToolContext {
 // (grant installation and zero in-run cards on pre-approved hops), decline
 // (refused once with zero grants installed), and outright policy refusal
 // (zero cards raised).
+//
+//nolint:funlen // One randomized property over every card a call can raise.
 func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 	seed := int64(20261207)
 	if raw := strings.TrimSpace(os.Getenv("I5_SEED")); raw != "" {
@@ -674,7 +665,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 				ProjectDir: h.root, ToolCallID: "call_redirect", Image: "http_request",
 				ToolName: "http_request", ActionID: "act_redirect",
 			})
-			defer confine.ForgetEgressAction("sess-ua06", "act_redirect")
+			t.Cleanup(func() { confine.ForgetEgressAction("sess-ua06", "act_redirect") })
 			egressgate.ApproveRecipient(rCtx, "https://www.gutenberg.org")
 			beforeRedirect := h.mgr.cardCount()
 			testutil.FailErr(t, "redirect hop", egressgate.AwaitHTTPHop(rCtx, redirectURL, "GET", ""))

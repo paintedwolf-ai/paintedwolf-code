@@ -52,6 +52,8 @@ func TestNativeChildOncePermitNeverCoversSiblingOrStructuredCall(t *testing.T) {
 // verifying that a once grant (direct_ip, socket, control_plane) is consumed
 // by exactly one action whose identifiers match; a second use, any mutated
 // identifier or digest, or use after ReleaseRun / ForgetSession is refused.
+//
+//nolint:funlen // One randomized property over single-use permit binding.
 func TestOnceGrantPermitBindingProperty(t *testing.T) {
 	const trials = 50
 	seed := uint64(time.Now().UnixNano())

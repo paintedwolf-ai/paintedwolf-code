@@ -130,7 +130,7 @@ func Build(ctx context.Context, database *db.Store, sessions *store.Repositories
 	b.Outbox.Start(ctx)
 
 	unbind := sourcefeed.Bind(outboxSourceFeed{outbox: b.Outbox, lookup: eventLookup})
-	unobserve := sourcecatalog.Process().Trees.ObserveCoverage(sourceIndexCoverageObserver(b.Hub))
+	unobserve := sourcecatalog.Process().Trees.ObserveCoverage(sourceIndexCoverageObserver(ctx, b.Hub))
 	resources.Track("source-feeds", 80, func(context.Context) error { unbind(); unobserve(); return nil })
 	return b, nil
 }

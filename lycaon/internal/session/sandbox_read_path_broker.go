@@ -28,25 +28,9 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 	if b == nil || b.Checkpoints == nil || b.ReadRuntime == nil {
 		return out, nil
 	}
-	var pathSubject pathgrant.Subject
-	var subErr error
-	switch {
-	case in.Subject != nil:
-		pathSubject = *in.Subject
-	case in.AfterRefusal:
-		pathSubject, subErr = pathgrant.BoundaryRefusalSubject(in.ProposedReadPath, pathgrant.AccessRead, false)
-	default:
-		pathSubject, subErr = pathgrant.CapabilityRequestSubject(in.ProposedReadPath, pathgrant.AccessRead)
-	}
-	if pathgrant.IsPathTooLong(subErr) {
-		return command.SandboxReadPathResult{
-			Denied:           true,
-			DenialCause:      isolation.PathDenialPathTooLong,
-			ProposedReadPath: in.ProposedReadPath,
-		}, nil
-	}
-	if subErr != nil {
-		return out, nil
+	pathSubject, unusable, ok := readPathAskSubject(in)
+	if !ok {
+		return unusable, nil
 	}
 	proposed := pathSubject.Path
 	if confine.ControlPlanePathDenied(proposed, false, in.SessionScratchRoot, in.SessionOutputRoot) {
@@ -158,6 +142,33 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
 	return b.raiseReadPathCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision)
+}
+
+// readPathAskSubject builds the reviewed subject. ok is false when the
+// request names no usable path; the result then refuses a path past the
+// length limit and otherwise leaves the request unauthorized.
+func readPathAskSubject(in command.SandboxReadPathAsk) (pathgrant.Subject, command.SandboxReadPathResult, bool) {
+	if in.Subject != nil {
+		return *in.Subject, command.SandboxReadPathResult{}, true
+	}
+	var subject pathgrant.Subject
+	var err error
+	if in.AfterRefusal {
+		subject, err = pathgrant.BoundaryRefusalSubject(in.ProposedReadPath, pathgrant.AccessRead, false)
+	} else {
+		subject, err = pathgrant.CapabilityRequestSubject(in.ProposedReadPath, pathgrant.AccessRead)
+	}
+	switch {
+	case pathgrant.IsPathTooLong(err):
+		return pathgrant.Subject{}, command.SandboxReadPathResult{
+			Denied:           true,
+			DenialCause:      isolation.PathDenialPathTooLong,
+			ProposedReadPath: in.ProposedReadPath,
+		}, false
+	case err != nil:
+		return pathgrant.Subject{}, command.SandboxReadPathResult{}, false
+	}
+	return subject, command.SandboxReadPathResult{}, true
 }
 
 func (b *WriteRootCheckpointBroker) readPathNeedsApproval(path string, deniedPaths []string) bool {

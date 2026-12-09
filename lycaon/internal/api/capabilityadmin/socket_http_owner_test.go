@@ -117,6 +117,7 @@ func TestUnixSocketNativeOwnerRetainsRecipientAcrossApprovalAndReplacement(t *te
 	}
 }
 
+//nolint:funlen // One socket recipient followed through its whole lifetime.
 func testUnixSocketRecipientLifetime(t *testing.T, tokens bool) {
 	root, err := os.MkdirTemp("/tmp", "sh-") //nolint:usetesting // Kernel socket addresses are bounded.
 	testutil.FailErr(t, "socket owner fixture", err)

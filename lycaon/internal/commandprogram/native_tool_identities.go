@@ -63,9 +63,6 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 	if commandLine == "" {
 		return NativeResolutionResult{}, nil
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	idx, err := catalogFormTools()
 	if err != nil {
 		return NativeResolutionResult{}, err

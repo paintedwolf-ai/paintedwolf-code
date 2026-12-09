@@ -24,7 +24,10 @@ func uncoveredServicePorts(ports []uint16, authority []ApprovalAuthorityDelta, c
 		if delta.Grant.Predicate.LocalPort.AnyPort {
 			return nil
 		}
-		port := uint16(delta.Grant.Predicate.LocalPort.Port)
+		port, ok := delta.Grant.Predicate.LocalPort.Number()
+		if !ok {
+			continue
+		}
 		missing = slices.DeleteFunc(missing, func(p uint16) bool { return p == port })
 	}
 	return missing

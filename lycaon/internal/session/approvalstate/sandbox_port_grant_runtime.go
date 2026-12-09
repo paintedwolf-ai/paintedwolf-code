@@ -143,7 +143,10 @@ func (r *SandboxPortGrantRuntime) SessionPortsForProject(rootSessionID, projectI
 		if lp.AnyPort {
 			return true, nil
 		}
-		p := uint16(lp.Port)
+		p, ok := lp.Number()
+		if !ok {
+			continue
+		}
 		if _, dup := seen[p]; !dup {
 			seen[p] = struct{}{}
 			collected = append(collected, p)

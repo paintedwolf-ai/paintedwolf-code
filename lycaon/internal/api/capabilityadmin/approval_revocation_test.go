@@ -155,6 +155,8 @@ func assertHostEgressEnforcement(t *testing.T, egressCmd confine.EgressCommand, 
 // TestRevokeApprovalRemovesEveryProjection verifies I8 for every capability kind:
 // one approval installs one grant, listed once, and revocation removes authority
 // at its enforcement point (path, local_port, socket, direct_ip, host).
+//
+//nolint:funlen // One revocation checked across every projection it must clear.
 func TestRevokeApprovalRemovesEveryProjection(t *testing.T) {
 	for _, category := range []string{
 		hitl.ApprovalGrantCategoryPath,
