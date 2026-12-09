@@ -131,8 +131,9 @@ func discoveryCacheKey(providerID string, profile providerprofile.Profile, baseU
 	return fmt.Sprintf("%s\x00%s\x00%s\x00%x", providerID, profile.Discovery, baseURL, credentialDigest)
 }
 
-// lastingDiscovery: the host runtime's listing changes only when an install or
-// selection invalidates it, so it does not expire.
+// lastingDiscovery: the host runtime's listing, or its failure, changes only
+// when an install, selection, load or repair invalidates it, so it does not
+// expire.
 func lastingDiscovery(key string) bool {
 	fields := strings.SplitN(key, "\x00", 3)
 	return len(fields) > 1 && providerprofile.DiscoveryStrategy(fields[1]) == providerprofile.DiscoveryNativeGeneration

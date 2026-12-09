@@ -135,8 +135,7 @@ func TestDiscoveryCacheReturnsCachedFailure(t *testing.T) {
 	}
 }
 
-// A lasting listing stays fresh until invalidated; a failed lasting fetch
-// expires like any other.
+// A lasting listing, or its failure, stays until invalidated.
 func TestLastingListingsChangeOnlyByInvalidation(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	c := NewCache(func() time.Time { return now }, func(key string) bool { return key == "host" })
@@ -154,9 +153,9 @@ func TestLastingListingsChangeOnlyByInvalidation(t *testing.T) {
 	if _, present, _, _ := c.Snapshot("host"); present {
 		t.Fatal("invalidation kept a lasting listing")
 	}
-	c.Put("host", nil, errors.New("selection changed"))
+	c.Put("host", nil, errors.New("runtime unavailable"))
 	now = now.Add(2 * CacheTTL)
-	if _, _, fresh, _ := c.Snapshot("host"); fresh {
-		t.Fatal("a failed lasting fetch never expired")
+	if _, _, fresh, err := c.Snapshot("host"); !fresh || err == nil {
+		t.Fatal("a failed lasting fetch was retried with time")
 	}
 }

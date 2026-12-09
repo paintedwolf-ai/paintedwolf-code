@@ -25,8 +25,8 @@ var (
 // Cache shares refresh work and retains the last usable model catalog.
 type Cache struct {
 	now func() time.Time
-	// lasting keys name listings that change only by an event that
-	// invalidates them, so a successful listing does not expire.
+	// lasting keys name listings, and listing failures, that change only by
+	// an event that invalidates them, so they do not expire.
 	lasting func(key string) bool
 	mu      sync.Mutex
 	entries map[string]discoveryCacheEntry
@@ -60,7 +60,7 @@ func NewCache(now func() time.Time, lasting func(key string) bool) *Cache {
 }
 
 func (c *Cache) freshLocked(key string, entry discoveryCacheEntry) bool {
-	return (entry.err == nil && c.lasting(key)) || c.now().Sub(entry.fetched) <= CacheTTL
+	return c.lasting(key) || c.now().Sub(entry.fetched) <= CacheTTL
 }
 
 // Snapshot retains the last usable catalog while a stale entry is refreshed.
