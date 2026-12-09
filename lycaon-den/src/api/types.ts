@@ -12136,6 +12136,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             group: string;
+            /** @description Rank of the group within its phase when naming a span of activities: 0 for setup and bookkeeping, 1 for the main work, 2 for codebase-wide passes. Headline ranking compares this, never the display group. */
+            headline_tier: number;
             /**
              * @description Typed activity phase. Folding and headline ranking compare this, never the display group.
              * @enum {string}
@@ -12543,7 +12545,11 @@ export interface components {
         };
         IndexWarmingMeta: {
             trigger: string;
-            tier?: string;
+            /**
+             * @description Which passes filled the cache: crawl probed known and linked hosts; crawl+seed also asked the summarizer for new publishers.
+             * @enum {string}
+             */
+            tier?: "crawl" | "crawl+seed";
             topic?: string;
             hosts?: string[];
             pages?: number;

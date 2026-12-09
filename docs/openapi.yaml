@@ -32007,6 +32007,7 @@ components:
       required:
         - id
         - group
+        - headline_tier
         - label
         - subject
         - outcome
@@ -32019,6 +32020,11 @@ components:
           format: uuid
         group:
           type: string
+        headline_tier:
+          type: integer
+          minimum: 0
+          maximum: 2
+          description: 'Rank of the group within its phase when naming a span of activities: 0 for setup and bookkeeping, 1 for the main work, 2 for codebase-wide passes. Headline ranking compares this, never the display group.'
         phase:
           type: string
           enum:
@@ -32965,6 +32971,10 @@ components:
           type: string
         tier:
           type: string
+          description: 'Which passes filled the cache: crawl probed known and linked hosts; crawl+seed also asked the summarizer for new publishers.'
+          enum:
+            - crawl
+            - crawl+seed
         topic:
           type: string
         hosts:

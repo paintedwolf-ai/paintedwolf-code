@@ -1696,6 +1696,8 @@ type CodeScanPage struct {
 type CommandActivity struct {
 	ID    string `json:"id"`
 	Group string `json:"group"`
+	// Rank of the group within its phase when naming a span of activities: 0 for setup and bookkeeping, 1 for the main work, 2 for codebase-wide passes. Headline ranking compares this, never the display group.
+	HeadlineTier int `json:"headline_tier"`
 	// Typed activity phase. Folding and headline ranking compare this, never the display group.
 	Phase   string `json:"phase,omitempty"`
 	Label   string `json:"label"`
@@ -4513,7 +4515,8 @@ type HostSecretRedactionMeta struct {
 
 // IndexWarmingMeta
 type IndexWarmingMeta struct {
-	Trigger    string   `json:"trigger"`
+	Trigger string `json:"trigger"`
+	// Which passes filled the cache: crawl probed known and linked hosts; crawl+seed also asked the summarizer for new publishers.
 	Tier       string   `json:"tier,omitempty"`
 	Topic      string   `json:"topic,omitempty"`
 	Hosts      []string `json:"hosts,omitempty"`
