@@ -1,6 +1,10 @@
 package contribution
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // actionKindSpec declares every per-kind property of one command action kind.
 // actionKindSpecs is the one definition: a kind is valid only when it has an
@@ -21,36 +25,36 @@ type actionKindSpec struct {
 }
 
 var actionKindSpecs = map[api.ContributionActionKind]actionKindSpec{
-	ActionEditorAction: {
+	api.ContributionActionEditorAction: {
 		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationSession,
 		DefaultResult: api.ContributionResultReceipt, Results: []api.ContributionResultTreatment{api.ContributionResultReceipt}, Icon: "edit", ConsumesInput: true,
 	},
-	ActionWorkflowStart: {
+	api.ContributionActionWorkflowStart: {
 		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationSession,
 		DefaultResult: api.ContributionResultReceipt, Results: []api.ContributionResultTreatment{api.ContributionResultReceipt}, Icon: "route",
 	},
-	ActionMCPTool: {
+	api.ContributionActionMCPTool: {
 		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationSession,
 		DefaultResult: api.ContributionResultOutput, Results: []api.ContributionResultTreatment{api.ContributionResultOutput, api.ContributionResultDiscard}, Icon: "tool",
 		ConsumesInput: true, ProducesOutput: true,
 	},
-	ActionComposerPrefill: {
+	api.ContributionActionComposerPrefill: {
 		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationProject,
 		DefaultResult: api.ContributionResultEffect, Results: []api.ContributionResultTreatment{api.ContributionResultEffect}, Icon: "edit",
 	},
-	ActionNavigate: {
+	api.ContributionActionNavigate: {
 		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationProject,
 		DefaultResult: api.ContributionResultEffect, Results: []api.ContributionResultTreatment{api.ContributionResultEffect}, Icon: "launcher",
 	},
-	ActionExternalLink: {
+	api.ContributionActionExternalLink: {
 		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationProject,
 		DefaultResult: api.ContributionResultEffect, Results: []api.ContributionResultTreatment{api.ContributionResultEffect}, Icon: "link",
 	},
-	ActionNativeUI: {
+	api.ContributionActionNativeUI: {
 		Policy: PolicyStockOnly, Executor: api.ContributionExecutorDen, Invocation: api.ContributionInvocationDen,
 		DefaultResult: api.ContributionResultEffect, Results: []api.ContributionResultTreatment{api.ContributionResultEffect}, Icon: "play",
 	},
-	ActionOperation: {
+	api.ContributionActionOperation: {
 		Policy: PolicyTrustedPack, Executor: api.ContributionExecutorHost, Invocation: api.ContributionInvocationSession,
 		DefaultResult: api.ContributionResultEffect, Icon: "play", ConsumesInput: true, ProducesOutput: true,
 	},

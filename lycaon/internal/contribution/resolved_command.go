@@ -1,6 +1,10 @@
 package contribution
 
-import "reflect"
+import (
+	"reflect"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // ResolvedCommand is the executor contract after operation resolution.
 type ResolvedCommand struct {
