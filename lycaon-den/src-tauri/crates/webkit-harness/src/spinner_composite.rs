@@ -194,6 +194,10 @@ pub fn run(url: &str, load: Option<Load>) -> i32 {
         }
         if index == CONDITIONS_SAMPLE {
             evidence.host_conditions = Some(host_conditions::read(&den.window));
+            if !processes.all_running() {
+                eprintln!("FAIL: a load process exited before the turn finished, so the load was not applied");
+                return 1;
+            }
         }
         if index == PARKED_SAMPLE {
             if let Some(load @ (Load::PageBusy | Load::Memory)) = load {
@@ -295,8 +299,9 @@ pub fn run(url: &str, load: Option<Load>) -> i32 {
             .ok()
             .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
     }
-    // A load run qualifies the verdicts alone; its load may slow the sampling.
-    let enough = evidence.checked >= evidence.required_checked;
+    // A load run qualifies its verdicts, not its sample count, since the load may
+    // slow sampling; it must still reach the park's conditions read.
+    let enough = evidence.checked >= evidence.required_checked && (load.is_none() || evidence.host_conditions.is_some());
     let passed = evidence.failures == 0 && enough && evidence.woke;
     println!("SPINNER_COMPOSITE_EVIDENCE:{}", serde_json::to_string(&evidence).expect("encode evidence"));
     if passed {

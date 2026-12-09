@@ -10,7 +10,7 @@ pub enum Load {
     PageBusy,
     /// One `yes` per logical CPU from before the turn to the end.
     Cpu,
-    /// `memory_pressure -S -l critical` while the turn is parked.
+    /// `memory_pressure -S -l critical`, through `sudo -n`, held while the turn is parked.
     Memory,
 }
 
@@ -34,7 +34,7 @@ impl Load {
 }
 
 
-/// Load processes this run started, killed by PID when it ends.
+/// Load processes this run started, stopped by PID when it ends.
 pub(crate) struct LoadProcesses(pub(crate) Vec<std::process::Child>);
 
 impl LoadProcesses {
@@ -47,12 +47,19 @@ impl LoadProcesses {
             .unwrap_or_else(|error| panic!("start {program}: {error}"));
         self.0.push(child);
     }
+
+    /// Whether every load process is still running, so the load was applied.
+    pub(crate) fn all_running(&mut self) -> bool {
+        self.0.iter_mut().all(|child| matches!(child.try_wait(), Ok(None)))
+    }
 }
 
 impl Drop for LoadProcesses {
     fn drop(&mut self) {
         for child in &mut self.0 {
-            let _ = child.kill();
+            // SIGTERM, which sudo relays to the process it runs; SIGKILL would orphan it.
+            // SAFETY: the PID is this run's own child, not yet reaped.
+            unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
             let _ = child.wait();
         }
     }
@@ -69,6 +76,8 @@ pub(crate) fn start_load(den: &Driver, load: Load, processes: &mut LoadProcesses
                 processes.spawn("yes", &[]);
             }
         }
-        Load::Memory => processes.spawn("memory_pressure", &["-S", "-l", "critical"]),
+        // Simulating pressure needs root; `sudo -n` fails at once rather than prompt.
+        // The simulation holds for the rest of the park, then resets itself.
+        Load::Memory => processes.spawn("sudo", &["-n", "memory_pressure", "-S", "-l", "critical", "-s", "75"]),
     }
 }
