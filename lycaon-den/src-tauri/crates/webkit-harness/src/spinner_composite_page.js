@@ -58,6 +58,8 @@ window.__spinnerComposite = {
       hidden,
       element: spinner.__spinnerCompositeId,
       rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+      // The box grows and shrinks with the turn; its centre moves only with layout.
+      centre: `${(r.x + r.width / 2).toFixed(2)},${(r.y + r.height / 2).toFixed(2)}`,
       running: spinner.getAnimations().some((a) => a.playState === "running"),
       visible: !hidden && r.width > 0 && r.height > 0,
       label: document.querySelector(".den-composer-activity-label")?.textContent ?? "",

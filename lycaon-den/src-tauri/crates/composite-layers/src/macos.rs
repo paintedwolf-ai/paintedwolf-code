@@ -1,5 +1,4 @@
 use objc2::rc::Retained;
-use objc2_core_foundation::CGPoint;
 use objc2_quartz_core::CALayer;
 use objc2_web_kit::WKWebView;
 
@@ -48,17 +47,15 @@ impl Walk<'_> {
         }
     }
 
-    /// The layer's own bounds in the root's space, from the top left. Converting
-    /// the center through the model layer keeps a rotation about it out of the box.
+    /// The layer's bounds centred on its anchor in the root's space, from the
+    /// top left. The anchor is the CSS transform origin, which a rotation leaves
+    /// in place; WebKit may pad the bounds unevenly, so their own centre is not.
     fn page_frame(&self, layer: &CALayer) -> PageRect {
         let bounds = layer.bounds();
-        let center = layer.convertPoint_toLayer(
-            CGPoint::new(
-                bounds.origin.x + bounds.size.width / 2.0,
-                bounds.origin.y + bounds.size.height / 2.0,
-            ),
-            Some(self.root),
-        );
+        let center = match layer.superlayer() {
+            Some(parent) => parent.convertPoint_toLayer(layer.position(), Some(self.root)),
+            None => layer.position(),
+        };
         let root = self.root.bounds();
         let x = center.x - root.origin.x;
         let y = if self.root.isGeometryFlipped() {

@@ -10,7 +10,7 @@
 //! needs a Mac with its console unlocked and fails at once on a hidden page.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use composite_layers::{rotation_at, PageRect, SpinnerRotation};
 use objc2::MainThreadMarker;
@@ -25,8 +25,11 @@ const WINDOW: NSSize = NSSize::new(1100.0, 720.0);
 const GROWN: NSSize = NSSize::new(1280.0, 820.0);
 /// Thirty seconds inline (the inline wait), then a park of the rest.
 const SLEEP_SECONDS: u32 = 75;
-/// Not a multiple of the spinner's 0.75 s turn, so each sample presents a new angle.
+/// The interval between layer reads; not a multiple of the spinner's 0.75 s
+/// turn, so each read presents a new angle.
 const SAMPLE: Duration = Duration::from_millis(250);
+/// Covers WebKit's layer tree commit after a layout.
+const COMMIT: Duration = Duration::from_millis(40);
 /// Samples once the turn has resumed after the command, so the spinner's exit is seen.
 const SETTLE_SAMPLES: usize = 40;
 /// WebKit composites no animation for a hidden page, so the run cannot qualify the reader.
@@ -44,6 +47,7 @@ struct Sample {
     rect: Option<PageRect>,
     running: Option<bool>,
     visible: Option<bool>,
+    centre: Option<String>,
     label: Option<String>,
 }
 
@@ -62,6 +66,8 @@ struct Failure {
 struct Evidence {
     samples: usize,
     checked: usize,
+    /// Samples whose spinner moved within the commit wait, so the layer tree may lag the page.
+    moving: usize,
     required_checked: usize,
     elements: u32,
     labels: BTreeMap<String, usize>,
@@ -149,12 +155,17 @@ pub fn run(url: &str) -> i32 {
     let mut evidence = Evidence { required_checked: REQUIRED_CHECKED, ..Evidence::default() };
     let mut previous: Option<(u32, f64)> = None;
     let mut settle = 0;
+    let started = Instant::now();
     for index in 0..MAX_SAMPLES {
-        den.spin(SAMPLE);
+        // An action leads its sample by a full interval, so WebKit commits the
+        // new layout to the layer tree before the sample reads both.
         if let Some(action) = action_at(index) {
             perform(&den, action);
             evidence.actions.push((index, action));
         }
+        // Samples keep a fixed cadence whatever each one costs.
+        let tick = started + SAMPLE * (index as u32 + 1) - COMMIT;
+        den.spin(tick.saturating_duration_since(Instant::now()));
         let raw = den.eval("window.__spinnerComposite.sample()").unwrap_or_default();
         let Ok(sample) = serde_json::from_str::<Sample>(&raw) else {
             eprintln!("FAIL: sample {index} unreadable: {raw}");
@@ -182,11 +193,22 @@ pub fn run(url: &str) -> i32 {
             }
             continue;
         }
-        evidence.checked += 1;
         let element = sample.element.expect("present spinner has an element");
         let rect = sample.rect.expect("present spinner has a rect");
+        // WebKit commits a layout to the layer tree a frame or two after the page
+        // measures it, so the layers are read only for a box that held still
+        // across that wait.
+        den.spin(COMMIT);
         let before = previous.filter(|(was, _)| *was == element).map(|(_, degrees)| degrees);
         let rotation = rotation_at(&den.web, rect, before);
+        let again = den.eval("window.__spinnerComposite.sample()").unwrap_or_default();
+        let still = serde_json::from_str::<Sample>(&again)
+            .is_ok_and(|after| after.element == sample.element && after.centre == sample.centre);
+        if !still {
+            evidence.moving += 1;
+            continue;
+        }
+        evidence.checked += 1;
         *evidence.rotations.entry(kind(&rotation)).or_default() += 1;
         let (passed, seen) = match rotation {
             SpinnerRotation::First { degrees } | SpinnerRotation::Advanced { degrees } => (true, Some(degrees)),
