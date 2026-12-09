@@ -19,6 +19,9 @@ type kindRootSpec struct {
 	ProviderScoped bool
 	// UpgradesOAR upgrades each unit to the current OAR draft on inventory.
 	UpgradesOAR bool
+	// ReaderTemplates: the root's Markdown units are prompt templates whose
+	// reader-fact references are checked against the declared vocabulary.
+	ReaderTemplates bool
 	// UnitID maps a path under the root to its public unit id, or "" for a
 	// file that is not a unit; parts are rel's slash-separated segments.
 	UnitID func(packID, rel string, parts []string) string
@@ -26,11 +29,11 @@ type kindRootSpec struct {
 
 var kindRoots = append([]kindRootSpec{
 	{Root: "policy", Scope: ScopeAdditive, UpgradesOAR: true, UnitID: policyUnitID},
-	{Root: "guidance", Scope: ScopeShared, UnitID: guidanceUnitID},
+	{Root: "guidance", Scope: ScopeShared, ReaderTemplates: true, UnitID: guidanceUnitID},
 	{Root: "workflows", Scope: ScopeShared, UnitID: workflowUnitID},
 	// Sealed copies serve existing runs; projects cannot replace them.
 	{Root: ArchiveKindRoot, Scope: ScopeDeviceOnly, UnitID: func(_, _ string, parts []string) string { return archiveUnitID(parts) }},
-	{Root: "agents", Scope: ScopeShared, UnitID: stemUnitID(".md", ".yaml")},
+	{Root: "agents", Scope: ScopeShared, ReaderTemplates: true, UnitID: stemUnitID(".md", ".yaml")},
 	{Root: "tools", Scope: ScopeDeviceOnly, UnitID: stemUnitID(".yaml", ".yml", ".md")},
 	{Root: "approvals", Scope: ScopeAdditive, UnitID: stemUnitID(".yaml", ".yml", ".md")},
 	{Root: "playbooks", Scope: ScopeAdditive, UnitID: stemUnitID(".yaml", ".yml", ".md")},
@@ -43,7 +46,7 @@ var kindRoots = append([]kindRootSpec{
 	{Root: CredentialSlotsKindRoot, Scope: ScopeDeviceOnly, ProviderScoped: true, UnitID: credentialSlotUnitID},
 	{Root: "host/user-notices", Scope: ScopeDeviceOnly, UnitID: stemUnitID(".yaml", ".yml")},
 	{Root: NextStepsKindRoot, Scope: ScopeAdditive, UnitID: stemUnitID(".yaml", ".yml")},
-	{Root: "shared", Scope: ScopeShared, UnitID: stemUnitID(".md", ".yaml")},
+	{Root: "shared", Scope: ScopeShared, ReaderTemplates: true, UnitID: stemUnitID(".md", ".yaml")},
 	{Root: "mcp_bindings", Scope: ScopeDeviceOnly, UnitID: mcpBindingUnitID},
 }, contributionRoots()...)
 
@@ -54,6 +57,24 @@ var kindRootByName = func() map[string]kindRootSpec {
 	}
 	return out
 }()
+
+// ReaderTemplateRoots returns the kind roots whose Markdown units are prompt
+// templates rendered with reader facts.
+func ReaderTemplateRoots() []string {
+	var out []string
+	for _, spec := range kindRoots {
+		if spec.ReaderTemplates {
+			out = append(out, spec.Root)
+		}
+	}
+	return out
+}
+
+// IsReaderTemplateUnit reports whether unitID sits under a reader-template
+// kind root.
+func IsReaderTemplateUnit(unitID string) bool {
+	return kindRootByName[KindRootForUnitID(unitID)].ReaderTemplates
+}
 
 // contributionRoots gives each contribution kind its root. Contributions
 // require device installation.

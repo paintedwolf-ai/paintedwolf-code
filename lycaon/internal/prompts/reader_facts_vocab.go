@@ -562,26 +562,15 @@ func checkTemplateVocabularyUncached(eff *extpacks.EffectiveCatalog) ([]string, 
 		if !ok {
 			continue
 		}
+		if !extpacks.IsReaderTemplateUnit(id) {
+			continue
+		}
+		if path, ok := eff.UnitPath(id); ok && !strings.HasSuffix(path.String(), ".md") {
+			continue
+		}
 		stock := eff.StockAuthority(u.WinnerPackID)
-		switch {
-		case strings.HasPrefix(id, "agents/prompts/"),
-			strings.HasPrefix(id, "shared/partials/"),
-			strings.HasPrefix(id, "shared/archetypes/"):
-			if err := checkSource(id, u.WinnerPackID, string(u.Content), stock); err != nil {
-				return nil, err
-			}
-		case strings.HasPrefix(id, "shared/units/"):
-			body := promptunit.Body(u.Content)
-			if err := checkSource(id, u.WinnerPackID, string(body), stock); err != nil {
-				return nil, err
-			}
-		case strings.HasPrefix(id, "guidance/") && !strings.HasPrefix(id, "guidance/gate-feedback/"):
-			if path, ok := eff.UnitPath(id); ok && !strings.HasSuffix(path.String(), ".md") {
-				continue
-			}
-			if err := checkSource(id, u.WinnerPackID, string(u.Content), stock); err != nil {
-				return nil, err
-			}
+		if err := checkSource(id, u.WinnerPackID, string(promptunit.Body(u.Content)), stock); err != nil {
+			return nil, err
 		}
 	}
 
