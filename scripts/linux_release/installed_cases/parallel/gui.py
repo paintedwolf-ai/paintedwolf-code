@@ -176,7 +176,7 @@ def parallel_samples_gui(binding: dict) -> dict:
                     result['index_stores'] = analogs.index_stores(Path.home() / '.config/paintedwolf')
                     if work is not None:
                         result['engine_work'] = analogs.engine_work(
-                            opened_work, work(), result.pop('search_snapshots'),
+                            opened_work, work(), result.pop('search_snapshots'), result.pop('search_opening_snapshots'),
                             project_for_owned_root(app, fixture)['root_id'])
                     else:
                         result['engine_work_unread'] = unread

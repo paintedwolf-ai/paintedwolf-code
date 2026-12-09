@@ -79,6 +79,9 @@ class FakeDesktop:
                 return ['No findings reported', 'The last full scan finished just now and reported nothing.']
         if name == 'Project root details' and self.view == 'Files':
             return ['Files', '2,000 indexed' if 'index' not in self.never and self.clock() >= self.index_at else 'Indexing…']
+        if name == 'Search results' and self.view == 'Search' and not self.query and 'opening' not in self.never:
+            # The view's own opening project search.
+            return ['fixture', 'def function_0_0_0(value):']
         if name == 'Search results' and self.view == 'Search' and self.query and 'search' not in self.never:
             if self.clock() - self.filled_at >= self.search_delay:
                 # The result row as AT-SPI names it, beside a longer name that must not match.
@@ -117,7 +120,11 @@ class WorkloadTests(unittest.TestCase):
         clock, reads = Clock(), iter(range(100))
         desktop = FakeDesktop(clock)
         result = parallel_workload.measure(desktop, clock=clock, sleep=clock.sleep, work=lambda: next(reads))
-        self.assertEqual(result['search_snapshots'], [[0, 1], [2, 3], [4, 5], [6, 7], [8, 9]])
+        self.assertEqual(result['search_opening_snapshots'], [0, 1])
+        self.assertEqual(result['search_snapshots'], [[2, 3], [4, 5], [6, 7], [8, 9], [10, 11]])
+        other = Clock()
+        unopened = parallel_workload.measure(FakeDesktop(other, never=('opening',)), clock=other, sleep=other.sleep)
+        self.assertEqual(unopened['errors'], ['search-view-opening-not-shown'])
         self.assertNotIn('search_snapshots', self.run_workload()[0])
 
     def test_a_surface_without_identities_reports_no_mount_counts(self):
@@ -351,7 +358,8 @@ class InstalledParallelTests(unittest.TestCase):
     def test_engine_work_is_counted_from_project_open_to_scan_finished(self):
         searched = [[snapshot(3), snapshot(4, api_requests={'search': 1})]] * 5
         result = {'index_ready_ms': 900.0, 'search_result_ms': [400.0] * 5, 'scan_complete_ms': 21000.0,
-                  'errors': [], 'search_snapshots': searched}
+                  'errors': [], 'search_snapshots': searched,
+                  'search_opening_snapshots': [snapshot(2), snapshot(3, api_requests={'search': 2})]}
         opened = snapshot(2, startup_tasks={'boot-recovery': 1})
         finished = snapshot(9, startup_tasks={'boot-recovery': 1}, catalog_walks_started={'root-1': 1})
         facts, _, _ = self.drive(result=result, snapshots=[opened, finished])
@@ -360,6 +368,7 @@ class InstalledParallelTests(unittest.TestCase):
         self.assertEqual([searched['api_requests'] for searched in work['searches']], [{'search': 1}] * 5)
         self.assertEqual(work['since_start']['startup_tasks'], {'boot-recovery': 1})
         self.assertNotIn('search_snapshots', facts)
+        self.assertEqual(work['search_opening']['api_requests'], {'search': 2})
 
     def test_a_refused_open_fails_and_an_unregistered_project_is_unavailable(self):
         with self.assertRaises(CaseFailed):
