@@ -1,6 +1,7 @@
 package actioncard
 
 // nouns names what each tool's Ran text is; tools not listed name a target.
+// Worker tools state theirs in workerArgParts.
 var nouns = map[string]string{
 	"command": "command", "verify": "command", "command_output": "command", "command_stop": "command",
 	"terminal_open": "command", "terminal_send": "command", "terminal_read": "command", "terminal_snapshot": "command", "terminal_close": "command",
@@ -15,8 +16,6 @@ var nouns = map[string]string{
 	"git_commit": "message", "git_merge": "message", "git_stash": "message",
 	"workflow_advance": "transition", "workflow_transition": "transition",
 	"skills_read": "skill", "request_tools": "need", "submit_verdict": "phase",
-	"task": "brief", "delegate_dispatch": "brief",
-	"instruct_worker": "message", "worker_cancel": "message", "answer_decision": "message",
 	"scan_summary": "scan", "scan_query": "scan", "scan_compare": "scan", "scan_list": "scan", "scan_pack": "scan",
 }
 

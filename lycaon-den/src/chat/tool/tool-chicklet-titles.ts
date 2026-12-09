@@ -2,6 +2,7 @@
 
 import { isDiscoveryRequest } from "./structured/discovery.ts";
 import { titleArgument, truncateTitle, compositeToolTitle } from "./tool-title-format.ts";
+import { presentedToolName } from "./presented-tool-name.ts";
 import {
   FALLBACK_CHICKLET_TITLE_KEYS,
   TOOL_CHICKLET_TITLE_KEYS,
@@ -11,17 +12,12 @@ import {
 const RECALL_TOOL = "recall";
 const PAGE_ACT_TOOL = "page_act";
 
-function canonicalToolName(tool: string): string {
-  const lower = tool.toLowerCase();
-  return lower === "delegate_dispatch" ? "task" : lower;
-}
-
 /** Returns declared keys or the catalog fallback for runtime tools. */
 function chickletKeysForTool(tool: string): {
   keys: readonly string[];
   declared: boolean;
 } {
-  const mapped = TOOL_CHICKLET_TITLE_KEYS[canonicalToolName(tool)];
+  const mapped = TOOL_CHICKLET_TITLE_KEYS[presentedToolName(tool)];
   if (mapped) return { keys: mapped, declared: true };
   return { keys: FALLBACK_CHICKLET_TITLE_KEYS, declared: false };
 }
@@ -203,7 +199,7 @@ export function resolveChickletTitle(
   const primary = firstStringArg(args, keys);
   if (primary) return truncateTitle(primary);
   // Declared tools use only their named title arguments.
-  if (declared) return TOOL_TITLE_FALLBACKS[canonicalToolName(tool)];
+  if (declared) return TOOL_TITLE_FALLBACKS[presentedToolName(tool)];
   const loose = titleArgument(args.description);
   return loose ? truncateTitle(loose) : undefined;
 }
