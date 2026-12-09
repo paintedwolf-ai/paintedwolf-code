@@ -65,8 +65,9 @@ func sortedForms[V any](forms map[string]V) []string {
 	return names
 }
 
-// Every form Git accepts is runnable here, and a bisect read form that
-// changes neither tree nor session never saves drafts.
+// Every form Git accepts is runnable here, and a mutating form whose every
+// declared effect reads changes neither tree nor session, so it never saves
+// drafts.
 func TestEveryGitFormSaysWhetherItReadsTheTree(t *testing.T) {
 	owners, err := NewOwners(&blobFeedbackBackend{})
 	if err != nil {
@@ -77,8 +78,12 @@ func TestEveryGitFormSaysWhetherItReadsTheTree(t *testing.T) {
 			t.Errorf("%s has no invocation in formInvocations", name)
 		}
 	}
-	for name := range bisectReads {
-		if reads := owners.specs[name].ReadsWorktree; reads == nil || *reads {
+	for name := range mutateForms {
+		spec := owners.specs[name]
+		if !spec.ReadsOnly() {
+			continue
+		}
+		if reads := spec.ReadsWorktree; reads == nil || *reads {
 			t.Errorf("%s changes neither tree nor session and must not save drafts", name)
 		}
 	}
