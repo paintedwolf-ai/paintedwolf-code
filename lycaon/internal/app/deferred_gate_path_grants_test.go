@@ -182,17 +182,22 @@ func (r deferredGateRuntimes) checkGrantLifecycle(t *testing.T, root string, i i
 	if got := hasExactWriteGrant(r.writeRoot.SessionExactWriteGrants(sessionID, projectID), canonTarget); got != wantExactWrite {
 		t.Fatalf("r.writeRoot.SessionExactWriteGrants(%s,%s) has %q = %v, want %v", sessionID, projectID, canonTarget, got, wantExactWrite)
 	}
-	if got := slices.Contains(readRoots, canonTarget); got != wantReadRoot {
+	// A tree read root carries a trailing separator.
+	wantReadEntry := canonTarget
+	if tc.tree {
+		wantReadEntry += string(filepath.Separator)
+	}
+	if got := slices.Contains(readRoots, wantReadEntry); got != wantReadRoot {
 		t.Fatalf("r.readPath.SessionWriteRoots(%s,%s) contains %q = %v, want %v (roots=%v)",
-			sessionID, projectID, canonTarget, got, wantReadRoot, readRoots)
+			sessionID, projectID, wantReadEntry, got, wantReadRoot, readRoots)
 	}
 
 	// Other session/project must not see the grant.
 	if slices.Contains(r.writeRoot.SessionWriteRoots(otherSession, otherProject), canonTarget) {
 		t.Fatalf("other scope unexpectedly saw write root %q", canonTarget)
 	}
-	if slices.Contains(r.readPath.SessionWriteRoots(otherSession, otherProject), canonTarget) {
-		t.Fatalf("other scope unexpectedly saw read root %q", canonTarget)
+	if slices.Contains(r.readPath.SessionWriteRoots(otherSession, otherProject), wantReadEntry) {
+		t.Fatalf("other scope unexpectedly saw read root %q", wantReadEntry)
 	}
 
 	// grantedpath.Runtime must cover child for read (and write iff AccessWrite) and deny sibling.
@@ -215,8 +220,8 @@ func (r deferredGateRuntimes) checkGrantLifecycle(t *testing.T, root string, i i
 	if slices.Contains(r.writeRoot.SessionWriteRoots(sessionID, projectID), canonTarget) {
 		t.Fatalf("writeRootRT still contains %q after RevokeGrant", canonTarget)
 	}
-	if slices.Contains(r.readPath.SessionWriteRoots(sessionID, projectID), canonTarget) {
-		t.Fatalf("readPathRT still contains %q after RevokeGrant", canonTarget)
+	if slices.Contains(r.readPath.SessionWriteRoots(sessionID, projectID), wantReadEntry) {
+		t.Fatalf("readPathRT still contains %q after RevokeGrant", wantReadEntry)
 	}
 	if hasExactWriteGrant(r.writeRoot.SessionExactWriteGrants(sessionID, projectID), canonTarget) {
 		t.Fatalf("writeRootRT still has exact write grant %q after RevokeGrant", canonTarget)

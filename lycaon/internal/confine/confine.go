@@ -479,9 +479,16 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		allow = append(allow, resolveEach(c.ReadRoots)...)
 		allow = append(allow, c.privateWorkRoots()...)
 		addManagedReadRoots(&rules, deny, allow)
-		// An approved read grant also lifts the denials beneath it.
+		// An approved read or protected write grant also lifts the read denials beneath it (D6).
 		var subtrees, literals []string
 		for _, g := range c.ProtectedReadGrants {
+			if g.Subtree {
+				subtrees = append(subtrees, g.ResolvedPath)
+			} else {
+				literals = append(literals, g.ResolvedPath)
+			}
+		}
+		for _, g := range c.ProtectedWriteGrants {
 			if g.Subtree {
 				subtrees = append(subtrees, g.ResolvedPath)
 			} else {

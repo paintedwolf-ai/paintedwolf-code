@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -66,10 +68,31 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	if b == nil || b.Checkpoints == nil || b.Runtime == nil {
 		return out, nil
 	}
-	proposed := pathgrant.Canonical(in.ProposedWriteRoot)
-	if proposed == "" {
+	var pathSubject pathgrant.Subject
+	var subErr error
+	switch {
+	case in.Subject != nil:
+		pathSubject = *in.Subject
+	case in.AfterRefusal:
+		pathSubject, subErr = pathgrant.BoundaryRefusalSubject(in.ProposedWriteRoot, pathgrant.AccessWrite, in.CreateDirectory)
+	default:
+		raw := in.ProposedWriteRoot
+		if in.CreateDirectory && !strings.HasSuffix(raw, "/") {
+			raw += "/"
+		}
+		pathSubject, subErr = pathgrant.CapabilityRequestSubject(raw, pathgrant.AccessWrite)
+	}
+	if pathgrant.IsPathTooLong(subErr) {
+		return command.SandboxWriteRootResult{
+			Denied:            true,
+			DenialCause:       isolation.PathDenialPathTooLong,
+			ProposedWriteRoot: in.ProposedWriteRoot,
+		}, nil
+	}
+	if subErr != nil {
 		return out, nil
 	}
+	proposed := pathSubject.Path
 	if confine.ControlPlaneWriteRootDenied(proposed, in.SessionScratchRoot) {
 		if !in.AfterRefusal && !in.CreateDirectory && in.ToolCallID != "" {
 			binding, err := confine.CaptureControlPlaneAccess(proposed, confine.AccessWrite, in.ControlPlaneScope)
@@ -88,10 +111,6 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
 	}
 	subject := confine.ClassifyBlockedWrite(proposed)
-	if subject.Kind == confine.WriteSubjectCredentialStore {
-		// Credential stores grant only the declared file.
-		proposed = subject.GrantPath
-	}
 	if subject.Kind == confine.WriteSubjectOrdinary {
 		// A root granted here must also pass the boundary's granted lane.
 		if refused, _ := confine.GrantedWriteRootRefused(proposed); refused {
@@ -156,22 +175,26 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 			}
 		}
 	}
-	var creation *hitl.ApprovedWriteRootCreation
-	if in.CreateDirectory && subject.Kind == confine.WriteSubjectOrdinary {
-		target, err := approvedWriteRootCreation(proposed)
-		if err != nil {
-			return out, err
+	if in.CreateDirectory {
+		if info, statErr := os.Lstat(proposed); statErr == nil && !info.IsDir() {
+			return out, fmt.Errorf("requested write root is not a directory")
 		}
-		creation = target
 	}
-	broad := confine.WriteRootContainsControlPlane(proposed)
+	var creations []hitl.ApprovedWriteRootCreation
+	if len(pathSubject.Create) > 0 {
+		var createErr error
+		creations, createErr = hitl.ApprovedCreationsForSubject(pathSubject)
+		if createErr != nil && in.CreateDirectory {
+			return out, createErr
+		}
+	}
 	// The posture decides whether declared authority needs a prompt.
 	target := &gate.FileTarget{
 		Path: proposed, Mode: gate.ModeWrite,
-		OutsideRoots: !inRoots, Sensitive: broad,
+		OutsideRoots: !inRoots,
 	}
 	// Protected subjects ask regardless of root or catalog coverage.
-	if subject.Kind != confine.WriteSubjectOrdinary {
+	if pathSubject.Exact || subject.Kind != confine.WriteSubjectOrdinary {
 		target.ProtectedSubject = true
 	}
 	// ClassifyResolved covers sensitive descendants and symlink aliases using the file-write boundary.
@@ -194,12 +217,12 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		posture = gate.PostureStrict
 	}
 	verdict, decision := gate.Evaluate(facts, posture)
-	if in.AfterRefusal && !broad && verdict != gate.Ask {
+	if in.AfterRefusal && verdict != gate.Ask {
 		return out, nil
 	}
 
 	autoGrant := !in.AfterRefusal && (verdict != gate.Ask || (b.ApprovalsDisabled != nil && b.ApprovalsDisabled(projectDir)))
-	if autoGrant && !broad && creation == nil {
+	if autoGrant && !in.CreateDirectory {
 		if b.Authority != nil {
 			grant := writeRootChatGrant(hitl.ProposedAction{
 				Scope: hitl.ActionScope{
@@ -221,21 +244,23 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		}, nil
 	}
 
-	return b.raiseWriteRootCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, proposed, subject, decision, approvalMatches, creation)
+	return b.raiseWriteRootCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, subject, decision, approvalMatches, creations)
 }
 
 // raiseWriteRootCard builds and awaits a write-root checkpoint.
 func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 	ctx context.Context, review sandboxPathReview,
 	in command.SandboxWriteRootAsk,
-	invokingSessionID, rootSessionID, projectDir, proposed string,
+	invokingSessionID, rootSessionID, projectDir string,
+	pathSubject pathgrant.Subject,
 	subject confine.WriteSubject,
 	decision *gate.Decision,
 	approvalMatches []hitl.ApprovalRuleMatch,
-	creation *hitl.ApprovedWriteRootCreation,
+	creations []hitl.ApprovedWriteRootCreation,
 ) (command.SandboxWriteRootResult, error) {
+	proposed := pathSubject.Path
 	reviewKey := proposed
-	if creation != nil {
+	if in.CreateDirectory && len(creations) > 0 {
 		reviewKey = "create-directory:" + proposed
 	}
 	resolved, err := review(ctx, sandboxAskRequest{
@@ -245,7 +270,7 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 		ProjectID:     in.ProjectID, Tool: "write_root",
 		AskFamily: authzledger.AskFamilyWriteRoot, CheckpointLabel: "write-root",
 		BuildCard: func() (sandboxAskCard, error) {
-			return b.buildWriteRootCard(in, invokingSessionID, rootSessionID, projectDir, proposed, subject, decision, approvalMatches, creation)
+			return b.buildWriteRootCard(in, invokingSessionID, rootSessionID, projectDir, pathSubject, subject, decision, approvalMatches, creations)
 		},
 	})
 	if err != nil || !resolved.Answered {
@@ -308,12 +333,14 @@ func writeRootCardCopyFor(subject confine.WriteSubject, proposed string, protect
 
 func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 	in command.SandboxWriteRootAsk,
-	invokingSessionID, rootSessionID, projectDir, proposed string,
+	invokingSessionID, rootSessionID, projectDir string,
+	pathSubject pathgrant.Subject,
 	subject confine.WriteSubject,
 	decision *gate.Decision,
 	approvalMatches []hitl.ApprovalRuleMatch,
-	creation *hitl.ApprovedWriteRootCreation,
+	creations []hitl.ApprovedWriteRootCreation,
 ) (sandboxAskCard, error) {
+	proposed := pathSubject.Path
 	summary := sandboxAskCommandSummary(in.Command)
 	toolName := strings.TrimSpace(in.ToolName)
 	var band api.ConsequenceBand
@@ -342,7 +369,7 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 		},
 	}
 	var grantOffers []hitl.ApprovalGrantOffer
-	if b.Authority != nil && subject.Kind == confine.WriteSubjectOrdinary && creation == nil {
+	if b.Authority != nil && subject.Kind == confine.WriteSubjectOrdinary && !in.CreateDirectory {
 		grantOffers = b.Authority.GrantOffers(grantAction, &hitl.ApprovalResult{Decision: decision})
 	}
 	protectedWithin := confine.ProtectedPathsWithin(proposed)
@@ -350,31 +377,26 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 	details := map[string]any{
 		"blocked_path": proposed,
 	}
-	if creation != nil {
+	if in.CreateDirectory && len(creations) > 0 {
 		details["creates_folder"] = true
 		card.subjectTitle = "Create folder and allow writes"
 		card.impactLine = "Create " + proposed + " as a private folder and allow this chat to write within it."
 		card.allowLine = "creating " + proposed + " and writing within it for this chat"
+	} else if len(creations) > 0 {
+		details["creates_entries"] = pathSubject.Create
 	}
-	broad := subject.Kind == confine.WriteSubjectOrdinary && confine.WriteRootContainsControlPlane(proposed)
-	if broad {
-		details["control_plane_within"] = true
-		card.ifWrongLine = "Programs can create or modify files anywhere under this folder. Host settings and credential files retain their own protections."
+	if pathSubject.Requested != "" {
+		details["requested_as"] = pathSubject.Requested
 	}
 	if len(protectedWithin) > 0 {
 		details["protected_paths_within"] = protectedWithin
 	}
 	target := hitl.ApprovalTarget{Kind: card.targetKind, Label: proposed, Details: details}
-	grantRoot := proposed
-	if creation != nil {
-		grantRoot = creation.Path
-	}
-	chatGrant := writeRootChatGrant(grantAction, grantRoot, subject.Kind == confine.WriteSubjectOrdinary)
+	chatGrant := writeRootChatGrant(grantAction, proposed, subject.Kind == confine.WriteSubjectOrdinary)
 	chatDelta := hitl.ApprovalAuthorityDelta{
-		Kind: hitl.AuthorityGenericGrant, Grant: &chatGrant,
-	}
-	if creation != nil {
-		chatDelta.CreateDirectories = []hitl.ApprovedWriteRootCreation{*creation}
+		Kind:              hitl.AuthorityGenericGrant,
+		Grant:             &chatGrant,
+		CreateDirectories: creations,
 	}
 	if len(grantOffers) == 0 {
 		grantOffers = []hitl.ApprovalGrantOffer{{
@@ -388,7 +410,7 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 	for _, offer := range grantOffers {
 		options = append(options, hitl.GrantOption(offer))
 	}
-	if creation == nil && !broad {
+	if !in.CreateDirectory {
 		options = append(options, hitl.QuietOptions(grantAction, decision, nil, func(key string) bool {
 			if b.Authority == nil {
 				return false

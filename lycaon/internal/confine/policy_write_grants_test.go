@@ -45,14 +45,14 @@ func TestPolicyWriteSubtreeStaysInsideALoaderTree(t *testing.T) {
 	skill := filepath.Join(skills, "review")
 	testutil.FailErr(t, "create skill", os.MkdirAll(skill, 0o755))
 	for _, tree := range []string{skills, skill} {
-		approved, err := confine.ValidatePolicyWriteGrants([]confine.ProtectedPathGrant{confine.NewProtectedPathGrant(tree)}, roots)
+		approved, err := confine.ValidatePolicyWriteGrants([]confine.ProtectedPathGrant{confine.NewProtectedPathGrant(tree + string(filepath.Separator))}, roots)
 		testutil.FailErr(t, "validate "+tree, err)
 		if len(approved) != 1 || !approved[0].Subtree {
 			t.Fatalf("%s: approval = %+v, want one subtree", tree, approved)
 		}
 	}
 	for _, wider := range []string{filepath.Join(dir, ".agents"), dir} {
-		if _, err := confine.ValidatePolicyWriteGrants([]confine.ProtectedPathGrant{confine.NewProtectedPathGrant(wider)}, roots); err == nil {
+		if _, err := confine.ValidatePolicyWriteGrants([]confine.ProtectedPathGrant{confine.NewProtectedPathGrant(wider + string(filepath.Separator))}, roots); err == nil {
 			t.Fatalf("agent-policy approval accepted %s, which holds more than a loader tree", wider)
 		}
 	}
@@ -63,7 +63,7 @@ func TestBoundaryPolicyApprovalCannotBeReplacedByAncestorGrant(t *testing.T) {
 	dir := t.TempDir()
 	target, sibling := filepath.Join(dir, "AGENTS.md"), filepath.Join(dir, "nested", "AGENTS.md")
 	testutil.FailErr(t, "create nested directory", os.MkdirAll(filepath.Dir(sibling), 0o755))
-	boundary := confine.Confinement{Roots: []string{dir}, ProtectedWriteGrants: []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(dir)}}
+	boundary := confine.Confinement{Roots: []string{dir}, ProtectedWriteGrants: []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(dir + string(filepath.Separator))}}
 	if code := confinedExit(t, self, boundary, "/usr/bin/touch", target); code == 0 {
 		t.Fatal("ancestor grant allowed instruction write")
 	}
@@ -92,7 +92,7 @@ func TestBoundarySkillTreeGrantCoversANewSkill(t *testing.T) {
 	if code := confinedExit(t, self, boundary, "/bin/sh", "-c", create, "sh", created); code == 0 {
 		t.Fatal("unapproved command created a skill")
 	}
-	boundary.PolicyWriteGrants = []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(skills)}
+	boundary.PolicyWriteGrants = []confine.ProtectedPathGrant{confine.NewProtectedPathGrant(skills + string(filepath.Separator))}
 	if code := confinedExit(t, self, boundary, "/bin/sh", "-c", create, "sh", created); code != 0 {
 		t.Fatalf("approved skill tree refused a new skill: %d", code)
 	}

@@ -371,7 +371,7 @@ func TestLinuxApprovedProtectedWritesCreateAbsentPaths(t *testing.T) {
 	c := denyConfinement(root)
 	grants, err := confine.ValidatePolicyWriteGrants([]confine.ProtectedPathGrant{
 		confine.NewProtectedPathGrant(filepath.Join(root, "AGENTS.md")),
-		confine.NewProtectedPathGrant(filepath.Join(root, ".paintedwolf", "rules") + string(filepath.Separator)),
+		confine.NewProtectedPathGrant(filepath.Join(root, ".paintedwolf", "rules")),
 	}, []string{root})
 	testutil.FailErr(t, "validate grants", err)
 	c.PolicyWriteGrants = grants

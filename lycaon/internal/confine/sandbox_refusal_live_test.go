@@ -151,7 +151,7 @@ func TestOrdinaryToolchainsStartWithoutRefusals(t *testing.T) {
 	}
 }
 
-func TestTemporaryWriteRefusalNamesItsContainingDirectory(t *testing.T) {
+func TestTemporaryWriteRefusalNamesTheRefusedPath(t *testing.T) {
 	self := requireLiveBoundary(t)
 	confinefixture.RequireRefusalReports(t)
 	project, custom := t.TempDir(), outsideTemporaryWriteRoots(t)
@@ -165,7 +165,7 @@ func TestTemporaryWriteRefusalNamesItsContainingDirectory(t *testing.T) {
 			target := fspath.CanonicalPath(file.Name())
 			refusals, out := refusalsOf(t, self, []string{project}, "/bin/sh", "-c", `printf x > "$1"`, "sh", target)
 			for _, refused := range refusals.Refusals {
-				if refused.Target == target && refused.Layer == confine.FloorOutsideWriteRoots && refused.Recovery == confine.RecoverWriteRoot && refused.Grant == fspath.CanonicalPath(location) {
+				if refused.Target == target && refused.Layer == confine.FloorOutsideWriteRoots && refused.Recovery == confine.RecoverWriteRoot && refused.Grant == target {
 					info, err := os.Stat(target)
 					testutil.FailErr(t, "inspect sentinel", err)
 					if info.Size() != 0 {

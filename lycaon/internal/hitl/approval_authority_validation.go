@@ -143,18 +143,20 @@ func (d ApprovalAuthorityDelta) validateFields() error {
 		case AuthorityGenericGrant:
 			if !d.hasGrant() || d.Grant.Predicate.Category != ApprovalGrantCategoryPath ||
 				d.Grant.Predicate.Path == nil || d.Grant.Predicate.Path.Access != pathgrant.AccessWrite {
-				return fmt.Errorf("generic grant directory creation requires a write path predicate")
+				return fmt.Errorf("generic grant creation requires a write path predicate")
 			}
+			roots := []string{d.Grant.Predicate.Path.Path}
 			seen := make(map[string]bool, len(d.CreateDirectories))
-			for _, dir := range d.CreateDirectories {
-				if !filepath.IsAbs(dir.Path) || filepath.Clean(dir.Path) != dir.Path ||
-					strings.TrimSpace(dir.ParentIdentity) == "" || dir.Path != d.Grant.Predicate.Path.Path || seen[dir.Path] {
-					return fmt.Errorf("directory creation must name an exact approved write root and its parent identity")
+			for _, entry := range d.CreateDirectories {
+				hasParent := strings.TrimSpace(entry.ParentIdentity) != "" || seen[filepath.Dir(entry.Path)]
+				if !filepath.IsAbs(entry.Path) || filepath.Clean(entry.Path) != entry.Path ||
+					!hasParent || !creationAuthorizedByRoots(entry, roots) || seen[entry.Path] {
+					return fmt.Errorf("creation entry must be covered by an approved write root and bound to a parent identity")
 				}
-				seen[dir.Path] = true
+				seen[entry.Path] = true
 			}
 		default:
-			return fmt.Errorf("authority %q cannot create a write-root directory", d.Kind)
+			return fmt.Errorf("authority %q cannot create filesystem entries", d.Kind)
 		}
 	}
 	if d.Kind != AuthorityLocalListenChat && len(d.ListenPorts) != 0 {
@@ -338,23 +340,37 @@ func (p *ApprovalPlan) validateDirectoryScopes() error {
 		if !slices.Contains(p.DirectoryScopes, option.DirectoryScope) {
 			return fmt.Errorf("option %q names an unoffered directory", option.ID)
 		}
-		bound := false
+		var primary *pathgrant.Path
+		for _, delta := range option.Authority {
+			if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil &&
+				delta.Grant.Predicate.Path.Tree && delta.Grant.Predicate.Path.Path == option.DirectoryScope {
+				primary = delta.Grant.Predicate.Path
+				break
+			}
+			if delta.Kind == AuthorityGrantedPath && delta.GrantedPath != nil &&
+				delta.GrantedPath.Tree && delta.GrantedPath.Path == option.DirectoryScope {
+				primary = delta.GrantedPath
+				break
+			}
+		}
+		if primary == nil {
+			return fmt.Errorf("option %q directory differs from its authority", option.ID)
+		}
+		if primary.Access == pathgrant.AccessWrite && strings.HasPrefix(option.Coverage, CoverageReadsOfTree(option.DirectoryScope)) {
+			return fmt.Errorf("option %q directory differs from its authority", option.ID)
+		}
+		if primary.Access == pathgrant.AccessRead && strings.HasPrefix(option.Coverage, CoverageWritesTo(option.DirectoryScope)) {
+			return fmt.Errorf("option %q directory differs from its authority", option.ID)
+		}
 		for _, delta := range option.Authority {
 			if delta.Grant != nil && delta.Grant.Predicate.Path == nil {
 				return fmt.Errorf("option %q directory lease has no path authority", option.ID)
 			}
 			for _, access := range []*pathgrant.Path{delta.GrantedPath, directoryLeasePath(delta.Grant)} {
-				if access != nil && (!access.Tree || access.Access != pathgrant.AccessRead || access.Path != option.DirectoryScope) {
+				if access != nil && (!access.Tree || access.Access != primary.Access || access.Path != option.DirectoryScope) {
 					return fmt.Errorf("option %q directory differs from its authority", option.ID)
 				}
 			}
-			if (delta.Kind == AuthorityGrantedPath && delta.GrantedPath != nil && delta.GrantedPath.Tree && delta.GrantedPath.Access == pathgrant.AccessRead && delta.GrantedPath.Path == option.DirectoryScope) ||
-				(delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Tree && delta.Grant.Predicate.Path.Access == pathgrant.AccessRead && delta.Grant.Predicate.Path.Path == option.DirectoryScope) {
-				bound = true
-			}
-		}
-		if !bound {
-			return fmt.Errorf("option %q directory differs from its authority", option.ID)
 		}
 	}
 	return nil
@@ -365,4 +381,16 @@ func directoryLeasePath(grant *ApprovalGrant) *pathgrant.Path {
 		return nil
 	}
 	return grant.Predicate.Path
+}
+
+func creationAuthorizedByRoots(entry ApprovedWriteRootCreation, roots []string) bool {
+	for _, root := range roots {
+		if confine.PathAtOrUnder(entry.Path, root) {
+			return true
+		}
+		if !entry.File && confine.PathAtOrUnder(root, entry.Path) {
+			return true
+		}
+	}
+	return false
 }

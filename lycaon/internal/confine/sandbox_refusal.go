@@ -156,6 +156,9 @@ func (s SandboxRefusals) Paths(access FilesystemAccess) []BoundaryPath {
 			if !slices.Contains(out[idx].Operations, r.Operation) {
 				out[idx].Operations = append(out[idx].Operations, r.Operation)
 			}
+			if r.CreatesDirectory {
+				out[idx].Folder = true
+			}
 			continue
 		}
 		seen[r.Target] = len(out)
@@ -164,6 +167,7 @@ func (s SandboxRefusals) Paths(access FilesystemAccess) []BoundaryPath {
 			Access:     access,
 			Layer:      r.Layer,
 			Grant:      r.Grant,
+			Folder:     r.CreatesDirectory,
 			Operations: []string{r.Operation},
 		})
 	}
@@ -243,6 +247,7 @@ type BoundaryPath struct {
 	Layer  FloorLayer
 	// Grant is the path the layer's recovery asks for; empty when terminal.
 	Grant      string
+	Folder     bool
 	Operations []string
 }
 

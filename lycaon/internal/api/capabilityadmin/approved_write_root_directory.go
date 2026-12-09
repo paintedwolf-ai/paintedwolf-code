@@ -3,6 +3,7 @@ package capabilityadmin
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -10,24 +11,92 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 )
 
-func realizeApprovedDirectory(ctx context.Context, dir hitl.ApprovedWriteRootCreation) (string, func(), error) {
+func realizeApprovedCreations(
+	ctx context.Context,
+	entries []hitl.ApprovedWriteRootCreation,
+	roots []string,
+) (map[string]string, map[string]bool, func(), error) {
+	createdIDs := make(map[string]string, len(entries))
+	createdFiles := make(map[string]bool, len(entries))
+	var undos []func()
+	undoEntries := func() {
+		for i := len(undos) - 1; i >= 0; i-- {
+			undos[i]()
+		}
+	}
+	for _, entry := range entries {
+		if createdIDs[entry.Path] != "" || !creationCoveredByRoots(entry, roots) {
+			undoEntries()
+			return nil, nil, nil, fmt.Errorf("creation entry is not covered by approved write roots")
+		}
+		parentID := entry.ParentIdentity
+		if parentID == "" {
+			parentID = createdIDs[filepath.Dir(entry.Path)]
+		}
+		id, undo, err := realizeApprovedEntry(ctx, entry, parentID)
+		if err != nil {
+			undoEntries()
+			return nil, nil, nil, err
+		}
+		createdIDs[entry.Path] = id
+		if entry.File {
+			createdFiles[entry.Path] = true
+		}
+		if undo != nil {
+			undos = append(undos, undo)
+		}
+	}
+	return createdIDs, createdFiles, undoEntries, nil
+}
+
+func creationCoveredByRoots(entry hitl.ApprovedWriteRootCreation, roots []string) bool {
+	for _, root := range roots {
+		if confine.PathAtOrUnder(entry.Path, root) {
+			return true
+		}
+		if !entry.File && confine.PathAtOrUnder(root, entry.Path) {
+			return true
+		}
+	}
+	return false
+}
+
+func realizeApprovedEntry(ctx context.Context, entry hitl.ApprovedWriteRootCreation, parentID string) (string, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
-	if !filepath.IsAbs(dir.Path) || filepath.Clean(dir.Path) != dir.Path || dir.ParentIdentity == "" {
-		return "", nil, fmt.Errorf("invalid approved directory target")
+	if !filepath.IsAbs(entry.Path) || filepath.Clean(entry.Path) != entry.Path || parentID == "" {
+		return "", nil, fmt.Errorf("invalid approved creation target")
 	}
-	if refused, _ := confine.GrantedWriteRootRefused(dir.Path); refused {
-		return "", nil, fmt.Errorf("approved directory no longer passes the write boundary")
+	if entry.File {
+		if confine.ControlPlaneWriteDenied(entry.Path) {
+			return "", nil, fmt.Errorf("approved file no longer passes the write boundary")
+		}
+	} else {
+		if refused, _ := confine.GrantedWriteRootRefused(entry.Path); refused {
+			return "", nil, fmt.Errorf("approved directory no longer passes the write boundary")
+		}
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(dir.Path))
-	if err != nil || filepath.Join(parent, filepath.Base(dir.Path)) != dir.Path {
-		return "", nil, fmt.Errorf("approved directory parent changed")
+	parent, err := filepath.EvalSymlinks(filepath.Dir(entry.Path))
+	if err != nil || filepath.Join(parent, filepath.Base(entry.Path)) != entry.Path {
+		return "", nil, fmt.Errorf("approved creation parent changed")
 	}
 	if hitl.RestoringChatGrant(ctx) {
-		return "", nil, fmt.Errorf("created directory authority requires fresh review after restart")
+		return "", nil, fmt.Errorf("created entry authority requires fresh review after restart")
 	}
-	identity, undo, err := fseffect.MkdirApproved(fseffect.Location{Root: parent, Rel: filepath.Base(dir.Path)}, dir.ParentIdentity)
+	loc := fseffect.Location{Root: parent, Rel: filepath.Base(entry.Path)}
+	if entry.File {
+		mode := os.FileMode(0o666)
+		if confine.ClassifyBlockedWrite(entry.Path).Kind != confine.WriteSubjectOrdinary {
+			mode = 0o600
+		}
+		identity, undo, err := fseffect.CreateApprovedFile(loc, parentID, mode)
+		if err != nil {
+			return "", nil, fmt.Errorf("create approved file: %w", err)
+		}
+		return identity, undo, nil
+	}
+	identity, undo, err := fseffect.MkdirApproved(loc, parentID)
 	if err != nil {
 		return "", nil, fmt.Errorf("create approved directory: %w", err)
 	}

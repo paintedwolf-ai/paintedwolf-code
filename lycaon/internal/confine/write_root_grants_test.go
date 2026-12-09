@@ -512,7 +512,7 @@ func TestDarwinTempAndCacheWithOverriddenTMPDIR(t *testing.T) {
 	}
 }
 
-func TestTemporaryWriteRefusalUsesContainingDirectory(t *testing.T) {
+func TestTemporaryWriteRefusalReportsRefusedPath(t *testing.T) {
 	location := t.TempDir()
 	t.Setenv("TMPDIR", location)
 	root := fspath.CanonicalPath(location)
@@ -522,7 +522,7 @@ func TestTemporaryWriteRefusalUsesContainingDirectory(t *testing.T) {
 	for depth := 1; depth <= 6; depth++ {
 		path = filepath.Join(path, "build")
 		verdict := rules.Verdict(AccessWrite, path)
-		if verdict.Layer != FloorOutsideWriteRoots || verdict.Layer.Recovery().GrantPath(path) != filepath.Dir(path) {
+		if verdict.Layer != FloorOutsideWriteRoots || verdict.Layer.Recovery().GrantPath(path) != path {
 			t.Fatalf("depth %d: %+v", depth, verdict)
 		}
 	}
