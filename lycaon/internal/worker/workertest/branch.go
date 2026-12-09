@@ -31,7 +31,7 @@ func ReserveBranch(database db.Handle) (string, error) {
 	if err := os.MkdirAll(root, 0700); err != nil {
 		return "", err
 	}
-	return os.MkdirTemp(root, "fixture-") //nolint:usetesting // a branch lives inside the installation's branch root
+	return os.MkdirTemp(root, "fixture-")
 }
 
 // BindBranch captures and persists a branch through the production store.
