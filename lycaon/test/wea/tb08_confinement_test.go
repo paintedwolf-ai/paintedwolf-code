@@ -206,10 +206,10 @@ func TestWEATB08_A05_FilesystemConfinement(t *testing.T) {
 	}
 
 	c := confine.Confinement{
-		Roots:              []string{admittedRoot},
-		Workspaces:         confine.WorkspaceRoots{SessionScratch: scratchDir},
-		Network:            confine.NetworkDeny,
-		OSCredentialStores: confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable},
+		Roots:           []string{admittedRoot},
+		Workspaces:      confine.WorkspaceRoots{SessionScratch: scratchDir},
+		Network:         confine.NetworkDeny,
+		CredentialStore: confine.CredentialStoreAccess{Declared: confine.OSCredentialStores{Paths: stores.Paths, Readable: stores.Readable}},
 	}
 	boundary := confine.BoundaryOf(&c)
 	if !boundary.Applied {
