@@ -50,7 +50,7 @@ func ApplyAutoApproveEffects(vars map[string]any, manifest workflowdef.Manifest)
 			}
 		}
 	}
-	return vars
+	return vars, nil
 }
 
 func ApplyMergedParams(vars map[string]any, params map[string]string) map[string]any {
