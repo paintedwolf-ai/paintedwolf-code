@@ -10,7 +10,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
-import type { ProjectRoot, SourceIndexRootCoverage } from "../../api/types.ts";
+import type { ProjectRoot, SourceIndexCoverageEvent, SourceIndexRootCoverage } from "../../api/types.ts";
+import { connectionSourceEvents } from "../../platform/connection/connection-source-events.ts";
 import { resetFileInventoryForTests } from "../../files/tree/file-inventory.ts";
 import { ProjectRootSummary } from "./ProjectRootSummary.tsx";
 import { invalidateSourceQueries } from "../../files/source/source-invalidation.ts";
@@ -39,6 +40,11 @@ const ROOT: ProjectRoot = {
 function rootCoverage(refreshing = false): SourceIndexRootCoverage[] {
   return [{ root_id: "r1", state: "ready", discovery_complete: true, refreshing,
     bounded_directories: 0, failed_directories: 0 }];
+}
+
+function deliverCoverage(event: Pick<SourceIndexCoverageEvent, "project_id" | "root_id"> & Partial<SourceIndexCoverageEvent>) {
+  connectionSourceEvents.source_index!({ state: "ready", discovery_complete: true, refreshing: false, revision: 2, ...event },
+    { kind: "project", project_id: event.project_id });
 }
 
 function summaryClient(screenedRoot: ProjectRoot = ROOT): LycaonClient {
@@ -189,11 +195,12 @@ describe("ProjectRootSummary", () => {
     expect(screen.getByTestId("files-root-summary-file-count").textContent).toBe("Indexing…");
 
     fileCount = 30;
-    await waitFor(() => expect(vi.mocked(client.getProjectSourceIndex).mock.calls.length).toBeGreaterThan(1));
+    deliverCoverage({ project_id: "p1", root_id: "r1", state: "warming", discovery_complete: false, refreshing: true });
+    await waitFor(() => expect(client.getProjectSourceIndex).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByTestId("files-root-summary-resource-readme")).toBe(row));
   });
 
-  it("polls a readable partial index until the final count arrives", async () => {
+  it("re-reads a readable partial index when its final coverage arrives", async () => {
     const client = summaryClient();
     const complete = await client.getProjectSourceIndex("p1");
     const request = vi.mocked(client.getProjectSourceIndex);
@@ -207,11 +214,37 @@ describe("ProjectRootSummary", () => {
     const row = screen.getByTestId("files-root-summary-resource-readme");
     request.mockResolvedValue({ ...complete, file_count: 460_498,
       roots: [{ ...complete.roots[0]!, file_count: 460_498 }] });
+    deliverCoverage({ project_id: "p1", root_id: "r1" });
     await waitFor(() => expect(screen.getByTestId("files-root-summary-file-count").textContent).toContain("460,498"));
     expect(screen.getByTestId("files-root-summary-resource-readme")).toBe(row);
     const calls = request.mock.calls.length;
     await elapse(600);
     expect(request).toHaveBeenCalledTimes(calls);
+    view.unmount();
+  });
+
+  it("reads a warming index once and again only when its coverage changes", async () => {
+    const client = summaryClient();
+    const complete = await client.getProjectSourceIndex("p1");
+    const request = vi.mocked(client.getProjectSourceIndex);
+    request.mockClear().mockResolvedValue({ ...complete, state: "warming", refreshing: true,
+      coverage: [{ ...rootCoverage(true)[0]!, state: "warming", discovery_complete: false }] });
+    const view = render(() => (
+      <ProjectRootSummary projectId="p1" root={ROOT} roots={[ROOT]} client={client}
+        onOpenFile={vi.fn()} onOpenChanges={vi.fn()} />
+    ));
+    await waitFor(() => expect(screen.getByTestId("files-root-summary-file-count").textContent).toBe("Indexing…"));
+    await elapse(10_000);
+    expect(request).toHaveBeenCalledTimes(1);
+
+    request.mockResolvedValue(complete);
+    deliverCoverage({ project_id: "other", root_id: "r1" });
+    deliverCoverage({ project_id: "p1", root_id: "r2" });
+    deliverCoverage({ project_id: "p1", root_id: "r1" });
+    await waitFor(() => expect(screen.getByTestId("files-root-summary-file-count").textContent).toBe("3 indexed"));
+    expect(request).toHaveBeenCalledTimes(2);
+    await elapse(10_000);
+    expect(request).toHaveBeenCalledTimes(2);
     view.unmount();
   });
 
@@ -557,7 +590,7 @@ it("refreshes the mounted summary after a branch checkout without changing the r
 });
 
 
-it.each(["git", "inventory"] as const)("settles a pending %s fact by polling only that fact", async (pending) => {
+it.each(["git", "inventory"] as const)("settles a pending %s fact by re-reading only that fact", async (pending) => {
   vi.useFakeTimers();
   try {
     const client = summaryClient();
@@ -576,6 +609,8 @@ it.each(["git", "inventory"] as const)("settles a pending %s fact by polling onl
       onOpenFile={vi.fn()} onOpenChanges={vi.fn()} />);
     await vi.advanceTimersByTimeAsync(0);
     expect(pending === "git" ? screen.getAllByText("Checking…").length : screen.getAllByText("Indexing…").length).toBeGreaterThan(0);
+    // Git status polls; index coverage arrives as an event.
+    if (pending === "inventory") deliverCoverage({ project_id: "p1", root_id: "r1" });
     await vi.advanceTimersByTimeAsync(300);
     if (pending === "git") {
       expect(screen.getByTestId("files-root-summary-branch").textContent).toContain("chore/settled-branch");
@@ -595,7 +630,7 @@ it.each(["git", "inventory"] as const)("settles a pending %s fact by polling onl
   }
 });
 
-it("keeps branch and sync settled while a long index refresh is polled", async () => {
+it("keeps branch and sync settled while a long index refresh reports coverage", async () => {
   vi.useFakeTimers();
   try {
     const client = summaryClient();
@@ -606,10 +641,11 @@ it("keeps branch and sync settled while a long index refresh is polled", async (
       onOpenFile={vi.fn()} onOpenChanges={vi.fn()} />);
     const shown: string[] = [];
     for (let elapsed = 0; elapsed < 20_000; elapsed += 100) {
+      if (elapsed > 0 && elapsed % 1_000 === 0) deliverCoverage({ project_id: "p1", root_id: "r1", refreshing: true });
       await vi.advanceTimersByTimeAsync(100);
       shown.push(`${screen.getByTestId("files-root-summary-branch").textContent} | ${screen.getByTestId("files-root-summary-sync").textContent}`);
     }
-    expect(vi.mocked(client.getProjectSourceIndex).mock.calls.length).toBeGreaterThan(5);
+    expect(client.getProjectSourceIndex).toHaveBeenCalledTimes(20);
     expect(client.listGitRepos).toHaveBeenCalledOnce();
     expect(new Set(shown)).toEqual(new Set(["mainabc1234 | 2 ahead"]));
     view.unmount();

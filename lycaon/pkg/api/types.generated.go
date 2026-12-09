@@ -8359,6 +8359,18 @@ type SourceHistoryState struct {
 	Redo *SourceHistoryAction `json:"redo"`
 }
 
+// SourceIndexCoverageEvent One root's file index coverage after a pass starts, its first readable generation, its final generation, or a failure. Batches within a pass publish nothing. Counts and resources come from the source index summary.
+type SourceIndexCoverageEvent struct {
+	ProjectID         string           `json:"project_id"`
+	RootID            string           `json:"root_id"`
+	State             SourceIndexState `json:"state"`
+	DiscoveryComplete bool             `json:"discovery_complete"`
+	Refreshing        bool             `json:"refreshing"`
+	// The root's published generation; zero before its first.
+	Revision uint64 `json:"revision"`
+	Error    string `json:"error,omitempty"`
+}
+
 // SourceIndexResource
 type SourceIndexResource struct {
 	Kind string `json:"kind"`
