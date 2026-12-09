@@ -47,3 +47,14 @@ func TestWorkerLegOutcomesCoverEveryTerminalLegStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandProgramStateIsEitherActiveOrTerminal(t *testing.T) {
+	for _, state := range AllCommandProgramStateValues() {
+		if state.IsActive() == state.IsTerminal() {
+			t.Errorf("%q active=%v terminal=%v", state, state.IsActive(), state.IsTerminal())
+		}
+	}
+	if undeclared := CommandProgramState("undeclared"); undeclared.IsActive() || undeclared.IsTerminal() {
+		t.Fatal("an undeclared program state must belong to no group")
+	}
+}

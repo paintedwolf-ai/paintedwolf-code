@@ -456,7 +456,7 @@ func TestCommitBaselineTreatsADirectoryInHeadAsAbsent(t *testing.T) {
 	if comparison.Before == nil {
 		t.Fatal("commit comparison has no before endpoint")
 	}
-	if comparison.Before.Availability != string(wire.SourceContentAvailabilityAbsent) {
+	if comparison.Before.Availability != wire.SourceContentAvailabilityAbsent {
 		t.Fatalf("before availability = %q want absent; a tree is not this file",
 			comparison.Before.Availability)
 	}
@@ -495,7 +495,7 @@ func TestCommitBaselineReportsAnUncommittedFileAsAbsent(t *testing.T) {
 	if comparison.Before == nil {
 		t.Fatal("commit comparison has no before endpoint")
 	}
-	if comparison.Before.Availability != string(wire.SourceContentAvailabilityAbsent) {
+	if comparison.Before.Availability != wire.SourceContentAvailabilityAbsent {
 		t.Fatalf("before availability = %q want absent", comparison.Before.Availability)
 	}
 	if comparison.Before.Content != "" {

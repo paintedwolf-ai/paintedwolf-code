@@ -136,7 +136,7 @@ func TestContentWithoutAnIdentityRecordsAsUnresolved(t *testing.T) {
 	}
 	row, err := store.queries.GetSourceVersion(ctx, versionID)
 	testutil.FailErr(t, "read version", err)
-	if row.State != api.SourceVersionStateUnresolved || row.CaptureReason == "" {
+	if api.SourceVersionState(row.State) != api.SourceVersionStateUnresolved || row.CaptureReason == "" {
 		t.Fatalf("state/reason = %q/%q want unresolved with a reason", row.State, row.CaptureReason)
 	}
 }

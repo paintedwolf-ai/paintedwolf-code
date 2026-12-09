@@ -21,7 +21,7 @@ func TestDetachedProgramPublishesItsSettledActivities(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		exit  int
-		state string
+		state api.CommandActivityState
 	}{{"clean exit", 0, "completed"}, {"failed exit", 1, "failed"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newProgramFixture(t)
@@ -103,7 +103,8 @@ func TestProgramActivitiesUseSettledForegroundExits(t *testing.T) {
 
 func TestProgramActivitiesUseFinalStatusForUnrecordedControl(t *testing.T) {
 	for _, tt := range []struct {
-		source, activityState string
+		source        string
+		activityState api.CommandActivityState
 	}{
 		{"false", "failed"},
 		{"false || true", "completed"},
