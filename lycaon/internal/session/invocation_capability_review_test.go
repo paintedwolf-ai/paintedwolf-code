@@ -147,7 +147,7 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}},
 			ActiveRootID: "root"},
 	}, args: map[string]any{"command": "true", "capability_request": map[string]any{
-		"write_root": write, "read_path": read, "socket_paths": []any{socket},
+		"write_root": write + string(filepath.Separator), "read_path": read, "socket_paths": []any{socket},
 		"local_listen":     map[string]any{"ports": []any{8080}},
 		"loopback_connect": map[string]any{"ports": []any{5432}},
 	}}}
@@ -220,7 +220,7 @@ func TestInvocationCapabilitiesShareOneReviewAndReuseAuthority(t *testing.T) {
 	f := newCapabilityReviewFixture(t, true)
 	secondRoot := filepath.Join(filepath.Dir(f.writeRoots[0]), "logs")
 	f.writeRoots = append(f.writeRoots, secondRoot)
-	f.args["capability_request"].(map[string]any)["write_root"] = []any{secondRoot, f.writeRoots[0]}
+	f.args["capability_request"].(map[string]any)["write_root"] = []any{secondRoot + string(filepath.Separator), f.writeRoots[0] + string(filepath.Separator)}
 	_, err := f.executor.Invoke(t.Context(), "command", f.args, f.context)
 	testutil.FailErr(t, "invoke combined capabilities", err)
 	if len(f.checkpoints.requests) != 1 || f.invocations != 1 {
