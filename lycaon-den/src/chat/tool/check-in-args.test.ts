@@ -12,7 +12,10 @@ const reference = (text: string): ChatContentReference => ({
   field: "tool_args", tool_call_id: "call", sha256: "revision", total_runes: Array.from(text).length, size_bytes: text.length, rows: 1,
 });
 
-/** The catalog's check-in transcript with every check-in's arguments compacted behind a reference, as the host sends oversized arguments. */
+/**
+ * The catalog's check-in transcript with every check-in's arguments compacted
+ * behind a reference, as the host sends oversized arguments.
+ */
 function compacted(messages: readonly Message[], tool: string): Message[] {
   return messages.map((message) => {
     if (message.role === "assistant" && message.tool_calls?.some((call) => call.name === tool)) {
