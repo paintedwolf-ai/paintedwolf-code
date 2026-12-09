@@ -62,6 +62,54 @@ export function pathScopeWords(subject: ApprovalPathSubject, rung: number): stri
   return seg === "/" ? "everything in /" : `everything in ${middleTruncate(seg)}/`;
 }
 
+/** Truncate a long canonical path at the start so the allowed end stays visible. */
+function truncatePathStart(path: string, maxChars = 32): string {
+  if (path.length <= maxChars) return path;
+  const trailingSlash = path.length > 1 && path.endsWith("/");
+  const trimmed = trailingSlash ? path.slice(0, -1) : path;
+  const parts = trimmed.replace(/^\/+/, "").split("/").filter(Boolean);
+  if (parts.length === 0) return path;
+  const tail: string[] = [];
+  const suffix = trailingSlash ? "/" : "";
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const seg = parts[i] ?? "";
+    const candidate = `…/${[seg, ...tail].join("/")}${suffix}`;
+    if (tail.length > 0 && candidate.length > maxChars) break;
+    tail.unshift(seg);
+  }
+  const joined = `…/${tail.join("/")}${suffix}`;
+  if (joined.length <= maxChars) return joined;
+  const last = tail[tail.length - 1] ?? "";
+  return `…/${middleTruncate(last, Math.max(12, maxChars - 2 - suffix.length))}${suffix}`;
+}
+
+/** Describe what approving one subject at the chosen rung allows. */
+function pathScopeSummary(subject: ApprovalPathSubject, rung: number): string {
+  const segments = splitCanonicalPath(subject.path);
+  const pick = rungToSegmentIndex(segments, rung);
+  const last = segments.length - 1;
+  const verb = subject.access === "read" ? "reads" : "writes";
+  const chosenPath = joinPathSegments(segments, pick);
+  const hasCreate = (subject.create?.length ?? 0) > 0;
+  if (pick === last && !subject.folder) {
+    const shown = truncatePathStart(chosenPath);
+    if (subject.access === "read") {
+      return hasCreate
+        ? `creates and reads \`${shown}\` only`
+        : `reads \`${shown}\` only`;
+    }
+    return hasCreate
+      ? `creates and writes to \`${shown}\` only`
+      : `writes to \`${shown}\` only`;
+  }
+  const folderPath = chosenPath === "/" ? "/" : `${chosenPath}/`;
+  const shownFolder = truncatePathStart(folderPath);
+  if (pick === last && subject.folder && hasCreate) {
+    return `creates \`${shownFolder}\`; ${verb} anything in it`;
+  }
+  return `${verb} anything in \`${shownFolder}\``;
+}
+
 /** Combined coverage summary across all path_subjects at their chosen rungs. */
 export function pathSubjectsSummary(
   subjects: readonly ApprovalPathSubject[],
