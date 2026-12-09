@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,13 +15,11 @@ import (
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -268,14 +267,10 @@ func (h *approvalHITLHarness) assertDeniedCommand(t *testing.T, messages []wire.
 		if message.ToolResult == nil || message.ToolResult.ToolCallID != "call_write" {
 			continue
 		}
-		_, body, _, ok := hostmarker.SplitToolJSONBody(message.Content)
-		if !ok {
-			t.Fatalf("command denial has no outcome: %q", message.Content)
-		}
-		var outcome command.ProgramOutcome
-		testutil.FailErr(t, "decode denied command", json.Unmarshal([]byte(body), &outcome))
-		if outcome.Refusal == nil || outcome.Refusal.Code != approvaloutcome.CodeApprovalDenied || outcome.CompletedEffects != 0 || outcome.Status == 0 {
-			t.Fatalf("denied command outcome = %+v", outcome)
+		// The card is raised before the program starts, so a decline refuses
+		// the whole command.
+		if !slices.Contains(message.ToolResult.Codes, approvaloutcome.CodeApprovalDenied) {
+			t.Fatalf("denied command codes = %v, want %s: %q", message.ToolResult.Codes, approvaloutcome.CodeApprovalDenied, message.Content)
 		}
 		if _, err := os.Stat(filepath.Join(h.projectDir, "a.txt")); !os.IsNotExist(err) {
 			t.Fatalf("denied command changed file: %v", err)

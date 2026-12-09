@@ -25,18 +25,17 @@ func TestDirectAgentsMDWriteRequiresApproval(t *testing.T) {
 	for _, fixture := range []struct {
 		name string
 		args map[string]any
-		kind wire.CheckpointKind
 	}{
-		{"redirect", map[string]any{"command": "printf '# Agent draft\\n' > AGENTS.md"}, wire.CheckpointKindContentApply},
-		{"copy", map[string]any{"command": "cp draft.md AGENTS.md"}, wire.CheckpointKindToolApproval},
+		{"redirect", map[string]any{"command": "printf '# Agent draft\\n' > AGENTS.md"}},
+		{"copy", map[string]any{"command": "cp draft.md AGENTS.md"}},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
-			runAgentsMDWriteApproval(t, llm.MockToolCall{ID: "w1", Name: "command", Args: fixture.args}, fixture.kind)
+			runAgentsMDWriteApproval(t, llm.MockToolCall{ID: "w1", Name: "command", Args: fixture.args})
 		})
 	}
 }
 
-func runAgentsMDWriteApproval(t *testing.T, call llm.MockToolCall, kind wire.CheckpointKind) {
+func runAgentsMDWriteApproval(t *testing.T, call llm.MockToolCall) {
 	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	var calls atomic.Int32
@@ -84,7 +83,7 @@ func runAgentsMDWriteApproval(t *testing.T, call llm.MockToolCall, kind wire.Che
 		}
 		return false
 	})
-	assertAgentsMDReview(t, checkpoint, kind)
+	assertAgentsMDReview(t, checkpoint)
 	if _, err := os.Stat(filepath.Join(dir, "AGENTS.md")); !os.IsNotExist(err) {
 		t.Fatalf("instructions changed before approval: %v", err)
 	}
@@ -97,19 +96,12 @@ func runAgentsMDWriteApproval(t *testing.T, call llm.MockToolCall, kind wire.Che
 	}
 }
 
-func assertAgentsMDReview(t *testing.T, checkpoint wire.CheckpointEvent, kind wire.CheckpointKind) {
+// A command that writes instructions raises the command's own card, which
+// carries the proposed instruction change.
+func assertAgentsMDReview(t *testing.T, checkpoint wire.CheckpointEvent) {
 	t.Helper()
-	if checkpoint.Kind != kind {
-		t.Fatalf("instruction approval kind = %s, want %s", checkpoint.Kind, kind)
-	}
-	if kind == wire.CheckpointKindContentApply {
-		if checkpoint.ContentApply == nil || checkpoint.ContentApply.Path != "AGENTS.md" || checkpoint.ContentApply.After != "# Agent draft\n" {
-			t.Fatalf("content review lost its proposal: %+v", checkpoint)
-		}
-		return
-	}
-	if checkpoint.ToolApproval == nil {
-		t.Fatal("instruction approval has no plan")
+	if checkpoint.Kind != wire.CheckpointKindToolApproval || checkpoint.ToolApproval == nil {
+		t.Fatalf("instruction approval = %s without a command plan", checkpoint.Kind)
 	}
 	changes := checkpoint.ToolApproval.Plan.Presentation.FileChanges
 	if len(changes) != 1 || changes[0].Path != "AGENTS.md" || changes[0].After != "# Agent draft\n" {
@@ -119,12 +111,6 @@ func assertAgentsMDReview(t *testing.T, checkpoint wire.CheckpointEvent, kind wi
 
 func approveAgentsMDReview(t *testing.T, ctx context.Context, manager hitl.CheckpointManager, sessionID string, checkpoint wire.CheckpointEvent) {
 	t.Helper()
-	if checkpoint.Kind == wire.CheckpointKindContentApply {
-		_, err := manager.ResolveCheckpoint(ctx, sessionID, checkpoint.ID, checkpoint.Kind, nil,
-			&hitl.ContentApplyResolve{Decision: wire.ContentApplyApprove})
-		testutil.FailErr(t, "approve content review", err)
-		return
-	}
 	resolver, ok := manager.(*hitl.Checkpoints)
 	if !ok {
 		t.Fatal("checkpoint manager lacks approval resolution")

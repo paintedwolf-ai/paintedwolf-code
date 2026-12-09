@@ -78,7 +78,7 @@ func batch6AuthorityScope(site rejectinventory.Site) bool {
 	case "internal/toolexecution/direct_ip_capability.go":
 		return site.Line == 146
 	case "internal/toolexecution/execution_capability_review.go":
-		return site.Line == 65 || site.Line == 163
+		return site.Line == 65 || site.Line == 164
 	case "internal/toolexecution/approval_plan_reject.go":
 		return site.Line == 48
 	default:
@@ -234,7 +234,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		Cited:     []gate.Fact{{Gate: api.GateUnobservedChannel, Key: "boundary.execution", Value: "host_execution", Source: "host"}},
 	}
 
-	// 6. internal/toolexecution/execution_capability_review.go:163 —
+	// 6. internal/toolexecution/execution_capability_review.go:164 —
 	// checkpoint rejected -> SANDBOX_EXECUTION_CAPABILITY_DENIED.
 	execHostRejected := newBatch6Executor(t, nil)
 	execHostRejected.Approvals.SetCheckpointManager(
