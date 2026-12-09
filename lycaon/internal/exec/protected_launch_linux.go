@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/helperprocess"
 	"github.com/lycaon/lycaon/internal/launchbroker"
 	"github.com/lycaon/lycaon/internal/lineage"
 )
@@ -29,7 +30,7 @@ const LaunchBrokerFDEnv = "LYCAON_LAUNCH_BROKER_FD"
 const initialUserNamespaceInode = 0xEFFFFFFD
 
 // relayCommand is the engine image's broker relay mode.
-const relayCommand = "__broker-relay"
+const relayCommand = helperprocess.BrokerRelay
 
 // ErrLaunchBrokerUnavailable refuses a launch inside the protected namespace
 // when the broker that must start it is missing.

@@ -412,7 +412,7 @@ func (w *indexWalk) removeSubtree(ctx context.Context, rel string, include bool)
 			return err
 		}
 	}
-	for _, table := range []string{"frontier", "faults", "charges"} {
+	for _, table := range walkBookkeepingTables {
 		for {
 			if err := nextMetadataEntry(ctx); err != nil {
 				return err

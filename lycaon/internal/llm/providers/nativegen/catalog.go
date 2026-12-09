@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/turnclass"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -80,7 +81,7 @@ func (p *Provider) requestedOutput(req modelcall.CompletionRequest) int {
 }
 
 func outputLimit(req modelcall.CompletionRequest) int {
-	if req.MaxTokens == 0 && modelcall.ClassifyTurn(req) == modelcall.TurnClassOpen {
+	if req.MaxTokens == 0 && modelcall.ClassifyTurn(req) == turnclass.Open {
 		return DefaultOutputReserveTokens
 	}
 	return modelcall.CompletionTokenLimit(req, MaxOutputReserveTokens, DefaultOutputReserveTokens, modelcall.ThinkOff, false)

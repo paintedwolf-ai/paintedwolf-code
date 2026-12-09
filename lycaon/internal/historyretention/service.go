@@ -121,7 +121,8 @@ func (s *Service) preview(ctx context.Context, request api.HistoryRetentionReque
 	}()
 	encoder := json.NewEncoder(spool)
 	p := plan{spool: spool, request: request, projectID: projectID, generation: generation, created: now, preview: api.HistoryRetentionPreview{Token: uuid.NewString(), PolicyRevision: current.Revision, Candidates: []api.HistoryPruneCandidate{}}}
-	for i, rule := range rules(request.Policy) {
+	for _, binding := range classRules {
+		rule := binding.rule(request.Policy)
 		if rule.Mode == "forever" {
 			continue
 		}
@@ -129,7 +130,7 @@ func (s *Service) preview(ctx context.Context, request api.HistoryRetentionReque
 		if rule.Mode == "max_age" {
 			before = now.AddDate(0, 0, -int(rule.MaxAgeDays))
 		}
-		remaining, err := s.classBytes(ctx, classes[i], projectID)
+		remaining, err := s.classBytes(ctx, binding.class, projectID)
 		if err != nil {
 			return p.preview, err
 		}
@@ -140,7 +141,7 @@ func (s *Service) preview(ctx context.Context, request api.HistoryRetentionReque
 			if err := ctx.Err(); err != nil {
 				return p.preview, err
 			}
-			items, err := listCandidates(ctx, s.Database, classes[i], projectID, timelayout.Format(before), afterTime, afterID)
+			items, err := listCandidates(ctx, s.Database, binding.class, projectID, timelayout.Format(before), afterTime, afterID)
 			if err != nil {
 				return p.preview, err
 			}

@@ -122,7 +122,7 @@ func applyScope(target *db.UpdateManagedSecretParams, row db.ManagedSecrets, sco
 
 // agentAuthoredOrigin reports origins created without naming a person.
 func agentAuthoredOrigin(origin string) bool {
-	return origin == OriginGenerated || origin == OriginDetected || origin == OriginCookieJar || origin == OriginTokenJar
+	return originProperties[origin].agentAuthored
 }
 
 // RevokeByAgent revokes a visible capability whose current bytes the host
@@ -229,7 +229,7 @@ func (s *Service) HoldValue(ctx context.Context, projectID, reference string) (M
 	if row.RevokedAt.Valid {
 		return Metadata{}, ErrRevoked
 	}
-	if row.Origin == OriginCookieJar || row.Origin == OriginTokenJar {
+	if originProperties[row.Origin].hostMaintained {
 		return Metadata{}, fmt.Errorf("%w: a jar reaches services through the jar; revoke it instead", ErrInvalidUpdate)
 	}
 	current, ok, err := s.repository.currentVersion(ctx, row.ID)

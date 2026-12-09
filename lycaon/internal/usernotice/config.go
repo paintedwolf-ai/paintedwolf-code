@@ -5,10 +5,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 const defaultsStem = "defaults"
@@ -20,13 +22,6 @@ var allowedSurfaces = map[string]struct{}{
 	"preflight":      {},
 }
 
-var allowedActions = map[string]struct{}{
-	"open_ai_providers":        {},
-	"retry_contribution_frame": {},
-	"prompt_retry":             {},
-	"prompt_keep_going":        {},
-	"prompt_rewind_and_retry":  {},
-}
 
 // ContextTurnProgress is stamped by the host only on prompt notices, so
 // actions conditioned on it never render for other delivery surfaces.
@@ -362,7 +357,7 @@ func validateAction(code, action string) error {
 	if action == "" {
 		return nil
 	}
-	if _, ok := allowedActions[action]; !ok {
+	if !slices.Contains(wire.AllNoticeActionValues(), wire.NoticeAction(action)) {
 		return fmt.Errorf("user_notices.%q: unknown action %q", code, action)
 	}
 	return nil

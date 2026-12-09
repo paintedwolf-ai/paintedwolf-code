@@ -493,6 +493,7 @@ paths:
       tags:
         - sessions
       operationId: createSession
+      x-rate-limit: sessions
       x-person-action: record
       summary: Create a coordinator session
       requestBody:
@@ -1177,6 +1178,7 @@ paths:
       tags:
         - sessions
       operationId: sendPrompt
+      x-rate-limit: prompts
       x-person-action: record
       summary: Send user prompt to session
       parameters:
@@ -2142,6 +2144,7 @@ paths:
       tags:
         - sessions
       operationId: getChatVault
+      x-control-read: bounded
       summary: Whether a chat is unlocked for values a person stored
       description: A chat is unlocked when its person verified presence on an approval that sends values they stored. The unlock lasts until it goes unused for its idle period, reaches its ceiling, or the computer locks or sleeps. Unlocking never approves a recipient.
       parameters:
@@ -4297,6 +4300,7 @@ paths:
       tags:
         - projects
       operationId: openEditorDocument
+      x-rate-limit: editor
       x-person-action: none
       summary: Open or resume a workspace-pinned editor document
       description: Opens writable text as a collaborative document, preserving any unsaved draft. Read-only files return source_read_only and remain available through the source reader.
@@ -4495,6 +4499,7 @@ paths:
       tags:
         - projects
       operationId: replaceEditorDocumentRetention
+      x-rate-limit: editor
       x-person-action: none
       summary: Replace this person's open tab references for a window
       parameters:
@@ -4531,6 +4536,7 @@ paths:
       tags:
         - projects
       operationId: replaceProjectView
+      x-rate-limit: presence
       x-person-action: none
       summary: Replace what one of this person's windows shows of the project
       description: The host keeps each window's report briefly and tells a session's agent what the person had in view when they sent a prompt. Windows renew their report while it holds; a report that is not renewed expires.
@@ -4568,6 +4574,7 @@ paths:
       tags:
         - projects
       operationId: readEditorDocumentStatuses
+      x-rate-limit: editor
       x-person-action: none
       summary: Read bounded document metadata without loading text or joining replicas
       parameters:
@@ -4608,6 +4615,7 @@ paths:
       tags:
         - projects
       operationId: replaceEditorDocument
+      x-rate-limit: editor
       x-person-action: none
       summary: Persist a draft using a compare-and-swap revision
       description: Replaces the host draft without writing the workspace file. The draft must be encodable within the 4 MiB source-file cap; invalid or oversize content is rejected without changing the stored revision.
@@ -4875,6 +4883,7 @@ paths:
       tags:
         - projects
       operationId: syncEditorDocument
+      x-rate-limit: editor
       x-person-action: none
       summary: Synchronize a collaborative replica and join presence
       parameters:
@@ -4929,6 +4938,7 @@ paths:
       tags:
         - projects
       operationId: submitEditorDocumentUpdate
+      x-rate-limit: editor
       x-person-action: none
       summary: Durably accept an idempotent collaborative update
       parameters:
@@ -4983,6 +4993,7 @@ paths:
       tags:
         - projects
       operationId: leaveEditorDocument
+      x-rate-limit: exempt
       x-person-action: none
       summary: Leave document presence
       parameters:
@@ -5027,6 +5038,7 @@ paths:
       tags:
         - projects
       operationId: publishEditorDocumentPresence
+      x-rate-limit: presence
       x-person-action: none
       summary: Publish ephemeral relative cursor positions
       parameters:
@@ -5175,6 +5187,7 @@ paths:
       tags:
         - projects
       operationId: observeEditorDocument
+      x-rate-limit: editor
       x-person-action: none
       summary: Compare an editor document's saved base with the workspace file
       description: Reconciles through the same host transition as filesystem observation. Clean documents adopt current editable bytes; dirty documents retain their draft and saved base and update divergence. Unsupported current bytes leave the document diverged so the client can refresh its presentation.
@@ -7206,6 +7219,7 @@ paths:
       tags:
         - projects
       operationId: completeProjectSourcePresentation
+      x-rate-limit: source
       x-person-action: none
       summary: Record that the reader looked at a file
       description: |
@@ -7302,6 +7316,7 @@ paths:
       tags:
         - projects
       operationId: withdrawProjectSourcePresentation
+      x-rate-limit: exempt
       x-person-action: none
       summary: Mark a file unseen
       description: |
@@ -11422,6 +11437,7 @@ paths:
       tags:
         - settings
       operationId: getApprovalsSettings
+      x-control-read: bounded
       summary: Get effective approval rules for scope
       parameters:
         - name: project_id
@@ -13723,6 +13739,7 @@ paths:
       tags:
         - host
       operationId: getHost
+      x-control-read: bounded
       summary: Identify the host and the caller
       description: Returns the host identity, the contract version it serves, the authenticated person, and the capabilities offered on this connection.
       responses:
@@ -14956,6 +14973,7 @@ paths:
       tags:
         - projects
       operationId: createSourceView
+      x-rate-limit: source
       x-person-action: none
       summary: Create a source view
       parameters:
@@ -15008,6 +15026,7 @@ paths:
       tags:
         - projects
       operationId: digestSourceComparisons
+      x-rate-limit: source
       x-person-action: none
       summary: Measure comparisons without opening views
       parameters:
@@ -15093,6 +15112,7 @@ paths:
       tags:
         - projects
       operationId: releaseSourceView
+      x-rate-limit: exempt
       x-person-action: none
       x-idempotent-release: true
       summary: Release a source view and its work interests
@@ -15123,6 +15143,7 @@ paths:
       tags:
         - projects
       operationId: applySourceViewIntent
+      x-rate-limit: source
       x-person-action: none
       summary: Change source presentation intent
       parameters:
@@ -15194,6 +15215,7 @@ paths:
       tags:
         - projects
       operationId: replaceSourceViewportInterest
+      x-rate-limit: source
       x-person-action: none
       summary: Replace source viewport demand
       description: Newer sequences supersede previous demand for this consumer. Preparation is bounded and never changes presentation coordinates. Reordered older requests are ignored. Interests expire after thirty seconds without replacement. A presentation_id this view no longer presents answers source_view_revision_changed, as a navigation basis does.
@@ -15252,6 +15274,7 @@ paths:
       tags:
         - projects
       operationId: releaseSourceViewportInterest
+      x-rate-limit: exempt
       x-person-action: none
       x-idempotent-release: true
       summary: Release source viewport demand
@@ -15500,6 +15523,7 @@ paths:
       tags:
         - projects
       operationId: createSourcePresentation
+      x-rate-limit: source
       x-person-action: none
       summary: Acquire an immutable source presentation
       description: Retain complete coordinates for the requested intent revision. Preparation returns source_view_preparing without acquiring a resource. Retrying operation_id returns the same retained resource. Progress events cannot replace this presentation.
@@ -15553,6 +15577,7 @@ paths:
       tags:
         - projects
       operationId: releaseSourcePresentation
+      x-rate-limit: exempt
       x-person-action: none
       x-idempotent-release: true
       summary: Release a source presentation
