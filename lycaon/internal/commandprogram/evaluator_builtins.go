@@ -10,11 +10,13 @@ import (
 // evaluatorBuiltin is one name the evaluator handles itself. control marks a
 // reserved word that changes evaluator state and that a function cannot
 // shadow; run executes it in process (nil hands it to its owner); local
-// reports an invocation with no stream operation of its own.
+// reports an invocation with no stream operation of its own; assignsStdin
+// marks a builtin that stores its standard input in shell variables.
 type evaluatorBuiltin struct {
-	control bool
-	run     func(ctx context.Context, f *frame, s commandsurface.Statement, name string, fields Fields) (signal, error)
-	local   func(o *evaluatorOperation) bool
+	control      bool
+	assignsStdin bool
+	run          func(ctx context.Context, f *frame, s commandsurface.Statement, name string, fields Fields) (signal, error)
+	local        func(o *evaluatorOperation) bool
 }
 
 // evaluatorBuiltins is the one table of evaluator-run names; syntax forms
@@ -68,7 +70,7 @@ func init() {
 		"set": {local: always, run: func(_ context.Context, f *frame, s commandsurface.Statement, _ string, fields Fields) (signal, error) {
 			return signal{}, f.setOptions(s, fields)
 		}},
-		"read": {run: func(ctx context.Context, f *frame, s commandsurface.Statement, _ string, fields Fields) (signal, error) {
+		"read": {assignsStdin: true, run: func(ctx context.Context, f *frame, s commandsurface.Statement, _ string, fields Fields) (signal, error) {
 			return signal{}, f.readBuiltin(ctx, s, fields)
 		}},
 		"ulimit": {run: func(ctx context.Context, f *frame, s commandsurface.Statement, _ string, fields Fields) (signal, error) {
