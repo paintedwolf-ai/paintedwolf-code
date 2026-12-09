@@ -2,6 +2,7 @@
 
 import { isDiscoveryRequest } from "./structured/discovery.ts";
 import { titleArgument, truncateTitle, compositeToolTitle } from "./tool-title-format.ts";
+import { presentedToolName } from "./presented-tool-name.ts";
 import {
   FALLBACK_CHICKLET_TITLE_KEYS,
   TASK_DISPATCH_TOOLS,
@@ -9,8 +10,7 @@ import {
   TOOL_TITLE_FALLBACKS,
 } from "./tool-presentation.generated.ts";
 
-// Saved transcripts carry delegate_dispatch calls.
-const TASK_TOOL_NAMES = new Set<string>([...TASK_DISPATCH_TOOLS, "delegate_dispatch"]);
+const TASK_TOOL_NAMES = new Set<string>(TASK_DISPATCH_TOOLS);
 
 const RECALL_TOOL = "recall";
 const PAGE_ACT_TOOL = "page_act";
@@ -211,7 +211,7 @@ export function resolveChickletTitle(
 ): string | undefined {
   args ??= {};
   if (isDiscoveryRequest(tool, args)) return "Available catalog";
-  if (TASK_TOOL_NAMES.has(tool.toLowerCase())) {
+  if (TASK_TOOL_NAMES.has(presentedToolName(tool))) {
     return taskToolChickletTitle(args);
   }
   if (tool.toLowerCase() === RECALL_TOOL) {

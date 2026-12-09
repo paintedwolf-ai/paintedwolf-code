@@ -1,10 +1,5 @@
 import type { Message } from "../../api/types.ts";
-import type { ToolPartView } from "../tool/tool-part-model.ts";
-
-function isWorkerDispatchTool(toolName: string): boolean {
-  const n = toolName.toLowerCase();
-  return n === "task" || n === "delegate_dispatch";
-}
+import { isTaskToolName, type ToolPartView } from "../tool/tool-part-model.ts";
 
 export function taskJobIdFromToolMessage(msg: Message): string | undefined {
   if (msg.role !== "tool") return undefined;
@@ -20,6 +15,6 @@ export function isEnqueuedWorkerDispatchResult(
   toolName: string,
   resultMsg: Message | undefined,
 ): boolean {
-  if (!isWorkerDispatchTool(toolName) || !resultMsg) return false;
+  if (!isTaskToolName(toolName) || !resultMsg) return false;
   return taskJobIdFromToolMessage(resultMsg) != null;
 }

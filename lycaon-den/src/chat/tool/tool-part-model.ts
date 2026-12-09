@@ -29,6 +29,7 @@ import { formatBackgroundTerminationReason } from "../../project/background-term
 import { resolveChickletTitle } from "./tool-chicklet-titles.ts";
 import { skillReadResource, skillResourceTitle } from "../skill/skill-read.ts";
 import { TOOL_CARD_KINDS } from "./tool-presentation.generated.ts";
+import { presentedToolName } from "./presented-tool-name.ts";
 import {
   getBackgroundProcessSnapshot,
   type BackgroundProcessSnapshot,
@@ -138,9 +139,7 @@ const TOOL_PART_KINDS = new Set<string>([
 
 /** Host-declared card rendering family. */
 export function classifyToolKind(toolName: string): ToolPartKind {
-  const lower = toolName.toLowerCase();
-  if (lower === "delegate_dispatch") return "task";
-  const kind = TOOL_CARD_KINDS[lower];
+  const kind = TOOL_CARD_KINDS[presentedToolName(toolName)];
   return kind && TOOL_PART_KINDS.has(kind) ? (kind as ToolPartKind) : "generic";
 }
 

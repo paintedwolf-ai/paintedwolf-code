@@ -425,6 +425,11 @@ export const TASK_DISPATCH_TOOLS: readonly string[] = [
   "task",
 ] as const;
 
+/** Retired tools in saved transcripts, presented as their successor. */
+export const RETIRED_TOOL_PRESENTED_AS: Readonly<Record<string, string>> = {
+  delegate_dispatch: "task",
+};
+
 export type ToolActivityRole =
   | "command"
   | "investigation"

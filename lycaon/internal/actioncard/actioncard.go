@@ -55,11 +55,7 @@ const mcpToolPrefix = "mcp_"
 // labelFor is the card's name. Worker tools have none until the presentation
 // catalog assigns one.
 func labelFor(tool string) string {
-	lookup := tool
-	if lookup == "delegate_dispatch" {
-		lookup = "task"
-	}
-	if label := toolpresentation.Label(lookup); label != "" {
+	if label := toolpresentation.Label(tool); label != "" {
 		return label
 	}
 	if strings.HasPrefix(tool, mcpToolPrefix) {
@@ -71,6 +67,7 @@ func labelFor(tool string) string {
 // ForCall describes a call before its result arrives. Command calls are
 // described by their activities instead.
 func ForCall(call api.ToolCall, argMarks ...api.RedactedSpan) *api.ActionDescriptor {
+	call.Name = toolpresentation.PresentedName(call.Name)
 	label := labelFor(call.Name)
 	if label == "" || isCommandTool(call.Name) {
 		return nil
@@ -79,8 +76,8 @@ func ForCall(call api.ToolCall, argMarks ...api.RedactedSpan) *api.ActionDescrip
 		label = PythonTitle(call.Args, len(argMarks) > 0)
 	}
 	rowTarget, ran, noun := "", "", nounFor(call.Name)
-	if rt, r, n, ok := workerCallParts(call); ok {
-		rowTarget, ran, noun = rt, r, n
+	if stated, ok := workerArgParts(call.Name, call.Args, ""); ok {
+		rowTarget, ran, noun = stated.target, stated.ran, stated.noun
 	}
 	ran = firstNonEmpty(ran, strings.TrimSpace(call.DisplayTitle), toolpresentation.Title(call.Name, call.Args), call.Name)
 	return &api.ActionDescriptor{
@@ -97,6 +94,7 @@ func ForCall(call api.ToolCall, argMarks ...api.RedactedSpan) *api.ActionDescrip
 // ForResult describes a settled call whose card is not one of its program's
 // activities: a call with no program, or a program that recorded none.
 func ForResult(in ResultInput) *api.ActionDescriptor {
+	in.Result.Tool = toolpresentation.PresentedName(in.Result.Tool)
 	result := in.Result
 	commandMarks := in.Marks
 	label := cmp.Or(in.Label, labelFor(result.Tool))

@@ -393,6 +393,9 @@ var titleKeys = map[string][]string{
 	"write":                          {"path"},
 }
 var fallbackTitleKeys = []string{"path", "file", "file_path", "command", "pattern", "query", "name_glob", "blueprint_path", "recipe", "url", "ref", "message", "to_agent", "tools", "paths", "refs"}
+var retiredPresentedAs = map[string]string{
+	"delegate_dispatch": "task",
+}
 var taskTools = map[string]bool{
 	"task": true,
 }

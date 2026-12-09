@@ -7,11 +7,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -159,8 +161,9 @@ type Entry struct {
 
 // Config is the parsed tool-presentation.yaml.
 type Config struct {
-	FallbackTitleKeys []string         `yaml:"fallback_title_keys"`
-	Tools             map[string]Entry `yaml:"tools"`
+	FallbackTitleKeys  []string          `yaml:"fallback_title_keys"`
+	RetiredPresentedAs map[string]string `yaml:"retired_presented_as"`
+	Tools              map[string]Entry  `yaml:"tools"`
 }
 
 // Load reads and parses the presentation catalog at path.
@@ -292,6 +295,21 @@ func (c Config) Validate(schemas *toolschema.Config) error {
 					"tool %q: title key %q is %s — Den prints a string, an array of strings, or an array of {from,to}; this key always resolves to no subtitle. Name a string property or set title_keys: []",
 					name, key, described))
 			}
+		}
+	}
+
+	for _, name := range sortedKeys(c.RetiredPresentedAs) {
+		successor := c.RetiredPresentedAs[name]
+		if _, ok := c.Tools[name]; ok {
+			problems = append(problems, fmt.Sprintf("retired_presented_as: %q is a current tool", name))
+		}
+		if _, ok := c.Tools[successor]; !ok {
+			problems = append(problems, fmt.Sprintf("retired_presented_as: %q successor %q has no tools entry", name, successor))
+		}
+		retirement, retired := toolcontract.Retired(name)
+		if !retired || !slices.Equal(retirement.Successors, []string{successor}) {
+			problems = append(problems, fmt.Sprintf(
+				"retired_presented_as: %q must be retired with the single successor %q in schemas/agent-public-retirements.json", name, successor))
 		}
 	}
 
