@@ -54,6 +54,33 @@ var stockSkillMembershipKeys = sync.OnceValue(func() map[string]string {
 	return out
 })
 
+// hasCapabilityBindingPrefix reports a template binding name under a declared
+// capability binding prefix.
+func hasCapabilityBindingPrefix(name string) bool {
+	for _, prefix := range capabilityBindingPrefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// withAgentSkillMembershipVars sets each declared stock skill membership fact:
+// true for a skill on the active roster, false otherwise.
+func withAgentSkillMembershipVars(data map[string]any) map[string]any {
+	out := make(map[string]any, len(data)+8)
+	maps.Copy(out, data)
+	for _, key := range stockSkillMembershipKeys() {
+		out[key] = false
+	}
+	for _, skill := range agentSkillViewsFromVars(data) {
+		if key := agentSkillMembershipKey(skill.Name); key != "" {
+			out[key] = true
+		}
+	}
+	return out
+}
+
 func agentSkillMembershipKey(name string) string {
 	name = strings.TrimSpace(name)
 	return stockSkillMembershipKeys()[name]
@@ -339,7 +366,7 @@ func checkSetBindings(unitID, origin, source string, vocab ReaderFactVocabulary,
 	tainted := map[string]bool{}
 	taintedBool := map[string]bool{}
 	checkBinding := func(b pongoplain.Binding) error {
-		if IsDeclaredOrReservedReaderFact(b.Name) || strings.HasPrefix(b.Name, "can_") || strings.HasPrefix(b.Name, "has_") {
+		if IsDeclaredOrReservedReaderFact(b.Name) || hasCapabilityBindingPrefix(b.Name) {
 			return report(fmt.Sprintf("capability binding %q is forbidden", b.Name))
 		}
 		refsReaderFact := false
@@ -585,6 +612,9 @@ func checkTemplateVocabularyUncached(eff *extpacks.EffectiveCatalog) ([]string, 
 		}
 	}
 
+	if err := ReaderFreeTemplatesErr(); err != nil {
+		return nil, err
+	}
 	if eff.StockAuthority("painted-wolf/platform") {
 		if _, hasPlatformGuidance := eff.Loaded["guidance/utility/today-line"]; hasPlatformGuidance {
 			for _, ref := range ZeroToolUtilityTemplates() {
