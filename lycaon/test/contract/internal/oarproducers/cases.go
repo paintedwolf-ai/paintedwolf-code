@@ -590,18 +590,17 @@ func confineKnobs(sources []string) []casegen.Knob {
 		{Name: "confine.denial", Facts: []string{"paintedwolf.denial_subject"}, Values: denial},
 	}
 	if reads(sources, "paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox") {
-		causes := []any{confine.GitTransportCauseNone}
-		for _, cause := range confine.GitTransportCauses() {
-			causes = append(causes, cause)
-		}
+		causes := causeDomain(confine.GitTransportCauseNone, confine.GitTransportCauses(), literals("paintedwolf.git_transport_cause", sources...),
+			reads(sources, "paintedwolf.git_transport_outside_sandbox"), confine.GitTransportCause.OutsideSandbox)
 		knobs = append(knobs, casegen.Knob{
 			Name: "confine.git_transport", Facts: []string{"paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox"}, Values: causes,
 		})
 	}
 	if reads(sources, "paintedwolf.ssh_failure_cause", "paintedwolf.ssh_failure_outside_sandbox") {
-		causes := []any{confine.SSHFailureNone}
-		for _, cause := range confine.SSHFailureCauses() {
-			causes = append(causes, cause)
+		causes := causeDomain(confine.SSHFailureNone, confine.SSHFailureCauses(), literals("paintedwolf.ssh_failure_cause", sources...),
+			reads(sources, "paintedwolf.ssh_failure_outside_sandbox"), confine.SSHFailureCause.OutsideSandbox)
+		if slices.Contains(causes, any(confine.SSHFailureIdentitiesRequested)) && !slices.Contains(causes, any(confine.SSHFailureAgentRequired)) {
+			causes = append(causes, confine.SSHFailureAgentRequired)
 		}
 		knobs = append(knobs, casegen.Knob{
 			Name: "confine.ssh_failure", Facts: []string{"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket", "paintedwolf.ssh_failure_outside_sandbox"}, Values: causes,
@@ -642,6 +641,21 @@ func refusalFacts(set []confine.SandboxRefusal) []string {
 	}
 	if len(out) > 0 {
 		out = append(out, "paintedwolf.refused_capability_families")
+	}
+	return out
+}
+
+// causeDomain is the knob domain for a cause enumeration: no cause, each cause
+// the condition names, and, when the condition reads the cause's
+// outside-sandbox property, the first cause with each property value.
+func causeDomain[C ~string](none C, all []C, named []string, readsProperty bool, outside func(C) bool) []any {
+	out := []any{none}
+	seen := map[bool]bool{}
+	for _, cause := range all {
+		if slices.Contains(named, string(cause)) || (readsProperty && !seen[outside(cause)]) {
+			out = append(out, cause)
+			seen[outside(cause)] = true
+		}
 	}
 	return out
 }
