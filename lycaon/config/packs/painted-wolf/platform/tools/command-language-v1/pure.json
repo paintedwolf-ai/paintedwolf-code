@@ -3578,6 +3578,13 @@
       ],
       "activity": [
         {
+          "when": "read_only",
+          "group": "Reading files",
+          "label": "Read file",
+          "phase": "inspect",
+          "needs_reads": true
+        },
+        {
           "when": "otherwise",
           "group": "Inspecting environment",
           "label": "Check environment",

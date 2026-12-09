@@ -67,17 +67,16 @@ var loadActivityDeclarations = sync.OnceValues(func() (activityDeclarations, err
 })
 
 // activityEntries returns the entries presenting the execution: its
-// operation's when the receipt's owner is the operation's owner or, with no
-// owner recorded, no catalog command presents it; else its
-// native command's, else the command its operation names.
+// operation's, followed by its native command's, when the receipt's owner is
+// the operation's owner or, with no owner recorded, no catalog command
+// presents it; else its native command's, else the command its operation
+// names.
 func activityEntries(declared activityDeclarations, input activityInput) []nativemanifest.ActivityEntry {
 	receipt := input.receipt
 	if entries, ok := declared.operations[input.operation]; ok {
-		if receipt.Owner != "" && receipt.Owner == declared.owners[input.operation] {
-			return entries
-		}
-		if _, command := declared.commands[receipt.NativeCommand]; receipt.Owner == "" && !command {
-			return entries
+		command, presented := declared.commands[receipt.NativeCommand]
+		if (receipt.Owner != "" && receipt.Owner == declared.owners[input.operation]) || (receipt.Owner == "" && !presented) {
+			return slices.Concat(entries, command)
 		}
 	}
 	if receipt.NativeCommand != "" {
