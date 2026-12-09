@@ -86,6 +86,11 @@ func TestRecallHistoryAndCoordinateReject(t *testing.T) {
 	if !errors.As(err, &rej) || rej.Code != policycode.RecallQueryInvalid {
 		t.Fatalf("expected %s, got %v", policycode.RecallQueryInvalid, err)
 	}
+
+	_, err = reg.Run(t.Context(), recall.ToolName, map[string]any{"query": "needle", "widen": "galaxy"}, tctx)
+	if !errors.As(err, &rej) || rej.Code != policycode.RecallScopeNotPermitted {
+		t.Fatalf("expected %s, got %v", policycode.RecallScopeNotPermitted, err)
+	}
 }
 
 func TestRecallRecoveryActionExplainsRecordRequestsAndPreservesExistingAction(t *testing.T) {

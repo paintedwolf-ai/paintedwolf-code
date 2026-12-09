@@ -464,3 +464,34 @@ func TestCachedRemovalAndMoveKeepParentDirectories(t *testing.T) {
 		t.Fatalf("move %+v %q; source directory removed=%v", got.result, got.stderr, h.absent("sub"))
 	}
 }
+
+// A tracked file that changes while git rm waits on the file-change review is
+// kept and the removal refuses: a restaged index record, or unstaged edits.
+func TestRemoveRefusesAFileThatChangedDuringReview(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(h *harness){
+		"restaged": func(h *harness) {
+			testutil.FailErr(h.t, "edit", os.WriteFile(filepath.Join(h.root, "sub", "b.txt"), []byte("restaged\n"), 0o644))
+			h.git("add", "--", "sub/b.txt")
+		},
+		"edited": func(h *harness) {
+			testutil.FailErr(h.t, "edit", os.WriteFile(filepath.Join(h.root, "sub", "b.txt"), []byte("edited\n"), 0o644))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newApplyHarness(t)
+			h.tc.Files.FileChangeReview = func(context.Context, []tools.FileChange) error {
+				change(h)
+				return nil
+			}
+			got := h.exec("git", "rm", "--", "sub/b.txt")
+			if reject := toolrejection.AsToolReject(got.err); reject == nil || reject.Code != policycode.GitOperationPrecondition || got.result.StopCode != policycode.GitOperationPrecondition {
+				t.Fatalf("result %+v err %v", got.result, got.err)
+			}
+			if h.absent("sub/b.txt") {
+				t.Fatal("changed file removed")
+			}
+		})
+	}
+}

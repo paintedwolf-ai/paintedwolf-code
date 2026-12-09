@@ -414,9 +414,6 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 		return signal{}, f.expansionRefusal(s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
 	}
 	patterns := f.predicates().Patterns
-	if patterns == nil {
-		return signal{}, f.refuse(s.SyntaxLocation, policycode.CommandSyntaxUnsupported, "a predicate pattern owner for case", nil)
-	}
 	for _, item := range c.Items {
 		for _, word := range item.Patterns {
 			var value PredicateValue
