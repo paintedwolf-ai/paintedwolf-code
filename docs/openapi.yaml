@@ -17301,6 +17301,32 @@ components:
         - denied
         - dropped
         - superseded
+    WatchConditionKind:
+      type: string
+      enum:
+        - next_worker_done
+        - all_workers_idle
+        - overlay_promote_pending
+        - scan_done
+        - process_done
+        - http_ready
+        - port_ready
+        - worker_decision_needed
+        - worker_failed
+        - process_output
+        - file_change
+        - git_ref
+        - timer
+    WatchGateKind:
+      type: string
+      enum:
+        - file_change
+        - git_ref
+    StandingWatchTargetKind:
+      type: string
+      enum:
+        - new_chat
+        - existing_chat
     WakeReason:
       type: string
       enum:
@@ -29706,21 +29732,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - process_done
-            - process_output
-            - next_worker_done
-            - all_workers_idle
-            - overlay_promote_pending
-            - worker_decision_needed
-            - worker_failed
-            - scan_done
-            - http_ready
-            - port_ready
-            - timer
-            - file_change
-            - git_ref
+          $ref: '#/components/schemas/WatchConditionKind'
         process_id:
           type: string
           pattern: ^[A-Za-z0-9:._-]+$
@@ -29773,10 +29785,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - git_ref
-            - file_change
+          $ref: '#/components/schemas/WatchGateKind'
         root_id:
           type: string
           pattern: ^[A-Za-z0-9:._-]+$
@@ -29795,10 +29804,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-            - new_chat
-            - existing_chat
+          $ref: '#/components/schemas/StandingWatchTargetKind'
         session_id:
           type: string
           format: uuid

@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 const (
@@ -329,7 +330,7 @@ func applyProbeGroupResult(s *Store, ctx context.Context, snapshot *probeGroup, 
 	})
 
 	stateChanged := false
-	if snapshot.condition.Kind == "file_change" || snapshot.condition.Kind == "git_ref" {
+	if watchkind.Is(snapshot.condition.Kind, watchkind.IsSourceBacked) {
 		seenWatch := map[string]bool{}
 		for _, sub := range subs {
 			if seenWatch[sub.watchID] {

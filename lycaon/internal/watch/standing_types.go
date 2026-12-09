@@ -11,6 +11,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -58,8 +59,8 @@ const (
 )
 
 type StandingTarget struct {
-	Kind      string `json:"kind"`
-	SessionID string `json:"session_id,omitempty"`
+	Kind      api.StandingWatchTargetKind `json:"kind"`
+	SessionID string                      `json:"session_id,omitempty"`
 }
 
 type StandingKeptFrom struct {

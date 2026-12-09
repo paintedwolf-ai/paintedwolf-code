@@ -18,6 +18,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/git"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -548,7 +549,7 @@ func lookupLatestPathEffect(s *Store, ctx context.Context, watchID string, owner
 }
 
 type effectContribRow struct {
-	origin    string
+	origin    wire.SourceChangeOrigin
 	sessionID string
 	jobID     string
 }
@@ -580,7 +581,7 @@ func queryEffectContribs(s *Store, ctx context.Context, effectID string) []effec
 func classifyEffectRow(s *Store, ctx context.Context, watchID string, owner Owner, row ledgerEffectRow) (actorClass string, isOwn bool) {
 	contribs := queryEffectContribs(s, ctx, row.EffectID)
 	if len(contribs) == 0 {
-		contribs = []effectContribRow{{origin: row.Origin, sessionID: row.SessionID, jobID: row.JobID}}
+		contribs = []effectContribRow{{origin: wire.SourceChangeOrigin(row.Origin), sessionID: row.SessionID, jobID: row.JobID}}
 	}
 
 	firstClass := singleContribActorClass(contribs[0], owner.SessionID)
@@ -604,7 +605,7 @@ func classifyEffectRow(s *Store, ctx context.Context, watchID string, owner Owne
 		if cls != firstClass {
 			actorClass = "mixed"
 		}
-		if c.origin != "agent" || strings.TrimSpace(c.sessionID) != owner.SessionID {
+		if c.origin != wire.SourceChangeOriginAgent || strings.TrimSpace(c.sessionID) != owner.SessionID {
 			allOwn = false
 			continue
 		}
@@ -621,17 +622,19 @@ func classifyEffectRow(s *Store, ctx context.Context, watchID string, owner Owne
 
 func singleContribActorClass(c effectContribRow, viewerSessionID string) string {
 	switch c.origin {
-	case "agent":
+	case wire.SourceChangeOriginAgent:
 		if strings.TrimSpace(c.sessionID) != "" && strings.TrimSpace(c.sessionID) == strings.TrimSpace(viewerSessionID) {
 			return "you"
 		}
 		return "agent"
-	case "user":
+	case wire.SourceChangeOriginUser:
 		return "user"
-	case "external":
+	case wire.SourceChangeOriginExternal:
 		return "external"
 	default:
-		return "unknown"
+		// source_operations.origin admits only the declared origins; a row
+		// outside them has no attributable author.
+		return "unattributed"
 	}
 }
 

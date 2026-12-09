@@ -1181,22 +1181,32 @@ tasks:
   codegen:native-tool-contracts:
     desc: >-
       Generate host approval membership and exact invocation contracts from
-      pack native-tools.yaml
+      pack native-tools.yaml, and wait/watch condition kinds from their tool
+      schemas
     dir: '{{.GO_DIR}}'
     sources:
       - config/packs/painted-wolf/platform/tools/native-tools.yaml
       - config/packs/painted-wolf/platform/tools/native-operations.yaml
+      - config/packs/painted-wolf/platform/tools/schemas/wait.yaml
+      - config/packs/painted-wolf/platform/tools/schemas/watch.yaml
       - cmd/codegen-native-tool-contracts/**/*
       - internal/nativemanifest/**/*
+      - internal/toolschema/**/*
       - ../schemas/agent-public-retirements.json
     generates:
       - internal/settings/approval_tiers.generated.go
       - internal/toolcontract/contracts.generated.go
+      - internal/watchkind/kinds.generated.go
+      - pkg/api/watch_condition_kinds.generated.go
+      - ../docs/openapi/components/schemas/watch-condition-kind.generated.yaml
     cmds:
       - >-
         go run ./cmd/codegen-native-tool-contracts
         --out-go ./internal/settings/approval_tiers.generated.go
         --out-contract-go ./internal/toolcontract/contracts.generated.go
+        --out-condition-kinds-go ./internal/watchkind/kinds.generated.go
+        --out-condition-kinds-api-go ./pkg/api/watch_condition_kinds.generated.go
+        --out-condition-kinds-openapi ../docs/openapi/components/schemas/watch-condition-kind.generated.yaml
         --retirements ../schemas/agent-public-retirements.json
 
   codegen:native-tool-contracts:check:
@@ -1207,6 +1217,9 @@ tasks:
         go run ./cmd/codegen-native-tool-contracts
         --out-go ./internal/settings/approval_tiers.generated.go
         --out-contract-go ./internal/toolcontract/contracts.generated.go
+        --out-condition-kinds-go ./internal/watchkind/kinds.generated.go
+        --out-condition-kinds-api-go ./pkg/api/watch_condition_kinds.generated.go
+        --out-condition-kinds-openapi ../docs/openapi/components/schemas/watch-condition-kind.generated.yaml
         --retirements ../schemas/agent-public-retirements.json
         --check
 
