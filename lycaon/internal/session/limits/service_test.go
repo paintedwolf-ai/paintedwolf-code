@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
@@ -23,14 +24,14 @@ import (
 )
 
 func TestFallbackBudgetKeepsOverridesAndDerivesWorkerLimit(t *testing.T) {
-	cfg, derived := fallbackBudget(nil)
+	cfg, derived, _ := fallbackBudget(nil)
 	if cfg.MaxWorkerSummaryChars <= 0 || cfg.MaxWorkerSummaryChars != derived.MaxWorkerSummaryChars {
 		t.Fatalf("worker limit = %d, derived = %d", cfg.MaxWorkerSummaryChars, derived.MaxWorkerSummaryChars)
 	}
 	custom := compaction.DefaultCompactionConfig()
 	custom.TargetTokens = 321
 	custom.MaxWorkerSummaryChars = 123
-	got, _ := fallbackBudget(fixedConfig{custom})
+	got, _, _ := fallbackBudget(fixedConfig{custom})
 	if got.TargetTokens != 321 || got.MaxWorkerSummaryChars != 123 {
 		t.Fatalf("fallback discarded explicit limits: %+v", got)
 	}
@@ -70,6 +71,40 @@ func TestCompactionFollowsCurrentProviderModelFactsWithoutSessionCarryover(t *te
 	// observation; the session cannot retain a second authoritative limit.
 	service.SetModelSources(nil, observedContextWindows{left: 48000})
 	check(left, 48000)
+}
+
+func TestBriefLimitFollowsTheSessionWindowNotTheProjectModel(t *testing.T) {
+	catalog := modelinfo.DefaultModelContextWindows()
+	sizes := []int{catalog.FallbackTrueWindow}
+	for _, rule := range catalog.Windows {
+		sizes = append(sizes, rule.ContextWindow)
+	}
+	facts := observedContextWindows{}
+	for _, w := range sizes {
+		facts[llm.ModelRef{ProviderID: "hosted", Model: strconv.Itoa(w)}] = w
+	}
+	alone := New(settings.DefaultSessionLimits(), nil)
+	alone.SetModelSources(nil, facts)
+	for _, project := range sizes {
+		service := New(settings.DefaultSessionLimits(), nil)
+		service.SetModelSources(coordinatorPolicy{llm.ModelRef{ProviderID: "hosted", Model: strconv.Itoa(project)}}, facts)
+		for _, w := range sizes {
+			session := &api.Session{ProviderID: "hosted", Model: strconv.Itoa(w)}
+			if got, want := service.WorkerSummaryMaxChars(t.Context(), session), alone.WorkerSummaryMaxChars(t.Context(), session); got != want {
+				t.Errorf("project window %d, session window %d: brief limit %d, want %d", project, w, got, want)
+			}
+		}
+	}
+	configured := compaction.DefaultCompactionConfig()
+	configured.MaxWorkerSummaryChars = 123
+	service := New(settings.DefaultSessionLimits(), nil)
+	service.SetFallback(fixedConfig{configured})
+	service.SetModelSources(nil, facts)
+	for _, w := range sizes {
+		if got := service.WorkerSummaryMaxChars(t.Context(), &api.Session{ProviderID: "hosted", Model: strconv.Itoa(w)}); got != 123 {
+			t.Errorf("session window %d: brief limit %d, want the configured 123", w, got)
+		}
+	}
 }
 
 func TestCompactionConfigFuncReapplies(t *testing.T) {

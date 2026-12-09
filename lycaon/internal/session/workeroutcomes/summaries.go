@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceref"
@@ -69,10 +68,7 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	if err != nil {
 		return "", fmt.Errorf("load worker summary parent: %w", err)
 	}
-	maxChars := m.limits.Compaction(ctx, parent).MaxWorkerSummaryChars
-	if maxChars <= 0 {
-		maxChars = compaction.DefaultCompactionConfig().MaxWorkerSummaryChars
-	}
+	maxChars := m.limits.WorkerSummaryMaxChars(ctx, parent)
 	proof, changes := m.Proof(ctx, task, childMessages, in.ProjectDir)
 	feedback := in.PolicyFeedback
 	if feedback != nil && feedback.Code != hintCode {
