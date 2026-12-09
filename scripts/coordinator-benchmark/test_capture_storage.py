@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 import capture_storage
-from capture_storage import (LEDGER, PRIVATE_INPUTS, RETAINED_CONFIG_PATHS, SQLITE_SHM, SQLITE_WAL, checkpoint_closed_store, cleanup_private_config,
+from capture_storage import (PRIVATE_INPUTS, RETAINED_CONFIG_PATHS, checkpoint_closed_store, cleanup_private_config,
                              clone_file, closed_ledger, scrub_config, share_file, stage_private_config, stage_runtime,
                              verify_retained_config)
 
@@ -35,7 +35,7 @@ class CaptureStorageTests(unittest.TestCase):
         outside.mkdir(exist_ok=True)
         (outside / 'secret').write_text('outside value')
         config.mkdir(parents=True)
-        expected = {LEDGER + SQLITE_WAL, LEDGER + SQLITE_SHM}
+        expected = set()
         for path in RETAINED_CONFIG_PATHS:
             for parent in ancestors(path):
                 (config / parent).mkdir(exist_ok=True)
@@ -48,7 +48,7 @@ class CaptureStorageTests(unittest.TestCase):
                 (config / path / 'evidence').write_text('evidence')
                 expected.add(path + '/evidence')
             expected.add(path)
-        for name in (*PRIVATE_INPUTS, LEDGER + SQLITE_WAL, LEDGER + SQLITE_SHM, secrets.token_hex(8), '.' + secrets.token_hex(8)):
+        for name in (*PRIVATE_INPUTS, secrets.token_hex(8), '.' + secrets.token_hex(8)):
             (config / name).write_text('copied value')
         nested = config / secrets.token_hex(8)
         nested.mkdir()
@@ -80,14 +80,19 @@ class CaptureStorageTests(unittest.TestCase):
                     self.populate(root, config)
                     shutil.rmtree(config / link)
                     (config / link).symlink_to(root / 'outside', target_is_directory=True)
-                    with self.assertRaisesRegex(ValueError, 'lacks retained configuration paths') as refused:
+                    required = RETAINED_CONFIG_PATHS[path]
+                    if required:
+                        with self.assertRaisesRegex(ValueError, 'lacks retained configuration paths') as refused:
+                            verify_retained_config(config)
+                        self.assertIn(path, str(refused.exception))
+                    else:
                         verify_retained_config(config)
-                    self.assertIn(path, str(refused.exception))
                     scrub_config(config)
                     self.assertFalse((config / link).exists() or (config / link).is_symlink())
                     self.assertEqual((root / 'outside/secret').read_text(), 'outside value')
-                    with self.assertRaisesRegex(ValueError, 'lacks retained configuration paths'):
-                        verify_retained_config(config)
+                    if required:
+                        with self.assertRaisesRegex(ValueError, 'lacks retained configuration paths'):
+                            verify_retained_config(config)
 
     def test_unconfirmed_execution_preserves_configuration(self):
         for kind in ['execution_unknown', 'running', None]:
@@ -148,13 +153,13 @@ class CaptureStorageTests(unittest.TestCase):
             capture_storage.main(['stage', '--engine', str(engine), '--catalog', str(catalog),
                                   '--source-config', str(source), '--capture', str(capture)])
             self.assertTrue((capture / 'engine').is_file())
-            for path in RETAINED_CONFIG_PATHS:
+            required = [path for path, needed in RETAINED_CONFIG_PATHS.items() if needed]
+            for path in required:
                 (capture / 'config' / path).parent.mkdir(parents=True, exist_ok=True)
                 (capture / 'config' / path).write_text('evidence')
             capture_storage.main(['scrub', '--config', str(capture / 'config')])
             capture_storage.main(['verify', '--config', str(capture / 'config')])
-            self.assertEqual(tree(capture / 'config'), {*RETAINED_CONFIG_PATHS,
-                             *(parent for path in RETAINED_CONFIG_PATHS for parent in ancestors(path))})
+            self.assertEqual(tree(capture / 'config'), {*required, *(parent for path in required for parent in ancestors(path))})
 
     def test_active_runtime_copies_cannot_mutate_the_frozen_source(self):
         with tempfile.TemporaryDirectory() as tmp:

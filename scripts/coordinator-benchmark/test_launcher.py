@@ -9,11 +9,13 @@ import tempfile
 import unittest
 from snapshot import ROOT
 from application_environment import isolated_command
-from capture_storage import LEDGER, RETAINED_CONFIG_PATHS
+from capture_storage import RETAINED_CONFIG_PATHS
+
+REQUIRED = [path for path, needed in RETAINED_CONFIG_PATHS.items() if needed]
 
 
 ENGINE = '''
-RETAINED = ''' + repr(tuple(p for p in RETAINED_CONFIG_PATHS if p != LEDGER)) + '''
+REQUIRED = ''' + repr(REQUIRED) + '''
 import http.server, json, os, pathlib, sys
 config = pathlib.Path(os.environ['LYCAON_CONFIG_DIR'])
 if sys.argv[1:] == ['decide', 'ensure']:
@@ -22,8 +24,9 @@ if sys.argv[1:] == ['decide', 'ensure']:
 (config.parent / 'engine-rate-state.txt').write_text(os.environ.get('LYCAON_LLM_RATE_STATE_DIR', ''))
 ledger = pathlib.Path(sys.argv[sys.argv.index('--db') + 1])
 ledger.write_bytes(b'')
-for path in RETAINED:
-    (ledger.parent / path).mkdir(parents=True, exist_ok=True)
+for path in REQUIRED:
+    if ledger.parent / path != ledger:
+        (ledger.parent / path).mkdir(parents=True, exist_ok=True)
 (config.parent / 'engine-controls.json').write_text(json.dumps({k:v for k,v in os.environ.items() if k.startswith('LYCAON_')}))
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -96,7 +99,7 @@ class LauncherTests(unittest.TestCase):
                     self.assertEqual(failure['failure'], {'kind': 'harness', 'code': 'configuration_mismatch', 'retryable': False})
                     self.assertIn('catalog_sha256', failure['diagnostic'])
                     self.assertEqual({entry.name for entry in (capture / 'config').iterdir()},
-                                     {pathlib.PurePath(path).parts[0] for path in RETAINED_CONFIG_PATHS})
+                                     {pathlib.PurePath(path).parts[0] for path in REQUIRED})
                     return
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertTrue((capture / 'decision-provisioned').exists())
@@ -118,7 +121,7 @@ class LauncherTests(unittest.TestCase):
                 for name in ('LYCAON_OPENGREP_CANDIDATE', 'LYCAON_BYPASS_APPROVALS', 'LYCAON_CONFIG_STAGED'):
                     self.assertNotIn(name, controls)
                 self.assertEqual({entry.name for entry in (capture / 'config').iterdir()},
-                                 {pathlib.PurePath(path).parts[0] for path in RETAINED_CONFIG_PATHS})
+                                 {pathlib.PurePath(path).parts[0] for path in REQUIRED})
                 self.assertFalse((capture / 'engine').samefile(root / 'engine'))
                 return calls[0]['address']
 
