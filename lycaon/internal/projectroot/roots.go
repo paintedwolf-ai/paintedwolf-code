@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -78,6 +79,10 @@ const (
 	VirtualOutputLabel  = "output"
 )
 
+// virtualRootLabels declares every host namespace. Release checks read this
+// declaration, so a label outside it is neither reserved nor retired.
+var virtualRootLabels = []string{VirtualScratchLabel, VirtualOutputLabel}
+
 // WorkerBranchRootID identifies a worker's own branch when it is addressed as
 // one root rather than through the project roots it copies.
 const WorkerBranchRootID = "worker-branch"
@@ -98,7 +103,7 @@ var (
 // compare case-insensitively, as attached root labels do.
 func IsVirtualRootLabel(label string) bool {
 	label = strings.TrimSpace(label)
-	return strings.EqualFold(label, VirtualScratchLabel) || strings.EqualFold(label, VirtualOutputLabel)
+	return slices.ContainsFunc(virtualRootLabels, func(virtual string) bool { return strings.EqualFold(label, virtual) })
 }
 
 // BranchDirForID derives a stable host-only directory from a root ID.

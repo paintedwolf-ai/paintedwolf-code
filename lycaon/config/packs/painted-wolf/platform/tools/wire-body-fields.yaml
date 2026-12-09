@@ -1,0 +1,15 @@
+# Result fields whose string values are prose or captured output rather than
+# outcome, identity or pagination. When a tool result exceeds its wire budget,
+# only these fields are shortened, each marked <field>_truncated with its
+# original size in <field>_bytes. Every other string keeps its value.
+body_fields:
+  - diff
+  - content
+  - body
+  - text
+  - output
+  - stdout
+  - stderr
+  - message
+  - error
+  - description

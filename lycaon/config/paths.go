@@ -38,6 +38,7 @@ const (
 
 	// CapabilityRequestFields holds the capability_request field schemas tools share.
 	CapabilityRequestFields = PlatformTools + "/capability-request-fields.yaml"
+	WireBodyFields          = PlatformTools + "/wire-body-fields.yaml"
 	// SkillHostResources renders the host-resource header of a gated skill.
 	SkillHostResources = PlatformHost + "/skill-host-resources.md"
 
@@ -54,6 +55,7 @@ const (
 	CoordinatorSurface  = PlatformHost + "/coordinator-surfaces.yaml"
 	Decisions           = PlatformHost + "/decisions.yaml"
 	DecisionRelease     = PlatformHost + "/decision-release.json"
+	DecisionHeads       = PlatformHost + "/decision-heads.json"
 	SurfaceProfiles     = PlatformHost + "/surface-profiles.yaml"
 	DistroMCP           = PlatformHost + "/distro-mcp.yaml"
 	MCPRecipes          = PlatformHost + "/mcp-recipes.yaml"
@@ -126,12 +128,15 @@ const (
 	// SourceDirectoryPriority orders catalog discovery and names the trees a
 	// recursive expansion leaves closed, without excluding paths.
 	SourceDirectoryPriority Rel = "runtime/source/directory-priority.yaml"
+	// GrammarSupport declares product support for registered grammars.
+	GrammarSupport Rel = "runtime/source/grammars.yaml"
 
 	ScannersDir          Rel = "runtime/scanners"
 	BundledScanners          = ScannersDir + "/bundled-manifest.yaml"
 	ScannerGates             = ScannersDir + "/gates.yaml"
 	OpengrepGates            = ScannersDir + "/opengrep-gates.yaml"
 	ScanExcludes             = ScannersDir + "/scan-excludes.yaml"
+	DependencyLockfiles      = ScannersDir + "/dependency-lockfiles.yaml"
 	ScanHints                = ScannersDir + "/scan-hints.yaml"
 	ScanIgnores              = ScannersDir + "/ignores.yaml"
 	SecurityScanners         = ScannersDir + "/security-scanners.yaml"

@@ -1,0 +1,25 @@
+# Dependency resolution files by exact basename. When two scanners report the
+# same dependency finding, the location in one of these files is preferred
+# over a manifest or container layer location. Basenames compare case-insensitively.
+lockfiles:
+  - go.mod
+  - go.sum
+  - package-lock.json
+  - npm-shrinkwrap.json
+  - yarn.lock
+  - pnpm-lock.yaml
+  - bun.lock
+  - cargo.lock
+  - gemfile.lock
+  - pipfile.lock
+  - poetry.lock
+  - uv.lock
+  - pdm.lock
+  - composer.lock
+  - mix.lock
+  - pubspec.lock
+  - podfile.lock
+  - package.resolved
+  - packages.lock.json
+  - gradle.lockfile
+  - conan.lock

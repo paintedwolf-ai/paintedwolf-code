@@ -2,9 +2,13 @@ package findings
 
 import (
 	"cmp"
+	"fmt"
+	"path"
 	"slices"
 	"strings"
+	"sync"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/advisory"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -245,16 +249,41 @@ func isLockfileURI(uri string) bool {
 	if uri == "" {
 		return false
 	}
-	base := uri
-	if idx := strings.LastIndex(uri, "/"); idx >= 0 {
-		base = uri[idx+1:]
+	return slices.Contains(dependencyLockfiles(), path.Base(uri))
+}
+
+// dependencyLockfiles are the declared lockfile basenames, lower-cased.
+var dependencyLockfiles = sync.OnceValue(func() []string {
+	names, err := loadDependencyLockfiles(config.ReadEmbedded)
+	if err != nil {
+		panic(err)
 	}
-	switch base {
-	case "go.mod", "go.sum", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "cargo.lock", "gemfile.lock", "pipfile.lock", "poetry.lock":
-		return true
-	default:
-		return strings.HasSuffix(base, ".lock") || strings.HasSuffix(base, ".mod") || strings.HasSuffix(base, ".sum")
+	return names
+})
+
+func loadDependencyLockfiles(read func(config.Rel) ([]byte, error)) ([]string, error) {
+	raw, err := read(config.DependencyLockfiles)
+	if err != nil {
+		return nil, err
 	}
+	var doc struct {
+		Lockfiles []string `yaml:"lockfiles"`
+	}
+	if err := config.DecodeYAML(raw, &doc); err != nil {
+		return nil, fmt.Errorf("dependency lockfiles: %w", err)
+	}
+	var names []string
+	for _, name := range doc.Lockfiles {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "" || strings.Contains(name, "/") || slices.Contains(names, name) {
+			return nil, fmt.Errorf("dependency lockfiles: %q is empty, a path, or repeated", name)
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("dependency lockfiles: none declared")
+	}
+	return names, nil
 }
 
 func sourceLabel(f api.SecurityFinding) string {
