@@ -206,6 +206,12 @@
       "emit": "guard:visual_capture",
       "summary": "{{ tool }} received a {{ paintedwolf.type }} step{% if paintedwolf.index %} (actions[{{ paintedwolf.index }}]){% endif %} with fields it does not read: {{ paintedwolf.unused_fields }}."
     },
+    "CAPTURE_DOWNLOAD_DIR_DENIED": {
+      "branch_instruction": "Branch on Code CAPTURE_DOWNLOAD_DIR_DENIED; ask the user for a destination",
+      "category": "recoverable",
+      "emit": "guard:visual_capture",
+      "summary": "The host refused download_dir {{ paintedwolf.path }} as a destination for page attachments."
+    },
     "CAPTURE_MODE_INVALID": {
       "branch_instruction": "Branch on Code CAPTURE_MODE_INVALID; use screenshot, filmstrip, or timeline",
       "category": "recoverable",
@@ -2514,6 +2520,11 @@
       "category": "recoverable",
       "emit": "guard:sandbox_loopback_connect",
       "summary": "The local service connection request was invalid."
+    },
+    "SANDBOX_PATH_TOO_LONG": {
+      "category": "recoverable",
+      "emit": "guard:sandbox_capability",
+      "summary": "The canonical path exceeds the 1023-byte limit for filesystem access grants."
     },
     "SANDBOX_READ_PATH_DENIED": {
       "branch_instruction": "Respect this rejection; fresh user direction permits a new approval request",
