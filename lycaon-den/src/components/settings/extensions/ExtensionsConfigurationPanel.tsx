@@ -202,6 +202,9 @@ function ConfigurationControl(props: {
 }) {
   const testId = () => `extensions-configuration-input-${props.property.id}`;
   const widget = () => configurationWidget(props.property.type);
+  // A plain accessor: the number field reads its value while attaching its ref,
+  // where a compiled conditional memo may not be created.
+  const numberText = () => (typeof props.value === "number" ? String(props.value) : "");
   return (
     <Switch>
       <Match when={widget() === "checkbox"}>
@@ -230,7 +233,7 @@ function ConfigurationControl(props: {
         <DenNumberInput
           data-testid={testId()}
           aria-label={props.property.id}
-          value={typeof props.value === "number" ? String(props.value) : ""}
+          value={numberText()}
           min={props.property.min}
           max={props.property.max}
           disabled={props.disabled}
