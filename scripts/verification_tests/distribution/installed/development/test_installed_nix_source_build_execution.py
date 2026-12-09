@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from linux_release.campaign import nix_source_build as builds
-from linux_release.installed_cases import nix_source_owner as owner
+from linux_release.installed_cases.development import nix_source_owner as owner
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 from release_preparation import content_digest
 

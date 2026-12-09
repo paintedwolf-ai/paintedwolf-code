@@ -4,8 +4,8 @@ import os
 from pathlib import Path
 import stat
 
-from ..campaign.nix_source_build import SYSTEMS
-from .records import CaseFailed, CaseUnavailable
+from ...campaign.nix_source_build import SYSTEMS
+from ..records import CaseFailed, CaseUnavailable
 
 CONTRACT = Path("/var/lib/paintedwolf-installed-rehearsal/contract.json")
 

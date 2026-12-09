@@ -54,10 +54,9 @@ function acceptedCoordinatorAnswerItem(
   return undefined;
 }
 
-function terminalDraftVersionHistoryItem(msg: Message): CoordinatorDraftItem | undefined {
-  if (msg.draft_status !== "withdrawn" && msg.draft_status !== "rejected") {
-    return undefined;
-  }
+/** A settled attempt the host did not accept keeps its place in the version history. */
+function retractedDraftVersionItem(msg: Message): CoordinatorDraftItem | undefined {
+  if (msg.draft_status === undefined || msg.draft_status === "committed") return undefined;
   if (!msg.content.trim() && !isCoordinatorDraftVariantB(msg)) return undefined;
   return draftTranscriptItem(msg);
 }
@@ -67,17 +66,6 @@ function terminalDraftVersionHistoryItem(msg: Message): CoordinatorDraftItem | u
  * item. Returns undefined when the slot has nothing renderable yet.
  */
 export function coordinatorSlotItem(msg: Message): CoordinatorSlotItem | undefined {
-  if (isCoordinatorIntermediateStep(msg)) return draftTranscriptItem(msg);
-  // Visibility controls accepted transcript rendering.
-  if (msg.visibility === "internal" && isCoordinatorDraftWire(msg)) {
-    return draftTranscriptItem(msg);
-  }
-  const accepted = acceptedCoordinatorAnswerItem(msg);
-  if (accepted) return accepted;
-
-  if (!isCoordinatorDraftWire(msg)) {
-    return terminalDraftVersionHistoryItem(msg);
-  }
-
-  return draftTranscriptItem(msg);
+  if (isCoordinatorIntermediateStep(msg) || isCoordinatorDraftWire(msg)) return draftTranscriptItem(msg);
+  return acceptedCoordinatorAnswerItem(msg) ?? retractedDraftVersionItem(msg);
 }
