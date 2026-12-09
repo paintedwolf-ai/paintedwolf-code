@@ -123,11 +123,18 @@ describe("ExtensionsConfigurationPanel", () => {
   });
 
   it("gives every declared property type a control and refuses to edit an unknown type", async () => {
-    const declared = ["boolean", "string", "number", "enum", "string_list", "project_path"] as const;
+    const declared = [
+      { type: "boolean", value: true },
+      { type: "string", value: "s" },
+      { type: "number", value: 1 },
+      { type: "enum", value: "a", enum: ["a"] },
+      { type: "string_list", value: ["x"] },
+      { type: "project_path", value: "p" },
+    ] as const;
     const { client } = clientWith(
       frameWith([
-        ...declared.map((type, index) => property({ id: `acme/a:declared-${index}`, type })),
-        property({ id: "acme/a:future", type: "future_type" }),
+        ...declared.map((fields, index) => property({ id: `acme/a:declared-${index}`, ...fields } as Parameters<typeof property>[0])),
+        property({ id: "acme/a:future", type: "future_type", value: "v" }),
       ]),
     );
     mount(client);
