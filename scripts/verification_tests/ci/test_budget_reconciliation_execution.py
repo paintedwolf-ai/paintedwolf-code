@@ -9,6 +9,7 @@ from ci_policy import budget_evidence as evidence, maintainability_issues as tra
 from verification_tests.ci.test_budget_tracking_execution import report, row, issue
 from ci_policy.budget_snapshot import validate
 from ci_policy import budget_history as history
+from ci_policy.budget_categories import policy_inputs
 
 
 def run():
@@ -161,7 +162,7 @@ class ReconciliationTests(unittest.TestCase):
         from ci_policy.budget_snapshot import key
         held = [{'category': 'source_files', 'id': 'pkg/server.go', 'report_source': 'a' * 40, 'main': 'e' * 40}]
         for main in [advanced('e' * 40, {'pkg/server.go'}),
-                     advanced('e' * 40, {history.POLICY}),
+                     advanced('e' * 40, set(policy_inputs('source_files'))),
                      advanced('e' * 40, records={key('source_files', 'pkg/server.go')})]:
             with self.subTest(main=main):
                 result, calls, _ = self.invoke(main=main)

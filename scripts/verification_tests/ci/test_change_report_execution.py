@@ -103,8 +103,9 @@ def report(findings, untouched=None, notes=(), warnings=()):
 
 
 def finding(kind, artifact, measured, bound, **extra):
+    """A report finding as the Go suite writes it, which says whether its kind fails the suite."""
     return {"category": "files", "id": artifact, "kind": kind, "measured": measured, "bound": bound,
-            "sources": [artifact], **extra}
+            "sources": [artifact], "fails": kind in {"over_limit", "over_cap"}, **extra}
 
 
 class BudgetReportTests(unittest.TestCase):

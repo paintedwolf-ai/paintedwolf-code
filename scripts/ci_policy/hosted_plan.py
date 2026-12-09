@@ -336,7 +336,7 @@ def matrix(profile, suite="all", scope=None, platform=False, timings=None):
                            "ci_input_profile": ci_input_profile,
                            **{name: used for name, used in needs.items() if name not in ANALYSIS},
                            "analysis": {(True, True): "all", (True, False): "lint", (False, True): "vulnerabilities",
-                                        (False, False): "none"}[tuple(needs[name] for name in ANALYSIS)],
+                                        (False, False): "none"}[tuple(needs.get(name, False) for name in ANALYSIS)],
                            "runner": lane.get("runner", "ubuntu-24.04")})
     # Only a pull request of prose alone has no lane: the static job verifies it.
     if not result and not prose:

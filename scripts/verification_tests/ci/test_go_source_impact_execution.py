@@ -48,14 +48,14 @@ class GoSourceImpactTests(unittest.TestCase):
         for paths in (["docs/openapi/paths.yaml"], ["lycaon/config/gitengine/pin.yaml", "new-area/data.bin"]):
             with self.subTest(paths=paths):
                 self.assertEqual(impact.change_areas(dict(full=True, paths=paths)),
-                                 hosted_plan.AREAS - {"scripts", "dependencies", "go-code"})
+                                 hosted_plan.areas() - {"scripts", "dependencies", "go-code"})
                 rows = hosted_plan.matrix("integration", scope=dict(full=True, paths=paths))["include"]
                 self.assertFalse(scripts_only & {row["lane"] for row in rows})
         for paths in (["scripts/verification-plan.json"], ["packaging/nix/flake.nix"], ["Taskfile.yml"], ["task"]):
             with self.subTest(paths=paths):
                 self.assertEqual(impact.change_areas(dict(full=True, paths=paths)),
-                                 hosted_plan.AREAS - {"dependencies", "go-code"})
-        self.assertEqual(impact.change_areas(dict(full=True, paths=[])), hosted_plan.AREAS)
+                                 hosted_plan.areas() - {"dependencies", "go-code"})
+        self.assertEqual(impact.change_areas(dict(full=True, paths=[])), hosted_plan.areas())
 
     def test_a_pull_request_runs_the_den_suite_only_when_its_inputs_change(self):
         def fast(paths, full=False):
