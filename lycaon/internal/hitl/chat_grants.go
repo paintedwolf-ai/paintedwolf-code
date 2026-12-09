@@ -34,13 +34,11 @@ type ChatGrant struct {
 // Saved approvals revokes it by. Current-action, project, and device authority
 // are not chat grants.
 func (d ApprovalAuthorityDelta) ChatLifetime() (chat, id string, ok bool) {
+	if !d.Kind.Valid() {
+		return "", "", false
+	}
 	switch d.Kind {
-	case AuthoritySocketChat, AuthorityDirectIPChat, AuthorityWriteRootChat,
-		AuthorityReadPathChat, AuthorityLocalListenChat, AuthorityLoopbackConnectChat:
-		if d.Grant != nil {
-			chat, id = d.ChatSession(), d.Grant.ID
-		}
-	case AuthorityGenericGrant, AuthorityGrantedPath:
+	case AuthorityGrant:
 		if d.Grant != nil && d.Grant.Scope == ApprovalGrantScopeChat {
 			chat, id = firstNonEmpty(d.Grant.ChatSessionID, d.ChatSession()), d.Grant.ID
 		}
@@ -48,7 +46,7 @@ func (d ApprovalAuthorityDelta) ChatLifetime() (chat, id string, ok bool) {
 		if d.AskQuiet != nil {
 			chat, id = d.ChatSession(), d.AskQuiet.ID
 		}
-	case AuthorityCurrentAction, AuthoritySocketPermit, AuthorityDirectIPPermit, AuthorityControlPlanePermit, AuthorityTrustDestination:
+	case AuthorityCurrentAction, AuthorityTrustDestination:
 	}
 	chat, id = strings.TrimSpace(chat), strings.TrimSpace(id)
 	return chat, id, chat != "" && id != ""
@@ -137,10 +135,8 @@ func (s *SQLStore) eachChatGrant(ctx context.Context, state toolcontract.ReviewS
 			if err := json.Unmarshal([]byte(row.DeltaJson), &grant.Delta); err != nil {
 				return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
 			}
-			for _, target := range grant.Delta.Sockets {
-				if err := target.Binding.ValidateShape(); err != nil {
-					return fmt.Errorf("decode chat grant %s: %w", row.ID, err)
-				}
+			if !grant.Delta.Kind.Valid() {
+				return fmt.Errorf("decode chat grant %s: unknown authority delta %q", row.ID, grant.Delta.Kind)
 			}
 			if grant.Delta.Grant != nil {
 				if grant.Delta.Grant.Predicate.Category == ApprovalGrantCategorySocketPath || grant.Delta.Grant.Predicate.Socket != nil {
@@ -253,15 +249,10 @@ func (m *ApprovalAuthority) restoreChatGrant(ctx context.Context, grant ChatGran
 		option.Authority = append(option.Authority, rebased)
 	}
 	for _, delta := range option.Authority {
-		var targets []ApprovalSocketTarget
-		switch {
-		case delta.Kind == AuthoritySocketChat:
-			targets = delta.Sockets
-		case delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Socket != nil:
-			targets = delta.Grant.Predicate.Socket.Targets
-		default:
+		if delta.Kind != AuthorityGrant || delta.Grant == nil || delta.Grant.Predicate.Socket == nil {
 			continue
 		}
+		targets := delta.Grant.Predicate.Socket.Targets
 		unavailable := socketref.Platform().Command == socketref.NoRealization && socketref.Platform().Native == socketref.NoRealization
 		for _, target := range targets {
 			if confine.RevalidateSocketGrant(confine.SocketGrant{ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding}) != nil {
@@ -286,7 +277,7 @@ func (m *ApprovalAuthority) restoreChatGrant(ctx context.Context, grant ChatGran
 	return nil
 }
 
-// RecordChatGrant persists a chat-scoped generic grant outside a checkpoint
+// RecordChatGrant persists a chat-scoped grant outside a checkpoint
 // commit (such as a prompt-reference attachment or an auto-granted path lease).
 func (m *ApprovalAuthority) RecordChatGrant(ctx context.Context, checkpointID string, grant ApprovalGrant) error {
 	if m == nil || m.store == nil {
@@ -295,7 +286,7 @@ func (m *ApprovalAuthority) RecordChatGrant(ctx context.Context, checkpointID st
 	if grant.Scope != ApprovalGrantScopeChat || strings.TrimSpace(grant.ChatSessionID) == "" || strings.TrimSpace(grant.ID) == "" {
 		return fmt.Errorf("chat grant identity is incomplete")
 	}
-	delta := ApprovalAuthorityDelta{Kind: AuthorityGenericGrant, Grant: &grant}
+	delta := ApprovalAuthorityDelta{Kind: AuthorityGrant, Grant: &grant}
 	raw, err := json.Marshal(delta)
 	if err != nil {
 		return fmt.Errorf("encode chat grant %s: %w", grant.ID, err)

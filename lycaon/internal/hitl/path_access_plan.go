@@ -419,7 +419,7 @@ func pathAccessDurationOptions(
 				Source:        "checkpoint",
 			}
 			delta := ApprovalAuthorityDelta{
-				Kind:       AuthorityGenericGrant,
+				Kind:       AuthorityGrant,
 				Grant:      &grant,
 				TTLSeconds: ttlSeconds,
 			}
@@ -575,7 +575,7 @@ func materializePathRungs(plan *ApprovalPlan, option ApprovalOption, rungs []int
 	out.Authority = make([]ApprovalAuthorityDelta, len(option.Authority))
 	subjIdx := 0
 	for i, delta := range option.Authority {
-		if delta.Kind != AuthorityGenericGrant || delta.Grant == nil || delta.Grant.Predicate.Path == nil {
+		if delta.Kind != AuthorityGrant || delta.Grant == nil || delta.Grant.Predicate.Path == nil {
 			out.Authority[i] = delta
 			continue
 		}

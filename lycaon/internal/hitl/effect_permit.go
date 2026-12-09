@@ -42,7 +42,3 @@ func (i EffectPermitIdentity) Valid() bool {
 func (i EffectPermitIdentity) Key() string {
 	return strings.TrimSpace(i.SessionID) + "\x01" + strings.TrimSpace(i.ToolCallID) + "\x01" + i.ExecutionID
 }
-
-func (d ApprovalAuthorityDelta) PermitIdentity() EffectPermitIdentity {
-	return EffectPermitIdentity{SessionID: d.SessionID, ToolCallID: d.ToolCallID, ExecutionID: d.ExecutionID}
-}

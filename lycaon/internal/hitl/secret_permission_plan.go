@@ -67,7 +67,7 @@ func ComposeSecretPermission(plan *ApprovalPlan, action ProposedAction, permissi
 			grant.ChatSessionID = action.Scope.ChatSession()
 			grant.ID += "-chat-" + action.Scope.ChatSession()
 		}
-		delta := ApprovalAuthorityDelta{Kind: AuthorityGenericGrant, Grant: &grant}
+		delta := ApprovalAuthorityDelta{Kind: AuthorityGrant, Grant: &grant}
 		option.Authority = append(append([]ApprovalAuthorityDelta(nil), option.Authority...), delta)
 		if len(permission.ConnectPorts) > 0 {
 			if option.Rung != ApprovalRungDay && option.Rung != ApprovalRungChat {

@@ -58,7 +58,7 @@ func directIPChatAuthority(
 		g.Source = "checkpoint"
 	}
 	return []hitl.ApprovalAuthorityDelta{{
-		Kind:       hitl.AuthorityGenericGrant,
+		Kind:       hitl.AuthorityGrant,
 		Grant:      &g,
 		TTLSeconds: ttlSeconds,
 	}}

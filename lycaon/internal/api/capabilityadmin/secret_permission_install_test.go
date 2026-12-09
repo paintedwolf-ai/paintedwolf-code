@@ -38,8 +38,8 @@ func TestServicePermissionFailureRollsBackSecretAuthority(t *testing.T) {
 		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: "8080", LocalPort: &hitl.LocalPort{Port: 8080}},
 	}
 	option := hitl.ApprovalOption{Authority: []hitl.ApprovalAuthorityDelta{
-		{Kind: hitl.AuthorityGenericGrant, Grant: &secret},
-		{Kind: hitl.AuthorityGenericGrant, Grant: &connection},
+		{Kind: hitl.AuthorityGrant, Grant: &secret},
+		{Kind: hitl.AuthorityGrant, Grant: &connection},
 	}}
 	recorder := &secretInstallRecorder{ApprovalGate: authority}
 	server := &Installation{Gate: recorder, authorityMu: &sync.Mutex{}}

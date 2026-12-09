@@ -126,6 +126,9 @@ func (p ApprovalPlan) Validate() error {
 			if err := delta.validate(); err != nil {
 				return fmt.Errorf("approval option %q: %w", id, err)
 			}
+			if err := p.validateGrantSubject(option, delta); err != nil {
+				return fmt.Errorf("approval option %q: %w", id, err)
+			}
 		}
 	}
 	if !faceFound {

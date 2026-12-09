@@ -216,7 +216,7 @@ func TestRedirectSubjectCarriesNestedCreationsThroughBroker(t *testing.T) {
 	}
 	plan := checkpoints.requested.ApprovalPlan
 	rec, ok := plan.Option(plan.RecommendedOptionID)
-	if !ok || len(rec.Authority) != 1 || rec.Authority[0].Kind != hitl.AuthorityGenericGrant {
+	if !ok || len(rec.Authority) != 1 || rec.Authority[0].Kind != hitl.AuthorityGrant {
 		t.Fatalf("missing generic_grant option on redirect plan: %+v", plan)
 	}
 	creations := rec.Authority[0].CreateDirectories

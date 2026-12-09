@@ -52,7 +52,7 @@ func (i writeRootPlanInstaller) InstallApprovalOption(_ context.Context, checkpo
 		}
 	}
 	for _, delta := range option.Authority {
-		if delta.Kind != hitl.AuthorityGenericGrant || delta.Grant == nil ||
+		if delta.Kind != hitl.AuthorityGrant || delta.Grant == nil ||
 			delta.Grant.Predicate.Category != hitl.ApprovalGrantCategoryPath {
 			continue
 		}

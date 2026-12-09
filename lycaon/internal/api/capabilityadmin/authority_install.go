@@ -47,12 +47,15 @@ func (s *Installation) InstallApprovalOption(ctx context.Context, checkpointID s
 }
 
 func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID string, delta hitl.ApprovalAuthorityDelta) (func(), error) {
+	if !delta.Kind.Valid() {
+		return nil, fmt.Errorf("unsupported approval authority delta %q", delta.Kind)
+	}
 	switch delta.Kind {
 	case hitl.AuthorityCurrentAction:
 		return nil, nil
-	case hitl.AuthorityGenericGrant:
+	case hitl.AuthorityGrant:
 		if delta.Grant == nil {
-			return nil, fmt.Errorf("generic approval grant is missing")
+			return nil, fmt.Errorf("approval grant is missing")
 		}
 		grant := *delta.Grant
 		grant.OwnerOperationID = checkpointID
@@ -154,9 +157,12 @@ func (s *Installation) installApprovalDelta(ctx context.Context, checkpointID st
 func (s *Installation) RollbackApprovalOption(ctx context.Context, checkpointID string, option hitl.ApprovalOption) error {
 	for i := len(option.Authority) - 1; i >= 0; i-- {
 		delta := option.Authority[i]
+		if !delta.Kind.Valid() {
+			return fmt.Errorf("unsupported approval authority delta %q", delta.Kind)
+		}
 		switch delta.Kind {
 		case hitl.AuthorityCurrentAction:
-		case hitl.AuthorityGenericGrant:
+		case hitl.AuthorityGrant:
 			if delta.Grant != nil {
 				_, _ = s.Gate.RevokeGrantInstalledBy(delta.Grant.ID, checkpointID)
 			}
