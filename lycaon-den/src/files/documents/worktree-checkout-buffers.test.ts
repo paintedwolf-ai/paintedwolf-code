@@ -9,7 +9,6 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { getAppStateSnapshot, resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
 import { bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { adoptFilesWorkspaceRoots } from "../source/adopt-files-workspace-roots.ts";
-import { createAppStore } from "../../store/app-state.ts";
 import { applySourceChangesEvent } from "../source/source-events.ts";
 import { openFileBufferSource } from "../source/files-source-read.ts";
 import { filesTabNames } from "../tabs/files-tab-names.ts";

@@ -60,7 +60,7 @@ export function FilesCheckoutPicker(props: FilesCheckoutPickerProps) {
 
   const showPicker = createMemo(() => {
     if (!activeRepoId()) return false;
-    if (repos().some((r) => (worktreeInventoryRecord(projectId(), chatId(), r.repo_id).view?.worktrees.length ?? 0) > 1)) {
+    if (repos().some((r) => r.repo_id && (worktreeInventoryRecord(projectId(), chatId(), r.repo_id).view?.worktrees.length ?? 0) > 1)) {
       return true;
     }
     return choice().picked;

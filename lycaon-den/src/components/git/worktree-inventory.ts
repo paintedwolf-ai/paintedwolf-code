@@ -133,7 +133,7 @@ function sameIds(a: readonly string[] | undefined, b: readonly string[] | undefi
 }
 
 function availableRepoIds(repos: readonly GitRepoEntry[] | undefined): string[] {
-  return (repos ?? []).filter((r) => r.available && r.repo_id?.trim()).map((r) => r.repo_id.trim());
+  return (repos ?? []).flatMap((r) => (r.available && r.repo_id?.trim() ? [r.repo_id.trim()] : []));
 }
 
 /** Creates the window's worktree choice scope: loads the active project's inventories and reconciles picks on each publish. */
