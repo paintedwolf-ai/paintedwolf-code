@@ -5,9 +5,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/workflow"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ServeWiring is the production Prompt/gate configuration validated at serve start.

@@ -262,7 +262,6 @@ func partitionSoftOutcomes(outcomes []providerOutcome, soft map[string]struct{})
 	return primary, softOnly
 }
 
-
 type fanTask struct {
 	// direct marks the built-in Direct pipeline. Fan-out grace/budget/zero-hit
 	// cancel waits for Direct.

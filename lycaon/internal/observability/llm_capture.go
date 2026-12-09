@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-
 // ToolArgsParseOutcome classifies raw tool-call argument text at the decoder boundary.
 const (
 	ToolArgsOutcomeObject      = "object"

@@ -18,8 +18,8 @@ import (
 type readerFactCatalogFile struct {
 	Facts            []readerfactspec.Scalar `yaml:"facts"`
 	Families         []readerfactspec.Family `yaml:"families"`
-	ReservedPrefixes []string                       `yaml:"reserved_prefixes"`
-	BindingPrefixes  []string                       `yaml:"capability_binding_prefixes"`
+	ReservedPrefixes []string                `yaml:"reserved_prefixes"`
+	BindingPrefixes  []string                `yaml:"capability_binding_prefixes"`
 }
 
 func loadReaderFactCatalog(moduleRoot string) (readerFactCatalogFile, error) {

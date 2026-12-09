@@ -12,7 +12,6 @@ const (
 	DenialSubjectPackageHost             = "remote_package_destination"
 )
 
-
 // TerminationExited is the termination reason of a command that exited on its own.
 const TerminationExited = "exited"
 

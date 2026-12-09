@@ -51,13 +51,13 @@ type TSLabels struct {
 
 // EnumValue is one wire string.
 type EnumValue struct {
-	ID         string `yaml:"id"`
-	Go         string `yaml:"go"`
-	Comment    string `yaml:"comment"`
-	Label      string `yaml:"label"`
-	Payload    string `yaml:"payload"`
-	Status     int    `yaml:"status"`
-	Recovery   string `yaml:"recovery"`
+	ID         string   `yaml:"id"`
+	Go         string   `yaml:"go"`
+	Comment    string   `yaml:"comment"`
+	Label      string   `yaml:"label"`
+	Payload    string   `yaml:"payload"`
+	Status     int      `yaml:"status"`
+	Recovery   string   `yaml:"recovery"`
 	Deprecated bool     `yaml:"deprecated"`
 	Successor  string   `yaml:"successor"`
 	Groups     []string `yaml:"groups"`
