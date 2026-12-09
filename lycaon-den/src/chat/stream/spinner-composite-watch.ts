@@ -4,6 +4,8 @@
  * composited rotation goes missing while the CSS animation still runs.
  */
 
+import { invoke } from "@tauri-apps/api/core";
+
 import { isTauriRuntime } from "../../platform/runtime.ts";
 import {
   isPerfCaptureEnabled,
@@ -106,10 +108,7 @@ function shellDeps(): SpinnerWatchDeps | null {
       const timer = setInterval(tick, ms);
       return () => clearInterval(timer);
     },
-    read: async () => {
-      const { invoke } = await import("@tauri-apps/api/core");
-      return invoke<CompositeFacts>("composited_animations");
-    },
+    read: () => invoke<CompositeFacts>("composited_animations"),
   };
 }
 

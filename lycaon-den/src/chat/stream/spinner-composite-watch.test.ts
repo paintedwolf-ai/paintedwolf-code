@@ -6,6 +6,12 @@ const capture = vi.hoisted(() => ({
   record: vi.fn<(event: string, detail: Record<string, unknown>) => void>(),
 }));
 
+const shell = vi.hoisted(() => ({
+  invoke: vi.fn<(command: string) => Promise<unknown>>(),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: shell.invoke }));
+
 vi.mock("./den-main-thread-perf.ts", () => ({
   isPerfCaptureEnabled: () => capture.enabled,
   recordPerfDiagnostic: capture.record,
@@ -248,5 +254,22 @@ describe("registered composer spinner", () => {
     registerComposerSpinner(spinner(), deps);
     await sampleTicks(SPINNER_LOST_SAMPLES + 2);
     expect({ ticking: ticks !== null, reads }).toEqual({ ticking: false, reads: 0 });
+  });
+
+  it("samples the shell on its own interval and stops where the window has no composited layers", async () => {
+    vi.useFakeTimers();
+    const tauri = window as unknown as { __TAURI_INTERNALS__?: object };
+    tauri.__TAURI_INTERNALS__ = {};
+    shell.invoke.mockReset();
+    shell.invoke.mockResolvedValue({ kind: "unsupported" });
+    try {
+      registerComposerSpinner(spinner());
+      await vi.advanceTimersByTimeAsync(SPINNER_SAMPLE_MS * 4);
+      expect(shell.invoke.mock.calls).toEqual([["composited_animations"]]);
+      expect(capture.record).not.toHaveBeenCalled();
+    } finally {
+      delete tauri.__TAURI_INTERNALS__;
+      vi.useRealTimers();
+    }
   });
 });
