@@ -34178,6 +34178,7 @@ components:
           $ref: '#/components/schemas/WorkspaceNotClonableReason'
     TaskScopeMode:
       type: string
+      description: Selects read-only or write-overlay worker behavior.
       enum:
         - read
         - write

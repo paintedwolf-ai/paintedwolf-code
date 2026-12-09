@@ -13096,7 +13096,10 @@ export interface components {
             unreadable_entries?: number;
             not_clonable_reason?: components["schemas"]["WorkspaceNotClonableReason"];
         };
-        /** @enum {string} */
+        /**
+         * @description Selects read-only or write-overlay worker behavior.
+         * @enum {string}
+         */
         TaskScopeMode: "read" | "write";
         /**
          * @description Job metadata describing one worker dispatch. Paths are optional focus

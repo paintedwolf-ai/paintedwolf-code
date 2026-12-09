@@ -122,9 +122,20 @@ WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
         JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
         WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
     WHERE dependency.worker_job_id = worker_jobs.id
-      AND (upstream.status != 'complete'
+      AND (upstream.status !=
+          -- codegen:WorkerStatus=complete:start
+          'complete'
+          -- codegen:WorkerStatus=complete:end
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
-        OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') != 'merged'))
+        OR (json_extract(upstream.scope_json, '$.mode') =
+          -- codegen:TaskScopeMode=write:start
+          'write'
+          -- codegen:TaskScopeMode=write:end
+      AND COALESCE(upstream.merge_status, '') !=
+          -- codegen:WorkerMergeStatus=merged:start
+          'merged'
+          -- codegen:WorkerMergeStatus=merged:end
+      ))
   )
   AND (CAST(?8 AS INTEGER) <= 0 OR
        (SELECT COUNT(*) FROM worker_jobs active
@@ -2012,9 +2023,20 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
         JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
         WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
     WHERE dependency.worker_job_id = worker_jobs.id
-      AND (upstream.status != 'complete'
+      AND (upstream.status !=
+          -- codegen:WorkerStatus=complete:start
+          'complete'
+          -- codegen:WorkerStatus=complete:end
         OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
-        OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') != 'merged'))
+        OR (json_extract(upstream.scope_json, '$.mode') =
+          -- codegen:TaskScopeMode=write:start
+          'write'
+          -- codegen:TaskScopeMode=write:end
+      AND COALESCE(upstream.merge_status, '') !=
+          -- codegen:WorkerMergeStatus=merged:start
+          'merged'
+          -- codegen:WorkerMergeStatus=merged:end
+      ))
   )
   AND worker_jobs.execution_target = ?2
   AND (?3 = '' OR worker_jobs.project_id = ?3)
