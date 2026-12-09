@@ -83,8 +83,8 @@ func (c *capabilityReviewCheckpoints) RequestCheckpoint(_ context.Context, req h
 func (c *capabilityReviewCheckpoints) install(delta hitl.ApprovalAuthorityDelta) {
 	switch delta.Kind {
 	case hitl.AuthorityGenericGrant:
-		if delta.Grant != nil && delta.Grant.Predicate.Path != nil {
-			if delta.Grant.Predicate.Path.Access == pathgrant.AccessRead && c.omitRead {
+		if delta.Grant != nil && (delta.Grant.Predicate.Path != nil || delta.Grant.Predicate.LocalPort != nil) {
+			if delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access == pathgrant.AccessRead && c.omitRead {
 				return
 			}
 			if c.authority != nil {
@@ -103,10 +103,6 @@ func (c *capabilityReviewCheckpoints) install(delta hitl.ApprovalAuthorityDelta)
 		for _, socket := range delta.Sockets {
 			c.sockets.IssuePermit(delta.ChatSession(), hitl.EffectPermitIdentity{SessionID: delta.SessionID, ToolCallID: delta.ToolCallID}, delta.ActionDigest, confine.SocketGrant{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding})
 		}
-	case hitl.AuthorityLocalListenChat:
-		c.listen.GrantSessionPorts(delta.ChatSession(), delta.ListenPorts)
-	case hitl.AuthorityLoopbackConnectChat:
-		c.loopback.GrantSessionPorts(delta.ChatSession(), delta.ConnectPorts)
 	default:
 	}
 }
@@ -143,11 +139,15 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
 	readRT := approvalstate.NewSandboxPathGrantRuntime()
 	readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
+	listenRT := approvalstate.NewSandboxPortGrantRuntime()
+	listenRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionListen)
+	loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
+	loopbackRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionConnect)
 	c := &capabilityReviewCheckpoints{
 		cannedWriteRootCheckpoints: cannedWriteRootCheckpoints{approve: approve},
 		authority:                  ruleGate,
 		write:                      writeRT, read: readRT, sockets: approvalstate.NewSocketCapabilityRuntime(),
-		listen: approvalstate.NewSandboxPortGrantRuntime(), loopback: approvalstate.NewSandboxPortGrantRuntime(),
+		listen: listenRT, loopback: loopbackRT,
 	}
 	broker := &WriteRootCheckpointBroker{Checkpoints: c, Runtime: c.write, ReadRuntime: c.read, Authority: authority}
 	f := &capabilityReviewFixture{checkpoints: c, wantPaths: true, readPaths: []string{read}, writeRoots: []string{write}, context: tools.ToolContext{
@@ -248,7 +248,7 @@ func TestInvocationCapabilitiesShareOneReviewAndReuseAuthority(t *testing.T) {
 	if !slices.Equal(reviewedWriteRoots, f.writeRoots) {
 		t.Fatalf("reviewed roots = %v, want %v", reviewedWriteRoots, f.writeRoots)
 	}
-	for _, kind := range []string{"read_path", "socket", "local_listen", "loopback_connect"} {
+	for _, kind := range []string{"read_path", "socket", "local_port"} {
 		if !slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == kind }) {
 			t.Errorf("combined review omitted %s", kind)
 		}

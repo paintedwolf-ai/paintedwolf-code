@@ -54,6 +54,8 @@ const (
 
 	// ApprovalCategoryPackageCoordinate authorizes execution of verified package coordinates.
 	ApprovalCategoryPackageCoordinate ApprovalCategory = hitl.ApprovalGrantCategoryPackageCoordinate
+	// ApprovalCategoryLocalPort authorizes local-network port listen and/or connect access.
+	ApprovalCategoryLocalPort ApprovalCategory = hitl.ApprovalGrantCategoryLocalPort
 )
 
 // ApprovalRule is one deny/ask policy rule.
@@ -111,6 +113,8 @@ type ApprovalGrant struct {
 	Witness         hitl.ApprovalGrantWitness  `yaml:"witness" json:"witness"`
 	// Path stores durable filesystem access.
 	Path *pathgrant.Path `yaml:"path,omitempty" json:"path,omitempty"`
+	// LocalPort stores durable local-network port access.
+	LocalPort *hitl.LocalPort `yaml:"local_port,omitempty" json:"local_port,omitempty"`
 	// LegacyGrantedPath decodes pre-UA03 granted_path YAML entries; cleared on load.
 	LegacyGrantedPath *legacyGrantedPath `yaml:"granted_path,omitempty" json:"-"`
 	// ApprovedPath and ResolvedPath are first-class socket_path fields.
@@ -861,6 +865,7 @@ var allowedDurableGrantCategories = map[ApprovalCategory]bool{
 	ApprovalCategorySecretRedact:      true,
 	ApprovalCategoryActionSet:         true,
 	ApprovalCategoryPackageCoordinate: true,
+	ApprovalCategoryLocalPort:         true,
 }
 
 var allowedEffects = map[ApprovalEffect]bool{
@@ -910,6 +915,13 @@ func validateApprovalConfig(cfg ApprovalConfig) error {
 			}
 		} else if grant.Path != nil {
 			return fmt.Errorf("grant %q carries a path predicate for non-path category %q", grant.ID, grant.Category)
+		}
+		if grant.Category == ApprovalCategoryLocalPort {
+			if grant.LocalPort == nil || !grant.LocalPort.Valid() {
+				return fmt.Errorf("local_port grant %q requires a valid local_port predicate", grant.ID)
+			}
+		} else if grant.LocalPort != nil {
+			return fmt.Errorf("grant %q carries a local_port predicate for non-local_port category %q", grant.ID, grant.Category)
 		}
 		if err := grant.ToDomain().ValidateDurableIdentity(); err != nil {
 			return err
@@ -983,6 +995,7 @@ func cloneSecretPermissionGrant(grant ApprovalGrant) ApprovalGrant {
 	grant.SecretNames = append([]string(nil), grant.SecretNames...)
 	grant.SecretRecipients = append([]secretmatch.Recipient(nil), grant.SecretRecipients...)
 	grant.Path = clonePathPredicate(grant.Path)
+	grant.LocalPort = grant.LocalPort.Clone()
 	return grant
 }
 

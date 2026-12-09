@@ -1,58 +1,117 @@
 package session
 
-import "github.com/lycaon/lycaon/internal/hitl"
+import (
+	"time"
 
-// portAuthorityLadder builds port authority options for one chat.
-func portAuthorityLadder(
-	onceID, onceCoverage, onceReask string,
-	chatKind hitl.AuthorityDeltaKind,
-	chatGrant hitl.ApprovalGrant,
-	chatSessionID string,
-	listen bool,
-) []hitl.ApprovalOption {
+	"github.com/lycaon/lycaon/internal/hitl"
+)
+
+const localPortOnceOption = "approve_local_port_once"
+
+// portAuthorityLadder builds the standard duration ladder (once, day, chat,
+// project, device) for one or more LocalPort subjects. Each lease option binds
+// one generic_grant delta per port subject.
+func portAuthorityLadder(action hitl.ProposedAction, ports []hitl.LocalPort) []hitl.ApprovalOption {
 	once := hitl.CurrentActionOption()
-	once.ID = onceID
-	once.Coverage = onceCoverage
-	once.ReaskWhen = onceReask
+	once.ID = localPortOnceOption
+	once.Coverage = "only this invocation"
+	once.ReaskWhen = "a later action needs local-network authority"
 
-	chatDelta := hitl.ApprovalAuthorityDelta{
-		Kind: chatKind, Grant: &chatGrant, ChatSessionID: chatSessionID,
-	}
-	if listen {
-		chatDelta.ListenPorts = nil
-	} else {
-		chatDelta.ConnectPorts = nil
-	}
-	chatOffer := hitl.ApprovalGrantOffer{
-		ID: chatGrant.ID, Rung: hitl.ApprovalRungChat, Scope: hitl.ApprovalGrantScopeChat,
-		Title: chatGrant.Title, Coverage: chatGrant.Coverage,
-		ExpiresWhen: chatGrant.ExpiresWhen, ReaskWhen: chatGrant.ReaskWhen,
-		Grant: chatGrant, Authority: []hitl.ApprovalAuthorityDelta{chatDelta},
-	}
-	day := hitl.DayRung(chatOffer)
-	dayDelta := chatDelta
-	dayDelta.Grant = &day.Grant
-	dayDelta.TTLSeconds = day.TTLSeconds
-	day.Authority = []hitl.ApprovalAuthorityDelta{dayDelta}
+	now := time.Now().UTC()
+	chatSessionID := action.Scope.ChatSession()
+	coverage := hitl.LocalPortsCoverage(ports)
 
-	// Local-network authority lasts only for the chat, so the durable slot stays in
-	// place and says so rather than moving the rungs below it.
-	project := chatOffer
-	project.ID = chatGrant.ID + "-project"
-	project.Grant.ID = project.ID
-	project.Rung = hitl.ApprovalRungProject
-	project.Scope = hitl.ApprovalGrantScopeProject
-	project.Grant.Scope = hitl.ApprovalGrantScopeProject
-	project.Title = hitl.TitleAllowForThisProject
-	project.Grant.Title = project.Title
-	project.ExpiresWhen = hitl.ExpiresIn7DaysOrRevoked
-	project.Grant.ExpiresWhen = project.ExpiresWhen
-	projectDelta := chatDelta
-	projectDelta.Grant = &project.Grant
-	project.Authority = []hitl.ApprovalAuthorityDelta{projectDelta}
+	makeScopeOffer := func(scope hitl.ApprovalGrantScope, rung hitl.ApprovalOptionRung, title, expiresWhen, reaskWhen string, ttlSeconds int, expiresAt *time.Time) hitl.ApprovalGrantOffer {
+		deltas := make([]hitl.ApprovalAuthorityDelta, 0, len(ports))
+		var primaryGrant hitl.ApprovalGrant
+		for i, lp := range ports {
+			lpCopy := lp
+			idChat, idProject := chatSessionID, action.Scope.ProjectID
+			grantChat, grantProject, grantProjectDir := chatSessionID, action.Scope.ProjectID, action.Scope.ProjectDir
+			switch scope {
+			case hitl.ApprovalGrantScopeProject:
+				idChat, grantChat = "", ""
+			case hitl.ApprovalGrantScopeDevice:
+				idChat, idProject = "", ""
+				grantChat, grantProject, grantProjectDir = "", "", ""
+			}
+			id := hitl.ApprovalGrantID(scope, hitl.ApprovalGrantCategoryLocalPort, lpCopy.Pattern(), idChat, idProject, hitl.ApprovalGrantWitness{}, nil)
+			if ttlSeconds > 0 {
+				id += "-1d"
+			}
+			grant := hitl.ApprovalGrant{
+				ID:            id,
+				Scope:         scope,
+				Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, Pattern: lpCopy.Pattern(), LocalPort: &lpCopy},
+				ChatSessionID: grantChat,
+				ProjectID:     grantProject,
+				ProjectDir:    grantProjectDir,
+				Title:         title,
+				Coverage:      lpCopy.Coverage(),
+				GrantedAt:     now,
+				ExpiresAt:     expiresAt,
+				TTLSeconds:    ttlSeconds,
+				ExpiresWhen:   expiresWhen,
+				ReaskWhen:     reaskWhen,
+				Source:        "checkpoint",
+			}
+			if i == 0 {
+				primaryGrant = grant
+			}
+			deltas = append(deltas, hitl.ApprovalAuthorityDelta{
+				Kind:  hitl.AuthorityGenericGrant,
+				Grant: &grant,
+			})
+		}
+		return hitl.ApprovalGrantOffer{
+			ID:          primaryGrant.ID,
+			Rung:        rung,
+			Scope:       scope,
+			Title:       title,
+			Coverage:    coverage,
+			ExpiresWhen: expiresWhen,
+			ReaskWhen:   reaskWhen,
+			TTLSeconds:  ttlSeconds,
+			Grant:       primaryGrant,
+			Authority:   deltas,
+		}
+	}
+
+	day := makeScopeOffer(
+		hitl.ApprovalGrantScopeChat, hitl.ApprovalRungDay,
+		hitl.TitleAllowFor1Day, hitl.ExpiresIn1DayOrChatDeleted,
+		"a port or direction outside this grant is needed",
+		hitl.DayRungTTLSeconds, nil,
+	)
+	chat := makeScopeOffer(
+		hitl.ApprovalGrantScopeChat, hitl.ApprovalRungChat,
+		hitl.TitleAllowForThisChat, hitl.ExpiresWhenChatDeleted,
+		"a port or direction outside this grant is needed",
+		0, nil,
+	)
+	projectExpiry := now.Add(hitl.ProjectLeaseDuration)
+	project := makeScopeOffer(
+		hitl.ApprovalGrantScopeProject, hitl.ApprovalRungProject,
+		hitl.TitleAllowForThisProject, hitl.ExpiresIn7DaysOrRevoked,
+		"a port or direction outside this grant is needed or the project changes",
+		0, &projectExpiry,
+	)
+	if !action.Scope.HasProjectIdentity() {
+		project = hitl.DisabledOffer(project, hitl.NoteNoProjectOpen)
+	}
+	deviceExpiry := now.Add(hitl.DeviceLeaseDuration)
+	device := makeScopeOffer(
+		hitl.ApprovalGrantScopeDevice, hitl.ApprovalRungDevice,
+		hitl.TitleAllowOnThisDevice, hitl.ExpiresIn30DaysOrRevoked,
+		"a port or direction outside this grant is needed",
+		0, &deviceExpiry,
+	)
 
 	return []hitl.ApprovalOption{
-		once, hitl.GrantOption(day), hitl.GrantOption(chatOffer),
-		hitl.GrantOption(hitl.DisabledOffer(project, hitl.NoteEndsWithChat)),
+		once,
+		hitl.GrantOption(day),
+		hitl.GrantOption(chat),
+		hitl.GrantOption(project),
+		hitl.GrantOption(device),
 	}
 }

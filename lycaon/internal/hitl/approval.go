@@ -115,3 +115,8 @@ type ApprovalGate interface {
 type PathGrantReader interface {
 	PathGrants(session, project string) []pathgrant.Path
 }
+
+// PortGrantReader lists active local-port grants visible to a chat session and project.
+type PortGrantReader interface {
+	PortGrants(session, project string) []LocalPort
+}

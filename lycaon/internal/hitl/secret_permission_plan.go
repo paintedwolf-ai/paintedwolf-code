@@ -78,7 +78,7 @@ func ComposeSecretPermission(plan *ApprovalPlan, action ProposedAction, permissi
 				if len(missing) > 0 {
 					connection := *permission
 					connection.ConnectPorts = missing
-					option.Authority = append(option.Authority, secretServiceConnection(action, &connection, *option))
+					option.Authority = append(option.Authority, secretServiceConnections(action, &connection, *option)...)
 					option.Coverage += "; connections to the named local service ports for this chat"
 					additionalPorts = append(additionalPorts, missing...)
 				}

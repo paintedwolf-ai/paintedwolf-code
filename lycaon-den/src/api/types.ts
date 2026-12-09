@@ -10294,6 +10294,8 @@ export interface components {
             unavailable?: boolean;
             /** @description Canonical path predicate for category path grants. */
             path?: components["schemas"]["ApprovalGrantPath"];
+            /** @description Canonical local-port predicate for category local_port grants. */
+            local_port?: components["schemas"]["ApprovalGrantLocalPort"];
             /** @description Number of exact actions an action_set lease covers. Exact action identities are host-only opaque digests and never cross the wire. */
             action_count?: number;
             /** @description Host resource ids for host_resource leases. Coverage composes per id. */
@@ -10327,7 +10329,7 @@ export interface components {
          * @description Categories that can carry reusable lease authority.
          * @enum {string}
          */
-        ApprovalGrantCategory: "tool" | "mcp" | "path" | "host" | "action_set" | "socket_path" | "host_resource" | "secret" | "secret_redact" | "direct_ip" | "local_listen" | "loopback_connect" | "egress_command" | "execution_capability" | "agent_policy" | "package_coordinate";
+        ApprovalGrantCategory: "tool" | "mcp" | "path" | "host" | "action_set" | "socket_path" | "host_resource" | "secret" | "secret_redact" | "direct_ip" | "local_port" | "egress_command" | "execution_capability" | "agent_policy" | "package_coordinate";
         ApprovalGrantsResponse: {
             grants: components["schemas"]["ApprovalGrant"][];
             /** @description Live ask quiets for the listed chats (suppression, not authority). */
@@ -13289,7 +13291,7 @@ export interface components {
         /** @enum {string} */
         ApprovalPlanStage: "pre_spawn" | "pre_dial" | "pre_send";
         /** @enum {string} */
-        ApprovalSubjectKind: "action" | "action_set" | "socket_set" | "direct_ip" | "process_control" | "credential_store" | "host_execution" | "local_listen" | "loopback_connect" | "destination_set" | "write_root_set" | "read_path_set" | "secret" | "package_set";
+        ApprovalSubjectKind: "action" | "action_set" | "socket_set" | "direct_ip" | "process_control" | "credential_store" | "host_execution" | "local_port" | "destination_set" | "write_root_set" | "read_path_set" | "secret" | "package_set";
         ApprovalTarget: {
             kind: string;
             label: string;
@@ -17434,6 +17436,16 @@ export interface components {
             access: components["schemas"]["ApprovalGrantPathAccess"];
             /** @description True when the grant covers the folder and every descendant; false for exact path only. */
             tree: boolean;
+        };
+        ApprovalGrantLocalPort: {
+            /** @description Specific local TCP/UDP port number (1-65535); mutually exclusive with any_port. */
+            port?: number;
+            /** @description True when the grant permits any local port; mutually exclusive with a specific port. */
+            any_port?: boolean;
+            /** @description True when the grant permits binding/accepting on this port. */
+            listen?: boolean;
+            /** @description True when the grant permits connecting to this port on loopback. */
+            connect?: boolean;
         };
         /** @enum {string} */
         SocketCapabilityAuthority: "outside_sandbox_daemon";
@@ -34912,6 +34924,7 @@ export type ManagedApprovalRule = components["schemas"]["ManagedApprovalRule"];
 export type ApprovalOverlayRejectedRow = components["schemas"]["ApprovalOverlayRejectedRow"];
 export type ApprovalGrantPathAccess = components["schemas"]["ApprovalGrantPathAccess"];
 export type ApprovalGrantPath = components["schemas"]["ApprovalGrantPath"];
+export type ApprovalGrantLocalPort = components["schemas"]["ApprovalGrantLocalPort"];
 export type SocketCapabilityAuthority = components["schemas"]["SocketCapabilityAuthority"];
 export type AskQuiet = components["schemas"]["AskQuiet"];
 export type RevokeApprovalGrantsRequest = components["schemas"]["RevokeApprovalGrantsRequest"];

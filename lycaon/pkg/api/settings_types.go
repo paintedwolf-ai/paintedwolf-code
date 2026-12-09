@@ -111,10 +111,8 @@ const (
 	ApprovalGrantCategorySecretRedact ApprovalGrantCategory = "secret_redact"
 	// Direct-IP grants cover an exact action and last for the chat.
 	ApprovalGrantCategoryDirectIP ApprovalGrantCategory = "direct_ip"
-	// Local-listener grants last for the chat and preserve egress mode.
-	ApprovalGrantCategoryLocalListen ApprovalGrantCategory = "local_listen"
-	// Loopback grants authorize chat access to services on this machine.
-	ApprovalGrantCategoryLoopbackConnect ApprovalGrantCategory = "loopback_connect"
+	// Local-port grants cover local listener and/or loopback connect authority.
+	ApprovalGrantCategoryLocalPort ApprovalGrantCategory = "local_port"
 	// Command-network grants cover the exact command while retaining mediated observation.
 	ApprovalGrantCategoryEgressCommand ApprovalGrantCategory = "egress_command"
 	// Execution-capability grants cover process control or host execution until the chat is deleted.

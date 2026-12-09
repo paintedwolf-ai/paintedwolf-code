@@ -40,6 +40,9 @@ var shippedRawDrops = map[string]map[string]string{
 	"path_grant_record.sql": {
 		"chat_grants": "rebuilt under the same name with a kind CHECK constraint; every row is rewritten and copied first",
 	},
+	"local_port_grant.sql": {
+		"chat_grants": "rebuilt under the same name with a kind CHECK constraint dropping retired port kinds; every row is rewritten and copied first",
+	},
 }
 
 var (
