@@ -326,7 +326,7 @@ ScanLoop:
 			// build keyword map for prefiltering rules
 			keywords := make(map[string]bool)
 			meter.Allocate(int64(len(currentRaw)) * 4)
-			normalizedRaw := strings.ToLower(currentRaw)
+			normalizedRaw := FoldKeywordText(currentRaw)
 			if meter == nil {
 				matches := d.prefilter.MatchString(normalizedRaw)
 				for _, m := range matches {
@@ -357,7 +357,7 @@ ScanLoop:
 
 					// check if keywords are in the fragment
 					for _, k := range rule.Keywords {
-						if _, ok := keywords[strings.ToLower(k)]; ok {
+						if _, ok := keywords[FoldKeywordText(k)]; ok {
 							findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
 							break
 						}
