@@ -181,7 +181,10 @@ LIMIT 1;
 -- name: NextPendingScanID :one
 SELECT id FROM code_scans
 WHERE status = 'pending'
-  AND source_snapshot_id != 'warming'
+  AND source_snapshot_id !=
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
+    -- codegen:ScanSourceSnapshot=warming:end
 ORDER BY CASE WHEN scanner_id = 'lycaon-sast' THEN 1 ELSE 0 END, created_at
 LIMIT 1;
 
@@ -297,7 +300,10 @@ SELECT paths_json FROM code_scans WHERE id = ?;
 -- name: WarmingObligationIDs :many
 SELECT cs.id
 FROM code_scans cs
-WHERE cs.status = 'pending' AND cs.source_snapshot_id = 'warming'
+WHERE cs.status = 'pending' AND cs.source_snapshot_id =
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
+    -- codegen:ScanSourceSnapshot=warming:end
 ORDER BY cs.created_at, cs.rowid
 LIMIT ?;
 
@@ -366,7 +372,11 @@ UPDATE code_scans
 SET source_snapshot_id = sqlc.arg(source_snapshot_id)
 WHERE id = sqlc.arg(id)
   AND status = 'pending'
-  AND source_snapshot_id = 'warming';
+  AND source_snapshot_id =
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
+    -- codegen:ScanSourceSnapshot=warming:end
+;
 
 -- name: CodeScanSourceSnapshotID :one
 SELECT source_snapshot_id FROM code_scans WHERE id = sqlc.arg(id);
@@ -375,7 +385,11 @@ SELECT source_snapshot_id FROM code_scans WHERE id = sqlc.arg(id);
 UPDATE security_assessments
 SET source_snapshot_id = sqlc.arg(source_snapshot_id)
 WHERE id IN (SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = sqlc.arg(scan_id))
-  AND source_snapshot_id = 'warming';
+  AND source_snapshot_id =
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
+    -- codegen:ScanSourceSnapshot=warming:end
+;
 
 -- name: SetScanSourceFacts :exec
 UPDATE scan_run_facts
