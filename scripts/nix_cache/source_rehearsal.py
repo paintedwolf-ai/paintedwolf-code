@@ -7,6 +7,8 @@ import platform
 import subprocess
 import tempfile
 
+from scripts.linux_release.nix_runner import SYSTEMS
+
 from .adapter import nix
 from .rehearsal import must_refuse
 from .rehearsal_fixture import local_store
@@ -14,7 +16,7 @@ from .source import describe_verified_source
 
 
 def main():
-    system = {"x86_64": "x86_64-linux", "aarch64": "aarch64-linux"}.get(platform.machine())
+    system = SYSTEMS.get(platform.machine())
     if platform.system() != "Linux" or system is None:
         raise ValueError("source-only Nix rehearsal requires a supported native Linux host")
     with tempfile.TemporaryDirectory(prefix="paintedwolf-nix-source-") as directory:

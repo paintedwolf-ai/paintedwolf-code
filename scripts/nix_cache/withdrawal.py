@@ -2,7 +2,9 @@
 import hashlib
 import json
 
-from .admission import validate_request, validate_scope, SYSTEMS
+from scripts.linux_release.nix_runner import SYSTEMS
+
+from .admission import validate_request, validate_scope
 from .publication import encoded, validate_availability, withdraw as retract
 from .r2 import R2Transport
 
@@ -27,7 +29,7 @@ def prepare(distribution, *, rehearsal=False, policy=None, cache_prefix='nix-cac
     backend = backend_factory({'mode': mode, 'cache_prefix': cache_prefix})
     rows = []
     for bad in distribution['bad_versions']:
-        for system in SYSTEMS:
+        for system in SYSTEMS.values():
             name = f'release-records/{bad}/{system}.json'
             raw, marker = backend.read(name), backend.read(name + '.withdrawn')
             request = validate_availability(json.loads(raw), policy)['request'] if raw is not None else None
@@ -69,7 +71,7 @@ def apply(prepared, *, rehearsal=False, policy=None, backend_factory=None, withd
         raise ValueError("cache halt requires typed distinct release identities")
     for bad in prepared["bad_versions"]:
         parse(bad)
-    expected = {(bad, system) for bad in prepared['bad_versions'] for system in SYSTEMS}
+    expected = {(bad, system) for bad in prepared['bad_versions'] for system in SYSTEMS.values()}
     seen = set()
     for row in prepared['rows']:
         if not isinstance(row, dict) or set(row) != {"version", "system", "action", "request", "record_sha256", "withdrawn_sha256"}:

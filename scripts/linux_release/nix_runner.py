@@ -15,6 +15,7 @@ import urllib.request
 
 from .build_environment import allowlisted
 
+# Native Linux machine to Nix system: the one definition the release, cache and closure scripts read.
 SYSTEMS = {"x86_64": "x86_64-linux", "aarch64": "aarch64-linux"}
 NIX = ["nix", "--extra-experimental-features", "nix-command flakes"]
 VERSION = "2.35.3"

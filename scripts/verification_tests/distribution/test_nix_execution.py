@@ -114,7 +114,7 @@ sys.exit(int(control.get('nonflake_exit', 0)))
     def test_evaluation_requires_the_nonflake_entry_to_select_the_flake_application(self):
         self.assertEqual(self.invoke("check"), 0)
         calls = [json.loads(line)["args"] for line in self.calls.read_text().splitlines()]
-        for system in ("x86_64-linux", "aarch64-linux"):
+        for system in nix.SYSTEMS.values():
             self.assertIn(["--arg", "stdenv", '{ hostPlatform.system = "%s"; }' % system,
                            str(self.root / "default.nix")], calls)
             self.assertIn("git+file://%s#packages.%s.default.drvPath" % (self.root, system),
@@ -164,7 +164,7 @@ sys.exit(int(control.get('nonflake_exit', 0)))
         self.assertFalse(self.calls.exists())
 
     def test_module_fixture_build_uses_checks_and_keeps_native_architecture(self):
-        for machine, system in [("x86_64", "x86_64-linux"), ("aarch64", "aarch64-linux")]:
+        for machine, system in nix.SYSTEMS.items():
             with self.subTest(machine=machine), patch.object(nix.platform, "system", return_value="Linux"), \
                     patch.object(nix.platform, "machine", return_value=machine):
                 command = nix.command("build", self.root, "nixos-module")

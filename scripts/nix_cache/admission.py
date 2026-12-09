@@ -8,11 +8,11 @@ from pathlib import Path, PurePosixPath
 import re
 import stat
 
+from scripts.linux_release.nix_runner import SYSTEMS
 from scripts.release_semver import parse
 
 
 STORE_PATH = r"/nix/store/[0123456789abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._=-]+"
-SYSTEMS = ("x86_64-linux", "aarch64-linux")
 REHEARSAL_KEY = "paintedwolf-rehearsal-"
 
 
@@ -49,7 +49,7 @@ def validate_source_request(request: dict) -> None:
     for key, length in [("application_commit", 40), ("flake_lock_sha256", 64)]:
         if not isinstance(request[key], str) or not re.fullmatch(r"[a-f0-9]{" + str(length) + "}", request[key]):
             raise ValueError(f"Nix cache request has an invalid {key}")
-    if request["system"] not in SYSTEMS:
+    if request["system"] not in SYSTEMS.values():
         raise ValueError("Nix cache request has an unsupported system")
     outputs = request["outputs"]
     if not isinstance(outputs, list) or not outputs or len(outputs) > 128 or any(
