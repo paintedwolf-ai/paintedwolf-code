@@ -87,7 +87,7 @@ func (l *toolBatch) settleToolResult(
 		status = api.InvocationStatusRejected
 		evidenceKind = "rejection"
 		run.invoked = run.captures.commandStarted
-		run.failure = rejectionFailure(program.StopCode, "host_rejection", invocationFailureOwner(run.contract, run.captures), run.facts.FeedbackFor(stopCodeOf(program)).Details)
+		run.failure = rejectionFailure(program.StopCode, "host_rejection", invocationFailureOwner(run.contract, run.captures), run.facts.FeedbackFor(l.Tools.storedCode(ctx, toolCtx.Identity.SessionID, program.StopCode)).Details)
 	} else if !run.succeeded() {
 		status = api.InvocationStatusError
 		evidenceKind = "error"

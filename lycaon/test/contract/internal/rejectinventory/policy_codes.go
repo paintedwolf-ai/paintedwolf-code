@@ -27,18 +27,18 @@ func isPolicyCode(t types.Type) bool {
 }
 
 // policyCodeLookup reports a policycode function that resolves an identifier
-// read from data to its declared code, such as registered.Lookup: its code is
-// the identifier its argument holds.
+// read from data to its declared code, such as registered.Lookup or
+// registered.In: its code is the identifier its last argument holds.
 func policyCodeLookup(fn *types.Func) bool {
 	sig, ok := fn.Type().(*types.Signature)
-	if !ok || sig.Recv() != nil || sig.Params().Len() != 1 || sig.Results().Len() == 0 || fn.Pkg() == nil {
+	if !ok || sig.Recv() != nil || sig.Params().Len() == 0 || sig.Results().Len() == 0 || fn.Pkg() == nil {
 		return false
 	}
 	path := fn.Pkg().Path()
 	if path != policyCodeTree && !strings.HasPrefix(path, policyCodeTree+"/") {
 		return false
 	}
-	param, ok := sig.Params().At(0).Type().Underlying().(*types.Basic)
+	param, ok := sig.Params().At(sig.Params().Len() - 1).Type().Underlying().(*types.Basic)
 	return ok && param.Info()&types.IsString != 0 && isPolicyCode(sig.Results().At(0).Type())
 }
 

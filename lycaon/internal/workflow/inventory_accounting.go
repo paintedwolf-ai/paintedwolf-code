@@ -56,7 +56,7 @@ func (m *InventoryAccounting) QueryWorkflowInventory(ctx context.Context, sessio
 		return "", err
 	}
 	if run == nil {
-		return "", &toolrejection.ToolReject{Code: policycode.SubmitVerdictUnavailable, Data: map[string]any{"reason": "no_active_workflow_run", "review_reason": "no_active_workflow_run"}}
+		return "", &toolrejection.ToolReject{Code: policycode.ScanQueryAccountingInactive, Data: map[string]any{"reason": "no_active_workflow_run"}}
 	}
 	unlock := m.Vars.Lock(run.ID)
 	defer unlock()

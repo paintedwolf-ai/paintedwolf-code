@@ -27,7 +27,7 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 	}
 	return Decision{
 		Effect: r.Effect,
-		Code:   r.Code,
+		Code:   Decision{Effect: r.Effect, Code: r.Code}.RaisedCode(),
 		Rule:   r.Qualified(),
 		Data:   data,
 		OnFire: append([]OnFireAction(nil), r.OnFire...),

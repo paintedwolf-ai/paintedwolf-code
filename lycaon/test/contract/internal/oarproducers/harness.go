@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -560,8 +559,10 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 				}
 				_ = h.takeAdvisories()
 				h.resetExercisedEdges()
+				// The harness compiles the stock catalog, so the code a rule keys on is a stock code.
+				code, _ := policycode.Resolve(codes[0])
 				rErr := RejectObservation(cctx, h.BlockPlane, invokedTool, cell.ProfileID, sessID, args, &toolrejection.ToolReject{
-					Code: ruleCode(codes[0]),
+					Code: code,
 					Data: data,
 				})
 				h.EvalCount++
@@ -871,10 +872,4 @@ func defaultOccurrenceSample(rule *oar.Rule) map[string]any {
 		"code":                    rule.ID,
 		"allowed":                 "[auto json yaml toml]",
 	}
-}
-
-// ruleCode resolves a compiled rule's code against the effective registry.
-func ruleCode(id string) policycode.Code {
-	code, _ := registered.Lookup(id)
-	return code
 }

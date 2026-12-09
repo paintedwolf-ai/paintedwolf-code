@@ -1,5 +1,5 @@
-// Package registered resolves a code read from data against every policy row
-// the effective catalog holds, including installed packs' rules.
+// Package registered resolves a code read from data against the policy rows of
+// a catalog, including installed packs' and projects' rules.
 package registered
 
 import (
@@ -10,13 +10,23 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode/internal/codevalue"
 )
 
-// Lookup returns the code id names: a row of the effective policy registry,
-// or a stock catalog code such as an approval outcome or a retired code.
+// Lookup returns the code id names in the device catalog: a row of its policy
+// registry, or a stock catalog code such as an approval outcome or a retired
+// code. A code stored by a session resolves through In with the policy rows
+// of that session's catalog.
 func Lookup(id string) (policycode.Code, bool) {
+	policy, _ := hintregistry.ListEffective()
+	return In(policy, id)
+}
+
+// In returns the code id names among policy, the rows of the catalog in
+// effect, or a stock catalog code such as an approval outcome or a retired
+// code.
+func In(policy []hintregistry.Entry, id string) (policycode.Code, bool) {
 	id = strings.TrimSpace(id)
-	if all, err := hintregistry.EffectiveProperties(); err == nil {
-		if props, ok := all[id]; ok {
-			return Row(hintregistry.Entry{Code: id, Properties: props}), true
+	for _, entry := range policy {
+		if entry.Code == id {
+			return Row(entry), true
 		}
 	}
 	return policycode.Resolve(id)

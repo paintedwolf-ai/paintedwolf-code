@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -39,8 +38,7 @@ func (l *toolInvocations) composeToolResultMessage(
 		if refusal := run.captures.programRefusal; refusal != nil {
 			result.UiVisibility = api.ToolResultUiVisibilityNormal
 			if refusal.BeforeAdmission {
-				code, _ := registered.Lookup(refusal.Code)
-				result.UiVisibility = code.UIVisibility()
+				result.UiVisibility = l.storedCode(ctx, sessionID, refusal.Code).UIVisibility()
 			}
 		}
 		result.Tool = call.Name

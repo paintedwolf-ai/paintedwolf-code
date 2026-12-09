@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -26,10 +25,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// stopCodeOf resolves a program receipt's stop code, which the receipt
-// carries by identifier, against the effective registry.
-func stopCodeOf(program *api.CommandProgramReceipt) policycode.Code {
-	code, _ := registered.Lookup(program.StopCode)
+// storedCode resolves a code the session carries by identifier, such as a
+// program receipt's stop code, against the session's catalog. Without a
+// catalog resolver only stock codes resolve.
+func (l *toolInvocations) storedCode(ctx context.Context, sessionID, id string) policycode.Code {
+	if l.Deps.PolicyCode == nil {
+		code, _ := policycode.Resolve(id)
+		return code
+	}
+	code, _ := l.Deps.PolicyCode(ctx, sessionID, id)
 	return code
 }
 
@@ -651,7 +655,7 @@ func (l *toolBatch) executeOneToolCall(
 	}
 
 	if program := run.captures.commandProgram; program != nil && program.State == "rejected" {
-		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected).WithCode(stopCodeOf(program))
+		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected).WithCode(l.Tools.storedCode(ctx, sessionID, program.StopCode))
 	}
 	toolMsg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &run)
 	settled, settleErr := l.settleToolResult(ctx, tc, toolCtx, toolMsg, run)

@@ -57,22 +57,16 @@ func (bp *BlockPlane) Evaluate(ctx context.Context, anchor, tool, profile string
 		return err
 	}
 	if bp.Renderer == nil {
-		if d := decision.Code; !d.IsZero() {
-			return toolrejection.FormatDecisionReject(d, nil, nil)
-		}
-		return nil
+		return toolrejection.FormatDecisionReject(decision.RaisedCode(), nil, nil)
 	}
 	rendered, rerr := bp.Renderer.Render(ctx, oar.StageFromAnchor(anchor), decision)
 	if rerr != nil {
 		return rerr
 	}
 	if rd, ok := oar.FirstBlock(rendered); ok && rd.Text != "" {
-		return guidance.NewRefusal(rd.Decision.Code, rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, nil, rd.Decision.Data), nil)
+		return guidance.NewRefusal(rd.Decision.RaisedCode(), rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, nil, rd.Decision.Data), nil)
 	}
-	if d := decision.Code; !d.IsZero() {
-		return toolrejection.FormatDecisionReject(d, nil, nil)
-	}
-	return nil
+	return toolrejection.FormatDecisionReject(decision.RaisedCode(), nil, nil)
 }
 
 // evaluateBlock keeps one occurrence/fact/effect algorithm for both interfaces.
@@ -154,10 +148,7 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 		return nil
 	}
 	if bp.Renderer == nil {
-		if d := res.Decision.Code; !d.IsZero() {
-			return toolrejection.RenderRejectBlock(d, tr.Data, tr, nil)
-		}
-		return nil
+		return toolrejection.RenderRejectBlock(res.Decision.RaisedCode(), tr.Data, tr, nil)
 	}
 	rendered, rerr := bp.Renderer.Render(ctx, oar.StageFromAnchor(anchor), res.Decision)
 	if rerr != nil {
@@ -167,12 +158,9 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
 	}
 	if rd, ok := oar.FirstBlock(rendered); ok && rd.Text != "" {
-		return guidance.NewRefusal(rd.Decision.Code, rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, tr.Data, rd.Decision.Data), nil).WithCause(tr)
+		return guidance.NewRefusal(rd.Decision.RaisedCode(), rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, tr.Data, rd.Decision.Data), nil).WithCause(tr)
 	}
-	if d := res.Decision.Code; !d.IsZero() {
-		return toolrejection.RenderRejectBlock(d, tr.Data, tr, nil)
-	}
-	return nil
+	return toolrejection.RenderRejectBlock(res.Decision.RaisedCode(), tr.Data, tr, nil)
 }
 
 // ApplyToolRejectObservations publishes ToolReject as GuardContext facts.

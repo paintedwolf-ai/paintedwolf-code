@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -144,7 +143,7 @@ func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context
 			if _, seen := bySession[item.SessionID]; !seen {
 				order = append(order, item.SessionID)
 			}
-			bySession[item.SessionID] = append(bySession[item.SessionID], unansweredToolMessage(item))
+			bySession[item.SessionID] = append(bySession[item.SessionID], m.unansweredToolMessage(ctx, item))
 		}
 		for _, sessionID := range order {
 			if err := m.transcript.AppendPlain(ctx, sessionID, bySession[sessionID]...); err != nil {
@@ -159,7 +158,7 @@ func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context
 
 // unansweredToolMessage projects the receipt's recorded outcome. An interrupted
 // owner left no outcome; a settled refusal keeps only its code.
-func unansweredToolMessage(item invocation.UnansweredReceipt) api.Message {
+func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.UnansweredReceipt) api.Message {
 	rec := item.Receipt
 	var toolResult *api.ToolResult
 	if rec.Status == api.InvocationStatusInterrupted {
@@ -169,7 +168,7 @@ func unansweredToolMessage(item invocation.UnansweredReceipt) api.Message {
 			Codes:   []policycode.Code{policycode.ToolOwnerInterrupted},
 		})
 	} else {
-		toolResult = settledRefusalResult(rec)
+		toolResult = settledRefusalResult(rec, m.storedCode(ctx, item.SessionID, rec.Failure))
 	}
 	toolResult.Tool = rec.Tool
 	toolResult.ToolCallID = rec.ToolCallID
@@ -184,14 +183,20 @@ func unansweredToolMessage(item invocation.UnansweredReceipt) api.Message {
 	}
 }
 
-func settledRefusalResult(rec api.InvocationReceipt) *api.ToolResult {
-	var code policycode.Code
-	if rec.Failure != nil {
-		// A persisted receipt carries the identifier; resolve it against the
-		// effective registry. A code a published build raised stays declared
-		// as retired, so an old receipt keeps its code.
-		code, _ = registered.Lookup(rec.Failure.Code)
+// storedCode resolves a persisted receipt's failure code against the
+// session's catalog, so a code only a pack or the project declares keeps its
+// identity. A code a published build raised stays declared as retired, so an
+// old receipt keeps its code. The receipt's status, not its code, decides the
+// outcome.
+func (m *Recovery) storedCode(ctx context.Context, sessionID string, failure *api.InvocationFailure) policycode.Code {
+	if failure == nil {
+		return policycode.Code{}
 	}
+	code, _ := m.codes.PolicyCode(ctx, sessionID, failure.Code)
+	return code
+}
+
+func settledRefusalResult(rec api.InvocationReceipt, code policycode.Code) *api.ToolResult {
 	outcome := api.ToolResultOutcomeError
 	if rec.Status == api.InvocationStatusRejected {
 		outcome = api.ToolResultOutcomeRejected

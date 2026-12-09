@@ -174,6 +174,16 @@ type Decision struct {
 	NextStepsErr error
 }
 
+// RaisedCode returns the code the decision raises. A block takes effect
+// whether or not its rule carries a code: one built outside the policy loader
+// may carry none, and it then raises the generic rule denial.
+func (d Decision) RaisedCode() policycode.Code {
+	if d.Code.IsZero() && d.Effect == EffectBlock {
+		return policycode.ApprovalRuleDenied
+	}
+	return d.Code
+}
+
 // RuleSet is the loaded + validated rules indexed for Emit ordering.
 type RuleSet struct {
 	byID        map[string]*Rule
