@@ -143,7 +143,7 @@ func defaultWorkerCompletionSummary(state, agentType string) string {
 	if agent == "" {
 		agent = "worker"
 	}
-	switch api.WorkerSummaryStatus(state) {
+	switch state {
 	case string(api.WorkerSummaryStatusComplete):
 		return fmt.Sprintf("%s finished", agent)
 	case string(api.WorkerSummaryStatusPartial):
