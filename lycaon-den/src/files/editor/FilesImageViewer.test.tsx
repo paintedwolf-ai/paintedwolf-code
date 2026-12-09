@@ -2,7 +2,8 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
-import { setFilesStore } from "../documents/files-buffer-state.ts";
+import { setFilesStore, projectFilesState } from "../documents/files-buffer-state.ts";
+import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { FilesImageViewer } from "./FilesImageViewer.tsx";
 import { createSignal } from "solid-js";
 import { ResidentPresenceProvider } from "../../ui/resident-presence-context.tsx";
@@ -128,11 +129,51 @@ describe("FilesImageViewer workspace binding", () => {
     expect(document.activeElement).toBe(viewport);
   });
 
+  it("renders the read-only worker document banner for worker images", async () => {
+    const key = openFilesBuffer("p1", {
+      rootId: "r1",
+      rootLabel: "repo",
+      path: "logo.png",
+      intent: "permanent",
+      kind: "image",
+      workspaceKey: "ws-1",
+      incarnation: "inc-1",
+      workerLabel: "Audit imports",
+      jobId: "job-1",
+    });
+    const buffer = projectFilesState("p1").byKey[key];
+    expect(buffer).toBeDefined();
+    if (!buffer) return;
+    const onOpenProjectFile = vi.fn();
+    const onOpenWorker = vi.fn();
+    render(() => (
+      <FilesImageViewer
+        projectId="p1"
+        sessionId="chat-1"
+        buffer={buffer}
+        roots={ROOTS}
+        client={stubClient({ getProjectSourceRaw: async () => new Blob(["png"]) })}
+        onInnerLayerChange={vi.fn()}
+        onRevealSegment={vi.fn()}
+        onOpenProjectFile={onOpenProjectFile}
+        onOpenWorker={onOpenWorker}
+        onReload={vi.fn()}
+      />
+    ));
+    expect(screen.getByTestId("files-editor-worker-banner")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("files-editor-worker-open-worker"));
+    expect(onOpenWorker).toHaveBeenCalledWith("job-1");
+    fireEvent.click(screen.getByTestId("files-editor-worker-open-project"));
+    expect(onOpenProjectFile).toHaveBeenCalledOnce();
+  });
+
   it("refuses to read project image bytes when a worker buffer lacks workspaceKey", async () => {
     const buffer = loadedBuffer({ path: "logo.png", kind: "image" });
     setFilesStore("p1", (state) => {
-      state.byKey[buffer.key]!.jobId = "job-1";
-      state.byKey[buffer.key]!.workspaceKey = undefined;
+      const target = state.byKey[buffer.key];
+      if (!target) return;
+      target.jobId = "job-1";
+      target.workspaceKey = undefined;
     });
     const getProjectSourceRaw = vi.fn(async () => new Blob(["image"], { type: "image/png" }));
     render(() => <FilesImageViewer projectId="p1" buffer={buffer} roots={ROOTS}
@@ -146,9 +187,11 @@ describe("FilesImageViewer workspace binding", () => {
   it("passes workspaceKey and expectedIncarnation when loading a worker image", async () => {
     const buffer = loadedBuffer({ path: "logo.png", kind: "image" });
     setFilesStore("p1", (state) => {
-      state.byKey[buffer.key]!.jobId = "job-1";
-      state.byKey[buffer.key]!.workspaceKey = "ws-key-1";
-      state.byKey[buffer.key]!.incarnation = "inc-1";
+      const target = state.byKey[buffer.key];
+      if (!target) return;
+      target.jobId = "job-1";
+      target.workspaceKey = "ws-key-1";
+      target.incarnation = "inc-1";
     });
     const getProjectSourceRaw = vi.fn(async () => new Blob(["image"], { type: "image/png" }));
     render(() => <FilesImageViewer projectId="p1" buffer={buffer} roots={ROOTS}

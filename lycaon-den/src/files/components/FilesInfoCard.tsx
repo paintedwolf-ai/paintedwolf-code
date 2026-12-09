@@ -39,6 +39,7 @@ import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { absolutePathForBuffer } from "./project-files-model.ts";
 import { observeSurfaceFailure } from "../../notices/surface-failure.ts";
 import { FilesPathCrumbs } from "../editor/FilesPathCrumbs.tsx";
+import { WorkerDocumentBanner } from "../editor/WorkerDocumentBanner.tsx";
 
 type Props = {
   projectId?: string;
@@ -51,6 +52,8 @@ type Props = {
   onReopenAsUTF16?: (encoding: "utf-16le" | "utf-16be") => void;
   onReload?: () => void;
   onRevealSegment: (rootId: string, path: string, isDir: boolean) => void;
+  onOpenProjectFile?: () => void;
+  onOpenWorker?: (workerId: string) => void;
 };
 
 function FileTypeIcon() {
@@ -148,6 +151,7 @@ export function FilesInfoCard(props: Props) {
           rootId={props.buffer.rootId}
           rootLabel={props.buffer.rootLabel}
           path={props.buffer.path}
+          workerLabel={props.buffer.workspaceKey ? (props.buffer.workerLabel?.trim() || "Worker") : undefined}
           onRevealSegment={props.onRevealSegment}
         />
         <span class="den-files-editor__toolbar-actions">
@@ -167,6 +171,20 @@ export function FilesInfoCard(props: Props) {
           </button>
         </span>
       </div>
+      <Show when={props.projectId} keyed>
+        {(pid) => (
+          <WorkerDocumentBanner
+            projectId={pid}
+            sessionId={props.sessionId}
+            client={props.client}
+            buffer={props.buffer}
+            roots={props.roots}
+            onOpenProjectFile={props.onOpenProjectFile}
+            onOpenWorker={props.onOpenWorker}
+            onReload={props.onReload}
+          />
+        )}
+      </Show>
       <Show when={props.buffer.loading}>
         <p class="den-files-editor__notice" data-testid="files-info-loading">
           Loading…

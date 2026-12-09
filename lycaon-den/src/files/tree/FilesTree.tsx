@@ -34,6 +34,12 @@ import { useResidentPresence } from "../../ui/resident-presence-context.tsx";
 
 import { type TreeOps, type FilesTreeProps, type FilesTreeSelection, type FilesTreeFolderScope } from "./files-tree-context.ts";
 import { FilesTreeSurface } from "./FilesTreeSurface.tsx";
+import {
+  requestWorkerWorkspacesRefresh,
+  restoreWorkerWorkspace,
+  workerWorkspaceDescriptor,
+} from "../source/worker-workspaces.ts";
+import type { LycaonClient } from "../../api/client.ts";
 
 function displayRowIdentity(row: DisplayRow): string {
   return `${row.key}:${row.kind}:${row.kind === "entry" ? row.entry.isDir : ""}`;
@@ -91,6 +97,7 @@ export function FilesTree(props: FilesTreeProps) {
   const [rememberedTreeFocus, setRememberedTreeFocus] = createSignal<{
     rootId: string;
     path: string;
+    workspaceKey?: string;
   } | null>(null);
   const [stickyHostEl, setStickyHostEl] = createSignal<HTMLElement | undefined>(
     undefined,
@@ -135,17 +142,54 @@ export function FilesTree(props: FilesTreeProps) {
     const addresses = scope ? [{ root_id: scope.rootId, path: scope.dir }] : props.roots.map(root => ({ root_id: root.id, path: "." }));
     if (addresses.length) void view.expand(addresses, presentedTree().presentation?.id).catch(reportTreeError);
   };
-  const disclose = (rootId: string, dir: string, open: boolean, recursive = false) =>
-    runCommand({ kind: "disclose", disclosures: [{ address: { root_id: rootId, path: dir }, open, recursive }] });
+  const disclose = (rootId: string, dir: string, open: boolean, recursive = false, workspaceKey?: string) =>
+    runCommand({
+      kind: "disclose",
+      disclosures: [{ address: { ...(workspaceKey ? { workspace_key: workspaceKey } : {}), root_id: rootId, path: dir }, open, recursive }],
+    });
   const confirmSourceChange = (_change: SourceChange) => { sourceView()?.invalidate(); };
-  const toggleDir = (rootId: string, dir: string, opts?: { recursiveCollapse?: boolean }) =>
-    runCommand({ kind: "toggle", address: { root_id: rootId, path: dir }, collapse_descendants: opts?.recursiveCollapse });
-  const selectFolder = async (rootId: string, dir: string, forceOpen = false) => {
+  const toggleDir = (rootId: string, dir: string, opts?: { recursiveCollapse?: boolean; workspaceKey?: string }) =>
+    runCommand({
+      kind: "toggle",
+      address: { ...(opts?.workspaceKey ? { workspace_key: opts.workspaceKey } : {}), root_id: rootId, path: dir },
+      collapse_descendants: opts?.recursiveCollapse,
+    });
+  const selectFolder = async (rootId: string, dir: string, forceOpen = false, workspaceKey?: string) => {
     beginSourceNavigation(); treeSource.advanceNavigation();
-    const selected = props.selectedEntry?.kind === "folder" && props.selectedEntry.rootId === rootId && props.selectedEntry.path === dir;
-    props.onSelectEntry({ rootId, path: dir, kind: "folder" });
-    if (forceOpen || !selected) await disclose(rootId, dir, true);
-    else await toggleDir(rootId, dir);
+    const selected = props.selectedEntry?.kind === "folder" &&
+      props.selectedEntry.rootId === rootId &&
+      props.selectedEntry.path === dir &&
+      (props.selectedEntry.workspaceKey ?? "") === (workspaceKey ?? "");
+    props.onSelectEntry({ rootId, path: dir, kind: "folder", ...(workspaceKey ? { workspaceKey } : {}) });
+    if (forceOpen || !selected) await disclose(rootId, dir, true, false, workspaceKey);
+    else await toggleDir(rootId, dir, { workspaceKey });
+  };
+  const restoreWorkspace = async (workspaceKey: string) => {
+    const c = props.client as LycaonClient | null;
+    const chatId = props.chatId?.trim() || props.sessionId?.trim();
+    if (!c?.restoreWorkerWorkspace || !chatId) return;
+    try {
+      await restoreWorkerWorkspace(c, props.projectId, chatId, workspaceKey);
+      // Expand the restored workspace row so the person immediately sees its tree.
+      await disclose(workspaceKey, ".", true, false, workspaceKey).catch(() => undefined);
+    } catch {
+      // Inline error state is rendered on the workspace row.
+    }
+  };
+  const retryWorkspace = async (_workspaceKey: string) => {
+    requestWorkerWorkspacesRefresh();
+    sourceView()?.invalidate();
+  };
+  const retryWorkers = () => {
+    requestWorkerWorkspacesRefresh();
+    sourceView()?.invalidate();
+  };
+  const openWorkerDetail = (workerId: string, section?: "changed-paths" | "restore-report") => {
+    props.onOpenWorkerDetail?.(workerId, section);
+  };
+  const workerWorkspace = (workspaceKey: string) => {
+    return workerWorkspaceDescriptor(props.projectId, workspaceKey)
+      ?? state()?.worker_workspaces?.find((ws) => ws.workspace_key === workspaceKey);
   };
   const collapseAll = (scope?: FilesTreeFolderScope) => {
     const targets = scope ? [scope] : props.roots.map(root => ({ rootId: root.id, dir: "." }));
@@ -166,6 +210,7 @@ export function FilesTree(props: FilesTreeProps) {
       rootId: selection.rootId,
       path: selection.path,
       kind: "file",
+      ...(selection.workspaceKey ? { workspaceKey: selection.workspaceKey } : {}),
     });
     props.onOpenFile(selection, intent);
   };
@@ -229,7 +274,8 @@ export function FilesTree(props: FilesTreeProps) {
       Object.entries(dirStates()).flatMap(([key, draft]) => {
         const address = splitFilesTreeDirKey(key);
         return address && (draft.naming || draft.createError) ? [{ ...address, naming: draft.naming, createError: draft.createError }] : [];
-      }));
+      }),
+      { workersUnavailable: Boolean(presentation?.state?.workers_unavailable) });
   };
   const displayModel = createMemo(() => modelForPresentation(presentedTree().presentation));
   const preferredTreeFocus = createMemo(() => {
@@ -242,17 +288,22 @@ export function FilesTree(props: FilesTreeProps) {
     for (const candidate of candidates) {
       if (
         candidate &&
-        model.indexOfEntry(candidate.rootId, candidate.path) >= 0
+        model.indexOfEntry(candidate.rootId, candidate.path, undefined, candidate.workspaceKey) >= 0
       ) {
         return candidate;
       }
     }
     const first = model.rowAt(model.firstEntryIndex());
     return first?.kind === "entry"
-      ? { rootId: first.entry.rootId, path: first.entry.path }
+      ? { rootId: first.entry.rootId, path: first.entry.path, ...(first.entry.workspaceKey ? { workspaceKey: first.entry.workspaceKey } : {}) }
       : null;
   });
 
+  const workersUnavailable = createMemo(() => {
+    const presentation = presentedTree().presentation;
+    if (presentation?.state?.workers_unavailable) return true;
+    return (presentation?.frames ?? []).some(frame => frame.workers_unavailable === true);
+  });
   const { virtualWindow, stickySlots, stickyTops, stickyHeight, stickyFold, stickyKeys, forwardStickyWheel, layoutViewport } = scrolling.bind({
     displayModel, state, surfaceLive, sourceView, presentedTree, reportTreeError,
     setStickyHostEl, revealViewport, navigatingViewport, cancelTreeReveal,
@@ -295,7 +346,8 @@ export function FilesTree(props: FilesTreeProps) {
         const row = model.rowAt(item.index);
         return row?.kind === "entry" &&
           row.entry.rootId === preferred.rootId &&
-          row.entry.path === preferred.path;
+          row.entry.path === preferred.path &&
+          (row.entry.workspaceKey ?? "") === (preferred.workspaceKey ?? "");
       })
     ) {
       return preferred;
@@ -303,7 +355,7 @@ export function FilesTree(props: FilesTreeProps) {
     for (const item of rendered) {
       const row = model.rowAt(item.index);
       if (row?.kind === "entry") {
-        return { rootId: row.entry.rootId, path: row.entry.path };
+        return { rootId: row.entry.rootId, path: row.entry.path, ...(row.entry.workspaceKey ? { workspaceKey: row.entry.workspaceKey } : {}) };
       }
     }
     return null;
@@ -311,11 +363,11 @@ export function FilesTree(props: FilesTreeProps) {
 
   const isTreeTabStop = (row: FlatTreeRow) => {
     const focus = treeTabStop();
-    return focus?.rootId === row.rootId && focus.path === row.path;
+    return focus?.rootId === row.rootId && focus.path === row.path && (focus.workspaceKey ?? "") === (row.workspaceKey ?? "");
   };
 
   const rememberTreeFocus = (row: FlatTreeRow) => {
-    setRememberedTreeFocus({ rootId: row.rootId, path: row.path });
+    setRememberedTreeFocus({ rootId: row.rootId, path: row.path, ...(row.workspaceKey ? { workspaceKey: row.workspaceKey } : {}) });
   };
 
   const [viewportReader, setViewportReader] = createSignal<FilesTreeViewport>();
@@ -468,7 +520,7 @@ export function FilesTree(props: FilesTreeProps) {
   };
 
   const revealTreePath = async (rootId: string, path: string, isDir: boolean,
-    align: "nearest" | "start", signal: AbortSignal, follow = true) => {
+    align: "nearest" | "start", signal: AbortSignal, follow = true, workspaceKey?: string) => {
     const view = sourceView();
     const viewport = scrollEl ?? resolveScrollEl();
     const host = navEl?.closest<HTMLElement>(".den-files-tree-scroll-frame");
@@ -494,7 +546,7 @@ export function FilesTree(props: FilesTreeProps) {
     };
     try {
       const { navigation, target } = await prepareFilesTreeNavigation({ view, model: modelForPresentation,
-        height: virtualViewportHeight, address: { root_id: rootId, path }, isDir, align, previous, signal });
+        height: virtualViewportHeight, address: { ...(workspaceKey ? { workspace_key: workspaceKey } : {}), root_id: rootId, path }, isDir, align, previous, signal });
       try {
         publish(navigation.viewport());
         restoration.pendingScroll = undefined; restoration.activeReveal = null;
@@ -557,8 +609,9 @@ export function FilesTree(props: FilesTreeProps) {
     displayIndex: number,
     rootId: string,
     dir: string,
+    workspaceKey?: string,
   ) => {
-    void selectFolder(rootId, dir).catch(reportTreeError);
+    void selectFolder(rootId, dir, false, workspaceKey).catch(reportTreeError);
     void keyboard?.focusEntryByDisplayIndex(displayIndex).catch(reportTreeError);
   };
 
@@ -569,6 +622,12 @@ export function FilesTree(props: FilesTreeProps) {
     toggleDir: (...args) => toggleDir(...args).catch(reportTreeError),
     selectFolder: (...args) => selectFolder(...args).catch(reportTreeError),
     openFile,
+    restoreWorkspace,
+    retryWorkspace,
+    workersUnavailable,
+    retryWorkers,
+    openWorkerDetail,
+    workerWorkspace,
     startNaming: (...args) => startNaming(...args).catch(reportTreeError),
     cancelNaming,
     setNamingDraft: (rootId, dir, draft) =>

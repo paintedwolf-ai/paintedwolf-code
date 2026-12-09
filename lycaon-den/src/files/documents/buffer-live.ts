@@ -6,6 +6,7 @@ import type { SourceChange, SourceWorkspaceKind } from "../../api/types.ts";
 import { closeFilesBuffer } from "./project-files-buffer-lifecycle.ts";
 import { filesBufferNeedsBody, projectFilesState, type FileBuffer } from "./files-buffer-state.ts";
 import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.ts";
+import { workerWorkspaceDescriptor } from "../source/worker-workspaces.ts";
 
 type BufferLiveHandlers = {
   /** Refresh a clean file buffer, including its presentation kind. */
@@ -40,6 +41,7 @@ export function setBufferLiveHandlers(
 
 // Initial reads resolve loading buffers; settled buffers follow their own branch.
 function reactsTo(
+  projectId: string,
   buf: FileBuffer,
   workspaceKind: SourceWorkspaceKind,
   jobId: string,
@@ -47,10 +49,19 @@ function reactsTo(
 ): boolean {
   if (buf.loading || buf.checkoutUnavailable) return false;
   if (workspaceKind === "worker") {
+    if (buf.workspaceKey) {
+      if (workspaceId && buf.workspaceKey === workspaceId) return true;
+      if (jobId) {
+        if ((buf.jobId ?? "") === jobId) return true;
+        const descriptor = workerWorkspaceDescriptor(projectId, buf.workspaceKey);
+        if (descriptor?.binding_job_id === jobId) return true;
+      }
+      return false;
+    }
     if (!jobId) return false;
     return (buf.jobId ?? "") === jobId;
   }
-  if (buf.jobId) return false;
+  if (buf.workspaceKey || buf.jobId) return false;
   if (workspaceId && buf.workspaceId && buf.workspaceId !== workspaceId) return false;
   return true;
 }
@@ -67,7 +78,7 @@ function underPath(
   const out: FileBuffer[] = [];
   for (const key of state.order) {
     const buf = state.byKey[key];
-    if (!buf || buf.rootId !== rootId || !reactsTo(buf, workspaceKind, jobId, workspaceId)) continue;
+    if (!buf || buf.rootId !== rootId || !reactsTo(projectId, buf, workspaceKind, jobId, workspaceId)) continue;
     if (path === "." || buf.path === path || buf.path.startsWith(`${path}/`)) {
       out.push(buf);
     }
@@ -83,14 +94,14 @@ export function applyBufferSourceResync(projectId: string): void {
   if (!handlers) {
     if (state.order.some((key) => {
       const buf = state.byKey[key];
-      return buf && reactsTo(buf, "project", "");
+      return buf && reactsTo(projectId, buf, "project", "");
     })) pendingResync.add(projectId);
     return;
   }
   const roots = new Set<string>();
   for (const key of state.order) {
     const buf = state.byKey[key];
-    if (!buf || !reactsTo(buf, "project", "")) continue;
+    if (!buf || !reactsTo(projectId, buf, "project", "")) continue;
     roots.add(buf.rootId);
     if (filesBufferNeedsBody(buf)) continue;
     if (buf.dirty) handlers.onDirtyDiskChange(buf);

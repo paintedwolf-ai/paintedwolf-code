@@ -16,11 +16,26 @@ export function treeViewportAnchor(model: PagedTreeModel, start: number) {
   for (let index = start; index < Math.min(model.length, start + PAGE_ROWS); index++) {
     const row = model.rowAt(index);
     if (row?.kind !== "entry") continue;
-    return { address: { root_id: row.entry.rootId, path: row.entry.path }, before: model.sourceIndex(index) - sourceStart, offset: 0 };
+    return {
+      address: {
+        ...(row.entry.workspaceKey ? { workspace_key: row.entry.workspaceKey } : {}),
+        root_id: row.entry.rootId,
+        path: row.entry.path,
+      },
+      before: model.sourceIndex(index) - sourceStart,
+      offset: 0,
+    };
   }
   const ancestor = model.chainAt(start).at(-1);
-  return ancestor ? { address: { root_id: ancestor.entry.rootId, path: ancestor.entry.path }, before: 0,
-    offset: sourceStart - model.sourceIndex(ancestor.displayIndex) } : undefined;
+  return ancestor ? {
+    address: {
+      ...(ancestor.entry.workspaceKey ? { workspace_key: ancestor.entry.workspaceKey } : {}),
+      root_id: ancestor.entry.rootId,
+      path: ancestor.entry.path,
+    },
+    before: 0,
+    offset: sourceStart - model.sourceIndex(ancestor.displayIndex),
+  } : undefined;
 }
 
 /** Keeps overlapping requests alive as the viewport moves through its read-ahead buffer.

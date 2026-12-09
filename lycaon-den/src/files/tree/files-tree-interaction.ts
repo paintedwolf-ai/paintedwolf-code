@@ -29,6 +29,7 @@ import { pushProjectJump } from "../components/project-files-jump-bridge.ts";
 import { type DirtyGuardResult } from "../commands/project-files-lifecycle.ts";
 import { fileDisplayName, type FileBufferKey } from "../components/project-files-model.ts";
 import { onProjectFilesRevealRequest, takeProjectFilesRevealRequest } from "../tree/project-files-reveal.ts";
+import { workerWorkspacesForProject } from "../source/worker-workspaces.ts";
 import { setFilesStagePaneMode } from "../review/review-pane.ts";
 import { deletedPathsInScope } from "../tree/scope-resolution.ts";
 
@@ -82,9 +83,10 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
   const applyPendingTreeReveal = () => {
     if (!tree) return;
     const req = takeProjectFilesRevealRequest(props.projectId);
-    if (req) revealInTree(req.rootId, req.path, req.isDir);
+    if (req) revealInTree(req.rootId, req.path, req.isDir, req.workspaceKey);
   };
   onCleanup(onProjectFilesRevealRequest(applyPendingTreeReveal));
+  createEffect(() => workerWorkspacesForProject(props.projectId), () => applyPendingTreeReveal());
   const browse = async (rootId: string, dir: string) => {
     const c = client();
     if (!c) throw new Error("Sidecar is not connected.");
@@ -144,10 +146,10 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
 
   const createTargetDir = (): { rootId: string; dir: string } | null => {
     const sel = selectedEntry();
-    if (sel?.kind === "folder") {
+    if (!sel?.workspaceKey && sel?.kind === "folder") {
       return { rootId: sel.rootId, dir: sel.path };
     }
-    if (sel?.kind === "file") {
+    if (!sel?.workspaceKey && sel?.kind === "file") {
       const slash = sel.path.lastIndexOf("/");
       const dir = slash < 0 ? "." : sel.path.slice(0, slash) || ".";
       return { rootId: sel.rootId, dir };
@@ -158,31 +160,39 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
   };
 
   const [requestedTreeReveal, setRequestedTreeReveal] = createSignal<{
-    rootId: string; path: string; isDir: boolean; current: () => boolean;
+    rootId: string; path: string; isDir: boolean; workspaceKey?: string; current: () => boolean;
   } | null>(null);
   // An explicit reveal selects its file until the reader navigates again.
   const [explicitTreeReveal, setExplicitTreeReveal] = createSignal<{
-    rootId: string; path: string; revision: number;
+    rootId: string; path: string; revision: number; workspaceKey?: string;
   } | null>(null);
-  const revealInTree = (rootId: string, path: string, isDir = false) => {
+  const revealInTree = (rootId: string, path: string, isDir = false, workspaceKey?: string) => {
     const intent = beginSourceNavigation();
     showFilesTree();
     setFilesStagePaneMode(props.projectId, "files");
-    const resolved = resolveRootId(rootId);
-    setExplicitTreeReveal(isDir ? null : { rootId: resolved, path, revision: state().aimRevision });
-    setRequestedTreeReveal({ rootId: resolved, path, isDir, current: intent.current });
+    const resolved = workspaceKey ? rootId : resolveRootId(rootId);
+    setExplicitTreeReveal(isDir ? null : { rootId: resolved, path, revision: state().aimRevision, ...(workspaceKey ? { workspaceKey } : {}) });
+    setRequestedTreeReveal({ rootId: resolved, path, isDir, ...(workspaceKey ? { workspaceKey } : {}), current: intent.current });
   };
   createEffect(() => {
     const request = requestedTreeReveal();
     if (!request || !workspaceSettled() || mountedTreeWorkspace() !== filesWorkspaceId()) return;
     const projectId = props.projectId;
+    if (request.workspaceKey) {
+      return { request, address: { rootId: request.rootId, path: request.path } };
+    }
     return { request, address: treeAddress(projectId, outsideRootId(projectId), request.rootId, request.path) };
   }, (ready) => {
     if (!ready) return;
     const { request, address } = ready;
     setRequestedTreeReveal(null);
     if (!request.current()) return;
-    if (address) untrack(() => tree?.revealPath(address.rootId, address.path, request.isDir), false);
+    if (address) {
+      untrack(() => {
+        if (request.workspaceKey) tree?.revealPath(address.rootId, address.path, request.isDir, request.workspaceKey);
+        else tree?.revealPath(address.rootId, address.path, request.isDir);
+      }, false);
+    }
   });
 
   const { ctxActions, openContextMenu } = createFileContextActions({
@@ -259,9 +269,28 @@ export function createFilesTreeInteraction(options: TreeInteraction) {
       rootId: selection.rootId,
       path: selection.path,
       kind: "file",
+      ...(selection.workspaceKey ? { workspaceKey: selection.workspaceKey } : {}),
     });
-    const key = openFilesBuffer(props.projectId, { ...selection, intent });
-    recordInventoryOpen(props.projectId, selection);
+    const key = openFilesBuffer(props.projectId, {
+      rootId: selection.rootId,
+      rootLabel: selection.rootLabel,
+      path: selection.path,
+      fileId: selection.fileId,
+      intent,
+      ...(selection.workspaceKey ? {
+        workspaceKey: selection.workspaceKey,
+        incarnation: selection.incarnation,
+        workerLabel: selection.workerLabel,
+        workerDisplayPrefix: selection.displayPrefix,
+        workerChange: selection.workerChange,
+        workerRenamedFrom: selection.renamedFrom,
+        workerChangesUnavailable: selection.changesUnavailable,
+        ...(selection.workerId ? { jobId: selection.workerId } : {}),
+      } : {}),
+    });
+    if (!selection.workspaceKey) {
+      recordInventoryOpen(props.projectId, selection);
+    }
     pushProjectJump(props.projectId, {
       bufferKey: key,
       rootId: selection.rootId,

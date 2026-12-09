@@ -10,7 +10,10 @@ import { heldLeaseExpiry } from "../../test/source-view-lease.ts";
 
 const LEASE_EXPIRY = heldLeaseExpiry();
 
-vi.mock("./files-tree-intent-state.ts", () => ({ saveFilesTreeIntent: vi.fn(async () => {}) }));
+vi.mock("./files-tree-intent-state.ts", () => ({
+  saveFilesTreeIntent: vi.fn(async () => {}),
+  saveWorkerTreeDisclosures: vi.fn(async () => {}),
+}));
 
 it.each([200, 399])("prepares fold context across a cold page boundary at row %i", async start => {
   const host = treeViewFixture();

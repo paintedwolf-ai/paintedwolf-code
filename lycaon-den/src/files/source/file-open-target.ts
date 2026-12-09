@@ -42,6 +42,16 @@ type VerifiedLiveFileOpenTarget = {
   selectCheckout?: boolean;
 };
 
+/** True for a file from a worker's own workspace, as opposed to a project, outside or trust file. */
+export function isWorkerFileBuffer(
+  buffer: Pick<FileBuffer, "workspaceKey" | "jobId"> | null | undefined,
+): boolean {
+  if (!buffer) return false;
+  if (buffer.workspaceKey?.trim()) return true;
+  const jobId = buffer.jobId?.trim() ?? "";
+  return Boolean(jobId && !jobId.startsWith("trust:"));
+}
+
 type HistoricalRevisionBinding =
   | {
       kind: "git-blobs";
@@ -113,13 +123,13 @@ type VerifiedFileOpenTarget =
 
 export function fileOpenTarget(
   buffer: Pick<FileBuffer, "kind" | "rootId" | "path" | "jobId" | "sourcePresent"> &
-    Partial<Pick<FileBuffer, "worktreeId" | "branchId" | "checkoutUnavailable">>,
+    Partial<Pick<FileBuffer, "worktreeId" | "branchId" | "checkoutUnavailable" | "workspaceKey">>,
   roots: readonly Pick<ProjectRoot, "id" | "path">[],
   line?: number,
   outsideRootId?: string,
   projectId?: string,
 ): LocalPathTarget | null {
-  if (isComposedBufferKind(buffer.kind)) return null;
+  if (isComposedBufferKind(buffer.kind) || isWorkerFileBuffer(buffer)) return null;
   if (outsideRootId && buffer.rootId === outsideRootId) {
     return {
       absolutePath: outsideHostPath(buffer.path),

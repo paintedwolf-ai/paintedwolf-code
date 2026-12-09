@@ -17,7 +17,9 @@ import type { ChatDestination } from "../../chat/composer/shared-composer-docume
 import { workerShowsAcceptedBranchEdits } from "../../chat/worker/worker-branch-model.ts";
 import { workerReviewedResultHandle } from "../../chat/worker/worker-evidence-model.ts";
 import { copyTextToClipboard } from "../../utils/clipboard.ts";
+import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
+import { setProjectFilesRevealRequest } from "../../files/tree/project-files-reveal.ts";
 import { WorkerSummarySection } from "./WorkerSummarySection.tsx";
 
 type ChangedPathEntry = {
@@ -92,6 +94,31 @@ export function WorkerRoundActions(props: Props) {
 
   const projectId = () => props.worker.project_id?.trim() || "";
 
+  // Write-scope workers get a private workspace; the rest read project files.
+  const hasPrivateWorkspace = () => props.worker.scope?.mode === "write";
+
+  const primaryRoot = () =>
+    props.rootRefs?.find((root) => root.is_primary) ?? props.rootRefs?.[0];
+
+  const showInFiles = () => {
+    const pid = projectId();
+    if (!pid) return;
+    if (hasPrivateWorkspace()) {
+      setProjectFilesRevealRequest({
+        projectId: pid,
+        worker: { recordId: props.worker.worker_record_id, jobId: props.worker.id },
+      });
+    } else {
+      const root = primaryRoot();
+      if (!root) return;
+      setProjectFilesRevealRequest({ projectId: pid, rootId: root.id, path: ".", isDir: true });
+    }
+    openFilesSurface({ kind: "stage", projectId: pid });
+  };
+
+  const canShowInFiles = () =>
+    Boolean(projectId()) && (hasPrivateWorkspace() || (!reviewedHandle() && primaryRoot()));
+
   const isPromoted = () => {
     if (props.selectedRound?.result_disposition === "landed") return true;
     return isLatestRound() && workerShowsAcceptedBranchEdits(props.worker);
@@ -134,6 +161,21 @@ export function WorkerRoundActions(props: Props) {
       </Show>
 
       <div class="den-worker-detail-toolbar">
+        <Show when={canShowInFiles()}>
+          <Show when={!hasPrivateWorkspace()}>
+            <span class="den-worker-detail-scope" data-testid="worker-detail-uses-project-files">
+              Uses project files
+            </span>
+          </Show>
+          <button
+            type="button"
+            class="den-worker-history-action"
+            data-testid="worker-detail-show-in-files"
+            onClick={showInFiles}
+          >
+            Show in Files
+          </button>
+        </Show>
         <Show when={selectedJobId()}>
           {(jobId) => (
             <button

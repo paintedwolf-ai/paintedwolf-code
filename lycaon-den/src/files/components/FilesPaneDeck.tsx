@@ -79,6 +79,7 @@ export function FilesPaneDeck(props: {
   definitions: ReturnType<typeof createDefinitionNavigation>;
   merge: ReturnType<typeof createFileMergeCommands>;
   editorActions: ReturnType<typeof createFilesEditorActions>;
+  onOpenWorker?: (workerId: string) => void;
 }): JSX.Element {
   const state = () => projectFilesState(props.projectId);
   /** Peer windows include pending document joins. */
@@ -149,6 +150,9 @@ export function FilesPaneDeck(props: {
                       client={props.client}
                       onInnerLayerChange={(open) => { if (props.activePane === paneKey) props.onInnerLayerChange(open); }}
                       onRevealSegment={props.revealInTree}
+                      onOpenProjectFile={() => props.documents.openCurrentProjectFile(buf)}
+                      onOpenWorker={props.onOpenWorker}
+                      onReload={() => props.documents.reloadBuffer(buf.key)}
                     />
                   );
                 }
@@ -203,6 +207,8 @@ export function FilesPaneDeck(props: {
                       onRevealSegment={props.revealInTree}
                       onReload={() => props.documents.reloadBuffer(buf.key)}
                       onReopenAsUTF16={(decodeAs) => props.reopenBufferAs(buf, decodeAs)}
+                      onOpenProjectFile={() => props.documents.openCurrentProjectFile(buf)}
+                      onOpenWorker={props.onOpenWorker}
                     />
                   );
                 }
@@ -289,6 +295,7 @@ export function FilesPaneDeck(props: {
                         peerViews={peerViewsFor(buf)}
                         stateActionBusy={props.documents.changingEditorState() || props.restoringVersion}
                         onOpenCurrent={() => props.documents.openCurrentProjectFile(buf)}
+                        onOpenWorker={props.onOpenWorker}
                         onMakeEditable={props.client ? () => props.documents.makeBufferEditable(buf) : undefined}
                         onChooseLineEndings={(eol) => props.documents.chooseLineEndings(buf, eol)}
                         onRetryEditing={() => props.retryEditorOpening(key)}

@@ -43,6 +43,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
   };
   const [savedFlash, setSavedFlash] = createSignal(false);
   const sourceEditable = (buf: FileBuffer) =>
+    !buf.workspaceKey &&
     canEditLoadedSource({
       kind: buf.kind,
       overLimit: buf.overLimit,
@@ -52,12 +53,14 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
       writable: buf.writable,
     });
   const editable = (buf: FileBuffer) =>
+    !buf.workspaceKey &&
     versionForBuffer(buf) == null &&
     !buf.loading && !buf.loadError && !buf.editorResolving && !buf.editorEditingBlock &&
     !buf.editorOpening &&
     (Boolean(buf.checkoutUnavailable && buf.documentId) || sourceEditable(buf)) &&
     editorReplica(buf.documentId) != null;
   const saveable = (buf: FileBuffer) =>
+    !buf.workspaceKey &&
     versionForBuffer(buf) == null &&
     !buf.checkoutUnavailable &&
     sourceEditable(buf) &&
@@ -109,6 +112,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
       .map((key) => state().byKey[key])
       .find((candidate) =>
         candidate != null &&
+        !candidate.workspaceKey &&
         !candidate.jobId &&
         candidate.rootId === buffer.rootId &&
         candidate.path === buffer.path
@@ -135,7 +139,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
 
   const makeBufferEditable = (buffer: FileBuffer) => {
     const c = client();
-    if (!c || !buffer.baseSha256 || !buffer.rootId) return;
+    if (!c || buffer.workspaceKey || buffer.jobId || !buffer.baseSha256 || !buffer.rootId) return;
     const change = beginEditorStateChange();
     setSaveError(null);
     void c.makeProjectSourceEditable(
