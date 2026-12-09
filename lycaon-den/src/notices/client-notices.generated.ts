@@ -17,6 +17,7 @@ export type ClientNoticeCopy = {
 export type ClientNoticeAction = "retry_contribution_frame";
 
 export type ClientNoticeKind =
+  | "cancelled"
   | "continuation_host_restarted"
   | "contribution_frame_unavailable"
   | "credential_vault_corrupt"
@@ -26,7 +27,6 @@ export type ClientNoticeKind =
   | "credential_vault_launcher_refused"
   | "den_version_skew"
   | "desktop_restart_required"
-  | "engine_already_running"
   | "engine_not_started"
   | "engine_restarting"
   | "engine_stopped"
@@ -48,7 +48,6 @@ export type ClientNoticeKind =
   | "session_load_failed"
   | "standing_watch_disabled"
   | "standing_watch_paused"
-  | "startup_cancelled"
   | "store_incompatible_fresh_restart"
   | "store_incompatible_integrity"
   | "store_incompatible_integrity_no_snapshot"
@@ -58,6 +57,7 @@ export type ClientNoticeKind =
   | "store_incompatible_schema_no_snapshot"
   | "store_incompatible_snapshot_incompatible"
   | "store_insufficient_space"
+  | "store_locked"
   | "store_storage_full"
   | "store_storage_unavailable"
   | "transcript_row_gone"
@@ -70,6 +70,12 @@ export type ClientNoticeKind =
   | "whats_new";
 
 export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>> = {
+  cancelled: {
+    title: "Startup stopped",
+    message: "Startup was stopped before the app was ready. Nothing is running yet.",
+    suggestedAction: "Start again whenever you are ready.",
+    scope: "app",
+  },
   continuation_host_restarted: {
     title: "Coordinator did not continue",
     message: "The host restarted before the coordinator could continue.",
@@ -121,12 +127,6 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
     title: "Restart the installed desktop app",
     message: "The installed package changed while this desktop was running. Quit Painted Wolf Code, finish any package operation, then open it from the installed desktop launcher. Your saved credentials are preserved.",
     suggestedAction: "Quit the app from its menu, then open the installed desktop launcher.",
-    scope: "app",
-  },
-  engine_already_running: {
-    title: "Already open",
-    message: "Another copy of the app is already open and using your data. Quit it, then try again.",
-    suggestedAction: "Still there. The other copy has to close before this one can open.",
     scope: "app",
   },
   engine_not_started: {
@@ -245,12 +245,6 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
     suggestedAction: "Open Activity to review the watch, update its target or settings if needed, and resume it.",
     scope: "project",
   },
-  startup_cancelled: {
-    title: "Startup stopped",
-    message: "Startup was stopped before the app was ready. Nothing is running yet.",
-    suggestedAction: "Start again whenever you are ready.",
-    scope: "app",
-  },
   store_incompatible_fresh_restart: {
     title: "Finish starting fresh",
     message: "A clean data store is staged and your previous data is preserved in a recovery copy. Finish starting fresh to open initial setup.",
@@ -297,6 +291,12 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
     title: "Not enough free space to update",
     message: "Updating your data safely needs about {needed} free on this disk, and {available} is free. Your data has not been changed. Free up space, then try again.",
     suggestedAction: "There is still not enough free space. Free up more space, then try again.",
+    scope: "app",
+  },
+  store_locked: {
+    title: "Already open",
+    message: "Another copy of the app is already open and using your data. Quit it, then try again.",
+    suggestedAction: "Still there. The other copy has to close before this one can open.",
     scope: "app",
   },
   store_storage_full: {
@@ -358,4 +358,43 @@ export const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>
     suggestedAction: "Read more to review the release notes.",
     scope: "app",
   },
+};
+
+export type StartFailureRecovery =
+  | "reconnect"
+  | "quit_desktop"
+  | "reset_credential_vault";
+
+export type StartFailureFacts = {
+  readonly recovery: StartFailureRecovery;
+  /** Offers destructive vault reset beside the recovery. */
+  readonly resettable: boolean;
+  /** Shows the shell's start detail under the catalog copy. */
+  readonly showDiagnostic: boolean;
+};
+
+/** Managed engine start failures that Den names; each is a ClientNoticeKind. */
+export type SidecarStartFailure =
+  | "cancelled"
+  | "credential_vault_corrupt"
+  | "credential_vault_custodian_absent"
+  | "credential_vault_custodian_unavailable"
+  | "credential_vault_identity_missing"
+  | "credential_vault_launcher_refused"
+  | "desktop_restart_required"
+  | "engine_not_started"
+  | "installation_unverified"
+  | "store_locked";
+
+export const START_FAILURES: Readonly<Record<SidecarStartFailure, StartFailureFacts>> = {
+  cancelled: { recovery: "reconnect", resettable: false, showDiagnostic: false },
+  credential_vault_corrupt: { recovery: "reset_credential_vault", resettable: false, showDiagnostic: false },
+  credential_vault_custodian_absent: { recovery: "reconnect", resettable: false, showDiagnostic: false },
+  credential_vault_custodian_unavailable: { recovery: "reconnect", resettable: false, showDiagnostic: false },
+  credential_vault_identity_missing: { recovery: "reconnect", resettable: true, showDiagnostic: false },
+  credential_vault_launcher_refused: { recovery: "reconnect", resettable: false, showDiagnostic: false },
+  desktop_restart_required: { recovery: "quit_desktop", resettable: false, showDiagnostic: true },
+  engine_not_started: { recovery: "reconnect", resettable: false, showDiagnostic: true },
+  installation_unverified: { recovery: "reconnect", resettable: false, showDiagnostic: true },
+  store_locked: { recovery: "reconnect", resettable: false, showDiagnostic: false },
 };

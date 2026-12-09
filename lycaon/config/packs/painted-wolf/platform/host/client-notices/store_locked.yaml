@@ -7,3 +7,7 @@ message: >-
   try again.
 # A failed retry keeps this notice until the other engine releases the lock.
 suggested_action: Still there. The other copy has to close before this one can open.
+start_failure:
+  recovery: reconnect
+  resettable: false
+  show_diagnostic: false

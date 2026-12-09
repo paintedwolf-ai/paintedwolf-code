@@ -22,7 +22,7 @@ import type {
   GitFileEntry,
   GitRepoEntry,
 } from "../api/types.ts";
-import type { GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
+import { GitStatusLoadingError, type GitWorkspaceStatus } from "../chat/actions/git-workspace-status.ts";
 import type { ResolveProjectRoot } from "../api/project-path.ts";
 import type { AppStore } from "../store/app-state-model.ts";
 import { GitCheckout, type GitCheckoutActions } from "./GitCheckout.tsx";
@@ -36,6 +36,7 @@ import {
 import { createModalFocusTrap } from "../platform/interaction/modal-focus-trap.ts";
 import {
   type LoadState,
+  causeOf,
   errorOf,
   isLoaded,
   valueOf,
@@ -153,6 +154,10 @@ export function GitStrip(props: Props) {
   // A cached status remains usable during refresh.
   const statusKnown = () => isLoaded(props.status) || status() !== undefined;
   const statusError = () => errorOf(props.status);
+  const firstSnapshotLoading = () => {
+    const cause = causeOf(props.status);
+    return cause instanceof GitStatusLoadingError && cause.reason === "loading";
+  };
   const pendingStatusRefresh = createAdaptivePoller(async () => {
     await props.onRefreshRepos?.();
   }, 250, 2_000);
@@ -161,7 +166,7 @@ export function GitStrip(props: Props) {
     () => live() && !busy()
       && (repoSummaryPending(repos())
         || status()?.refreshing === true
-        || statusError()?.includes("Git status is still loading") === true),
+        || firstSnapshotLoading()),
     pendingStatusRefresh.setEnabled,
   );
   const available = () => status()?.available === true;

@@ -4,6 +4,7 @@ import {
   beginEngineStartupObservation,
   clearEngineStartupProgress,
 } from "./engine-startup.ts";
+import { START_FAILURES, type SidecarStartFailure } from "../../notices/client-notices.generated.ts";
 
 export type BackendConnection = {
   baseUrl: string;
@@ -81,18 +82,6 @@ async function discoverDevBackend(): Promise<BackendConnection> {
   );
 }
 
-export type SidecarStartFailure =
-  | "store_locked"
-  | "engine_not_started"
-  | "cancelled"
-  | "credential_vault_custodian_absent"
-  | "credential_vault_custodian_unavailable"
-  | "credential_vault_corrupt"
-  | "desktop_restart_required"
-  | "installation_unverified"
-  | "credential_vault_launcher_refused"
-  | "credential_vault_identity_missing";
-
 /** Mirrors the `SidecarStartError` tag in `sidecar.rs`. */
 type TaggedStartError = { code: string; message?: string };
 
@@ -128,24 +117,16 @@ function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** A start failure is named when the client-notice catalog declares its stop. */
+function isSidecarStartFailure(code: string): code is SidecarStartFailure {
+  return Object.hasOwn(START_FAILURES, code);
+}
+
 /** Record a machine-readable reason when the host gave us one. */
 function noteStartFailure(err: unknown): void {
   const tagged = taggedStartError(err);
   if (!tagged) return;
-  if (
-    tagged.code === "store_locked" ||
-    tagged.code === "engine_not_started" ||
-    tagged.code === "cancelled" ||
-    tagged.code === "credential_vault_custodian_absent" ||
-    tagged.code === "credential_vault_custodian_unavailable" ||
-    tagged.code === "credential_vault_corrupt" ||
-    tagged.code === "desktop_restart_required" ||
-    tagged.code === "installation_unverified" ||
-    tagged.code === "credential_vault_launcher_refused" ||
-    tagged.code === "credential_vault_identity_missing"
-  ) {
-    lastStartFailure = tagged.code;
-  }
+  if (isSidecarStartFailure(tagged.code)) lastStartFailure = tagged.code;
   if (tagged.message?.trim()) lastStartDetail = tagged.message.trim();
 }
 
