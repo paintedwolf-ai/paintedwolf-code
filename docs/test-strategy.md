@@ -286,7 +286,9 @@ capacity are declared once in the plan, and
 lanes, so no workflow names a lane.
 
 - **Ready pull request (`fast`)** judges the change against its base: rules,
-  budgets, changed coverage and affected tests. Drafts run nothing.
+  budgets, changed coverage and affected tests. It also runs every `ready_drift`
+  generator check the change reaches, so stale generated output or a stale
+  upgrade corpus fails before batching. Drafts run nothing.
 - **Merge queue (`integration`)** runs the affected integration selection on the
   exact landing commit, because two changes that each pass can fail together;
   for the same reason it keeps size budgets. Unknown paths and policy changes

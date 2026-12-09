@@ -86,8 +86,9 @@ class GoCompileAdmissionTests(unittest.TestCase):
             commands = native_admission.commands({'full': False, 'paths': paths})
             self.assertEqual(commands[0], ['./task', 'test:confine:linux', '--', 'supervisor'])
             self.assertEqual(commands[1:], [])
-            self.assertEqual(ready_scope.check_phases(['build'], {'full': False, 'paths': paths}),
-                             [*commands, ['./task', 'build']])
+            with patch.object(ready_scope, 'drift_runs', return_value=[]):
+                self.assertEqual(ready_scope.check_phases(['build'], {'full': False, 'paths': paths}),
+                                 [*commands, ['./task', 'build']])
         self.assertEqual(native_admission.commands({'full': False, 'paths': ['lycaon-den/src/ui.ts']}), [])
 
     def test_catalog_refuses_unknown_or_partial_early_native_checks(self):
