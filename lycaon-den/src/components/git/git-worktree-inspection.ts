@@ -42,7 +42,7 @@ function pathSegments(rawPath: string): string[] {
   return rawPath.replace(/\\/g, "/").split("/").filter(Boolean);
 }
 
-export function formatCheckoutBranchLabel(entry: {
+function formatCheckoutBranchLabel(entry: {
   branch?: string;
   detached?: boolean;
   head_short?: string;
