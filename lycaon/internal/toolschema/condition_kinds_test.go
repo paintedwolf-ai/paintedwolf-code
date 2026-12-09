@@ -1,6 +1,8 @@
 package toolschema_test
 
 import (
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -87,4 +89,29 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// The condition-kind declarations sit beside the schema, so the projection the
+// model receives for wait and watch keeps the bytes recorded before they were
+// added.
+func TestConditionKindDeclarationsLeaveTheProjectedSchemasUnchanged(t *testing.T) {
+	golden, err := os.ReadFile("testdata/wait_watch_projection.golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]any{}
+	for name, data := range conditionKindUnits(t) {
+		entry, err := toolschema.ParseEntry(name, data)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		out[name] = toolschema.ProjectArgsSchema(entry.Schema)
+	}
+	got, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got)+"\n" != string(golden) {
+		t.Fatalf("projected wait/watch schemas changed:\n%s", got)
+	}
 }
