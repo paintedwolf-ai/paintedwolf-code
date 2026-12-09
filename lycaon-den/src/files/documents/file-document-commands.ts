@@ -216,7 +216,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
         rootLabel: buf.rootLabel,
         path: written.path || targetPath,
         intent: "permanent",
-        ...(targetWorktreeId ? { worktreeId: targetWorktreeId } : { branchId: state().rootBranches[targetRootId] }),
+        ...(targetWorktreeId ? { worktreeId: targetWorktreeId } : { branchId: state().rootCheckouts[targetRootId]?.branchId }),
       });
       void closeFilesBuffer(projectId(), key, { discardDraft: true });
       return nextKey;

@@ -81,6 +81,8 @@ export type FilesContextMenuActions = {
   openInTarget?: (target: FilesContextTarget) => LocalPathTarget | null;
   manageLocationAccess?: () => void;
   hideChatLocation?: (locationId: string) => void;
+  /** Worktree actions of a project root. */
+  rootWorktreeItems?: (rootId: string) => ContextMenuItem[];
   collapseAllFolders: (scope?: { rootId: string; dir: string }) => void;
   expandAllFolders: (scope?: { rootId: string; dir: string }) => void;
   closeTab: (bufferKey: string) => void;
@@ -565,6 +567,7 @@ export function filesContextMenuItems(
           }),
         );
       }
+      if (target.isRoot) items.push(...actions.rootWorktreeItems?.(target.rootId) ?? []);
       if (!target.isRoot) {
         items.push(contextAction("rename", {
           testId: "files-ctx-rename",

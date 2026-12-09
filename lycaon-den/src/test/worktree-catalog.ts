@@ -62,6 +62,11 @@ const R2 = "repo-two";
 
 export const WORKTREE_INVENTORY_SHAPES: readonly WorktreeInventoryShape[] = [
   {
+    name: "project folder only",
+    repos: [sameForChats(R1, view(R1, [projectEntry("p1")], { project: "p1" }))],
+    picks: [],
+  },
+  {
     name: "no binding",
     repos: [sameForChats(R1, view(R1, [projectEntry("p1"), worktreeEntry("w1")], { project: "p1" }))],
     picks: [{ chatId: "chat-a", repoId: R1, worktreeId: "w1" }],
@@ -73,7 +78,12 @@ export const WORKTREE_INVENTORY_SHAPES: readonly WorktreeInventoryShape[] = [
   },
   {
     name: "binding plus others",
-    repos: [sameForChats(R1, view(R1, [projectEntry("p1"), worktreeEntry("b1"), worktreeEntry("w1"), worktreeEntry("w2")], { project: "p1", bound: "b1" }))],
+    repos: [sameForChats(R1, view(R1, [
+      projectEntry("p1"),
+      worktreeEntry("b1"),
+      worktreeEntry("w1", { last_activity_at: "2026-12-01T09:00:00Z" }),
+      worktreeEntry("w2", { last_activity_at: "2026-12-05T09:00:00Z" }),
+    ], { project: "p1", bound: "b1" }))],
     picks: [{ chatId: "chat-a", repoId: R1, worktreeId: "w2" }, { chatId: "chat-b", repoId: R1, worktreeId: "b1" }],
   },
   {

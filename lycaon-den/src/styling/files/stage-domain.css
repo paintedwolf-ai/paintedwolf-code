@@ -315,8 +315,9 @@
   background: var(--den-line);
 }
 
-/* Pills yield before a location's name does. */
-.den-files-tree__outside-tag {
+/* Pills yield before a location's or root's name does. */
+.den-files-tree__outside-tag,
+.den-files-tree__worktree-tag {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 45%;
@@ -330,6 +331,11 @@
   font-size: var(--text-den-hint);
   line-height: 1.5;
   white-space: nowrap;
+}
+
+.den-files-tree__worktree-tag[data-picked] {
+  outline: 1px solid var(--den-accent-signal);
+  outline-offset: -1px;
 }
 
 .den-files-tree__twisty {

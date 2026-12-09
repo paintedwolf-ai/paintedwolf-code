@@ -10,6 +10,7 @@ import {
   pickRepoWorktree,
   repoWorktreeChoice,
   showDefaultWorktreeAction,
+  WORKTREE_KIND_LABELS,
   type RepoWorktreeChoice,
   type WorktreeRowView,
 } from "./git-worktree-inspection.ts";
@@ -89,13 +90,13 @@ export function useGitCheckoutWorktrees(options: UseGitCheckoutWorktreesOptions)
   const modeInfo = createMemo(() => {
     const row = shownRow();
     if (row) {
-      if (row.entry.is_project_checkout) return { label: "Project folder", testId: "git-checkout-mode-project" };
-      if (row.chatWorktree) return { label: "Chat worktree", testId: "git-checkout-mode-worktree" };
+      if (row.entry.is_project_checkout) return { label: WORKTREE_KIND_LABELS.projectFolder, testId: "git-checkout-mode-project" };
+      if (row.chatWorktree) return { label: WORKTREE_KIND_LABELS.chatWorktree, testId: "git-checkout-mode-worktree" };
       return { label: "Linked worktree", testId: "git-checkout-mode-linked" };
     }
     return options.scopedWorktree()
-      ? { label: "Chat worktree", testId: "git-checkout-mode-worktree" }
-      : { label: "Project folder", testId: "git-checkout-mode-project" };
+      ? { label: WORKTREE_KIND_LABELS.chatWorktree, testId: "git-checkout-mode-worktree" }
+      : { label: WORKTREE_KIND_LABELS.projectFolder, testId: "git-checkout-mode-project" };
   });
 
   const displayBranch = createMemo(() => {

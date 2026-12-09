@@ -1,7 +1,8 @@
 import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NavigationReference, NavigationTarget } from "../../api/types.ts";
-import { recordWorkspaceRootCheckouts, resetWorkspaceRootCheckoutsForTests } from "../../files/source/files-checkout-scope.ts";
+import { adoptFilesWorkspaceRoots } from "../../files/source/adopt-files-workspace-roots.ts";
+import { resetProjectFilesForTests } from "../../files/documents/project-files-buffer-lifecycle.ts";
 import { buildProseNavigationIndex } from "./prose-navigation-index.ts";
 import { createReferenceNavigation } from "./reference-navigation.ts";
 import { openSourceLocation, registerOpenSourceProjectLookup, registerOpenSourceSink, resetOpenSourceForTests } from "../../platform/navigation/open-source.ts";
@@ -34,7 +35,7 @@ describe("reference navigation", () => {
   });
   afterEach(() => {
     for (const dispose of cleanups.splice(0)) dispose();
-    resetWorkspaceRootCheckoutsForTests();
+    resetProjectFilesForTests();
   });
 
   it.each(["open", "reveal"] as const)("revalidates the candidate before applying %s", async (action) => {
@@ -49,10 +50,14 @@ describe("reference navigation", () => {
   });
 
   it("opens the host-resolved file from its registered checkout", async () => {
-    recordWorkspaceRootCheckouts("p", [{
-      id: "r", path: "/sibling", repo_id: "repo", branch_id: "worktree:checkout", worktree_id: "checkout",
-      watch: { state: "live", recursive: true, unwatched_directories: 0 },
-    }]);
+    adoptFilesWorkspaceRoots("p", {
+      workspace_id: "ws", session_scoped: true, outside_root_id: "outside",
+      inventory: { status: "ready", complete: true, roots_generation: 1, indexed_files: 1 },
+      roots: [{
+        id: "r", path: "/sibling", repo_id: "repo", branch_id: "worktree:checkout", worktree_id: "checkout",
+        watch: { state: "live", recursive: true, unwatched_directories: 0 },
+      }],
+    });
     const actions = controller(async () => ({ ...resolved, repo_id: "repo", worktree_id: "checkout" }));
     await actions.activate(anchor, "ref", "open");
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({

@@ -9,7 +9,7 @@ import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.t
 import { fileBufferKey } from "./project-files-model.ts";
 import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
 import { findInventoryWorktree } from "../../components/git/worktree-inventory.ts";
-import { formatCheckoutBranchLabel } from "../../components/git/git-worktree-inspection.ts";
+import { worktreeEntryLabel } from "../../components/git/git-worktree-inspection.ts";
 
 /** Walk state outlives the stage, so opening a working file leaves Walk. */
 export function openSourceInFilesStage(args: {
@@ -31,9 +31,7 @@ export function openSourceInFilesStage(args: {
     }
   }
   const checkoutEntry = findInventoryWorktree(projectId, request.worktreeId)?.entry;
-  const checkoutLabel = checkoutEntry
-    ? checkoutEntry.is_project_checkout ? "Project folder" : formatCheckoutBranchLabel(checkoutEntry)
-    : undefined;
+  const checkoutLabel = checkoutEntry ? worktreeEntryLabel(checkoutEntry) : undefined;
   const bufferKey = openFilesBuffer(projectId, {
     rootId: request.rootId,
     fileId: request.fileId,

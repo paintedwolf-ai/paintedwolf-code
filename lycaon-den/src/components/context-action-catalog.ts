@@ -79,6 +79,7 @@ export const CONTEXT_ACTIONS = {
   showChatWorktree: { label: "Show chat worktree" },
   showInReview: { label: "Show in review" },
   showProjectFolder: { label: "Show project folder" },
+  showWorktree: { label: "Show worktree" },
   showSecretScreen: { label: "Show secret screen", handler: "files.showSecretScreen" },
   unarchiveChat: { label: "Unarchive chat" },
   unpin: { label: "Unpin" },
