@@ -81,6 +81,7 @@ func ungatedConfig(cfg gconfig.Config) gconfig.Config {
 }
 
 func detectsRule(d *detect.Detector, ruleID, text string) bool {
+	//nolint:staticcheck // The detector does not expose a replacement fragment.
 	for _, f := range d.DetectContext(context.Background(), detect.Fragment{Raw: text}) {
 		if f.RuleID == ruleID {
 			return true
