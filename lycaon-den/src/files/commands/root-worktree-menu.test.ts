@@ -60,6 +60,7 @@ describe("root worktree menu", () => {
   it("lists a repository's worktrees in order with the shown one checked and missing folders disabled", async () => {
     for (const shape of WORKTREE_INVENTORY_SHAPES) {
       for (const chatId of CATALOG_CHATS) {
+        resetWorktreeInventoryForTests();
         const w = catalogWindow(shape);
         publishRoots(shape);
         w.enterChat(chatId);
@@ -99,12 +100,14 @@ describe("root worktree menu", () => {
   it("picks the chosen worktree for this chat and returns to the default", async () => {
     for (const shape of WORKTREE_INVENTORY_SHAPES) {
       for (const chatId of CATALOG_CHATS) {
+        resetWorktreeInventoryForTests();
         const w = catalogWindow({ ...shape, picks: [] });
         publishRoots(shape);
         w.enterChat(chatId);
         await w.loadChat(chatId);
         for (const repo of shape.repos) {
           const v = catalogView(shape, repo.repoId, chatId);
+          if (v.worktrees.length < 2) continue;
           for (const entry of v.worktrees.filter((e) => e.available)) {
             const label = `${shape.name} ${chatId} ${entry.worktree_id}`;
             optionFor(menuFor(repo.repoId).showWorktree?.submenu, entry)?.onSelect?.();

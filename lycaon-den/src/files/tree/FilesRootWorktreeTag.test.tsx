@@ -90,6 +90,7 @@ describe("root worktree tag", () => {
   it("names the displayed worktree on every root of its repository, before and after the inventory loads", async () => {
     for (const shape of WORKTREE_INVENTORY_SHAPES) {
       for (const chatId of CATALOG_CHATS) {
+        resetWorktreeInventoryForTests();
         const w = catalogWindow(shape);
         w.enterChat(chatId);
         const kept = survivingPicks(shape, chatId);
@@ -114,6 +115,7 @@ describe("root worktree tag", () => {
 
   it("keeps describing the displayed root until the workspace republishes a pick, a chat switch or a binding", async () => {
     for (const shape of WORKTREE_INVENTORY_SHAPES) {
+      resetWorktreeInventoryForTests();
       const w = catalogWindow({ ...shape, picks: [] });
       for (const chatId of CATALOG_CHATS) await w.loadChat(chatId);
       const [chatA, chatB] = CATALOG_CHATS;
