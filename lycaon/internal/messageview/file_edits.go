@@ -47,7 +47,7 @@ func fileEditPreview(edit api.FileEditSnapshot, ref api.FileEditReference) api.F
 	if edit.Before != nil {
 		before = *edit.Before
 	}
-	preview := api.FileEditPreview{Path: edit.Path, RootID: edit.RootID, Reference: ref, BeforeSHA256: sourcecomparison.Hash(before), AfterSHA256: sourcecomparison.Hash(edit.After), Created: edit.Before == nil, Deleted: edit.Deleted}
+	preview := api.FileEditPreview{Path: edit.Path, RootID: edit.RootID, Checkout: edit.Checkout, Reference: ref, BeforeSHA256: sourcecomparison.Hash(before), AfterSHA256: sourcecomparison.Hash(edit.After), Created: edit.Before == nil, Deleted: edit.Deleted}
 	added, removed, err := sourcecomparison.Counts(before, edit.After)
 	if err == nil {
 		preview.Added, preview.Removed = added, removed

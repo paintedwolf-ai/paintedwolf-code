@@ -609,9 +609,29 @@ components:
           description: The write removed the file; its diff has no current file target.
         path:
           type: string
+        checkout:
+          $ref: "#/components/schemas/FileEditCheckout"
         before:
           type: [string, "null"]
         after:
+          type: string
+    FileEditCheckout:
+      x-go-generate: true
+      type: object
+      required: [worktree_id, root_id, path]
+      additionalProperties: false
+      description: >-
+        Registered Git checkout that holds an edit outside the attached
+        folders, with the attached folder that checkout mirrors and the file's
+        path within it.
+      properties:
+        worktree_id:
+          type: string
+          format: uuid
+        root_id:
+          type: string
+          format: uuid
+        path:
           type: string
     OverlayPromotion:
       x-go-generate: true

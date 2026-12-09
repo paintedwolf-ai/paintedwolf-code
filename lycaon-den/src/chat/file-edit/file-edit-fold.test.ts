@@ -223,6 +223,25 @@ describe("fileEditStepsFromParts", () => {
     expect(steps.map((step) => step.navigationTarget)).toEqual([target, undefined, undefined, undefined, undefined]);
   });
 
+  it("matches a checkout edit only to the target naming its checkout, root and path", () => {
+    const checkout = { worktree_id: "wt-1", root_id: "root-1", path: "src/a.ts" };
+    const target = { project_id: "p1", ...checkout, entry_kind: "file" } as const;
+    const edit = fileEditPreviewFixture({ path: "/checkouts/wt-1/src/a.ts", before: V1, after: V2, checkout });
+    const variants = [
+      target,
+      { ...target, worktree_id: "wt-2" },
+      { ...target, root_id: "root-2" },
+      { ...target, path: "lib/src/a.ts" },
+      { ...target, entry_kind: "folder" as const },
+    ];
+    const steps = fileEditStepsFromParts(variants.map((candidate) => part({ fileEdits: [edit], sourceLocations: [candidate] })));
+    expect(steps.map((step) => step.navigationTarget)).toEqual([target, undefined, undefined, undefined, undefined]);
+    const suffixOnly = fileEditStepsFromParts([
+      part({ fileEdits: [{ ...edit, checkout: undefined }], sourceLocations: [{ ...target, path: "a.ts" }] }),
+    ]);
+    expect(suffixOnly[0]!.navigationTarget).toBeUndefined();
+  });
+
   it("takes one step per file a call edited", () => {
     const steps = fileEditStepsFromParts([
       part({

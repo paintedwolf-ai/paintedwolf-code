@@ -123,14 +123,16 @@ export function fileEditStepsFromPart(part: ToolPartView): FileEditStep[] {
               target.root_id === snapshot.root_id &&
               target.path === snapshot.path,
           )
-        : part.sourceLocations?.filter(
-            (target) =>
-              target.entry_kind === "file" &&
-              ((Boolean(target.file_id) && outsideHostPath(target.path) === snapshot.path) ||
-                (Boolean(target.worktree_id) &&
-                  (snapshot.path === target.path ||
-                    snapshot.path.replace(/\\/g, "/").endsWith(`/${target.path}`)))),
-          );
+        : part.sourceLocations?.filter((target) => {
+            if (target.entry_kind !== "file") return false;
+            const checkout = snapshot.checkout;
+            if (checkout) {
+              return target.worktree_id === checkout.worktree_id &&
+                target.root_id === checkout.root_id &&
+                target.path === checkout.path;
+            }
+            return Boolean(target.file_id) && outsideHostPath(target.path) === snapshot.path;
+          });
     return {
       key: `${part.id}:${index}`,
       toolCallId: part.toolCallId,
