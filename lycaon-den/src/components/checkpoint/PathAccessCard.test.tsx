@@ -8,7 +8,7 @@ import {
 } from "../../chat/checkpoint/approval-test-fixtures.ts";
 import { ApprovalCard } from "./ApprovalCard.tsx";
 import { checkpoint } from "./approval-card-test-fixtures.ts";
-import { pathPrimaryButtonLabel } from "./path-access-model.ts";
+import { pathPrimaryButtonLabel, pathSubjectsSummary } from "./path-access-model.ts";
 
 afterEach(cleanup);
 
@@ -222,11 +222,28 @@ describe("PathAccessCard (UA05 / D19)", () => {
   });
 
   it("uses exact-folder note for exact folders, consistent folder phrasing, and scoped once labels", () => {
+    const readFile: ApprovalPathSubject = {
+      path: "/harness/pw-ua/notes.txt",
+      access: "read",
+      folder: false,
+    };
     const writeFile: ApprovalPathSubject = {
       path: "/harness/pw-ua/notes.txt",
       access: "write",
       folder: false,
     };
+    expect(pathSubjectsSummary([readFile], [0])).toBe("reads `/harness/pw-ua/notes.txt` only");
+    expect(pathSubjectsSummary([readFile], [1])).toBe("reads anything in `/harness/pw-ua/`");
+    expect(pathSubjectsSummary([writeFile], [0])).toBe("writes to `/harness/pw-ua/notes.txt` only");
+    expect(pathSubjectsSummary([readFile, writeFile], [0, 1])).toBe(
+      "reads `/harness/pw-ua/notes.txt` only · writes anything in `/harness/pw-ua/`",
+    );
+
+    const deep40 = "/" + Array.from({ length: 40 }, (_, i) => `dir${String(i).padStart(2, "0")}`).join("/");
+    const deepSummary = pathSubjectsSummary([{ path: deep40, access: "write", folder: false }], [0]);
+    expect(deepSummary).toContain("`…/");
+    expect(deepSummary).toContain("/dir39` only");
+
     expect(pathPrimaryButtonLabel([writeFile], [0], "Allow once", "once")).toBe(
       "Allow notes.txt once",
     );
