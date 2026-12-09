@@ -67,9 +67,8 @@ func (r *ProgramOutputRetention) AttachExecutionTransport(ctx context.Context, p
 }
 
 func validateExecutionTransport(t api.CommandExecutionTransport) error {
-	switch confine.GitTransportCause(t.Cause) {
-	case confine.GitTransportCauseEstablished, confine.GitTransportCauseSetupFailed, confine.GitTransportCauseLeaseEnded, confine.GitTransportCauseEndpointDenied, confine.GitTransportCauseDialFailed, confine.GitTransportCauseInvalidRequest, confine.GitTransportCauseUnknown:
-	default:
+	causes := confine.GitTransportCauses()
+	if !slices.Contains(causes, confine.GitTransportCause(t.Cause)) {
 		return fmt.Errorf("invalid execution transport cause %q", t.Cause)
 	}
 	if t.Port < 0 || t.Port > 65535 {
@@ -79,9 +78,8 @@ func validateExecutionTransport(t api.CommandExecutionTransport) error {
 		if a.Ordinal < 1 || a.Stage == "" || a.ReplyCode < 0 || a.ReplyCode > 5 || a.Port < 0 || a.Port > 65535 {
 			return fmt.Errorf("invalid execution transport attempt")
 		}
-		switch confine.GitTransportCause(a.Outcome) {
-		case confine.GitTransportCauseEstablished, confine.GitTransportCauseSetupFailed, confine.GitTransportCauseLeaseEnded, confine.GitTransportCauseEndpointDenied, confine.GitTransportCauseDialFailed, confine.GitTransportCauseInvalidRequest:
-		default:
+		// An attempt always ends in a known outcome; only the summary may be unknown.
+		if outcome := confine.GitTransportCause(a.Outcome); outcome == confine.GitTransportCauseUnknown || !slices.Contains(causes, outcome) {
 			return fmt.Errorf("invalid execution transport attempt outcome %q", a.Outcome)
 		}
 	}

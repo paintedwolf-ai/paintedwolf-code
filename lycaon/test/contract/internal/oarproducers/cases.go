@@ -101,7 +101,9 @@ var confineFacts = []string{
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
 	"paintedwolf.refused_read_paths", "paintedwolf.refused_write_grants", "paintedwolf.ordinary_write_grants",
 	"paintedwolf.refused_read_grants", "paintedwolf.refused_multiple_read_grants",
-	"paintedwolf.git_transport_cause", "paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket",
+	"paintedwolf.refused_capability_families",
+	"paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox",
+	"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_failure_outside_sandbox", "paintedwolf.ssh_agent_socket",
 }
 
 // ConfineFacts lists the facts ObserveConfine publishes only for a confined
@@ -587,23 +589,22 @@ func confineKnobs(sources []string) []casegen.Knob {
 		{Name: "confine.signals", Facts: []string{"paintedwolf.confine_signals"}, Values: signals},
 		{Name: "confine.denial", Facts: []string{"paintedwolf.denial_subject"}, Values: denial},
 	}
-	if cases := literals("paintedwolf.git_transport_cause", sources...); len(cases) > 0 {
+	if reads(sources, "paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox") {
 		causes := []any{confine.GitTransportCauseNone}
-		for _, cause := range cases {
-			causes = append(causes, confine.GitTransportCause(cause))
-		}
-		knobs = append(knobs, casegen.Knob{Name: "confine.git_transport", Facts: []string{"paintedwolf.git_transport_cause"}, Values: causes})
-	}
-	if cases := literals("paintedwolf.ssh_failure_cause", sources...); len(cases) > 0 {
-		causes := []any{confine.SSHFailureNone}
-		for _, cause := range cases {
-			causes = append(causes, confine.SSHFailureCause(cause))
-		}
-		if slices.Contains(cases, string(confine.SSHFailureIdentitiesRequested)) {
-			causes = append(causes, confine.SSHFailureAgentRequired)
+		for _, cause := range confine.GitTransportCauses() {
+			causes = append(causes, cause)
 		}
 		knobs = append(knobs, casegen.Knob{
-			Name: "confine.ssh_failure", Facts: []string{"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket"}, Values: causes,
+			Name: "confine.git_transport", Facts: []string{"paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox"}, Values: causes,
+		})
+	}
+	if reads(sources, "paintedwolf.ssh_failure_cause", "paintedwolf.ssh_failure_outside_sandbox") {
+		causes := []any{confine.SSHFailureNone}
+		for _, cause := range confine.SSHFailureCauses() {
+			causes = append(causes, cause)
+		}
+		knobs = append(knobs, casegen.Knob{
+			Name: "confine.ssh_failure", Facts: []string{"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket", "paintedwolf.ssh_failure_outside_sandbox"}, Values: causes,
 		})
 	}
 	for i, set := range generatedRefusalSets {
@@ -639,7 +640,23 @@ func refusalFacts(set []confine.SandboxRefusal) []string {
 				"paintedwolf.refused_multiple_read_grants", "paintedwolf.refused_terminal_read_paths", "paintedwolf.refused_terminal_write_paths")
 		}
 	}
+	if len(out) > 0 {
+		out = append(out, "paintedwolf.refused_capability_families")
+	}
 	return out
+}
+
+// reads reports whether any source condition references one of facts.
+func reads(sources []string, facts ...string) bool {
+	for _, src := range sources {
+		refs, _ := oarcore.ConditionReferences(src)
+		for _, f := range facts {
+			if slices.Contains(refs, f) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // occurrence is one generated case's producer inputs.

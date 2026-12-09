@@ -36,14 +36,14 @@ func TestRefusedCapabilityFamiliesCountsEachFamilyOnce(t *testing.T) {
 // The outside-sandbox facts publish the transport and SSH causes' typed
 // property.
 func TestOutsideSandboxFactsFollowCauseProperty(t *testing.T) {
-	for _, cause := range []confine.GitTransportCause{confine.GitTransportCauseNone, confine.GitTransportCauseEstablished, confine.GitTransportCauseSetupFailed, confine.GitTransportCauseLeaseEnded, confine.GitTransportCauseEndpointDenied, confine.GitTransportCauseDialFailed, confine.GitTransportCauseInvalidRequest, confine.GitTransportCauseUnknown} {
+	for _, cause := range append(confine.GitTransportCauses(), confine.GitTransportCauseNone) {
 		gc := NewGuardContext()
 		gc.Execution.GitTransportCause = string(cause)
 		if got := activation(gc)["paintedwolf.git_transport_outside_sandbox"]; got != cause.OutsideSandbox() {
 			t.Errorf("git_transport_outside_sandbox for %q = %v", cause, got)
 		}
 	}
-	for _, cause := range []confine.SSHFailureCause{confine.SSHFailureNone, confine.SSHFailureHostKeyUnreadable, confine.SSHFailureHostKeyChanged, confine.SSHFailureHostKeyUnverified, confine.SSHFailureAgentRequired, confine.SSHFailureIdentitiesRequested, confine.SSHFailureRemoteOperation, confine.SSHFailureAgentUnavailable, confine.SSHFailurePublicKeyRejected} {
+	for _, cause := range append(confine.SSHFailureCauses(), confine.SSHFailureNone) {
 		gc := NewGuardContext()
 		gc.Execution.SSHFailureCause = string(cause)
 		if got := activation(gc)["paintedwolf.ssh_failure_outside_sandbox"]; got != cause.OutsideSandbox() {

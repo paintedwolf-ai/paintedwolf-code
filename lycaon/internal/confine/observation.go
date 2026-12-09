@@ -148,6 +148,14 @@ const (
 	GitTransportCauseUnknown        GitTransportCause = "unknown"
 )
 
+var gitTransportCauses = []GitTransportCause{
+	GitTransportCauseEstablished, GitTransportCauseSetupFailed, GitTransportCauseLeaseEnded,
+	GitTransportCauseEndpointDenied, GitTransportCauseDialFailed, GitTransportCauseInvalidRequest, GitTransportCauseUnknown,
+}
+
+// GitTransportCauses lists every recorded transport cause.
+func GitTransportCauses() []GitTransportCause { return slices.Clone(gitTransportCauses) }
+
 // GitTransportAttempt records one verified SSH connect attempt mediated by the host.
 type GitTransportAttempt struct {
 	Ordinal          int               `json:"ordinal"`
@@ -271,6 +279,14 @@ const (
 	SSHFailureAgentUnavailable    SSHFailureCause = "agent_unavailable"
 	SSHFailurePublicKeyRejected   SSHFailureCause = "publickey_rejected"
 )
+
+var sshFailureCauses = []SSHFailureCause{
+	SSHFailureHostKeyUnreadable, SSHFailureHostKeyChanged, SSHFailureHostKeyUnverified, SSHFailureAgentRequired,
+	SSHFailureIdentitiesRequested, SSHFailureRemoteOperation, SSHFailureAgentUnavailable, SSHFailurePublicKeyRejected,
+}
+
+// SSHFailureCauses lists every recorded SSH failure cause.
+func SSHFailureCauses() []SSHFailureCause { return slices.Clone(sshFailureCauses) }
 
 // OutsideSandbox reports whether the cause is an SSH trust or authentication
 // failure that no sandbox capability changes.
