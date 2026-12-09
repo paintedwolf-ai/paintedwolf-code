@@ -117,7 +117,7 @@ func loadUnits(dir string) ([]contribution.Input, error) {
 			}
 			stem := strings.TrimSuffix(entry.Name(), ".yaml")
 			units = append(units, contribution.Input{
-				UnitID:         kind.UnitRoot() + "/" + stem,
+				UnitID:         fmt.Sprintf("contributions/%s/%s", kind, stem),
 				Kind:           kind,
 				ProviderPackID: stockPackID,
 				Body:           body,

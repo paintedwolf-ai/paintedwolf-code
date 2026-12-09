@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/oardraft"
 )
 
@@ -22,16 +21,51 @@ func NextStepsUnitID(code string) string { return NextStepsKindRoot + "/" + code
 
 // Kind roots that other packages name directly.
 const (
-	WorkflowsKindRoot = "workflows"
-	AgentsKindRoot    = "agents"
+	WorkflowsKindRoot   = "workflows"
+	AgentsKindRoot      = "agents"
+	CommandsKindRoot    = ContributionRootPrefix + "commands"
+	KeybindingsKindRoot = ContributionRootPrefix + "keybindings"
+	ThemesKindRoot      = ContributionRootPrefix + "themes"
 )
+
+// inventoryKindRoots contains content resolved through pack composition.
+var inventoryKindRoots = []string{
+	"policy",
+	"guidance",
+	WorkflowsKindRoot,
+	ArchiveKindRoot,
+	AgentsKindRoot,
+	"tools",
+	"approvals",
+	"playbooks",
+	"skills",
+	"host/bindings",
+	"host/detection-packs",
+	CredentialSlotsKindRoot,
+	"host/user-notices",
+	NextStepsKindRoot,
+	"shared",
+	"mcp_bindings",
+	CommandsKindRoot,
+	"contributions/menus",
+	KeybindingsKindRoot,
+	"contributions/editor-actions",
+	ThemesKindRoot,
+	"contributions/configuration",
+	"contributions/mcp-requirements",
+	"contributions/search-sources",
+	"contributions/operations",
+}
+
+// ContributionRootPrefix namespaces the declarative contribution kind roots.
+const ContributionRootPrefix = "contributions/"
 
 // ProviderSeparator is excluded from pack ids, making scoped unit ids unambiguous.
 const ProviderSeparator = ":"
 
 // ProviderScoped identifies unit kinds namespaced by their providing pack.
 func ProviderScoped(kindRoot string) bool {
-	return strings.HasPrefix(kindRoot, contribution.UnitRootPrefix) || kindRoot == DetectionPackKindRoot || kindRoot == CredentialSlotsKindRoot
+	return strings.HasPrefix(kindRoot, ContributionRootPrefix) || kindRoot == DetectionPackKindRoot || kindRoot == CredentialSlotsKindRoot
 }
 
 // GuidanceGateFeedbackDir is shared by unit naming and feedback loading.
@@ -49,48 +83,37 @@ const (
 	ScopeDeviceOnly
 )
 
-// hostKindScopes is every inventory root other than the contribution kinds,
-// with its project-scope class.
-var hostKindScopes = []struct {
-	root  string
-	scope ProjectScopeClass
-}{
-	{"policy", ScopeAdditive},
-	{"guidance", ScopeShared},
-	{WorkflowsKindRoot, ScopeShared},
+// Every inventory root has one project-scope class.
+var projectScopeByKind = map[string]ProjectScopeClass{
+	WorkflowsKindRoot: ScopeShared,
 	// Sealed copies serve existing runs; projects cannot replace them.
-	{ArchiveKindRoot, ScopeDeviceOnly},
-	{AgentsKindRoot, ScopeShared},
-	{"tools", ScopeDeviceOnly},
-	{"approvals", ScopeAdditive},
-	{"playbooks", ScopeAdditive},
-	{"skills", ScopeDeviceOnly},
-	{"host/bindings", ScopeDeviceOnly},
+	ArchiveKindRoot: ScopeDeviceOnly,
+	AgentsKindRoot:  ScopeShared,
+	"guidance":      ScopeShared,
+	"shared":        ScopeShared,
+	"policy":        ScopeAdditive,
+	"approvals":     ScopeAdditive,
+	"playbooks":     ScopeAdditive,
+	// Contributions require device installation.
+	CommandsKindRoot:                 ScopeDeviceOnly,
+	"contributions/menus":            ScopeDeviceOnly,
+	KeybindingsKindRoot:              ScopeDeviceOnly,
+	"contributions/editor-actions":   ScopeDeviceOnly,
+	"contributions/configuration":    ScopeDeviceOnly,
+	"contributions/mcp-requirements": ScopeDeviceOnly,
+	ThemesKindRoot:                   ScopeDeviceOnly,
+	"contributions/search-sources":   ScopeDeviceOnly,
+	"contributions/operations":       ScopeDeviceOnly,
+	"tools":                          ScopeDeviceOnly,
+	"host/bindings":                  ScopeDeviceOnly,
+	"host/user-notices":              ScopeDeviceOnly,
+	NextStepsKindRoot:                ScopeAdditive,
+	"mcp_bindings":                   ScopeDeviceOnly,
+	"skills":                         ScopeDeviceOnly,
 	// Recognition rules require device installation.
-	{DetectionPackKindRoot, ScopeDeviceOnly},
-	{CredentialSlotsKindRoot, ScopeDeviceOnly},
-	{"host/user-notices", ScopeDeviceOnly},
-	{NextStepsKindRoot, ScopeAdditive},
-	{"shared", ScopeShared},
-	{"mcp_bindings", ScopeDeviceOnly},
+	DetectionPackKindRoot:   ScopeDeviceOnly,
+	CredentialSlotsKindRoot: ScopeDeviceOnly,
 }
-
-// inventoryKindRoots contains content resolved through pack composition, and
-// projectScopeByKind gives each root its class. Contributions require device
-// installation.
-var inventoryKindRoots, projectScopeByKind = func() ([]string, map[string]ProjectScopeClass) {
-	roots := make([]string, 0, len(hostKindScopes)+len(contribution.Kinds()))
-	scopes := make(map[string]ProjectScopeClass, cap(roots))
-	for _, k := range hostKindScopes {
-		roots = append(roots, k.root)
-		scopes[k.root] = k.scope
-	}
-	for _, k := range contribution.Kinds() {
-		roots = append(roots, k.UnitRoot())
-		scopes[k.UnitRoot()] = ScopeDeviceOnly
-	}
-	return roots, scopes
-}()
 
 // ProjectScope returns the project-scope class for a kind root, or 0 if unknown.
 func ProjectScope(kindRoot string) ProjectScopeClass {
@@ -300,7 +323,7 @@ func UnitIDFor(packID, rel string) string {
 	if ProviderScoped(kindRoot) && strings.TrimSpace(packID) == "" {
 		return ""
 	}
-	if strings.HasPrefix(kindRoot, contribution.UnitRootPrefix) {
+	if strings.HasPrefix(kindRoot, ContributionRootPrefix) {
 		// contributions/<kind>/<name>.yaml → contributions/<kind>/<pack-id>:<name>.
 		// Each contribution is one flat YAML file.
 		if len(parts) != 3 || !strings.HasSuffix(parts[2], ".yaml") {

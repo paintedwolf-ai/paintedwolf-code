@@ -38,11 +38,8 @@ func Kinds() []Kind {
 	}
 }
 
-// UnitRootPrefix namespaces the inventory roots that carry contribution kinds.
-const UnitRootPrefix = "contributions/"
-
 // UnitRoot is the pack inventory root that carries this kind.
-func (k Kind) UnitRoot() string { return UnitRootPrefix + string(k) }
+func (k Kind) UnitRoot() string { return "contributions/" + string(k) }
 
 // KindForUnitRoot maps an inventory root back to its contribution kind.
 func KindForUnitRoot(root string) (Kind, bool) {
