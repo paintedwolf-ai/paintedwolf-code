@@ -188,7 +188,7 @@ func stateGitNoRepository(e *programEvaluation) {
 	if out == nil || missed == nil || !missed.Load() {
 		return
 	}
-	out.Facts = out.Facts.WithFeedback(policycode.GitNoRepositoryOnWriteLeg.String(), nil, nil)
+	out.Facts = out.Facts.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, nil, nil)
 }
 
 // parkProgram ends the call's turn on the session's wait lease. The program
@@ -502,6 +502,6 @@ func stampProgramRun(tc tools.ToolContext, source string, cwd projectpaths.Resol
 	run.SourceRevision, run.SourceRootDigest = identity.Revision, identity.Root
 	tc.Effects.Out.SourceRun = run
 	if tc.Execution.VerificationCheck && verdict == api.SourceVerdictUnverifiable {
-		tc.Effects.Out.Facts = guidance.ToolResultFacts{}.WithCode(policycode.VerifyUnverifiable.String()).Merge(tc.Effects.Out.Facts)
+		tc.Effects.Out.Facts = guidance.ToolResultFacts{}.WithCode(policycode.VerifyUnverifiable).Merge(tc.Effects.Out.Facts)
 	}
 }

@@ -22,7 +22,7 @@ func (l *modelTurn) emptyResponseRecovery(sess *api.Session, req modelcall.Compl
 		if !blocked || reject == nil {
 			return "", nil
 		}
-		if reject.Code() != policycode.ModelResponseEmpty.String() {
+		if reject.Code() != policycode.ModelResponseEmpty {
 			return "", reject
 		}
 		return reject.Body, nil

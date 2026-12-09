@@ -22,7 +22,7 @@ func TestToolResultFactsResolutionIsTotal(t *testing.T) {
 	if !(ToolResultFacts{Outcome: api.ToolResultOutcomeError}).UnstatedNonSuccess() {
 		t.Fatal("error without a code is unstated")
 	}
-	if (ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode("TOOL_OWNER_FAILED")).UnstatedNonSuccess() {
+	if (ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed)).UnstatedNonSuccess() {
 		t.Fatal("error with a code is stated")
 	}
 	if (ToolResultFacts{}).UnstatedNonSuccess() {
@@ -72,7 +72,7 @@ func TestToolResultFactsCodesKeepOrderAndDropRepeats(t *testing.T) {
 	if !facts.HasCode("SECOND") || facts.HasCode("THIRD") {
 		t.Fatal("HasCode disagrees with the raised set")
 	}
-	if facts.PrimaryCode() != "FIRST" {
+	if facts.PrimaryCode().String() != "FIRST" {
 		t.Fatalf("primary = %q", facts.PrimaryCode())
 	}
 }
@@ -91,8 +91,8 @@ func TestToolResultFactsWithCodeDoesNotMutateTheReceiver(t *testing.T) {
 }
 
 func TestToolResultFactsMergeFoldsOutcomeAndCodes(t *testing.T) {
-	tool := ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode("SANDBOX_TRY_WRITE_ROOT")
-	enriched := ToolResultFacts{}.WithCode("SPEC_POSTURE_PROGRESS")
+	tool := ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.SandboxTryWriteRoot)
+	enriched := ToolResultFacts{}.WithCode(policycode.SpecPostureProgress)
 	merged := tool.Merge(enriched)
 	if merged.Resolution() != api.ToolResultOutcomeError {
 		t.Fatalf("resolution = %q want the decisive outcome kept", merged.Resolution())
@@ -104,7 +104,7 @@ func TestToolResultFactsMergeFoldsOutcomeAndCodes(t *testing.T) {
 
 func TestNewRefusalCarriesItsCodeAndFallsBackToIt(t *testing.T) {
 	r := NewRefusal(policycode.ProgressMissing, "Rejected: no checklist yet")
-	if r.Code() != "PROGRESS_MISSING" {
+	if r.Code() != policycode.ProgressMissing {
 		t.Fatalf("code = %q", r.Code())
 	}
 	if r.Facts.Resolution() != api.ToolResultOutcomeRejected {
@@ -124,7 +124,7 @@ func TestRefusalFromErrorOnlyMatchesRefusals(t *testing.T) {
 		t.Fatal("an ordinary failure is not a refusal")
 	}
 	got, ok := RefusalFromError(NewRefusal("CODE", "body"))
-	if !ok || got.Code() != "CODE" {
+	if !ok || got.Code().String() != "CODE" {
 		t.Fatalf("RefusalFromError did not recover the refusal: %v %v", got, ok)
 	}
 }

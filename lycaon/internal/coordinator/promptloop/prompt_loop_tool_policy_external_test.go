@@ -59,7 +59,7 @@ func TestPromptLoop_SpecDenyToolMessageShape(t *testing.T) {
 	policy := toolpolicy.NewEngine(toolpolicy.EngineDeps{
 		Rules: richDenyRules{out: &rules.RuleOutcome{
 			Allowed:           false,
-			Code:              "SPEC_POSTURE_DELEGATION_FORBIDDEN",
+			Code:              policycode.SpecPostureDelegationForbidden,
 			RejectCode:        "SPEC_POSTURE_DELEGATION_FORBIDDEN",
 			PhaseRequired:     "1",
 			PhaseRequiredName: "Research depth (stub plan file)",

@@ -17,7 +17,7 @@ func (l ExternalStages) declareLaunchInputs(ctx context.Context, tctx tools.Tool
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
 		}
-		return externalLaunchFailure(err, refusedResult(policycode.CommandRevisionConflict.String())), err
+		return externalLaunchFailure(err, refusedResult(policycode.CommandRevisionConflict)), err
 	}
 	return toolcontract.ProducerResult{}, nil
 }

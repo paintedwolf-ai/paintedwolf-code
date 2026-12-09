@@ -47,7 +47,7 @@ func TestProgramEvaluatorRefusalRetainsActualCauseAndDelivery(t *testing.T) {
 	defer delivery.Close()
 	rendered, ok := guidance.RefusalFromError(delivery.Feedback)
 	reject := toolrejection.AsToolReject(delivery.Feedback)
-	if !ok || rendered.Code() != cause.Code.String() || len(rendered.Copy) == 0 || reject == nil || reject.ArgumentValidation || reject.Data["native_operation"] != nil || reject.Data["secret"] == cause.Data["secret"] || !errors.Is(delivery.Feedback, cause) {
+	if !ok || rendered.Code().String() != cause.Code.String() || len(rendered.Copy) == 0 || reject == nil || reject.ArgumentValidation || reject.Data["native_operation"] != nil || reject.Data["secret"] == cause.Data["secret"] || !errors.Is(delivery.Feedback, cause) {
 		t.Fatalf("evaluator provenance lost: delivery=%+v reject=%+v", delivery, reject)
 	}
 	observed, err := frame.ModelInvocation(t.Context())

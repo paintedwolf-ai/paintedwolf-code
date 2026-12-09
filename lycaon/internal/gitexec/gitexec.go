@@ -116,7 +116,7 @@ func (e *SigningUnsupportedError) Error() string {
 }
 
 // Code returns the structured reject code for tool/API mapping.
-func (e *SigningUnsupportedError) Code() string { return policycode.GitSigningUnsupported.String() }
+func (e *SigningUnsupportedError) Code() policycode.Code { return policycode.GitSigningUnsupported }
 
 // Run invokes the bundled git with neutralization and hermetic env.
 func Run(ctx context.Context, projectDir string, args []string, opts Opts) ([]byte, int, error) {

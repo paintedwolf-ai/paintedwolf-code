@@ -157,7 +157,7 @@ func (m *Service) FormatDoomLoopReject(ctx context.Context, sessionID, tool stri
 
 // EscalateRepeatedCode preserves the original rejection when no escalation matches.
 func (m *Service) EscalateRepeatedCode(ctx context.Context, sessionID, tool string, original *guidance.Refusal, total int) *guidance.Refusal {
-	if m == nil || total <= 0 || original == nil || original.Code() == "" {
+	if m == nil || total <= 0 || original == nil || (original.Code()).IsZero() {
 		return nil
 	}
 	var sess *api.Session
@@ -172,7 +172,7 @@ func (m *Service) EscalateRepeatedCode(ctx context.Context, sessionID, tool stri
 	code := original.Code()
 	instead := strings.TrimSpace(original.Copy["instead"])
 	reject, blocked, err := m.Block(ctx, oar.AnchorToolRejected, sess, tool, nil, func(gc *oar.GuardContext) error {
-		loopguard.ObserveDoomLoopCodeRepeat(gc, total, tool, code, instead)
+		loopguard.ObserveDoomLoopCodeRepeat(gc, total, tool, code.String(), instead)
 		return nil
 	})
 	if err != nil {
@@ -219,7 +219,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		gc.Refusals.OptionalReadPaths = paths
 		gc.PutRejectData(policycode.OptionalProtectedReadWithheld.String(), map[string]any{"paths": paths})
 		defer func() {
-			if !facts.HasCode(policycode.OptionalProtectedReadWithheld.String()) {
+			if !facts.HasCode(policycode.OptionalProtectedReadWithheld) {
 				m.optionalReads.release(sess.ID, paths)
 			}
 		}()

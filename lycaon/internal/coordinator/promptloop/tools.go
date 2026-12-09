@@ -79,7 +79,7 @@ type toolResultProjection struct {
 	limit agentpresence.OutputLimit
 }
 
-func (p toolResultProjection) withCode(code string) toolResultProjection {
+func (p toolResultProjection) withCode(code policycode.Code) toolResultProjection {
 	p.facts = p.facts.WithCode(code)
 	return p
 }
@@ -173,7 +173,7 @@ func ownerFailureFromError(err error, tool string, contract toolcontract.Contrac
 // statedOrOwnerFailure supplies ToolOwnerFailedCode when the subsystem owner stated none.
 func statedOrOwnerFailure(facts guidance.ToolResultFacts, contract toolcontract.Contract, captures toolCaptures) *api.InvocationFailure {
 	ownerRef := invocationFailureOwner(contract, captures)
-	if code := strings.TrimSpace(facts.PrimaryCode()); code != "" {
+	if code := strings.TrimSpace(facts.PrimaryCode().String()); code != "" {
 		feedback := facts.FeedbackFor(code)
 		return &api.InvocationFailure{
 			Code: code, Class: "host_rejection", Retryable: true, OwnerRef: ownerRef, Details: feedback.Details,
@@ -270,7 +270,7 @@ func (l *toolInvocations) executeToolCall(
 	}
 	if l.Context.Deps.Tools == nil {
 		out := failedInvocation("", toolCaptures{})
-		out.facts = out.facts.WithCode(policycode.ToolOwnerFailed.String())
+		out.facts = out.facts.WithCode(policycode.ToolOwnerFailed)
 		return out
 	}
 	def, ok := l.Context.Deps.Tools.Definition(tc.Name)
@@ -279,7 +279,7 @@ func (l *toolInvocations) executeToolCall(
 	}
 	argsDigest, err := invocation.ToolArgsDigest(tc.Name, tc.Args)
 	if err != nil {
-		return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed.String())}
+		return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed)}
 	}
 	// Open the ledger row before any pre-invoke outcome.
 	invocationID := uuid.NewString()
@@ -293,7 +293,7 @@ func (l *toolInvocations) executeToolCall(
 			ToolName: tc.Name, Args: tc.Args, Contract: def.Contract,
 		})
 		if err != nil {
-			return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed.String())}
+			return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed)}
 		}
 		invocationID = receipt.ID
 	}
@@ -305,7 +305,7 @@ func (l *toolInvocations) executeToolCall(
 		refused := refusedInvocation(l.curateToolRejectOccurrence(ctx, sess, tc, toolCtx, reject))
 		refused.receipt, refused.contract = receipt, def.Contract
 		if typed := toolrejection.AsToolReject(refused.reject); typed != nil && typed.FailureClass != "" {
-			refused.failure = rejectionFailure(refused.reject.Code(), typed.FailureClass, invocationFailureOwner(def.Contract, toolCaptures{}), refused.facts.FeedbackFor(refused.reject.Code()).Details)
+			refused.failure = rejectionFailure(refused.reject.Code().String(), typed.FailureClass, invocationFailureOwner(def.Contract, toolCaptures{}), refused.facts.FeedbackFor(refused.reject.Code()).Details)
 		}
 		return refused
 	}
@@ -405,9 +405,9 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			if typed := toolrejection.AsToolReject(run.runErr); typed != nil {
 				out.invoked = ownerInvoked && !typed.BeforeEffect
 				out.failure = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures)
-				out.failure.Code = reject.Code()
+				out.failure.Code = reject.Code().String()
 			} else {
-				out.failure = rejectionFailure(reject.Code(), "policy_rejection", invocationFailureOwner(run.contract, captures), reject.Facts.FeedbackFor(reject.Code()).Details)
+				out.failure = rejectionFailure(reject.Code().String(), "policy_rejection", invocationFailureOwner(run.contract, captures), reject.Facts.FeedbackFor(reject.Code()).Details)
 			}
 			return out
 		}

@@ -231,7 +231,7 @@ func (l *turnNudges) checkDoomLoop(ctx context.Context, sessionID, responseID, t
 
 // escalateRepeatedCode returns escalation for a repeated rejection code.
 func (l *turnNudges) escalateRepeatedCode(ctx context.Context, sessionID, tool string, original *guidance.Refusal) *guidance.Refusal {
-	if l.Deps.EscalateRepeatedCode == nil || original == nil || original.Code() == "" {
+	if l.Deps.EscalateRepeatedCode == nil || original == nil || (original.Code()).IsZero() {
 		return nil
 	}
 	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolTerminalSend) {

@@ -163,7 +163,7 @@ func TestArchiveFormatRejectionCarriesProducerFacts(t *testing.T) {
 			t.Fatalf("%s: extract_allowed = %#v", tc.cause, reject.Data["extract_allowed"])
 		}
 		ref, ok := guidance.RefusalFromError(bp.RejectObservation(reachCtx, "extract_archive", "implement", nil, reject))
-		if !ok || ref.Code() != "EXTRACT_FORMAT_UNSUPPORTED" {
+		if !ok || ref.Code() != policycode.ExtractFormatUnsupported {
 			t.Fatalf("%s: refusal = %+v", tc.cause, ref)
 		}
 		if missing := slices.DeleteFunc(slices.Clone(allowed), func(v string) bool { return strings.Contains(ref.Copy["fix"], v) }); len(missing) > 0 {

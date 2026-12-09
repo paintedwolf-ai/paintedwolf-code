@@ -476,7 +476,7 @@ func TestPreInvokeRejectAccruesCodeTotalAndEscalates(t *testing.T) {
 	}
 	deps.Nudges.EscalateRepeatedCode = func(_ context.Context, sessionID, tool string, original *guidance.Refusal) *guidance.Refusal {
 		code := original.Code()
-		if guard.CodeRejectResponses(sessionID, tool, code) < loopguard.DoomLoopMaxCodeRepeats {
+		if guard.CodeRejectResponses(sessionID, tool, code.String()) < loopguard.DoomLoopMaxCodeRepeats {
 			return nil
 		}
 		escalateCalls++

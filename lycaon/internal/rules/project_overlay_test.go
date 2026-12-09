@@ -48,7 +48,7 @@ rules:
 	if allow.Allowed {
 		t.Fatal("expected project overlay deny on write")
 	}
-	if allow.Code != "PROJECT_DENY_WRITE" {
+	if allow.Code.String() != "PROJECT_DENY_WRITE" {
 		t.Fatalf("code = %q", allow.Code)
 	}
 

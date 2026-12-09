@@ -33,7 +33,7 @@ func sleepOperation(spec toolcontract.CommandSpecification) NativeOperation {
 		return func(ctx context.Context, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			if err := request.Wait.Until(ctx, request.Wait.Now().Add(total), statement); err != nil {
 				if reject := toolrejection.AsToolReject(err); reject != nil {
-					return refusedResult(reject.Code.String()), err
+					return refusedResult(reject.Code), err
 				}
 				return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.NoEffect}, err
 			}

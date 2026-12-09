@@ -24,7 +24,7 @@ var _ commandprogram.NestedCommand = (*ProgramDispatcher)(nil)
 // same admission and receipts as any reached command.
 func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram.OperationRequest, argv commandprogram.Fields, environment map[string]string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	if len(argv) == 0 {
-		return refusedResult(policycode.CommandOperandInvalid.String()), fmt.Errorf("nested command requires a program")
+		return refusedResult(policycode.CommandOperandInvalid), fmt.Errorf("nested command requires a program")
 	}
 	streams.Output = d.syncWriter(streams.Output)
 	streams.Error = d.syncWriter(streams.Error)

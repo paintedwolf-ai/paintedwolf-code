@@ -90,7 +90,7 @@ func TestWriteSyntaxOverrideStillChecksContentAndRecordsReason(t *testing.T) {
 	testutil.FailErr(t, "write with explicit override", err)
 	got, err := os.ReadFile(filepath.Join(dir, "a.go"))
 	testutil.FailErr(t, "read overridden mutation", err)
-	if string(got) != content || !tc.Effects.Out.Facts.HasCode(policycode.SyntaxCheckOverridden.String()) {
+	if string(got) != content || !tc.Effects.Out.Facts.HasCode(policycode.SyntaxCheckOverridden) {
 		t.Fatalf("mutation or override record missing: %q %+v", got, tc.Effects.Out.Facts)
 	}
 	_, err = tool.Run(context.Background(), map[string]any{

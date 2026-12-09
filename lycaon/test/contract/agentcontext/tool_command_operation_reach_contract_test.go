@@ -87,7 +87,7 @@ func renderCommandOpRefusal(t *testing.T, bp *toolfeedback.BlockPlane, reach *to
 		Data: map[string]any{"need": need},
 	})
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || refusal == nil || refusal.Code() != "TOOL_COMMAND_OPERATION" {
+	if !ok || refusal == nil || refusal.Code() != policycode.ToolCommandOperation {
 		t.Fatalf("RejectObservation(%q) = %v, want TOOL_COMMAND_OPERATION refusal", need, err)
 	}
 	return refusal

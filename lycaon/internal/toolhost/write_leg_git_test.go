@@ -45,7 +45,7 @@ func TestACOP02RevParseProbeFallsThroughToPwdOnAWriteLeg(t *testing.T) {
 	if got != want {
 		t.Fatalf("probe printed %q, want %q", got, want)
 	}
-	if !out.Facts.HasCode(policycode.GitNoRepositoryOnWriteLeg.String()) {
+	if !out.Facts.HasCode(policycode.GitNoRepositoryOnWriteLeg) {
 		t.Fatalf("facts = %+v, want the warning's fact", out.Facts)
 	}
 }

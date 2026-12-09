@@ -21,11 +21,11 @@ func TestVerifyRejectionPreservesTheDeclaredCommandAndBoundary(t *testing.T) {
 			reject := &toolrejection.ToolReject{Code: policycode.SandboxDirectIpDenied}
 			err := executor.Rejections.rejectBeforeInvoke(t.Context(), "verify", "coordinator", args, reject)
 			refusal, ok := guidance.RefusalFromError(err)
-			if !ok || refusal.Code() != policycode.SandboxDirectIpDenied.String() {
+			if !ok || refusal.Code().String() != policycode.SandboxDirectIpDenied.String() {
 				t.Fatalf("verify boundary was replaced: %v", err)
 			}
 			failure := toolrejection.CompleteFailureMetadata(toolrejection.AsToolReject(err), "verify", "verification")
-			if failure == nil || failure.Code.String() != refusal.Code() || failure.FailureClass != api.FailureClassIsolationRejection {
+			if failure == nil || failure.Code.String() != refusal.Code().String() || failure.FailureClass != api.FailureClassIsolationRejection {
 				t.Fatalf("refusal and invocation failure disagree: %+v", failure)
 			}
 		})

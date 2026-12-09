@@ -38,10 +38,10 @@ func TestSyntaxOverrideReportsReasonAndPaths(t *testing.T) {
 		Effects: InvocationEffects{Out: &ToolInvocationOut{}},
 	}
 	ReportSyntaxOverride(ctx, tc, "a.swift", "b.swift")
-	if !tc.Effects.Out.Facts.HasCode(policycode.SyntaxCheckOverridden.String()) {
+	if !tc.Effects.Out.Facts.HasCode(policycode.SyntaxCheckOverridden) {
 		t.Fatal("successful override was not recorded")
 	}
-	details := tc.Effects.Out.Facts.FeedbackFor(policycode.SyntaxCheckOverridden.String()).Details
+	details := tc.Effects.Out.Facts.FeedbackFor(policycode.SyntaxCheckOverridden).Details
 	if details["syntax_override_reason"] != "compiler accepts this source" || details["path"] != "a.swift" {
 		t.Fatalf("override facts incomplete: %+v", details)
 	}

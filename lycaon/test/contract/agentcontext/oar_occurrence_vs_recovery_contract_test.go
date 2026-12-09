@@ -57,14 +57,14 @@ func verifyOccurrenceVsRecoveryAuthority(t *testing.T, h *hookProducerHarness, c
 		return nil
 	})
 	contractcheck.FailErr(t, "Ask occurrence Block", err)
-	if !blocked || askRefusal == nil || askRefusal.Code() != "SESSION_ASK_MODE_ACTIVE" {
+	if !blocked || askRefusal == nil || askRefusal.Code() != policycode.SessionAskModeActive {
 		t.Fatalf("expected SESSION_ASK_MODE_ACTIVE in Ask mode, got %v", askRefusal)
 	}
 	cmdOpAskErr := h.blockPlane.RejectObservation(askCtx, "edit", "coordinator", nil, &toolrejection.ToolReject{
 		Code: policycode.ToolCommandOperation, Data: map[string]any{"need": "edit"},
 	})
 	cmdOpAskRef, ok := guidance.RefusalFromError(cmdOpAskErr)
-	if !ok || cmdOpAskRef.Code() != "TOOL_COMMAND_OPERATION" {
+	if !ok || cmdOpAskRef.Code() != policycode.ToolCommandOperation {
 		t.Fatalf("Ask-turn edit refusal = %v, want TOOL_COMMAND_OPERATION", cmdOpAskErr)
 	}
 	if got := nextCallTools(cmdOpAskRef); slices.Contains(got, "command") {
@@ -294,7 +294,7 @@ func assertProductionPathCall(
 	if wantHuman {
 		wantCode = humanDeniedCode
 	}
-	if refusal.Code() != wantCode.String() {
+	if refusal.Code().String() != wantCode.String() {
 		t.Fatalf("%s rejection code = %q, want %q", label, refusal.Code(), wantCode)
 	}
 	if reject := toolrejection.AsToolReject(err); reject == nil || (reject.Data["approval_refused_automatically"] == true) != refusedAutomatically {

@@ -155,14 +155,14 @@ func TestSourceAnalysisFailureAnnotatesPartialResult(t *testing.T) {
 	failure := &tsparse.Failure{Reason: "timeout", Language: "swift", TimeoutMS: 5000, ElapsedMS: 5001, SourceBytes: 6236, ParsedBytes: 4000}
 	data := failure.Facts("source")
 	data["path"], data["parse_failure_count"], data["parse_paths"] = "Level.swift", 1, []string{"Level.swift"}
-	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SourceAnalysisUnavailable.String(), data, &api.FeedbackSubject{Kind: "path", ID: "Level.swift"})
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SourceAnalysisUnavailable, data, &api.FeedbackSubject{Kind: "path", ID: "Level.swift"})
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "grep", map[string]any{"pattern": "spawn($A)", "structural": true}, "partial matches", 1, raised)
 	for _, want := range []string{"partial matches", "Code: SOURCE_ANALYSIS_UNAVAILABLE", "Level.swift", "timeout", "5000"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("feedback missing %q: %s", want, out)
 		}
 	}
-	if !facts.HasCode(policycode.SourceAnalysisUnavailable.String()) {
+	if !facts.HasCode(policycode.SourceAnalysisUnavailable) {
 		t.Fatalf("feedback code missing: %+v", facts)
 	}
 	plain, _ := mgr.ToolPolicy.AfterTool(context.Background(), sess, "grep", map[string]any{"pattern": "spawn"}, "no matches", 1, guidance.ToolResultFacts{})
@@ -178,8 +178,8 @@ func TestSyntaxOverrideFeedbackRecordsExplicitChoice(t *testing.T) {
 		"path": "a.swift", "paths": []string{"a.swift"},
 		"syntax_override_reason": "the language compiler accepts this file",
 	}
-	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SyntaxCheckOverridden.String(), data, &api.FeedbackSubject{Kind: "path", ID: "a.swift"})
-	raised = raised.WithFeedback(policycode.SyntaxCheckOverridden.String(), map[string]any{
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SyntaxCheckOverridden, data, &api.FeedbackSubject{Kind: "path", ID: "a.swift"})
+	raised = raised.WithFeedback(policycode.SyntaxCheckOverridden, map[string]any{
 		"paths": []string{"b.swift"}, "syntax_override_reason": data["syntax_override_reason"],
 	}, &api.FeedbackSubject{Kind: "path", ID: "b.swift"})
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "write", map[string]any{"path": "a.swift"}, "write completed", 1, raised)
@@ -188,7 +188,7 @@ func TestSyntaxOverrideFeedbackRecordsExplicitChoice(t *testing.T) {
 			t.Fatalf("override feedback missing %q: %s", want, out)
 		}
 	}
-	if !facts.HasCode(policycode.SyntaxCheckOverridden.String()) {
+	if !facts.HasCode(policycode.SyntaxCheckOverridden) {
 		t.Fatalf("override code missing: %+v", facts)
 	}
 }

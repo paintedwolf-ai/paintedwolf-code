@@ -286,7 +286,7 @@ fix: "Use the permitted route."
 	if !errors.As(settledErr, &refusal) || refusal == nil {
 		t.Fatalf("RenderSettled returned %T (%v), want *guidance.Refusal", settledErr, settledErr)
 	}
-	if refusal.Code() != "CARTESIAN_SETTLED_TEST" || !strings.Contains(refusal.Error(), "Blocked by Cartesian settled policy witness.") {
+	if refusal.Code().String() != "CARTESIAN_SETTLED_TEST" || !strings.Contains(refusal.Error(), "Blocked by Cartesian settled policy witness.") {
 		t.Errorf("RenderSettled refusal = code=%q text=%q", refusal.Code(), refusal.Error())
 	}
 

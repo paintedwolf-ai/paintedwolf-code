@@ -59,8 +59,8 @@ func (l *turnCloseout) applyAssembledFinalTurn(
 		return l.endWithClosing(ctx, sess, sessionID, surfaceID, st)
 	}
 	forcedBy := st.closeoutRetry.codes
-	if code := refusal.Code(); code != "" {
-		forcedBy = append(append([]string(nil), forcedBy...), code)
+	if code := refusal.Code(); !(code).IsZero() {
+		forcedBy = append(append([]string(nil), forcedBy...), code.String())
 	}
 	emitted, err := l.emitAssembledCloseout(ctx, sess, sessionID, surfaceID, draft, forcedBy, st, st.history)
 	if err != nil {

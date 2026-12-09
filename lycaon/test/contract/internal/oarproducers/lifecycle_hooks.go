@@ -41,12 +41,12 @@ func (h *Harness) recordRefusal(out *[]FiredOutcome, anchor, evLabel string, cel
 	fix := strings.TrimSpace(ref.Copy["fix"])
 	actCopy := joinActionCopy(fix, ref.Copy["instead"])
 	calls := extractRefusalNextCalls(ref)
-	rule := h.ruleByAnchorAndCode(anchor, ref.Code())
+	rule := h.ruleByAnchorAndCode(anchor, ref.Code().String())
 	resolved, hasResolved := h.takeObservedNextSteps(rule)
 	if actCopy != "" || len(calls) > 0 || (rule != nil && rule.NextSteps != nil) {
 		*out = append(*out, FiredOutcome{
 			Anchor:           anchor,
-			RuleID:           ref.Code(),
+			RuleID:           ref.Code().String(),
 			EventLabel:       evLabel,
 			Cell:             cell,
 			FixCopy:          fix,

@@ -185,7 +185,7 @@ func TestResponseRecoveryPreservesModesAndCancellation(t *testing.T) {
 				return
 			}
 			testutil.FailErr(t, "recover", err)
-			if got.Content != "partial" || len(got.ToolCalls) != 0 || got.ProviderID != "same" || got.Model != "same-model" || st.output.rejection.Code() != "MODEL_RESPONSE_INVALID" {
+			if got.Content != "partial" || len(got.ToolCalls) != 0 || got.ProviderID != "same" || got.Model != "same-model" || st.output.rejection.Code() != policycode.ModelResponseInvalid {
 				t.Fatalf("recovery=%+v", got)
 			}
 			if req.ToolsCallable() || ((req.ResponseFormat != nil) != tc.schema) {

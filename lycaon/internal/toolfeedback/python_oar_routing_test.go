@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func requireRefusal(t *testing.T, err error, wantCode string) (*guidance.Refusal, []toolreach.Call) {
+func requireRefusal(t *testing.T, err error, wantCode policycode.Code) (*guidance.Refusal, []toolreach.Call) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("expected %s refusal, got nil", wantCode)
@@ -93,7 +93,7 @@ func TestOARTrigger4CommandPipelineShellStagePreservesCommandInitiator(t *testin
 			"prior_completed_effects": 1,
 		},
 	})
-	refusal, calls := requireRefusal(t, err, "COMMAND_EFFECT_NOT_ALLOWED")
+	refusal, calls := requireRefusal(t, err, policycode.CommandEffectNotAllowed)
 	if !strings.Contains(refusal.Copy["what"], "at 2:1") {
 		t.Fatalf("rendered what did not identify stopped shell stage 2:1: %q", refusal.Copy["what"])
 	}
@@ -126,7 +126,7 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 					"held_operation_id":       "hold-http-42",
 				},
 			})
-			refusal, calls := requireRefusal(t, err, "HTTP_REQUEST_HOST_DENIED")
+			refusal, calls := requireRefusal(t, err, policycode.HttpRequestHostDenied)
 			if len(calls) != 0 {
 				t.Fatalf("HTTP denial must not offer tool-switch next_calls: %+v", calls)
 			}
@@ -159,7 +159,7 @@ func TestOARTrigger5DeniedHTTPOrWriteForbidsLanguageSwitchAndSurfacesHeldOp(t *t
 					"source_column": 2,
 				},
 			})
-			refusal, calls := requireRefusal(t, err, "COMMAND_EFFECT_NOT_ALLOWED")
+			refusal, calls := requireRefusal(t, err, policycode.CommandEffectNotAllowed)
 			if len(calls) != 0 {
 				t.Fatalf("workspace write denial must not offer tool-switch next_calls: %+v", calls)
 			}
@@ -190,7 +190,7 @@ func TestSharedEffectDenialUsesInvokedTool(t *testing.T) {
 	bp := stockBlockPlane(t)
 	for _, tool := range []string{"python", "command", "read"} {
 		ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"python", "command", "read"}))
-		r, calls := requireRefusal(t, bp.RejectObservation(ctx, tool, "implement", nil, &toolrejection.ToolReject{Code: policycode.CommandEffectNotAllowed, Data: map[string]any{"command": "python3", "reason": "denied by workspace", "execution_outcome": "one prior effect"}}), "COMMAND_EFFECT_NOT_ALLOWED")
+		r, calls := requireRefusal(t, bp.RejectObservation(ctx, tool, "implement", nil, &toolrejection.ToolReject{Code: policycode.CommandEffectNotAllowed, Data: map[string]any{"command": "python3", "reason": "denied by workspace", "execution_outcome": "one prior effect"}}), policycode.CommandEffectNotAllowed)
 		if (strings.Contains(r.Copy["what"], "bundled Python")) != (tool == "python") || len(calls) != 0 {
 			t.Fatalf("tool=%s copy=%+v calls=%+v", tool, r.Copy, calls)
 		}

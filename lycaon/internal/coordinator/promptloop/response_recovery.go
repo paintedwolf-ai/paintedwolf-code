@@ -48,7 +48,7 @@ func (l *modelTurn) recoverRejectedResponse(
 	if !blocked || reject == nil {
 		return nil, cause
 	}
-	if reject.Code() != decision.Code {
+	if reject.Code().String() != decision.Code {
 		return nil, reject
 	}
 	st.output.recovery.Replaced()

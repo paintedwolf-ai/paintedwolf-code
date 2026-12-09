@@ -200,7 +200,7 @@ func TestSubmitVerdictInvalidEchoesSchema(t *testing.T) {
 	if !strings.Contains(expected, "APPROVED|NEEDS_REVISION") || !strings.Contains(expected, "bullets") {
 		t.Fatalf("expected_call must echo the expected schema, got %q", expected)
 	}
-	if tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected || tctx.Effects.Out.Facts.PrimaryCode() != policycode.SubmitVerdictInvalid.String() {
+	if tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected || tctx.Effects.Out.Facts.PrimaryCode().String() != policycode.SubmitVerdictInvalid.String() {
 		t.Fatalf("facts = %+v", tctx.Effects.Out.Facts)
 	}
 
@@ -246,7 +246,7 @@ func TestSubmitVerdictGroundingRejectReturnsRecoverableCode(t *testing.T) {
 	if !strings.Contains(expected, `"handle":"<observed-handle>"`) {
 		t.Fatalf("expected_call = %q, want handle citation contract", expected)
 	}
-	if tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected || tctx.Effects.Out.Facts.PrimaryCode() != policycode.SubmitVerdictCitationsRequired.String() {
+	if tctx.Effects.Out.Facts.Resolution() != api.ToolResultOutcomeRejected || tctx.Effects.Out.Facts.PrimaryCode().String() != policycode.SubmitVerdictCitationsRequired.String() {
 		t.Fatalf("facts = %+v", tctx.Effects.Out.Facts)
 	}
 	after, err := mgr.Store.Runs.Get(ctx, run.ID)

@@ -80,7 +80,7 @@ func TestBeforeToolChecksWorkerScopeInAskMode(t *testing.T) {
 			_, skipped, err := svc.BeforeTool(t.Context(), sess, nil, tc.tool, tc.args)
 			if tc.reject {
 				refusal, ok := guidance.RefusalFromError(err)
-				if skipped || !ok || refusal.Code() != policycode.SessionAskModeActive.String() {
+				if skipped || !ok || refusal.Code().String() != policycode.SessionAskModeActive.String() {
 					t.Fatalf("worker call skipped = %v, error = %v, want Ask refusal", skipped, err)
 				}
 			} else if skipped || !errors.Is(err, tc.wantErr) {

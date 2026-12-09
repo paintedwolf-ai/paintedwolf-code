@@ -123,7 +123,7 @@ func TestProgramFailureKeepsActualParentAndEffectsOnProviderProjection(t *testin
 		t.Fatal("native model envelope admission ended before delivery")
 	}
 	refusal, ok := guidance.RefusalFromError(rendered)
-	if !ok || refusal.Code() != code.String() || !strings.Contains(refusal.Body, "Actual command envelope selected") || toolrejection.AsToolReject(rendered) == nil {
+	if !ok || refusal.Code() != code || !strings.Contains(refusal.Body, "Actual command envelope selected") || toolrejection.AsToolReject(rendered) == nil {
 		t.Fatalf("OAR lost actual model identity or typed owner cause: %v", rendered)
 	}
 	message := api.Message{ID: "fixture-result", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "actual-model-call", Outcome: api.ToolResultOutcomeRejected, Feedback: []api.ToolFeedback{{Code: code.String(), Details: data}}}}

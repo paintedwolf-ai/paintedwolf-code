@@ -177,7 +177,7 @@ func TestInvocationIsolationOfBindsPreOwnerAndAttemptedEffectOutcomes(t *testing
 		},
 		{
 			name: "attempted effect",
-			run:  toolInvocation{facts: guidance.ToolResultFacts{}.WithCode(policycode.SandboxTryWriteRoot.String())},
+			run:  toolInvocation{facts: guidance.ToolResultFacts{}.WithCode(policycode.SandboxTryWriteRoot)},
 			code: policycode.SandboxTryWriteRoot.String(), disposition: isolation.DispositionRetry,
 		},
 	}

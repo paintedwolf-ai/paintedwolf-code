@@ -172,7 +172,7 @@ func checkStructuredRejectBlock(t *testing.T, cfg *guidance.HintConfig, formatte
 	if !ok {
 		t.Fatalf("%s: FormatDecisionReject must return a refusal carrying its code", code)
 	}
-	if refusal.Code() != code.String() {
+	if refusal.Code().String() != code.String() {
 		t.Fatalf("%s: refusal code = %q", code, refusal.Code())
 	}
 	tr := guidance.ComposeToolResult(refusal.Body, refusal.Facts, cfg)

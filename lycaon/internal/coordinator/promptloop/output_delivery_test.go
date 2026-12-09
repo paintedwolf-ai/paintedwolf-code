@@ -46,7 +46,7 @@ func TestOutputDeliveryRefusalRetainsExecutionAndEvaluatesOnce(t *testing.T) {
 				data := map[string]any{"bytes": 2048, "cap": 1024}
 				got := loop.Tools.refuseOutputDelivery(t.Context(), sess, api.ToolCall{Name: "command"}, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "coordinator"}}, run, code, data)
 				details := got.facts.FeedbackFor(code).Details
-				if got.facts.PrimaryCode() != code || !got.facts.HasCode("PRIOR_ADVISORY") {
+				if got.facts.PrimaryCode().String() != code || !got.facts.HasCode("PRIOR_ADVISORY") {
 					t.Fatalf("settled refusal identity or prior advisory lost: %+v", got.facts)
 				}
 				if !got.invoked || got.captures.ownerRef != run.captures.ownerRef || details["execution_outcome"] != string(outcome) {
@@ -83,7 +83,7 @@ func TestOutputSpillRefusalReturnsObservationWithoutClaimingASpill(t *testing.T)
 	if got.reject == nil || got.reject.Code != policycode.ToolOutputSpillCapExceeded {
 		t.Fatalf("spill observation = %+v", got)
 	}
-	if got.content != "" || got.limit.Spilled || got.facts.PrimaryCode() != "" {
+	if got.content != "" || got.limit.Spilled || !(got.facts.PrimaryCode()).IsZero() {
 		t.Fatalf("unadmitted spill claimed delivery before occurrence evaluation: %+v", got)
 	}
 }

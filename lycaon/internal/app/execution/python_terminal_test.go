@@ -52,7 +52,7 @@ func TestDirectPythonHostStopRendersAlongsideSettledEvidence(t *testing.T) {
 		t.Fatalf("missing owner response: err=%v output=%q", err, raw)
 	}
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || refusal.Code() != "COMMAND_EFFECT_NOT_ALLOWED" || !strings.Contains(refusal.Copy["what"], "Python") || resp.Stop == nil || resp.ExecutionID == "" {
+	if !ok || refusal.Code() != policycode.CommandEffectNotAllowed || !strings.Contains(refusal.Copy["what"], "Python") || resp.Stop == nil || resp.ExecutionID == "" {
 		t.Fatalf("host stop: receipt=%+v refusal=%+v err=%v", resp, refusal, err)
 	}
 	if strings.Contains(refusal.Copy["fix"], "network") || strings.Contains(refusal.Copy["instead"], "requests") {
@@ -130,7 +130,7 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 			typed := toolrejection.AsToolReject(got.err)
 			var resp portablepython.ToolResponse
 			testutil.FailErr(t, "decode settled receipt", json.Unmarshal([]byte(got.raw), &resp))
-			if !ok || typed == nil || resp.Stop == nil || refusal.Code() != string(resp.Stop.Code) {
+			if !ok || typed == nil || resp.Stop == nil || refusal.Code().String() != string(resp.Stop.Code) {
 				t.Fatalf("settled receipt stop=%+v, refusal=%v", resp.Stop, got.err)
 			}
 			switch kind {
@@ -145,7 +145,7 @@ func TestManagedPythonHeldDeclineAndStalePublication(t *testing.T) {
 			default:
 				current, err := os.ReadFile(path)
 				testutil.FailErr(t, "read intervening edit", err)
-				if string(current) != "other edit" || refusal.Code() != "COMMAND_REVISION_CONFLICT" || !strings.Contains(refusal.Copy["what"], "shared.txt") || typed.Data["prior_completed_effects"] != 1 {
+				if string(current) != "other edit" || refusal.Code() != policycode.CommandRevisionConflict || !strings.Contains(refusal.Copy["what"], "shared.txt") || typed.Data["prior_completed_effects"] != 1 {
 					t.Fatalf("conflict facts=%+v refusal=%+v current=%q", typed.Data, refusal, current)
 				}
 			}

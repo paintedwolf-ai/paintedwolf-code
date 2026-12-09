@@ -52,7 +52,7 @@ func TestPostureRuleBehaviorMatrix(t *testing.T) {
 				if out.Allowed {
 					t.Fatal("expected deny")
 				}
-				if out.Code != tc.wantCode {
+				if out.Code.String() != tc.wantCode {
 					t.Fatalf("code = %q want %q", out.Code, tc.wantCode)
 				}
 				return

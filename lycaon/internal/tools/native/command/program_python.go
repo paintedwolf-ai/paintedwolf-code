@@ -131,7 +131,7 @@ func runManagedPython(
 ) (toolcontract.ProducerResult, error) {
 	if runner == nil {
 		writeHostRefusal(streams, cmdName, "", policycode.CommandPlatformUnavailable.String())
-		return refusedResult(policycode.CommandPlatformUnavailable.String()), toolrejection.RejectInvalidArguments(policycode.CommandPlatformUnavailable, map[string]any{
+		return refusedResult(policycode.CommandPlatformUnavailable), toolrejection.RejectInvalidArguments(policycode.CommandPlatformUnavailable, map[string]any{
 			"command": cmdName,
 			"reason":  "portable python runtime is not configured",
 		})
@@ -157,12 +157,12 @@ func runManagedPython(
 		ToolCtx:  tc,
 	}
 	if err := configure(&req); err != nil {
-		return refusedResult(policycode.CommandOperandInvalid.String()), err
+		return refusedResult(policycode.CommandOperandInvalid), err
 	}
 	resp, err := runner.ExecuteCommand(ctx, req)
 	if err != nil {
 		if reject := toolrejection.AsToolReject(err); reject != nil && reject.BeforeEffect {
-			return refusedResult(reject.Code.String()), err
+			return refusedResult(reject.Code), err
 		}
 		return toolcontract.ProducerResult{
 			Status:          1,
@@ -205,7 +205,7 @@ func runManagedPython(
 		if resp.SecretRequestPosition != "" {
 			facts["secret_request_position"] = resp.SecretRequestPosition
 		}
-		return refusedResult(resp.StopCode.String()), toolrejection.RejectInvalidArguments(resp.StopCode, facts)
+		return refusedResult(resp.StopCode), toolrejection.RejectInvalidArguments(resp.StopCode, facts)
 	}
 	return toolcontract.ProducerResult{
 		Status:              resp.ExitCode,

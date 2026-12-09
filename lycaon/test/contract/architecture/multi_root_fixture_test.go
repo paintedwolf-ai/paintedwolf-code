@@ -125,7 +125,7 @@ func toolRejectCode(err error) string {
 		return reject.Code.String()
 	}
 	if refusal, ok := guidance.RefusalFromError(err); ok {
-		return refusal.Code()
+		return refusal.Code().String()
 	}
 	return ""
 }

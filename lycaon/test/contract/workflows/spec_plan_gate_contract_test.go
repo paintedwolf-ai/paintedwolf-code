@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -66,7 +67,7 @@ func TestSpecPlanGateRejectCodesSubset(t *testing.T) {
 			if out.Allowed {
 				t.Fatal("expected deny")
 			}
-			if out.Code != tc.wantCode && out.RejectCode != tc.wantCode {
+			if out.Code.String() != tc.wantCode && out.RejectCode != tc.wantCode {
 				t.Fatalf("code = %q reject = %q want %q", out.Code, out.RejectCode, tc.wantCode)
 			}
 			if tc.wantPhase != "" && out.PhaseRequired != tc.wantPhase {
@@ -82,7 +83,7 @@ func TestSpecDelegateDenyCarriesPlanProgress(t *testing.T) {
 	progress := guidance.ComputePlanProgress(plan, guidance.PlanEvalFlags{}, guidance.DispatchSnapshot{})
 	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "plan_from_blueprint", PlanContent: plan}, PlanProgress: progress})
 	contractcheck.FailErr(t, "engine.Evaluate failed", err)
-	if out.Allowed || out.Code != "SPEC_POSTURE_DELEGATION_FORBIDDEN" {
+	if out.Allowed || out.Code != policycode.SpecPostureDelegationForbidden {
 		t.Fatalf("outcome = %+v", out)
 	}
 	if out.PhaseRequired == "" {

@@ -39,7 +39,7 @@ func TestBeforeWaitReadsSurfaceAndDurableNotes(t *testing.T) {
 			_, _, err := mgr.Coordinator.Guards.BeforeTool(context.Background(), sess, history, "wait", map[string]any{"timeout_ms": 60000})
 			refusal, rejected := guidance.RefusalFromError(err)
 			if tc.blocked {
-				if !rejected || refusal.Code() != policycode.WaitHiddenText.String() {
+				if !rejected || refusal.Code().String() != policycode.WaitHiddenText.String() {
 					t.Fatalf("expected wait visibility rejection, got %v", err)
 				}
 			} else if err != nil {

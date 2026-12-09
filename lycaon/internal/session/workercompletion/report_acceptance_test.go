@@ -38,7 +38,7 @@ func TestWorkerReportSubmissionAcceptsOnlyValidatedReports(t *testing.T) {
 				t.Fatalf("receipt=%+v error=%v reject=%+v", receipt, err, reject)
 			}
 			refusal, ok := guidance.RefusalFromError(err)
-			if !ok || refusal.Facts.Outcome != api.ToolResultOutcomeRejected || refusal.Code() != tc.code || len(refusal.Facts.Feedback) != 1 {
+			if !ok || refusal.Facts.Outcome != api.ToolResultOutcomeRejected || refusal.Code().String() != tc.code || len(refusal.Facts.Feedback) != 1 {
 				t.Fatalf("missing structured rejection: %+v", refusal)
 			}
 			if tc.max > 0 && refusal.Facts.Feedback[0].Details["max_chars"] != tc.max {

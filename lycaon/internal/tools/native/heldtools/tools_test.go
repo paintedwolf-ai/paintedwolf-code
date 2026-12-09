@@ -87,7 +87,7 @@ func TestCallResultCarriesTextResultsAndFailureCodes(t *testing.T) {
 		registry := heldcall.New(nil, nil)
 		handle := holdCall(t, registry, func(context.Context) heldcall.Settled {
 			time.Sleep(20 * time.Millisecond)
-			facts := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode("SURVEY_GLOB_INVALID")
+			facts := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode(policycode.SurveyGlobInvalid)
 			return heldcall.Settled{Content: "Rejected: SURVEY_GLOB_INVALID", Outcome: api.ToolResultOutcomeRejected, Facts: facts}
 		})
 		payload, err := run(t, &ResultTool{Registry: registry}, map[string]any{"handle": handle, "wait_ms": 2000})

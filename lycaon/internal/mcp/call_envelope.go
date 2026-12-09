@@ -60,10 +60,10 @@ func shapeMCPOutput(providerID, toolName, text string) (string, error) {
 const MCPServerCodePrefix = "MCP_SERVER_"
 
 // declaredMCPRejectCode namespaces a structured server code.
-func declaredMCPRejectCode(structured any) string {
+func declaredMCPRejectCode(structured any) policycode.Code {
 	code := normalizeMCPCode(extractDeclaredMCPCode(structured))
 	if code == "" {
-		return policycode.McpToolError.String()
+		return policycode.McpToolError
 	}
 	return MCPServerCodePrefix + code
 }

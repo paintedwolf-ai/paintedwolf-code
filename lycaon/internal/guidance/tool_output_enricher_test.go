@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -19,7 +20,7 @@ func TestEnricher_DoesNotRenderSandboxCodes(t *testing.T) {
 		Session:   &api.Session{ID: "s1"},
 		Tool:      "command",
 		Output:    `{"exit_code":1,"network_mode":"proxy_only","boundary_refusal":"subject"}`,
-		Facts:     ToolResultFacts{}.WithCode("SANDBOX_TRY_WRITE_ROOT"),
+		Facts:     ToolResultFacts{}.WithCode(policycode.SandboxTryWriteRoot),
 	}).Output
 	if strings.Contains(out, "Code: SANDBOX_TRY_WRITE_ROOT") || strings.Contains(out, ">>> Tool feedback") {
 		t.Fatalf("OAR renders SANDBOX banners; enricher must not render them:\n%s", out)

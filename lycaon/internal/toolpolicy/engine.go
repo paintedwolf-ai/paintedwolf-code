@@ -1,6 +1,7 @@
 package toolpolicy
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 
 	"context"
@@ -200,11 +201,11 @@ func (e *engine) rejectRuleOutcome(ctx context.Context, sess *api.Session, tool 
 
 // rejectCodeFor is the code this refusal raises: the explicit reject code when
 // the rule declared one, else the rule's own code.
-func rejectCodeFor(outcome rules.RuleOutcome) string {
+func rejectCodeFor(outcome rules.RuleOutcome) policycode.Code {
 	if code := strings.TrimSpace(outcome.RejectCode); code != "" {
 		return code
 	}
-	return strings.TrimSpace(outcome.Code)
+	return outcome.Code
 }
 
 func (e *engine) evaluatePreInvoke(ctx context.Context, sess *api.Session, toolName string, args map[string]any) error {

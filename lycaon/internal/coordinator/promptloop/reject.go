@@ -99,7 +99,7 @@ func (l *toolInvocations) rejectBlockedAssistantTurn(
 	return l.Nudges.appendHostNudge(ctx, sessionID, history, HostNudge{
 		DraftID:  draftSlotID,
 		Content:  reject.Body,
-		Feedback: &api.ToolFeedback{Code: reject.Code(), Details: refusalDetails(reject)},
+		Feedback: &api.ToolFeedback{Code: reject.Code().String(), Details: refusalDetails(reject)},
 	}, api.MessageKindCoordinatorGuidance, st)
 }
 
@@ -126,7 +126,7 @@ func (l *toolInvocations) retractRejectedAssistantTurn(
 	if l.Projection.Deps.AppendDraftVersion == nil {
 		return nil, fmt.Errorf("append draft version not configured")
 	}
-	if _, err := l.Projection.Deps.AppendDraftVersion(ctx, sessionID, assistantMessageID, rejectedBody, reject.Code()); err != nil {
+	if _, err := l.Projection.Deps.AppendDraftVersion(ctx, sessionID, assistantMessageID, rejectedBody, reject.Code().String()); err != nil {
 		return nil, err
 	}
 	if draftSlotID != "" && assistantMessageID == draftSlotID {

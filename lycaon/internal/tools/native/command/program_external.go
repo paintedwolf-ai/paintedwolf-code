@@ -47,12 +47,12 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	fields := externalFields(request.Argv)
 	argv := fields.Values()
 	if len(argv) == 0 {
-		return refusedResult(policycode.CommandOperandInvalid.String()), fmt.Errorf("external launch requires a program")
+		return refusedResult(policycode.CommandOperandInvalid), fmt.Errorf("external launch requires a program")
 	}
 	tctx := l.ToolContext
 	cwd := l.Cwd.Abs
 	if cwd == "" {
-		return refusedResult(policycode.CommandOperandInvalid.String()), fmt.Errorf("external launch requires a bound directory frame")
+		return refusedResult(policycode.CommandOperandInvalid), fmt.Errorf("external launch requires a bound directory frame")
 	}
 	rootID := reachedRootID(tctx, l.Cwd)
 	if l.Cwd.External {
@@ -60,13 +60,13 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	}
 	policyTargets := []agentpolicy.Target{{RootID: rootID, Path: cwd, Mutation: true}}
 	if err := tctx.CheckPolicyTargets(ctx, policyTargets); err != nil {
-		return externalLaunchFailure(err, refusedResult(policycode.PolicyContextChanged.String())), err
+		return externalLaunchFailure(err, refusedResult(policycode.PolicyContextChanged)), err
 	}
 	if err := tools.ValidateWorkerBranch(ctx, tctx); err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
 		}
-		return externalLaunchFailure(err, refusedResult(policycode.CommandOperandInvalid.String())), err
+		return externalLaunchFailure(err, refusedResult(policycode.CommandOperandInvalid)), err
 	}
 	commandLine := (lycexec.Stage{Name: argv[0], Args: argv[1:]}).CommandLine()
 	bound, err := bindCommandForegroundConfine(ctx, tctx, nil, nil, commandLine, "command", true)
@@ -74,7 +74,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
 		}
-		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied.String())), err
+		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied)), err
 	}
 	defer bound.close(context.WithoutCancel(ctx))
 	boundary := confine.BoundaryOf(bound.confinement)
@@ -89,7 +89,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 	launch := agentCommandLaunch(tctx, "command", bound.confinement, bound.lease, commandLine).WithTrustedEnvironment(l.BaseEnvironment)
 	opts, err := lycexec.AgentLaunchOptions(launch, cwd, request.Environment, tctx.Host.HostResourcePathExtra)
 	if err != nil {
-		return refusedResult(policycode.CommandOperandInvalid.String()), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "external", "reason": err.Error(), "expected": "an environment without host-reserved keys"})
+		return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "external", "reason": err.Error(), "expected": "an environment without host-reserved keys"})
 	}
 	if _, err := lycexec.LaunchLookup(argv[0], opts); confine.IsCommandNotFound(err) {
 		_, _ = fmt.Fprintf(nonNilWriter(streams.Error), "bash: %s: command not found\n", argv[0])
@@ -102,13 +102,13 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		opts.Stdin = &lycexec.StdinSpec{Reader: streams.Input}
 	}
 	if err := tctx.CheckPolicyTargets(ctx, policyTargets); err != nil {
-		return externalLaunchFailure(err, refusedResult(policycode.PolicyContextChanged.String())), err
+		return externalLaunchFailure(err, refusedResult(policycode.PolicyContextChanged)), err
 	}
 	if _, err := tctx.Effects.Secrets.PrepareLocalDelivery(ctx); err != nil {
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
 		}
-		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied.String())), err
+		return externalLaunchFailure(err, refusedResult(policycode.CommandExecDenied)), err
 	}
 	launchArgv, cleanupProcSubst, err := materializeExternalArgv(tctx.Host.SessionScratchDir, fields)
 	if err != nil {
@@ -119,7 +119,7 @@ func (l ExternalStages) Launch(ctx context.Context, request commandprogram.Opera
 		if ctx.Err() != nil {
 			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}, errors.Join(ctx.Err(), err)
 		}
-		return externalLaunchFailure(err, refusedResult(policycode.ToolOwnerFailed.String())), err
+		return externalLaunchFailure(err, refusedResult(policycode.ToolOwnerFailed)), err
 	}
 	release, err := l.window.enter(ctx, tctx, boundary)
 	if err != nil {
@@ -320,16 +320,16 @@ func nonNilWriter(w io.Writer) io.Writer {
 func externalLaunchFailure(err error, fallback toolcontract.ProducerResult) toolcontract.ProducerResult {
 	var socketErr *confine.SocketResolveError
 	if errors.As(err, &socketErr) {
-		return refusedResult(capabilityrequest.SocketResolveReject(socketErr).Code.String())
+		return refusedResult(capabilityrequest.SocketResolveReject(socketErr).Code)
 	}
 	if rejection := toolrejection.AsToolReject(err); rejection != nil {
-		return refusedResult(rejection.Code.String())
+		return refusedResult(rejection.Code)
 	}
 	return fallback
 }
 
-func refusedResult(code string) toolcontract.ProducerResult {
-	return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: strings.TrimSpace(code), EffectCertainty: toolcontract.NoEffect}
+func refusedResult(code policycode.Code) toolcontract.ProducerResult {
+	return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: code, EffectCertainty: toolcontract.NoEffect}
 }
 
 // launchClosure reports the executor's classification that an external

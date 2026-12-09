@@ -248,11 +248,11 @@ func TestBR09OffSurfaceMutatingToolCarriesOrchestrateFacts(t *testing.T) {
 				},
 			}
 			code := offSurfaceCode("write", surf)
-			if code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+			if code != policycode.CoordinatorOrchestrateWriteDenied {
 				t.Fatalf("%s: offSurfaceCode(write) = %q, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surf, code)
 			}
 			ref := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{ID: "tc-1", Name: "write"}, tctx, code, nil)
-			if ref == nil || ref.Code() != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+			if ref == nil || ref.Code() != policycode.CoordinatorOrchestrateWriteDenied {
 				t.Fatalf("%s: refusal = %+v, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surf, ref)
 			}
 			tr := toolrejection.AsToolReject(ref)

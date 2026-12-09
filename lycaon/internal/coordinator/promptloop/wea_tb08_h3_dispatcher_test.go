@@ -149,7 +149,7 @@ func TestWEATB08_H3_RetainedIdentityLookupDispatcherOutcome(t *testing.T) {
 	if run.failure.Retryable {
 		t.Fatalf("failure.Retryable = true, want false")
 	}
-	if !run.facts.HasCode(policycode.ToolOwnerFailed.String()) {
+	if !run.facts.HasCode(policycode.ToolOwnerFailed) {
 		t.Fatalf("facts.Codes = %v, want %q", run.facts.Codes, policycode.ToolOwnerFailed)
 	}
 

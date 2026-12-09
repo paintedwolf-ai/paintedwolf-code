@@ -165,7 +165,7 @@ func TestSQLStoreDraftVersionsUnknownSlotEmpty(t *testing.T) {
 func TestEditorConfigMismatchCardAnnotatesTheLandedWrite(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "sess-editorconfig"}
-	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.EditorconfigMismatch.String(), map[string]any{
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.EditorconfigMismatch, map[string]any{
 		"path":               "tests/test_image.py",
 		"editorconfig_rules": []string{"trim_trailing_whitespace", "indent_style"},
 		"editorconfig_lines": "tests/test_image.py:16,28 trim_trailing_whitespace; tests/test_image.py:16,28 indent_style",
@@ -183,7 +183,7 @@ func TestEditorConfigMismatchCardAnnotatesTheLandedWrite(t *testing.T) {
 			t.Fatalf("output missing %q:\n%s", want, out)
 		}
 	}
-	if !facts.HasCode(policycode.EditorconfigMismatch.String()) {
+	if !facts.HasCode(policycode.EditorconfigMismatch) {
 		t.Fatalf("facts = %#v, want the mismatch code", facts)
 	}
 

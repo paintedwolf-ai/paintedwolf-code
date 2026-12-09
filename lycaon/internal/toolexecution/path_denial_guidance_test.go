@@ -169,7 +169,7 @@ func assertPathDenialPreflights(
 	checkErr := func(label string, err error, wantCode string) {
 		t.Helper()
 		refusal, ok := guidance.RefusalFromError(err)
-		if !ok || refusal == nil || refusal.Code() != wantCode {
+		if !ok || refusal == nil || refusal.Code().String() != wantCode {
 			t.Fatalf("%s refusal = %v, want code %s", label, err, wantCode)
 		}
 		cause := toolrejection.AsToolReject(err)
@@ -209,7 +209,7 @@ func assertPathDenialPreflights(
 	_, redirectErr := exec.Boundary.ReviewRedirectRoot(t.Context(), toolCtx, "redirect-effect", ">", filepath.Join(target, "file.txt"), target)
 	if !wantRuleFields {
 		checkErr("ReviewRedirectRoot", redirectErr, wantWriteCode)
-	} else if refusal, ok := guidance.RefusalFromError(redirectErr); !ok || refusal.Code() != wantWriteCode {
+	} else if refusal, ok := guidance.RefusalFromError(redirectErr); !ok || refusal.Code().String() != wantWriteCode {
 		t.Fatalf("ReviewRedirectRoot refusal = %v, want %s", redirectErr, wantWriteCode)
 	}
 

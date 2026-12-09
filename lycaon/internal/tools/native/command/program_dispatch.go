@@ -148,11 +148,11 @@ func (d *ProgramDispatcher) Fork(context.Context) (commandprogram.Dispatch, func
 // Launch runs a confined external program from this frame's directory.
 func (d *ProgramDispatcher) Launch(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (result toolcontract.ProducerResult, err error) {
 	if err := request.Validate(); err != nil {
-		return refusedResult(policycode.CommandOperandInvalid.String()), err
+		return refusedResult(policycode.CommandOperandInvalid), err
 	}
 	request, err = d.bindReachedDirectory(request)
 	if err != nil {
-		return refusedResult(policycode.CommandOperandInvalid.String()), err
+		return refusedResult(policycode.CommandOperandInvalid), err
 	}
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.NoEffect}, err
@@ -206,11 +206,11 @@ var _ commandprogram.NativeGaps = (*ProgramDispatcher)(nil)
 // Invoke admits, records, dispatches and settles one child.
 func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (result toolcontract.ProducerResult, err error) {
 	if err := request.Validate(); err != nil {
-		return refusedResult(policycode.CommandOperandInvalid.String()), err
+		return refusedResult(policycode.CommandOperandInvalid), err
 	}
 	request, err = d.bindReachedDirectory(request)
 	if err != nil {
-		return refusedResult(policycode.CommandOperandInvalid.String()), err
+		return refusedResult(policycode.CommandOperandInvalid), err
 	}
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.NoEffect}, err
@@ -317,20 +317,20 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 			}
 		}
 		d.writeStatementRefusal(streams, command, reject)
-		return refusedResult(reject.Code.String()), reject
+		return refusedResult(reject.Code), reject
 	}
 	spec := d.run.commands["external"]
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
-		return refusedResult(policycode.CommandOperandInvalid.String()), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "external", "reason": "requires a program"})
+		return refusedResult(policycode.CommandOperandInvalid), toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "external", "reason": "requires a program"})
 	}
 	definition, err := d.run.externalDefinition()
 	if err != nil {
-		return refusedResult(policycode.ToolOwnerFailed.String()), err
+		return refusedResult(policycode.ToolOwnerFailed), err
 	}
 	bound, err := toolcontract.BindOperation(definition, request.Invocation, spec.Name, spec.Effects[0].Mode, d.childEffectSet(ctx, spec, spec.Effects[0].Mode, request))
 	if err != nil {
-		return refusedResult(policycode.CommandNativeFormUnsupported.String()), err
+		return refusedResult(policycode.CommandNativeFormUnsupported), err
 	}
 	cwd, display := d.paths.Cwd(), d.paths.Cwd().DisplayPath
 	line := (lycexec.Stage{Name: argv[0], Args: argv[1:]}).CommandLine()
@@ -351,7 +351,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 			d.shared.rejected = &nativeRejection{operation: bound, cause: reject}
 		}
 		d.shared.mu.Unlock()
-		result := refusedResult(policycode.CommandExternalHidden.String())
+		result := refusedResult(policycode.CommandExternalHidden)
 		return result, joinSettle(reject, d.settle(ctx, child, result, false, ""))
 	}
 	if reject := desktopCaptureRefusal(argv[0], line); reject != nil {
@@ -360,7 +360,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 			d.shared.rejected = &nativeRejection{operation: bound, cause: reject}
 		}
 		d.shared.mu.Unlock()
-		result := refusedResult(policycode.DesktopCaptureDisallowed.String())
+		result := refusedResult(policycode.DesktopCaptureDisallowed)
 		return result, joinSettle(reject, d.settle(ctx, child, result, false, ""))
 	}
 	effect := toolexecution.NativeEffect{
@@ -407,10 +407,10 @@ func (d *ProgramDispatcher) refuseUnimplemented(ctx context.Context, spec toolco
 	cause := toolrejection.RejectInvalidArguments(policycode.CommandNativeFormUnsupported, map[string]any{"command": spec.Name, "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte, "source_line": request.Invocation.Span.Line, "source_column": request.Invocation.Span.Column})
 	child, err := d.prepare(ctx, spec, request, nil)
 	if err != nil {
-		return refusedResult(policycode.CommandNativeFormUnsupported.String()), joinSettle(cause, err)
+		return refusedResult(policycode.CommandNativeFormUnsupported), joinSettle(cause, err)
 	}
 	defer child.release()
-	result := refusedResult(policycode.CommandNativeFormUnsupported.String())
+	result := refusedResult(policycode.CommandNativeFormUnsupported)
 	settleErr := d.settle(ctx, child, result, false, "")
 	d.shared.mu.Lock()
 	if d.shared.rejected == nil {
@@ -446,7 +446,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	if prepared.Command != "" {
 		resolved, ok := d.run.catalogCommand(prepared.Command)
 		if !ok {
-			return refusedResult(policycode.CommandNativeFormUnsupported.String()), fmt.Errorf("native command %s is not catalogued", prepared.Command)
+			return refusedResult(policycode.CommandNativeFormUnsupported), fmt.Errorf("native command %s is not catalogued", prepared.Command)
 		}
 		spec = resolved
 	}
@@ -473,14 +473,14 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		var err error
 		operationDef, err = catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
 		if err != nil {
-			return refusedResult(policycode.CommandPlatformUnavailable.String()), err
+			return refusedResult(policycode.CommandPlatformUnavailable), err
 		}
 	} else {
 		return d.invokeHosted(ctx, spec, prepared, request, streams)
 	}
 	bound, err := toolcontract.BindOperation(operationDef, request.Invocation, spec.Name, mode, d.childEffectSet(ctx, spec, mode, request))
 	if err != nil {
-		return refusedResult(policycode.CommandNativeFormUnsupported.String()), err
+		return refusedResult(policycode.CommandNativeFormUnsupported), err
 	}
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
@@ -630,7 +630,7 @@ func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.Co
 	rejection := argvRejection(spec, cause)
 	reject := toolrejection.AsToolReject(rejection)
 	d.writeStatementRefusal(streams, spec.Name, rejection)
-	result := refusedResult(reject.Code.String())
+	result := refusedResult(reject.Code)
 	child, err := d.prepare(ctx, spec, request, nil)
 	if err != nil {
 		return result, joinSettle(rejection, err)
@@ -678,9 +678,9 @@ func (d *ProgramDispatcher) prepareChildFailure(streams commandprogram.Streams, 
 		reject.Data["source_start_byte"], reject.Data["source_end_byte"] = span.StartByte, span.EndByte
 		reject.Data["source_line"], reject.Data["source_column"] = span.Line, span.Column
 		d.writeStatementRefusal(streams, command, cause)
-		return refusedResult(reject.Code.String()), cause
+		return refusedResult(reject.Code), cause
 	}
-	return refusedResult(policycode.CommandOperandInvalid.String()), cause
+	return refusedResult(policycode.CommandOperandInvalid), cause
 }
 
 // prepare records a child of a catalog command that has no registered tool.

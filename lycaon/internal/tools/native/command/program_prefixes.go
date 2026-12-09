@@ -61,7 +61,7 @@ func timeoutBuiltin(spec toolcontract.CommandSpecification, nested commandprogra
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 		if err != nil {
-			return refusedResult(policycode.CommandOperandInvalid.String()), argvRejection(spec, err)
+			return refusedResult(policycode.CommandOperandInvalid), argvRejection(spec, err)
 		}
 		plan := commandprogram.TimeoutPlan{Signal: commandprogram.Signal{Name: "TERM", Number: 15}, PreserveStatus: len(bound.Options("--preserve-status")) > 0}
 		if option, ok := bound.Last("-s"); ok {

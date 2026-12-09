@@ -46,7 +46,7 @@ func (r *Refusal) Unwrap() error {
 // NewRefusal initializes rejected facts.
 func NewRefusal(code policycode.Code, body string) *Refusal {
 	body = strings.TrimSpace(body)
-	code = strings.TrimSpace(code.String())
+	code = code
 	if body == "" {
 		body = code.String()
 	}
@@ -54,17 +54,17 @@ func NewRefusal(code policycode.Code, body string) *Refusal {
 		Body: body,
 		Facts: ToolResultFacts{
 			Outcome: api.ToolResultOutcomeRejected,
-			Codes:   nonEmptyCodes(code.String()),
+			Codes:   nonEmptyCodes(code),
 		},
 	}
 }
 
 // WithDetails binds typed producer facts to this refusal's primary code.
 func (r *Refusal) WithDetails(details map[string]any, subject *api.FeedbackSubject) *Refusal {
-	if r == nil || r.Code() == "" {
+	if r == nil || (r.Code()).IsZero() {
 		return r
 	}
-	item := api.ToolFeedback{Code: r.Code(), Details: cloneDetails(details), Subject: cloneFeedbackSubject(subject)}
+	item := api.ToolFeedback{Code: r.Code().String(), Details: cloneDetails(details), Subject: cloneFeedbackSubject(subject)}
 	if len(r.Facts.Feedback) == 0 {
 		r.Facts.Feedback = []api.ToolFeedback{item}
 		return r
@@ -81,9 +81,9 @@ func (r *Refusal) Error() string {
 }
 
 // Code is the code this refusal raised, or empty when the refusal carried none.
-func (r *Refusal) Code() string {
+func (r *Refusal) Code() policycode.Code {
 	if r == nil {
-		return ""
+		return policycode.Code{}
 	}
 	return r.Facts.PrimaryCode()
 }
@@ -97,11 +97,11 @@ func RefusalFromError(err error) (*Refusal, bool) {
 	return nil, false
 }
 
-func nonEmptyCodes(code string) []string {
-	if code == "" {
+func nonEmptyCodes(code policycode.Code) []string {
+	if (code).IsZero() {
 		return nil
 	}
-	return []string{code}
+	return []string{code.String()}
 }
 
 // WithPolicyCopy preserves the evaluated recovery, including an empty copy.

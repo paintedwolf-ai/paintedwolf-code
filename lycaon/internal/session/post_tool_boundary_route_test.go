@@ -63,7 +63,7 @@ func TestRefusedWriteGuidanceNamesTheGrant(t *testing.T) {
 		if !tc.fires {
 			continue
 		}
-		if !strings.Contains(out, agents) || !facts.HasCode(policycode.SandboxTryWriteRoot.String()) {
+		if !strings.Contains(out, agents) || !facts.HasCode(policycode.SandboxTryWriteRoot) {
 			t.Fatalf("%s: guidance did not name the grant, or state its code:\n%s\n%#v", tc.name, out, facts)
 		}
 	}
@@ -90,7 +90,7 @@ func TestUnsandboxedRefusalRoutesToHostExecution(t *testing.T) {
 			t.Fatalf("guidance lacks %q:\n%s", want, out)
 		}
 	}
-	if !facts.HasCode(policycode.SandboxTryHostExecution.String()) {
+	if !facts.HasCode(policycode.SandboxTryHostExecution) {
 		t.Fatalf("OAR must state the code on facts: %#v", facts)
 	}
 }
@@ -124,7 +124,7 @@ func TestWorktreeBehindIndexRoutesToNativeTools(t *testing.T) {
 	if !strings.Contains(out, "Code: "+policycode.SandboxWorktreeBehindIndex.String()) || !strings.Contains(out, "docs/AGENTS.md") {
 		t.Fatalf("worktree divergence carried no route:\n%s", out)
 	}
-	if !facts.HasCode(policycode.SandboxWorktreeBehindIndex.String()) {
+	if !facts.HasCode(policycode.SandboxWorktreeBehindIndex) {
 		t.Fatalf("OAR must state the code on facts: %#v", facts)
 	}
 	if snapshot.Active() {

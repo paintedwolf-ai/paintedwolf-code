@@ -46,7 +46,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		if reject := toolrejection.AsToolReject(err); reject != nil {
 			gotCode = reject.Code.String()
 		} else if refusal, ok := guidance.RefusalFromError(err); ok {
-			gotCode = refusal.Code()
+			gotCode = refusal.Code().String()
 		} else {
 			var direct *toolrejection.ToolReject
 			if errors.As(err, &direct) && direct != nil {

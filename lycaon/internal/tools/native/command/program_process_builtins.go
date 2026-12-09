@@ -22,7 +22,7 @@ func psBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) comman
 	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		bound, err := (commandprogram.CatalogBinder{}).Bind(spec, request.Argv)
 		if err != nil {
-			return refusedResult(policycode.CommandOperandInvalid.String()), argvRejection(spec, err)
+			return refusedResult(policycode.CommandOperandInvalid), argvRejection(spec, err)
 		}
 		statuses, err := jobs.List(ctx)
 		if err != nil {
@@ -357,7 +357,7 @@ func pkillOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) N
 			}
 			_, name, err := jobSignal(signal)
 			if err != nil {
-				return refusedResult(policycode.CommandOperandInvalid.String()), err
+				return refusedResult(policycode.CommandOperandInvalid), err
 			}
 			// Jobs first: stopping one ends its descendants, which then need no
 			// signal of their own.

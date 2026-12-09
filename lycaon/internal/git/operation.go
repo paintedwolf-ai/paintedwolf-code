@@ -72,8 +72,8 @@ type OperationError struct {
 	Paths  []string
 }
 
-func (e *OperationError) Error() string { return "Git operation precondition: " + e.Reason }
-func (e *OperationError) Code() string  { return policycode.GitOperationPrecondition.String() }
+func (e *OperationError) Error() string         { return "Git operation precondition: " + e.Reason }
+func (e *OperationError) Code() policycode.Code { return policycode.GitOperationPrecondition }
 
 func operationRefusal(reason string, paths ...string) error {
 	return &OperationError{Reason: reason, Paths: paths}

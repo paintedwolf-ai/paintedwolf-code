@@ -3,6 +3,7 @@ package guidance
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -17,23 +18,23 @@ func newEnrichAccumulator(body string, raised ToolResultFacts) *enrichAccumulato
 }
 
 // raise records a banner. Empty msg falls back to the code.
-func (a *enrichAccumulator) raise(code, msg string) bool {
-	code = strings.TrimSpace(code)
-	if code == "" {
+func (a *enrichAccumulator) raise(code policycode.Code, msg string) bool {
+	code = code
+	if (code).IsZero() {
 		return false
 	}
 	if a.facts.HasCode(code) {
 		return false
 	}
 	if strings.TrimSpace(msg) == "" {
-		msg = code
+		msg = code.String()
 	}
-	a.body = AppendOutputBanner(a.body, code, msg)
+	a.body = AppendOutputBanner(a.body, code.String(), msg)
 	a.facts = a.facts.WithCode(code)
 	return true
 }
 
-func (a *enrichAccumulator) raiseRejection(code, msg string) bool {
+func (a *enrichAccumulator) raiseRejection(code policycode.Code, msg string) bool {
 	if !a.raise(code, msg) {
 		return false
 	}

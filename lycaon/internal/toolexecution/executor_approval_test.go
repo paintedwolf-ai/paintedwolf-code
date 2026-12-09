@@ -386,7 +386,7 @@ func TestExecutorRejectReturnsApprovalDenied(t *testing.T) {
 		t.Fatal("expected error after reject")
 	}
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || refusal.Facts.Outcome != api.ToolResultOutcomeRejected || refusal.Code() != approvaloutcome.CodeApprovalDenied {
+	if !ok || refusal.Facts.Outcome != api.ToolResultOutcomeRejected || refusal.Code().String() != approvaloutcome.CodeApprovalDenied {
 		t.Fatalf("approval refusal lost its structured outcome: %v", err)
 	}
 	reject := toolrejection.AsToolReject(err)

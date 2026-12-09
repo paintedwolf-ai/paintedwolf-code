@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -36,7 +37,7 @@ type specRejectScenario struct {
 type specCompletionScenario struct {
 	name     string
 	input    guidance.EnrichInput
-	wantCode string
+	wantCode policycode.Code
 }
 
 func loadBundledHintConfig(t *testing.T) *guidance.HintConfig {
@@ -123,7 +124,7 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 			}
 			code := out.RejectCode
 			if code == "" {
-				code = out.Code
+				code = out.Code.String()
 			}
 			if code != sc.wantCode {
 				t.Fatalf("code = %q want %q", code, sc.wantCode)
@@ -165,7 +166,7 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 				Tool:   "find",
 				Output: `{"view":"digest","selected":0,"total":900,"truncated":true,"distribution":[{"kind":"ext","key":".go","count":500}]}`,
 			},
-			wantCode: "FIND_OVERFLOW_NARROW",
+			wantCode: policycode.FindOverflowNarrow,
 		},
 		{
 			name: "spec progress banner",
@@ -181,7 +182,7 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 					ChecklistHash:     "hash-progress-1",
 				},
 			},
-			wantCode: "SPEC_POSTURE_PROGRESS",
+			wantCode: policycode.SpecPostureProgress,
 		},
 		{
 			name: "board empty skip verify",
@@ -189,7 +190,7 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 				SessionID: "s1", Session: &api.Session{ID: "s1"},
 				Tool: "pack_board", Output: `{"board_chars":0}`,
 			},
-			wantCode: "BOARD_EMPTY_SKIP_TO_VERIFY",
+			wantCode: policycode.BoardEmptySkipToVerify,
 		},
 	}
 	for _, sc := range scenarios {
@@ -199,7 +200,7 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 			if !got.Facts.HasCode(sc.wantCode) {
 				t.Fatalf("raised codes do not include %q: %+v", sc.wantCode, got.Facts)
 			}
-			if parsed := contractcheck.HostRejectCode(got.Output); parsed != sc.wantCode {
+			if parsed := contractcheck.HostRejectCode(got.Output); parsed != sc.wantCode.String() {
 				t.Fatalf("emitted code = %q want %q:\n%s", parsed, sc.wantCode, got.Output)
 			}
 		})

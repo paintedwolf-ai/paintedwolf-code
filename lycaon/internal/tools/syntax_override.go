@@ -30,7 +30,7 @@ func ReportSyntaxOverride(ctx context.Context, tc ToolContext, paths ...string) 
 	if reason == "" || tc.Effects.Out == nil || len(paths) == 0 {
 		return
 	}
-	tc.Effects.Out.Facts = tc.Effects.Out.Facts.WithFeedback(policycode.SyntaxCheckOverridden.String(), map[string]any{
+	tc.Effects.Out.Facts = tc.Effects.Out.Facts.WithFeedback(policycode.SyntaxCheckOverridden, map[string]any{
 		"path": paths[0], "paths": paths, "syntax_override_reason": reason,
 	}, &api.FeedbackSubject{Kind: "path", ID: paths[0]})
 }

@@ -81,13 +81,13 @@ func verifySharedCellHooks(t *testing.T, h *hookProducerHarness, cell roleCell) 
 		Code: policycode.ToolCommandOperation, Data: map[string]any{"need": "read"},
 	})
 	ref, ok := guidance.RefusalFromError(rejErr)
-	if !ok || ref.Code() != "TOOL_COMMAND_OPERATION" {
+	if !ok || ref.Code() != policycode.ToolCommandOperation {
 		t.Fatalf("tool.rejected positive witness = %v", rejErr)
 	}
 	if esc := h.policy.EscalateRepeatedCode(ctx, cell.sess.ID, "command", ref, 1); esc != nil {
 		t.Fatalf("tool.rejected negative witness escalated at total=1: %v", esc)
 	}
-	if esc := h.policy.EscalateRepeatedCode(ctx, cell.sess.ID, "command", ref, 3); esc == nil || esc.Code() != "DOOM_LOOP_CODE_REPEAT" {
+	if esc := h.policy.EscalateRepeatedCode(ctx, cell.sess.ID, "command", ref, 3); esc == nil || esc.Code() != policycode.DoomLoopCodeRepeat {
 		t.Fatalf("tool.rejected escalation at total=3 = %v, want DOOM_LOOP_CODE_REPEAT", esc)
 	}
 
@@ -97,7 +97,7 @@ func verifySharedCellHooks(t *testing.T, h *hookProducerHarness, cell roleCell) 
 	})
 	contractcheck.FailErr(t, "session.pre_invoke", askErr)
 	wantAskBlock := cell.mode == api.SessionModeAsk
-	if askBlocked != wantAskBlock || (wantAskBlock && askRef.Code() != "SESSION_ASK_MODE_ACTIVE") {
+	if askBlocked != wantAskBlock || (wantAskBlock && askRef.Code() != policycode.SessionAskModeActive) {
 		t.Fatalf("session.pre_invoke blocked=%v ref=%v, want %v", askBlocked, askRef, wantAskBlock)
 	}
 	if _, negBlocked, negErr := h.policy.Block(ctx, oar.AnchorSessionPreInvoke, cell.sess, "task", nil, func(g *oar.GuardContext) error {
@@ -120,7 +120,7 @@ func verifyContentAndPostToolHooks(t *testing.T, ctx context.Context, h *hookPro
 	} {
 		cRef, cBlocked, cErr := h.policy.ContentBlock(ctx, cell.sess, oar.AnchorContentOutput, obs, "", nil)
 		contractcheck.FailErr(t, "content.output "+wantCode, cErr)
-		if !cBlocked || cRef == nil || cRef.Code() != wantCode {
+		if !cBlocked || cRef == nil || cRef.Code().String() != wantCode {
 			t.Fatalf("content.output %s = (%v, %v)", wantCode, cBlocked, cRef)
 		}
 	}
@@ -139,7 +139,7 @@ func verifyContentAndPostToolHooks(t *testing.T, ctx context.Context, h *hookPro
 			}}},
 		},
 	})
-	if !postFacts.HasCode("SANDBOX_TRY_WRITE_ROOT") || postOut == "ok" {
+	if !postFacts.HasCode(policycode.SandboxTryWriteRoot) || postOut == "ok" {
 		t.Fatalf("tool.post_invoke positive witness facts=%+v out=%q", postFacts, postOut)
 	}
 	cleanOut, cleanFacts := h.policy.AfterTool(ctx, cell.sess, "command", map[string]any{"command": "ls"}, "ok", 1, guidance.ToolResultFacts{
@@ -157,7 +157,7 @@ func verifyWorkerReportHooks(t *testing.T, h *hookProducerHarness, cell roleCell
 		g.Rejection.RejectObservation = "worker_report_required"
 		return nil
 	})
-	if !reqBlocked || reqRef == nil || reqRef.Code() != "WORKER_REPORT_REQUIRED" {
+	if !reqBlocked || reqRef == nil || reqRef.Code() != policycode.WorkerReportRequired {
 		t.Fatalf("worker.report_check FinishBlock positive = (%v, %v)", reqBlocked, reqRef)
 	}
 	if negRef, negBlk := h.policy.FinishBlock(ctx, cell.sess, nil); negBlk {
@@ -199,7 +199,7 @@ func verifyCoordinatorOnlyHooks(t *testing.T, h *hookProducerHarness, cell roleC
 	})
 	contractcheck.FailErr(t, "coordinator.pre_invoke", preErr)
 	wantProg := cell.posture != api.SessionPostureSpec
-	if preBlk != wantProg || (wantProg && preRef.Code() != "PROGRESS_MISSING") {
+	if preBlk != wantProg || (wantProg && preRef.Code() != policycode.ProgressMissing) {
 		t.Fatalf("coordinator.pre_invoke posture=%s blk=%v ref=%v", cell.posture, preBlk, preRef)
 	}
 	if _, hasProgBlk, err := h.policy.Block(ctx, oar.AnchorCoordinatorPreInvoke, cell.sess, "task", nil, func(g *oar.GuardContext) error {
@@ -217,7 +217,7 @@ func verifyCoordinatorOnlyHooks(t *testing.T, h *hookProducerHarness, cell roleC
 		g.Progress.VerifierPass = false
 		return nil
 	})
-	if !clBlk || clRef == nil || clRef.Code() != "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT" {
+	if !clBlk || clRef == nil || clRef.Code() != policycode.SourceEvidenceUnmetBeforeCloseout {
 		t.Fatalf("coordinator.closeout_check positive witness = (%v, %v)", clBlk, clRef)
 	}
 	if negClRef, negClBlk := h.policy.FinishBlock(ctx, cell.sess, func(g *oar.GuardContext) error {
@@ -269,17 +269,17 @@ func verifyCredentialAssignmentHook(t *testing.T, h *hookProducerHarness) {
 	credSess := &api.Session{ID: "cred-session", ProjectID: "proj-cred", Posture: api.SessionPostureBuild, Mode: api.SessionModeAgent}
 	strongSecret := "alpha_bravo_charlie_delta_987654"
 	_, strongFacts := h.policy.AfterTool(t.Context(), credSess, "write", map[string]any{"content": "API_TOKEN=" + strongSecret + "\n"}, "written", 1, guidance.ToolResultFacts{})
-	if !strongFacts.HasCode("CREDENTIAL_LITERAL") {
+	if !strongFacts.HasCode(policycode.CredentialLiteral) {
 		t.Fatalf("credential.assignment strong literal = %+v", strongFacts)
 	}
 	_, weakFacts := h.policy.AfterTool(t.Context(), credSess, "write", map[string]any{"content": "MYSQL_PASSWORD=password\n"}, "written", 1, guidance.ToolResultFacts{})
-	if !weakFacts.HasCode("WEAK_CREDENTIAL_LITERAL") {
+	if !weakFacts.HasCode(policycode.WeakCredentialLiteral) {
 		t.Fatalf("credential.assignment weak literal = %+v", weakFacts)
 	}
 	harvestedVal := "foxtrot_golf_hotel_india_123456"
 	h.harvest.Harvest(secretharvest.ContainerRead{RootSessionID: credSess.ID, Container: ".env", Content: []byte("SERVICE_SECRET=" + harvestedVal + "\n")})
 	_, harvFacts := h.policy.AfterTool(t.Context(), credSess, "write", map[string]any{"content": "SERVICE_SECRET=" + harvestedVal + "\n"}, "written", 1, guidance.ToolResultFacts{})
-	if harvFacts.HasCode("CREDENTIAL_LITERAL") || harvFacts.HasCode("WEAK_CREDENTIAL_LITERAL") {
+	if harvFacts.HasCode(policycode.CredentialLiteral) || harvFacts.HasCode(policycode.WeakCredentialLiteral) {
 		t.Fatalf("harvested credential triggered warning: %+v", harvFacts)
 	}
 }

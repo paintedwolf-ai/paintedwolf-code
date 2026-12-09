@@ -26,11 +26,11 @@ type ProgramSurface struct {
 	table     *frozenProgramTable
 }
 
-func (s ProgramSurface) effectNotAllowedCode() string {
+func (s ProgramSurface) effectNotAllowedCode() policycode.Code {
 	if s.profile == toolcontract.CoordinatorProfileID && surface.ExecutionModeFamily(s.surfaceID) == surface.ExecutionModeFamilyOrchestrate {
-		return policycode.CoordinatorOrchestrateWriteDenied.String()
+		return policycode.CoordinatorOrchestrateWriteDenied
 	}
-	return policycode.CommandEffectNotAllowed.String()
+	return policycode.CommandEffectNotAllowed
 }
 
 // Effects returns the command effects admitted on this program surface.

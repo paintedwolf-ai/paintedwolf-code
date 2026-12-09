@@ -32,7 +32,7 @@ func TestTerminalObservationsCarryBrokerDenials(t *testing.T) {
 			if report.BoundaryRefusal != string(confine.AttributionSubject) {
 				t.Fatalf("boundary refusal = %q", report.BoundaryRefusal)
 			}
-			if !out.Facts.HasCode(policycode.SandboxBoundaryRefused.String()) {
+			if !out.Facts.HasCode(policycode.SandboxBoundaryRefused) {
 				t.Fatalf("codes = %v", out.Facts.Codes)
 			}
 			if out.Facts.Confine.Port != 8765 || out.Facts.Confine.Destination != "blocked.test:8765" {
@@ -106,7 +106,7 @@ func TestTerminalObservationStatesRemotePackageDestinationRecovery(t *testing.T)
 	if got.BoundaryRefusal != string(confine.AttributionSubject) {
 		t.Fatalf("boundary refusal = %q", got.BoundaryRefusal)
 	}
-	if out.Facts.PrimaryCode() != policycode.RemotePackageExecutionDestinationDenied.String() {
+	if out.Facts.PrimaryCode().String() != policycode.RemotePackageExecutionDestinationDenied.String() {
 		t.Fatalf("codes = %v", out.Facts.Codes)
 	}
 	if out.Facts.Confine.Destination != "gitea.example.com" {

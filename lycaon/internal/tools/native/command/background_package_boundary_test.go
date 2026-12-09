@@ -37,7 +37,7 @@ func TestBackgroundOutputPreservesRemotePackageBoundaryAndRecovery(t *testing.T)
 	if payload.BoundaryRefusal != string(confine.AttributionSubject) {
 		t.Fatalf("boundary refusal = %q", payload.BoundaryRefusal)
 	}
-	if outFacts.Facts.PrimaryCode() != policycode.RemotePackageExecutionDestinationDenied.String() {
+	if outFacts.Facts.PrimaryCode().String() != policycode.RemotePackageExecutionDestinationDenied.String() {
 		t.Fatalf("codes = %v", outFacts.Facts.Codes)
 	}
 	if outFacts.Facts.Confine.Destination != "gitea.example.com" {

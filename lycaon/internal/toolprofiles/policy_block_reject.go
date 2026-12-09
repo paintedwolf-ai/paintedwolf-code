@@ -1,8 +1,6 @@
 package toolprofiles
 
 import (
-	"strings"
-
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -15,7 +13,7 @@ func PolicyBlockReject(decision *platform.PolicyDecision, tool, profileID string
 	code := policycode.Code{}
 	var data map[string]any
 	if decision != nil {
-		code = strings.TrimSpace(decision.RejectCode.String())
+		code = decision.RejectCode
 		data = decision.RejectData
 	}
 	if (code).IsZero() {

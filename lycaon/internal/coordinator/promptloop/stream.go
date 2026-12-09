@@ -510,7 +510,7 @@ func (l *modelTurn) checkModelOutput(ctx context.Context, sess *api.Session, st 
 		if st != nil && st.portableRecovery() != nil {
 			return true, st.portableRecovery().failure
 		}
-		if st == nil || len(response.TextAction.Tools) == 0 || reject == nil || reject.Code() != policycode.ToolActionInText.String() {
+		if st == nil || len(response.TextAction.Tools) == 0 || reject == nil || reject.Code() != policycode.ToolActionInText {
 			return true, reject
 		}
 		st.output.rejection = reject

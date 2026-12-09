@@ -22,7 +22,7 @@ func TestArgumentRecoveryDoesNotChangeTheRequestedOperation(t *testing.T) {
 	} {
 		err := bp.RejectObservation(ctx, "edit", "implement", nil, rejected)
 		refusal, ok := guidance.RefusalFromError(err)
-		if !ok || refusal.Code() != rejected.Code.String() {
+		if !ok || refusal.Code().String() != rejected.Code.String() {
 			t.Fatalf("expected %s, got %v", rejected.Code, err)
 		}
 		if rejected.Code == policycode.ToolArgsInvalid {

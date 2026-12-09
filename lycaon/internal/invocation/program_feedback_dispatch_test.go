@@ -126,7 +126,7 @@ func TestProgramPolicyBlockSettlesBeforeRenderingEarlierEffects(t *testing.T) {
 	executor.Rejections.SetBlockPlane(&toolfeedback.BlockPlane{Pipeline: oar.NewGuardPipeline(oar.NewRuleSet(nil), nil, nil), Renderer: oar.NewRenderer(nil, nil)})
 	rendered := executor.Rejections.RenderProgramFailure(t.Context(), frame, tc, prepared)
 	refusal, ok := guidance.RefusalFromError(rendered)
-	if !ok || refusal.Code() != code || !strings.Contains(refusal.Body, "Frozen actual policy occurrence") || refusal.Facts.Feedback[0].Details["program_completed_effects"] != 1 || refusal.Facts.Feedback[0].Details["program_replay_available"] != false {
+	if !ok || refusal.Code().String() != code || !strings.Contains(refusal.Body, "Frozen actual policy occurrence") || refusal.Facts.Feedback[0].Details["program_completed_effects"] != 1 || refusal.Facts.Feedback[0].Details["program_replay_available"] != false {
 		t.Fatalf("settled policy lost frozen copy or earlier effects: %v", rendered)
 	}
 	baseline := memory.Reservations()
@@ -182,7 +182,7 @@ func TestProgramNativeDispatchRealEntryFixtures(t *testing.T) {
 		t.Cleanup(prepared.Close)
 		rendered := executor.Rejections.RenderProgramFailure(t.Context(), frame, tc, prepared)
 		refusal, ok := guidance.RefusalFromError(rendered)
-		if !ok || refusal.Code() != wantCode {
+		if !ok || refusal.Code().String() != wantCode {
 			t.Fatalf("expected rendered refusal %s, got %v (err=%v)", wantCode, refusal, rendered)
 		}
 		msg := api.Message{ID: "m1", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "actual-model-call", Outcome: api.ToolResultOutcomeRejected, Feedback: []api.ToolFeedback{{Code: wantCode, Details: prepared.Rejection.Data}}}}

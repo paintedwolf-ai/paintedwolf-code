@@ -115,7 +115,7 @@ func batchClosedRefusal(t *testing.T, h *wiring.Harness, ctx context.Context, se
 	_, _, err := h.Sessions.Manager.Coordinator.Guards.BeforeTool(ctx, sess, nil, "pack_board", map[string]any{})
 	var refusal *guidance.Refusal
 	if errors.As(err, &refusal) {
-		return refusal.Code()
+		return refusal.Code().String()
 	}
 	return ""
 }

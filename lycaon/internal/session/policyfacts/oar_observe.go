@@ -262,18 +262,18 @@ func ObserveSourceParsingFeedback(gc *oar.GuardContext, raised guidance.ToolResu
 	if gc == nil {
 		return
 	}
-	if raised.HasCode(policycode.SourceAnalysisUnavailable.String()) {
+	if raised.HasCode(policycode.SourceAnalysisUnavailable) {
 		gc.Source.SourceAnalysisUnavailable = true
-		gc.PutRejectData(policycode.SourceAnalysisUnavailable.String(), raised.FeedbackFor(policycode.SourceAnalysisUnavailable.String()).Details)
+		gc.PutRejectData(policycode.SourceAnalysisUnavailable.String(), raised.FeedbackFor(policycode.SourceAnalysisUnavailable).Details)
 	}
-	if raised.HasCode(policycode.SyntaxCheckOverridden.String()) {
+	if raised.HasCode(policycode.SyntaxCheckOverridden) {
 		gc.Source.SyntaxCheckOverridden = true
 		gc.PutRejectData(policycode.SyntaxCheckOverridden.String(), syntaxOverrideDetails(raised))
 	}
 }
 
 func syntaxOverrideDetails(raised guidance.ToolResultFacts) map[string]any {
-	details := maps.Clone(raised.FeedbackFor(policycode.SyntaxCheckOverridden.String()).Details)
+	details := maps.Clone(raised.FeedbackFor(policycode.SyntaxCheckOverridden).Details)
 	if details == nil {
 		details = map[string]any{}
 	}
@@ -351,50 +351,50 @@ func (m *Service) ObserveMintedCredential(ctx context.Context, sess *api.Session
 // ObserveEditorConfigMismatch publishes a tool-stated mismatch and its details
 // to post-tool policy.
 func ObserveEditorConfigMismatch(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(policycode.EditorconfigMismatch.String()) {
+	if gc == nil || !raised.HasCode(policycode.EditorconfigMismatch) {
 		return
 	}
 	gc.Source.EditorConfigMismatch = true
-	gc.PutRejectData(policycode.EditorconfigMismatch.String(), raised.FeedbackFor(policycode.EditorconfigMismatch.String()).Details)
+	gc.PutRejectData(policycode.EditorconfigMismatch.String(), raised.FeedbackFor(policycode.EditorconfigMismatch).Details)
 }
 
 // ObserveGitNoRepositoryOnWriteLeg publishes a program's write-leg Git miss and
 // whether the profile holds its answer to post-tool policy.
 func ObserveGitNoRepositoryOnWriteLeg(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(policycode.GitNoRepositoryOnWriteLeg.String()) {
+	if gc == nil || !raised.HasCode(policycode.GitNoRepositoryOnWriteLeg) {
 		return
 	}
 	gc.Source.GitNoRepositoryOnWriteLeg = true
-	gc.PutRejectData(policycode.GitNoRepositoryOnWriteLeg.String(), raised.FeedbackFor(policycode.GitNoRepositoryOnWriteLeg.String()).Details)
+	gc.PutRejectData(policycode.GitNoRepositoryOnWriteLeg.String(), raised.FeedbackFor(policycode.GitNoRepositoryOnWriteLeg).Details)
 }
 
 // ObserveGrepStoppedFiles publishes a program's stopped grep inputs to
 // post-tool policy.
 func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(policycode.GrepStoppedFiles.String()) {
+	if gc == nil || !raised.HasCode(policycode.GrepStoppedFiles) {
 		return
 	}
-	gc.PutRejectData(policycode.GrepStoppedFiles.String(), raised.FeedbackFor(policycode.GrepStoppedFiles.String()).Details)
+	gc.PutRejectData(policycode.GrepStoppedFiles.String(), raised.FeedbackFor(policycode.GrepStoppedFiles).Details)
 }
 
 // ObserveHTTPRequestWebPage publishes a web page http_request delivered and
 // its details to post-tool policy.
 func ObserveHTTPRequestWebPage(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(policycode.HttpRequestWebPage.String()) {
+	if gc == nil || !raised.HasCode(policycode.HttpRequestWebPage) {
 		return
 	}
 	gc.Invocation.HTTPRequestWebPage = true
-	gc.PutRejectData(policycode.HttpRequestWebPage.String(), raised.FeedbackFor(policycode.HttpRequestWebPage.String()).Details)
+	gc.PutRejectData(policycode.HttpRequestWebPage.String(), raised.FeedbackFor(policycode.HttpRequestWebPage).Details)
 }
 
 // ObserveHTTPRequestLoopbackOtherSession publishes loopback listener attribution
 // when http_request reaches a port held by another session or a competing listener.
 func ObserveHTTPRequestLoopbackOtherSession(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(policycode.HttpRequestLoopbackOtherSession.String()) {
+	if gc == nil || !raised.HasCode(policycode.HttpRequestLoopbackOtherSession) {
 		return
 	}
 	gc.Invocation.HTTPRequestLoopbackOtherSession = true
-	gc.PutRejectData(policycode.HttpRequestLoopbackOtherSession.String(), raised.FeedbackFor(policycode.HttpRequestLoopbackOtherSession.String()).Details)
+	gc.PutRejectData(policycode.HttpRequestLoopbackOtherSession.String(), raised.FeedbackFor(policycode.HttpRequestLoopbackOtherSession).Details)
 }
 
 // DeferredUnactivatedCount is how many of surfaceID's deferred tools this

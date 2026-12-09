@@ -43,11 +43,11 @@ func ToolErrorCode(err error) string {
 	}
 	var unsafeCfg *gitexec.UnsafeRepoConfigError
 	if errors.As(err, &unsafeCfg) {
-		return unsafeCfg.Code()
+		return unsafeCfg.Code().String()
 	}
 	var signing *gitexec.SigningUnsupportedError
 	if errors.As(err, &signing) {
-		return signing.Code()
+		return signing.Code().String()
 	}
 	return ""
 }

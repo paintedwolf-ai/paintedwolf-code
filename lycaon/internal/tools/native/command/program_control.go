@@ -92,7 +92,7 @@ func (r *programRun) controlDefinitions() (map[string]toolcontract.OperationDefi
 func (d *ProgramDispatcher) InvokeEvaluator(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
 	request, err = d.bindReachedDirectory(request)
 	if err != nil {
-		return refusedResult(policycode.CommandOperandInvalid.String()), err
+		return refusedResult(policycode.CommandOperandInvalid), err
 	}
 	return d.invokeHost(ctx, request, streams, false, nil, func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		return body(ctx, streams)
@@ -135,7 +135,7 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, exactReads []any, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
 	spec, ok := d.run.commands[request.OperationID]
 	if !ok {
-		return refusedResult(policycode.CommandNativeFormUnsupported.String()), fmt.Errorf("evaluator operation is not catalogued")
+		return refusedResult(policycode.CommandNativeFormUnsupported), fmt.Errorf("evaluator operation is not catalogued")
 	}
 	definitions, err := d.run.controlDefinitions()
 	if err != nil {

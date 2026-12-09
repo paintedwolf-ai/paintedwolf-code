@@ -20,7 +20,7 @@ func ComposeToolResult(content string, facts ToolResultFacts, hints *HintConfig)
 		Outcome:      facts.Resolution(),
 		Codes:        append([]string(nil), facts.Codes...),
 		Feedback:     feedbackForFacts(facts),
-		UiVisibility: UiVisibilityForCode(hints, facts.PrimaryCode()),
+		UiVisibility: UiVisibilityForCode(hints, facts.PrimaryCode().String()),
 	}
 }
 

@@ -492,7 +492,7 @@ func (r *programRun) statePrintedPages() {
 	}
 	out.WithLock(func(out *tools.ToolInvocationOut) {
 		for _, page := range pages {
-			out.Facts = out.Facts.WithFeedback(policycode.HttpRequestWebPage.String(), map[string]any{
+			out.Facts = out.Facts.WithFeedback(policycode.HttpRequestWebPage, map[string]any{
 				"host":         page.Host,
 				"bytes":        strconv.FormatInt(page.Bytes, 10),
 				"content_type": page.ContentType,

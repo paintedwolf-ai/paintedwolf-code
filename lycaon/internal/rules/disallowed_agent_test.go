@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -31,7 +32,7 @@ func TestDisallowedAgentRule(t *testing.T) {
 	if outcome.Allowed {
 		t.Fatal("expected deny for disallowed agent")
 	}
-	if outcome.Code != "DISALLOWED_AGENT" {
+	if outcome.Code != policycode.DisallowedAgent {
 		t.Fatalf("code = %q", outcome.Code)
 	}
 
@@ -56,7 +57,7 @@ func TestDisallowedAgentCoversAgentChanges(t *testing.T) {
 	roster := []string{"repo-researcher"}
 	outcome, err := evaluateOrderedRules(reg, rules, EvalContext{EvalContext: conditions.EvalContext{ToolName: "instruct_worker", ToolArgs: map[string]any{"worker": "scout", "agent_type": "implementer"}, AllowedAgents: roster}})
 	testutil.FailErr(t, "evaluate agent change", err)
-	if outcome.Allowed || outcome.Code != "DISALLOWED_AGENT" {
+	if outcome.Allowed || outcome.Code != policycode.DisallowedAgent {
 		t.Fatalf("agent change outside the roster = %+v", outcome)
 	}
 	outcome, err = evaluateOrderedRules(reg, rules, EvalContext{EvalContext: conditions.EvalContext{ToolName: "instruct_worker", ToolArgs: map[string]any{"worker": "scout"}, AllowedAgents: roster}})
@@ -109,7 +110,7 @@ func TestDisallowedAgentEmptyEffectiveRosterDeniesAll(t *testing.T) {
 	if outcome.Allowed {
 		t.Fatal("expected deny when the effective roster is attached and empty")
 	}
-	if outcome.Code != "DISALLOWED_AGENT" {
+	if outcome.Code != policycode.DisallowedAgent {
 		t.Fatalf("code = %q", outcome.Code)
 	}
 }

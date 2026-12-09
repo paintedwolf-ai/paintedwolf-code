@@ -31,7 +31,7 @@ func (e *UnsafeRepoConfigError) Error() string {
 }
 
 // Code returns the structured reject code for tool/API mapping.
-func (e *UnsafeRepoConfigError) Code() string { return policycode.GitRepoConfigUnsafe.String() }
+func (e *UnsafeRepoConfigError) Code() policycode.Code { return policycode.GitRepoConfigUnsafe }
 
 // KeyList renders the offending keys for notice copy.
 func (e *UnsafeRepoConfigError) KeyList() string { return strings.Join(e.Keys, ", ") }

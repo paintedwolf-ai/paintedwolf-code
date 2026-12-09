@@ -72,7 +72,7 @@ func reportEditorConfigMismatch(tctx tools.ToolContext, m editorConfigMismatch) 
 		return
 	}
 	code := policycode.EditorconfigMismatch
-	previous := tctx.Effects.Out.Facts.FeedbackFor(code.String())
+	previous := tctx.Effects.Out.Facts.FeedbackFor(code)
 	paths, _ := previous.Details["path"].(string)
 	rules, _ := previous.Details["editorconfig_rules"].([]string)
 	lines, _ := previous.Details["editorconfig_lines"].(string)
@@ -85,7 +85,7 @@ func reportEditorConfigMismatch(tctx tools.ToolContext, m editorConfigMismatch) 
 	if subject == nil {
 		subject = &api.FeedbackSubject{Kind: "file", ID: m.path}
 	}
-	tctx.Effects.Out.Facts = replaceFeedback(tctx.Effects.Out.Facts, code.String(), details, subject)
+	tctx.Effects.Out.Facts = replaceFeedback(tctx.Effects.Out.Facts, code, details, subject)
 }
 
 func joinDetail(previous, sep, next string) string {
@@ -123,18 +123,18 @@ func editorConfigLines(m editorConfigMismatch) string {
 }
 
 // replaceFeedback keeps raise order and every other code's observation.
-func replaceFeedback(facts guidance.ToolResultFacts, code string, details map[string]any, subject *api.FeedbackSubject) guidance.ToolResultFacts {
+func replaceFeedback(facts guidance.ToolResultFacts, code policycode.Code, details map[string]any, subject *api.FeedbackSubject) guidance.ToolResultFacts {
 	if !facts.HasCode(code) {
 		return facts.WithFeedback(code, details, subject)
 	}
 	next := guidance.ToolResultFacts{Outcome: facts.Outcome, Confine: facts.Confine}
 	for _, existing := range facts.Codes {
-		feedback := facts.FeedbackFor(existing.String())
-		if existing.String() == code {
+		feedback := facts.FeedbackFor(existing)
+		if existing.String() == code.String() {
 			next = next.WithFeedback(code, details, subject)
 			continue
 		}
-		next = next.WithFeedback(existing.String(), feedback.Details, feedback.Subject)
+		next = next.WithFeedback(existing, feedback.Details, feedback.Subject)
 	}
 	return next
 }

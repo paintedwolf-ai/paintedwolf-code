@@ -71,15 +71,15 @@ func surfaceAllowsTool(plan toolsurface.Plan, surfaceID, toolName string) bool {
 	return plan.Compiled() && plan.Addressable(toolName)
 }
 
-func unofferedToolCode(_, _ string) string {
-	return policycode.ToolNotOffered.String()
+func unofferedToolCode(_, _ string) policycode.Code {
+	return policycode.ToolNotOffered
 }
 
-func offSurfaceCode(toolName, _ string) string {
+func offSurfaceCode(toolName, _ string) policycode.Code {
 	if toolcontract.MutatesContent(toolName) {
-		return policycode.CoordinatorOrchestrateWriteDenied.String()
+		return policycode.CoordinatorOrchestrateWriteDenied
 	}
-	return policycode.CoordinatorToolDenied.String()
+	return policycode.CoordinatorToolDenied
 }
 
 func (l *promptContext) coordinatorToolsForTurn(

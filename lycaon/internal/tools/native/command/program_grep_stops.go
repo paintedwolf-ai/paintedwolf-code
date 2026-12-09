@@ -24,7 +24,7 @@ func stateGrepStops(e *programEvaluation) {
 			inputs = append(inputs, file.Path+":"+strconv.Itoa(file.Line))
 		}
 	}
-	out.Facts = out.Facts.WithFeedback(policycode.GrepStoppedFiles.String(), map[string]any{
+	out.Facts = out.Facts.WithFeedback(policycode.GrepStoppedFiles, map[string]any{
 		"grep_input_path":                first.Path,
 		"grep_stop_line":                 first.Line,
 		"grep_record_bytes":              first.RecordBytes,

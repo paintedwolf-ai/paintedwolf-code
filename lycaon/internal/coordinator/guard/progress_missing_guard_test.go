@@ -119,7 +119,7 @@ func TestProgressMissingRetainsBoundedRejectedCallOnProjection(t *testing.T) {
 			service.SetRenderer(oar.NewRenderer(nil, nil))
 			refusal, blocked, err := service.RenderResult(t.Context(), oar.AnchorCoordinatorPreInvoke, res)
 			testutil.FailErr(t, "render progress prerequisite", err)
-			if !blocked || refusal == nil || refusal.Code() != policycode.ProgressMissing.String() {
+			if !blocked || refusal == nil || refusal.Code().String() != policycode.ProgressMissing.String() {
 				t.Fatalf("missing progress rejection: %+v", refusal)
 			}
 			result := guidance.ComposeToolResult(refusal.Body, refusal.Facts, nil)

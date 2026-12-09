@@ -1,6 +1,7 @@
 package toolpolicy
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 
 	"context"
@@ -42,7 +43,7 @@ func TestEngineEvaluateInvokeDeniedUsesMessage(t *testing.T) {
 		}},
 	})
 	err := eng.EvaluateInvoke(context.Background(), &api.Session{ID: "s1"}, "write", nil)
-	if refusal, ok := guidance.RefusalFromError(err); !ok || refusal.Code() != "RULE_DENY" || toolrejection.AsToolReject(err).Data["reason"] != "not allowed" {
+	if refusal, ok := guidance.RefusalFromError(err); !ok || refusal.Code().String() != "RULE_DENY" || toolrejection.AsToolReject(err).Data["reason"] != "not allowed" {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -55,7 +56,7 @@ func TestEngineEvaluateInvokeDeniedUsesCodeWhenMessageEmpty(t *testing.T) {
 		}},
 	})
 	err := eng.EvaluateInvoke(context.Background(), &api.Session{ID: "s1"}, "write", nil)
-	if refusal, ok := guidance.RefusalFromError(err); !ok || refusal.Code() != "RULE_DENY" || toolrejection.AsToolReject(err) == nil {
+	if refusal, ok := guidance.RefusalFromError(err); !ok || refusal.Code().String() != "RULE_DENY" || toolrejection.AsToolReject(err) == nil {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -66,7 +67,7 @@ func TestEngineEvaluateInvokeSpecDenyUsesToolRejectFormatter(t *testing.T) {
 	eng := NewEngine(EngineDeps{
 		Rules: staticRuleEvaluator{outcome: &rules.RuleOutcome{
 			Allowed:           false,
-			Code:              "SPEC_POSTURE_DELEGATION_FORBIDDEN",
+			Code:              policycode.SpecPostureDelegationForbidden,
 			RejectCode:        "SPEC_POSTURE_DELEGATION_FORBIDDEN",
 			PhaseRequired:     "1",
 			PhaseRequiredName: "Research depth (stub plan file)",
@@ -302,7 +303,7 @@ func TestPromptListingDoesNotFireRejectionRules(t *testing.T) {
 	}
 	err := eng.EvaluateInvoke(t.Context(), sess, "state_start", nil)
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || refusal.Code() != code || refusal.Copy == nil {
+	if !ok || refusal.Code().String() != code || refusal.Copy == nil {
 		t.Fatalf("actual refusal lost OAR copy: %v", err)
 	}
 	if got := bp.Pipeline.Counters().Get("", rule.Qualified(), oar.CounterFire); got != 1 {

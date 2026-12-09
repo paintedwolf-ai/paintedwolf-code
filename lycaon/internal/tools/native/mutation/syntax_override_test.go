@@ -47,7 +47,7 @@ func TestSourceEditSyntaxOverrideRecordsItsReason(t *testing.T) {
 			if result.err != nil || !strings.Contains(h.read("main.go"), "func (") {
 				t.Fatalf("edit override: %v", result.err)
 			}
-			if !h.tc.Effects.Out.Facts.HasCode(policycode.SyntaxCheckOverridden.String()) {
+			if !h.tc.Effects.Out.Facts.HasCode(policycode.SyntaxCheckOverridden) {
 				t.Fatal("override not recorded")
 			}
 		})

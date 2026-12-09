@@ -91,7 +91,7 @@ func (m *Service) DeliverPostToolResult(ctx context.Context, anchor, output stri
 	banner, _, err := m.RenderResult(ctx, anchor, res)
 	if decision.Effect == oar.EffectBlock {
 		facts.ContentReplaced = true
-		facts = facts.WithFeedback(decision.Code.String(), Details(decision.Rule, decision.Data), Subject("", decision.Data)).WithOutcome(api.ToolResultOutcomeRejected)
+		facts = facts.WithFeedback(decision.Code, Details(decision.Rule, decision.Data), Subject("", decision.Data)).WithOutcome(api.ToolResultOutcomeRejected)
 		if err != nil || banner == nil {
 			return "", facts
 		}
@@ -100,7 +100,7 @@ func (m *Service) DeliverPostToolResult(ctx context.Context, anchor, output stri
 	if err != nil || banner == nil || strings.TrimSpace(banner.Body) == "" {
 		return output, facts
 	}
-	return output + "\n" + banner.Body, facts.WithFeedback(decision.Code.String(), Details(decision.Rule, decision.Data), Subject("", decision.Data))
+	return output + "\n" + banner.Body, facts.WithFeedback(decision.Code, Details(decision.Rule, decision.Data), Subject("", decision.Data))
 }
 
 func (m *Service) Renderer() *oar.Renderer { return m.renderer }

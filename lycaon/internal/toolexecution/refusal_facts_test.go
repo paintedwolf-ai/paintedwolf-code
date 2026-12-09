@@ -25,7 +25,7 @@ func TestApplyRefusalFactsKeepsCompletedOutcome(t *testing.T) {
 	if facts.UnstatedNonSuccess() {
 		t.Fatal("settled package refusal must state a code")
 	}
-	if facts.PrimaryCode() != policycode.RemotePackageExecutionDestinationDenied.String() {
+	if facts.PrimaryCode().String() != policycode.RemotePackageExecutionDestinationDenied.String() {
 		t.Fatalf("primary = %q want %q", facts.PrimaryCode(), policycode.RemotePackageExecutionDestinationDenied)
 	}
 	if !facts.Confine.Applied || facts.Confine.DenialSubject != confine.DenialSubjectPackageHost {
@@ -42,7 +42,7 @@ func TestApplyRefusalFactsCopiesBoundaryCode(t *testing.T) {
 	if facts.Resolution() != api.ToolResultOutcomeCompleted {
 		t.Fatalf("outcome = %q want completed", facts.Resolution())
 	}
-	if facts.PrimaryCode() != policycode.SandboxBoundaryRefused.String() {
+	if facts.PrimaryCode().String() != policycode.SandboxBoundaryRefused.String() {
 		t.Fatalf("primary = %q want %s", facts.PrimaryCode(), policycode.SandboxBoundaryRefused)
 	}
 }
@@ -58,7 +58,7 @@ func TestApplyRefusalFactsCarriesRemotePackageDestinationDetails(t *testing.T) {
 		},
 	}
 	facts := tools.ApplyRefusalFacts(guidance.ToolResultFacts{}, stamped)
-	feedback := facts.FeedbackFor(policycode.RemotePackageExecutionDestinationDenied.String())
+	feedback := facts.FeedbackFor(policycode.RemotePackageExecutionDestinationDenied)
 	if feedback.Details["destination"] != "gitea.example.com" {
 		t.Fatalf("feedback = %+v", feedback)
 	}

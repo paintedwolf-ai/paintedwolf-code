@@ -134,7 +134,7 @@ func TestHeldCallSettlesWithTheOutcomeOfItsOwnResult(t *testing.T) {
 		<-release
 		return toolInvocation{
 			content: "Rejected: SURVEY_GLOB_INVALID",
-			facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode("SURVEY_GLOB_INVALID"),
+			facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithCode(policycode.SurveyGlobInvalid),
 		}
 	})
 	result := heldHandoffResult(t, runHeldTestCall(heldTestLoop(held), call))

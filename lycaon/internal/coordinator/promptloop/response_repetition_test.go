@@ -49,7 +49,7 @@ func TestBatchRejectionsEscalateOnlyAcrossResponses(t *testing.T) {
 			var mu sync.Mutex
 			var counts []int
 			deps.Nudges.EscalateRepeatedCode = func(_ context.Context, sessionID, tool string, original *guidance.Refusal) *guidance.Refusal {
-				count := guard.CodeRejectResponses(sessionID, tool, original.Code())
+				count := guard.CodeRejectResponses(sessionID, tool, original.Code().String())
 				mu.Lock()
 				counts = append(counts, count)
 				mu.Unlock()

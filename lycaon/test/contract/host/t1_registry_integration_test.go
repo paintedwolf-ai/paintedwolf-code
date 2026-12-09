@@ -30,7 +30,7 @@ func TestPostureDenyUsesRegisteredToolName(t *testing.T) {
 	if out.Allowed {
 		t.Fatal("expected spec posture to deny state_create")
 	}
-	if out.Code == "" {
+	if (out.Code).IsZero() {
 		t.Fatal("expected structured deny code")
 	}
 

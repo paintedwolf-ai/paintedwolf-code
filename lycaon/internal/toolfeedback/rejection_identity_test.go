@@ -27,7 +27,7 @@ func TestObservedFailureIdentitySurvivesSharedTokensAndNewTools(t *testing.T) {
 					err = toolrejection.RenderReject(reject, formatter)
 				}
 				refusal, ok := guidance.RefusalFromError(err)
-				if !ok || refusal.Code() != code {
+				if !ok || refusal.Code().String() != code {
 					t.Fatalf("failure %s became %v", code, err)
 				}
 				if toolrejection.AsToolReject(err) != reject {
@@ -50,7 +50,7 @@ func TestRejectedOperationSurvivesFormatterFailure(t *testing.T) {
 	reject := &toolrejection.ToolReject{Code: policycode.GitSigningUnsupported, Data: map[string]any{"reason": "signature unavailable"}}
 	err := bp.RejectObservation(t.Context(), "git_commit", "coordinator", nil, reject)
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || refusal.Code() != reject.Code.String() || toolrejection.AsToolReject(err) != reject {
+	if !ok || refusal.Code().String() != reject.Code.String() || toolrejection.AsToolReject(err) != reject {
 		t.Fatalf("formatter failure replaced original rejection: %v", err)
 	}
 }

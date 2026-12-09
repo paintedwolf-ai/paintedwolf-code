@@ -230,7 +230,7 @@ func TestPromptLoop_PhaseGateUnmetJSONSkipsDoomLoopRecord(t *testing.T) {
 		Tools: ToolsDeps{
 			EnrichToolOutput: func(_ context.Context, _ *api.Session, _ string, _ map[string]any, output string, raised guidance.ToolResultFacts, _ *api.ToolCompletion, _ int) (string, guidance.ToolResultFacts) {
 				return output + "\n\n>>> Tool feedback\nGate blocked\nCode: WORKFLOW_GATE_BLOCKED",
-					raised.WithCode("WORKFLOW_GATE_BLOCKED").WithOutcome(api.ToolResultOutcomeRejected)
+					raised.WithCode(policycode.WorkflowGateBlocked).WithOutcome(api.ToolResultOutcomeRejected)
 			},
 		},
 	})
@@ -360,7 +360,7 @@ func TestPreExecutorRefusalsUseOneOccurrenceAndOfferedRecovery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			sess := &api.Session{ID: t.Name(), AgentType: "coordinator"}
 			reject := loop.Tools.rejectToolOccurrence(t.Context(), sess, api.ToolCall{Name: "command"}, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "coordinator"}, Turn: tools.InvocationTurn{TurnOfferedToolNames: tc.offered, TurnToolPlan: toolsurface.Compile(tc.offered, tc.deferred)}}, tc.code, nil)
-			if reject.Code() != tc.code.String() || reject.Copy == nil || toolrejection.AsToolReject(reject) == nil {
+			if reject.Code().String() != tc.code.String() || reject.Copy == nil || toolrejection.AsToolReject(reject) == nil {
 				t.Fatalf("pre-executor refusal lost decision: %+v", reject)
 			}
 			if strings.Contains(reject.Copy["fix"], tc.recovery) != tc.wantRecovery {
@@ -426,7 +426,7 @@ func TestToolRetiredToContentRefusalSaysWriteText(t *testing.T) {
 				Identity: tools.InvocationIdentity{Agent: "coordinator"},
 				Turn:     tools.InvocationTurn{TurnSurfaceID: tc.surfaceID, TurnOfferedToolNames: []string{"read", "request_tools"}, TurnToolPlan: toolsurface.Compile([]string{"read", "request_tools"}, []string{"recall"})},
 			}, policycode.ToolNotOffered, nil)
-			if reject.Code() != "TOOL_NOT_OFFERED" || reject.Copy == nil {
+			if reject.Code() != policycode.ToolNotOffered || reject.Copy == nil {
 				t.Fatalf("refusal = %+v", reject)
 			}
 			if got := strings.Contains(reject.Copy["fix"], "Write the update as assistant text"); got != tc.want {

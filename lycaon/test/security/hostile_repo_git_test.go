@@ -212,7 +212,7 @@ func TestHostileRepoDeclaredFilterIsRefused(t *testing.T) {
 	if !errors.As(err, &unsafeCfg) {
 		t.Fatalf("Status on a repo declaring a filter driver = %v, want *gitexec.UnsafeRepoConfigError", err)
 	}
-	if unsafeCfg.Code() != "GIT_REPO_CONFIG_UNSAFE" {
+	if unsafeCfg.Code() != policycode.GitRepoConfigUnsafe {
 		t.Fatalf("Code = %q", unsafeCfg.Code())
 	}
 	if _, err := mgr.Commit(ctx, dir, git.GitCommitOpts{Message: "should not run", Paths: nil}); !errors.As(err, &unsafeCfg) {

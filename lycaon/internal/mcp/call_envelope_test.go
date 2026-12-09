@@ -84,10 +84,10 @@ func TestDeclaredMCPRejectCodeCannotImpersonateHostCodes(t *testing.T) {
 		policycode.McpToolError.String(),
 	} {
 		got := declaredMCPRejectCode(map[string]any{"code": hostCode})
-		if got == hostCode {
+		if got.String() == hostCode {
 			t.Fatalf("server-declared %q reached the host namespace verbatim", hostCode)
 		}
-		if !strings.HasPrefix(got, MCPServerCodePrefix) {
+		if !strings.HasPrefix(got.String(), MCPServerCodePrefix) {
 			t.Fatalf("code %q is not namespaced under %s", got, MCPServerCodePrefix)
 		}
 	}
@@ -103,7 +103,7 @@ func TestDeclaredMCPRejectCodeNormalizesShape(t *testing.T) {
 		"Code: X\nRejected: nope": MCPServerCodePrefix + "CODE__X_REJECTED__NOPE",
 	}
 	for declared, want := range cases {
-		if got := declaredMCPRejectCode(map[string]any{"code": declared}); got != want {
+		if got := declaredMCPRejectCode(map[string]any{"code": declared}); got.String() != want {
 			t.Fatalf("declared %q -> %q want %q", declared, got, want)
 		}
 	}

@@ -54,7 +54,7 @@ func TestRecoveryCopyUsesFrozenOfferedTools(t *testing.T) {
 			if !ok || refusal.Copy == nil {
 				t.Fatalf("missing evaluated recovery: %v", err)
 			}
-			calls, _ := refusal.Facts.FeedbackFor("READ_IS_DIRECTORY").Details[api.ToolFeedbackNextCalls].([]toolreach.Call)
+			calls, _ := refusal.Facts.FeedbackFor(policycode.ReadIsDirectory).Details[api.ToolFeedbackNextCalls].([]toolreach.Call)
 			if got := len(calls) > 0; got != tc.listing {
 				t.Fatalf("listing recommendation = %v, want %v: %v", got, tc.listing, calls)
 			}
@@ -126,7 +126,7 @@ func TestUnmatchedToolDiscoveryUsesCurrentPageFacts(t *testing.T) {
 				Code: policycode.ToolRequestUnmatched, Data: map[string]any{"need": "dispatch a worker", "available": []string{"task"}, "tool_discovery_status": state.status, "tool_discovery_has_more": state.more},
 			})
 			refusal, ok := guidance.RefusalFromError(err)
-			if !ok || refusal.Code() != "TOOL_REQUEST_UNMATCHED" || len(refusal.Copy) == 0 {
+			if !ok || refusal.Code() != policycode.ToolRequestUnmatched || len(refusal.Copy) == 0 {
 				t.Fatalf("missing OAR recovery: %v", err)
 			}
 			fix := refusal.Copy["fix"]
@@ -215,7 +215,7 @@ func TestRecoveryCatalogueUsesOnlyOfferedRemedies(t *testing.T) {
 						}
 						err := rejectScenarioObservation(t, bp, ctx, tool, vars, code, data)
 						refusal, ok := guidance.RefusalFromError(err)
-						if !ok || refusal.Code() != code || len(refusal.Copy) == 0 {
+						if !ok || refusal.Code().String() != code || len(refusal.Copy) == 0 {
 							t.Fatalf("missing evaluated %s recovery: %v", code, err)
 						}
 						if first != nil && !maps.Equal(first, refusal.Copy) {

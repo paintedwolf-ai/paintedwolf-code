@@ -130,7 +130,7 @@ func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpec
 	listJobs := jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		bound, err := (commandprogram.CatalogBinder{}).Bind(commands["jobs"], request.Argv)
 		if err != nil {
-			return refusedResult(policycode.CommandOperandInvalid.String()), argvRejection(commands["jobs"], err)
+			return refusedResult(policycode.CommandOperandInvalid), argvRejection(commands["jobs"], err)
 		}
 		statuses, err := jobs.List(ctx)
 		if err != nil {

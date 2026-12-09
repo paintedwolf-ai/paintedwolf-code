@@ -335,7 +335,7 @@ func TestRequestNoMatchLongNeedPreservesProviderDiscovery(t *testing.T) {
 	if reject.Data["need"] != turnload.BoundUser(need, 900) {
 		t.Fatal("diagnostic request was not bounded")
 	}
-	facts := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithFeedback(reject.Code.String(), reject.Data, nil)
+	facts := guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeRejected}.WithFeedback(reject.Code, reject.Data, nil)
 	result := guidance.ComposeToolResult(err.Error(), facts, nil)
 	result.Tool, result.ToolCallID = "request_tools", "call"
 	message := api.Message{Role: api.MessageRoleTool, Content: err.Error(), ToolResult: result}

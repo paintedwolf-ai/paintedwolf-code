@@ -68,8 +68,8 @@ func validateBundledRules(registry *conditions.ConditionRegistry, rulesByPath ma
 			if err := ValidateWhen(registry, rule.When); err != nil {
 				return fmt.Errorf("%s rule %d: %w", path, i, err)
 			}
-			if out := outcomeFromThen(rule); out.Code != "" {
-				codes = append(codes, out.Code)
+			if out := outcomeFromThen(rule); !(out.Code).IsZero() {
+				codes = append(codes, out.Code.String())
 			}
 		}
 	}
@@ -89,7 +89,7 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 	if eval.SessionPosture == "" {
 		return &RuleOutcome{
 			Allowed: false,
-			Code:    policycode.SpecPostureUnresolved.String(),
+			Code:    policycode.SpecPostureUnresolved,
 			Message: "session posture required before tool execution",
 		}, nil
 	}
@@ -100,7 +100,7 @@ func (e *PostureRuleEngine) Evaluate(ctx context.Context, eval EvalContext) (*Ru
 		if err != nil {
 			return &RuleOutcome{ //nolint:nilerr // err.Error() carried as RuleOutcome.Message
 				Allowed: false,
-				Code:    policycode.PostureUnknown.String(),
+				Code:    policycode.PostureUnknown,
 				Message: err.Error(),
 			}, nil
 		}

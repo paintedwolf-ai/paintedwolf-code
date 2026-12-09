@@ -529,7 +529,7 @@ func TestReviewSurfaceProgramFeedbackRenderREV03(t *testing.T) {
 	if !ok || refusal == nil {
 		t.Fatalf("RenderProgramRefusal returned non-refusal feedback: %v", delivery.Feedback)
 	}
-	if refusal.Code() != cause.Code.String() || !errors.Is(delivery.Feedback, cause) {
+	if refusal.Code().String() != cause.Code.String() || !errors.Is(delivery.Feedback, cause) {
 		t.Fatalf("RenderProgramRefusal lost cause/code: code=%q err=%v", refusal.Code(), delivery.Feedback)
 	}
 	if delivery.Details["native_operation"] != nil {

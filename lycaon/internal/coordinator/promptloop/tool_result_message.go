@@ -188,7 +188,7 @@ func (l *toolInvocations) truncateToolResultForSession(
 		return toolResultProjection{
 			content: guidance.AppendOutputBanner(clamp.Output, policycode.ToolSurveyByteClamped.String(), msg),
 			limit:   agentpresence.OutputLimit{KeptEntries: clamp.KeptEntries, KeptThroughLine: clamp.KeptThroughLine},
-		}.withCode(policycode.ToolSurveyByteClamped.String())
+		}.withCode(policycode.ToolSurveyByteClamped)
 	}
 	overlayPromote := tooloutput.IsOverlayPromoteTool(tool)
 	if overlayPromote {
@@ -246,17 +246,17 @@ func (l *toolInvocations) truncateToolResultForSession(
 		return toolResultProjection{
 			content: guidance.AppendOutputBanner(out.Preview, policycode.OverlayPromoteSpill.String(), hint),
 			limit:   agentpresence.OutputLimit{Spilled: true},
-		}.withCode(policycode.OverlayPromoteSpill.String())
+		}.withCode(policycode.OverlayPromoteSpill)
 	}
-	hintCode := policycode.ToolOutputTruncated.String()
+	hintCode := policycode.ToolOutputTruncated
 	if out.SpillCapped {
-		hintCode = policycode.ToolOutputSpillCapped.String()
+		hintCode = policycode.ToolOutputSpillCapped
 		hintVars["cap"] = tooloutput.EffectiveMaxSpillFileBytes(maxSpillBytes)
 	}
 
-	hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, hintCode, hintVars)
+	hint := guidance.EnvelopeHintMessage(ctx, l.Closeout.Deps.HintConfig, l.Closeout.Deps.HintNextSteps, hintCode.String(), hintVars)
 	return toolResultProjection{
-		content: guidance.AppendOutputBanner(out.Preview, hintCode, hint),
+		content: guidance.AppendOutputBanner(out.Preview, hintCode.String(), hint),
 		limit:   agentpresence.OutputLimit{Spilled: true},
 	}.withCode(hintCode)
 }

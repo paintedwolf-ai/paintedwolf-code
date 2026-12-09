@@ -63,7 +63,7 @@ func newGitProgramFixture(t *testing.T, workerBranch bool) *gitProgramFixture {
 }
 
 func (f *gitProgramFixture) warned() bool {
-	return f.out.Facts.HasCode(policycode.GitNoRepositoryOnWriteLeg.String())
+	return f.out.Facts.HasCode(policycode.GitNoRepositoryOnWriteLeg)
 }
 
 func runGitProgram(t *testing.T, f *gitProgramFixture, source string) command.ProgramOutcome {

@@ -6,6 +6,7 @@ package rules
 import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -53,7 +54,7 @@ type EvalContext struct {
 // RuleOutcome is the result of evaluating ordered rules.
 type RuleOutcome struct {
 	Allowed           bool
-	Code              string
+	Code              policycode.Code
 	Message           string
 	RejectCode        string
 	PhaseRequired     string

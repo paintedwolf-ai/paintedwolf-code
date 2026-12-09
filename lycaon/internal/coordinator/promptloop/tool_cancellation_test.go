@@ -32,7 +32,7 @@ func TestCanceledToolRunKeepsInterruptionFactsAndOutput(t *testing.T) {
 			})
 			if run.reject != nil || run.failure == nil || run.failure.Code != policycode.ToolOwnerInterrupted.String() ||
 				run.failure.Class != "interrupted" || !run.failure.Retryable || !run.invoked ||
-				run.facts.Resolution() != api.ToolResultOutcomeError || run.facts.PrimaryCode() != policycode.ToolOwnerInterrupted.String() {
+				run.facts.Resolution() != api.ToolResultOutcomeError || run.facts.PrimaryCode().String() != policycode.ToolOwnerInterrupted.String() {
 				t.Fatalf("canceled result lost interruption: failure=%+v facts=%+v", run.failure, run.facts)
 			}
 			if run.content != "partial output\nwaiting for result: context canceled" {

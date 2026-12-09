@@ -215,7 +215,7 @@ func TestTaskAdmissionPreservesTypedResolutionFailure(t *testing.T) {
 				t.Fatalf("rejection = %v, want typed %s", err, tc.code)
 			}
 			refusal, ok := guidance.RefusalFromError(err)
-			if !ok || refusal.Code() != tc.code || !strings.Contains(refusal.Error(), "Code: "+tc.code) {
+			if !ok || refusal.Code().String() != tc.code || !strings.Contains(refusal.Error(), "Code: "+tc.code) {
 				t.Fatalf("resolution failure lost OAR recovery: %v", err)
 			}
 		})

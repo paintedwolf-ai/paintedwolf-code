@@ -335,7 +335,7 @@ func rejectSubmitVerdict(tctx tools.ToolContext, code policycode.Code, phase str
 		}
 		tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.
 			WithOutcome(api.ToolResultOutcomeRejected).
-			WithFeedback(code.String(), details, subject)
+			WithFeedback(code, details, subject)
 	}
 	data := maps.Clone(details)
 	if data == nil {

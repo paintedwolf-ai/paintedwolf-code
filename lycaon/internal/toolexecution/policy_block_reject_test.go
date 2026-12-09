@@ -44,7 +44,7 @@ func TestProfileDenialLeavesInvokeAsTypedReject(t *testing.T) {
 	if !rendered {
 		t.Fatalf("profile denial did not leave the executor as a rendered refusal: %#v", err)
 	}
-	if refusal.Code() == "" {
+	if (refusal.Code()).IsZero() {
 		t.Fatalf("rendered refusal carries no Code: %q", refusal.Body)
 	}
 	reject := toolrejection.AsToolReject(err)
@@ -91,7 +91,7 @@ func TestUnrenderedRejectIsRenderedAtTheBoundary(t *testing.T) {
 	if !rendered {
 		t.Fatalf("bare reject left the boundary unrendered: %#v", out)
 	}
-	if refusal.Code() != bare.Code.String() {
+	if refusal.Code().String() != bare.Code.String() {
 		t.Fatalf("rendered code = %q, want %q", refusal.Code(), bare.Code)
 	}
 	if !strings.Contains(refusal.Body, "socks_proxy must be a boolean") {
@@ -320,7 +320,7 @@ func TestAskExecutorRejectsPrunedCommandFieldsBeforeAdmission(t *testing.T) {
 				t.Fatalf("reached admission or handler: credProject=%q workerEnsured=%d handlerCalls=%d", credIndex.project, workerCoord.ensured, handlerCalls)
 			}
 			refusal, rendered := guidance.RefusalFromError(invokeErr)
-			if !rendered || refusal.Code() != policycode.SessionAskModeActive.String() || strings.TrimSpace(refusal.Body) == "" {
+			if !rendered || refusal.Code().String() != policycode.SessionAskModeActive.String() || strings.TrimSpace(refusal.Body) == "" {
 				t.Fatalf("refusal rendering failed: rendered=%t code=%q body=%q", rendered, refusal.Code(), refusal.Body)
 			}
 			reject := toolrejection.AsToolReject(invokeErr)

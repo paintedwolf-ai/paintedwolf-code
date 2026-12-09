@@ -335,7 +335,7 @@ func ReportLoopbackListener(tctx tools.ToolContext, fact *api.LoopbackListenerFa
 		}
 	}
 	tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(
-		policycode.HttpRequestLoopbackOtherSession.String(),
+		policycode.HttpRequestLoopbackOtherSession,
 		map[string]any{
 			"destination": dest,
 			"port":        portStr,

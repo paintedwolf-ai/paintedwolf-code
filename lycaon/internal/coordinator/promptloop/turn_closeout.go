@@ -416,8 +416,8 @@ func (l *turnCloseout) emitEarlyCloseoutAfterFinishBlock(
 		draft = guidance.ParseCloseoutDraft(content, citationmd.Options{})
 	}
 	forcedBy := closeoutState.closeoutRetry.codes
-	if code := reject.Code(); code != "" {
-		forcedBy = append(append([]string(nil), forcedBy...), code)
+	if code := reject.Code(); !(code).IsZero() {
+		forcedBy = append(append([]string(nil), forcedBy...), code.String())
 	}
 	return l.returnAssembledEarlyCloseout(
 		ctx, sess, sessionID, surfaceID, draft, forcedBy, closeoutState, history,

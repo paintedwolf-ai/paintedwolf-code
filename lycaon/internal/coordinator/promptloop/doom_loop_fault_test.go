@@ -35,7 +35,7 @@ func (g *recordingDoomLoop) RecordAttempt(_ context.Context, _, _, _ string, _ m
 	return nil
 }
 
-func settleFailure(t *testing.T, guard *recordingDoomLoop, failure *api.InvocationFailure, code string) singleToolOutcome {
+func settleFailure(t *testing.T, guard *recordingDoomLoop, failure *api.InvocationFailure, code policycode.Code) singleToolOutcome {
 	t.Helper()
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Nudges: NudgesDeps{
@@ -46,7 +46,7 @@ func settleFailure(t *testing.T, guard *recordingDoomLoop, failure *api.Invocati
 		},
 	})
 	run := toolInvocation{
-		content: "Rejected: something\nCode: " + code,
+		content: "Rejected: something\nCode: " + code.String(),
 		facts:   guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(code),
 		failure: failure,
 	}
@@ -62,7 +62,7 @@ func TestOwnerFailureIsNotChargedToTheCaller(t *testing.T) {
 	settleFailure(t, guard, &api.InvocationFailure{
 		Code:  policycode.ToolOwnerFailed.String(),
 		Class: api.FailureClassOwnerError,
-	}, policycode.ToolOwnerFailed.String())
+	}, policycode.ToolOwnerFailed)
 
 	if len(guard.codes) != 0 {
 		t.Errorf("recorded %v against the caller, want nothing for a host-managed failure", guard.codes)
@@ -74,7 +74,7 @@ func TestCallerRejectionIsStillCharged(t *testing.T) {
 	settleFailure(t, guard, &api.InvocationFailure{
 		Code:  "PROGRESS_MISSING",
 		Class: api.FailureClassHostRejection,
-	}, "PROGRESS_MISSING")
+	}, policycode.ProgressMissing)
 
 	if len(guard.codes) != 1 || guard.codes[0] != "PROGRESS_MISSING" {
 		t.Errorf("recorded %v, want one PROGRESS_MISSING", guard.codes)
