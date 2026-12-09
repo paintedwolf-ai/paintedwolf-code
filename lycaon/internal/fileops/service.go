@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/keylock"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var ErrCapacity = errors.New("file operation queue is full")
@@ -114,7 +115,7 @@ func (s *Service) admit(ctx context.Context, request Request, retry bool) (*Run,
 		return nil, false, ErrCapacity
 	}
 	now := time.Now().UTC()
-	request.State, request.Phase, request.Cancelable = "queued", "preparing", true
+	request.State, request.Phase, request.Cancelable = "queued", api.SourceOperationPhasePreparing, true
 	request.ResponseStatus, request.ResponseBody = 0, ""
 	request.EntriesProcessed, request.BytesProcessed = 0, 0
 	request.UpdatedAt = now
@@ -222,7 +223,7 @@ func (s *Service) Cancel(id string) error {
 	return nil
 }
 
-func (r *Run) Report(ctx context.Context, phase string, entries, bytes int64) {
+func (r *Run) Report(ctx context.Context, phase api.SourceOperationPhase, entries, bytes int64) {
 	r.mu.Lock()
 	changed := r.request.Phase != phase
 	r.request.Phase, r.request.EntriesProcessed, r.request.BytesProcessed = phase, entries, bytes
@@ -254,7 +255,7 @@ func (r *Run) BeginEffect(ctx context.Context) error {
 		r.mu.Unlock()
 		return err
 	}
-	r.request.Phase, r.request.Cancelable = "applying", false
+	r.request.Phase, r.request.Cancelable = api.SourceOperationPhaseApplying, false
 	r.request.UpdatedAt = time.Now().UTC()
 	err := r.service.store.Update(ctx, r.request)
 	snapshot := r.request
@@ -292,7 +293,7 @@ func (r *Run) Execute(parent context.Context, work func(context.Context) Outcome
 	r.mu.Lock()
 	r.request.State = "running"
 	r.mu.Unlock()
-	r.Report(ctx, "preparing", 0, 0)
+	r.Report(ctx, api.SourceOperationPhasePreparing, 0, 0)
 	if hold := r.service.holdBeforeWork; hold != nil {
 		hold(ctx, r.Snapshot())
 	}

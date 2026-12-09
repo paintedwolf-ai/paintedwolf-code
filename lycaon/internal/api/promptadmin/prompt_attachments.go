@@ -341,16 +341,17 @@ func PromptContentParts(prose string, attachments, references []promptattach.Fra
 	})
 	for _, framed := range attachments {
 		parts = append(parts, wire.MessageContentPart{
-			Content:    strings.TrimSpace(framed.Fence),
-			Origin:     wire.MessageOriginAttachment,
-			Authority:  wire.ContentAuthorityNone,
-			TrustTier:  wire.ContentTrustTierUntrusted,
-			Source:     strings.TrimSpace(framed.Source),
-			MediaType:  strings.TrimSpace(framed.MediaType),
-			BlobID:     strings.TrimSpace(framed.BlobID),
-			ArtifactID: framed.ArtifactID,
-			Path:       strings.TrimSpace(framed.Path),
-			SizeBytes:  framed.SizeBytes,
+			Content:        strings.TrimSpace(framed.Fence),
+			Origin:         wire.MessageOriginAttachment,
+			Authority:      wire.ContentAuthorityNone,
+			TrustTier:      wire.ContentTrustTierUntrusted,
+			Source:         strings.TrimSpace(framed.Source),
+			MediaType:      strings.TrimSpace(framed.MediaType),
+			AttachmentKind: framed.AttachmentKind,
+			BlobID:         strings.TrimSpace(framed.BlobID),
+			ArtifactID:     framed.ArtifactID,
+			Path:           strings.TrimSpace(framed.Path),
+			SizeBytes:      framed.SizeBytes,
 		})
 	}
 	for _, framed := range references {

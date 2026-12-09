@@ -27,8 +27,7 @@ export function ArtifactReferenceChip(props: Props) {
   const source = () =>
     props.source ??
     dedup?.siteFor(id(), props.face)?.source ??
-    dedup?.metaFor(id())?.source ??
-    "render";
+    dedup?.metaFor(id())?.source;
 
   return (
     <button
@@ -46,7 +45,7 @@ export function ArtifactReferenceChip(props: Props) {
       </span>
       <span class="den-artifact-ref-chip__caption">{caption()}</span>
       <span class="den-artifact-ref-chip__source">
-        {artifactWasDeleted(id()) ? "Deleted" : formatSentenceCase(source())}
+        {artifactWasDeleted(id()) ? "Deleted" : formatSentenceCase(source() ?? "")}
       </span>
     </button>
   );

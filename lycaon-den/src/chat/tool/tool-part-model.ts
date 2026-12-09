@@ -398,11 +398,7 @@ export function isLoopbackTarget(args?: Record<string, unknown>): boolean {
       host.startsWith("127.")
     );
   } catch {
-    const lower = rawUrl.toLowerCase();
-    return (
-      lower.includes("localhost") ||
-      lower.includes("127.0.0.1") ||
-      lower.includes("::1")
-    );
+    // An address that does not parse names no host, so it is not called local.
+    return false;
   }
 }

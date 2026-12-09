@@ -106,6 +106,7 @@ describe("provider actions", () => {
       configured: true,
       ready_to_assign: true,
       credential_present: true,
+      credential_source: "stored",
       requires_api_key: true,
       discovery_status: "ok",
       features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },

@@ -36,6 +36,7 @@ describe("settings-actions MSW", () => {
             configured: true,
             ready_to_assign: true,
             credential_present: true,
+            credential_source: "stored",
             requires_api_key: true,
             models: [providerModel("gpt-4o")],
           },

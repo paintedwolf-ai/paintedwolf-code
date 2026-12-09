@@ -72,6 +72,8 @@ export const MODELS_SETTINGS_COPY = {
     formatObservedStatus("Last test unreachable", checkedAt),
   observedTestFailed: (checkedAt?: string) =>
     formatObservedStatus("Last test failed", checkedAt),
+  observedTestUnknown: (checkedAt?: string) =>
+    formatObservedStatus("Last test result unknown", checkedAt),
   /** Shown when a configured provider has no verified connection test since startup or last edit. */
   observedConnectionNotTested: "Connection not tested",
   saveApiKey: "Save key",

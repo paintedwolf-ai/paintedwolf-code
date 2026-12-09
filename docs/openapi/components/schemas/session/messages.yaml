@@ -409,6 +409,9 @@ components:
         media_type:
           type: string
           description: Optional MIME type for this text projection.
+        attachment_kind:
+          $ref: "prompts.yaml#/components/schemas/AttachmentKind"
+          description: Family the host detected for a payload attachment. Absent on other parts.
         artifact_id:
           type: string
           format: uuid

@@ -140,7 +140,7 @@ func projectVideo(ctx context.Context, p projection, out *IngestResult) error {
 		fmt.Sprintf("height=%q", strconv.Itoa(overview.Height)),
 		fmt.Sprintf("path=%q", p.blob.Rel),
 	) + "\n" + VideoHint(p.blob.Rel)
-	out.Parts = append(out.Parts, framedPayload(p.blob, p.detected.MIME, fence))
+	out.Parts = append(out.Parts, framedPayload(p.blob, p.detected, fence))
 	return nil
 }
 

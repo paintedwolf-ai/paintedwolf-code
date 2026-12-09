@@ -229,13 +229,14 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       }
     }
     if (!recordedTarget() && rootRefs()?.length && !resolvedPath()) {
-      if (resolutionError() === "ambiguous" && targetAnchor) {
+      const kind = addressedKind();
+      if (resolutionError() === "ambiguous" && targetAnchor && kind !== "unknown") {
         beginSourceNavigation();
         const rootCandidates: NavigationTarget[] = (rootRefs() ?? []).map((root) => ({
           project_id: pid,
           root_id: root.id,
           path: p.replace(/^\/+/, ""),
-          entry_kind: entryKind() === "folder" ? "folder" : "file",
+          entry_kind: kind,
         }));
         setChooser({
           anchor: targetAnchor,
@@ -299,15 +300,18 @@ export function SourcePathLink(props: SourcePathLinkProps) {
     if (relativePath() === ".") return "folder";
     return props.entryKind;
   };
+  // An absent kind addresses a file, as it does for openSourceLocation.
+  const addressedKind = (): SourceEntryKind => entryKind() ?? "file";
   const chatRef = createMemo(() => {
     const abs = absolutePath();
-    if (!abs || entryKind() === "unknown") return null;
+    const kind = addressedKind();
+    if (!abs || kind === "unknown") return null;
     return projectPathChatRef({
       absolutePath: abs,
       rootId: props.rootId,
       jobId: jobId(),
       projectId: projectId(),
-      entryKind: entryKind() === "folder" ? "folder" : "file",
+      entryKind: kind,
       rootRefs: rootRefs() ?? [],
       chatDestination: chatDestination(),
     });

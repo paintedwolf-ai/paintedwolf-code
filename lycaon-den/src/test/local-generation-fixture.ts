@@ -12,7 +12,7 @@ export function includedProvider(status: LocalGenerationStatus = {
   return {
     id: "nativegen", kind: "nativegen", label: "Painted Wolf Code (included)",
     base_url: "", endpoint_style: "derived", configured: status.state === "ready",
-    ready_to_assign: status.state === "ready", credential_present: false, requires_api_key: false,
+    ready_to_assign: status.state === "ready", credential_present: false, credential_source: "none", requires_api_key: false,
     features: { tool_calls: true, thinking: false, prompt_cache: "local_kv" },
     models: [providerModel("gemma4-e4b-paintedwolf", { context_length: 65536 })],
     local_runtime: status,

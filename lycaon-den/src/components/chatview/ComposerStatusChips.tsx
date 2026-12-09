@@ -200,8 +200,16 @@ export function ComposerStatusChips(props: Props) {
   const approvals = () => approvalsQuery.value() ?? null;
   const posture = () => approvals()?.approval_posture ?? null;
   const approvalsOff = () => approvals()?.never_ask === true;
-  const approvalsLabel = () =>
-    approvalsQuery.error() ? "Unavailable" : approvalsOff() ? "Off" : postureLabel(posture() ?? undefined);
+  const savedPostureLabel = () => {
+    const current = posture();
+    return current === null ? "" : postureLabel(current);
+  };
+  const approvalsLabel = () => {
+    if (approvalsQuery.error()) return "Unavailable";
+    if (approvalsOff()) return "Off";
+    const current = posture();
+    return current === null ? "Loading…" : postureLabel(current);
+  };
   const postureFromProject = () =>
     approvals()?.field_sources?.approval_posture === "override";
   const approvalsRestoredByProject = () =>
@@ -557,7 +565,7 @@ export function ComposerStatusChips(props: Props) {
               when={!approvalsOff()}
               fallback={
                 <p class="den-status-popover__hint">
-                  The advanced disable switch is active. Your {postureLabel(posture() ?? undefined)} level remains saved but is not applying.
+                  The advanced disable switch is active. Your {savedPostureLabel()} level remains saved but is not applying.
                 </p>
               }
             >

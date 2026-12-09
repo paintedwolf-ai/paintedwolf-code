@@ -27,8 +27,7 @@ components:
           type: string
           enum: [queued, running, completed, failed, canceled, interrupted]
         phase:
-          type: string
-          description: Current work phase. Progress counts describe that phase and may reset on phase changes.
+          $ref: '../source-operation-phase.generated.yaml#/components/schemas/SourceOperationPhase'
         operation:
           type: string
           enum:

@@ -2,11 +2,11 @@ import { useNoticesOptional } from "../../notices/notice-reporter.tsx";
 import { For, Show, createMemo, createSignal } from "solid-js";
 import { useTranscriptEntry } from "../../chat/transcript/presentation/transcript-entry.ts";
 import type { HostSecretRedactionMeta, MessageContentPart, ViewContext } from "../../api/types.ts";
-import { attachmentKindGlyph } from "../../chat/composer/composer-attachments.ts";
 import { REDACTION_FIELD_CONTENT } from "../../chat/transcript/content/redaction-spans.ts";
 import { RedactedText } from "./RedactionMark.tsx";
 import {
   projectUserMessageParts,
+  transcriptChipGlyph,
   transcriptChipTarget,
   type TranscriptAttachmentChip,
 } from "../../chat/transcript/content/user-message-parts.ts";
@@ -173,7 +173,7 @@ export function UserBubble(props: {
                         data-tip-when-clipped=".den-composer-chip-label, .den-composer-chip-detail"
                       >
                         <span class="den-composer-chip-glyph" aria-hidden="true">
-                          {attachmentKindGlyph(chip.kind)}
+                          {transcriptChipGlyph(chip.kind)}
                         </span>
                         <span class="den-composer-chip-label">{chip.label}</span>
                         <Show when={chip.detail}>
@@ -207,7 +207,7 @@ export function UserBubble(props: {
                       }}
                     >
                       <span class="den-composer-chip-glyph" aria-hidden="true">
-                        {attachmentKindGlyph(chip.kind)}
+                        {transcriptChipGlyph(chip.kind)}
                       </span>
                       <span class="den-composer-chip-label">{chip.label}</span>
                       <Show when={chip.detail}>

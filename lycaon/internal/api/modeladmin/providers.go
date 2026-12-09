@@ -340,7 +340,7 @@ func (s *Handler) findProviderMeta(ctx context.Context, id string) wire.Provider
 			return m
 		}
 	}
-	return wire.ProviderMeta{ID: id, Models: []wire.ProviderModelMeta{}}
+	return wire.ProviderMeta{ID: id, CredentialSource: "none", Models: []wire.ProviderModelMeta{}}
 }
 
 func (s *Handler) publishProviderEvent(ctx context.Context, action, providerID string) {

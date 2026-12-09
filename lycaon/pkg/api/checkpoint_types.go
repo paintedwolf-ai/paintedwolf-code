@@ -87,16 +87,6 @@ type ApprovalSecretLocation struct {
 	RevealToolCallID string                        `json:"reveal_tool_call_id,omitempty"`
 }
 
-// PackageIdentityStatus says how much registry identity the host resolved.
-type PackageIdentityStatus string
-
-const (
-	PackageIdentityResolved    PackageIdentityStatus = "resolved"
-	PackageIdentityNotFound    PackageIdentityStatus = "not_found"
-	PackageIdentityUnavailable PackageIdentityStatus = "unavailable"
-	PackageIdentityUnsupported PackageIdentityStatus = "unsupported"
-)
-
 type ApprovalOptionKind string
 
 const (

@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  AttachmentKind,
   CheckpointStatus,
   MessageKind,
   ApprovalGrantCategory,
@@ -121,6 +122,11 @@ export function allPackageIdentityStatuses(): readonly PackageIdentityStatus[] {
   return wireEnumValues<PackageIdentityStatus>("PackageIdentityStatus");
 }
 
+/** Every AttachmentKind on the wire. */
+export function allAttachmentKinds(): readonly AttachmentKind[] {
+  return wireEnumValues<AttachmentKind>("AttachmentKind");
+}
+
 /** Schema names defined by this registry surface (self-updating coverage guard). */
 export const WIRE_ENUM_REGISTRY_NAMES = [
   "CheckpointStatus",
@@ -136,4 +142,5 @@ export const WIRE_ENUM_REGISTRY_NAMES = [
   "WorkflowRunStatus",
   "WorkflowBoundaryKind",
   "PackageIdentityStatus",
+  "AttachmentKind",
 ] as const;

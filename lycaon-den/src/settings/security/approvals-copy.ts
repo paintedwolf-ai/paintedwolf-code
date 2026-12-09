@@ -1,4 +1,4 @@
-import type { ApprovalSecretDestinationKind, ElevatedAccessEffect } from "../../api/types.ts";
+import type { ApprovalSecretDestinationKind, ApprovalSubjectKind, ElevatedAccessEffect } from "../../api/types.ts";
 
 const ELEVATED_EFFECT_LABELS: Record<ElevatedAccessEffect, string> = {
   direct_network: "direct network access",
@@ -7,6 +7,23 @@ const ELEVATED_EFFECT_LABELS: Record<ElevatedAccessEffect, string> = {
   credential_store: "OS credential store access",
   local_service: "local service access",
 };
+
+const TARGET_SET_NOUN = {
+  action: "actions",
+  action_set: "actions",
+  socket_set: "local services",
+  direct_ip: "addresses",
+  process_control: "processes",
+  credential_store: "credential stores",
+  host_execution: "commands",
+  local_listen: "ports",
+  loopback_connect: "local services",
+  destination_set: "destinations",
+  write_root_set: "write locations",
+  read_path_set: "read locations",
+  secret: "secrets",
+  package_set: "packages",
+} as const satisfies Record<ApprovalSubjectKind, string>;
 
 /** Static approval UI copy. */
 
@@ -137,19 +154,8 @@ export const APPROVALS_COPY = {
     },
     /** Full target sets open in Files. */
     targetSet: {
-      show: (count: number, kind?: string) => {
-        const noun =
-          kind === "destination_set"
-            ? "destinations"
-            : kind === "action_set"
-              ? "actions"
-              : kind === "socket_set"
-                ? "local services"
-                : kind === "write_root_set"
-                  ? "write locations"
-                  : kind === "package_set"
-                    ? "packages"
-                  : "items";
+      show: (count: number, kind?: ApprovalSubjectKind) => {
+        const noun = kind !== undefined && Object.hasOwn(TARGET_SET_NOUN, kind) ? TARGET_SET_NOUN[kind] : "targets";
         return `Show all ${count} ${noun}`;
       },
     },

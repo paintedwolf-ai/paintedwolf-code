@@ -796,7 +796,7 @@ export async function openVerifiedFileTarget(
         fileId: "",
         rootId: target.rootId,
         path: target.path,
-        op: snapshot.op ?? target.op ?? "write",
+        op: snapshot.op ?? target.op,
         ts: "",
         initialComparison: "before",
       },
