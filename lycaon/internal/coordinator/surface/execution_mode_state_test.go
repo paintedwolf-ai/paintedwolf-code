@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -14,14 +15,13 @@ import (
 func TestSurfaceModeAndTemplateFollowCatalog(t *testing.T) {
 	catalog, err := surfacecatalog.Load()
 	testutil.FailErr(t, "load catalog", err)
-	postures := []api.SessionPosture{api.SessionPostureSpec, api.SessionPostureVet, api.SessionPostureOrchestrate, api.SessionPostureBuild}
 	for _, id := range catalog.SurfaceIDs() {
 		row, err := catalog.Surface(id)
 		testutil.FailErr(t, "surface "+id, err)
 		if got := surfacecatalog.ExecutionMode(id); got != row.ExecutionMode {
 			t.Errorf("surfacecatalog.ExecutionMode(%s) = %q, catalog declares %q", id, got, row.ExecutionMode)
 		}
-		for _, posture := range postures {
+		for _, posture := range sessionposture.AllSessionPostures() {
 			want := row.Template
 			if want == "" {
 				want = postureSurfaceTemplate(posture)
