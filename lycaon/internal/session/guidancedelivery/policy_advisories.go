@@ -11,8 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -37,7 +35,7 @@ func (m *Service) queuePolicy(_ context.Context, sessionID, anchor string, decis
 		retain = api.PolicyFeedbackRetainNextTurn
 	}
 	m.kicks.QueuePolicyFeedback(sessionID, []guidance.PolicyFeedback{{
-		Anchor: anchor, Rule: decision.Rule, Effect: string(decision.Effect), Retain: retain, Copy: decision.Copy,
+		Anchor: anchor, Rule: decision.Rule, Effect: string(decision.Effect), Retain: retain, Copy: decision.Copy, PolicyCode: decision.Code,
 		ToolFeedback: api.ToolFeedback{Code: decision.Code.String(), Details: decision.Data, Subject: policyfeedback.Subject(sessionID, decision.Data)},
 	}})
 	return nil
@@ -77,7 +75,7 @@ func (m *Service) policyMessage(ctx context.Context, lease kick.PolicyFeedbackLe
 			return api.Message{}, fmt.Errorf("policy feedback renderer unavailable")
 		}
 		rendered, err := m.renderer.Render(ctx, oar.StageFromAnchor(entry.Anchor), &oar.Decision{
-			Effect: oar.Effect(entry.Effect), Code: ruleCode(entry.Code), Rule: entry.Rule, Copy: entry.Copy, Data: entry.Details,
+			Effect: oar.Effect(entry.Effect), Code: entry.PolicyCode, Rule: entry.Rule, Copy: entry.Copy, Data: entry.Details,
 		})
 		if err != nil {
 			return api.Message{}, err
@@ -102,11 +100,4 @@ func (m *Service) policyMessage(ctx context.Context, lease kick.PolicyFeedbackLe
 		Kind: api.MessageKindCoordinatorGuidance, HostSignalID: "policy_feedback",
 		Visibility: api.MessageVisibilityInternal, CreatedAt: time.Now().UTC(),
 	}, nil
-}
-
-// ruleCode resolves a leased entry's code, which the lease stores by
-// identifier, against the effective registry.
-func ruleCode(id string) policycode.Code {
-	code, _ := registered.Lookup(id)
-	return code
 }
