@@ -37,6 +37,7 @@ type EffectiveCatalog struct {
 	Revision      string
 	resolvedPacks map[string]Pack
 	input         *ResolveInput // retained so ForCommitted can re-resolve
+	tables        *unitTables   // keeps the shared Units and Loaded maps alive
 }
 
 type packGate struct {
@@ -75,12 +76,14 @@ func Resolve(ctx context.Context, in ResolveInput) *EffectiveCatalog {
 			Message: PlatformPackID + " is not contributing; session boot will fail closed",
 		})
 	}
+	tables := internUnitTables(units, loaded)
 	eff := &EffectiveCatalog{
-		Units:       units,
-		Loaded:      loaded,
+		Units:       tables.units,
+		Loaded:      tables.loaded,
 		Diagnostics: diags,
 		Packs:       summaries,
 		Desired:     desired,
+		tables:      tables,
 	}
 	eff.resolvedPacks = map[string]Pack{}
 	for _, content := range packs {
