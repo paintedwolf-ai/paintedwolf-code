@@ -35,7 +35,12 @@ class ProtectedGuiConversationTests(unittest.TestCase):
         provider.__enter__.return_value = provider
         provider.observations = {'requests': 1}
 
-        # Happy protected GUI command turn -> honest unverified with explicit sub_assertions
+        self.addCleanup(patch.stopall)
+        patch.object(conversation_gui.conversation_workflow, 'snapshot', return_value={}).start()
+        workflow = patch.object(conversation_gui.conversation_workflow, 'verify',
+                                return_value=(True, {'finished': {'phase': 'work'}})).start()
+
+        # Both the ordinary chat and independent multi-step workflow must succeed.
         with patch.object(conversation_gui, 'InstalledApp', return_value=_fake_app()), \
                 patch.object(conversation_gui, 'ProviderFixture', return_value=provider), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
@@ -48,13 +53,15 @@ class ProtectedGuiConversationTests(unittest.TestCase):
                 patch.object(conversation, 'retain', side_effect=lambda *args: args) as retained:
             conversation.execute({}, 'conversation', 'chat-and-workflow', None)
         status, obs = retained.call_args.args[4], retained.call_args.args[5]
-        self.assertEqual(status, 'unverified')
+        self.assertEqual(status, 'passed')
         self.assertEqual(obs['via'], 'protected_gui_atspi')
         self.assertEqual(obs['sub_assertions'], {
             'ordinary_command_tool_turn_observed': True,
             'session_settled_idle_observed': True,
-            'multi_step_workflow_behavior_observed': False,
+            'multi_step_workflow_behavior_observed': True,
         })
+
+        workflow.assert_called_once()
 
         # Negative control 1: broken app tool outcome='error' -> failed
         with patch.object(conversation_gui, 'InstalledApp', return_value=_fake_app()), \
