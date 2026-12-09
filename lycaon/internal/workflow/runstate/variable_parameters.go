@@ -1,17 +1,25 @@
 package runstate
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowintake "github.com/lycaon/lycaon/internal/workflow/intake"
 )
 
-func ApplyAutoApproveEffects(vars map[string]any, manifest workflowdef.Manifest) map[string]any {
+// ApplyAutoApproveEffects skips each human approval phase and answers every
+// intake question with its declared auto_approve option.
+func ApplyAutoApproveEffects(vars map[string]any, manifest workflowdef.Manifest) (map[string]any, error) {
 	if !ParameterIsTrue(vars, "auto_approve") {
-		return vars
+		return vars, nil
 	}
-	vars = SetHostVar(vars, "phase_skipped.approve", true)
+	for _, def := range manifest.PhaseDefs {
+		if def.HumanApproval != nil {
+			vars = SetHostVar(vars, "phase_skipped."+def.ID, true)
+		}
+	}
 	if bucket, ok := vars["user_feedback"].(map[string]any); ok {
 		for _, def := range manifest.PhaseDefs {
 			if len(def.Intake) > 0 {
@@ -19,14 +27,18 @@ func ApplyAutoApproveEffects(vars map[string]any, manifest workflowdef.Manifest)
 			}
 		}
 	}
+	catalog, err := workflowintake.Bundled()
+	if err != nil {
+		return vars, err
+	}
 	for _, def := range manifest.PhaseDefs {
-		if len(def.Intake) == 0 {
-			continue
-		}
 		for _, key := range def.Intake {
-			choice := AutoApproveIntakeDefault(key)
-			vars = SetDecisionChoice(vars, key, choice, "")
-			vars = SetHostVar(vars, "intake."+key, choice)
+			q, ok := catalog.Get(key)
+			if !ok {
+				return vars, fmt.Errorf("unknown intake key %q", key)
+			}
+			vars = SetDecisionChoice(vars, key, q.AutoApprove, "")
+			vars = SetHostVar(vars, "intake."+key, q.AutoApprove)
 		}
 	}
 	// Stamp consulted gates for auto-approved phases.
@@ -111,17 +123,6 @@ func DepthParamLevel(vars map[string]any, paramName string) (workflowdef.DepthLe
 		return workflowdef.DepthLight, nil
 	}
 	return workflowdef.ParseDepthLevel(raw)
-}
-
-func AutoApproveIntakeDefault(key string) string {
-	switch strings.TrimSpace(key) {
-	case "change_size":
-		return "medium"
-	case "breaking_change":
-		return "none"
-	default:
-		return "medium"
-	}
 }
 
 func ParameterIsTrue(vars map[string]any, name string) bool {

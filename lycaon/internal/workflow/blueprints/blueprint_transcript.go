@@ -7,19 +7,21 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// buildBlueprintTranscriptMeta projects the run's current phase onto the
+// blueprint card. phase is the manifest's declaration of that phase; its
+// activity label names the card's progress, and its role and terminal flag
+// pick the card phase.
 func buildBlueprintTranscriptMeta(
 	run *api.WorkflowRun,
+	phase workflowdef.PhaseDef,
 	blueprint *api.Blueprint,
 	awaitingApproval, changedWarning bool,
 ) api.BlueprintMeta {
-	phase := ""
-	if run != nil {
-		phase = strings.TrimSpace(run.CurrentPhase)
-	}
 	meta := api.BlueprintMeta{
 		BlueprintPath:  blueprint.Path,
 		Revision:       blueprint.Version,
@@ -52,7 +54,10 @@ func buildBlueprintTranscriptMeta(
 	}
 
 	meta.Phase = api.BlueprintCardPhaseDrafting
-	meta.PhaseLabel = blueprintPhaseLabel(phase)
+	meta.PhaseLabel = phase.ActivityLabel
+	if meta.PhaseLabel == "" {
+		meta.PhaseLabel = "Blueprint"
+	}
 	switch {
 	case ended:
 		meta.Phase = api.BlueprintCardPhaseRejected
@@ -61,13 +66,11 @@ func buildBlueprintTranscriptMeta(
 			meta.PhaseLabel = "Superseded"
 		}
 		meta.Collapsed = true
-	case phase == "execute":
+	case phase.Role == workflowdef.PhaseRoleBuild:
 		meta.Phase = api.BlueprintCardPhaseBuilding
-		meta.PhaseLabel = "Building…"
 		meta.Collapsed = true
-	case phase == "done":
+	case phase.Terminal:
 		meta.Phase = api.BlueprintCardPhaseApproved
-		meta.PhaseLabel = "Done"
 		meta.Collapsed = true
 	case awaitingApproval:
 		if changedWarning {
@@ -77,37 +80,11 @@ func buildBlueprintTranscriptMeta(
 			meta.Phase = api.BlueprintCardPhaseReady
 			meta.PhaseLabel = "Ready for review"
 		}
-	case phase == "expand" || phase == "stub":
-		meta.PhaseLabel = "Writing the blueprint"
 	}
 
 	meta.CanApprove = awaitingApproval && !ended
 	meta.ShowActions = meta.CanApprove && !meta.Collapsed
 	return meta
-}
-
-func blueprintPhaseLabel(phase string) string {
-	switch strings.TrimSpace(phase) {
-	case "intake":
-		return "Intake"
-	case "research":
-		return "Research"
-	case "expand":
-		return "Writing the blueprint"
-	case "review":
-		return "Review"
-	case "approve":
-		return "Approve"
-	case "execute":
-		return "Building…"
-	case "done":
-		return "Done"
-	default:
-		if phase == "" {
-			return "Blueprint"
-		}
-		return phase
-	}
 }
 
 func findBlueprintTranscriptMessage(msgs []api.Message, blueprintPath string) (api.Message, bool) {
@@ -168,8 +145,16 @@ func (m *Service) syncBlueprintTranscript(
 			return err
 		}
 	}
+	var phase workflowdef.PhaseDef
+	if m.Phases != nil && m.Phases.Resolver != nil {
+		manifest, err := m.Phases.Resolver.ForRun(ctx, active)
+		if err != nil {
+			return err
+		}
+		phase, _ = manifest.PhaseByID(active.CurrentPhase)
+	}
 	awaiting := scaffoldvars.HumanApprovalAwaiting(vars)
-	meta := buildBlueprintTranscriptMeta(active, blueprint, awaiting, changedWarning)
+	meta := buildBlueprintTranscriptMeta(active, phase, blueprint, awaiting, changedWarning)
 	metaCopy := meta
 
 	msgs, err := m.TranscriptStore.GetMessages(ctx, active.SessionID)

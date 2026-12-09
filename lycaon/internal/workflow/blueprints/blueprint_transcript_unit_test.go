@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -16,7 +17,7 @@ func TestBuildBlueprintTranscriptMetaAwaitingApproval(t *testing.T) {
 		Status:  api.BlueprintStatusDraft,
 		Version: 3,
 	}
-	meta := buildBlueprintTranscriptMeta(run, proposal, true, false)
+	meta := buildBlueprintTranscriptMeta(run, workflowdef.PhaseDef{ID: "approve"}, proposal, true, false)
 	if meta.Status != api.BlueprintTranscriptStatusAwaitingApproval {
 		t.Fatalf("status = %q", meta.Status)
 	}
@@ -37,7 +38,7 @@ func TestBuildBlueprintTranscriptMetaEndedRunRecordsTheDecision(t *testing.T) {
 
 	rejected := buildBlueprintTranscriptMeta(
 		&api.WorkflowRun{CurrentPhase: "approve", Status: api.WorkflowRunStatusCanceled},
-		proposal, true, false,
+		workflowdef.PhaseDef{ID: "approve"}, proposal, true, false,
 	)
 	if rejected.Status != api.BlueprintTranscriptStatusRejected {
 		t.Fatalf("status = %q want rejected", rejected.Status)
@@ -59,7 +60,7 @@ func TestBuildBlueprintTranscriptMetaEndedRunRecordsTheDecision(t *testing.T) {
 			Status:       api.WorkflowRunStatusCanceled,
 			PauseReason:  runstate.ExitReasonSupersededByWorkflowStart,
 		},
-		proposal, true, false,
+		workflowdef.PhaseDef{ID: "approve"}, proposal, true, false,
 	)
 	if superseded.Status != api.BlueprintTranscriptStatusSuperseded {
 		t.Fatalf("status = %q want superseded", superseded.Status)
@@ -73,12 +74,38 @@ func TestBuildBlueprintTranscriptMetaEndedRunRecordsTheDecision(t *testing.T) {
 	approved.Status = api.BlueprintStatusImplementing
 	done := buildBlueprintTranscriptMeta(
 		&api.WorkflowRun{CurrentPhase: "execute", Status: api.WorkflowRunStatusCanceled},
-		&approved, false, false,
+		workflowdef.PhaseDef{ID: "execute", Role: workflowdef.PhaseRoleBuild}, &approved, false, false,
 	)
 	if done.Status != api.BlueprintTranscriptStatusApproved {
 		t.Fatalf("status = %q want approved", done.Status)
 	}
 	if done.Phase != api.BlueprintCardPhaseBuilding {
 		t.Fatalf("phase = %q", done.Phase)
+	}
+}
+
+// Every shipped phase projects onto the card through its declarations: the
+// activity label names the progress, a build role builds, and a terminal
+// phase is done.
+func TestBlueprintCardFollowsDeclaredPhase(t *testing.T) {
+	reg, err := workflowdef.RegistryFromDirs("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal := &api.Blueprint{Path: settingsoverlay.Rel("blueprints/p1.md"), Status: api.BlueprintStatusDraft}
+	for key, m := range reg.All() {
+		for _, def := range m.PhaseDefs {
+			meta := buildBlueprintTranscriptMeta(&api.WorkflowRun{CurrentPhase: def.ID}, def, proposal, false, false)
+			want := api.BlueprintCardPhaseDrafting
+			switch {
+			case def.Role == workflowdef.PhaseRoleBuild:
+				want = api.BlueprintCardPhaseBuilding
+			case def.Terminal:
+				want = api.BlueprintCardPhaseApproved
+			}
+			if meta.Phase != want || meta.PhaseLabel != def.ActivityLabel || meta.Collapsed != (want != api.BlueprintCardPhaseDrafting) {
+				t.Fatalf("%s phase %s: meta = %+v, want card phase %q", key, def.ID, meta, want)
+			}
+		}
 	}
 }

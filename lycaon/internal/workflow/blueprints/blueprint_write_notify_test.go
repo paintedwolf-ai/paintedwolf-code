@@ -158,7 +158,7 @@ func TestNotifyBlueprintPathWrittenNonBoundNoop(t *testing.T) {
 
 func TestStampHumanApprovalUsesRunBlueprintPath(t *testing.T) {
 	cfg := &workflowdef.HumanApprovalConfig{Blueprint: settingsoverlay.Rel("blueprints/blueprint.md")}
-	vars := runstate.StampHumanApprovalPhase(nil, cfg, settingsoverlay.DirName()+"/blueprints/weather-abcd1234.md")
+	vars := runstate.StampHumanApprovalPhase(nil, "approve", cfg, settingsoverlay.DirName()+"/blueprints/weather-abcd1234.md")
 	got, _ := runstate.DotPathString(vars, "human_approval.blueprint_path")
 	if got != settingsoverlay.DirName()+"/blueprints/weather-abcd1234.md" {
 		t.Fatalf("stamped path = %q", got)

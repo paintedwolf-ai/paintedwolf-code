@@ -111,7 +111,7 @@ func normalizeAskUserRequest(req UserInputRequest) (normalizedAskUser, error) {
 			secret.Purpose = strings.TrimSpace(secret.Purpose)
 			secret.Scope = strings.TrimSpace(secret.Scope)
 			if secret.Scope == "" {
-				secret.Scope = "chat"
+				secret.Scope = string(workflowdef.SecretScopeChat)
 			}
 			if secret.Variable != "" {
 				if reason, holder, ok := secretmatch.ValidateSecretVariable(secret.Variable); !ok {
@@ -276,7 +276,7 @@ func invalidSecretMetadataField(secret workflowdef.SecretInputSpec) string {
 		return "secret.name"
 	case utf8.RuneCountInString(secret.Purpose) > 240:
 		return "secret.purpose"
-	case secret.Scope != "chat" && secret.Scope != "project":
+	case !workflowdef.SecretScope(secret.Scope).Known():
 		return "secret.scope"
 	case secret.AgentUseTTLSeconds < 0 || secret.AgentUseTTLSeconds > maxAskSecretAgentUseLifetimeSeconds:
 		return "secret.agent_use_ttl_seconds"

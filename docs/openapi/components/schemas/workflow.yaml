@@ -275,10 +275,8 @@ components:
           x-go-pointer: true
           type: boolean
         advance_when_gate_met:
-          type: string
-          enum:
-          - auto
-          - coordinator
+          x-go-type: "string"
+          $ref: workflow.yaml#/components/schemas/AdvanceWhenGateMet
         surface_profile:
           type: string
         phase_host_held:
@@ -286,6 +284,8 @@ components:
           description: The host holds the current phase until its obligations or topology legs settle; the coordinator only answers the person meanwhile.
     CoordinatorBatchPhase:
       $ref: coordinator-batch-phase.generated.yaml#/components/schemas/CoordinatorBatchPhase
+    AdvanceWhenGateMet:
+      $ref: advance-when-gate-met.generated.yaml#/components/schemas/AdvanceWhenGateMet
     ActiveWorkflowRunResponse:
       x-go-generate: true
       type: object

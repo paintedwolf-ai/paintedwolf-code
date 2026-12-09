@@ -173,13 +173,15 @@ type PhaseDef struct {
 	CoordinatorSurface string
 	SurfaceTemplate    string
 	ModeRefs           []string
-	AdvanceWhenGateMet AdvanceWhenGateMet
+	AdvanceWhenGateMet api.AdvanceWhenGateMet
 	LoopExit           LoopExit
-	Intake             []string
-	HumanApproval      *HumanApprovalConfig
-	ReviewLoop         *ReviewLoopDef
-	DepthParam         string
-	Transitions        []PhaseTransitionDef
+	// Role is the phase's declared part in the run; empty is role-neutral.
+	Role          PhaseRole
+	Intake        []string
+	HumanApproval *HumanApprovalConfig
+	ReviewLoop    *ReviewLoopDef
+	DepthParam    string
+	Transitions   []PhaseTransitionDef
 	// BlueprintWrite declares that this phase's coordinator authors or revises
 	// the workflow Blueprint. Composition validates the surface capability.
 	BlueprintWrite bool
@@ -385,6 +387,9 @@ func MergePhaseDef(parent, child PhaseDef) PhaseDef {
 	if child.LoopExit != "" {
 		out.LoopExit = child.LoopExit
 	}
+	if child.Role != "" {
+		out.Role = child.Role
+	}
 	if len(child.Intake) > 0 {
 		out.Intake = append([]string(nil), child.Intake...)
 	}
@@ -419,7 +424,7 @@ func (m Manifest) PhaseForRun(run *api.WorkflowRun, id string) (PhaseDef, bool) 
 	if !ok {
 		return def, false
 	}
-	if def.CloseoutRetries == 0 && m.Controls.Report != nil && m.Controls.Report.Retries > 0 && PhaseHasGate(def, "topology_report_delivered") {
+	if def.CloseoutRetries == 0 && m.Controls.Report != nil && m.Controls.Report.Retries > 0 && PhaseDeliversReport(def) {
 		def.CloseoutRetries = m.Controls.Report.Retries
 	}
 	if !RunHasParent(run) || strings.TrimSpace(def.ChildCompleteWhen) == "" {

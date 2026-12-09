@@ -3,6 +3,7 @@ package phases_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 	"testing"
 
@@ -34,7 +35,7 @@ func TestWorkflowAdvanceHappyPath(t *testing.T) {
 		PhaseDefs: []workflowdef.PhaseDef{{
 			ID:                 "stub",
 			Next:               "research",
-			AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetCoordinator,
+			AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 		}, {ID: "research"}},
 	})
 	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"adv-coord@1.0.0": manifest})
@@ -74,7 +75,7 @@ func TestWorkflowAdvanceGateUnmet(t *testing.T) {
 			CompleteWhen:       vocabulary.CompleteWhenGatesSatisfied,
 			Gates:              []string{"plan_stub_valid"},
 			Next:               "research",
-			AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetCoordinator,
+			AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 		}, {ID: "research"}},
 	})
 	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"adv-coord@1.0.0": manifest})
@@ -120,7 +121,7 @@ func TestWorkflowAdvanceAlreadyAdvanced(t *testing.T) {
 			CompleteWhen:       vocabulary.CompleteWhenGatesSatisfied,
 			Gates:              []string{"plan_stub_valid"},
 			Next:               "research",
-			AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetCoordinator,
+			AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 		}, {ID: "research"}},
 	})
 	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"adv-already@1.0.0": manifest})

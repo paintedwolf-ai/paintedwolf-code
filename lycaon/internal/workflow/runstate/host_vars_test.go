@@ -14,7 +14,7 @@ import (
 // when it ends, and stamped afresh when a blueprint edit reopens it.
 func TestHumanApprovalAwaitingSinceFollowsTheWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		vars := runstate.StampHumanApprovalPhase(map[string]any{}, &workflowdef.HumanApprovalConfig{}, "blueprints/plan.md")
+		vars := runstate.StampHumanApprovalPhase(map[string]any{}, "approve", &workflowdef.HumanApprovalConfig{}, "blueprints/plan.md")
 		if _, ok := scaffoldvars.HumanApprovalAwaitingSince(vars); ok {
 			t.Fatal("stamped before approval prerequisites were ready")
 		}

@@ -1,10 +1,13 @@
 package guidance_test
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
 const planPhase0Missing = `---
@@ -104,5 +107,40 @@ func TestPlanEvalFlagsFromVars_SkipPhases(t *testing.T) {
 	flags := guidance.PlanEvalFlagsFromVars(vars)
 	if !flags.ReviewSkipped {
 		t.Fatal("expected review skipped")
+	}
+}
+
+// Every milestone completed by a phase skip names a phase of the shipped plan
+// workflow, and its marker completes exactly the milestones that declare it.
+func TestPlanMilestoneSkipsFollowPlanWorkflowPhases(t *testing.T) {
+	reg, err := workflowdef.RegistryFromDirs("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan workflowdef.Manifest
+	for _, m := range reg.All() {
+		if m.ID == "plan" {
+			plan = m
+		}
+	}
+	skippers := guidance.PlanMilestoneSkippers()
+	for _, phase := range skippers {
+		if phase == "" {
+			continue
+		}
+		if _, ok := plan.PhaseByID(phase); !ok {
+			t.Fatalf("milestone skip phase %q is not a plan workflow phase", phase)
+		}
+		vars := map[string]any{"phase_skipped": map[string]any{phase: true}}
+		progress := guidance.ComputePlanProgress("", guidance.PlanEvalFlagsFromVars(vars), guidance.DispatchSnapshot{})
+		var want []string
+		for i, skipper := range skippers {
+			if skipper == phase {
+				want = append(want, strconv.Itoa(i))
+			}
+		}
+		if !slices.Equal(progress.SkippedPhases, want) {
+			t.Fatalf("skipping %s: skipped milestones = %v want %v", phase, progress.SkippedPhases, want)
+		}
 	}
 }

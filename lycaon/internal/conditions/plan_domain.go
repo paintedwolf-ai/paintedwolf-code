@@ -5,13 +5,17 @@ import (
 	"strings"
 )
 
+// HumanApprovalPhaseVar holds the id of the phase whose human_approval
+// declaration stamped the active approval.
+const HumanApprovalPhaseVar = "human_approval.phase"
+
 func planAwaitingApproval(ctx EvalContext, deps RegistryDeps) (bool, error) {
 	_ = deps
-	phase := strings.TrimSpace(strings.ToLower(ctx.Phase))
-	if phase != "" && phase != "approve" {
+	phase := strings.TrimSpace(ctx.Phase)
+	if !DotPathTruthy(ctx.Vars, "human_approval.active") {
 		return false, nil
 	}
-	if !DotPathTruthy(ctx.Vars, "human_approval.active") {
+	if approvalPhase, _ := dotPathString(ctx.Vars, HumanApprovalPhaseVar); phase != "" && phase != strings.TrimSpace(approvalPhase) {
 		return false, nil
 	}
 	if DotPathTruthy(ctx.Vars, "human_approval.issued") && DotPathTruthy(ctx.Vars, "human_approval.ready") {

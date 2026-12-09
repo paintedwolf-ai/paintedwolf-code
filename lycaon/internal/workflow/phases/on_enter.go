@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/toolguard"
@@ -56,7 +57,7 @@ func ApplyPhaseOnEnter(ctx context.Context, req PhaseEnterRequest) (map[string]a
 		}
 	}
 	if def.HumanApproval != nil {
-		vars = runstate.StampHumanApprovalPhase(vars, def.HumanApproval, req.BlueprintPath)
+		vars = runstate.StampHumanApprovalPhase(vars, def.ID, def.HumanApproval, req.BlueprintPath)
 		projectDir := ""
 		if req.Sessions != nil && strings.TrimSpace(req.SessionID) != "" {
 			if sess, err := req.Sessions.Get(ctx, req.SessionID); err == nil && sess != nil {
@@ -150,11 +151,11 @@ func applyOnEnter(enter workflowdef.PhaseOnEnter, phaseID string, vars map[strin
 
 // stampTerminalOrchestrationComplete closes terminal orchestration.
 func stampTerminalOrchestrationComplete(def workflowdef.PhaseDef, vars map[string]any) map[string]any {
-	if !def.Terminal || strings.TrimSpace(def.CompleteWhen) != "orchestration_complete" {
+	if !def.Terminal || strings.TrimSpace(def.CompleteWhen) != vocabulary.OrchestrationComplete {
 		return vars
 	}
 	vars = runstate.CloneVars(vars)
-	vars["orchestration_complete"] = true
+	vars[vocabulary.OrchestrationComplete] = true
 	return vars
 }
 

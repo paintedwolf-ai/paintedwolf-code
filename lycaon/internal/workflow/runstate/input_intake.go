@@ -76,12 +76,6 @@ func LatchIntakeKey(vars map[string]any, key string) (map[string]any, error) {
 
 func SetIntakeDecision(vars map[string]any, key, choice string) map[string]any {
 	vars = SetHostVar(vars, "intake."+key, choice)
-	switch key {
-	case "change_size":
-		vars = SetHostVar(vars, "artifact.plan.scope", choice)
-	case "breaking_change":
-		vars = SetHostVar(vars, "artifact.plan.breaking", choice)
-	}
 	return SetDecisionChoice(vars, key, choice, "")
 }
 

@@ -22,7 +22,7 @@ func validateManifestSchema(m Manifest) error {
 	if err := validatePhaseTransitions(m); err != nil {
 		return err
 	}
-	if err := validateVerifyLoopManifest(m); err != nil {
+	if err := validateGatesSatisfiedPhases(m); err != nil {
 		return err
 	}
 	surfaces, err := surface.CompileToolPlans(1)
@@ -114,21 +114,6 @@ func validatePhaseTransitions(m Manifest) error {
 	return nil
 }
 
-// validateVerifyLoopManifest validates verify-loop structure.
-func validateVerifyLoopManifest(m Manifest) error {
-	verify, ok := m.PhaseByID("verify")
-	if !ok || verify.Terminal {
-		return validateGatesSatisfiedPhases(m)
-	}
-	next := strings.TrimSpace(verify.Next)
-	if next != "" && !verify.Terminal {
-		if next == "done" || next == verify.ID {
-			return fmt.Errorf("workflow manifest %s: verify.next %q is not a valid verify-loop target", m.ID, next)
-		}
-	}
-	return validateGatesSatisfiedPhases(m)
-}
-
 func validateGatesSatisfiedPhases(m Manifest) error {
 	for _, p := range m.PhaseDefs {
 		if p.CompleteWhen == vocabulary.CompleteWhenGatesSatisfied && len(p.Gates) == 0 {
@@ -176,7 +161,7 @@ func validatePhaseDef(p PhaseDef) error {
 	}
 	if p.AdvanceWhenGateMet != "" {
 		switch p.AdvanceWhenGateMet {
-		case AdvanceWhenGateMetAuto, AdvanceWhenGateMetCoordinator:
+		case api.AdvanceWhenGateMetAuto, api.AdvanceWhenGateMetCoordinator:
 		default:
 			return fmt.Errorf("phase %q: invalid advance.when_gate_met %q", p.ID, p.AdvanceWhenGateMet)
 		}
