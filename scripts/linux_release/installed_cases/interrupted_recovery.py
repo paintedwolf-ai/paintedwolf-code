@@ -158,8 +158,8 @@ def interrupt(app, artifact: Path, recovery: Path):
         app.stop()
 
 
-def published(recovery: Path, partial: Path, source, target_revision):
-    if partial.exists() or (recovery / 'pending.json').exists():
+def published(recovery: Path, partial: Path | None, source, target_revision):
+    if (partial is not None and partial.exists()) or (recovery / 'pending.json').exists():
         raise CaseFailed('startup did not reclaim interrupted capture and finish its retry')
     descriptors = list(recovery.glob('*.json'))
     if len(descriptors) != 1:
