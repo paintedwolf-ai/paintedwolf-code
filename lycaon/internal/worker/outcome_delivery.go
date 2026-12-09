@@ -192,6 +192,20 @@ func (p *LocalWorkerPoller) deliverPendingOutcomes(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
+// committedResult is the result a settled job delivers. A stored result
+// without a declared status, or no stored result, settles under the rule
+// Complete applies, so delivery neither guesses a status nor retries forever.
+func committedResult(stored *api.WorkerResult) api.WorkerResult {
+	var result api.WorkerResult
+	if stored != nil {
+		result = *stored
+	}
+	if _, declared := result.DeclaredStatus(); !declared {
+		return undeclaredStatusResult(result)
+	}
+	return result
+}
+
 // deliverOutcome projects and acknowledges a committed outcome.
 func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerTask) error {
 	// A peer must observe earlier delivery acknowledgements before evaluating the cycle.
@@ -208,11 +222,7 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 	}
 	switch task.Status {
 	case api.WorkerStatusComplete, api.WorkerStatusHeld:
-		result := api.WorkerResult{Status: "complete"}
-		if task.Result != nil {
-			result = *task.Result
-		}
-		if err := p.Outcomes.OnWorkerComplete(ctx, task.ID, result); err != nil {
+		if err := p.Outcomes.OnWorkerComplete(ctx, task.ID, committedResult(task.Result)); err != nil {
 			return fmt.Errorf("deliver completion for %s: %w", task.ID, err)
 		}
 	case api.WorkerStatusFailed:
