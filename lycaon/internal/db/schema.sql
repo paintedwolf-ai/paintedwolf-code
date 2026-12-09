@@ -5108,7 +5108,10 @@ CREATE TABLE workers (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64 AND name = trim(name)),
     agent_type TEXT NOT NULL CHECK (agent_type != ''),
-    scope_mode TEXT NOT NULL CHECK (scope_mode IN ('read', 'write')),
+    scope_mode TEXT NOT NULL CHECK (scope_mode IN (
+        -- values:pkg/api.TaskScopeMode
+        'read', 'write'
+    )),
     brief TEXT NOT NULL DEFAULT '',
     child_session_id TEXT UNIQUE REFERENCES sessions(id) ON DELETE SET NULL,
     delegation_id TEXT,
@@ -5176,7 +5179,10 @@ CREATE TABLE worker_rounds (
     job_id TEXT NOT NULL UNIQUE REFERENCES worker_jobs(id) ON DELETE CASCADE,
     instruction_first_seq INTEGER,
     instruction_last_seq INTEGER,
-    execution_target TEXT NOT NULL CHECK (execution_target IN ('local', 'runner')),
+    execution_target TEXT NOT NULL CHECK (execution_target IN (
+        -- values:pkg/api.ExecutionTarget
+        'local', 'runner'
+    )),
     review_subject_json TEXT NOT NULL DEFAULT '' CHECK (review_subject_json = '' OR json_valid(review_subject_json)),
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
@@ -5258,7 +5264,10 @@ CREATE TABLE worker_result_dispositions (
     worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     accounted_operation_id TEXT NOT NULL DEFAULT '',
     accounted_at TEXT,
-    change_state TEXT NOT NULL DEFAULT '' CHECK (change_state IN ('', 'landed', 'rejected', 'shelved')),
+    change_state TEXT NOT NULL DEFAULT '' CHECK (change_state IN ('',
+        -- values:internal/workerlane.ChangeState
+        'landed', 'rejected', 'shelved'
+    )),
     change_operation_id TEXT NOT NULL DEFAULT '',
     landed_change_id TEXT REFERENCES landed_changes(id) ON DELETE SET NULL,
     shelve_reason TEXT NOT NULL DEFAULT '',
@@ -5384,7 +5393,10 @@ CREATE INDEX idx_program_publications_session
 CREATE TABLE watch_registrations (
     watch_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    owner_kind TEXT NOT NULL CHECK (owner_kind IN ('session','job','person')),
+    owner_kind TEXT NOT NULL CHECK (owner_kind IN (
+        -- values:internal/watch.OwnerKind
+        'session', 'job', 'person'
+    )),
     session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
     worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
     owner_person_id TEXT REFERENCES people(id),
@@ -5396,12 +5408,21 @@ CREATE TABLE watch_registrations (
     conditions_json TEXT NOT NULL CHECK (json_valid(conditions_json)),
     authority_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(authority_json)),
     cursors_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(cursors_json)),
-    delivery TEXT NOT NULL CHECK (delivery IN ('collect','wake','run')),
+    delivery TEXT NOT NULL CHECK (delivery IN (
+        -- values:internal/watch.DeliveryMode
+        'collect', 'wake', 'run'
+    )),
     repeat INTEGER NOT NULL DEFAULT 0 CHECK (repeat IN (0,1)),
     expires_at TEXT,
-    state TEXT NOT NULL CHECK (state IN ('live','terminal','enabled','paused','disabled','completed')),
+    state TEXT NOT NULL CHECK (state IN (
+        -- values:internal/watch.State
+        'live', 'terminal', 'enabled', 'paused', 'disabled', 'completed'
+    )),
     state_reason TEXT CHECK (state_reason IS NULL OR state_reason IN ('person','consecutive_failures','target_unavailable','owner_access_revoked')),
-    terminal_outcome TEXT CHECK (terminal_outcome IS NULL OR terminal_outcome IN ('completed','expired','canceled','source_lost','kept','dismissed')),
+    terminal_outcome TEXT CHECK (terminal_outcome IS NULL OR terminal_outcome IN (
+        -- values:internal/watch.TerminalOutcome
+        'completed', 'expired', 'canceled', 'source_lost', 'kept', 'dismissed'
+    )),
     slot_released INTEGER NOT NULL DEFAULT 0 CHECK (slot_released IN (0,1)),
     match_seq INTEGER NOT NULL DEFAULT 0 CHECK (match_seq >= 0),
     overflow_count INTEGER NOT NULL DEFAULT 0 CHECK (overflow_count >= 0),
@@ -5467,9 +5488,8 @@ CREATE TABLE watch_runs (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     run_key TEXT NOT NULL UNIQUE CHECK (run_key != ''),
     status TEXT NOT NULL CHECK (status IN (
-        'pending','queued','running','waiting_for_owner','completed','failed',
-        'fenced','canceled','skipped_overlap','skipped_unchanged','skipped_daily_cap',
-        'skipped_busy','missed'
+        -- values:internal/watch.WatchRunStatus
+        'pending', 'queued', 'running', 'waiting_for_owner', 'completed', 'failed', 'fenced', 'canceled', 'skipped_overlap', 'skipped_unchanged', 'skipped_daily_cap', 'skipped_busy', 'missed'
     )),
     scheduled_for TEXT NOT NULL,
     session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
@@ -5529,7 +5549,10 @@ CREATE TABLE watch_deliveries (
     delivery_id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
-    destination_kind TEXT NOT NULL CHECK (destination_kind IN ('request','lease','final_receipt','ambient_wake')),
+    destination_kind TEXT NOT NULL CHECK (destination_kind IN (
+        -- values:internal/watch.DestinationKind
+        'request', 'lease', 'final_receipt', 'ambient_wake'
+    )),
     destination_id TEXT NOT NULL CHECK (destination_id != ''),
     match_ids_json TEXT NOT NULL CHECK (json_valid(match_ids_json)),
     watch_ids_json TEXT NOT NULL CHECK (json_valid(watch_ids_json)),
@@ -5569,7 +5592,10 @@ CREATE TABLE watch_presentation_claims (
     worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
     destination_scope TEXT NOT NULL CHECK (destination_scope != ''),
     producer_occurrence_id TEXT NOT NULL CHECK (producer_occurrence_id != ''),
-    claim_kind TEXT NOT NULL CHECK (claim_kind IN ('direct_wait','watch_evidence','collected_frame','fallback_kick')),
+    claim_kind TEXT NOT NULL CHECK (claim_kind IN (
+        -- values:internal/watch.PresentationKind
+        'direct_wait', 'watch_evidence', 'collected_frame', 'fallback_kick'
+    )),
     state TEXT NOT NULL CHECK (state IN ('queued','admitted')),
     receipt_id TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
