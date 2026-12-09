@@ -186,7 +186,7 @@ func ContainedFromConfinement(c *confine.Confinement, ok bool) Contained {
 	}
 	contained := Contained{
 		ProcessControl:    c.ProcessControl,
-		CredentialStore:   c.CredentialStore,
+		CredentialStore:   c.CredentialStore.Granted,
 		FSJailed:          true,
 		Egress:            ContainedEgressLabel(c.Network),
 		Roots:             append([]string(nil), c.Roots...),
@@ -206,7 +206,7 @@ func ContainedFromConfinement(c *confine.Confinement, ok bool) Contained {
 	if c.ProcessControl {
 		contained.BoundaryPermits = append(contained.BoundaryPermits, BoundaryPermit{Kind: "process.signal", Digest: "enabled", Count: 1})
 	}
-	if c.CredentialStore {
+	if c.CredentialStore.Granted {
 		contained.BoundaryPermits = append(contained.BoundaryPermits, BoundaryPermit{Kind: "credential_store.read", Digest: "enabled", Count: 1})
 	}
 	if contained.SocketCount > 0 {
