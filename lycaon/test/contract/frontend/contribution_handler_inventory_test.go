@@ -5,6 +5,7 @@ import (
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // handlerInventories carries native UI handler coverage.
@@ -28,7 +29,7 @@ func validateHandlerCoverage(set *contribution.Set, inventories handlerInventori
 	var problems []string
 	declaredBy := map[string][]string{}
 	for _, command := range set.Commands() {
-		if command.Action.Kind != contribution.ActionNativeUI {
+		if command.Action.Kind != api.ContributionActionNativeUI {
 			continue
 		}
 		handler := command.Action.Handler

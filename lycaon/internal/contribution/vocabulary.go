@@ -7,30 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/filekind"
-)
-
-// ActionKind is the closed command action union.
-type ActionKind string
-
-const (
-	ActionEditorAction    ActionKind = "editor_action"
-	ActionWorkflowStart   ActionKind = "workflow_start"
-	ActionMCPTool         ActionKind = "mcp_tool"
-	ActionComposerPrefill ActionKind = "composer_prefill"
-	ActionNavigate        ActionKind = "navigate"
-	ActionExternalLink    ActionKind = "external_link"
-	ActionNativeUI        ActionKind = "native_ui"
-	ActionOperation       ActionKind = "operation"
-)
-
-// ResultTreatment is the closed sink for a successful command result.
-type ResultTreatment string
-
-const (
-	ResultOutput  ResultTreatment = "output"
-	ResultDiscard ResultTreatment = "discard"
-	ResultEffect  ResultTreatment = "effect"
-	ResultReceipt ResultTreatment = "receipt"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // InteractionKind is the closed host-rendered step vocabulary.
@@ -69,34 +46,17 @@ const (
 )
 
 // ProviderPolicyFor returns the sole admissibility policy for an action kind.
-func ProviderPolicyFor(kind ActionKind) ProviderPolicy {
+func ProviderPolicyFor(kind api.ContributionActionKind) ProviderPolicy {
 	return actionKindSpecs[kind].Policy
 }
 
-// Executor identifies the runtime for an action kind.
-type Executor string
-
-const (
-	ExecutorDen  Executor = "den"
-	ExecutorHost Executor = "host"
-)
-
 // ExecutorFor returns the sole executor for an action kind.
-func ExecutorFor(kind ActionKind) Executor {
+func ExecutorFor(kind api.ContributionActionKind) api.ContributionExecutor {
 	return actionKindSpecs[kind].Executor
 }
 
-// InvocationScope identifies an action's invoke route.
-type InvocationScope string
-
-const (
-	InvocationDen     InvocationScope = "den"
-	InvocationProject InvocationScope = "project"
-	InvocationSession InvocationScope = "session"
-)
-
 // InvocationScopeFor returns the fixed invocation scope for an action kind.
-func InvocationScopeFor(kind ActionKind) InvocationScope {
+func InvocationScopeFor(kind api.ContributionActionKind) api.ContributionInvocationScope {
 	return actionKindSpecs[kind].Invocation
 }
 

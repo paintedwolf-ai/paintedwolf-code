@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/theme"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func runExtensions(ctx context.Context, args []string) error {
@@ -73,10 +74,10 @@ type commandInspection struct {
 	Input              []contribution.InputField    `json:"input"`
 	Output             []contribution.OutputField   `json:"output,omitempty"`
 	Interaction        *contribution.Interaction    `json:"interaction,omitempty"`
-	Executor           contribution.Executor        `json:"executor"`
-	Invocation         contribution.InvocationScope `json:"invocation"`
+	Executor           api.ContributionExecutor        `json:"executor"`
+	Invocation         api.ContributionInvocationScope `json:"invocation"`
 	Action             contribution.Action          `json:"action"`
-	Result             contribution.ResultTreatment `json:"result"`
+	Result             api.ContributionResultTreatment `json:"result"`
 	Icon               string                       `json:"icon"`
 	Menus              []*contribution.Menu         `json:"menus"`
 	Keybindings        []*contribution.Keybinding   `json:"keybindings"`

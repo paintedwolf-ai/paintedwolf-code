@@ -88,6 +88,7 @@ Host behaviour the standard leaves to the implementation is carried in `x-painte
 | `x-paintedwolf-scenarios` | Copy renders that authoring checks |
 | `x-paintedwolf-evidence` / `x-paintedwolf-context-schema` | Evidence notes and the template keys a copy-only unit requires |
 | `x-paintedwolf-audience` | Tool profiles that may receive the rule |
+| `x-paintedwolf-review-identity` | Detail fields that identify a repeated review diagnostic of the code; list values compare as sets |
 | `x-paintedwolf-status` / `x-paintedwolf-successor` | Deprecation and the code or boundary that replaces it |
 
 ### Hints

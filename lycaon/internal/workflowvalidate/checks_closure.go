@@ -472,8 +472,7 @@ func checkTemplates(opts CatalogValidateOptions, condReg *conditions.ConditionRe
 			continue
 		}
 		for _, d := range workflowvalidation.ValidateComposeManifest(condReg, shippedObligationSpecs(), m) {
-			d.Field = p + ": " + d.Field
-			out = append(out, d)
+			out = append(out, workflowdiag.InFile(p, d))
 		}
 	}
 	return out

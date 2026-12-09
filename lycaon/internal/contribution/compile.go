@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ProviderRank orders declaration provenance: stock over device.
@@ -373,7 +375,7 @@ func (c *compiler) commandGraph(unit Unit, command *Command, scope conditionScop
 				c.fault(unit, FaultReference, "command input must exactly match the referenced operation input")
 			}
 		}
-	case ActionComposerPrefill, ActionNavigate, ActionExternalLink, ActionNativeUI:
+	case api.ContributionActionComposerPrefill, api.ContributionActionNavigate, api.ContributionActionExternalLink, ActionNativeUI:
 	}
 	c.condition(unit, command.When, scope)
 	c.condition(unit, command.Enablement, scope)
@@ -472,7 +474,7 @@ func (c *compiler) operationGraph() {
 		case ActionWorkflowStart:
 			workflowUnit := "workflows/" + strings.TrimSpace(operation.Action.Workflow)
 			c.requireOwnedUnit(unit, "action.workflow", workflowUnit)
-		case ActionComposerPrefill, ActionNavigate, ActionExternalLink, ActionNativeUI:
+		case api.ContributionActionComposerPrefill, api.ContributionActionNavigate, api.ContributionActionExternalLink, ActionNativeUI:
 		}
 		state[id] = 2
 	}
