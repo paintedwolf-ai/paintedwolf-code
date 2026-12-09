@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/grantedpath"
-	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -37,7 +35,7 @@ func TestWorktreeDirectoryReuseFourDirectoryFixtureAndMutations(t *testing.T) {
 	}
 	seed(t, wt, files)
 
-	installTreeGrants(t, wt)
+	installTreeGrants(t, h, wt)
 	catalog := discoveryCatalog(t)
 	h.owners.Catalog = catalog
 	h.cwd = wt
@@ -111,21 +109,7 @@ func TestWorktreeDirectoryLiveParityAndRevocation(t *testing.T) {
 	symlink(t, "sub", filepath.Join(wt, "link-sub"))
 	symlink(t, "missing-target", filepath.Join(wt, "dangling"))
 
-	granted := true
-	runtime := grantedpath.NewRuntime()
-	runtime.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
-		if !granted || session != h.tc.Identity.SessionID {
-			return nil
-		}
-		return []pathgrant.Path{{Path: pathgrant.Canonical(wt), Access: pathgrant.AccessRead, Tree: true}}
-	})
-	t.Cleanup(projectpaths.SetGrantedAccessSource(func(session, project, path string, write bool) (projectpaths.Access, bool) {
-		if write {
-			return projectpaths.Access{}, false
-		}
-		g, ok := runtime.Covers(session, project, path, grantedpath.ModeRead)
-		return projectpaths.Access{Path: g.Path, Tree: g.Tree}, ok
-	}))
+	installTreeGrants(t, h, wt)
 
 	catalog := discoveryCatalog(t)
 	h.cwd = wt
@@ -167,13 +151,13 @@ func TestWorktreeDirectoryLiveParityAndRevocation(t *testing.T) {
 	h.owners.Revisions.Boundary = origBoundary
 
 	// Revoking the grant must immediately deny access despite warm catalog entries.
-	granted = false
+	h.tc.Files.PathGrants = nil
 	h.cwd = "."
 	revoked := h.exec("", "find", wt, "-name", "*.go")
 	revoked.refused(t, "revoked grant denied", "SURVEY_PATH_ESCAPE")
 
 	// Cancellation releases reader pins cleanly.
-	granted = true
+	installTreeGrants(t, h, wt)
 	canceledCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 	paths, err := projectpaths.NewProgramPaths(t.Context(), h.boundary, h.tc, wt)

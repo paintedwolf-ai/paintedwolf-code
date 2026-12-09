@@ -805,24 +805,14 @@ func assertCrossGatePathAgreementRow(t *testing.T, projectDir, name, grantPath s
 	})
 	_, gpVerdict := gpRT.Covers(sessionID, projectID, target, grantedpath.ModeWrite)
 
-	release := projectpaths.SetGrantedAccessSource(func(rootSession, projID, abs string, write bool) (projectpaths.Access, bool) {
-		mode := grantedpath.ModeRead
-		if write {
-			mode = grantedpath.ModeWrite
-		}
-		g, ok := gpRT.Covers(rootSession, projID, abs, mode)
-		if !ok {
-			return projectpaths.Access{}, false
-		}
-		return projectpaths.Access{Path: g.Path, Tree: g.Tree}, true
-	})
-	defer release()
-
 	tctx := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: sessionID, ProjectID: projectID},
 		Source: tools.InvocationSource{
 			Roots:        []projectroot.RootRef{{ID: "root", Path: projectDir, IsPrimary: true}},
 			ActiveRootID: "root",
+		},
+		Files: tools.InvocationFiles{
+			PathGrants: []pathgrant.Path{{Path: grantPath, Access: pathgrant.AccessWrite, Tree: tree}},
 		},
 	}
 	_, ppErr := projectpaths.ResolveWrite(t.Context(), nil, tctx, target)
@@ -1435,7 +1425,7 @@ func TestAutoChatGrantRecordsItsSourceCall(t *testing.T) {
 func TestSessionGrantListsWithoutRuntimesAreEmpty(t *testing.T) {
 	ctx := context.Background()
 	for _, b := range []*WriteRootCheckpointBroker{nil, {}} {
-		if b.SessionWriteRoots(ctx, "s", "") != nil || b.SessionExactWriteGrants(ctx, "s", "") != nil ||
+		if b.SessionWriteRoots(ctx, "s", "") != nil ||
 			b.SessionWriteRootsForProject(ctx, "s", "", "p") != nil || b.SessionReadPaths(ctx, "s", "") != nil ||
 			b.SessionReadPathsForProject(ctx, "s", "", "p") != nil {
 			t.Fatalf("broker %v returned grants without a runtime", b)
@@ -1510,13 +1500,5 @@ func TestApprovalsOffPathRequestsBecomePersistedChatGrants(t *testing.T) {
 	}
 	if got := broker.SessionReadPathsForProject(ctx, chat.ID, "", testdbseed.DefaultProjectID); !slices.Contains(got, pathgrant.Canonical(readFile)) {
 		t.Fatalf("SessionReadPathsForProject = %v, want %s", got, readFile)
-	}
-	if got := broker.SessionExactWriteGrants(ctx, chat.ID, ""); len(got) != 0 {
-		t.Fatalf("a tree write root must not appear as an exact grant: %+v", got)
-	}
-	var nilBroker *WriteRootCheckpointBroker
-	if nilBroker.SessionWriteRoots(ctx, chat.ID, "") != nil || nilBroker.SessionExactWriteGrants(ctx, chat.ID, "") != nil ||
-		nilBroker.SessionWriteRootsForProject(ctx, chat.ID, "", "") != nil || nilBroker.SessionReadPathsForProject(ctx, chat.ID, "", "") != nil {
-		t.Fatal("an unconfigured broker reports no grants")
 	}
 }

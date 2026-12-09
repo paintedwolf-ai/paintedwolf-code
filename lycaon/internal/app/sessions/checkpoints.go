@@ -30,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -83,6 +82,8 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	r.Manager.SetSandboxPathGrantRuntime(writeRootRT)
 	readPathRT := approvalstate.NewSandboxPathGrantRuntime()
 	r.SandboxReadPath = readPathRT
+	grantedRT := grantedpath.NewRuntime()
+	r.GrantedPath = grantedRT
 	pathSource, ok := deps.Execution.Host.Authority.ApprovalGate().(hitl.PathGrantReader)
 	if !ok {
 		return fmt.Errorf("authz: approval gate %T does not implement PathGrantReader", deps.Execution.Host.Authority.ApprovalGate())
@@ -90,6 +91,8 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	r.ApprovalGate = deps.Execution.Host.Authority.ApprovalGate()
 	writeRootRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessWrite)
 	readPathRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessRead)
+	grantedRT.SetPathGrantsSource(pathSource.PathGrants)
+	deps.Execution.Host.Executor.Boundary.SetPathGrantsSource(pathSource.PathGrants)
 	listenRT := approvalstate.NewSandboxPortGrantRuntime()
 	r.SandboxListen = listenRT
 	r.Manager.SetSandboxListenRuntime(listenRT)
@@ -107,7 +110,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	releaseOwnedLoopback := confine.SetOwnedLoopbackResolver(ownedLoopbackResolver(loopbackProv, deps.Execution.Host.Authority.ApprovalPosture))
 	deps.Resources.Track("owned-loopback-observation", 22, releaseOwnedLoopback)
 
-	if err := wireGrantedAccess(r, deps, pathSource); err != nil {
+	if err := registerSessionGrantLifecycle(r, deps); err != nil {
 		return err
 	}
 	if err := r.wireCredentialFiles(ctx, deps); err != nil {
@@ -255,22 +258,7 @@ func wireToolApprovalCheckpointHooks(ctx context.Context, mgr *hitl.Checkpoints,
 	return nil
 }
 
-func wireGrantedAccess(r *Runtime, deps CheckpointDependencies, pathSource hitl.PathGrantReader) error {
-	grantedRT := grantedpath.NewRuntime()
-	r.GrantedPath = grantedRT
-	grantedRT.SetPathGrantsSource(pathSource.PathGrants)
-	releaseGrantedAccess := projectpaths.SetGrantedAccessSource(func(rootSession, projectID, abs string, write bool) (projectpaths.Access, bool) {
-		mode := grantedpath.ModeRead
-		if write {
-			mode = grantedpath.ModeWrite
-		}
-		g, ok := grantedRT.Covers(rootSession, projectID, abs, mode)
-		if !ok {
-			return projectpaths.Access{}, false
-		}
-		return projectpaths.Access{Path: g.Path, Tree: g.Tree}, true
-	})
-	deps.Resources.Track("granted-access-source", 22, func(context.Context) error { releaseGrantedAccess(); return nil })
+func registerSessionGrantLifecycle(r *Runtime, deps CheckpointDependencies) error {
 	if err := r.Manager.Resources.RegisterCleanup("approval-run", 50, func(_ context.Context, sessionID string) error {
 		deps.Execution.Host.Authority.ReleaseSessionRun(sessionID)
 		r.SandboxReadPath.ReleaseRun(sessionID)

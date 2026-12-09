@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -72,18 +71,7 @@ func TestOutsideGrantOpensItsObjectThroughALeafSymlink(t *testing.T) {
 			tc := outsideGrantContext(t)
 			switch shape {
 			case "folder":
-				runtime := grantedpath.NewRuntime()
-				dir := filepath.Dir(pathgrant.Canonical(target))
-				runtime.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
-					if session != "chat" {
-						return nil
-					}
-					return []pathgrant.Path{{Path: dir, Access: pathgrant.AccessRead, Tree: true}}
-				})
-				t.Cleanup(projectpaths.SetGrantedAccessSource(func(session, project, path string, write bool) (projectpaths.Access, bool) {
-					g, ok := runtime.Covers(session, project, path, grantedpath.ModeRead)
-					return projectpaths.Access{Path: g.Path, Tree: g.Tree}, ok && !write
-				}))
+				tc.Files.PathGrants = []pathgrant.Path{{Path: filepath.Dir(pathgrant.Canonical(target)), Access: pathgrant.AccessRead, Tree: true}}
 			case "current-action":
 				tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: pathgrant.Canonical(link), Access: pathgrant.AccessRead}}
 			}

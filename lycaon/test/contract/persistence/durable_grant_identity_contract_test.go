@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -43,6 +44,7 @@ func TestDurableGrantSurvivesFolderChanges(t *testing.T) {
 	tmp := t.TempDir()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	root := pathgrant.Canonical(filepath.Join(tmp, "cache"))
 
 	for _, folder := range []string{
@@ -55,13 +57,13 @@ func TestDurableGrantSurvivesFolderChanges(t *testing.T) {
 		if rows := store.GlobalGrants(); len(rows) != 1 {
 			t.Fatalf("folder %q minted a second row: %+v", folder, rows)
 		}
-		got := store.WriteRootsForProject("proj-1")
-		if len(got) != 1 || got[0] != root {
-			t.Fatalf("grant stopped matching with folder %q: %v", folder, got)
+		got := ruleGate.PathGrants("", "proj-1")
+		if len(got) != 1 || got[0].Path != root {
+			t.Fatalf("grant stopped matching with folder %q: %+v", folder, got)
 		}
 	}
-	if got := store.WriteRootsForProject("proj-2"); len(got) != 0 {
-		t.Fatalf("project grant reached a different project: %v", got)
+	if got := ruleGate.PathGrants("", "proj-2"); len(got) != 0 {
+		t.Fatalf("project grant reached a different project: %+v", got)
 	}
 }
 
@@ -70,6 +72,7 @@ func TestDeviceWriteRootIdentityIsCrossProject(t *testing.T) {
 	tmp := t.TempDir()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	root := pathgrant.Canonical(filepath.Join(tmp, "cache"))
 	empty := hitl.ApprovalGrantID(hitl.ApprovalGrantScopeDevice,
 		string(settings.ApprovalCategoryPath), root, "", "", hitl.ApprovalGrantWitness{}, nil)
@@ -89,9 +92,9 @@ func TestDeviceWriteRootIdentityIsCrossProject(t *testing.T) {
 	_, err = store.UpsertGlobalGrant(grant)
 	testutil.FailErr(t, "UpsertGlobalGrant", err)
 	for _, id := range []string{"proj-1", "proj-2"} {
-		got := store.WriteRootsForProject(id)
-		if len(got) != 1 || got[0] != root {
-			t.Fatalf("device write-root for %s = %v", id, got)
+		got := ruleGate.PathGrants("", id)
+		if len(got) != 1 || got[0].Path != root {
+			t.Fatalf("device write-root for %s = %+v", id, got)
 		}
 	}
 }

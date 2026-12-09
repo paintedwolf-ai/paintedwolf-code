@@ -413,8 +413,8 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 	if roots := writeRootRT.SessionWriteRoots(sess.ID, p.ID); len(roots) != 1 || roots[0] != proposed {
 		t.Fatalf("projected write roots = %v, want [%s]", roots, proposed)
 	}
-	if roots := svc.Approvals.WriteRootsForProject(p.ID); len(roots) != 1 || roots[0] != proposed {
-		t.Fatalf("WriteRootsForProject = %v want [%s]", roots, proposed)
+	if grants := approvals.PathGrants("", p.ID); len(grants) != 1 || grants[0].Path != proposed {
+		t.Fatalf("PathGrants = %+v want [%s]", grants, proposed)
 	}
 
 	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/approval-grants", nil)
@@ -449,8 +449,8 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 	if roots := writeRootRT.SessionWriteRoots(sess.ID, p.ID); len(roots) != 0 {
 		t.Fatalf("projected write roots after revoke = %v", roots)
 	}
-	if roots := svc.Approvals.WriteRootsForProject(p.ID); len(roots) != 0 {
-		t.Fatalf("durable write roots after revoke = %v", roots)
+	if grants := ruleGate.PathGrants("", p.ID); len(grants) != 0 {
+		t.Fatalf("durable path grants after revoke = %+v", grants)
 	}
 }
 

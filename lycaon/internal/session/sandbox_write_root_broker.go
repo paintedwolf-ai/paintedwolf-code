@@ -133,10 +133,17 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		return out, err
 	}
 	inRoots := confine.PathWithinRoots(proposed, writeRoots)
-	for _, grant := range b.Runtime.SessionExactWriteGrants(rootSessionID, in.ProjectID) {
-		if confine.PathEqual(grant.ResolvedPath, proposed) {
-			return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
+	for _, g := range b.gatePathGrants(rootSessionID, in.ProjectID) {
+		if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessWrite) {
+			continue
 		}
+		if subject.Kind != confine.WriteSubjectOrdinary && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
+			continue
+		}
+		return command.SandboxWriteRootResult{
+			Authorized:        true,
+			ProposedWriteRoot: g.Path,
+		}, nil
 	}
 	if subject.Kind == confine.WriteSubjectOrdinary {
 		// Ordinary paths can use a covering chat grant.
@@ -361,10 +368,10 @@ func (b *WriteRootCheckpointBroker) buildWriteRootCard(
 		},
 		Execution: hitl.ActionExecution{
 			Contained: hitl.ContainedForAction(hitl.ActionConfineInputs{
-				ProjectID:            in.ProjectID,
-				Roots:                projectRoots(projectDir),
-				OverlayWriteRoots:    b.Runtime.SessionWriteRoots(rootSessionID, in.ProjectID),
-				ProtectedWriteGrants: b.Runtime.SessionExactWriteGrants(rootSessionID, in.ProjectID),
+				ProjectID:         in.ProjectID,
+				Roots:             projectRoots(projectDir),
+				OverlayWriteRoots: b.Runtime.SessionWriteRoots(rootSessionID, in.ProjectID),
+				PathGrants:        b.gatePathGrants(rootSessionID, in.ProjectID),
 			}),
 		},
 	}
@@ -505,6 +512,17 @@ func resolvedUserGuidance(final *hitl.CheckpointResponse) string {
 	return strings.TrimSpace(final.Result.Comments)
 }
 
+// gatePathGrants returns the authority's active path grants for a chat and project.
+func (b *WriteRootCheckpointBroker) gatePathGrants(rootSessionID, projectID string) []pathgrant.Path {
+	provider, ok := b.Authority.(interface {
+		PathGrants(session, project string) []pathgrant.Path
+	})
+	if !ok {
+		return nil
+	}
+	return provider.PathGrants(rootSessionID, projectID)
+}
+
 func (b *WriteRootCheckpointBroker) persistAutoChatGrant(ctx context.Context, toolCallID string, grant hitl.ApprovalGrant) {
 	if b == nil || b.Checkpoints == nil {
 		return
@@ -540,15 +558,6 @@ func (b *WriteRootCheckpointBroker) SessionWriteRoots(ctx context.Context, sessi
 	}
 	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
 	return b.Runtime.SessionWriteRoots(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
-}
-
-// SessionExactWriteGrants returns exact write targets for the chat's project.
-func (b *WriteRootCheckpointBroker) SessionExactWriteGrants(ctx context.Context, sessionID, parentSessionID string) []confine.ProtectedPathGrant {
-	if b == nil || b.Runtime == nil {
-		return nil
-	}
-	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
-	return b.Runtime.SessionExactWriteGrants(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
 }
 
 // SessionWriteRootsForProject returns live write grants for the chat session and explicit project.

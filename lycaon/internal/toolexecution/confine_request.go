@@ -2,10 +2,12 @@ package toolexecution
 
 import (
 	"context"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -56,20 +58,6 @@ func (e *Boundary) SetSessionWriteRootOverlay(fn SessionWriteRootOverlay) {
 	if e != nil {
 		e.sessionOverlay = fn
 	}
-}
-
-// SetSessionExactWriteOverlay supplies file-scoped grants to review and execution.
-func (e *Boundary) SetSessionExactWriteOverlay(fn func(context.Context, string, string) []confine.ProtectedPathGrant) {
-	if e != nil {
-		e.sessionExactWrites = fn
-	}
-}
-
-func (e *Boundary) withExactWriteOverlay(ctx context.Context, tc tools.ToolContext) tools.ToolContext {
-	if e != nil && e.sessionExactWrites != nil {
-		tc.Files.ProtectedWriteGrants = e.sessionExactWrites(ctx, tc.Identity.SessionID, tc.Identity.ParentSessionID)
-	}
-	return tc
 }
 
 // SessionListenGrant reports the session tree's live local-listener lease.
@@ -127,11 +115,31 @@ func (e *Boundary) overlayWriteRoots(ctx context.Context, tctx tools.ToolContext
 	return tools.UniqueRoots(roots)
 }
 
+// PathGrantsSource returns active path grants for a chat session and project.
+type PathGrantsSource func(session, project string) []pathgrant.Path
+
+// SetPathGrantsSource supplies unified path grants to review and execution.
+func (e *Boundary) SetPathGrantsSource(fn PathGrantsSource) {
+	if e != nil {
+		e.pathGrantsSource = fn
+	}
+}
+
+func (e *Boundary) pathGrants(tctx tools.ToolContext) []pathgrant.Path {
+	if e == nil || e.pathGrantsSource == nil {
+		return nil
+	}
+	return e.pathGrantsSource(tctx.ChatSessionID(), strings.TrimSpace(tctx.Identity.ProjectID))
+}
+
 // ActionConfineInputsForContext maps an invocation context onto the one
 // per-action confine construction input (hitl.ActionConfineRequest).
 
 // actionConfineRequest is the executor's gate-side view of the request the
 // spawn path will apply for this action.
 func (e *Boundary) actionConfineRequest(ctx context.Context, tctx tools.ToolContext) confine.Request {
-	return hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(e.withExactWriteOverlay(ctx, tctx), e.overlayWriteRoots(ctx, tctx)))
+	if e != nil && e.pathGrantsSource != nil {
+		tctx.Files.PathGrants = e.pathGrants(tctx)
+	}
+	return hitl.ActionConfineRequest(tools.ActionConfineInputsForContext(tctx, e.overlayWriteRoots(ctx, tctx)))
 }

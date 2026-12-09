@@ -63,15 +63,8 @@ func RedirectReviewSubject(ctx context.Context) (pathgrant.Subject, bool) {
 
 // ReviewRedirectRoot reviews the destination before its producer starts.
 func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext, executionID, operator string, subject pathgrant.Subject) (tools.ToolContext, error) {
-	req := e.actionConfineRequest(ctx, tc)
-	tc.Files.GrantedWriteRoots, tc.Files.ProtectedWriteGrants = req.GrantedWriteRoots, req.ProtectedWriteGrants
-	if confine.PathWithinRoots(subject.Path, tc.Files.GrantedWriteRoots) {
+	if e.redirectGranted(ctx, &tc, subject.Path) {
 		return tc, nil
-	}
-	for _, grant := range tc.Files.ProtectedWriteGrants {
-		if !grant.Subtree && confine.PathEqual(subject.Path, grant.ResolvedPath) {
-			return tc, nil
-		}
 	}
 	ctx = context.WithValue(ctx, redirectReviewExecutionKey{}, executionID)
 	ctx = context.WithValue(ctx, redirectReviewSubjectKey{}, subject)
@@ -79,9 +72,33 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 	if err := e.reviewWriteRoot(ctx, "command", args, &tc, subject.Path); err != nil {
 		return tc, err
 	}
-	req = e.actionConfineRequest(ctx, tc)
-	tc.Files.GrantedWriteRoots, tc.Files.ProtectedWriteGrants = req.GrantedWriteRoots, req.ProtectedWriteGrants
+	e.redirectGranted(ctx, &tc, subject.Path)
 	return tc, nil
+}
+
+// redirectGranted carries the gate's current path grants into tc, so the spawn
+// confines to the same grants review saw, and reports whether they already let
+// the redirect write path.
+func (e *Boundary) redirectGranted(ctx context.Context, tc *tools.ToolContext, path string) bool {
+	if e != nil && e.pathGrantsSource != nil {
+		tc.Files.PathGrants = e.pathGrants(*tc)
+	}
+	req := e.actionConfineRequest(ctx, *tc)
+	tc.Files.GrantedWriteRoots = req.GrantedWriteRoots
+	if confine.PathWithinRoots(path, req.GrantedWriteRoots) {
+		return true
+	}
+	for _, file := range req.GrantedWriteFiles {
+		if confine.PathEqual(path, file) {
+			return true
+		}
+	}
+	for _, grant := range req.ProtectedWriteGrants {
+		if !grant.Subtree && confine.PathEqual(path, grant.ResolvedPath) {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Boundary) reviewWriteRoot(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) error {

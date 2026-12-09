@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 // TestContainedProvenanceMatchesDefaultConfinement asserts the Contained value the
@@ -97,14 +98,15 @@ func TestContainedCarriesDirectIPNarrowing(t *testing.T) {
 	}
 }
 
-func TestContainedWriteRootsCarryDurableGrants(t *testing.T) {
+func TestContainedWriteRootsCarryPathGrants(t *testing.T) {
 	admissiontest.Enable(t)
 	project := t.TempDir()
 	granted := t.TempDir()
-	confine.SetGrantedWriteRootsSource(func(string) []string { return []string{granted} })
-	t.Cleanup(func() { confine.SetGrantedWriteRootsSource(nil) })
 
-	got := hitl.ContainedForRequest(confine.Request{Roots: []string{project}})
+	got := hitl.ContainedForAction(hitl.ActionConfineInputs{
+		Roots:      []string{project},
+		PathGrants: []pathgrant.Path{{Path: granted, Access: pathgrant.AccessWrite, Tree: true}},
+	})
 	if !got.FSJailed {
 		t.Skip("confinement unavailable on this platform")
 	}

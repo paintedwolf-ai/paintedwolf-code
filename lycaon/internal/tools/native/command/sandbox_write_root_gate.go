@@ -105,7 +105,6 @@ type SandboxWriteRootGate interface {
 	PathRefusalReviewer
 	Authorize(ctx context.Context, in SandboxWriteRootAsk) (SandboxWriteRootResult, error)
 	SessionWriteRoots(ctx context.Context, sessionID, parentSessionID string) []string
-	SessionExactWriteGrants(ctx context.Context, sessionID, parentSessionID string) []confine.ProtectedPathGrant
 	AuthorizeRead(ctx context.Context, in SandboxReadPathAsk) (SandboxReadPathResult, error)
 	SessionReadPaths(ctx context.Context, sessionID, parentSessionID string) []string
 }

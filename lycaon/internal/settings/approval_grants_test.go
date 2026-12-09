@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -162,11 +163,12 @@ func TestProjectWriteRootOnlyAppliesToOriginatingProject(t *testing.T) {
 	grant.Path = &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
 	_, err = store.UpsertGlobalGrant(grant)
 	testutil.FailErr(t, "UpsertGlobalGrant", err)
-	if got := store.WriteRootsForProject("proj-1"); len(got) != 1 || got[0] != root {
-		t.Fatalf("project roots = %v", got)
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	if got := ruleGate.PathGrants("", "proj-1"); len(got) != 1 || got[0].Path != root {
+		t.Fatalf("project grants = %+v", got)
 	}
-	if got := store.WriteRootsForProject("proj-2"); len(got) != 0 {
-		t.Fatalf("grant escaped project: %v", got)
+	if got := ruleGate.PathGrants("", "proj-2"); len(got) != 0 {
+		t.Fatalf("grant escaped project: %+v", got)
 	}
 }
 
@@ -179,10 +181,11 @@ func TestDeviceWriteRootAppliesAcrossProjects(t *testing.T) {
 	grant.Path = &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}
 	_, err = store.UpsertGlobalGrant(grant)
 	testutil.FailErr(t, "UpsertGlobalGrant", err)
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
 	for _, id := range []string{"proj-1", "proj-2"} {
-		got := store.WriteRootsForProject(id)
-		if len(got) != 1 || got[0] != root {
-			t.Fatalf("device write-root for %s = %v, want [%s]", id, got, root)
+		got := ruleGate.PathGrants("", id)
+		if len(got) != 1 || got[0].Path != root {
+			t.Fatalf("device write-root for %s = %+v, want [%s]", id, got, root)
 		}
 	}
 }

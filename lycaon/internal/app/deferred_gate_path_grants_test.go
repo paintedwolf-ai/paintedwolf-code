@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
@@ -172,15 +171,11 @@ func (r deferredGateRuntimes) checkGrantLifecycle(t *testing.T, root string, i i
 	readRoots := r.readPath.SessionWriteRoots(sessionID, projectID)
 	// Exact write grants keep file scope and never become subtree write roots.
 	wantWriteRoot := tc.access == pathgrant.AccessWrite && tc.tree
-	wantExactWrite := tc.access == pathgrant.AccessWrite && !tc.tree
 	wantReadRoot := tc.access == pathgrant.AccessRead
 
 	if got := slices.Contains(writeRoots, canonTarget); got != wantWriteRoot {
 		t.Fatalf("r.writeRoot.SessionWriteRoots(%s,%s) contains %q = %v, want %v (roots=%v)",
 			sessionID, projectID, canonTarget, got, wantWriteRoot, writeRoots)
-	}
-	if got := hasExactWriteGrant(r.writeRoot.SessionExactWriteGrants(sessionID, projectID), canonTarget); got != wantExactWrite {
-		t.Fatalf("r.writeRoot.SessionExactWriteGrants(%s,%s) has %q = %v, want %v", sessionID, projectID, canonTarget, got, wantExactWrite)
 	}
 	// A tree read root carries a trailing separator.
 	wantReadEntry := canonTarget
@@ -223,16 +218,7 @@ func (r deferredGateRuntimes) checkGrantLifecycle(t *testing.T, root string, i i
 	if slices.Contains(r.readPath.SessionWriteRoots(sessionID, projectID), wantReadEntry) {
 		t.Fatalf("readPathRT still contains %q after RevokeGrant", wantReadEntry)
 	}
-	if hasExactWriteGrant(r.writeRoot.SessionExactWriteGrants(sessionID, projectID), canonTarget) {
-		t.Fatalf("writeRootRT still has exact write grant %q after RevokeGrant", canonTarget)
-	}
 	if _, ok := r.granted.Covers(sessionID, projectID, canonChild, grantedpath.ModeRead); ok {
 		t.Fatalf("grantedRT still covers %q after RevokeGrant", canonChild)
 	}
-}
-
-func hasExactWriteGrant(grants []confine.ProtectedPathGrant, path string) bool {
-	return slices.ContainsFunc(grants, func(grant confine.ProtectedPathGrant) bool {
-		return !grant.Subtree && grant.ApprovedPath == path
-	})
 }

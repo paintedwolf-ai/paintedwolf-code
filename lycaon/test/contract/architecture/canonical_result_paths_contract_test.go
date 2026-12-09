@@ -5,10 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/summarize"
@@ -108,14 +108,9 @@ func TestCanonicalResultPathsReceiptsAndCommandCwd(t *testing.T) {
 	grant := fspath.CanonicalPath(t.TempDir())
 	contractcheck.FailErr(t, "mkdir grant nested", os.MkdirAll(filepath.Join(grant, "nested"), 0o755))
 	contractcheck.FailErr(t, "write grant nested", os.WriteFile(filepath.Join(grant, "nested", "deep.txt"), []byte("x"), 0o644))
-	release := projectpaths.SetGrantedAccessSource(func(_, _, probe string, _ bool) (projectpaths.Access, bool) {
-		if probe == grant || strings.HasPrefix(probe, grant+string(filepath.Separator)) {
-			return projectpaths.Access{Path: grant, Tree: true}, true
-		}
-		return projectpaths.Access{}, false
-	})
-	t.Cleanup(release)
-	granted, err := projectpaths.ResolveRead(ctx, boundary, tctx, filepath.Join(grant, "nested", "deep.txt"))
+	grantedTctx := tctx
+	grantedTctx.Files.PathGrants = []pathgrant.Path{{Path: grant, Access: pathgrant.AccessRead, Tree: true}}
+	granted, err := projectpaths.ResolveRead(ctx, boundary, grantedTctx, filepath.Join(grant, "nested", "deep.txt"))
 	contractcheck.FailErr(t, "resolve granted path", err)
 	if !filepath.IsAbs(granted.DisplayPath) {
 		t.Fatalf("granted display %q is not an absolute canonical path", granted.DisplayPath)

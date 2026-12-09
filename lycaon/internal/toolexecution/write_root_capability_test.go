@@ -6,7 +6,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -95,27 +94,30 @@ func TestRedirectReviewRefreshesAnExistingNarrowGrant(t *testing.T) {
 }
 
 func TestRedirectReviewKeepsExactWriteGrantThroughSpawn(t *testing.T) {
-	parent := t.TempDir()
-	grant := confine.NewProtectedPathGrant(filepath.Join(parent, "result"))
+	parent := pathgrant.Canonical(t.TempDir())
+	target := filepath.Join(parent, "result")
 	e := NewExecutor(nil, nil, "")
-	e.Boundary.SetSessionExactWriteOverlay(func(context.Context, string, string) []confine.ProtectedPathGrant {
-		return []confine.ProtectedPathGrant{grant}
+	e.Boundary.SetPathGrantsSource(func(string, string) []pathgrant.Path {
+		return []pathgrant.Path{{Path: target, Access: pathgrant.AccessWrite}}
 	})
 	calls := 0
 	e.Boundary.SetWriteRootPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (PathPreflightResult, error) {
 		calls++
 		return PathPreflightResult{}, nil
 	})
-	tc, err := e.Boundary.ReviewRedirectRoot(t.Context(), tools.ToolContext{}, "redirect-effect", ">", grant.ResolvedPath, parent)
-	testutil.FailErr(t, "refresh exact grant", err)
+	write := func(path string) pathgrant.Subject {
+		return pathgrant.Subject{Path: path, Access: pathgrant.AccessWrite}
+	}
+	tc, err := e.Boundary.ReviewRedirectRoot(t.Context(), tools.ToolContext{}, "redirect-effect", ">", write(target))
+	testutil.FailErr(t, "review exact grant", err)
 	req, reject := tools.ConfineRequestForSpawn(t.Context(), tc, nil)
-	if reject != nil || len(req.GrantedWriteRoots) != 0 || !slices.Equal(req.ProtectedWriteGrants, []confine.ProtectedPathGrant{grant}) {
-		t.Fatalf("spawn scope roots=%v exact=%+v reject=%+v", req.GrantedWriteRoots, req.ProtectedWriteGrants, reject)
+	if reject != nil || len(req.GrantedWriteRoots) != 0 || !slices.Equal(req.GrantedWriteFiles, []string{target}) {
+		t.Fatalf("spawn scope roots=%v files=%v reject=%+v", req.GrantedWriteRoots, req.GrantedWriteFiles, reject)
 	}
 	if calls != 0 {
 		t.Fatal("exact target unexpectedly asked for broader authority")
 	}
-	_, _ = e.Boundary.ReviewRedirectRoot(t.Context(), tc, "other-effect", ">", filepath.Join(parent, "sibling"), parent)
+	_, _ = e.Boundary.ReviewRedirectRoot(t.Context(), tc, "other-effect", ">", write(filepath.Join(parent, "sibling")))
 	if calls != 1 {
 		t.Fatal("sibling must request independent authority")
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -215,20 +216,15 @@ func wireSiblingSearchTest(t *testing.T, f *programtest.Fixture, files *credenti
 		tc.Effects.CredentialFiles = files
 		tc.Source.OutsideRoot = projectroot.OutsideRef(outsideRootID)
 		tc.Files.GrantedWriteRoots = []string{siblingWT, unrelatedDir}
+		tc.Files.PathGrants = []pathgrant.Path{
+			{Path: siblingWT, Access: pathgrant.AccessWrite, Tree: true},
+			{Path: unrelatedDir, Access: pathgrant.AccessWrite, Tree: true},
+		}
 	}
 
 	f.Runtime.Executor.Boundary.SetSessionWriteRootOverlay(func(context.Context, string, string) []string {
 		return []string{siblingWT, unrelatedDir}
 	})
-	releaseGrant := projectpaths.SetGrantedAccessSource(func(_, _, abs string, _ bool) (projectpaths.Access, bool) {
-		for _, allowed := range []string{siblingWT, unrelatedDir} {
-			if rel, relErr := filepath.Rel(allowed, abs); relErr == nil && (rel == "." || filepath.IsLocal(rel)) {
-				return projectpaths.Access{Path: allowed, Tree: true}, true
-			}
-		}
-		return projectpaths.Access{}, false
-	})
-	t.Cleanup(releaseGrant)
 
 	procCatalog := sourcecatalog.Process()
 	searches, err := search.NewOwners(native.ExecutionRevisions{Boundary: f.Runtime.Boundary, Literals: procCatalog.Literals}, f.Recorder, nil)
