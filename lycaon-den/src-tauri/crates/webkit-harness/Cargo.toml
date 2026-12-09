@@ -8,6 +8,7 @@ publish = false
 
 [target.'cfg(target_os = "macos")'.dependencies]
 wheel-glide = { path = "../wheel-glide" }
+composite-layers = { path = "../composite-layers" }
 block2.workspace = true
 libc.workspace = true
 objc2.workspace = true

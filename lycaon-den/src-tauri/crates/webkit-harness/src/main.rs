@@ -4,6 +4,8 @@
 //! - `probe`: whether this host's WebKit scrolls on its own thread
 //! - `scroll-invariants <harness URL>`: the scrolling thread and the main thread agree
 //! - `wheel-glide`: notches glide the whole distance on every attached display
+//! - `spinner-composite <harness URL>`: the composer spinner's composited rotation
+//!   advances through a parked command (manual-model harness)
 //!
 //! `./task den:webkit:scroll` runs the probe, then the invariants against the harness stack.
 
@@ -16,11 +18,13 @@ mod probe;
 #[cfg(target_os = "macos")]
 mod scroll_invariants;
 #[cfg(target_os = "macos")]
+mod spinner_composite;
+#[cfg(target_os = "macos")]
 mod wea_native_probe;
 #[cfg(target_os = "macos")]
 mod wheel_glide;
 
-const USAGE: &str = "usage: webkit-harness probe | scroll-invariants <harness URL> | command-receipt-smoke <harness URL> | wheel-glide | wea-native-probe <harness URL> <screenshot PNG>";
+const USAGE: &str = "usage: webkit-harness probe | scroll-invariants <harness URL> | command-receipt-smoke <harness URL> | spinner-composite <harness URL> | wheel-glide | wea-native-probe <harness URL> <screenshot PNG>";
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -29,6 +33,7 @@ fn main() {
         ["probe"] => probe::run(),
         ["scroll-invariants", url] => scroll_invariants::run(url),
         ["command-receipt-smoke", url] => command_receipt_smoke::run(url),
+        ["spinner-composite", url] => spinner_composite::run(url),
         ["wheel-glide"] => wheel_glide::run(),
         ["wea-native-probe", url, screenshot_path] => wea_native_probe::run(url, screenshot_path),
         _ => {

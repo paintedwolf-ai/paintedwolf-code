@@ -558,6 +558,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "composite-layers"
+version = "0.1.0"
+dependencies = [
+ "block2",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "objc2-web-kit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2910,6 +2926,7 @@ dependencies = [
  "base64 0.23.1",
  "block2",
  "cc",
+ "composite-layers",
  "desktop-settings-observer",
  "ed25519-dalek",
  "flate2",
@@ -5308,6 +5325,7 @@ name = "webkit-harness"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "composite-layers",
  "libc",
  "objc2",
  "objc2-app-kit",

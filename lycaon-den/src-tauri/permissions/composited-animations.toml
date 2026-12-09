@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-composited-animations"
+description = "Read the animations the web view composites, which perf capture compares with the page's own animation state."
+commands.allow = ["composited_animations"]

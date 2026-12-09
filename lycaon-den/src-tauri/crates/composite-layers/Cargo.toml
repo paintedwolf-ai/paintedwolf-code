@@ -1,0 +1,30 @@
+[package]
+name = "composite-layers"
+version = "0.1.0"
+description = "Reads the animations WebKit composites in a web view's Core Animation layers"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+serde.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-core-foundation.workspace = true
+objc2-foundation.workspace = true
+objc2-quartz-core.workspace = true
+objc2-web-kit.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+block2.workspace = true
+libc.workspace = true
+
+# A web view lives on the process main thread.
+[[test]]
+name = "webkit_layers"
+harness = false
