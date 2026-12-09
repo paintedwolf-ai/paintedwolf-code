@@ -8,7 +8,6 @@ kind: hint
 x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
-x-paintedwolf-emit: guard:worker_summary
 message: 'Worker result declared no status'
 what: 'The worker round ended with a result that declared no status the host recognizes.'
 cause: 'The result reached the host without a settlement status, so it could not show whether the work finished.'
