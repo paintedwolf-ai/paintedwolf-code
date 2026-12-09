@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/test/contract/invariants/specsync"
 	"github.com/lycaon/lycaon/test/contract/invariants/sqlschema"
 	"github.com/lycaon/lycaon/test/contract/invariants/surfacematrix"
+	"github.com/lycaon/lycaon/test/contract/invariants/untypedboundary"
 	"github.com/lycaon/lycaon/test/contract/invariants/vendorpin"
 )
 
@@ -27,4 +28,5 @@ var families = []invariants.Family{
 	enumclosure.Family,
 	densource.Family,
 	closure.Family,
+	untypedboundary.Family,
 }
