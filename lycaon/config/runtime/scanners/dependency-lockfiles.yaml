@@ -1,25 +1,29 @@
-# Dependency resolution files by exact basename. When two scanners report the
-# same dependency finding, the location in one of these files is preferred
-# over a manifest or container layer location. Basenames compare case-insensitively.
+# Dependency resolution files. When two scanners report the same dependency
+# finding, a location in one of these files is preferred over a manifest or
+# container layer location. An entry is an exact basename or a basename
+# suffix; both compare case-insensitively.
 lockfiles:
-  - go.mod
-  - go.sum
-  - package-lock.json
-  - npm-shrinkwrap.json
-  - yarn.lock
-  - pnpm-lock.yaml
-  - bun.lock
-  - cargo.lock
-  - gemfile.lock
-  - pipfile.lock
-  - poetry.lock
-  - uv.lock
-  - pdm.lock
-  - composer.lock
-  - mix.lock
-  - pubspec.lock
-  - podfile.lock
-  - package.resolved
-  - packages.lock.json
-  - gradle.lockfile
-  - conan.lock
+  - basename: go.mod
+  - basename: go.sum
+  - basename: package-lock.json
+  - basename: npm-shrinkwrap.json
+  - basename: yarn.lock
+  - basename: pnpm-lock.yaml
+  - basename: bun.lock
+  - basename: cargo.lock
+  - basename: gemfile.lock
+  - basename: pipfile.lock
+  - basename: poetry.lock
+  - basename: uv.lock
+  - basename: pdm.lock
+  - basename: composer.lock
+  - basename: mix.lock
+  - basename: pubspec.lock
+  - basename: podfile.lock
+  - basename: package.resolved
+  - basename: packages.lock.json
+  - basename: gradle.lockfile
+  - basename: conan.lock
+  - suffix: ".lock"
+  - suffix: ".mod"
+  - suffix: ".sum"
