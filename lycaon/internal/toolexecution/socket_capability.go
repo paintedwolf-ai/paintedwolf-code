@@ -114,7 +114,7 @@ func (e *Capabilities) preflightSocketCapability(
 		}
 		bound, err := confine.CaptureSocketGrant(ctx, grant)
 		if err != nil {
-			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, capabilityrequest.SocketResolveReject(err))
+			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, capabilityrequest.SocketPathReject(grant.ApprovedPath, err))
 		}
 		requested[i] = bound
 	}

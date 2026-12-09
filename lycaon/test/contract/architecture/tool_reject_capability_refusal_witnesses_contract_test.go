@@ -183,14 +183,14 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		policycode.SandboxSocksProxyInvalid.String(), rej)
 
 	add("capreq_socket_resolve_structured", "command",
-		"param github.com/lycaon/lycaon/internal/capabilityrequest.SocketResolveReject.err",
+		"param github.com/lycaon/lycaon/internal/capabilityrequest.SocketResolveReject.se",
 		policycode.SandboxSocketPathNotFound.String(),
 		capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Code: confine.SocketResolveNotFound, Path: "/tmp/missing.sock"}))
 
 	add("capreq_socket_resolve_generic", "command",
-		"param github.com/lycaon/lycaon/internal/capabilityrequest.SocketResolveReject.err",
+		"param github.com/lycaon/lycaon/internal/capabilityrequest.SocketResolveReject.se",
 		policycode.SandboxSocketPathRefused.String(),
-		capabilityrequest.SocketResolveReject(errors.New("permission denied")))
+		capabilityrequest.SocketPathReject("/tmp/refused.sock", errors.New("permission denied")))
 
 	return out
 }

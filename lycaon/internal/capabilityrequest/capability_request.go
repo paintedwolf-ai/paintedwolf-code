@@ -539,7 +539,7 @@ func ResolveCapabilitySockets(req *CapabilityRequest) ([]confine.SocketGrant, *t
 	for _, path := range req.SocketPaths {
 		g, err := confine.ResolveSocketRequest(path)
 		if err != nil {
-			return nil, SocketResolveReject(err)
+			return nil, SocketPathReject(path, err)
 		}
 		if _, ok := byResolved[g.ResolvedPath]; ok {
 			continue
@@ -556,26 +556,31 @@ func ResolveCapabilitySockets(req *CapabilityRequest) ([]confine.SocketGrant, *t
 	return out, nil
 }
 
-func SocketResolveReject(err error) *toolrejection.ToolReject {
+// SocketPathReject refuses the socket requested at path. A resolution error
+// classifies the refusal; any other failure refuses that path.
+func SocketPathReject(path string, err error) *toolrejection.ToolReject {
 	var se *confine.SocketResolveError
-	if errors.As(err, &se) && se != nil {
-		code := policycode.SandboxSocketPathRefused
-		switch se.Code {
-		case confine.SocketResolveInvalid:
-			code = policycode.SandboxSocketPathInvalid
-		case confine.SocketResolveNotFound:
-			code = policycode.SandboxSocketPathNotFound
-		case confine.SocketResolveNotSocket:
-			code = policycode.SandboxSocketPathNotSocket
-		case confine.SocketResolveLimit:
-			code = policycode.SandboxSocketPathLimit
-		case confine.SocketResolveChanged:
-			code = policycode.SandboxSocketPathChanged
-		default:
-		}
-		return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})
+	if !errors.As(err, &se) || se == nil {
+		se = &confine.SocketResolveError{Code: confine.SocketResolveRefused, Path: path, Err: err}
 	}
-	return &toolrejection.ToolReject{Code: policycode.SandboxSocketPathRefused, Data: map[string]any{
-		"reason": err.Error(),
-	}}
+	return SocketResolveReject(se)
+}
+
+// SocketResolveReject maps a socket resolution failure to its refusal.
+func SocketResolveReject(se *confine.SocketResolveError) *toolrejection.ToolReject {
+	code := policycode.SandboxSocketPathRefused
+	switch se.Code {
+	case confine.SocketResolveInvalid:
+		code = policycode.SandboxSocketPathInvalid
+	case confine.SocketResolveNotFound:
+		code = policycode.SandboxSocketPathNotFound
+	case confine.SocketResolveNotSocket:
+		code = policycode.SandboxSocketPathNotSocket
+	case confine.SocketResolveLimit:
+		code = policycode.SandboxSocketPathLimit
+	case confine.SocketResolveChanged:
+		code = policycode.SandboxSocketPathChanged
+	default:
+	}
+	return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})
 }

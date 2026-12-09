@@ -31,7 +31,7 @@ func FinalizeSocketGrantsForSpawn(ctx context.Context, tctx ToolContext) ([]conf
 	for _, g := range grants {
 		g = capabilitygrants.NormalizeToolSocketGrant(g)
 		if err := confine.RevalidateSocketGrant(g); err != nil {
-			return nil, capabilityrequest.SocketResolveReject(err)
+			return nil, capabilityrequest.SocketPathReject(g.ApprovedPath, err)
 		}
 		if err := socketref.RetainForInvocation(ctx, g.Binding); err != nil {
 			return nil, capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Code: confine.SocketResolveChanged, Path: g.ApprovedPath, Err: err})

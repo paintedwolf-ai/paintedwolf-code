@@ -455,18 +455,23 @@ func verdictRepairs(outline string, out runstate.ReviewOutcome) []runstate.Verdi
 	if !out.GroundingCode.IsZero() {
 		repairs = append(repairs, runstate.VerdictRepair{Code: out.GroundingCode, Details: verdictGroundingRejectDetails(outline, out)})
 	}
-	if out.QuestionIssue != nil {
-		repairs = append(repairs, runstate.VerdictRepair{Code: out.QuestionIssue.Code, Details: out.QuestionIssue.Data})
+	if issue := out.QuestionIssue; issue != nil {
+		repairs = append(repairs, runstate.VerdictRepair{Code: issue.Code, Details: issueRepairDetails(outline, issue)})
 	}
 	if issue := out.CoverageIssue; issue != nil && !slices.ContainsFunc(repairs, func(r runstate.VerdictRepair) bool { return r.Code.String() == issue.Code.String() }) {
-		details := maps.Clone(issue.Data)
-		if details == nil {
-			details = map[string]any{}
-		}
-		if _, ok := details["expected_call"]; !ok && issue.Code == policycode.SubmitVerdictInvalid {
-			details["expected_call"] = describeVerdictCall(outline)
-		}
-		repairs = append(repairs, runstate.VerdictRepair{Code: issue.Code, Details: details})
+		repairs = append(repairs, runstate.VerdictRepair{Code: issue.Code, Details: issueRepairDetails(outline, issue)})
 	}
 	return repairs
+}
+
+// issueRepairDetails adds the accepted call to an invalid verdict's repair.
+func issueRepairDetails(outline string, issue *toolrejection.ToolReject) map[string]any {
+	details := maps.Clone(issue.Data)
+	if details == nil {
+		details = map[string]any{}
+	}
+	if _, ok := details["expected_call"]; !ok && issue.Code == policycode.SubmitVerdictInvalid {
+		details["expected_call"] = describeVerdictCall(outline)
+	}
+	return details
 }

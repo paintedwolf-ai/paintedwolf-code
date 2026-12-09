@@ -10,14 +10,11 @@ import (
 // SecretCapabilityReject maps a managed secret's lifecycle state that refuses
 // its use. Other errors report false.
 func SecretCapabilityReject(err error) (*ToolReject, bool) {
+	// The reference limit is only reported with its count and bound.
+	var limit *secretcap.ReferenceLimitError
 	switch {
-	case errors.Is(err, secretcap.ErrTooManyReferences):
-		reject := &ToolReject{Code: policycode.SecretReferenceLimit, Retryable: true}
-		var limit *secretcap.ReferenceLimitError
-		if errors.As(err, &limit) {
-			reject.Data = map[string]any{"secret_reference_count": limit.Count, "secret_reference_limit": limit.Limit}
-		}
-		return reject, true
+	case errors.As(err, &limit):
+		return &ToolReject{Code: policycode.SecretReferenceLimit, Retryable: true, Data: map[string]any{"secret_reference_count": limit.Count, "secret_reference_limit": limit.Limit}}, true
 	case errors.Is(err, secretcap.ErrNotFound):
 		return &ToolReject{Code: policycode.SecretReferenceNotFound, Retryable: true}, true
 	case errors.Is(err, secretcap.ErrNotVisible):
