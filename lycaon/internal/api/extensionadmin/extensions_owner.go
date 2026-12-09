@@ -31,7 +31,7 @@ type extensionEmitter struct{ s *Mutations }
 
 func (e extensionEmitter) ExtensionsChanged(ctx context.Context, scope extensionstate.Scope) {
 	settingsScope := string(wire.SettingsScopeGlobal)
-	if scope.Kind == string(wire.ExtensionsScopeProject) {
+	if scope.Kind == wire.ExtensionsScopeProject {
 		settingsScope = string(wire.SettingsScopeProject)
 	}
 	projectview.PublishSettings(e.s.Events, e.s.Projects, ctx, wire.SettingsAreaExtensions, settingsScope, scope.ProjectDir, "updated")
