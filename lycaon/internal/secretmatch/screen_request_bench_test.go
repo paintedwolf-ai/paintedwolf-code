@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"testing"
@@ -152,20 +153,25 @@ var transcriptGenerators = []struct {
 	{"realistic", realisticTranscript},
 }
 
-// screenBounded screens the joined transcript as one stream window through the
-// bounded detector at production stream bounds.
-func screenBounded(ctx context.Context, m *Matcher, msgs []transcriptMessage) (int, error) {
+// joinedTranscript is the transcript as one stream, as a command would emit it.
+func joinedTranscript(msgs []transcriptMessage) string {
 	texts := make([]string, len(msgs))
 	for i, msg := range msgs {
 		texts[i] = msg.text
 	}
-	memory := &streamMemory{maximum: StreamMemoryBytes, ctx: ctx}
-	findings, err := m.boundedFindings(ctx, strings.Join(texts, "\n"), memory.available(), StreamDetectorWork, memory.take, memory.release)
-	return len(findings), err
+	return strings.Join(texts, "\n")
 }
 
-// requireRuleFree fails when any catalog rule matches a transcript, so a catalog
-// update that starts matching its placeholder values cannot skew the timings.
+// screenStream runs the production stream screen at production bounds; a local
+// caller needs no aggregate admission, emit check or span observer.
+func screenStream(ctx context.Context, m *Matcher, text string, dst io.Writer) (StreamResult, error) {
+	bounds := StreamBounds{InputBytes: int64(len(text)), OutputBytes: int64(len(text)), MemoryBytes: StreamMemoryBytes, DetectorWork: StreamDetectorWork}
+	return m.ScreenBytes(ctx, strings.NewReader(text), dst, "", StreamPolicy{}, bounds, nil, nil, nil)
+}
+
+// requireRuleFree fails when any catalog rule matches a transcript on the
+// request-context or stream path, so a catalog update that starts matching its
+// placeholder values cannot skew the timings.
 func requireRuleFree(tb testing.TB, m *Matcher, name string, msgs []transcriptMessage) {
 	tb.Helper()
 	for i, msg := range msgs {
@@ -173,12 +179,14 @@ func requireRuleFree(tb testing.TB, m *Matcher, name string, msgs []transcriptMe
 			tb.Fatalf("%s message %d matches rule %s at runes %d-%d", name, i, hits[0].RuleID, hits[0].Start, hits[0].End)
 		}
 	}
-	findings, err := screenBounded(tb.Context(), m, msgs)
+	text := joinedTranscript(msgs)
+	var out strings.Builder
+	result, err := screenStream(tb.Context(), m, text, &out)
 	if err != nil {
-		testutil.FailErr(tb, name+" bounded screen", err)
+		testutil.FailErr(tb, name+" stream screen", err)
 	}
-	if findings > 0 {
-		tb.Fatalf("%s bounded screen reports %d findings", name, findings)
+	if result.Redacted || out.String() != text {
+		tb.Fatalf("%s stream screen rewrote the transcript", name)
 	}
 }
 
@@ -187,13 +195,22 @@ func TestBenchmarkTranscriptsScreenWithinProductionBounds(t *testing.T) {
 	m, err := BuildMatcher(Bundled())
 	testutil.FailErr(t, "BuildMatcher", err)
 	for _, gen := range transcriptGenerators {
-		msgs := gen.build(180 << 10)
-		requireRuleFree(t, m, gen.name, msgs)
-		_, err := screenBounded(t.Context(), m, msgs)
+		text := joinedTranscript(gen.build(180 << 10))
+		_, err := screenStream(t.Context(), m, text, io.Discard)
 		var limit *StreamLimitError
 		if errors.As(err, &limit) {
 			t.Fatalf("%s transcript exceeds production bounds: %v", gen.name, limit)
 		}
+		testutil.FailErr(t, gen.name+" stream screen", err)
+	}
+}
+
+// Every benchmark transcript is free of catalog matches.
+func TestBenchmarkTranscriptsAreRuleFree(t *testing.T) {
+	m, err := BuildMatcher(Bundled())
+	testutil.FailErr(t, "BuildMatcher", err)
+	for _, gen := range transcriptGenerators {
+		requireRuleFree(t, m, gen.name, gen.build(180<<10))
 	}
 }
 
@@ -237,8 +254,8 @@ func BenchmarkScreenRequestContextCold(b *testing.B) {
 	}
 }
 
-// BenchmarkScreenBoundedCold measures the stream screening detector path, which
-// has no cache, at production bounds.
+// BenchmarkScreenBoundedCold measures production stream screening, which has no
+// cache, at production bounds.
 func BenchmarkScreenBoundedCold(b *testing.B) {
 	const size = 180 << 10
 	m := benchMatcher(b)
@@ -246,12 +263,13 @@ func BenchmarkScreenBoundedCold(b *testing.B) {
 		name := gen.name + "-" + strconv.Itoa(size>>10) + "KB"
 		msgs := gen.build(size)
 		requireRuleFree(b, m, name, msgs)
+		text := joinedTranscript(msgs)
 		b.Run(name, func(b *testing.B) {
-			b.SetBytes(size)
+			b.SetBytes(int64(len(text)))
 			b.ResetTimer()
 			for range b.N {
-				if _, err := screenBounded(b.Context(), m, msgs); err != nil {
-					testutil.FailErr(b, name+" bounded screen", err)
+				if _, err := screenStream(b.Context(), m, text, io.Discard); err != nil {
+					testutil.FailErr(b, name+" stream screen", err)
 				}
 			}
 		})
