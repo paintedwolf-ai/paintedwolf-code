@@ -677,11 +677,11 @@ CREATE TABLE IF NOT EXISTS sessions (
     transcript_seq INTEGER NOT NULL DEFAULT 0,
     transcript_ord INTEGER NOT NULL DEFAULT 0,
     title TEXT,
-    status TEXT NOT NULL DEFAULT 'idle' CHECK (
+    status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN (
         -- codegen:SessionStatus:start
-        status IN ('preparing', 'idle', 'busy', 'error')
+        'preparing', 'idle', 'busy', 'error'
         -- codegen:SessionStatus:end
-    ),
+    )),
     doom_loop_json TEXT CHECK (doom_loop_json = '' OR json_valid(doom_loop_json)),
     scaffold_phase TEXT,
     created_at TEXT NOT NULL,
@@ -3402,7 +3402,11 @@ CREATE TABLE IF NOT EXISTS source_versions (
     operation_id TEXT REFERENCES source_operations(id),
     root_id TEXT NOT NULL,
     path TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('content', 'directory', 'link', 'absent', 'unresolved')),
+    state TEXT NOT NULL CHECK (state IN (
+        -- codegen:SourceVersionState:start
+        'content', 'directory', 'link', 'absent', 'unresolved'
+        -- codegen:SourceVersionState:end
+    )),
     content_sha256 TEXT NOT NULL DEFAULT '',
     byte_size INTEGER NOT NULL DEFAULT 0 CHECK (byte_size >= 0),
     capture_state TEXT NOT NULL CHECK (capture_state IN ('stored', 'metadata_only', 'not_applicable')),
@@ -3455,7 +3459,11 @@ CREATE TABLE IF NOT EXISTS source_head_entries (
     root_id TEXT NOT NULL,
     directory_id TEXT NOT NULL REFERENCES source_directories(id),
     name TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('content', 'directory', 'link', 'absent', 'unresolved')),
+    state TEXT NOT NULL CHECK (state IN (
+        -- codegen:SourceVersionState:start
+        'content', 'directory', 'link', 'absent', 'unresolved'
+        -- codegen:SourceVersionState:end
+    )),
     content_sha256 TEXT NOT NULL DEFAULT '',
     ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
     observed_ts TEXT NOT NULL,
@@ -4600,14 +4608,32 @@ WHEN OLD.capture_state = 'stored' AND NEW.capture_state != 'stored' AND OLD.cont
  INSERT OR IGNORE INTO source_blob_reclaim_queue(sha256) SELECT OLD.content_sha256 WHERE EXISTS(SELECT 1 FROM source_blob_objects WHERE sha256 = OLD.content_sha256);
 END;
 
+-- Projects history retention must not prune: something in them is running or
+-- unsettled. The status sets come from their vocabularies' groups.
 CREATE VIEW IF NOT EXISTS history_busy_projects AS
- SELECT project_id FROM sessions WHERE status IN ('preparing','busy')
+ SELECT project_id FROM sessions WHERE status IN (
+  -- codegen:SessionStatus.working:start
+  'preparing', 'busy'
+  -- codegen:SessionStatus.working:end
+ )
  UNION SELECT project_id FROM prompt_submissions WHERE status IN ('queued','running')
  UNION SELECT project_id FROM source_mutations WHERE status IN ('prepared','file_applied','diverged')
  UNION SELECT project_id FROM editor_mutations WHERE status IN ('prepared','file_applied','conflict')
  UNION SELECT project_id FROM editor_documents WHERE dirty=1 OR diverged=1 OR held_agent_version_id!=''
- UNION SELECT project_id FROM worker_jobs WHERE status IN ('pending','running','waiting','held') OR merge_status IN ('pending','conflict','merging')
- UNION SELECT project_id FROM workflow_runs WHERE status IN ('running','paused','paused_on_child')
+ UNION SELECT project_id FROM worker_jobs WHERE status NOT IN (
+  -- codegen:WorkerStatus.terminal:start
+  'complete', 'failed', 'canceled'
+  -- codegen:WorkerStatus.terminal:end
+ ) OR merge_status IN (
+  -- codegen:WorkerMergeStatus.in_flight:start
+  'pending', 'applying', 'rebasing'
+  -- codegen:WorkerMergeStatus.in_flight:end
+ )
+ UNION SELECT project_id FROM workflow_runs WHERE status IN (
+  -- codegen:WorkflowRunStatus.active:start
+  'running', 'paused', 'paused_on_child'
+  -- codegen:WorkflowRunStatus.active:end
+ )
  UNION SELECT s.project_id FROM pending_checkpoint_scopes p JOIN sessions s ON s.id = p.session_id
  UNION SELECT s.project_id FROM rewind_operations r JOIN sessions s ON s.id = r.session_id WHERE r.status IN ('prepared','applying','files_applied','diverged');
 CREATE INDEX IF NOT EXISTS idx_source_manifest_entries_sha ON source_manifest_entries(sha256) WHERE sha256 != '';

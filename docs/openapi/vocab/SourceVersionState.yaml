@@ -1,0 +1,13 @@
+# SourceVersionState — what one retained state of a logical file is. This file
+# is the only definition of the set: the Go constants, the OpenAPI enum on
+# SourceFileVersion.state, and the source_versions and source_head_entries
+# CHECKs are generated from it.
+name: SourceVersionState
+description: What a retained file state holds. A link state is a symbolic link; its content is the link target.
+go_const_prefix: SourceVersionState
+values:
+  - id: content
+  - id: directory
+  - id: link
+  - id: absent
+  - id: unresolved

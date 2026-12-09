@@ -122,6 +122,9 @@ func renderGo(e EnumDef) ([]byte, error) {
 	if e.StateMachine != nil {
 		renderGoStateMachine(&b, e)
 	}
+	if err := renderGoGroups(&b, e); err != nil {
+		return nil, err
+	}
 	if e.HTTPStatus {
 		if err := renderGoHTTPStatus(&b, e); err != nil {
 			return nil, err
@@ -291,28 +294,34 @@ func renderTSStateMachine(e EnumDef) []byte {
 	return b.Bytes()
 }
 
-func renderSQLCheck(e EnumDef, source []byte) ([]byte, error) {
-	startMarker := "-- codegen:" + e.Name + ":start"
-	endMarker := "-- codegen:" + e.Name + ":end"
-	start := bytes.Index(source, []byte(startMarker))
-	end := bytes.Index(source, []byte(endMarker))
-	if start < 0 || end < start {
-		return nil, fmt.Errorf("%s SQL markers missing", e.Name)
+// renderGoGroups emits one membership method per declared group.
+func renderGoGroups(b *bytes.Buffer, e EnumDef) error {
+	for _, group := range e.groupNames() {
+		members, err := e.groupValues(group)
+		if err != nil {
+			return err
+		}
+		method := "Is" + snakeToExported(group)
+		b.WriteString("\n")
+		for _, line := range wrapComment(method+" reports whether the value is in the "+group+" group: "+strings.TrimSpace(e.Groups[group]), 76) {
+			b.WriteString("// " + line + "\n")
+		}
+		names := make([]string, len(members))
+		for i, value := range members {
+			name, err := e.constName(value)
+			if err != nil {
+				return err
+			}
+			names[i] = name
+		}
+		list := strings.Join(names, ", ")
+		fmt.Fprintf(b, "func (v %s) %s() bool {\n", e.Name, method)
+		fmt.Fprintf(b, "\tswitch v {\n\tcase %s:\n\t\treturn true\n\t}\n\treturn false\n}\n", list)
+		valuesFn := e.Name + snakeToExported(group) + "Values"
+		fmt.Fprintf(b, "\n// %s returns the %s group in vocab order.\n", valuesFn, group)
+		fmt.Fprintf(b, "func %s() []%s {\n\treturn []%s{%s}\n}\n", valuesFn, e.Name, e.Name, list)
 	}
-	lineEnd := bytes.IndexByte(source[start:], '\n')
-	if lineEnd < 0 {
-		return nil, fmt.Errorf("%s SQL start marker has no newline", e.Name)
-	}
-	lineEnd += start + 1
-	values := make([]string, 0, len(e.Values))
-	for _, value := range e.Values {
-		values = append(values, fmt.Sprintf("'%s'", strings.ReplaceAll(value.ID, "'", "''")))
-	}
-	replacement := []byte("        status IN (" + strings.Join(values, ", ") + ")\n        ")
-	out := append([]byte(nil), source[:lineEnd]...)
-	out = append(out, replacement...)
-	out = append(out, source[end:]...)
-	return out, nil
+	return nil
 }
 
 // renderLabelsTS emits an exhaustive id-to-label table.

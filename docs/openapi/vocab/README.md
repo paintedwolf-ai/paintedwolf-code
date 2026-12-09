@@ -37,8 +37,8 @@ is an error. `ApiErrorCode` values are lowercase snake_case, a 404 code is
 
 ## State machines (`state_machine`)
 
-An enum may declare its legal transitions, which the generator projects three
-ways from one table. It requires `json_schema`, `sql_check.path`, and `ts_file`:
+An enum may declare its legal transitions, which the generator projects two
+ways from one table. It requires `json_schema` and `ts_file`:
 
 ```yaml
 json_schema: docs/schemas/events/session-status.generated.json
@@ -55,7 +55,6 @@ state_machine:
 | Output | Surface |
 |--------|---------|
 | `pkg/api` | `IsValid…`, `IsInitial…`, `CanTransition…`, for the store that writes the state |
-| `sql_check.path` | the `status IN (…)` CHECK, rewritten between `-- codegen:<Enum>:start` / `:end` markers |
 | `ts_file` | the transition table and `isEnterable…` |
 
 The Den projection is narrower on purpose. The store validates creation and
@@ -64,6 +63,52 @@ get wrong is **order**: a snapshot fetched before an update can land after it.
 A state nothing transitions into proves that happened. A step check would also
 reject the legal case of a skipped intermediate state, so the client does not
 get one.
+
+## Groups (`groups`)
+
+An enum may name subsets of its values that share a property the host decides
+by, such as which merge states keep a project busy. Each group is declared
+once with that property, and each value lists the groups it belongs to:
+
+```yaml
+groups:
+  in_flight: A merge is waiting to run or under way, so the project is busy.
+values:
+  - id: pending
+    groups: [in_flight]
+  - id: merged
+```
+
+The generator emits `func (v <Enum>) Is<Group>() bool` for Go callers and fills
+the group's SQL regions (below). A group with no values, or a value naming an
+undeclared group, is an error.
+
+## SQL regions
+
+`lycaon/internal/db/schema.sql` and `lycaon/internal/db/queries/*.sql` read
+vocabularies through generated regions. The generator rewrites the line between
+the markers to the quoted values of the enum, or of one group, in vocab order;
+the surrounding SQL supplies the column and `IN` or `NOT IN`:
+
+```sql
+status TEXT NOT NULL CHECK (status IN (
+    -- codegen:SessionStatus:start
+    'preparing', 'idle', 'busy', 'error'
+    -- codegen:SessionStatus:end
+)),
+...
+WHERE merge_status IN (
+    -- codegen:WorkerMergeStatus.in_flight:start
+    'pending', 'applying', 'rebasing'
+    -- codegen:WorkerMergeStatus.in_flight:end
+)
+```
+
+After regenerating, run `./task db:sqlc` so the query code carries the new
+lists. A changed list in `schema.sql` changes the store shape, so it needs a
+migration step like any other schema change. Migration SQL is frozen and keeps
+literal lists. Vocabulary columns with no YAML source are compared with their
+Go type by the `sqlschema` contract invariants instead.
 
 ## Den label tables (`ts_labels`)
 

@@ -1,0 +1,20 @@
+# WorkerMergeStatus — the lifecycle of a worker's write overlay. This file is
+# the only definition of the values and of which ones are in flight: the Go
+# constants and IsInFlight, the OpenAPI enum, and the SQL lists that keep a
+# project busy during a merge (history_busy_projects) are generated from it.
+name: WorkerMergeStatus
+description: Lifecycle of a write overlay. Every transition is an explicit event the coordinator can observe; there is no silent skipped state.
+go_const_prefix: WorkerMergeStatus
+groups:
+  in_flight: The overlay still has a merge to run or one under way, so its project is busy and the overlay stays live.
+values:
+  - id: pending
+    groups: [in_flight]
+  - id: applying
+    groups: [in_flight]
+  - id: merged
+  - id: rebasing
+    groups: [in_flight]
+  - id: orphaned
+  - id: rejected
+  - id: aborted

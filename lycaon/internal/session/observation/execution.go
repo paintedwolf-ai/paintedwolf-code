@@ -98,7 +98,7 @@ func (m *Service) executionBlockers(ctx context.Context, s store.ExecutionSessio
 	add := func(kind, id string) {
 		blockers = append(blockers, ExecutionBlocker{SessionID: s.ID, Kind: kind, ID: id})
 	}
-	if s.Status == api.SessionStatusBusy || s.Status == api.SessionStatusPreparing {
+	if s.Status.IsWorking() {
 		add("session", s.ID)
 	}
 	admission, nudges := m.admission, m.nudges

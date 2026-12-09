@@ -107,7 +107,7 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 		return false, false
 	}
 	if sess.Status != api.SessionStatusIdle {
-		return false, sess.Status == api.SessionStatusBusy || sess.Status == api.SessionStatusPreparing
+		return false, sess.Status.IsWorking()
 	}
 	if m.hostBlocked != nil && m.hostBlocked(ctx, id) {
 		return false, false

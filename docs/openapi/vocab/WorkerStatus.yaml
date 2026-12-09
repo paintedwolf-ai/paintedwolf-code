@@ -1,10 +1,15 @@
 name: WorkerStatus
 go_const_prefix: WorkerStatus
+groups:
+  terminal: The worker has settled; nothing more runs for it.
 values:
   - id: pending
   - id: running
   - id: waiting
   - id: complete
+    groups: [terminal]
   - id: failed
+    groups: [terminal]
   - id: canceled
+    groups: [terminal]
   - id: held

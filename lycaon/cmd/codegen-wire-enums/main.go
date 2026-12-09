@@ -72,16 +72,6 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 		}
 
 		if e.StateMachine != nil {
-			sqlPath := filepath.Join(absRoot, filepath.FromSlash(e.StateMachine.SQLCheck.Path))
-			source, err := os.ReadFile(sqlPath) // #nosec G304 -- repository policy path
-			if err != nil {
-				return nil, err
-			}
-			sqlBody, err := renderSQLCheck(e, source)
-			if err != nil {
-				return nil, err
-			}
-			outputs = append(outputs, outputFile{path: sqlPath, body: sqlBody, hint: "SQL " + e.Name})
 			tsPath := filepath.Join(absRoot, filepath.FromSlash(e.StateMachine.TSFile))
 			outputs = append(outputs, outputFile{path: tsPath, body: renderTSStateMachine(e), hint: "Den " + e.Name + " state machine"})
 		}
@@ -92,6 +82,12 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 			outputs = append(outputs, outputFile{path: labelPath, body: labelBody, hint: "Den " + e.Name + " labels"})
 		}
 	}
+
+	sqlOutputs, err := planSQLOutputs(absRoot, enums)
+	if err != nil {
+		return nil, err
+	}
+	outputs = append(outputs, sqlOutputs...)
 
 	if e, ok := findEnum(enums, "ApiErrorCode"); ok {
 		path := filepath.Join(absRoot, "lycaon-den", "src", "api", "api-error-recovery.generated.ts")
@@ -133,6 +129,33 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 		outputs = append(outputs, outputFile{path: envelopeJSONPath, body: envelopeJSONBody, hint: "JSON Schema event envelope"})
 	}
 
+	return outputs, nil
+}
+
+// planSQLOutputs renders the codegen regions of every SQL source that has any.
+func planSQLOutputs(absRoot string, enums []EnumDef) ([]outputFile, error) {
+	byName := make(map[string]EnumDef, len(enums))
+	for _, e := range enums {
+		byName[e.Name] = e
+	}
+	paths, err := sqlRegionFiles(absRoot)
+	if err != nil {
+		return nil, err
+	}
+	var outputs []outputFile
+	for _, path := range paths {
+		source, err := os.ReadFile(path) // #nosec G304 -- repository SQL source
+		if err != nil {
+			return nil, err
+		}
+		body, regions, err := renderSQLRegions(byName, source)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		if regions > 0 {
+			outputs = append(outputs, outputFile{path: path, body: body, hint: "SQL vocabulary regions"})
+		}
+	}
 	return outputs, nil
 }
 

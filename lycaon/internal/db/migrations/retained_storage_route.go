@@ -9,6 +9,14 @@ func (p Plan) BoundedRetainedStorage() bool {
 
 func (p Plan) reviewedRetainedRoute() bool {
 	const sourceID = "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76"
+	// Declared vocabulary lists recreate the history_busy_projects view without rewriting rows.
+	if len(p.steps) == 11 && p.Target == declaredVocabularyListsStep.To {
+		last := p.steps[10]
+		if last.ID != declaredVocabularyListsStep.ID || last.Checksum != declaredVocabularyListsStep.Checksum || last.To != p.Target || last.From != declaredVocabularyListsStep.From {
+			return false
+		}
+		p.Target, p.steps = last.From, p.steps[:10]
+	}
 	// Session entry slots rebuild session_entries and index model outputs by message within the declared write estimate.
 	if len(p.steps) == 10 && p.Target == sessionEntrySlotsStep.To {
 		last := p.steps[9]
