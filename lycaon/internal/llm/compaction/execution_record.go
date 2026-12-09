@@ -23,7 +23,7 @@ func continuationExecution(result *api.ToolResult) *messageview.ContinuationExec
 		out.ProcessHandle = process.Handle
 	}
 	if program := result.CommandProgram; program != nil && out.ReceiptID != "" && program.ParentReceiptID == out.ReceiptID {
-		out.ProgramID, out.ProgramState, out.ProgramSource = program.ID, program.State, program.SourceRef
+		out.ProgramID, out.ProgramState, out.ProgramSource = program.ID, string(program.State), program.SourceRef
 		if len(program.Activities) > 0 {
 			out.Effects = &messageview.ContinuationEffects{}
 		}

@@ -105,6 +105,22 @@ const (
 	ReasonUnusable        Reason = "unusable"
 )
 
+// AllReasons returns every declared Reason.
+func AllReasons() []Reason {
+	return []Reason{ReasonDisabled, ReasonBinaryMissing, ReasonModelMissing, ReasonNoCapableDevice, ReasonNoGPU, ReasonUnusable}
+}
+
+// Warmable reports whether warming can make the engine answer: the engine is
+// configured and its runtime is present. An undeclared reason is not.
+func (r Reason) Warmable() bool {
+	switch r {
+	case "", ReasonModelMissing, ReasonNoCapableDevice, ReasonNoGPU, ReasonUnusable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Status reports whether the engine can answer, and why not.
 func (c *Client) Status() Reason {
 	if c == nil || c.cfg.Disabled {

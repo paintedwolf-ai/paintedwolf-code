@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -69,6 +70,10 @@ func DecisionOccurrenceID(jobID string, req api.WorkerDecisionRequest) string {
 	return "worker_decision:" + strings.TrimSpace(jobID) + ":" + hex.EncodeToString(sum[:8])
 }
 
+// decisionStatusOpen is the only decision status a worker watch records: a
+// decision the worker is still waiting on.
+const decisionStatusOpen = "open"
+
 func decisionStatusCursorKey(workerHandle string) string {
 	return "decision_status:" + strings.TrimSpace(workerHandle)
 }
@@ -110,11 +115,11 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				}
 				occ := DecisionOccurrenceID(dec.JobID, dec.Request)
 				handle := nonEmptyHandle(dec.WorkerHandle, dec.JobID)
-				cursors[decisionStatusCursorKey(handle)] = "open"
+				cursors[decisionStatusCursorKey(handle)] = decisionStatusOpen
 				out = append(out, MatchInput{
 					SourceKind:   "worker_decision_needed",
 					OccurrenceID: occ,
-					Outcome:      "needs_decision",
+					Outcome:      awaitstore.OutcomeNeedsDecision,
 					Evidence: map[string]any{
 						"kind":            "worker_decision_needed",
 						"worker":          handle,
@@ -122,7 +127,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 						"question":        dec.Request.Question,
 						"options":         dec.Request.Options,
 						"blocker_class":   string(dec.Request.BlockerClass),
-						"decision_status": "open",
+						"decision_status": decisionStatusOpen,
 					},
 				})
 				if !req.Repeat {
@@ -134,14 +139,14 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				continue
 			}
 			for _, w := range snap.SettledWorkers {
-				if w.Status != string(api.WorkerSummaryStatusFailed) || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
+				if api.WorkerStatus(w.Status) != api.WorkerStatusFailed || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
 					continue
 				}
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
 				out = append(out, MatchInput{
 					SourceKind:   "worker_failed",
 					OccurrenceID: "worker_failed:" + w.JobID,
-					Outcome:      "failed",
+					Outcome:      awaitstore.OutcomeFailed,
 					Evidence: map[string]any{
 						"kind":    "worker_failed",
 						"worker":  handle,
@@ -162,9 +167,9 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 					continue
 				}
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
-				outcome := "satisfied"
-				if w.Status == "failed" {
-					outcome = "failed"
+				outcome := awaitstore.OutcomeSatisfied
+				if api.WorkerStatus(w.Status) == api.WorkerStatusFailed {
+					outcome = awaitstore.OutcomeFailed
 				}
 				out = append(out, MatchInput{
 					SourceKind:   "next_worker_done",
@@ -189,7 +194,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				out = append(out, MatchInput{
 					SourceKind:   "all_workers_idle",
 					OccurrenceID: fmt.Sprintf("all_workers_idle:%d:ep1", altIdx),
-					Outcome:      "satisfied",
+					Outcome:      awaitstore.OutcomeSatisfied,
 					Evidence:     map[string]any{"kind": "all_workers_idle"},
 				})
 				if !req.Repeat {
@@ -203,7 +208,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				out = append(out, MatchInput{
 					SourceKind:   "overlay_promote_pending",
 					OccurrenceID: fmt.Sprintf("overlay_promote_pending:%d:ep1", altIdx),
-					Outcome:      "satisfied",
+					Outcome:      awaitstore.OutcomeSatisfied,
 					Evidence:     map[string]any{"kind": "overlay_promote_pending"},
 				})
 				if !req.Repeat {
@@ -215,7 +220,7 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				out = append(out, MatchInput{
 					SourceKind:   "scan_done",
 					OccurrenceID: "scan_done:" + sc.ScanID,
-					Outcome:      "satisfied",
+					Outcome:      awaitstore.OutcomeSatisfied,
 					Evidence: map[string]any{
 						"kind":           "scan_done",
 						"scan_id":        sc.ScanID,
@@ -268,16 +273,16 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 			_, _ = recordAlreadyAdmittedMatch(s, ctx, reg.WatchID, MatchInput{
 				SourceKind:   "worker_decision_needed",
 				OccurrenceID: occ,
-				Outcome:      "needs_decision",
+				Outcome:      awaitstore.OutcomeNeedsDecision,
 				RetainedRef:  dec.ExistingReceiptID,
 				Evidence: map[string]any{
 					"kind":            "worker_decision_needed",
 					"worker":          handle,
 					"job_id":          jobID,
 					"question":        req.Question,
-					"decision_status": "open",
+					"decision_status": decisionStatusOpen,
 				},
-			}, map[string]string{decisionStatusCursorKey(handle): "open"}, dec.ExistingReceiptID)
+			}, map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen}, dec.ExistingReceiptID)
 			claimedAny = true
 			continue
 		}
@@ -294,7 +299,7 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 			_, ok, rErr := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 				SourceKind:   cond.Kind,
 				OccurrenceID: occ,
-				Outcome:      "needs_decision",
+				Outcome:      awaitstore.OutcomeNeedsDecision,
 				Evidence: map[string]any{
 					"kind":            cond.Kind,
 					"worker":          handle,
@@ -302,9 +307,9 @@ func (s *Store) RecordWorkerDecisionOpened(ctx context.Context, parentSessionID,
 					"question":        req.Question,
 					"options":         req.Options,
 					"blocker_class":   string(req.BlockerClass),
-					"decision_status": "open",
+					"decision_status": decisionStatusOpen,
 				},
-			}, map[string]string{decisionStatusCursorKey(handle): "open"})
+			}, map[string]string{decisionStatusCursorKey(handle): decisionStatusOpen})
 			if rErr != nil {
 				return claimedAny, rErr
 			}
@@ -391,9 +396,9 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 			case "next_worker_done":
 				if (ev.Kind == "terminal" || ev.Kind == "notice" || ev.Kind == "message") &&
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
-					outcome := ev.Outcome
+					outcome := awaitstore.Outcome(ev.Outcome)
 					if outcome == "" {
-						outcome = "satisfied"
+						outcome = awaitstore.OutcomeSatisfied
 					}
 					if ok, err := claimAndRecordSessionWatch(s, ctx, owner, reg.WatchID, occ, MatchInput{
 						SourceKind:   "next_worker_done",
@@ -403,7 +408,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 							"kind":    "next_worker_done",
 							"worker":  handle,
 							"job_id":  ev.JobID,
-							"outcome": outcome,
+							"outcome": string(outcome),
 							"status":  ev.Status,
 							"summary": ev.Summary,
 						},
@@ -414,7 +419,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					}
 				}
 			case "worker_failed":
-				if ev.Kind == "terminal" && (ev.Outcome == "failed" || ev.Status == "failed") &&
+				if ev.Kind == "terminal" && (awaitstore.Outcome(ev.Outcome) == awaitstore.OutcomeFailed || api.WorkerSummaryStatus(ev.Status) == api.WorkerSummaryStatusFailed) &&
 					workerHandleSelected(cond.Handles, ev.WorkerHandle, ev.JobID) {
 					failOcc := occ
 					if failOcc == "" {
@@ -423,7 +428,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					if ok, err := claimAndRecordSessionWatch(s, ctx, owner, reg.WatchID, failOcc, MatchInput{
 						SourceKind:   "worker_failed",
 						OccurrenceID: failOcc,
-						Outcome:      "failed",
+						Outcome:      awaitstore.OutcomeFailed,
 						Evidence: map[string]any{
 							"kind":    "worker_failed",
 							"worker":  handle,
@@ -477,7 +482,7 @@ func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, alt
 	_, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
 		SourceKind:   kind,
 		OccurrenceID: occID,
-		Outcome:      "satisfied",
+		Outcome:      awaitstore.OutcomeSatisfied,
 		Evidence:     map[string]any{"kind": kind},
 	}, map[string]string{
 		armedKey: "false",
@@ -531,7 +536,7 @@ func (s *Store) RecordScanDone(ctx context.Context, sessionID string, scan ScanD
 		ok, rErr := claimAndRecordSessionWatch(s, ctx, owner, reg.WatchID, occ, MatchInput{
 			SourceKind:   "scan_done",
 			OccurrenceID: occ,
-			Outcome:      "satisfied",
+			Outcome:      awaitstore.OutcomeSatisfied,
 			Evidence: map[string]any{
 				"kind":           "scan_done",
 				"scan_id":        scan.ScanID,

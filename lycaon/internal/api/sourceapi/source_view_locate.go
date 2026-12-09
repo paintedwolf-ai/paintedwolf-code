@@ -90,7 +90,7 @@ func (view *sourceViewRead) locateTree(r *http.Request, encoded string) (*wire.S
 }
 
 func (view *sourceViewRead) locateComparison(r *http.Request, encoded string, line int, side string) (*wire.SourceComparisonLocation, error) {
-	if view.state != "ready" {
+	if view.state != wire.SourceViewStateReady {
 		return nil, &comparisonFailure{wire.ApiErrorCodeSourceViewPreparing, "The source comparison is not ready."}
 	}
 	if view.comparisonData.comparison == nil && view.comparisonData.current == nil || view.comparisonData.projection == nil {

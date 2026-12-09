@@ -124,7 +124,7 @@ func (m *Verdicts) RecordReviewLoopVerdict(
 		}
 		return out, err
 	}
-	op.Status = "committed"
+	op.Status = runstate.VerdictOperationCommitted
 	if err := m.publishVerdictEvidence(ctx, op, out); err != nil {
 		return out, err
 	}
@@ -169,7 +169,7 @@ func (m *Verdicts) resolveVerdictReplay(ctx context.Context, operationID, inputD
 		return verdictReplay{}, fmt.Errorf("submit_verdict tool call %s: %w", operationID, runstate.ErrOperationConflict)
 	}
 	switch {
-	case existing.Status == "committed":
+	case existing.Status == runstate.VerdictOperationCommitted:
 		var replayed runstate.ReviewOutcome
 		if err := json.Unmarshal([]byte(existing.ResponseJSON), &replayed); err != nil {
 			return verdictReplay{}, err
@@ -181,9 +181,9 @@ func (m *Verdicts) resolveVerdictReplay(ctx context.Context, operationID, inputD
 			_, _ = m.Phases.TryAutoAdvance(ctx, existing.RunID)
 		}
 		return verdictReplay{Outcome: replayed, Replayed: true}, nil
-	case existing.Status == "diverged":
+	case existing.Status == runstate.VerdictOperationDiverged:
 		return verdictReplay{}, fmt.Errorf("submit_verdict tool call %s can no longer apply: %s", operationID, existing.Error)
-	case runstate.VerdictOperationPending(existing.Status):
+	case existing.Status.Pending():
 		return verdictReplay{Pending: existing}, nil
 	}
 	return verdictReplay{}, nil

@@ -105,7 +105,7 @@ func (c *SimpleCompactor) usefulCompaction(info SessionInfo, before, after []Con
 		return false, err
 	}
 	pct := c.cfg.MinSavingsPct
-	if measurement.Method == "estimated" {
+	if measurement.Method == tokenest.MethodEstimated {
 		pct = max(pct, 25)
 	}
 	oldEstimate, newEstimate := EstimateMessagesTokens(before), EstimateMessagesTokens(after)

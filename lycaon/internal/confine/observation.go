@@ -12,6 +12,10 @@ const (
 	DenialSubjectPackageHost             = "remote_package_destination"
 )
 
+
+// TerminationExited is the termination reason of a command that exited on its own.
+const TerminationExited = "exited"
+
 // Observation holds boundary facts from one invocation.
 type Observation struct {
 	Applied       bool
@@ -78,7 +82,7 @@ func (o Observation) Merge(other Observation) Observation {
 	}
 	merged.Running = o.Running || other.Running
 	merged.SettledProcesses = o.SettledProcesses + other.SettledProcesses
-	if merged.TerminationReason == "" || (other.TerminationReason != "" && other.TerminationReason != "exited") {
+	if merged.TerminationReason == "" || (other.TerminationReason != "" && other.TerminationReason != TerminationExited) {
 		merged.TerminationReason = other.TerminationReason
 	}
 	oSucceededOnly := len(o.SucceededStages) > 0 && len(o.FailedStages) == 0 && !o.Running

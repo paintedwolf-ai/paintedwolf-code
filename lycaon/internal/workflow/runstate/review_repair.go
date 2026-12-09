@@ -27,12 +27,26 @@ type ReviewRepairResponse struct {
 }
 
 // ReviewRepair is committed with workflow state; candidate snapshots are screened.
+// ReviewRepairState is where one review repair episode stands.
+type ReviewRepairState string
+
+const (
+	ReviewRepairRepairing ReviewRepairState = "repairing"
+	ReviewRepairBlocked   ReviewRepairState = "blocked"
+	ReviewRepairResolved  ReviewRepairState = "resolved"
+)
+
+// Open reports an episode that has not resolved.
+func (s ReviewRepairState) Open() bool {
+	return s != ReviewRepairResolved
+}
+
 type ReviewRepair struct {
 	Snapshot           *ReviewSnapshot        `json:"snapshot,omitempty"`
 	CoverageFacts      *reviewcoverage.Facts  `json:"coverage_facts,omitempty"`
 	ID                 string                 `json:"id"`
 	Phase              string                 `json:"phase"`
-	State              string                 `json:"state"`
+	State              ReviewRepairState      `json:"state"`
 	Attempts           int                    `json:"attempts"`
 	Repeated           int                    `json:"repeated"`
 	Fingerprint        string                 `json:"fingerprint"`
@@ -113,8 +127,8 @@ func ResolveReviewRepair(vars map[string]any, phase string) (map[string]any, err
 	}
 	changed := false
 	for i := range rows {
-		if rows[i].Phase == phase && (rows[i].State == "repairing" || rows[i].State == "blocked") {
-			rows[i].State = "resolved"
+		if rows[i].Phase == phase && rows[i].State.Open() {
+			rows[i].State = ReviewRepairResolved
 			rows[i].UpdatedAt = time.Now().UTC()
 			changed = true
 		}

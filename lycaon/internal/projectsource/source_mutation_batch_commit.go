@@ -154,7 +154,7 @@ func (s *sourceSettlement) commitPreparedRows(ctx context.Context, prepared []pr
 			var sb strings.Builder
 			sb.WriteString(`UPDATE source_mutations SET status=?, response_json='{}', error='', updated_at=?, plan_json='{}' WHERE id IN (`)
 			args := make([]any, 0, (end-start)+2)
-			args = append(args, sourceMutationCommitted, updatedAtStr)
+			args = append(args, SourceMutationCommitted, updatedAtStr)
 			for i := start; i < end; i++ {
 				if i > start {
 					sb.WriteByte(',')
@@ -191,7 +191,7 @@ func (s *sourceSettlement) commitPreparedRows(ctx context.Context, prepared []pr
 	for i, item := range prepared {
 		deliveries[i] = item.delivery
 		item.row.freshOperation = false
-		item.row.Status, item.row.Response, item.row.Error, item.row.UpdatedAt = sourceMutationCommitted, item.response, "", updatedAt
+		item.row.Status, item.row.Response, item.row.Error, item.row.UpdatedAt = SourceMutationCommitted, item.response, "", updatedAt
 	}
 	return deliveries, nil
 }

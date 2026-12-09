@@ -184,8 +184,7 @@ paths:
         in: query
         required: false
         schema:
-          type: string
-          enum: [working, staged, unstaged]
+          $ref: ../../components/schemas/commit-comparison-stage.generated.yaml#/components/schemas/CommitComparisonStage
         description: Commit path mode. Selects HEAD vs working tree (working), HEAD vs index (staged), or index vs working tree (unstaged).
       - name: baseline
         in: query

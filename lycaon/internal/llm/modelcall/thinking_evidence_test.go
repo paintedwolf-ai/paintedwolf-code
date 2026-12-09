@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestUnsupportedReasoningOmitsControlsAcrossTransports(t *testing.T) {
@@ -39,7 +40,8 @@ func TestThinkingEvidencePrecedence(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		entry         modelinfo.Entry
-		state, source string
+		state         api.ThinkingCapabilityState
+		source        string
 		style         modelinfo.ThinkStyle
 	}{
 		{"missing", modelinfo.Entry{}, "unknown", "", modelinfo.ThinkStyleEffortLevels},

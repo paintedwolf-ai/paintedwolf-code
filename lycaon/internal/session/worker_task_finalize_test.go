@@ -191,6 +191,7 @@ func TestAppendWorkerSummaryWiresJobIDOnMeta(t *testing.T) {
 	testutil.FailErr(t, "create child session", err)
 	jobID := "550e8400-e29b-41d4-a716-446655440000"
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        "done",
 		JobID:          jobID,
 		ChildSessionID: child.ID,

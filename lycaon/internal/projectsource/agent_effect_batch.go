@@ -218,11 +218,11 @@ func (b *agentEffectBatch) Record(ctx context.Context, completions []sourceeffec
 		}
 		switch {
 		case !completion.Attempted || !completion.Result.Publication.Committed():
-			row.Status = sourceMutationFailed
+			row.Status = SourceMutationFailed
 		case completion.Err != nil && observeAgentEffect(row.Plan.AgentEffect) != nil:
-			row.Status = sourceMutationDiverged
+			row.Status = SourceMutationDiverged
 		default:
-			row.Status = sourceMutationFileApplied
+			row.Status = SourceMutationFileApplied
 			row.Error = ""
 			applied = append(applied, row)
 		}
@@ -235,10 +235,10 @@ func (b *agentEffectBatch) Record(ctx context.Context, completions []sourceeffec
 	updatedAt := time.Now().UTC()
 	updatedAtStr := updatedAt.Format(time.RFC3339Nano)
 	appliedIDs := make([]any, 0, len(b.pending)+3)
-	appliedIDs = append(appliedIDs, sourceMutationFileApplied, "", updatedAtStr)
+	appliedIDs = append(appliedIDs, SourceMutationFileApplied, "", updatedAtStr)
 	for _, pending := range b.pending {
 		pending.row.UpdatedAt = updatedAt
-		if pending.row.Status == sourceMutationFileApplied && pending.row.Error == "" {
+		if pending.row.Status == SourceMutationFileApplied && pending.row.Error == "" {
 			appliedIDs = append(appliedIDs, pending.row.ID)
 			continue
 		}

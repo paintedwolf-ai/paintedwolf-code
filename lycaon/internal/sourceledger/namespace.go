@@ -107,7 +107,7 @@ func upsertSourceHead(ctx context.Context, q *db.Queries, head db.SourceBranchHe
 		return err
 	}
 	name := path.Base(head.Path)
-	if head.State != "absent" {
+	if api.SourceVersionState(head.State) != api.SourceVersionStateAbsent {
 		needRetire := true
 		if cache != nil && cache.tx != nil {
 			if err := cache.ensureDirectoryEntriesLoaded(ctx, parent.ID); err != nil {
@@ -125,7 +125,7 @@ func upsertSourceHead(ctx context.Context, q *db.Queries, head db.SourceBranchHe
 			}
 		}
 	}
-	if head.State != "directory" && head.State != "absent" {
+	if api.SourceVersionState(head.State) != api.SourceVersionStateDirectory && api.SourceVersionState(head.State) != api.SourceVersionStateAbsent {
 		checkOccupied := true
 		if cache != nil {
 			hasSubdirs, err := cache.directoryHasChildSubdirs(ctx, parent.ID)
@@ -156,7 +156,7 @@ func upsertSourceHead(ctx context.Context, q *db.Queries, head db.SourceBranchHe
 			}
 		}
 	}
-	if head.State == "directory" {
+	if api.SourceVersionState(head.State) == api.SourceVersionStateDirectory {
 		if _, err := directoryPath(ctx, q, head.ProjectID, head.BranchID, head.RootID, head.Path, cache); err != nil {
 			return err
 		}

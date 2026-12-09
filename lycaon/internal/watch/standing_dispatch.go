@@ -827,7 +827,7 @@ func checkSessionTarget(ctx context.Context, e *StandingEngine, projectID, sessi
 	if err != nil || pid != strings.TrimSpace(projectID) {
 		return false, false, err
 	}
-	return true, status == "busy" || status == "preparing", nil
+	return true, api.SessionStatus(status).IsWorking(), nil
 }
 
 func lookupProjectDefaults(ctx context.Context, e *StandingEngine, projectID string) (string, string, string, Authority) {

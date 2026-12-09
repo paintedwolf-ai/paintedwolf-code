@@ -32,7 +32,7 @@ func TestSourceMutationCommitFailureRecordsErrorPromptly(t *testing.T) {
 	if !found {
 		t.Fatal("no source_mutations row survived the failed commit")
 	}
-	if row.Status == sourceMutationCommitted {
+	if row.Status == SourceMutationCommitted {
 		t.Fatalf("status = %q — a commit that rolled back was recorded as committed", row.Status)
 	}
 	if row.Error == "" {

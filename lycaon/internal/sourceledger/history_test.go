@@ -104,7 +104,7 @@ func TestMovePreservesFileIdentityAndExactComparison(t *testing.T) {
 		comparison.Before.Content != string(content) || comparison.After.Content != string(content) {
 		t.Fatalf("move comparison = %+v", comparison)
 	}
-	if comparison.Before.Availability != ContentAvailable || comparison.After.Availability != ContentAvailable {
+	if comparison.Before.Availability != api.SourceContentAvailabilityAvailable || comparison.After.Availability != api.SourceContentAvailabilityAvailable {
 		t.Fatalf("move content availability = %s/%s", comparison.Before.Availability, comparison.After.Availability)
 	}
 }
@@ -167,7 +167,7 @@ func TestDeleteAndRecreatePathMintsNewFileIdentity(t *testing.T) {
 	}
 	oldComparison, err := store.Comparisons.CompareScope(ctx, "p1", sourcebranch.Trunk, Baseline{}, oldFileID, ScopeComparisonOptions{})
 	testutil.FailErr(t, "compare deleted identity", err)
-	if !oldComparison.InRange || oldComparison.After.Availability != ContentAbsent {
+	if !oldComparison.InRange || oldComparison.After.Availability != api.SourceContentAvailabilityAbsent {
 		t.Fatalf("deleted identity comparison = %+v", oldComparison)
 	}
 }
@@ -287,12 +287,12 @@ func TestReadRestorableVersionReturnsExactBytesAndAbsence(t *testing.T) {
 
 	content, err := store.History.ReadRestorableVersion(ctx, "p1", contentVersionID)
 	testutil.FailErr(t, "read content version", err)
-	if content.FileID != fileID || content.State != "content" || string(content.Content) != string(raw) {
+	if content.FileID != fileID || content.State != api.SourceVersionStateContent || string(content.Content) != string(raw) {
 		t.Fatalf("restorable content = %+v bytes=%x", content, content.Content)
 	}
 	absent, err := store.History.ReadRestorableVersion(ctx, "p1", absentVersionID)
 	testutil.FailErr(t, "read absent version", err)
-	if absent.FileID != fileID || absent.State != "absent" || absent.Content != nil {
+	if absent.FileID != fileID || absent.State != api.SourceVersionStateAbsent || absent.Content != nil {
 		t.Fatalf("restorable absence = %+v", absent)
 	}
 	if _, err := store.History.ReadRestorableVersion(ctx, "another-project", contentVersionID); !errors.Is(err, ErrHistoryNotFound) {
@@ -381,7 +381,7 @@ func TestMaintenancePreservesReferencedVersionContent(t *testing.T) {
 	testutil.FailErr(t, "maintain blobs", store.Retention.SweepBlobs(ctx))
 	comparison, err := store.Comparisons.CompareEffect(ctx, "p1", effectID)
 	testutil.FailErr(t, "compare retained effect", err)
-	if comparison.Before.Availability != ContentAvailable || comparison.After.Availability != ContentAvailable {
+	if comparison.Before.Availability != api.SourceContentAvailabilityAvailable || comparison.After.Availability != api.SourceContentAvailabilityAvailable {
 		t.Fatalf("availability = %s/%s", comparison.Before.Availability, comparison.After.Availability)
 	}
 	var versions, effects int

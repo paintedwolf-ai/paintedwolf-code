@@ -24,7 +24,7 @@ func screenWaitURLs(ctx context.Context, deps WaitToolDeps, tctx tools.ToolConte
 		ProjectDir: tctx.ActiveRootPath(), ToolCallID: tctx.Identity.ToolCallID,
 	})
 	for _, condition := range conditions {
-		if condition.Kind != "http_ready" {
+		if condition.Kind != string(WaitTriggerHTTPReady) {
 			continue
 		}
 		matches := deps.SecretMatcher.ScreenContext(ctx, condition.URL)
@@ -41,12 +41,12 @@ func screenWaitURLs(ctx context.Context, deps WaitToolDeps, tctx tools.ToolConte
 
 func validateConditionAuthority(conditions []awaitstore.Condition, tctx tools.ToolContext) error {
 	for _, condition := range conditions {
-		switch condition.Kind {
-		case "port_ready":
+		switch WaitTrigger(condition.Kind) {
+		case WaitTriggerPortReady:
 			if !tctx.Local.LoopbackConnectGranted || !portCovered(tctx.Local.LoopbackConnectPorts, condition.Port) {
 				return &toolrejection.ToolReject{Code: isolation.CodeTryLoopbackConnect, Data: map[string]any{"port": condition.Port}}
 			}
-		case "http_ready":
+		case WaitTriggerHTTPReady:
 			target, _ := url.Parse(condition.URL)
 			if target == nil || !egress.SyntacticLoopback(target.Hostname()) {
 				continue

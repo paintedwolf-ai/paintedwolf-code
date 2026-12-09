@@ -91,9 +91,9 @@ func (m *Service) HandleCommandCompletion(ctx context.Context, completion bgproc
 	if occID == "" {
 		occID = "process_done:" + handle + ":" + completion.FinishedAt.UTC().Format(time.RFC3339Nano)
 	}
-	outcome := "satisfied"
+	outcome := awaitstore.OutcomeSatisfied
 	if completion.ExitCode != 0 || completion.Failure != nil || completion.BoundaryRefusal != "" {
-		outcome = "failed"
+		outcome = awaitstore.OutcomeFailed
 	}
 	fact := watch.ProcessCompletionFact{
 		OccurrenceID: occID,

@@ -1,10 +1,27 @@
+# WorkerSummaryStatus — the host's record of how a worker round settled. This
+# file is the only definition of the set: WorkerResult.status must name one of
+# these values at queue completion. Go constants, Den types and the OpenAPI
+# enum are generated from it; Go code checks membership through
+# api.ParseWorkerSummaryStatus rather than its own list.
 name: WorkerSummaryStatus
 go_const_prefix: WorkerSummaryStatus
+groups:
+  succeeded: The worker finished its leg and its output is usable.
+  finished: The worker ended its leg, with all or part of the work done.
+  reactable: A result in this state wakes the coordinator.
+  resumable: The worker can continue, so its envelope stays open.
+  unfinished: The worker stopped with work left undone, so its write overlay is not ready to promote.
 values:
   - id: complete
+    groups: [succeeded, finished, reactable]
   - id: partial
+    groups: [finished, reactable, unfinished]
   - id: failed
+    groups: [reactable]
   - id: canceled
   - id: held
+    groups: [resumable]
   - id: open
+    groups: [succeeded, reactable, resumable]
   - id: needs_decision
+    groups: [reactable, resumable, unfinished]

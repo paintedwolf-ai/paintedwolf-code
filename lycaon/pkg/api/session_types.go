@@ -597,16 +597,6 @@ func (q TranscriptPageQuery) EffectiveLimit() int {
 	return q.Limit
 }
 
-// WorkerSummaryLegSucceeded reports output eligible for synthesis or merge.
-func WorkerSummaryLegSucceeded(status WorkerSummaryStatus) bool {
-	switch status {
-	case WorkerSummaryStatusComplete, WorkerSummaryStatusOpen:
-		return true
-	default:
-		return false
-	}
-}
-
 // CitationVerdict is the three-tier host resolution outcome on citation wire fields.
 type CitationVerdict string
 
@@ -653,17 +643,6 @@ type ToolResultUiVisibility string
 const (
 	ToolResultUiVisibilityNormal ToolResultUiVisibility = "normal"
 	ToolResultUiVisibilityBenign ToolResultUiVisibility = "benign"
-)
-
-// InvocationStatus is the durable state of one registered tool call.
-type InvocationStatus string
-
-const (
-	InvocationStatusRunning     InvocationStatus = "running"
-	InvocationStatusCompleted   InvocationStatus = "completed"
-	InvocationStatusRejected    InvocationStatus = "rejected"
-	InvocationStatusError       InvocationStatus = "error"
-	InvocationStatusInterrupted InvocationStatus = "interrupted"
 )
 
 // Failure classes say whose fault an invocation outcome was.

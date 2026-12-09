@@ -357,10 +357,10 @@ func (b *bisect) checkout(req git.OperationRequest) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	if diagnostics := strings.TrimSpace(res.Diagnostics); diagnostics != "" && res.Status != "no_op" {
+	if diagnostics := strings.TrimSpace(res.Diagnostics); diagnostics != "" && res.Status != git.OperationNoOp {
 		writeLine(b.stderr, diagnostics)
 	}
-	if res.Status == "failed" || res.Status == "conflicts" {
+	if !res.Status.Succeeded() {
 		return max(res.ExitCode, 1), nil
 	}
 	return 0, nil

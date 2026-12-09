@@ -441,7 +441,7 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 	_, _, err = s.RecordMatch(ctx, reg.WatchID, MatchInput{
 		SourceKind:   cond.Kind,
 		OccurrenceID: occID,
-		Outcome:      "satisfied",
+		Outcome:      awaitstore.OutcomeSatisfied,
 		Evidence:     ev,
 	}, map[string]string{
 		armedKey: "false",
@@ -466,7 +466,7 @@ func revokeWatchAuthority(s *Store, ctx context.Context, reg Registration, sourc
 	_, _, _ = s.RecordMatch(ctx, reg.WatchID, MatchInput{
 		SourceKind:   sourceKind,
 		OccurrenceID: fmt.Sprintf("revoked:%s:%s", sourceKind, reg.WatchID),
-		Outcome:      "revoked",
+		Outcome:      awaitstore.OutcomeRevoked,
 		RetainedRef:  ref,
 		Restricted:   true,
 		Evidence: map[string]any{

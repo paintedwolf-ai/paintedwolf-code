@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/repochange"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -149,19 +150,19 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	}
 	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) bool {
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
-		outcome := "satisfied"
-		switch status {
-		case "failed":
-			outcome = "failed"
-		case "needs_decision":
-			outcome = "needs_decision"
+		outcome := awaitstore.OutcomeSatisfied
+		switch api.WorkerSummaryStatus(status) {
+		case api.WorkerSummaryStatusFailed:
+			outcome = awaitstore.OutcomeFailed
+		case api.WorkerSummaryStatusNeedsDecision:
+			outcome = awaitstore.OutcomeNeedsDecision
 		}
 		idle, overlay := coordinatorLevelFacts(b, ctx, parentSessionID)
 		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
 			Kind:                  "terminal",
 			WorkerHandle:          workerName,
 			JobID:                 jobID,
-			Outcome:               outcome,
+			Outcome:               string(outcome),
 			Status:                status,
 			Summary:               summary,
 			OccurrenceID:          "worker_terminal:" + strings.TrimSpace(jobID),
@@ -210,16 +211,12 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 						})
 					}
 				}
-				switch j.status {
-				case "completed", "complete", "failed", "partial":
-					st := j.status
-					if st == "completed" {
-						st = "complete"
-					}
+				switch status := api.WorkerStatus(j.status); status {
+				case api.WorkerStatusComplete, api.WorkerStatusFailed:
 					snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
 						WorkerHandle: workerName,
 						JobID:        j.id,
-						Status:       st,
+						Status:       string(status),
 					})
 				}
 			}
