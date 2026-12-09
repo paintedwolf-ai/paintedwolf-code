@@ -84,13 +84,13 @@ async function openGitPanel(page: Page) {
   await dismissTips(page);
 }
 
-/** The Git panel of the expanded Git tab; a chat may show more than one Git tab. */
+/** The current chat's Git panel; other chats keep their hidden Git tabs mounted. */
 async function shownGitPanel(page: Page, label: string): Promise<Locator> {
-  const expanded = page.locator('[data-testid="tab-git"][aria-expanded="true"]');
-  if ((await expanded.count()) === 0) await page.getByTestId("tab-git").first().click();
-  await expect(expanded.first()).toBeVisible({ timeout: 20_000 });
-  const panelId = await expanded.first().getAttribute("aria-controls");
-  const panel = page.locator(`[id="${panelId}"]`);
+  const tab = page.getByTestId("tab-git").filter({ visible: true }).first();
+  await expect(tab).toBeVisible({ timeout: 20_000 });
+  if ((await tab.getAttribute("aria-expanded")) !== "true") await tab.click();
+  await expect(tab).toHaveAttribute("aria-expanded", "true");
+  const panel = page.locator(`[id="${await tab.getAttribute("aria-controls")}"]`);
   const scope = panel.getByTestId("git-scope");
   await expect(scope).toBeVisible({ timeout: 20_000 });
   if (!((await scope.textContent()) ?? "").includes(label)) {
