@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -51,7 +52,7 @@ func TestEveryProviderKindRendersTheSameBoard(t *testing.T) {
 			for _, legend := range []bool{true, false} {
 				base := api.Session{ID: "s1", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: workspace, AgentType: "coordinator"}
 				unrouted := render(reader, board, legend, &base)
-				for _, kind := range llm.ProviderKinds() {
+				for _, kind := range shippedProviderKinds(t) {
 					routed := base
 					routed.ProviderID, routed.Model = kind, kind+"-model"
 					if got := render(reader, board, legend, &routed); got != unrouted {
@@ -82,4 +83,19 @@ func coordinatorSurfaceReader(t *testing.T, surfaceID string) prompts.Reader {
 	})
 	testutil.FailErr(t, "NewReader "+surfaceID, err)
 	return reader
+}
+
+// shippedProviderKinds lists the provider kinds the shipped catalog offers.
+func shippedProviderKinds(t *testing.T) []string {
+	t.Helper()
+	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.local.yaml"))
+	testutil.FailErr(t, "load provider catalog", err)
+	var kinds []string
+	for _, template := range catalog.KindTemplates() {
+		kinds = append(kinds, template.Kind)
+	}
+	if len(kinds) == 0 {
+		t.Fatal("shipped provider catalog offers no kinds")
+	}
+	return kinds
 }

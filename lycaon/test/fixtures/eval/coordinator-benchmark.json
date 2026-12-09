@@ -907,12 +907,7 @@
       ],
       "approvals": [
         {
-          "subject": "local_listen",
-          "decision": "approve",
-          "rung": "task"
-        },
-        {
-          "subject": "loopback_connect",
+          "subject": "local_port",
           "decision": "approve",
           "rung": "task"
         }

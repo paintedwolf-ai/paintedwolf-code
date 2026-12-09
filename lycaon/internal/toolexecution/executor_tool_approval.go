@@ -283,6 +283,8 @@ func (e *Approvals) compileToolApprovalPlanForPrepared(in toolApprovalRaise) (*h
 		ConsequenceCode:    code,
 		SocketCapability:   in.SocketCapability,
 		DirectIPCapability: in.DirectIPCapability,
+		AIRationalePending: in.AIRationalePending,
+		ReviewKeys:         in.ReviewKeys,
 		DeclaredEndpoints:  in.DeclaredEndpoints,
 		SecretScreen:       in.SecretScreen,
 		QuietSkipKeys:      e.quietSkipKeys(chat, in),

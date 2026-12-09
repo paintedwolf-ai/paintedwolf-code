@@ -313,7 +313,7 @@ func TestCheckpointGrantOfferCreatesProjectLease(t *testing.T) {
 	}
 	found := false
 	for _, g := range grants.Grants {
-		if g.ID == selected.ID && g.Pattern == selected.Grant.Predicate.Pattern && g.Scope == wire.ApprovalGrantScopeProject {
+		if g.ID == selected.ID && len(g.Subject.Targets) == 1 && g.Subject.Targets[0].Label == selected.Grant.Predicate.Pattern && g.Scope == wire.ApprovalGrantScopeProject {
 			found = true
 		}
 	}
@@ -432,9 +432,12 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 		t.Fatalf("expected one path grant, got %+v", grants.Grants)
 	}
 	grant := grants.Grants[0]
-	if grant.ID != selected.ID || grant.Pattern != proposed || grant.Scope != wire.ApprovalGrantScopeDevice ||
-		grant.Category != wire.ApprovalGrantCategoryPath || grant.Path == nil || grant.Path.Access != "write" || !grant.Path.Tree {
+	if grant.ID != selected.ID || grant.Scope != wire.ApprovalGrantScopeDevice || grant.Category != wire.ApprovalGrantCategoryPath ||
+		len(grant.Subject.Targets) != 1 {
 		t.Fatalf("expected durable %q path grant, got %+v", selected.ID, grant)
+	}
+	if d := grant.Subject.Targets[0].Details; d["path"] != proposed || d["access"] != "write" || d["tree"] != true {
+		t.Fatalf("path grant subject = %+v, want a write tree at %q", d, proposed)
 	}
 
 	revokeBody := `{"ids":["` + selected.ID + `"]}`
@@ -449,7 +452,7 @@ func TestWriteRootPlanInstallsOneDeviceGrantAndProjectsItsAuthority(t *testing.T
 	if roots := writeRootRT.SessionWriteRoots(sess.ID, p.ID); len(roots) != 0 {
 		t.Fatalf("projected write roots after revoke = %v", roots)
 	}
-	if grants := ruleGate.PathGrants("", p.ID); len(grants) != 0 {
+	if grants := approvals.PathGrants("", p.ID); len(grants) != 0 {
 		t.Fatalf("durable path grants after revoke = %+v", grants)
 	}
 }

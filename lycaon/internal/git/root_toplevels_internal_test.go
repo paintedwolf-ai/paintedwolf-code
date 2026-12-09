@@ -126,3 +126,7 @@ func TestRepoSetCacheInvalidateReprobesProjectRoots(t *testing.T) {
 		t.Fatalf("probes after invalidating p = %d, want %d", probe.calls, want)
 	}
 }
+
+func withToplevelProbe(probe toplevelProbe) RepoSetCacheOption {
+	return func(c *RepoSetCache) { c.probe = probe }
+}

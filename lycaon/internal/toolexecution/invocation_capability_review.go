@@ -193,6 +193,7 @@ func buildComposedApprovalRaise(
 			CoalesceKey:            coalesceKey,
 			SocketCapability:       req.SocketCapability,
 			DirectIPCapability:     req.DirectIPCapability,
+			AIRationalePending:     req.AIRationalePending,
 			DeclaredEndpoints:      req.DeclaredEndpoints,
 			SecretScreen:           req.SecretScreen,
 			SecretScreenHit:        secretIncluded || req.SecretScreen != nil,

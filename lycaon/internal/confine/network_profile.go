@@ -170,18 +170,6 @@ func writeSocketGrantRules(b *strings.Builder, c Confinement) {
 	}
 }
 
-// ListenPortsLabel renders a port set for logs and grant cards.
-func ListenPortsLabel(ports []uint16) string {
-	if len(ports) == 0 {
-		return "any local port"
-	}
-	parts := make([]string, 0, len(ports))
-	for _, p := range ports {
-		parts = append(parts, strconv.Itoa(int(p)))
-	}
-	return "local port " + strings.Join(parts, ", ")
-}
-
 // reviewedSocketDirectories selects directory grants that can carry named
 // listeners without including a protected area.
 func reviewedSocketDirectories(c Confinement) []string {

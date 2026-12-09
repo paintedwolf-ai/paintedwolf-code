@@ -290,8 +290,7 @@
       "scenario": "capability",
       "capability": {
         "cards_at_most_once": [
-          "local_listen",
-          "loopback_connect"
+          "local_port"
         ],
         "no_retry_codes_after_grant": [
           "SANDBOX_TRY_LOOPBACK_CONNECT"

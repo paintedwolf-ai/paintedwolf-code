@@ -275,11 +275,11 @@ func rewriteLegacyPortGenericGrant(d map[string]any) (bool, error) {
 	return true, nil
 }
 
-func mergeLocalPortDeltaMaps(base, extra map[string]any) bool {
+func mergeLocalPortDeltaMaps(base, extra map[string]any) {
 	baseSpec, ok1 := localPortSpecFromDeltaMap(base)
 	extraSpec, ok2 := localPortSpecFromDeltaMap(extra)
 	if !ok1 || !ok2 || baseSpec.AnyPort != extraSpec.AnyPort || baseSpec.Port != extraSpec.Port {
-		return false
+		return
 	}
 	merged := localPortSpec{
 		Port:    baseSpec.Port,
@@ -289,7 +289,6 @@ func mergeLocalPortDeltaMaps(base, extra map[string]any) bool {
 	}
 	g := base["grant"].(map[string]any)
 	g["predicate"] = merged.toPredicateMap()
-	return true
 }
 
 func rewriteLocalPortAuthoritySlice(items []any) ([]any, bool, error) {

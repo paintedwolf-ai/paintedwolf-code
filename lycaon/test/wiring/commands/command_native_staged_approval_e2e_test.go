@@ -11,8 +11,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/grantedpath"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/grantedpath"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -42,7 +43,7 @@ func TestSedStagedApprovalRetainsFinalWriteAuthorityAndInputs(t *testing.T) {
 				}
 				if option == "approve_current_action" {
 					for path, mode := range map[string]grantedpath.Mode{script: grantedpath.ModeRead, written: grantedpath.ModeWrite} {
-						if grant, ok := s.h.Sessions.GrantedPath.Covers(s.session, "", path, mode); ok {
+						if grant, ok := grantedPaths(t, s).Covers(s.session, "", path, mode); ok {
 							t.Fatalf("current-action approval installed reusable authority: %+v", grant)
 						}
 					}
@@ -78,7 +79,7 @@ func TestSedDisclosedWriteDeclinePreservesDestination(t *testing.T) {
 			if string(data) != original {
 				t.Fatalf("declined effect changed destination: %q", data)
 			}
-			if grant, ok := s.h.Sessions.GrantedPath.Covers(s.session, "", written, grantedpath.ModeWrite); ok {
+			if grant, ok := grantedPaths(t, s).Covers(s.session, "", written, grantedpath.ModeWrite); ok {
 				t.Fatalf("declined effect installed write authority: %+v", grant)
 			}
 		})
@@ -126,4 +127,16 @@ func assertStagedSedReviewedInputs(t *testing.T, s *commandProgramSession, scrip
 	if !ok || !readsOK || !reflect.DeepEqual(targets["write"], []any{written}) || !slices.Contains(reads, any(script)) {
 		t.Fatalf("receipt omitted disclosed target: %+v", arguments)
 	}
+}
+
+// grantedPaths reads the session's path grants from its approval gate.
+func grantedPaths(t *testing.T, s *commandProgramSession) *grantedpath.Runtime {
+	t.Helper()
+	reader, ok := s.h.Sessions.ApprovalGate.(hitl.PathGrantReader)
+	if !ok {
+		t.Fatalf("approval gate %T does not read path grants", s.h.Sessions.ApprovalGate)
+	}
+	rt := grantedpath.NewRuntime()
+	rt.SetPathGrantsSource(reader.PathGrants)
+	return rt
 }

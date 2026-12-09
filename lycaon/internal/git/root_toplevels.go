@@ -27,10 +27,6 @@ type rootToplevel struct {
 // false when git could not answer, so the answer is not remembered.
 type toplevelProbe func(ctx context.Context, rootPath string) (top string, ok, settled bool)
 
-func withToplevelProbe(probe toplevelProbe) RepoSetCacheOption {
-	return func(c *RepoSetCache) { c.probe = probe }
-}
-
 // discover groups roots by repository, asking git only for roots it has not
 // settled. A root's answer lasts until the project's root set drops it or a
 // structural change covers it.

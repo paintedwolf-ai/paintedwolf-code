@@ -268,7 +268,7 @@ func (m *ApprovalAuthority) restoreChatGrant(ctx context.Context, grant ChatGran
 			return restorer.RestoreUnavailableSocketIntent(ctx, grant)
 		}
 	}
-	if _, err := m.authorityInstaller.InstallApprovalOption(context.WithValue(ctx, restoringChatGrantKey{}, true), grant.CheckpointID, option); err != nil {
+	if _, err := m.authorityInstaller.InstallApprovalOption(WithRestoringChatGrant(ctx), grant.CheckpointID, option); err != nil {
 		slog.WarnContext(ctx, "chat grant no longer installs", "chat_session_id", grant.ChatSessionID, "grant_id", grant.ID, "error", err)
 		if _, forgetErr := m.store.forgetChatGrant(ctx, grant.ID); forgetErr != nil {
 			return forgetErr

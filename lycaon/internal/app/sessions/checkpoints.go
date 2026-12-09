@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/presence"
@@ -82,8 +81,6 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	r.Manager.SetSandboxPathGrantRuntime(writeRootRT)
 	readPathRT := approvalstate.NewSandboxPathGrantRuntime()
 	r.SandboxReadPath = readPathRT
-	grantedRT := grantedpath.NewRuntime()
-	r.GrantedPath = grantedRT
 	pathSource, ok := deps.Execution.Host.Authority.ApprovalGate().(hitl.PathGrantReader)
 	if !ok {
 		return fmt.Errorf("authz: approval gate %T does not implement PathGrantReader", deps.Execution.Host.Authority.ApprovalGate())
@@ -91,7 +88,6 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	r.ApprovalGate = deps.Execution.Host.Authority.ApprovalGate()
 	writeRootRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessWrite)
 	readPathRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessRead)
-	grantedRT.SetPathGrantsSource(pathSource.PathGrants)
 	deps.Execution.Host.Executor.Boundary.SetPathGrantsSource(pathSource.PathGrants)
 	grantStore, ok := deps.Execution.Host.Authority.ApprovalGate().(hitl.CapabilityGrantStore)
 	if !ok {

@@ -20,15 +20,10 @@ const (
 // PortGrantsSource returns active local-port grants for a chat session and project.
 type PortGrantsSource func(session, project string) []hitl.LocalPort
 
-type noPortGrant struct{}
-
-func (noPortGrant) grantID() string           { return "" }
-func (noPortGrant) grantCheckpointID() string { return "" }
-
 // SandboxPortGrantRuntime coordinates pending port reviews and projects live
 // local-port grants from the gate's unified store for one direction.
 type SandboxPortGrantRuntime struct {
-	guard        sandboxAskGuard[noPortGrant]
+	guard        sandboxAskGuard
 	portGrantsMu sync.RWMutex
 	portGrants   PortGrantsSource
 	direction    PortDirection
