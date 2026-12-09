@@ -453,9 +453,8 @@ func TestWriteRootsForBoundaryAliasesOnlyWholeSegments(t *testing.T) {
 	}
 }
 
-// Go's local telemetry counters are writable by default; the Go config
-// directory around them is not.
-func TestStandardCacheDataRootsNameTelemetryNotConfigHome(t *testing.T) {
+// The user config directory is not a default write root.
+func TestStandardCacheDataRootsExcludeConfigHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", "")
@@ -468,12 +467,9 @@ func TestStandardCacheDataRootsNameTelemetryNotConfigHome(t *testing.T) {
 	for _, r := range standardCacheDataRoots() {
 		roots[r] = true
 	}
-	if !roots[filepath.Join(configDir, "go", "telemetry")] {
-		t.Errorf("default roots miss Go telemetry counters under %s: %v", configDir, roots)
-	}
-	for _, refused := range []string{configDir, filepath.Join(configDir, "go")} {
-		if roots[refused] {
-			t.Errorf("default roots include Go config directory %s", refused)
+	for root := range roots {
+		if PathAtOrUnder(root, configDir) {
+			t.Errorf("default roots include %s under the config directory %s", root, configDir)
 		}
 	}
 }
