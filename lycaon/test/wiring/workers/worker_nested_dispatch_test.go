@@ -101,7 +101,6 @@ func TestNestedDispatchIdentityRefusalNamesTheCallerProfile(t *testing.T) {
 	if result.Outcome != api.ToolResultOutcomeRejected || len(result.Codes) == 0 {
 		t.Fatalf("nested task = %s %v, want a typed refusal", result.Outcome, result.Codes)
 	}
-	t.Logf("codes=%v feedback=%+v", result.Codes, result.Feedback)
 	want, _ := agentdef.ToolProfileFor("implementer")
 	if profile := feedbackFor(result, result.Codes[0])["profile"]; want == "" || profile != want {
 		t.Fatalf("%s profile = %v, want the calling worker's %q", result.Codes[0], profile, want)

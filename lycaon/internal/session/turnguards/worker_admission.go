@@ -99,6 +99,9 @@ func (m *Service) resolveTaskIdentity(ctx context.Context, sess *api.Session, ar
 	}
 	// The prompt loop has already placed the caller's own tool profile on ctx.
 	profile := curationctx.SessionFrom(ctx).Agent
+	if _, named := reject.Data["profile"]; !named && profile != "" {
+		reject.Data["profile"] = profile
+	}
 	plane := &toolfeedback.BlockPlane{Pipeline: m.ToolPolicy.Pipeline, Renderer: m.Feedback.Renderer()}
 	if rendered := plane.RejectObservation(ctx, "task", profile, args, reject); rendered != nil {
 		return identity, rendered
