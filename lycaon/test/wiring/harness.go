@@ -135,9 +135,6 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 		lim.CoordinatorLoop = &loop
 		cfg.TestSessionLimits = &lim
 	}
-	// Workflow definitions use the bundled catalog; templates use deterministic fixtures.
-	fixturesRoot := filepath.Join(configlayout.FindModuleRoot(), "test", "wiring", "fixtures")
-	cfg.TestWorkflowTemplatesDir = filepath.Join(fixturesRoot, "workflow-templates")
 	if o.useBundledScanners {
 		cfg.TestAdvisoryDatabase = scantest.OSVExport(t)
 	} else {

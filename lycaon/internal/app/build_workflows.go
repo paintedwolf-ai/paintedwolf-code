@@ -157,7 +157,6 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 		Agents:                  b.agents.Registry,
 		Postures:                b.agents.Postures,
 		EffectiveCatalog:        b.catalog.Effective,
-		TestTemplatesDir:        b.startup.cfg.TestWorkflowTemplatesDir,
 		ProjectSettingsGate:     b.settings.ProjectSurfaceGate(projectcontrib.SurfaceProjectSettings, b.storage.Projects),
 		SourceVerifyPassed:      b.sessions.Manager.Verification.WorkflowSourceVerifyPassed,
 		DeliveryReported:        b.sessions.Manager.Runner.Transcript.DeliveredWorkflowPhase,

@@ -45,8 +45,6 @@ type Config struct {
 	TestMCPConnector mcp.SessionConnector
 	// TestMCPGlobalOverridePath isolates MCP enablement from the developer machine config.
 	TestMCPGlobalOverridePath string
-	// TestWorkflowTemplatesDir supplies compose templates in tests.
-	TestWorkflowTemplatesDir string
 	// TestScanRegistry, when set, replaces bundled scanners for deterministic scan tests.
 	TestScanRegistry scan.CodeScannerRegistry
 	// TestAdvisoryDatabase, when set, is the OSV export bundled dependency
