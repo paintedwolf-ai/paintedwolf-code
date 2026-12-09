@@ -45,8 +45,8 @@ class BatchLifecycleTests(support.BatchFixture):
                     self.assertIn("No verification was queued", output)
                     self.assertEqual(self.queue.status()["runs"], [])
                     self.assertFalse((self.artifacts / "jobs").exists())
-        self.start("test:forwards", "--", "--anything")
-        self.await_condition(lambda: len(self.queue.status()["runs"]) == 1)
+        forwarded = self.start("test:forwards", "--", "--anything")
+        self.await_condition(lambda: len(self.queue.status()["runs"]) == 1, forwarded)
 
     def test_background_job_waits_through_admission_and_replays_completion(self):
         submitted = json.loads(self.collect(self.start("--background", "build")))

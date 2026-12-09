@@ -121,7 +121,7 @@ def catalog():
                 raise ValueError(f"verification {name} requires a nonempty command or stage list")
             if section == "groups" and not set(items).issubset(names):
                 raise ValueError(f"verification {name} references an undeclared stage")
-    valid_ready_drift(value["ready_drift"], names, value["groups"]["check:drift"])
+    valid_ready_drift(value["ready_drift"], names, value["groups"].get("check:drift", []))
     if not isinstance(value["private"], list) or not set(value["private"]).issubset(names):
         raise ValueError("private verification names must be declared")
     for name, recipe in value["go"].items():
