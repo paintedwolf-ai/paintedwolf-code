@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	coordinatorsurface "github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -79,7 +79,7 @@ func TestMockLLMInvestigateCoordinatorReceivesEndToEndHostContract(t *testing.T)
 	fix.Mgr.SetCoordinatorTurnFrameSource(stubCoordinatorContext{ctx: api.CoordinatorRunContext{
 		WorkflowID:                   "implement",
 		CurrentPhase:                 "work",
-		WorkflowDefaultExecutionMode: coordinatorsurface.ExecutionModeFamilyInvestigate,
+		WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeInvestigate,
 		WorkflowInvestigateEligible:  &investigateEligible,
 	}})
 	recordRequestedLoad(t, fix.Store, fix.Sess.ID, "command")
@@ -226,7 +226,7 @@ func TestMockLLMRecoversPersistedToolSchemas(t *testing.T) {
 	fixture.Mgr.SetCoordinatorTurnFrameSource(stubCoordinatorContext{ctx: api.CoordinatorRunContext{
 		WorkflowID:                   "implement",
 		CurrentPhase:                 "work",
-		WorkflowDefaultExecutionMode: coordinatorsurface.ExecutionModeFamilyInvestigate,
+		WorkflowDefaultExecutionMode: surfacecatalog.ExecutionModeInvestigate,
 		WorkflowInvestigateEligible:  &eligible,
 	}})
 	fixture.Mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
