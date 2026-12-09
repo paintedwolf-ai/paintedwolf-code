@@ -81,11 +81,6 @@ func discoverBuiltConsumers(t *testing.T, built *ServeApp) i12DiscoveredApp {
 				t.Fatalf("built.Sessions.%s is nil", f.Name)
 			}
 			d.portRuntimes[f.Name] = typed
-		case *grantedpath.Runtime:
-			if typed == nil {
-				t.Fatalf("built.Sessions.%s is nil", f.Name)
-			}
-			d.grantedPaths[f.Name] = typed
 		}
 	}
 	deferred, ok := built.Sessions.ApprovalGate.(*settings.DeferredGate)
@@ -101,6 +96,13 @@ func discoverBuiltConsumers(t *testing.T, built *ServeApp) i12DiscoveredApp {
 	}
 	d.gate = deferred
 	d.capStore = capStore
+	pathReader, ok := built.Sessions.ApprovalGate.(hitl.PathGrantReader)
+	if !ok {
+		t.Fatalf("built ApprovalGate (%T) does not implement hitl.PathGrantReader", built.Sessions.ApprovalGate)
+	}
+	granted := grantedpath.NewRuntime()
+	granted.SetPathGrantsSource(pathReader.PathGrants)
+	d.grantedPaths["ApprovalGate"] = granted
 	if len(d.pathRuntimes) == 0 || len(d.portRuntimes) == 0 || len(d.grantedPaths) == 0 {
 		t.Fatalf("incomplete consumer discovery: paths=%d ports=%d granted=%d", len(d.pathRuntimes), len(d.portRuntimes), len(d.grantedPaths))
 	}
