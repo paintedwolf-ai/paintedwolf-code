@@ -321,7 +321,7 @@ func rebuildConfigIndexes(cfg *gconfig.Config) {
 	cfg.Keywords = map[string]struct{}{}
 	for _, rule := range cfg.Rules {
 		for _, keyword := range rule.Keywords {
-			cfg.Keywords[strings.ToLower(keyword)] = struct{}{}
+			cfg.Keywords[detect.FoldKeywordText(keyword)] = struct{}{}
 		}
 	}
 	ordered := cfg.OrderedRules[:0]
