@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/contribution"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
@@ -23,10 +24,13 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerworkspace"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	openapi "github.com/lycaon/lycaon/test/openapi"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -62,6 +66,8 @@ var sessionRecipes = map[string]successRecipe{
 	"cancelWorker":     {prepare: sessionPrepareCancelWorker},
 	"getWorkerChanges": {prepare: sessionPrepareWorkerChanges},
 	"getWorkerHistory": {prepare: sessionPrepareWorkerHistory},
+
+	"restoreWorkerWorkspace": {prepare: sessionPrepareRestoreWorkspace},
 	// Other deletes address the fixture chat, so it goes last.
 	"deleteSession":         {stage: stageDelete, order: 1},
 	"dispatchDelegationLeg": {prepare: sessionPrepareDispatchLeg},
@@ -639,6 +645,45 @@ func sessionPrepareCancelWorker(ctx context.Context, s *conformanceSweep, _ *con
 		return successInputs{}, err
 	}
 	return successInputs{params: map[string]string{"id": id}}, nil
+}
+
+// sessionPrepareRestoreWorkspace binds a worker branch on its own chat, as a
+// worker's private workspace, and restores it.
+func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {
+	type bound struct{ chat, key string }
+	ws, err := sessionOnce(s, "restore-workspace", func() (bound, error) {
+		root := s.fixture.project.Roots[0]
+		chat, err := sessionNewChat(ctx, s, s.fixture.project.ID, string(wire.SessionPostureBuild))
+		if err != nil {
+			return bound{}, err
+		}
+		branch, err := workertest.ReserveBranch(s.host.DB)
+		if err != nil {
+			return bound{}, err
+		}
+		if err := workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{
+			Roots:            []workspace.JobMetaRoot{{ID: root.ID, Label: root.Label, Path: s.fixture.projectDir, IsPrimary: true}},
+			SnapshotComplete: true,
+		}); err != nil {
+			return bound{}, err
+		}
+		job, err := s.host.Workers.Queue.Enqueue(ctx, wire.WorkerTask{
+			Prompt: "conformance", Brief: "conformance", WorkerName: "conformance", ParentSessionID: chat,
+			ProjectID: s.fixture.project.ID, WorkspacePath: s.fixture.projectDir, WorkspaceRoot: branch,
+			Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
+		})
+		if err != nil {
+			return bound{}, err
+		}
+		if err := workertest.Bind(ctx, s.host.DB, job, branch); err != nil {
+			return bound{}, err
+		}
+		return bound{chat: chat, key: workerworkspace.Key(s.fixture.project.ID, "", job)}, nil
+	})
+	if err != nil {
+		return successInputs{}, err
+	}
+	return successInputs{params: map[string]string{"id": ws.chat, "workspace_key": ws.key}}, nil
 }
 
 func sessionPrepareWorkerChanges(ctx context.Context, s *conformanceSweep, _ *conformanceOp) (successInputs, error) {

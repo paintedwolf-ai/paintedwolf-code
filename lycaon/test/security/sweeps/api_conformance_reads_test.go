@@ -233,6 +233,10 @@ type hostEffects struct {
 	silent error
 	// unmatched keeps the latest changes a barrier saw that were not its own.
 	unmatched []string
+	// indexWorking names the roots whose announced index pass has not yet
+	// published its result; held keeps events taken while waiting for them.
+	indexWorking map[string]bool
+	held         pumpTake
 }
 
 // conformanceDebounce is the change coalesce window the sweep's host runs
@@ -248,6 +252,10 @@ const watcherBarrierFile = "conformance-barrier.txt"
 
 // settlePasses bounds the convergence loop against continuous producers.
 const settlePasses = 64
+
+// indexPassBound caps the wait for an announced index pass to publish, so a
+// pass that never finishes fails the read instead of hanging the sweep.
+const indexPassBound = 2 * time.Minute
 
 // openConformanceEffects observes a host running with the given change
 // debounce. The quiet grace is two windows, so a write that reached the
@@ -400,6 +408,7 @@ func (e *hostEffects) watcherBarrierRound(ctx context.Context, patience time.Dur
 			if !ok {
 				return rewrote, errors.New("event stream dropped while awaiting the watcher barrier")
 			}
+			e.noteIndex(envelope)
 			var changed wire.SourceChangesEvent
 			if envelope.Topic != wire.EventTopicSourceChanged || json.Unmarshal(envelope.Data, &changed) != nil {
 				continue
@@ -476,7 +485,53 @@ func (e *hostEffects) quiesce(ctx context.Context) error {
 		version = next
 	}
 	e.hub.FlushDebounced()
-	return nil
+	return e.awaitIndexIdle(ctx)
+}
+
+// noteIndex follows a root's index pass through its coverage events: a pass
+// is working from its announcement until it publishes or fails.
+func (e *hostEffects) noteIndex(envelope wire.EventEnvelope) {
+	var coverage wire.SourceIndexCoverageEvent
+	if envelope.Topic != wire.EventTopicSourceIndex || json.Unmarshal(envelope.Data, &coverage) != nil {
+		return
+	}
+	if e.indexWorking == nil {
+		e.indexWorking = map[string]bool{}
+	}
+	root := coverage.ProjectID + "/" + coverage.RootID
+	if coverage.Error == "" && (!coverage.DiscoveryComplete || coverage.Refreshing) {
+		e.indexWorking[root] = true
+		return
+	}
+	delete(e.indexWorking, root)
+}
+
+// awaitIndexIdle waits until every index pass the host announced has
+// published its result. A pass the sweep's own barrier started would
+// otherwise publish during the next read and be charged to it. Events taken
+// while waiting are kept for drain.
+func (e *hostEffects) awaitIndexIdle(ctx context.Context) error {
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	deadline := time.After(indexPassBound)
+	for {
+		taken := e.pump.collect()
+		e.held.events = append(e.held.events, taken.events...)
+		e.held.dropped = e.held.dropped || taken.dropped
+		for _, envelope := range taken.events {
+			e.noteIndex(envelope)
+		}
+		if len(e.indexWorking) == 0 || taken.dropped {
+			return nil
+		}
+		select {
+		case <-poll.C:
+		case <-deadline:
+			return fmt.Errorf("index passes never published: %v", slices.Sorted(maps.Keys(e.indexWorking)))
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // tables digests every table's rows.
@@ -544,6 +599,12 @@ func (e *hostEffects) dataVersion(ctx context.Context) (int64, error) {
 // drain empties the subscription without blocking and names each event.
 func (e *hostEffects) drain() []string {
 	taken := e.pump.collect()
+	for _, envelope := range taken.events {
+		e.noteIndex(envelope)
+	}
+	taken.events = append(e.held.events, taken.events...)
+	taken.dropped = taken.dropped || e.held.dropped
+	e.held = pumpTake{}
 	published := make([]string, 0, len(taken.events)+1)
 	for _, env := range taken.events {
 		published = append(published, fmt.Sprintf("event %s", env.Topic))
