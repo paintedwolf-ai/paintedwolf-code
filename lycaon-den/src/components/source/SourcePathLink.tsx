@@ -320,6 +320,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
         ? await sourceEntryKind({
           projectId: target.projectId, rootId: resolved.rootId, path: relative,
           jobId: target.jobId, workspaceKey: target.workspaceKey, expectedIncarnation: target.expectedIncarnation, sessionId: target.sessionId,
+          worktreeId: target.worktreeId,
         }, getLycaonClient())
         : target.entryKind ?? "file";
       if (generation !== menuGeneration) return;

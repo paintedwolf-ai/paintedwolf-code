@@ -10,6 +10,7 @@ import {
 } from "../../api/project-path.ts";
 import { beginSourceNavigation } from "./source-navigation-intent.ts";
 import type { LycaonClient } from "../../api/client.ts";
+import { LycaonApiError } from "../../api/http.ts";
 import type { NavigationEntryKind } from "../../api/types.ts";
 
 export type SourceNavigationAction = "open" | "reveal";
@@ -96,7 +97,7 @@ let projectLookup: OpenSourceProjectLookup | null = null;
 
 export type OpenSourceOptions = {
   lookup?: OpenSourceProjectLookup;
-  client?: Pick<LycaonClient, "browseProjectSource"> | null;
+  client?: Pick<LycaonClient, "browseProjectSource" | "getProjectSource"> | null;
 };
 
 export function registerOpenSourceSink(sink: OpenSourceSink): () => void {
@@ -235,10 +236,44 @@ export async function sourceEntryKind(
   const scope = req.workspaceKey
     ? { workspaceKey: req.workspaceKey, ...(req.expectedIncarnation ? { expectedIncarnation: req.expectedIncarnation } : {}) }
     : req.worktreeId ? { worktreeId: req.worktreeId } : {};
-  const listing = await client.browseProjectSource(req.projectId, { rootId: req.rootId, dir, ...scope }, req.sessionId);
-  const entry = listing.entries.find((candidate) => candidate.name === name);
-  if (!entry) return "missing";
-  return entry.is_dir ? "folder" : "file";
+  let entries;
+  try {
+    entries = (await client.browseProjectSource(req.projectId, { rootId: req.rootId, dir, ...scope }, req.sessionId)).entries;
+  } catch (error) {
+    // An absent parent folder holds no current entry.
+    if (!isSourceNotFound(error)) throw error;
+    entries = [];
+  }
+  const entry = entries.find((candidate) => candidate.name === name);
+  if (entry) return entry.is_dir ? "folder" : "file";
+  return absentEntryKind(req, path, client);
+}
+
+function isSourceNotFound(error: unknown): boolean {
+  return error instanceof LycaonApiError && error.code === "source_not_found";
+}
+
+/**
+ * A path absent from the listing is a file only when the host's read answers for it, which it does for retained
+ * deletion history. Worker workspaces keep no deletion history.
+ */
+async function absentEntryKind(
+  req: SourceEntryKindRequest,
+  path: string,
+  client: NonNullable<OpenSourceOptions["client"]>,
+): Promise<HostEntryKind> {
+  if (req.workspaceKey) return "missing";
+  try {
+    await client.getProjectSource(req.projectId, path, {
+      rootId: req.rootId, includeDeleted: true,
+      ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+      ...(req.worktreeId ? { worktreeId: req.worktreeId } : {}),
+    });
+    return "file";
+  } catch (error) {
+    if (isSourceNotFound(error)) return "missing";
+    throw error;
+  }
 }
 
 const WORKER_OUTSIDE_TREE: OpenSourceLocationResult = {

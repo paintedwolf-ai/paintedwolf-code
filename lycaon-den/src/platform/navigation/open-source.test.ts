@@ -1,5 +1,6 @@
 import { beginSourceNavigation } from "./source-navigation-intent.ts";
 import type { SourceDirListing } from "../../api/types.ts";
+import { LycaonApiError } from "../../api/http.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   openSourceLocation,
@@ -181,7 +182,8 @@ describe("source navigation actions", () => {
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({ action: "reveal", entryKind: "folder", path: ".", rootId: path.startsWith("@") ? "other" : "primary" }));
   });
 
-  const hostKinds = ["file", "folder", "missing"] as const;
+  const listings = ["file", "folder", "absent", "parent absent"] as const;
+  const histories = ["retained", "none"] as const;
   const names = ["docs.v2", ".config", "Makefile", "docs.v2/"];
   const workspaces = {
     project: {},
@@ -190,18 +192,24 @@ describe("source navigation actions", () => {
   } as const;
   const scopes = Object.keys(workspaces) as (keyof typeof workspaces)[];
   const actions = ["open", "reveal"] as const;
-  const kindCases = hostKinds.flatMap((kind) => names.flatMap((name) => scopes.flatMap((scope) => actions.map((action) => ({ kind, name, scope, action })))));
+  const kindCases = listings.flatMap((listing) => histories.flatMap((history) => names.flatMap((name) =>
+    scopes.flatMap((scope) => actions.map((action) => ({ listing, history, name, scope, action }))))));
+  const notFound = () => new LycaonApiError("file not found", 404, "source_not_found");
 
-  it.each(kindCases)("takes an untyped path's kind from its workspace listing: $kind $name in $scope, $action", async ({ kind, name, scope, action }) => {
+  it.each(kindCases)("takes an untyped path's kind from its host workspace: $listing with $history history, $name in $scope, $action", async ({ listing, history, name, scope, action }) => {
     const sink = vi.fn();
     registerOpenSourceSink(sink);
     const leaf = name.replace(/\/+$/, "");
-    const entries = kind === "missing" ? [{ name: `${leaf}.other`, is_dir: false }] : [{ name: leaf, is_dir: kind === "folder" }];
-    const browseProjectSource = vi.fn().mockResolvedValue({ entries });
+    const browseProjectSource = listing === "parent absent"
+      ? vi.fn().mockRejectedValue(notFound())
+      : vi.fn().mockResolvedValue({ entries: listing === "absent" ? [{ name: `${leaf}.other`, is_dir: false }] : [{ name: leaf, is_dir: listing === "folder" }] });
+    const getProjectSource = history === "retained"
+      ? vi.fn().mockResolvedValue({ deleted: { root_id: "other", path: `src/${leaf}` } })
+      : vi.fn().mockRejectedValue(notFound());
     const workspace = workspaces[scope];
     const result = await openSourceLocation(
       { projectId: "p", path: `@other/src/${name}`, entryKind: "unknown", intent: "permanent", action, sessionId: "s-1", ...workspace },
-      { client: { browseProjectSource } },
+      { client: { browseProjectSource, getProjectSource } },
     );
     const worker = "jobId" in workspace;
     const listed = !worker || ("workspaceKey" in workspace && action === "open");
@@ -216,6 +224,12 @@ describe("source navigation actions", () => {
       ? { workspaceKey: workspace.workspaceKey, expectedIncarnation: workspace.expectedIncarnation }
       : {};
     expect(browseProjectSource).toHaveBeenCalledWith("p", { rootId: "other", dir: "src", ...listingScope }, "s-1");
+    const absent = listing === "absent" || listing === "parent absent";
+    // Only the project read keeps deletion history, and only an absent entry asks it.
+    const historyRead = absent && !worker;
+    if (historyRead) expect(getProjectSource).toHaveBeenCalledWith("p", `src/${leaf}`, { rootId: "other", includeDeleted: true, sessionId: "s-1" });
+    else expect(getProjectSource).not.toHaveBeenCalled();
+    const kind = absent ? (historyRead && history === "retained" ? "file" : "missing") : listing;
     if (kind === "missing") {
       expect(result).toEqual({ status: "noop", reason: "missing" });
       expect(sink).not.toHaveBeenCalled();
@@ -228,7 +242,7 @@ describe("source navigation actions", () => {
     }
     expect(result).toEqual({ status: "opened-in-app" });
     const request = sink.mock.calls[0]![0];
-    expect(request).toMatchObject({ rootId: "other", ...workspace });
+    expect(request).toMatchObject({ rootId: "other", path: `src/${leaf}`, ...workspace });
     if (action === "open" && kind === "file") expect(request).not.toHaveProperty("action");
     else expect(request).toMatchObject({ action: "reveal", entryKind: kind });
   });
@@ -238,7 +252,7 @@ describe("source navigation actions", () => {
     const browseProjectSource = vi.fn(() => new Promise<SourceDirListing>((resolve) => { finish = resolve; }));
     const sink = vi.fn();
     registerOpenSourceSink(sink);
-    const pending = openSourceLocation({ projectId: "p", path: "old", entryKind: "unknown", intent: "permanent" }, { client: { browseProjectSource } });
+    const pending = openSourceLocation({ projectId: "p", path: "old", entryKind: "unknown", intent: "permanent" }, { client: { browseProjectSource, getProjectSource: vi.fn() } });
     await openSourceLocation({ projectId: "p", path: "new.ts", intent: "permanent" });
     finish({ entries: [{ name: "old", is_dir: true }] } as SourceDirListing);
     expect(await pending).toEqual({ status: "superseded" });
@@ -250,7 +264,7 @@ describe("source navigation actions", () => {
     const sink = vi.fn();
     registerOpenSourceSink(sink);
     const result = await openSourceLocation({ projectId: "p", path: "src", entryKind: "unknown", intent: "permanent" }, {
-      client: { browseProjectSource: vi.fn().mockRejectedValue(new Error("Source unavailable")) },
+      client: { browseProjectSource: vi.fn().mockRejectedValue(new Error("Source unavailable")), getProjectSource: vi.fn() },
     });
     expect(result).toEqual({ status: "rejected", reason: "Source unavailable" });
     expect(sink).not.toHaveBeenCalled();
