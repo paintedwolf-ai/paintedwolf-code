@@ -5,15 +5,17 @@ import { SourceUrlLink } from "./SourceUrlLink.tsx";
 import { createSignal, flush } from "solid-js";
 import { NoticeReporterProvider } from "../../notices/notice-reporter.tsx";
 import { SourceContextProvider } from "./annotations/source-context.ts";
+import { LycaonApiError } from "../../api/http.ts";
 
 const openSourceLocation = vi.hoisted(() => vi.fn());
 const confirmAndOpenExternalLink = vi.hoisted(() => vi.fn());
 const browseProjectSource = vi.hoisted(() => vi.fn());
+const getProjectSource = vi.hoisted(() => vi.fn());
 
 vi.mock("../../platform/navigation/open-source.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../platform/navigation/open-source.ts")>(), openSourceLocation,
 }));
-vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: () => ({ browseProjectSource }) }));
+vi.mock("../../platform/connection/app-connection.ts", () => ({ getLycaonClient: () => ({ browseProjectSource, getProjectSource }) }));
 
 vi.mock("../../platform/desktop/external-link.ts", async (importOriginal) => {
   const actual =
@@ -29,6 +31,8 @@ describe("SourcePathLink", () => {
     openSourceLocation.mockReset();
     openSourceLocation.mockResolvedValue({ status: "opened-in-app" });
     browseProjectSource.mockReset();
+    getProjectSource.mockReset();
+    getProjectSource.mockRejectedValue(new LycaonApiError("file not found", 404, "source_not_found"));
   });
 
   it("explains an outside-root path without making a host open request", () => {
@@ -131,7 +135,7 @@ describe("SourcePathLink", () => {
     expect(screen.queryByTestId("path-menu-open")).toBeNull();
   });
 
-  it("offers no menu for an untyped worker path, which has no host listing", async () => {
+  it("offers no menu for an untyped worker path that carries no workspace key", async () => {
     const reportError = vi.fn();
     render(() => <NoticeReporterProvider reporter={{ reportError, publish: vi.fn() }}>
       <SourcePathLink projectId="p1" path="docs.v2" entryKind="unknown" jobId="job-1" rootRefs={[{ id: "r", path: "/repo" }]} />
@@ -140,6 +144,14 @@ describe("SourcePathLink", () => {
     await vi.waitFor(() => expect(reportError).toHaveBeenCalledOnce());
     expect(browseProjectSource).not.toHaveBeenCalled();
     expect(screen.queryByTestId("path-menu-open")).toBeNull();
+  });
+
+  it("lists an untyped path in the link's checkout for its context menu", async () => {
+    browseProjectSource.mockResolvedValue({ entries: [{ name: "folder", is_dir: true }] });
+    render(() => <SourcePathLink projectId="p1" path="folder" entryKind="unknown" worktreeId="wt-1" rootRefs={[{ id: "r", path: "/repo" }]} />);
+    fireEvent.contextMenu(screen.getByTestId("source-path-link"));
+    await screen.findByTestId("path-menu-open");
+    expect(browseProjectSource).toHaveBeenCalledWith("p1", { rootId: "r", dir: ".", worktreeId: "wt-1" }, undefined);
   });
 
   it("opens the menu's resolved directory after the displayed path changes", async () => {

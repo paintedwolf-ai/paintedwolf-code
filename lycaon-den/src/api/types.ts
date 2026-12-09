@@ -2216,6 +2216,12 @@ export interface paths {
          *     back folders first, then case-insensitive by name. The browse follows
          *     the same root jail as the source read: a dir that resolves outside the
          *     selected root — including through a symlink — is denied.
+         *
+         *     Pass workspace_key (with session_id) to list a directory of a worker's
+         *     own copy of the project, resolved exactly as the source read resolves
+         *     it: strictly, with no fallback to the project roots. Combining
+         *     workspace_key with worktree_id, or passing the retired worker_id
+         *     parameter, is rejected with 400 invalid_request.
          */
         get: operations["browseProjectSource"];
         put?: never;
@@ -19816,6 +19822,18 @@ export interface components {
         RootId: string;
         /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
         SourceWorktreeIdQuery: string[];
+        /**
+         * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the
+         *     request's session family. Strict resolution with no project fallback.
+         */
+        SourceWorkspaceKeyQuery: string;
+        /**
+         * @description Expected opaque incarnation token for workspace_key. Returns 409
+         *     worker_workspace_replaced if the workspace was replaced.
+         */
+        SourceExpectedIncarnationQuery: string;
+        /** @description Worker workspace selector; always refused with 403 source_read_only. */
+        SourceReadOnlyWorkspaceKeyQuery: string;
         /** @description Attached root to browse; defaults to the primary root when omitted */
         SourceRootIdQuery: string;
         /** @description Root-relative, slash-separated directory; "." or omitted means the root folder */
@@ -23062,12 +23080,12 @@ export interface operations {
                  * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the
                  *     request's session family. Strict resolution with no project fallback.
                  */
-                workspace_key?: string;
+                workspace_key?: components["parameters"]["SourceWorkspaceKeyQuery"];
                 /**
                  * @description Expected opaque incarnation token for workspace_key. Returns 409
                  *     worker_workspace_replaced if the workspace was replaced.
                  */
-                expected_incarnation?: string;
+                expected_incarnation?: components["parameters"]["SourceExpectedIncarnationQuery"];
                 /** @description Open retained deletion history when the exact root-addressed path is absent. Existing files always take precedence. Requires root_id or file_id; does not search history for other paths. */
                 include_deleted?: boolean;
                 /**
@@ -23173,7 +23191,7 @@ export interface operations {
                 /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
                 worktree_id?: components["parameters"]["SourceWorktreeIdQuery"];
                 /** @description Worker workspace selector; always refused with 403 source_read_only. */
-                workspace_key?: string;
+                workspace_key?: components["parameters"]["SourceReadOnlyWorkspaceKeyQuery"];
             };
             header?: never;
             path: {
@@ -23372,7 +23390,7 @@ export interface operations {
                 /** @description Required true when deleting a non-empty folder */
                 recursive?: boolean;
                 /** @description Worker workspace selector; always refused with 403 source_read_only. */
-                workspace_key?: string;
+                workspace_key?: components["parameters"]["SourceReadOnlyWorkspaceKeyQuery"];
             };
             header?: never;
             path: {
@@ -24809,10 +24827,16 @@ export interface operations {
                 path?: string;
                 /** @description Attached root to pin the read to */
                 root_id?: string;
-                /** @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the session family */
-                workspace_key?: string;
-                /** @description Expected opaque incarnation token for workspace_key */
-                expected_incarnation?: string;
+                /**
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the
+                 *     request's session family. Strict resolution with no project fallback.
+                 */
+                workspace_key?: components["parameters"]["SourceWorkspaceKeyQuery"];
+                /**
+                 * @description Expected opaque incarnation token for workspace_key. Returns 409
+                 *     worker_workspace_replaced if the workspace was replaced.
+                 */
+                expected_incarnation?: components["parameters"]["SourceExpectedIncarnationQuery"];
             };
             header?: never;
             path: {
@@ -25071,6 +25095,16 @@ export interface operations {
                 root_id?: components["parameters"]["SourceRootIdQuery"];
                 /** @description Root-relative, slash-separated directory; "." or omitted means the root folder */
                 dir?: components["parameters"]["SourceDirQuery"];
+                /**
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the
+                 *     request's session family. Strict resolution with no project fallback.
+                 */
+                workspace_key?: components["parameters"]["SourceWorkspaceKeyQuery"];
+                /**
+                 * @description Expected opaque incarnation token for workspace_key. Returns 409
+                 *     worker_workspace_replaced if the workspace was replaced.
+                 */
+                expected_incarnation?: components["parameters"]["SourceExpectedIncarnationQuery"];
             };
             header?: never;
             path: {
@@ -25108,7 +25142,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Project, root, or directory not found */
+            /** @description Project, root, directory, or worker workspace not found */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -25117,8 +25151,17 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Physical workspace changed while the directory was being read */
+            /** @description Physical workspace or worker workspace incarnation changed while the directory was being read */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone) */
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -25128,6 +25171,15 @@ export interface operations {
             };
             413: components["responses"]["ContentTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
+            /** @description Worker workspace volume unavailable or transient acquisition failure */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };

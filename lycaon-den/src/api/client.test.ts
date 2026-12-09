@@ -111,6 +111,20 @@ describe("LycaonClient", () => {
     expect(url).not.toContain("worker_id");
   });
 
+  it.each([
+    { scope: "project", target: { worktreeId: "wt-uuid" }, query: "worktree_id=wt-uuid" },
+    { scope: "worker", target: { worktreeId: "wt-uuid", workspaceKey: "ws-uuid", expectedIncarnation: "inc-1" }, query: "workspace_key=ws-uuid&expected_incarnation=inc-1" },
+  ])("lists a directory of the $scope workspace", async ({ target, query }) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ entries: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createLycaonClient(connection);
+    await client.browseProjectSource("proj-uuid", { rootId: "root-uuid", dir: "src", ...target }, "sess-uuid");
+
+    expect(new URL(String(at(fetchMock.mock.calls, 0)[0])).search)
+      .toBe(`?root_id=root-uuid&dir=src&session_id=sess-uuid&${query}`);
+  });
+
   it("sends only the file identity when reading an outside source", async () => {
     const fetchMock = vi.fn().mockImplementation(() =>
       Promise.resolve(new Response(JSON.stringify({}), { status: 200 })),
