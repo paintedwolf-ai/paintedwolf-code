@@ -12773,6 +12773,14 @@ export interface components {
             report: components["schemas"]["WorkerCompletionReport"];
             grounding: components["schemas"]["CitationGrounding"];
         };
+        /** @description Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it. */
+        FileEditCheckout: {
+            /** Format: uuid */
+            worktree_id: string;
+            /** Format: uuid */
+            root_id: string;
+            path: string;
+        };
         /**
          * @description The tool result list a file edit reference indexes. `file_edit` is file_edits; `overlay_promotion` is the promoted files.
          * @enum {string}
@@ -12793,6 +12801,7 @@ export interface components {
              * @description Attached folder containing the file. Absent for edits outside attached folders.
              */
             root_id?: string;
+            checkout?: components["schemas"]["FileEditCheckout"];
             reference: components["schemas"]["FileEditReference"];
             added: number;
             removed: number;
@@ -12810,6 +12819,7 @@ export interface components {
             /** @description The write removed the file; its diff has no current file target. */
             deleted?: boolean;
             path: string;
+            checkout?: components["schemas"]["FileEditCheckout"];
             before?: string | null;
             after: string;
         };
@@ -13231,9 +13241,17 @@ export interface components {
         ApprovalPlanStage: "pre_spawn" | "pre_dial" | "pre_send";
         /** @enum {string} */
         ApprovalSubjectKind: "action" | "action_set" | "socket_set" | "direct_ip" | "process_control" | "credential_store" | "host_execution" | "local_listen" | "loopback_connect" | "destination_set" | "write_root_set" | "read_path_set" | "secret" | "package_set";
+        /**
+         * @description Registry identity the host resolved for a package target. `resolved` names the exact published version; `not_found` means the registry has no such package or version; `unavailable` means the registry could not be asked; `unsupported` means the host does not resolve identity for this package system.
+         * @enum {string}
+         */
+        PackageIdentityStatus: "resolved" | "not_found" | "unavailable" | "unsupported";
         ApprovalTarget: {
             kind: string;
             label: string;
+            identity_status?: components["schemas"]["PackageIdentityStatus"];
+            /** @description Listeners holding the reviewed local ports, on local listen and loopback connect targets. */
+            holders?: components["schemas"]["LoopbackListenerHolder"][];
             details?: {
                 [key: string]: unknown;
             };
@@ -34439,6 +34457,7 @@ export type WorkerCompletionReport = components["schemas"]["WorkerCompletionRepo
 export type CitationGroundingCheckStatus = components["schemas"]["CitationGroundingCheckStatus"];
 export type CitationGroundingFinding = components["schemas"]["CitationGroundingFinding"];
 export type WorkerReportAcceptance = components["schemas"]["WorkerReportAcceptance"];
+export type FileEditCheckout = components["schemas"]["FileEditCheckout"];
 export type FileEditSource = components["schemas"]["FileEditSource"];
 export type FileEditReference = components["schemas"]["FileEditReference"];
 export type FileEditPreview = components["schemas"]["FileEditPreview"];
@@ -34478,6 +34497,7 @@ export type WorkerChangeReport = components["schemas"]["WorkerChangeReport"];
 export type WorkerFailure = components["schemas"]["WorkerFailure"];
 export type ApprovalPlanStage = components["schemas"]["ApprovalPlanStage"];
 export type ApprovalSubjectKind = components["schemas"]["ApprovalSubjectKind"];
+export type PackageIdentityStatus = components["schemas"]["PackageIdentityStatus"];
 export type ApprovalTarget = components["schemas"]["ApprovalTarget"];
 export type ApprovalSubject = components["schemas"]["ApprovalSubject"];
 export type ApprovalFileChange = components["schemas"]["ApprovalFileChange"];

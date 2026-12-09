@@ -6,6 +6,7 @@ import type {
   ApprovalSecretDestinationKind,
   ApprovalSecretRecipient,
   ApprovalTarget,
+  PackageIdentityStatus,
 } from "../../api/types.ts";
 import { approvalArgsPreview, approvalCausingCommand } from "../../chat/checkpoint/approval-display.ts";
 import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
@@ -47,6 +48,13 @@ function approvalLocationRows(loc: {
   }
   return rows;
 }
+
+const PACKAGE_IDENTITY_LINE = {
+  resolved: APPROVALS_COPY.card.packageIdentity.resolved,
+  not_found: APPROVALS_COPY.card.packageIdentity.notFound,
+  unavailable: APPROVALS_COPY.card.packageIdentity.unavailable,
+  unsupported: APPROVALS_COPY.card.packageIdentity.unsupported,
+} as const satisfies Record<PackageIdentityStatus, string>;
 
 export function ToolApprovalBody(props: ApprovalCardProps) {
   const [ignoreOpen, setIgnoreOpen] = createSignal(false);
@@ -136,13 +144,10 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
   const waitLabel = createMemo(() => approvalWaitLabel(props.checkpoint.issuedAt, nowMs()));
   const packageIdentityFacts = (target: ApprovalTarget) => {
     const detail = target.details ?? {};
-    const status = typeof detail.identity_status === "string"
-      ? detail.identity_status
-      : "unavailable";
-    let identity: string = copy.packageIdentity.unavailable;
-    if (status === "resolved") identity = copy.packageIdentity.resolved;
-    else if (status === "not_found") identity = copy.packageIdentity.notFound;
-    else if (status === "unsupported") identity = copy.packageIdentity.unsupported;
+    const status = target.identity_status;
+    const identity = status !== undefined && Object.hasOwn(PACKAGE_IDENTITY_LINE, status)
+      ? PACKAGE_IDENTITY_LINE[status]
+      : copy.packageIdentity.unknown;
     const facts: string[] = [identity];
     if (typeof detail.age_days === "number" && detail.age_days >= 0) {
       facts.push(detail.age_days === 0
@@ -229,21 +234,16 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
     const currentSessionId = (props.sessionId ?? props.checkpoint.sessionId ?? "").trim();
     const out: Array<{ sessionId: string; sessionTitle: string; projectId: string; projectName: string }> = [];
     for (const target of targets()) {
-      const holders = target.details?.holders;
-      if (!Array.isArray(holders)) continue;
-      for (const raw of holders) {
-        if (!raw || typeof raw !== "object") continue;
-        const record = raw as Record<string, unknown>;
-        const kind = typeof record.kind === "string" ? record.kind.trim() : "";
-        const sessionId = typeof record.session_id === "string" ? record.session_id.trim() : "";
+      for (const holder of target.holders ?? []) {
+        const sessionId = holder.session_id?.trim() ?? "";
         if (!sessionId || seen.has(sessionId)) continue;
-        if (kind !== "other_session" && sessionId === currentSessionId) continue;
+        if (holder.kind !== "other_session" && sessionId === currentSessionId) continue;
         seen.add(sessionId);
         out.push({
           sessionId,
-          sessionTitle: typeof record.session_title === "string" ? record.session_title.trim() : "",
-          projectId: typeof record.project_id === "string" ? record.project_id.trim() : "",
-          projectName: typeof record.project_name === "string" ? record.project_name.trim() : "",
+          sessionTitle: holder.session_title?.trim() ?? "",
+          projectId: holder.project_id?.trim() ?? "",
+          projectName: holder.project_name?.trim() ?? "",
         });
       }
     }
@@ -262,14 +262,9 @@ export function ToolApprovalBody(props: ApprovalCardProps) {
   const hasProjectBackgroundHolder = createMemo(() => {
     const currentProjectId = (props.projectId ?? "").trim();
     for (const target of targets()) {
-      const holders = target.details?.holders;
-      if (!Array.isArray(holders)) continue;
-      for (const raw of holders) {
-        if (!raw || typeof raw !== "object") continue;
-        const record = raw as Record<string, unknown>;
-        if (record.background !== true) continue;
-        const holderProjectId =
-          typeof record.project_id === "string" ? record.project_id.trim() : "";
+      for (const holder of target.holders ?? []) {
+        if (holder.background !== true) continue;
+        const holderProjectId = holder.project_id?.trim() ?? "";
         if (
           !holderProjectId ||
           !currentProjectId ||

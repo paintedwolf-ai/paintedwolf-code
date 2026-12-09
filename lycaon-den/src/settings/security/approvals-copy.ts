@@ -158,6 +158,7 @@ export const APPROVALS_COPY = {
       notFound: "Package or version not found in the registry identity index — this approval will not be reused",
       unavailable: "Registry identity unavailable — this approval will not be reused",
       unsupported: "Registry identity is not supported — this approval will not be reused",
+      unknown: "Registry identity unknown — this approval will not be reused",
       publishedToday: "published today",
       publishedDaysAgo: (days: number) => `published ${days} days ago`,
       verifiedSource: "source attestation verified",

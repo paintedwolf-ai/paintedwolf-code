@@ -9,6 +9,7 @@ import type {
   CheckpointStatus,
   MessageKind,
   ApprovalGrantCategory,
+  PackageIdentityStatus,
   WorkerInstructionStatus,
   WorkerMessageSenderRole,
   WorkerResultDisposition,
@@ -115,6 +116,11 @@ export function allApprovalGrantCategories(): readonly ApprovalGrantCategory[] {
   return wireEnumValues<ApprovalGrantCategory>("ApprovalGrantCategory");
 }
 
+/** Every PackageIdentityStatus on the wire. */
+export function allPackageIdentityStatuses(): readonly PackageIdentityStatus[] {
+  return wireEnumValues<PackageIdentityStatus>("PackageIdentityStatus");
+}
+
 /** Schema names defined by this registry surface (self-updating coverage guard). */
 export const WIRE_ENUM_REGISTRY_NAMES = [
   "CheckpointStatus",
@@ -129,4 +135,5 @@ export const WIRE_ENUM_REGISTRY_NAMES = [
   "WorkerSummaryStatus",
   "WorkflowRunStatus",
   "WorkflowBoundaryKind",
+  "PackageIdentityStatus",
 ] as const;

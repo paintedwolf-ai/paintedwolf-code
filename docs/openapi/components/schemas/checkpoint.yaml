@@ -99,9 +99,25 @@ components:
           type: string
         label:
           type: string
+        identity_status:
+          $ref: checkpoint.yaml#/components/schemas/PackageIdentityStatus
+        holders:
+          type: array
+          description: Listeners holding the reviewed local ports, on local listen and loopback connect targets.
+          items:
+            $ref: session/tool-results.yaml#/components/schemas/LoopbackListenerHolder
         details:
           type: object
           additionalProperties: true
+    PackageIdentityStatus:
+      type: string
+      description: >-
+        Registry identity the host resolved for a package target. `resolved`
+        names the exact published version; `not_found` means the registry has
+        no such package or version; `unavailable` means the registry could not
+        be asked; `unsupported` means the host does not resolve identity for
+        this package system.
+      enum: [resolved, not_found, unavailable, unsupported]
     ApprovalSubject:
       x-go-generate: true
       type: object

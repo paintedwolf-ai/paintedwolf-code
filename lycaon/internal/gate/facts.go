@@ -250,7 +250,7 @@ type PackageIdentity struct {
 	Name                string
 	Version             string
 	AgeDays             *int
-	Status              string
+	Status              api.PackageIdentityStatus
 	SourceRepository    string
 	VerifiedAttestation bool
 }

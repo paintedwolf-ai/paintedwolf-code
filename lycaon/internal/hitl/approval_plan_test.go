@@ -23,7 +23,7 @@ func TestCompilePackagePlanShowsResolvedIdentityAndRemotePackageBoundary(t *test
 		Packages: []packageexec.Package{{
 			System: "NPM", Name: "create-vite", RequestedVersion: "latest",
 			ResolvedVersion: "6.1.0", PublishedAt: &published, AgeDays: &age,
-			Status: packageexec.IdentityResolved, Registry: "https://registry.npmjs.org",
+			Status: api.PackageIdentityResolved, Registry: "https://registry.npmjs.org",
 			SourceRepository: "https://github.com/vitejs/vite", VerifiedAttestation: true,
 		}},
 	}

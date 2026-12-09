@@ -557,23 +557,21 @@ describe("loopback port holder attribution", () => {
           {
             kind: "loopback_connect",
             label: "local destination port 8000",
-            details: {
-              connect_ports: [8000],
-              holders: [
-                {
-                  kind: "other_session",
-                  pid: 401,
-                  addr: "127.0.0.1:8000",
-                  session_id: "session-ttt",
-                  session_title: "Tic Tac Toe Game with AI",
-                  project_id: "proj-ttt",
-                  project_name: "Tic-Tac-Toe",
-                  handle: "bg-1",
-                  command: "python3 -m http.server 8000",
-                  background: true,
-                },
-              ],
-            },
+            details: { connect_ports: [8000] },
+            holders: [
+              {
+                kind: "other_session",
+                pid: 401,
+                address: "127.0.0.1:8000",
+                session_id: "session-ttt",
+                session_title: "Tic Tac Toe Game with AI",
+                project_id: "proj-ttt",
+                project_name: "Tic-Tac-Toe",
+                handle: "bg-1",
+                command: "python3 -m http.server 8000",
+                background: true,
+              },
+            ],
           },
         ],
       },

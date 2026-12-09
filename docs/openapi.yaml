@@ -33537,6 +33537,24 @@ components:
           x-go-pointer: true
           $ref: '#/components/schemas/CitationGrounding'
       description: Host-accepted worker report retained with its successful submitting invocation.
+    FileEditCheckout:
+      x-go-generate: true
+      type: object
+      required:
+        - worktree_id
+        - root_id
+        - path
+      additionalProperties: false
+      description: Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it.
+      properties:
+        worktree_id:
+          type: string
+          format: uuid
+        root_id:
+          type: string
+          format: uuid
+        path:
+          type: string
     FileEditSource:
       type: string
       enum:
@@ -33585,6 +33603,8 @@ components:
           type: string
           format: uuid
           description: Attached folder containing the file. Absent for edits outside attached folders.
+        checkout:
+          $ref: '#/components/schemas/FileEditCheckout'
         reference:
           $ref: '#/components/schemas/FileEditReference'
         added:
@@ -33620,6 +33640,8 @@ components:
           description: The write removed the file; its diff has no current file target.
         path:
           type: string
+        checkout:
+          $ref: '#/components/schemas/FileEditCheckout'
         before:
           type:
             - string
@@ -34499,6 +34521,14 @@ components:
         - read_path_set
         - secret
         - package_set
+    PackageIdentityStatus:
+      type: string
+      description: Registry identity the host resolved for a package target. `resolved` names the exact published version; `not_found` means the registry has no such package or version; `unavailable` means the registry could not be asked; `unsupported` means the host does not resolve identity for this package system.
+      enum:
+        - resolved
+        - not_found
+        - unavailable
+        - unsupported
     ApprovalTarget:
       x-go-generate: true
       type: object
@@ -34511,6 +34541,13 @@ components:
           type: string
         label:
           type: string
+        identity_status:
+          $ref: '#/components/schemas/PackageIdentityStatus'
+        holders:
+          type: array
+          description: Listeners holding the reviewed local ports, on local listen and loopback connect targets.
+          items:
+            $ref: '#/components/schemas/LoopbackListenerHolder'
         details:
           type: object
           additionalProperties: true

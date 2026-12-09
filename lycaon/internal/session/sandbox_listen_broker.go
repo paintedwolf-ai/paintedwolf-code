@@ -196,7 +196,7 @@ func (b *ListenCheckpointBroker) buildListenCard(
 	target := hitl.ApprovalTarget{Kind: "local_listen", Label: label, Details: map[string]any{
 		"listen_ports": listenPortInts(ports),
 	}}
-	lead := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, ports, target.Details)
+	lead := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, ports, &target)
 	primary, cited, reasons := hitl.PresentDecision(decision)
 	plan, err := hitl.NewApprovalPlan(grantAction, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
 		Kind: hitl.ApprovalSubjectLocalListen, Title: title, Targets: []hitl.ApprovalTarget{target},

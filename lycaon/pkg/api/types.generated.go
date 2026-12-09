@@ -726,9 +726,12 @@ type ApprovalSubject struct {
 
 // ApprovalTarget
 type ApprovalTarget struct {
-	Kind    string         `json:"kind"`
-	Label   string         `json:"label"`
-	Details map[string]any `json:"details,omitempty"`
+	Kind           string                `json:"kind"`
+	Label          string                `json:"label"`
+	IdentityStatus PackageIdentityStatus `json:"identity_status,omitempty"`
+	// Listeners holding the reviewed local ports, on local listen and loopback connect targets.
+	Holders []LoopbackListenerHolder `json:"holders,omitempty"`
+	Details map[string]any           `json:"details,omitempty"`
 }
 
 // ArtifactEvent A durable visual artifact was written or deleted. Clients re-read the artifact list for metadata and reference counts; written events carry content_hash so byte caches only invalidate when stored bytes change.
@@ -3710,11 +3713,19 @@ type FileBriefingSection struct {
 	Text string `json:"text"`
 }
 
+// FileEditCheckout Registered Git checkout that holds an edit outside the attached folders, with the attached folder that checkout mirrors and the file's path within it.
+type FileEditCheckout struct {
+	WorktreeID string `json:"worktree_id"`
+	RootID     string `json:"root_id"`
+	Path       string `json:"path"`
+}
+
 // FileEditPreview
 type FileEditPreview struct {
 	Path string `json:"path"`
 	// Attached folder containing the file. Absent for edits outside attached folders.
 	RootID       string            `json:"root_id,omitempty"`
+	Checkout     FileEditCheckout  `json:"checkout,omitempty"`
 	Reference    FileEditReference `json:"reference"`
 	Added        int               `json:"added"`
 	Removed      int               `json:"removed"`
@@ -3738,10 +3749,11 @@ type FileEditSnapshot struct {
 	// Attached folder containing the file. Absent for edits outside attached folders.
 	RootID string `json:"root_id,omitempty"`
 	// The write removed the file; its diff has no current file target.
-	Deleted bool    `json:"deleted,omitempty"`
-	Path    string  `json:"path"`
-	Before  *string `json:"before,omitempty"`
-	After   string  `json:"after"`
+	Deleted  bool             `json:"deleted,omitempty"`
+	Path     string           `json:"path"`
+	Checkout FileEditCheckout `json:"checkout,omitempty"`
+	Before   *string          `json:"before,omitempty"`
+	After    string           `json:"after"`
 }
 
 // FileSummariesSettingsResponse

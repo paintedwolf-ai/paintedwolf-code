@@ -250,7 +250,7 @@ func packageExecutionSubject(action ProposedAction, title string) ApprovalSubjec
 		}
 		details := map[string]any{
 			"system": pkg.System, "manager": execution.Manager,
-			"operation": execution.Operation, "identity_status": pkg.Status,
+			"operation":                   execution.Operation,
 			"ambient_credentials_removed": boundary.AmbientCredentialsRemoved,
 			"protected_reads_denied":      boundary.ProtectedReadsDenied,
 			"approved_read_paths":         boundary.ApprovedReadPaths,
@@ -283,7 +283,7 @@ func packageExecutionSubject(action ProposedAction, title string) ApprovalSubjec
 		if pkg.StatusDetail != "" {
 			details["identity_detail"] = pkg.StatusDetail
 		}
-		targets = append(targets, ApprovalTarget{Kind: "package", Label: label, Details: details})
+		targets = append(targets, ApprovalTarget{Kind: "package", Label: label, IdentityStatus: pkg.Status, Details: details})
 	}
 	return ApprovalSubject{
 		Kind:    ApprovalSubjectPackageSet,
