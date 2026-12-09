@@ -10,20 +10,56 @@ import (
 // locatorFields name an element; every targeted step reads them.
 var locatorFields = []string{"testid", "selector", "role", "label", "text"}
 
-// stepFields lists, per step type, the fields beyond wait that the step
-// reads. wait applies to every step.
-var stepFields = map[string][]string{
-	"click":    append(append([]string(nil), locatorFields...), "button", "count", "modifiers"),
-	"hover":    append(append([]string(nil), locatorFields...), "hold_ms"),
-	"drag":     append(append([]string(nil), locatorFields...), "to", "by", "hold_ms"),
-	"scroll":   append(append([]string(nil), locatorFields...), "by"),
-	"fill":     append(append([]string(nil), locatorFields...), "value"),
-	"type":     append(append([]string(nil), locatorFields...), "value"),
-	"select":   append(append([]string(nil), locatorFields...), "value"),
-	"press":    {"key"},
-	"route":    {"routes"},
-	"wait_for": {"selector", "text", "gone"},
-	"wait":     nil,
+// stepTimeout is the deadline class the host gives a step's driver call.
+type stepTimeout int
+
+const (
+	// stepTimeoutNone is for a step that waits on no target.
+	stepTimeoutNone stepTimeout = iota
+	stepTimeoutTarget
+	stepTimeoutWaitFor
+)
+
+// stepKind declares one drive step type.
+type stepKind struct {
+	// fields are the fields beyond wait that the step reads; wait applies to
+	// every step.
+	fields []string
+	// sendsInput steps report what the page did in response.
+	sendsInput bool
+	timeout    stepTimeout
+}
+
+func targeted(extra ...string) []string {
+	return append(append([]string(nil), locatorFields...), extra...)
+}
+
+var stepKinds = map[string]stepKind{
+	"click":    {fields: targeted("button", "count", "modifiers"), sendsInput: true, timeout: stepTimeoutTarget},
+	"hover":    {fields: targeted("hold_ms"), sendsInput: true, timeout: stepTimeoutTarget},
+	"drag":     {fields: targeted("to", "by", "hold_ms"), sendsInput: true, timeout: stepTimeoutTarget},
+	"scroll":   {fields: targeted("by"), sendsInput: true, timeout: stepTimeoutTarget},
+	"fill":     {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
+	"type":     {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
+	"select":   {fields: targeted("value"), sendsInput: true, timeout: stepTimeoutTarget},
+	"press":    {fields: []string{"key"}, sendsInput: true},
+	"route":    {fields: []string{"routes"}},
+	"wait_for": {fields: []string{"selector", "text", "gone"}, timeout: stepTimeoutWaitFor},
+	"wait":     {},
+}
+
+// stepTimeoutMS is the deadline the host gives a step's driver call; zero
+// for a step that waits on no target.
+func stepTimeoutMS(kind string) int {
+	switch stepKinds[kind].timeout {
+	case stepTimeoutWaitFor:
+		return waitForTimeoutMS
+	case stepTimeoutTarget:
+		return targetTimeoutMS
+	case stepTimeoutNone:
+		return 0
+	}
+	return 0
 }
 
 // setFields lists the step-specific fields a step carries, in schema order.
@@ -59,7 +95,8 @@ func validateActions(actions []CaptureAction) error {
 		return browserengine.Reject("CAPTURE_ACTIONS_BOUNDS", map[string]any{"count": len(actions), "max": MaxCaptureActions})
 	}
 	for i, act := range actions {
-		reads, known := stepFields[act.kind()]
+		step, known := stepKinds[act.kind()]
+		reads := step.fields
 		if !known {
 			continue
 		}

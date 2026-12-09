@@ -249,9 +249,9 @@ func (s runExecutor) startSidecar(ctx context.Context) error {
 		var health map[string]any
 		err := s.client.request(ctx, http.MethodGet, "/health", nil, &health)
 		if err == nil && health["status"] == "ok" {
-			metric := "startup.ready"
+			metric := scenarioStartupReady
 			if s.starts > 1 {
-				metric = "restart.ready"
+				metric = scenarioRestartReady
 			}
 			s.metrics.add(metric, float64(time.Since(start).Microseconds())/1000)
 			return nil

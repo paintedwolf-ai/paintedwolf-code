@@ -73,15 +73,15 @@ const protectedOwner = `NOT EXISTS(SELECT 1 FROM history_busy_projects busy WHER
 
 func selector(class string) (string, error) {
 	switch class {
-	case "recordings":
+	case ClassRecordings:
 		return recordingsCandidates, nil
-	case "checkpoints":
+	case ClassCheckpoints:
 		return checkpointCandidates, nil
-	case "source_revisions":
+	case ClassSourceRevisions:
 		return revisionCandidates, nil
-	case "scan_detail":
+	case ClassScanDetail:
 		return scanCandidates, nil
-	case "receipt_detail":
+	case ClassReceiptDetail:
 		return receiptCandidates, nil
 	default:
 		return "", fmt.Errorf("unknown retention class %q", class)

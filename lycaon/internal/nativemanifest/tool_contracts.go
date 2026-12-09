@@ -143,8 +143,7 @@ func (c Config) validateAskAllowed() error {
 			return fmt.Errorf("ask_allowed: %s has a protected effect", tool)
 		}
 		for _, capability := range c.ExecutionCapabilities[tool] {
-			switch capability {
-			case "file_change", "write_root", "process_control", "credential_store", "host_execution":
+			if executionCapabilities[capability].protected {
 				return fmt.Errorf("ask_allowed: %s has protected capability %s", tool, capability)
 			}
 		}
