@@ -180,7 +180,7 @@ Workflow phases and planned worker settlement remain separate: a workflow phase 
 
 The worker returns one bounded envelope: an outcome status from `api.WorkerSummaryStatus` (of which `complete` and `open` are the two success states, `open` meaning the changes are done but still on the leg's branch), a concise result brief, changed-path and overlay identity where applicable, findings with cited evidence, and remaining work or a precise blocker. The parent never receives an unrestricted transcript dump.
 
-Terminal ordering is strict: commit the immutable worker result and terminal job head in one writer transaction; publish the job event; project the result into the parent worker card; acknowledge delivery and admit the parent wake. The last two steps are idempotent projectors. If either is interrupted, startup resumes the pending delivery from the committed result; the worker is not rerun and the result is not turned into a failure. A held decision checkpoint follows the same projection-before-wake rule but is stored on the mutable job head rather than in `worker_results`.
+Terminal ordering is strict: commit the immutable worker result and terminal job head in one writer transaction; publish the job event; project the result onto the parent round-starting tool row; acknowledge delivery and admit the parent wake. The last two steps are idempotent projectors. If either is interrupted, startup resumes the pending delivery from the committed result; the worker is not rerun and the result is not turned into a failure. A held decision checkpoint follows the same projection-before-wake rule but is stored on the mutable job head rather than in `worker_results`.
 
 Details: [Worker result contract](worker-result-contract.md).
 
