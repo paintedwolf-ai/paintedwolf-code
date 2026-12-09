@@ -24,11 +24,13 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/packageexec"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -565,6 +567,18 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 		// Side 1: Pre-run preparePreRunEgress.
 		prepCtx := hitl.WithApprovalPreparation(egressgate.WithReviewedRecipients(t.Context()))
 		reviews, pending, preErr := preparePreRunEgress(exec, prepCtx, tool, args, tc)
+		wantCode := ""
+		switch {
+		case denyHosts[strings.ToLower(host)]:
+			wantCode = hitl.CodeApprovalRuleDenied
+		case pkgExec && host != "pkg-declared.example.test":
+			wantCode = isolation.CodeRemotePackageCapabilityDenied
+		}
+		if wantCode != "" {
+			if reject := toolrejection.AsToolReject(preErr); reject == nil || reject.Code != wantCode {
+				t.Fatalf("seed=%d iter=%d host=%s: pre-run refusal = %v, want %s", seed, iter, host, preErr, wantCode)
+			}
+		}
 
 		preByEP := map[string]*hitl.PreparedApproval{}
 		for i, p := range pending {

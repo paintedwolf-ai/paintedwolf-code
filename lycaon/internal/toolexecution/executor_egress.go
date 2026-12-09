@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/pkgregistry"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -298,13 +299,7 @@ func preparePreRunEgress(
 		decision := confine.DecidePreRunEgress(prepCtx, target.cmd, target.ep, target.origin)
 		if decision.Decided {
 			if !decision.Allowed {
-				return nil, nil, &toolrejection.ToolReject{
-					Code: "EGRESS_HOST_DENIED",
-					Data: map[string]any{
-						"host":   target.ep.Host,
-						"reason": decision.Reason,
-					},
-				}
+				return nil, nil, preRunEgressDenial(tool, args, tc, decision)
 			}
 			continue
 		}
@@ -486,4 +481,20 @@ func recipientIDsForHostPort(host string, port uint16) []string {
 		addScheme("http")
 	}
 	return ids
+}
+
+// preRunEgressDenial reports a dial decided against before the run: an
+// authored deny names its rule; otherwise package execution reached past its
+// declared destinations.
+func preRunEgressDenial(tool string, args map[string]any, tc tools.ToolContext, decision confine.EgressPreDialDecision) *toolrejection.ToolReject {
+	if rule := decision.Rule; rule != nil {
+		return approvalRuleDeniedReject(tool, tc.Identity.Agent, "", commandsurface.PrimaryCommandLine(args, nil), []hitl.ApprovalRuleMatch{{
+			Category: rule.Category, Pattern: rule.Pattern, Effect: "deny",
+			UnitID: rule.UnitID, PackID: rule.PackID, Scope: rule.Scope,
+		}})
+	}
+	return &toolrejection.ToolReject{
+		Code: isolation.CodeRemotePackageCapabilityDenied,
+		Data: map[string]any{"command": commandsurface.PrimaryCommandLine(args, nil), "reason": decision.Reason},
+	}
 }

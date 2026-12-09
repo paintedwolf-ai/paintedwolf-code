@@ -213,7 +213,8 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execDirectIPRejected.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusRejected,
+			Status:     hitl.DecisionStatusRejected,
+			ResolvedBy: authzledger.ResolvedByHuman,
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
 	)
@@ -262,7 +263,8 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execSockRejected.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusRejected,
+			Status:     hitl.DecisionStatusRejected,
+			ResolvedBy: authzledger.ResolvedByHuman,
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
 	)

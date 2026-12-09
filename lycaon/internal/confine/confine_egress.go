@@ -656,14 +656,15 @@ func (b *egressBrokerT) ruleOrPosture(ctx context.Context, cmd EgressCommand, ep
 	// Authored denials take precedence over reusable approvals.
 	if eval := currentRuleEval(); eval != nil {
 		matched := eval(ctx, cmd, ep.Host)
+		matchedRule := &EgressUserRule{
+			Category: "host", Pattern: matched.Pattern, Subject: ep.Host,
+			UnitID: matched.UnitID, PackID: matched.PackID, Scope: matched.Scope,
+		}
 		switch matched.Effect {
 		case EgressRuleDeny:
-			return false, true, "egress_rule_deny", nil, nil
+			return false, true, "egress_rule_deny", matchedRule, nil
 		case EgressRuleAsk:
-			rule = &EgressUserRule{
-				Category: "host", Pattern: matched.Pattern, Subject: ep.Host,
-				UnitID: matched.UnitID, PackID: matched.PackID, Scope: matched.Scope,
-			}
+			rule = matchedRule
 		}
 	}
 	// Package execution denies undeclared destinations.
