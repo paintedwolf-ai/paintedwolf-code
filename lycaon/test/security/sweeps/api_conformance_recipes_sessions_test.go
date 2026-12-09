@@ -58,10 +58,11 @@ var sessionRecipes = map[string]successRecipe{
 	"resolveCheckpoint":              {prepare: sessionPrepareResolveCheckpoint},
 	"beginCheckpointUnlockChallenge": {prepare: sessionPrepareUnlockChallenge},
 
-	"listWorkers":      {seed: sessionSeedWorkers},
-	"cancelWorker":     {prepare: sessionPrepareCancelWorker},
-	"getWorkerChanges": {prepare: sessionPrepareWorkerChanges},
-	"getWorkerHistory": {prepare: sessionPrepareWorkerHistory},
+	"listWorkers":           {seed: sessionSeedWorkers},
+	"cancelWorker":          {prepare: sessionPrepareCancelWorker},
+	"getWorkerChanges":      {prepare: sessionPrepareWorkerChanges},
+	"getWorkerHistory":      {prepare: sessionPrepareWorkerHistory},
+	"getWorkerJobWorkspace": {prepare: sessionPrepareWorkerJobWorkspace},
 	// Other deletes address the fixture chat, so it goes last.
 	"deleteSession":         {stage: stageDelete, order: 1},
 	"dispatchDelegationLeg": {prepare: sessionPrepareDispatchLeg},
