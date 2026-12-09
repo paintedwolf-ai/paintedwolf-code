@@ -167,7 +167,10 @@ export function transcriptCatalog(): CatalogTranscript[] {
   ];
 }
 
-/** The same rows as a worker's child session holds them: every row carries its round's job and the opening request is the coordinator's assignment. */
+/**
+ * The same rows as a worker's child session holds them: every row carries its
+ * round's job and the opening request is the coordinator's assignment.
+ */
 export function asWorkerChildSession(messages: readonly Message[], jobId = "job-1"): Message[] {
   const opening = messages.find((message) => message.role === "user" && message.kind === undefined);
   return messages.map((message) => ({
