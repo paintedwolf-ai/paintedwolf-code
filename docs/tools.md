@@ -146,6 +146,8 @@ Choose the path by the operation's dependencies:
 - **A structured tool with a subsystem owner** only when it needs host lifecycle: database state, journals, a live resource, a person in the loop. Do not hide those dependencies behind a generic command.
 - **A confined MCP server** for external or arbitrary logic. The host confines it and advertises `roots` at launch, and applies caps, shaping and the code bridge on every call; a remote server gets the per-call part. The author checklist is on the website's SDK MCP page.
 
+Every tool except the worker tools declares a label in `tool-presentation.yaml`. A coordination tool that reaches the coordinator also declares `chat_item`: `note` when the sender keeps working, `question` when it stops until answered. The spawn roster and each worker's assignment list such tools from that field, so a new one needs only its catalog entry.
+
 ### Safe-command envelope
 
 Every bounded capability shares one envelope in [`internal/tools/safecmd`](../lycaon/internal/tools/safecmd/safecmd.go): confinement, path resolution, caps, result shaping, structured rejects and gating. An operation whose only dependencies are the boundary and read roots must use it, and `forbidden-calls/envelope-only-tools-use-safecmd` enforces that. An operation that touches worker coordination, file-edit recording, the session ledger or the process registry is host-coupled and takes that wiring from its owner.
