@@ -126,6 +126,9 @@ func (s *scan) resolveCall(d funcDecl, call *ast.CallExpr, index, depth int) res
 	if fn == nil {
 		return unresolved("call of a function value")
 	}
+	if index == 0 && len(call.Args) == 1 && policyCodeLookup(fn) {
+		return s.resolve(d, call.Args[0], depth+1)
+	}
 	if callee, ok := s.decls[fn.FullName()]; ok {
 		return s.resolveReturns(callee, index)
 	}

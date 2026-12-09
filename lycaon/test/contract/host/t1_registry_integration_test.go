@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session/profiles"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -25,16 +26,16 @@ func TestPostureDenyUsesRegisteredToolName(t *testing.T) {
 	engine, err := rules.NewPostureRuleEngine(postures, packs, condReg)
 	contractcheck.FailErr(t, "rules.NewPostureRuleEngine failed", err)
 
-	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "state_create"}})
+	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: toolcontract.ToolStateStart}})
 	contractcheck.FailErr(t, "engine.Evaluate failed", err)
 	if out.Allowed {
-		t.Fatal("expected spec posture to deny state_create")
+		t.Fatal("expected spec posture to deny state_start")
 	}
 	if out.Code.IsZero() {
 		t.Fatal("expected structured deny code")
 	}
 
-	allow, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureBuild, ToolName: "state_start"}})
+	allow, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureBuild, ToolName: toolcontract.ToolStateStart}})
 	contractcheck.FailErr(t, "engine.Evaluate failed", err)
 	if !allow.Allowed {
 		t.Fatalf("expected state_start allowed in build posture, code=%q", allow.Code)

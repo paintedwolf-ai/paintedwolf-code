@@ -36,7 +36,7 @@ var rejectTemplates = []invariants.Invariant{{
 					if kv, ok := elt.(*ast.KeyValueExpr); ok {
 						switch invariants.TypeName(kv.Key) {
 						case "Code":
-							code, _ = invariants.StringLit(kv.Value)
+							code, _ = r.PolicyCodeID(f, kv.Value)
 						case "Data":
 							data = kv.Value
 						}
@@ -60,6 +60,7 @@ var rejectTemplates = []invariants.Invariant{{
 				return true
 			})
 		}
+		r.Expect(len(emissions), "ToolReject literals with a resolved code")
 		checked := 0
 		for _, rel := range r.Glob("lycaon/config/packs/*/*/policy/*.yaml") {
 			raw := r.Text(rel)

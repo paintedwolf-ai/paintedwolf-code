@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -67,7 +68,7 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 			wantCode: "SPEC_POSTURE_DELEGATION_FORBIDDEN", wantPhase: "1",
 		},
 		{
-			name: "state forbidden stub valid", tool: "state_create", plan: stubComplete,
+			name: "state forbidden stub valid", tool: toolcontract.ToolStateStart, plan: stubComplete,
 			wantCode: "SPEC_POSTURE_STATE_FORBIDDEN", wantPhase: "2",
 		},
 		{
@@ -79,7 +80,7 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 			plan: expandPlan, wantCode: "SPEC_POSTURE_IMPLEMENT_FORBIDDEN", wantPhase: "6",
 		},
 		{
-			name: "handoff not ready", tool: "handoff_implement", plan: scopeBreaking,
+			name: "handoff not ready", tool: toolcontract.ToolHandoffReserve, plan: scopeBreaking,
 			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "6",
 		},
 		{
@@ -100,7 +101,7 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 			plan: expandPlan, phase: "expand", wantCode: "SPEC_POSTURE_RESEARCH_REQUIRED", wantPhase: "2",
 		},
 		{
-			name: "not approved handoff", tool: "handoff_implement", plan: expandPlan, phase: "approve",
+			name: "not approved handoff", tool: toolcontract.ToolHandoffReserve, plan: expandPlan, phase: "approve",
 			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "6",
 		},
 		{

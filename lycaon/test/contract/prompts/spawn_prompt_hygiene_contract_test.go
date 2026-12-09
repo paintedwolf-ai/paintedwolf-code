@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -29,8 +30,8 @@ func TestSpawnChildStripsCoordinatorRejectMarkers(t *testing.T) {
 		"Implement the handler.",
 		">>> Spec posture blocked",
 		"Rejected: expand plan first",
-		"Code: SPEC_EXPAND_MISSING",
-		"Code: COORDINATOR_BATCH_ALREADY_CLOSED",
+		"Code: " + policycode.SpecPostureResearchRequired.String(),
+		"Code: " + policycode.CoordinatorBatchAlreadyClosed.String(),
 		"Call Task(agent_type=implementer) to spawn a worker via task tool.",
 	}, "\n")
 

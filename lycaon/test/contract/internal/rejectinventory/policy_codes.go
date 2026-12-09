@@ -6,12 +6,16 @@ import (
 	"go/token"
 	"go/types"
 	"strconv"
+	"strings"
 	"sync"
 
 	"golang.org/x/tools/go/packages"
 )
 
-const policyCodeValuePath = "github.com/lycaon/lycaon/internal/policycode/internal/codevalue"
+const (
+	policyCodeValuePath = "github.com/lycaon/lycaon/internal/policycode/internal/codevalue"
+	policyCodeTree      = "github.com/lycaon/lycaon/internal/policycode"
+)
 
 // isPolicyCode reports whether t is the generated policy code value type.
 func isPolicyCode(t types.Type) bool {
@@ -20,6 +24,22 @@ func isPolicyCode(t types.Type) bool {
 	}
 	n, ok := types.Unalias(t).(*types.Named)
 	return ok && n.Obj().Name() == "Code" && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == policyCodeValuePath
+}
+
+// policyCodeLookup reports a policycode function that resolves an identifier
+// read from data to its declared code, such as registered.Lookup: its code is
+// the identifier its argument holds.
+func policyCodeLookup(fn *types.Func) bool {
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || sig.Recv() != nil || sig.Params().Len() != 1 || sig.Results().Len() == 0 || fn.Pkg() == nil {
+		return false
+	}
+	path := fn.Pkg().Path()
+	if path != policyCodeTree && !strings.HasPrefix(path, policyCodeTree+"/") {
+		return false
+	}
+	param, ok := sig.Params().At(0).Type().Underlying().(*types.Basic)
+	return ok && param.Info()&types.IsString != 0 && isPolicyCode(sig.Results().At(0).Type())
 }
 
 // policyCodeValue resolves a generated policy code variable to the identifier
@@ -41,11 +61,44 @@ func policyCodeValue(p *packages.Package, expr ast.Expr) (resolution, bool) {
 	if !ok || v.IsField() || v.Parent() != v.Pkg().Scope() || !isPolicyCode(v.Type()) {
 		return resolution{}, false
 	}
-	code, ok := declaredCodeID(p.Fset.Position(v.Pos()).Filename, v.Name())
-	if !ok {
-		return unresolved("policy code " + v.Name() + " has no constant identifier"), true
+	if code, ok := declaredCodeID(p.Fset.Position(v.Pos()).Filename, v.Name()); ok {
+		return resolution{codes: []string{code}}, true
 	}
-	return resolution{codes: []string{code}}, true
+	// A package variable naming another code, such as a fixture's refusal,
+	// holds the code its initializer names.
+	if init := packageVarInit(p, v); init != nil {
+		if code, ok := policyCodeValue(p, init); ok {
+			return code, true
+		}
+	}
+	return unresolved("policy code " + v.Name() + " has no constant identifier"), true
+}
+
+// packageVarInit returns the initializer of v when p declares it.
+func packageVarInit(p *packages.Package, v *types.Var) ast.Expr {
+	if v.Pkg() != p.Types {
+		return nil
+	}
+	for _, f := range p.Syntax {
+		for _, decl := range f.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, name := range vs.Names {
+					if p.TypesInfo.Defs[name] == v && i < len(vs.Values) {
+						return vs.Values[i]
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 var codeFiles sync.Map // filename -> map[string]string

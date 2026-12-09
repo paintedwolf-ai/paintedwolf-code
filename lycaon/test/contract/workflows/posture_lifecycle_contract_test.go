@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/session/profiles"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -34,7 +35,7 @@ func TestPostureRuleBehaviorMatrix(t *testing.T) {
 		wantCode string
 	}{
 		{"spec/delegate", api.SessionPostureSpec, "plan_from_blueprint", nil, nil, true, "SPEC_POSTURE_DELEGATION_FORBIDDEN"},
-		{"spec/state", api.SessionPostureSpec, "state_create", nil, nil, true, "SPEC_POSTURE_STATE_FORBIDDEN"},
+		{"spec/state", api.SessionPostureSpec, toolcontract.ToolStateStart, nil, nil, true, "SPEC_POSTURE_STATE_FORBIDDEN"},
 		{"build/delegate", api.SessionPostureBuild, "plan_from_blueprint", nil, nil, false, ""},
 		{"build/disallowed-agent", api.SessionPostureBuild, "task", map[string]any{"agent_type": "sentinel"}, []string{"implementer"}, true, "DISALLOWED_AGENT"},
 		{"vet/delegate", api.SessionPostureVet, "plan_from_blueprint", nil, nil, true, "VET_POSTURE_DELEGATION_FORBIDDEN"},

@@ -114,7 +114,7 @@ func TestCommandInputResourceRefusalPreservesActualStopAndPriorEffects(t *testin
 				t.Fatalf("missing stopped redirect receipt: %+v", details["program_stopped_details"])
 			}
 			redirect, ok := stopped[0].(map[string]any)
-			if !ok || redirect["command"] != "< input" || redirect["stop_code"] != observed.Code || redirect["owner_invoked"] != false || redirect["effect_certainty"] != "none" || redirect["complete"] != false || redirect["publication_eligible"] != false {
+			if !ok || redirect["command"] != "< input" || redirect["stop_code"] != observed.Code.String() || redirect["owner_invoked"] != false || redirect["effect_certainty"] != "none" || redirect["complete"] != false || redirect["publication_eligible"] != false {
 				t.Fatalf("refused redirect effect facts: %+v", redirect)
 			}
 			if redirect["source_start_byte"] != float64(strings.Index(source, "< input")) || redirect["source_end_byte"] != float64(strings.Index(source, "\nprintf after")) || redirect["source_line"] != float64(2) || redirect["source_column"] != float64(5) {
