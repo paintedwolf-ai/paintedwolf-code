@@ -21,7 +21,7 @@ type promptSurfaceDeps struct {
 	EffectivePromptSurface  func(ctx context.Context, sess *api.Session) prompts.AgentPromptSurface
 	ImplementSessionState   func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	Limits                  func(context.Context, *api.Session) settings.SessionLimits
-	WorkerSummaryMaxChars   func(context.Context, *api.Session) int
+	WorkerSummaryMaxChars   func(context.Context, *api.Session) (int, error)
 	ModelVision             func(context.Context, *api.Session) bool
 	ExecutionModes          *surface.ExecutionModeStateStore
 	Selection               SelectionSource

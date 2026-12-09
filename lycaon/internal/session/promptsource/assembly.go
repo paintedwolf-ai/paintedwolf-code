@@ -67,7 +67,7 @@ type Assembly struct {
 	State         *workeroutcomes.State
 	WebResearch   *webresearch.ConfigStore
 	WorkerContext assembly.WorkerContextBuilder
-	BriefLimit    func(context.Context, *api.Session) int
+	BriefLimit    func(context.Context, *api.Session) (int, error)
 	Workspace     *sessionscope.Service
 	Workspaces    *workerworkspace.Service
 	ToolContext   *toolcontext.Service

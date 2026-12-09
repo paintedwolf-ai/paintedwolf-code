@@ -123,7 +123,7 @@ type AssemblyDeps struct {
 	SessionView             SessionView
 	AgentsMD                AgentsMD
 	Limits                  func(context.Context, *api.Session) settings.SessionLimits
-	WorkerSummaryMaxChars   func(context.Context, *api.Session) int
+	WorkerSummaryMaxChars   func(context.Context, *api.Session) (int, error)
 	Agents                  AgentProfileResolver
 	Workflows               WorkflowManifestSource
 	CoordinatorFrame        inject.CoordinatorTurnFrameSource

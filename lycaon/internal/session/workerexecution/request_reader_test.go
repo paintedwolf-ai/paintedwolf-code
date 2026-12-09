@@ -34,9 +34,6 @@ func (sessionMap) UpdateSession(context.Context, string, func(*api.Session)) err
 type fixedLimits map[string]int
 
 func (l fixedLimits) WorkerSummaryMaxChars(_ context.Context, parent *api.Session) int {
-	if parent == nil {
-		return l[""]
-	}
 	return l[parent.ID]
 }
 
@@ -165,13 +162,14 @@ func TestRequestReadersRefuseWithoutAProjectionOrSession(t *testing.T) {
 }
 
 func TestSummaryFinalizeOptsProjectAndRenderThroughTheChildReader(t *testing.T) {
-	child := &api.Session{ID: "child", AgentType: "explore"}
-	svc, proj := newReaderService(sessionMap{"child": child})
+	child := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "explore"}
+	svc, proj := newReaderService(sessionMap{"parent": {ID: "parent"}, "child": child})
 	proj.reader = declaredReader(t)
 	engine := &kickEngine{}
 	svc.SetPromptEngine(engine)
 
-	opts := svc.WorkerSummaryFinalizeOpts(t.Context(), child)
+	opts, err := svc.WorkerSummaryFinalizeOpts(t.Context(), child)
+	testutil.FailErr(t, "finalize opts", err)
 	history := []api.Message{{Role: "assistant", Content: "done"}}
 	reader, err := opts.NextRequestReader(t.Context(), "child", history)
 	testutil.FailErr(t, "next request reader", err)
@@ -199,23 +197,29 @@ func TestRenderKickWithoutAnEngineRendersNothing(t *testing.T) {
 }
 
 func TestWorkerBriefLimitIsTheReceivingCoordinators(t *testing.T) {
-	limits := fixedLimits{"": 100, "parent": 200, "other": 300}
+	limits := fixedLimits{"parent": 200, "other": 300}
 	svc := New(sessionMap{"parent": {ID: "parent"}, "other": {ID: "other"}}, nil, nil, nil, nil, limits, nil, PeerServices{})
 	for _, child := range []*api.Session{
 		{ID: "child", ParentSessionID: "parent"},
 		{ID: "sibling", ParentSessionID: "other"},
-		{ID: "orphan", ParentSessionID: "missing"},
-		{ID: "top"},
 	} {
 		want := limits[child.ParentSessionID]
-		if child.ParentSessionID == "missing" {
-			want = limits[""]
+		if got, err := svc.WorkerSummaryMaxChars(t.Context(), child); err != nil || got != want {
+			t.Errorf("%s: brief limit = %d, %v; want %d", child.ID, got, err, want)
 		}
-		if got := svc.WorkerSummaryMaxChars(t.Context(), child); got != want {
-			t.Errorf("%s: brief limit = %d, want %d", child.ID, got, want)
+		if opts, err := svc.WorkerSummaryFinalizeOpts(t.Context(), child); err != nil || opts.MaxChars != want {
+			t.Errorf("%s: report check limit = %d, %v; want %d", child.ID, opts.MaxChars, err, want)
 		}
-		if got := svc.WorkerSummaryFinalizeOpts(t.Context(), child).MaxChars; got != want {
-			t.Errorf("%s: report check limit = %d, want %d", child.ID, got, want)
+	}
+	for _, child := range []*api.Session{{ID: "orphan", ParentSessionID: "missing"}, {ID: "top"}} {
+		if _, err := svc.WorkerSummaryMaxChars(t.Context(), child); err == nil {
+			t.Errorf("%s: brief limit resolved without a loadable parent", child.ID)
 		}
+		if _, err := svc.WorkerSummaryFinalizeOpts(t.Context(), child); err == nil {
+			t.Errorf("%s: report check bounds resolved without a loadable parent", child.ID)
+		}
+	}
+	if _, err := svc.WorkerSummaryMaxChars(t.Context(), &api.Session{ID: "orphan", ParentSessionID: "missing"}); !errors.Is(err, errSessionMissing) {
+		t.Errorf("missing parent: err = %v, want the session store error", err)
 	}
 }

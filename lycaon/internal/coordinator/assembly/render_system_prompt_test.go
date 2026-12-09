@@ -117,8 +117,8 @@ func TestWorkerPromptRendersTheBriefLimitReportsAreCheckedAgainst(t *testing.T) 
 	engine := &AssemblyEngine{}
 	engine.SetDeps(withTestTurnReader(AssemblyDeps{
 		Prompts: pe,
-		WorkerSummaryMaxChars: func(ctx context.Context, child *api.Session) int {
-			return limits.WorkerSummaryMaxChars(ctx, parents[child.ParentSessionID])
+		WorkerSummaryMaxChars: func(ctx context.Context, child *api.Session) (int, error) {
+			return limits.WorkerSummaryMaxChars(ctx, parents[child.ParentSessionID]), nil
 		},
 	}))
 	surface := testPromptSurface(engine)
