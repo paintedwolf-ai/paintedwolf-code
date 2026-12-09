@@ -76,6 +76,33 @@ func TestRenderGoEmitsDeprecatedSuccessors(t *testing.T) {
 	}
 }
 
+func TestRetiredValueKeepsItsDeclarationWithoutSuccessor(t *testing.T) {
+	retired := EnumValue{ID: "old_kind", Retired: true}
+	for _, tc := range []struct {
+		name  string
+		value EnumValue
+		valid bool
+	}{
+		{"retired", retired, true},
+		{"retired and deprecated", EnumValue{ID: "old_kind", Retired: true, Deprecated: true, Successor: "new_kind"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			def := EnumDef{Name: "FindingKind", Values: []EnumValue{tc.value, {ID: "new_kind"}}}
+			if err := def.validate("FindingKind.yaml"); (err == nil) != tc.valid {
+				t.Fatalf("validate() = %v, valid = %t", err, tc.valid)
+			}
+		})
+	}
+	body, err := renderGo(EnumDef{Name: "FindingKind", GoConstPrefix: "FindingKind", Values: []EnumValue{retired, {ID: "new_kind"}}})
+	testutil.FailErr(t, "renderGo failed", err)
+	if got := strings.Count(string(body), "// Retired:"); got != 1 {
+		t.Fatalf("retired markers = %d, want 1:\n%s", got, body)
+	}
+	if !strings.Contains(string(body), "// Retired: nothing writes it; stored values stay readable.\n\tFindingKindOldKind ") {
+		t.Fatalf("retired marker does not precede its value:\n%s", body)
+	}
+}
+
 func TestRenderGoEmitsHTTPStatus(t *testing.T) {
 	e := EnumDef{Name: "ApiErrorCode", GoConstPrefix: "ApiErrorCode", HTTPStatus: true, Values: []EnumValue{
 		{ID: "scan_not_found", Status: 404},

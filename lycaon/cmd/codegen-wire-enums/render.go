@@ -69,6 +69,9 @@ func renderGo(e EnumDef) ([]byte, error) {
 				fmt.Fprintf(&b, "\t// %s\n", line)
 			}
 		}
+		if v.Retired {
+			b.WriteString("\t// Retired: nothing writes it; stored values stay readable.\n")
+		}
 		fmt.Fprintf(&b, "\t%s %s = %q\n", name, e.Name, v.ID)
 	}
 	b.WriteString(")\n\n")
@@ -133,7 +136,7 @@ func renderGo(e EnumDef) ([]byte, error) {
 		}
 	}
 	if e.Name == "MessageKind" {
-		if err := renderGoModelHistory(&b, e); err != nil {
+		if err := renderGoMessageKindProperties(&b, e); err != nil {
 			return nil, err
 		}
 	}
@@ -160,7 +163,7 @@ func renderGoErrorRecovery(b *bytes.Buffer, e EnumDef) error {
 	return nil
 }
 
-func renderGoModelHistory(b *bytes.Buffer, e EnumDef) error {
+func renderGoMessageKindProperties(b *bytes.Buffer, e EnumDef) error {
 	b.WriteString("\n// messageKindExcludedFromModelHistory holds each kind's declared model_history.\n")
 	b.WriteString("var messageKindExcludedFromModelHistory = map[MessageKind]bool{\n")
 	for _, value := range e.Values {
@@ -174,6 +177,19 @@ func renderGoModelHistory(b *bytes.Buffer, e EnumDef) error {
 	b.WriteString("// ExcludedFromModelHistory reports whether rows of kind k stay out of model\n")
 	b.WriteString("// history. A row without a kind enters it.\n")
 	b.WriteString("func (k MessageKind) ExcludedFromModelHistory() bool {\n\treturn messageKindExcludedFromModelHistory[k]\n}\n")
+	b.WriteString("\n// messageKindHiddenFromPerson holds each kind's declared den_presentation.\n")
+	b.WriteString("var messageKindHiddenFromPerson = map[MessageKind]bool{\n")
+	for _, value := range e.Values {
+		constant, err := e.constName(value)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(b, "\t%s: %t,\n", constant, value.DenPresentation == denPresentationHidden)
+	}
+	b.WriteString("}\n\n")
+	b.WriteString("// HiddenFromPerson reports whether rows of kind k are kept from people: Den\n")
+	b.WriteString("// draws nothing for them and exports omit them. A row without a kind is shown.\n")
+	b.WriteString("func (k MessageKind) HiddenFromPerson() bool {\n\treturn messageKindHiddenFromPerson[k]\n}\n")
 	return nil
 }
 

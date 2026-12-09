@@ -8,7 +8,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestRenderTranscriptMarkdownDropsChromeAndLabelsRoles(t *testing.T) {
+func TestRenderTranscriptMarkdownDropsInternalRowsAndLabelsRoles(t *testing.T) {
 	t.Parallel()
 	msgs := []wire.Message{
 		{Role: wire.MessageRoleUser, Content: "hello", Visibility: wire.MessageVisibilityTranscript},
@@ -24,7 +24,6 @@ func TestRenderTranscriptMarkdownDropsChromeAndLabelsRoles(t *testing.T) {
 			ToolResult: &wire.ToolResult{Tool: "read", ToolCallID: "c1", Content: "file body"},
 			Visibility: wire.MessageVisibilityTranscript,
 		},
-		{Role: wire.MessageRoleSystem, Kind: wire.MessageKindProgressComplete, Content: "chrome", ProgressComplete: &wire.ProgressCompleteMeta{}},
 		{Role: wire.MessageRoleUser, Content: "hidden nudge", Visibility: wire.MessageVisibilityInternal},
 	}
 	md := renderTranscriptMarkdown(msgs, transcriptMarkdownOpts{
@@ -44,11 +43,28 @@ func TestRenderTranscriptMarkdownDropsChromeAndLabelsRoles(t *testing.T) {
 	if !strings.Contains(md, "> tool: read") {
 		t.Fatalf("missing tool summary: %s", md)
 	}
-	if strings.Contains(md, "chrome") || strings.Contains(md, "hidden nudge") {
-		t.Fatalf("chrome/internal leaked: %s", md)
+	if strings.Contains(md, "hidden nudge") {
+		t.Fatalf("internal row leaked: %s", md)
 	}
 	if !strings.Contains(md, "Exported: 2026-07-28T12:00:00Z") {
 		t.Fatalf("missing export timestamp: %s", md)
+	}
+}
+
+// The export shows exactly the kinds Den shows a person.
+func TestRenderTranscriptMarkdownExportsKindsShownToPerson(t *testing.T) {
+	t.Parallel()
+	for _, kind := range wire.AllMessageKindValues() {
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			content := "row of kind " + string(kind)
+			md := renderTranscriptMarkdown([]wire.Message{{
+				Role: wire.MessageRoleUser, Kind: kind, Content: content, Visibility: wire.MessageVisibilityTranscript,
+			}}, transcriptMarkdownOpts{SessionID: "s"})
+			if exported := strings.Contains(md, content); exported == kind.HiddenFromPerson() {
+				t.Fatalf("exported = %t, hidden from person = %t:\n%s", exported, kind.HiddenFromPerson(), md)
+			}
+		})
 	}
 }
 

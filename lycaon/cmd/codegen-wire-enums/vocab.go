@@ -59,8 +59,11 @@ type EnumValue struct {
 	// DenPresentation names the Den transcript item drawn for rows of a
 	// MessageKind, or hidden.
 	DenPresentation string `yaml:"den_presentation"`
-	Deprecated   bool   `yaml:"deprecated"`
-	Successor    string `yaml:"successor"`
+	Deprecated      bool   `yaml:"deprecated"`
+	Successor       string `yaml:"successor"`
+	// Retired marks a value with no writer, kept so values a published build
+	// stored stay readable.
+	Retired bool `yaml:"retired"`
 }
 
 func loadVocabDir(dir string) ([]EnumDef, error) {
@@ -148,6 +151,9 @@ func (e *EnumDef) validate(fileName string) error {
 	for i, value := range e.Values {
 		if value.Deprecated && value.Successor == "" {
 			return fmt.Errorf("values[%d]: deprecated value requires successor", i)
+		}
+		if value.Retired && value.Deprecated {
+			return fmt.Errorf("values[%d]: retired and deprecated are exclusive", i)
 		}
 		if !value.Deprecated && value.Successor != "" {
 			return fmt.Errorf("values[%d]: successor requires deprecated", i)
