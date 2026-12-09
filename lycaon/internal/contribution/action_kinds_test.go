@@ -38,7 +38,7 @@ func TestEveryActionKindRuleReadsItsDeclaredEntry(t *testing.T) {
 		if !spec.ConsumesInput && validateOperation(withInput, true) == nil {
 			t.Errorf("%s does not consume input but operation input was admitted", kind)
 		}
-		withOutput := &Operation{Action: action, Output: []OutputField{{ID: "value", Title: "Value", Type: PropertyString}}}
+		withOutput := &Operation{Action: action, Output: []OutputField{{ID: "value", Type: PropertyString}}}
 		if !spec.ProducesOutput && validateOperation(withOutput, true) == nil {
 			t.Errorf("%s produces no output but operation output was admitted", kind)
 		}
