@@ -232,6 +232,7 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	PackageRegistries:        {},
 	SecretPlaceholders:       {},
 	SecretOCRConfusions:      {},
+	CredentialFiles:          {},
 	CredentialNames:          {},
 	PrivateGitConfig:         {},
 	WebResearchProviders:     {},
