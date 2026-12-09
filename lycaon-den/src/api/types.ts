@@ -10111,7 +10111,7 @@ export interface components {
             managed_rules: components["schemas"]["ManagedApprovalRule"][];
             merged_from: string[];
             /** @description Effective ask-line (light|balanced|strict), after project overlay merge. */
-            approval_posture?: components["schemas"]["ApprovalPosture"];
+            approval_posture: components["schemas"]["ApprovalPosture"];
             /** @description Effective AI rationale toggle after merge. Default true. */
             ai_rationale_enabled: boolean;
             /** @description Effective never-ask override after merge. True means the approval layer is disabled outright — no discretionary, substrate, secret-screen, or detection asks. Global-only: a project overlay may restore asking but can never set this true. Default false. */
@@ -10344,7 +10344,7 @@ export interface components {
              * @description Credential source selected for this instance; environment hints are never a source.
              * @enum {string}
              */
-            credential_source?: "none" | "stored" | "ambient";
+            credential_source: "none" | "stored" | "ambient";
             /**
              * Format: date-time
              * @description When the provider last accepted this instance's credentials on a live call. Omitted until the host has observed an accepted call since the credentials last changed.
@@ -12286,6 +12286,8 @@ export interface components {
             source?: string;
             /** @description Optional MIME type for this text projection. */
             media_type?: string;
+            /** @description Family the host detected for a payload attachment. Absent on other parts. */
+            attachment_kind?: components["schemas"]["AttachmentKind"];
             /**
              * Format: uuid
              * @description Host-stamped visual derived from this attachment or path reference. Edit restoration keeps the original source part instead of relinking this derived image again.
@@ -13242,7 +13244,7 @@ export interface components {
         /** @enum {string} */
         ApprovalSubjectKind: "action" | "action_set" | "socket_set" | "direct_ip" | "process_control" | "credential_store" | "host_execution" | "local_listen" | "loopback_connect" | "destination_set" | "write_root_set" | "read_path_set" | "secret" | "package_set";
         /**
-         * @description Registry identity the host resolved for a package target. `resolved` names the exact published version; `not_found` means the registry has no such package or version; `unavailable` means the registry could not be asked; `unsupported` means the host does not resolve identity for this package system.
+         * @description Registry identity the host resolved for a package target.
          * @enum {string}
          */
         PackageIdentityStatus: "resolved" | "not_found" | "unavailable" | "unsupported";
@@ -14318,6 +14320,11 @@ export interface components {
             label?: string;
         };
         /**
+         * @description Current work phase of a durable file operation. Progress counts describe that phase and may reset on phase changes.
+         * @enum {string}
+         */
+        SourceOperationPhase: "preparing" | "preserving" | "copying" | "restoring" | "verifying" | "applying" | "completed" | "interrupted";
+        /**
          * @description Completed in-app creation. Only the normalized path comes back — a new
          *     file is read through GET /source like any other, which is where the
          *     editor gets the sha256 its first save must echo.
@@ -14368,8 +14375,7 @@ export interface components {
             complete: boolean;
             /** @enum {string} */
             state: "queued" | "running" | "completed" | "failed" | "canceled" | "interrupted";
-            /** @description Current work phase. Progress counts describe that phase and may reset on phase changes. */
-            phase: string;
+            phase: components["schemas"]["SourceOperationPhase"];
             /** @enum {string} */
             operation: "createProjectSourceEntry" | "deleteProjectSource" | "renameProjectSource" | "copyProjectSource" | "undoProjectSourceHistory" | "redoProjectSourceHistory";
             /** @description Cancellation is available before filesystem publication; published changes finish reconciliation and support undo through file history. */
@@ -17021,13 +17027,18 @@ export interface components {
             exclude?: string[];
             files: components["schemas"]["SearchReplaceApplyFile"][];
         };
+        /**
+         * @description Why a selected file was left unchanged by a search-and-replace apply.
+         * @enum {string}
+         */
+        SearchReplaceSkipReason: "source_path_denied" | "source_binary" | "source_too_large" | "source_write_conflict" | "source_not_found" | "source_write_failed" | "no_hunks_selected";
         SearchReplaceFileOutcome: {
             /** Format: uuid */
             root_id: string;
             path: string;
             applied: boolean;
             skipped: boolean;
-            reason?: string;
+            reason?: components["schemas"]["SearchReplaceSkipReason"];
             matches?: number;
         };
         SearchReplaceApplyResponse: {
@@ -17420,11 +17431,15 @@ export interface components {
             since_at: string;
             asks: components["schemas"]["ApprovalRecentAskRow"][];
         };
+        /**
+         * @description Why a project detection-pack row was refused. Clients branch on this rather than on detail.
+         * @enum {string}
+         */
+        DetectionPackRejectCode: "project_unknown_id" | "project_fields_forbidden" | "project_unreadable" | "duplicate_id" | "invalid_entry";
         DetectionPackRejectedRow: {
             /** @description The pack id the row named. Absent when the row omitted one. */
             id?: string;
-            /** @description Why the row was refused, from a closed set shared with the scanner catalogue: project_unknown_id, project_fields_forbidden, project_unreadable, duplicate_id, invalid_entry. Clients branch on this rather than on detail. */
-            code: string;
+            code: components["schemas"]["DetectionPackRejectCode"];
             /** @description What was wrong, for display beside the row. */
             detail?: string;
         };
@@ -17524,8 +17539,13 @@ export interface components {
              */
             content_bytes: number;
         };
+        /**
+         * @description A store whose retained bytes Storage settings reports.
+         * @enum {string}
+         */
+        HistoryStorageLaneId: "store.db" | "store.db-wal" | "store.db-shm" | "store.db-journal" | "artifact_cleanup" | "attachments" | "checkpoint_content" | "source_content" | "model_and_evidence" | "recordings" | "artifacts" | "document-outbox" | "upgrade-recovery" | "worker-branches" | "session-checkpoints" | "drafts" | "worker-baselines" | "restore_recovery" | "web_index" | "source_observations" | "source_catalog" | "fetch_cache" | "osv_cache" | "modelfeed" | "pricing_cache" | "browser_cache" | "extension_cache" | "debug_logs" | "scan_scratch" | "session_scratch";
         HistoryStorageLane: {
-            id: string;
+            id: components["schemas"]["HistoryStorageLaneId"];
             /**
              * Format: int64
              * @description Retained file bytes, deduplicated within the lane. This is not exclusive filesystem allocation. The upgrade-recovery lane reports zero here because its independent snapshots may share physical extents with live files.
@@ -34601,6 +34621,7 @@ export type CompleteManagedSecretRevealRequest = components["schemas"]["Complete
 export type ManagedSecretRevealResponse = components["schemas"]["ManagedSecretRevealResponse"];
 export type PromoteProjectRequest = components["schemas"]["PromoteProjectRequest"];
 export type UpdateProjectRootRequest = components["schemas"]["UpdateProjectRootRequest"];
+export type SourceOperationPhase = components["schemas"]["SourceOperationPhase"];
 export type ProjectSourceEntryCreatedResponse = components["schemas"]["ProjectSourceEntryCreatedResponse"];
 export type ProjectSourceLifecycleResponse = components["schemas"]["ProjectSourceLifecycleResponse"];
 export type SourceHistoryMutationResponse = components["schemas"]["SourceHistoryMutationResponse"];
@@ -34805,6 +34826,7 @@ export type SearchReplaceFilePreview = components["schemas"]["SearchReplaceFileP
 export type SearchReplacePreviewResponse = components["schemas"]["SearchReplacePreviewResponse"];
 export type SearchReplaceApplyFile = components["schemas"]["SearchReplaceApplyFile"];
 export type SearchReplaceApplyRequest = components["schemas"]["SearchReplaceApplyRequest"];
+export type SearchReplaceSkipReason = components["schemas"]["SearchReplaceSkipReason"];
 export type SearchReplaceFileOutcome = components["schemas"]["SearchReplaceFileOutcome"];
 export type SearchReplaceApplyResponse = components["schemas"]["SearchReplaceApplyResponse"];
 export type AttentionClass = components["schemas"]["AttentionClass"];
@@ -34848,6 +34870,7 @@ export type ApprovalGrantRevokeResult = components["schemas"]["ApprovalGrantRevo
 export type RevokeApprovalGrantsResponse = components["schemas"]["RevokeApprovalGrantsResponse"];
 export type ApprovalRecentAskRow = components["schemas"]["ApprovalRecentAskRow"];
 export type ApprovalRecentAsksResponse = components["schemas"]["ApprovalRecentAsksResponse"];
+export type DetectionPackRejectCode = components["schemas"]["DetectionPackRejectCode"];
 export type DetectionPackRejectedRow = components["schemas"]["DetectionPackRejectedRow"];
 export type ProjectSettingsRejectedRow = components["schemas"]["ProjectSettingsRejectedRow"];
 export type FileSummariesSettingsResponse = components["schemas"]["FileSummariesSettingsResponse"];
@@ -34863,6 +34886,7 @@ export type LocalDataStatus = components["schemas"]["LocalDataStatus"];
 export type HistoryRetentionRule = components["schemas"]["HistoryRetentionRule"];
 export type HistoryRetentionPolicy = components["schemas"]["HistoryRetentionPolicy"];
 export type HistoryClassUsage = components["schemas"]["HistoryClassUsage"];
+export type HistoryStorageLaneId = components["schemas"]["HistoryStorageLaneId"];
 export type HistoryStorageLane = components["schemas"]["HistoryStorageLane"];
 export type HistoryProtection = components["schemas"]["HistoryProtection"];
 export type HistoryStorageStatus = components["schemas"]["HistoryStorageStatus"];

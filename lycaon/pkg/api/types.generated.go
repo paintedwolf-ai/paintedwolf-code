@@ -441,7 +441,7 @@ type ApprovalConfigResponse struct {
 	// Read-only effective approval rules contributed by extension packs. Project entries are additive and can never replace device entries.
 	ManagedRules []ManagedApprovalRule `json:"managed_rules"`
 	// Effective ask-line (light|balanced|strict), after project overlay merge.
-	ApprovalPosture string `json:"approval_posture,omitempty"`
+	ApprovalPosture string `json:"approval_posture"`
 	// Effective AI rationale toggle after merge. Default true.
 	AIRationaleEnabled bool `json:"ai_rationale_enabled"`
 	// Effective never-ask override after merge. True means the approval layer is disabled outright — no discretionary, substrate, secret-screen, or detection asks. Global-only: a project overlay may restore asking but can never set this true. Default false.
@@ -2995,9 +2995,8 @@ type DetectionPackList struct {
 // DetectionPackRejectedRow
 type DetectionPackRejectedRow struct {
 	// The pack id the row named. Absent when the row omitted one.
-	ID string `json:"id,omitempty"`
-	// Why the row was refused, from a closed set shared with the scanner catalogue: project_unknown_id, project_fields_forbidden, project_unreadable, duplicate_id, invalid_entry. Clients branch on this rather than on detail.
-	Code string `json:"code"`
+	ID   string                  `json:"id,omitempty"`
+	Code DetectionPackRejectCode `json:"code"`
 	// What was wrong, for display beside the row.
 	Detail string `json:"detail,omitempty"`
 }
@@ -4393,7 +4392,7 @@ type HistoryRetentionRule struct {
 
 // HistoryStorageLane
 type HistoryStorageLane struct {
-	ID string `json:"id"`
+	ID HistoryStorageLaneId `json:"id"`
 	// Retained file bytes, deduplicated within the lane. This is not exclusive filesystem allocation. The upgrade-recovery lane reports zero here because its independent snapshots may share physical extents with live files.
 	StoredBytes int64 `json:"stored_bytes"`
 	// Uncompressed content bytes where available. For upgrade-recovery, the sum of retained snapshot file lengths, which may share physical disk space and must not be added to a physical storage total.
@@ -5141,6 +5140,8 @@ type MessageContentPart struct {
 	Source string `json:"source,omitempty"`
 	// Optional MIME type for this text projection.
 	MediaType string `json:"media_type,omitempty"`
+	// Family the host detected for a payload attachment. Absent on other parts.
+	AttachmentKind AttachmentKind `json:"attachment_kind,omitempty"`
 	// Host-stamped visual derived from this attachment or path reference. Edit restoration keeps the original source part instead of relinking this derived image again.
 	ArtifactID string `json:"artifact_id,omitempty"`
 	// Stable blob ID for a payload attachment, used to restage Edit/rewind.
@@ -6158,7 +6159,7 @@ type ProviderMeta struct {
 	// True when credentials are saved for this provider instance.
 	CredentialPresent bool `json:"credential_present"`
 	// Credential source selected for this instance; environment hints are never a source.
-	CredentialSource string `json:"credential_source,omitempty"`
+	CredentialSource string `json:"credential_source"`
 	// When the provider last accepted this instance's credentials on a live call. Omitted until the host has observed an accepted call since the credentials last changed.
 	CredentialVerifiedAt *time.Time `json:"credential_verified_at,omitempty"`
 	// Outcome of the last explicit connection test for this instance's current configuration and credentials. Omitted until an explicit connection test runs after startup or the last configuration edit.
@@ -6994,12 +6995,12 @@ type SearchReplaceApplyResponse struct {
 
 // SearchReplaceFileOutcome
 type SearchReplaceFileOutcome struct {
-	RootID  string `json:"root_id"`
-	Path    string `json:"path"`
-	Applied bool   `json:"applied"`
-	Skipped bool   `json:"skipped"`
-	Reason  string `json:"reason,omitempty"`
-	Matches int    `json:"matches,omitempty"`
+	RootID  string                  `json:"root_id"`
+	Path    string                  `json:"path"`
+	Applied bool                    `json:"applied"`
+	Skipped bool                    `json:"skipped"`
+	Reason  SearchReplaceSkipReason `json:"reason,omitempty"`
+	Matches int                     `json:"matches,omitempty"`
 }
 
 // SearchReplaceFilePreview
@@ -8426,13 +8427,12 @@ type SourceOperationStatus struct {
 	Path     string `json:"path"`
 	FromPath string `json:"from_path"`
 	// Original history head for an undo or redo request; omitted for other operations.
-	ExpectedEntryID string `json:"expected_entry_id,omitempty"`
-	OperationID     string `json:"operation_id"`
-	Complete        bool   `json:"complete"`
-	State           string `json:"state"`
-	// Current work phase. Progress counts describe that phase and may reset on phase changes.
-	Phase     string `json:"phase"`
-	Operation string `json:"operation"`
+	ExpectedEntryID string               `json:"expected_entry_id,omitempty"`
+	OperationID     string               `json:"operation_id"`
+	Complete        bool                 `json:"complete"`
+	State           string               `json:"state"`
+	Phase           SourceOperationPhase `json:"phase"`
+	Operation       string               `json:"operation"`
 	// Cancellation is available before filesystem publication; published changes finish reconciliation and support undo through file history.
 	Cancelable       bool           `json:"cancelable"`
 	EntriesProcessed int64          `json:"entries_processed"`
