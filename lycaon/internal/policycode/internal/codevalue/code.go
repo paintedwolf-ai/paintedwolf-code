@@ -1,5 +1,5 @@
 // Package codevalue holds the policy code value type. Only the policycode tree
-// constructs one: from the generated catalog, or from a registry row.
+// constructs one: from the generated stock catalog, or from a registry row.
 package codevalue
 
 import (
@@ -20,6 +20,13 @@ func New(id string, visibility api.ToolResultUiVisibility) Code {
 	return Code{id: id, visibility: visibility}
 }
 
+// Stock returns the stock catalog code with identifier id: a live row, an
+// approval outcome, or a retired code.
+func Stock(id string) (Code, bool) {
+	code, ok := stock[id]
+	return code, ok
+}
+
 // String returns the code's identifier.
 func (c Code) String() string { return c.id }
 
@@ -38,19 +45,18 @@ func (c Code) UIVisibility() api.ToolResultUiVisibility {
 // MarshalText encodes the identifier.
 func (c Code) MarshalText() ([]byte, error) { return []byte(c.id), nil }
 
-// UnmarshalText accepts only a declared code.
+// UnmarshalText accepts only a stock catalog code. A record that may carry an
+// installed pack's code stores the identifier and resolves it against the
+// effective registry.
 func (c *Code) UnmarshalText(text []byte) error {
 	if len(text) == 0 {
 		*c = Code{}
 		return nil
 	}
-	code, ok := Resolve(string(text))
+	code, ok := Stock(string(text))
 	if !ok {
 		return fmt.Errorf("undeclared policy code %q", text)
 	}
 	*c = code
 	return nil
 }
-
-// Resolve finds a declared code by identifier; policycode installs it.
-var Resolve = func(string) (Code, bool) { return Code{}, false }

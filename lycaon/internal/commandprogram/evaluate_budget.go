@@ -221,7 +221,7 @@ func ownerResult(err error) toolcontract.ProducerResult {
 	if errors.As(err, &domain) {
 		return domain.ProducerResult()
 	}
-	var coded interface{ MachineErrorCode() string }
+	var coded interface{ PolicyCode() policycode.Code }
 	var program *ProgramLimitError
 	var memory *toolcontract.ProgramMemoryLimitError
 	var stream *StreamLimitError
@@ -231,10 +231,8 @@ func ownerResult(err error) toolcontract.ProducerResult {
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.NoEffect}
 	case errors.As(err, &program) || errors.As(err, &memory) || errors.As(err, &stream) || errors.As(err, &predicate):
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, StopCode: policycode.CommandLimitExceeded, EffectCertainty: toolcontract.NoEffect}
-	case errors.As(err, &coded) && coded.MachineErrorCode() != "":
-		// The refusal names its code across package boundaries by identifier.
-		code, _ := policycode.Resolve(coded.MachineErrorCode())
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: code, EffectCertainty: toolcontract.NoEffect}
+	case errors.As(err, &coded) && !coded.PolicyCode().IsZero():
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: coded.PolicyCode(), EffectCertainty: toolcontract.NoEffect}
 	default:
 		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
 	}

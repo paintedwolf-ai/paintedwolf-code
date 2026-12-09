@@ -1,6 +1,7 @@
 package pythonruntime
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"testing"
 	"testing/synctest"
@@ -15,8 +16,8 @@ func TestWazeroGuestSleepSettlement(t *testing.T) {
 		expect StopCode
 	}{
 		{"ordinary wake", time.Millisecond, "", ""},
-		{"expired sleep", 30 * time.Second, "", StopCancelled},
-		{"existing stop", 30 * time.Second, StopEffectNotAllowed, StopEffectNotAllowed},
+		{"expired sleep", 30 * time.Second, "", policycode.PythonCancelled},
+		{"existing stop", 30 * time.Second, policycode.CommandEffectNotAllowed, policycode.CommandEffectNotAllowed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

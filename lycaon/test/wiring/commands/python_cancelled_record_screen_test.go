@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -69,8 +70,8 @@ func TestPythonCancelledRecordsKeepPatternScreen(t *testing.T) {
 			}
 			response := lastPythonResponse(t, run)
 			masked := strings.TrimSpace(response.Stdout)
-			if response.Stop == nil || response.Stop.Code != pythonruntime.StopCancelled || response.CleanCompletion || masked == "" || masked == fake || !strings.Contains(response.Stderr, masked) || response.RedactedCount < 2 || strings.Contains(result.Content, fake) {
-				code := pythonruntime.StopCode("")
+			if response.Stop == nil || response.Stop.Code != policycode.PythonCancelled || response.CleanCompletion || masked == "" || masked == fake || !strings.Contains(response.Stderr, masked) || response.RedactedCount < 2 || strings.Contains(result.Content, fake) {
+				var code policycode.Code
 				if response.Stop != nil {
 					code = response.Stop.Code
 				}
@@ -95,7 +96,7 @@ func TestPythonCancelledRecordsKeepPatternScreen(t *testing.T) {
 				for _, line := range bytes.Split(bytes.TrimSpace(data), []byte{'\n'}) {
 					var row pythonevidence.ExecutionRecord
 					testutil.FailErr(t, "decode durable run record", json.Unmarshal(line, &row))
-					if row.ExecutionID == response.ExecutionID && row.Stop != nil && row.Stop.Code == pythonruntime.StopCancelled && strings.Contains(row.SubmittedSource, masked) {
+					if row.ExecutionID == response.ExecutionID && row.Stop != nil && row.Stop.Code == policycode.PythonCancelled && strings.Contains(row.SubmittedSource, masked) {
 						found = true
 					}
 				}

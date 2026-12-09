@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -26,9 +27,9 @@ import (
 )
 
 // stopCodeOf resolves a program receipt's stop code, which the receipt
-// carries by identifier.
+// carries by identifier, against the effective registry.
 func stopCodeOf(program *api.CommandProgramReceipt) policycode.Code {
-	code, _ := policycode.Resolve(program.StopCode)
+	code, _ := registered.Lookup(program.StopCode)
 	return code
 }
 

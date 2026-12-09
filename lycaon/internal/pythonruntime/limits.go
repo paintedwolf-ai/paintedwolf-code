@@ -1,13 +1,14 @@
 package pythonruntime
 
 import (
+	"github.com/lycaon/lycaon/internal/policycode"
 	"fmt"
 	"sync/atomic"
 )
 
 // WorkMeter accounts for deterministic guest work (via Wasm loop+function fuel
 // instrumentation), host work, and staged bytes against per-invocation limits,
-// latching StopWorkLimitExceeded before overflowing host budgets.
+// latching policycode.PythonWorkLimitExceeded before overflowing host budgets.
 type WorkMeter struct {
 	maxGuestWork   uint64
 	maxHostWork    uint64
@@ -30,7 +31,7 @@ func NewWorkMeter(maxGuestWork, maxHostWork uint64, maxStagedBytes int64, latch 
 }
 
 // ReserveHostWork checks and reserves host work units BEFORE performing a host
-// operation. Returns false and latches StopWorkLimitExceeded if maxHostWork
+// operation. Returns false and latches policycode.PythonWorkLimitExceeded if maxHostWork
 // would be exceeded.
 func (m *WorkMeter) ReserveHostWork(units uint64, operationID string) bool {
 	if m == nil || units == 0 {
@@ -42,7 +43,7 @@ func (m *WorkMeter) ReserveHostWork(units uint64, operationID string) bool {
 		if m.maxHostWork > 0 && next > m.maxHostWork {
 			if m.latch != nil {
 				m.latch.Trigger(TerminalStop{
-					Code:        StopWorkLimitExceeded,
+					Code:        policycode.PythonWorkLimitExceeded,
 					OperationID: operationID,
 					Reason:      fmt.Sprintf("host work %d would exceed limit %d", next, m.maxHostWork),
 				})
@@ -57,7 +58,7 @@ func (m *WorkMeter) ReserveHostWork(units uint64, operationID string) bool {
 
 // ReserveStagedBytes checks and reserves staged byte capacity BEFORE writing
 // to a workspace overlay descriptor. Returns false and latches
-// StopWorkLimitExceeded if maxStagedBytes would be exceeded.
+// policycode.PythonWorkLimitExceeded if maxStagedBytes would be exceeded.
 func (m *WorkMeter) ReserveStagedBytes(delta int64, operationID string) bool {
 	if m == nil || delta <= 0 {
 		return true
@@ -68,7 +69,7 @@ func (m *WorkMeter) ReserveStagedBytes(delta int64, operationID string) bool {
 		if m.maxStagedBytes > 0 && next > m.maxStagedBytes {
 			if m.latch != nil {
 				m.latch.Trigger(TerminalStop{
-					Code:        StopWorkLimitExceeded,
+					Code:        policycode.PythonWorkLimitExceeded,
 					OperationID: operationID,
 					Reason:      fmt.Sprintf("staged bytes %d would exceed limit %d", next, m.maxStagedBytes),
 				})

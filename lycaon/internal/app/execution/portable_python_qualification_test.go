@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
@@ -32,6 +32,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -180,7 +181,7 @@ func TestPortablePythonCombinedCommandAndOAR(t *testing.T) {
 	// surface (`implement_investigate`) via `command` stops workspace write.
 	blockedWrite, err := runCmd("worker_readonly", "implement_investigate", []string{"command"}, "echo nope > blocked_via_cmd.txt")
 	testutil.FailErr(t, "run read-only command write", err)
-	if !strings.Contains(blockedWrite, string(pythonruntime.StopEffectNotAllowed)) {
+	if !strings.Contains(blockedWrite, string(policycode.CommandEffectNotAllowed)) {
 		t.Fatalf("read-only command write returned no effect refusal: %s", blockedWrite)
 	}
 	if _, statErr := os.Stat(filepath.Join(wsDir, "blocked_via_cmd.txt")); !os.IsNotExist(statErr) {
@@ -356,7 +357,7 @@ func TestInstalledPortablePythonReadOnlyParity(t *testing.T) {
 					t.Fatalf("denied path %s leaked its contents: %s", name, out)
 				}
 			}
-			if out := invoke(`open("blocked.txt", "w").write("blocked")`, "echo blocked > blocked.txt"); !strings.Contains(out, string(pythonruntime.StopEffectNotAllowed)) {
+			if out := invoke(`open("blocked.txt", "w").write("blocked")`, "echo blocked > blocked.txt"); !strings.Contains(out, string(policycode.CommandEffectNotAllowed)) {
 				t.Fatalf("read-only write returned no effect refusal: %s", out)
 			}
 			if _, err := os.Stat(filepath.Join(fixture.Dir, "blocked.txt")); !os.IsNotExist(err) {
@@ -436,7 +437,7 @@ func checkInstalledEvidenceIsolation(t *testing.T, ctx context.Context) {
 	denyResp := runInstalledPython(t, ctx, rt1, map[string]any{
 		"code": `open(".git/config", "w").write("bad")`,
 	}, workspaceTC("sess-reopen-a", "implement", "", wsDir))
-	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("expected protected write refusal, got %+v", denyResp)
 	}
 
@@ -562,7 +563,7 @@ func checkInstalledNetworkRefusals(t *testing.T, ctx context.Context, svc *porta
 		},
 	})
 	testutil.FailErr(t, "execute direct denied HTTPS", err)
-	if respDirectDeny.CleanCompletion || respDirectDeny.Stop == nil || respDirectDeny.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if respDirectDeny.CleanCompletion || respDirectDeny.Stop == nil || respDirectDeny.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("direct deny = %+v, want COMMAND_EFFECT_NOT_ALLOWED", respDirectDeny)
 	}
 	if got := deniedLn.accepts.Load(); got != 0 {

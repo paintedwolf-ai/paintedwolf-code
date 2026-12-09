@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
@@ -121,13 +122,13 @@ func seedPythonProgramReceipts(t *testing.T, store *portablepython.FileReceiptSt
 	execution.ExecutionID = "python-stopped"
 	execution.CleanCompletion = false
 	execution.ExitCode = 1
-	execution.Stop = &pythonruntime.TerminalStop{Code: pythonruntime.StopEffectNotAllowed}
+	execution.Stop = &pythonruntime.TerminalStop{Code: policycode.CommandEffectNotAllowed}
 	testutil.FailErr(t, "persist stopped Python execution", store.PersistExecution(ctx, execution))
 	admission.ExecutionID = execution.ExecutionID
 	admission.OperationID = "refused-open"
 	admission.AuthoritativeTarget.RelPath = "restricted.txt"
 	admission.Decision = pythonruntime.DecisionStop
-	admission.StopCode = pythonruntime.StopEffectNotAllowed
+	admission.StopCode = policycode.CommandEffectNotAllowed
 	admission.Outcome = nil
 	testutil.FailErr(t, "persist refused operation", store.PersistAdmission(ctx, pythonevidence.LedgerAdmission{
 		ParentOperationID: execution.CallID, Record: admission,
@@ -159,7 +160,7 @@ func assertPythonProgramReceipt(t *testing.T, rec *httptest.ResponseRecorder, st
 			!execution.OwnerStarted || !execution.OwnerInvoked || event.CompletedEffects != 1 {
 			t.Fatalf("expected a committed publication and observed owner: %+v", page)
 		}
-	} else if *page.Program.StatusCode != 1 || page.Program.StopCode != string(pythonruntime.StopEffectNotAllowed) ||
+	} else if *page.Program.StatusCode != 1 || page.Program.StopCode != string(policycode.CommandEffectNotAllowed) ||
 		event.ID != "refused-open" || event.Subject != "restricted.txt" || execution.OwnerStarted || execution.OwnerInvoked {
 		t.Fatalf("refused operation reported host activity or lost its refusal: %+v", page)
 	}

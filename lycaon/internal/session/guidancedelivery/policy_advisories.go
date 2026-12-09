@@ -1,7 +1,6 @@
 package guidancedelivery
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -104,8 +105,8 @@ func (m *Service) policyMessage(ctx context.Context, lease kick.PolicyFeedbackLe
 }
 
 // ruleCode resolves a leased entry's code, which the lease stores by
-// identifier.
+// identifier, against the effective registry.
 func ruleCode(id string) policycode.Code {
-	code, _ := policycode.Resolve(id)
+	code, _ := registered.Lookup(id)
 	return code
 }

@@ -13,12 +13,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
 // ErrRevisionConflict indicates that a canonical workspace target's revision
 // changed between its earliest pinned base and settlement publication.
-var ErrRevisionConflict = errors.New(string(pythonruntime.StopRevisionConflict))
+var ErrRevisionConflict = errors.New(string(policycode.CommandRevisionConflict))
 
 // RevisionConflictError wraps ErrRevisionConflict with structured conflict
 // details for host settlement and receipts.
@@ -28,7 +29,7 @@ type RevisionConflictError struct {
 
 func (e *RevisionConflictError) Error() string {
 	return fmt.Sprintf("%s: target %s/%s expected %q, actual %q",
-		pythonruntime.StopRevisionConflict,
+		policycode.CommandRevisionConflict,
 		e.Conflict.Target.RootID,
 		e.Conflict.Target.RelPath,
 		e.Conflict.ExpectedRevision,

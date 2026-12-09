@@ -25,7 +25,7 @@ func TestPythonManagedHTTPStopFacts(t *testing.T) {
 	}{
 		{"protected redirect", pythonruntime.TerminalStop{Code: "HTTP_REQUEST_FAILED", Redirects: hops, RedirectSecretReferences: refs}, map[string]any{"redirects": wantHops, "redirect_secret_references": refs}},
 		{"outside slot", pythonruntime.TerminalStop{Code: policycode.SecretReferenceOutsideSink.String(), SecretRequestPosition: "json_key"}, map[string]any{"secret_request_position": "json_key"}},
-		{"unrelated stop", pythonruntime.TerminalStop{Code: pythonruntime.StopRevisionConflict}, nil},
+		{"unrelated stop", pythonruntime.TerminalStop{Code: policycode.CommandRevisionConflict}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reject := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: &tc.stop}, tools.ToolContext{})

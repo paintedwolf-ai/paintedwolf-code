@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -143,7 +144,7 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 		NativeReadOffered:      true,
 		ReadOnly:               true,
 	}, RecoveryStopContext{
-		PolicyCode:            pythonruntime.StopEffectNotAllowed,
+		PolicyCode:            policycode.CommandEffectNotAllowed,
 		InitiatingTool:        "command",
 		StoppedOperationID:    "op-write-1",
 		PriorCompletedEffects: 1,

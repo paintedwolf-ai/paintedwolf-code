@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -138,7 +139,7 @@ type ConflictProjection struct {
 	Target            pythonruntime.CanonicalTarget `json:"target"`
 	ExpectedRevision  string                        `json:"expected_revision"`
 	ActualRevision    string                        `json:"actual_revision"`
-	StopCode          pythonruntime.StopCode        `json:"stop_code"`
+	StopCode          policycode.Code        `json:"stop_code"`
 }
 
 // RefusedChildProjection captures a refused reached operation (for example
@@ -150,7 +151,7 @@ type RefusedChildProjection struct {
 	Operation         string                        `json:"operation"`
 	Target            pythonruntime.CanonicalTarget `json:"target"`
 	Decision          pythonruntime.DecisionKind    `json:"decision"`
-	StopCode          pythonruntime.StopCode        `json:"stop_code,omitempty"`
+	StopCode          policycode.Code        `json:"stop_code,omitempty"`
 	Reason            string                        `json:"reason,omitempty"`
 	Frame             AttributedFrame               `json:"frame"`
 }
@@ -341,7 +342,7 @@ func projectPublications(pubs []LedgerPublication) ([]PublishedDiffProjection, [
 				Target:            p.Record.Conflict.Target,
 				ExpectedRevision:  p.Record.Conflict.ExpectedRevision,
 				ActualRevision:    p.Record.Conflict.ActualRevision,
-				StopCode:          pythonruntime.StopRevisionConflict,
+				StopCode:          policycode.CommandRevisionConflict,
 			})
 			continue
 		}

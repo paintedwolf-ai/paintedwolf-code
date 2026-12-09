@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -111,7 +112,7 @@ func (a *SubprocessAdmitter) Execute(ctx context.Context, req SubprocessRequest)
 			MediatedView:      false,
 			ObservationLimits: ExternalProcessObservationLimits,
 			Decision:          pythonruntime.DecisionStop,
-			StopCode:          pythonruntime.StopEffectNotAllowed,
+			StopCode:          policycode.CommandEffectNotAllowed,
 			Reason:            ErrUnsupportedSharedView.Error(),
 			RecordedAt:        a.clock.Now().UTC(),
 		}
@@ -140,7 +141,7 @@ func (a *SubprocessAdmitter) Execute(ctx context.Context, req SubprocessRequest)
 			return nil, err
 		}
 		if dec.Kind != pythonruntime.DecisionAllow {
-			var stopCode pythonruntime.StopCode
+			var stopCode policycode.Code
 			if dec.Stop != nil {
 				stopCode = dec.Stop.Code
 			}

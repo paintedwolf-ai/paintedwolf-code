@@ -28,7 +28,7 @@ func TestCodeTextFormAcceptsOnlyDeclaredCodes(t *testing.T) {
 	if got := (policycode.Code{}).UIVisibility(); got != api.ToolResultUiVisibilityNormal {
 		t.Errorf("zero code visibility = %q", got)
 	}
-	if code, ok := policycode.Lookup(policycode.ToolArgsInvalid.String()); !ok || code.UIVisibility() != policycode.ToolArgsInvalid.UIVisibility() {
+	if code, ok := policycode.Resolve(policycode.ToolArgsInvalid.String()); !ok || code.UIVisibility() != policycode.ToolArgsInvalid.UIVisibility() {
 		t.Errorf("lookup = %+v, %v", code, ok)
 	}
 }

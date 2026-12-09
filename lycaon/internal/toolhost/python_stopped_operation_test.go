@@ -47,7 +47,7 @@ func TestPythonTerminalAdmissionUsesRecordedOperationID(t *testing.T) {
 		{"missing", "", false},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
-			stop := pythonruntime.TerminalStop{OperationID: tc.id, Code: pythonruntime.StopEffectNotAllowed}
+			stop := pythonruntime.TerminalStop{OperationID: tc.id, Code: policycode.CommandEffectNotAllowed}
 			facts := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: &stop, AdmissionEvidence: evidence}, tools.ToolContext{}).Data
 			operation, hasOperation := facts["stopped_operation"]
 			http, hasHTTP := facts["python_http_request"]
@@ -90,7 +90,7 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 			testutil.FailErr(t, "seed readable file", os.WriteFile(filepath.Join(f.Dir, "input.txt"), []byte("fixture"), 0o600))
 			_, err := f.Invoke(t, t.Context(), "python", map[string]any{"code": read + "\n" + probe.statement}, runner.Run)
 			testutil.FailErr(t, "invoke direct Python", err)
-			if direct == nil || direct.Code.String() != string(pythonruntime.StopEffectNotAllowed) || direct.Data["stopped_operation"] != probe.operation || direct.Data["python_http_request"] != probe.http {
+			if direct == nil || direct.Code.String() != string(policycode.CommandEffectNotAllowed) || direct.Data["stopped_operation"] != probe.operation || direct.Data["python_http_request"] != probe.http {
 				t.Fatalf("direct Python misclassified %s stop: %v", probe.name, direct)
 			}
 			test := "def test_operation():\n    " + read + "\n    " + probe.statement + "\n"
@@ -99,7 +99,7 @@ func TestPythonGuestStoppedOperationAtEntries(t *testing.T) {
 			testutil.FailErr(t, "invoke managed pytest", err)
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "decode managed pytest outcome", json.Unmarshal([]byte(raw), &out))
-			if out.Refusal == nil || out.Refusal.Code != string(pythonruntime.StopEffectNotAllowed) || out.Refusal.Details["python_http_request"] != probe.http {
+			if out.Refusal == nil || out.Refusal.Code != string(policycode.CommandEffectNotAllowed) || out.Refusal.Details["python_http_request"] != probe.http {
 				t.Fatalf("managed pytest misclassified %s stop: %v", probe.name, out.Refusal)
 			}
 		})
@@ -277,7 +277,7 @@ func assertBR09PythonSurfaceReadOnlyAndRefusal(
 	} {
 		dec, err := newObs().Admit(ctx, op)
 		testutil.FailErr(t, sc.id+" "+string(op.Family)+" admit", err)
-		if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != pythonruntime.StopEffectNotAllowed {
+		if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != policycode.CommandEffectNotAllowed {
 			t.Fatalf("%s %s admission = %+v, want StopEffectNotAllowed", sc.id, op.Family, dec)
 		}
 		mapped := pythonTerminalRejectionForTurn(&portablepython.ToolResponse{Stop: dec.Stop}, baseTC)

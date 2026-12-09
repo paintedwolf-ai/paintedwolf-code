@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -60,10 +61,47 @@ func TestDeclaredCodesRefuseInvalidRows(t *testing.T) {
 	for name, registry := range map[string]string{
 		"undeclared category": `{"hint_codes":{"A_B":{"category":"nope"}}}`,
 		"collision":           `{"hint_codes":{"A_B":{"category":"recoverable"},"A__B":{"category":"recoverable"}}}`,
-		"reserved":            `{"hint_codes":{"LOOK_UP":{"category":"recoverable"}}}`,
+		"reserved":            `{"hint_codes":{"RESOLVE":{"category":"recoverable"}}}`,
 		"not json":            `{`,
 	} {
 		if _, err := declaredCodes([]byte(registry), outcomes(t), vocabulary(t)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// Every shipped retired code resolves with the visibility it declares and has
+// no live row; a retired code a live row declares, or an undeclared
+// visibility, is refused.
+func TestRetiredCodesStayOutOfTheLiveCatalog(t *testing.T) {
+	raw, err := config.Read(config.RetiredPolicyCodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := os.ReadFile(filepath.Join("..", "..", "..", "schemas", "guidance_registry.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, err := declaredCodes(registry, outcomes(t), vocabulary(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	retired, err := retiredCodes(raw, live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range retired {
+		code, ok := policycode.Resolve(c.id)
+		if !ok || code.UIVisibility() != c.visibility {
+			t.Errorf("retired %s resolves to %+v, %v", c.id, code, ok)
+		}
+	}
+	liveRow := live[0].id
+	for name, doc := range map[string]string{
+		"still live":           "retired_codes:\n  " + liveRow + ": {ui_visibility: normal}\n",
+		"undeclared visibility": "retired_codes:\n  GONE_CODE: {ui_visibility: loud}\n",
+	} {
+		if _, err := retiredCodes([]byte(doc), live); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -73,7 +111,7 @@ func TestDeclaredCodesRefuseInvalidRows(t *testing.T) {
 func TestRunWritesAndChecks(t *testing.T) {
 	root := t.TempDir()
 	module := filepath.Join(root, "lycaon")
-	if err := os.MkdirAll(filepath.Join(module, "internal", "policycode"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(module, "internal", "policycode", "internal", "codevalue"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(root, "schemas"), 0o755); err != nil {

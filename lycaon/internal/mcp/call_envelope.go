@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
@@ -59,17 +60,20 @@ func shapeMCPOutput(providerID, toolName, text string) (string, error) {
 // MCPServerCodePrefix namespaces a server-declared reject code.
 const MCPServerCodePrefix = "MCP_SERVER_"
 
-// declaredMCPRejectCode namespaces a structured server code.
-func declaredMCPRejectCode(structured any) policycode.Code {
+// declaredMCPRejectCode returns the policy code a server error raises and the
+// server's namespaced code. A server code raises itself only when a policy row
+// declares it; otherwise the error raises MCP_TOOL_ERROR and the server code
+// stays a diagnostic.
+func declaredMCPRejectCode(structured any) (policycode.Code, string) {
 	code := normalizeMCPCode(extractDeclaredMCPCode(structured))
 	if code == "" {
-		return policycode.McpToolError
+		return policycode.McpToolError, ""
 	}
-	// A server-declared code is raised only when a policy row declares it.
-	if declared, ok := policycode.Resolve(MCPServerCodePrefix + code); ok {
-		return declared
+	server := MCPServerCodePrefix + code
+	if declared, ok := registered.Lookup(server); ok {
+		return declared, server
 	}
-	return policycode.McpToolError
+	return policycode.McpToolError, server
 }
 
 // normalizeMCPCode canonicalizes and bounds a server code.

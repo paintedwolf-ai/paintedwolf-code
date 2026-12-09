@@ -90,7 +90,7 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 	id := fmt.Sprintf("http-%s-%d", a.executionID, a.seq.Add(1))
 	var destination string
 	refuse := func(cause string) ([]byte, error) {
-		stop := pythonruntime.TerminalStop{OperationID: id, Code: pythonruntime.StopEffectNotAllowed, Reason: cause}
+		stop := pythonruntime.TerminalStop{OperationID: id, Code: policycode.CommandEffectNotAllowed, Reason: cause}
 		return nil, a.stopRequest(stop, destination)
 	}
 	var req GuestHTTPRequest
@@ -109,7 +109,7 @@ func (a *GuestHTTPAdapter) HandleJSON(ctx context.Context, raw []byte) ([]byte, 
 		}
 	}
 	if err != nil {
-		stop := pythonruntime.TerminalStop{OperationID: id, Code: pythonruntime.StopEffectNotAllowed, Reason: "invalid prepared request URL", InvalidPreparedURL: true}
+		stop := pythonruntime.TerminalStop{OperationID: id, Code: policycode.CommandEffectNotAllowed, Reason: "invalid prepared request URL", InvalidPreparedURL: true}
 		return nil, a.stopRequest(stop, destination)
 	}
 	dec, err := a.observer.Admit(ctx, pythonruntime.ReachedOperation{HTTPDestination: destination, ExecutionID: a.executionID, OperationID: id, Family: pythonruntime.EffectHTTP, Operation: "http.request", Target: pythonruntime.CanonicalTarget{Namespace: "http", RootID: target.Host, RelPath: target.EscapedPath()}, Args: map[string]any{"method": outboundhttp.RecordMethod(req.Method)}})
@@ -253,9 +253,9 @@ func (a *GuestHTTPAdapter) exchange(ctx context.Context, id string, req GuestHTT
 
 // httpStop admits only host-authored fields to the guest's terminal record.
 func httpStop(id string, err error) pythonruntime.TerminalStop {
-	stop := pythonruntime.TerminalStop{OperationID: id, Code: pythonruntime.StopEffectNotAllowed, Reason: "Host refused the HTTP request"}
+	stop := pythonruntime.TerminalStop{OperationID: id, Code: policycode.CommandEffectNotAllowed, Reason: "Host refused the HTTP request"}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
-		stop.Code = pythonruntime.StopCode(reject.Code.String())
+		stop.Code = reject.Code
 		stop.SecretRequestPosition = reject.SecretRequestPosition
 		if redirect := reject.ProtectedRedirect; redirect != nil {
 			stop.Redirects = slices.Clone(redirect.Hops)
@@ -275,7 +275,7 @@ func httpStop(id string, err error) pythonruntime.TerminalStop {
 			}
 		}
 	} else if errors.Is(err, context.Canceled) {
-		stop.Code = pythonruntime.StopCancelled
+		stop.Code = policycode.PythonCancelled
 		stop.Reason = "HTTP request cancelled"
 	}
 	return stop

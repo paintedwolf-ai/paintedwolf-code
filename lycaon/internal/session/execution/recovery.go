@@ -188,7 +188,8 @@ func settledRefusalResult(rec api.InvocationReceipt) *api.ToolResult {
 	var code policycode.Code
 	if rec.Failure != nil {
 		// A persisted receipt carries the identifier; resolve it against the
-		// effective catalog. A code no catalog declares any longer stays unnamed.
+		// effective registry. A code a published build raised stays declared
+		// as retired, so an old receipt keeps its code.
 		code, _ = registered.Lookup(rec.Failure.Code)
 	}
 	outcome := api.ToolResultOutcomeError

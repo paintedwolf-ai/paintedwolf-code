@@ -38,10 +38,9 @@ func CitationsRequiredFamily(code string) bool {
 // so repeating the same unread member or URL must not exhaust the retry budget early.
 func GroundingRetryBypassesStuckDetection(code string) bool {
 	switch strings.TrimSpace(code) {
-	case policycode.InvestUrlNotObserved.String(), policycode.SynthUrlNotObserved.String(), policycode.WorkerUrlNotObserved.String(),
-		ReportFenceUnreadableCode, ReportDocumentInvalidCode, ReportClaimUnreportedCode, ReportInventoryUnaccountedCode:
+	case policycode.InvestUrlNotObserved.String(), policycode.SynthUrlNotObserved.String(), policycode.WorkerUrlNotObserved.String():
 		return true
 	default:
-		return false
+		return hintregistry.InFamily(code, hintregistry.FamilyReportDocument)
 	}
 }

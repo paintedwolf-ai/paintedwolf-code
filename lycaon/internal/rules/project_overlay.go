@@ -13,7 +13,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/conditions"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"gopkg.in/yaml.v3"
@@ -27,7 +27,7 @@ type ProjectRules struct {
 // RuleDefinition is one machine-evaluated project deny rule.
 type RuleDefinition struct {
 	When          string          `yaml:"when"`
-	Code          policycode.Code `yaml:"code"`
+	Code          string `yaml:"code"`
 	Message       string          `yaml:"message,omitempty"`
 	PhaseRequired string          `yaml:"phase_required,omitempty"`
 }
@@ -209,9 +209,11 @@ func (o *ProjectRulesOverlay) Evaluate(reg *conditions.ConditionRegistry, eval E
 		}
 		msg := def.Message
 		if msg == "" {
-			msg = def.Code.String()
+			msg = def.Code
 		}
-		return &RuleOutcome{Allowed: false, Code: def.Code, Message: msg}, nil
+		// Loading refused a code the effective registry does not declare.
+		code, _ := registered.Lookup(def.Code)
+		return &RuleOutcome{Allowed: false, Code: code, Message: msg}, nil
 	}
 	return &RuleOutcome{Allowed: true}, nil
 }
@@ -295,7 +297,7 @@ func normalizeProjectRules(cfg ProjectRules) ProjectRules {
 }
 
 func projectRuleKey(r RuleDefinition) string {
-	return r.When + "\x00" + r.Code.String()
+	return r.When + "\x00" + r.Code
 }
 
 func mergeProjectRuleDefinitions(base, overlay []RuleDefinition) []RuleDefinition {
@@ -327,8 +329,11 @@ func validateProjectRules(reg *conditions.ConditionRegistry, defs []RuleDefiniti
 		if def.When == "" {
 			return fmt.Errorf("rule %d: when is required", i)
 		}
-		if def.Code.IsZero() {
+		if def.Code == "" {
 			return fmt.Errorf("rule %d: code is required", i)
+		}
+		if _, ok := registered.Lookup(def.Code); !ok {
+			return fmt.Errorf("rule %d: code %s has no policy registry row", i, def.Code)
 		}
 		if err := ValidateWhenExpr(reg, def.When); err != nil {
 			return fmt.Errorf("rule %d (%s): %w", i, def.Code, err)

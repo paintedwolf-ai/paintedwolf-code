@@ -22,8 +22,15 @@ keys are an **error**.
 Do **not** hand-edit `*.generated.yaml`, any `*.generated.go` under
 `lycaon/pkg/api/` (the filename is whatever `go_file:` declares),
 `event-topics.generated.ts`, `event-payloads.generated.ts`, generated event
-schemas, or any `ts_labels` / `state_machine` output. Do **not** put hint codes
-or agent ids here.
+schemas, or any `ts_labels` / `state_machine` output. Do **not** list hint codes
+or agent ids here: an enum of policy codes declares `policy_family` instead.
+
+## Policy code enums (`policy_family`)
+
+An enum that declares `policy_family: <family>` lists no `values`. The
+generator reads the stock policy registry and emits every code that declares
+the family, sorted, with the policy's `message` as the Go constant's comment.
+The policy units stay the one definition of those codes.
 
 ## HTTP status per value (`http_status`)
 

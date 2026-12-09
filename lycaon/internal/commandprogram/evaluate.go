@@ -146,6 +146,9 @@ func (e *EvaluationRefusal) Unwrap() error { return e.Cause }
 // MachineErrorCode exposes the public rejection code for operation feedback.
 func (e *EvaluationRefusal) MachineErrorCode() string { return e.Code.String() }
 
+// PolicyCode returns the policy code the refusal raises.
+func (e *EvaluationRefusal) PolicyCode() policycode.Code { return e.Code }
+
 // Evaluate walks one validated plan under the host statement scheduler. All
 // effects go through ports.Dispatch; status, host stops and resource ceilings
 // follow the frozen catalog. Background jobs it starts keep running under

@@ -185,7 +185,7 @@ func (m *Coverage) checkReviewInventory(ctx context.Context, run *api.WorkflowRu
 		return nil, err
 	}
 	if !inventory.Settled {
-		return &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: policycode.SubmitVerdictScansPending.String()}}, nil
+		return &runstate.InventoryIssue{ReportDocumentIssue: guidance.ReportDocumentIssue{Code: policycode.SubmitVerdictScansPending}}, nil
 	}
 	manifest, err := m.Resolver.ForRun(ctx, run)
 	if err != nil {

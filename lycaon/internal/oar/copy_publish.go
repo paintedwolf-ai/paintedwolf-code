@@ -1,10 +1,11 @@
 package oar
 
 import (
-	"github.com/lycaon/lycaon/internal/policycode"
 	"context"
 	"maps"
 
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -38,8 +39,9 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 	}
 }
 
-// ruleCode is the declared code a rule row raises under its identifier.
+// ruleCode is the declared code a rule row raises under its identifier; an
+// installed pack's rule declares its row in the effective registry.
 func ruleCode(id string) policycode.Code {
-	code, _ := policycode.Resolve(id)
+	code, _ := registered.Lookup(id)
 	return code
 }

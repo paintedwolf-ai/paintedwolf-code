@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"sort"
 	"strings"
 	"time"
@@ -13,10 +11,12 @@ import (
 	"github.com/sony/gobreaker"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/textguard"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
@@ -152,8 +152,10 @@ func (r *ToolCalls) CallTool(ctx context.Context, scope CallScope, providerID, t
 		}
 		if res.IsError {
 			text := ExtractToolResultText(res)
+			code, serverCode := declaredMCPRejectCode(res.StructuredContent)
 			return "", &toolrejection.ToolReject{
-				Code: declaredMCPRejectCode(res.StructuredContent),
+				Code:          code,
+				MCPServerCode: serverCode,
 				Data: map[string]any{
 					"provider":    providerID,
 					"tool":        toolName,

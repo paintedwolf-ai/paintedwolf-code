@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -44,7 +45,7 @@ func publishPythonOARFacts(gc *oar.GuardContext, tr *toolrejection.ToolReject) {
 	if facts.PendingHeldOperationID != "" {
 		gc.ObservationData["pending_held_operation_id"] = facts.PendingHeldOperationID
 	}
-	if facts.PolicyCode == pythonruntime.StopEffectNotAllowed && surface.ReadOnly && stringFromMap(gc.ObservationData, "expected_form") == "" {
+	if facts.PolicyCode == policycode.CommandEffectNotAllowed && surface.ReadOnly && stringFromMap(gc.ObservationData, "expected_form") == "" {
 		gc.ObservationData["expected_form"] = "read_only"
 	}
 }
@@ -96,7 +97,7 @@ func recoveryStopContextFromGuard(gc *oar.GuardContext, tr *toolrejection.ToolRe
 		}
 	}
 	return pythonevidence.RecoveryStopContext{
-		PolicyCode:            pythonruntime.StopCode(strings.TrimSpace(tr.Code.String())),
+		PolicyCode:            tr.Code,
 		InitiatingTool:        gc.Invocation.Tool,
 		StageName:             stringFromMap(data, "stage_name"),
 		ChildOperation:        stringFromMap(data, "child_operation"),

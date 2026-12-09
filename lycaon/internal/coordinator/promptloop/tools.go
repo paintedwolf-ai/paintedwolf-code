@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -416,7 +417,7 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		out.receipt, out.contract = run.receipt, run.contract
 		out.failure = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures)
 		if out.failure != nil {
-			if code, ok := policycode.Resolve(out.failure.Code); ok {
+			if code, ok := registered.Lookup(out.failure.Code); ok {
 				out.facts = out.facts.WithFeedback(code, out.failure.Details, nil)
 			}
 		}

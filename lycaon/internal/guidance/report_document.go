@@ -5,17 +5,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/jsonshape"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-// Codes a closeout's report fields are refused under; a stored report that
-// still fails one carries it as a defect. An unreadable fence applies to every
-// report surface; the others check a run's report document.
-const (
-	ReportFenceUnreadableCode      = string(api.CompletionReportDefectCodeFenceUnreadable)
-	ReportDocumentInvalidCode      = string(api.CompletionReportDefectCodeDocumentInvalid)
-	ReportClaimUnreportedCode      = string(api.CompletionReportDefectCodeClaimUnreported)
-	ReportInventoryUnaccountedCode = string(api.CompletionReportDefectCodeInventoryUnaccounted)
 )
 
 // maxUnreadFieldSample bounds the unread members one refusal names.
@@ -61,7 +52,7 @@ func ReportFenceUnreadable(unread []jsonshape.Issue) (ReportDocumentIssue, bool)
 	}
 	sample, total := UnreadReportFields(unread)
 	return ReportDocumentIssue{
-		Code:      ReportFenceUnreadableCode,
+		Code:      policycode.ReportFenceUnreadable,
 		Reason:    "these members are not report fields, or have the wrong type, so the host did not read them",
 		Offenders: sample[:min(len(sample), maxUnreadFieldSample)],
 		Count:     total,
@@ -70,7 +61,7 @@ func ReportFenceUnreadable(unread []jsonshape.Issue) (ReportDocumentIssue, bool)
 
 // ReportDocumentIssue is one document requirement a run's closeout fails.
 type ReportDocumentIssue struct {
-	Code   string
+	Code   policycode.Code
 	Reason string
 	// Offenders sample what the reason is about; Count is how many there are.
 	Offenders []string
@@ -85,7 +76,7 @@ func ReportDocumentDefects(issues []ReportDocumentIssue) []api.CompletionReportD
 	out := make([]api.CompletionReportDefect, 0, len(issues))
 	for _, issue := range issues {
 		out = append(out, api.CompletionReportDefect{
-			Code:     api.CompletionReportDefectCode(issue.Code),
+			Code:     api.CompletionReportDefectCode(issue.Code.String()),
 			Reason:   issue.Reason,
 			Subjects: append([]string(nil), issue.Offenders...),
 			Count:    issue.Count,

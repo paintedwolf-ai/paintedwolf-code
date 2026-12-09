@@ -2,7 +2,7 @@ package rules
 
 import (
 	"github.com/lycaon/lycaon/internal/conditions"
-	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 )
 
 func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEntry, eval EvalContext) (*RuleOutcome, error) {
@@ -36,15 +36,21 @@ func fileChangingWorkerTask(tool string, args map[string]any) bool {
 	return conditions.NamedAgentChangesFiles(tool, args)
 }
 
+// denyCode is the code identifier a deny rule names.
+func denyCode(rule RuleEntry) string {
+	deny, _ := rule.Then["deny"].(map[string]any)
+	id, _ := deny["code"].(string)
+	return id
+}
+
 func outcomeFromThen(rule RuleEntry) *RuleOutcome {
 	then := rule.Then
 	if then == nil {
 		return &RuleOutcome{Allowed: true}
 	}
 	if deny, ok := then["deny"].(map[string]any); ok {
-		id, _ := deny["code"].(string)
 		// A rule names its code in YAML; posture loading refuses one with no row.
-		code, _ := policycode.Resolve(id)
+		code, _ := registered.Lookup(denyCode(rule))
 		msg, _ := deny["message"].(string)
 		out := &RuleOutcome{
 			Allowed:    false,

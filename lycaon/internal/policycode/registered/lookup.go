@@ -10,13 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode/internal/codevalue"
 )
 
-// Codes decoded from data and policycode.Resolve use the effective catalog
-// wherever this package is linked; the host links it through its session
-// recovery.
-func init() { codevalue.Resolve = Lookup }
-
 // Lookup returns the code id names: a row of the effective policy registry,
-// or another stock catalog code such as an approval outcome.
+// or a stock catalog code such as an approval outcome or a retired code.
 func Lookup(id string) (policycode.Code, bool) {
 	id = strings.TrimSpace(id)
 	if all, err := hintregistry.EffectiveProperties(); err == nil {
@@ -24,5 +19,5 @@ func Lookup(id string) (policycode.Code, bool) {
 			return codevalue.New(id, props.UIVisibility), true
 		}
 	}
-	return policycode.Lookup(id)
+	return policycode.Resolve(id)
 }

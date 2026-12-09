@@ -27,8 +27,11 @@ type ToolReject struct {
 	httpRefusal HTTPRefusalFacts
 	// NoFallback marks a policy refusal that stays terminal instead of falling
 	// back to an installed external binary as a native gap.
-	NoFallback   bool `json:"-"`
-	Code         policycode.Code
+	NoFallback bool `json:"-"`
+	// MCPServerCode is the namespaced code an MCP server declared for its
+	// error. It is diagnostic: Code is the policy code the error raises.
+	MCPServerCode string `json:"-"`
+	Code          policycode.Code
 	Observation  string // snake_case observation token (≠ Decision hint id)
 	Data         map[string]any
 	FailureClass string
@@ -134,12 +137,24 @@ func (e *ToolReject) Error() string {
 	return e.Code.String()
 }
 
-// MachineErrorCode returns the declared reject Code for OAR mcp_error_code.
+// MachineErrorCode returns the code OAR mcp_error_code carries: the MCP
+// server's own code when it declared one, the reject code otherwise.
 func (e *ToolReject) MachineErrorCode() string {
 	if e == nil {
 		return ""
 	}
+	if e.MCPServerCode != "" {
+		return e.MCPServerCode
+	}
 	return strings.TrimSpace(e.Code.String())
+}
+
+// PolicyCode returns the policy code the reject raises.
+func (e *ToolReject) PolicyCode() policycode.Code {
+	if e == nil {
+		return policycode.Code{}
+	}
+	return e.Code
 }
 
 func (e *ToolReject) ObservationToken() string {

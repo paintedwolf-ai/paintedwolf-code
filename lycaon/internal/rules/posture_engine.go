@@ -68,8 +68,8 @@ func validateBundledRules(registry *conditions.ConditionRegistry, rulesByPath ma
 			if err := ValidateWhen(registry, rule.When); err != nil {
 				return fmt.Errorf("%s rule %d: %w", path, i, err)
 			}
-			if out := outcomeFromThen(rule); !out.Code.IsZero() {
-				codes = append(codes, out.Code.String())
+			if id := denyCode(rule); id != "" {
+				codes = append(codes, id)
 			}
 		}
 	}

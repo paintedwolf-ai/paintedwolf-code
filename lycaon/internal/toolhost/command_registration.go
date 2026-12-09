@@ -153,7 +153,7 @@ func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepy
 		return
 	}
 	switch {
-	case resp.Stop != nil && resp.Stop.Code == pythonruntime.StopCancelled:
+	case resp.Stop != nil && resp.Stop.Code == policycode.PythonCancelled:
 		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "interrupted"})
 	case resp.Stop != nil:
 		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "failed"})
@@ -249,8 +249,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.Port = resp.Stop.Port
 		out.InvalidPreparedURL = resp.Stop.InvalidPreparedURL
 		out.ControlledHeader = resp.Stop.ControlledHeader
-		// The guest runtime reports the identifier; resolve it against the catalog.
-		out.StopCode, _ = policycode.Resolve(string(resp.Stop.Code))
+		out.StopCode = resp.Stop.Code
 		out.StopMsg = resp.Stop.Reason
 		out.Redirects = resp.Stop.Redirects
 		out.RedirectSecretReferences = resp.Stop.RedirectSecretReferences
