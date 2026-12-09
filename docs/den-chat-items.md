@@ -44,6 +44,8 @@ Every coordinator worker call (`task`, `instruct_worker`, `worker_cancel`, `answ
 
 Workers open from the **Workers** tab, which lists the session family, nested workers included, from host records and marks the workers that need the person.
 
+The [worker drawer's Activity section](den.md#worker-drawer) draws the child session with this same projection. The rows the coordinator writes into it are typed by kind, never read from their text: a `worker_assignment` row is a `user` item attributed to **Coordinator**, showing that round's instruction, else the brief the round was admitted with, joined by job ID ([`worker-round-join.ts`](../lycaon-den/src/chat/worker/worker-round-join.ts)); a call to a tool whose catalog `chat_item` is `note` draws as a note, and a `question` tool's call stays a tool row followed by its answer card.
+
 ## Ephemeral overlays
 
 Four overlays hold no host row, each for a named purpose: the pending send, time rows, the **New** line, and the turn tail. The last three are placed under [Time in the transcript](#time-in-the-transcript).
