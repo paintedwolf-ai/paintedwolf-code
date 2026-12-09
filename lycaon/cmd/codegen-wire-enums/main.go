@@ -82,6 +82,14 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 			outputs = append(outputs, outputFile{path: tsPath, body: renderTSStateMachine(e), hint: "Den " + e.Name + " state machine"})
 		}
 
+		if e.TSGroups != nil {
+			body, err := renderTSGroups(e)
+			if err != nil {
+				return nil, err
+			}
+			outputs = append(outputs, outputFile{path: filepath.Join(absRoot, filepath.FromSlash(e.TSGroups.Path)), body: body, hint: "Den " + e.Name + " groups"})
+		}
+
 		if e.TSLabels != nil {
 			labelPath := filepath.Join(absRoot, filepath.FromSlash(e.TSLabels.Path))
 			labelBody := renderLabelsTS(e)

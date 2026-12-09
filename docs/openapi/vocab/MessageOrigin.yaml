@@ -1,13 +1,21 @@
 name: MessageOrigin
 description: Structured source of model-visible content; independent of provider role.
 go_const_prefix: MessageOrigin
+groups:
+  externally_authored: Written outside this machine, so its content is marked as externally authored regardless of instruction trust.
+ts_groups:
+  path: lycaon-den/src/api/message-origin.generated.ts
+  type_import: ./types.ts
 values:
   - id: host
   - id: user
   - id: model
   - id: tool
   - id: peer_agent
+    groups: [externally_authored]
   - id: project
   - id: attachment
+    groups: [externally_authored]
   - id: retrieval
+    groups: [externally_authored]
   - id: unknown

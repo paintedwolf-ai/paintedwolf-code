@@ -22,6 +22,9 @@ type EnumDef struct {
 	JSONSchema    string        `yaml:"json_schema"`
 	HTTPStatus    bool          `yaml:"http_status"`
 	TSLabels      *TSLabels     `yaml:"ts_labels"`
+	// TSGroups renders the groups as Den constants, so client code reads the
+	// same membership as the host.
+	TSGroups *TSGroups `yaml:"ts_groups"`
 	StateMachine  *StateMachine `yaml:"state_machine"`
 	// GoPackage is the repository directory of the package that owns a
 	// storage vocabulary. Such a vocabulary is not on the wire: it renders Go
@@ -48,6 +51,12 @@ type StateMachine struct {
 	Initial     []string            `yaml:"initial"`
 	Transitions map[string][]string `yaml:"transitions"`
 	TSFile      string              `yaml:"ts_file"`
+}
+
+// TSGroups names the Den module that exports one set per group.
+type TSGroups struct {
+	Path       string `yaml:"path"`
+	TypeImport string `yaml:"type_import"`
 }
 
 // TSLabels supplies static enum labels absent from wire responses.
@@ -176,6 +185,9 @@ func (e *EnumDef) validate(fileName string) error {
 				return fmt.Errorf("values[%d]: successor %q is not in the vocabulary", i, value.Successor)
 			}
 		}
+	}
+	if err := e.validateTSGroups(); err != nil {
+		return err
 	}
 	if err := e.validateTSLabels(); err != nil {
 		return err
@@ -347,6 +359,18 @@ func (e EnumDef) groupNames() []string {
 }
 
 // validateTSLabels requires complete label tables.
+func (e *EnumDef) validateTSGroups() error {
+	t := e.TSGroups
+	if t == nil {
+		return nil
+	}
+	t.Path, t.TypeImport = strings.TrimSpace(t.Path), strings.TrimSpace(t.TypeImport)
+	if t.Path == "" || t.TypeImport == "" || e.GoPackage != "" || len(e.Groups) == 0 {
+		return fmt.Errorf("ts_groups needs path, type_import, a wire vocabulary and groups")
+	}
+	return nil
+}
+
 func (e *EnumDef) validateTSLabels() error {
 	t := e.TSLabels
 	if t == nil {

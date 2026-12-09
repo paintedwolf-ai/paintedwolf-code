@@ -78,7 +78,9 @@ values:
 ```
 
 The generator emits `func (v <Enum>) Is<Group>() bool` for Go callers and fills
-the group's SQL regions (below). A group with no values, or a value naming an
+the group's SQL regions (below). With `ts_groups: {path, type_import}`, it also
+writes a Den module exporting each group as `<ENUM>_<GROUP>`, a set of the
+group's values checked against the wire type. A group with no values, or a value naming an
 undeclared group, is an error.
 
 ## SQL regions

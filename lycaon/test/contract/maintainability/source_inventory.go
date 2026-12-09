@@ -141,6 +141,7 @@ func generatedOutputs(tree *workingTree) (map[string]bool, error) {
 				TSFile string `yaml:"ts_file"`
 			} `yaml:"state_machine"`
 			TSLabels *struct{ Path string } `yaml:"ts_labels"`
+			TSGroups *struct{ Path string } `yaml:"ts_groups"`
 		}
 		raw, err := tree.read(file)
 		if err == nil {
@@ -172,6 +173,9 @@ func generatedOutputs(tree *workingTree) (map[string]bool, error) {
 		}
 		if entry.TSLabels != nil {
 			out[entry.TSLabels.Path] = true
+		}
+		if entry.TSGroups != nil {
+			out[entry.TSGroups.Path] = true
 		}
 		if entry.Name == "EventTopic" {
 			out["lycaon-den/src/api/event-topics.generated.ts"] = true

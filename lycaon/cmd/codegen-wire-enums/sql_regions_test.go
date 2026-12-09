@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -282,5 +283,32 @@ func TestStorageVocabularyGoShapes(t *testing.T) {
 				t.Fatal("validate accepted")
 			}
 		})
+	}
+}
+
+// Den group sets list exactly each group's values, and a storage vocabulary
+// cannot declare them.
+func TestTSGroupsExportEveryGroup(t *testing.T) {
+	e := rankedFixture()
+	e.TSGroups = &TSGroups{Path: "lycaon-den/src/api/ledger-state.generated.ts", TypeImport: "./types.ts"}
+	testutil.FailErr(t, "valid ts_groups", e.validateTSGroups())
+	out, err := renderTSGroups(e)
+	testutil.FailErr(t, "render", err)
+	for _, group := range e.groupNames() {
+		members, err := e.groupValues(group)
+		testutil.FailErr(t, "group values", err)
+		if !strings.Contains(string(out), "LEDGER_STATE_"+strings.ToUpper(group)) {
+			t.Fatalf("group %s missing:\n%s", group, out)
+		}
+		for _, value := range e.Values {
+			listed := strings.Contains(string(out), fmt.Sprintf("%q,", value.ID))
+			if listed != slices.ContainsFunc(members, func(m EnumValue) bool { return m.ID == value.ID }) {
+				t.Fatalf("value %q listed=%v:\n%s", value.ID, listed, out)
+			}
+		}
+	}
+	e.GoPackage = "lycaon/internal/example"
+	if e.validateTSGroups() == nil {
+		t.Fatal("storage vocabulary accepted ts_groups")
 	}
 }
