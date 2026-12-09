@@ -289,7 +289,7 @@ func (s *Service) screenResponseOutput(ctx context.Context, req ToolRequest, res
 
 func unresolvedPlaces(stdout, stderr string, docs *pythondocuments.EvidenceLog, scr pythonevidence.SecretScreener) []pythonruntime.ReferencePlace {
 	var out []pythonruntime.ReferencePlace
-	for _, stream := range []struct{ kind, text string }{{"stdout", stdout}, {"stderr", stderr}} {
+	for _, stream := range []struct{ kind, text string }{{pythonruntime.ReferencePlaceStdout, stdout}, {pythonruntime.ReferencePlaceStderr, stderr}} {
 		if count := len(secretmatch.ReferenceTokenIndexes(stream.text)); count > 0 {
 			out = append(out, pythonruntime.ReferencePlace{Kind: stream.kind, Count: count})
 		}

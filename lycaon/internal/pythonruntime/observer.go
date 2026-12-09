@@ -94,9 +94,17 @@ const (
 	StopCancelled           StopCode = "PYTHON_CANCELLED"
 )
 
-// ReferencePlaceFile is the place kind of a published file; other kinds name
-// output streams.
-const ReferencePlaceFile = "file"
+// Reference place kinds: a published file, or one of the output streams.
+const (
+	ReferencePlaceFile   = "file"
+	ReferencePlaceStdout = "stdout"
+	ReferencePlaceStderr = "stderr"
+)
+
+// ReferencePlaceStreams returns the stream place kinds in report order.
+func ReferencePlaceStreams() []string {
+	return []string{ReferencePlaceStdout, ReferencePlaceStderr}
+}
 
 // ReferencePlace records the number of complete managed references in a finished output or published file.
 type ReferencePlace struct {

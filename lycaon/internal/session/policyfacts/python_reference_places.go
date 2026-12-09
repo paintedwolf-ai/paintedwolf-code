@@ -35,7 +35,7 @@ func projectPythonReferencePlaces(observations []guidance.PythonReferencePlaces)
 	}
 	var records []map[string]any
 	var labels []string
-	for _, kind := range []string{"stdout", "stderr"} {
+	for _, kind := range pythonruntime.ReferencePlaceStreams() {
 		if count := streams[kind]; count > 0 {
 			records = append(records, map[string]any{"kind": kind, "count": count})
 			labels = append(labels, fmt.Sprintf("%s (%d)", kind, count))
