@@ -32,7 +32,7 @@ import (
 
 // invokeScope is one invocation, resolved from its route.
 type invokeScope struct {
-	route      api.ContributionInvocationScope
+	route      wire.ContributionInvocationScope
 	projectID  string
 	projectDir string
 	roots      []string
@@ -46,7 +46,7 @@ func (s *Execution) HandleInvokeProjectCommand(w http.ResponseWriter, r *http.Re
 		return
 	}
 	s.invokeCommand(w, r, invokeScope{
-		route:      api.ContributionInvocationProject,
+		route:      wire.ContributionInvocationProject,
 		projectID:  p.ID,
 		projectDir: project.PrimaryRootPath(p),
 		roots:      project.RootPaths(p),
@@ -61,7 +61,7 @@ func (s *Execution) HandleInvokeSessionCommand(w http.ResponseWriter, r *http.Re
 	}
 	p, _ := s.Projects.Get(r.Context(), sess.ProjectID)
 	s.invokeCommand(w, r, invokeScope{
-		route:      api.ContributionInvocationSession,
+		route:      wire.ContributionInvocationSession,
 		projectID:  sess.ProjectID,
 		projectDir: sess.WorkspacePath,
 		roots:      []string{sess.WorkspacePath},
@@ -172,7 +172,7 @@ func (s *Execution) invokeCommand(w http.ResponseWriter, r *http.Request, scope 
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidArguments, "the command arguments are invalid")
 		return
 	}
-	if resolved.Action.Kind == api.ContributionActionEditorAction {
+	if resolved.Action.Kind == wire.ContributionActionEditorAction {
 		if instruction, ok := validatedArgs["instruction"].(string); ok {
 			invokeCtx.Instruction = instruction
 		}
@@ -250,26 +250,26 @@ func (s *Execution) executeCommand(
 ) (int, wire.CommandInvokeResponse, bool) {
 	action := in.Resolved.Action
 	switch action.Kind {
-	case api.ContributionActionComposerPrefill:
+	case wire.ContributionActionComposerPrefill:
 		return http.StatusOK, wire.CommandInvokeResponse{
 			Status:   "completed",
 			UIEffect: &wire.CommandUIEffect{Kind: "composer_prefill", Text: action.Text},
 		}, true
-	case api.ContributionActionNavigate:
+	case wire.ContributionActionNavigate:
 		return http.StatusOK, wire.CommandInvokeResponse{
 			Status:   "completed",
 			UIEffect: &wire.CommandUIEffect{Kind: "navigate", Destination: action.Destination},
 		}, true
-	case api.ContributionActionExternalLink:
+	case wire.ContributionActionExternalLink:
 		return http.StatusOK, wire.CommandInvokeResponse{
 			Status:   "completed",
 			UIEffect: &wire.CommandUIEffect{Kind: "external_link", URL: action.URL},
 		}, true
-	case api.ContributionActionWorkflowStart:
+	case wire.ContributionActionWorkflowStart:
 		return s.executeWorkflowStart(w, r, scope, req, in)
-	case api.ContributionActionEditorAction:
+	case wire.ContributionActionEditorAction:
 		return s.ExecuteEditorAction(w, r, scope.sess, scope.project, req, in)
-	case api.ContributionActionMCPTool:
+	case wire.ContributionActionMCPTool:
 		return s.executeMCPTool(w, r, scope, in)
 	default:
 		s.responses.Fail(w, wire.ApiErrorCodeCommandUnavailable, "action kind has no executor")
@@ -425,7 +425,7 @@ func (s *Execution) executeMCPTool(
 		s.responses.Logger.WarnContext(r.Context(), "contributed operation output rejected", "err", err)
 		return OperationOutputFailure()
 	}
-	if in.Resolved.Result == api.ContributionResultDiscard {
+	if in.Resolved.Result == wire.ContributionResultDiscard {
 		output = ""
 	}
 	return http.StatusOK, wire.CommandInvokeResponse{Status: "completed", Output: output}, true
