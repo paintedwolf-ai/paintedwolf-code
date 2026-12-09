@@ -23,6 +23,7 @@ func packTopologySpec(count int, merge orchestration.MergeStrategy) orchestratio
 	return orchestration.TopologySpec{
 		Pattern: orchestration.TopologyPack,
 		Task:    "homogeneous probe task",
+		WorkspaceMode: orchestration.WorkspaceShared,
 		Pack: &orchestration.PackSpec{
 			ProfileID:     orchestration.ProfilePathExplorer,
 			Count:         count,

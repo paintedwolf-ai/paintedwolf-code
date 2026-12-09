@@ -26,7 +26,7 @@ func TestCheckpointRestartRestoresJoinedApproval(t *testing.T) {
 	checkpoints.SetCheckpointExpiry(func() time.Duration { return 0 })
 	coalesce := approvalstate.NewToolApprovalCoalesce()
 	testutil.FailErr(t, "restore approval checkpoint hooks", wireToolApprovalCheckpointHooks(t.Context(), checkpoints, coalesce, nil, nil))
-	action, id := coalesce.Begin("chat", "pending-key")
+	action, id, _ := coalesce.Begin("chat", "pending-key")
 	if action != approvalstate.ToolApprovalCoalesceJoin || id != "pending" {
 		t.Fatalf("restart duplicated pending approval: %v,%q", action, id)
 	}

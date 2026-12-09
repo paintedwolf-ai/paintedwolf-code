@@ -141,7 +141,10 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 		// A card that settled between Begin and the join answered only the
 		// actions it held; the joiner drops the stale entry and reviews its own.
 		for attempt := 0; attempt < 2; attempt++ {
-			begin, existingID := e.approvalCoalesce.Begin(chat, grantKey)
+			begin, existingID, err := e.approvalCoalesce.Begin(chat, grantKey)
+			if err != nil {
+				return nil, err
+			}
 			switch begin {
 			case approvalstate.ToolApprovalCoalesceJoin:
 				final, err := e.joinOpenCard(ctx, in, chat, grantKey, toolCallID, existingID)

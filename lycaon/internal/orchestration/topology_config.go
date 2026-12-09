@@ -15,6 +15,7 @@ type topologyFile struct {
 	Task          string          `yaml:"task"`
 	Criterion     string          `yaml:"criterion"`
 	IterationCap  int             `yaml:"iteration_cap"`
+	// WorkspaceMode omitted is DefaultWorkspaceMode.
 	WorkspaceMode WorkspaceMode   `yaml:"workspace_mode"`
 	BudgetUSD     *float64        `yaml:"budget_usd"`
 	Supervisor    *supervisorYAML `yaml:"supervisor"`
@@ -83,6 +84,9 @@ func ParseTopology(data []byte) (*TopologySpec, error) {
 		IterationCap:  raw.IterationCap,
 		WorkspaceMode: raw.WorkspaceMode,
 		BudgetUSD:     raw.BudgetUSD,
+	}
+	if spec.WorkspaceMode == "" {
+		spec.WorkspaceMode = DefaultWorkspaceMode
 	}
 	if err := validateWorkspaceMode(spec.WorkspaceMode); err != nil {
 		return nil, fmt.Errorf("topology %q: %w", raw.ID, err)

@@ -108,8 +108,10 @@ func (rec *Record) touchPath(roots CitationRoots, token, tier string) {
 	if rec == nil {
 		return
 	}
-	if tier == "" {
-		tier = FidelityStructured
+	// A path observed at no declared tier is not recorded: an omitted tier must
+	// not read as the most trusted one.
+	if fidelityRank(tier) == 0 {
+		return
 	}
 	id := ResolvePathIdentity(roots, token)
 	if id.ScopeRel == "" {
@@ -276,10 +278,9 @@ func pathTrustOnRecord(rec Record, path string) string {
 			return t
 		}
 	}
-	if t := strings.TrimSpace(rec.Fidelity); t != "" {
-		return t
-	}
-	return FidelityStructured
+	// No tier on the path or the record claims none; callers fall back to the
+	// record's declared shape tier rather than the highest one.
+	return strings.TrimSpace(rec.Fidelity)
 }
 
 func IndexedPathsForRecord(rec Record) []string {

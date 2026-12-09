@@ -20,17 +20,6 @@ func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEn
 	return &RuleOutcome{Allowed: true}, nil
 }
 
-func truthy(v any) bool {
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		return t != "" && t != "false"
-	default:
-		return v != nil
-	}
-}
-
 func isImplementerTask(args map[string]any) bool {
 	agent, _ := args["agent_type"].(string)
 	return strings.EqualFold(agent, "implementer")

@@ -28,18 +28,10 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.IfWrong = "Effects on the far side of this channel are not recorded and cannot be shown to you afterwards."
 	case api.GateAuthorityMisuse:
 		base.What = withDetail(base.What, CitedValue(decision, "detection.rule"))
-		external := CitedValue(decision, "effect.location") == "external_system"
-		unrecoverable := CitedValue(decision, "effect.recovery") == "unrecoverable"
-		switch {
-		case external && unrecoverable:
-			base.IfWrong = "This changes an external system and cannot be undone from here."
-		case external:
-			base.IfWrong = "This changes an external system."
-		case unrecoverable:
-			base.IfWrong = "This changes something on this machine and cannot be undone by the app."
-		default:
-			base.IfWrong = "This changes something on this machine."
-		}
+		base.IfWrong = authorityMisuseIfWrong(
+			gate.EffectLocation(CitedValue(decision, "effect.location")),
+			gate.EffectRecovery(CitedValue(decision, "effect.recovery")),
+		)
 	case api.GateAgentPolicyChange:
 		base.What = "Change project instructions, skills, prompts, or settings that agents follow."
 		base.IfWrong = "Later work would follow the changed files."
@@ -93,6 +85,41 @@ func ExplainGate(base ApprovalExplanation, decision *gate.Decision) ApprovalExpl
 		base.IfWrong = "This is a fault in the app, not a judgement about the action. It asks rather than assuming the check would have passed."
 	}
 	return base
+}
+
+// authorityMisuseIfWrong states the cited effect. When either value is missing
+// or undeclared, the card takes its highest-risk reading: external and
+// unrecoverable.
+func authorityMisuseIfWrong(location gate.EffectLocation, recovery gate.EffectRecovery) string {
+	var external, unrecoverable bool
+	declared := 0
+	switch location {
+	case gate.EffectLocalMachine:
+		declared++
+	case gate.EffectExternalSystem:
+		external = true
+		declared++
+	}
+	switch recovery {
+	case gate.EffectRecoveryUnknown:
+		declared++
+	case gate.EffectUnrecoverable:
+		unrecoverable = true
+		declared++
+	}
+	if declared < 2 {
+		external, unrecoverable = true, true
+	}
+	switch {
+	case external && unrecoverable:
+		return "This changes an external system and cannot be undone from here."
+	case external:
+		return "This changes an external system."
+	case unrecoverable:
+		return "This changes something on this machine and cannot be undone by the app."
+	default:
+		return "This changes something on this machine."
+	}
 }
 
 func withDetail(existing, detail string) string {

@@ -405,16 +405,6 @@ const (
 	ContentAuthorityUnknown   ContentAuthority = "unknown"
 )
 
-// ContentTrustTier records whether the host trusts the content channel. Trust
-// never grants instruction authority.
-type ContentTrustTier string
-
-const (
-	ContentTrustTierTrusted   ContentTrustTier = "trusted"
-	ContentTrustTierUntrusted ContentTrustTier = "untrusted"
-	ContentTrustTierUnknown   ContentTrustTier = "unknown"
-)
-
 // MessageReferenceKind identifies a retrieval target.
 type MessageReferenceKind string
 
