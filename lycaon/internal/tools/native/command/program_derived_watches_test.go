@@ -95,11 +95,7 @@ type testDerivedAdapter struct {
 }
 
 func (a testDerivedAdapter) HandoffCommand(ctx context.Context, tc tools.ToolContext, commandHandle string, outputCursor int64) (command.DerivedCommandHandoff, bool, error) {
-	owner := watch.Owner{Kind: watch.OwnerJob, 
-		ProjectID:   tc.Identity.ProjectID,
-		SessionID:   tc.Identity.SessionID,
-		WorkerJobID: tc.Identity.WorkerJobID,
-	}.Normalized()
+	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
 	h, err := a.store.HandoffDerivedCommand(ctx, owner, watch.Authority{}, commandHandle, outputCursor)
 	if err != nil {
 		return command.DerivedCommandHandoff{}, false, err
@@ -113,11 +109,7 @@ func (a testDerivedAdapter) HandoffCommand(ctx context.Context, tc tools.ToolCon
 }
 
 func (a testDerivedAdapter) ReconcileShellJoin(ctx context.Context, tc tools.ToolContext, commandHandle string) error {
-	owner := watch.Owner{Kind: watch.OwnerJob, 
-		ProjectID:   tc.Identity.ProjectID,
-		SessionID:   tc.Identity.SessionID,
-		WorkerJobID: tc.Identity.WorkerJobID,
-	}.Normalized()
+	owner := watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID)
 	return a.store.ReconcileShellJoin(ctx, owner, commandHandle)
 }
 

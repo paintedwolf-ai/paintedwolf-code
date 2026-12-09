@@ -702,7 +702,7 @@ func TestQueueUpdateTextRewritesStoredInput(t *testing.T) {
 }
 
 func TestCoalescePromptInputs(t *testing.T) {
-	got := promptinput.Coalesce([]promptinput.Input{TurnKind: promptinput.TurnUser, 
+	got := promptinput.Coalesce([]promptinput.Input{
 		{Text: "a"}, {Text: "b"}, {Text: "  "}, {Text: "c"},
 	})
 	want := "a\n\nb\n\nc"

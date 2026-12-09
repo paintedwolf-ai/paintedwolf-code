@@ -115,7 +115,7 @@ func TestHarnessSecretSeedDerivesFactsFromTheSurface(t *testing.T) {
 		applyHarnessSecretScreen(&cpReq, harnessToolApprovalReq{
 			Secret: &harnessSecretReq{Surface: tc.surface, Managed: tc.managed},
 		}, "", "")
-		screen := cpReq.SecretScreen
+		screen := hitl.PayloadAs[*hitl.SecretScreen](cpReq.Payload)
 		if screen == nil {
 			t.Fatalf("%s: no secret payload", tc.surface)
 		}
