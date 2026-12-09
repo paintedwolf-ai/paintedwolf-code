@@ -3,9 +3,6 @@ package pythonevidence
 import (
 	"context"
 	"errors"
-	"net/url"
-	"regexp"
-	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
@@ -51,17 +48,12 @@ func (h *HostSecretScreener) ForExecution(ctx context.Context) *HostSecretScreen
 	return &HostSecretScreener{matcher: h.matcher, ctx: h.matcher.WithClassifications(ctx, h.matcher.ClassificationSnapshot(ctx))}
 }
 
-// ScreenText screens text through secretmatch.Matcher and URL credential rules.
+// ScreenText screens text through secretmatch: URL credentials, then the secret-pattern catalog.
 func (h *HostSecretScreener) ScreenText(text string) (string, int) {
 	if text == "" || h == nil || h.matcher == nil {
 		return text, 0
 	}
-	total := 0
-	out := reURLWithCreds.ReplaceAllStringFunc(text, func(raw string) string {
-		screened, n := screenRawURL(raw)
-		total += n
-		return screened
-	})
+	out, total := secretmatch.RedactURLCredentials(text)
 	out, replacements := h.matcher.ProjectLabeledWhere(h.ctx, "", out, nil)
 	return out, total + len(replacements)
 }
@@ -73,36 +65,13 @@ func ScreenToOutput(s SecretScreener, text string) (tooloutput.ScreenedOutput, i
 	return tooloutput.Screened(screened), n
 }
 
-// TestSecretScreener uses the bundled catalog and structural credential rules
-// for standalone fixtures. Production uses the active host matcher.
+// TestSecretScreener screens standalone fixtures exactly as production does, with the bundled
+// secretmatch catalog in place of the active host matcher.
 type TestSecretScreener struct{}
-
-var (
-	rePrivateKeyBlock = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	reAuthHeader      = regexp.MustCompile(`(?i)\b(Bearer|Basic|Token)\s+([A-Za-z0-9._~+/=-]{8,})`)
-	reURLWithCreds    = regexp.MustCompile(`https?://[^\s"'<>]+`)
-	reKVSecret        = regexp.MustCompile(`(?i)\b(password|passwd|secret|api_key|apikey|access_token|auth_token|client_secret|aws_secret_access_key|token)\s*([=:])\s*([^\s&"',;]+)`)
-)
 
 var fixtureSecretMatcher = sync.OnceValues(func() (*secretmatch.Matcher, error) {
 	return secretmatch.BuildMatcher(secretmatch.Bundled())
 })
-
-var secretQueryKeys = map[string]struct{}{
-	"api_key":       {},
-	"apikey":        {},
-	"token":         {},
-	"access_token":  {},
-	"auth_token":    {},
-	"secret":        {},
-	"client_secret": {},
-	"password":      {},
-	"passwd":        {},
-	"auth":          {},
-	"key":           {},
-	"sig":           {},
-	"signature":     {},
-}
 
 // ScreenText redacts secrets in text and returns the screened text alongside
 // the number of redactions applied.
@@ -110,108 +79,11 @@ func (TestSecretScreener) ScreenText(text string) (string, int) {
 	if text == "" {
 		return "", 0
 	}
-	// A capability reference is an opaque host token. The fixture's simple
-	// credential patterns must give it the same protection as the host matcher.
-	var out strings.Builder
-	total, start := 0, 0
-	for _, span := range secretmatch.ReferenceTokenIndexes(text) {
-		block, n := screenFixtureText(text[start:span[0]])
-		out.WriteString(block)
-		out.WriteString(text[span[0]:span[1]])
-		total += n
-		start = span[1]
-	}
-	tail, n := screenFixtureText(text[start:])
-	if start == 0 {
-		return tail, n
-	}
-	out.WriteString(tail)
-	return out.String(), total + n
-}
-
-func screenFixtureText(text string) (string, int) {
-	total := 0
-	out := text
-
-	out = rePrivateKeyBlock.ReplaceAllStringFunc(out, func(_ string) string {
-		total++
-		return redactedMarker
-	})
-
-	out = reURLWithCreds.ReplaceAllStringFunc(out, func(raw string) string {
-		screened, n := screenRawURL(raw)
-		total += n
-		return screened
-	})
-
-	out = reAuthHeader.ReplaceAllStringFunc(out, func(match string) string {
-		parts := reAuthHeader.FindStringSubmatch(match)
-		if len(parts) < 3 || parts[2] == redactedMarker {
-			return match
-		}
-		total++
-		return parts[1] + " " + redactedMarker
-	})
-
-	out = reKVSecret.ReplaceAllStringFunc(out, func(match string) string {
-		parts := reKVSecret.FindStringSubmatch(match)
-		if len(parts) < 4 || strings.Contains(parts[3], redactedMarker) {
-			return match
-		}
-		total++
-		return parts[1] + parts[2] + redactedMarker
-	})
-
 	matcher, err := fixtureSecretMatcher()
 	if err != nil {
 		return redactedMarker, 1
 	}
-	hits := matcher.ScreenContext(context.Background(), out)
-	return secretmatch.RedactMatches(out, hits), total + len(hits)
-}
-
-func screenRawURL(raw string) (string, int) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return raw, 0
-	}
-	redactions := 0
-	changed := false
-
-	if u.User != nil {
-		redactions++
-		changed = true
-		u.User = nil
-	}
-
-	if u.RawQuery != "" {
-		parts := strings.Split(u.RawQuery, "&")
-		for i, part := range parts {
-			k, v, hasEq := strings.Cut(part, "=")
-			if !hasEq || v == "" || v == redactedMarker {
-				continue
-			}
-			if _, isSecret := secretQueryKeys[strings.ToLower(k)]; isSecret {
-				parts[i] = k + "=" + redactedMarker
-				redactions++
-				changed = true
-			}
-		}
-		if changed {
-			u.RawQuery = strings.Join(parts, "&")
-		}
-	}
-
-	if !changed {
-		return raw, 0
-	}
-	res := u.String()
-	if redactions > 0 && strings.Contains(raw, "@") && !strings.Contains(res, redactedMarker+"@") {
-		if idx := strings.Index(res, "://"); idx >= 0 {
-			res = res[:idx+3] + redactedMarker + "@" + res[idx+3:]
-		}
-	}
-	return res, redactions
+	return (&HostSecretScreener{matcher: matcher, ctx: context.Background()}).ScreenText(text)
 }
 
 func effectiveScreener(s SecretScreener) SecretScreener {
