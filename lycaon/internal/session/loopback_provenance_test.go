@@ -623,8 +623,8 @@ uri = "ssh://core@127.0.0.1:2222/run/user/1000/podman/podman.sock"
 // nothing is inspected.
 func TestLoopbackProvenancePodmanMachineInspection(t *testing.T) {
 	const (
-		podman5 = `[{"ConfigDir":{"Path":"/home/u/.config/containers/podman/machine/applehv"},"ConnectionInfo":{"PodmanSocket":{"Path":"/tmp/podman/podman-machine-default-api.sock"},"PodmanPipe":null},"Name":"podman-machine-default","Rootful":false,"State":"running","UserModeNetworking":true}]`
-		podman4 = `[{"ConfigPath":{"Path":"/home/u/.config/containers/podman/machine/qemu/podman-machine-default.json"},"ConnectionInfo":{"PodmanSocket":{"Path":"/home/u/.local/share/containers/podman/machine/qemu/podman.sock"},"PodmanPipe":null},"Name":"podman-machine-default","State":"running"}]`
+		podman5  = `[{"ConfigDir":{"Path":"/home/u/.config/containers/podman/machine/applehv"},"ConnectionInfo":{"PodmanSocket":{"Path":"/tmp/podman/podman-machine-default-api.sock"},"PodmanPipe":null},"Name":"podman-machine-default","Rootful":false,"State":"running","UserModeNetworking":true}]`
+		podman4  = `[{"ConfigPath":{"Path":"/home/u/.config/containers/podman/machine/qemu/podman-machine-default.json"},"ConnectionInfo":{"PodmanSocket":{"Path":"/home/u/.local/share/containers/podman/machine/qemu/podman.sock"},"PodmanPipe":null},"Name":"podman-machine-default","State":"running"}]`
 		noSocket = `[{"ConnectionInfo":{"PodmanSocket":null,"PodmanPipe":null},"Name":"podman-machine-default","State":"stopped"}]`
 	)
 	machineConnection := `{"Connection":{"Default":"podman-machine-default","Connections":{"podman-machine-default":{"URI":"ssh://core@127.0.0.1:50000/run/user/501/podman/podman.sock","IsMachine":true}}}}`
