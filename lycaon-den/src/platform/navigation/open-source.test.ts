@@ -2,7 +2,6 @@ import { beginSourceNavigation } from "./source-navigation-intent.ts";
 import type { SourceDirListing } from "../../api/types.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  classifyPathKind,
   openSourceLocation,
   registerOpenSourceProjectLookup,
   registerOpenSourceSink,
@@ -182,14 +181,40 @@ describe("source navigation actions", () => {
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({ action: "reveal", entryKind: "folder", path: ".", rootId: path.startsWith("@") ? "other" : "primary" }));
   });
 
-  it.each([true, false])("uses host directory metadata for an untyped tool path (directory=%s)", async (isDir) => {
+  const hostKinds = ["file", "folder", "missing"] as const;
+  const names = ["docs.v2", ".config", "Makefile", "docs.v2/"];
+  const scopes = ["project", "worker"] as const;
+  const actions = ["open", "reveal"] as const;
+  const kindCases = hostKinds.flatMap((kind) => names.flatMap((name) => scopes.flatMap((scope) => actions.map((action) => ({ kind, name, scope, action })))));
+
+  it.each(kindCases)("takes an untyped path's kind from the host listing: $kind $name in $scope, $action", async ({ kind, name, scope, action }) => {
     const sink = vi.fn();
-    const browseProjectSource = vi.fn().mockResolvedValue({ entries: [{ name: "target", is_dir: isDir }] });
     registerOpenSourceSink(sink);
-    await openSourceLocation({ projectId: "p", path: "@other/src/target", entryKind: "unknown", intent: "permanent" }, { client: { browseProjectSource } });
+    const leaf = name.replace(/\/+$/, "");
+    const entries = kind === "missing" ? [{ name: `${leaf}.other`, is_dir: false }] : [{ name: leaf, is_dir: kind === "folder" }];
+    const browseProjectSource = vi.fn().mockResolvedValue({ entries });
+    const result = await openSourceLocation(
+      { projectId: "p", path: `@other/src/${name}`, entryKind: "unknown", intent: "permanent", action, ...(scope === "worker" ? { jobId: "job-1" } : {}) },
+      { client: { browseProjectSource } },
+    );
+    if (scope === "worker") {
+      // A worker path has no host listing here, so its kind stays unknown.
+      expect(result.status).toBe("rejected");
+      expect(browseProjectSource).not.toHaveBeenCalled();
+      expect(sink).not.toHaveBeenCalled();
+      return;
+    }
     expect(browseProjectSource).toHaveBeenCalledWith("p", { rootId: "other", dir: "src" });
-    expect(sink).toHaveBeenCalledWith(expect.objectContaining({ rootId: "other", path: "src/target" }));
-    expect(sink.mock.calls[0]![0].action).toBe(isDir ? "reveal" : undefined);
+    if (kind === "missing") {
+      expect(result).toEqual({ status: "noop", reason: "missing" });
+      expect(sink).not.toHaveBeenCalled();
+      return;
+    }
+    expect(result).toEqual({ status: "opened-in-app" });
+    const request = sink.mock.calls[0]![0];
+    expect(request.rootId).toBe("other");
+    if (action === "open" && kind === "file") expect(request).not.toHaveProperty("action");
+    else expect(request).toMatchObject({ action: "reveal", entryKind: kind });
   });
 
   it("does not let a slow directory lookup override a newer click", async () => {
@@ -245,26 +270,5 @@ describe("source navigation actions", () => {
     const result = await openSourceLocation({ projectId: "p", path: "file.ts", jobId: "worker", action: "reveal", intent: "permanent" });
     expect(result.status).toBe("rejected");
     expect(sink).not.toHaveBeenCalled();
-  });
-
-  it("classifies file extensions and folders without host round-trips", () => {
-    expect(classifyPathKind(".")).toBe("folder");
-    expect(classifyPathKind("src/")).toBe("folder");
-    expect(classifyPathKind("docs/accessibility.md")).toBe("file");
-    expect(classifyPathKind(".gitignore")).toBe("file");
-    expect(classifyPathKind("src/unknown")).toBe("unknown");
-  });
-
-  it("skips host directory lookup for paths with extensions or explicit reveal", async () => {
-    const sink = vi.fn();
-    const browseProjectSource = vi.fn();
-    registerOpenSourceSink(sink);
-    await openSourceLocation({ projectId: "p", path: "docs/accessibility.md", entryKind: "unknown", intent: "permanent" }, { client: { browseProjectSource } });
-    expect(browseProjectSource).not.toHaveBeenCalled();
-    expect(sink).toHaveBeenCalledWith(expect.objectContaining({ path: "docs/accessibility.md" }));
-
-    await openSourceLocation({ projectId: "p", path: "src/folder", entryKind: "unknown", action: "reveal", intent: "permanent" }, { client: { browseProjectSource } });
-    expect(browseProjectSource).not.toHaveBeenCalled();
-    expect(sink).toHaveBeenCalledWith(expect.objectContaining({ action: "reveal", path: "src/folder" }));
   });
 });

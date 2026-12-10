@@ -113,6 +113,8 @@ paths:
     $ref: paths/sessions/identity.yaml#/paths/~1v1~1sessions~1{id}~1bootstrap
   /v1/sessions/{id}/navigation:
     $ref: paths/sessions/transcript.yaml#/paths/~1v1~1sessions~1{id}~1navigation
+  /v1/sessions/{id}/worker-workspaces/{workspace_key}/restore:
+    $ref: paths/sessions/worker-workspaces.yaml#/paths/~1v1~1sessions~1{id}~1worker-workspaces~1{workspace_key}~1restore
   /v1/sessions/{id}/messages:
     $ref: paths/sessions/transcript.yaml#/paths/~1v1~1sessions~1{id}~1messages
   /v1/sessions/{id}/messages/{message_id}/content:

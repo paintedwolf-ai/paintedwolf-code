@@ -159,6 +159,10 @@ components:
           type: string
           format: uuid
           description: Attached root that contains the file.
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         client_id:
           type: string
           minLength: 1

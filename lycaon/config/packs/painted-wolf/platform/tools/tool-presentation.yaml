@@ -20,8 +20,11 @@
 #   task    — worker dispatch.
 #   skill   — host-stamped skill projection.
 #
-# path_entry names what the tool's `path` argument addresses (file or
-# folder), so Den opens the right kind of entry from the argument fact.
+# path_entry names what the tool's `path` argument addresses. This file is
+# the source of each tool's value; its values come from
+# docs/openapi/vocab/NavigationEntryKind.yaml. Den's TOOL_PATH_ENTRY_KINDS is
+# generated from here, and a tool with no path_entry leaves its path's kind
+# to the host listing.
 #
 # Visible calls form activity spans. activity weights each span's headline:
 #   incidental — bookkeeping that should not rename substantive work.

@@ -18,13 +18,13 @@ paths:
         unsupported_encoding (never source_binary).
         Successful text reads carry encoding and writable.
 
-        Pass worker_id to read a write worker's file as the worker left it. A write
-        worker mutates an isolated overlay copy, not the project roots, so until
-        promote lands the change the path exists only on that overlay. With
-        worker_id an available overlay is the exclusive source, including when
-        a file is absent there; it never falls through to a primary copy.
-        Without an available overlay, only the project roots are searched. A worker_id that is unknown or belongs to another project
-        contributes no overlay — the read falls back to the project roots.
+        Pass workspace_key (with session_id) to read a session family's private
+        worker working lane strictly without fallback to project roots. Worker
+        reads always return writable: false, never renew retention last-use, and
+        never rebuild an evicted tree. Pass expected_incarnation to detect a
+        replaced workspace (409 worker_workspace_replaced). Combining
+        workspace_key with file_id, worktree_id, or include_deleted, or passing
+        the removed worker_id parameter, is rejected with 400 invalid_request.
 
         Pass root_id to pin the read to one attached root. Omitted, every root
         is searched primary-first — ambiguous when two roots hold the same
@@ -35,7 +35,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
       - name: file_id
         in: query
-        description: Recorded file ID. Required for outside files. Use without path, root_id or worker_id.
+        description: Recorded file ID. Required for outside files. Use without path, root_id or workspace_key.
         schema:
           type: string
           format: uuid
@@ -53,15 +53,8 @@ paths:
         schema:
           type: string
           format: uuid
-      - name: worker_id
-        in: query
-        required: false
-        description: |
-          Worker job whose live overlay contains this path. Reads stay within
-          that overlay while it is available, including absent files.
-        schema:
-          type: string
-          format: uuid
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerWorkspaceKeyQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerExpectedIncarnationQuery
       - name: include_deleted
         in: query
         description: Open retained deletion history when the exact root-addressed path is absent. Existing files always take precedence. Requires root_id or file_id; does not search history for other paths.
@@ -104,7 +97,19 @@ paths:
               schema:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
         '409':
-          description: Physical workspace changed while the file was being read
+          description: Physical workspace or worker workspace incarnation changed while the file was being read
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+        '410':
+          description: Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone)
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+        '503':
+          description: Worker workspace volume unavailable or transient acquisition failure
           content:
             application/json:
               schema:
@@ -225,6 +230,13 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/ProjectId
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
+      - name: workspace_key
+        in: query
+        required: false
+        description: Worker workspace selector; always refused with 403 source_read_only.
+        schema:
+          type: string
+          format: uuid
       requestBody:
         required: true
         content:
@@ -333,6 +345,13 @@ paths:
         description: Required true when deleting a non-empty folder
         schema:
           type: boolean
+      - name: workspace_key
+        in: query
+        required: false
+        description: Worker workspace selector; always refused with 403 source_read_only.
+        schema:
+          type: string
+          format: uuid
       responses:
         '202':
           description: Accepted durable file operation. Read status using operation_id; disconnecting does not cancel it.
@@ -408,7 +427,7 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
       - name: file_id
         in: query
-        description: Recorded file ID. Required for outside files. Use without path, root_id or worker_id.
+        description: Recorded file ID. Required for outside files. Use without path, root_id or workspace_key.
         schema:
           type: string
           format: uuid
@@ -426,13 +445,8 @@ paths:
         schema:
           type: string
           format: uuid
-      - name: worker_id
-        in: query
-        required: false
-        description: Worker job whose live overlay contains this path
-        schema:
-          type: string
-          format: uuid
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerWorkspaceKeyQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerExpectedIncarnationQuery
       responses:
         '200':
           description: Image bytes
@@ -486,7 +500,19 @@ paths:
               schema:
                 $ref: ../../components/schemas/common.yaml#/components/schemas/Error
         '409':
-          description: Physical workspace changed after the image metadata read
+          description: Physical workspace or worker workspace incarnation changed after the image metadata read
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+        '410':
+          description: Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone)
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+        '503':
+          description: Worker workspace volume unavailable or transient acquisition failure
           content:
             application/json:
               schema:

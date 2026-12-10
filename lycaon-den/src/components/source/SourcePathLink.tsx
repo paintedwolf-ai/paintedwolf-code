@@ -1,6 +1,6 @@
 import type { NavigationReference, NavigationTarget } from "../../api/types.ts";
 import { Show, createMemo, createSignal, onCleanup } from "solid-js";
-import { openSourceLocation, sourceEntryKind, type OpenSourceLocationArgs } from "../../platform/navigation/open-source.ts";
+import { openSourceLocation, sourceEntryKind, WORKER_PATH_KIND_UNRESOLVED, type OpenSourceLocationArgs, type SourceEntryKind } from "../../platform/navigation/open-source.ts";
 import { isAbsolutePath } from "../../platform/files/reveal-in-file-manager.ts";
 import { resolveLegacyLiveCandidates } from "../../files/source/file-open-target.ts";
 import { NavigationChooser } from "../transcript/NavigationChooser.tsx";
@@ -39,7 +39,7 @@ export type SourcePathLinkProps = SourcePathVariant & {
   rootId?: string;
   /** Absolute, root-relative, or root-qualified path; absent paths render as labels. */
   path?: string;
-  entryKind?: "file" | "folder" | "unknown";
+  entryKind?: SourceEntryKind;
   line?: number;
   /** Inclusive end line when opening a selection range. */
   endLine?: number;
@@ -67,6 +67,8 @@ export type SourcePathLinkProps = SourcePathVariant & {
   /** Worker overlay; null selects the project tree. */
   jobId?: string | null;
 };
+
+const MISSING_PATH = "This path is missing from the attached project folders.";
 
 function variantClass(props: SourcePathVariant): string {
   return cn(
@@ -253,7 +255,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
         ? openSourceLocation(target, { client: getLycaonClient() })
         : openSourceLocation(target));
       if (result.status === "rejected") notices.reportError(new Error(result.reason));
-      if (result.status === "noop") notices.reportError(new Error("This path is unavailable in the attached project folders."));
+      if (result.status === "noop") notices.reportError(new Error(result.reason === "missing" ? MISSING_PATH : "This path is unavailable in the attached project folders."));
     } catch (error) { notices.reportError(error); }
   };
 
@@ -307,10 +309,12 @@ export function SourcePathLink(props: SourcePathLinkProps) {
     const refs = rootRefs() ?? [];
     const destination = chatDestination();
     try {
+      if (target.entryKind === "unknown" && target.jobId) throw new Error(WORKER_PATH_KIND_UNRESOLVED);
       const kind = target.entryKind === "unknown"
-        ? await sourceEntryKind({ projectId: target.projectId, rootId: resolved.rootId, path: relative, jobId: target.jobId }, getLycaonClient())
+        ? await sourceEntryKind({ projectId: target.projectId, rootId: resolved.rootId, path: relative }, getLycaonClient())
         : target.entryKind ?? "file";
       if (generation !== menuGeneration) return;
+      if (kind === "missing") throw new Error(MISSING_PATH);
       setMenu({ anchor, items: projectPathMenuItems({
         line: target.line, absolutePath: resolved.absolutePath,
         rootId: target.rootId, jobId: target.jobId, projectId: target.projectId,

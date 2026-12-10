@@ -9,14 +9,17 @@ import {
 } from "../../api/project-path.ts";
 import { beginSourceNavigation } from "./source-navigation-intent.ts";
 import type { LycaonClient } from "../../api/client.ts";
+import type { NavigationEntryKind } from "../../api/types.ts";
 
 export type SourceNavigationAction = "open" | "reveal";
 export type OpenSourceBufferIntent = "transient" | "permanent";
+/** A navigation entry kind, or unknown until the host listing is asked. */
+export type SourceEntryKind = NavigationEntryKind | "unknown";
 
 export type OpenSourceLocationArgs = {
   projectId: string;
   action?: SourceNavigationAction;
-  entryKind?: "file" | "folder" | "unknown";
+  entryKind?: SourceEntryKind;
   /** Pinned source root. */
   rootId?: string;
   /** Session's active root; bare paths resolve against it when rootId is absent. */
@@ -31,6 +34,10 @@ export type OpenSourceLocationArgs = {
   endLine?: number;
   /** Worker overlay containing the path. */
   jobId?: string;
+  /** Worker workspace key for a worker's own copy of the project. */
+  workspaceKey?: string;
+  /** Expected incarnation token for the worker workspace. */
+  expectedIncarnation?: string;
   /** Verified repository containing the checkout. */
   repoId?: string;
   /** Verified registered checkout containing the path. */
@@ -53,6 +60,8 @@ export type OpenSourceRequest = {
   column?: number;
   endLine?: number;
   jobId?: string;
+  workspaceKey?: string;
+  expectedIncarnation?: string;
   repoId?: string;
   worktreeId?: string;
   selectCheckout?: boolean;
@@ -63,7 +72,7 @@ export type OpenSourceRequest = {
 
 export type RevealSourceRequest = Pick<OpenSourceRequest, "projectId" | "rootId" | "path" | "absolutePath" | "repoId" | "worktreeId" | "selectCheckout"> & {
   action: "reveal";
-  entryKind: "file" | "folder";
+  entryKind: NavigationEntryKind;
 };
 export type SourceNavigationRequest = OpenSourceRequest | RevealSourceRequest;
 export type OpenSourceSink = (req: SourceNavigationRequest) => void;
@@ -76,7 +85,7 @@ export type OpenSourceLocationResult =
   | { status: "opened-in-app" }
   | { status: "superseded" }
   | { status: "rejected"; reason: string }
-  | { status: "noop"; reason: "no_path" | "no_project" | "resolve_failed" };
+  | { status: "noop"; reason: "no_path" | "no_project" | "resolve_failed" | "missing" };
 
 let openSourceSink: OpenSourceSink | null = null;
 let pendingOpen: { request: SourceNavigationRequest; current: () => boolean } | null = null;
@@ -190,6 +199,8 @@ export function resolveSourceRequest(
       ...(args.column != null ? { column: args.column } : {}),
       ...(args.endLine != null ? { endLine: args.endLine } : {}),
       ...(args.jobId?.trim() ? { jobId: args.jobId.trim() } : {}),
+      ...(args.workspaceKey?.trim() ? { workspaceKey: args.workspaceKey.trim() } : {}),
+      ...(args.expectedIncarnation?.trim() ? { expectedIncarnation: args.expectedIncarnation.trim() } : {}),
       ...(args.repoId?.trim() ? { repoId: args.repoId.trim() } : {}),
       ...(args.worktreeId?.trim() ? { worktreeId: args.worktreeId.trim() } : {}),
       ...(args.selectCheckout ? { selectCheckout: true } : {}),
@@ -198,33 +209,29 @@ export function resolveSourceRequest(
   };
 }
 
-/** Absent entries use file navigation to reach retained history. */
+/** What the host listing holds at a project path; absent from the listing is missing. */
+export type HostEntryKind = NavigationEntryKind | "missing";
+
+/** Worker paths have no host listing, so their kind cannot be resolved here. */
+export const WORKER_PATH_KIND_UNRESOLVED = "Painted Wolf Code can't tell whether this worker path is a file or a folder.";
+
+/** Asks the host listing for a project path's entry kind. */
 export async function sourceEntryKind(
-  req: Pick<OpenSourceRequest, "projectId" | "rootId" | "path" | "jobId" | "worktreeId">,
+  req: Pick<OpenSourceRequest, "projectId" | "rootId" | "path" | "worktreeId">,
   client?: OpenSourceOptions["client"],
-): Promise<"file" | "folder"> {
-  if (req.path === ".") return "folder";
-  // The project tree cannot classify an isolated worker path.
-  if (req.jobId) return "file";
+): Promise<HostEntryKind> {
+  const path = req.path.replace(/\/+$/, "");
+  if (path === "." || path === "") return "folder";
   if (!client) throw new Error("The host is unavailable. Try opening this path again after reconnecting.");
-  const slash = req.path.lastIndexOf("/");
-  const dir = slash < 0 ? "." : req.path.slice(0, slash);
-  const name = req.path.slice(slash + 1);
+  const slash = path.lastIndexOf("/");
+  const dir = slash < 0 ? "." : path.slice(0, slash);
+  const name = path.slice(slash + 1);
   const listing = req.worktreeId
     ? await client.browseProjectSource(req.projectId, { rootId: req.rootId, dir }, undefined, req.worktreeId)
     : await client.browseProjectSource(req.projectId, { rootId: req.rootId, dir });
-  return listing.entries.find((entry) => entry.name === name)?.is_dir ? "folder" : "file";
-}
-
-/** Classifies common paths without requiring a host round-trip. */
-export function classifyPathKind(path: string): "file" | "folder" | "unknown" {
-  if (path === "." || path.endsWith("/")) return "folder";
-  const slash = path.lastIndexOf("/");
-  const leaf = slash >= 0 ? path.slice(slash + 1) : path;
-  const dot = leaf.lastIndexOf(".");
-  if (dot > 0 && dot < leaf.length - 1) return "file";
-  if (dot === 0 && leaf.length > 1) return "file";
-  return "unknown";
+  const entry = listing.entries.find((candidate) => candidate.name === name);
+  if (!entry) return "missing";
+  return entry.is_dir ? "folder" : "file";
 }
 
 /** Opens paths resolved inside attached roots or the project's outside namespace. */
@@ -238,36 +245,33 @@ export async function openSourceLocation(
     return { status: "noop", reason: resolved.reason };
   }
   const req = resolved.request;
-  let entryKind = args.entryKind;
-  // Resolution normalizes every root path to ".".
-  if (req.path === ".") entryKind = "folder";
-  if (entryKind === "unknown") {
-    const fast = classifyPathKind(req.path);
-    if (fast !== "unknown") entryKind = fast;
+  // Resolution normalizes every root path to "."; an absent kind addresses a file.
+  let entryKind: SourceEntryKind = req.path === "." ? "folder" : args.entryKind ?? "file";
+  if (req.jobId && (args.action === "reveal" || entryKind === "folder")) {
+    return { status: "rejected", reason: "This location belongs to a worker workspace, outside the project tree." };
   }
-  if (entryKind === "unknown" && !req.jobId) {
-    if (args.action === "reveal") {
-      entryKind = "file";
-    } else {
-      try {
-        entryKind = await sourceEntryKind(req, options?.client);
-        if (!navigation.current()) return { status: "superseded" };
-      } catch (error) {
-        if (!navigation.current()) return { status: "superseded" };
-        return { status: "rejected", reason: error instanceof Error ? error.message : "Could not resolve this source path." };
-      }
+  if (entryKind === "unknown") {
+    if (req.jobId) return { status: "rejected", reason: WORKER_PATH_KIND_UNRESOLVED };
+    let hostKind: HostEntryKind;
+    try {
+      hostKind = await sourceEntryKind(req, options?.client);
+    } catch (error) {
+      if (!navigation.current()) return { status: "superseded" };
+      return { status: "rejected", reason: error instanceof Error ? error.message : "Could not resolve this source path." };
     }
+    if (!navigation.current()) return { status: "superseded" };
+    if (hostKind === "missing") return { status: "noop", reason: "missing" };
+    entryKind = hostKind;
   }
 
   if (args.action === "reveal" || entryKind === "folder") {
-    if (req.jobId) return { status: "rejected", reason: "This location belongs to a worker workspace, outside the project tree." };
     dispatchInApp({
       action: "reveal",
       projectId: req.projectId,
       rootId: req.rootId,
       path: req.path,
       absolutePath: req.absolutePath,
-      entryKind: entryKind === "folder" ? "folder" : "file",
+      entryKind,
       ...(req.repoId ? { repoId: req.repoId } : {}),
       ...(req.worktreeId ? { worktreeId: req.worktreeId } : {}),
       ...(req.selectCheckout ? { selectCheckout: true } : {}),

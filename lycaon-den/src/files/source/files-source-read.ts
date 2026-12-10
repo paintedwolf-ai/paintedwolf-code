@@ -16,25 +16,34 @@ export function explicitSourceEncoding(
   return encoding === "utf-16le" || encoding === "utf-16be" ? encoding : undefined;
 }
 
+function workerWorkspaceUnavailableError(): LycaonApiError {
+  return new LycaonApiError("This worker workspace is not available.", 404, "worker_workspace_not_found");
+}
+
 /** Reuse a human's BOM-less encoding only when the current bytes need it. */
 export async function readFileBufferSource(
   client: LycaonClient,
   projectId: string,
-  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "fileId" | "worktreeId" | "branchId">>,
+  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "fileId" | "worktreeId" | "branchId" | "workspaceKey" | "incarnation">>,
   sessionId?: string,
 ) {
   const decodeAs = explicitSourceEncoding(buffer.encoding);
-  const { path, jobId, rootId } = buffer;
-  const worktreeId = jobId ? undefined : bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
+  const { path, jobId, rootId, workspaceKey, incarnation } = buffer;
+  // A worker buffer without a workspaceKey must never fall back to reading the project.
+  if (jobId && !workspaceKey) {
+    throw workerWorkspaceUnavailableError();
+  }
+  const isWorker = Boolean(workspaceKey);
+  const worktreeId = isWorker ? undefined : bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
   const read = (encoding?: "utf-16le" | "utf-16be") =>
     client.getProjectSource(projectId, path, {
-      workerId: jobId,
+      ...(workspaceKey ? { workspaceKey, ...(incarnation ? { expectedIncarnation: incarnation } : {}) } : {}),
       rootId: rootId || undefined,
-      fileId: outsideFileId(projectId, buffer),
+      fileId: isWorker ? undefined : outsideFileId(projectId, buffer),
       sessionId,
       ...(worktreeId ? { worktreeId } : {}),
       decodeAs: encoding,
-      includeDeleted: Boolean(rootId),
+      includeDeleted: isWorker ? false : Boolean(rootId),
     });
   try {
     const source = await read();
@@ -99,7 +108,7 @@ function isSourceOnly(error: unknown): boolean {
 
 /** One round trip opens an editable file's host document, requesting only missing state. */
 export async function openFileBufferSource(client: LycaonClient, projectId: string,
-  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "documentId" | "fileId" | "writable" | "worktreeId" | "branchId" | "workspaceId">>, sessionId?: string, priority: ResidencyPriority = "foreground", current = () => true): Promise<OpenedFileBufferSource> {
+  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "documentId" | "fileId" | "writable" | "worktreeId" | "branchId" | "workspaceId" | "workspaceKey" | "incarnation">>, sessionId?: string, priority: ResidencyPriority = "foreground", current = () => true): Promise<OpenedFileBufferSource> {
   const reservation = await documentResidency.acquire(documentResourceKey(projectId, buffer), documentOpeningReservation(), priority, current);
   if (!reservation) throw new DOMException("File opening was superseded.", "AbortError");
   try {
@@ -111,8 +120,8 @@ export async function openFileBufferSource(client: LycaonClient, projectId: stri
 }
 
 async function readOpenedFileBuffer(client: LycaonClient, projectId: string,
-  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "documentId" | "fileId" | "writable" | "worktreeId" | "branchId" | "workspaceId">>, reservation: DocumentReservation, sessionId?: string): Promise<OpenedFileBufferSource> {
-  if (buffer.jobId || !buffer.rootId) return { source: await readFileBufferSource(client, projectId, buffer, sessionId) };
+  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "documentId" | "fileId" | "writable" | "worktreeId" | "branchId" | "workspaceId" | "workspaceKey" | "incarnation">>, reservation: DocumentReservation, sessionId?: string): Promise<OpenedFileBufferSource> {
+  if (buffer.workspaceKey || buffer.jobId || !buffer.rootId) return { source: await readFileBufferSource(client, projectId, buffer, sessionId) };
   await prepareClientIdentity();
   const retained = await retainedOpening(projectId, { rootId: buffer.rootId, path: buffer.path, documentId: buffer.documentId, branchId: buffer.branchId, workspaceId: buffer.workspaceId }, reservation);
   const fileId = outsideFileId(projectId, buffer);

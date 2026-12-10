@@ -6,7 +6,10 @@ paths:
       x-read-starts-work: file_briefing
       summary: Get the AI briefing for one exact source presentation
       description: >-
-        current accepts worker_id; document requires document_id and
+        current accepts workspace_key and expected_incarnation, with the
+        session_id query parameter, to brief a worker's own copy, resolved
+        like a worker source read with no fallback to the project's copy;
+        document requires document_id and
         document_revision; version requires version_id. Fields for other
         presentation kinds are rejected.
       parameters:
@@ -23,9 +26,9 @@ paths:
         in: query
         required: true
         schema: {type: string, enum: [current, document, version]}
-      - name: worker_id
-        in: query
-        schema: {type: string, format: uuid}
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerWorkspaceKeyQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerExpectedIncarnationQuery
       - name: document_id
         in: query
         schema: {type: string, format: uuid}
@@ -41,6 +44,9 @@ paths:
           content:
             application/json:
               schema: {$ref: ../../components/schemas/project/file-briefings.yaml#/components/schemas/FileBriefingResponse}
+        '410':
+          description: The worker workspace was cleared or is no longer available.
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '503':
           description: File briefings are stopping with the engine (file_briefing_unavailable)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
@@ -66,6 +72,7 @@ paths:
       summary: Request an AI briefing for one exact source presentation
       parameters:
       - {$ref: ../../components/parameters.yaml#/components/parameters/ProjectId}
+      - $ref: ../../components/parameters.yaml#/components/parameters/SourceSessionIdQuery
       requestBody:
         required: true
         content:
@@ -82,6 +89,9 @@ paths:
           content:
             application/json:
               schema: {$ref: ../../components/schemas/project/file-briefings.yaml#/components/schemas/FileBriefingResponse}
+        '410':
+          description: The worker workspace was cleared or is no longer available.
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '503':
           description: File briefings are stopping with the engine (file_briefing_unavailable)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}

@@ -2642,6 +2642,8 @@ type CopyProjectSourceRequest struct {
 	OperationID string `json:"operation_id"`
 	// Attached root both paths must stay under; omitted uses the primary root
 	RootID string `json:"root_id,omitempty"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Existing root-relative path to copy
 	From string `json:"from"`
 	// Destination root-relative path in the same root; must not already exist
@@ -2839,6 +2841,8 @@ type CreateProjectSourceEntryRequest struct {
 	Kind string `json:"kind"`
 	// Attached root the new entry lands on; omitted uses the primary root
 	RootID string `json:"root_id,omitempty"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 }
 
 // CreateProviderRequest
@@ -3665,13 +3669,16 @@ type FileBriefingPreview struct {
 
 // FileBriefingRequest Exact file revision to brief; presentation fields are mutually exclusive.
 type FileBriefingRequest struct {
-	RootID           string `json:"root_id"`
-	Path             string `json:"path"`
-	Presentation     string `json:"presentation"`
-	Trigger          string `json:"trigger"`
-	WorkerID         string `json:"worker_id,omitempty"`
-	DocumentID       string `json:"document_id,omitempty"`
-	DocumentRevision int    `json:"document_revision,omitempty"`
+	RootID       string `json:"root_id"`
+	Path         string `json:"path"`
+	Presentation string `json:"presentation"`
+	Trigger      string `json:"trigger"`
+	// A worker's own copy of the project, for the current presentation.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Expected incarnation token for workspace_key.
+	ExpectedIncarnation string `json:"expected_incarnation,omitempty"`
+	DocumentID          string `json:"document_id,omitempty"`
+	DocumentRevision    int    `json:"document_revision,omitempty"`
 	// Required for version; the host validates the project, root, and path association.
 	VersionID string `json:"version_id,omitempty"`
 }
@@ -4852,6 +4859,8 @@ type MakeProjectSourceEditableRequest struct {
 	Path string `json:"path"`
 	// Attached root that contains the file.
 	RootID string `json:"root_id"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// SHA-256 from the matching source read; stale bytes are refused with 409 source_write_conflict.
 	BaseSHA256 string `json:"base_sha256"`
 }
@@ -5209,20 +5218,27 @@ type NavigationReference struct {
 	RootID    string `json:"root_id,omitempty"`
 	Path      string `json:"path"`
 	// Host-recorded logical identity for a file outside the project folders.
-	FileID    string              `json:"file_id,omitempty"`
-	EntryKind NavigationEntryKind `json:"entry_kind,omitempty"`
-	Status    NavigationStatus    `json:"status"`
+	FileID            string                      `json:"file_id,omitempty"`
+	EntryKind         NavigationEntryKind         `json:"entry_kind,omitempty"`
+	Status            NavigationStatus            `json:"status"`
+	UnavailableReason NavigationUnavailableReason `json:"unavailable_reason,omitempty"`
 	// True only for an authored Markdown destination, rather than an inferred prose path.
 	Explicit bool `json:"explicit"`
 	// The current address is absent and has retained deletion history. Availability is rechecked when opening.
-	Deleted    bool               `json:"deleted,omitempty"`
-	RepoID     string             `json:"repo_id,omitempty"`
-	WorktreeID string             `json:"worktree_id,omitempty"`
-	Revision   string             `json:"revision,omitempty"`
-	WorkerID   string             `json:"worker_id,omitempty"`
-	Line       int                `json:"line,omitempty"`
-	EndLine    int                `json:"end_line,omitempty"`
-	Candidates []NavigationTarget `json:"candidates,omitempty"`
+	Deleted    bool   `json:"deleted,omitempty"`
+	RepoID     string `json:"repo_id,omitempty"`
+	WorktreeID string `json:"worktree_id,omitempty"`
+	Revision   string `json:"revision,omitempty"`
+	WorkerID   string `json:"worker_id,omitempty"`
+	// Worker workspace key when this target belongs to a worker's own copy of the project.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Opaque incarnation token of the worker workspace at resolution time.
+	Incarnation string `json:"incarnation,omitempty"`
+	// Subject checkpoint identifier when a reviewer link resolves to a checkpoint.
+	CheckpointID string             `json:"checkpoint_id,omitempty"`
+	Line         int                `json:"line,omitempty"`
+	EndLine      int                `json:"end_line,omitempty"`
+	Candidates   []NavigationTarget `json:"candidates,omitempty"`
 }
 
 // NavigationTarget
@@ -5234,6 +5250,12 @@ type NavigationTarget struct {
 	FileID    string              `json:"file_id,omitempty"`
 	EntryKind NavigationEntryKind `json:"entry_kind"`
 	WorkerID  string              `json:"worker_id,omitempty"`
+	// Worker workspace key when this target belongs to a worker's own copy of the project.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Opaque incarnation token of the worker workspace at resolution time.
+	Incarnation string `json:"incarnation,omitempty"`
+	// Subject checkpoint identifier when a reviewer link resolves to a checkpoint.
+	CheckpointID string `json:"checkpoint_id,omitempty"`
 	// Verified repository identifier when the target belongs to an attached Git repository.
 	RepoID string `json:"repo_id,omitempty"`
 	// Verified registered checkout identifier when the target belongs to a Git checkout.
@@ -5280,6 +5302,8 @@ type OpenEditorDocumentRequest struct {
 	Path string `json:"path,omitempty"`
 	// Attached root that contains the file.
 	RootID string `json:"root_id,omitempty"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Stable id for the client view opening the document.
 	ClientID string `json:"client_id"`
 	// Explicit decoding for BOM-less UTF-16 text.
@@ -5878,6 +5902,10 @@ type ProjectSourceReadResponse struct {
 	// Physical project or worker workspace that served this read.
 	WorkspaceID   string              `json:"workspace_id"`
 	WorkspaceKind SourceWorkspaceKind `json:"workspace_kind"`
+	// Worker workspace key when this read was served from a worker's own copy of the project.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Opaque incarnation token of the worker workspace at read time.
+	Incarnation string `json:"incarnation,omitempty"`
 	// Normalized repo-relative path (slash-separated)
 	Path string `json:"path"`
 	// Supported host grammar for this path, matching the editor_language contribution fact. Omitted when no supported grammar applies.
@@ -6314,6 +6342,8 @@ type RenameProjectSourceRequest struct {
 	OperationID string `json:"operation_id"`
 	// Attached root both paths must stay under; omitted uses the primary root
 	RootID string `json:"root_id,omitempty"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Existing root-relative path to rename or move
 	From string `json:"from"`
 	// Destination root-relative path in the same root; must not already exist
@@ -6447,6 +6477,19 @@ type ResolveWorkflowDecisionRequest struct {
 	Choices          []string                    `json:"choices,omitempty"`
 	Comment          string                      `json:"comment,omitempty"`
 	Secrets          []PromptSecretReferencePart `json:"secrets,omitempty"`
+}
+
+// RestoreWorkerWorkspaceResponse Outcome of an explicit person-initiated worker workspace restore.
+type RestoreWorkerWorkspaceResponse struct {
+	Descriptor WorkerWorkspaceDescriptor `json:"descriptor"`
+	// True when an evicted tree was rebuilt; false when the tree was already present.
+	Restored bool `json:"restored"`
+	// Current opaque incarnation token for the workspace.
+	Incarnation string `json:"incarnation"`
+	// Opaque baseline paths with no stand-in on disk that could not be restored.
+	UnavailableFiles []string `json:"unavailable_files"`
+	// Opaque baseline paths where the project's current copy stood in.
+	SubstitutedFiles []string `json:"substituted_files"`
 }
 
 // RetainedComparisonSource
@@ -10501,6 +10544,26 @@ type WorkerSummaryMeta struct {
 	DecisionRequest *WorkerDecisionRequest `json:"decision_request,omitempty"`
 	// Structured worker completion block.
 	Envelope string `json:"envelope"`
+}
+
+// WorkerWorkspaceDescriptor Summary of one worker's own copy of the project in a session family.
+type WorkerWorkspaceDescriptor struct {
+	WorkspaceKey   string                `json:"workspace_key"`
+	WorkerRecordID string                `json:"worker_record_id,omitempty"`
+	BindingJobID   string                `json:"binding_job_id"`
+	WorkerName     string                `json:"worker_name,omitempty"`
+	AgentType      string                `json:"agent_type,omitempty"`
+	Brief          string                `json:"brief,omitempty"`
+	State          WorkerWorkspaceState  `json:"state"`
+	Incarnation    string                `json:"incarnation,omitempty"`
+	Roots          []WorkerWorkspaceRoot `json:"roots"`
+}
+
+// WorkerWorkspaceRoot
+type WorkerWorkspaceRoot struct {
+	CapturedRootID string `json:"captured_root_id"`
+	Label          string `json:"label"`
+	IsPrimary      bool   `json:"is_primary"`
 }
 
 // WorkflowBoundaryMeta
