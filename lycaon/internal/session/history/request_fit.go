@@ -431,7 +431,7 @@ func (m *Service) fitWithOmissionNotice(ctx context.Context, recall bool, cfg co
 		if err != nil {
 			return nil, err
 		}
-		reference := compaction.ContextMessage{ID: notice.ID, Role: string(notice.Role),
+		reference := compaction.ContextMessageFromAPI(*notice)
 			ContextMessageProvenance: compaction.ContextMessageProvenance{
 				Origin: notice.Origin, Authority: notice.Authority, TrustTier: notice.TrustTier,
 			},
