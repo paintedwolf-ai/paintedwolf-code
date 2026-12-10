@@ -142,8 +142,7 @@ func (s *Workspace) handleBrowseWorkerSource(w http.ResponseWriter, r *http.Requ
 // writeWorkerSourceError answers a worker workspace fault, or a source read
 // error raised while narrowing the workspace.
 func (s *Workspace) writeWorkerSourceError(w http.ResponseWriter, r *http.Request, err error) {
-	if failure, ok := workersource.FailureFor(err); ok {
-		s.responses.FailDetails(w, failure.Code, failure.Details, failure.Message)
+	if workersource.WriteFailure(w, s.responses, err) {
 		return
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
