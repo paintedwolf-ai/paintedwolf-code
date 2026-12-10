@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/secretharvest"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -182,6 +183,9 @@ type CaseProducer struct {
 	stock    *Harness
 	disabled func(units []string) (*Harness, error)
 	without  map[string]*Harness
+
+	// sshCauses is every declared SSH failure cause other than none.
+	sshCauses []confine.SSHFailureCause
 }
 
 // SetDisabledCatalog supplies harnesses over the catalog with policy units
@@ -217,6 +221,11 @@ func NewCaseProducer(h *Harness, cells []AuthCell, partition func(*oar.GuardCont
 		}
 	}
 	p.cells[RecipientUnscoped] = p.cells[RecipientWorker]
+	sshCauses, err := enumvalues.Of[confine.SSHFailureCause]()
+	if err != nil {
+		return nil, err
+	}
+	p.sshCauses = slices.DeleteFunc(sshCauses, func(c confine.SSHFailureCause) bool { return c == confine.SSHFailureNone })
 	for _, r := range h.Rules.All() {
 		if r != nil {
 			p.rules[r.Qualified()] = r
@@ -380,7 +389,7 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 			}
 		}
 	case entryAfterTool:
-		knobs = append(knobs, confineKnobs(sources)...)
+		knobs = append(knobs, confineKnobs(sources, p.sshCauses)...)
 		knobs = append(knobs,
 			casegen.Knob{Name: "count", Facts: []string{"paintedwolf.repeat_count", casegen.AnyFact}, Values: []any{1, 4, 9}},
 			casegen.Knob{
@@ -565,7 +574,7 @@ func (p *CaseProducer) field(fact string) *factField {
 	return out
 }
 
-func confineKnobs(sources []string) []casegen.Knob {
+func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []casegen.Knob {
 	signals := []any{[]string{}}
 	lits := literals("paintedwolf.confine_signals", sources...)
 	for mask := 1; mask < 1<<len(lits) && len(lits) <= 4; mask++ {
@@ -597,7 +606,7 @@ func confineKnobs(sources []string) []casegen.Knob {
 		})
 	}
 	if reads(sources, "paintedwolf.ssh_failure_cause", "paintedwolf.ssh_failure_outside_sandbox") {
-		causes := causeDomain(confine.SSHFailureNone, confine.SSHFailureCauses(), literals("paintedwolf.ssh_failure_cause", sources...),
+		causes := causeDomain(confine.SSHFailureNone, sshCauses, literals("paintedwolf.ssh_failure_cause", sources...),
 			reads(sources, "paintedwolf.ssh_failure_outside_sandbox"), confine.SSHFailureCause.OutsideSandbox)
 		if slices.Contains(causes, any(confine.SSHFailureIdentitiesRequested)) && !slices.Contains(causes, any(confine.SSHFailureAgentRequired)) {
 			causes = append(causes, confine.SSHFailureAgentRequired)

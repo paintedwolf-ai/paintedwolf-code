@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 )
 
 // Each refused capability family counts once, however many of its refusals
@@ -43,7 +45,9 @@ func TestOutsideSandboxFactsFollowCauseProperty(t *testing.T) {
 			t.Errorf("git_transport_outside_sandbox for %q = %v", cause, got)
 		}
 	}
-	for _, cause := range append(confine.SSHFailureCauses(), confine.SSHFailureNone) {
+	sshCauses, err := enumvalues.Of[confine.SSHFailureCause]()
+	testutil.FailErr(t, "enumerate SSH failure causes", err)
+	for _, cause := range sshCauses {
 		gc := NewGuardContext()
 		gc.Execution.SSHFailureCause = string(cause)
 		if got := activation(gc)["paintedwolf.ssh_failure_outside_sandbox"]; got != cause.OutsideSandbox() {

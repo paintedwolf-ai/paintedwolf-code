@@ -280,14 +280,6 @@ const (
 	SSHFailurePublicKeyRejected   SSHFailureCause = "publickey_rejected"
 )
 
-var sshFailureCauses = []SSHFailureCause{
-	SSHFailureHostKeyUnreadable, SSHFailureHostKeyChanged, SSHFailureHostKeyUnverified, SSHFailureAgentRequired,
-	SSHFailureIdentitiesRequested, SSHFailureRemoteOperation, SSHFailureAgentUnavailable, SSHFailurePublicKeyRejected,
-}
-
-// SSHFailureCauses lists every recorded SSH failure cause.
-func SSHFailureCauses() []SSHFailureCause { return slices.Clone(sshFailureCauses) }
-
 // OutsideSandbox reports whether the cause is an SSH trust or authentication
 // failure that no sandbox capability changes.
 func (c SSHFailureCause) OutsideSandbox() bool {
