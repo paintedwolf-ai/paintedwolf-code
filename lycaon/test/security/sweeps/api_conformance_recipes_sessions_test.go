@@ -26,7 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerworkspace"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -698,7 +698,7 @@ func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ 
 		if err := workertest.Bind(ctx, s.host.DB, job, branch.Root); err != nil {
 			return bound{}, err
 		}
-		return bound{chat: chat, key: workerworkspace.Key(proj.ID, "", job)}, nil
+		return bound{chat: chat, key: workeridentity.WorkspaceKey(proj.ID, "", job)}, nil
 	})
 	if err != nil {
 		return successInputs{}, err
