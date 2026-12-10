@@ -12,6 +12,7 @@ func main() {
 	_ = store.Tenant(ctx)
 	store.Save()
 	_ = store.Load()
+	_ = store.Ledger()
 	store.Platform()
 	repo := store.NewLiveRepo()
 	repo.Put()
