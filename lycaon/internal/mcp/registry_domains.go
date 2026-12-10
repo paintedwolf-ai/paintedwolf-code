@@ -184,7 +184,7 @@ func (tx *credentialOverlayTx) commit(ctx context.Context) error {
 	finalized := committed
 	finalized.PendingCommit = nil
 	if err := tx.store.PutVerified(ctx, tx.providerID, finalized); err != nil {
-		slog.Warn("mcp credential commit finalization deferred to startup",
+		slog.WarnContext(ctx, "mcp credential commit finalization deferred to startup",
 			"op", tx.op, "provider_id", tx.providerID, "error", err)
 	}
 	return tx.fireCrash("after_finalize")

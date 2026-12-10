@@ -51,7 +51,7 @@ func (op RemoveOp) prepare(_ context.Context, _ *Owner, _ Scope) (*prepared, err
 	return &prepared{plan: plan}, nil
 }
 
-func (op RemoveMetaOp) prepare(_ context.Context, _ *Owner, _ Scope) (*prepared, error) {
+func (op RemoveMetaOp) prepare(context.Context, *Owner, Scope) (*prepared, error) {
 	return &prepared{cacheOnly: func(ctx context.Context) error { return extpacks.RemoveMetaPack(ctx, op.MetaPackID) }}, nil
 }
 
