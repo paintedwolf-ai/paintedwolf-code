@@ -226,6 +226,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeApprovalUnavailable,
 		"field github.com/lycaon/lycaon/internal/session.sandboxAskRequest.BuildCard",
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/session.awaitSandboxAsk", Target: rejectCarrier, Branch: "if HasPreparedApprovalAnswers"},
 	)
 
 	// 4. session/control_plane_review.go:122 — approved without permit.

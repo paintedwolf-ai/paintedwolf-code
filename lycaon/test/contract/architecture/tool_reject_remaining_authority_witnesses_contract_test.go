@@ -46,12 +46,13 @@ func (s stubSocketRuntime) ConsumePermit(hitl.EffectPermitIdentity, string, conf
 func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
 	var out []rejectinventory.Witness
-	add := func(state, tool, decision, wantCode string, rej *toolrejection.ToolReject) {
+	add := func(state, tool, decision, wantCode string, rej *toolrejection.ToolReject, sources ...rejectinventory.Source) {
 		t.Helper()
 		if rej == nil || rej.Code != wantCode {
 			t.Fatalf("%s: got %+v, want *ToolReject(%s)", state, rej, wantCode)
 		}
 		out = append(out, rejectinventory.Witness{
+			Sources: sources,
 			Tool:      tool,
 			Recipient: "coordinator",
 			State:     state,
@@ -112,21 +113,24 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	_, rej := tools.FinalizeSocketGrantsForSpawn(sockCtx, sockNilCtx)
 	add("socket_spawn_missing_runtime", "command",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationSocket.SocketCapabilityRuntime",
-		isolation.CodeSocketPermitRequired, rej)
+		isolation.CodeSocketPermitRequired, rej,
+		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(tools.FinalizeSocketGrantsForSpawn), Target: rejectCarrier, Branch: "if =="})
 
 	sockErrCtx := sockNilCtx
 	sockErrCtx.Socket.SocketCapabilityRuntime = stubSocketRuntime{err: errors.New("socket permit error")}
 	_, rej = tools.FinalizeSocketGrantsForSpawn(sockCtx, sockErrCtx)
 	add("socket_spawn_consume_error", "command",
 		"(github.com/lycaon/lycaon/internal/tools.SocketCapabilityRuntime).ConsumePermit",
-		isolation.CodeSocketPermitRequired, rej)
+		isolation.CodeSocketPermitRequired, rej,
+		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(tools.FinalizeSocketGrantsForSpawn), Target: rejectCarrier, Branch: "if !="})
 
 	sockFalseCtx := sockNilCtx
 	sockFalseCtx.Socket.SocketCapabilityRuntime = stubSocketRuntime{allow: false}
 	_, rej = tools.FinalizeSocketGrantsForSpawn(sockCtx, sockFalseCtx)
 	add("socket_spawn_consume_false", "command",
 		"(github.com/lycaon/lycaon/internal/tools.SocketCapabilityRuntime).ConsumePermit",
-		isolation.CodeSocketPermitRequired, rej)
+		isolation.CodeSocketPermitRequired, rej,
+		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(tools.FinalizeSocketGrantsForSpawn), Target: rejectCarrier, Branch: "if !ok"})
 
 	// ClaimDeclaredSocket line 83: no reviewed socket authority for this call.
 	_, rej = tools.ClaimDeclaredSocket(sockCtx, tools.ToolContext{}, sockPath)
@@ -151,7 +155,8 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	_, rej = tools.ConfineRequestForSpawn(t.Context(), execNilCtx, nil)
 	add("exec_capability_missing_permit", "command",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationExecution.executionPermit",
-		isolation.CodeExecutionAuthorizationChanged, rej)
+		isolation.CodeExecutionAuthorizationChanged, rej,
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/tools.finalizeExecutionCapability", Target: rejectCarrier, Branch: "if =="})
 
 	execMismatchCtx := execNilCtx
 	execMismatchCtx.Identity.SessionID = "sess-1"
@@ -183,7 +188,8 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 	add("wait_port_ready_loopback_denied", "wait",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
-		isolation.CodeTryLoopbackConnect, portWaitRej)
+		isolation.CodeTryLoopbackConnect, portWaitRej,
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/coordinator/loopwake.validateConditionAuthority", Target: rejectCarrier, Branch: "case \"port_ready\""})
 
 	_, httpWaitErr := waitReg.Run(t.Context(), "wait", map[string]any{
 		"conditions": []any{map[string]any{"kind": "http_ready", "url": "http://127.0.0.1:8080/health"}},
@@ -194,7 +200,8 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 	add("wait_http_ready_loopback_denied", "wait",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
-		isolation.CodeTryLoopbackConnect, httpWaitRej)
+		isolation.CodeTryLoopbackConnect, httpWaitRej,
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/coordinator/loopwake.validateConditionAuthority", Target: rejectCarrier, Branch: "case \"http_ready\""})
 
 	// 6. internal/toolrejection/tool_reject.go:82 (RefuseLoopbackPort).
 	add("toolrejection_refuse_loopback_port", "fetch_url",

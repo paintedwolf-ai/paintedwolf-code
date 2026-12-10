@@ -67,6 +67,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		hitl.CodeApprovalRuleDenied,
 		"field github.com/lycaon/lycaon/internal/toolfeedback.BlockPlane.Renderer",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolfeedback.BlockPlane)(nil), "Evaluate"), Target: rejectinventory.DecisionIdentity(toolrejection.FormatDecisionReject), Branch: "if !="},
 	)
 
 	postTurnRule := &oar.Rule{

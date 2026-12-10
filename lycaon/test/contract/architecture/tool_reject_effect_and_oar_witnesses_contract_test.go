@@ -141,6 +141,7 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeApprovalUnavailable,
 		"field github.com/lycaon/lycaon/internal/toolexecution.Capabilities.localListenGate",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightLocalListenCapability"), Target: rejectCarrier, Branch: "if =="},
 	)
 
 	// 4. internal/toolexecution/local_listen_capability.go:75 — localListenGate denied.
@@ -187,6 +188,7 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeApprovalUnavailable,
 		"field github.com/lycaon/lycaon/internal/toolexecution.Capabilities.loopbackConnectGate",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "reviewLoopbackPorts"), Target: rejectCarrier, Branch: "if =="},
 	)
 
 	// 7. internal/toolexecution/loopback_connect_capability.go:102 — loopbackConnectGate denied.

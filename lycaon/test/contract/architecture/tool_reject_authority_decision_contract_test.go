@@ -45,6 +45,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	}
 	out = append(out, rejectinventory.Witness{
 		Tool: "command", Recipient: "coordinator", State: "control_plane_read_path",
+		Sources: []rejectinventory.Source{{Function: rejectinventory.DecisionIdentity(tools.ValidateCapabilityPathAuthority), Target: rejectCarrier}},
 		Decision: rejectinventory.DecisionIdentity(confine.ControlPlanePathDenied),
 		Code:     readRej.Code,
 	})
@@ -106,7 +107,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	rewriteCmd := rewriteOp.Facts().Commands[0].Name
 	rewriteMode := rewriteOp.Facts().Commands[0].Effects[0].Mode
 
-	recordReject := func(state, wantCode, decision string, err error) {
+	recordReject := func(state, wantCode, decision string, err error, sources ...rejectinventory.Source) {
 		t.Helper()
 		var rej *toolrejection.ToolReject
 		if !errors.As(err, &rej) || rej == nil || rej.Code != wantCode {
@@ -114,7 +115,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 		}
 		out = append(out, rejectinventory.Witness{
 			Tool: "command", Recipient: "worker:explore_readonly", State: state,
-			Decision: decision, Code: rej.Code,
+			Decision: decision, Code: rej.Code, Sources: sources,
 		})
 	}
 
@@ -143,6 +144,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 		"COMMAND_EFFECT_NOT_ALLOWED",
 		rejectinventory.MethodIdentity(commandprogram.OfferedOperations{}, "Validate"),
 		readOnlyImplSurface.ValidateBound(writeOp, inv, writeCmd, writeMode, nil),
+		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).ValidateBound", Target: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).boundEffectReject"},
 	)
 	// ValidateOperation: mutating effect on read-only narrowed surface -> COMMAND_EFFECT_NOT_ALLOWED.
 	writeBound, err := toolcontract.BindOperation(writeOp, inv, writeCmd, writeMode, nil)
@@ -152,6 +154,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 		"COMMAND_EFFECT_NOT_ALLOWED",
 		rejectinventory.MethodIdentity(toolcontract.CommandEffects(0), "Allows"),
 		readOnlyImplSurface.ValidateOperation(writeBound),
+		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).ValidateOperation", Target: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).boundEffectReject"},
 	)
 	// ValidateBound & ValidateOperation: denied operation (code_rewrite on
 	// explore_readonly) -> COMMAND_OPERATION_NOT_ALLOWED.
@@ -160,6 +163,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 		"COMMAND_OPERATION_NOT_ALLOWED",
 		rejectinventory.MethodIdentity(toolcontract.OperationDefinition{}, "ReadOnlyFacts"),
 		surface.ValidateBound(rewriteOp, inv, rewriteCmd, rewriteMode, nil),
+		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).ValidateBound", Target: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).profileReject"},
 	)
 	rewriteBound, err := toolcontract.BindOperation(rewriteOp, inv, rewriteCmd, rewriteMode, nil)
 	contractcheck.FailErr(t, "bind code_rewrite operation", err)
@@ -168,6 +172,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 		"COMMAND_OPERATION_NOT_ALLOWED",
 		rejectinventory.MethodIdentity(toolcontract.OperationDefinition{}, "ReadOnlyFacts"),
 		surface.ValidateOperation(rewriteBound),
+		rejectinventory.Source{Function: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).ValidateOperation", Target: "(github.com/lycaon/lycaon/internal/toolexecution.ProgramSurface).boundEffectReject"},
 	)
 
 	t.Run("reviewed credential file", func(t *testing.T) {

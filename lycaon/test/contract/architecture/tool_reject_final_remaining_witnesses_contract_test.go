@@ -237,6 +237,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeSocketPathDenied,
 		"github.com/lycaon/lycaon/internal/hitl.CheckpointAuthorizes",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "awaitSocketCapabilities"), Target: executionPackage + ".isolationCheckpointReject"},
 	)
 
 	// 5. executor_tool_approval.go:104 — stale prepared approval answers.
@@ -256,6 +257,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeApprovalUnavailable,
 		"github.com/lycaon/lycaon/internal/hitl.HasPreparedApprovalAnswers",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Approvals)(nil), "raiseAndWaitToolApproval"), Target: rejectCarrier},
 	)
 
 	// 6. invocation_capability_review.go:107,109 — combined capability review rejected.

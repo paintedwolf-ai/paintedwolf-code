@@ -124,6 +124,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeCapabilityRequestInvalid,
 		"field github.com/lycaon/lycaon/internal/toolexecution.Network.hostResourceSource",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Network)(nil), "expandHostResourceConnections"), Target: rejectCarrier, Branch: "if =="},
 	)
 
 	// 2. internal/toolexecution/host_resources.go:67 — unmet host resources.
@@ -145,6 +146,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeCapabilityRequestInvalid,
 		"field github.com/lycaon/lycaon/internal/toolexecution.Network.hostResourceSource",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Network)(nil), "expandHostResourceConnections"), Target: rejectCarrier, Branch: "if >"},
 	)
 
 	heldTC := baseTC
@@ -160,7 +162,8 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"command": "echo", "capability_request": map[string]any{"host_resources": []any{"fixture"}},
 	}, heldTC)
 	recordReject("held terminal denies one-action host resource", err, isolation.CodeDirectIPRequestInvalid,
-		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.DirectIP")
+		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.DirectIP",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightSocketCapability"), Target: rejectCarrier})
 
 	// 3. internal/toolexecution/host_resources.go:123 — unsupported non-unix transport.
 	execBadTransport := newBatch6Executor(t, nil)
@@ -280,7 +283,8 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	unanswered := hitl.WithPreparedApprovalAnswer(ctx, []*hitl.PreparedApproval{prepared}, nil)
 	_, err = execHostExpired.Invoke(unanswered, "command", hostArgs, baseTC)
 	recordReject("missing prepared decision", err, isolation.CodeApprovalUnavailable,
-		"param github.com/lycaon/lycaon/internal/toolexecution.isolationCheckpointReject.final")
+		"param github.com/lycaon/lycaon/internal/toolexecution.isolationCheckpointReject.final",
+		rejectinventory.Source{Function: executionPackage + ".isolationCheckpointReject", Target: rejectCarrier, Branch: "if =="})
 
 	// 9. internal/toolexecution/process_review.go:33 — ProcessReview with no approval gate.
 	execProcNoGate := newBatch6Executor(t, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
@@ -292,6 +296,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeApprovalUnavailable,
 		"(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).evaluatePreSpawn",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "processReviewer"), Target: rejectCarrier},
 	)
 
 	// 10. internal/toolexecution/file_change_review_gate.go:97 — FileChangeReview denied by approval gate.
@@ -315,6 +320,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		hitl.CodeApprovalRuleDenied,
 		"(github.com/lycaon/lycaon/internal/hitl.ApprovalGate).Evaluate",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "fileChangeReviewer"), Target: rejectCarrier},
 	)
 
 	return witnesses

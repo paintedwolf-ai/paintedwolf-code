@@ -63,6 +63,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeTryLoopbackConnect,
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/watch.validateLoopbackAuthority", Target: rejectCarrier, Branch: "case \"port_ready\""},
 	)
 
 	_, err = watchReg.Run(ctx, "watch", map[string]any{
@@ -73,6 +74,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeTryLoopbackConnect,
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/watch.validateLoopbackAuthority", Target: rejectCarrier, Branch: "case \"http_ready\""},
 	)
 
 	// 2. internal/httpaction/tool.go (1 site: socks_proxy + direct_ip conflict).
@@ -91,6 +93,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeSocksProxyInvalid,
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.SocksProxyEnv",
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/httpaction.loopbackPolicy", Target: rejectCarrier},
 	)
 
 	// 3. internal/tools/native/page/loopback_authority.go (1 site: page capture loopback authority).
@@ -147,6 +150,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		hitl.CodeApprovalRuleDenied,
 		"field github.com/lycaon/lycaon/internal/hitl.ApprovalResult.Denied",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "reviewOutsideRead"), Target: rejectCarrier},
 	)
 
 	// 4c. read_path_capability.go:117 — readPathPreflight == nil -> SANDBOX_APPROVAL_UNAVAILABLE.

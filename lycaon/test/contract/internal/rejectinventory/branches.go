@@ -12,6 +12,7 @@ import (
 func enclosingBranches(d funcDecl, node ast.Node) []string {
 	path, _ := astutil.PathEnclosingInterval(d.file, node.Pos(), node.End())
 	var branches []string
+	seenIf := false
 	for i := 1; i < len(path); i++ {
 		switch parent := path[i].(type) {
 		case *ast.FuncDecl, *ast.FuncLit:
@@ -20,6 +21,10 @@ func enclosingBranches(d funcDecl, node ast.Node) []string {
 			}
 			return branches
 		case *ast.IfStmt:
+			if seenIf {
+				continue
+			}
+			seenIf = true
 			prefix := "if "
 			if path[i-1] == parent.Else {
 				prefix = "else "
@@ -30,6 +35,9 @@ func enclosingBranches(d funcDecl, node ast.Node) []string {
 				branches = append(branches, prefix+expr.Op.String())
 			case *ast.UnaryExpr:
 				branches = append(branches, prefix+expr.Op.String())
+				if _, simple := expr.X.(*ast.Ident); simple {
+					branches = append(branches, prefix+types.ExprString(expr))
+				}
 			}
 			ast.Inspect(condition, func(n ast.Node) bool {
 				if id, ok := n.(*ast.Ident); ok && d.pkg.TypesInfo.ObjectOf(id) != nil {
