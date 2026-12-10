@@ -3,7 +3,7 @@ import { detectIndent, type IndentInfo } from "../../components/source/editor/in
 import { editorConfigPropsFromHost } from "../../components/source/editor/editorconfig.ts";
 import { editorConfigSettings, type FormatSources } from "../../components/source/editor/format-settings.ts";
 import { defaultEol, normalizeEolForEditor, type EolKind } from "../../components/source/editor/eol.ts";
-import { bufferKindFromSourceRead } from "./project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, bufferKindFromSourceRead } from "./project-files-buffer-kind.ts";
 import { fileBufferKey, type FileBufferKey } from "../components/project-files-model.ts";
 import type { FileDocumentOpening } from "./file-document-opening.ts";
 import { flushFilesDraftSyncFor, cancelFilesDraftSyncFor } from "./files-draft-sync.ts";
@@ -21,6 +21,7 @@ import {
   projectFilesState,
   setFilesStore,
   settleBufferPresentation,
+  type WorkerFault,
 } from "./files-buffer-state.ts";
 
 export { type LoadedDocumentText, markFilesDocumentUnavailable };
@@ -75,7 +76,7 @@ export function markFilesBufferLoading(projectId: string, key: FileBufferKey): v
 export function applyFilesBufferWorkerFault(
   projectId: string,
   key: FileBufferKey,
-  fault: "replaced" | "cleared" | "gone" | "volume_unavailable",
+  fault: WorkerFault,
   fallbackMessage: string,
 ): void {
   setFilesStore(projectId, (state) => {
@@ -208,12 +209,12 @@ export function applyFilesBufferLoad(
     buf.mtime = res.modified_at?.trim() || null;
     buf.overLimit = res.over_limit;
     buf.encoding = res.encoding ?? null;
-    buf.writable = buf.workspaceKey ? false : res.writable;
+    buf.writable = isWorkerFileBuffer(buf) ? false : res.writable;
     if (buf.workspaceKey && res.incarnation?.trim()) {
       buf.incarnation = res.incarnation.trim();
     }
     buf.workerFault = null;
-    buf.editorOpening = kind === "text" && !res.over_limit && res.encoding && res.writable !== false && !buf.workspaceKey && !buf.jobId && !res.deleted
+    buf.editorOpening = kind === "text" && !res.over_limit && res.encoding && res.writable !== false && !isWorkerFileBuffer(buf) && !res.deleted
       ? { status: "opening" } : undefined;
     buf.unsupportedEncodingDetected = null;
     buf.content = { state: "source", text, base: text };

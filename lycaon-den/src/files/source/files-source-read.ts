@@ -9,7 +9,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import type { EditorDocument, OpenEditorDocumentRequest, ProjectSourceReadResponse, SourceEncoding } from "../../api/types.ts";
 import { isBackendUnreachableError } from "../../platform/connection/request-connectivity.ts";
 import { releaseUnclaimedEditorDocument, retainedOpening, type RetainedOpening } from "../documents/editor-document.ts";
-import { isLockedImageMime } from "../documents/project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isLockedImageMime } from "../documents/project-files-buffer-kind.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 
 export function explicitSourceEncoding(
@@ -31,7 +31,7 @@ export async function readFileBufferSource(
   if (jobId && !workspaceKey) {
     throw workerWorkspaceUnavailableError();
   }
-  const isWorker = Boolean(workspaceKey);
+  const isWorker = isWorkerFileBuffer(buffer);
   const worktreeId = isWorker ? undefined : bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
   const read = (encoding?: "utf-16le" | "utf-16be") =>
     recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) => client.getProjectSource(projectId, path, {
@@ -119,7 +119,7 @@ export async function openFileBufferSource(client: LycaonClient, projectId: stri
 
 async function readOpenedFileBuffer(client: LycaonClient, projectId: string,
   buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "documentId" | "fileId" | "writable" | "worktreeId" | "branchId" | "workspaceId" | "workspaceKey" | "incarnation">>, reservation: DocumentReservation, sessionId?: string): Promise<OpenedFileBufferSource> {
-  if (buffer.workspaceKey || buffer.jobId || !buffer.rootId) return { source: await readFileBufferSource(client, projectId, buffer, sessionId) };
+  if (isWorkerFileBuffer(buffer) || !buffer.rootId) return { source: await readFileBufferSource(client, projectId, buffer, sessionId) };
   await prepareClientIdentity();
   const retained = await retainedOpening(projectId, { rootId: buffer.rootId, path: buffer.path, documentId: buffer.documentId, branchId: buffer.branchId, workspaceId: buffer.workspaceId }, reservation);
   const fileId = outsideFileId(projectId, buffer);

@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { captureReaderBufferViewState, readerBufferViewState } from "../editor/editor-session-fidelity.ts";
 import { outsideFileId, outsideRootId } from "../source/outside-namespace.ts";
 import type { LycaonClient } from "../../api/client.ts";
@@ -65,7 +66,7 @@ export function FilesInfoCard(props: Props) {
   const [readyReader, setReadyReader] = createSignal<ReturnType<typeof sourceReaderAccess>>();
   const reader = createMemo(() => {
     const client = props.client, projectId = props.projectId, buffer = props.buffer;
-    if (!client || !projectId || (buffer.content.state === "suspended" || buffer.content.state === "unloaded") || buffer.loading || buffer.loadError || !buffer.overLimit || !buffer.encoding || buffer.jobId) return undefined;
+    if (!client || !projectId || (buffer.content.state === "suspended" || buffer.content.state === "unloaded") || buffer.loading || buffer.loadError || !buffer.overLimit || !buffer.encoding || isWorkerFileBuffer(buffer)) return undefined;
     void buffer.mtime;
     const fileId = outsideFileId(projectId, buffer);
     const address = fileId ? { file_id: fileId } : { root_id: buffer.rootId, path: buffer.path };

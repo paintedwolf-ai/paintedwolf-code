@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
 import type { ProjectSourceReadResponse } from "../../api/types.ts";
 import { prefersReducedMotion } from "../../platform/interaction/reduced-motion.ts";
@@ -132,7 +133,7 @@ export function createBufferRefresh({ projectId, client, sourceSessionId, state,
       if (h.kind === "insert") added += h.afterEnd - h.afterStart;
       if (h.kind === "delete") removed += h.beforeEnd - h.beforeStart;
     }
-    if (!buf.workspaceKey && !buf.jobId && (added > 0 || removed > 0)) {
+    if (!isWorkerFileBuffer(buf) && (added > 0 || removed > 0)) {
       noteReviewChangeStats(projectId(), buf.rootId, buf.path, { added, removed });
     }
     const finishStore = () => {
@@ -191,7 +192,7 @@ export function createBufferRefresh({ projectId, client, sourceSessionId, state,
     void readFileBufferSource(c, projectId(), buf, sourceSessionId()).then(
       (res) => {
         if (!shouldApply() || !cleanRefreshRequests.isCurrent(requestKey, generation)) return;
-        const expectedKind = buf.workspaceKey || buf.jobId ? "worker" : "project";
+        const expectedKind = isWorkerFileBuffer(buf) ? "worker" : "project";
         if (res.workspace_kind !== expectedKind) {
           cleanRefreshRequests.finish(requestKey, generation);
           return;

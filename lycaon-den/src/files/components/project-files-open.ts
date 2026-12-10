@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import type { OpenSourceRequest } from "../../platform/navigation/open-source.ts";
 import { markFilesBufferLoading } from "../documents/project-files-buffer-io.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
@@ -23,7 +24,7 @@ export function openSourceInFilesStage(args: {
   const jobId = request.jobId?.trim() || undefined;
 
   leaveWalk(projectId);
-  if (request.fileId && !jobId && !request.worktreeId) {
+  if (request.fileId && !isWorkerFileBuffer(request) && !request.worktreeId) {
     const key = fileBufferKey(request.rootId, request.path, undefined, request.fileId);
     const current = projectFilesState(projectId).byKey[key];
     if (current && (current.rootId !== request.rootId || current.path !== request.path)) {
@@ -60,6 +61,7 @@ export function openSourceInFilesStage(args: {
     rootId: request.rootId,
     path: request.path,
     ...(jobId ? { jobId } : {}),
+    workspaceKey: request.workspaceKey,
     line: request.line ?? 1,
   });
   navigate();

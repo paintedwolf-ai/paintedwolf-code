@@ -3,7 +3,7 @@ import { navigateFromStatusChip, statusChipNavigationAvailable } from "../../cha
 import { refreshChatLocations } from "../source/chat-locations.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { isOutsideRoot, outsideHostPath, outsideRootId } from "../source/outside-namespace.ts";
-import { fileOpenTarget, isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { fileOpenTarget } from "../source/file-open-target.ts";
 import {
   formatWorkerCopyPath,
   workerWorkspaceDescriptor,
@@ -29,7 +29,7 @@ import { setFilesStagePaneMode } from "../review/review-pane.ts";
 import { rootWorktreeMenuItems } from "./root-worktree-menu.ts";
 import { type ContextMenuAnchor, type ContextMenuItem } from "../../components/ContextMenu.tsx";
 import { emphasizeSymbolRangeOnly } from "../../components/source/editor/codemirror-theme.ts";
-import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 
 type FileContextDependencies = Pick<FilesScope, "projectId" | "client" | "sourceSessionId" | "state" | "activeBuffer" |

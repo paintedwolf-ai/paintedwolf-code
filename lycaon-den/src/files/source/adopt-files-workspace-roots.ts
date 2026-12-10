@@ -1,4 +1,5 @@
 // Owns each project root's last published path, branch, repository, and worktree.
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import type { SourceWorkspace } from "../../api/types.ts";
 import { ensureProject, setFilesStore, type WorkspaceRootCheckout } from "../documents/files-buffer-state.ts";
 
@@ -19,7 +20,7 @@ export function adoptFilesWorkspaceRoots(projectId: string, workspace: SourceWor
     state.rootCheckouts = rootCheckouts;
     for (const key of state.order) {
       const buf = state.byKey[key];
-      if (!buf || buf.jobId) continue;
+      if (!buf || isWorkerFileBuffer(buf)) continue;
       const root = rootCheckouts[buf.rootId];
       if (!root) continue;
       if (buf.branchId === undefined && !buf.documentId && !buf.fileId) {
