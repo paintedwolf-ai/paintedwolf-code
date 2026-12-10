@@ -28,6 +28,10 @@ func (r staticCloseoutReader) WorkerLegs(_ context.Context, _ string, _ time.Tim
 	return r.legs, nil
 }
 
+func (r staticCloseoutReader) WatchMatches(_ context.Context, _ string, _ time.Time) ([]string, error) {
+	return nil, nil
+}
+
 func makeScopeReadRecord(handle, path string) evidence.Record {
 	return evidence.Record{
 		Handle:     handle,

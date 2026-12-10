@@ -8,14 +8,14 @@ import (
 	"fmt"
 )
 
-const checkpointFamilyScopesShape = "1fe4043482d6b0a6001bdef9c4acf665207fb04683965edc5c95045bde8fa857"
+const checkpointFamilyScopesShape = "f3a6d62659eb067bca3fd4034003186c7a98aa610badb8b11e363c6dbb84e795"
 
 //go:embed checkpoint_family_scopes.sql
 var checkpointFamilyScopesSQL []byte
 
 var checkpointFamilyScopesStep = Step{
 	ID:       "checkpoint-family-scopes",
-	From:     Baseline{Revision: 5, Shape: sessionDeleteReclamationsShape},
+	From:     Baseline{Revision: 5, Shape: watchMatchReceiptShape},
 	To:       Baseline{Revision: 5, Shape: checkpointFamilyScopesShape},
 	Checksum: "14f2a67a60349c9db95cef4404468a4725700c1c3999a7dbc045c8511917e735",
 }
@@ -32,11 +32,11 @@ func checkpointFamilyScopesPart() Part {
 }
 
 // WithCheckpointFamilyScopes extends every registered revision-5 format through
-// session delete reclamations so pending_checkpoint_scopes spans every ancestor
+// watch-match receipt storage so pending_checkpoint_scopes spans every ancestor
 // session in a worker family.
 func (r *Registry) WithCheckpointFamilyScopes(target Baseline) (*Registry, error) {
 	previous := checkpointFamilyScopesStep.From
-	sealed, err := r.WithSessionDeleteReclamations(previous)
+	sealed, err := r.WithWatchMatchReceipt(previous)
 	if err != nil {
 		return nil, err
 	}

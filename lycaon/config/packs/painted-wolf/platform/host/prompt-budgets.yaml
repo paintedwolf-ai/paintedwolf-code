@@ -38,6 +38,9 @@ sizes:
             implement_overlay_promote:
                 cap: 44000
                 reason: The integration surface lands or rejects worker overlays and verifies them, so its floor carries overlay, command, terminal_open, verification, and scan tools; terminal session controls, secret, and visual checks load on demand.
+            implement_overlay_review:
+                cap: 44000
+                reason: The review surface lands or rejects worker overlays while sibling workers remain in flight, carrying overlay and read-only command tools on its floor.
             plan_review:
                 cap: 44000
                 reason: Carries the largest composed phase submit_verdict schema alongside plan inspection, wait, and floor watch observation; cold tools load on demand.

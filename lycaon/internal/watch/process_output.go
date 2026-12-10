@@ -245,7 +245,7 @@ func completeSilentExitedOutputWatch(s *Store, ctx context.Context, watchID stri
 	if err := transitionTerminalTx(ctx, tx, reg, OutcomeCompleted, now); err != nil {
 		return err
 	}
-	woke, err := settleSelectedLeasesForWatchTx(ctx, tx, watchID, now)
+	woke, err := settleSelectedLeasesForWatchTx(ctx, s, tx, watchID, now)
 	if err != nil {
 		return err
 	}

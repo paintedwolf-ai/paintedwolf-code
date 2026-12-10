@@ -40,17 +40,19 @@ import (
 // AuthCell binds one frozen coordinator, worker, or boundary request authority
 // to its production session/surface/profile metadata.
 type AuthCell struct {
-	Label      string
-	Role       string
-	SurfaceID  string
-	ProfileID  string
-	AgentType  string
-	Mode       api.SessionMode
-	Posture    api.SessionPosture
-	OverlayID  string
-	Auth       hoststate.TurnAuthority
-	Reach      toolreach.Request
-	IsBoundary bool
+	Label                string
+	Role                 string
+	SurfaceID            string
+	ProfileID            string
+	AgentType            string
+	Mode                 api.SessionMode
+	Posture              api.SessionPosture
+	OverlayID            string
+	Auth                 hoststate.TurnAuthority
+	Reach                toolreach.Request
+	CoordinatingReadOnly bool
+	DirectWorkReturns    bool
+	IsBoundary           bool
 }
 
 // Context attaches the cell's frozen toolreach.Request and curationctx.Session.
