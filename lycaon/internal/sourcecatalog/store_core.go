@@ -346,10 +346,10 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, broke
 	if !core.building && (core.full || len(core.dirty) > 0) {
 		core.startRefresh(ctx, s, broker, epoch)
 	}
-	done, readable, building := core.done, core.readable, core.building
+	done, readable, refreshing := core.done, core.readable, core.refreshingLocked()
 	core.mu.Unlock()
 	touch()
-	if building && wait > 0 && !closed(done) && !closed(readable) {
+	if refreshing && wait > 0 && !closed(done) && !closed(readable) {
 		workcount.Waited(ctx, workcount.WaitCatalogReadiness)
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
