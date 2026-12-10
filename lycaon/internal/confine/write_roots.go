@@ -80,14 +80,11 @@ func filesystemRoots(projectID string, projectRoots, granted []string, sessionSc
 		}
 		cp := fspath.CanonicalPath(p)
 		if cp != "" {
-			roots = append(roots, cp)
+			roots = appendAliasSpellings(roots, cp, aliases)
 		}
 		// The boundary matches a path before resolving its links, so a root
 		// is registered under both spellings of each aliased directory.
 		for _, alias := range aliases {
-			if rest, ok := pathUnder(cp, alias.Target); ok {
-				roots = append(roots, alias.Link+rest)
-			}
 			if _, ok := pathUnder(filepath.Clean(p), alias.Link); ok {
 				roots = append(roots, filepath.Clean(p))
 			}
@@ -150,25 +147,25 @@ func PathWithinRoots(path string, roots []string) bool {
 	return false
 }
 
-// darwinAliasedPaths adds /tmp and /var aliases for /private/tmp and /private/var
-// paths on macOS, where Seatbelt checks paths before symlink traversal.
-func darwinAliasedPaths(paths []string) []string {
-	if runtime.GOOS != "darwin" || len(paths) == 0 {
-		return paths
-	}
-	out := make([]string, 0, len(paths)*2)
-	for _, p := range paths {
-		if strings.TrimSpace(p) == "" {
-			continue
-		}
-		out = append(out, p)
-		for _, alias := range []string{"/var", "/tmp"} {
-			if rest, ok := pathUnder(p, "/private"+alias); ok {
-				out = append(out, alias+rest)
-			}
+// appendAliasSpellings includes each declared link spelling for a canonical path.
+func appendAliasSpellings(paths []string, canonical string, aliases []pathAlias) []string {
+	paths = append(paths, canonical)
+	for _, alias := range aliases {
+		if rest, ok := pathUnder(canonical, alias.Target); ok {
+			paths = append(paths, alias.Link+rest)
 		}
 	}
-	return out
+	return paths
+}
+
+func grantedWriteFileSpellings(files []string) []string {
+	paths := make([]string, 0, len(files))
+	for _, path := range resolveEach(files) {
+		if strings.TrimSpace(path) != "" {
+			paths = appendAliasSpellings(paths, path, platformRealization.pathAliases)
+		}
+	}
+	return paths
 }
 
 // NativeFilesystemRootForPath preserves default read scope while limiting writes to reviewed and session roots.
