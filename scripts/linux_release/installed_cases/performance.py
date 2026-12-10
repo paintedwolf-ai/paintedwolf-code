@@ -14,7 +14,7 @@ import tempfile
 import time
 
 from .app import InstalledApp, process_identity
-from .graphics_device import drm_device, nvidia_devices
+from ..graphics_device import drm_device, nvidia_devices
 from .desktop_workflow_latency_gui import workflow_samples_gui
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
@@ -209,7 +209,7 @@ def _probe_graphical_session() -> dict:
 
 def _probe_graphics_renderer() -> dict:
     """Bind the host classification to the device of its active EGL display."""
-    raw = _run_probe_command([sys.executable, str(Path(__file__).with_name("graphics_device.py"))])
+    raw = _run_probe_command([sys.executable, str(Path(__file__).resolve().parents[1] / "graphics_device.py")])
     row = json.loads(raw) if raw else {}
     hardware = [row["device"]] if row.get("kind") == "hardware" else []
     software = [row["device"]] if row.get("kind") == "software" else []

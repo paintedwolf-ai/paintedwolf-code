@@ -92,6 +92,10 @@ func diagnosticProxy(ctx context.Context, raw string) (*url.URL, error) {
 
 func describeProxyDecision(ctx context.Context, raw string, out io.Writer) error {
 	proxy, err := diagnosticProxy(ctx, raw)
+	return writeProxyDecision(out, proxy, err)
+}
+
+func writeProxyDecision(out io.Writer, proxy *url.URL, err error) error {
 	if unsupported, ok := errors.AsType[*systemproxy.Unsupported](err); ok {
 		if writeErr := json.NewEncoder(out).Encode(map[string]string{
 			"decision": "unsupported", "source": string(unsupported.Source), "mode": string(systemproxy.ModeAuto),
