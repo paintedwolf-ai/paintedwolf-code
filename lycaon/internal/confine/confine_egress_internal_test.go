@@ -852,7 +852,7 @@ func TestWriteRootsFollowTheDeclaredPathAliases(t *testing.T) {
 	viaLink := filepath.Join(link, "project")
 	alias := pathAlias{Link: link, Target: fspath.CanonicalPath(target)}
 	for _, aliases := range [][]pathAlias{nil, {alias}} {
-		roots, err := filesystemRoots("", []string{viaLink}, nil, "", nil, aliases)
+		roots, err := filesystemRoots([]string{viaLink}, nil, "", nil, aliases)
 		testutil.FailErr(t, "admit write roots", err)
 		if !slices.Contains(roots, canonical) {
 			t.Fatalf("aliases %v: canonical root missing from %v", aliases, roots)

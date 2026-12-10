@@ -29,7 +29,7 @@ func PrepareWriteResource(request WriteResourceRequest) (WriteResource, error) {
 	if err != nil {
 		return WriteResource{}, err
 	}
-	writeRoots, err := confine.WriteRootsForBoundary("", []string{request.Project}, nil, "")
+	writeRoots, err := confine.WriteRootsForBoundary([]string{request.Project}, nil, "")
 	if err != nil {
 		return WriteResource{}, err
 	}

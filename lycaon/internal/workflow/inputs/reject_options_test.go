@@ -6,11 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/conditions"
-	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -24,8 +23,8 @@ func shippedChoicePrompts(t *testing.T) []workflowdef.UserFeedbackPrompt {
 	registry, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "RegistryFromDirs", err)
 	manifests = append(manifests, registry.List()...)
-	templates, err := workflowcomposition.LoadTemplatesFromDir(extpacks.Bundled(config.PlatformFlows.Join("_templates")))
-	testutil.FailErr(t, "LoadTemplatesFromDir", err)
+	templates, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
+	testutil.FailErr(t, "load stock workflow templates", err)
 	for id, template := range templates {
 		params := map[string]any{}
 		for name := range template.Parameters {

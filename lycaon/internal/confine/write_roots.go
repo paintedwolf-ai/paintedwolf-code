@@ -63,16 +63,16 @@ func (c Confinement) writeRoots() ([]string, error) {
 	if c.Workspaces.Action.Path() != "" {
 		granted = append(slices.Clone(granted), c.Workspaces.Action.Path())
 	}
-	return WriteRootsForBoundary(c.ProjectID, c.Roots, granted, c.Workspaces.SessionScratch)
+	return WriteRootsForBoundary(c.Roots, granted, c.Workspaces.SessionScratch)
 }
 
 // WriteRootsForBoundary is the write profile for one confinement: attached
 // roots, session scratch, OS caches, durable grants, and per-action granted overlays.
-func WriteRootsForBoundary(projectID string, projectRoots, granted []string, sessionScratchRoot string) ([]string, error) {
-	return filesystemRoots(projectID, projectRoots, granted, sessionScratchRoot, osDefaultWriteRoots(), platformRealization.pathAliases)
+func WriteRootsForBoundary(projectRoots, granted []string, sessionScratchRoot string) ([]string, error) {
+	return filesystemRoots(projectRoots, granted, sessionScratchRoot, osDefaultWriteRoots(), platformRealization.pathAliases)
 }
 
-func filesystemRoots(projectID string, projectRoots, granted []string, sessionScratchRoot string, defaults []string, aliases []pathAlias) ([]string, error) {
+func filesystemRoots(projectRoots, granted []string, sessionScratchRoot string, defaults []string, aliases []pathAlias) ([]string, error) {
 	roots := []string{}
 	add := func(p string) {
 		if strings.TrimSpace(p) == "" {
@@ -169,7 +169,7 @@ func grantedWriteFileSpellings(files []string) []string {
 }
 
 // NativeFilesystemRootForPath preserves default read scope while limiting writes to reviewed and session roots.
-func NativeFilesystemRootForPath(projectID string, roots, granted []string, sessionScratch, path string, write bool) (string, error) {
+func NativeFilesystemRootForPath(roots, granted []string, sessionScratch, path string, write bool) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", nil
 	}
@@ -191,7 +191,7 @@ func NativeFilesystemRootForPath(projectID string, roots, granted []string, sess
 	if !write {
 		defaults = osDefaultWriteRoots()
 	}
-	allowed, err := filesystemRoots(projectID, roots, granted, sessionScratch, defaults, platformRealization.pathAliases)
+	allowed, err := filesystemRoots(roots, granted, sessionScratch, defaults, platformRealization.pathAliases)
 	if err != nil {
 		return "", err
 	}
