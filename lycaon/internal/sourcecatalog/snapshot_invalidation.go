@@ -294,15 +294,6 @@ func treeStoreEvictableLocked(store projectionStore) bool {
 	return true
 }
 
-func retireTreeStore(store projectionStore) bool {
-	core := store.core()
-	core.mu.Lock()
-	retired, release := retireTreeStoreLocked(store)
-	core.mu.Unlock()
-	release()
-	return retired
-}
-
 // retireTreeStoreLocked rechecks all store-local admissions before retirement.
 // The returned release closes the store's structures after the caller unlocks.
 func retireTreeStoreLocked(store projectionStore) (bool, func()) {
