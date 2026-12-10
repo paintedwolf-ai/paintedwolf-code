@@ -314,7 +314,6 @@ func (s *Lifecycle) prepareSessionWorkspace(
 	return s.ProjectRules.WarmOverlays(overlay.Paths)
 }
 
-
 func (s *Lifecycle) WriteSessionCreationError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case requestscope.WriteSessionModeError(s.responses, w, err):

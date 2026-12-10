@@ -238,4 +238,3 @@ func (m *Service) UnarchiveOnPrompt(ctx context.Context, sess *wire.Session) err
 	sess.ArchivedAt = nil
 	return nil
 }
-
