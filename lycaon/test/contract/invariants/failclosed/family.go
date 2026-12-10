@@ -19,4 +19,14 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		},
 		Check: restrictiveVocabulariesDecideOnEffectiveValues,
 	},
+	{
+		Name:    "identity-keys-refuse-empty-parts",
+		Anchors: []invariants.Anchor{invariants.Dir(identityKeyDir)},
+		Check:   identityKeysRefuseEmptyParts,
+	},
+	{
+		Name:    "security-overlays-only-tighten",
+		Anchors: []invariants.Anchor{invariants.Dir(securityOverlayDir)},
+		Check:   securityOverlaysOnlyTighten,
+	},
 }}

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 )
 
 const actionSemanticsFile = "detection-action-semantics.yaml"
@@ -81,8 +82,9 @@ func DeviceActionSemanticsPath(configDir string) string {
 }
 
 // LoadActionSemantics loads the shipped mappings plus an optional additive
-// device overlay. A malformed device file becomes a warning; malformed shipped
-// data is a build/runtime error.
+// device overlay. A malformed device file, or one that reuses a shipped
+// mapping's ID, becomes a warning and leaves the shipped mappings alone;
+// malformed shipped data is a build/runtime error.
 func LoadActionSemantics(configDir string) (*ActionSemanticsCatalog, error) {
 	data, err := config.Read(config.DetectionActionSemantics)
 	if err != nil {
@@ -109,18 +111,12 @@ func LoadActionSemantics(configDir string) (*ActionSemanticsCatalog, error) {
 		cat.Warnings = append(cat.Warnings, fmt.Sprintf("parse device action semantics: %v", err))
 		return cat, nil
 	}
-	seen := map[string]struct{}{}
-	for _, mapping := range cat.mappings {
-		seen[mapping.ID] = struct{}{}
+	merged, err := securityoverlay.AddNew(config.DetectionActionSemantics.String(), func(m actionMapping) string { return m.ID }, cat.mappings, overlay)
+	if err != nil {
+		cat.Warnings = append(cat.Warnings, err.Error())
+		return cat, nil
 	}
-	for _, mapping := range overlay {
-		if _, exists := seen[mapping.ID]; exists {
-			cat.Warnings = append(cat.Warnings, fmt.Sprintf("device action mapping %q collides with bundled mapping", mapping.ID))
-			continue
-		}
-		seen[mapping.ID] = struct{}{}
-		cat.mappings = append(cat.mappings, mapping)
-	}
+	cat.mappings = merged
 	return cat, nil
 }
 

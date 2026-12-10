@@ -114,12 +114,17 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	}
 	deriver := checkpointConsequenceDeriver{dests: sensitiveDests}
 	deps.Execution.Host.Executor.Approvals.SetConsequenceDeriver(deriver)
-	locations, locErr := sensitivepath.Load(
+	locations, err := sensitivepath.Load(
 		sensitivepath.Bundled(),
 		sensitivepath.Dir(filepath.Join(deps.Directory, "ask-triggers")),
 	)
-	if locErr != nil {
-		slog.WarnContext(ctx, "sensitive locations catalog unavailable", "error", locErr)
+	if err != nil {
+		// A refused device overlay leaves the bundled locations standing; only
+		// a bundled catalog that cannot load stops the host.
+		slog.WarnContext(ctx, "device sensitive locations refused", "error", err)
+		if locations, err = sensitivepath.Load(sensitivepath.Bundled()); err != nil {
+			return fmt.Errorf("sensitive locations: %w", err)
+		}
 	}
 	writeBroker := &session.WriteRootCheckpointBroker{
 		Checkpoints:       r.Checkpoints,
