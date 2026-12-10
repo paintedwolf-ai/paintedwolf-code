@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import sys
 import re
 from pathlib import Path
 import subprocess
@@ -22,6 +23,10 @@ from release_distribution_contract import ledger
 PUBLIC_READ_HEADERS = {"Cache-Control": "no-cache, no-store", "User-Agent": "painted-wolf-release/1"}
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class PointerConflict(ValueError):
+    pass
 
 
 def encoded(value: dict) -> bytes:
@@ -116,7 +121,7 @@ def validate_advance(manifest: dict, current: dict | None, optional: bool = Fals
         return True
     if order < 0 and optional:
         return False
-    raise ValueError("updater pointer may only advance or retry the identical release")
+    raise PointerConflict("updater pointer may only advance or retry the identical release")
 
 
 def cask_version(content: bytes) -> str:
@@ -255,4 +260,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except PointerConflict as error:
+        print(error, file=sys.stderr)
+        raise SystemExit(os.EX_DATAERR) from error
