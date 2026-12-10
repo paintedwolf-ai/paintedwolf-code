@@ -75,6 +75,10 @@ func TestAppendMessagesSSECarriesOrdForEveryMessageKind(t *testing.T) {
 			if row.ID == "" {
 				t.Fatalf("store missing id %s", msg.ID)
 			}
+			if ev.Message.Kind != msg.Kind || row.Kind != msg.Kind || ev.Message.DraftStatus != msg.DraftStatus || row.DraftStatus != msg.DraftStatus {
+				t.Fatalf("appended kind=%q status=%q, event kind=%q status=%q, store kind=%q status=%q",
+					msg.Kind, msg.DraftStatus, ev.Message.Kind, ev.Message.DraftStatus, row.Kind, row.DraftStatus)
+			}
 			if ev.Message.Ord != row.Ord || ev.Message.Seq != row.Seq {
 				t.Fatalf("SSE clocks (ord=%d seq=%d) != store (ord=%d seq=%d) for %s",
 					ev.Message.Ord, ev.Message.Seq, row.Ord, row.Seq, tc.name)
@@ -109,7 +113,11 @@ func appendSSEOrdCases() []sseOrdCase {
 		switch kind {
 		case wire.MessageKindDraft:
 			msg.Role = wire.MessageRoleAssistant
-			msg.DraftStatus = wire.DraftStatusCommitted
+			for _, status := range wire.AllDraftStatusValues() {
+				msg.DraftStatus = status
+				cases = append(cases, sseOrdCase{name: "draft_" + string(status), msg: msg})
+			}
+			continue
 		case wire.MessageKindBlueprint:
 			msg.Role = wire.MessageRoleAssistant
 			msg.Blueprint = &wire.BlueprintMeta{
