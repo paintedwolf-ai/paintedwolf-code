@@ -145,6 +145,21 @@ Every shared primitive implements its own focus, keyboard, screen-reader, motion
 
 Quit reads the host's active-work count and offers **Quit** or **Keep working**, then waits for the engine's own bounded shutdown rather than a separate timer, so an ordinary quit closes cleanly. An engine that exits while the app runs is the shell's to restart; windows keep their workspace and rebind ([Host contract](host-contract.md#supervision)).
 
+## Composer spinner diagnostics
+
+When perf capture is on as the composer spinner mounts, `chat/stream/spinner-composite-watch.ts` compares the spinner's CSS animation with the rotation the web view composites for it; capture turned on mid-turn starts watching at the next mount. A recurrence is captured only when full debug logging is on before the spinner appears. Each sample sends the spinner's box, the angle seen last and the interval since that read to the shell's `spinner_rotation` command, where the `composite-layers` crate judges whether a composited layer centred on that box advanced, stayed frozen or is missing. Centres are compared because the box measured around a turning element grows and shrinks with the turn, and a layer's centre is taken from its anchor because WebKit pads its bounds unevenly. When the interval drifts from the cadence by more than the crate's tolerance, an unchanged angle may only mean the reads landed a whole number of turns apart, so the verdict is `unjudged` and serves as a fresh reference.
+
+After three consecutive frozen or missing samples while the CSS animation runs, the watch records one `spinner-composite-lost`; the first advance after it records one `spinner-composite-recovered`, so the log shows what changed in between. Both records carry:
+
+- `lost_samples`: the lost run's length in samples.
+- `rotation`, with `degrees` for a presented angle, or for `missing` the `animated_layers` count and the closest animated layer as `nearest_layer` (its frame), `nearest_distance` and `nearest_degrees`.
+- `mount`, `element_samples`, `running_animations` and `animation_time`: the spinner element's mount number, the samples since it mounted, its running animations and the first one's `currentTime`, so a replaced element or a restarted animation shows.
+- `round_trip_max_ms` and `round_trip_last_ms`: the `spinner_rotation` round trip over the lost run, a rough measure of how responsive the shell was.
+- `host` and, on macOS, `window_visible`, `miniaturized`, `key_window`, `app_active`, `screen_locked`, `thermal_state`, `low_power_mode` and `memory_pressure`, read once per record through the shell's `host_conditions` command (the `host-conditions` crate). Other platforms answer `unsupported`.
+- `rect`, `visibility`, `focused`, `chrome` (the composer's mounted chrome), `activity` (the activity label) and `recent` (the breadcrumb trail).
+
+Engines without readable composited layers answer `unsupported` and the watch stops. `webkit-harness spinner-composite <harness URL>`, run against `LYCAON_LLM_MANUAL=1 ./task den:harness` from `lycaon-den/src-tauri`, asserts through the same judge that the rotation advances on every judged sample of a command that runs inline and then parks; `--load page-busy`, `--load cpu` and `--load memory` repeat it with the page's main thread blocked 5 s at a time, every CPU busy, or critical memory pressure, and record the host conditions. That scenario is the manual qualification of the reader against real WebKit: run it on a Mac with an unlocked console, since a hidden page composites no animation and fails the run at once. Automated coverage is the crates' judge and conditions suites and the watch's verdict-sequence suite; none needs a window server.
+
 ## Invariants
 
 - One client store per domain; no dual project or session catalogs.
