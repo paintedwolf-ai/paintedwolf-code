@@ -10,8 +10,8 @@ import stat
 import subprocess
 import sys
 
-from ..campaign.runtime import nix_command
-from .records import CaseUnavailable
+from ...campaign.runtime import nix_command
+from ..records import CaseUnavailable
 
 MARKER = Path('/etc/paintedwolf-nix-fixture.json')
 STORE = re.compile(r'/nix/store/[a-z0-9]{32}-[A-Za-z0-9+._?=-]+')

@@ -202,8 +202,8 @@ class ExecuteTests(unittest.TestCase):
         root = Path('/unused')
         with patch.object(nix, 'require_owned_guest') as guest, \
                 patch.object(nix, 'retain', side_effect=lambda *args: args) as retain, \
-                patch('linux_release.installed_cases.nix_remote.scenario', return_value=('passed', {'remote': 1}, {})) as remote, \
-                patch('linux_release.installed_cases.nix_cancellation.scenario', return_value=('failed', {'cancel': 1}, {})) as cancel, \
+                patch('linux_release.installed_cases.nix.remote.scenario', return_value=('passed', {'remote': 1}, {})) as remote, \
+                patch('linux_release.installed_cases.nix.cancellation.scenario', return_value=('failed', {'cancel': 1}, {})) as cancel, \
                 patch.object(nix, 'exercise', return_value=('passed', {'mode': 1}, {'stdout': b''})) as exercise:
             self.assertEqual(nix.execute(binding(), 'development', 'remote-builder-authority', root)[4:],
                              ('passed', {'remote': 1}, {}))

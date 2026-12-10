@@ -11,7 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.linux_release.installed_cases import package_distribution, packages
+from scripts.linux_release.installed_cases.native_package import distribution as package_distribution
+from scripts.linux_release.installed_cases import packages
 
 
 class InstalledPackagesDistributionTests(unittest.TestCase):

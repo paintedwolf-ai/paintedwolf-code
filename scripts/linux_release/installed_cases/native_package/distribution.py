@@ -17,24 +17,24 @@ import shutil
 import subprocess
 import tempfile
 
-from ..native_repositories import assemble as assemble_native
-from ..openpgp import ephemeral, keyring, run as gpg_run, selection
-from ..pacman_publication import configuration as pacman_configuration, publish as publish_pacman
-from ..pacman_repository import assemble as assemble_pacman
-from ..pacman_validation import admit as admit_pacman
-from ..repository_installation import apt as install_apt, dnf as install_dnf, restore_owner, serve
-from ..repository_remote import install as install_pacman
-from ..repository_setup import build as build_setup
-from ..repository_setup_admission import admit_setup
-from ..repository_setup_rehearsal import rehearse_upgrade as rehearse_setup_upgrade
-from ..repository_transaction import configuration as native_configuration, publish as publish_native
-from ..repository_validation import admit as admit_native
-from ..signing import digest, verify
-from .development.nix_source_owner import observation as nix_source_build
-from .package_native import command, current_package, owner_commands
-from . import update_source_panel
-from .products import require_owned_guest
-from .records import CaseFailed, CaseUnavailable, retain
+from ...native_repositories import assemble as assemble_native
+from ...openpgp import ephemeral, keyring, run as gpg_run, selection
+from ...pacman_publication import configuration as pacman_configuration, publish as publish_pacman
+from ...pacman_repository import assemble as assemble_pacman
+from ...pacman_validation import admit as admit_pacman
+from ...repository_installation import apt as install_apt, dnf as install_dnf, restore_owner, serve
+from ...repository_remote import install as install_pacman
+from ...repository_setup import build as build_setup
+from ...repository_setup_admission import admit_setup
+from ...repository_setup_rehearsal import rehearse_upgrade as rehearse_setup_upgrade
+from ...repository_transaction import configuration as native_configuration, publish as publish_native
+from ...repository_validation import admit as admit_native
+from ...signing import digest, verify
+from ..development.nix_source_owner import observation as nix_source_build
+from .native import command, current_package, owner_commands
+from .. import update_source_panel
+from ..products import require_owned_guest
+from ..records import CaseFailed, CaseUnavailable, retain
 
 PACKAGE = "paintedwolf-repository-fixture"
 ORIGIN_PLACEHOLDER = "https://repository.example.invalid"

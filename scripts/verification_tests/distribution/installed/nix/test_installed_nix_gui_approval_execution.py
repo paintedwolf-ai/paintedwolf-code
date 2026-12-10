@@ -10,7 +10,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from linux_release.installed_cases import gui_host_approval as shared, nix_gui_approval as gui
+from linux_release.installed_cases import gui_host_approval as shared
+from linux_release.installed_cases.nix import gui_approval as gui
 from verification_tests.distribution.installed.test_installed_approval_execution import ARGS, CALL, CHECKPOINT, PLAN, SESSION
 
 
@@ -107,7 +108,7 @@ class NixGuiApprovalTests(unittest.TestCase):
         command = shlex.split(gui.offline_nix_command(Path('/usr/bin/nix'), 'a'*32, 'daemon', '', ''))
         def packaged():
             return {'command': shlex.join(command), 'capability_request': {'host_execution': True}}
-        prefix = 'linux_release.installed_cases.package_development.'
+        prefix = 'linux_release.installed_cases.native_package.development.'
         with patch(prefix+'native_nix_client', return_value=Path('/usr/bin/nix')), \
                 patch(prefix+'native_source_target', return_value=('pinned', 'store-path')):
             gui.fixed_nix_command(self.turn, packaged())
