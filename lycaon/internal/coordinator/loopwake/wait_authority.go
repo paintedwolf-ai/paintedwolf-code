@@ -61,6 +61,8 @@ func validateConditionAuthority(conditions []awaitstore.Condition, tctx tools.To
 			if !tctx.Local.LoopbackConnectGranted || !portCovered(tctx.Local.LoopbackConnectPorts, uint16(port)) {
 				return &toolrejection.ToolReject{Code: isolation.CodeTryLoopbackConnect, Data: map[string]any{"port": port}}
 			}
+		case WaitTriggerTimer, WaitTriggerNextWorkerDone, WaitTriggerAllWorkersIdle, WaitTriggerOverlayPromote, WaitTriggerScanDone, WaitTriggerProcessDone, WaitTriggerWatchMatch, WaitTriggerProgramDone:
+			// These triggers require no loopback connection.
 		}
 	}
 	return nil
