@@ -27548,7 +27548,7 @@ export interface operations {
                 project_id: components["parameters"]["ProjectIDQuery"];
                 /** @description Coordinator session that owns the worker. */
                 session_id: string;
-                /** @description Worker name or round job id on the session roster. */
+                /** @description Round job ID, worker record ID, or child session ID on the session roster, in lookup order. */
                 worker: string;
                 /** @description Exclusive message sequence cursor for older messages. */
                 before?: number;
