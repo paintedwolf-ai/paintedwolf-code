@@ -113,35 +113,49 @@ func TestDirectoryNamespaceRejectsCanceledAndEscapingRequests(t *testing.T) {
 }
 
 func TestUnwatchedDirectoryWithEqualStampsVerifiesNamesAndKinds(t *testing.T) {
-	catalog, root := indexFixture(t)
-	writeIndexFile(t, root.Path, "old", "source")
-	reader := catalog.Directories.NewDirectoryReader("p", root)
-	_, err := reader.ReadDirectory(t.Context(), ".", 0, nil)
-	testutil.FailErr(t, "collect initial membership", err)
-	testutil.FailErr(t, "publish initial membership", reader.Close(t.Context()))
-	cached, err := reader.store.readObservation(t.Context(), ".")
-	testutil.FailErr(t, "read initial observation", err)
-	testutil.FailErr(t, "rename old entry", os.Rename(filepath.Join(root.Path, "old"), filepath.Join(root.Path, "new")))
-	writeIndexFile(t, root.Path, "added", "source")
-	info, err := os.Stat(root.Path)
-	testutil.FailErr(t, "stat renamed namespace", err)
-	// Model a filesystem that gave the old and new namespaces the same stamp.
-	cached.Stamp = directoryStampOf(info)
-	var names []string
-	result, reused, err := collectDirectoryObservation(t.Context(), reader.store, ".", cached, nil, func() int { return 0 }, func(batch directoryDiscovery) error {
-		for _, node := range batch.nodes {
-			names = append(names, node.name)
-		}
-		return nil
-	})
-	testutil.FailErr(t, "read matching stamp after rename", err)
-	slices.Sort(names)
-	work := reader.store.work.snapshot()
-	if work.DirReads != 3 || work.MembershipValidationReads != 1 {
-		t.Fatalf("cold read and equal-stamp validation and rebuild: %+v", work)
-	}
-	if reused || !result.Complete || !slices.Equal(names, []string{"added", "new"}) {
-		t.Fatalf("rename with equal stamps: reused=%t complete=%t names=%v", reused, result.Complete, names)
+	for _, tc := range []struct {
+		name   string
+		rename bool
+		names  []string
+	}{
+		{"renamed", true, []string{"new"}},
+		{"added", false, []string{"added", "old"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			catalog, root := indexFixture(t)
+			writeIndexFile(t, root.Path, "old", "source")
+			reader := catalog.Directories.NewDirectoryReader("p", root)
+			_, err := reader.ReadDirectory(t.Context(), ".", 0, nil)
+			testutil.FailErr(t, "collect initial membership", err)
+			testutil.FailErr(t, "publish initial membership", reader.Close(t.Context()))
+			cached, err := reader.store.readObservation(t.Context(), ".")
+			testutil.FailErr(t, "read initial observation", err)
+			if tc.rename {
+				testutil.FailErr(t, "rename old entry", os.Rename(filepath.Join(root.Path, "old"), filepath.Join(root.Path, "new")))
+			} else {
+				writeIndexFile(t, root.Path, "added", "source")
+			}
+			info, err := os.Stat(root.Path)
+			testutil.FailErr(t, "stat renamed namespace", err)
+			// Model a filesystem that gave the old and new namespaces the same stamp.
+			cached.Stamp = directoryStampOf(info)
+			var names []string
+			result, reused, err := collectDirectoryObservation(t.Context(), reader.store, ".", cached, nil, func() int { return len(tc.names) + 1 }, func(batch directoryDiscovery) error {
+				for _, node := range batch.nodes {
+					names = append(names, node.name)
+				}
+				return nil
+			})
+			testutil.FailErr(t, "read matching stamp after rename", err)
+			slices.Sort(names)
+			work := reader.store.work.snapshot()
+			if work.DirReads != 3 || work.MembershipValidationReads != 1 {
+				t.Fatalf("cold read and equal-stamp validation and rebuild: %+v", work)
+			}
+			if reused || !result.Complete || !slices.Equal(names, tc.names) {
+				t.Fatalf("mutation with equal stamps: reused=%t complete=%t names=%v", reused, result.Complete, names)
+			}
+		})
 	}
 }
 
