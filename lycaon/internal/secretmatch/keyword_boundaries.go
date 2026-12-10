@@ -61,15 +61,12 @@ func keywordBoundaries(re *syntax.Regexp) boundaryShape {
 		return literalBoundary("")
 	case syntax.OpCapture:
 		return keywordBoundaries(re.Sub[0])
-	case syntax.OpConcat, syntax.OpAlternate:
+	case syntax.OpConcat:
+		return sequenceBoundaries(re.Sub)
+	case syntax.OpAlternate:
 		b := keywordBoundaries(re.Sub[0])
 		for _, sub := range re.Sub[1:] {
-			child := keywordBoundaries(sub)
-			if re.Op == syntax.OpConcat {
-				b = concatBoundaries(b, child)
-			} else {
-				b = unionBoundaries(b, child)
-			}
+			b = unionBoundaries(b, keywordBoundaries(sub))
 		}
 		return b
 	case syntax.OpQuest:
@@ -83,6 +80,28 @@ func keywordBoundaries(re *syntax.Regexp) boundaryShape {
 	default:
 		return boundaryShape{}
 	}
+}
+
+// At each seam, meet the entire left suffix with the entire right prefix.
+// This retains a gate across nullable children even between two broad classes.
+func sequenceBoundaries(subs []*syntax.Regexp) boundaryShape {
+	children := make([]boundaryShape, len(subs))
+	prefixes := make([]edges, len(subs))
+	for i := len(subs) - 1; i >= 0; i-- {
+		children[i] = keywordBoundaries(subs[i])
+		prefixes[i] = children[i].prefix
+		if i+1 < len(subs) {
+			for w := 1; w <= keywordMinRunes; w++ {
+				prefixes[i][w] = extendEdge(prefixes[i][w], prefixes[i+1], w, false)
+			}
+		}
+	}
+	out := children[0]
+	for i := 1; i < len(subs); i++ {
+		out.considerSeam(out.suffix, prefixes[i])
+		out = concatBoundaries(out, children[i])
+	}
+	return out
 }
 
 func repeatBoundaries(child boundaryShape, lo, hi int) boundaryShape {
@@ -142,10 +161,14 @@ func concatBoundaries(a, b boundaryShape) boundaryShape {
 	out.consider(b.gate)
 	out.consider(out.prefix[keywordMinRunes])
 	out.consider(out.suffix[keywordMinRunes])
-	for left := 1; left < keywordMinRunes; left++ {
-		out.consider(extendEdge(a.suffix[left], b.prefix, keywordMinRunes, false))
-	}
+	out.considerSeam(a.suffix, b.prefix)
 	return out
+}
+
+func (b *boundaryShape) considerSeam(suffix, prefix edges) {
+	for left := 1; left < keywordMinRunes; left++ {
+		b.consider(extendEdge(suffix[left], prefix, keywordMinRunes, false))
+	}
 }
 
 // Complete each short member using precisely its missing width. Reversing the
