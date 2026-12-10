@@ -130,6 +130,25 @@ func TestTurnEndClearsTheTurnsReads(t *testing.T) {
 	}
 }
 
+// An idle event ends the turn exactly when it declares a disposition: every
+// disposition, with or without a host error, ends it; a host error alone does not.
+func TestTurnEndFollowsTheDeclaredDisposition(t *testing.T) {
+	dispositions := append(api.AllSessionIdleDispositionValues(), "")
+	for _, disposition := range dispositions {
+		for _, hostError := range []*api.SessionHostError{nil, {}} {
+			tracker, _, _ := newFixture()
+			ctx := t.Context()
+			tracker.ObserveSession(ctx, api.SessionEvent{ID: "chat", Status: api.SessionStatusBusy, CurrentTurn: 1})
+			tracker.ReadsReturned(ctx, Call{SessionID: "chat", ToolCallID: "c1", Tool: "read"}, []Read{{Target: Target{RootID: "root", Path: "a.go"}, Extent: api.AgentPresenceExtentWholeFile}})
+			tracker.ObserveSession(ctx, api.SessionEvent{ID: "chat", Status: api.SessionStatusIdle, IdleDisposition: disposition, HostError: hostError})
+			ended := len(snapshot(tracker).Sessions) == 0
+			if ended != (disposition != "") {
+				t.Fatalf("disposition %q host error %v: turn ended = %v", disposition, hostError != nil, ended)
+			}
+		}
+	}
+}
+
 func TestIntentsFollowApprovalAndLanding(t *testing.T) {
 	tracker, _, rec := newFixture()
 	ctx := t.Context()

@@ -2,9 +2,11 @@
 package toolscope
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // NoFolderAllowlist returns the tools callable with no folder attached, sorted.
@@ -34,4 +36,23 @@ func AllowedWithNoFolder(name string) bool {
 // RequiresProjectRoots reports whether name needs an attached folder.
 func RequiresProjectRoots(name string) bool {
 	return !AllowedWithNoFolder(name)
+}
+
+// CallRequiresProjectRoots reports whether this call needs an attached folder:
+// a tool off the allowlist always does, and an allowlisted tool does when the
+// call carries an argument outside its catalog rootless argument set.
+func CallRequiresProjectRoots(name string, args map[string]any) bool {
+	if RequiresProjectRoots(name) {
+		return true
+	}
+	allowed, scoped := toolcontract.RootlessCallArgs(name)
+	if !scoped {
+		return false
+	}
+	for arg := range args {
+		if !slices.Contains(allowed, arg) {
+			return true
+		}
+	}
+	return false
 }

@@ -295,11 +295,11 @@ func TestSW06SamplerDeduplicationDomainIsolationOwnerTeardownAndRevocation(t *te
 		return true
 	})
 	t.Cleanup(func() { confine.SetEgressResolver(nil) })
-	owner2 := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-2"}
+	owner2 := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-2"}
 
 	// Seed a second project + session to prove zero probe sharing across authority domains.
 	testdbseed.InsertSession(t, database, "session-other", "proj-other")
-	otherOwner := Owner{ProjectID: "proj-other", SessionID: "session-other"}
+	otherOwner := Owner{Kind: OwnerSession, ProjectID: "proj-other", SessionID: "session-other"}
 
 	var readyFlag atomic.Bool
 	var httpHits atomic.Int64

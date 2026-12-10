@@ -101,6 +101,19 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 			outputs = append(outputs, outputFile{path: tsPath, body: renderTSStateMachine(e), hint: "Den " + e.Name + " state machine"})
 		}
 
+		for _, rel := range e.ToolSchemas {
+			schemaPath := filepath.Join(absRoot, filepath.FromSlash(rel))
+			source, err := os.ReadFile(schemaPath) // #nosec G304 -- vocabulary-declared repository path
+			if err != nil {
+				return nil, err
+			}
+			schemaBody, err := renderToolSchemaEnum(e, source)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", rel, err)
+			}
+			outputs = append(outputs, outputFile{path: schemaPath, body: schemaBody, hint: "tool schema " + e.Name})
+		}
+
 		if e.TSLabels != nil {
 			labelPath := filepath.Join(absRoot, filepath.FromSlash(e.TSLabels.Path))
 			labelBody := renderLabelsTS(e)

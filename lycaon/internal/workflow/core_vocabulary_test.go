@@ -2,11 +2,11 @@ package workflow
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -47,6 +47,41 @@ func TestTwoManifestsShareTopologyStageComplete(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("pipeline plan gate = %v err=%v", ok, err)
 	}
+}
+
+func TestUserDecisionRejectPausesRun(t *testing.T) {
+	mgr, store, _, _ := testManager(t)
+	reg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry failed", err)
+	mgr.SetConditionRegistry(reg)
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "decision-flow",
+		Version: "1.0.0",
+		Controls: workflowdef.ManifestControls{
+			OnDecisionReject: &workflowdef.DecisionRejectControls{Pause: true},
+		},
+		PhaseDefs: []workflowdef.PhaseDef{{
+			ID:           "confirm",
+			CompleteWhen: "user_decision:confirm,yes",
+			OnEnter: workflowdef.PhaseOnEnter{
+				RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
+					Prompt:       "Proceed?",
+					ResponseType: api.FeedbackResponseSingleChoice,
+					Options:      []string{"yes", "no"},
+				},
+			},
+		}},
+	})
+	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"decision-flow@1.0.0": manifest})
+	ctx := workflowCaller(t, store)
+	run, err := startRun(ctx, mgr, "sess-1", "decision-flow", "1.0.0")
+	testutil.FailErr(t, "startRun failed", err)
+	run, err = mgr.Feedback.ResolveUserDecision(ctx, "sess-1", run.ID, "confirm", []string{"no"}, "")
+	testutil.FailErr(t, "mgr.Feedback.ResolveUserDecision failed", err)
+	if run.Status != api.WorkflowRunStatusPaused {
+		t.Fatalf("status = %q want paused", run.Status)
+	}
+	_ = store
 }
 
 func TestUserFeedbackFromChat(t *testing.T) {

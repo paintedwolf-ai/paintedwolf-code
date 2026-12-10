@@ -99,7 +99,7 @@ func TestGatedCloseoutBoundedPerPrompt(t *testing.T) {
 		t.Fatal("exhausted repairs must not grant another acting round")
 	}
 
-	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{Text: "continue"})
+	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "continue"})
 	if _, block := mgr.Coordinator.Guards.OpenGates(ctx, sess, true, true); !block {
 		t.Fatal("a fresh prompt should hold the closeout again")
 	}

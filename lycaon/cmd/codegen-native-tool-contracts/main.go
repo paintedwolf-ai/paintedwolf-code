@@ -104,6 +104,9 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err := cfg.ValidateGrantIdentityNeutralArgs(known); err != nil {
 		return err
 	}
+	if err := cfg.ValidateRootlessCallArgs(known); err != nil {
+		return err
+	}
 	// Path mutations include host-produced tools without model schemas.
 	knownOrHostProduced := func(tool string) bool {
 		return known(tool) || cfg.HasHostProducedTool(tool)
@@ -325,19 +328,8 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 		b.WriteString("\t},\n")
 	}
 	b.WriteString("}\n\n")
-	b.WriteString("var compiledGrantIdentityNeutralArgs = map[string][]string{\n")
-	for _, row := range cfg.GrantIdentityNeutralArgRows() {
-		b.WriteString("\t")
-		b.WriteString(strconv.Quote(row.Tool))
-		b.WriteString(": {\n")
-		for _, arg := range row.Args {
-			b.WriteString("\t\t")
-			b.WriteString(strconv.Quote(arg))
-			b.WriteString(",\n")
-		}
-		b.WriteString("\t},\n")
-	}
-	b.WriteString("}\n\n")
+	writeToolArgTable(&b, "compiledGrantIdentityNeutralArgs", cfg.GrantIdentityNeutralArgRows())
+	writeToolArgTable(&b, "compiledRootlessCallArgs", cfg.RootlessCallArgRows())
 	b.WriteString("var compiledResourceImplied = map[string][]string{\n")
 	for _, fact := range cfg.ResourceImpliedFacts() {
 		b.WriteString("\t")
@@ -548,4 +540,20 @@ func writeGoSlice(b *bytes.Buffer, name string, tools []string) {
 func fatal(err error) {
 	fmt.Fprintln(os.Stderr, "error:", err)
 	os.Exit(1)
+}
+
+func writeToolArgTable(b *bytes.Buffer, name string, rows []nativemanifest.ToolArgRow) {
+	b.WriteString("var " + name + " = map[string][]string{\n")
+	for _, row := range rows {
+		b.WriteString("\t")
+		b.WriteString(strconv.Quote(row.Tool))
+		b.WriteString(": {\n")
+		for _, arg := range row.Args {
+			b.WriteString("\t\t")
+			b.WriteString(strconv.Quote(arg))
+			b.WriteString(",\n")
+		}
+		b.WriteString("\t},\n")
+	}
+	b.WriteString("}\n\n")
 }

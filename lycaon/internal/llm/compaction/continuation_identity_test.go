@@ -75,7 +75,7 @@ func TestTypedContinuationPreservedAcrossGenericChunkPasses(t *testing.T) {
 	if out[1].CompactedChunk != nil || !messageview.IsCompactionSummary(out[1].ContentParts) || out[1].Content != continuationText {
 		t.Fatalf("typed continuation was modified: compactedChunk=%+v parts=%+v", out[1].CompactedChunk, out[1].ContentParts)
 	}
-	if out[2].CompactedChunk == nil || len(out[2].ContentParts) != 1 || out[2].ContentParts[0].Source != "compacted_chunk" {
+	if out[2].CompactedChunk == nil || len(out[2].ContentParts) != 1 || out[2].ContentParts[0].Source != messageview.CompactedChunkSource {
 		t.Fatalf("ordinary assistant row was not compacted: compactedChunk=%+v parts=%+v", out[2].CompactedChunk, out[2].ContentParts)
 	}
 

@@ -15,7 +15,7 @@ schema:
         alternatives.
     response_type:
       type: string
-      enum: [text, single_choice, multi_choice, secret]
+      enum: [text, single_choice, multi_choice, secret]  # codegen:FeedbackResponseType
       description: >-
         Defaults to text. Use secret for credentials; returns its variable and reference. For visuals, text
         is open critique and single_choice supplies review or variant choices.

@@ -384,6 +384,38 @@ func renderSQLCheck(e EnumDef, source []byte) ([]byte, error) {
 	return out, nil
 }
 
+// renderToolSchemaEnum rewrites the flow sequence on every line marked
+// "# codegen:<Name>" to the vocabulary's values in order. A schema with no
+// marked line, or a marked line with no flow sequence, is refused.
+func renderToolSchemaEnum(e EnumDef, source []byte) ([]byte, error) {
+	marker := "# codegen:" + e.Name
+	values := make([]string, 0, len(e.Values))
+	for _, value := range e.Values {
+		values = append(values, value.ID)
+	}
+	sequence := "[" + strings.Join(values, ", ") + "]"
+	lines := strings.SplitAfter(string(source), "\n")
+	marked := 0
+	for i, line := range lines {
+		at := strings.Index(line, marker)
+		if at < 0 || strings.TrimRight(line[at:], "\n") != marker {
+			continue
+		}
+		head := line[:at]
+		open := strings.Index(head, "[")
+		end := strings.LastIndex(head, "]")
+		if open < 0 || end < open {
+			return nil, fmt.Errorf("line %d: %s marks no flow sequence", i+1, marker)
+		}
+		lines[i] = head[:open] + sequence + head[end+1:] + line[at:]
+		marked++
+	}
+	if marked == 0 {
+		return nil, fmt.Errorf("no line marked %s", marker)
+	}
+	return []byte(strings.Join(lines, "")), nil
+}
+
 // renderLabelsTS emits an exhaustive id-to-label table.
 func renderLabelsTS(e EnumDef) []byte {
 	t := e.TSLabels

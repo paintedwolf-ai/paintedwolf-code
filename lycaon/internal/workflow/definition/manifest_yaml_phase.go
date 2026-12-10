@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func parsePhaseYAML(p phaseYAML) (PhaseDef, error) {
@@ -359,12 +360,12 @@ func parseOnEnterYAML(phaseID string, raw onEnterYAML) (PhaseOnEnter, error) {
 		if prompt == "" {
 			return PhaseOnEnter{}, fmt.Errorf("phase %q: request_user_feedback.prompt required", phaseID)
 		}
-		responseType := FeedbackResponseType(strings.TrimSpace(raw.RequestUserFeedback.ResponseType))
+		responseType := api.FeedbackResponseType(strings.TrimSpace(raw.RequestUserFeedback.ResponseType))
 		if responseType == "" {
-			responseType = FeedbackResponseText
+			responseType = api.FeedbackResponseText
 		}
 		switch responseType {
-		case FeedbackResponseText, FeedbackResponseSingleChoice, FeedbackResponseMultiChoice:
+		case api.FeedbackResponseText, api.FeedbackResponseSingleChoice, api.FeedbackResponseMultiChoice:
 		default:
 			return PhaseOnEnter{}, fmt.Errorf("phase %q: invalid request_user_feedback.response_type %q", phaseID, responseType)
 		}

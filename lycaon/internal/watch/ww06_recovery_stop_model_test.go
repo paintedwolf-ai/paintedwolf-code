@@ -32,7 +32,7 @@ func ww06OpenStore(t *testing.T, start time.Time) (*Store, *ww02ManualClock, db.
 	testdbseed.InsertSession(t, database, "session-2", testdbseed.DefaultProjectID)
 	clock := newWW02ManualClock(start)
 	store := NewStore(database, clock)
-	owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
+	owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "session-1"}
 	return store, clock, database, owner
 }
 
@@ -740,7 +740,7 @@ func TestWW06C21CapacityFairnessAndBudgets(t *testing.T) {
 
 func checkWW06SamplerConcurrencyAndRelease(t *testing.T, base time.Time) {
 	store, clock, _, owner := ww06OpenStore(t, base)
-	otherOwner := Owner{ProjectID: owner.ProjectID, SessionID: "session-2"}
+	otherOwner := Owner{Kind: OwnerSession, ProjectID: owner.ProjectID, SessionID: "session-2"}
 
 	// Create 6 distinct file_change watch directories (exceeding MaxConcurrentProbes=4).
 	var watchHandles []struct {
@@ -813,7 +813,7 @@ func checkWW06SamplerConcurrencyAndRelease(t *testing.T, base time.Time) {
 
 func checkWW06HourlyBudgetAndSessionFairness(t *testing.T, base time.Time) {
 	store, clock, database, owner := ww06OpenStore(t, base)
-	otherOwner := Owner{ProjectID: owner.ProjectID, SessionID: "session-2"}
+	otherOwner := Owner{Kind: OwnerSession, ProjectID: owner.ProjectID, SessionID: "session-2"}
 
 	admittedBySession := map[string][]string{}
 	gate := AmbientWakeGate{
@@ -1263,7 +1263,7 @@ func runWW06History(t *testing.T, seed int64, ops []ww06Op, injectFault func(ste
 		}
 
 		sid := sessionIDs[op.SessionIdx%len(sessionIDs)]
-		owner := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: sid}
+		owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: sid}
 		sess := model.Sessions[sid]
 		replay := ww06ReplayStep{seed: seed, step: step, ops: ops}
 
@@ -1587,7 +1587,7 @@ func (r ww06ReplayStep) checkStoreParity(ctx context.Context, store *Store, mode
 	// Step-end parity check against real SQLite store via Inspect.
 	for _, id := range sessionIDs {
 		s := model.Sessions[id]
-		o := Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: id}
+		o := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: id}
 		for _, w := range s.Watches {
 			view, err := store.Inspect(ctx, o, w.Handle)
 			if err != nil {

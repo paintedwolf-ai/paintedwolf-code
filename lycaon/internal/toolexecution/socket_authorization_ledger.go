@@ -2,11 +2,11 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/tools"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func (e *Capabilities) recordCapabilityRequested(ctx context.Context, tc tools.ToolContext, tool string, grants []confine.SocketGrant) {
@@ -34,10 +34,11 @@ func (e *Capabilities) recordCapabilityRequested(ctx context.Context, tc tools.T
 // call's one card reviewed, as the socket's own card records it.
 func (e *Capabilities) recordComposedSocketDecisions(ctx context.Context, tc tools.ToolContext, tool string, reviews []*hitl.PreparedApproval, allowed bool) {
 	for _, review := range reviews {
-		if review.Request.SocketCapability == nil {
+		socket := hitl.PayloadAs[*hitl.SocketCapability](review.Request.Payload)
+		if socket == nil {
 			continue
 		}
-		for _, target := range review.Request.SocketCapability.Targets {
+		for _, target := range socket.Targets {
 			grant := confine.SocketGrant{ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding}
 			e.recordCapabilityDecision(ctx, tc, tool, grant, allowed, authzledger.AuthorizationSourceHuman)
 		}
