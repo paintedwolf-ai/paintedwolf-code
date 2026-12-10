@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from scripts.release_semver import release_channels
 import argparse
 import json
 from pathlib import Path
@@ -264,7 +265,7 @@ def main():
         command.add_argument("--artifacts", type=Path, required=True)
         command.add_argument("--version", required=True)
         command.add_argument("--source-commit", required=True)
-        command.add_argument("--channel", choices=["stable", "preview"], required=True)
+        command.add_argument("--channel", choices=release_channels(), required=True)
         command.add_argument("--plan", type=Path, required=True)
     commands.choices["assemble"].add_argument("--family", choices=["native", "pacman"], required=True)
     commands.choices["assemble"].add_argument("--output", type=Path, required=True)

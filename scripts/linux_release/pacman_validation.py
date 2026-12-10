@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from scripts.release_semver import release_channels
 import base64
 import hashlib
 import json
@@ -31,7 +32,7 @@ def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
     if type(rehearsal) is not bool or not isinstance(receipt, dict):
         raise ValueError("repository admission requires typed mode and manifest")
     if (type(receipt.get("format_version")) is not int or receipt.get("format_version") != 1 or receipt.get("family") != "pacman" or receipt.get("rehearsal") is not rehearsal
-            or receipt.get("channel") not in {"stable", "preview"}
+            or receipt.get("channel") not in release_channels()
             or receipt.get("architecture") not in ARCHITECTURES
             or not re.fullmatch(r"[0-9a-f]{40}", receipt.get("source_commit", ""))
             or not NAME.fullmatch(receipt.get("version", ""))):

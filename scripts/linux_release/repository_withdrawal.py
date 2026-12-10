@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import urllib.request
 
-from scripts.release_semver import parse
+from scripts.release_semver import release_channels, parse
 
 from . import pacman_r2, repository_r2, pacman_validation, repository_validation
 from . import native_repositories
@@ -26,7 +26,7 @@ MAX_GENERATIONS = 4096
 MAX_MANIFEST_BYTES = 256 << 20
 
 # Retired architectures remain withdrawable after their catalog rows stop publishing.
-CHANNELS = [(family, channel, architecture) for channel in ["stable", "preview"]
+CHANNELS = [(family, channel, architecture) for channel in release_channels()
             for family, architecture in [("deb", None), ("rpm", None), ("pacman", "x86_64"), ("pacman", "aarch64")]]
 
 
@@ -57,7 +57,7 @@ def retained_generations(read, directory, *, enumerate_prefixes=None, storage_pr
         if size > MAX_MANIFEST_BYTES or hashlib.sha256(raw).hexdigest() != selected:
             raise ValueError("retained generation inventory exceeds its byte bound or differs from its identity")
         if (type(receipt.get("format_version")) is not int or receipt.get("format_version") != 1 or receipt.get("family") not in {"deb", "rpm", "pacman"}
-                or receipt.get("channel") not in {"stable", "preview"} or type(receipt.get("rehearsal")) is not bool
+                or receipt.get("channel") not in release_channels() or type(receipt.get("rehearsal")) is not bool
                 or not isinstance(receipt.get("version"), str) or not isinstance(receipt.get("packages"), list)):
             raise ValueError("retained generation has an unsupported publication shape")
         parse(receipt["version"])

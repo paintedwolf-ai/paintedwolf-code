@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import tempfile
 
-from release_semver import compare, parse
+from release_semver import publication_channels, release_channels, compare, parse
 
 FIRST_RELEASE = parse("1.0.0")
 
@@ -19,7 +19,7 @@ def prior_versions(feeds: dict[str, dict | None], candidate: str) -> list[str]:
             continue
         version = manifest["version"]
         parsed = parse(version)
-        if channel == "stable" and parsed.channel != "stable":
+        if channel not in publication_channels(parsed.channel):
             raise ValueError("Stable feed contains a prerelease")
         # Only releases from FIRST_RELEASE on are upgrade sources.
         if compare(parsed, target) < 0 and compare(parsed, FIRST_RELEASE) >= 0:
@@ -41,7 +41,7 @@ def capture_sources(base: str, candidate: dict, destination: Path) -> dict:
     for row in registry["generations"]:
         if row["generation"] > candidate["update_keys"]["signing_generation"]:
             continue
-        for channel in ("stable", "preview"):
+        for channel in release_channels():
             snapshot = capture(base, channel, row["generation"], registry, destination)
             if snapshot is not None:
                 snapshots.append(snapshot)
@@ -67,7 +67,7 @@ def capture_published(base: str, source: Path, destination: Path) -> dict:
         raise ValueError("upgrade rehearsal requires the production HTTPS origin")
     registry = load_registry()
     destination.mkdir(parents=True, exist_ok=True)
-    snapshots = [snapshot for row in registry["generations"] for channel in ("stable", "preview")
+    snapshots = [snapshot for row in registry["generations"] for channel in release_channels()
                  if (snapshot := capture(base, channel, row["generation"], registry, destination)) is not None]
     if not snapshots:
         raise ValueError("no release is published")
@@ -97,7 +97,7 @@ def resolve_prior(base: str, candidate: str, generation: int) -> list[str]:
         raise ValueError("upgrade rehearsal requires the production HTTPS origin and positive key generation")
     feeds = {}
     with tempfile.TemporaryDirectory(prefix="release-prior-") as temporary:
-        for channel in ("stable", "preview"):
+        for channel in release_channels():
             snapshot = capture(base, channel, generation, load_registry(), Path(temporary))
             feeds[channel] = snapshot["manifest"] if snapshot else None
     return prior_versions(feeds, candidate)

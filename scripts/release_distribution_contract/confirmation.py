@@ -5,7 +5,7 @@ from pathlib import Path
 import time
 import urllib.request
 
-from release_semver import parse
+from release_semver import release_channels, parse
 from release_distribution import PUBLIC_READ_HEADERS
 from .platforms import package_urls, ORIGIN
 
@@ -16,7 +16,7 @@ def validate_website_receipt(receipt: dict, expected: dict) -> None:
     version = receipt.get("schema_version")
     if type(version) is not int or version not in (1, 2) or "distribution_sha256" in expected and version != 2:
         raise ValueError("website release receipt has an unsupported shape")
-    if receipt.get("channel") not in {"stable", "preview"}:
+    if receipt.get("channel") not in release_channels():
         raise ValueError("website receipt requires its typed release channel")
     release = receipt.get("version")
     if release is None:
@@ -72,7 +72,7 @@ def wait_for_website(base: str, expected: dict, seconds: int = 1800, *, catalog:
     trust(rehearsal, registry, origin)
     if rehearsal and not callable(fetch):
         raise ValueError("rehearsal confirmation requires its explicit isolated document transport")
-    if not base.startswith("https://") or expected["channel"] not in ("stable", "preview"):
+    if not base.startswith("https://") or expected["channel"] not in release_channels():
         raise ValueError("website verification requires HTTPS and a release channel")
     if type(legacy_catalog) is not bool:
         raise ValueError("legacy publication selection must be explicit")

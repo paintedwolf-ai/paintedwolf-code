@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 import urllib.parse
 
-from release_semver import compare, parse
+from release_semver import publication_channels, release_channels, compare, parse
 from release_distribution_contract import ledger
 
 # Cloudflare refuses Python's default urllib agent on the public release domains.
@@ -129,15 +129,14 @@ def cask_version(content: bytes) -> str:
 
 
 def stage_casks(source: Path, tap: Path, channel: str, *, channels: list[str] | None = None) -> None:
-    expected = {"painted-wolf-code@preview.rb"}
-    if channel == "stable":
-        expected.add("painted-wolf-code.rb")
+    packages = {release_channels()[name]["cask"]: name for name in publication_channels(channel)}
     candidates = sorted(source.glob("*.rb"))
-    if {candidate.name for candidate in candidates} != expected:
+    if {candidate.name for candidate in candidates} != packages.keys():
         raise ValueError("release package set differs from its channel")
     changes = []
     for candidate in candidates:
-        if channels is not None and candidate.name == "painted-wolf-code@preview.rb" and "preview" not in channels:
+        target = packages[candidate.name]
+        if target != channel and channels is not None and target not in channels:
             continue
         incoming = candidate.read_bytes()
         version = cask_version(incoming)
@@ -150,7 +149,7 @@ def stage_casks(source: Path, tap: Path, channel: str, *, channels: list[str] | 
                     raise ValueError("published package changed for the same version")
                 continue
             if order < 0:
-                if channel == "stable" and candidate.name == "painted-wolf-code@preview.rb":
+                if target != channel:
                     continue
                 raise ValueError("package publication would regress its channel")
         changes.append((destination, incoming))
@@ -198,7 +197,7 @@ def main() -> None:
     casks = commands.add_parser("casks")
     casks.add_argument("--source", type=Path, required=True)
     casks.add_argument("--tap", type=Path, required=True)
-    casks.add_argument("--channel", choices=("stable", "preview"), required=True)
+    casks.add_argument("--channel", choices=release_channels(), required=True)
     casks.add_argument("--plan", type=Path, required=True)
     activation = commands.add_parser("activate")
     activation.add_argument("--file", type=Path, required=True)
@@ -206,7 +205,7 @@ def main() -> None:
     activation.add_argument("--storage-prefix", default="")
     website = commands.add_parser("website")
     website.add_argument("--base-url", default="https://paintedwolf.ai")
-    website.add_argument("--channel", choices=("stable", "preview"), required=True)
+    website.add_argument("--channel", choices=release_channels(), required=True)
     website.add_argument("--version")
     website.add_argument("--manifest-sha256")
     website.add_argument("--distribution-sha256")

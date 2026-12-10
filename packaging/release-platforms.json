@@ -1,5 +1,19 @@
 {
   "schema_version": 2,
+  "channels": {
+    "stable": {
+      "prerelease": false,
+      "also_publishes": ["preview"],
+      "cask": "painted-wolf-code.rb",
+      "repository_suffix": ""
+    },
+    "preview": {
+      "prerelease": true,
+      "also_publishes": [],
+      "cask": "painted-wolf-code@preview.rb",
+      "repository_suffix": "-preview"
+    }
+  },
   "platforms": [
     {
       "updater_key": "darwin-aarch64",

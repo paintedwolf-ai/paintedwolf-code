@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 import re
 from urllib.parse import urlsplit
 
-from release_semver import parse
+from release_semver import publication_channels, release_channels, parse
 
 PLATFORMS = {"darwin-aarch64": ("darwin", "aarch64", {"dmg"}),
              "linux-x86_64": ("linux", "x86_64", {"deb", "rpm", "pkg.tar.zst"}),
@@ -74,7 +74,7 @@ def repository(row, origin, channel):
     exact(row, {"family", "architecture", "channel", "generation", "inventory_sha256", "activation_sha256",
                 "base_url", "signing_generation", "key_fingerprint", "setup", "public_key"})
     require(row["family"] in {"deb", "rpm", "pacman"} and row["architecture"] in {"both", "x86_64", "aarch64"}
-            and row["channel"] in {"stable", "preview"} and (channel == "stable" or row["channel"] == "preview"),
+            and channel in release_channels() and row["channel"] in publication_channels(channel),
             "invalid distribution repository selection")
     require(isinstance(row["generation"], str) and re.fullmatch(r"[A-Za-z0-9._-]+", row["generation"]),
             "invalid repository generation")

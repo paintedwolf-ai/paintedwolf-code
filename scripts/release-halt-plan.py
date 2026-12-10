@@ -10,7 +10,7 @@ from pathlib import Path
 import subprocess
 
 from update_keys import feed_key, generation, load_registry, validate_binding
-from release_semver import compare, parse
+from release_semver import publication_channels, release_channels, compare, parse
 from release_distribution import read_storage, read_storage_bytes
 
 # Clients embedding these generations ignore a pointer's `withdrawn` marker, so their
@@ -25,7 +25,7 @@ def require_replacement(number: int, last_good: str | None) -> None:
 
 def distribution_plan(rows: list[dict], bad: str | None = None, last_good: str | None = None) -> dict:
     if bad is not None:
-        channels = ("stable", "preview") if parse(bad).channel == "stable" else ("preview",)
+        channels = publication_channels(parse(bad).channel)
         return {"bad_versions": [bad], "channels": [{"channel": channel, "bad": bad, "last_good": last_good} for channel in channels]}
     latest = {}
     for row in rows:
@@ -44,7 +44,7 @@ def plan_withdrawal(registry: dict, source: int, bad: str, last_good: str | None
     generation(registry, source)
     rows = []
     for number in range(source, len(registry["generations"]) + 1):
-        for channel in ("stable", "preview"):
+        for channel in release_channels():
             manifest = read_storage(feed_key(channel, number))
             if manifest is None:
                 continue
@@ -110,7 +110,7 @@ def validate_selection(plan, registry):
     rows = {}
     for row in plan["feeds"]:
         if (not isinstance(row, dict) or type(row.get("generation")) is not int
-                or row["generation"] < 1 or row.get("channel") not in {"stable", "preview"}):
+                or row["generation"] < 1 or row.get("channel") not in release_channels()):
             raise ValueError("halt feed requires a typed generation and channel")
         key = (row["generation"], row["channel"])
         if key in rows:
@@ -123,7 +123,7 @@ def validate_selection(plan, registry):
     affected = range(source, len(registry["generations"]) + 1)
     current = {}
     for number in affected:
-        for channel in ("stable", "preview"):
+        for channel in release_channels():
             key = (number, channel)
             manifest = read_storage(feed_key(channel, number))
             if manifest is None:

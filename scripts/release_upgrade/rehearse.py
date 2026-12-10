@@ -1,6 +1,7 @@
 """Run the signed desktop upgrade gate on a disposable native macOS runner."""
 from __future__ import annotations
 
+from release_semver import release_channels
 import argparse
 import json
 import os
@@ -73,7 +74,7 @@ def rehearse(root: Path, evidence: Path, case_id: str):
         from release_semver import parse
         case = selected[0]
         parse(case["source_version"])
-        if case["channel"] not in ("stable", "preview") or case_id != f"{case['source_version']}-{case['channel']}":
+        if case["channel"] not in release_channels() or case_id != f"{case['source_version']}-{case['channel']}":
             raise ValueError("upgrade case identity is invalid")
         config = require_disposable_host()
         with tempfile.TemporaryDirectory(prefix="bundle-upgrade-") as directory:

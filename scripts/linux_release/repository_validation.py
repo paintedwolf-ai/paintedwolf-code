@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from scripts.release_semver import release_channels
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -97,7 +98,7 @@ def validate_manifest(receipt: dict, catalog: Path, rehearsal=False):
     if type(rehearsal) is not bool or not isinstance(receipt, dict):
         raise ValueError("repository admission requires typed mode and manifest")
     if (type(receipt.get("format_version")) is not int or receipt.get("format_version") != 1 or receipt.get("family") not in {"deb", "rpm"}
-            or receipt.get("channel") not in {"stable", "preview"} or receipt.get("rehearsal") is not rehearsal
+            or receipt.get("channel") not in release_channels() or receipt.get("rehearsal") is not rehearsal
             or not re.fullmatch(r"[0-9a-f]{40}", receipt.get("source_commit", ""))
             or not isinstance(receipt.get("version"), str) or not receipt["version"]):
         raise ValueError("unsupported or cross-trust repository generation")
