@@ -112,7 +112,7 @@ func TestShortContainerValuesAreNeverNeedles(t *testing.T) {
 
 func TestExplicitAPIKeyAssignmentRedactsOnlyTheValue(t *testing.T) {
 	matcher := loadBundled(t)
-	const value = "Ab9k6_3ez2wR8xgYa7Mf"
+	const value = "sk_test_Ab9k6_3ez2wR8xgYa7Mf"
 	for _, tc := range []struct {
 		input string
 		want  string
@@ -122,6 +122,7 @@ func TestExplicitAPIKeyAssignmentRedactsOnlyTheValue(t *testing.T) {
 		{"PUBLIC_API_KEY=" + value, "PUBLIC_API_KEY=" + value},
 		{"token=" + value, "token=" + value},
 		{"apiKey=enabled", "apiKey=enabled"},
+		{"API_KEY=Ab9k6_3ez2wR8xgYa7Mf", "API_KEY=Ab9k6_3ez2wR8xgYa7Mf"},
 	} {
 		got, _ := matcher.ProjectLabeledWhere(t.Context(), "", tc.input, nil)
 		if got != tc.want {
