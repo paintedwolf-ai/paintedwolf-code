@@ -208,6 +208,14 @@ Details: [Prompt assembly](prompt-assembly.md) · [SQL persistence](sql-persiste
 
 ---
 
+### Host fact contract
+
+Every host observation published to Open Agent Rules or a prompt Reader must have a declared signature and a typed binding to its source. The source can be a domain catalog property, an event field, a persisted record, or a computation over typed inputs. When several surfaces expose the same observation, their adapters project the same source. The binding identifies the event or request at which the value is captured and defines how absence is represented. For example, an occurrence's rejection identity comes from the rejection event. Later presentation data can supply diagnostic detail while preserving that identity.
+
+Use the OAR vocabulary and engine declaration for rule signatures and the Reader catalog for template variables and families. Parameterized functions declare their argument and result types. Each family declares which keys it accepts. A binding that varies by lifecycle event must select an unambiguous source for each applicable event. Rule evaluation uses observations available at its anchor. Replay reads captured values for observations whose contract fixes them at capture time. [Rule fact catalogue](open-agent-rules.md#fact-catalogue) · [Reader catalog](../lycaon/config/packs/painted-wolf/platform/host/reader-facts.yaml)
+
+Changes to a host fact must qualify its complete publication path. Exercise the production rule or Reader with controlled source values, including absent and zero values where meaningful. Change unrelated presentation data independently. Verify that another session or later event cannot supply a stale value. The required generated reference must trace each public declaration to its production binding and known consumers. The build must reject incomplete bindings and stale generated output. [Compatibility](compatibility.md)
+
 ## Logical-file source history
 
 Source history exists to explain work, independent of Git. It is a sparse durable fact model rather than a second repository index:
@@ -377,6 +385,7 @@ Markdown explains boundaries and reasons; machine sources define complete sets a
 | Database | `lycaon/internal/db/schema.sql` and its query layer |
 | Workflows, prompts, rules, and policy | `lycaon/config/` plus admitted extension and project layers |
 | Den wire clients | Generated TypeScript types and operations plus the Go API structs |
+| Rule and Reader host observations | [Host fact contract](#host-fact-contract), OAR environment declarations, and the Reader catalog |
 | Host-authored transcript markers | Generated from the host marker catalog |
 
 OpenAPI changes move as one synchronized bundle: modular source, bundled spec, generated Den operations/types, and Go API representations.

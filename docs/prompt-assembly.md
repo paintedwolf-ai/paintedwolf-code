@@ -234,3 +234,7 @@ The host publishes a bounded deterministic history representation before request
 Summary completions are accepted only for their captured source identity and coverage boundary. A stale completion cannot replace a newer projection. Concurrent requests share bounded synthesis work rather than creating an unbounded backlog. On a local provider shared with the coordinator, foreground admission cancels background synthesis and takes the lane; late completion cannot release the foreground lease.
 
 Provider health distinguishes explicit failures from slow or pending work. Individual failures are quiet. A sustained sequence of provider failures can report that the summarizer is unavailable; chat continues using the deterministic representation. A successful response clears the outage state.
+
+## Publishing Reader facts
+
+Declare template variables and parameterized families in the Reader catalog. Bind each to the typed observation used when constructing the session's Reader. If a rule exposes the same observation, reuse its semantic source and preserve the Reader's request-time scope. Exercise the actual request path with differing source values and check the Reader built for each session. [Host fact contract](architecture.md#host-fact-contract) · [Reader catalog](../lycaon/config/packs/painted-wolf/platform/host/reader-facts.yaml)

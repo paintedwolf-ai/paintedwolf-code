@@ -136,6 +136,8 @@ Intrinsic tool failures publish `paintedwolf.rejection_code` at `tool.rejected`;
 
 ## Fact catalogue
 
+To add a host observation, declare its public signature in the engine environment and bind it to the typed source at each applicable anchor. Use the declared value or function in the rule condition. Include a production-path case that varies the source independently of presentation data and checks what the rule actually observes. The shared reference and qualification requirements also apply to observations exposed through a Reader. [Host fact contract](architecture.md#host-fact-contract)
+
 The release gate checks fact signatures and retirement successors against the
 published stable baseline. The structured retirement catalog is
 [`agent-public-retirements.json`](../schemas/agent-public-retirements.json).
