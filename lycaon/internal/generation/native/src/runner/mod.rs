@@ -32,11 +32,14 @@ pub struct Runner<B, F> {
     loaded: Option<Loaded<B>>,
 }
 
+/// Reports whether `id` has the shape of a signed artifact identity: 64 hex digits.
+pub fn valid_artifact_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 impl<B: Backend, F: FnMut(&Path, usize, usize, u64) -> Result<B>> Runner<B, F> {
     pub fn new(directory: PathBuf, identity: Identity, factory: F) -> Result<Self> {
-        if identity.artifact_id.len() != 64
-            || !identity.artifact_id.bytes().all(|b| b.is_ascii_hexdigit())
-        {
+        if !valid_artifact_id(&identity.artifact_id) {
             return Err(Error::Protocol("invalid artifact identity".into()));
         }
         Ok(Self {
@@ -83,7 +86,7 @@ impl<B: Backend, F: FnMut(&Path, usize, usize, u64) -> Result<B>> Runner<B, F> {
                     ));
                 }
                 let settings = settings::Settings::load(&self.directory)?;
-                let renderer = Renderer::load_for_artifact(&self.directory, &self.identity.artifact_id)?;
+                let renderer = Renderer::load(&self.directory)?;
                 let backend = (self.factory)(
                     &self.directory,
                     context_tokens,

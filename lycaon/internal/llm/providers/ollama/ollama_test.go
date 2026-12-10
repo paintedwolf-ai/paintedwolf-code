@@ -104,54 +104,65 @@ func TestOllamaPromptProjectionReservesTokenizerHeadroom(t *testing.T) {
 }
 
 func TestOllamaCompleteSurfacesOutputTruncation(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"message":           map[string]any{"role": "assistant", "content": `{"facts":["partial"`},
-			"done":              true,
-			"done_reason":       "length",
-			"prompt_eval_count": 9000,
-			"eval_count":        1536,
+	for _, withCall := range []bool{false, true} {
+		message := map[string]any{"role": "assistant", "content": `{"facts":["partial"`}
+		if withCall {
+			message["tool_calls"] = []any{map[string]any{"function": map[string]any{"name": "read", "arguments": map[string]any{"path": "a"}}}}
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"message":           message,
+				"done":              true,
+				"done_reason":       "length",
+				"prompt_eval_count": 9000,
+				"eval_count":        1536,
+			})
+		}))
+		p := New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "gemma", ContextLength: 131072}})
+		out, err := p.Complete(t.Context(), modelcall.CompletionRequest{
+			Model: "gemma", MaxTokens: 1536,
+			Messages: []api.Message{{Role: api.MessageRoleUser, Content: "summarize"}},
 		})
-	}))
-	defer srv.Close()
-
-	p := New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "gemma", ContextLength: 131072}})
-	t.Cleanup(p.CloseIdleConnections)
-	out, err := p.Complete(t.Context(), modelcall.CompletionRequest{
-		Model: "gemma", MaxTokens: 1536,
-		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "summarize"}},
-	})
-	if !errors.Is(err, failure.ErrProviderOutputTruncated) {
-		t.Fatalf("error = %v want output truncation", err)
-	}
-	if out == nil || out.Usage.CompletionTokens != 1536 || !strings.Contains(out.Content, "partial") {
-		t.Fatalf("partial completion = %+v", out)
-	}
-	truncated, ok := failure.AsProviderOutputTruncated(err)
-	if !ok || truncated.ContextTokens < 8192 || truncated.FinishReason != "length" {
-		t.Fatalf("truncation detail = %+v", truncated)
+		p.CloseIdleConnections()
+		srv.Close()
+		if !errors.Is(err, failure.ErrProviderOutputTruncated) {
+			t.Fatalf("error = %v want output truncation", err)
+		}
+		if out == nil || out.Usage.CompletionTokens != 1536 || !strings.Contains(out.Content, "partial") {
+			t.Fatalf("partial completion = %+v", out)
+		}
+		truncated, ok := failure.AsProviderOutputTruncated(err)
+		if !ok || truncated.ContextTokens < 8192 || truncated.FinishReason != "length" || truncated.NoCallsReleased != withCall {
+			t.Fatalf("truncation detail with call %v = %+v", withCall, truncated)
+		}
 	}
 }
 
 func TestOllamaStreamSurfacesOutputTruncationWithUsage(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/x-ndjson")
-		io.WriteString(w, `{"message":{"role":"assistant","content":"partial"},"done":false}`+"\n")
-		io.WriteString(w, `{"message":{"role":"assistant"},"done":true,"done_reason":"length","prompt_eval_count":9000,"eval_count":1536}`+"\n")
-	}))
-	defer srv.Close()
-
-	p := New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "gemma", ContextLength: 131072}})
-	t.Cleanup(p.CloseIdleConnections)
-	out, _, err := modelcall.CollectStream(mustStream(t, p, modelcall.CompletionRequest{
-		Model: "gemma", MaxTokens: 1536,
-		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "summarize"}},
-	}))
-	if !errors.Is(err, failure.ErrProviderOutputTruncated) {
-		t.Fatalf("error = %v want output truncation", err)
-	}
-	if out.Content != "partial" || out.Usage.PromptTokens != 9000 || out.Usage.CompletionTokens != 1536 {
-		t.Fatalf("partial stream = %+v", out)
+	for _, withCall := range []bool{false, true} {
+		final := `{"message":{"role":"assistant"},"done":true,"done_reason":"length","prompt_eval_count":9000,"eval_count":1536}`
+		if withCall {
+			final = `{"message":{"role":"assistant","tool_calls":[{"function":{"name":"read","arguments":{"path":"a"}}}]},"done":true,"done_reason":"length","prompt_eval_count":9000,"eval_count":1536}`
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			io.WriteString(w, `{"message":{"role":"assistant","content":"partial"},"done":false}`+"\n")
+			io.WriteString(w, final+"\n")
+		}))
+		p := New("desktop", srv.URL+"/v1", "", []modelinfo.Entry{{ID: "gemma", ContextLength: 131072}})
+		out, _, err := modelcall.CollectStream(mustStream(t, p, modelcall.CompletionRequest{
+			Model: "gemma", MaxTokens: 1536,
+			Messages: []api.Message{{Role: api.MessageRoleUser, Content: "summarize"}},
+		}))
+		p.CloseIdleConnections()
+		srv.Close()
+		truncated, ok := failure.AsProviderOutputTruncated(err)
+		if !ok || truncated.NoCallsReleased != withCall {
+			t.Fatalf("error with call %v = %v want output truncation", withCall, err)
+		}
+		if out.Content != "partial" || out.Usage.PromptTokens != 9000 || out.Usage.CompletionTokens != 1536 {
+			t.Fatalf("partial stream = %+v", out)
+		}
 	}
 }
 

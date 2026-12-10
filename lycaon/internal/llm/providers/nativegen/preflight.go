@@ -127,7 +127,7 @@ func (p *Runtime) rendererBudget() (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	available := m.AvailableBytes - min(m.AvailableBytes, liveLoadHeadroomBytes)
+	available := usableBytes(m.AvailableBytes)
 	if m.Pressure == inference.PressureCritical {
 		return 0, &liveLoadError{
 			phase: "measure", pressure: "critical", reason: "macOS is under critical memory pressure; waiting to measure the prompt",
