@@ -157,6 +157,8 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 			outcome = awaitstore.OutcomeFailed
 		case api.WorkerSummaryStatusNeedsDecision:
 			outcome = awaitstore.OutcomeNeedsDecision
+		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusOpen:
+			// Delivery satisfies the watch even when the worker did not finish its task.
 		}
 		idle, overlay := coordinatorLevelFacts(b, ctx, parentSessionID)
 		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
@@ -212,8 +214,7 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 						})
 					}
 				}
-				switch status := api.WorkerStatus(j.status); status {
-				case api.WorkerStatusComplete, api.WorkerStatusFailed:
+				if status := api.WorkerStatus(j.status); status == api.WorkerStatusComplete || status == api.WorkerStatusFailed {
 					snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
 						WorkerHandle: workerName,
 						JobID:        j.id,

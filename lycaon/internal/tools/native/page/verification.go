@@ -115,6 +115,8 @@ func (p *pageTransition) currentArtifact(ctx context.Context) progress.Verificat
 				return progress.VerificationArtifact{Kind: progress.VerificationArtifactSourceTree, Identity: root, Version: rev}
 			}
 		}
+	case progress.VerificationArtifactFile:
+		// A page carries no file version to match.
 	}
 	return progress.VerificationArtifact{}
 }

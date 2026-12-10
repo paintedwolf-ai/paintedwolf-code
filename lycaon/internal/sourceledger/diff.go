@@ -278,6 +278,8 @@ func (s *Comparisons) comparisonSide(ctx context.Context, projectID, versionID s
 	case api.SourceVersionStateUnresolved:
 		out.Availability = api.SourceContentAvailabilityUnresolved
 		return out, nil
+	case api.SourceVersionStateContent, api.SourceVersionStateLink:
+		// Content and link revisions resolve their stored bytes below.
 	}
 	if api.SourceCaptureState(version.CaptureState) != api.SourceCaptureStateStored {
 		out.Availability = api.SourceContentAvailabilityNotCaptured

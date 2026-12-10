@@ -95,6 +95,12 @@ func shortestMatch(t *testing.T, re *syntax.Regexp) string {
 		return b.String()
 	case syntax.OpAlternate:
 		return shortestMatch(t, re.Sub[0])
+	case syntax.OpAnyCharNotNL, syntax.OpAnyChar:
+		return "a"
+	case syntax.OpWordBoundary, syntax.OpNoWordBoundary:
+		return ""
+	case syntax.OpNoMatch:
+		t.Fatal("pattern accepts no string")
 	}
 	t.Fatalf("pattern op %v has no sample", re.Op)
 	return ""
