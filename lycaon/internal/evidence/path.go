@@ -101,68 +101,56 @@ func lexicalRootContainedPath(token string) (string, bool) {
 	return cleaned, true
 }
 
-// LedgerPathKey prefers an observed key for a citation token.
+// LedgerPathKey returns the key under which byPath holds token, or "" when
+// byPath holds no spelling of it. Keys are spelled by CustodyKey, the function
+// the ledger writer keys records with; a nil or empty byPath holds nothing.
 func LedgerPathKey(roots CitationRoots, token string, byPath map[string][]string) string {
 	token = NormalizeLedgerPath(token)
-	if token == "" {
+	if token == "" || len(byPath) == 0 {
 		return ""
 	}
+	held := func(key string) bool { return key != "" && len(byPath[key]) > 0 }
 	if sandbox.HasParentTraversal(token) {
 		// Lexical-only lookup against already-observed ledger keys; never passed
 		// to ResolveCitationAbs, ResolveCitationFile, or any filesystem check.
-		if byPath != nil {
-			if cleaned, ok := lexicalRootContainedPath(token); ok && len(byPath[cleaned]) > 0 {
-				return cleaned
-			}
+		if cleaned, ok := lexicalRootContainedPath(token); ok && held(cleaned) {
+			return cleaned
 		}
 		return ""
 	}
-	if byPath != nil {
-		if len(byPath[token]) > 0 {
-			return token
-		}
+	if held(token) {
+		return token
 	}
-	if key, ok := qualifyCitationToken(roots, token); ok {
-		if byPath == nil || len(byPath[key]) > 0 {
-			return key
-		}
-		// Bare paths may belong to any configured root. Check each root's
-		// bare spelling and its session-folder display spelling, so keys
-		// stored under any session folder match at the current one.
-		if !strings.HasPrefix(token, "@") && len(roots.Roots) > 1 {
-			for _, r := range roots.Roots {
-				scan := CitationRoots{Roots: roots.Roots, ActiveRootID: r.ID, ProjectDir: roots.ProjectDir}
-				if key2, ok2 := qualifyCitationToken(scan, token); ok2 && len(byPath[key2]) > 0 {
-					return key2
-				}
-				if abs, root, err := projectroot.ResolveAbs(scan.Roots, r.ID, token); err == nil && !root.External {
-					display := projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, root.ID, projectroot.ScopeRel(root, abs))
-					if display != "" && len(byPath[display]) > 0 {
-						return display
-					}
-				}
-			}
-		}
+	if key := CustodyKey(roots, token); held(key) {
 		return key
 	}
-	if byPath != nil {
+	if strings.HasPrefix(token, "@") || len(roots.Roots) <= 1 {
 		return ""
 	}
-	return token
+	// A bare path may belong to any attached root, and a record may have been
+	// keyed at another session folder: try each root's spelling at its own
+	// folder and at the current one.
+	for _, r := range roots.Roots {
+		id := ResolvePathIdentity(CitationRoots{Roots: roots.Roots, ActiveRootID: r.ID, ProjectDir: roots.ProjectDir}, token)
+		if id.RootID == "" {
+			continue
+		}
+		for _, folder := range []string{r.ID, roots.ActiveRootID} {
+			if key := NormalizeLedgerPath(projectroot.DisplayPath(roots.Roots, folder, id.RootID, id.ScopeRel)); held(key) {
+				return key
+			}
+		}
+	}
+	return ""
 }
 
-func qualifyCitationToken(roots CitationRoots, token string) (string, bool) {
-	if len(roots.Roots) > 0 {
-		abs, root, err := projectroot.ResolveAbs(roots.Roots, roots.ActiveRootID, token)
-		if err != nil {
-			return "", false
-		}
-		return projectroot.Qualify(roots.Roots, roots.ActiveRootID, root, abs), true
+// ResolvePathKey spells token for resolution: the key byPath holds for it, else
+// its writer spelling, so an unobserved citation still names its path.
+func ResolvePathKey(roots CitationRoots, token string, byPath map[string][]string) string {
+	if key := LedgerPathKey(roots, token, byPath); key != "" {
+		return key
 	}
-	if rel, ok := NormalizeCitationPath(roots.ProjectDir, token); ok {
-		return rel, true
-	}
-	return "", false
+	return NormalizeResolvePath(roots, token)
 }
 
 // ResolveCitationFile finds an openable file across configured roots.
