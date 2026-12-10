@@ -3,7 +3,6 @@ package prompts_test
 import (
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
@@ -20,9 +19,6 @@ func TestMergeWorkerPolicyTemplateVars(t *testing.T) {
 	}
 	if vars["worker_read_line_limit"] != readcaps.LineLimit {
 		t.Fatalf("worker_read_line_limit mismatch")
-	}
-	if vars["worker_summary_max_chars"] != limits.DefaultWorkerSummaryMaxChars {
-		t.Fatalf("worker_summary_max_chars = %v want %d", vars["worker_summary_max_chars"], limits.DefaultWorkerSummaryMaxChars)
 	}
 	if vars["max_author_progress_rows"] != progress.MaxAuthorProgressRows {
 		t.Fatalf("max_author_progress_rows = %v want %d", vars["max_author_progress_rows"], progress.MaxAuthorProgressRows)

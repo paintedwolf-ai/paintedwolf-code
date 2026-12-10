@@ -11,6 +11,7 @@ import (
 
 	grobotstxt "github.com/jimsmart/grobotstxt"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // queryOps is a query with its search operators parsed out. Operators are
@@ -82,7 +83,7 @@ func quotedPhrases(query string) []string {
 }
 
 func searchDirect(ctx context.Context, discoverer DirectDiscoverer, query string, period Period, maxResults int) providerOutcome {
-	providerID := directWireProviderID
+	providerID := string(api.WebSearchProviderDirect)
 	if discoverer == nil {
 		return providerOutcome{providerID: providerID, reason: "discoverer_unavailable", detail: "no direct search discoverer configured"}
 	}

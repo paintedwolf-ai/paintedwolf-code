@@ -63,7 +63,7 @@ func (o WorkerSummaryFinalizeOpts) decisionPending(ctx context.Context, childSes
 }
 
 type WorkerSummaryFinalizeBounds interface {
-	WorkerSummaryFinalizeOpts(ctx context.Context, sess *api.Session) WorkerSummaryFinalizeOpts
+	WorkerSummaryFinalizeOpts(ctx context.Context, child *api.Session) (WorkerSummaryFinalizeOpts, error)
 }
 
 // WorkerSummaryOutcome is the host-resolved parent-visible worker completion.

@@ -88,18 +88,6 @@ func publishedEntry(p modelcall.Provider, model string) (modelinfo.Entry, bool) 
 	return entry, ok && entry.ContextLength > 0
 }
 
-func isLocalRegistryProvider(r *Registry, provider string) bool {
-	if r == nil {
-		return false
-	}
-	if snapshot := r.snapshot.Load(); snapshot != nil {
-		if p := snapshot.providers[strings.TrimSpace(provider)]; p != nil {
-			return p.Profile().Local
-		}
-	}
-	return false
-}
-
 // providerAdapter reads the actual adapter behind observation middleware.
 func providerAdapter(p modelcall.Provider) modelcall.Provider {
 	for {

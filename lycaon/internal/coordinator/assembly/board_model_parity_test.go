@@ -2,13 +2,12 @@ package assembly
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
-	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
@@ -27,10 +26,11 @@ func (b fixedBoardBuilder) BuildBoardSnapshot(context.Context, string, string, s
 
 // A session's route never changes the board its coordinator reads.
 func TestEveryProviderKindRendersTheSameBoard(t *testing.T) {
+	kinds, err := providerkind.Load()
+	testutil.FailErr(t, "load provider kinds", err)
 	renderer := promptstest.InjectRenderer(t)
 	catalog, err := surfacecatalog.Load()
 	testutil.FailErr(t, "load surface catalog", err)
-	kinds := shippedProviderKinds(t)
 	boards := []api.BoardSnapshot{
 		{PackContentHash: "idle"},
 		{PackContentHash: "scanned", Scans: &api.BoardScansSlice{CurrentAssessment: &api.BoardScanSummary{AssessmentID: "assessment-1", Status: api.CodeScanStatusComplete}}},
@@ -53,7 +53,7 @@ func TestEveryProviderKindRendersTheSameBoard(t *testing.T) {
 			for _, legend := range []bool{true, false} {
 				base := api.Session{ID: "s1", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: workspace, AgentType: "coordinator"}
 				unrouted := render(reader, board, legend, &base)
-				for _, kind := range kinds {
+				for _, kind := range kinds.Names() {
 					routed := base
 					routed.ProviderID, routed.Model = kind, kind+"-model"
 					if got := render(reader, board, legend, &routed); got != unrouted {
@@ -84,19 +84,4 @@ func coordinatorSurfaceReader(t *testing.T, surfaceID string) prompts.Reader {
 	})
 	testutil.FailErr(t, "NewReader "+surfaceID, err)
 	return reader
-}
-
-// shippedProviderKinds lists the provider kinds the shipped catalog offers.
-func shippedProviderKinds(t *testing.T) []string {
-	t.Helper()
-	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.local.yaml"))
-	testutil.FailErr(t, "load provider catalog", err)
-	var kinds []string
-	for _, template := range catalog.KindTemplates() {
-		kinds = append(kinds, template.Kind)
-	}
-	if len(kinds) == 0 {
-		t.Fatal("shipped provider catalog offers no kinds")
-	}
-	return kinds
 }

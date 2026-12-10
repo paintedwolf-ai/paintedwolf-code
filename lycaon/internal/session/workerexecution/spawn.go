@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -106,14 +105,24 @@ func (m *Service) injectWorkerKickOnSpawn(ctx context.Context, child *api.Sessio
 	m.guidance.EmitEager(ctx, child.ID, anchor.WorkerTaskStarted, data)
 }
 
-// WorkerSummaryFinalizeOpts returns host limits for worker survey bounding after child runs.
-func (m *Service) WorkerSummaryFinalizeOpts(ctx context.Context, sess *api.Session) workercloseout.WorkerSummaryFinalizeOpts {
-	if m == nil {
-		return workercloseout.WorkerSummaryFinalizeOpts{}
+// WorkerSummaryMaxChars is the brief limit for a worker child: the limit of
+// the coordinator its report goes to.
+func (m *Service) WorkerSummaryMaxChars(ctx context.Context, child *api.Session) (int, error) {
+	if child == nil || !child.IsWorkerChild() {
+		return 0, errors.New("worker brief limit: session is not a worker child")
 	}
-	maxChars := m.limits.Compaction(ctx, sess).MaxWorkerSummaryChars
-	if maxChars <= 0 {
-		maxChars = compaction.DefaultCompactionConfig().MaxWorkerSummaryChars
+	parent, err := m.sessionStore.Get(ctx, strings.TrimSpace(child.ParentSessionID))
+	if err != nil {
+		return 0, fmt.Errorf("worker brief limit: load parent of %s: %w", child.ID, err)
+	}
+	return m.limits.WorkerSummaryMaxChars(ctx, parent), nil
+}
+
+// WorkerSummaryFinalizeOpts returns host limits for worker survey bounding after child runs.
+func (m *Service) WorkerSummaryFinalizeOpts(ctx context.Context, child *api.Session) (workercloseout.WorkerSummaryFinalizeOpts, error) {
+	maxChars, err := m.WorkerSummaryMaxChars(ctx, child)
+	if err != nil {
+		return workercloseout.WorkerSummaryFinalizeOpts{}, err
 	}
 	return workercloseout.WorkerSummaryFinalizeOpts{
 		MaxChars:          maxChars,
@@ -124,7 +133,7 @@ func (m *Service) WorkerSummaryFinalizeOpts(ctx context.Context, sess *api.Sessi
 		Ledger:            m.evidenceStore,
 		Pipeline:          m.pipeline,
 		DecisionPending:   m.DecisionPending,
-	}
+	}, nil
 }
 
 // DecisionPending reports whether the child is parked on an unanswered

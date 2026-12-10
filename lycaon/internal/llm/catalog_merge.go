@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/modelfeed"
 )
 
@@ -118,19 +119,18 @@ func mergeCatalogSources(
 		CatalogStatus:        catalogStatus,
 		DiscoveryError:       discoverErr,
 	}
+	spec, _ := providerkind.Lookup(kind)
 	var feedCatalog []modelinfo.Entry
-	if feedUsable {
-		if feedKey, mapped := modelfeed.FeedKeyForKind(kind); mapped {
-			feedCatalog = eligibleCatalogEntries(kind, doc, feedKey, local)
-		}
+	if feedUsable && spec.FeedKey != "" {
+		feedCatalog = eligibleCatalogEntries(kind, doc, spec.FeedKey, local)
 	}
 
-	// Bedrock inference-profile ids are the callable surface. The feed is
-	// metadata authority for the routed foundation model, never an independent
-	// list of ids to expose: many foundation-model ids are not directly usable
-	// with Converse and account access is profile-specific.
-	if kind == "bedrock" {
-		out.CatalogAuthoritative = false
+	switch spec.ModelListing {
+	// Inference-profile ids are the callable surface. The feed is metadata
+	// authority for the routed foundation model, never an independent list of
+	// ids to expose: many foundation-model ids are not directly callable and
+	// account access is profile-specific.
+	case providerkind.ListingInferenceProfiles:
 		switch {
 		case discoverErr != nil:
 			out.DiscoveryStatus = DiscoveryStatusError
@@ -138,33 +138,30 @@ func mergeCatalogSources(
 			out.DiscoveryStatus = DiscoveryStatusEmpty
 		default:
 			out.DiscoveryStatus = DiscoveryStatusOK
-			out.Models = mergeBedrockInferenceProfiles(local, discovered, feedCatalog)
+			out.Models = mergeInferenceProfiles(kind, local, discovered, feedCatalog)
 		}
 		return out
-	}
 
-	// Azure ids are customer deployment names, never global catalog model ids.
-	// Explicit local rows remain usable when ARM discovery is unavailable. Feed
-	// rows enrich a deployment only through its priced_as underlying model.
-	if kind == "azure" {
-		out.CatalogAuthoritative = false
+	// Deployment ids are the person's names, never global catalog model ids.
+	// Explicit local rows remain usable when deployment discovery is
+	// unavailable. Feed rows enrich a deployment only through its priced_as
+	// underlying model.
+	case providerkind.ListingDeployments:
 		switch {
 		case discoverErr != nil:
 			out.DiscoveryStatus = DiscoveryStatusError
 			out.Models = nil
 		case len(discovered) == 0:
 			out.DiscoveryStatus = DiscoveryStatusEmpty
-			out.Models = mergeAzureDeploymentModels(local, nil, feedCatalog)
+			out.Models = mergeDeploymentModels(kind, local, nil, feedCatalog)
 		default:
 			out.DiscoveryStatus = DiscoveryStatusOK
-			out.Models = mergeAzureDeploymentModels(local, discovered, feedCatalog)
+			out.Models = mergeDeploymentModels(kind, local, discovered, feedCatalog)
 		}
 		return out
-	}
 
 	// The feed includes deployment-only rows, so discovery establishes callable ids.
-	if kind == "vertex" {
-		out.CatalogAuthoritative = false
+	case providerkind.ListingDiscoveryPricedByFeed:
 		switch {
 		case discoverErr != nil:
 			out.DiscoveryStatus = DiscoveryStatusError
@@ -172,15 +169,13 @@ func mergeCatalogSources(
 			out.DiscoveryStatus = DiscoveryStatusEmpty
 		default:
 			out.DiscoveryStatus = DiscoveryStatusOK
-			out.Models = mergeVertexDiscoveredModels(local, discovered, feedCatalog, feedUsable)
+			out.Models = mergePublisherDiscoveredModels(kind, local, discovered, feedCatalog, feedUsable)
 		}
 		return out
-	}
 
-	// Vertex Express needs two independent facts before a model is assignable:
-	// native discovery proves the API key can see a standard generateContent
-	// model, while the feed proves that model produces conversation text.
-	if kind == "vertex-express" {
+	// Two independent facts make a model assignable: discovery proves the
+	// credential can see it, and the feed proves it produces conversation text.
+	case providerkind.ListingDiscoveryWithFeed:
 		switch {
 		case discoverErr != nil:
 			out.DiscoveryStatus = DiscoveryStatusError
@@ -188,14 +183,13 @@ func mergeCatalogSources(
 			out.DiscoveryStatus = DiscoveryStatusEmpty
 		default:
 			out.DiscoveryStatus = DiscoveryStatusOK
-			out.Models = intersectTypedDiscoveryWithCatalog(feedCatalog, local, discovered)
+			out.Models = intersectTypedDiscoveryWithCatalog(kind, feedCatalog, local, discovered)
 		}
 		return out
 	}
 
 	if authoritative {
-		feedKey, _ := modelfeed.FeedKeyForKind(kind)
-		base := eligibleCatalogEntries(kind, doc, feedKey, local)
+		base := eligibleCatalogEntries(kind, doc, spec.FeedKey, local)
 		out.Models = base
 		switch {
 		case discoverErr != nil:
@@ -231,15 +225,16 @@ func mergeCatalogSources(
 	return out
 }
 
-func mergeVertexDiscoveredModels(local, discovered, feedCatalog []modelinfo.Entry, feedUsable bool) []modelinfo.Entry {
+func mergePublisherDiscoveredModels(kind string, local, discovered, feedCatalog []modelinfo.Entry, feedUsable bool) []modelinfo.Entry {
+	spec, _ := providerkind.Lookup(kind)
 	out := make([]modelinfo.Entry, 0, len(discovered))
 	for _, model := range discovered {
 		if model.Untyped || strings.TrimSpace(model.ID) == "" {
 			continue
 		}
 		entry := model
-		lookupID := strings.TrimPrefix(model.ID, "google/")
-		if feed, ok := catalogPricingForID("vertex", feedCatalog, lookupID); ok {
+		lookupID := spec.FeedID(model.ID)
+		if feed, ok := catalogPricingForID(kind, feedCatalog, lookupID); ok {
 			entry = enrichFromDiscovery(feed, model)
 			entry.ID = model.ID
 			entry.PricedAs = lookupID
@@ -248,14 +243,14 @@ func mergeVertexDiscoveredModels(local, discovered, feedCatalog []modelinfo.Entr
 			// positive conversation metadata for this transport.
 			continue
 		}
-		entry = mergeDiscoveredModelEntry("vertex", local, entry)
+		entry = mergeDiscoveredModelEntry(kind, local, entry)
 		out = append(out, entry)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
 
-func mergeBedrockInferenceProfiles(local, discovered, feedCatalog []modelinfo.Entry) []modelinfo.Entry {
+func mergeInferenceProfiles(kind string, local, discovered, feedCatalog []modelinfo.Entry) []modelinfo.Entry {
 	out := make([]modelinfo.Entry, 0, len(discovered))
 	for _, profile := range discovered {
 		profileID := strings.TrimSpace(profile.ID)
@@ -266,19 +261,19 @@ func mergeBedrockInferenceProfiles(local, discovered, feedCatalog []modelinfo.En
 		if lookupID == "" {
 			lookupID = profileID
 		}
-		entry, feedMatch := catalogPricingForID("bedrock", feedCatalog, lookupID)
+		entry, feedMatch := catalogPricingForID(kind, feedCatalog, lookupID)
 		if feedMatch {
 			entry = enrichFromDiscovery(entry, profile)
 			entry.ID = profileID
 			entry.PricedAs = profile.PricedAs
 		} else {
-			localEntry, declared := declaredModelEntry("bedrock", local, profileID)
+			localEntry, declared := declaredModelEntry(kind, local, profileID)
 			if !declared {
 				continue
 			}
 			entry = overlayLocalModel(profile, localEntry)
 		}
-		entry = mergeDiscoveredModelEntry("bedrock", local, entry)
+		entry = mergeDiscoveredModelEntry(kind, local, entry)
 		out = append(out, entry)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -294,25 +289,25 @@ func declaredModelEntry(kind string, models []modelinfo.Entry, id string) (model
 	return modelinfo.Entry{}, false
 }
 
-func intersectTypedDiscoveryWithCatalog(catalog, local, discovered []modelinfo.Entry) []modelinfo.Entry {
+func intersectTypedDiscoveryWithCatalog(kind string, catalog, local, discovered []modelinfo.Entry) []modelinfo.Entry {
 	out := make([]modelinfo.Entry, 0, len(discovered))
 	for _, model := range discovered {
 		if model.Untyped || strings.TrimSpace(model.ID) == "" {
 			continue
 		}
-		eligible, ok := catalogPricingForID("vertex-express", catalog, model.ID)
+		eligible, ok := catalogPricingForID(kind, catalog, model.ID)
 		if !ok {
 			continue
 		}
 		eligible = enrichFromDiscovery(eligible, model)
-		eligible = mergeDiscoveredModelEntry("vertex-express", local, eligible)
+		eligible = mergeDiscoveredModelEntry(kind, local, eligible)
 		out = append(out, eligible)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
 
-func mergeAzureDeploymentModels(local, discovered, feedCatalog []modelinfo.Entry) []modelinfo.Entry {
+func mergeDeploymentModels(kind string, local, discovered, feedCatalog []modelinfo.Entry) []modelinfo.Entry {
 	byID := make(map[string]modelinfo.Entry, len(local)+len(discovered))
 	for _, model := range local {
 		if id := strings.TrimSpace(model.ID); id != "" {
@@ -335,7 +330,7 @@ func mergeAzureDeploymentModels(local, discovered, feedCatalog []modelinfo.Entry
 		if model.PricedAs != "" {
 			lookupID = model.PricedAs
 		}
-		if priced, ok := catalogPricingForID("azure", feedCatalog, lookupID); ok {
+		if priced, ok := catalogPricingForID(kind, feedCatalog, lookupID); ok {
 			priced = overlayLocalModel(priced, model)
 			priced.ID = model.ID
 			priced.PricedAs = model.PricedAs
@@ -387,7 +382,7 @@ func mergeCatalogWithDiscovery(
 		seenLive[entry.ID] = struct{}{}
 		order = append(order, entry.ID)
 	}
-	if kind == "cerebras" {
+	if spec, _ := providerkind.Lookup(kind); spec.UnlistedModelsUnsupported {
 		for _, m := range base {
 			if _, ok := seenLive[m.ID]; ok {
 				continue

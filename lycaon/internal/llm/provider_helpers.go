@@ -3,17 +3,17 @@ package llm
 import (
 	"fmt"
 	"net/url"
+	"runtime"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	anthropicprovider "github.com/lycaon/lycaon/internal/llm/providers/anthropic"
 	bedrockprovider "github.com/lycaon/lycaon/internal/llm/providers/bedrock"
 	ollamaprovider "github.com/lycaon/lycaon/internal/llm/providers/ollama"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	vertexexpressprovider "github.com/lycaon/lycaon/internal/llm/providers/vertexexpress"
-
-	"runtime"
-	"strings"
 )
 
 // EndpointStyle describes the provider-specific meaning of base_url.
@@ -165,77 +165,17 @@ func PlatformsSupportedHere(platforms []string) bool {
 	return PlatformsSupported(platforms, HostProductPlatform())
 }
 
-// ProviderProtocol is a vendor wire contract defined by a provider kind. Users
-// configure an endpoint or account; paths, API versions, auth headers, and wire
-// semantics are host-defined protocol facts.
-type ProviderProtocol string
-
-const (
-	ProtocolOpenAICompat     ProviderProtocol = "openai_compatible"
-	ProtocolAnthropic        ProviderProtocol = "anthropic_messages"
-	ProtocolOllama           ProviderProtocol = "ollama_chat"
-	ProtocolNativeGeneration ProviderProtocol = "native_generation"
-	ProtocolBedrock          ProviderProtocol = "bedrock_converse"
-	ProtocolGeminiNative     ProviderProtocol = "gemini_generate_content"
-)
-
-type ProviderKindSpec struct {
-	Kind             string
-	Protocol         ProviderProtocol
-	ChatBaseURL      func(string) string
-	ResourceRootOnly bool
-}
-
-type ResolvedProvider struct {
-	Entry       CatalogEntry
-	Spec        ProviderKindSpec
-	APIKey      string
-	ChatBaseURL string
-}
-
-func identityProviderBase(raw string) string { return strings.TrimRight(strings.TrimSpace(raw), "/") }
-
-func azureV1Base(raw string) string {
-	base := identityProviderBase(raw)
-	if strings.HasSuffix(base, "/openai/v1") {
-		return base
-	}
-	return base + "/openai/v1"
-}
-
-// providerKindSpecs defines the set of provider kinds that protocol
-// resolution reads.
-var providerKindSpecs = map[string]ProviderKindSpec{
-	"nativegen":             {Kind: "nativegen", Protocol: ProtocolNativeGeneration, ChatBaseURL: func(string) string { return "" }},
-	"cerebras":              {Kind: "cerebras", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"doubleword":            {Kind: "doubleword", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"mistral":               {Kind: "mistral", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"scaleway":              {Kind: "scaleway", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"openai":                {Kind: "openai", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"openai-compatible":     {Kind: "openai-compatible", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"azure":                 {Kind: "azure", Protocol: ProtocolOpenAICompat, ChatBaseURL: azureV1Base, ResourceRootOnly: true},
-	"anthropic":             {Kind: "anthropic", Protocol: ProtocolAnthropic, ChatBaseURL: identityProviderBase},
-	"ollama":                {Kind: "ollama", Protocol: ProtocolOllama, ChatBaseURL: identityProviderBase},
-	"bedrock":               {Kind: "bedrock", Protocol: ProtocolBedrock, ChatBaseURL: identityProviderBase},
-	"vertex":                {Kind: "vertex", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"vertex-express":        {Kind: "vertex-express", Protocol: ProtocolGeminiNative, ChatBaseURL: identityProviderBase},
-	"fireworks":             {Kind: "fireworks", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"deepinfra":             {Kind: "deepinfra", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"together":              {Kind: "together", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"gemini":                {Kind: "gemini", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"openrouter":            {Kind: "openrouter", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"lmstudio":              {Kind: "lmstudio", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"omlx":                  {Kind: "omlx", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"litellm-proxy":         {Kind: "litellm-proxy", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-	"cloudflare-workers-ai": {Kind: "cloudflare-workers-ai", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-}
-
+// ValidateProviderProtocolBase checks a configured endpoint against the form
+// the kind declares.
 func ValidateProviderProtocolBase(kind, raw string) error {
-	spec, exists := providerKindSpecs[strings.TrimSpace(kind)]
-	if exists && spec.Protocol == ProtocolNativeGeneration && strings.TrimSpace(raw) != "" {
+	spec, exists := providerkind.Lookup(kind)
+	if !exists {
+		return fmt.Errorf("%q is not a declared provider kind", strings.TrimSpace(kind))
+	}
+	if spec.BundledRuntime() && strings.TrimSpace(raw) != "" {
 		return fmt.Errorf("native generation does not accept a network endpoint")
 	}
-	if !exists || !spec.ResourceRootOnly {
+	if spec.ChatBaseURL != providerkind.ChatBaseURLResourceRootOpenAIV1 {
 		return nil
 	}
 	parsed, err := url.Parse(strings.TrimSpace(raw))
@@ -243,15 +183,13 @@ func ValidateProviderProtocolBase(kind, raw string) error {
 		return err
 	}
 	if strings.Trim(parsed.Path, "/") != "" {
-		return fmt.Errorf("%s endpoint must be a resource root without a path", spec.Kind)
+		return fmt.Errorf("%s endpoint must be a resource root without a path", spec.Name)
 	}
 	return nil
 }
 
-func ResolveProvider(entry CatalogEntry, apiKey string) ResolvedProvider {
-	spec, ok := providerKindSpecs[entry.Kind]
-	if !ok {
-		spec = ProviderKindSpec{Kind: entry.Kind, Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase}
-	}
-	return ResolvedProvider{Entry: entry, Spec: spec, APIKey: apiKey, ChatBaseURL: spec.ChatBaseURL(entry.BaseURL)}
+// chatBaseURL is the chat endpoint the entry's kind derives from its endpoint.
+func chatBaseURL(entry CatalogEntry) string {
+	spec, _ := providerkind.Lookup(entry.Kind)
+	return spec.ChatBase(entry.BaseURL)
 }

@@ -135,6 +135,8 @@ components:
         local_runtime:
           x-go-pointer: true
           $ref: local-runtime.yaml#/components/schemas/LocalGenerationStatus
+        picker_group:
+          $ref: ../provider-picker-group.generated.yaml#/components/schemas/ProviderPickerGroup
         discovery_status:
           type: string
           enum:
@@ -185,6 +187,23 @@ components:
             - macos
             - windows
             - linux
+        picker_group:
+          $ref: ../provider-picker-group.generated.yaml#/components/schemas/ProviderPickerGroup
+        requires_deployments:
+          type: boolean
+          description: >
+            True when this kind's model ids are the person's deployment names,
+            so a new instance needs at least one. Omitted means false.
+        requires_account_id:
+          type: boolean
+          description: >
+            True when this kind's endpoint names the person's account. Omitted
+            means false.
+        api_key_optional:
+          type: boolean
+          description: >
+            True when the person chooses whether this kind's endpoint needs an
+            API key. Omitted means false.
     ProviderEndpointStyle:
       type: string
       enum:
@@ -405,6 +424,7 @@ components:
       type: object
       required:
       - id
+      - kind
       additionalProperties: false
       properties:
         id:
@@ -413,7 +433,7 @@ components:
           description: Instance id the caller chooses; unique among provider instances.
         kind:
           type: string
-          description: Provider type for this instance, immutable afterward. Defaults to the instance id.
+          description: Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward.
         base_url:
           type: string
           description: Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived.
