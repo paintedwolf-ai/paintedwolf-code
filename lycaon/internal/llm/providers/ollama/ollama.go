@@ -358,7 +358,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		Usage:     modelcall.TokenUsage{PromptTokens: decoded.PromptEvalCount, CompletionTokens: decoded.EvalCount},
 	}
 	if decoded.DoneReason == "length" {
-		return out, p.outputTruncatedError(payload, decoded.DoneReason, out.Usage)
+		return out, p.outputTruncatedError(payload, decoded.DoneReason, out.Usage, out.ToolCalls)
 	}
 	if out.Content == "" && len(out.ToolCalls) == 0 {
 		return out, &failure.ProviderEmptyCompletionError{ProviderID: p.id, Model: payload.Model, Retryable: true, Terminal: decoded.Done, Reason: decoded.DoneReason}
@@ -409,8 +409,8 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	return out, nil
 }
 
-func (p *Provider) outputTruncatedError(payload Request, reason string, usage modelcall.TokenUsage) error {
-	return &failure.ProviderOutputTruncatedError{
+func (p *Provider) outputTruncatedError(payload Request, reason string, usage modelcall.TokenUsage, calls []api.ToolCall) error {
+	truncated := &failure.ProviderOutputTruncatedError{
 		ProviderID:       p.id,
 		Model:            payload.Model,
 		FinishReason:     reason,
@@ -419,6 +419,8 @@ func (p *Provider) outputTruncatedError(payload Request, reason string, usage mo
 		ContextTokens:    payload.Options.NumCtx,
 		MaxTokens:        payload.Options.NumPredict,
 	}
+	modelcall.RecordToolCalls(truncated, calls)
+	return truncated
 }
 
 // projectPromptTokens learns a conservative context reservation.

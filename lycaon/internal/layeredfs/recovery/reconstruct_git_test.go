@@ -49,11 +49,11 @@ func TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs(t *testing.
 
 	// Commit on primary root and secondary root, then capture and publish checkpoint.
 	_, _ = viewA.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // primary-v1\n"), 0o644)
-	wantPrimaryOID := commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, viewA.ViewID, privategit.RemotePolicy{}), "feat-primary", "app.go")
+	wantPrimaryOID := commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, viewA.ViewID), "feat-primary", "app.go")
 
 	secViewID := privategit.SecondaryViewID(viewA.ViewID, "second")
 	_, _ = viewA.Core.WriteFile(layeredfs.QualifiedPath{RootID: "second", Rel: "sec.txt"}, []byte("sec-v1\n"), 0o644)
-	wantSecondOID := commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, secViewID, privategit.RemotePolicy{}), "feat-second", "sec.txt")
+	wantSecondOID := commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, secViewID), "feat-second", "sec.txt")
 
 	cpGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, viewA.ViewID, "cp-multi-git")
 	if err != nil {
@@ -105,13 +105,13 @@ func TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs(t *testing.
 		t.Fatalf("ApplyCheckpointToView: %v", err)
 	}
 
-	recPrimaryExec := privategit.NewGitExecutor(fx.gitMgr, viewRec.ViewID, privategit.RemotePolicy{})
+	recPrimaryExec := privategit.NewGitExecutor(fx.gitMgr, viewRec.ViewID)
 	gotPrimaryOID, err := recPrimaryExec.Run(ctx, ".", "rev-parse", "refs/heads/feat-primary")
 	if err != nil || strings.TrimSpace(gotPrimaryOID) != wantPrimaryOID {
 		t.Fatalf("restored primary ref = %q (err=%v), want %s", strings.TrimSpace(gotPrimaryOID), err, wantPrimaryOID)
 	}
 
-	recSecExec := privategit.NewGitExecutor(fx.gitMgr, privategit.SecondaryViewID(viewRec.ViewID, "second"), privategit.RemotePolicy{})
+	recSecExec := privategit.NewGitExecutor(fx.gitMgr, privategit.SecondaryViewID(viewRec.ViewID, "second"))
 	gotSecondOID, err := recSecExec.Run(ctx, ".", "rev-parse", "refs/heads/feat-second")
 	if err != nil || strings.TrimSpace(gotSecondOID) != wantSecondOID {
 		t.Fatalf("restored secondary ref = %q (err=%v), want %s", strings.TrimSpace(gotSecondOID), err, wantSecondOID)
@@ -157,12 +157,12 @@ func TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs(t *testing.
 	if err := fx.coord.ApplyCheckpointToView(ctx, viewMat, manifest.Manifest); err != nil {
 		t.Fatalf("ApplyCheckpointToView materialized: %v", err)
 	}
-	matPrimaryExec := privategit.NewGitExecutor(fx.gitMgr, viewMat.ViewID, privategit.RemotePolicy{})
+	matPrimaryExec := privategit.NewGitExecutor(fx.gitMgr, viewMat.ViewID)
 	gotMatPrimaryOID, err := matPrimaryExec.Run(ctx, ".", "rev-parse", "refs/heads/feat-primary")
 	if err != nil || strings.TrimSpace(gotMatPrimaryOID) != wantPrimaryOID {
 		t.Fatalf("materialized restored primary ref = %q (err=%v), want %s", strings.TrimSpace(gotMatPrimaryOID), err, wantPrimaryOID)
 	}
-	matSecExec := privategit.NewGitExecutor(fx.gitMgr, privategit.SecondaryViewID(viewMat.ViewID, "second"), privategit.RemotePolicy{})
+	matSecExec := privategit.NewGitExecutor(fx.gitMgr, privategit.SecondaryViewID(viewMat.ViewID, "second"))
 	gotMatSecondOID, err := matSecExec.Run(ctx, ".", "rev-parse", "refs/heads/feat-second")
 	if err != nil || strings.TrimSpace(gotMatSecondOID) != wantSecondOID {
 		t.Fatalf("materialized restored secondary ref = %q (err=%v), want %s", strings.TrimSpace(gotMatSecondOID), err, wantSecondOID)

@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ci_policy.github import api, pages
 from linux_release.candidates import matrix
-from linux_release.nix_runner import SYSTEMS
+from linux_release.nix_closure_notices import SYSTEMS
 from release_distribution_contract.platforms import parse_platforms
 
 FORMAT = 1

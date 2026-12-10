@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/lycaon/lycaon/internal/linuxbus"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -53,6 +54,16 @@ func serveGnomeSession(t *testing.T, path string) *fixtureGnomeSession {
 	return fixture
 }
 
+// portalAttributionDenied is the D-Bus error the portal returns when it cannot
+// open /proc/<pid>/root for the caller.
+var portalAttributionDenied = dbus.Error{
+	Name: linuxbus.ErrorAccessDenied,
+	Body: []any{"Portal operation not allowed: Unable to open /proc/82968/root"},
+}
+
+func cannotAttribute() bool { return true }
+func attributable() bool    { return false }
+
 type failingPortalProvider struct {
 	checkErr   error
 	acquireErr error
@@ -74,9 +85,10 @@ func TestGnomeSessionFallbackSucceedsWhenPortalDeniesProcRootOnLegacyLogin1(t *t
 		system: login1Provider{connect: connect, semantics: &lockSemantics{}},
 		session: sessionProviderChain{
 			primary: failingPortalProvider{
-				acquireErr: errors.New("acquire portal inhibitor: Portal operation not allowed: Unable to open /proc/82968/root"),
+				acquireErr: fmt.Errorf("acquire portal inhibitor: %w", portalAttributionDenied),
 			},
-			fallback: gnomeSessionProvider{connect: connect, appID: "dev.paintedwolf.code"},
+			portalCannotAttribute: cannotAttribute,
+			fallback:              gnomeSessionProvider{connect: connect, appID: "dev.paintedwolf.code"},
 		},
 	}
 
@@ -119,8 +131,9 @@ func TestGnomeSessionFallbackSucceedsWhenPortalNotServedOnLegacyLogin1(t *testin
 	layers := sleepLayers{
 		system: login1Provider{connect: connect, semantics: &lockSemantics{}},
 		session: sessionProviderChain{
-			primary:  portalProvider{connect: connect, appID: testAppID, unitAppID: inOwnUnit},
-			fallback: gnomeSessionProvider{connect: connect, appID: testAppID},
+			primary:               portalProvider{connect: connect, appID: testAppID, unitAppID: inOwnUnit},
+			portalCannotAttribute: attributable,
+			fallback:              gnomeSessionProvider{connect: connect, appID: testAppID},
 		},
 	}
 
@@ -153,8 +166,9 @@ func TestGnomeSessionFallbackDoesNotBypassPortalRefusalOrCancellation(t *testing
 		layers := sleepLayers{
 			system: login1Provider{connect: connect, semantics: &lockSemantics{}},
 			session: sessionProviderChain{
-				primary:  portalProvider{connect: connect, appID: testAppID, unitAppID: inOwnUnit},
-				fallback: gnomeSessionProvider{connect: connect, appID: testAppID},
+				primary:               portalProvider{connect: connect, appID: testAppID, unitAppID: inOwnUnit},
+				portalCannotAttribute: attributable,
+				fallback:              gnomeSessionProvider{connect: connect, appID: testAppID},
 			},
 		}
 
@@ -187,8 +201,9 @@ func TestGnomeSessionFallbackDoesNotBypassPortalRefusalOrCancellation(t *testing
 			layers := sleepLayers{
 				system: login1Provider{connect: connect, semantics: &lockSemantics{}},
 				session: sessionProviderChain{
-					primary:  portalProvider{connect: connect, appID: testAppID, unitAppID: inOwnUnit},
-					fallback: gnomeSessionProvider{connect: connect, appID: testAppID},
+					primary:               portalProvider{connect: connect, appID: testAppID, unitAppID: inOwnUnit},
+					portalCannotAttribute: attributable,
+					fallback:              gnomeSessionProvider{connect: connect, appID: testAppID},
 				},
 			}
 
@@ -211,12 +226,13 @@ func TestGnomeSessionFallbackDoesNotBypassPortalRefusalOrCancellation(t *testing
 	t.Run("dbus AccessDenied on check and acquire", func(t *testing.T) {
 		path := fixtureBus(t)
 		gnome := serveGnomeSession(t, path)
-		accessDenied := dbus.NewError("org.freedesktop.DBus.Error.AccessDenied", []any{"policy denied"})
+		accessDenied := dbus.NewError(linuxbus.ErrorAccessDenied, []any{"policy denied"})
 		connect := connectTo(path)
 
 		chainCheck := sessionProviderChain{
-			primary:  failingPortalProvider{checkErr: accessDenied},
-			fallback: gnomeSessionProvider{connect: connect, appID: testAppID},
+			primary:               failingPortalProvider{checkErr: accessDenied},
+			portalCannotAttribute: attributable,
+			fallback:              gnomeSessionProvider{connect: connect, appID: testAppID},
 		}
 		if err := chainCheck.Check(t.Context()); reasonFor(chainCheck, err).Code != ReasonPermissionDenied {
 			t.Fatalf("Check AccessDenied = %v (%+v), want ReasonPermissionDenied", err, reasonFor(chainCheck, err))
@@ -226,8 +242,9 @@ func TestGnomeSessionFallbackDoesNotBypassPortalRefusalOrCancellation(t *testing
 		}
 
 		chainAcquire := sessionProviderChain{
-			primary:  failingPortalProvider{acquireErr: accessDenied},
-			fallback: gnomeSessionProvider{connect: connect, appID: testAppID},
+			primary:               failingPortalProvider{acquireErr: accessDenied},
+			portalCannotAttribute: attributable,
+			fallback:              gnomeSessionProvider{connect: connect, appID: testAppID},
 		}
 		if held, err := chainAcquire.Acquire(t.Context()); held != nil || reasonFor(chainAcquire, err).Code != ReasonPermissionDenied {
 			t.Fatalf("Acquire AccessDenied lease=%v err=%v", held, err)
@@ -249,8 +266,9 @@ func TestGnomeSessionFallbackDoesNotBypassPortalRefusalOrCancellation(t *testing
 		cancel()
 
 		chain := sessionProviderChain{
-			primary:  failingPortalProvider{checkErr: context.Canceled, acquireErr: context.Canceled},
-			fallback: gnomeSessionProvider{connect: connect, appID: testAppID},
+			primary:               failingPortalProvider{checkErr: context.Canceled, acquireErr: context.Canceled},
+			portalCannotAttribute: attributable,
+			fallback:              gnomeSessionProvider{connect: connect, appID: testAppID},
 		}
 		if err := chain.Check(ctx); !errors.Is(err, context.Canceled) {
 			t.Fatalf("Check canceled = %v, want context.Canceled", err)
@@ -277,9 +295,10 @@ func TestGnomeSessionOwnerLossEndsLayeredLease(t *testing.T) {
 		system: login1Provider{connect: connect, semantics: &lockSemantics{}},
 		session: sessionProviderChain{
 			primary: failingPortalProvider{
-				acquireErr: errors.New("acquire portal inhibitor: Portal operation not allowed: Unable to open /proc/82968/root"),
+				acquireErr: fmt.Errorf("acquire portal inhibitor: %w", portalAttributionDenied),
 			},
-			fallback: gnomeSessionProvider{connect: connect, appID: "dev.paintedwolf.code"},
+			portalCannotAttribute: cannotAttribute,
+			fallback:              gnomeSessionProvider{connect: connect, appID: "dev.paintedwolf.code"},
 		},
 	}
 
@@ -307,14 +326,15 @@ func TestGnomeSessionFallbackHandlesRealDBusAccessDeniedProcRoot(t *testing.T) {
 	connect := connectTo(path)
 
 	procRootAccessDenied := dbus.Error{
-		Name: "org.freedesktop.DBus.Error.AccessDenied",
+		Name: linuxbus.ErrorAccessDenied,
 		Body: []any{"Portal operation not allowed: Unable to open /proc/82569/root"},
 	}
 	layers := sleepLayers{
 		system: login1Provider{connect: connect, semantics: &lockSemantics{}},
 		session: sessionProviderChain{
-			primary:  failingPortalProvider{acquireErr: procRootAccessDenied},
-			fallback: gnomeSessionProvider{connect: connect, appID: "dev.paintedwolf.code"},
+			primary:               failingPortalProvider{acquireErr: procRootAccessDenied},
+			portalCannotAttribute: cannotAttribute,
+			fallback:              gnomeSessionProvider{connect: connect, appID: "dev.paintedwolf.code"},
 		},
 	}
 
@@ -336,54 +356,29 @@ func TestGnomeSessionFallbackHandlesRealDBusAccessDeniedProcRoot(t *testing.T) {
 		t.Fatal("release left login1 sleep lock descriptor open")
 	}
 
-	// Positive control: wrapped value and pointer *dbus.Error with exact attribution message also fall back.
-	wrappedValueErr := fmt.Errorf("portal inhibit: %w", procRootAccessDenied)
-	if !shouldFallbackSession(t.Context(), portalProvider{}, wrappedValueErr) {
-		t.Fatal("wrapped dbus.Error AccessDenied with exact /proc/<pid>/root attribution message must fall back")
-	}
-	var ptrErr error = &dbus.Error{
-		Name: "org.freedesktop.DBus.Error.AccessDenied",
-		Body: []any{"Portal operation not allowed: Unable to open /proc/82569/root"},
-	}
-	if !shouldFallbackSession(t.Context(), portalProvider{}, fmt.Errorf("portal inhibit: %w", ptrErr)) {
-		t.Fatal("wrapped *dbus.Error AccessDenied with exact /proc/<pid>/root attribution message must fall back")
+	if processNonDumpable() {
+		t.Fatal("the test process is dumpable, so the portal can attribute it")
 	}
 
-	// Negative control: generic AccessDenied without /proc/<pid>/root must NOT fall back.
-	policyDenied := dbus.Error{
-		Name: "org.freedesktop.DBus.Error.AccessDenied",
-		Body: []any{"Policy denied"},
-	}
-	if shouldFallbackSession(t.Context(), portalProvider{}, policyDenied) {
-		t.Fatal("generic AccessDenied policy refusal must not fall back to gnome-session")
-	}
-
-	// Negative control: AccessDenied policy refusal carrying diagnostic-looking /proc/<pid>/root text
-	// (not the exact complete portal attribution message) must NOT fall back.
-	policyDeniedWithProcText := dbus.Error{
-		Name: "org.freedesktop.DBus.Error.AccessDenied",
-		Body: []any{"Policy denied: Unable to open /proc/82569/root"},
-	}
-	if shouldFallbackSession(t.Context(), portalProvider{}, policyDeniedWithProcText) {
-		t.Fatal("AccessDenied policy refusal with diagnostic /proc/<pid>/root text must not fall back")
-	}
-
-	// Negative control: unrelated typed refusal carrying attribution-like text must NOT fall back.
-	authFailedWithProcText := dbus.Error{
-		Name: "org.freedesktop.DBus.Error.AuthFailed",
-		Body: []any{"Unable to open /proc/82569/root"},
-	}
-	if shouldFallbackSession(t.Context(), portalProvider{}, authFailedWithProcText) {
-		t.Fatal("AuthFailed with /proc/<pid>/root text must not fall back to gnome-session")
-	}
-	typedPermDeniedWithProcText := unavailable(ReasonPermissionDenied, "Unable to open /proc/82569/root")
-	if shouldFallbackSession(t.Context(), portalProvider{}, typedPermDeniedWithProcText) {
-		t.Fatal("non-DBus typed ReasonPermissionDenied with /proc/<pid>/root text must not fall back")
-	}
-
-	// Negative control: typed cancellation carrying attribution-like text must stay terminal.
-	canceledWithProcText := unavailable(ReasonCanceled, "Unable to open /proc/82569/root")
-	if shouldFallbackSession(t.Context(), portalProvider{}, canceledWithProcText) {
-		t.Fatal("ReasonCanceled with /proc/<pid>/root text must not fall back to gnome-session")
+	// Only a portal AccessDenied received while the portal cannot attribute
+	// this process falls back; the message text never decides.
+	var pointerDenied error = &dbus.Error{Name: linuxbus.ErrorAccessDenied, Body: []any{"any text"}}
+	for _, tc := range []struct {
+		err          error
+		accessDenied bool
+	}{
+		{fmt.Errorf("portal inhibit: %w", procRootAccessDenied), true},
+		{fmt.Errorf("portal inhibit: %w", pointerDenied), true},
+		{dbus.Error{Name: linuxbus.ErrorAccessDenied, Body: []any{"Policy denied"}}, true},
+		{dbus.Error{Name: linuxbus.ErrorAuthFailed, Body: []any{"Unable to open /proc/82569/root"}}, false},
+		{unavailable(ReasonPermissionDenied, "Unable to open /proc/82569/root"), false},
+		{unavailable(ReasonCanceled, "Unable to open /proc/82569/root"), false},
+		{errors.New("Portal operation not allowed: Unable to open /proc/82569/root"), false},
+	} {
+		for _, cannot := range []bool{false, true} {
+			if got := shouldFallbackSession(t.Context(), portalProvider{}, tc.err, cannot); got != (cannot && tc.accessDenied) {
+				t.Fatalf("fallback(%v, cannot attribute=%v) = %v", tc.err, cannot, got)
+			}
+		}
 	}
 }

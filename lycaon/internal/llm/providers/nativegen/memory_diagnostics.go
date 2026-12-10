@@ -32,7 +32,7 @@ func atMemoryPhase(err error, phase string, required uint64) error {
 }
 
 // Record the sample that refused allocation, before waiting changes the machine.
-func (a *requestAdmission) logWait(ctx context.Context, p *Runtime, need *liveLoadError, reason error, warning *memoryEnvelope) {
+func (a *requestAdmission) logWait(ctx context.Context, p *Runtime, need *liveLoadError, reason error) {
 	key := need.phase + "/" + reason.Error()
 	if a.lastWait == key {
 		return
@@ -41,7 +41,7 @@ func (a *requestAdmission) logWait(ctx context.Context, p *Runtime, need *liveLo
 	fields := []slog.Attr{
 		slog.String("model", a.selection.Model), slog.String("revision", a.selection.Revision),
 		slog.String("phase", need.phase), slog.String("reason", reason.Error()),
-		slog.Bool("qualified_warning", warning != nil), slog.Int("output_allowance", a.maximum),
+		slog.Int("output_allowance", a.maximum),
 		slog.Uint64("host_capacity_bytes", p.config.HostMemory.Snapshot().CapacityBytes),
 		slog.Uint64("device_capacity_bytes", p.config.DeviceMemory.Snapshot().CapacityBytes),
 	}

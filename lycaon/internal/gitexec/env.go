@@ -42,6 +42,10 @@ func (e execution) buildEnv(ctx context.Context, bin string, opts Opts, includeS
 		}
 		extras = append(extras, "GIT_INDEX_FILE="+opts.IndexFile)
 	}
+	if opts.Offline {
+		// Git reads a set but empty allow list as "no protocol", ahead of any protocol.*.allow.
+		extras = append(extras, "GIT_ALLOW_PROTOCOL=")
+	}
 	extras = append(extras, toolchainEnvFor(bin, layout, exec.EffectivePathValue())...)
 	trust, err := hostTrustEnv(layout, opts.Profile)
 	if err != nil {

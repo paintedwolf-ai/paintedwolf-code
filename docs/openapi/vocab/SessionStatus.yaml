@@ -11,8 +11,9 @@ state_machine:
     idle: [busy, error]
     busy: [idle, error]
     error: [idle, busy]
-  sql_check:
-    path: lycaon/internal/db/schema.sql
+sql_check:
+  path: lycaon/internal/db/schema.sql
+  column: status
 values:
   - id: preparing
   - id: idle

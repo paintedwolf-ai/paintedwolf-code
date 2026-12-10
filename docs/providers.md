@@ -86,6 +86,8 @@ Some servers parse the call themselves and, when it names an unoffered tool or c
 
 Retries happen only before an unsafe replay boundary: once a tool call or visible content is observed, the turn is never silently resent. An interrupted stream stays visible and continues only by an explicit new turn; the host never fabricates a clean completion from a transport error. An empty response that spent its allowance on reasoning is retried once with lower reasoning, never overriding a fixed thinking setting.
 
+An adapter reports an output-limit stop with the cut-call flag, its tool name when known, and whether the reply contained calls. The host discards those calls and asks for a smaller step once. A second cutoff ends the turn. If the provider itself closed calls at the limit, the turn ends immediately because their completeness is unknown. Utility requests reject truncated results.
+
 ## Attempt faults
 
 Every attempt resolves to one structural fault kind, and both the adapter's retry schedule and the capacity gate branch on it. `unreachable` and `silent` look alike as errors; they are told apart by whether the host observed the request written to the socket, never by error text. An unreachable provider never received or billed the prompt, a silent one may be generating, and only the first can honestly be reported as costing nothing.

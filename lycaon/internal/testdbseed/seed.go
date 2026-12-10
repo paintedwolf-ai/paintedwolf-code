@@ -175,13 +175,13 @@ func InsertSessionWithRoot(t *testing.T, sqlDB store, sessionID, projectID, dir 
 	testutil.FailErr(t, "insert session", err)
 }
 
-// InsertSessionEntry reserves one immutable timeline position for a projection row.
-func InsertSessionEntry(t *testing.T, sqlDB store, entryID, sessionID, resourceKind, resourceID string, ord int64) {
+// InsertSessionEntry reserves one immutable transcript slot.
+func InsertSessionEntry(t *testing.T, sqlDB store, entryID, sessionID string, ord int64) {
 	t.Helper()
 	_, err := sqlDB.ExecContext(t.Context(), `
-		INSERT INTO session_entries (id, session_id, ord, resource_kind, resource_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, entryID, sessionID, ord, resourceKind, resourceID, formatTime(time.Now().UTC()))
+		INSERT INTO session_entries (id, session_id, ord, created_at)
+		VALUES (?, ?, ?, ?)
+	`, entryID, sessionID, ord, formatTime(time.Now().UTC()))
 	testutil.FailErr(t, "insert session entry", err)
 }
 

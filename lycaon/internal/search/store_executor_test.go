@@ -84,7 +84,7 @@ func TestStoreFlagsRecheckFullMessageContent(t *testing.T) {
 	testdbseed.InsertSessionWithRoot(t, sqlDB, sessionID, projectID, dir)
 	content := strings.Repeat("preview ", 100) + "NeedleAfterPreview"
 	ts := time.Now().UTC().Format(time.RFC3339)
-	testdbseed.InsertSessionEntry(t, sqlDB, "entry-"+messageID, sessionID, "model_output", messageID, 1)
+	testdbseed.InsertSessionEntry(t, sqlDB, "entry-"+messageID, sessionID, 1)
 	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO messages
 		(id, entry_id, session_id, role, content, origin, authority, trust_tier, ts)
 		VALUES (?, ?, ?, 'assistant', ?, 'model', 'none', 'trusted', ?)`, messageID, "entry-"+messageID, sessionID, content, ts)
@@ -485,8 +485,8 @@ func TestStoreExecutorFiltersAndProjectsWorkerName(t *testing.T) {
 	})
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO workers (
-		id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id, operation_id, created_at, updated_at
-	) VALUES ('w-1', ?, 'coord-w', 'surveyor', 'repo-researcher', 'read', 'survey', 'child-surveyor', 'op-w1', ?, ?)`,
+		id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id, operation_id, created_at, updated_at
+	) VALUES ('w-1', ?, 'coord-w', 'surveyor', 'repo-researcher', 'read', '{"goal":"survey"}', 'child-surveyor', 'op-w1', ?, ?)`,
 		testdbseed.DefaultProjectID, now, now)
 	testutil.FailErr(t, "insert worker", err)
 

@@ -29,10 +29,7 @@ func (m *Journal) RetryStoppedAt(ctx context.Context, sessionID string) (time.Ti
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		return time.Time{}, err
 	}
-	detail := result.OutputTruncated
-	if result.Outcome == promptresult.OutcomeOutputTruncated && detail != nil &&
-		(detail.NoAutomaticRetry || (detail.ToolCallTruncated && detail.ProviderID == "nativegen")) {
-		// Native incomplete-tool receipts written before no_automatic_retry carried the same terminal decision.
+	if detail := result.OutputTruncated; result.Outcome == promptresult.OutcomeOutputTruncated && detail != nil && detail.NoAutomaticRetry {
 		return completed, nil
 	}
 	return time.Time{}, nil

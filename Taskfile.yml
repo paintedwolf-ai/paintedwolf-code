@@ -1335,23 +1335,28 @@ tasks:
 
   codegen:native-tool-contracts:
     desc: >-
-      Generate host approval membership and exact invocation contracts from
-      pack native-tools.yaml
+      Generate host approval membership, exact invocation contracts and HTTP
+      argument egress from pack native-tools.yaml and tool schemas
     dir: '{{.GO_DIR}}'
     sources:
       - config/packs/painted-wolf/platform/tools/native-tools.yaml
       - config/packs/painted-wolf/platform/tools/native-operations.yaml
+      - config/packs/painted-wolf/platform/tools/schemas/**/*
+      - config/packs/painted-wolf/platform/tools/operation-schemas/**/*
       - cmd/codegen-native-tool-contracts/**/*
       - internal/nativemanifest/**/*
+      - internal/toolschema/**/*
       - ../schemas/agent-public-retirements.json
     generates:
       - internal/settings/approval_tiers.generated.go
       - internal/toolcontract/contracts.generated.go
+      - internal/secretmatch/http_arguments.generated.go
     cmds:
       - >-
         go run ./cmd/codegen-native-tool-contracts
         --out-go ./internal/settings/approval_tiers.generated.go
         --out-contract-go ./internal/toolcontract/contracts.generated.go
+        --out-http-arguments-go ./internal/secretmatch/http_arguments.generated.go
         --retirements ../schemas/agent-public-retirements.json
 
   codegen:native-tool-contracts:check:
@@ -1362,6 +1367,7 @@ tasks:
         go run ./cmd/codegen-native-tool-contracts
         --out-go ./internal/settings/approval_tiers.generated.go
         --out-contract-go ./internal/toolcontract/contracts.generated.go
+        --out-http-arguments-go ./internal/secretmatch/http_arguments.generated.go
         --retirements ../schemas/agent-public-retirements.json
         --check
 

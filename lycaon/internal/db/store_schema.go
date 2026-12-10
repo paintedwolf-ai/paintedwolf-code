@@ -1,10 +1,13 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
@@ -26,8 +29,24 @@ var (
 	ErrStoreIncompatible = errors.New("store incompatible with this build")
 )
 
-// SchemaVersion identifies the baseline schema.
-const SchemaVersion = 5
+//go:embed schema_version_lock.json
+var schemaVersionJSON []byte
+
+// SchemaVersion identifies the baseline schema. schema_version_lock.json is its
+// only record, so release scripts read it without building the engine.
+var SchemaVersion = mustSchemaVersion(schemaVersionJSON)
+
+func mustSchemaVersion(raw []byte) int {
+	var lock struct {
+		Version int `json:"schema_version"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&lock); err != nil || lock.Version < 1 {
+		panic(fmt.Sprintf("schema_version_lock.json must hold one positive schema_version: %s", raw))
+	}
+	return lock.Version
+}
 
 const cleanShutdownMetaKey = "clean_shutdown"
 

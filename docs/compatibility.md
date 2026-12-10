@@ -33,10 +33,12 @@ The main store persists sessions, messages, workflows, evidence, authorization h
 
 `lycaon/internal/db/released-baselines.json` is the only record of which schema revisions are released. It lists exactly the revisions some released build, preview or stable, holds, with each revision's shape and the ID and checksum of the step that reaches it. `./task upgrade:corpus:prepare` adds the current revision when it prepares a release; nothing else adds to the list, and nothing infers a released revision from versions, tags or fixture names.
 
-- **If `SchemaVersion` is listed,** advance it once and add an adjacent step under `lycaon/internal/db/migrations`.
+- **If `SchemaVersion` is listed,** advance it once in `lycaon/internal/db/schema_version_lock.json` and add an adjacent step under `lycaon/internal/db/migrations`.
 - **If it is not listed,** change `schema.sql` and the current step directly, then re-seed the candidate fixture: remove `lycaon/testdata/upgrade-corpus/candidate/`, run `./task upgrade:corpus:seed`, and verify it with `./task upgrade:corpus:boot -- candidate`. No store outside development holds an intermediate shape, so intermediate shapes get no step, reader or conversion.
 
 `TestSchemaShapeMatchesItsRecordedIdentity` fails when `schema.sql` differs from its recorded identity and says which case applies. Only steps that reach a listed revision are sealed: registration refuses them unless their ID and checksum match the list.
+
+Revision 5 preserves each session entry’s identity, order, creation time and message attachment when it retires the released resource columns. Rewinds follow `model_outputs.message_id` through the session-message index.
 
 Startup refuses an unknown or newer store into recovery without mutation, before opening a writer, because guessing at a shape risks rewriting history the reader does not understand. Users may skip releases; every intermediate step, its ledger record and the revision stamp commit in one transaction, and the final shape, data invariants and foreign keys must pass before commit. A failure leaves the original intact.
 

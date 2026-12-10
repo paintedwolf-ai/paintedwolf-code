@@ -73,7 +73,7 @@ func (r *Runtime) CreateBatch(
 		receipt, err := r.Records.CreateWorker(ctx, actor, op, workerrecords.WorkerSpec{
 			AgentType:      u.AgentType,
 			ScopeMode:      mode,
-			Brief:          u.Prompt,
+			Charter:        api.WorkerTaskCharter{Goal: u.Prompt},
 			WorkflowRunID:  batch.WorkflowRunID,
 			WorkflowPhase:  workflowPhase,
 			WorkflowWorkID: workflowWorkID,
@@ -159,7 +159,7 @@ func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) 
 			ID:            w.ID,
 			WorkID:        w.WorkflowWorkID,
 			AgentType:     w.AgentType,
-			Prompt:        w.Brief,
+			Prompt:        w.Charter.Goal,
 			Phase:         w.WorkflowPhase,
 			WorkspaceID:   wsID,
 			WorkspaceRoot: wsRoot,
@@ -292,7 +292,7 @@ func (r *Runtime) UpdateUnit(ctx context.Context, batchID string, unit orchestra
 	if strings.TrimSpace(unit.Prompt) != "" && unit.Prompt != prevPrompt && unit.WorkerID != "" {
 		actor := coordinatorActorForSession(sessionID)
 		op := workerrecords.Op{ID: "topology:" + batchID + ":brief:" + unit.ID + ":" + uuid.NewString()}
-		if _, err := r.Records.SetBrief(ctx, actor, op, unit.WorkerID, unit.Prompt); err != nil {
+		if _, err := r.Records.SetCharter(ctx, actor, op, unit.WorkerID, api.WorkerTaskCharter{Goal: unit.Prompt}); err != nil {
 			return err
 		}
 	}

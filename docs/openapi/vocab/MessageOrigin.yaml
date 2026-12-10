@@ -1,0 +1,16 @@
+name: MessageOrigin
+description: Structured source of model-visible content; independent of provider role.
+go_const_prefix: MessageOrigin
+sql_check:
+  path: lycaon/internal/db/schema.sql
+  column: origin
+values:
+  - id: host
+  - id: user
+  - id: model
+  - id: tool
+  - id: peer_agent
+  - id: project
+  - id: attachment
+  - id: retrieval
+  - id: unknown

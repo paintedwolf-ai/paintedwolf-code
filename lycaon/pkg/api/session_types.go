@@ -294,15 +294,6 @@ type RewindMode string
 // RewindModeBeforeTurn restores state before the anchor ask.
 const RewindModeBeforeTurn RewindMode = "before_turn"
 
-type MessageRole string
-
-const (
-	MessageRoleUser      MessageRole = "user"
-	MessageRoleAssistant MessageRole = "assistant"
-	MessageRoleTool      MessageRole = "tool"
-	MessageRoleSystem    MessageRole = "system"
-)
-
 // BlueprintTranscriptStatus is the lifecycle state of a blueprint transcript row.
 type BlueprintTranscriptStatus string
 
@@ -415,21 +406,6 @@ const (
 	SourceTreeSectionKindProject SourceTreeSectionKind = "project"
 	SourceTreeSectionKindOutside SourceTreeSectionKind = "outside"
 	SourceTreeSectionKindWorkers SourceTreeSectionKind = "workers"
-)
-
-// MessageOrigin identifies the producer of model-visible content.
-type MessageOrigin string
-
-const (
-	MessageOriginHost       MessageOrigin = "host"
-	MessageOriginUser       MessageOrigin = "user"
-	MessageOriginModel      MessageOrigin = "model"
-	MessageOriginTool       MessageOrigin = "tool"
-	MessageOriginPeerAgent  MessageOrigin = "peer_agent"
-	MessageOriginProject    MessageOrigin = "project"
-	MessageOriginAttachment MessageOrigin = "attachment"
-	MessageOriginRetrieval  MessageOrigin = "retrieval"
-	MessageOriginUnknown    MessageOrigin = "unknown"
 )
 
 // ContentAuthority is the instruction authority assigned by the host. It is

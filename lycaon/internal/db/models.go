@@ -1604,12 +1604,10 @@ type SessionDeleteReclamations struct {
 }
 
 type SessionEntries struct {
-	ID           string `json:"id"`
-	SessionID    string `json:"session_id"`
-	Ord          int64  `json:"ord"`
-	ResourceKind string `json:"resource_kind"`
-	ResourceID   string `json:"resource_id"`
-	CreatedAt    string `json:"created_at"`
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+	Ord       int64  `json:"ord"`
+	CreatedAt string `json:"created_at"`
 }
 
 type SessionModeAuthority struct {
@@ -2710,7 +2708,7 @@ type Workers struct {
 	Name              string         `json:"name"`
 	AgentType         string         `json:"agent_type"`
 	ScopeMode         string         `json:"scope_mode"`
-	Brief             string         `json:"brief"`
+	CharterJson       string         `json:"charter_json"`
 	ChildSessionID    sql.NullString `json:"child_session_id"`
 	DelegationID      sql.NullString `json:"delegation_id"`
 	LegID             sql.NullString `json:"leg_id"`

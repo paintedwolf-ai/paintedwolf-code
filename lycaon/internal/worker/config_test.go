@@ -61,7 +61,7 @@ func TestSharedContextPreservesContractAndHasIndependentByteBudget(t *testing.T)
 	args := map[string]any{"brief": map[string]any{"goal": "integrate", "done_when": []string{"shared interface works"}}, "shared_context": contract}
 	charter, err := parseTaskCharter(args)
 	testutil.FailErr(t, "parse shared contract", err)
-	if charter.SharedContext != contract || !strings.Contains(formatTaskCharter(charter), contract) {
+	if charter.SharedContext != contract || !strings.Contains(spawn.FormatCharter(charter), contract) {
 		t.Fatal("shared contract formatting changed")
 	}
 	args["shared_context"] = strings.Repeat("a", 8192)

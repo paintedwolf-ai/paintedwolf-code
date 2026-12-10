@@ -102,7 +102,7 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 				frame.Ordinal, frame.EarlierResults = 2, []string{"res-1"}
 			}
 			if knobValue[int](knobs, set, "brief") == 0 {
-				frame.Brief = "Fix the parser."
+				frame.Charter = api.WorkerTaskCharter{Goal: "Fix the parser."}
 			}
 			if knobValue[int](knobs, set, "instructions") == 0 {
 				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}, {Worker: "coordinator", Seq: 2, Body: "Keep the API."}}

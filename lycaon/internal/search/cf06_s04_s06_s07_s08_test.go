@@ -684,7 +684,7 @@ func TestCF06_S08_StoreLeg(t *testing.T) {
 		ts := time.Now().UTC()
 		tx, err := sqlDB.BeginTx(ctx, nil)
 		testutil.FailErr(t, "begin", err)
-		testdbseed.InsertSessionEntry(t, tx, "ent-"+msgID, sessID, "utterance", msgID, int64(i+1))
+		testdbseed.InsertSessionEntry(t, tx, "ent-"+msgID, sessID, int64(i+1))
 		_, err = tx.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, kind, ts)
 			VALUES (?, ?, ?, 'user', ?, 'user', 'user', 'trusted', '', ?)`,
 			msgID, "ent-"+msgID, sessID, "record body "+token, timelayout.Format(ts))
@@ -771,7 +771,7 @@ func assertCF06StoreProjectionEdges(t *testing.T, ctx context.Context, sqlDB *db
 	ts := time.Now().UTC()
 	tx, err := sqlDB.BeginTx(ctx, nil)
 	testutil.FailErr(t, "begin skip", err)
-	testdbseed.InsertSessionEntry(t, tx, "ent-"+skipID, "sess-A", "utterance", skipID, 9001)
+	testdbseed.InsertSessionEntry(t, tx, "ent-"+skipID, "sess-A", 9001)
 	_, err = tx.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, kind, ts)
 		VALUES (?, ?, 'sess-A', 'user', ?, 'user', 'user', 'trusted', '', ?)`,
 		skipID, "ent-"+skipID, "body "+skipTok, timelayout.Format(ts))

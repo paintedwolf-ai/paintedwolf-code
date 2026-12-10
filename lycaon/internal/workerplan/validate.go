@@ -30,7 +30,7 @@ var defaultCriteria = []string{"job:complete", "summary:present"}
 type LegSpec struct {
 	WorkID    string
 	Title     string
-	Brief     string
+	Goal      string
 	AgentType string
 	ScopeMode string
 	Files     []string
@@ -70,7 +70,7 @@ func ParseBlueprintLegs(plan *api.Blueprint) ([]LegSpec, error) {
 		return []LegSpec{{
 			WorkID:    defaultLegWorkID,
 			Title:     "Worker leg",
-			Brief:     brief,
+			Goal:      brief,
 			AgentType: orchestration.ProfileImplementer,
 			ScopeMode: workerrecords.ScopeWrite,
 			Files:     []string{"**/*"},
@@ -96,7 +96,7 @@ func ParseBlueprintLegs(plan *api.Blueprint) ([]LegSpec, error) {
 		legs = append(legs, LegSpec{
 			WorkID:    id,
 			Title:     legTitle,
-			Brief:     brief,
+			Goal:      brief,
 			AgentType: orchestration.ProfileImplementer,
 			ScopeMode: workerrecords.ScopeWrite,
 			Files:     files,

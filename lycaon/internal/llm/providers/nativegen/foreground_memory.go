@@ -7,29 +7,17 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/inference"
-	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/modelstore"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
-type windowAttempt uint8
-
-const (
-	initialWindow windowAttempt = iota
-	qualifiedReload
-	exactReload
-)
-
 type requestAdmission struct {
-	requiredArtifact string
-	agentTools       bool
-	windowAttempt    windowAttempt
-	resampledBegin   bool
-	maximum          int
-	lastWait         string
-	selection        modelstore.Selection
-	prepared         *preparedPrompt
-	deadline         time.Time
+	resampledBegin bool
+	maximum        int
+	lastWait       string
+	selection      modelstore.Selection
+	prepared       *preparedPrompt
+	deadline       time.Time
 }
 
 // acquireGeneration waits for transient memory pressure without holding the
@@ -41,31 +29,17 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 			return nil, nil, nil, err
 		}
 		// The foreground now owns the runtime gate.
-		modelcall.ReleaseResidentPreparation(ctx)
 		if timing != nil {
 			timing.measured = time.Now()
 		}
 		prepared := a.prepared
-		if a.requiredArtifact != "" && a.requiredArtifact != prepared.artifact {
-			release()
-			return nil, nil, nil, ErrSelectionChanged
-		}
-		a.maximum = modelcall.CapOutputTokens(a.maximum, attemptCeiling(prepared.artifact, a.agentTools), 0)
 		minimum := prepared.measurement.InputTokens + a.maximum
 		if a.maximum <= 0 || minimum > p.config.ContextLimit {
 			release()
 			return nil, nil, nil, fmt.Errorf("%w: need %d tokens, supported window %d", ErrContextCapacityExceeded, minimum, p.config.ContextLimit)
 		}
-		request := windowRequest{minimum: minimum}
-		var reuse, warning *memoryEnvelope
-		if priority == inference.Foreground {
-			reuse, warning = p.envelopesFor(prepared.artifact, minimum)
-			if reuse != nil && a.windowAttempt != exactReload {
-				request.reuseLimit = reuse.MaxContext
-			}
-		}
 		phase := "cold_load"
-		err = p.ensureWindow(work, model, "", request, prepared.artifact, warning)
+		err = p.ensureWindow(work, model, "", windowRequest{minimum: minimum}, prepared.artifact)
 		var capacity *liveLoadError
 		if err == nil {
 			if timing != nil {
@@ -81,7 +55,6 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 					// A real foreground turn separates idle pressure observations.
 					p.pressureSamples = 0
 				}
-				cursor.artifact = prepared.artifact
 				return work, release, cursor, nil
 			}
 			if priority == inference.Foreground && errors.As(err, &capacity) {
@@ -90,30 +63,21 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 					// remaining bytes fit. Keep them resident for one sample without
 					// submitting GPU work or holding the dispatch gate.
 					a.resampledBegin = true
-					if err := a.pauseAfterLoad(ctx, p, release, capacity, warning); err != nil {
+					if err := a.pauseAfterLoad(ctx, p, release, capacity); err != nil {
 						return nil, nil, nil, err
 					}
 					continue
 				}
 				// The under-permit guard rejected begin before sending it to the child.
-				smaller, _ := p.loadWindow(minimum, nil, false)
+				smaller, _ := p.loadWindow(minimum)
 				residentWindow := p.ContextWindow()
 				p.unload(work)
 				if residentWindow > smaller {
-					// An oversized resident can lose warning eligibility while its weights
-					// still fit. Inspect the qualified reuse band on its first reload.
-					a.windowAttempt = a.nextWindowAttempt(request, smaller, residentWindow, warning, capacity)
+					// An oversized resident window can fit at its exact minimum.
 					release()
 					continue
 				}
 			}
-		}
-		if request.reuseLimit > 0 && errors.As(err, &capacity) && capacity.window > (minimum+255)/256*256 {
-			// OS headroom or app reservations can change after inspection.
-			// Retry the exact minimum without waiting for optional cache space.
-			a.windowAttempt = exactReload
-			release()
-			continue
 		}
 		probeFailed := errors.Is(err, ErrMemoryProbe)
 		if p.config.Backend != "mlx" || priority != inference.Foreground || (!errors.As(err, &capacity) && !probeFailed) {
@@ -123,25 +87,18 @@ func (p *Runtime) acquireGeneration(ctx context.Context, model string, render re
 		if probeFailed {
 			capacity = &liveLoadError{phase: phase}
 		}
-		if err := a.wait(ctx, p, release, err, capacity, warning); err != nil {
+		if err := a.wait(ctx, p, release, err, capacity); err != nil {
 			return nil, nil, nil, err
 		}
 	}
-}
-
-func (a *requestAdmission) nextWindowAttempt(request windowRequest, minimum, resident int, warning *memoryEnvelope, capacity *liveLoadError) windowAttempt {
-	if a.windowAttempt == initialWindow && request.reuseLimit > minimum && warning != nil && resident > warning.MaxContext && capacity.warningWithHeadroom() {
-		return qualifiedReload
-	}
-	return exactReload
 }
 
 func (e *liveLoadError) warningWithHeadroom() bool {
 	return e.pressure == "warning" && e.available != nil && *e.available >= e.required
 }
 
-func (a *requestAdmission) pauseAfterLoad(ctx context.Context, p *Runtime, release func(), capacity *liveLoadError, warning *memoryEnvelope) error {
-	a.logWait(ctx, p, capacity, capacity, warning)
+func (a *requestAdmission) pauseAfterLoad(ctx context.Context, p *Runtime, release func(), capacity *liveLoadError) error {
+	a.logWait(ctx, p, capacity, capacity)
 	prior := p.readiness.Load()
 	waiting := p.publishWaitingForMemory(capacity)
 	release()
@@ -158,16 +115,15 @@ func (a *requestAdmission) pauseAfterLoad(ctx context.Context, p *Runtime, relea
 	}
 }
 
-func (a *requestAdmission) wait(ctx context.Context, p *Runtime, release func(), reason error, capacity *liveLoadError, warning *memoryEnvelope) error {
-	modelcall.ReleaseResidentPreparation(ctx)
-	a.logWait(ctx, p, capacity, reason, warning)
+func (a *requestAdmission) wait(ctx context.Context, p *Runtime, release func(), reason error, capacity *liveLoadError) error {
+	a.logWait(ctx, p, capacity, reason)
 	prior := p.readiness.Load()
 	waiting := p.publishWaitingForMemory(reason)
 	release()
 	if a.deadline.IsZero() {
 		a.deadline = time.Now().Add(foregroundMemoryWait)
 	}
-	err := p.waitForLiveMemory(ctx, a.selection, capacity, a.deadline, warning)
+	err := p.waitForLiveMemory(ctx, a.selection, capacity, a.deadline)
 	if err == nil {
 		p.readiness.CompareAndSwap(waiting, prior)
 	} else {
@@ -190,7 +146,7 @@ var ErrMemoryPressureTimeout = errors.New("native generation: memory is still bu
 var ErrSelectionChanged = errors.New("native generation: model selection changed while waiting for memory")
 var ErrMemoryProbe = errors.New("native generation: macOS memory headroom is unavailable")
 
-func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, capacity *liveLoadError, deadline time.Time, warning *memoryEnvelope) error {
+func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, capacity *liveLoadError, deadline time.Time) error {
 	ticks := time.NewTicker(time.Second)
 	defer ticks.Stop()
 	tick := workcount.StartPoll(ctx, "llm/providers/nativegen.Runtime.waitForLiveMemory", time.Second)
@@ -219,7 +175,7 @@ func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Se
 			if capacity.renderer {
 				available, err = p.rendererBudget()
 			} else {
-				available, _, err = p.loadBudget(warning, 0)
+				available, err = p.liveLoadBudget()
 			}
 			if errors.Is(err, ErrMemoryProbe) {
 				probeFailures++
