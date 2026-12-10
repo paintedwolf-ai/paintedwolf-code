@@ -40,6 +40,10 @@ func (markdownRunLedger) WorkerLegs(context.Context, string, time.Time) ([]guida
 	return nil, nil
 }
 
+func (markdownRunLedger) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, nil
+}
+
 type markdownRun struct {
 	store    *store.Repositories
 	session  *api.Session
