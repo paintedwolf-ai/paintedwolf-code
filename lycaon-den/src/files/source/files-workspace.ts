@@ -27,6 +27,7 @@ import { workspaceMismatchId } from "./source-workspace-identity.ts";
 import { resolveSourceWorkspaceRoots } from "./source-workspace-roots.ts";
 import { recordOutsideRoot } from "./outside-namespace.ts";
 import { observeWorkspaceInvalidation } from "./workspace-invalidation.ts";
+import { dropRefusedPicks, isPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 
 type FilesWorkspacePresentation = {
   client: LycaonClient | null;
@@ -55,7 +56,7 @@ export function createFilesWorkspace(options: {
   client: () => LycaonClient | null;
   /** The chat whose workspace to resolve; it is never part of the scope key. */
   chatSessionId: () => string | undefined;
-  worktreeIds?: () => readonly string[];
+  worktreeIds?: () => readonly string[] | undefined;
   reachable: () => boolean;
   restoreHotExit: () => boolean;
 }) {
@@ -242,6 +243,8 @@ export function createFilesWorkspace(options: {
         .catch((err: unknown) => {
           if (disposed || request !== workspaceRequest) return;
           setWorkspaceSettled(false);
+          // Dropping a refused pick changes the carried ids, and that change is the one retry.
+          if (isPickRefusal(err) && wt) return void dropRefusedPicks({ projectId: options.projectId, worktreeIds: wt });
           if (
             workspaceMismatchId(err) &&
             identityReconciliations < WORKSPACE_IDENTITY_RECONCILE_LIMIT

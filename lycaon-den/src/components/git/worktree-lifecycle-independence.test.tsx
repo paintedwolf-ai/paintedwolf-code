@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import "../../test/document-outbox-fixture.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { flush } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
 import type {
@@ -26,11 +27,8 @@ import {
 } from "../../platform/navigation/open-source.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { GitCheckout } from "../GitCheckout.tsx";
-import {
-  pinRepoWorktreeSelection,
-  readCheckoutInspectionState,
-  reconcileRepoWorktreeSelection,
-} from "./git-worktree-inspection.ts";
+import { pickRepoWorktree, repoWorktreeChoice } from "./git-worktree-inspection.ts";
+import { loadWorktreeInventory, resetWorktreeInventoryForTests } from "./worktree-inventory.ts";
 import {
   flushCheckoutBuffersBeforeRemoval,
   resolveWorktreeBlockerNavigation,
@@ -102,12 +100,19 @@ function makeInventoryView(): GitWorktreesView {
   };
 }
 
-describe("WT07 worktree inspection and lifecycle independence", () => {
+/** Loads the fixed inventory into the window inventory for the window's chat. */
+async function loadInventory(view: GitWorktreesView, repoId = REPO_ID): Promise<void> {
+  await loadWorktreeInventory({ listGitWorktrees: async () => view }, PROJECT_ID, "", repoId);
+  flush();
+}
+
+describe("worktree choice and lifecycle independence", () => {
   beforeEach(() => {
     resetProjectFilesForTests();
     resetEditorDocumentsForTests();
     resetWorkspaceRootCheckoutsForTests();
     resetOpenSourceForTests();
+    resetWorktreeInventoryForTests();
   });
 
   afterEach(() => {
@@ -121,7 +126,7 @@ describe("WT07 worktree inspection and lifecycle independence", () => {
   it("keeps checkout inspection available during running turns while mutations remain disabled", async () => {
     const appStore = createAppStore();
     const view = makeInventoryView();
-    reconcileRepoWorktreeSelection(appStore, PROJECT_ID, REPO_ID, view);
+    await loadInventory(view);
     let menuOpen = true;
 
     const status: GitWorkspaceStatus = {
@@ -152,10 +157,6 @@ describe("WT07 worktree inspection and lifecycle independence", () => {
       behind_base: 0,
     };
 
-    const onSelectWorktree = vi.fn((_rid: string, entry: GitWorktreeEntry) => {
-      pinRepoWorktreeSelection(appStore, PROJECT_ID, REPO_ID, entry);
-    });
-
     render(() => (
       <GitCheckout
         appStore={appStore}
@@ -174,8 +175,7 @@ describe("WT07 worktree inspection and lifecycle independence", () => {
         onListBranches={async () => []}
         onCheckout={async () => {}}
         onRefreshWorktree={async () => boundView}
-        onListWorktrees={async () => view}
-        onSelectWorktree={onSelectWorktree}
+        onLoadWorktrees={(rid) => loadInventory(view, rid)}
         onLandWorktree={async () => ({ landed: true, base_branch: "main", commits: 1, reason: "", conflicts: [] })}
         onUnbindWorktree={async () => {}}
       />
@@ -194,17 +194,17 @@ describe("WT07 worktree inspection and lifecycle independence", () => {
     const siblingRow = rows.find((r) => r.textContent?.includes("feat/sibling-b"));
     if (!siblingRow) throw new Error("expected sibling B row");
     fireEvent.click(siblingRow);
-    expect(onSelectWorktree).toHaveBeenCalledTimes(1);
-    expect(readCheckoutInspectionState(appStore, PROJECT_ID, REPO_ID).inspectedWorktreeId).toBe(WT_SIBLING_B);
+    flush();
+    expect(repoWorktreeChoice(appStore, PROJECT_ID, REPO_ID).shownWorktreeId).toBe(WT_SIBLING_B);
   });
 
   it("displays the actual bound checkout when inspecting another, never retargets return-and-remove, and navigates to concrete blockers", async () => {
     const appStore = createAppStore();
     const view = makeInventoryView();
-    reconcileRepoWorktreeSelection(appStore, PROJECT_ID, REPO_ID, view);
+    await loadInventory(view);
     const siblingEntry = view.worktrees[2];
     if (!siblingEntry) throw new Error("expected sibling entry");
-    pinRepoWorktreeSelection(appStore, PROJECT_ID, REPO_ID, siblingEntry);
+    pickRepoWorktree(appStore, PROJECT_ID, "", REPO_ID, siblingEntry.worktree_id);
 
     registerOpenSourceProjectLookup(() => ({
       roots: [{ id: ROOT_ID, label: "repo", path: "/repos/primary" }],
@@ -287,8 +287,7 @@ describe("WT07 worktree inspection and lifecycle independence", () => {
         onListBranches={async () => []}
         onCheckout={async () => {}}
         onRefreshWorktree={async () => currentBound}
-        onListWorktrees={async () => view}
-        onSelectWorktree={() => {}}
+        onLoadWorktrees={(rid) => loadInventory(view, rid)}
         onLandWorktree={async () => ({ landed: true, base_branch: "main", commits: 2, reason: "", conflicts: [] })}
         onUnbindWorktree={onUnbindWorktree}
       />
@@ -338,7 +337,7 @@ describe("WT07 worktree inspection and lifecycle independence", () => {
   it("flushes matching checkout buffers before removal and routes dirty-worktree and active-work blockers", async () => {
     const appStore = createAppStore();
     const view = makeInventoryView();
-    reconcileRepoWorktreeSelection(appStore, PROJECT_ID, REPO_ID, view);
+    await loadInventory(view);
 
     openFilesBuffer(PROJECT_ID, {
       rootId: ROOT_ID,
@@ -358,17 +357,6 @@ describe("WT07 worktree inspection and lifecycle independence", () => {
     await flushCheckoutBuffersBeforeRemoval(PROJECT_ID, WT_BOUND_A);
 
     const dismissed = vi.fn();
-    const selectedCallback = vi.fn();
-    const dirtyViaCallback = resolveWorktreeBlockerNavigation({
-      projectId: PROJECT_ID,
-      blocker: { message: "dirty", kind: "dirty_worktree", repoId: REPO_ID, worktreeId: WT_SIBLING_B },
-      onSelectWorktreeId: selectedCallback,
-      onDismissDialog: dismissed,
-    });
-    expect(dirtyViaCallback?.label).toBe("Inspect worktree changes");
-    dirtyViaCallback?.run();
-    expect(selectedCallback).toHaveBeenCalledWith(REPO_ID, WT_SIBLING_B);
-
     const dirtyViaStore = resolveWorktreeBlockerNavigation({
       projectId: PROJECT_ID,
       appStore,
@@ -376,7 +364,8 @@ describe("WT07 worktree inspection and lifecycle independence", () => {
       onDismissDialog: dismissed,
     });
     dirtyViaStore?.run();
-    expect(readCheckoutInspectionState(appStore, PROJECT_ID, REPO_ID).inspectedWorktreeId).toBe(WT_SIBLING_B);
+    flush();
+    expect(repoWorktreeChoice(appStore, PROJECT_ID, REPO_ID).shownWorktreeId).toBe(WT_SIBLING_B);
 
     const runningOpened: unknown[] = [];
     const disposeRunning = registerOpenRunningStageSink((req) => runningOpened.push(req));

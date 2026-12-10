@@ -4,7 +4,7 @@ import { runWorktreeInspectionQualificationJourney } from "./worktree-inspection
 webE2e(
   "desktop app inspects sibling worktrees across two windows and two repos without collateral removal",
   async ({ page, context, request }, testInfo) => {
-    webE2e.setTimeout(180_000);
+    webE2e.setTimeout(300_000);
     await runWorktreeInspectionQualificationJourney({ page, context, request, testInfo });
   },
 );

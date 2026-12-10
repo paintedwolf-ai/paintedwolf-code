@@ -5,6 +5,7 @@ import {
   expect,
   type APIRequestContext,
   type BrowserContext,
+  type Locator,
   type Page,
   type TestInfo,
 } from "@playwright/test";
@@ -13,12 +14,16 @@ import {
   apiAttachProjectRoot,
   apiCreateProjectWithRoot,
   apiJson,
+  apiSeedSessionTranscript,
   e2eTempDir,
   e2eUniqueLabel,
   gotoShell,
   openBottomTab,
+  openNewChatSession,
+  openSessionRow,
   seedAppState,
   settledChatSessionId,
+  transcriptMessages,
 } from "./helpers.ts";
 
 type GitWorktreeView = {
@@ -79,8 +84,25 @@ async function openGitPanel(page: Page) {
   await dismissTips(page);
 }
 
-async function setBranchMenuOpen(page: Page, open: boolean) {
-  const trigger = page.getByTestId("git-branch");
+/** The current chat's Git panel; other chats keep their hidden Git tabs mounted. */
+async function shownGitPanel(page: Page, label: string): Promise<Locator> {
+  const tab = page.getByTestId("tab-git").filter({ visible: true }).first();
+  await expect(tab).toBeVisible({ timeout: 20_000 });
+  if ((await tab.getAttribute("aria-expanded")) !== "true") await tab.click();
+  await expect(tab).toHaveAttribute("aria-expanded", "true");
+  const panel = page.locator(`[id="${await tab.getAttribute("aria-controls")}"]`);
+  const scope = panel.getByTestId("git-scope");
+  await expect(scope).toBeVisible({ timeout: 20_000 });
+  if (!((await scope.textContent()) ?? "").includes(label)) {
+    await scope.click();
+    await page.getByTestId("git-scope-item").filter({ hasText: label }).first().click();
+  }
+  await expect(scope).toContainText(label);
+  return panel;
+}
+
+async function setBranchMenuOpen(root: Page | Locator, open: boolean) {
+  const trigger = root.getByTestId("git-branch");
   await expect(trigger).toBeVisible({ timeout: 20_000 });
   if (((await trigger.getAttribute("aria-expanded")) === "true") !== open) {
     await trigger.click();
@@ -209,7 +231,7 @@ export async function runWorktreeInspectionQualificationJourney(args: {
 
     // Bind a managed chat worktree while inspecting feat/worker-one and verify removal blockers.
     await setBranchMenuOpen(page, true);
-    await page.getByTestId("git-worktree-unpin").click();
+    await page.getByTestId("git-worktree-show-default").click();
     await expect(page.getByTestId("git-branch")).toContainText("main");
 
     await setBranchMenuOpen(page, true);
@@ -256,6 +278,33 @@ export async function runWorktreeInspectionQualificationJourney(args: {
     expect(existsSync(managedPath)).toBe(false);
     expect(existsSync(workerOneDir)).toBe(true);
     expect(existsSync(staleGitdirFile)).toBe(true);
+
+    // A pick belongs to one chat: chat B shows its own worktree and chat A keeps its pick.
+    await setBranchMenuOpen(page, true);
+    await page.getByTestId("git-worktree-option").filter({ hasText: "feat/worker-one" }).first().click();
+    await expect(page.getByTestId("git-branch")).toContainText("feat/worker-one");
+    await setBranchMenuOpen(page, false);
+    await apiSeedSessionTranscript(request, sessionId, transcriptMessages([
+      { id: crypto.randomUUID(), role: "user", content: "Inspect worktrees", seq: 1, ord: 1 },
+    ]));
+    await expect(page.getByTestId("new-chat-btn")).toBeEnabled({ timeout: 30_000 });
+    const chatB = await openNewChatSession(page);
+    expect(chatB).not.toBe(sessionId);
+    let panel = await shownGitPanel(page, "repo-alpha");
+    await expect(panel.getByTestId("git-branch")).toContainText("main");
+    await setBranchMenuOpen(panel, true);
+    await page.getByTestId("git-worktree-bind-open").click();
+    await page.getByTestId("git-worktree-branch").fill("session/e2e-chat-b");
+    await page.getByTestId("git-worktree-create").click();
+    await expect(page.getByTestId("git-checkout-create-modal")).toHaveCount(0, { timeout: 30_000 });
+    await expect(panel.getByTestId("git-branch")).toContainText("session/e2e-chat-b", { timeout: 30_000 });
+
+    await openSessionRow(page, sessionId);
+    panel = await shownGitPanel(page, "repo-alpha");
+    await expect(panel.getByTestId("git-branch")).toContainText("feat/worker-one", { timeout: 20_000 });
+    await openSessionRow(page, chatB);
+    panel = await shownGitPanel(page, "repo-alpha");
+    await expect(panel.getByTestId("git-branch")).toContainText("session/e2e-chat-b", { timeout: 20_000 });
 
     await page.screenshot({ path: testInfo.outputPath("worktree-qualification-win1.png") });
     await secondWindow.screenshot({ path: testInfo.outputPath("worktree-qualification-win2.png") });
