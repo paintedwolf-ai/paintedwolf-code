@@ -68,10 +68,13 @@ func foldSubstitutes() map[rune][]rune {
 	return out
 }
 
-func ungatedConfig(cfg gconfig.Config) gconfig.Config {
+// ungatedConfig copies cfg with the keywords of every rule ungate selects removed.
+func ungatedConfig(cfg gconfig.Config, ungate func(gconfig.Rule) bool) gconfig.Config {
 	rules := make(map[string]gconfig.Rule, len(cfg.Rules))
 	for id, rule := range cfg.Rules {
-		rule.Keywords = nil
+		if ungate(rule) {
+			rule.Keywords = nil
+		}
 		rules[id] = rule
 	}
 	cfg.Rules = rules
@@ -97,7 +100,7 @@ func TestFoldedKeywordOccurrencesStillGateTheirRules(t *testing.T) {
 	_, cfg, _, err := buildMatcherTemplate(Bundled())
 	testutil.FailErr(t, "build bundled config", err)
 	gated := detect.NewDetector(cfg)
-	ungated := detect.NewDetector(ungatedConfig(cfg))
+	ungated := detect.NewDetector(ungatedConfig(cfg, func(gconfig.Rule) bool { return true }))
 	substitutes := foldSubstitutes()
 	examples := kingfisherExamplesByRule(t)
 

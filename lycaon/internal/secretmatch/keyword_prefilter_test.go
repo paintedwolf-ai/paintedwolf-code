@@ -16,35 +16,6 @@ import (
 	"github.com/zricethezav/gitleaks/v8/regexp"
 )
 
-// catalogTexts returns the Kingfisher positives, the golden negatives, and
-// the synthetic transcript messages.
-func catalogTexts(t *testing.T) (positives, others []string) {
-	t.Helper()
-	examples := kingfisherExamplesByRule(t)
-	for _, id := range slices.Sorted(maps.Keys(examples)) {
-		positives = append(positives, examples[id].Positive...)
-	}
-	others = goldenLines(t, "negatives.txt")
-	for _, message := range syntheticTranscript(180 << 10) {
-		others = append(others, message.text)
-	}
-	return positives, others
-}
-
-// keywordCorpus adds each positive embedded in transcript context to the
-// catalog texts.
-func keywordCorpus(t *testing.T) []string {
-	t.Helper()
-	positives, others := catalogTexts(t)
-	transcript := syntheticTranscript(180 << 10)
-	corpus := slices.Concat(positives, others)
-	for i, positive := range positives {
-		prefix := transcript[i%len(transcript)].text
-		corpus = append(corpus, prefix[:min(len(prefix), 2048)]+"\n"+positive+"\n")
-	}
-	return corpus
-}
-
 func catalogKeywords(t *testing.T) []string {
 	t.Helper()
 	_, cfg, _, err := buildMatcherTemplate(Bundled())
@@ -76,7 +47,7 @@ func TestKeywordPrefilterMatchesPerKeywordContainment(t *testing.T) {
 	keywords := catalogKeywords(t)
 	probe := gateProbe(keywords)
 	ctx := context.Background()
-	for _, text := range keywordCorpus(t) {
+	for _, text := range parityCorpus(t) {
 		normalized := gconfig.FoldKeyword(text)
 		want := map[string]bool{}
 		for i, keyword := range keywords {
@@ -126,8 +97,7 @@ func TestKeywordPrefilterWorkIsIndependentOfKeywordCount(t *testing.T) {
 		subset = append(subset, full[i])
 	}
 	ctx := context.Background()
-	positives, others := catalogTexts(t)
-	corpus := slices.Concat(positives, others)
+	corpus := parityCorpus(t)
 	for name, keywords := range map[string][]string{"catalog": full, "half catalog": subset} {
 		// No rules: the bounded detector's only work is the prefilter.
 		cfg := gconfig.Config{Rules: map[string]gconfig.Rule{}, Keywords: map[string]struct{}{}}

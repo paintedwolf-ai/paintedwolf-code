@@ -9,11 +9,11 @@ import (
 )
 
 // Detector hits arrive in map order, so the reported findings must not depend
-// on the order of the raw hits for any catalog example or negative.
+// on the order of the raw hits for any parity corpus string.
 func TestDedupeAndSortIsIndependentOfHitOrder(t *testing.T) {
 	m := loadBundled(t)
 	tried := 0
-	for _, text := range catalogScreeningCorpus(t) {
+	for _, text := range parityCorpus(t) {
 		raw := m.screenLabeledRaw(t.Context(), "", text)
 		if len(raw) < 2 {
 			continue
