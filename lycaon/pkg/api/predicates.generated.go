@@ -8,8 +8,7 @@ func IsUserInstructionMessage(row Message) bool {
 	return (row.Role == MessageRoleUser) &&
 		(row.Origin == MessageOriginUser) &&
 		(row.Visibility != MessageVisibilityInternal) &&
-		(row.Kind != MessageKindWorkflowBoundary) &&
-		row.WorkflowBoundary == nil
+		(row.Kind != MessageKindWorkflowBoundary)
 }
 
 // IsUserIntentMessage reports whether the row is visible user direction that opens a turn; host continuations, compaction checkpoints and workflow boundaries are not.
@@ -17,6 +16,5 @@ func IsUserIntentMessage(row Message) bool {
 	return (row.Role == MessageRoleUser) &&
 		(row.Visibility != MessageVisibilityInternal) &&
 		(row.Kind != MessageKindWorkflowBoundary && row.Kind != MessageKindUserContinuation) &&
-		row.WorkflowBoundary == nil &&
 		!row.CompactionCheckpoint
 }

@@ -14,7 +14,7 @@ SELECT chat.id AS chat_id,
        CAST(COALESCE((SELECT m.id FROM messages m
            WHERE m.session_id = chat.id AND
              -- codegen:UserInstructionMessage@m:start
-             m.role IN ('user') AND m.origin IN ('user') AND m.visibility NOT IN ('internal') AND m.kind NOT IN ('workflow_boundary') AND COALESCE(m.workflow_boundary_json, '') = ''
+             m.role IN ('user') AND m.origin IN ('user') AND m.visibility NOT IN ('internal') AND m.kind NOT IN ('workflow_boundary')
              -- codegen:UserInstructionMessage@m:end
            ORDER BY m.ord DESC LIMIT 1), '') AS TEXT) AS message_id,
        CAST(COALESCE((SELECT c.id FROM checkpoints c
@@ -40,7 +40,7 @@ SELECT chat.id AS chat_id,
        CAST(COALESCE((SELECT m.id FROM messages m
            WHERE m.session_id = chat.id AND
              -- codegen:UserInstructionMessage@m:start
-             m.role IN ('user') AND m.origin IN ('user') AND m.visibility NOT IN ('internal') AND m.kind NOT IN ('workflow_boundary') AND COALESCE(m.workflow_boundary_json, '') = ''
+             m.role IN ('user') AND m.origin IN ('user') AND m.visibility NOT IN ('internal') AND m.kind NOT IN ('workflow_boundary')
              -- codegen:UserInstructionMessage@m:end
            ORDER BY m.ord DESC LIMIT 1), '') AS TEXT) AS message_id,
        CAST(COALESCE((SELECT c.id FROM checkpoints c

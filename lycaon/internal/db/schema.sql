@@ -1777,7 +1777,7 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX idx_messages_user_turn ON messages(session_id, ord, id)
     WHERE
     -- codegen:UserIntentMessage:start
-    role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND COALESCE(workflow_boundary_json, '') = '' AND compaction_checkpoint = 0
+    role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND compaction_checkpoint = 0
     -- codegen:UserIntentMessage:end
     ;
 CREATE INDEX IF NOT EXISTS idx_messages_session_ts ON messages(session_id, ts);
@@ -1810,7 +1810,7 @@ CREATE TABLE IF NOT EXISTS session_source_turns (
 CREATE TRIGGER allocate_session_source_turn AFTER INSERT ON messages
 WHEN
 -- codegen:UserIntentMessage@NEW:start
-NEW.role IN ('user') AND NEW.visibility NOT IN ('internal') AND NEW.kind NOT IN ('workflow_boundary', 'user_continuation') AND COALESCE(NEW.workflow_boundary_json, '') = '' AND NEW.compaction_checkpoint = 0
+NEW.role IN ('user') AND NEW.visibility NOT IN ('internal') AND NEW.kind NOT IN ('workflow_boundary', 'user_continuation') AND NEW.compaction_checkpoint = 0
 -- codegen:UserIntentMessage@NEW:end
 BEGIN
     INSERT INTO session_source_turns(session_id, opening_message_id, turn)
