@@ -148,7 +148,6 @@ func OnDemandExamples() []CapabilityExample {
 	return append(base, py12OnDemandExamples()...)
 }
 
-
 // RenderPackageExamples renders concise on-demand usage examples filtered to
 // capabilities actually installed in manifest. When query is non-empty, only
 // examples matching query (by ID, distribution, stdlib module, title, or task

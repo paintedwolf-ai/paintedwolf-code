@@ -85,8 +85,8 @@ func VerificationPredicateKinds() []VerificationPredicateKind {
 
 type VerificationArtifact struct {
 	Kind     VerificationArtifactKind `json:"kind"`
-	Identity string `json:"identity"`
-	Version  string `json:"version"`
+	Identity string                   `json:"identity"`
+	Version  string                   `json:"version"`
 }
 
 // Selector names the specific transition or suite. For page_count it is empty;

@@ -37,7 +37,7 @@ type manager struct {
 	// CacheEnvironment maps the manager's cache variables to directories
 	// below the OS cache convention.
 	CacheEnvironment map[string]string `yaml:"cache_environment"`
-	Commands      []commandRule `yaml:"commands"`
+	Commands         []commandRule     `yaml:"commands"`
 	// registryHosts is resolved from Registry at load.
 	registryHosts []string
 }
