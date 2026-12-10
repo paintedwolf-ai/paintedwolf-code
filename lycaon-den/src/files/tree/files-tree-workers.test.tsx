@@ -731,6 +731,7 @@ describe("FilesTree Workers section UI", () => {
     const openFilesSink = vi.fn();
     registerOpenFilesSurfaceSink(openFilesSink);
     const worker: WorkerTask = {
+      label: "Late worker",
       id: "job-late",
       worker_record_id: "rec-late",
       worker_name: "Late worker",
@@ -767,6 +768,7 @@ describe("FilesTree Workers section UI", () => {
     const openFilesSink = vi.fn();
     registerOpenFilesSurfaceSink(openFilesSink);
     const worker: WorkerTask = {
+      label: "Survey",
       id: "job-shared",
       worker_name: "Survey",
       project_id: "p1",
@@ -809,6 +811,7 @@ describe("FilesTree Workers section UI", () => {
     registerOpenFilesSurfaceSink(openFilesSink);
 
     const worker: WorkerTask = {
+      label: "Audit imports",
       id: "job-show",
       scope: { mode: "write" },
       worker_record_id: "rec-show",
@@ -968,6 +971,7 @@ describe("FilesTree Workers section UI", () => {
     registerOpenFilesSurfaceSink(openFilesSink);
 
     const worker: WorkerTask = {
+      label: "Cleared worker",
       id: "job-show-cleared",
       scope: { mode: "write" },
       worker_record_id: "rec-show-cleared",
