@@ -1,9 +1,9 @@
 package webresearch
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/pkg/api"
 	"path/filepath"
 	"time"
 
