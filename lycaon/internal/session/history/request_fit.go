@@ -432,10 +432,6 @@ func (m *Service) fitWithOmissionNotice(ctx context.Context, recall bool, cfg co
 			return nil, err
 		}
 		reference := compaction.ContextMessageFromAPI(*notice)
-			ContextMessageProvenance: compaction.ContextMessageProvenance{
-				Origin: notice.Origin, Authority: notice.Authority, TrustTier: notice.TrustTier,
-			},
-			Content: notice.Content, ContextPinned: true}
 		fitted = compaction.DeterministicFitWithReserve(cfg, append([]compaction.ContextMessage{reference}, contexts...), tokens, reserve)
 		nextFrom, nextThrough := omittedOrdinals(rows, fitted)
 		if nextFrom == from && nextThrough == through {
