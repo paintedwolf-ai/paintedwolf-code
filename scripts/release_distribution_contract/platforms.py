@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from release_semver import parse
-from linux_release.support_matrix import package_families
+from linux_release.support_matrix import package_families, validate_release_targets
 
 ORIGIN = "https://downloads.paintedwolf.dev"
 LEGACY_PLATFORMS = Path(__file__).resolve().parents[2] / "packaging/distribution-legacy-platforms.json"
@@ -56,7 +56,9 @@ def parse_platforms(raw: bytes) -> dict[str, dict]:
 @cache
 def supported_platforms():
     """Select the trusted controller's catalog independently of the release being inspected."""
-    return load_platforms(LEGACY_PLATFORMS.with_name("release-platforms.json"))
+    platforms = load_platforms(LEGACY_PLATFORMS.with_name("release-platforms.json"))
+    validate_release_targets(platforms)
+    return platforms
 
 
 def validate_release_catalog(raw: bytes) -> dict[str, dict]:

@@ -32,11 +32,15 @@
     {
       "id": "amd64",
       "nix_system": "x86_64-linux",
+      "machine": "x86_64",
+      "release_systems": ["linux", "windows"],
       "elf_machine": 62
     },
     {
       "id": "arm64",
       "nix_system": "aarch64-linux",
+      "machine": "aarch64",
+      "release_systems": ["darwin", "linux"],
       "elf_machine": 183
     }
   ],

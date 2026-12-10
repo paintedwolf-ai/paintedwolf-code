@@ -20,15 +20,21 @@ def support():
 
 @cache
 def architectures():
-    """Join the release artifact identity to Linux qualification by Go architecture."""
-    platforms = json.loads((CATALOG.parents[1] / "release-platforms.json").read_bytes())["platforms"]
-    linux = [row for row in platforms if row["goos"] == "linux"]
-    targets = {row["goarch"]: row["artifact_arch"] for row in linux}
-    declared = indexed(support()["architectures"], "architectures")
-    if (len(targets) != len(linux) or len(set(targets.values())) != len(linux)
-            or targets.keys() != declared.keys()):
-        raise ValueError("release and qualification catalogs must name the same distinct Linux architectures")
-    return {name: {**row, "machine": targets[name]} for name, row in declared.items()}
+    return indexed(support()["architectures"], "architectures")
+
+
+def validate_release_targets(platforms):
+    """Require an artifact entry for every supported OS and CPU pair, exactly once."""
+    expected = {}
+    for goarch, architecture in architectures().items():
+        machine = architecture["machine"]
+        for system in identifiers(architecture["release_systems"]):
+            expected[f"{system}-{machine}"] = (system, goarch, machine)
+    actual = {key: (row.get("goos"), row.get("goarch"), row.get("artifact_arch"))
+              for key, row in platforms.items()}
+    if actual != expected:
+        raise ValueError("release platform execution fields differ from the supported adapters")
+
 
 
 @cache
