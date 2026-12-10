@@ -349,23 +349,33 @@ def stop_child(child):
         child.wait()
 
 
-def child_options():
+def inherited_custody(environment):
+    """Descriptors this process received at exec that its children must hold too: the batch lease, the
+    admitting reservation and the source snapshot's leases. An open number proves inheritance only before
+    the process opens files of its own, so each entry point reads this once at start and hands it to its
+    spawners. Probed later, the number can name another thread's file that closes before the child starts."""
     if os.name == "nt":
-        return {}
-    descriptors = []
-    candidates = [int(os.environ.get("PW_TEST_EXECUTION_FD", LEASE_FD))]
-    if os.environ.get("PW_TEST_RESOURCE_FD"):
-        candidates.append(int(os.environ["PW_TEST_RESOURCE_FD"]))
-    if os.environ.get("PW_SOURCE_SNAPSHOT_COMMIT"):
+        return ()
+    candidates = [int(environment.get("PW_TEST_EXECUTION_FD", LEASE_FD))]
+    if environment.get("PW_TEST_RESOURCE_FD"):
+        candidates.append(int(environment["PW_TEST_RESOURCE_FD"]))
+    if environment.get("PW_SOURCE_SNAPSHOT_COMMIT"):
         candidates.extend([7, 8])
-    for fd in candidates:
+    held = []
+    for fd in dict.fromkeys(candidates):
         try:
-            # A closed lease number can be reused by another scheduler thread.
-            if os.get_inheritable(fd):
-                descriptors.append(fd)
+            os.fstat(fd)
         except OSError:
             continue
-    return {"start_new_session": True, "pass_fds": tuple(descriptors)}
+        held.append(fd)
+    return tuple(held)
+
+
+def child_options(custody):
+    """Spawn options handing the child exactly the custody descriptors its caller holds."""
+    if os.name == "nt":
+        return {}
+    return {"start_new_session": True, "pass_fds": tuple(custody)}
 
 
 def inherited_lease(queue, entry, lock_file):
@@ -414,7 +424,8 @@ def capture_source(queue, directory, capability):
                "scripts/test-source-snapshot.sh", "capture"]
     captured = directory / "capture.commit"
     with captured.open("wb") as output:
-        child = subprocess.Popen(command, cwd=capability.entry["source"], stdout=output, **child_options())
+        child = subprocess.Popen(command, cwd=capability.entry["source"], stdout=output,
+                                 **child_options((capability.file.fileno(),)))
         with queue.locked():
             capability.entry.update(child_pid=child.pid, child_identity=identity(child.pid))
             write_lease(capability.file, capability.entry)
@@ -469,8 +480,7 @@ def supervise(queue, directory, inherited_fd):
                        "scripts/test-execution.py", "batch-execute", "--", str(directory)]
             with queue.locked():
                 entry.pop("terminal_settlement", None)
-                options = child_options()
-                options["pass_fds"] = (*options.get("pass_fds", ()), witness.writer)
+                options = child_options((capability.file.fileno(), witness.writer))
                 environment = dict(os.environ, PW_TEST_COMPLETION_FD=str(witness.writer))
                 child = subprocess.Popen(command, cwd=entry["source"], env=environment, **options)
                 witness.launched(commit)
