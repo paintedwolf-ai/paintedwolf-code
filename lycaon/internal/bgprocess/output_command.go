@@ -47,7 +47,7 @@ func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *cap
 	options := captureprojection.StreamOptions{
 		WorkingMemory: memory,
 		Policy:        secretmatch.StreamPolicy{ManagedEchoes: proc.originTool == "command" || proc.originTool == "verify" || proc.kind == processKindProgram},
-		Bounds:        secretmatch.StreamBounds{InputBytes: 32 << 20, OutputBytes: 32 << 20, MemoryBytes: 32 << 20, DetectorWork: 1 << 30},
+		Bounds:        secretmatch.StreamBounds{InputBytes: 32 << 20, OutputBytes: 32 << 20, MemoryBytes: secretmatch.StreamMemoryBytes, DetectorWork: secretmatch.StreamDetectorWork},
 		Observe: func(ctx context.Context, span secretmatch.StreamSpan) error {
 			if err := memory.ReserveBytes(ctx, 128); err != nil {
 				return err
