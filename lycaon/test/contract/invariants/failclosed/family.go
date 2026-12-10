@@ -21,12 +21,12 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 	},
 	{
 		Name:    "identity-keys-refuse-empty-parts",
-		Anchors: []invariants.Anchor{invariants.Dir(identityKeyDir)},
+		Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + identityKeyDir)},
 		Check:   identityKeysRefuseEmptyParts,
 	},
 	{
 		Name:    "security-overlays-only-tighten",
-		Anchors: []invariants.Anchor{invariants.Dir(securityOverlayDir)},
+		Anchors: []invariants.Anchor{invariants.Dir("lycaon/" + securityOverlayDir)},
 		Check:   securityOverlaysOnlyTighten,
 	},
 }}
