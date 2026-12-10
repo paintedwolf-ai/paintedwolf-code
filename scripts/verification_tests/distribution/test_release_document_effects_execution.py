@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts.linux_release.support_matrix import nix_systems
 from scripts.linux_release.pacman_publication import configuration
 from scripts.linux_release.repository_objects import encoded
 from scripts.linux_release.repository_operations import identity, transition
@@ -78,7 +79,7 @@ class CompletedDeliveryTests(unittest.TestCase):
         public = 'paintedwolf-cache-1:' + base64.b64encode(bytes(32)).decode()
         self.policy = {'schema_version': 1, 'mode': 'production', 'public_keys': [public]}
         self.receipts = []
-        for system in ('x86_64-linux', 'aarch64-linux'):
+        for system in nix_systems().values():
             output = '/nix/store/' + 'a' * 32 + '-painted-wolf-code'
             request = {'schema_version': 1, 'mode': 'production', 'version': VERSION,
                        'application_commit': SOURCE, 'flake_lock_sha256': hashlib.sha256(b'{}').hexdigest(),

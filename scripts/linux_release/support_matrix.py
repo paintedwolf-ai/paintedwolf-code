@@ -32,6 +32,11 @@ def machines():
 
 
 @cache
+def nix_systems():
+    return {name: row["nix_system"] for name, row in machines().items()}
+
+
+@cache
 def package_families():
     return {row["id"]: row for row in support()["installations"] if "package_extension" in row}
 

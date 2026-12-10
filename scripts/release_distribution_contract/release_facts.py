@@ -14,7 +14,8 @@ from scripts.linux_release.signing import CATALOG
 from scripts.linux_release.r2_objects import prefix as repository_prefix
 from scripts.nix_cache.admission import nar_sha256
 from scripts.nix_cache.publication import validate_availability
-from scripts.nix_cache.release_lane import SYSTEMS, trust_policy
+from scripts.linux_release.support_matrix import nix_systems
+from scripts.nix_cache.release_lane import trust_policy
 
 from .document import snapshot
 from .document_schema import canonical, require
@@ -116,8 +117,8 @@ class DeliveryFacts:
     def cache(self, lock, *, policy=None, rehearsal=False, prefix="nix-cache"):
         require(type(rehearsal) is bool, "cache trust mode must be explicit")
         receipts = json.loads(snapshot(self.nix, retain=True, limit=2 << 20)[1])
-        require(isinstance(receipts, list) and len(receipts) == len(SYSTEMS)
-                and {r["request"]["system"] for r in receipts} == set(SYSTEMS),
+        require(isinstance(receipts, list) and len(receipts) == len(nix_systems())
+                and {r["request"]["system"] for r in receipts} == set(nix_systems().values()),
                 "cache publication must cover both native systems")
         policy = trust_policy() if policy is None else policy
         closure_rows, identities = [], []
