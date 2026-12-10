@@ -119,6 +119,6 @@ in stdenvNoCC.mkDerivation {
   meta = {
     description = "Offline complete third-party notices for Painted Wolf Code";
     license = lib.licenses.asl20;
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = import ./supported-systems.nix;
   };
 }

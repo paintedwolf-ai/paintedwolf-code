@@ -36,6 +36,6 @@ stdenvNoCC.mkDerivation {
   meta = {
     description = "Authenticated Painted Wolf Code Vulkan model seed";
     inherit license;
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = import ./supported-systems.nix;
   };
 }

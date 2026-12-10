@@ -13,7 +13,7 @@ in (buildGoModule.override { go = tools.go; }) {
   meta = {
     description = "Painted Wolf Code model export authentication tool";
     license = lib.licenses.asl20;
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = import ./supported-systems.nix;
     mainProgram = "model-bundle";
   };
 }

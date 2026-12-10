@@ -69,7 +69,7 @@ assert lib.assertMsg
       then "Unbound intermediate Painted Wolf Code engine component; requires verified scanner identity for a final package"
       else "Static Painted Wolf Code engine component with an explicitly supplied scanner identity";
     license = lib.licenses.asl20;
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = import ./supported-systems.nix;
     mainProgram = "pw";
   };
 }
