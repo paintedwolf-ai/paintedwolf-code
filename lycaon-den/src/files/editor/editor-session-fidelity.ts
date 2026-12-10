@@ -1,4 +1,3 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import * as Y from "yjs";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { editorReplica } from "../documents/editor-document.ts";
@@ -23,7 +22,7 @@ import {
 } from "../tabs/closed-buffer-ring.ts";
 import type { EditorView } from "@codemirror/view";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
-import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { explicitSourceEncoding } from "../source/files-source-read.ts";
 
 const viewStates = new EditorViewStateMap();

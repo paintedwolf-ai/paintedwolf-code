@@ -1,3 +1,4 @@
+import { workerFileScope } from "./project-files-buffer-kind.ts";
 import type { FileBufferKey } from "../components/project-files-model.ts";
 import type { FileBuffer } from "./files-buffer-state.ts";
 
@@ -90,10 +91,9 @@ export function bufferRequestIdentity(
 ): string {
   return [
     projectId,
-    buffer.workspaceKey ?? "",
+    workerFileScope(buffer) ?? "",
     buffer.rootId,
     buffer.path,
-    buffer.workspaceKey ? "" : buffer.jobId ?? "",
     buffer.branchId ?? (buffer.documentId ? `doc:${buffer.documentId}` : ""),
   ].join("\u0000");
 }

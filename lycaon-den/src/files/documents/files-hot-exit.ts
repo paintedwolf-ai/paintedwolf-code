@@ -1,11 +1,10 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { documentOutbox } from "./document-outbox.ts";
 /** Hot exit persists tab presentation. */
 import { openFilesBuffer } from "./project-files-buffer-lifecycle.ts";
 import { setFilesActiveBuffer } from "./project-files-buffers.ts";
 import { openFilesProjectIds, projectFilesState } from "./files-buffer-state.ts";
-import { isComposedBufferKind } from "./project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isComposedBufferKind } from "./project-files-buffer-kind.ts";
 import { flushFilesDraftSync } from "./files-draft-sync.ts";
 import { fileBufferKey, type FileBufferKey } from "../components/project-files-model.ts";
 import type { DenFilesHotExitBuffer, DenFilesHotExitProject } from "../../../shared/app-state-types.ts";

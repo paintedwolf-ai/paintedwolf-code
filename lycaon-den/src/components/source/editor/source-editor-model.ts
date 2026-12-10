@@ -1,7 +1,7 @@
+import { isWorkerFileBuffer } from "../../../files/documents/project-files-buffer-kind.ts";
 import { LycaonApiError } from "../../../api/http.ts";
 import type { SourceEncoding } from "../../../api/types.ts";
 
-import { isWorkerFileBuffer } from "../../../files/source/file-open-target.ts";
 import type { FileBufferKind } from "../../../files/documents/project-files-buffer-kind.ts";
 
 /** Whether the in-app viewer may edit + save this source load. */

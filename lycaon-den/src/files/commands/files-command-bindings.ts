@@ -32,8 +32,7 @@ import { selectedFileVersion, toggleVersionComparison } from "../history/files-v
 import { versionRestoreOffered } from "../history/file-version-restore.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { type FilesTreeHandle } from "../tree/files-tree-context.ts";
-import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer, isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { applyFilesBufferDraft, setFilesBufferIndentOverride } from "../documents/project-files-buffer-io.ts";
 import { toggleFilesBufferPinned } from "../documents/project-files-buffers.ts";
 import type { NewEntryKind } from "../commands/project-files-create.ts";

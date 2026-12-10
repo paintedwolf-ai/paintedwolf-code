@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { workerFileScope, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { isOutsideRoot } from "../source/outside-namespace.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { LycaonApiError } from "../../api/http.ts";
@@ -169,8 +169,12 @@ export function editorReplica(documentId: string | null | undefined): DocumentRe
 registerFilesBufferReplicaReader(editorReplica);
 
 export async function suspendFileDocument(projectId: string, rootId: string, path: string, documentId?: string, jobId?: string, workspaceKey?: string): Promise<boolean> {
-  const buffers = Object.values(projectFilesState(projectId).byKey).filter(buffer => documentId ? buffer.documentId === documentId : buffer.rootId === rootId && buffer.path === path && (workspaceKey ? buffer.workspaceKey === workspaceKey : !buffer.workspaceKey && buffer.jobId === jobId));
-  const resource = documentResourceKey(projectId, { rootId, path, documentId, jobId, workspaceKey, fileId: buffers[0]?.fileId });
+  const scope = workerFileScope({ workspaceKey, jobId });
+  const buffers = Object.values(projectFilesState(projectId).byKey).filter(buffer =>
+    workerFileScope(buffer) === scope && (documentId && !scope
+      ? buffer.documentId === documentId
+      : buffer.rootId === rootId && buffer.path === path));
+  const resource = documentResourceKey(projectId, buffers[0] ?? { rootId, path, documentId, jobId, workspaceKey });
   if (documentResidency.isProtected(resource)) return false;
   for (const buffer of buffers) {
     captureBufferViewState(buffer, getFilesEditorView(projectId, buffer.key));

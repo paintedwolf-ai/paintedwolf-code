@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { createEffect, onCleanup, untrack } from "solid-js";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { useResidentInteractive } from "../../ui/resident-presence-context.tsx";

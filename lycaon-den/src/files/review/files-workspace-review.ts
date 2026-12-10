@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import type { ProjectFilesViewProps } from "../components/project-files-view-props.ts";
 import { createFilesReviewNavigation } from "../history/files-review-navigation.ts";
 import { createFilesReviewScope } from "../review/files-review-scope.ts";

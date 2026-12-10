@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 /** Retarget every open-file address in one reactive update. */
 
 import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";

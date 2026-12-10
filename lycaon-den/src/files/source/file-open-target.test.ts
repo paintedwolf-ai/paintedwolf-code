@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   registerOpenSourceProjectLookup,
@@ -7,7 +8,6 @@ import {
 } from "../../platform/navigation/open-source.ts";
 import {
   fileOpenTarget,
-  isWorkerFileBuffer,
   openVerifiedFileTarget,
   resolveLegacyLiveCandidates,
 } from "./file-open-target.ts";
