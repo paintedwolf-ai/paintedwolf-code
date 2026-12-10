@@ -52,8 +52,11 @@ func TestRenderTypeScriptEmitsEveryStartFailureFact(t *testing.T) {
 			t.Fatalf("recovery %q missing from StartFailureRecovery:\n%s", recovery, got)
 		}
 	}
-	union := got[strings.Index(got, "export type SidecarStartFailure"):strings.Index(got, "export const START_FAILURES")]
-	facts := got[strings.Index(got, "export const START_FAILURES"):]
+	_, declarations, hasUnion := strings.Cut(got, "export type SidecarStartFailure")
+	union, facts, hasFacts := strings.Cut(declarations, "export const START_FAILURES")
+	if !hasUnion || !hasFacts {
+		t.Fatalf("generated start failure declarations are incomplete:\n%s", got)
+	}
 	for _, n := range cat.Notices {
 		named := strings.Contains(union, fmt.Sprintf("%q", n.Kind))
 		if n.StartFailure == nil {
