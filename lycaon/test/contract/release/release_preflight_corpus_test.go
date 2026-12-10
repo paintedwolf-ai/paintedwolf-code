@@ -23,7 +23,7 @@ var preflightInputs = []string{
 	"packaging/homebrew/painted-wolf-code.rb.tmpl",
 	"scripts/release-preflight.sh", "scripts/release-metadata.py",
 	"scripts/release_semver.py", "scripts/update_keys.py",
-	"scripts/release_distribution_contract/platforms.py",
+	"scripts/release_distribution_contract/platforms.py", "scripts/linux_release/support_matrix.py",
 }
 
 // preflightFixture is a checkout holding the preflight inputs and recording doubles for every tool the script launches.
