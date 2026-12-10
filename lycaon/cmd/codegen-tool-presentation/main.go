@@ -176,6 +176,13 @@ func renderTS(cfg Config) []byte {
 	writeStringArray(&b, "LONG_RUNNING_COORDINATOR_TOOLS", cfg.ToolsWithVisibility(VisibilityLongRunning))
 	b.WriteString("\n")
 
+	b.WriteString("/** Retired tools in saved transcripts, presented as their successor. */\n")
+	b.WriteString("export const RETIRED_TOOL_PRESENTED_AS: Readonly<Record<string, string>> = {\n")
+	for _, name := range sortedKeys(cfg.RetiredPresentedAs) {
+		fmt.Fprintf(&b, "  %s: %q,\n", tsKey(name), cfg.RetiredPresentedAs[name])
+	}
+	b.WriteString("};\n\n")
+
 	writeActivityPresentation(&b, cfg)
 	return b.Bytes()
 }
@@ -332,6 +339,10 @@ func renderGo(cfg Config) []byte {
 	b.WriteString("}\nvar fallbackTitleKeys = []string{")
 	for _, key := range cfg.FallbackTitleKeys {
 		fmt.Fprintf(&b, "%q,", key)
+	}
+	b.WriteString("}\nvar retiredPresentedAs = map[string]string{\n")
+	for _, name := range sortedKeys(cfg.RetiredPresentedAs) {
+		fmt.Fprintf(&b, "%q: %q,\n", name, cfg.RetiredPresentedAs[name])
 	}
 	b.WriteString("}\n")
 	formatted, err := format.Source(b.Bytes())

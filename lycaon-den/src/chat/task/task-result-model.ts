@@ -1,8 +1,8 @@
 import type { Message } from "../../api/types.ts";
+import { presentedToolName } from "../tool/presented-tool-name.ts";
 
 export function isWorkerDispatchTool(toolName: string): boolean {
-  const n = toolName.trim().toLowerCase();
-  return n === "task" || n === "delegate_dispatch";
+  return presentedToolName(toolName) === "task";
 }
 export function taskJobIdFromToolMessage(msg: Message): string | undefined {
   if (msg.role !== "tool") return undefined;
