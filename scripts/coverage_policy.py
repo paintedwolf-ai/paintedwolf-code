@@ -5,11 +5,25 @@ validates a percentage; `coverage_policy.py 62.4 62` exits 1 below the floor.
 """
 
 from decimal import Decimal, InvalidOperation
+from fnmatch import fnmatchcase
+from functools import cache
 import json
 from pathlib import Path
 import sys
 
 POLICY = Path(__file__).resolve().parent / "coverage-policy.json"
+
+
+@cache
+def test_code_rule():
+    path = Path(__file__).resolve().parents[1] / "lycaon/test/contract/maintainability/test-code.json"
+    return json.loads(path.read_text())
+
+
+def is_test_code(path):
+    rule = test_code_rule()
+    return (any(part in rule["directories"] for part in path.parts[:-1])
+            or any(fnmatchcase(path.name, glob) for glob in rule["names"]))
 
 
 def percentage(value):

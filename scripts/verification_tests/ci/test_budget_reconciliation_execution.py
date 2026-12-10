@@ -9,7 +9,7 @@ from ci_policy import budget_evidence as evidence, maintainability_issues as tra
 from verification_tests.ci.test_budget_tracking_execution import report, row, issue
 from ci_policy.budget_snapshot import validate
 from ci_policy import budget_history as history
-from ci_policy.budget_categories import policy_inputs
+from ci_policy.budget_snapshot import policy_inputs
 
 
 def run():

@@ -14,10 +14,9 @@ from pathlib import Path
 from .budget_evidence import read_snapshot
 from .budget_issues import expected
 from .budget_workstreams import plan
-from .budget_categories import MEMORY
+from .budget_snapshot import MEMORY, SHA
 from .budget_history import ROOT, MainChanges, checkpoint, intake, merged_pulls
 from .github import api, pages, repository
-from .budget_snapshot import SHA
 
 
 def eligible(run, repo):

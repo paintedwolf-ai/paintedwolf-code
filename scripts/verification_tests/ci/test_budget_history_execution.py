@@ -6,7 +6,7 @@ import zipfile
 from unittest.mock import patch
 
 from ci_policy import budget_history as history
-from ci_policy.budget_categories import policy_inputs
+from ci_policy.budget_snapshot import policy_inputs
 from ci_policy.budget_snapshot import validate
 from verification_tests.ci.test_budget_tracking_execution import report, row
 from verification_tests.ci.test_budget_reconciliation_execution import run

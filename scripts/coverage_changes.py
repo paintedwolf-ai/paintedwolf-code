@@ -38,7 +38,7 @@ GO_DIR = ROOT / "lycaon"
 GENERATED_GO = re.compile(r"^// Code generated .* DO NOT EDIT\.$", re.M)
 FUNCTION = re.compile(r"^func .*\{", re.M)
 DEN_SOURCE = re.compile(r"^lycaon-den/src/.+\.tsx?$")
-DEN_EXCLUDED = re.compile(r"(\.test\.|\.spec\.|\.d\.ts$|\.generated\.|/test/|/mocks/|/__tests__/)")
+DEN_EXCLUDED = re.compile(r"(\.d\.ts$|\.generated\.|/mocks/)")
 NATIVE_WEA_SOURCES = {
     "scripts/coordinator-benchmark/wea/tb03_tb04_sidecar_runner.py": "workers",
     "scripts/coordinator-benchmark/wea/tb07_approvals.py": "approvals",
@@ -88,10 +88,6 @@ def judge(area, units, floor):
 
 
 # Go
-
-def module_path():
-    return (GO_DIR / "go.mod").read_text().splitlines()[0].split()[1]
-
 
 def exempt_packages():
     out = []
@@ -343,7 +339,7 @@ def run_go(scope):
     changed = go_changed_files(scope)
     if not changed:
         return [], False, "no changed Go source"
-    module = module_path()
+    module = verification_plan.module_path()
     packages = go_packages()
     touched = go_touched(changed, packages, tiers)
     if not touched:
@@ -403,7 +399,8 @@ def run_go(scope):
 
 def run_den(scope):
     floor = coverage_policy.changed("den")
-    changed = [p for p in scope.paths if DEN_SOURCE.match(p) and not DEN_EXCLUDED.search(p) and (ROOT / p).is_file()]
+    changed = [p for p in scope.paths if DEN_SOURCE.match(p) and not DEN_EXCLUDED.search(p)
+               and not coverage_policy.is_test_code(Path(p)) and (ROOT / p).is_file()]
     reports = artifact_root(ROOT) / "coverage" / "changes-den"
     shutil.rmtree(reports, ignore_errors=True)
     include = [f"--coverage.include={Path(p).relative_to('lycaon-den').as_posix()}" for p in changed]

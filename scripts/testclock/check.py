@@ -19,6 +19,11 @@ import re
 import subprocess
 import sys
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from coverage_policy import is_test_code
+
+
 SKIPPED_DIRECTORIES = {"node_modules", "vendor", "third_party", "testdata", "target", "dist"}
 
 
@@ -31,7 +36,6 @@ def tracked(root):
 
 # Python ------------------------------------------------------------------------------------------
 
-PYTHON_TEST_DIRECTORIES = {"verification_tests", "tests"}
 CLOCK_READS = {("time", "monotonic"), ("time", "time"), ("time", "perf_counter"), ("time", "monotonic_ns"),
                ("time", "time_ns"), ("time", "perf_counter_ns"), ("datetime", "now"), ("datetime", "utcnow")}
 SLEEPS = {("time", "sleep"), ("asyncio", "sleep")}
@@ -41,12 +45,6 @@ ORDERING_ASSERTIONS = {"assertLess", "assertLessEqual", "assertGreater", "assert
 WAITS = {"wait", "join"}
 TIMEOUT_KEYWORD_WAITS = WAITS | {"result", "communicate", "acquire", "get", "create_connection", "urlopen"}
 SUBPROCESS_WAITS = {"run", "call", "check_call", "check_output"}
-
-
-def is_python_test(path):
-    return path.suffix == ".py" and (path.name.startswith("test_") or path.stem.endswith("_test")
-                                     or path.name == "conftest.py"
-                                     or bool(PYTHON_TEST_DIRECTORIES & set(path.parts[:-1])))
 
 
 def dotted(node):
@@ -268,8 +266,6 @@ def line_of(code, offset):
     return code.count("\n", 0, offset) + 1
 
 
-TS_TEST = re.compile(r"\.(test|spec)\.(ts|tsx|mts|js|mjs)$")
-TS_TEST_DIRECTORIES = {"e2e", "test", "tests"}
 TS_SOURCE = re.compile(r"\.(ts|tsx|mts|js|mjs)$")
 TS_LOOP = ("for", "while", "do")
 TS_SLEEPS = re.compile(r"\bsetTimeout\s*\(\s*\w+\s*,\s*(?!0\s*\))[\w.]+|\bwaitForTimeout\s*\(|\bbrowser\.pause\s*\(|"
@@ -284,12 +280,6 @@ TS_ORDERING = re.compile(r"expect\s*\(((?:(?!expect\s*\()[^;])*?)\)\s*\.\s*(not\
 TS_RACE = re.compile(r"\bPromise\.race\s*\(\s*\[[^\]]*\bsetTimeout\s*\(")
 TS_HYBRID = re.compile(r"\bshouldAdvanceTime\s*:\s*true\b")
 TS_DEADLINE = re.compile(r"\b(Date|performance)\.now\s*\(\s*\)\s*\+")
-
-
-def is_typescript_test(path):
-    return bool(TS_TEST.search(path.name)) or (TS_SOURCE.search(path.name) is not None
-                                              and not path.name.endswith(".d.ts")
-                                              and bool(TS_TEST_DIRECTORIES & set(path.parts[:-1])))
 
 
 TS_FAKE_CLOCK = re.compile(r"\b(vi|jest)\.(useFakeTimers|setSystemTime)\s*\(|\bvi\.spyOn\s*\(\s*Date\b|\bpage\.clock\.")
@@ -346,11 +336,6 @@ RUST_INLINE_TESTS = re.compile(RUST_TEST_ATTRIBUTE + r"\{")
 RUST_TEST_MODULES = re.compile(RUST_TEST_ATTRIBUTE + r";")
 
 
-def is_rust_test_file(path):
-    return ("tests" in path.parts[:-1] or "test_support" in path.parts[:-1] or path.stem in ("tests", "test_support")
-            or path.stem.startswith("tests_") or path.stem.endswith(("_test", "_tests")))
-
-
 def rust_test_modules(path, text):
     """The files that a source file's out-of-line `#[cfg(test)] mod name;` declarations load."""
     code = strip_comments_and_strings(text, rust=True)
@@ -374,7 +359,7 @@ def closing_brace(code, opening):
 
 
 def rust_test_regions(path, code, whole):
-    if whole or is_rust_test_file(path):
+    if whole or is_test_code(path):
         return [(0, len(code))]
     return [(m.end() - 1, closing_brace(code, m.end() - 1)) for m in RUST_INLINE_TESTS.finditer(code)]
 
@@ -425,9 +410,9 @@ def rust_findings(path, text, whole=False):
 # ---------------------------------------------------------------------------------------------------
 
 def findings_for(path, text, rust_test_module=False):
-    if is_python_test(path):
+    if path.suffix == ".py" and is_test_code(path):
         return python_findings(path, text)
-    if is_typescript_test(path):
+    if TS_SOURCE.search(path.name) and not path.name.endswith(".d.ts") and is_test_code(path):
         return typescript_findings(path, text)
     if path.suffix == ".rs":
         return rust_findings(path, text, rust_test_module)

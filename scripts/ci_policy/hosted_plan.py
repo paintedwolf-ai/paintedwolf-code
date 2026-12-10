@@ -3,14 +3,13 @@ from collections import Counter
 from pathlib import Path
 import re
 
-from ci_policy.hosted_schedule import order, PRIORITIES
+from ci_policy import hosted_schedule
 from ci_policy.timings import row_key
 from ci_policy.native_admission import admission_runs
 from ci_policy.native_impact import DEPENDENCIES as NATIVE_DEPENDENCIES
 from verification_plan import EVERY_SUITE, catalog, expand, strings
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULE = "github.com/lycaon/lycaon"
 PROFILES = {"fast", "check", "nightly", "release", "integration"}
 GATE = "check"
 FAST_GATE = "check-fast"
@@ -111,7 +110,7 @@ def lanes():
                            and check['run'][0] in targets and strings(check['inputs']) for check in admission)):
             raise ValueError(f'CI lane {name} has invalid early checks: each runs a task when its input globs change')
 
-        if lane.get("priority", "normal") not in PRIORITIES:
+        if lane.get("priority", "normal") not in hosted_schedule.PRIORITIES:
             raise ValueError(f"CI lane {name} has an invalid scheduling priority")
         if not lane["targets"] or not set(lane["targets"]).issubset(targets):
             raise ValueError(f"CI lane {name} must name existing task targets")
@@ -309,7 +308,7 @@ def matrix(profile, suite="all", scope=None, platform=False, timings=None):
         shares = [[]] * count
         if lane.get("phases") == "changed-packages" and scope is not None:
             from ci_policy.impact import changed_packages
-            shares = selection_shards(lane, changed_packages({"paths": scope.get("paths", [])}), timings,
+            shares = hosted_schedule.selection_shards(lane, changed_packages({"paths": scope.get("paths", [])}), timings,
                                       max_parallel(profile))
             count = len(shares)
         needs = provisioned(lane, profile)
@@ -334,25 +333,7 @@ def matrix(profile, suite="all", scope=None, platform=False, timings=None):
     # Only a pull request of prose alone has no lane: the static job verifies it.
     if not result and not prose:
         raise ValueError("CI selection contains no verification")
-    return {"include": order(result, values, timings)}
-
-
-def selection_shards(lane, packages, timings, limit):
-    """The lane's packages dealt into as many shards as their race durations fill, each within the lane's
-    shard seconds and no more than `limit`. Nightly's race measurements weigh each package; one it has not
-    measured counts as the median measured one, or as the lane's package seconds before any measurement."""
-    from verification_execute import shard_packages
-    measured = {name.removeprefix(MODULE + "/"): seconds
-                for name, seconds in ((timings or {}).get("race_packages") or {}).items()
-                if type(seconds) in (int, float) and seconds >= 0}
-    weights = {"./" + name: seconds for name, seconds in measured.items()}
-    default = sorted(measured.values())[len(measured) // 2] if measured else lane["package_seconds"]
-    total = sum(weights.get(package, default) for package in packages)
-    count = max(1, min(len(packages), limit, -(-int(total) // lane["shard_seconds"])))
-    if count == 1:
-        return [list(packages)]
-    durations = {package: weights.get(package, default) for package in packages}
-    return [shard_packages(packages, f"{index}/{count}", durations) for index in range(1, count + 1)]
+    return {"include": hosted_schedule.order(result, values, timings)}
 
 
 def invocation(targets):

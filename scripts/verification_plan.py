@@ -63,6 +63,10 @@ def outcome_exit(code, verified=True):
     return EXIT_FAILED
 
 
+def module_path():
+    return re.search(r"^module (\S+)", (GO_MODULE / "go.mod").read_text(), re.M).group(1)
+
+
 def identity(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 

@@ -6,9 +6,8 @@ import json
 import subprocess
 import zipfile
 
-from .budget_categories import MEMORY, policy_inputs, scope
+from .budget_snapshot import MEMORY, policy_inputs, scope, SHA, key
 from .budget_evidence import MAX_ARCHIVE_BYTES
-from .budget_snapshot import SHA, key
 from .github import pages, repository
 import change_report
 

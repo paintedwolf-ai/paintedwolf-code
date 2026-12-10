@@ -8,8 +8,6 @@ credited to the source it copied: a measured file counts for a changed source
 when its path ends with that source's repository path.
 """
 
-import fnmatch
-import json
 import os
 from pathlib import Path
 import shutil
@@ -17,11 +15,10 @@ import subprocess
 import sys
 import venv
 
+from coverage_policy import is_test_code
 from toolchain import python_tools
 
 REQUIREMENTS = Path(__file__).resolve().with_name("requirements.txt")
-# The test-code rule the maintainability inventory applies.
-TEST_CODE = Path(__file__).resolve().parents[2] / "lycaon/test/contract/maintainability/test-code.json"
 STARTUP = """import os, sys
 sys.path.extend({tools!r})
 os.environ["COVERAGE_PROCESS_START"] = {rc!r}
@@ -39,16 +36,12 @@ except Exception:
 
 def sources(root, paths):
     """Changed handwritten scripts Python, without test code."""
-    rule = json.loads(TEST_CODE.read_text())
     out = []
     for path in paths:
-        parts = path.split("/")
-        name = parts[-1]
-        if (parts[0] != "scripts" or not name.endswith(".py")
-                or any(fnmatch.fnmatchcase(name, pattern) for pattern in rule["names"])
-                or set(rule["directories"]).intersection(parts[:-1]) or not (Path(root) / path).is_file()):
-            continue
-        out.append(path)
+        source = Path(path)
+        if (source.parts[0] == "scripts" and source.suffix == ".py" and not is_test_code(source)
+                and (Path(root) / source).is_file()):
+            out.append(path)
     return out
 
 

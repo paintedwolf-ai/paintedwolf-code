@@ -5,8 +5,7 @@ import subprocess
 import zipfile
 
 from .github import pages, repository
-from .budget_categories import LANES
-from .budget_snapshot import key, validate
+from .budget_snapshot import LANES, key, validate
 from . import memory_budgets
 
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024

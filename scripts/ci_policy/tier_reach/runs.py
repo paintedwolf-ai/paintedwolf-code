@@ -7,7 +7,7 @@ from pathlib import PurePosixPath
 import re
 import shlex
 
-from verification_plan import CATALOG, GO_MODULE, catalog, execution_environment, expand
+from verification_plan import CATALOG, GO_MODULE, catalog, execution_environment, expand, module_path
 
 ROOT = CATALOG.parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -311,7 +311,3 @@ def workflow_runs(workflows, module, taskfile):
                     label = f"{name} {job_name}: {step.get('name', names)}"
                     runs += go_runs(names, cli, label, *target, environment, module, taskfile)
     return runs
-
-
-def module_path():
-    return re.search(r"^module (\S+)", (GO_MODULE / "go.mod").read_text(), re.M).group(1)

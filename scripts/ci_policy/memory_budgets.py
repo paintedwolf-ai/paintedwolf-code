@@ -6,7 +6,7 @@ import re
 
 from change_report import Finding
 from ci_policy import budget_snapshot, resources
-from ci_policy.budget_categories import LANES
+from ci_policy.budget_snapshot import LANES
 from verification_plan import catalog
 
 ROOT = Path(__file__).resolve().parents[2]
