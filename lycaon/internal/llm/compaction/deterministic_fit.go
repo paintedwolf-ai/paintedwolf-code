@@ -216,12 +216,12 @@ func latestUserIntentIndex(body []ContextMessage) int {
 // contextTrimNotice omits counts because later fitting passes may remove more rows.
 func contextTrimNotice() ContextMessage {
 	return ContextMessage{
-		ID:            contextTrimNoticeID,
+		ID: contextTrimNoticeID,
 		ContextMessageProvenance: ContextMessageProvenance{
 			RequestFrame: api.RequestFrameContextTrim,
-			Origin: api.MessageOriginHost,
-			Authority: api.ContentAuthoritySystem,
-			TrustTier: api.ContentTrustTierTrusted,
+			Origin:       api.MessageOriginHost,
+			Authority:    api.ContentAuthoritySystem,
+			TrustTier:    api.ContentTrustTierTrusted,
 		},
 		Role:          string(api.MessageRoleSystem),
 		Content:       guidance.ContextTrimNotice,

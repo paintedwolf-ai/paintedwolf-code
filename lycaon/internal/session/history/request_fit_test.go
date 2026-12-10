@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -683,6 +684,37 @@ func TestFittedAgentAttemptYieldsToInputAndHonorsCallerCeiling(t *testing.T) {
 		testutil.FailErr(t, "fit qualified attempt", err)
 		if got.MaxTokens != tc.want {
 			t.Fatalf("window %d, requested %d: got %d, want %d", tc.window, tc.requested, got.MaxTokens, tc.want)
+		}
+	}
+}
+
+func TestFrameRolesSurviveFittingAndStayOffWire(t *testing.T) {
+	roles, err := enumvalues.Of[api.RequestFrameRole]()
+	testutil.FailErr(t, "enumerate frame roles", err)
+	for _, role := range roles {
+		row := api.Message{Role: api.MessageRoleSystem, RequestFrame: role}
+		ir := compaction.ContextMessageFromAPI(row)
+		if got := compaction.ContextMessageToAPI(ir); got.RequestFrame != role {
+			t.Fatalf("%s round trip returned %s", role, got.RequestFrame)
+		}
+		body, err := json.Marshal(row)
+		testutil.FailErr(t, "encode message", err)
+		var decoded api.Message
+		testutil.FailErr(t, "decode message", json.Unmarshal(body, &decoded))
+		if decoded.RequestFrame != "" {
+			t.Fatalf("%s survived wire encoding", role)
+		}
+		conversation := api.Message{ID: "conversation", Ord: 1, Role: api.MessageRoleUser}
+		for _, id := range []string{"", "frame", historyCoverageNoticeID} {
+			row.ID = id
+			projection := projectRequest([]api.Message{row, conversation}, []api.Message{conversation})
+			if (len(projection.history) == 2) != role.Properties().ProjectedHistory {
+				t.Fatalf("%s with ID %q projected into %v", role, id, projection.history)
+			}
+			kept, _ := rowsFromCut([]api.Message{row, conversation}, 2)
+			if (len(kept) == 0) != role.Properties().HistoryBoundary {
+				t.Fatalf("%s with ID %q left %d rows after cut", role, id, len(kept))
+			}
 		}
 	}
 }

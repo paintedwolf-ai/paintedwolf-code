@@ -7,6 +7,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -67,5 +69,15 @@ func TestInterleaveSkillGuidanceAnchorsInHistoryPrefix(t *testing.T) {
 	gotCompacted := testTurnContext(e).interleaveSkillGuidance(t.Context(), sess, "coordinator", inject.CoordinatorTurnFrame{}, nil, nil, []api.Message{u1, omission, a2, t2})
 	if len(gotCompacted) != 4 {
 		t.Fatalf("expected turn-open preload to omit after turn prefix compaction/omission: %+v", gotCompacted)
+	}
+}
+
+func TestSkillPlacementRespectsDeclaredFrameBoundaries(t *testing.T) {
+	roles, err := enumvalues.Of[api.RequestFrameRole]()
+	testutil.FailErr(t, "enumerate frame roles", err)
+	for _, role := range roles {
+		if isCompactedOrOmittedTurnBoundary(api.Message{RequestFrame: role}) != role.Properties().HistoryBoundary {
+			t.Fatalf("skill placement disagrees with frame role %s", role)
+		}
 	}
 }
