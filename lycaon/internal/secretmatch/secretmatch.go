@@ -3,9 +3,7 @@
 package secretmatch
 
 import (
-	"cmp"
 	"context"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -210,8 +208,7 @@ func (m *Matcher) screenRaw(ctx context.Context, s string) []Match {
 	hits := m.catalogMatches(ctx, mask.text)
 	hits = append(hits, m.harvestMatches(ctx, mask.text)...)
 	hits = mask.outside(hits)
-	_ = propagateNonDisclosable(hits, nil)
-	hits, _ = mergeContainerEvidence(hits, nil)
+	hits, _ = fuseEvidence(hits, nil)
 	return m.dropIgnored(ctx, hits)
 }
 
@@ -471,82 +468,4 @@ func SeverityRank(s string) int {
 	default:
 		return 0
 	}
-}
-
-// dedupeOverlaps keeps the preferred match for each overlapping span. Hits
-// arrive in detector map order; merging in span order makes the result
-// independent of it.
-func dedupeOverlaps(hits []Match) []Match {
-	if len(hits) <= 1 {
-		return hits
-	}
-	ordered := slices.Clone(hits)
-	slices.SortFunc(ordered, func(a, b Match) int {
-		return cmp.Or(
-			cmp.Compare(a.Start, b.Start),
-			cmp.Compare(b.End, a.End),
-			cmp.Compare(a.RuleID, b.RuleID),
-		)
-	})
-	kept := make([]Match, 0, len(ordered))
-	for _, h := range ordered {
-		merged := false
-		for i := range kept {
-			if !overlaps(kept[i], h) {
-				continue
-			}
-			if prefer(h, kept[i]) {
-				kept[i] = h
-			}
-			merged = true
-			break
-		}
-		if !merged {
-			kept = append(kept, h)
-		}
-	}
-	return kept
-}
-
-func overlaps(a, b Match) bool {
-	return a.Start < b.End && b.Start < a.End
-}
-
-func covers(a, b Match) bool {
-	return a.Start <= b.Start && b.End <= a.End
-}
-
-// prefer reports whether a should replace b as the name for a span both cover.
-// A managed capability names every span it covers, and a live capability names
-// bytes a retired version shares with it.
-func prefer(a, b Match) bool {
-	am, bm := IsManagedRule(a.RuleID), IsManagedRule(b.RuleID)
-	if am != bm {
-		if am && covers(a, b) {
-			return true
-		}
-		if bm && covers(b, a) {
-			return false
-		}
-	}
-	if am && bm && a.Retired != b.Retired {
-		if !a.Retired && covers(a, b) {
-			return true
-		}
-		if !b.Retired && covers(b, a) {
-			return false
-		}
-	}
-	if a.vendor != b.vendor {
-		return !a.vendor
-	}
-	ra, rb := SeverityRank(a.Severity), SeverityRank(b.Severity)
-	if ra != rb {
-		return ra > rb
-	}
-	la, lb := a.End-a.Start, b.End-b.Start
-	if la != lb {
-		return la > lb
-	}
-	return a.RuleID < b.RuleID
 }

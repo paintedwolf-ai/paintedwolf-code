@@ -61,10 +61,7 @@ func screenOCRRaw(ctx context.Context, m *Matcher, s string) []Match {
 	hits := catalogMatchesOCR(ctx, m, mask.text)
 	hits = append(hits, harvestMatchesOCR(ctx, m, mask.text)...)
 	hits = mask.outside(hits)
-	if err := propagateNonDisclosable(hits, ctx.Err); err != nil {
-		return nil
-	}
-	hits, err := mergeContainerEvidence(hits, ctx.Err)
+	hits, err := fuseEvidence(hits, ctx.Err)
 	if err != nil {
 		return nil
 	}
