@@ -12523,18 +12523,29 @@ export interface components {
             defects?: components["schemas"]["CompletionReportDefect"][];
         };
         /**
+         * @description Source of a web index warming operation.
+         * @enum {string}
+         */
+        IndexWarmingTrigger: "declared_url" | "search" | "search_seed" | "fetch" | "stack_warm" | "history_rewarm" | "starved_rewarm" | "bootstrap";
+        /**
          * @description Work attempted while warming the web index.
          * @enum {string}
          */
         IndexWarmingTier: "crawl" | "seed" | "crawl+seed";
+        /**
+         * @description Reason that web index warming could not complete.
+         * @enum {string}
+         */
+        IndexWarmingSkipKind: "discovery_busy" | "hourly_seed_cap" | "summarizer_unavailable" | "interactive_search_active" | "seed_failure";
         IndexWarmingMeta: {
-            trigger: string;
+            trigger: components["schemas"]["IndexWarmingTrigger"];
             tier?: components["schemas"]["IndexWarmingTier"];
             topic?: string;
             hosts?: string[];
             pages?: number;
             /** Format: int64 */
             duration_ms?: number;
+            skip_kind?: components["schemas"]["IndexWarmingSkipKind"];
             skip_reason?: string;
         };
         /**
@@ -17242,8 +17253,8 @@ export interface components {
         };
         WebResearchWarmActivity: {
             at: string;
-            trigger: string;
-            tier?: string;
+            trigger: components["schemas"]["IndexWarmingTrigger"];
+            tier?: components["schemas"]["IndexWarmingTier"];
             topic?: string;
             hosts?: string[];
             pages?: number;
@@ -34215,7 +34226,9 @@ export type CompletionReportSetAside = components["schemas"]["CompletionReportSe
 export type CompletionReportDefectCode = components["schemas"]["CompletionReportDefectCode"];
 export type CompletionReportDefect = components["schemas"]["CompletionReportDefect"];
 export type CompletionReportMeta = components["schemas"]["CompletionReportMeta"];
+export type IndexWarmingTrigger = components["schemas"]["IndexWarmingTrigger"];
 export type IndexWarmingTier = components["schemas"]["IndexWarmingTier"];
+export type IndexWarmingSkipKind = components["schemas"]["IndexWarmingSkipKind"];
 export type IndexWarmingMeta = components["schemas"]["IndexWarmingMeta"];
 export type InvocationStatus = components["schemas"]["InvocationStatus"];
 export type InvocationEvidence = components["schemas"]["InvocationEvidence"];
