@@ -11,30 +11,6 @@
     "history": "packaging/distribution-legacy-releases.json",
     "legacy_platforms": "packaging/distribution-legacy-platforms.json"
   },
-  "platforms": "packaging/release-platforms.json",
-    "update_keys": "packaging/update-keys.json",
-    "signing": "packaging/linux/signing/keys.json",
-    "cache": "packaging/linux/nix-cache-trust.json",
-    "linux_support": "packaging/linux/support-matrix.json",
-    "history": "packaging/distribution-legacy-releases.json",
-    "legacy_platforms": "packaging/distribution-legacy-platforms.json"
-  },
-  "channels": {
-    "stable": {
-      "prerelease": false,
-      "also_publishes": ["preview"],
-      "cask": "painted-wolf-code.rb",
-      "download_page": "/download/",
-      "repository_suffix": ""
-    },
-    "preview": {
-      "prerelease": true,
-      "also_publishes": [],
-      "cask": "painted-wolf-code@preview.rb",
-      "download_page": "/download/preview/",
-      "repository_suffix": "-preview"
-    }
-  },
   "platforms": [
     {
       "updater_key": "darwin-aarch64",
