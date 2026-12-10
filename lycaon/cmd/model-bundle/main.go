@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/internal/modelstore"
 )
 
@@ -29,12 +30,16 @@ func run(ctx context.Context, args []string, output, diagnostics io.Writer) erro
 	directory := flags.String("bundle", "", "packaged model directory")
 	keys := flags.String("authority", "", "trusted release-key registry")
 	model := flags.String("model", "", "required model identity")
+	known := flags.Bool("require-known-model", false, "require an installed generation model catalog entry")
 	device := flags.String("device", "", "required backend identity")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 || *directory == "" || *keys == "" || *model == "" || *device == "" {
 		return errors.New("bundle, authority, model and device are required")
+	}
+	if *known && !nativegen.KnownModel(*model) {
+		return fmt.Errorf("model %q is absent from the generation catalog", *model)
 	}
 	file, err := os.Open(*keys)
 	if err != nil {
