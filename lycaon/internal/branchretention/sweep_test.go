@@ -1,19 +1,18 @@
 package branchretention
 
 import (
-	"github.com/lycaon/lycaon/internal/workcount/workcounttest"
-	"testing/synctest"
-
 	"context"
-	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount/workcounttest"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 

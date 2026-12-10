@@ -4,8 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testutil"
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Only an operation whose success response is an event stream streams.

@@ -1,15 +1,13 @@
 package historyretention
 
 import (
-	"github.com/lycaon/lycaon/internal/workcount/workcounttest"
-	"testing/synctest"
-
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
@@ -20,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/upgradefixture"
+	"github.com/lycaon/lycaon/internal/workcount/workcounttest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 

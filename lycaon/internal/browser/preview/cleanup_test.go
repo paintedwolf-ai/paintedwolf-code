@@ -1,18 +1,18 @@
 package preview
 
 import (
-	"github.com/lycaon/lycaon/internal/workcount/workcounttest"
-	"testing/synctest"
-	"time"
-
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/cdp"
+
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount/workcounttest"
 )
 
 type cleanupProtocol struct {
