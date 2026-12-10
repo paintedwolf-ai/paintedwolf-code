@@ -216,3 +216,31 @@ func assertContainerMismatchGuidance(t *testing.T, registry *tools.DefaultRegist
 		t.Fatalf("expected %s on container mismatch", toolrejection.HTTPRequestLoopbackOtherSessionCode)
 	}
 }
+
+// The other-session warning follows the holder kind, whether the fact states
+// it for its single holder or one of several holders carries it.
+func TestReportLoopbackListenerWarnsForEveryOtherSessionHolder(t *testing.T) {
+	for _, kind := range api.AllLoopbackHolderKindValues() {
+		for _, onFact := range []bool{true, false} {
+			fact := &api.LoopbackListenerFact{
+				ConnectedAddress: "127.0.0.1:8000",
+				Holders: []api.LoopbackListenerHolder{
+					{Kind: api.LoopbackHolderKindExternalProcess, Address: "127.0.0.1:8000"},
+					{Kind: kind, Address: "[::1]:8000"},
+				},
+			}
+			if onFact {
+				fact.Kind, fact.Holders = kind, fact.Holders[1:]
+			}
+			outcome := &tools.ToolInvocationOut{}
+			ReportLoopbackListener(tools.ToolContext{Effects: tools.InvocationEffects{Out: outcome}}, fact)
+			if outcome.Listener != fact {
+				t.Errorf("kind %q on fact %v: listener not attached", kind, onFact)
+			}
+			want := kind == api.LoopbackHolderKindOtherSession
+			if got := outcome.Facts.HasCode(toolrejection.HTTPRequestLoopbackOtherSessionCode); got != want {
+				t.Errorf("kind %q on fact %v: warned %v, want %v", kind, onFact, got, want)
+			}
+		}
+	}
+}

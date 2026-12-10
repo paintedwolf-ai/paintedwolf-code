@@ -14,8 +14,3 @@ const (
 	// CommandExecutionActive is a program that is still running.
 	CommandExecutionActive CommandExecution = "active"
 )
-
-// AllCommandExecutions returns every command_execution value.
-func AllCommandExecutions() []CommandExecution {
-	return []CommandExecution{CommandExecutionNotStarted, CommandExecutionObserved, CommandExecutionActive}
-}

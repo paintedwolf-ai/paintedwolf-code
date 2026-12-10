@@ -62,11 +62,6 @@ const (
 	OperationFailed    OperationStatus = "failed"
 )
 
-// AllOperationStatuses returns every OperationStatus.
-func AllOperationStatuses() []OperationStatus {
-	return []OperationStatus{OperationCompleted, OperationNoOp, OperationConflicts, OperationFailed}
-}
-
 // Succeeded reports an operation that ended as intended, with or without a
 // change. Any other value, including one outside the vocabulary, did not.
 func (s OperationStatus) Succeeded() bool {
