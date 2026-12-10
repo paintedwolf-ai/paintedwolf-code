@@ -16,7 +16,7 @@ from unittest.mock import patch
 import verification_lifecycle.custody as custody
 import verification_lifecycle.terminal as lifetime
 if os.name != "nt":
-    from verification_lifecycle import run_lease
+    from artifact_paths import run_root
 from verification_health import owner_identity
 from verification_resources import Reservation, entries as reservations
 from verification_execute import Executor
@@ -175,7 +175,7 @@ class TerminalProcessTests(TerminalFixture):
         self.assertEqual(code, 0, log.read_text())
         temp, go_temp = json.loads(log.read_text())
         self.assertEqual(go_temp, temp)
-        self.assertEqual(Path(temp).parent.parent.resolve(), run_lease.RUN_ROOT.resolve())
+        self.assertEqual(Path(temp).parent.parent.resolve(), run_root(os.environ).resolve())
         self.assertFalse(Path(temp).parent.exists())
 
     def test_exception_cleanup_cannot_manufacture_stage_terminal_authority(self):

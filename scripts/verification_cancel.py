@@ -126,13 +126,14 @@ def await_release(queue, ticket, seconds):
     return released(queue, ticket)
 
 
-def reclaim(queue, ticket):
+def reclaim(queue, entry):
     """Stop every process holding the request's lease so a withdrawal always releases admission.
 
     Only the run's own descendants inherit its lease descriptor, and status readers open leases
     only under the queue lock, so every holder listed under that lock belongs to the run, including
     processes that left its process group and survived its supervisor.
     """
+    ticket = entry["ticket"]
     path = queue.root / (ticket + ".lease")
     stopped = {}
     killed = set()
@@ -156,7 +157,7 @@ def reclaim(queue, ticket):
             break
     else:
         # A killed holder may still wait on a mount of its own run.
-        run_lease.collect_runs(frozenset(killed))
+        run_lease.collect_runs(frozenset(killed), Path(entry["run_root"]) if entry.get("run_root") else None)
         await_release(queue, ticket, RECLAIM_SECONDS)
     return [stopped[pid] for pid in sorted(stopped)]
 
@@ -183,7 +184,7 @@ def cancel(queue, arguments):
     # A present owner gets the ordinary path first so it can write its own cancelled receipt.
     value["released"] = await_release(queue, entry["ticket"], RELEASE_SECONDS if owner == "present" else 0)
     if not value["released"]:
-        value["reclaimed"] = reclaim(queue, entry["ticket"])
+        value["reclaimed"] = reclaim(queue, entry)
         value["released"] = released(queue, entry["ticket"])
     print(json.dumps(value, indent=2, sort_keys=True))
     return 0 if value["released"] else 2

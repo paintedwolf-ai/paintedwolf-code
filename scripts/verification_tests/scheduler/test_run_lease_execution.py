@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from artifact_paths import run_root
 from verification_lifecycle import run_lease
 
 
@@ -50,6 +51,8 @@ class OperationTempExecution(unittest.TestCase):
                          (str(run), str(run), "/host"))
         nested = run_lease.temp_environment(environment, Path("/runs/run.lease.y/tmp"))
         self.assertEqual(nested["PW_HOST_TMPDIR"], "/host")
+        for env in ({"TMPDIR": "/host"}, environment, nested):
+            self.assertEqual(run_root(env).parent, Path("/host").resolve())
 
 
 class TestRunPruneExecution(unittest.TestCase):
