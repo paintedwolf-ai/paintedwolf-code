@@ -220,7 +220,7 @@ class BrowserGenerationObserverTests(unittest.TestCase):
             def submit(self):
                 return None
 
-            def wait(self, timeout=90):
+            def wait(self, timeout=90, *, include_result=False):
                 return page_result
 
         observed_kwargs: list[dict] = []
@@ -297,7 +297,7 @@ class BrowserGenerationObserverTests(unittest.TestCase):
             def submit(self):
                 return None
 
-            def wait(self, timeout=90):
+            def wait(self, timeout=90, *, include_result=False):
                 return [{"tool": "page_open", "content": json.dumps({"id": "page_gui_1", "live_pages": ["page_gui_1"]})}]
 
         observed_kwargs: list[dict] = []
@@ -452,7 +452,7 @@ class BrowserGenerationObserverTests(unittest.TestCase):
             def submit(self):
                 return None
 
-            def wait(self, timeout=90):
+            def wait(self, timeout=90, *, include_result=False):
                 return [{"tool": "page_open", "content": json.dumps({"id": "pg2", "live_pages": ["pg2"]})}]
 
         obs_calls: list[dict] = []

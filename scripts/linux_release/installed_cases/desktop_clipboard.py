@@ -29,6 +29,14 @@ _ONBOARDING_ADVANCE_LABELS = ("Continue", "Get started")
 _ATSPI_INTERFACE_UNAVAILABLE = (NotImplementedError, AttributeError)
 
 
+class ComposerOutsideWindow(CaseUnavailable):
+    pass
+
+
+class ComposerNotFound(CaseUnavailable):
+    pass
+
+
 def _is_stale_atspi_error(error: Exception) -> bool:
     if getattr(error, "domain", None) in {"atspi_error", "g-dbus-error-quark"}:
         return True
@@ -201,7 +209,7 @@ def _verify_point_in_x11_window(
         raise CaseUnavailable("installed-app-x11-window-geometry-invalid")
     cx, cy = point
     if not (win_x <= cx < win_x + win_w and win_y <= cy < win_y + win_h):
-        raise CaseUnavailable("installed-app-composer-geometry-outside-window")
+        raise ComposerOutsideWindow("installed-app-composer-geometry-outside-window")
 
 
 def _require_active_x11_window(
@@ -450,10 +458,8 @@ def _refresh_composer_in_window(
             return False
         try:
             _verify_point_in_x11_window(env, xdotool_bin, target_wid, point)
-        except CaseUnavailable as err:
-            if str(err) == "installed-app-composer-geometry-outside-window":
-                return False
-            raise
+        except ComposerOutsideWindow:
+            return False
         verified_nodes.add(id(node))
         return True
 
@@ -748,7 +754,7 @@ def _find_installed_composer(
                 continue
             raise CaseUnavailable("installed-app-composer-inventory-unavailable") from None
         time.sleep(0.15)
-    raise CaseUnavailable("installed-app-composer-control-not-found")
+    raise ComposerNotFound("installed-app-composer-control-not-found")
 
 
 def _read_atspi_text(node) -> str:
@@ -837,9 +843,7 @@ def execute_text_and_image_clipboard(binding: dict, root: Path) -> dict:
                 composer_win: list = []
                 try:
                     identity, composer = _find_installed_composer(ui, timeout=4.0, allow_settings_nav=False, window_out=composer_win)
-                except CaseUnavailable as first_err:
-                    if str(first_err) != "installed-app-composer-control-not-found":
-                        raise
+                except ComposerNotFound:
                     project_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="pw-clipboard-project-"))).resolve()
                     provider = stack.enter_context(ProviderFixture.gui([{"name": "command", "arguments": {"command": "true"}}]))
                     turn = stack.enter_context(GuiToolTurn(app, provider, project_dir))
