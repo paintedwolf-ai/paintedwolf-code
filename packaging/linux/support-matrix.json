@@ -137,6 +137,12 @@
       "distribution_inventory": false
     }
   ],
+  "tiers": {
+    "installed-functional": {"emulation_allowed": true, "manual_checklist": false},
+    "native-desktop": {"emulation_allowed": false, "manual_checklist": true},
+    "native-security": {"emulation_allowed": false, "manual_checklist": true},
+    "native-performance": {"emulation_allowed": false, "manual_checklist": true}
+  },
   "capabilities": [
     {
       "id": "conversation",

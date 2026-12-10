@@ -18,7 +18,8 @@ from . import pacman_r2, repository_r2, pacman_validation, repository_validation
 from . import native_repositories
 from .r2_objects import current, public_bytes, put
 from .release_repositories import STORAGE_PREFIX, withdrawal_key, publication_configuration, retain_generation
-from release_distribution_contract.platforms import ORIGIN
+from release_distribution_contract.platforms import LEGACY_PLATFORMS, ORIGIN, load_platforms, supported_platforms
+from .support_matrix import package_families
 from .repository_objects import encoded
 from .signing import CATALOG
 
@@ -26,8 +27,11 @@ MAX_GENERATIONS = 4096
 MAX_MANIFEST_BYTES = 256 << 20
 
 # Retired architectures remain withdrawable after their catalog rows stop publishing.
+RETAINED_MACHINES = sorted({row["artifact_arch"] for catalog in (load_platforms(LEGACY_PLATFORMS), supported_platforms())
+                            for row in catalog.values() if row["goos"] == "linux"})
 CHANNELS = [(family, channel, architecture) for channel in release_channels()
-            for family, architecture in [("deb", None), ("rpm", None), ("pacman", "x86_64"), ("pacman", "aarch64")]]
+            for family, rule in package_families().items()
+            for architecture in (RETAINED_MACHINES if rule["repository_setup"] == "pacman-config" else [None])]
 
 
 def state_key(family: str, channel: str, architecture: str | None, *, storage_prefix=STORAGE_PREFIX) -> str:
@@ -56,7 +60,7 @@ def retained_generations(read, directory, *, enumerate_prefixes=None, storage_pr
         size += len(raw)
         if size > MAX_MANIFEST_BYTES or hashlib.sha256(raw).hexdigest() != selected:
             raise ValueError("retained generation inventory exceeds its byte bound or differs from its identity")
-        if (type(receipt.get("format_version")) is not int or receipt.get("format_version") != 1 or receipt.get("family") not in {"deb", "rpm", "pacman"}
+        if (type(receipt.get("format_version")) is not int or receipt.get("format_version") != 1 or receipt.get("family") not in package_families()
                 or receipt.get("channel") not in release_channels() or type(receipt.get("rehearsal")) is not bool
                 or not isinstance(receipt.get("version"), str) or not isinstance(receipt.get("packages"), list)):
             raise ValueError("retained generation has an unsupported publication shape")

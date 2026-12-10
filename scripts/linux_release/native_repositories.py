@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 
+from .support_matrix import setup_packages
 from .support_matrix import architectures as supported_architectures
 from .signing import CATALOG, digest, sign, verify
 from .openpgp import selection
@@ -144,7 +145,7 @@ def assemble(family: str, manifest: dict, inputs: Path, destination: Path, chann
     """An empty package selection is a withdrawal generation for the named architectures."""
     if private is None:
         raise ValueError("batch repository signing requires an owner-only private key file")
-    if family not in {"deb", "rpm"} or channel not in release_channels():
+    if family not in setup_packages() or channel not in release_channels():
         raise ValueError("select a supported repository family and release channel")
     if (manifest.get("format_version") != 1 or not re.fullmatch(r"[0-9a-f]{40}", manifest.get("source_commit", ""))
             or not SAFE_NAME.fullmatch(manifest.get("version", ""))):

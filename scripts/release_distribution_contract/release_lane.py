@@ -52,7 +52,7 @@ class ReleaseDocument:
         require(subprocess.check_output(["git", "-C", str(self.root), "rev-parse", "HEAD"], text=True).strip()
                 == self.source, "distribution requires the selected release checkout")
         for name in ("VERSION", "flake.lock", "packaging/release-platforms.json", "packaging/update-keys.json",
-                     "packaging/linux/signing/keys.json", "packaging/linux/nix-cache-trust.json",
+                     "packaging/linux/signing/keys.json", "packaging/linux/nix-cache-trust.json", "packaging/linux/support-matrix.json",
                      "packaging/distribution-legacy-releases.json", "packaging/distribution-legacy-platforms.json"):
             committed = subprocess.check_output(["git", "-C", str(self.root), "show", self.source + ":" + name])
             require(snapshot(self.root / name)[0]["sha256"] == hashlib.sha256(committed).hexdigest(),

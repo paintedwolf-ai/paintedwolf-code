@@ -11,7 +11,6 @@ import sys
 
 CATALOG = Path(__file__).resolve().parents[2] / "packaging/linux/support-matrix.json"
 IDENTIFIER = re.compile(r"[a-z][a-z0-9-]*\Z")
-TIERS = {"installed-functional", "native-desktop", "native-security", "native-performance"}
 
 
 @cache
@@ -163,6 +162,11 @@ def expand(catalog: dict) -> list[dict]:
     installations = indexed(catalog.get("installations"), "installations")
     capabilities = indexed(catalog.get("capabilities"), "capabilities")
     environments = indexed(catalog.get("environments"), "environments")
+    tiers = catalog.get("tiers")
+    if not isinstance(tiers, dict) or not tiers or any(not isinstance(rule, dict)
+            or rule.keys() != {"emulation_allowed", "manual_checklist"}
+            or any(type(value) is not bool for value in rule.values()) for rule in tiers.values()):
+        raise ValueError("qualification tiers must declare emulation and manual evidence requirements")
     desktops = catalog.get("desktops")
     if not isinstance(desktops, dict) or not desktops:
         raise ValueError("qualification requires declared desktop observations")
@@ -194,7 +198,7 @@ def expand(catalog: dict) -> list[dict]:
     for capability in capabilities.values():
         text_fields(capability, ("outcome",))
         issues(capability)
-        if capability.get("tier") not in TIERS:
+        if capability.get("tier") not in tiers:
             raise ValueError(f"{capability['id']} has an unknown evidence tier")
         cases = capability.get("cases")
         if (not isinstance(cases, list) or not cases
@@ -223,7 +227,7 @@ def expand(catalog: dict) -> list[dict]:
                         "environment": environment["id"], "installation": mode,
                         "architecture": arch, "capability": capability["id"],
                         "tier": capability["tier"], "cases": capability["cases"],
-                        "emulation_allowed": capability["tier"] == "installed-functional",
+                        "emulation_allowed": tiers[capability["tier"]]["emulation_allowed"],
                         "issues": sorted(set(issues(environment) + issues(installation)
                                              + issues(capability))),
                     })
