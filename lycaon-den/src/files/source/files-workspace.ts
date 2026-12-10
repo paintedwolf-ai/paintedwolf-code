@@ -1,4 +1,3 @@
-import { isWorkerFileBuffer } from "./file-open-target.ts";
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type {
@@ -18,7 +17,7 @@ import {
   workspaceLookupRetryable,
   workspaceRetryMessage,
 } from "./files-workspace-fault.ts";
-import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { dropFilesBuffersForRoot } from "../documents/project-files-buffer-lifecycle.ts";
 import { adoptFilesWorkspaceRoots } from "./adopt-files-workspace-roots.ts";
 import { type FileBuffer } from "../documents/files-buffer-state.ts";

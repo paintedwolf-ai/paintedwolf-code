@@ -1,6 +1,6 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import type { Accessor } from "solid-js";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import { offerViewFacet, type ViewFacet } from "../../shell/view-report.ts";
 
 type TreeEntry = { rootId: string; path: string; kind: string; workspaceKey?: string } | null | undefined;

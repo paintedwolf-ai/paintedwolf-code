@@ -1,4 +1,3 @@
-import { isWorkerFileBuffer } from "./file-open-target.ts";
 import { outsideFileId } from "./outside-namespace.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "./files-checkout-scope.ts";
 import { documentResidency, documentResourceKey, documentOpeningReservation, documentAdmissionBytes, type DocumentReservation, type ResidencyPriority } from "../documents/document-residency.ts";
@@ -8,7 +7,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import type { EditorDocument, OpenEditorDocumentRequest, ProjectSourceReadResponse, SourceEncoding } from "../../api/types.ts";
 import { isBackendUnreachableError } from "../../platform/connection/request-connectivity.ts";
 import { releaseUnclaimedEditorDocument, retainedOpening, type RetainedOpening } from "../documents/editor-document.ts";
-import { isLockedImageMime } from "../documents/project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isLockedImageMime } from "../documents/project-files-buffer-kind.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 
 export function explicitSourceEncoding(
@@ -34,7 +33,7 @@ export async function readFileBufferSource(
   if (jobId && !workspaceKey) {
     throw workerWorkspaceUnavailableError();
   }
-  const isWorker = Boolean(workspaceKey);
+  const isWorker = isWorkerFileBuffer(buffer);
   const worktreeId = isWorker ? undefined : bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
   const read = (encoding?: "utf-16le" | "utf-16be") =>
     client.getProjectSource(projectId, path, {

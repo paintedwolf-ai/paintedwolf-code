@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import type { OpenSourceRequest } from "../../platform/navigation/open-source.ts";
 import { markFilesBufferLoading } from "../documents/project-files-buffer-io.ts";
 import { openFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";

@@ -1,10 +1,10 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import type { EditorView } from "@codemirror/view";
 import type { CommandInvokeContext } from "../../api/types.ts";
 import type { ShellEditorFacts } from "../../contributions/shell-facts.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { editorSymbolTarget } from "../editor/editor-symbol-target.ts";
 import { findingOverlappingRange } from "../editor/files-editor-findings.ts";
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 
 /** Command coordinates follow the visible editor selection. */
 export function filesCommandContext(buffer: Pick<FileBuffer, "key" | "kind" | "rootId" | "path" | "documentRevision" | "writable" | "language"> & Partial<Pick<FileBuffer, "workspaceKey" | "jobId">>, view: EditorView): {

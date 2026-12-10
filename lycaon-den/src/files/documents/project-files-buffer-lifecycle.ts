@@ -1,8 +1,7 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import { snapshot } from "solid-js";
 import { chatContentDocumentKey, type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { defaultEol } from "../../components/source/editor/eol.ts";
-import { isComposedBufferKind, type FileBufferKind } from "./project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isComposedBufferKind, type FileBufferKind } from "./project-files-buffer-kind.ts";
 import {
   closeTargetKeys,
   orderWithPinnedGroup,

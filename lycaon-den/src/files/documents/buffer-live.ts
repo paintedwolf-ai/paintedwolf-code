@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { isFormatConfigPath } from "../../components/source/editor/format-settings.ts";
 import { refreshFileDocumentMetadata } from "./files-document-metadata.ts";
 /** Apply source changes to open buffers. */

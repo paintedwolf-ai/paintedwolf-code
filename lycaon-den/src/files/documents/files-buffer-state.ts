@@ -1,3 +1,4 @@
+import { workerFileScope } from "./project-files-buffer-kind.ts";
 import { type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import { $PROXY, createSignal, createStore, getObserver, runWithOwner, type StoreSetter } from "solid-js";
@@ -360,14 +361,12 @@ export function filesBufferBase(buffer: Pick<FileBuffer, "content" | "documentId
 export function bufferKeyAtAddress(
   state: ProjectFilesState, rootId: string, path: string, jobId?: string, branchId?: string, workspaceKey?: string,
 ): FileBufferKey | null {
-  const wantedWs = workspaceKey?.trim() ?? "";
-  const wantedJob = wantedWs ? "" : (jobId?.trim() ?? "");
-  const wantedBranch = wantedWs || wantedJob ? undefined : (branchId ?? state.rootBranches[rootId]);
+  const wantedScope = workerFileScope({ workspaceKey, jobId });
+  const wantedBranch = wantedScope ? undefined : (branchId ?? state.rootBranches[rootId]);
   const matches = (candidate: FileBufferKey) => {
     const buffer = state.byKey[candidate];
     if (!buffer || buffer.rootId !== rootId || buffer.path !== path) return false;
-    if (wantedWs) return (buffer.workspaceKey ?? "") === wantedWs;
-    if (buffer.workspaceKey || (buffer.jobId ?? "") !== wantedJob) return false;
+    if (workerFileScope(buffer) !== wantedScope) return false;
     if (wantedBranch !== undefined && buffer.branchId !== undefined && buffer.branchId !== wantedBranch) return false;
     return true;
   };

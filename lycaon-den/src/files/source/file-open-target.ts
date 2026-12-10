@@ -16,7 +16,7 @@ import { openFilesSurface } from "../../platform/navigation/open-files-surface.t
 import { openSourceLocation, type OpenSourceLocationResult } from "../../platform/navigation/open-source.ts";
 import { absolutePathForBuffer } from "../components/project-files-model.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
-import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { fileVersionFromComparison, type FileVersionView } from "../history/file-version.ts";
 import { resolveCheckoutRootPath, worktreeIdFromBranchId } from "./files-checkout-scope.ts";
 import { outsideHostPath } from "./outside-namespace.ts";
@@ -41,14 +41,6 @@ type VerifiedLiveFileOpenTarget = {
   endLine?: number;
   selectCheckout?: boolean;
 };
-
-/** True for a file from a worker's own workspace. Composed panes, such as a trust review's diffs, are not files. */
-export function isWorkerFileBuffer(
-  buffer: { kind?: FileBuffer["kind"]; workspaceKey?: string | null; jobId?: string | null } | null | undefined,
-): boolean {
-  if (!buffer || (buffer.kind && isComposedBufferKind(buffer.kind))) return false;
-  return Boolean(buffer.workspaceKey?.trim() || buffer.jobId?.trim());
-}
 
 type HistoricalRevisionBinding =
   | {
