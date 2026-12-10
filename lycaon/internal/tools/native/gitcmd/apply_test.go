@@ -422,3 +422,30 @@ func TestApplyRefusesSymbolicLinkPatches(t *testing.T) {
 		t.Fatalf("symlink patch = %+v %v", r.result, r.err)
 	}
 }
+
+// A patch stream past its byte limit refuses with the limit code.
+func TestReadBoundedRefusesAStreamPastItsLimit(t *testing.T) {
+	const maximum = 8
+	for size, want := range map[int]policycode.Code{maximum: {}, maximum + 1: policycode.CommandLimitExceeded} {
+		data, err := readBounded(strings.NewReader(strings.Repeat("x", size)), maximum)
+		reject := toolrejection.AsToolReject(err)
+		got := policycode.Code{}
+		if reject != nil {
+			got = reject.Code
+		}
+		if got != want || (want.IsZero() && len(data) != size) {
+			t.Fatalf("size %d: code %v, %d bytes; want %v", size, got, len(data), want)
+		}
+	}
+}
+
+// A canceled Git command settles as interrupted with no stop code, whatever
+// refusal wraps the cancellation.
+func TestSettleProjectsCancellationAsInterrupted(t *testing.T) {
+	for _, err := range []error{context.Canceled, context.DeadlineExceeded} {
+		result, _ := settle(0, err, "git status")
+		if result.Status != 130 || result.Terminal != toolcontract.ProducerInterrupted || !result.StopCode.IsZero() {
+			t.Fatalf("%v: result = %+v", err, result)
+		}
+	}
+}
