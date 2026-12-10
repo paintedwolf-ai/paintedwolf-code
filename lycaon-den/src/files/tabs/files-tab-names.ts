@@ -1,3 +1,4 @@
+import { fileTabKind } from "./files-tab-kind.ts";
 import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { bufferCheckoutQualifier } from "../source/files-checkout-scope.ts";
@@ -5,7 +6,7 @@ import { outsideHostPath } from "../source/outside-namespace.ts";
 import { workerWorkspaceLabel } from "../source/worker-workspaces.ts";
 
 type FileIdentity = Pick<FileBuffer, "key" | "name" | "path" | "rootId" | "rootLabel" | "jobId"> &
-  Partial<Pick<FileBuffer, "branchId" | "worktreeId" | "checkoutLabel" | "checkoutUnavailable" | "workspaceKey" | "workerLabel">>;
+  Partial<Pick<FileBuffer, "kind" | "branchId" | "worktreeId" | "checkoutLabel" | "checkoutUnavailable" | "workspaceKey" | "workerLabel">>;
 export type FileTabName = { name: string; qualifier: string; label: string; path: string };
 
 /**
@@ -40,14 +41,13 @@ export function filesTabNames(buffers: readonly FileIdentity[], isOutside: (root
           const checkoutLabel = distinctCheckouts ? bufferCheckoutQualifier(buffer) : "";
           const workerTag = buffer.workspaceKey
             ? workerWorkspaceLabel(undefined, buffer.workerLabel)
-            : buffer.jobId?.startsWith("trust:")
-              ? "Trust"
-              : `Worker ${buffer.jobId}`;
+            : `Worker ${buffer.jobId}`;
+          const tabKind = buffer.kind && fileTabKind({ kind: buffer.kind });
           qualifier += sameRoot.length > 1
-            ? ` · ${isWorker ? workerTag : checkoutLabel || "Working file"}`
+            ? ` · ${isWorker ? workerTag : tabKind?.label || checkoutLabel || "Working file"}`
             : ` · ${buffer.rootId}`;
         }
-      } else if (buffer.workspaceKey) {
+      } else if (buffer.workspaceKey && isWorkerFileBuffer(buffer)) {
         qualifier = workerWorkspaceLabel(undefined, buffer.workerLabel);
       } else if (buffer.checkoutUnavailable) {
         qualifier = bufferCheckoutQualifier(buffer);
