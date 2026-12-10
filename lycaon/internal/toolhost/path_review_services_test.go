@@ -59,7 +59,7 @@ func TestRedirectReviewsCarrySubjectScopeAndSingleUseAccess(t *testing.T) {
 	testutil.FailErr(t, "make redirect subject", err)
 	written, err := executor.Boundary.ReviewRedirectRoot(t.Context(), tc, "redirect", ">", subject)
 	testutil.FailErr(t, "review write", err)
-	scope := confine.ControlPlaneAccessScope{Roots: []string{root}, SessionScratch: tc.Host.SessionScratchDir, SessionOutput: tc.Host.SessionOutputDir}
+	scope := confine.ControlPlaneAccessScope{Roots: tools.ConfineRootsForAction(tc), SessionScratch: tc.Host.SessionScratchDir, SessionOutput: tc.Host.SessionOutputDir}
 	wantWrite := command.SandboxWriteRootAsk{
 		SessionID: "session", ParentSessionID: "parent", ProjectID: "project", ToolCallID: "call", ProjectDir: root,
 		ToolName: "command", Command: "> " + target, ProposedWriteRoot: target, ReviewExecutionID: "redirect", Subject: &subject,

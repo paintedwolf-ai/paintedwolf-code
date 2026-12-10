@@ -15,7 +15,7 @@ func TestWalkSimpleCommandsInParsedPlans(t *testing.T) {
 		{"case arms", "case $(pwd) in $(basename)) printf;; *) echo;; esac", "pwd basename printf echo"},
 		{"function, trap and timed pipeline", "f() { pwd; }; trap 'echo done' EXIT; time cat | sort", "pwd echo cat sort"},
 		{"redirects and here document", "cat > $(pwd) <<END\n$(date)\nEND\n", "pwd date cat"},
-		{"scalar and array assignments", "a[$(id)]=$(pwd); b=($(date) $(wc)); export x=$(ls)", "id pwd = date wc = ls"},
+		{"scalar and array assignments", "a[$(id)]=$(pwd); b=($(date) $(wc)); export x=$(ls) y", "id pwd = date wc = ls"},
 		{"parameter and brace expansion", "echo \"${x:-$(pwd)}\" {$(date),$(wc)}", "pwd date wc echo"},
 		{"test expression", "[[ ( -n $(pwd) && $(date) == $(wc) ) ]]", "pwd date wc"},
 		{"arithmetic operands", "(( -$(pwd) + $(date) )); echo $(( $(wc) + 1 ))", "pwd date wc echo"},
