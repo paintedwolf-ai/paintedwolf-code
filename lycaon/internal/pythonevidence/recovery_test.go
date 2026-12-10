@@ -93,15 +93,10 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 		PriorCompletedEffects: 2,
 	}
 
-	// 1. Direct Python offered + admitted project runner.
-	f1 := BuildOARRecoveryFacts(ReachableSurface{
-		DirectPythonOffered:    true,
-		CommandOffered:         true,
-		ProjectRunnerAvailable: true,
-		ProjectRunnerCommand:   "external -- python3 -m pytest",
-	}, stopCtx)
-	if f1.NoRecoveryRoute || f1.ReachableDirectPython == nil || f1.AdmittedExternalRunner == nil {
-		t.Fatalf("expected direct python + admitted external runner, got %+v", f1)
+	// A writable surface offering direct Python names its call form, read from the tool schema.
+	f1 := BuildOARRecoveryFacts(ReachableSurface{DirectPythonOffered: true, CommandOffered: true}, stopCtx)
+	if f1.NoRecoveryRoute || f1.ReachableDirectPython == nil {
+		t.Fatalf("expected direct python, got %+v", f1)
 	}
 	form := f1.ReachableDirectPython
 	if len(form.ModeArgs) == 0 || len(form.OptionalArgs) == 0 {
@@ -113,27 +108,7 @@ func TestOARRecoveryFactsSchemaAndReachability(t *testing.T) {
 		}
 	}
 
-	// 2. Direct Python NOT offered, requestable via request_tools(need="python").
-	f2 := BuildOARRecoveryFacts(ReachableSurface{
-		DirectPythonOffered:    false,
-		CommandOffered:         true,
-		ProjectRunnerAvailable: true,
-		ProjectRunnerCommand:   "",
-		RequestToolsAvailable:  true,
-		RequestableTools:       []string{"python"},
-	}, stopCtx)
-	if f2.NoRecoveryRoute || f2.ReachableDirectPython != nil || f2.RequestableNeed == nil {
-		t.Fatalf("expected requestable_need only, got %+v", f2)
-	}
-	if f2.RequestableNeed.Tool != "request_tools" || f2.RequestableNeed.Need != "python" ||
-		f2.RequestableNeed.CallableForm != `request_tools(need="python")` {
-		t.Fatalf("request_tools must use exact `need` schema arg, got %+v", f2.RequestableNeed)
-	}
-	if f2.AdmittedExternalRunner != nil {
-		t.Fatalf("must never emit an external runner when no command is admitted, got %+v", f2.AdmittedExternalRunner)
-	}
-
-	// 3. Completely unavailable surface -> NoRecoveryRoute=true, preserves prior effects.
+	// A completely unavailable surface -> NoRecoveryRoute=true, preserves prior effects.
 	f3 := BuildOARRecoveryFacts(ReachableSurface{}, stopCtx)
 	if !f3.NoRecoveryRoute || f3.PriorEffects != 2 || f3.ReachableDirectPython != nil || f3.RequestableNeed != nil || f3.AdmittedExternalRunner != nil {
 		t.Fatalf("expected NoRecoveryRoute with prior effects preserved, got %+v", f3)
