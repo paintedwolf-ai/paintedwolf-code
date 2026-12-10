@@ -3,8 +3,9 @@ package testutil
 import (
 	"context"
 	"os/exec"
-	"strconv"
 	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 // ReferenceFamily is the package identity in the utility's version header.
@@ -19,7 +20,7 @@ const (
 
 // GNUReference resolves the installed GNU program, including distributions
 // that prefix GNU tools to coexist with a different default implementation.
-func GNUReference(ctx context.Context, name string, family ReferenceFamily, minMajor int) (string, bool) {
+func GNUReference(ctx context.Context, name string, family ReferenceFamily, minimum string) (string, bool) {
 	for _, candidate := range []string{"g" + name, "gnu" + name, name, "/opt/homebrew/bin/g" + name, "/usr/local/bin/g" + name} {
 		path, err := exec.LookPath(candidate)
 		if err != nil {
@@ -32,9 +33,8 @@ func GNUReference(ctx context.Context, name string, family ReferenceFamily, minM
 		}
 		header, _, _ := strings.Cut(string(out), "\n")
 		program, version, ok := strings.Cut(header, " ("+string(family)+") ")
-		major, _, _ := strings.Cut(version, ".")
-		value, err := strconv.Atoi(major)
-		if ok && program != "" && err == nil && value >= minMajor {
+		found := "v" + version
+		if ok && program != "" && semver.IsValid(found) && semver.Compare(found, minimum) >= 0 {
 			return path, true
 		}
 	}

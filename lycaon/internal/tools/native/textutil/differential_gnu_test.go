@@ -158,7 +158,7 @@ func TestDifferentialAgainstGNU(t *testing.T) {
 	}
 	for tool, group := range cases {
 		name := tool.name
-		reference, ok := testutil.GNUReference(t.Context(), name, tool.family, 0)
+		reference, ok := testutil.GNUReference(t.Context(), name, tool.family, "v0")
 		if !ok {
 			t.Fatalf("the differential requires %s from %s on PATH", name, tool.family)
 		}

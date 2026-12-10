@@ -1,0 +1,52 @@
+package literal
+
+import (
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func TestStatQuotedNames(t *testing.T) {
+	h := formHarness(t)
+	reference, available := testutil.GNUReference(t.Context(), "stat", testutil.GNUCoreutils, "v9.12")
+	for name, want := range map[string]string{
+		"input": "input", "two words": "'two words'", "can't": `"can't"`, "cost'$5": `'cost'\''$5'`,
+		"line\nbreak": `'line'$'\n''break'`, "{": "'{'", "日本語": "日本語",
+		"link to target": `'link to target' -> "can't"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			switch name {
+			case "link to target":
+				linkAt(t, "can't", filepath.Join(h.root, name), fixtureTime)
+			case "input":
+			default:
+				seed(t, h.root, map[string]string{name: "x"})
+			}
+			h.exec("", "stat", "-c", "%N", name).expect(t, "explicit name", want+"\n", "", 0)
+			header := "  File: " + want
+			result := h.exec("", "stat", name)
+			if got, _, _ := strings.Cut(result.stdout, "\n"); got != header {
+				t.Fatalf("name header %q, want %q", got, header)
+			}
+			if available {
+				for _, args := range [][]string{{"-c", "%N", name}, {name}} {
+					cmd := exec.CommandContext(t.Context(), reference, args...)
+					cmd.Dir, cmd.Env = h.root, []string{"LC_ALL=C.UTF-8", "TZ=UTC"}
+					out, err := cmd.Output()
+					testutil.FailErr(t, "reference stat", err)
+					first, _, _ := strings.Cut(string(out), "\n")
+					expected := want
+					if len(args) == 1 {
+						expected = header
+					}
+					if first != expected {
+						t.Fatalf("reference stat %q: got %q, want %q", args, first, expected)
+					}
+				}
+			}
+		})
+	}
+}
