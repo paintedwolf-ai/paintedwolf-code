@@ -128,7 +128,7 @@ func TestSourceHistoryOverviewACCW02ProgramEffectsListSettled(t *testing.T) {
 		}
 		testutil.AwaitClosed(t, "the program's window settles", window.Settled)
 	}
-	tool :=&survey.SourceHistoryTool{Boundary: f.Seed.Boundary}
+	tool := &survey.SourceHistoryTool{Boundary: f.Seed.Boundary}
 	raw, err := tool.Run(t.Context(), map[string]any{}, tc)
 	contractcheck.FailErr(t, "source_history()", err)
 	var overview struct {
