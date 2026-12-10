@@ -155,7 +155,7 @@ def browser_sandbox_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                             raise CaseFailed(f"installed app engine /health returned {health.get('status')}")
                         with GuiToolTurn(app, provider, project) as turn:
                             turn.submit()
-                            results = turn.wait(timeout=90)
+                            results = turn.wait(timeout=90, include_result=True)
                             facts["turn"] = turn.observations
                             facts["opened"] = _parse_gui_page_open(results)
                             settled_idle, final_status = _wait_session_idle(
@@ -248,7 +248,7 @@ def denied_local_services_protected_gui(binding: dict) -> tuple[str, dict, dict]
                         raise CaseFailed(f"installed app engine /health returned {health.get('status')}")
                     with GuiToolTurn(app, provider, Path(directory).resolve()) as turn:
                         turn.submit()
-                        results = turn.wait(timeout=60)
+                        results = turn.wait(timeout=60, include_result=True)
                         facts["turn"] = turn.observations
                         facts["provider"] = provider.observations
                         facts["refusal"] = _parse_gui_page_refusal(results)
@@ -311,7 +311,7 @@ def allowed_local_server_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                             turn.submit()
                             authority = approve_loopback_once_via_ui(app, timeout=30.0)
                             facts["approval"] = authority
-                            results = turn.wait(timeout=90)
+                            results = turn.wait(timeout=90, include_result=True)
                             facts["turn"] = turn.observations
                             facts["provider"] = provider.observations
                             page = _parse_gui_page_open(results)

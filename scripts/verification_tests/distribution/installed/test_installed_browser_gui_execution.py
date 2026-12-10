@@ -60,7 +60,7 @@ class _FakeTurn:
         if self._on_submit is not None:
             self._on_submit()
 
-    def wait(self, timeout: float = 60.0) -> list[dict]:
+    def wait(self, timeout: float = 60.0, *, include_result=False) -> list[dict]:
         return list(self._results)
 
 

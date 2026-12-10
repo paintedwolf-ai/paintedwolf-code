@@ -79,8 +79,15 @@ class ProviderFixture:
                     or image_part.get('type') != 'image_url'
                 ):
                     return False
-                caption_text = caption_part['text']
-                if not any(f'"tool_call_id":{json.dumps(tid)}' in caption_text for tid in preceding_tool_ids):
+                prefix, separator, payload = caption_part['text'].partition(' ')
+                if prefix != '[tool:image]' or not separator:
+                    return False
+                try:
+                    caption = json.loads(payload)
+                except ValueError:
+                    return False
+                if (not isinstance(caption, dict) or not isinstance(caption.get('tool_call_id'), str)
+                        or caption['tool_call_id'] not in preceding_tool_ids):
                     return False
             return True
 
