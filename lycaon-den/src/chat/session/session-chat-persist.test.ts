@@ -212,6 +212,14 @@ describe("session-chat-persist", () => {
     expect(persistedSnapshotMatchesRevision(1)).toBe(false);
   });
 
+  it("rehydrates a cached roster that predates host labels", () => {
+    const persisted = trimSnapshotForPersist(sampleSnapshot());
+    const row = { id: "w1", agent_type: "reviewer", status: "running", created_at: "t" };
+    expect(parsePersistedSessionSnapshot({ ...persisted, workers: [row] })).toBeNull();
+    const labeled = { ...row, label: "Review team" };
+    expect(parsePersistedSessionSnapshot({ ...persisted, workers: [labeled] })?.workers).toEqual([labeled]);
+  });
+
   it("rejects snapshots missing canonical persistence fields", () => {
     const persisted = trimSnapshotForPersist(sampleSnapshot());
     const { storeRevisionAtPersist: _, ...missingRevision } = persisted;
