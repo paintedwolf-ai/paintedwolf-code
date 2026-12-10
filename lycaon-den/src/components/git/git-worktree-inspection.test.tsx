@@ -23,17 +23,16 @@ import { stubClient } from "../../test/client-fixture.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
 import { GitStrip } from "../GitStrip.tsx";
 import type { GitScope } from "../git-repo-scope.ts";
-import { FilesCheckoutPicker } from "./FilesCheckoutPicker.tsx";
+import { WORKTREE_KIND_LABELS, groupWorktreeEntries } from "./git-worktree-inspection.ts";
 import { GitWorktreeSelector } from "./GitWorktreeSelector.tsx";
 import { WORKTREE_INVENTORY_SHAPES, catalogDefault } from "../../test/worktree-catalog.ts";
-import { groupWorktreeEntries } from "./git-worktree-inspection.ts";
 import { createWorktreeChoiceScope, loadWorktreeInventory, resetWorktreeInventoryForTests } from "./worktree-inventory.ts";
 import { loadProjectRepos } from "../../chat/actions/git-status-reads.ts";
-import {
-  activeProjectWorktreeIds,
-  resetWorkspaceRootCheckoutsForTests,
-} from "../../files/source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds } from "../../files/source/files-checkout-scope.ts";
 import { adoptFilesWorkspaceRoots } from "../../files/source/adopt-files-workspace-roots.ts";
+import { rootWorktreeMenuItems } from "../../files/commands/root-worktree-menu.ts";
+import { FilesRootWorktreeTag } from "../../files/tree/FilesRootWorktreeTag.tsx";
+import type { ContextMenuItem } from "../ContextMenu.tsx";
 import { openFileBufferSource } from "../../files/source/files-source-read.ts";
 import {
   configureEditorDocuments,
@@ -217,13 +216,24 @@ function mountWindowScope(appStore: AppStore, client: LycaonClient) {
   onCleanup(scope.dispose);
 }
 
+/** The root menu's worktree choices for the window's chat. */
+function rootWorktreeOptions(): readonly ContextMenuItem[] {
+  return rootWorktreeMenuItems(projectId, "root-1").find((item) => item.submenu)?.submenu ?? [];
+}
+
+function chooseRootWorktree(label: string): void {
+  const option = rootWorktreeOptions().find((item) => item.label === label);
+  if (!option?.onSelect) throw new Error(`expected an enabled ${label} option`);
+  option.onSelect();
+  flush();
+}
+
 describe("worktree panel across Git and Files", () => {
   let cleanupDocs: (() => void) | undefined;
 
   beforeEach(() => {
     resetProjectFilesForTests();
     resetEditorDocumentsForTests();
-    resetWorkspaceRootCheckoutsForTests();
     resetWorktreeInventoryForTests();
   });
 
@@ -233,7 +243,6 @@ describe("worktree panel across Git and Files", () => {
     cleanupDocs = undefined;
     resetEditorDocumentsForTests();
     resetProjectFilesForTests();
-    resetWorkspaceRootCheckoutsForTests();
     resetWorktreeInventoryForTests();
   });
 
@@ -448,12 +457,12 @@ describe("worktree panel across Git and Files", () => {
             onLoadWorktrees={loadsView(view)}
             onOpenInFiles={onOpenInFiles}
           />
-          <FilesCheckoutPicker projectId={projectId} appStore={appStore} />
+          <FilesRootWorktreeTag projectId={projectId} rootId="root-1" />
         </div>
       );
     });
 
-    const filesTrigger = await waitFor(() => screen.getByTestId("files-checkout-picker"));
+    await waitFor(() => expect(rootWorktreeOptions()).toHaveLength(2));
     await assertNoAxeViolations(rendered.container);
 
     // A pick in Git reaches Files and every request that carries picks.
@@ -465,8 +474,12 @@ describe("worktree panel across Git and Files", () => {
     if (!optionB) throw new Error("expected worker B option");
     fireEvent.click(optionB);
 
-    await waitFor(() => expect(filesTrigger.textContent).toContain("feat/worker-b"));
-    expect(activeProjectWorktreeIds(projectId)).toEqual([wtWorkerB]);
+    await waitFor(() => expect(activeProjectWorktreeIds(projectId)).toEqual([wtWorkerB]));
+    expect(rootWorktreeOptions().filter((item) => item.checked).map((item) => item.label)).toEqual(["feat/worker-b"]);
+    expect(screen.queryByTestId("files-root-worktree-tag")).toBeNull();
+    adoptFilesWorkspaceRoots(projectId, makeWorkspace(wtWorkerB, `worktree:${wtWorkerB}`, "/repos/wt-b/app", "ws-worker-b"));
+    await waitFor(() => expect(screen.getByTestId("files-root-worktree-tag").textContent).toBe("feat/worker-b"));
+    expect(screen.getByTestId("files-root-worktree-tag").dataset.picked).toBe("true");
 
     expect(screen.getByTestId("git-commit-target").textContent).toContain("feat/worker-b");
     fireEvent.click(screen.getByTestId("git-discard"));
@@ -478,17 +491,10 @@ describe("worktree panel across Git and Files", () => {
     expect(onOpenInFiles).toHaveBeenCalledOnce();
 
     // Choosing the default in Files removes the pick for Git too.
-    fireEvent.click(filesTrigger);
-    const popover = await waitFor(() => screen.getByTestId("files-checkout-popover"));
-    const optionMain = within(popover)
-      .getAllByTestId("git-worktree-option")
-      .find((el) => el.getAttribute("data-worktree-id") === wtPrimary);
-    if (!optionMain) throw new Error("expected primary option");
-    fireEvent.click(optionMain);
-
-    await waitFor(() => expect(filesTrigger.textContent).toContain("Project folder"));
-    flush();
+    chooseRootWorktree(WORKTREE_KIND_LABELS.projectFolder);
     expect(activeProjectWorktreeIds(projectId)).toBeUndefined();
+    expect(rootWorktreeMenuItems(projectId, "root-1").some((item) => item.testId === "files-ctx-show-default-worktree")).toBe(false);
+    await waitFor(() => expect(screen.getByTestId("git-branch").textContent).toContain("main"));
 
     const preserved = projectFilesState(projectId).byKey[trunkKey];
     if (!preserved) throw new Error("expected preserved buffer");
@@ -529,14 +535,13 @@ describe("worktree panel across Git and Files", () => {
       getGitStatus,
     });
 
+    adoptFilesWorkspaceRoots(projectId, makeWorkspace(wtPrimary, "", "/repos/main", "ws-primary"));
     render(() => {
       mountWindowScope(appStore, client);
-      return <FilesCheckoutPicker projectId={projectId} appStore={appStore} />;
+      return <FilesRootWorktreeTag projectId={projectId} rootId="root-1" />;
     });
 
-    const trigger = await waitFor(() => screen.getByTestId("files-checkout-picker"));
-    fireEvent.click(trigger);
-    await waitFor(() => expect(screen.getAllByTestId("git-worktree-option")).toHaveLength(13));
+    await waitFor(() => expect(rootWorktreeOptions()).toHaveLength(13));
     expect(getGitStatus).not.toHaveBeenCalled();
   });
 

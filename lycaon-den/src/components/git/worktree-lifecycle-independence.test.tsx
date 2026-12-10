@@ -15,7 +15,6 @@ import {
   openFilesBuffer,
   resetProjectFilesForTests,
 } from "../../files/documents/project-files-buffer-lifecycle.ts";
-import { resetWorkspaceRootCheckoutsForTests } from "../../files/source/files-checkout-scope.ts";
 import {
   registerOpenRunningStageSink,
   resetOpenRunningForTests,
@@ -110,7 +109,6 @@ describe("worktree choice and lifecycle independence", () => {
   beforeEach(() => {
     resetProjectFilesForTests();
     resetEditorDocumentsForTests();
-    resetWorkspaceRootCheckoutsForTests();
     resetOpenSourceForTests();
     resetWorktreeInventoryForTests();
   });
@@ -119,7 +117,6 @@ describe("worktree choice and lifecycle independence", () => {
     cleanup();
     resetProjectFilesForTests();
     resetEditorDocumentsForTests();
-    resetWorkspaceRootCheckoutsForTests();
     resetOpenSourceForTests();
   });
 
