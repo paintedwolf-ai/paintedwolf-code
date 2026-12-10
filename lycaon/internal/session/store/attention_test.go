@@ -109,7 +109,7 @@ func TestSQLSeenStampPublishesOnlyWhenItCrossesCompletedTurn(t *testing.T) {
 	testutil.FailErr(t, "create chat", err)
 	turn, err := st.Turns.BeginTurn(ctx, TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: TurnOriginUser, InputJSON: "{}"})
 	testutil.FailErr(t, "start turn", err)
-	st.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()))
+	st.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()), &events.Publisher{})
 
 	countUpdates := func(want int) {
 		t.Helper()

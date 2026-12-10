@@ -18,11 +18,9 @@ func TestSQLSessionEventSharesRevisionWithDirectPublishPath(t *testing.T) {
 
 	hub := events.NewMemoryHub()
 	outbox := eventoutbox.New(database, hub) // not started: the row stays put for inspection
-	store := NewSQL(database)
-	store.SetEventOutbox(outbox)
-
 	pub := &events.Publisher{Hub: hub}
-	store.SetSessionRevisions(pub)
+	store := NewSQL(database)
+	store.SetEventOutbox(outbox, pub)
 
 	if got := pub.NextSessionRevision(); got != 1 {
 		t.Fatalf("direct path's first revision = %d, want 1", got)
@@ -43,29 +41,5 @@ func TestSQLSessionEventSharesRevisionWithDirectPublishPath(t *testing.T) {
 
 	if got := pub.NextSessionRevision(); got != 3 {
 		t.Fatalf("direct path's revision after the outbox enqueue = %d, want 3 (must continue the shared sequence, not run a separate one)", got)
-	}
-}
-
-// An unwired store enqueues with no EntityRevision rather than panicking.
-func TestSQLSessionEventUnwiredRevisionsLeavesZero(t *testing.T) {
-	database := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
-
-	hub := events.NewMemoryHub()
-	outbox := eventoutbox.New(database, hub)
-	store := NewSQL(database)
-	store.SetEventOutbox(outbox)
-
-	sess, err := store.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-
-	var outboxRevision uint64
-	err = database.QueryRowContext(t.Context(),
-		`SELECT entity_revision FROM event_outbox WHERE topic = ? AND session_id = ? ORDER BY id DESC LIMIT 1`,
-		string(api.EventTopicSession), sess.ID,
-	).Scan(&outboxRevision)
-	testutil.FailErr(t, "read outbox row revision", err)
-	if outboxRevision != 0 {
-		t.Fatalf("outbox-enqueued session event revision = %d, want 0 (unwired store must not fabricate a revision)", outboxRevision)
 	}
 }
