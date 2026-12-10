@@ -6,9 +6,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/policycode"
 	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"

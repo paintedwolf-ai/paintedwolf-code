@@ -34,6 +34,6 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 			{Key: "internal/secretmatch", Reason: "secret patterns load from the bundled layer alone: no production caller builds a host-directory layer, so the host file reads in the layer reader never run outside tests"},
 			{Key: "internal/settings", Reason: "approval rules are the person's own device and project policy, chosen in Settings, not a bundled security floor"},
 		},
-		Check:   securityOverlaysOnlyTighten,
+		Check: securityOverlaysOnlyTighten,
 	},
 }}

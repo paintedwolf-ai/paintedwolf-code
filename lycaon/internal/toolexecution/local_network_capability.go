@@ -4,13 +4,11 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-
-	"github.com/lycaon/lycaon/internal/commandsurface"
-
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // SetLocalNetworkGate wires combined listen+connect preflight.
@@ -73,13 +71,13 @@ func (e *Capabilities) preflightLocalNetworkCapability(
 			approveCapabilitySecretPermission(ctx, tc, permission)
 		}
 		return &tools.LocalListenResult{
-				Authorized: true,
-				Ports:      spawnPortNarrowing(result.ListenPorts, capReq.LocalListen.Ports),
-			}, &tools.LoopbackConnectResult{
-				Authorized:            true,
-				RequiresOwnedListener: result.ConnectRequiresOwnedListener,
-				Ports:                 spawnPortNarrowing(result.ConnectPorts, capReq.LoopbackConnect.Ports),
-			}, nil
+			Authorized: true,
+			Ports:      spawnPortNarrowing(result.ListenPorts, capReq.LocalListen.Ports),
+		}, &tools.LoopbackConnectResult{
+			Authorized:            true,
+			RequiresOwnedListener: result.ConnectRequiresOwnedListener,
+			Ports:                 spawnPortNarrowing(result.ConnectPorts, capReq.LoopbackConnect.Ports),
+		}, nil
 	}
 	listen, err = e.preflightLocalListenCapability(ctx, tool, args, tc)
 	if err != nil {

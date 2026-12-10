@@ -12,12 +12,12 @@ import (
 )
 
 const (
-	BatchSerial                = "serial"
-	BatchShared                = "shared"
-	BatchSameTool              = "same_tool"
-	TurnOrderNormal            = "normal"
-	TurnOrderLate              = "late"
-	TurnOrderTerminal          = "terminal"
+	BatchSerial       = "serial"
+	BatchShared       = "shared"
+	BatchSameTool     = "same_tool"
+	TurnOrderNormal   = "normal"
+	TurnOrderLate     = "late"
+	TurnOrderTerminal = "terminal"
 )
 
 // Outbound screens a catalog tool may name in secret_reference_surface.
