@@ -52,7 +52,11 @@ func (op RemoveOp) prepare(_ context.Context, _ *Owner, _ Scope) (*prepared, err
 }
 
 func (op RemoveMetaOp) prepare(_ context.Context, _ *Owner, _ Scope) (*prepared, error) {
-	return &prepared{cacheOnly: func(ctx context.Context) error { return extpacks.RemoveMetaPack(ctx, op.MetaPackID) }}, nil
+	apply, err := extpacks.PrepareMetaPackRemoval(op.MetaPackID)
+	if err != nil {
+		return nil, err
+	}
+	return &prepared{cacheOnly: apply}, nil
 }
 
 func (op UpdateOp) prepare(ctx context.Context, _ *Owner, _ Scope) (*prepared, error) {

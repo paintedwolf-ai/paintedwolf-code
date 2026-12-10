@@ -219,22 +219,26 @@ func resolveSuiteMembers(ctx context.Context, in suiteMemberInput) (map[string]p
 	return graph, direct, newly, nil
 }
 
-// RemoveMetaPack removes suite metadata without changing member selection.
-func RemoveMetaPack(ctx context.Context, metaID string) error {
+// PrepareMetaPackRemoval validates the target before the cache mutation is admitted.
+func PrepareMetaPackRemoval(metaID string) (func(context.Context) error, error) {
 	metaID = strings.TrimSpace(metaID)
 	if metaID == "" {
-		return fmt.Errorf("remove-meta: meta-pack id required")
+		return nil, fmt.Errorf("remove-meta: meta-pack id required")
 	}
 	if IsStockMetaPackID(metaID) {
-		return fmt.Errorf("remove-meta: cannot remove %q: %w", metaID, ErrStockMetaPack)
+		return nil, fmt.Errorf("remove-meta: cannot remove %q: %w", metaID, ErrStockMetaPack)
 	}
 	if err := ValidatePackID(metaID); err != nil {
-		return fmt.Errorf("remove-meta: %w", err)
+		return nil, fmt.Errorf("remove-meta: %w", err)
 	}
 	metaDir, err := CachedMetaPackDir(metaID)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	return func(ctx context.Context) error { return removeMetaPackDir(ctx, metaDir) }, nil
+}
+
+func removeMetaPackDir(ctx context.Context, metaDir string) error {
 	release, err := lockExtensionPath(ctx, metaDir)
 	if err != nil {
 		return err

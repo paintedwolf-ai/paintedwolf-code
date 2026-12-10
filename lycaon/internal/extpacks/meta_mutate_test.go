@@ -95,7 +95,10 @@ func TestPrepareMetaMemberMutationApplyToPrunesStaleFlagOnlyRowsForMissingMember
 }
 
 func TestRemoveMetaPackStock(t *testing.T) {
-	err := RemoveMetaPack(t.Context(), StockMetaPackID)
+	apply, err := PrepareMetaPackRemoval(StockMetaPackID)
+	if apply != nil {
+		t.Fatal("stock suite removal prepared a mutation")
+	}
 	if !errors.Is(err, ErrStockMetaPack) {
 		t.Fatalf("want ErrStockMetaPack, got %v", err)
 	}
