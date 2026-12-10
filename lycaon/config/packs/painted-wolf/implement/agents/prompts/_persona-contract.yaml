@@ -11,7 +11,8 @@ agents:
       - "DOOM_LOOP"
       - "Assignment tools"
       - "SUBAGENT_MISCONFIGURED"
-      - "Stale-training check"
+      - text: "Stale-training check"
+        without_web_search: "External facts:"
       - "web_search"
       - "fetch_url"
     delta:

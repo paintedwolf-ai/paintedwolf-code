@@ -214,6 +214,10 @@ func (r *Registry) parseBindingDoc(doc bindingDoc) (*Binding, error) {
 	if effect == "" {
 		return nil, fmt.Errorf("missing effect")
 	}
+	tier, err := ParseBindingTier(doc.Tier)
+	if err != nil {
+		return nil, err
+	}
 	b := &Binding{
 		On:         on,
 		Selector:   doc.Selector,
@@ -221,11 +225,8 @@ func (r *Registry) parseBindingDoc(doc bindingDoc) (*Binding, error) {
 		When:       strings.TrimSpace(doc.When),
 		Render:     strings.TrimSpace(doc.Render),
 		HintCode:   strings.TrimSpace(doc.HintCode),
-		Tier:       strings.TrimSpace(doc.Tier),
+		Tier:       tier,
 		Invariants: doc.Invariants,
-	}
-	if b.Tier == "" {
-		b.Tier = "builtin"
 	}
 	if b.IsInform() && b.Render == "" {
 		return nil, fmt.Errorf("inform Binding requires render")
@@ -257,8 +258,8 @@ func (r *Registry) add(b *Binding) {
 	r.byAnchor[b.On] = append(r.byAnchor[b.On], b)
 	if b.IsInform() {
 		// The primary index contains device bindings only.
-		if !strings.EqualFold(strings.TrimSpace(b.Tier), "workflow") {
-			if existing, ok := r.informPrimary[b.On]; !ok || (existing.Tier != "builtin" && b.Tier == "builtin") {
+		if !b.IsWorkflowTier() {
+			if existing, ok := r.informPrimary[b.On]; !ok || (existing.Tier != BindingTierBuiltin && b.Tier == BindingTierBuiltin) {
 				r.informPrimary[b.On] = b
 			}
 		}
@@ -321,7 +322,7 @@ func (r *Registry) ResolveInform(id ID, ctx MatchContext) (*Binding, error) {
 		return pick, nil
 	}
 	if ctx == (MatchContext{}) {
-		if b, ok := r.informPrimary[id]; ok && b != nil && !strings.EqualFold(strings.TrimSpace(b.Tier), "workflow") {
+		if b, ok := r.informPrimary[id]; ok && b != nil && !b.IsWorkflowTier() {
 			return b, nil
 		}
 	}

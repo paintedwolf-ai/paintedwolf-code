@@ -28,17 +28,27 @@ type PerformancePhase struct {
 	DurationUS int64  `json:"duration_us"`
 }
 
+// PerformanceRecordKind names what one performance.jsonl record measures.
+type PerformanceRecordKind string
+
+const (
+	PerformanceRecordOperation PerformanceRecordKind = "operation"
+	PerformanceRecordCapture   PerformanceRecordKind = "capture"
+	PerformanceRecordWork      PerformanceRecordKind = "work"
+	PerformanceRecordRuntime   PerformanceRecordKind = "runtime"
+)
+
 // PerformanceRecord is one operation or runtime sample in performance.jsonl.
 // Dimensions contain bounded identities and workload shape, never payloads.
 type PerformanceRecord struct {
-	Time       time.Time          `json:"ts"`
-	Kind       string             `json:"kind"`
-	Operation  string             `json:"operation,omitempty"`
-	Outcome    string             `json:"outcome,omitempty"`
-	DurationUS int64              `json:"duration_us,omitempty"`
-	Phases     []PerformancePhase `json:"phases,omitempty"`
-	Dimensions map[string]string  `json:"dimensions,omitempty"`
-	Runtime    *RuntimeSample     `json:"runtime,omitempty"`
+	Time       time.Time             `json:"ts"`
+	Kind       PerformanceRecordKind `json:"kind"`
+	Operation  string                `json:"operation,omitempty"`
+	Outcome    string                `json:"outcome,omitempty"`
+	DurationUS int64                 `json:"duration_us,omitempty"`
+	Phases     []PerformancePhase    `json:"phases,omitempty"`
+	Dimensions map[string]string     `json:"dimensions,omitempty"`
+	Runtime    *RuntimeSample        `json:"runtime,omitempty"`
 	// Work counts what an operation did; kind "work" records carry only counts.
 	Work map[string]int64 `json:"work,omitempty"`
 }
@@ -99,7 +109,7 @@ func (c *performanceCapture) writeLoop() {
 	}
 	if dropped := c.dropped.Load(); dropped > 0 {
 		c.log.write(PerformanceRecord{
-			Time: time.Now().UTC(), Kind: "capture", Outcome: "dropped",
+			Time: time.Now().UTC(), Kind: PerformanceRecordCapture, Outcome: "dropped",
 			Runtime: &RuntimeSample{RecordsDropped: dropped},
 		})
 	}
@@ -191,7 +201,7 @@ func (o *PerformanceOperation) End(outcome string) {
 	o.ended = true
 	finished := time.Now()
 	o.capture.record(PerformanceRecord{
-		Time: finished.UTC(), Kind: "operation", Operation: o.name, Outcome: outcome,
+		Time: finished.UTC(), Kind: PerformanceRecordOperation, Operation: o.name, Outcome: outcome,
 		DurationUS: finished.Sub(o.started).Microseconds(), Phases: o.phases, Dimensions: o.dimensions,
 	})
 }
@@ -210,7 +220,7 @@ func cloneDimensions(in map[string]string) map[string]string {
 // RecordWork writes the counted work of one completed operation.
 func RecordWork(operation string, work map[string]int64) {
 	activePerformanceCapture().record(PerformanceRecord{
-		Time: time.Now().UTC(), Kind: "work", Operation: operation, Work: work,
+		Time: time.Now().UTC(), Kind: PerformanceRecordWork, Operation: operation, Work: work,
 	})
 }
 
@@ -223,7 +233,7 @@ func RecordRuntimeSample(gauges map[string]int64) {
 	var mem runtime.MemStats
 	runtime.ReadMemStats(&mem)
 	capture.record(PerformanceRecord{
-		Time: time.Now().UTC(), Kind: "runtime",
+		Time: time.Now().UTC(), Kind: PerformanceRecordRuntime,
 		Runtime: &RuntimeSample{
 			HeapAllocBytes: mem.HeapAlloc, HeapInUseBytes: mem.HeapInuse,
 			HeapObjects: mem.HeapObjects, StackInUseBytes: mem.StackInuse,

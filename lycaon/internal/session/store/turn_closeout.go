@@ -134,7 +134,7 @@ func sealTurnCloseoutSQL(ctx context.Context, s *sqlCore, commit TurnCloseoutCom
 	if err != nil {
 		return err
 	}
-	if turn.ActiveAttemptID.String != attemptID || turn.Status != "running" {
+	if turn.ActiveAttemptID.String != attemptID || TurnStatus(turn.Status) != TurnStatusRunning {
 		return fmt.Errorf("closeout attempt claim lost")
 	}
 	outputMessageID := ""

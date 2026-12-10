@@ -69,6 +69,7 @@
       "codegen:den-fonts:check",
       "codegen:client-notices:check",
       "codegen:host-markers:check",
+      "codegen:credential-names:check",
       "codegen:detection-packs:check",
       "openapi:bundle:check",
       "codegen:tool-command-equivalence:check",
@@ -451,6 +452,9 @@
     ],
     "codegen:host-markers:check": [
       "codegen:host-markers:check"
+    ],
+    "codegen:credential-names:check": [
+      "codegen:credential-names:check"
     ],
     "codegen:native-tool-contracts:check": [
       "codegen:native-tool-contracts:check"
@@ -880,6 +884,10 @@
       "workers": "shared"
     },
     "codegen:host-markers:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:credential-names:check": {
       "locks": [],
       "workers": "shared"
     },

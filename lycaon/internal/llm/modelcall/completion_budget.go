@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/failure"
+	"github.com/lycaon/lycaon/internal/llm/turnclass"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
@@ -41,7 +42,7 @@ func CompletionTokenLimit(req CompletionRequest, catalog, fallback int, level Th
 			limit += allowance
 		}
 	}
-	if ClassifyTurn(req) == TurnClassOrchestration {
+	if ClassifyTurn(req) == turnclass.Orchestration {
 		room := OrchestrationMaxTokens
 		if reasoning {
 			allowance, _ := level.AnthropicBudget()
@@ -118,38 +119,21 @@ func NoteCompletionTurnBudget(sessionID string, maxTokens, completionTokens, est
 // ClearSessionReasoningRecovery restores reasoning after a useful response.
 func ClearSessionReasoningRecovery(sessionID string) { sessionReasoningRecovery.Delete(sessionID) }
 
-// TurnClass groups completion requests for request-control policy.
-type TurnClass string
-
-const (
-	// TurnClassOrchestration covers tool-heavy dispatch, investigate, promote, and worker turns.
-	TurnClassOrchestration TurnClass = "orchestration"
-	// TurnClassOpen covers synthesis, routing, and other user-facing prose turns.
-	TurnClassOpen TurnClass = "open"
-)
-
 const (
 	MinimumReasoningEffort = "low"
 	// Base answer room for tool-driven turns, before reasoning allowance.
 	OrchestrationMaxTokens = 16384
 )
 
-var openTurnSurfaces = map[string]struct{}{
-	"implement_routing":   {},
-	"implement_synthesis": {},
-}
-
-// ClassifyTurn derives the turn class from tool presence and coordinator surface.
-func ClassifyTurn(req CompletionRequest) TurnClass {
+// ClassifyTurn returns the class the caller declared for a request that offers
+// tools. A request without tools is open; one with tools and no declared class
+// is orchestration, the class of worker and utility tool turns.
+func ClassifyTurn(req CompletionRequest) turnclass.Class {
 	if len(req.Tools) == 0 {
-		return TurnClassOpen
+		return turnclass.Open
 	}
-	surface := strings.TrimSpace(req.Debug.Surface)
-	if surface == "" {
-		return TurnClassOrchestration
+	if req.TurnClass != "" {
+		return req.TurnClass
 	}
-	if _, ok := openTurnSurfaces[surface]; ok {
-		return TurnClassOpen
-	}
-	return TurnClassOrchestration
+	return turnclass.Orchestration
 }

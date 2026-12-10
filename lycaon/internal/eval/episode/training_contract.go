@@ -53,9 +53,20 @@ func Contract() TrainingContract {
 		Settlement:      []Settlement{Settled, Unsettled},
 		SemanticOutcome: []SemanticOutcome{OutcomeSuccess, OutcomeFailure, OutcomeUnknown},
 		EffectState:     []EffectState{EffectsNone, EffectsKnown, EffectsUnknown},
-		OfferSources: []string{"standing", string(turnload.SourcePredicted), string(turnload.SourceRequested),
-			string(turnload.SourceFallback), string(turnload.SourceCompanion)},
+		OfferSources:    offerSources(),
 	}
+}
+
+// OfferSourceStanding marks a tool the standing surface offered without a load.
+const OfferSourceStanding = "standing"
+
+// offerSources are the standing offer followed by every declared load source.
+func offerSources() []string {
+	out := []string{OfferSourceStanding}
+	for _, source := range turnload.Sources() {
+		out = append(out, string(source))
+	}
+	return out
 }
 
 func buildRevision() (string, bool) {

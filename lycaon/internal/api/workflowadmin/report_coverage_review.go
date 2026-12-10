@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/report"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -40,7 +41,7 @@ func appendCoverageReview(ctx context.Context, input *report.ReportInput, runs c
 	}
 	input.CoverageFacts, input.CoverageReview = &facts, nil
 	for _, verdict := range phaseVerdicts {
-		if verdict.Phase == last && verdict.Record.GateVerdict == "approved" {
+		if verdict.Phase == last && verdict.Record.TypedGateVerdict() == evidence.GateVerdictApproved {
 			input.CoverageReview = workflowpresentation.RunCoverageReview(phaseVerdicts)
 			break
 		}

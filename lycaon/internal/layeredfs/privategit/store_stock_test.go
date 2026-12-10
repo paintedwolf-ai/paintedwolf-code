@@ -219,7 +219,7 @@ func TestCheckpointCreatedObjectsUpdateRetainedStockAndReopen(t *testing.T) {
 	mgr := newTestManager(t, fix.tmpDir)
 	const viewID = "view-checkpoint-stock"
 	core := newMountedViewWithManager(t, mgr, viewID, fix.trunkDir)
-	exec := NewGitExecutor(mgr, viewID, RemotePolicy{})
+	exec := NewGitExecutor(mgr, viewID)
 
 	// Lazy-init private repository on mounted view and check baseline retained stock.
 	_, err := exec.Run(ctx, ".", "status", "--porcelain")

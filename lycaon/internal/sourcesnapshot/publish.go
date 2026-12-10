@@ -66,7 +66,7 @@ func (s *Store) publish(ctx context.Context, req Request, roots []publishedRoot,
 	for _, b := range out.Boundaries {
 		if err := q.InsertSourceSnapshotBoundary(ctx, db.InsertSourceSnapshotBoundaryParams{
 			SnapshotID: out.ID, RootPath: b.RootPath, Path: b.Path,
-			Reason: b.Reason, Detail: b.Detail, Entries: int64(b.Entries),
+			Reason: string(b.Reason), Detail: b.Detail, Entries: int64(b.Entries),
 		}); err != nil {
 			return Snapshot{}, err
 		}

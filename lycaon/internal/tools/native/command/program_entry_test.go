@@ -370,7 +370,9 @@ func TestProgramEntryChildLimitKeepsPartialResultsAndSessionUsable(t *testing.T)
 		return commandprogram.Evaluate(ctx, plan, ports)
 	}
 	for _, form := range []struct {
-		program, state, stdout, refusal string
+		program         string
+		state           api.CommandProgramState
+		stdout, refusal string
 	}{
 		{":; echo before", "completed", "before\n", ""},
 		{":; echo before; echo after", "rejected", "before\n", "COMMAND_LIMIT_EXCEEDED"},
@@ -719,7 +721,7 @@ func TestMissingHeredocLocationPreservesSettledChildren(t *testing.T) {
 	reopened, err := cold.ReceiptResult(t.Context(), f.Session, id)
 	testutil.FailErr(t, "cold.ReceiptResult failed", err)
 	receipt := decodeOutcome(t, reopened)
-	if state != "failed" || code != toolrejection.ToolOwnerFailedCode || status == 0 || receipt.StopCode != code || receipt.Status != status || receipt.State != state {
+	if state != "failed" || code != toolrejection.ToolOwnerFailedCode || status == 0 || receipt.StopCode != code || receipt.Status != status || string(receipt.State) != state {
 		t.Fatalf("program=%s %s %d, reopened=%+v", state, code, status, receipt)
 	}
 	if data, err := os.ReadFile(filepath.Join(f.Dir, "first.txt")); err != nil || string(data) != "first\n" {

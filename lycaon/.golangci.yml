@@ -1,5 +1,5 @@
 # Go static analysis for the lycaon module.
-# lint:fast: --fast-only plus gosec. lint:full: every enabled linter.
+# lint:fast: govet alone, then --fast-only. lint:full: every enabled linter.
 
 version: "2"
 

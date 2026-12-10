@@ -318,7 +318,7 @@ func dispatchStandingWatchRun(
 	providerID, model := splitProviderModelID(sw.ModelID)
 	sessionID := strings.TrimSpace(run.SessionID)
 	ownerCtx := people.WithCaller(ctx, people.Person{ID: sw.OwnerPersonID, Role: api.PersonRoleOwner})
-	if sw.Target.Kind == "new_chat" {
+	if sw.Target.Kind == api.StandingWatchTargetKindNewChat {
 		if sessionID == "" {
 			sess, err := b.storage.Sessions.Sessions.Create(ownerCtx, api.CreateSessionRequest{
 				ProjectID:  sw.ProjectID,
@@ -372,7 +372,7 @@ func dispatchStandingWatchRun(
 	}
 	runCtx := people.WithoutCaller(context.WithoutCancel(ctx))
 	runCtx, releaseOutcome := actionoutcome.Producer(runCtx)
-	existingChat := sw.Target.Kind == "existing_chat"
+	existingChat := sw.Target.Kind == api.StandingWatchTargetKindExistingChat
 	tracker.enter(sessionID)
 	wg.Add(1)
 	go func(runID, sid string) {

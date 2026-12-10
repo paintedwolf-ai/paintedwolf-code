@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ProviderRank orders declaration provenance: stock over device.
@@ -342,7 +344,7 @@ func (c *compiler) commandReachability() {
 
 func (c *compiler) commandGraph(unit Unit, command *Command, scope conditionScope) {
 	switch command.Action.Kind {
-	case ActionEditorAction:
+	case api.ContributionActionEditorAction:
 		ref, ok := c.parseRef(unit, "action.ref", command.Action.Ref, func(ref ID) bool {
 			_, exists := c.set.editorActions[ref]
 			return exists
@@ -350,12 +352,12 @@ func (c *compiler) commandGraph(unit Unit, command *Command, scope conditionScop
 		if ok {
 			c.requireSameProvider(unit, "action.ref", ref.Provider)
 		}
-	case ActionWorkflowStart:
+	case api.ContributionActionWorkflowStart:
 		workflowUnit := "workflows/" + strings.TrimSpace(command.Action.Workflow)
 		c.requireOwnedUnit(unit, "action.workflow", workflowUnit)
-	case ActionMCPTool:
+	case api.ContributionActionMCPTool:
 		c.requirementToolRef(unit, "action.requirement", command.Action.Requirement, command.Action.Tool, scope)
-	case ActionOperation:
+	case api.ContributionActionOperation:
 		ref, ok := c.parseRef(unit, "action.ref", command.Action.Ref, func(ref ID) bool {
 			_, exists := c.set.operations[ref]
 			return exists
@@ -373,7 +375,7 @@ func (c *compiler) commandGraph(unit Unit, command *Command, scope conditionScop
 				c.fault(unit, FaultReference, "command input must exactly match the referenced operation input")
 			}
 		}
-	case ActionComposerPrefill, ActionNavigate, ActionExternalLink, ActionNativeUI:
+	case api.ContributionActionComposerPrefill, api.ContributionActionNavigate, api.ContributionActionExternalLink, api.ContributionActionNativeUI:
 	}
 	c.condition(unit, command.When, scope)
 	c.condition(unit, command.Enablement, scope)
@@ -443,7 +445,7 @@ func (c *compiler) operationGraph() {
 		state[id] = 1
 		operation := c.set.operations[id]
 		switch operation.Action.Kind {
-		case ActionOperation:
+		case api.ContributionActionOperation:
 			ref, ok := c.parseRef(unit, "action.ref", operation.Action.Ref, func(ref ID) bool {
 				_, exists := c.set.operations[ref]
 				return exists
@@ -458,10 +460,10 @@ func (c *compiler) operationGraph() {
 				}
 				visit(ref)
 			}
-		case ActionMCPTool:
+		case api.ContributionActionMCPTool:
 			scope := conditionScope{RequirementExists: func(ref ID) bool { _, ok := c.set.requirements[ref]; return ok }}
 			c.requirementToolRef(unit, "action.requirement", operation.Action.Requirement, operation.Action.Tool, scope)
-		case ActionEditorAction:
+		case api.ContributionActionEditorAction:
 			ref, ok := c.parseRef(unit, "action.ref", operation.Action.Ref, func(ref ID) bool {
 				_, exists := c.set.editorActions[ref]
 				return exists
@@ -469,10 +471,10 @@ func (c *compiler) operationGraph() {
 			if ok {
 				c.requireSameProvider(unit, "action.ref", ref.Provider)
 			}
-		case ActionWorkflowStart:
+		case api.ContributionActionWorkflowStart:
 			workflowUnit := "workflows/" + strings.TrimSpace(operation.Action.Workflow)
 			c.requireOwnedUnit(unit, "action.workflow", workflowUnit)
-		case ActionComposerPrefill, ActionNavigate, ActionExternalLink, ActionNativeUI:
+		case api.ContributionActionComposerPrefill, api.ContributionActionNavigate, api.ContributionActionExternalLink, api.ContributionActionNativeUI:
 		}
 		state[id] = 2
 	}

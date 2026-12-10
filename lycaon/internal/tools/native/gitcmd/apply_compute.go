@@ -307,7 +307,7 @@ func (r *applyRun) stage(sections []*applySection) error {
 	if err != nil {
 		return err
 	}
-	if result.Status == "failed" {
+	if result.Status == git.OperationFailed {
 		writeLine(r.stderr, strings.TrimSpace(result.Diagnostics))
 		r.status = 1
 		return nil

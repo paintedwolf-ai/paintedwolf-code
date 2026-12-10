@@ -154,3 +154,19 @@ var allEventTopicValues = []EventTopic{
 func AllEventTopicValues() []EventTopic {
 	return append([]EventTopic(nil), allEventTopicValues...)
 }
+
+// IsPromptAffecting reports whether the value is in the prompt_affecting
+// group: A publication on this topic can change a session's next prompt, so it
+// invalidates prepared context.
+func (v EventTopic) IsPromptAffecting() bool {
+	switch v {
+	case EventTopicMessage, EventTopicProviders, EventTopicModelPolicy, EventTopicSettings, EventTopicWorkflow, EventTopicSourceChanged:
+		return true
+	}
+	return false
+}
+
+// EventTopicPromptAffectingValues returns the prompt_affecting group in vocab order.
+func EventTopicPromptAffectingValues() []EventTopic {
+	return []EventTopic{EventTopicMessage, EventTopicProviders, EventTopicModelPolicy, EventTopicSettings, EventTopicWorkflow, EventTopicSourceChanged}
+}

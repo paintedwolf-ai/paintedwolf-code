@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createSignal, untrack } from "solid-js";
-import type { ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { rememberCompanionStage } from "../../shell/workspace-layout.ts";
 import { isHomePresentation, type ProjectPresentation } from "../../shell/project-presentation.ts";
 import { useStageLayoutPresentation } from "../../shell/stage-layout-presentation.ts";
@@ -12,6 +11,7 @@ import {
 import { useStageHandoff } from "../../ui/surface-reveal.ts";
 import type { ResidentStack } from "../../ui/resident-surfaces.ts";
 import type { ShellScope } from "./shell-scope.ts";
+import type { ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type ResidencyDependencies = Pick<ShellScope, "shell" | "activeProjectId" | "nav"> & {
   showHome: () => boolean;

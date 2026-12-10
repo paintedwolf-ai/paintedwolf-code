@@ -1,6 +1,7 @@
 package presentation
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"net/url"
 	"strings"
 
@@ -83,7 +84,7 @@ func ProjectPhaseExit(manifest workflowdef.Manifest, phase workflowdef.PhaseDef,
 	auth := string(workflowdef.EffectiveAdvancePolicy(manifest, phase))
 	out := PhaseExitView{
 		AdvanceAuthority:    auth,
-		CoordinatorAdvances: auth == string(workflowdef.AdvanceWhenGateMetCoordinator),
+		CoordinatorAdvances: auth == string(api.AdvanceWhenGateMetCoordinator),
 		DepthParam:          strings.TrimSpace(phase.DepthParam),
 	}
 
@@ -102,7 +103,7 @@ func ProjectPhaseExit(manifest workflowdef.Manifest, phase workflowdef.PhaseDef,
 			reviewAgents = runstate.DedupeReviewAgents(phase.ReviewLoop.RequiredAgents, phase.ReviewLoop.IfSpawnable)
 		}
 		out.ReviewAgents = append([]string(nil), reviewAgents...)
-		if phase.ReviewLoop.AssignmentBinding == "explicit" {
+		if phase.ReviewLoop.AssignmentBinding == workflowdef.AssignmentBindingExplicit {
 			out.ReviewWorkIDs = map[string]string{}
 			for _, agent := range reviewAgents {
 				out.ReviewWorkIDs[agent] = "review/" + url.PathEscape(agent)

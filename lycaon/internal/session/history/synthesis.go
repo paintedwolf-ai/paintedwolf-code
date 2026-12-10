@@ -182,7 +182,7 @@ func fitSynthesisProjection(ctx context.Context, info compaction.SessionInfo, vi
 	if err != nil {
 		return err
 	}
-	if !fits || enriched.Level == "references" {
+	if !fits || enriched.Level == messageview.ContinuationLevelReferences {
 		return synthesisWouldGrow
 	}
 	view.Messages = messages

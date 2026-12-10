@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerauth"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
@@ -82,7 +83,7 @@ func TestCloudflareReadinessRequiresAccountAndKey(t *testing.T) {
 		name          string
 		account       string
 		key           string
-		configuration string
+		configuration providerauth.ConfigurationState
 		configured    bool
 	}{
 		{"placeholder with key", "YOUR_ACCOUNT_ID", "test-token", "invalid", false},

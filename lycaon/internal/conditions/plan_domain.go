@@ -7,11 +7,7 @@ import (
 
 func planAwaitingApproval(ctx EvalContext, deps RegistryDeps) (bool, error) {
 	_ = deps
-	phase := strings.TrimSpace(strings.ToLower(ctx.Phase))
-	if phase != "" && phase != "approve" {
-		return false, nil
-	}
-	if !DotPathTruthy(ctx.Vars, "human_approval.active") {
+	if !ctx.PhaseDeclaresHumanApproval || !DotPathTruthy(ctx.Vars, "human_approval.active") {
 		return false, nil
 	}
 	if DotPathTruthy(ctx.Vars, "human_approval.issued") && DotPathTruthy(ctx.Vars, "human_approval.ready") {
@@ -19,9 +15,6 @@ func planAwaitingApproval(ctx EvalContext, deps RegistryDeps) (bool, error) {
 		if strings.TrimSpace(hash) != "" {
 			return false, nil
 		}
-	}
-	if phase == "" {
-		return false, nil
 	}
 	return true, nil
 }

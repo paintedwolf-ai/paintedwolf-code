@@ -100,18 +100,14 @@ func mergeManifestTiers(ctx context.Context, projectDir, sessionID string, sessi
 func validateUntrustedManifest(path string, m workflowdef.Manifest) []api.ComposeValidationError {
 	if strings.TrimSpace(m.ID) == "" || strings.TrimSpace(m.Version) == "" {
 		return []api.ComposeValidationError{
-			workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), path,
-				map[string]any{"detail": "workflow id and version required"}),
+			workflowdiag.InFile(path, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "",
+				map[string]any{"detail": "workflow id and version required"})),
 		}
 	}
 	if m.Attach.Policy == workflowdef.AttachPolicySessionCreate {
-		field := "attach.policy"
-		if path != "" {
-			field = path + ": attach.policy"
-		}
 		return []api.ComposeValidationError{
-			workflowdiag.EmitDefault(workflowdiag.MustCode("attach_session_create_on_overlay"), field,
-				map[string]any{"policy": string(m.Attach.Policy)}),
+			workflowdiag.InFile(path, workflowdiag.EmitDefault(workflowdiag.MustCode("attach_session_create_on_overlay"), "attach.policy",
+				map[string]any{"policy": string(m.Attach.Policy)})),
 		}
 	}
 	return nil
@@ -121,20 +117,12 @@ func validateResolvedManifest(path string, eff workflowdef.Manifest) []api.Compo
 	var diags []api.ComposeValidationError
 
 	if eff.Request == nil {
-		field := "request"
-		if path != "" {
-			field = path + ": request"
-		}
-		diags = append(diags, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), field,
-			map[string]any{"detail": "request required"}))
+		diags = append(diags, workflowdiag.InFile(path, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "request",
+			map[string]any{"detail": "request required"})))
 	}
 	if err := workflowdef.ValidatePhaseTargets(eff); err != nil {
-		field := "phases"
-		if path != "" {
-			field = path + ": phases"
-		}
-		diags = append(diags, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), field,
-			map[string]any{"detail": err.Error()}))
+		diags = append(diags, workflowdiag.InFile(path, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"), "phases",
+			map[string]any{"detail": err.Error()})))
 	}
 	return diags
 }
@@ -148,16 +136,10 @@ func newExcludedWorkflow(id, version, path string, errs []api.ComposeValidationE
 	}
 }
 
-func extendsChainErrorWithPrefix(path string, err error) []api.ComposeValidationError {
+func extendsChainErrorsIn(path string, err error) []api.ComposeValidationError {
 	diags := workflowvalidation.ExtendsChainErrors(err)
-	if path != "" {
-		for i := range diags {
-			if diags[i].Field != "" {
-				diags[i].Field = path + ": " + diags[i].Field
-			} else {
-				diags[i].Field = path
-			}
-		}
+	for i := range diags {
+		diags[i] = workflowdiag.InFile(path, diags[i])
 	}
 	return diags
 }

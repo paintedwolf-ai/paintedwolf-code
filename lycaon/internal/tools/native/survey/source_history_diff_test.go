@@ -217,8 +217,8 @@ func (f fixedComparison) CompareVersionPair(context.Context, string, string, str
 }
 
 func TestSourceHistoryDiffACDF08RejectsSidesWithNoText(t *testing.T) {
-	states := []sourceledger.ContentAvailability{
-		sourceledger.ContentUnavailable, sourceledger.ContentNotCaptured, sourceledger.ContentBinary, sourceledger.ContentUnresolved,
+	states := []api.SourceContentAvailability{
+		api.SourceContentAvailabilityUnavailable, api.SourceContentAvailabilityNotCaptured, api.SourceContentAvailabilityBinary, api.SourceContentAvailabilityUnresolved,
 	}
 	calls := map[string]map[string]any{
 		"default":  {"path": "a.go"},
@@ -234,8 +234,8 @@ func TestSourceHistoryDiffACDF08RejectsSidesWithNoText(t *testing.T) {
 					h.record(effectSeed{path: "a.go", content: "text\n", op: api.SourceChangeOpCreate})
 					h.writeFile("a.go", "text\n")
 					comparison := sourceledger.Comparison{
-						Before: sourceledger.ComparisonSide{VersionID: "v-base", Path: "a.go", Availability: sourceledger.ContentAvailable, Content: "old\n"},
-						After:  sourceledger.ComparisonSide{VersionID: "v-head", Path: "a.go", Availability: sourceledger.ContentAvailable, Content: "new\n"},
+						Before: sourceledger.ComparisonSide{VersionID: "v-base", Path: "a.go", Availability: api.SourceContentAvailabilityAvailable, Content: "old\n"},
+						After:  sourceledger.ComparisonSide{VersionID: "v-head", Path: "a.go", Availability: api.SourceContentAvailabilityAvailable, Content: "new\n"},
 					}
 					if side == "base" {
 						comparison.Before.Availability, comparison.Before.Content = state, ""
@@ -266,7 +266,7 @@ func TestSourceHistoryDiffACDF08RecordedBinaryRejectsOnBothPaths(t *testing.T) {
 
 	_, err := h.diff(map[string]any{"path": "a.bin"})
 	reject := expectReject(t, err, "SOURCE_VERSION_UNAVAILABLE")
-	if reject.Data["version_id"] != binary || reject.Data["side"] != "base" || reject.Data["state"] != string(sourceledger.ContentBinary) {
+	if reject.Data["version_id"] != binary || reject.Data["side"] != "base" || reject.Data["state"] != string(api.SourceContentAvailabilityBinary) {
 		t.Fatalf("default path reject = %v", reject.Data)
 	}
 	_, err = h.diff(map[string]any{"path": "a.bin", "version_id": head})

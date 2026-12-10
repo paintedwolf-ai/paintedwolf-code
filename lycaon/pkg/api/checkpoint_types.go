@@ -51,6 +51,16 @@ const (
 	ApprovalSubjectKindCredentialStore ApprovalSubjectKind = "credential_store"
 )
 
+// AllApprovalSubjectKinds returns every declared ApprovalSubjectKind.
+func AllApprovalSubjectKinds() []ApprovalSubjectKind {
+	return []ApprovalSubjectKind{
+		ApprovalSubjectKindAction, ApprovalSubjectKindActionSet, ApprovalSubjectKindSocketSet, ApprovalSubjectKindDirectIP,
+		ApprovalSubjectKindProcessControl, ApprovalSubjectKindHostExecution, ApprovalSubjectKindLocalListen,
+		ApprovalSubjectKindLoopbackConnect, ApprovalSubjectKindDestinationSet, ApprovalSubjectKindWriteRootSet,
+		ApprovalSubjectKindReadPathSet, ApprovalSubjectKindSecret, ApprovalSubjectKindPackageSet, ApprovalSubjectKindCredentialStore,
+	}
+}
+
 type ApprovalSecretOriginKind string
 
 const (

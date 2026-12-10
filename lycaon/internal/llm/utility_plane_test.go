@@ -23,23 +23,14 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestClassForPurpose(t *testing.T) {
-	cases := map[string]UtilityClass{
-		"session_title":      UtilityClassGift,
-		"project_name":       UtilityClassGift,
-		"compaction":         UtilityClassBackground,
-		"curate":             UtilityClassQuality,
-		"commit_draft":       UtilityClassRequested,
-		"file_briefing":      UtilityClassRequested,
-		"approval_rationale": UtilityClassRequested,
-		"verify_detect":      UtilityClassOverlay,
-		"warm_seed":          UtilityClassOverlay,
-		"":                   UtilityClassQuality,
-	}
-	for purpose, want := range cases {
-		if got := ClassForPurpose(purpose); got != want {
-			t.Fatalf("ClassForPurpose(%q) = %q want %q", purpose, got, want)
+func TestUtilityClassIsTheDeclaredClass(t *testing.T) {
+	for _, class := range []UtilityClass{UtilityClassGift, UtilityClassQuality, UtilityClassRequested, UtilityClassOverlay, UtilityClassBackground} {
+		if got := (&RegistrySummarizer{Purpose: "label", Class: class}).utilityClass(); got != class {
+			t.Fatalf("declared class %q resolved to %q", class, got)
 		}
+	}
+	if got := (&RegistrySummarizer{Purpose: "compaction"}).utilityClass(); got != UtilityClassQuality {
+		t.Fatalf("undeclared class resolved to %q, want quality", got)
 	}
 	if UtilityClassGift.AllowsCoordinatorFallback() || UtilityClassOverlay.AllowsCoordinatorFallback() {
 		t.Fatal("gift/overlay must not spend the coordinator")
@@ -243,6 +234,7 @@ func TestBackgroundSummarizeIgnoresLatencyAndNeverSpendsCoordinator(t *testing.T
 	r := newFallbackTestSummarizer(t, lite, coord)
 	r.Plane = NewUtilityPlane()
 	r.Purpose = "compaction"
+	r.Class = UtilityClassBackground
 
 	_, err := r.Summarize(context.Background(), "sys", "user", 32)
 	if _, ok := failure.AsProviderSilent(err); !ok {
@@ -523,29 +515,29 @@ func TestCompactionHealthRequiresRepeatedEndpointFailures(t *testing.T) {
 	plane.SetOnChange(func(s SlotSnapshot) { changes = append(changes, s.State) })
 	fault := &failure.ProviderUnreachableError{ProviderID: "p", Model: "m", Attempts: 1, Cause: syscall.ECONNREFUSED}
 	for range 2 {
-		plane.noteCompactionOutcome("p", fault)
+		plane.noteBackgroundOutcome("p", fault)
 	}
 	if plane.Snapshot().State != SlotReady || len(changes) != 0 {
 		t.Fatal("isolated failures reported an outage")
 	}
-	plane.noteCompactionOutcome("p", nil)
+	plane.noteBackgroundOutcome("p", nil)
 	for range 2 {
-		plane.noteCompactionOutcome("p", fault)
+		plane.noteBackgroundOutcome("p", fault)
 	}
 	if plane.Snapshot().State != SlotReady {
 		t.Fatal("success did not clear the failure streak")
 	}
-	plane.noteCompactionOutcome("p", fault)
+	plane.noteBackgroundOutcome("p", fault)
 	if plane.Snapshot().State != SlotUnavailable || len(changes) != 1 {
 		t.Fatal("sustained failures did not report an outage")
 	}
-	plane.noteCompactionOutcome("p", nil)
+	plane.noteBackgroundOutcome("p", nil)
 	if plane.Snapshot().State != SlotReady || len(changes) != 2 {
 		t.Fatal("recovery did not clear the outage")
 	}
 	for range 10 {
-		plane.noteCompactionOutcome("p", silentLite())
-		plane.noteCompactionOutcome("p", context.DeadlineExceeded)
+		plane.noteBackgroundOutcome("p", silentLite())
+		plane.noteBackgroundOutcome("p", context.DeadlineExceeded)
 	}
 	if plane.Snapshot().State != SlotReady || len(changes) != 2 {
 		t.Fatal("latency reported an outage")
@@ -578,7 +570,7 @@ func TestInteractiveUtilityPreemptsAnAdmittedOverlay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := &admissionProvider{local: true, scriptedStreamProvider: scriptedStreamProvider{id: "local"}}
 		plane := NewUtilityPlane()
-		overlay, release, err := plane.acquireLane(t.Context(), p, ClassForPurpose("warm_seed"))
+		overlay, release, err := plane.acquireLane(t.Context(), p, UtilityClassOverlay)
 		testutil.FailErr(t, "start overlay", err)
 		defer release()
 		time.Sleep(2 * OverlayLaneWait)
@@ -587,7 +579,7 @@ func TestInteractiveUtilityPreemptsAnAdmittedOverlay(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		_, done, err := plane.acquireLane(ctx, p, ClassForPurpose("file_briefing"))
+		_, done, err := plane.acquireLane(ctx, p, UtilityClassRequested)
 		testutil.FailErr(t, "admit requested file briefing", err)
 		defer done()
 		if !errors.Is(overlay.Err(), context.Canceled) {

@@ -2,8 +2,12 @@ package tooloutput
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
+	"sync"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
@@ -95,10 +99,37 @@ func budgetObject(original map[string]any, window, textBytes, depth int) map[str
 }
 
 func isBodyField(key string) bool {
-	switch key {
-	case "diff", "content", "body", "text", "output", "stdout", "stderr", "message", "error", "description":
-		return true
-	default:
-		return false
+	return slices.Contains(wireBodyFields(), key)
+}
+
+var wireBodyFields = sync.OnceValue(func() []string {
+	fields, err := loadWireBodyFields(config.ReadEmbedded)
+	if err != nil {
+		panic(err)
 	}
+	return fields
+})
+
+// loadWireBodyFields reads the declared body fields, refusing an empty,
+// repeated or budget-marker name and an empty list.
+func loadWireBodyFields(read func(config.Rel) ([]byte, error)) ([]string, error) {
+	raw, err := read(config.WireBodyFields)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		BodyFields []string `yaml:"body_fields"`
+	}
+	if err := config.DecodeYAML(raw, &doc); err != nil {
+		return nil, fmt.Errorf("wire body fields: %w", err)
+	}
+	for i, field := range doc.BodyFields {
+		if field == "" || slices.Contains(doc.BodyFields[:i], field) || field == "wire_compacted" || field == "page_contract" {
+			return nil, fmt.Errorf("wire body fields: %q is empty, repeated or reserved", field)
+		}
+	}
+	if len(doc.BodyFields) == 0 {
+		return nil, fmt.Errorf("wire body fields: none declared")
+	}
+	return doc.BodyFields, nil
 }

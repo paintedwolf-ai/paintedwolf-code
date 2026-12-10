@@ -1,0 +1,11 @@
+# BriefingAttemptStatus — settlement of a briefing target's latest attempt.
+name: BriefingAttemptStatus
+description: Settlement of a briefing target's latest attempt; absent when the target was never requested.
+go_const_prefix: BriefingAttemptStatus
+values:
+  - id: absent
+  - id: idle
+  - id: pending
+  - id: complete
+  - id: failed
+  - id: canceled

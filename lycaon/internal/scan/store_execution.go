@@ -25,8 +25,18 @@ func (s *RunStore) ClaimNext(ctx context.Context) (*api.CodeScan, error) {
 	defer func() { _ = tx.Rollback() }()
 	qtx := s.tx.queries.WithTx(tx)
 
-	// Prioritize SCA and secrets when scan concurrency is limited.
-	id, err := qtx.NextPendingScanID(ctx)
+	catalog, err := scancatalog.LoadScannerConfig()
+	if err != nil {
+		return nil, fmt.Errorf("load scanner catalog: %w", err)
+	}
+	var claimLast []sql.NullString
+	for _, scannerID := range catalog.ClaimLastScannerIDs() {
+		claimLast = append(claimLast, db.NullString(scannerID))
+	}
+	id, err := qtx.NextPendingScanIDExcept(ctx, claimLast)
+	if db.IsNoRows(err) {
+		id, err = qtx.NextPendingScanID(ctx)
+	}
 	if db.IsNoRows(err) {
 		return nil, ErrNoPendingScans
 	}

@@ -52,7 +52,7 @@ func (a PolicyAuthority) Authorize(ctx context.Context, in Input) error {
 		return deny("Action %s requires the stock trust root; %s does not hold it",
 			in.Resolved.Action.Kind, actionProvider)
 	}
-	if in.Resolved.Action.Kind == contribution.ActionEditorAction {
+	if in.Resolved.Action.Kind == api.ContributionActionEditorAction {
 		return a.authorizeEditorAction(ctx, in)
 	}
 	return nil

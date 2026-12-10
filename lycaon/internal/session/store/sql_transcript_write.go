@@ -255,40 +255,30 @@ func updateMessageSQL(ctx context.Context, s *sqlCore, sessionID, messageID stri
 	}
 	msg.Seq = seq
 	n, err := qtx.UpdateMessage(ctx, db.UpdateMessageParams{
-		Role:                    string(msg.Role),
-		Content:                 msg.Content,
-		Origin:                  string(msg.Origin),
-		Authority:               string(msg.Authority),
-		TrustTier:               string(msg.TrustTier),
-		ContentPartsJson:        encoded.contentParts,
-		HostSecretRedactionJson: encoded.hostSecretRedaction,
-		Kind:                    string(msg.Kind),
-		HostSignalID:            msg.HostSignalID,
-		ToolCallsJson:           encoded.toolCalls,
-		ToolResultJson:          encoded.toolResult,
-		WorkerSummaryJson:       encoded.workerSummary,
-		GroundingJson:           encoded.grounding,
-		NavigationRefsJson:      encoded.navigationRefs,
-		CompactedChunkJson:      encoded.compactedChunk,
-		WorkflowFeedbackJson:    encoded.workflowFeedback,
-		BlueprintJson:           encoded.blueprint,
-		CompletionReportJson:    encoded.completionReport,
-		ArtifactIdsJson:         encoded.artifactIDs,
-		EvidenceHandlesJson:     encoded.evidenceHandles,
-		CompactionCheckpoint:    int64(boolToInt(msg.CompactionCheckpoint)),
-		Visibility:              messageVisibilityColumn(msg.Visibility),
-		DraftVersionCount:       int64(msg.DraftVersionCount),
-		DraftStatus:             string(msg.DraftStatus),
-		Seq:                     seq,
-		ReasoningJson:           encoded.reasoning,
-		SessionID:               sessionID,
-		ID:                      messageID,
+		Role:                 string(msg.Role),
+		Content:              msg.Content,
+		Origin:               string(msg.Origin),
+		Authority:            string(msg.Authority),
+		TrustTier:            string(msg.TrustTier),
+		Kind:                 string(msg.Kind),
+		HostSignalID:         msg.HostSignalID,
+		NavigationRefsJson:   encoded.NavigationRefsJson,
+		CompactionCheckpoint: int64(boolToInt(msg.CompactionCheckpoint)),
+		Visibility:           messageVisibilityColumn(msg.Visibility),
+		DraftVersionCount:    int64(msg.DraftVersionCount),
+		DraftStatus:          string(msg.DraftStatus),
+		Seq:                  seq,
+		SessionID:            sessionID,
+		ID:                   messageID,
 	})
 	if err != nil {
 		return api.Message{}, err
 	}
 	if n == 0 {
 		return api.Message{}, fmt.Errorf("%w: %s", ErrMessageNotFound, messageID)
+	}
+	if err := updateMessageJSONColumns(ctx, tx, sessionID, messageID, encoded); err != nil {
+		return api.Message{}, err
 	}
 	msg.ID = messageID
 	oldSpillRefs, err := replaceMessageSpillRefs(ctx, qtx, projectID, msg)

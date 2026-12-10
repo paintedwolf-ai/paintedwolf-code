@@ -197,7 +197,7 @@ func (f fullPassAdmission) preemptPathScans(ctx context.Context, canonical, pass
 		return
 	}
 	for _, s := range open {
-		if members[s.ScannerID] && s.TargetKind == api.ScanTargetPaths && proactiveTrigger(s.Trigger) {
+		if members[s.ScannerID] && s.TargetKind == api.ScanTargetPaths && scanbase.ProactiveTrigger(s.Trigger) {
 			f.c.Preempt(ctx, s.ID, "superseded by a full pass")
 		}
 	}

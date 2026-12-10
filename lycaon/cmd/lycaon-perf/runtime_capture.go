@@ -40,13 +40,13 @@ func (s *runState) collectInternalPerformance(resources *resourceSummary) error 
 		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
 			return fmt.Errorf("decode performance record: %w", err)
 		}
-		if record.Kind == "operation" {
+		if record.Kind == observability.PerformanceRecordOperation {
 			s.metrics.add("internal."+record.Operation, float64(record.DurationUS)/1000)
 		}
-		if record.Kind == "capture" && record.Runtime != nil {
+		if record.Kind == observability.PerformanceRecordCapture && record.Runtime != nil {
 			s.correctness.PerfRecordsDropped += record.Runtime.RecordsDropped
 		}
-		if record.Kind != "runtime" {
+		if record.Kind != observability.PerformanceRecordRuntime {
 			continue
 		}
 		if record.Time.IsZero() || record.Runtime == nil || record.Runtime.HeapAllocBytes == 0 || record.Runtime.Goroutines <= 0 {

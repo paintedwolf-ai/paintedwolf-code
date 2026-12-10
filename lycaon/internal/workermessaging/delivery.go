@@ -14,12 +14,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// Recipient labels for the two directions.
-const (
-	RecipientCoordinator = "coordinator"
-	RecipientWorker      = "worker"
-)
-
 // Line and byte bounds across one coordinator or worker request; any remaining
 // messages stay queued for later requests.
 const (
@@ -59,7 +53,7 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 		if err != nil {
 			return assembly.MessageDelivery{}, err
 		}
-		out := assembly.MessageDelivery{Recipient: RecipientWorker}
+		out := assembly.MessageDelivery{Recipient: inject.RecipientWorker}
 		_, err = d.openPage(ctx, actor, w.ID, w.Name, generation, workerrecords.MaxPageMessages, maxCoordinatorBytes, &out)
 		if err != nil {
 			return assembly.MessageDelivery{}, err
@@ -70,7 +64,7 @@ func (d *Delivery) PrepareMessages(ctx context.Context, sess *api.Session) (asse
 	if err != nil {
 		return assembly.MessageDelivery{}, err
 	}
-	out := assembly.MessageDelivery{Recipient: RecipientCoordinator}
+	out := assembly.MessageDelivery{Recipient: inject.RecipientCoordinator}
 	usedBytes := 0
 	for i, w := range pending {
 		remLines := maxCoordinatorLines - len(out.Lines)
@@ -117,7 +111,7 @@ func (d *Delivery) CommitMessages(ctx context.Context, sessionID string, deliver
 		return nil
 	}
 	role := workerrecords.RoleCoordinator
-	if delivery.Recipient == RecipientWorker {
+	if delivery.Recipient == inject.RecipientWorker {
 		role = workerrecords.RoleWorker
 	}
 	actor := workerrecords.Actor{SessionID: sessionID, Role: role, PrincipalID: sessionID}

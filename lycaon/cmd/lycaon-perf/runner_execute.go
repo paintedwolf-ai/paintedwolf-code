@@ -143,7 +143,7 @@ func (s runExecutor) createProjectAndSession(ctx context.Context) error {
 	err := s.client.request(ctx, http.MethodPost, "/v1/projects", api.CreateProjectRequest{
 		Roots: []api.CreateProjectRootInput{{Path: s.projectDir}},
 	}, &s.project)
-	s.metrics.add("project.create", elapsedMS(started))
+	s.metrics.add(scenarioProjectCreate, elapsedMS(started))
 	if err != nil {
 		return err
 	}
@@ -151,7 +151,7 @@ func (s runExecutor) createProjectAndSession(ctx context.Context) error {
 	err = s.client.request(ctx, http.MethodPost, "/v1/sessions", api.CreateSessionRequest{
 		ProjectID: s.project.ID, Posture: api.SessionPostureBuild,
 	}, &s.session)
-	s.metrics.add("session.accept", elapsedMS(started))
+	s.metrics.add(scenarioSessionAccept, elapsedMS(started))
 	if err != nil {
 		return err
 	}
@@ -159,12 +159,12 @@ func (s runExecutor) createProjectAndSession(ctx context.Context) error {
 	if err := s.client.waitPrepared(ctx, s.session.ID); err != nil {
 		return err
 	}
-	s.metrics.add("session.prepare", elapsedMS(started))
+	s.metrics.add(scenarioSessionPrepare, elapsedMS(started))
 	started = time.Now()
 	if _, err := s.client.bootstrap(ctx, s.session.ID); err != nil {
 		return err
 	}
-	s.metrics.add("session.bootstrap.cold", elapsedMS(started))
+	s.metrics.add(scenarioSessionBootstrapCold, elapsedMS(started))
 	return nil
 }
 
@@ -174,7 +174,7 @@ func (s runScenarioRunner) runQueryScenarios(ctx context.Context) error {
 		if _, err := s.client.bootstrap(ctx, s.session.ID); err != nil {
 			return err
 		}
-		s.metrics.add("session.bootstrap.warm", elapsedMS(started))
+		s.metrics.add(scenarioSessionBootstrapWarm, elapsedMS(started))
 
 		if err := s.measureSourceTree(ctx); err != nil {
 			return err
@@ -197,7 +197,7 @@ func (s runScenarioRunner) runConcurrentBootstrap(ctx context.Context) error {
 					errs <- err
 					return
 				}
-				s.metrics.add("session.bootstrap.concurrent", elapsedMS(started))
+				s.metrics.add(scenarioSessionBootstrapConcurrent, elapsedMS(started))
 			}
 		}()
 	}
@@ -232,7 +232,7 @@ func (s runScenarioRunner) runPromptScenario(ctx context.Context, index int, mea
 		OperationID: uuid.NewString(), Text: fmt.Sprintf("performance turn %d", index),
 	}, &accepted)
 	if measured {
-		s.metrics.add("prompt.accept", elapsedMS(started))
+		s.metrics.add(scenarioPromptAccept, elapsedMS(started))
 	}
 	if err != nil {
 		return err
@@ -240,7 +240,7 @@ func (s runScenarioRunner) runPromptScenario(ctx context.Context, index int, mea
 	started = time.Now()
 	settled, err := s.client.waitPromptSettled(ctx, s.session.ID, baseline)
 	if measured {
-		s.metrics.add("prompt.settle", elapsedMS(started))
+		s.metrics.add(scenarioPromptSettle, elapsedMS(started))
 	}
 	if err != nil {
 		return err
@@ -254,7 +254,7 @@ func (s runScenarioRunner) runPromptScenario(ctx context.Context, index int, mea
 		return err
 	}
 	if measured {
-		s.metrics.add("prompt.stream_replay", elapsedMS(started))
+		s.metrics.add(scenarioPromptStreamReplay, elapsedMS(started))
 		s.correctness.PromptTurnsSettled++
 		s.correctness.StreamReplaysDone++
 	}

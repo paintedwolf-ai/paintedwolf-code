@@ -175,7 +175,7 @@ func TestProgramNativeDispatchRealEntryFixtures(t *testing.T) {
 	assertRenderedFeedback := func(t *testing.T, f programReceiptFixture, bound toolcontract.BoundOperation, res toolexecution.NativeInvocationResult, invokeErr error, executor *toolexecution.Executor, frame toolexecution.ProgramFrame, tc tools.ToolContext, memory *toolcontract.ProgramMemory, state, wantCode string) (*guidance.Refusal, string) {
 		t.Helper()
 		testutil.FailErr(t, "settle child", f.recorder.SettleChild(t.Context(), bound.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: res.Producer, OwnerInvoked: res.OwnerInvoked, DetailReference: "output:child"}))
-		testutil.FailErr(t, "settle program", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{State: state, StopCode: wantCode, DetailReference: "output:program"}))
+		testutil.FailErr(t, "settle program", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{State: api.CommandProgramState(state), StopCode: wantCode, DetailReference: "output:program"}))
 		prepared, err := toolexecution.PrepareProgramFailure(t.Context(), frame, f.recorder, memory, diagnosticScreen(f), tc, bound, invokeErr)
 		testutil.FailErr(t, "prepare program failure", err)
 		t.Cleanup(prepared.Close)

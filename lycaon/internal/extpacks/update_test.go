@@ -64,7 +64,7 @@ func TestLockChangesDetectsUpgradeDowngradeAndRevision(t *testing.T) {
 	changes := LockChanges(current, candidate)
 	kinds := map[string]string{}
 	for _, change := range changes {
-		kinds[change.PackID] = change.Kind
+		kinds[change.PackID] = string(change.Kind)
 	}
 
 	want := map[string]string{

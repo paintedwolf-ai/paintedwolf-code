@@ -91,7 +91,7 @@ func New(before, after api.SourceComparisonSide, attribution *api.SourceComparis
 func (d *Document) prepare() { d.preparation.Do(d.prepareRows) }
 
 func comparisonSideKnown(side api.SourceComparisonSide) bool {
-	return side.Availability == "" || side.Availability == "available" || side.Availability == "absent"
+	return side.Availability == "" || side.Availability == api.SourceContentAvailabilityAvailable || side.Availability == api.SourceContentAvailabilityAbsent
 }
 
 func side(s api.SourceComparisonSide, text string) api.SourceReaderSide {
@@ -180,7 +180,7 @@ func normalizedScreen(screen *api.SecretScreen, text string) *api.SecretScreen {
 // DisplayRow resolves a right-hand source coordinate to its paired display row.
 func (d *Document) DisplayRow(index int) int {
 	d.prepare()
-	if index >= 0 && index < len(d.rows) && d.rows[index].Kind == "insert" {
+	if index >= 0 && index < len(d.rows) && d.rows[index].Kind == api.SourceReaderRowKindInsert {
 		if peer := d.rows[index].peer; peer >= 0 {
 			return peer
 		}
@@ -189,10 +189,10 @@ func (d *Document) DisplayRow(index int) int {
 }
 
 // RowAtLine resolves original coordinates without sending an index of the whole document.
-func (d *Document) RowAtLine(line int, side string) int {
+func (d *Document) RowAtLine(line int, side api.SourceComparisonLineSide) int {
 	d.prepare()
 	rows := d.afterRows
-	if side == "before" {
+	if side == api.SourceComparisonLineSideBefore {
 		rows = d.beforeRows
 	}
 	if len(rows) == 0 || line > len(rows) {

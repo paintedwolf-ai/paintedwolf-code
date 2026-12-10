@@ -1587,12 +1587,40 @@ const nextPendingScanID = `-- name: NextPendingScanID :one
 SELECT id FROM code_scans
 WHERE status = 'pending'
   AND source_snapshot_id != 'warming'
-ORDER BY CASE WHEN scanner_id = 'lycaon-sast' THEN 1 ELSE 0 END, created_at
+ORDER BY created_at
 LIMIT 1
 `
 
 func (q *Queries) NextPendingScanID(ctx context.Context) (string, error) {
 	row := q.db.QueryRowContext(ctx, nextPendingScanID)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
+const nextPendingScanIDExcept = `-- name: NextPendingScanIDExcept :one
+SELECT id FROM code_scans
+WHERE status = 'pending'
+  AND source_snapshot_id != 'warming'
+  AND scanner_id NOT IN (/*SLICE:claim_last_scanner_ids*/?)
+ORDER BY created_at
+LIMIT 1
+`
+
+// Scanners the catalog declares claim_last wait behind every other pending
+// scan: the runner asks for the oldest scan outside them first.
+func (q *Queries) NextPendingScanIDExcept(ctx context.Context, claimLastScannerIds []sql.NullString) (string, error) {
+	query := nextPendingScanIDExcept
+	var queryParams []interface{}
+	if len(claimLastScannerIds) > 0 {
+		for _, v := range claimLastScannerIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:claim_last_scanner_ids*/?", strings.Repeat(",?", len(claimLastScannerIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:claim_last_scanner_ids*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
 	var id string
 	err := row.Scan(&id)
 	return id, err

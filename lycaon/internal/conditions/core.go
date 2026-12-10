@@ -442,7 +442,7 @@ func registerCoreRuleFacts(reg *ConditionRegistry) error {
 		}},
 		{"agent_is_plan_writer", func(ec EvalContext) (bool, error) {
 			agent, _ := ec.ToolArgs["agent_type"].(string)
-			return strings.EqualFold(strings.TrimSpace(agent), "plan-writer"), nil
+			return agentWritesPlans(agent), nil
 		}},
 	}
 	for _, fact := range facts {

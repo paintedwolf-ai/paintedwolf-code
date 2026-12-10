@@ -19,44 +19,12 @@ const NextStepsKindRoot = "host/next-steps"
 // NextStepsUnitID returns the catalog unit for a rule code.
 func NextStepsUnitID(code string) string { return NextStepsKindRoot + "/" + code }
 
-// inventoryKindRoots contains content resolved through pack composition.
-var inventoryKindRoots = []string{
-	"policy",
-	"guidance",
-	"workflows",
-	ArchiveKindRoot,
-	"agents",
-	"tools",
-	"approvals",
-	"playbooks",
-	"skills",
-	"host/bindings",
-	"host/detection-packs",
-	CredentialSlotsKindRoot,
-	"host/user-notices",
-	NextStepsKindRoot,
-	"shared",
-	"mcp_bindings",
-	"contributions/commands",
-	"contributions/menus",
-	"contributions/keybindings",
-	"contributions/editor-actions",
-	"contributions/themes",
-	"contributions/configuration",
-	"contributions/mcp-requirements",
-	"contributions/search-sources",
-	"contributions/operations",
-}
-
-// ContributionRootPrefix namespaces the declarative contribution kind roots.
-const ContributionRootPrefix = "contributions/"
-
 // ProviderSeparator is excluded from pack ids, making scoped unit ids unambiguous.
 const ProviderSeparator = ":"
 
 // ProviderScoped identifies unit kinds namespaced by their providing pack.
 func ProviderScoped(kindRoot string) bool {
-	return strings.HasPrefix(kindRoot, ContributionRootPrefix) || kindRoot == DetectionPackKindRoot || kindRoot == CredentialSlotsKindRoot
+	return kindRootByName[kindRoot].ProviderScoped
 }
 
 // GuidanceGateFeedbackDir is shared by unit naming and feedback loading.
@@ -74,41 +42,9 @@ const (
 	ScopeDeviceOnly
 )
 
-// Every inventory root has one project-scope class.
-var projectScopeByKind = map[string]ProjectScopeClass{
-	"workflows": ScopeShared,
-	// Sealed copies serve existing runs; projects cannot replace them.
-	ArchiveKindRoot: ScopeDeviceOnly,
-	"agents":        ScopeShared,
-	"guidance":      ScopeShared,
-	"shared":        ScopeShared,
-	"policy":        ScopeAdditive,
-	"approvals":     ScopeAdditive,
-	"playbooks":     ScopeAdditive,
-	// Contributions require device installation.
-	"contributions/commands":         ScopeDeviceOnly,
-	"contributions/menus":            ScopeDeviceOnly,
-	"contributions/keybindings":      ScopeDeviceOnly,
-	"contributions/editor-actions":   ScopeDeviceOnly,
-	"contributions/configuration":    ScopeDeviceOnly,
-	"contributions/mcp-requirements": ScopeDeviceOnly,
-	"contributions/themes":           ScopeDeviceOnly,
-	"contributions/search-sources":   ScopeDeviceOnly,
-	"contributions/operations":       ScopeDeviceOnly,
-	"tools":                          ScopeDeviceOnly,
-	"host/bindings":                  ScopeDeviceOnly,
-	"host/user-notices":              ScopeDeviceOnly,
-	NextStepsKindRoot:                ScopeAdditive,
-	"mcp_bindings":                   ScopeDeviceOnly,
-	"skills":                         ScopeDeviceOnly,
-	// Recognition rules require device installation.
-	DetectionPackKindRoot:   ScopeDeviceOnly,
-	CredentialSlotsKindRoot: ScopeDeviceOnly,
-}
-
 // ProjectScope returns the project-scope class for a kind root, or 0 if unknown.
 func ProjectScope(kindRoot string) ProjectScopeClass {
-	return projectScopeByKind[kindRoot]
+	return kindRootByName[kindRoot].Scope
 }
 
 // ProjectDisableAllowed preserves device rules for additive kinds.
@@ -121,12 +57,12 @@ func ProjectDisableAllowed(kindRoot string, deviceResolved bool) bool {
 func KindRootForUnitID(rel string) string {
 	rel = strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rel)), "/")
 	best := ""
-	for _, root := range inventoryKindRoots {
-		if rel != root && !strings.HasPrefix(rel, root+"/") {
+	for _, spec := range kindRoots {
+		if rel != spec.Root && !strings.HasPrefix(rel, spec.Root+"/") {
 			continue
 		}
-		if len(root) > len(best) {
-			best = root
+		if len(spec.Root) > len(best) {
+			best = spec.Root
 		}
 	}
 	return best
@@ -153,7 +89,8 @@ func InventoryPack(p Pack, man Manifest) (PackContent, error) {
 	}
 	var units []InventoriedUnit
 	var diags []Diagnostic
-	for _, kind := range inventoryKindRoots {
+	for _, spec := range kindRoots {
+		kind := spec.Root
 		dir := p.Root.Join(strings.Split(kind, "/")...)
 		if !dir.IsDir() {
 			continue
@@ -200,7 +137,7 @@ func InventoryPack(p Pack, man Manifest) (PackContent, error) {
 			if err != nil {
 				return fmt.Errorf("read %s: %w", at, err)
 			}
-			if kind == "policy" {
+			if spec.UpgradesOAR {
 				upgraded, _, err := oardraft.Upgrade(data)
 				if err != nil {
 					diags = append(diags, Diagnostic{
@@ -314,114 +251,11 @@ func UnitIDFor(packID, rel string) string {
 	if ProviderScoped(kindRoot) && strings.TrimSpace(packID) == "" {
 		return ""
 	}
-	if strings.HasPrefix(kindRoot, ContributionRootPrefix) {
-		// contributions/<kind>/<name>.yaml → contributions/<kind>/<pack-id>:<name>.
-		// Each contribution is one flat YAML file.
-		if len(parts) != 3 || !strings.HasSuffix(parts[2], ".yaml") {
-			return ""
-		}
-		stem := strings.TrimSuffix(parts[2], ".yaml")
-		if stem == "" {
-			return ""
-		}
-		return kindRoot + "/" + packID + ProviderSeparator + stem
-	}
-	switch kindRoot {
-	case "workflows":
-		// workflows/<id>/workflow.yaml → workflows/<id>
-		if len(parts) >= 2 && parts[len(parts)-1] == "workflow.yaml" {
-			return "workflows/" + parts[1]
-		}
-		// workflows/_templates/name.yaml → workflows/_templates/name (same for _topologies)
-		if len(parts) >= 3 && strings.HasPrefix(parts[1], "_") {
-			leaf := parts[len(parts)-1]
-			stem := strings.TrimSuffix(strings.TrimSuffix(leaf, ".yaml"), ".yml")
-			if stem == "" || stem == leaf {
-				return ""
-			}
-			return "workflows/" + parts[1] + "/" + stem
-		}
-		return ""
-	case ArchiveKindRoot:
-		return archiveUnitID(parts)
-	case "skills":
-		// Only SKILL.md defines a unit; adjacent files remain its payload.
-		if len(parts) == 3 && parts[2] == "SKILL.md" {
-			return "skills/" + parts[1]
-		}
-		return ""
-	case "policy":
-		if len(parts) != 2 {
-			return ""
-		}
-		ext := filepath.Ext(parts[1])
-		if ext != ".json" && ext != ".yaml" && ext != ".yml" {
-			return ""
-		}
-		return "policy/" + strings.TrimSuffix(parts[1], ext)
-	case "guidance":
-		if strings.HasSuffix(parts[len(parts)-1], ".md") {
-			// guidance/foo.md or guidance/enrich/foo.md
-			return strings.TrimSuffix(rel, ".md")
-		}
-		// Gate feedback participates in the catalog revision; other guidance YAML is fixed.
-		if len(parts) == 3 && parts[1] == GuidanceGateFeedbackDir && strings.HasSuffix(parts[2], ".yaml") {
-			return strings.TrimSuffix(rel, ".yaml")
-		}
-		return ""
-	case "host/bindings", "host/user-notices", NextStepsKindRoot:
-		if strings.HasSuffix(rel, ".yaml") || strings.HasSuffix(rel, ".yml") {
-			return strings.TrimSuffix(strings.TrimSuffix(rel, ".yaml"), ".yml")
-		}
-		return ""
-	case DetectionPackKindRoot:
-		return detectionPackUnitID(packID, parts)
-	case CredentialSlotsKindRoot:
-		if len(parts) != 3 || !strings.HasSuffix(parts[2], ".yaml") {
-			return ""
-		}
-		stem := strings.TrimSuffix(parts[2], ".yaml")
-		if stem == "" || strings.HasPrefix(stem, ".") || strings.HasPrefix(stem, "_") || strings.Contains(stem, ProviderSeparator) {
-			return ""
-		}
-		return kindRoot + "/" + packID + ProviderSeparator + stem
-	case "agents":
-		if strings.HasSuffix(rel, ".md") || strings.HasSuffix(rel, ".yaml") {
-			return strings.TrimSuffix(strings.TrimSuffix(rel, ".md"), ".yaml")
-		}
-		return ""
-	case "approvals", "playbooks", "tools":
-		if strings.HasSuffix(rel, ".yaml") || strings.HasSuffix(rel, ".yml") || strings.HasSuffix(rel, ".md") {
-			base := rel
-			for _, ext := range []string{".yaml", ".yml", ".md"} {
-				base = strings.TrimSuffix(base, ext)
-			}
-			return base
-		}
-		return ""
-	case "shared":
-		if strings.HasSuffix(rel, ".md") || strings.HasSuffix(rel, ".yaml") {
-			base := rel
-			for _, ext := range []string{".md", ".yaml"} {
-				base = strings.TrimSuffix(base, ext)
-			}
-			return base
-		}
-		return ""
-	case "mcp_bindings":
-		// mcp_bindings/<id>.yaml → mcp_bindings/<id>.
-		if len(parts) != 2 {
-			return ""
-		}
-		leaf := parts[1]
-		stem := strings.TrimSuffix(strings.TrimSuffix(leaf, ".yaml"), ".yml")
-		if stem == "" || stem == leaf {
-			return ""
-		}
-		return MCPBindingUnitID(stem)
-	default:
+	spec, ok := kindRootByName[kindRoot]
+	if !ok {
 		return ""
 	}
+	return spec.UnitID(packID, rel, parts)
 }
 
 // LoadManifest reads extension.yaml from a pack root on disk — an install

@@ -3,43 +3,14 @@ package observability
 import (
 	"encoding/json"
 	"strings"
-)
 
-// secretFieldNames trigger whole-value redaction by normalized field name.
-var secretFieldNames = []string{
-	"api_key",
-	"apikey",
-	"access_key",
-	"auth_key",
-	"access_token",
-	"refresh_token",
-	"client_secret",
-	"authorization",
-	"password",
-	"secret",
-	"token",
-	"credential",
-	"private_key",
-}
+	"github.com/lycaon/lycaon/internal/credentialname"
+)
 
 // secretValueMapNames retain map keys while redacting every leaf value.
 var secretValueMapNames = map[string]bool{
 	"env":     true,
 	"headers": true,
-}
-
-// IsSecretFieldName reports whether a normalized field name carries a secret.
-func IsSecretFieldName(name string) bool {
-	normalized := strings.NewReplacer("-", "_", " ", "_").Replace(strings.ToLower(strings.TrimSpace(name)))
-	if normalized == "" {
-		return false
-	}
-	for _, needle := range secretFieldNames {
-		if strings.Contains(normalized, needle) {
-			return true
-		}
-	}
-	return false
 }
 
 // ScrubValue redacts fields and embedded patterns in a decoded value tree.
@@ -48,7 +19,7 @@ func ScrubValue(v any) any {
 	case map[string]any:
 		out := make(map[string]any, len(val))
 		for k, inner := range val {
-			if IsSecretFieldName(k) {
+			if credentialname.Bundled().Matches(credentialname.Field, k) {
 				out[k] = redacted
 				continue
 			}
