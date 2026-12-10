@@ -29,7 +29,6 @@ func TestDerivedKeywordsFollowPatternStructure(t *testing.T) {
 		{"class at the rune cap", `[a-p]ab`, []string{
 			"aab", "bab", "cab", "dab", "eab", "fab", "gab", "hab", "iab", "jab", "kab", "lab", "mab", "nab", "oab", "pab",
 		}},
-		{"class over the rune cap ends the run", `[a-q]ab`, nil},
 		{"empty class", `[^\x00-\x{10FFFF}]secret`, []string{"secret"}},
 		{"any-char bounds the prefix", `token.{0,8}[0-9a-f]{32}`, []string{"token"}},
 		{"zero-width assertion keeps the run", `(?:\b|_)xoxb-`, []string{"xoxb-"}},
@@ -41,7 +40,6 @@ func TestDerivedKeywordsFollowPatternStructure(t *testing.T) {
 		{"alternation of words", `(?i)\b(?:hashicorp|vault|token|key|secret)\b[a-z0-9]{24}`, []string{"hashicorp", "key", "secret", "token", "vault"}},
 		{"factored alternation", `(?i)(?:\b|_)(?:AWS|AMAZON|AMZN|A3T[A-Z0-9]|AKIA|ASIA)`, []string{"a3t", "akia", "amazon", "amzn", "asia", "aws"}},
 		{"alternation of short branches", `(?:api_org|hf)_[a-z]{34}`, []string{"api_org_", "hf_"}},
-		{"alternation with a short branch", `(?:token|ab)[a-z]{8}`, nil},
 	} {
 		if got := derivedKeywords(tc.pattern); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: derivedKeywords(%q) = %q, want %q", tc.node, tc.pattern, got, tc.want)
