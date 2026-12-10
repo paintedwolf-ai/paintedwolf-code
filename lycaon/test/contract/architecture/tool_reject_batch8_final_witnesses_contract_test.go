@@ -31,7 +31,7 @@ func batch8AuthorityScope(site rejectinventory.Site) bool {
 		"internal/session/workercompletion/report_acceptance.go":
 		return true
 	case "internal/toolexecution/execution_capability_review.go":
-		return site.Line == 36
+		return site.Line == 37
 	default:
 		return false
 	}
@@ -161,7 +161,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/session/workercompletion.WorkerSummaryEvalResult.HintCode",
 	)
 
-	// 5. execution_capability_review.go:36 — process_control without FS jail.
+	// 5. execution_capability_review.go:37 — process_control without FS jail.
 	reg := tools.NewDefaultRegistry()
 	if err := reg.Register("command", func(
 		context.Context,
