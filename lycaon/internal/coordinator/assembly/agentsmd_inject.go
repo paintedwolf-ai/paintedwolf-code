@@ -68,7 +68,10 @@ func splitPreHistoryAgentsMDPolicies(delivery AgentsMDPolicyDelivery) (preHistor
 }
 
 func projectPolicyLocation(msg api.Message) (string, string, bool) {
-	if msg.RequestFrame != api.RequestFrameProjectGuidance || msg.SourceContext == nil || len(msg.SourceContext.Locations) != 1 {
+	if msg.RequestFrame != api.RequestFrameProjectGuidance || msg.Role != api.MessageRoleSystem ||
+		msg.Origin != api.MessageOriginProject || msg.Authority != api.ContentAuthorityDeveloper ||
+		msg.TrustTier != api.ContentTrustTierTrusted || len(msg.ContentParts) != 0 ||
+		msg.SourceContext == nil || len(msg.SourceContext.Locations) != 1 {
 		return "", "", false
 	}
 	loc := msg.SourceContext.Locations[0]
