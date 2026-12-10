@@ -77,8 +77,8 @@ func referenceBinary(ctx context.Context, name string) (string, bool) {
 	case testutil.GNUCoreutils:
 		// Version 9 introduced the device major/minor directives.
 		return testutil.GNUReference(ctx, name, testutil.GNUCoreutils, 9)
-	case testutil.GNUDiffutils:
-		return testutil.GNUReference(ctx, name, testutil.GNUDiffutils, 0)
+	case testutil.GNUDiffutils, testutil.GNUFindutils, testutil.GNUSed:
+		return testutil.GNUReference(ctx, name, family, 0)
 	}
 	for _, candidate := range []string{"g" + name, name} {
 		path, err := exec.LookPath(candidate)
