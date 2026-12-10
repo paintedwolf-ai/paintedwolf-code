@@ -40,7 +40,7 @@ def validate_website_receipt(receipt: dict, expected: dict) -> None:
 class WebsiteDownloads(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.channels = {"stable": [], "preview": []}
+        self.channels = {channel: [] for channel in release_channels()}
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
