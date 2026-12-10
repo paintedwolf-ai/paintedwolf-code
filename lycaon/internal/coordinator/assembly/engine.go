@@ -333,7 +333,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 
 	// Volatile worker context follows cached history.
 	if sess.IsWorkerChild() && deps.Workers.Leg != nil {
-		legMsgs, err := contextAssembler.appendWorkerLegInject(ctx, sess, rendered, turn)
+		legMsgs, err := contextAssembler.appendWorkerLegInject(ctx, sess, turn)
 		if err != nil {
 			return nil, err
 		}

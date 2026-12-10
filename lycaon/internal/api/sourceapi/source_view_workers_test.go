@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/api/workersource"
 	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -38,21 +39,7 @@ func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
 		t.Fatal("expected different states to be unequal")
 	}
 
-	// workerWorkspaceLabel fallbacks
-	if got := workerWorkspaceLabel(workerworkspace.Descriptor{WorkerName: " alpha "}); got != "alpha" {
-		t.Fatalf("label(WorkerName) = %q, want alpha", got)
-	}
-	if got := workerWorkspaceLabel(workerworkspace.Descriptor{AgentType: " reviewer "}); got != "reviewer" {
-		t.Fatalf("label(AgentType) = %q, want reviewer", got)
-	}
-	if got := workerWorkspaceLabel(workerworkspace.Descriptor{WorkspaceKey: "12345678-aaaa"}); got != "worker-12345678" {
-		t.Fatalf("label(WorkspaceKey) = %q, want worker-12345678", got)
-	}
-	if got := workerWorkspaceLabel(workerworkspace.Descriptor{WorkspaceKey: "short"}); got != "worker" {
-		t.Fatalf("label(short) = %q, want worker", got)
-	}
-
-	// toWireWorkerWorkspaceDescriptor with nil, ready, and unavailable marks
+	// workersource.Descriptor with nil, ready, and unavailable marks
 	desc := workerworkspace.Descriptor{
 		WorkspaceKey:   "k1",
 		WorkerRecordID: "rec-1",
@@ -67,7 +54,7 @@ func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
 			{CapturedRootID: "r2", Label: "docs", IsPrimary: false, DisplayPrefix: "@docs/"},
 		},
 	}
-	plain := toWireWorkerWorkspaceDescriptor(desc, nil)
+	plain := workersource.Descriptor(desc, nil)
 	if len(plain.Roots) != 2 || plain.Roots[1].DisplayPrefix != "@docs/" || plain.ChangeSummary != nil || plain.ChangesUnavailable {
 		t.Fatalf("plain descriptor = %+v", plain)
 	}
@@ -76,11 +63,11 @@ func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
 		Deleted:         2,
 		UnmappedChanges: 1,
 	})
-	withMarks := toWireWorkerWorkspaceDescriptor(desc, marks)
+	withMarks := workersource.Descriptor(desc, marks)
 	if withMarks.ChangesUnavailable || withMarks.ChangeSummary == nil || withMarks.ChangeSummary.Changed != 1 || withMarks.ChangeSummary.Deleted != 2 || withMarks.ChangeSummary.UnmappedChanges != 1 {
 		t.Fatalf("withMarks descriptor = %+v", withMarks)
 	}
-	withUnavail := toWireWorkerWorkspaceDescriptor(desc, workerworkspace.UnavailableChangeMarks())
+	withUnavail := workersource.Descriptor(desc, workerworkspace.UnavailableChangeMarks())
 	if !withUnavail.ChangesUnavailable || withUnavail.ChangeSummary != nil {
 		t.Fatalf("withUnavail descriptor = %+v", withUnavail)
 	}

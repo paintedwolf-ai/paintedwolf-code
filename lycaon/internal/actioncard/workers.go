@@ -14,33 +14,48 @@ const (
 )
 
 func init() {
-	register(taskResult, "task", "delegate_dispatch")
+	register(taskResult, "task")
 	register(instructWorkerResult, "instruct_worker")
 	register(workerCancelResult, "worker_cancel")
 	register(answerDecisionResult, "answer_decision")
 }
 
-// workerCallParts sets the running row target and ran text for worker calls.
-func workerCallParts(call api.ToolCall) (rowTarget, ran, noun string, ok bool) {
-	switch call.Name {
-	case "task", "delegate_dispatch":
-		name := firstNonEmpty(trimmedArg(call.Args, "name"), "Worker")
-		goal := firstNonEmpty(briefGoal(call.Args), name)
-		return name, goal, "brief", true
+// workerArgs is the row target, ran text and noun a worker tool's arguments
+// state. Running and settled cards share it; a settled card passes the worker
+// summary's name for calls whose arguments name no worker.
+type workerArgs struct{ target, ran, noun string }
+
+func workerArgParts(tool string, args map[string]any, summaryName string) (workerArgs, bool) {
+	switch tool {
+	case "task":
+		stated := firstNonEmpty(trimmedArg(args, "name"), summaryName)
+		return workerArgs{target: firstNonEmpty(stated, "Worker"), ran: firstNonEmpty(briefGoal(args), stated), noun: "brief"}, true
 	case "instruct_worker":
-		worker := trimmedArg(call.Args, "worker")
-		return worker, firstNonEmpty(trimmedArg(call.Args, "instructions"), worker), "message", true
+		worker := firstNonEmpty(trimmedArg(args, "worker"), summaryName)
+		return workerArgs{target: worker, ran: firstNonEmpty(trimmedArg(args, "instructions"), worker), noun: "message"}, true
 	case "worker_cancel":
-		worker := trimmedArg(call.Args, "worker")
-		if reason := trimmedArg(call.Args, "reason"); reason != "" {
-			return worker, reason, "message", true
+		worker := firstNonEmpty(trimmedArg(args, "worker"), summaryName)
+		if reason := trimmedArg(args, "reason"); reason != "" {
+			return workerArgs{target: worker, ran: reason, noun: "message"}, true
 		}
-		return worker, worker, "target", true
+		return workerArgs{target: worker, ran: worker, noun: "target"}, true
 	case "answer_decision":
-		worker := trimmedArg(call.Args, "worker")
-		return worker, firstNonEmpty(trimmedArg(call.Args, "answer"), worker), "message", true
+		worker := firstNonEmpty(trimmedArg(args, "worker"), summaryName)
+		return workerArgs{target: worker, ran: firstNonEmpty(trimmedArg(args, "answer"), worker), noun: "message"}, true
 	default:
-		return "", "", "", false
+		return workerArgs{}, false
+	}
+}
+
+// workerResultParts starts a settled worker card from its arguments.
+func workerResultParts(in ResultInput) Parts {
+	stated, _ := workerArgParts(in.Result.Tool, in.Result.ToolArgs, workerSummaryName(in.WorkerSummary))
+	return Parts{
+		RowTarget: stated.target,
+		Ran:       stated.ran,
+		Noun:      stated.noun,
+		Row:       []api.ActionFactKind{api.ActionFactWorker, api.ActionFactResult},
+		OmitTook:  true,
 	}
 }
 
@@ -49,24 +64,16 @@ func taskResult(in ResultInput) Parts {
 	ws := in.WorkerSummary
 	isHostPair := in.CallOrigin == api.MessageOriginHost
 
-	parts := Parts{
-		Row:      []api.ActionFactKind{api.ActionFactWorker, api.ActionFactResult},
-		OmitTook: true,
-	}
+	parts := workerResultParts(in)
 	if isHostPair {
 		parts.Label = "Worker finished"
 		if ws != nil && ws.Status == api.WorkerSummaryStatusHeld {
 			parts.Label = "Worker paused"
 		}
-		workerName := firstNonEmpty(workerSummaryName(ws), trimmedArg(result.ToolArgs, "name"), "Worker")
-		parts.RowTarget = workerName
+		// A host-written completion names the worker it reports on.
+		parts.RowTarget = firstNonEmpty(workerSummaryName(ws), parts.RowTarget)
 		parts.Ran = firstNonEmpty(workerSummaryName(ws), briefGoal(result.ToolArgs), "Worker")
 		parts.Noun = "target"
-	} else {
-		name := firstNonEmpty(trimmedArg(result.ToolArgs, "name"), workerSummaryName(ws), "Worker")
-		parts.RowTarget = name
-		parts.Ran = firstNonEmpty(briefGoal(result.ToolArgs), trimmedArg(result.ToolArgs, "name"))
-		parts.Noun = "brief"
 	}
 
 	if resultStatus(result) == statusError {
@@ -102,15 +109,7 @@ func taskResult(in ResultInput) Parts {
 func instructWorkerResult(in ResultInput) Parts {
 	result := in.Result
 	ws := in.WorkerSummary
-	worker := firstNonEmpty(trimmedArg(result.ToolArgs, "worker"), workerSummaryName(ws))
-
-	parts := Parts{
-		RowTarget: worker,
-		Ran:       firstNonEmpty(trimmedArg(result.ToolArgs, "instructions"), worker),
-		Noun:      "message",
-		Row:       []api.ActionFactKind{api.ActionFactWorker, api.ActionFactResult},
-		OmitTook:  true,
-	}
+	parts := workerResultParts(in)
 	if resultStatus(result) == statusError {
 		return parts
 	}
@@ -142,19 +141,7 @@ func instructWorkerResult(in ResultInput) Parts {
 
 func workerCancelResult(in ResultInput) Parts {
 	result := in.Result
-	worker := trimmedArg(result.ToolArgs, "worker")
-	parts := Parts{
-		RowTarget: worker,
-		Row:       []api.ActionFactKind{api.ActionFactWorker, api.ActionFactResult},
-		OmitTook:  true,
-	}
-	if reason := trimmedArg(result.ToolArgs, "reason"); reason != "" {
-		parts.Ran = reason
-		parts.Noun = "message"
-	} else {
-		parts.Ran = worker
-		parts.Noun = "target"
-	}
+	parts := workerResultParts(in)
 	if resultStatus(result) == statusError {
 		return parts
 	}
@@ -168,14 +155,7 @@ func workerCancelResult(in ResultInput) Parts {
 
 func answerDecisionResult(in ResultInput) Parts {
 	result := in.Result
-	worker := trimmedArg(result.ToolArgs, "worker")
-	parts := Parts{
-		RowTarget: worker,
-		Ran:       firstNonEmpty(trimmedArg(result.ToolArgs, "answer"), worker),
-		Noun:      "message",
-		Row:       []api.ActionFactKind{api.ActionFactWorker, api.ActionFactResult},
-		OmitTook:  true,
-	}
+	parts := workerResultParts(in)
 	if resultStatus(result) == statusError {
 		return parts
 	}

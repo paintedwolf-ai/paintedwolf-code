@@ -3,7 +3,6 @@ import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import {
   findSessionWorker,
   workerJobRef,
-  workerAgentLabel,
   type WorkerDrawerFocus,
 } from "../../chat/worker/workers-model.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
@@ -36,7 +35,7 @@ export function WorkersDrawer(props: Props) {
       open={props.open}
       testId="workers-drawer"
       titleId="workers-drawer-title"
-      title={selected() ? workerAgentLabel(selected() as WorkerTask) : "Worker"}
+      title={selected()?.label ?? "Worker"}
       closeLabel="Close worker"
       onClose={() => props.onClose()}
       closeTestId="workers-drawer-close"

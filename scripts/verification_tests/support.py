@@ -39,8 +39,10 @@ class BatchFixture(unittest.TestCase):
                      "digest-run-lock.sh", "repo-snapshot-lock.sh", "snapshot-publish.sh",
                      "artifact-paths.sh", "artifact_paths.py", "checkout-cache-dir.sh", "sha256.sh"]:
             shutil.copy2(SCRIPT.with_name(name), self.scripts / name)
+        live = json.loads(SCRIPT.with_name("verification-plan.json").read_text())
         self.catalog = {"resources": {}, "private": [], "capacity": {}, "provisions": {},
             "not_run": {"tags": {}, "tests": []}, "den_shell": [], "ready_drift": {},
+            "passthrough_arguments": {}, "impact": live["impact"], "scheduling": live["scheduling"],
             "fuzz": {"tags": [], "smoke_seconds": 1, "targets": {"./good": {"FuzzFixture": 1}}},
             "ci": {"fixture": {"targets": ["test:digest"], "minutes": 30}},
             "environment": {"names": ["PATH", "HOME", "TMPDIR", "USER", "LANG"],
@@ -130,18 +132,17 @@ sys.exit(code)
         self.queue = execution.Queue(self.root / "queue", self.root / "user-cache/paintedwolf/verification")
         self.artifacts = self.root / "artifacts"
         self.artifacts.mkdir(parents=True, exist_ok=True)
-        self.env = {**os.environ, "PW_TEST_EXECUTION_ROOT": str(self.queue.root), "PW_TEST_WORKERS": "1",
+        from verification_plan import SCHEDULER_ENV
+        host = {key: value for key, value in os.environ.items() if key not in SCHEDULER_ENV
+                and not key.startswith("PW_SOURCE_")
+                and key not in {"PW_TEST_ARTIFACT_ROOT", "PW_COMPILER_CACHE_DIR", "CARGO_TARGET_DIR"}}
+        self.env = {**host, "PW_TEST_EXECUTION_ROOT": str(self.queue.root), "PW_TEST_WORKERS": "1",
                     "PW_ARTIFACT_ROOT": str(self.artifacts),
                     "PW_LOCK_ROOT": str(self.root / "locks"),
                     "GOCACHE": str(self.root / "go-cache"), "XDG_CACHE_HOME": str(self.root / "user-cache"),
                     "PW_TEST_SNAPSHOT_ROOT": str(self.root / "snapshots"), "FIXTURE_CALLS": str(self.calls),
                     "FIXTURE_HOLD": str(self.hold), "FIXTURE_RELEASE": str(self.release),
                     "PATH": str(self.tools) + os.pathsep + os.environ["PATH"]}
-        for key in list(self.env):
-            if key.startswith("PW_SOURCE_") or key in {"PW_TEST_EXECUTION_TICKET", "PW_TEST_ARTIFACT_ROOT",
-                                                       "PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW",
-                                                       "PW_COMPILER_CACHE_DIR", "CARGO_TARGET_DIR"}:
-                self.env.pop(key)
         env_patcher = unittest.mock.patch.dict(os.environ, {
             "PW_ARTIFACT_ROOT": str(self.artifacts),
             "PW_TEST_ARTIFACT_ROOT": str(self.artifacts),

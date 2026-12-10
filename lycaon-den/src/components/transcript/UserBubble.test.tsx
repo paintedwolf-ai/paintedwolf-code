@@ -34,7 +34,7 @@ const workerView: ViewContext = {
 
 function recordWorker(state: "ready" | "cleared") {
   recordWorkerWorkspaces("project-1", [{
-    workspace_key: "ws-1", binding_job_id: "job-1", worker_name: "worker-a", state, incarnation: "inc-1",
+    workspace_key: "ws-1", binding_job_id: "job-1", label: "worker-a", worker_name: "worker-a", state, incarnation: "inc-1",
     roots: [{ captured_root_id: "r1", label: "app", is_primary: true, display_prefix: "" }],
   }]);
 }

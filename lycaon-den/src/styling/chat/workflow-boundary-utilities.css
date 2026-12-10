@@ -23,6 +23,11 @@ flex: 1;
 }
 
 
+@utility den-host-notice {
+  color: var(--den-text-muted);
+  border-left: 2px solid var(--den-line);
+  padding-left: 10px;
+}
 
 /* The activity label stays visible with reduced motion. */
 @media (prefers-reduced-motion: reduce) {

@@ -50,9 +50,6 @@ var toolOutput = []invariants.Invariant{{
 	// identity, never by sentinel strings the output may quote.
 	Name:    "no-content-substring-tool-routing",
 	Anchors: goPaths(toolRoutingFiles),
-	Exempt: []invariants.Exemption{
-		{Key: "overlay_promote_chunk.go:inspectOverlayPromoteToolContent", Reason: "shape check for the promote stamp; CompactChunk gates by diet stamp and classifier"},
-	},
 	Check: func(r *invariants.Run) {
 		for _, rel := range toolRoutingFiles {
 			f := r.GoFile(rel)

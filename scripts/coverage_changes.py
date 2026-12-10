@@ -27,7 +27,7 @@ import tempfile
 from artifact_paths import artifact_root
 import change_report
 from change_report import Finding
-from ci_policy.impact import script_change
+from ci_policy.impact import matched_areas, script_change
 import coverage_policy
 import python_coverage
 from toolchain import python_tools
@@ -38,7 +38,7 @@ GO_DIR = ROOT / "lycaon"
 GENERATED_GO = re.compile(r"^// Code generated .* DO NOT EDIT\.$", re.M)
 FUNCTION = re.compile(r"^func .*\{", re.M)
 DEN_SOURCE = re.compile(r"^lycaon-den/src/.+\.tsx?$")
-DEN_EXCLUDED = re.compile(r"(\.test\.|\.spec\.|\.d\.ts$|\.generated\.|/test/|/mocks/|/__tests__/)")
+DEN_EXCLUDED = re.compile(r"(\.d\.ts$|\.generated\.|/mocks/)")
 NATIVE_WEA_SOURCES = {
     "scripts/coordinator-benchmark/wea/tb03_tb04_sidecar_runner.py": "workers",
     "scripts/coordinator-benchmark/wea/tb07_approvals.py": "approvals",
@@ -88,10 +88,6 @@ def judge(area, units, floor):
 
 
 # Go
-
-def module_path():
-    return (GO_DIR / "go.mod").read_text().splitlines()[0].split()[1]
-
 
 def exempt_packages():
     out = []
@@ -229,23 +225,13 @@ PORTABLE_PYTHON_ENGINE_ENV = "PW_PORTABLE_PYTHON_ENGINE_DIR"
 
 
 def portable_python_coverage_runs(packages, targets, module):
-    recipes = [
-        ("artifact-cli", ("cmd/portable-python-artifact",), "^TestPortablePythonArtifactInstalledBundle$"),
-        ("runtime", ("internal/pythonruntime", "internal/portablepython"),
-         "^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation)"),
-        ("installed", ("internal/app/execution", "test/contract/portablepython"),
-         "^(TestInstalled(SessionAcceptanceSuite|PortablePythonReadOnlyParity)|TestPortablePython(FinalQualification|CombinedCommandAndOAR)|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_|TestPY(09|10|11|12|13|14)"
-         "|TestDirectPythonHostStopRendersAlongsideSettledEvidence$|TestManagedPythonHeldDeclineAndStalePublication$)"),
-    ]
-    # The toolhost command runner publishes the guest stop only after a real
-    # managed pytest invocation has settled. Its command wiring owns this witness.
-    if f"{module}/internal/toolhost" in targets:
-        recipes.append(("pytest-http", ("test/wiring/commands",), "^TestPythonManagedPytestRefusalProjection$"))
-    for name, paths, tests in recipes:
-        binaries = {f"{module}/{path}" for path in paths} & packages.keys()
+    for name, witness in coverage_policy.portable_python_witnesses().items():
+        if witness.get("when_targets") and not {f"{module}/{path}" for path in witness["when_targets"]} & targets:
+            continue
+        binaries = {f"{module}/{path}" for path in witness["binaries"]} & packages.keys()
         covered = go_linked(packages, binaries) & targets
         if covered:
-            yield name, binaries, covered, tests
+            yield name, binaries, covered, witness
 
 
 def stage_portable_python_coverage(root, needs_git):
@@ -288,19 +274,19 @@ def measure_portable_python_go(packages, targets, module):
                       "-manifest", str(PORTABLE_PYTHON_MANIFEST), "-root", str(root)]
             if subprocess.run(verify, cwd=ROOT).returncode:
                 return None
-        elif not stage_portable_python_coverage(root, any(name == "installed" for name, *_ in runs)):
+        elif not stage_portable_python_coverage(root, any(witness.get("git") for *_, witness in runs)):
             return None
         env = {"LYCAON_ENGINE_ROOT": directory, "PW_QUAL_ENGINE_ROOT": directory, "PW_REQUIRE_NATIVE_QUAL": "1",
                PORTABLE_PYTHON_IMAGE_ENV: "", PORTABLE_PYTHON_ENGINE_ENV: ""}
         blocks = {}
-        for name, binaries, covered, tests in runs:
-            if name == "runtime":
+        for name, binaries, covered, witness in runs:
+            if witness.get("image"):
                 runtime_env = {PORTABLE_PYTHON_IMAGE_ENV: str(root / "portable-python/image"),
                                PORTABLE_PYTHON_ENGINE_ENV: str(root / "portable-python/engine")}
             else:
                 runtime_env = {}
             native = measure_go(f"changes-go-portable-python-{name}", covered, binaries, module,
-                                selection=("-run", tests), extra_env={**env, **runtime_env})
+                                selection=("-run", witness["tests"]), extra_env={**env, **runtime_env})
             if native is None:
                 return None
             blocks = merge_go_blocks(blocks, native)
@@ -353,7 +339,7 @@ def run_go(scope):
     changed = go_changed_files(scope)
     if not changed:
         return [], False, "no changed Go source"
-    module = module_path()
+    module = verification_plan.module_path()
     packages = go_packages()
     touched = go_touched(changed, packages, tiers)
     if not touched:
@@ -413,7 +399,8 @@ def run_go(scope):
 
 def run_den(scope):
     floor = coverage_policy.changed("den")
-    changed = [p for p in scope.paths if DEN_SOURCE.match(p) and not DEN_EXCLUDED.search(p) and (ROOT / p).is_file()]
+    changed = [p for p in scope.paths if DEN_SOURCE.match(p) and not DEN_EXCLUDED.search(p)
+               and not coverage_policy.is_test_code(Path(p)) and (ROOT / p).is_file()]
     reports = artifact_root(ROOT) / "coverage" / "changes-den"
     shutil.rmtree(reports, ignore_errors=True)
     include = [f"--coverage.include={Path(p).relative_to('lycaon-den').as_posix()}" for p in changed]
@@ -479,13 +466,15 @@ def run_python(scope):
             return [], False, "no change to scripts, workflows, packaging or the task runner"
         suites = coverage_policy.python_suites()
         # A commit with no change to measure, as nightly verifies, runs every declared suite; a change to
-        # workflows, packaging or the task runner runs the runner suite, which reads them.
-        selected = suites if not scope.paths else {name: suite for name, suite in suites.items() if name == "test:runner"}
+        # what a suite reads runs the suites whose declared change areas it reaches.
+        touched = matched_areas(scope.paths)
+        selected = suites if not scope.paths else {name: suite for name, suite in suites.items()
+                                                   if touched.intersection(suite.get("areas", []))}
         if not selected:
             return [], False, "no changed scripts Python"
         failed = python_coverage.run(ROOT, selected)
         findings = [Finding("error", "python", f"{name} failed; inspect the unittest output") for name in failed]
-        measured = "the runner suite" if scope.paths else "every declared script suite"
+        measured = ", ".join(sorted(selected)) if scope.paths else "every declared script suite"
         return findings, bool(failed), f"{measured}; no changed source to measure"
     measured = f"{len(changed)} changed file(s)"
     measurements = python_coverage.measure(ROOT, changed, coverage_policy.python_suites(),

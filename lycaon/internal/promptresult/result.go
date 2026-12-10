@@ -44,7 +44,8 @@ type CloseoutBlocked struct {
 	Code           string   `json:"code"`
 	Phase          string   `json:"phase,omitempty"`
 	OpenGateLeaves []string `json:"open_gate_leaves,omitempty"`
-	Notice         string   `json:"notice,omitempty"`
+	// Notice is the person-facing message the code's catalog entry rendered.
+	Notice string `json:"notice,omitempty"`
 }
 
 // Result identifies the assistant message a prompt turn produced.

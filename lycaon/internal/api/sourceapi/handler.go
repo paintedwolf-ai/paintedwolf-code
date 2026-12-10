@@ -2,7 +2,6 @@ package sourceapi
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
@@ -322,23 +321,7 @@ func New(responses *httpio.Responder, background *taskgroup.Group, operations Op
 	h.Editor.OnDocumentOpened = func(ctx context.Context, p *project.Project) {
 		h.Watch.ScheduleDegradedWatchRecovery(ctx, p)
 	}
-	briefingBranchRoot := func(ctx context.Context, projectID, rawWorkerID string) (string, func()) {
-		noop := func() {}
-		workerID := strings.TrimSpace(rawWorkerID)
-		if workerID == "" {
-			return "", noop
-		}
-		task, ok := deps.Workers.Get(workerID)
-		if !ok || task == nil || strings.TrimSpace(task.ProjectID) != strings.TrimSpace(projectID) || strings.TrimSpace(task.WorkspaceRoot) == "" {
-			return "", noop
-		}
-		lease, err := worker.LeaseExistingBranch(ctx, task, worker.BranchLeaseOptions{Touch: false})
-		if err != nil {
-			return "", noop
-		}
-		return lease.Root, lease.Release
-	}
-	h.Briefings = briefingadmin.New(responses, briefingadmin.Dependencies{EditorDocuments: deps.EditorDocuments, Briefings: deps.Briefings, ProjectRegistry: deps.ProjectRegistry, SessionStore: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, WorkerBranchRoot: briefingBranchRoot})
+	h.Briefings = briefingadmin.New(responses, briefingadmin.Dependencies{EditorDocuments: deps.EditorDocuments, Briefings: deps.Briefings, ProjectRegistry: deps.ProjectRegistry, SessionStore: deps.SessionStore.Sessions, SourceLedger: deps.SourceLedger, WorkerWorkspaces: deps.WorkerWorkspaces})
 	return h
 }
 

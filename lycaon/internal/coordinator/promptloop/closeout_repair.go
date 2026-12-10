@@ -3,7 +3,6 @@ package promptloop
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -60,8 +59,9 @@ func (l *PromptLoop) prepareCloseoutRepair(ctx context.Context, setup *promptLoo
 }
 
 // settleCloseoutBlocked converts a stopped gated closeout into a typed
-// closeout_blocked turn outcome with a host-written notice on the transcript
+// closeout_blocked turn outcome with a notice for the person on the transcript
 // and workflow wire while keeping the workflow resumable at its current phase.
+// The model reads the requirements from the guidance row, not the notice.
 func (l *turnCloseout) settleCloseoutBlocked(
 	ctx context.Context,
 	_ PromptRunInput,
@@ -92,7 +92,7 @@ func (l *turnCloseout) settleCloseoutBlocked(
 		Origin:        api.MessageOriginHost,
 		Authority:     api.ContentAuthoritySystem,
 		TrustTier:     api.ContentTrustTierTrusted,
-		Kind:          api.MessageKindHostNudge,
+		Kind:          api.MessageKindCloseoutBlocked,
 		HostSignalID:  blocked.Code,
 		WorkflowRunID: strings.TrimSpace(st.coordinatorFrame.RunContext.RunID),
 		Visibility:    api.MessageVisibilityTranscript,
@@ -133,6 +133,15 @@ func (l *turnCloseout) settleCloseoutBlocked(
 	}, nil
 }
 
+// closeoutBlockedNoticeCopy is the person-facing message the refusal's catalog
+// entry rendered for this occurrence; a code without one stands for itself.
+func closeoutBlockedNoticeCopy(refusal *guidance.Refusal) string {
+	if message := strings.TrimSpace(refusal.Copy["message"]); message != "" {
+		return message
+	}
+	return refusal.Code().String()
+}
+
 func refusalDetails(refusal *guidance.Refusal) map[string]any {
 	return refusal.Facts.FeedbackFor(refusal.Code()).Details
 }
@@ -153,7 +162,7 @@ func buildCloseoutBlocked(refusal *guidance.Refusal, frame inject.CoordinatorTur
 		Code:           code,
 		Phase:          phase,
 		OpenGateLeaves: openLeaves,
-		Notice:         formatCloseoutBlockedNotice(code, phase, openLeaves),
+		Notice:         closeoutBlockedNoticeCopy(refusal),
 	}
 }
 
@@ -165,12 +174,4 @@ func parseCloseoutGateLeaves(raw string) []string {
 		}
 	}
 	return out
-}
-
-func formatCloseoutBlockedNotice(code, phase string, openLeaves []string) string {
-	leaves := strings.Join(openLeaves, ", ")
-	if phase != "" && leaves != "" {
-		return fmt.Sprintf("Workflow phase %s is waiting on open gate(s): %s (%s). Send a message or resolve the open gate to continue.", phase, leaves, code)
-	}
-	return fmt.Sprintf("Workflow closeout is waiting on open requirements (%s). Send a message or resolve the open requirement to continue.", code)
 }

@@ -11,6 +11,12 @@ import stat
 from scripts.linux_release.nix_closure_notices import SYSTEMS
 from scripts.release_semver import parse
 
+# The headers each cache object phase is published with: content-addressed archives are immutable, and the
+# metadata naming them is never cached.
+IMMUTABLE = {"content_type": "application/octet-stream", "cache_control": "public, max-age=31536000, immutable"}
+UNCACHED = {"content_type": "text/plain; charset=utf-8", "cache_control": "no-cache, no-store, must-revalidate"}
+OBJECT_HEADERS = {"nar": IMMUTABLE, "narinfo": UNCACHED, "cache-info": UNCACHED}
+
 
 STORE_PATH = r"/nix/store/[0123456789abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._=-]+"
 REHEARSAL_KEY = "paintedwolf-rehearsal-"
@@ -142,8 +148,7 @@ def object_record(cache: Path, relative: str, phase: str) -> dict:
         for block in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(block)
     return {"name": relative, "phase": phase, "bytes": current.stat().st_size, "sha256": digest.hexdigest(),
-            "content_type": "application/octet-stream" if phase == "nar" else "text/plain; charset=utf-8",
-            "cache_control": "public, max-age=31536000, immutable" if phase == "nar" else "no-cache, no-store, must-revalidate"}
+            **OBJECT_HEADERS[phase]}
 
 
 def inventory(cache: Path, closure: dict, keys: list[str]) -> list[dict]:

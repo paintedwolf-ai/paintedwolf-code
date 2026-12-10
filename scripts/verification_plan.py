@@ -13,8 +13,10 @@ CATALOG = Path(__file__).with_name("verification-plan.json")
 GO_MODULE = CATALOG.parent.parent / "lycaon"
 DEN = CATALOG.parent.parent / "lycaon-den"
 PLATFORM_FLOOR = GO_MODULE / "internal" / "platformfloor" / "linux_floor.txt"
-# The scheduler's own descriptors and per-operation paths; a nested request never forwards them.
-SCHEDULER_ENV = {"PW_TEST_EXECUTION_TICKET", "PW_TEST_EXECUTION_FD", "PW_TEST_RESOURCE_FD", "PW_TEST_COMPLETION_FD",
+# Every descriptor and per-operation path the scheduler exports to what it runs; a nested request never
+# forwards them, and fixtures clear them from the host's environment.
+SCHEDULER_ENV = {"PW_TEST_EXECUTION_ROOT", "PW_TEST_EXECUTION_TICKET", "PW_TEST_EXECUTION_FD", "PW_TEST_RESOURCE_FD",
+                 "PW_TEST_COMPLETION_FD",
                  "PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS", "PW_TEST_STAGE_PROGRESS",
                  "PW_TEST_STAGE_ID", "PW_TEST_BATCH_DIRECTORY", "PW_TEST_SCRATCH_ROOT", "PW_TEST_MODULE_ROOT",
                  "PW_REPO_SNAPSHOT_TOKEN", "PW_TEST_KEEP_GOING"}
@@ -61,6 +63,10 @@ def outcome_exit(code, verified=True):
     return EXIT_FAILED
 
 
+def module_path():
+    return re.search(r"^module (\S+)", (GO_MODULE / "go.mod").read_text(), re.M).group(1)
+
+
 def identity(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -92,8 +98,9 @@ def backstop_seconds(name):
 
 def catalog():
     value = json.loads(CATALOG.read_text())
-    if set(value) != {"groups", "go", "tasks", "private", "selection", "resources", "environment", "ci",
-                      "ready_drift", "capacity", "fuzz", "provisions", "not_run", "den_shell"}:
+    if set(value) != {"groups", "go", "tasks", "private", "selection", "passthrough_arguments", "resources",
+                      "environment", "ci", "ready_drift", "impact", "capacity", "fuzz", "provisions", "not_run",
+                      "den_shell", "scheduling"}:
         raise ValueError("invalid verification catalog")
     if not isinstance(value["den_shell"], list) or not all(isinstance(name, str) and name for name in value["den_shell"]):
         raise ValueError("den_shell lists the targets that launch the Den shell or its sidecar")
@@ -115,6 +122,12 @@ def catalog():
         raise ValueError("unknown verification selection grammar")
     if any(grammar == "go" and name not in value["go"] for name, grammar in value["selection"].items()):
         raise ValueError("a Go selection grammar requires a Go recipe")
+    accepted = value["passthrough_arguments"]
+    if (not isinstance(accepted, dict)
+            or any(value["selection"].get(name) != PASSTHROUGH for name in accepted)
+            or not all(isinstance(lists, list) and lists and all(strings(arguments) for arguments in lists)
+                       for lists in accepted.values())):
+        raise ValueError("passthrough_arguments lists the only argument lists a passthrough target accepts")
     for section in ("groups", "tasks"):
         for name, items in value[section].items():
             if not isinstance(items, list) or not items or not all(isinstance(item, str) and item for item in items):
@@ -122,6 +135,8 @@ def catalog():
             if section == "groups" and not set(items).issubset(names):
                 raise ValueError(f"verification {name} references an undeclared stage")
     valid_ready_drift(value["ready_drift"], names, value["groups"].get("check:drift", []))
+    valid_impact(value["impact"])
+    valid_scheduling(value["scheduling"])
     if not isinstance(value["private"], list) or not set(value["private"]).issubset(names):
         raise ValueError("private verification names must be declared")
     for name, recipe in value["go"].items():
@@ -157,7 +172,8 @@ def catalog():
         # Catalog stages and invocations outside the catalog declare resources by Task name.
         if name in value["groups"] or name in value["go"]:
             raise ValueError(f"resources describe executed stages, not {name}")
-        if (set(spec) - {"locks", "workers", "shared_locks", "progress"} or not {"locks", "workers"}.issubset(spec)
+        if (set(spec) - {"locks", "workers", "shared_locks", "progress", "browser_artifacts"}
+                or not {"locks", "workers"}.issubset(spec) or spec.get("browser_artifacts", True) is not True
                 or not isinstance(spec["locks"], list) or not isinstance(spec.get("shared_locks", []), list)
                 or not all(isinstance(lock, str) and lock for lock in spec["locks"])
                 or not all(isinstance(lock, str) for lock in spec.get("shared_locks", []))
@@ -167,6 +183,42 @@ def catalog():
                         or type(spec["workers"]) is int and spec["workers"] > 0)):
             raise ValueError(f"invalid resource recipe: {name}")
     return value
+
+
+def strings(items):
+    return isinstance(items, list) and bool(items) and all(isinstance(item, str) and item for item in items)
+
+
+def valid_impact(impact):
+    """Change areas a path selects, by input globs or by the Go packages the lanes naming the area run; the
+    machinery tests that run when CI tooling changes; and the tooling a qualification controller shares."""
+    if not isinstance(impact, dict) or set(impact) != {"areas", "machinery", "controller"}:
+        raise ValueError("impact declares areas, machinery and controller")
+    for name, area in impact["areas"].items() if isinstance(impact["areas"], dict) else [("areas", None)]:
+        if (not isinstance(area, dict) or set(area) - {"paths", "lane_arguments", "reached_only_by_paths"}
+                or ("paths" in area) == ("lane_arguments" in area)
+                or "paths" in area and not strings(area["paths"])
+                or area.get("lane_arguments", True) is not True
+                or area.get("reached_only_by_paths", True) is not True):
+            raise ValueError(f"impact area {name} declares input globs or lane_arguments")
+    if not strings(impact["machinery"]) or not strings(impact["controller"]):
+        raise ValueError("impact machinery and controller list repository paths")
+
+
+def valid_scheduling(scheduling):
+    """Which Task names wait for admission: name globs, variable values that keep a target in the queue,
+    and interactive targets that run alone and are admitted only for their declared arguments."""
+    if (not isinstance(scheduling, dict) or set(scheduling) != {"scheduled", "variables", "interactive"}
+            or not strings(scheduling["scheduled"])
+            or not isinstance(scheduling["variables"], dict)
+            or not all(isinstance(variables, dict) and variables
+                       and all(isinstance(values, list) and all(isinstance(item, str) for item in values)
+                               for values in variables.values())
+                       for variables in scheduling["variables"].values())
+            or not isinstance(scheduling["interactive"], dict)
+            or not all(isinstance(arguments, list) and all(isinstance(item, str) for item in arguments)
+                       for arguments in scheduling["interactive"].values())):
+        raise ValueError("scheduling declares scheduled name globs, admitted variable values and interactive targets")
 
 
 def valid_ready_drift(drift, names, drift_group):
@@ -419,8 +471,10 @@ def validate_selection(names, arguments):
     if len(names) != 1:
         raise ValueError("pass verification selection arguments to one target at a time")
     grammar = data["selection"][names[0]]
-    if names[0] in {"den:test:rust", "decide:test"} and arguments != ["--compile-only"]:
-        raise ValueError(f"{names[0]} accepts only --compile-only. No verification was queued")
+    accepted = data["passthrough_arguments"].get(names[0])
+    if accepted is not None and arguments not in accepted:
+        raise ValueError(f"{names[0]} accepts only {' or '.join(shlex.join(item) for item in accepted)}. "
+                         "No verification was queued")
     if grammar == "go":
         requested = go_selection(arguments, names[0])["packages"]
         scoped_packages(names[0], requested, data["go"][names[0]]["packages"])

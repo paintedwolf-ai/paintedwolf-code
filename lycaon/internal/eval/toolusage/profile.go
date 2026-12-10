@@ -70,7 +70,6 @@ type SearchMetrics struct {
 	GrepCalls             int   `json:"grep_calls"`
 	GrepMatchCardinality  []int `json:"grep_match_cardinality"`
 	FindCalls             int   `json:"find_calls"`
-	GlobCalls             int   `json:"glob_calls"`
 	FindResultCardinality []int `json:"find_result_cardinality"`
 }
 
@@ -165,7 +164,7 @@ func (p Profile) RenderTable(w io.Writer) {
 	fmt.Fprintf(w, "\nread: total=%d whole_file=%d scoped=%d ratio=%.3f re_read_paths=%d re_read_ratio=%.3f\n",
 		p.Read.TotalReads, p.Read.WholeFileReads, p.Read.ScopedReads, p.Read.WholeFileRatio,
 		p.Read.ReReadPaths, p.Read.ReReadRatio)
-	fmt.Fprintf(w, "search: grep=%d find=%d glob=%d\n", p.Search.GrepCalls, p.Search.FindCalls, p.Search.GlobCalls)
+	fmt.Fprintf(w, "search: grep=%d find=%d\n", p.Search.GrepCalls, p.Search.FindCalls)
 	fmt.Fprintf(w, "survey: summarize=%d batches=%d max_batch=%d mixed_batches=%d consecutive=%d repeated_scopes=%d followup_inspections=%d\n",
 		p.Survey.SummarizeCalls, p.Survey.SummarizeBatches, p.Survey.MaxSummariesInBatch,
 		p.Survey.MixedSurveyBatches, p.Survey.ConsecutiveSummarizeCalls,

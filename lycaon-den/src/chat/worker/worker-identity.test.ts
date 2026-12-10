@@ -11,6 +11,7 @@ import {
 
 function taskRow(overrides: Partial<WorkerTask> & Pick<WorkerTask, "id">): WorkerTask {
   return {
+    label: "implementer",
     agent_type: "implementer",
     status: "complete",
     created_at: "2026-11-15T01:00:00Z",
@@ -21,6 +22,7 @@ function taskRow(overrides: Partial<WorkerTask> & Pick<WorkerTask, "id">): Worke
 describe("worker-identity", () => {
   it("collapses multiple round jobs onto the latest round while preserving lifetime counters and brief", () => {
     const round1 = taskRow({
+      label: "auth-impl",
       id: "job-r1",
       worker_record_id: "rec-1",
       worker_name: "auth-impl",
@@ -36,6 +38,7 @@ describe("worker-identity", () => {
       created_at: "2026-11-15T01:00:00Z",
     });
     const round2 = taskRow({
+      label: "Worker",
       id: "job-r2",
       worker_record_id: "rec-1",
       round: 2,
@@ -45,6 +48,7 @@ describe("worker-identity", () => {
       created_at: "2026-11-15T01:05:00Z",
     });
     const other = taskRow({
+      label: "scout",
       id: "job-scout",
       worker_record_id: "rec-2",
       worker_name: "scout",
@@ -74,6 +78,7 @@ describe("worker-identity", () => {
 
   it("falls back to job ID when worker_record_id is absent", () => {
     const first = taskRow({
+      label: "builder",
       id: "job-a",
       child_session_id: "child-shared",
       worker_name: "builder",
@@ -81,6 +86,7 @@ describe("worker-identity", () => {
       created_at: "2026-11-15T01:00:00Z",
     });
     const second = taskRow({
+      label: "builder",
       id: "job-b",
       child_session_id: "child-shared",
       worker_name: "builder",

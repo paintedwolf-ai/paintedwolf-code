@@ -266,7 +266,7 @@ func resolvesExecution(failed, later executionStateRow) bool {
 		return true
 	}
 	if failed.Status == string(api.InvocationStatusRejected) && later.Tool == failed.Tool && later.rawCwd == failed.rawCwd &&
-		failed.rawCommand != "" && (later.rawCommand == failed.rawCommand || strings.Contains(later.rawCommand, failed.rawCommand)) {
+		failed.rawCommand != "" && later.rawCommand == failed.rawCommand {
 		return true
 	}
 	return failed.check && later.check && later.SourceVerdict == api.SourceVerdictPassed &&

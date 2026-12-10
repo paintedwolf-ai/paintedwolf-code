@@ -160,6 +160,7 @@ describe("StageTabRail", () => {
     const { appStore: wsStore, onOpenWorker } = mountRail("workers", workerBindings);
     wsStore.actions.setWorkers([
       {
+        label: "builder",
         id: "job-w1",
         worker_record_id: "rec-w1",
         worker_name: "builder",

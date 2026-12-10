@@ -17,6 +17,7 @@ import { createAppStore } from "../../store/app-state.ts";
 import { workerTranscriptFixture } from "../../test/worker-transcript-fixture.ts";
 
 const worker: WorkerTask = {
+  label: "implementer",
   id: "job-1",
   agent_type: "implementer",
   status: "complete",

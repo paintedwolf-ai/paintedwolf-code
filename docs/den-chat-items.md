@@ -26,7 +26,7 @@ The projector is a total function of ordered host rows plus current ephemeral li
 items = Project(session entries, transcript payloads, execution projections, runtime statuses, user visibility setting)
 ```
 
-Message kind, role, visibility, and typed result fields choose the item family. The projector may synthesize activity groups whose identity and order derive from their constituents, but never infers run membership, worker identity, or visibility from prose. A row kind Den has no card for renders as an attributed fallback rather than disappearing.
+Each kind in [the message vocabulary](openapi/vocab/MessageKind.yaml) declares its transcript item or `hidden` in `den_presentation`. Den reads the generated mapping, renders rows without a kind by role, and shows a fallback for unknown kinds. The projector may synthesize activity groups whose identity and order derive from their constituents, but never infers run membership, worker identity, or visibility from prose. A row kind Den has no card for renders as an attributed fallback rather than disappearing.
 
 Evidence, artifacts, and decision gates are references on the rows that name them, so one fact never has two identities. Worker file edits stay apart from the coordinator's folds because they are promotion snapshots, not live-tree writes. Hidden private or verbose content remains a persisted, searchable fact.
 

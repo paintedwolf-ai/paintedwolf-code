@@ -149,7 +149,7 @@ func commandReadDocumentLocation(tc ToolContext, sourceID string) (rootID, path 
 // when the exact whole shared-document window reached the model under its
 // authenticated source identity and matching document ID and revision.
 func RememberCommandDocumentWindow(ctx context.Context, tc ToolContext, window ProgramWindow) {
-	if window.StartLine != 1 || window.Body == "" || window.Path == "inline" {
+	if window.StartLine != 1 || window.Body == "" {
 		return
 	}
 	if window.RootID == "" || window.ScopeRel == "" || window.ScopeRel == "." {

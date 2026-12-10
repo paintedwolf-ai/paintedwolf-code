@@ -63,15 +63,16 @@ def suite_findings(name, report):
         kind, label = f["kind"], f'{f["category"]} {f["id"]}'
         limit = report["categories"][f["category"]].get("limit")
         source = f["sources"][0] if f["sources"] else None
+        if type(f.get("fails")) is not bool:
+            raise ValueError(f"{name} budget finding {label} does not say whether it fails")
+        failed = failed or f["fails"]
         if kind == "over_limit":
-            failed = True
             out.append(Finding("error", name, f"{label}: {size(f)}, past its limit of {limit:,}. Bring it within the "
                                "limit, or add an exception that says why it must be this large", source))
         elif kind == "legacy_debt":
             out.append(Finding("warning", name, f"{label}: {size(f)}, unchanged or smaller than "
                                f"{f['previous']:,} at the base; legacy debt is tracked after merge", source))
         elif kind == "over_cap":
-            failed = True
             out.append(Finding("error", name, f'{label}: {size(f)}, past its exception cap of {f["bound"]:,}. Make it '
                                f'smaller, or revisit the reason: {f["reason"]}', source))
         elif kind == "over_warn":
@@ -95,6 +96,8 @@ def suite_findings(name, report):
             change = (f"raised from {f['previous']:,} to {f['measured']:,}" if f.get("previous") is not None
                       else f"added at {f['measured']:,}")
             out.append(Finding("notice", name, f"{label}: exception {change}; reason: {f['reason']}", report["policy"]))
+        else:
+            raise ValueError(f"{name} budget finding {label} has a kind this report cannot describe: {kind}")
     untouched = sum(report["untouched"].values())
     if untouched:
         out.append(Finding("info", name, f"{untouched} artifact(s) past their limit were not touched; growth past the limit fails; unchanged excess is tracked"))

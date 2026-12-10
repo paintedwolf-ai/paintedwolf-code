@@ -1,9 +1,9 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import type { Accessor } from "solid-js";
 import type { ViewSelection } from "../../api/types.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { mountedFilesEditorView } from "../editor/files-editor-host.ts";
 import { editorSelectionRange } from "../editor/files-selection-to-chat.ts";
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import { workerWorkspaceDescriptor } from "../source/worker-workspaces.ts";
 import { offerViewFacet, type ViewFacet } from "../../shell/view-report.ts";
 

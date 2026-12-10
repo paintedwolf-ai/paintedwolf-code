@@ -358,17 +358,22 @@ func TestRejectedCommandRepairedByCompletedExecutionResolves(t *testing.T) {
 	if !sameCalls(mid.Executions, "b") || !mid.Recovery {
 		t.Fatalf("repeated command rejection was not refreshed: %+v", mid.Executions)
 	}
-	repaired := receiptMessage(receiptSpec{
-		batch: "c", call: "c", tool: "command", digest: "d3",
-		verdict: api.SourceVerdictPassed,
-		args:    map[string]any{"command": "sh -c '" + rawCmd + "'"},
-	})
-	got := projectExecutionState([]api.Message{firstReject, secondReject, repaired}, "")
-	if got.Recovery {
-		t.Fatalf("repaired command execution left rejected reminder active: %+v", got)
-	}
-	if state, ok := retiredState(got, "b"); !ok || state != reminderResolved {
-		t.Fatalf("retired state = %q, ok=%v; want resolved (%+v)", state, ok, got.Retired)
+	// Only a completed run of the same command resolves the rejection; one that
+	// merely embeds its text is a different command.
+	for _, later := range []string{rawCmd, "sh -c '" + rawCmd + "'", rawCmd + " && rm -rf build"} {
+		repaired := receiptMessage(receiptSpec{
+			batch: "c", call: "c", tool: "command", digest: "d3",
+			verdict: api.SourceVerdictPassed,
+			args:    map[string]any{"command": later},
+		})
+		got := projectExecutionState([]api.Message{firstReject, secondReject, repaired}, "")
+		resolves := later == rawCmd
+		if got.Recovery == resolves {
+			t.Fatalf("later %q: recovery %v (%+v)", later, got.Recovery, got)
+		}
+		if state, ok := retiredState(got, "b"); resolves && (!ok || state != reminderResolved) {
+			t.Fatalf("later %q: retired state = %q, ok=%v; want resolved (%+v)", later, state, ok, got.Retired)
+		}
 	}
 }
 
@@ -452,7 +457,7 @@ func TestRejectedCommandProgramProjectsRejectionAndChecklistPrerequisite(t *test
 		digest:  "heredoc-2",
 		status:  api.InvocationStatusCompleted,
 		verdict: api.SourceVerdictPassed,
-		args:    map[string]any{"command": heredoc + "\n"},
+		args:    map[string]any{"command": heredoc},
 	})
 	oversizeRetry.ToolResult.CommandProgram = &api.CommandProgramReceipt{
 		ID:              "prog-3",

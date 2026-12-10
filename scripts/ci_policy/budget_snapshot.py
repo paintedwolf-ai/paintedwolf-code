@@ -1,13 +1,50 @@
 """Complete maintainability observations, bound to the measured source tree."""
 import hashlib
 import json
+from pathlib import Path
 import re
 
-from .budget_review import has_review_shape, validate_review
+from .budget_review import validate_review
 
-CATEGORIES = frozenset({'source_files', 'test_files', 'source_directories', 'test_directories',
-                        'go_struct_fields', 'go_receiver_methods', 'go_receiver_lines', 'ts_local_dependencies',
-                        'concept_docs', 'operations_docs', 'package_memory_ordinary', 'package_memory_race'})
+DECLARATION = Path(__file__).resolve().parents[2] / 'lycaon/test/contract/maintainability/categories.json'
+# How an artifact identity maps to measured paths: one file, a directory's immediate entries, a Go type
+# across its package directory, or a Go package's memory.
+SCOPES = frozenset({'file', 'directory', 'type', 'package'})
+
+
+def _load():
+    declared = json.loads(DECLARATION.read_text())
+    suites, categories = declared.get('suites'), declared.get('categories')
+    if not isinstance(suites, dict) or not isinstance(categories, dict) or not categories:
+        raise ValueError('maintainability categories declare suites and categories')
+    for name, suite in suites.items():
+        if not isinstance(suite, dict) or not isinstance(suite.get('policy'), list) or not suite['policy']:
+            raise ValueError(f'maintainability suite {name} declares its policy inputs')
+    for name, category in categories.items():
+        if (not isinstance(category, dict) or category.get('suite') not in suites
+                or category.get('scope') not in SCOPES or type(category.get('shaped')) is not bool
+                or (category['scope'] == 'package') != isinstance(category.get('lane'), str)):
+            raise ValueError(f'maintainability category {name} declares its suite, scope, shape, and memory lane')
+    return suites, categories
+
+
+SUITES, CATEGORIES = _load()
+MEMORY = frozenset(name for name, category in CATEGORIES.items() if category['scope'] == 'package')
+LANES = {category['lane']: name for name, category in CATEGORIES.items() if category['scope'] == 'package'}
+
+
+def scope(category):
+    return CATEGORIES[category]['scope']
+
+
+def shaped(category):
+    return CATEGORIES[category]['shaped']
+
+
+def policy_inputs(category):
+    return SUITES[CATEGORIES[category]['suite']]['policy']
+
+
 SHA = re.compile(r'[0-9a-f]{40}')
 
 
@@ -73,18 +110,18 @@ def validate(report, sha, tree):
         spans = row.get('spans')
         if not isinstance(spans, list) or len(spans) > 10000:
             raise ValueError('invalid source spans')
-        if row['category'].startswith('go_') and not spans:
+        if scope(row['category']) == 'type' and not spans:
             raise ValueError('missing Go artifact source spans')
         for span in spans:
             if (not isinstance(span, dict) or span.get('file') not in sources
                     or type(span.get('first')) is not int or type(span.get('last')) is not int
                     or not 0 < span['first'] <= span['last']):
                 raise ValueError('invalid source span')
-        if 'shape' in row and (not has_review_shape(row['category']) or not isinstance(row['shape'], str)
+        if 'shape' in row and (not shaped(row['category']) or not isinstance(row['shape'], str)
                                or not re.fullmatch('[0-9a-f]{64}', row['shape'])):
             raise ValueError('invalid artifact structural shape')
         if 'review' in row:
-            validate_review(row['review'], row, relative)
+            validate_review(row['review'], row, relative, shaped(row['category']))
         identity = key(row['category'], row['id'])
         if identity in out:
             raise ValueError('duplicate tracking artifact')

@@ -1,3 +1,4 @@
+import { workerFileScope } from "./project-files-buffer-kind.ts";
 import { type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import { $PROXY, createSignal, createStore, getObserver, runWithOwner, type StoreSetter } from "solid-js";
@@ -16,6 +17,9 @@ import { type DiffsAddress } from "../review/diffs-address.ts";
 import type { EditorEditingBlock } from "./editor-draft.ts";
 
 let payloadGeneration = 0;
+
+/** Typed lifecycle fault on an open worker document. */
+export type WorkerFault = "replaced" | "cleared" | "gone" | "volume_unavailable";
 
 export type FileBufferContent =
   | { state: "unloaded" }
@@ -84,7 +88,7 @@ export type FileBuffer = {
   /** True when change status was observed for this worker file in a ready workspace. */
   workerChangeKnown?: boolean;
   /** Typed lifecycle fault on an open worker document. */
-  workerFault?: "replaced" | "cleared" | "gone" | "volume_unavailable" | null;
+  workerFault?: WorkerFault | null;
   /** Scroll and emphasis target, cleared after presentation. */
   revealLine?: number | null;
   /** 1-based column paired with revealLine (quick-open `:line:col`). */
@@ -370,14 +374,12 @@ export function filesBufferBase(buffer: Pick<FileBuffer, "content" | "documentId
 export function bufferKeyAtAddress(
   state: ProjectFilesState, rootId: string, path: string, jobId?: string, branchId?: string, workspaceKey?: string,
 ): FileBufferKey | null {
-  const wantedWs = workspaceKey?.trim() ?? "";
-  const wantedJob = wantedWs ? "" : (jobId?.trim() ?? "");
-  const wantedBranch = wantedWs || wantedJob ? undefined : (branchId ?? state.rootCheckouts[rootId]?.branchId);
+  const wantedScope = workerFileScope({ workspaceKey, jobId });
+  const wantedBranch = wantedScope ? undefined : (branchId ?? state.rootCheckouts[rootId]?.branchId);
   const matches = (candidate: FileBufferKey) => {
     const buffer = state.byKey[candidate];
     if (!buffer || buffer.rootId !== rootId || buffer.path !== path) return false;
-    if (wantedWs) return (buffer.workspaceKey ?? "") === wantedWs;
-    if (buffer.workspaceKey || (buffer.jobId ?? "") !== wantedJob) return false;
+    if (workerFileScope(buffer) !== wantedScope) return false;
     if (wantedBranch !== undefined && buffer.branchId !== undefined && buffer.branchId !== wantedBranch) return false;
     return true;
   };
