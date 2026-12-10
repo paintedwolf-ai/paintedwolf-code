@@ -33,8 +33,17 @@ def machines():
 
 
 @cache
+def package_families():
+    return {row["id"]: row for row in support()["installations"] if "package_extension" in row}
+
+
+def setup_packages():
+    return [name for name, row in package_families().items() if row["repository_setup"] == "package"]
+
+
+@cache
 def package_extensions():
-    return {row["id"]: row["package_extension"] for row in support()["installations"] if "package_extension" in row}
+    return {name: row["package_extension"] for name, row in package_families().items()}
 
 
 def fields(value: object, names: set[str]) -> dict:
@@ -176,6 +185,11 @@ def expand(catalog: dict) -> list[dict]:
         text_fields(installation, ("package_owner", "vault_mode"))
         if type(installation.get("distribution_inventory")) is not bool:
             raise ValueError("installation must declare whether it owns distribution inventory")
+        if "package_extension" in installation and (
+                installation.get("package_signature") not in {"detached", "embedded-rpm"}
+                or installation.get("repository_setup") not in {"package", "pacman-config"}
+                or installation.get("repository_activation") not in {"inrelease", "mirrorlist", "signed-pair"}):
+            raise ValueError("package family must declare its signature, setup and activation protocols")
         issues(installation)
     for capability in capabilities.values():
         text_fields(capability, ("outcome",))

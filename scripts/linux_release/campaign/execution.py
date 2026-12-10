@@ -17,7 +17,7 @@ from ..installed_cases.products import require_owned_guest
 from ..installed_cases.records import CaseFailed, CaseUnavailable, retain
 from .environment import collect
 from .runtime import bind
-from ..support_matrix import CATALOG, expand
+from ..support_matrix import CATALOG, expand, package_extensions
 from .variants import requirements, observe, observed
 from .monitors import prepare as prepare_monitors
 
@@ -91,7 +91,7 @@ def current_tree(root: Path) -> str:
 
 
 def driver_family(capability: str, installation: str) -> str | None:
-    return "nix_workflows" if capability in NIX and installation not in {"deb", "rpm", "pacman"} else FAMILIES.get(capability)
+    return "nix_workflows" if capability in NIX and installation not in package_extensions() else FAMILIES.get(capability)
 
 
 def case_family(capability: str, case: str, installation: str) -> str | None:

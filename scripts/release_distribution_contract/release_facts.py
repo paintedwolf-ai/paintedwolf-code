@@ -5,6 +5,7 @@ import hashlib
 import json
 
 from scripts.linux_release import pacman_publication, release_repositories
+from scripts.linux_release.support_matrix import machines, package_families, setup_packages
 from scripts.linux_release.openpgp import selection
 from scripts.linux_release.repository_operations import identity
 from scripts.linux_release.repository_setup import package_identity
@@ -46,7 +47,8 @@ class DeliveryFacts:
         rows = json.loads(snapshot(self.native, retain=True, limit=2 << 20)[1])
         require(isinstance(rows, list), "native publication receipt must be an explicit list")
         expected = {(channel, family, arch) for channel in self.channels
-                    for family, arch in [("deb", None), ("rpm", None), ("pacman", "x86_64"), ("pacman", "aarch64")]}
+                    for family, rule in package_families().items()
+                    for arch in (machines() if rule["repository_setup"] == "pacman-config" else [None])}
         require(len(rows) == len(expected) and {(r["channel"], r["family"], r.get("architecture")) for r in rows} == expected,
                 "native publication must cover every release family and architecture")
         signer, selected_key = selection(catalog, rehearsal)
@@ -58,7 +60,7 @@ class DeliveryFacts:
             raw = self.observed(key)
             current = json.loads(raw)
             result_fields = {"publication_phase", "public_verified", "storage_prefix"}
-            if completed["family"] == "pacman":
+            if package_families()[completed["family"]]["repository_activation"] == "signed-pair":
                 require(completed.get("pair_consistency") == "required-signature-fail-closed-retry",
                         "pacman publication lacks its admitted pair consistency")
                 result_fields.add("pair_consistency")
@@ -82,7 +84,7 @@ class DeliveryFacts:
             require(public_key == snapshot(selected_key, retain=True, limit=65536)[1]
                     and self.observed("releases/v" + self.version + "/linux-package-key.asc") == public_key,
                     "published package trust differs from the selected setup key")
-            if manifest["family"] in {"deb", "rpm"}:
+            if manifest["family"] in setup_packages():
                 filename = package_identity(self.version, manifest["family"], channel, signer["generation"])["file"]
                 setup = admit_setup(self.artifacts / filename, self.artifacts / (filename + ".SHA256SUMS"),
                     self.artifacts / (filename + ".SHA256SUMS.asc"), catalog,

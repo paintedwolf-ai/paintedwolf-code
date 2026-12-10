@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 
 from release_semver import parse
+from linux_release.support_matrix import package_families
 
 ORIGIN = "https://downloads.paintedwolf.dev"
 LEGACY_PLATFORMS = Path(__file__).resolve().parents[2] / "packaging/distribution-legacy-platforms.json"
@@ -87,7 +88,8 @@ def detached_signatures(row: dict) -> list[str]:
     """Linux packages other than RPM carry a detached OpenPGP signature; RPM embeds its own."""
     if row.get("goos") != "linux":
         return []
-    return [extension for extension in row["package_extensions"] if extension != "rpm"]
+    detached = {rule["package_extension"] for rule in package_families().values() if rule["package_signature"] == "detached"}
+    return [extension for extension in row["package_extensions"] if extension in detached]
 
 
 def public_updaters(platforms: dict[str, dict]) -> dict[str, dict]:

@@ -18,7 +18,7 @@ from .r2_objects import current, public_bytes, put, prefix as checked_prefix
 from .repository_objects import encoded
 from .repository_operations import identity, version_marker
 from .release_signing import private_key
-from .support_matrix import package_extensions
+from .support_matrix import package_extensions, setup_packages
 from .signing import CATALOG, digest
 from .openpgp import selection
 
@@ -81,7 +81,7 @@ def plan(artifacts: Path, version: str, source_commit: str, catalog: Path | None
     generations = []
     if not public_linux(catalog):
         return generations
-    for family in [name for name in ["deb", "rpm"] if name in families]:
+    for family in [name for name in setup_packages() if name in families]:
         rows = [{"file": name, "sha256": row["sha256"], "architecture": row["goarch"],
                  "native_version": read_version(family, row["path"])}
                 for name, row in sorted(public_packages(artifacts, version, family, catalog).items())]
@@ -280,7 +280,7 @@ def main():
         selected = validate(json.loads(args.plan.read_bytes()), args.source_commit, args.version, args.channel,
                             load_registry()["signing_generation"])
         if args.command == "assemble":
-            families = {"deb", "rpm"} if args.family == "native" else {"pacman"}
+            families = set(setup_packages()) if args.family == "native" else {args.family}
             if not public_linux():
                 args.output.mkdir(parents=True, exist_ok=False)
                 (args.output / "generations.json").write_text("[]\n")

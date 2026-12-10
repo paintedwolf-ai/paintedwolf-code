@@ -116,7 +116,7 @@ def nix(value, origin, commit):
     systems = set()
     for closure in cache["closures"]:
         exact(closure, {"system", "store_path", "nar_sha256"})
-        require(closure["system"] in {"x86_64-linux", "aarch64-linux"} and closure["system"] not in systems
+        require(closure["system"] in {row["nix_system"] for row in machines().values()} and closure["system"] not in systems
                 and isinstance(closure["store_path"], str)
                 and re.fullmatch(r"/nix/store/[0123456789abcdfghijklmnpqrsvwxyz]{32}-[^/\s]+", closure["store_path"]),
                 "invalid Nix cache closure identity")

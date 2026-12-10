@@ -5,6 +5,7 @@ from pathlib import Path
 import json
 import re
 
+from ..support_matrix import package_extensions
 from .. import installed_evidence as evidence
 
 from . import desktop_a11y
@@ -263,7 +264,7 @@ def diagnostic_main(arguments: list[str]) -> int:
                 or provenance.get('controller_commit') != controller):
             raise ValueError('diagnostic inputs differ from the selected partial producer and application source')
         artifacts = evidence.artifacts(final, source)
-        if args.artifact_id not in artifacts or artifacts[args.artifact_id]['installation'] not in {'deb', 'rpm', 'pacman'}:
+        if args.artifact_id not in artifacts or artifacts[args.artifact_id]['installation'] not in package_extensions():
             raise ValueError('diagnostic startup requires one selected native package')
         if not args.output.is_absolute() or args.output.resolve().is_relative_to(checkout):
             raise ValueError('diagnostic output must be independent from the controller checkout')

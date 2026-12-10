@@ -37,7 +37,10 @@
         456
       ],
       "distribution_inventory": true,
-      "package_extension": "deb"
+      "package_extension": "deb",
+      "package_signature": "detached",
+      "repository_setup": "package",
+      "repository_activation": "inrelease"
     },
     {
       "id": "rpm",
@@ -51,7 +54,10 @@
         456
       ],
       "distribution_inventory": true,
-      "package_extension": "rpm"
+      "package_extension": "rpm",
+      "package_signature": "embedded-rpm",
+      "repository_setup": "package",
+      "repository_activation": "mirrorlist"
     },
     {
       "id": "pacman",
@@ -64,7 +70,10 @@
         943
       ],
       "distribution_inventory": true,
-      "package_extension": "pkg.tar.zst"
+      "package_extension": "pkg.tar.zst",
+      "package_signature": "detached",
+      "repository_setup": "pacman-config",
+      "repository_activation": "signed-pair"
     },
     {
       "id": "nixos-system",
