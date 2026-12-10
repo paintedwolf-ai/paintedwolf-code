@@ -1,3 +1,4 @@
+import { workerFileScope } from "./project-files-buffer-kind.ts";
 export class DocumentCapacityError extends Error {}
 
 export type ResidencyPriority = "foreground" | "background";
@@ -278,10 +279,11 @@ type DocumentResourceAddress = { workspaceKey?: string } & ({
 } | { documentId: string; rootId?: string; path?: string; fileId?: string | null; jobId?: string; branchId?: string | null });
 
 export function documentResourceKey(projectId: string, address: DocumentResourceAddress): string {
-  if (address.workspaceKey?.trim()) return `${projectId}\0workspace\0${address.workspaceKey.trim()}\0${address.rootId}\0${address.path}`;
+  const scope = workerFileScope(address);
+  if (scope) return `${projectId}\0${scope}\0${address.rootId}\0${address.path}`;
   if (address.documentId) return `${projectId}\0document\0${address.documentId}`;
-  if (address.fileId && !address.jobId) return `${projectId}\0file\0${address.fileId}`;
-  return `${projectId}\0${address.rootId}\0${address.jobId ?? ""}\0${address.branchId ?? ""}\0${address.path}`;
+  if (address.fileId) return `${projectId}\0file\0${address.fileId}`;
+  return `${projectId}\0${address.rootId}\0\0${address.branchId ?? ""}\0${address.path}`;
 }
 
 /** Leave room for the displayed document and a preparing replacement in each window. */

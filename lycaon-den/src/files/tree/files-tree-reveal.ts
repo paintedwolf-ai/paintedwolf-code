@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { filesPaneChrome } from "../components/files-pane-chrome.ts";
 import { createEffect, createSignal, flush, onCleanup, untrack, type Accessor } from "solid-js";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";

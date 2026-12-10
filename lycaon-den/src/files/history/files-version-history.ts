@@ -1,8 +1,7 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { FilesScope } from "../components/files-scope.ts";
 import { emptyFileVersionHistory, type FileVersionHistory } from "./file-version.ts";
-import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { type FileBuffer } from "../documents/files-buffer-state.ts";
 import { type FileBufferKey } from "../components/project-files-model.ts";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";

@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { createSignal } from "solid-js";
 import { canEditLoadedSource, sourceSaveErrorMessage } from "../../components/source/editor/source-editor-model.ts";
 import { LycaonApiError } from "../../api/http.ts";

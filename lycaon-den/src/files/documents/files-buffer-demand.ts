@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { createEffect, createMemo, untrack } from "solid-js";
 import { filesBufferNeedsBody, type FileBuffer } from "./files-buffer-state.ts";
 import { markFilesBufferLoading } from "./project-files-buffer-io.ts";

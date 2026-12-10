@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { createEffect, onCleanup, snapshot } from "solid-js";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import type { LycaonClient } from "../../api/client.ts";

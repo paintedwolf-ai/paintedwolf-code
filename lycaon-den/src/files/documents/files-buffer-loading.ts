@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { outsideFileId } from "../source/outside-namespace.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { retainFileDocument } from "../documents/files-residency.ts";
@@ -235,7 +235,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         if (buf.jobId && !buf.workspaceKey) {
           throw new Error("This worker workspace is not available.");
         }
-        const isWorker = Boolean(buf.workspaceKey);
+        const isWorker = isWorkerFileBuffer(buf);
         const wt = isWorker ? undefined : bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
         const res = await c.getProjectSource(projectId(), buf.path, {
           ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),

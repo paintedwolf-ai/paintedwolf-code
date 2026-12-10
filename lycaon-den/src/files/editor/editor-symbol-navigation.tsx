@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, untrack } from "solid-js";
 import type { SourceSymbol } from "../../api/types.ts";
 import { revealElementInScrollport } from "../../platform/scrolling/scrollport-motion.ts";

@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { captureReaderBufferViewState, readerBufferViewState } from "../editor/editor-session-fidelity.ts";
 import { outsideFileId, outsideRootId } from "../source/outside-namespace.ts";
 import type { LycaonClient } from "../../api/client.ts";

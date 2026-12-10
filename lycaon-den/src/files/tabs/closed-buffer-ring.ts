@@ -1,5 +1,5 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 /** Keep the 20 most recently closed buffers per project. */
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import type {
   DenClosedBufferEntry,
   DenClosedBufferRing,

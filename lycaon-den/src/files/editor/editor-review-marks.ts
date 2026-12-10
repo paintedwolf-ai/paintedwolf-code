@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "../source/file-open-target.ts";
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import type { FindingDiagnosticHandlers } from "../../components/source/annotations/findings-diagnostics.ts";
 import type { FindingLineMark } from "../../components/source/annotations/knowing-gutter-model.ts";
 import type { AttributionMark } from "../../components/source/annotations/knowing-gutter-model.ts";
