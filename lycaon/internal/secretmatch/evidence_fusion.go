@@ -1,51 +1,49 @@
 package secretmatch
 
-// propagateNonDisclosable marks matches overlapping protected exact values and
-// copies the managed reference onto them for presentation. Retired bytes keep
-// no reference: theirs no longer resolves.
-func propagateNonDisclosable(hits []Match, check func() error) error {
-	for i := range hits {
-		for j := range hits {
-			if check != nil && j%1024 == 0 {
-				if err := check(); err != nil {
-					return err
-				}
-			}
-			if !overlaps(hits[i], hits[j]) {
-				continue
-			}
-			if hits[j].NonDisclosable {
-				hits[i].NonDisclosable = true
-			}
-			if hits[i].Reference == "" && !hits[i].Retired && hits[j].Reference != "" {
-				hits[i].Reference = hits[j].Reference
-			}
-		}
-	}
-	return nil
-}
+import "slices"
 
-// mergeContainerEvidence preserves binding provenance on overlapping hits.
-func mergeContainerEvidence(hits []Match, check func() error) ([]Match, error) {
-	for i := range hits {
-		if hits[i].Source != SourceShapeRule || hits[i].VarName != "" {
-			continue
-		}
+// fuseEvidence reads the original hits so a borrowed binding or a protection
+// flag never becomes evidence for a second, unrelated overlap.
+func fuseEvidence(hits []Match, check func() error) ([]Match, error) {
+	var fused []Match
+	for i, hit := range hits {
+		var binding *Match
+		needsBinding := hit.Source == SourceShapeRule && hit.VarName == "" && hit.Container == "" && hit.Reference == "" && !hit.Retired && !IsManagedRule(hit.RuleID)
 		for j := range hits {
 			if check != nil && j%1024 == 0 {
 				if err := check(); err != nil {
 					return nil, err
 				}
 			}
-			if hits[j].Source != SourceContainerHarvest {
+			other := &hits[j]
+			if !overlaps(hit, *other) {
 				continue
 			}
-			if overlaps(hits[i], hits[j]) {
-				hits[i].VarName = hits[j].VarName
-				hits[i].Container = hits[j].Container
-				break
+			hit.NonDisclosable = hit.NonDisclosable || other.NonDisclosable
+			if needsBinding && (other.Source == SourceContainerHarvest || IsManagedRule(other.RuleID)) {
+				if binding == nil || compareBinding(*other, *binding) < 0 {
+					binding = other
+				}
 			}
 		}
+		if binding != nil {
+			hit.VarName = binding.VarName
+			hit.Container = binding.Container
+			hit.Reference = binding.Reference
+			hit.Retired = binding.Retired
+		}
+		if hit.Retired {
+			hit.Reference = ""
+		}
+		if hit != hits[i] {
+			if fused == nil {
+				fused = slices.Clone(hits)
+			}
+			fused[i] = hit
+		}
 	}
-	return hits, nil
+	if fused == nil {
+		return hits, nil
+	}
+	return fused, nil
 }
