@@ -214,11 +214,11 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 						})
 					}
 				}
-				if status := api.WorkerStatus(j.status); status == api.WorkerStatusComplete || status == api.WorkerStatusFailed {
+				if j.status.IsTerminal() {
 					snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
 						WorkerHandle: workerName,
 						JobID:        j.id,
-						Status:       string(status),
+						Status:       j.status,
 					})
 				}
 			}
@@ -248,7 +248,8 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 }
 
 type coordinatorWorkerJobRow struct {
-	id, child, status string
+	id, child string
+	status    api.WorkerStatus
 }
 
 func queryCoordinatorWorkerJobs(ctx context.Context, b *serveBuilder, sessionID string) ([]coordinatorWorkerJobRow, error) {
