@@ -59,7 +59,6 @@ export function WorkerHistorySection(props: {
   const sessionId = () => props.worker().parent_session_id?.trim() || "";
   const workerTarget = () =>
     props.worker().worker_record_id?.trim() ||
-    props.worker().worker_name?.trim() ||
     props.worker().id.trim();
   const unreadCount = () =>
     boardWorkerForTask(props.board?.(), props.worker())?.unread_message_count ?? 0;

@@ -377,12 +377,17 @@ type HistoryPage struct {
 // HistoryPaged reads a bounded page of rounds and messages without scanning
 // full round or message history. Reading resolves and acknowledges nothing.
 func (s *Service) HistoryPaged(ctx context.Context, actor workerrecords.Actor, name string, q HistoryQuery) (HistoryPage, error) {
-	if q.Limit <= 0 || q.Limit >= workerrecords.MaxPageMessages {
-		q.Limit = workerrecords.MaxPageMessages - 1
-	}
 	w, err := s.Reader.Records.Resolve(ctx, actor, strings.TrimSpace(name))
 	if err != nil {
 		return HistoryPage{}, err
+	}
+	return s.ReadHistoryPage(ctx, actor, w, q)
+}
+
+// ReadHistoryPage reads one bounded history page for a resolved worker.
+func (s *Service) ReadHistoryPage(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, q HistoryQuery) (HistoryPage, error) {
+	if q.Limit <= 0 || q.Limit >= workerrecords.MaxPageMessages {
+		q.Limit = workerrecords.MaxPageMessages - 1
 	}
 	snap, err := s.Reader.ReadBounded(ctx, actor, w, 0)
 	if err != nil {

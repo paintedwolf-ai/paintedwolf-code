@@ -267,7 +267,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	})
 	testutil.FailErr(t, "append worker message", err)
 
-	for _, target := range []string{"scout", created.WorkerID, job1} {
+	for _, target := range []string{job1, created.WorkerID, env.childID} {
 		rec, page := env.getHistory(t, url.Values{
 			"project_id": {env.projectID},
 			"session_id": {env.sessionID},
@@ -306,7 +306,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	recOlder, older := env.getHistory(t, url.Values{
 		"project_id":   {env.projectID},
 		"session_id":   {env.sessionID},
-		"worker":       {"scout"},
+		"worker":       {created.WorkerID},
 		"before_round": {"3"},
 		"before":       {fmt.Sprintf("%d", started3.InstructionSeq)},
 	})
@@ -460,7 +460,7 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 	recHist, hist := env.getHistory(t, url.Values{
 		"project_id": {env.projectID},
 		"session_id": {env.sessionID},
-		"worker":     {"audit"},
+		"worker":     {created.WorkerID},
 	})
 	if recHist.Code != http.StatusOK {
 		t.Fatalf("history status = %d: %s", recHist.Code, recHist.Body.String())

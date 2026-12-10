@@ -108,7 +108,7 @@ func (s *Workers) handleWorkerHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
-	resolved, err := s.resolveHistoryWorker(r.Context(), actor, target)
+	resolved, err := s.workerOps.Reader.Records.ResolveHistoryIdentity(r.Context(), actor, target)
 	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
 		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
 		return
@@ -117,7 +117,7 @@ func (s *Workers) handleWorkerHistory(w http.ResponseWriter, r *http.Request) {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	page, err := s.workerOps.HistoryPaged(r.Context(), actor, resolved.Name, hq)
+	page, err := s.workerOps.ReadHistoryPage(r.Context(), actor, resolved, hq)
 	if errors.Is(err, workerrecords.ErrWorkerNotFound) {
 		s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
 		return
@@ -208,26 +208,6 @@ func (s *Workers) readPositiveIntQuery(w http.ResponseWriter, r *http.Request, k
 		return 0, false
 	}
 	return v, true
-}
-
-func (s *Workers) resolveHistoryWorker(ctx context.Context, actor workerrecords.Actor, target string) (workerrecords.Worker, error) {
-	records := s.workerOps.Reader.Records
-	w, err := records.Resolve(ctx, actor, target)
-	if !errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		return w, err
-	}
-	w, err = records.Worker(ctx, actor, target)
-	if !errors.Is(err, workerrecords.ErrWorkerNotFound) {
-		return w, err
-	}
-	round, found, rErr := records.RoundByJob(ctx, target)
-	if rErr != nil {
-		return workerrecords.Worker{}, rErr
-	}
-	if !found {
-		return workerrecords.Worker{}, workerrecords.ErrWorkerNotFound
-	}
-	return records.Worker(ctx, actor, round.WorkerID)
 }
 
 func (s *Workers) projectWorkerHistory(ctx context.Context, actor workerrecords.Actor, page workerops.HistoryPage) (wire.WorkerHistoryResponse, error) {

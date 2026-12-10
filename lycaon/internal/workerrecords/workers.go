@@ -254,6 +254,21 @@ func (s *Store) Worker(ctx context.Context, actor Actor, workerID string) (Worke
 	return workerFromRow(w), nil
 }
 
+// ResolveHistoryIdentity finds a job, worker record, or child session on the actor's roster.
+func (s *Store) ResolveHistoryIdentity(ctx context.Context, actor Actor, identity string) (Worker, error) {
+	if err := actor.check(); err != nil {
+		return Worker{}, err
+	}
+	id, err := s.q.ResolveHistoryWorkerID(ctx, db.ResolveHistoryWorkerIDParams{Identity: identity, SessionID: actor.SessionID})
+	if db.IsNoRows(err) {
+		return Worker{}, ErrWorkerNotFound
+	}
+	if err != nil {
+		return Worker{}, err
+	}
+	return s.Worker(ctx, actor, id)
+}
+
 // Resolve finds a worker by name in the actor's own session.
 func (s *Store) Resolve(ctx context.Context, actor Actor, name string) (Worker, error) {
 	if err := actor.check(); err != nil {
