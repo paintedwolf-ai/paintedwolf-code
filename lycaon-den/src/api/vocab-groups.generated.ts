@@ -356,16 +356,16 @@ export function isSourceOperationStateTerminal(value: string | undefined): boole
   return isSourceOperationState(value) && (SOURCE_OPERATION_STATE_GROUPS[value] as readonly SourceOperationStateGroup[]).includes("terminal");
 }
 
-export type WorkerStatusGroup = "executing";
+export type WorkerStatusGroup = "executing" | "terminal";
 
 /** The groups each WorkerStatus value belongs to. */
 export const WORKER_STATUS_GROUPS = {
   pending: ["executing"],
   running: ["executing"],
   waiting: [],
-  complete: [],
-  failed: [],
-  canceled: [],
+  complete: ["terminal"],
+  failed: ["terminal"],
+  canceled: ["terminal"],
   held: [],
 } as const satisfies Record<WorkerStatus, readonly WorkerStatusGroup[]>;
 
@@ -380,6 +380,13 @@ export function isWorkerStatus(value: string | undefined): value is WorkerStatus
  */
 export function isWorkerStatusExecuting(value: string | undefined): boolean {
   return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("executing");
+}
+
+/**
+ * terminal: The worker job has ended.
+ */
+export function isWorkerStatusTerminal(value: string | undefined): boolean {
+  return isWorkerStatus(value) && (WORKER_STATUS_GROUPS[value] as readonly WorkerStatusGroup[]).includes("terminal");
 }
 
 export type WorkerSummaryStatusGroup = "finished" | "reactable" | "resumable" | "succeeded" | "unfinished";

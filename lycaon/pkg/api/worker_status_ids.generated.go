@@ -45,3 +45,18 @@ func (v WorkerStatus) IsExecuting() bool {
 func WorkerStatusExecutingValues() []WorkerStatus {
 	return []WorkerStatus{WorkerStatusPending, WorkerStatusRunning}
 }
+
+// IsTerminal reports whether the value is in the terminal group: The worker
+// job has ended.
+func (v WorkerStatus) IsTerminal() bool {
+	switch v {
+	case WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusTerminalValues returns the terminal group in vocab order.
+func WorkerStatusTerminalValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled}
+}
