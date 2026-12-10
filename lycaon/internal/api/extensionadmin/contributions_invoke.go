@@ -353,7 +353,7 @@ func (s *Execution) ExecuteEditorAction(
 		s.responses.InternalError(w, r, err)
 		return 0, wire.CommandInvokeResponse{}, false
 	}
-	input := promptinput.Input{Text: text, ToolProfile: boundary.ToolProfile}
+	input := promptinput.Input{TurnKind: promptinput.TurnUser, Text: text, ToolProfile: boundary.ToolProfile}
 	if in.Context.Path != "" {
 		refPart := wire.PromptReferencePart{PathFile: &wire.PromptReferencePathFilePart{
 			Kind:      wire.PromptReferencePathFile,

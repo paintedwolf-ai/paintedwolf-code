@@ -71,7 +71,7 @@ func (s *Store) FenceSessions(ctx context.Context, sessionIDs []string) error {
 		}
 	}
 	for _, id := range ids {
-		s.heap.Remove(KindTimerTick, "wake-retry:"+id)
+		s.heap.Remove(KindWakeRetry, id)
 	}
 	return nil
 }
@@ -140,7 +140,7 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 		s.heap.Remove(KindWaitDeadline, lID)
 	}
 	for _, id := range ids {
-		s.heap.Remove(KindTimerTick, "wake-retry:"+id)
+		s.heap.Remove(KindWakeRetry, id)
 		_ = s.Standing().SettleRun(ctx, id, RunCanceled)
 	}
 	return summary, nil

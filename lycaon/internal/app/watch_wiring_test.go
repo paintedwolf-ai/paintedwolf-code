@@ -56,7 +56,7 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 		FinishedAt:        now,
 	})
 
-	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-1"}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-1"}
 	receipt, err := ws.Register(t.Context(), watch.RegisterRequest{
 		Owner:        owner,
 		InvocationID: "inv-lookup",
@@ -99,7 +99,7 @@ func TestCoordinatorWatchStoreAndSchedulerWiring(t *testing.T) {
 		testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "insert worker job", err)
 
-	workerOwner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-worker-1", WorkerJobID: "job-w1"}
+	workerOwner := watch.Owner{Kind: watch.OwnerJob, ProjectID: testdbseed.DefaultProjectID, SessionID: "sess-worker-1", WorkerJobID: "job-w1"}
 	workerWatch, err := ws.Register(t.Context(), watch.RegisterRequest{
 		Owner:        workerOwner,
 		InvocationID: "inv-worker",
@@ -178,7 +178,7 @@ func TestBuildWiresWatchProducers(t *testing.T) {
 	sess, err := built.Sessions.Manager.Chats.CreateForProject(t.Context(), testdbseed.DefaultProjectID, wire.SessionPostureBuild)
 	testutil.FailErr(t, "create session", err)
 
-	owner := watch.Owner{ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID}
+	owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: sess.ID}
 	probe := watchIngressProbe{store: ws, owner: owner, matched: map[string]bool{}}
 	t.Run("process", func(t *testing.T) {
 		assertBuiltWatchProcessProducer(t, built, probe)

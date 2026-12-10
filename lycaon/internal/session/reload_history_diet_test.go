@@ -269,7 +269,7 @@ func TestVerdictCloseoutBoundedPerPrompt(t *testing.T) {
 		t.Fatal("the bound must let the closeout through after the per-prompt budget")
 	}
 
-	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{Text: "continue"})
+	mgr.Runner.Closeouts.BeginPrompt(ctx, sess, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "continue"})
 	if _, block := rejectVerdictCloseout(t, mgr, sess, true); !block {
 		t.Fatal("a fresh prompt should hold the closeout again")
 	}

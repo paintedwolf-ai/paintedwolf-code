@@ -585,8 +585,8 @@ func commitStandingUpdate(
 		mergedCursors[standingLastEvalCursorKey] = nowStr
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE watch_runs SET status = 'canceled', ended_at = ?
-			 WHERE watch_id = ? AND status = 'pending' AND run_key LIKE 'timer:%'`,
-			nowStr, current.WatchID); err != nil {
+			 WHERE watch_id = ? AND status = 'pending' AND run_key LIKE ?`,
+			nowStr, current.WatchID, runKeyLikePattern(RunTriggerTimer)); err != nil {
 			return err
 		}
 	}

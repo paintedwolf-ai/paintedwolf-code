@@ -75,16 +75,16 @@ func TestAskSecretScreenMapsThreeWayDecision(t *testing.T) {
 			if got.Guidance != tc.wantGuidance {
 				t.Fatalf("guidance = %q want %q", got.Guidance, tc.wantGuidance)
 			}
-			if tc.mgr.req.SecretScreen == nil {
+			if hitl.PayloadAs[*hitl.SecretScreen](tc.mgr.req.Payload) == nil {
 				t.Fatal("secret_screen payload missing")
 			}
-			if tc.mgr.req.SecretScreen.RuleTitle != finding.RuleTitle || tc.mgr.req.SecretScreen.SourceLine != 7 ||
-				!tc.mgr.req.SecretScreen.CanRedact || !tc.mgr.req.SecretScreen.CanTrack {
-				t.Fatalf("payload = %+v", tc.mgr.req.SecretScreen)
+			if hitl.PayloadAs[*hitl.SecretScreen](tc.mgr.req.Payload).RuleTitle != finding.RuleTitle || hitl.PayloadAs[*hitl.SecretScreen](tc.mgr.req.Payload).SourceLine != 7 ||
+				!hitl.PayloadAs[*hitl.SecretScreen](tc.mgr.req.Payload).CanRedact || !hitl.PayloadAs[*hitl.SecretScreen](tc.mgr.req.Payload).CanTrack {
+				t.Fatalf("payload = %+v", hitl.PayloadAs[*hitl.SecretScreen](tc.mgr.req.Payload))
 			}
-			if tc.mgr.req.SecretScreen.OriginKind != secretmatch.OriginFile ||
-				tc.mgr.req.SecretScreen.SourceToolCallID != "call_read_1" {
-				t.Fatalf("origin = %+v", tc.mgr.req.SecretScreen)
+			if hitl.PayloadAs[*hitl.SecretScreen](tc.mgr.req.Payload).OriginKind != secretmatch.OriginFile ||
+				hitl.PayloadAs[*hitl.SecretScreen](tc.mgr.req.Payload).SourceToolCallID != "call_read_1" {
+				t.Fatalf("origin = %+v", hitl.PayloadAs[*hitl.SecretScreen](tc.mgr.req.Payload))
 			}
 			if len(tc.mgr.req.GrantOffers) != 0 {
 				t.Fatalf("model secret approval offered reusable grants: %+v", tc.mgr.req.GrantOffers)
@@ -114,8 +114,8 @@ func TestAskSecretScreenRedactDecisionOnUnrewritableSurfaceFaults(t *testing.T) 
 	if got.Decision != "" {
 		t.Fatalf("fault carried a decision %q; nobody chose it", got.Decision)
 	}
-	if mgr.req.SecretScreen == nil || mgr.req.SecretScreen.CanTrack {
-		t.Fatalf("command screen offered tracking outside the model boundary: %+v", mgr.req.SecretScreen)
+	if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) == nil || hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).CanTrack {
+		t.Fatalf("command screen offered tracking outside the model boundary: %+v", hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload))
 	}
 }
 
@@ -275,10 +275,10 @@ func TestAskSecretScreenUsesAttributionAndNeverStoresValue(t *testing.T) {
 	if args["destination_label"] != "web search providers" {
 		t.Fatalf("destination label = %q", args["destination_label"])
 	}
-	if mgr.req.SecretScreen == nil || mgr.req.SecretScreen.SourcePath != "query" ||
-		mgr.req.SecretScreen.OriginKind != secretmatch.OriginField ||
-		mgr.req.SecretScreen.ToolCallID != "tc-1" {
-		t.Fatalf("secret payload = %+v", mgr.req.SecretScreen)
+	if hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload) == nil || hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).SourcePath != "query" ||
+		hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).OriginKind != secretmatch.OriginField ||
+		hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload).ToolCallID != "tc-1" {
+		t.Fatalf("secret payload = %+v", hitl.PayloadAs[*hitl.SecretScreen](mgr.req.Payload))
 	}
 	if mgr.req.Explanation == nil || mgr.req.Explanation.What == "" {
 		t.Fatalf("explanation = %+v", mgr.req.Explanation)

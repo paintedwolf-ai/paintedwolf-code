@@ -16,7 +16,7 @@ import (
 func TestRecoveryAdmissionDoesNotConvertButtonTextIntoNewContent(t *testing.T) {
 	handler, sessions, attachments, sess := newPromptAttachmentRecoveryFixture(t)
 	ctx := t.Context()
-	original, _, err := handler.Submission.Sessions.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "review", promptinput.Input{Text: "Review"})
+	original, _, err := handler.Submission.Sessions.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "review", promptinput.Input{TurnKind: promptinput.TurnUser, Text: "Review"})
 	testutil.FailErr(t, "admit original", err)
 	claimed, _, err := sessions.Submissions.ClaimPromptSubmission(ctx, original.ID)
 	testutil.FailErr(t, "claim original", err)

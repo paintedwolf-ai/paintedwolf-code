@@ -28344,6 +28344,9 @@ components:
         policy_feedback:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerPolicyFeedback'
+        report_evaluated:
+          type: boolean
+          description: The host evaluated the worker report at closeout; delivery evaluates a result that was not.
     ExecutionTarget:
       type: string
       enum:
@@ -29412,13 +29415,7 @@ components:
           type: string
           description: Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
         response_type:
-          type: string
-          enum:
-            - text
-            - single_choice
-            - multi_choice
-            - secret
-          description: Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
+          $ref: '#/components/schemas/FeedbackResponseType'
         options:
           type: array
           items:
@@ -32604,6 +32601,7 @@ components:
         - initial
     FeedbackResponseType:
       type: string
+      description: 'How a workflow ask collects its answer, and which resolve endpoint takes it: text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.'
       enum:
         - text
         - single_choice
@@ -48006,8 +48004,7 @@ components:
       description: Durable session lifecycle transition represented by an event.
     SessionIdleDisposition:
       type: string
-      description: |
-        Why a session went idle, stated so clients tell a stop from an error without reading message text or error strings. `interrupted` is the engine stopping under a live turn — a shutdown signal, or a session still busy at boot after process death — and does not render as an error. It is the session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
+      description: Why a session went idle, stated so clients tell a stop from an error without reading message text or error strings. `interrupted` is the engine stopping under a live turn — a shutdown signal, or a session still busy at boot after process death — and does not render as an error. It is the session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
       enum:
         - completed
         - user_stopped

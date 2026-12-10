@@ -28,7 +28,7 @@ func TestHarnessSocketCardUsesRealReferenceOrExplicitPathnameMode(t *testing.T) 
 	testutil.FailErr(t, "harness socket grant", err)
 	request := hitl.CheckpointRequest{SessionID: "chat", ProposedAction: &hitl.ProposedAction{}}
 	applyHarnessSocketCapability(&request, grant, "", "")
-	if len(request.SocketCapability.Targets) != 1 || request.SocketCapability.Targets[0].Binding != grant.Binding {
+	if socket := hitl.PayloadAs[*hitl.SocketCapability](request.Payload); socket == nil || len(socket.Targets) != 1 || socket.Targets[0].Binding != grant.Binding {
 		t.Fatal("harness lost realization identity")
 	}
 	if socketref.Platform().Command == socketref.RetainedObject {

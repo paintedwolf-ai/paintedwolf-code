@@ -7,8 +7,9 @@ unknown keys; its schema is the reference for every field.
 ## Authoring loop
 
 1. Edit `docs/openapi/vocab/<EnumName>.yaml`: exact wire strings under
-   `values`, each with an `id` and optional Go name, comment and
-   `deprecated` / `successor`.
+   `values` (per value: `id`, optional `go` const name, `comment` for the Go
+   const doc, `deprecated` / `successor`), plus optional `description`,
+   `go_const_prefix`, `go_file`, `json_schema`, `http_status`, and `tool_schemas`.
 2. Run `./task codegen:wire-enums`, then `./task openapi:bundle`, then
    `./task codegen:den-types`.
 3. A new `EventTopic` value declares its payload component. The generator emits
@@ -26,6 +27,17 @@ An enum that declares `policy_family: <family>` lists no `values`. The
 generator reads the stock policy registry and emits every code that declares
 the family, sorted, with the policy's `message` as the Go constant's comment.
 The policy units stay the one definition of those codes.
+
+## Tool schema value lists (`tool_schemas`)
+
+A pack tool schema that lists every value of an enum declares that list once,
+here. `tool_schemas` names the schema files by repository path. In each file,
+the generator rewrites the flow sequence on every line that ends in
+`# codegen:<EnumName>` to the vocabulary's values in vocab order. A listed file
+with no marked line is an error. The comment does not reach the model: the
+parsed schema is the same as a hand-written list with the same values.
+
+## State machines (`state_machine`)
 
 ## One HTTP status per code
 
