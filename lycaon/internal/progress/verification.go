@@ -36,8 +36,8 @@ const (
 	ArtifactDeployment VerificationArtifactKind = "deployment"
 )
 
-// VerificationArtifactKinds are every artifact kind an objective may name.
-var VerificationArtifactKinds = []VerificationArtifactKind{ArtifactFile, ArtifactSourceTree, ArtifactDeployment}
+// verificationArtifactKinds are every artifact kind an objective may name.
+var verificationArtifactKinds = []VerificationArtifactKind{ArtifactFile, ArtifactSourceTree, ArtifactDeployment}
 
 // VerificationPredicateKind names an objective's check. The update_progress
 // tool schema offers these values.
@@ -127,7 +127,7 @@ func (o VerificationObjective) Validate() error {
 	if o.SessionID == "" || o.TurnID == "" || !IsValidRowID(o.ItemID) || o.Artifact.Identity == "" || o.Artifact.Version == "" {
 		return errors.New("verification requires scoped item and versioned artifact")
 	}
-	if !slices.Contains(VerificationArtifactKinds, o.Artifact.Kind) {
+	if !slices.Contains(verificationArtifactKinds, o.Artifact.Kind) {
 		return errors.New("unknown verification artifact kind")
 	}
 	p := o.Predicate

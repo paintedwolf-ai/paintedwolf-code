@@ -48,8 +48,8 @@ func TestVerificationKindsMatchTheToolSchema(t *testing.T) {
 		}
 	}
 	walk(schema)
-	declaredArtifacts := make([]string, 0, len(VerificationArtifactKinds))
-	for _, kind := range VerificationArtifactKinds {
+	declaredArtifacts := make([]string, 0, len(verificationArtifactKinds))
+	for _, kind := range verificationArtifactKinds {
 		declaredArtifacts = append(declaredArtifacts, string(kind))
 	}
 	declaredPredicates := []string{}
