@@ -1,6 +1,7 @@
 package credentialstore
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -84,13 +85,14 @@ func (v *vaultFile) verifyDurableLocked(provider identityProvider, namespace, id
 	return nil
 }
 
-func (v *vaultFile) verifyDurable(provider identityProvider, namespace, id, want string) error {
-	return v.withExclusiveLock(func() error {
+func (v *vaultFile) verifyDurable(ctx context.Context, provider identityProvider, namespace, id, want string) error {
+	return v.withExclusiveLock(ctx, func() error {
 		return v.verifyDurableLocked(provider, namespace, id, want)
 	})
 }
 
 func (v *vaultFile) loadOrInit(
+	ctx context.Context,
 	provider identityProvider,
 	namespace, id string,
 	validate func(string) error,
@@ -98,7 +100,7 @@ func (v *vaultFile) loadOrInit(
 	afterVerified func() error,
 ) (string, error) {
 	var result string
-	err := v.withExclusiveLock(func() error {
+	err := v.withExclusiveLock(ctx, func() error {
 		_, statErr := os.Stat(v.path)
 		if statErr != nil && !os.IsNotExist(statErr) {
 			return fmt.Errorf("read credential vault: %w", statErr)

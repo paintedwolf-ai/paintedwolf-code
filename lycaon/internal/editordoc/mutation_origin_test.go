@@ -66,7 +66,7 @@ func TestMutationOriginIsRequiredAtDatabaseBoundary(t *testing.T) {
 			SELECT ?, '', id, project_id, branch_id, file_id, root_id, path,
 			base_sha256, base_sha256, encoding, ?, revision, eol,
 			'prepared', created_at, updated_at`+values+`
-			FROM editor_documents WHERE id = ?`, id, f.store.text(&id, "mutation_content", &doc.Draft), doc.ID)
+			FROM editor_documents WHERE id = ?`, id, f.store.text(t.Context(), &id, "mutation_content", &doc.Draft), doc.ID)
 		if !includeOrigin {
 			if err == nil {
 				t.Fatal("database accepted an omitted mutation origin")
