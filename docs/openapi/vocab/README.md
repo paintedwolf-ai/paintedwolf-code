@@ -140,7 +140,8 @@ An empty value, which names an unset column, may stand beside a region.
 
 A vocabulary that is only stored, never on the wire, sets `go_package:` to the
 repository directory of the package that uses its values. It renders no
-OpenAPI schema, and its Go goes into that package. Such a vocabulary may also:
+OpenAPI schema unless it sets `openapi: true`, for a wire field that
+carries its values; its Go goes into that package either way. Such a vocabulary may also:
 
 - set `go_type:` when the package names the Go type differently from the
   vocabulary;

@@ -1910,12 +1910,14 @@ CREATE TABLE IF NOT EXISTS invocation_receipts (
         -- codegen:InvocationReversibility:end
     )),
     evidence_policy TEXT NOT NULL CHECK (evidence_policy IN (
-        -- values:internal/toolcontract.EvidencePolicy
+        -- codegen:InvocationEvidencePolicy:start
         'result', 'commit', 'journal', 'job', 'attempt', 'control'
+        -- codegen:InvocationEvidencePolicy:end
     )),
     recovery_policy TEXT NOT NULL CHECK (recovery_policy IN (
-        -- values:internal/toolcontract.RecoveryPolicy
+        -- codegen:InvocationRecoveryPolicy:start
         'none', 'owner', 'journal', 'resume', 'abandon'
+        -- codegen:InvocationRecoveryPolicy:end
     )),
     status TEXT NOT NULL CHECK (status IN (
         -- codegen:InvocationStatus:start
