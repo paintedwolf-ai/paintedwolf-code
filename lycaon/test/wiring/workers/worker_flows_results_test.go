@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/test/wiring"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -45,10 +46,10 @@ func TestFlowFailedRoundKeepsItsWorkAndHistoryReadsQuietly(t *testing.T) {
 		t.Fatalf("reading history left %d unread messages, want %d", after, before)
 	}
 
-	var preview api.WorkerMergeResult
+	var preview worker.OverlayToolResult
 	testutil.FailErr(t, "decode preview", json.Unmarshal([]byte(f.run("preview_overlay", map[string]any{"overlay_id": round.ResultID})), &preview))
-	if len(preview.Conflicts) != 0 {
-		t.Fatalf("kept work previews with conflicts %+v", preview.Conflicts)
+	if preview.StatusCounts[api.WorkerPromotePathOutcomeConflict] != 0 || len(preview.NotClean) != 0 {
+		t.Fatalf("kept work previews as not clean %+v (counts %v)", preview.NotClean, preview.StatusCounts)
 	}
 	f.run("shelve_overlay", map[string]any{"overlay_id": round.ResultID, "reason": "Hold what the failed round kept."})
 	f.wantChange("long-runner", round.ResultID, workerrecords.ChangeShelved)

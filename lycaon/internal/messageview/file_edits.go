@@ -27,6 +27,7 @@ func projectFileEdits(msg api.Message) api.Message {
 	}
 	if result.OverlayPromotion != nil {
 		result.PromotionPreviews = previews(msg.ID, result.ToolCallID, api.FileEditSourceOverlayPromotion, result.OverlayPromotion.Files)
+		result.FileEditsOmitted += result.OverlayPromotion.FilesOmitted
 		result.OverlayPromotion = nil
 	}
 	out.ToolResult = &result

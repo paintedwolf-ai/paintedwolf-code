@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
@@ -58,7 +58,7 @@ func stillCreatedDirectory(path, id string) bool {
 func NewSandboxPathGrantRuntime() *SandboxPathGrantRuntime {
 	return &SandboxPathGrantRuntime{guard: sandboxAskGuard[PathChatGrant]{
 		overlayCap:   pathRunGrantCap,
-		normalizeKey: confine.NormalizeWriteRootKey,
+		normalizeKey: pathgrant.Canonical,
 	}}
 }
 
@@ -134,7 +134,7 @@ func (r *SandboxPathGrantRuntime) grantChat(rootSessionID, root, directoryIdenti
 	if r == nil {
 		return false
 	}
-	key := confine.NormalizeWriteRootKey(root)
+	key := pathgrant.Canonical(root)
 	if key == "" || key == "." {
 		return false
 	}
