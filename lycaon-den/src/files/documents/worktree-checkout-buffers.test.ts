@@ -20,6 +20,7 @@ import {
   receiveOpenedEditorDocument,
   resetEditorDocumentsForTests,
 } from "./editor-document.ts";
+import { navigateProjectJumpBack, navigateProjectJumpForward, pushProjectJump, resetProjectJumpHistoryForTests } from "../components/project-files-jump-bridge.ts";
 import { createFileDocumentCommands } from "./file-document-commands.ts";
 import {
   applyFilesBufferDocumentStatus,
@@ -83,6 +84,34 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
     cleanupConnection = undefined;
     resetEditorDocumentsForTests();
     resetProjectFilesForTests();
+  });
+
+  it.each([undefined, "job-1"])("opens the project counterpart of a private worker file with job %s", (jobId) => {
+    resetProjectJumpHistoryForTests();
+    const address = { rootId: "root-repo", rootLabel: "repo", path: "src/app.ts" };
+    const workerKey = openFilesBuffer(projectId, {
+      ...address, workspaceKey: "private-worker", jobId, intent: "permanent",
+    });
+    const state = () => projectFilesState(projectId);
+    const worker = state().byKey[workerKey]!;
+    const commands = createFileDocumentCommands({
+      projectId: () => projectId, client: () => undefined, sourceSessionId: () => undefined,
+      state, versionForBuffer: () => null, refreshScopeMarks: async () => undefined, setSaveError: vi.fn(),
+    });
+    const prior = { bufferKey: workerKey, rootId: address.rootId, path: address.path, workspaceKey: worker.workspaceKey, jobId, line: 9 };
+    pushProjectJump(projectId, prior);
+    commands.openCurrentProjectFile(worker);
+    const projectKey = state().order.find((key) => key !== workerKey);
+    expect(projectKey).toBeDefined();
+    expect(navigateProjectJumpBack(projectId)).toEqual(prior);
+    expect(navigateProjectJumpForward(projectId)).toEqual({
+      bufferKey: projectKey, rootId: address.rootId, path: address.path, line: 1,
+    });
+
+    setFilesActiveBuffer(projectId, workerKey);
+    commands.openCurrentProjectFile(worker);
+    expect(state().pendingKey ?? state().activeKey).toBe(projectKey);
+    expect(state().order).toHaveLength(2);
   });
 
   it("keeps same-named files from primary and sibling checkouts distinct across switches, source events, and hot-exit restart", async () => {
@@ -330,6 +359,13 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
       key,
     });
     expect(directUnavailable.status).toBe("unavailable");
+
+    getProjectSource.mockRejectedValueOnce(new LycaonApiError("Checkout disappeared", 409, "worktree_unavailable"));
+    expect(await commands.saveToActiveCheckout(key, { worktreeId: siblingWorktreeId })).toBeNull();
+    expect(saveError).toBeTruthy();
+    expect(createProjectSourceEntry).not.toHaveBeenCalled();
+    expect(replaceProjectSource).not.toHaveBeenCalled();
+    expect(filesBufferText(projectFilesState(projectId).byKey[key]!)).toBe("export const orphan = 'unsaved work';\n");
 
     const liveKey = await commands.saveToActiveCheckout(key, { worktreeId: primaryWorktreeId });
     expect(saveError).toBeNull();

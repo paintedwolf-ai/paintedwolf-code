@@ -134,8 +134,6 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
       bufferKey: key,
       rootId: buffer.rootId,
       path: buffer.path,
-      ...(buffer.jobId ? { jobId: buffer.jobId } : {}),
-      workspaceKey: buffer.workspaceKey,
       line: 1,
     });
   };
