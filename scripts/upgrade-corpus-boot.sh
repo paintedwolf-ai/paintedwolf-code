@@ -192,7 +192,7 @@ boot_one() {
     if base="$(upgrade_owned_base "${config_dir}" "${pid}")" &&
        body="$(curl -sf --max-time 2 "${base}/health" 2>/dev/null)"; then
       status="$(jq -r '.status // empty' <<<"${body}")"
-      if [[ "${status}" == "ok" || "${status}" == "degraded" || "${status}" == "recovery" ]]; then
+      if upgrade_store_answered "${status}"; then
         break
       fi
     fi
