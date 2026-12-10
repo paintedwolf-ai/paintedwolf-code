@@ -68,7 +68,7 @@ func TestExitPersistsAndRecoversTeardown(t *testing.T) {
 	mgr, sessionID, _, _ := testWorkflowManager(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, sessionID, api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.0",
+		WorkflowID: "options", WorkflowVersion: "1.0.1",
 	})
 	testutil.FailErr(t, "StartHuman", err)
 	failing := &teardownStopStub{err: errors.New("teardown unavailable")}
@@ -103,7 +103,7 @@ func TestExitHonorsNoTeardownControls(t *testing.T) {
 
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, sessionID, api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.0",
+		WorkflowID: "options", WorkflowVersion: "1.0.1",
 	})
 	testutil.FailErr(t, "StartHuman", err)
 	stop := &teardownStopStub{}
@@ -125,7 +125,7 @@ func TestTeardownStaysPendingWithoutService(t *testing.T) {
 	mgr, sessionID, _, _ := testWorkflowManager(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, sessionID, api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.0",
+		WorkflowID: "options", WorkflowVersion: "1.0.1",
 	})
 	testutil.FailErr(t, "StartHuman", err)
 	mgr.Controls.Cleanup.Workers = nil
