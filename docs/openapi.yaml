@@ -19252,6 +19252,7 @@ components:
       required:
         - id
         - title
+        - label
         - path
         - status
         - version
@@ -19261,6 +19262,9 @@ components:
         id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Display label resolved from compatible workflows.
         title:
           type: string
         path:
@@ -32829,6 +32833,13 @@ components:
             $ref: '#/components/schemas/CompletionReportDefect'
           description: |
             Run scope only. The document requirements this report still failed when its repairs ran out and the host stored it as drafted, one per failing requirement. Absent on a report the host accepted; a report that carries defects ends its run as not accepted.
+    IndexWarmingTier:
+      type: string
+      description: Work attempted while warming the web index.
+      enum:
+        - crawl
+        - seed
+        - crawl+seed
     IndexWarmingMeta:
       x-go-generate: true
       type: object
@@ -32839,7 +32850,7 @@ components:
         trigger:
           type: string
         tier:
-          type: string
+          $ref: '#/components/schemas/IndexWarmingTier'
         topic:
           type: string
         hosts:

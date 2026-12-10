@@ -69,13 +69,13 @@ func CompatibleWorkflows(sourcePath string, manifests []workflowdef.Manifest) Co
 		if featured[ids[i]] != featured[ids[j]] {
 			return featured[ids[i]]
 		}
-		result.IDs = ids
+		return ids[i] < ids[j]
+	})
+	result.IDs = ids
 	if len(ids) == 1 && labels[ids[0]] != "" {
 		result.Label = labels[ids[0]]
 	}
-	return result[i] < ids[j]
-	})
-	return ids
+	return result
 }
 
 // ResolveLaunchTarget picks the manifest for a blueprint launch. An empty
