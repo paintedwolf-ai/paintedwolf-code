@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from ..installed_evidence import IDENTIFIER, source
+from ..installed_evidence import IDENTIFIER, STATUSES, source
 
 class CaseUnavailable(ValueError):
     """A required native interaction cannot run in the selected guest state."""
@@ -15,7 +15,6 @@ class CaseFailed(ValueError):
     """A captured installed product or interaction failed its required contract."""
 
 
-STATUSES = {"passed", "failed", "unverified"}
 MAX_STREAMS = 16
 MAX_STREAM_BYTES = 8 << 20
 MAX_CASE_BYTES = 32 << 20
@@ -24,7 +23,7 @@ MAX_OBSERVATION_BYTES = 1 << 20
 
 def retain(binding: dict, capability: str, case: str, evidence_root: Path, status: str,
            observations: dict, streams: dict[str, bytes] | None = None) -> dict:
-    if status not in STATUSES or not all(IDENTIFIER.fullmatch(value) for value in (capability, case)):
+    if status == "skipped" or status not in STATUSES or not all(IDENTIFIER.fullmatch(value) for value in (capability, case)):
         raise ValueError("installed case has an invalid identity or outcome")
     source(binding["source_commit"])
     if not isinstance(observations, dict):

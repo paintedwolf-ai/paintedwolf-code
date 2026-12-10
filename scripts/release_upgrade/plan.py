@@ -83,7 +83,7 @@ def plan(candidate: dict, registry: dict, snapshots: list[dict], anchors: list[d
             continue
         for channel in channels:
             # Preview installations can originate from either published channel.
-            if channel == "stable" and source_channel == "preview":
+            if source_channel is not None and channel not in publication_channels(source_channel):
                 continue
             steps = route(source, candidate, registry, feeds, channel)
             key = (version, channel)

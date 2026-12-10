@@ -1011,6 +1011,7 @@
               "almalinux",
               "centos"
             ],
+            "version_precision": "major",
             "version_id": "10",
             "snapshot_kind": "package-inventory",
             "channel": null

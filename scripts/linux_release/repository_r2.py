@@ -12,7 +12,8 @@ from .support_matrix import package_families
 from .repository_objects import activation_plan, encoded, marker as activation_marker_record
 from .repository_transaction import publish
 from .r2_objects import prefix, public_bytes, current, put
-from .repository_operations import OPERATIONS, transition, identity, withdrawal, version_marker
+from .repository_objects import OPERATIONS
+from .repository_operations import transition, identity, withdrawal, version_marker
 
 def publish_r2(receipt: dict, directory: Path, catalog: Path, storage_prefix: str,
                base_url: str, expected: str | None, rehearsal=False, operation="publish", phase="activate", *, authorize=None, transport=None) -> dict:

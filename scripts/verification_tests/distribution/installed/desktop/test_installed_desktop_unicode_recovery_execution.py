@@ -178,7 +178,7 @@ class InstalledDesktopUnicodeRecoveryTests(unittest.TestCase):
                     stored["deletes"] += 1
                     return {"status": 204, "body": {}}
                 if method == "GET" and path == "/v1/providers":
-                    return {"status": 200, "body": {"providers": [{"id": "openai", "configured": stored["configured"]}]}}
+                    return {"status": 200, "body": {"providers": [{"id": "openai", "credential_present": stored["configured"]}]}}
                 return {"status": 404, "body": {}}
 
             # Honest unverified overall (recovery-point restore not wired) with passing restart custody sub-assertion.
@@ -238,7 +238,7 @@ class InstalledDesktopUnicodeRecoveryTests(unittest.TestCase):
                     store.write_bytes(b"SQLite format 3\x00" + body["api_key"].encode("utf-8"))
                     return {"status": 204, "body": {}}
                 if method == "GET" and path == "/v1/providers":
-                    return {"status": 200, "body": {"providers": [{"id": "openai", "configured": True}]}}
+                    return {"status": 200, "body": {"providers": [{"id": "openai", "credential_present": True}]}}
                 return {"status": 200, "body": {}}
 
             with patch.object(drv, "_profile_dir", return_value=profile_dir), \

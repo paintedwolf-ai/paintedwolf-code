@@ -77,7 +77,12 @@ def qualification(environment: dict, capabilities: set[str], channels=None) -> d
         raise ValueError("qualification requires explicit release variants")
     seen = set()
     for raw in releases:
-        release = fields(raw, {"id", "os_ids", "version_id", "snapshot_kind", "channel"})
+        required = {"id", "os_ids", "version_id", "snapshot_kind", "channel"}
+        if isinstance(raw, dict) and "version_precision" in raw:
+            required.add("version_precision")
+        release = fields(raw, required)
+        if release.get("version_precision", "exact") not in {"exact", "major"}:
+            raise ValueError("unknown release version precision")
         identifier = identifiers([release["id"]])[0]
         if identifier in seen:
             raise ValueError("qualification repeats a release variant")

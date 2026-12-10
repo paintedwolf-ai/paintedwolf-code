@@ -134,17 +134,11 @@ def _profile_dir() -> Path:
 
 
 def _provider_is_configured(providers_payload: object, provider_id: str) -> bool:
-    rows = providers_payload
-    if isinstance(providers_payload, dict):
-        rows = providers_payload.get("providers") or providers_payload.get("items") or []
+    rows = providers_payload.get("providers") if isinstance(providers_payload, dict) else None
     if not isinstance(rows, list):
         return False
-    for row in rows:
-        if not isinstance(row, dict) or row.get("id") != provider_id:
-            continue
-        if any(row.get(flag) is True for flag in ("configured", "has_api_key", "credential_configured", "has_credential")):
-            return True
-    return False
+    return any(isinstance(row, dict) and row.get("id") == provider_id
+               and row.get("credential_present") is True for row in rows)
 
 
 def _assert_vault_custody_and_no_plaintext(profile_dir: Path, synthetic_secret: str, streams: dict[str, bytes]) -> dict:

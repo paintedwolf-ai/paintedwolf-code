@@ -31,7 +31,8 @@ def release_channels() -> dict:
                 or name in secondary or set(secondary) - channels.keys()):
             raise ValueError("release channel names an invalid secondary feed")
         if (not re.fullmatch(r"[a-z0-9@-]+[.]rb", row["cask"])
-                or not re.fullmatch(r"(?:-[a-z0-9-]+)?", row["repository_suffix"])):
+                or not re.fullmatch(r"(?:-[a-z0-9-]+)?", row["repository_suffix"])
+                or not re.fullmatch(r"/download/(?:[a-z0-9-]+/)?", row["download_page"])):
             raise ValueError("invalid release channel package name")
         kinds.append(row["prerelease"])
     if sorted(kinds) != [False, True]:

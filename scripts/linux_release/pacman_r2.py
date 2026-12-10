@@ -11,7 +11,8 @@ import tempfile
 from .pacman_publication import publish
 from .r2_objects import current, prefix, public_bytes, put
 from .repository_objects import activation_plan, encoded, marker as activation_marker_record
-from .repository_operations import OPERATIONS, transition, withdrawal, version_marker
+from .repository_objects import OPERATIONS
+from .repository_operations import transition, withdrawal, version_marker
 
 
 def publish_r2(receipt: dict, directory: Path, catalog: Path, storage_prefix: str,
