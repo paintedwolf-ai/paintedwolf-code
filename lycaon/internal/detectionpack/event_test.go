@@ -490,7 +490,7 @@ detection:
 	if !ok || second.CorrelationID != first.CorrelationID {
 		t.Fatalf("same alert family must correlate: first=%+v second=%+v ok=%v", first, second, ok)
 	}
-	if hitl.GrantKey(firstAction) == hitl.GrantKey(secondAction) {
+	if hitl.GrantKey(firstAction).String() == hitl.GrantKey(secondAction).String() {
 		t.Fatal("altered commands must retain distinct authorization identities")
 	}
 	third, ok := source.MatchAction(action("chat-2", "aws iam delete-user --user-name first"), "strict")

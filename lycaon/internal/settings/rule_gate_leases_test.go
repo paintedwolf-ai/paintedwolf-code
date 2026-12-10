@@ -44,7 +44,7 @@ func TestRuleApprovalGateExactActionSetLease(t *testing.T) {
 	if !first.Required() {
 		t.Fatalf("first irreversible action must ask: %+v", first)
 	}
-	offer := hitl.ExactActionSetOfferAtScope(action, []string{hitl.GrantKey(action)}, hitl.ApprovalGrantScopeChat)
+	offer := hitl.ExactActionSetOfferAtScope(action, []string{hitl.GrantKey(action).String()}, hitl.ApprovalGrantScopeChat)
 	created, err := approvalGate.ApplyGrant(offer.Grant)
 	testutil.FailErr(t, "approvalGate.ApplyGrant", err)
 	if !created {

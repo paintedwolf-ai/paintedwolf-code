@@ -201,5 +201,5 @@ func approveSupervisorSocket(t *testing.T, ctx context.Context, workspace, path 
 	testutil.FailErr(t, "persist real socket approval", err)
 	_, err = checkpoints.Authority.ResolveApprovalOption(human, "root-1", pending.CheckpointID, "approve_socket_set_once")
 	testutil.FailErr(t, "resolve human socket approval", err)
-	return grant, runtime, hitl.GrantKey(action)
+	return grant, runtime, hitl.GrantKey(action).String()
 }

@@ -151,7 +151,7 @@ func TestContainedTaskOverlayStaysOutOfRoots(t *testing.T) {
 		Execution: hitl.ActionExecution{
 			Contained: got,
 		},
-	}) !=
+	}).String() !=
 		hitl.GrantKey(hitl.ProposedAction{
 			Invocation: hitl.ActionInvocation{
 				Tool: "command",
@@ -159,7 +159,7 @@ func TestContainedTaskOverlayStaysOutOfRoots(t *testing.T) {
 			Execution: hitl.ActionExecution{
 				Contained: plain,
 			},
-		}) {
+		}).String() {
 		t.Fatal("GrantKey moved after a write-root overlay")
 	}
 }

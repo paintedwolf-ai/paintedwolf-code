@@ -170,8 +170,8 @@ func TestGrantKeyParity(t *testing.T) {
 			SessionID:  "s1",
 		},
 	}
-	k1 := hitl.GrantKey(action)
-	k2 := hitl.GrantKey(action)
+	k1 := hitl.GrantKey(action).String()
+	k2 := hitl.GrantKey(action).String()
 	if k1 == "" || k1 != k2 {
 		t.Fatalf("GrantKey unstable: %q vs %q", k1, k2)
 	}
@@ -186,12 +186,12 @@ func TestGrantKeyParity(t *testing.T) {
 			SessionID:  "s1",
 		},
 	}
-	if hitl.GrantKey(reordered) != k1 {
-		t.Fatalf("reordered args must share GrantKey: %q vs %q", hitl.GrantKey(reordered), k1)
+	if hitl.GrantKey(reordered).String() != k1 {
+		t.Fatalf("reordered args must share GrantKey: %q vs %q", hitl.GrantKey(reordered).String(), k1)
 	}
 	changed := action
 	changed.Invocation.Args = map[string]any{"command": "echo different"}
-	if hitl.GrantKey(changed) == k1 {
+	if hitl.GrantKey(changed).String() == k1 {
 		t.Fatal("different args must produce a different GrantKey")
 	}
 	changedBoundary := action
@@ -200,17 +200,17 @@ func TestGrantKeyParity(t *testing.T) {
 		Egress:   hitl.ContainedEgressProxy,
 		Roots:    []string{"/proj"},
 	}
-	if hitl.GrantKey(changedBoundary) == k1 {
+	if hitl.GrantKey(changedBoundary).String() == k1 {
 		t.Fatal("different confinement must produce a different GrantKey")
 	}
 	// Coalesce consumes the same string the session-grant plane uses.
 	rt := approvalstate.NewToolApprovalCoalesce()
-	actionBegin, _, _ := rt.Begin("chat", hitl.GrantKey(action))
+	actionBegin, _, _ := rt.Begin("chat", hitl.GrantKey(action).String())
 	if actionBegin != approvalstate.ToolApprovalCoalesceMint {
 		t.Fatalf("Begin with GrantKey: %v", actionBegin)
 	}
-	rt.RegisterPending("chat", hitl.GrantKey(action), "cp-1", "tc-1")
-	join, id, _ := rt.Begin("chat", hitl.GrantKey(reordered))
+	rt.RegisterPending("chat", hitl.GrantKey(action).String(), "cp-1", "tc-1")
+	join, id, _ := rt.Begin("chat", hitl.GrantKey(reordered).String())
 	if join != approvalstate.ToolApprovalCoalesceJoin || id != "cp-1" {
 		t.Fatalf("parity join failed: action=%v id=%q", join, id)
 	}
