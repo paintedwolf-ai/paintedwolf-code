@@ -3,8 +3,10 @@ package toolschema
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -12,6 +14,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/config"
 )
 
 // toolNameStem validates tool names used as schema filenames.
@@ -33,6 +37,11 @@ type Entry struct {
 	DescriptionEffects map[string]string `yaml:"description_effects,omitempty"`
 	Tags               []string          `yaml:"tags,omitempty"`
 	Schema             map[string]any    `yaml:"schema"`
+	// Egress holds the schema's argument egress declarations, removed from Schema.
+	Egress map[string]ArgumentEgress `yaml:"-"`
+	// PathArguments declares the argument paths whose values name files; nil
+	// leaves every string argument path-bearing. See PathArgumentValues.
+	PathArguments []string `yaml:"path_arguments,omitempty"`
 }
 
 // Meta is registry-facing tool metadata derived from config.
@@ -54,6 +63,16 @@ func ValidToolName(name string) bool {
 func ParseEntry(name string, data []byte) (Entry, error) {
 	entry, err := parseEntry(data)
 	if err != nil {
+		return Entry{}, err
+	}
+	if err := refuseNullKeys(entry.Schema, "schema"); err != nil {
+		return Entry{}, err
+	}
+	entry.Schema, entry.Egress, err = extractEgress(entry.Schema)
+	if err != nil {
+		return Entry{}, err
+	}
+	if err := entry.checkPathArguments(); err != nil {
 		return Entry{}, err
 	}
 	return entry.withCapabilityRequest(name)
@@ -117,9 +136,56 @@ func ConfigFromEntries(entries map[string]Entry) *Config {
 	return &Config{Tools: out}
 }
 
+// refuseNullKeys fails for any schema key whose value is null. A JSON Schema
+// keyword never needs one; YAML yields one when unquoted flow text holds a
+// separator, which would silently cut a model-facing description.
+func refuseNullKeys(value any, path string) error {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, child := range v {
+			if child == nil {
+				return fmt.Errorf("%s/%s: null value", path, key)
+			}
+			if err := refuseNullKeys(child, path+"/"+key); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for i, child := range v {
+			if err := refuseNullKeys(child, fmt.Sprintf("%s/%d", path, i)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // LoadSchemaDir walks dir for *.yaml Entry-at-root files (same on-disk shape as pack units).
 func LoadSchemaDir(dir string) (*Config, error) {
-	entries, err := os.ReadDir(dir)
+	cfg, err := loadSchemaFS(os.DirFS(dir), ".")
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
+	return cfg, nil
+}
+
+// LoadBundled reads the stock pack's tool and operation schemas from the
+// bundled configuration tree.
+func LoadBundled() (*Config, error) {
+	fsys := config.Source()
+	callable, err := loadSchemaFS(fsys, config.ToolSchemasDir.String())
+	if err != nil {
+		return nil, err
+	}
+	operations, err := loadSchemaFS(fsys, config.PlatformTools.Join("operation-schemas").String())
+	if err != nil {
+		return nil, err
+	}
+	return Merge(callable, operations)
+}
+
+func loadSchemaFS(fsys fs.FS, dir string) (*Config, error) {
+	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -136,8 +202,7 @@ func LoadSchemaDir(dir string) (*Config, error) {
 		if !ValidToolName(stem) {
 			return nil, fmt.Errorf("invalid tool schema stem %q in %s", stem, dir)
 		}
-		// #nosec G304 -- name is a schema entry returned by ReadDir.
-		data, err := os.ReadFile(filepath.Join(dir, name))
+		data, err := fs.ReadFile(fsys, path.Join(dir, name))
 		if err != nil {
 			return nil, err
 		}

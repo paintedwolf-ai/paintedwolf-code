@@ -156,10 +156,10 @@ func (b *LocalNetworkCheckpointBroker) buildCard(ctx context.Context, in tools.L
 	})...)
 	title := "Allow local network use"
 	targets := []hitl.ApprovalTarget{
-		{Kind: "local_listen", Label: listenGrantLabel(listenPorts), Details: map[string]any{
+		{Kind: api.ApprovalTargetKindLocalListen, Label: listenGrantLabel(listenPorts), Details: map[string]any{
 			"listen_ports": listenPortInts(listenPorts),
 		}},
-		{Kind: "loopback_connect", Label: loopbackGrantLabel(connectPorts), Details: map[string]any{
+		{Kind: api.ApprovalTargetKindLoopbackConnect, Label: loopbackGrantLabel(connectPorts), Details: map[string]any{
 			"connect_ports": listenPortInts(connectPorts),
 		}},
 	}

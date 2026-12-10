@@ -114,7 +114,7 @@ func CurrentActionReviewCovers(
 		return false
 	}
 	for _, fact := range decision.Cited {
-		if fact.Key == "boundary.execution" || !slices.Contains(review.Cited, fact) {
+		if fact.Key == gate.ExecutionBoundaryFact || !slices.Contains(review.Cited, fact) {
 			return false
 		}
 	}

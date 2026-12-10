@@ -349,7 +349,7 @@ func materialize(doc *oarcore.Rule, entry guidance.HintEntry, fields oarFields) 
 		Anchor:        doc.ResolvedAnchor,
 		Selector:      documentSelector(doc),
 		Flow:          append([]string(nil), doc.Flow...),
-		Effect:        Effect(doc.Effect),
+		Effect:        doc.Effect,
 		Enforcement:   doc.Enforcement,
 		Mandatory:     doc.Mandatory,
 		OnError:       doc.OnError,

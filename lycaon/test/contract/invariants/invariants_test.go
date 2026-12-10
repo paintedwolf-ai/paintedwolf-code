@@ -61,12 +61,13 @@ func TestInvariants(t *testing.T) {
 		})
 	}
 	typedFamilies := map[string]bool{
-		"closure":         true,
-		"enum-closure":    true,
-		"forbidden-calls": true,
-		"outbox-closure":  true,
-		"spec-sync":       true,
-		"sql-schema":      true,
+		"closure":          true,
+		"enum-closure":     true,
+		"forbidden-calls":  true,
+		"outbox-closure":   true,
+		"spec-sync":        true,
+		"sql-schema":       true,
+		"untyped-boundary": true,
 	}
 	for _, family := range families {
 		if typedFamilies[family.Name] {

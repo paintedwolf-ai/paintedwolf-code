@@ -40,14 +40,14 @@ func addRecallRecoveryAction(ctx context.Context, result *recall.Result) {
 
 func recallCoordinateRejectFacts(err *recall.ErrHistoryCoordinates) map[string]any {
 	facts := map[string]any{"field": err.Field, "reason": err.Reason}
-	switch err.Field {
-	case "history":
+	switch err.Defect {
+	case recall.HistoryDefectMode:
 		facts["recall_history_mode_invalid"] = true
-	case "history.through_ord", "history.after_ord":
+	case recall.HistoryDefectBounds:
 		facts["recall_history_bounds_invalid"] = true
-	case "history.message_id":
+	case recall.HistoryDefectBody:
 		facts["recall_history_body_missing"] = true
-	case "history.search":
+	case recall.HistoryDefectSearch:
 		facts["recall_history_search_invalid"] = true
 	}
 	return facts

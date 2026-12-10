@@ -3,6 +3,7 @@ description: >-
   execution for localized work. Private write views land by promotion; host workspace version control
   and publishing belong to the coordinator. Returns a worker name; send related follow-ups to that
   worker.
+path_arguments: []
 schema:
   type: object
   additionalProperties: false

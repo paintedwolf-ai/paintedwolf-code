@@ -464,7 +464,7 @@ func TestFilterPromptHistoryDropsConsumedPolicyFeedbackAndKeepsTrailing(t *testi
 	feedback := func(id string) Message {
 		return Message{
 			ID: id, Role: MessageRoleUser, Origin: MessageOriginHost, Authority: ContentAuthoritySystem,
-			Visibility: MessageVisibilityInternal, Kind: MessageKindCoordinatorGuidance, HostSignalID: "policy_feedback",
+			Visibility: MessageVisibilityInternal, Kind: MessageKindCoordinatorGuidance, HostSignalID: HostSignalPolicyFeedback,
 			Content: "Code: MID_TURN_NOTE_UNGROUNDED",
 		}
 	}
@@ -521,7 +521,7 @@ func TestFilterPromptHistoryDropsConsumedPolicyFeedbackAndKeepsTrailing(t *testi
 	// the next turn, then retires once that turn commits a final assistant reply.
 	postTurnNudge := feedback("pf-post-turn")
 	postTurnNudge.ContentParts = []MessageContentPart{{
-		Source:  "policy_feedback",
+		Source:  ContentSourcePolicyFeedback,
 		Content: `{"retain":"next_turn"}`,
 	}}
 	withPostTurn := []Message{

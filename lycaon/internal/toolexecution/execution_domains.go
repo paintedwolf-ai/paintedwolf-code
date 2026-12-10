@@ -19,6 +19,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/destconfig"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -137,6 +138,7 @@ type Boundary struct {
 	packageExecution     *packageexec.Service
 	packageExecutionErr  error
 	sessionReadOverlay   SessionReadPathOverlay
+	osCredentialStores   confine.OSCredentialStores
 }
 
 // Secrets owns screening, resolution and held-value release.

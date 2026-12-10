@@ -33,8 +33,8 @@ func TestCommandWindowStartInventoryContainsEveryEarlierWrite(t *testing.T) {
 	t.Cleanup(func() { _ = store.Snapshots.Close() })
 
 	// Enable real start settlement (openDiskLedger zeroes it for synthetic tests).
-	store.Commands.startUnprovenGrace = windowStartUnprovenGrace
-	store.Commands.startQuietWait = windowStartQuietWait
+	store.Commands.startUnprovenGrace = sourcesnapshot.QuietGrace
+	store.Commands.startQuietWait = sourcesnapshot.QuietWait
 
 	writeRootFile(t, root, "seed.go", "package seed\n")
 	repochangetest.Watch(t, root)
@@ -151,7 +151,7 @@ func setupCommandWindowStartLedger(t *testing.T, ctx context.Context, watch bool
 	ledger := openDiskLedger(t)
 	store, root := ledger.store, ledger.root
 	t.Cleanup(func() { _ = store.Snapshots.Close() })
-	store.Commands.startUnprovenGrace = windowStartUnprovenGrace
+	store.Commands.startUnprovenGrace = sourcesnapshot.QuietGrace
 	store.Commands.startQuietWait = quietWait
 	writeRootFile(t, root, "seed.go", "package seed\n")
 	if watch {
@@ -179,7 +179,7 @@ func assertStartSnapshotFileHash(t *testing.T, ctx context.Context, store *Store
 func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testing.T) {
 	t.Run("proven watched root uses incremental capture without timed wait", func(t *testing.T) {
 		ctx := t.Context()
-		store, root := setupCommandWindowStartLedger(t, ctx, true, windowStartQuietWait)
+		store, root := setupCommandWindowStartLedger(t, ctx, true, sourcesnapshot.QuietWait)
 
 		waits := repochangetest.CountQuietWaits(t)
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
@@ -244,7 +244,7 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 	t.Run("unproven barrier with false WaitQuiet forces authoritative read", func(t *testing.T) {
 		ctx := t.Context()
 		repochangetest.DisableSentinel(t)
-		store, root := setupCommandWindowStartLedger(t, ctx, true, windowStartQuietWait)
+		store, root := setupCommandWindowStartLedger(t, ctx, true, sourcesnapshot.QuietWait)
 
 		restoreDebounce := repochange.UseDebounce(ctx, 10*time.Second)
 		t.Cleanup(restoreDebounce)
@@ -278,7 +278,7 @@ func TestCommandWindowStartForcesAuthoritativeReadUnlessDeliveryProven(t *testin
 
 	t.Run("unwatched root forces authoritative read", func(t *testing.T) {
 		ctx := t.Context()
-		store, root := setupCommandWindowStartLedger(t, ctx, false, windowStartQuietWait)
+		store, root := setupCommandWindowStartLedger(t, ctx, false, sourcesnapshot.QuietWait)
 
 		recorder := recordedInventoryRequest{store.Commands.inventory, make(chan InventoryRequest, 1)}
 		store.Commands.inventory = recorder

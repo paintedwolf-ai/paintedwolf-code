@@ -281,7 +281,7 @@ func TestEffectModesFollowTheCatalog(t *testing.T) {
 	} {
 		prepared, err := h.owners.Prepare(mustPaths(t, h), h.dispatch, requestFor(h, c.argv...))
 		testutil.FailErr(t, "prepare", err)
-		if got := EffectMode(prepared.Argv); got != c.mode || !modes[prepared.Argv.Command+" "+got] {
+		if got := prepared.Mode(); got != c.mode || !modes[prepared.Argv.Command+" "+got] {
 			t.Fatalf("%v mode %q, want catalogued %q", c.argv, got, c.mode)
 		}
 	}

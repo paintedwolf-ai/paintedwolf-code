@@ -165,10 +165,7 @@ func (o *Owners) Prepare(request commandprogram.OperationRequest) (Prepared, err
 	if err != nil {
 		return Prepared{}, nativeutility.ArgvRejection(err, spec)
 	}
-	mode, ok := commandmode.SelectMultiMode(spec, bound)
-	if !ok && len(spec.Effects) == 1 {
-		mode = spec.Effects[0].Mode
-	}
+	mode, _ := commandmode.SelectMode(spec, bound)
 	return Prepared{Mode: mode, Argv: bound, Review: bound.Review(spec.Name), owners: o, request: request, spec: spec, run: utilities[command]}, nil
 }
 

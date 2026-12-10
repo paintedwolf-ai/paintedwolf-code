@@ -5,6 +5,7 @@ description: >-
   an application error to the sandbox. `network` records observed destinations
   and allow/deny decisions; `boundary_refusal` reports host attribution.
   Allowed access does not imply a successful upstream response.
+path_arguments: []
 schema:
   type: object
   properties:

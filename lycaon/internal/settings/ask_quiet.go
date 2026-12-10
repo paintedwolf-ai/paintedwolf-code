@@ -153,7 +153,7 @@ func (s *askQuiets) list(chat string) []hitl.AskQuiet {
 
 func (s *askQuiets) revoke(id string) bool {
 	id = strings.TrimSpace(id)
-	if id == "" || !strings.HasPrefix(id, "quiet_") {
+	if id == "" {
 		return false
 	}
 	s.mu.Lock()
@@ -174,7 +174,7 @@ func (s *askQuiets) revoke(id string) bool {
 func (s *askQuiets) revokeInstalledBy(id, operationID string) bool {
 	id = strings.TrimSpace(id)
 	operationID = strings.TrimSpace(operationID)
-	if id == "" || operationID == "" || !strings.HasPrefix(id, "quiet_") {
+	if id == "" || operationID == "" {
 		return false
 	}
 	s.mu.Lock()

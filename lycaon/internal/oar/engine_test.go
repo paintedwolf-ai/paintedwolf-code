@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -155,7 +156,7 @@ func TestEvaluateBlockObservedPostureRefusal(t *testing.T) {
 	if res.Decision == nil || res.Decision.Code != "SPEC_POSTURE_STATE_FORBIDDEN" {
 		t.Fatalf("decision = %#v", res.Decision)
 	}
-	if res.Decision.Effect != EffectBlock {
+	if res.Decision.Effect != oarcore.EffectBlock {
 		t.Fatalf("effect %s", res.Decision.Effect)
 	}
 }

@@ -1,12 +1,24 @@
+# Each argument declares x-paintedwolf-egress: whether its value leaves the host,
+# with x-paintedwolf-egress-part (head or body) and an optional
+# x-paintedwolf-egress-when sibling condition (present, equals a value, or
+# empty). x-paintedwolf-egress-secret-slot: true marks an egress argument a
+# guest program's request may fill with a secret reference the host resolves.
+# Parsing removes these keys from the model's schema;
+# ./task codegen:native-tool-contracts derives the request screening table in
+# internal/secretmatch from them and refuses an undeclared argument.
 tags: [network, http]
 description: "Send one bounded request to an API, webhook, or service endpoint and return its status, headers, and raw body."
+path_arguments: []
 schema:
   type: object
   properties:
     url:
+      x-paintedwolf-egress: true
+      x-paintedwolf-egress-part: head
       type: string
       description: Absolute HTTP(S) URL without userinfo.
     method:
+      x-paintedwolf-egress: false
       type: string
       enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
       default: GET
@@ -18,8 +30,8 @@ schema:
       items:
         type: object
         properties:
-          name: {type: string, minLength: 1, maxLength: 256, description: Parameter name.}
-          value: {type: string, maxLength: 8192, description: Parameter value, unencoded.}
+          name: {type: string, minLength: 1, maxLength: 256, description: Parameter name., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head}
+          value: {type: string, maxLength: 8192, description: "Parameter value, unencoded.", x-paintedwolf-egress: true, x-paintedwolf-egress-part: head}
         required: [name, value]
         additionalProperties: false
     headers:
@@ -29,25 +41,31 @@ schema:
       items:
         type: object
         properties:
-          name: {type: string, minLength: 1, maxLength: 128, description: Header name.}
-          value: {type: string, maxLength: 8192, description: Header value.}
+          name: {type: string, minLength: 1, maxLength: 128, description: Header name., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head}
+          value: {type: string, maxLength: 8192, description: Header value., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-secret-slot: true}
         required: [name, value]
         additionalProperties: false
     auth:
       type: object
       description: Host authorization; supports {{paintedwolf-secret:…}}. Excludes Authorization header.
       properties:
-        scheme: {type: string, enum: [basic, bearer], description: basic encodes username:password; bearer sends token.}
-        username: {type: string, maxLength: 512, description: Basic username, no colon.}
-        password: {type: string, maxLength: 8192, description: Basic password.}
-        token: {type: string, maxLength: 8192, description: Bearer token.}
+        scheme: {type: string, enum: [basic, bearer], description: basic encodes username:password; bearer sends token., x-paintedwolf-egress: false}
+        username: {type: string, maxLength: 512, description: "Basic username, no colon.", x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-when: {sibling: scheme, equals: basic}, x-paintedwolf-egress-secret-slot: true}
+        password: {type: string, maxLength: 8192, description: Basic password., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-when: {sibling: scheme, equals: basic}, x-paintedwolf-egress-secret-slot: true}
+        token: {type: string, maxLength: 8192, description: Bearer token., x-paintedwolf-egress: true, x-paintedwolf-egress-part: head, x-paintedwolf-egress-when: {sibling: scheme, equals: bearer}}
       required: [scheme]
       additionalProperties: false
     body_text:
+      x-paintedwolf-egress: true
+      x-paintedwolf-egress-part: body
+      x-paintedwolf-egress-secret-slot: true
       type: string
       maxLength: 5242880
       description: UTF-8 request body. One body source per request.
     body_json:
+      x-paintedwolf-egress: true
+      x-paintedwolf-egress-part: body
+      x-paintedwolf-egress-secret-slot: true
       oneOf:
         - type: object
           additionalProperties: true
@@ -55,6 +73,7 @@ schema:
           items: {}
       description: JSON object or array, not serialized text.
     body_path:
+      x-paintedwolf-egress: false
       type: string
       description: "Project-scoped file to send, up to 32 MiB: relative to the session folder, `$name/path` for any attached folder, `$output/path` for session output, or absolute."
     body_form:
@@ -64,8 +83,8 @@ schema:
       items:
         type: object
         properties:
-          name: {type: string, minLength: 1, maxLength: 256, description: Field name.}
-          value: {type: string, maxLength: 5242880, description: Literal field value, unencoded.}
+          name: {type: string, minLength: 1, maxLength: 256, description: Field name., x-paintedwolf-egress: true, x-paintedwolf-egress-part: body}
+          value: {type: string, maxLength: 5242880, description: "Literal field value, unencoded.", x-paintedwolf-egress: true, x-paintedwolf-egress-part: body, x-paintedwolf-egress-secret-slot: true}
         required: [name, value]
         additionalProperties: false
     form:
@@ -75,14 +94,15 @@ schema:
       items:
         type: object
         properties:
-          name: {type: string, minLength: 1, maxLength: 256, description: Field name.}
-          value: {type: string, maxLength: 5242880, description: Literal field value.}
-          path: {type: string, description: "Part file relative to the session folder, `$name/path` for any attached folder, `$output/path` for session output, or absolute."}
-          filename: {type: string, maxLength: 256, description: Sent filename; defaults to file name.}
-          content_type: {type: string, maxLength: 128, description: Part content type; defaults to application/octet-stream.}
+          name: {type: string, minLength: 1, maxLength: 256, description: Field name., x-paintedwolf-egress: true, x-paintedwolf-egress-part: body}
+          value: {type: string, maxLength: 5242880, description: Literal field value., x-paintedwolf-egress: true, x-paintedwolf-egress-part: body}
+          path: {type: string, x-paintedwolf-egress: true, x-paintedwolf-egress-part: body, x-paintedwolf-egress-when: {sibling: filename, empty: true}, description: "Part file relative to the session folder, `$name/path` for any attached folder, `$output/path` for session output, or absolute."}
+          filename: {type: string, maxLength: 256, description: Sent filename; defaults to file name., x-paintedwolf-egress: true, x-paintedwolf-egress-part: body, x-paintedwolf-egress-when: {sibling: path}}
+          content_type: {type: string, maxLength: 128, description: Part content type; defaults to application/octet-stream., x-paintedwolf-egress: true, x-paintedwolf-egress-part: body, x-paintedwolf-egress-when: {sibling: path}}
         required: [name]
         additionalProperties: false
     cookie_jar:
+      x-paintedwolf-egress: false
       type: string
       minLength: 1
       maxLength: 64
@@ -90,6 +110,7 @@ schema:
         Named jar storing cookies as a managed secret; values never appear in results. Echo with
         {{cookie:name}} in header or body; result lists names held.
     token_jar:
+      x-paintedwolf-egress: false
       type: string
       minLength: 1
       maxLength: 64
@@ -99,6 +120,7 @@ schema:
         issuer, reviewed as a disclosure anywhere else. Values never appear in results or disk
         responses; the receipt lists names and issuers.
     capture_tokens:
+      x-paintedwolf-egress: false
       type: array
       maxItems: 16
       description: Extract token values from response headers or JSON body into the token jar.
@@ -110,10 +132,13 @@ schema:
         required: [name, from]
         additionalProperties: false
     host_header:
+      x-paintedwolf-egress: true
+      x-paintedwolf-egress-part: head
       type: string
       maxLength: 256
       description: Override HTTP Host header without changing destination network dial.
     resolve:
+      x-paintedwolf-egress: false
       type: array
       maxItems: 16
       description: Custom DNS resolution mapping host to IP and optional port.
@@ -126,25 +151,30 @@ schema:
         required: [host, ip]
         additionalProperties: false
     timeout_ms:
+      x-paintedwolf-egress: false
       type: integer
       minimum: 1000
       maximum: 300000
       default: 30000
       description: Deadline in milliseconds for the exchange, including redirects and body.
     redirects:
+      x-paintedwolf-egress: false
       type: string
       enum: [none, safe]
       default: none
       description: safe follows up to 5 hops; 303/POST 301-302 become GET; drops caller headers across origins.
     response_body:
+      x-paintedwolf-egress: false
       type: string
       enum: [include, discard]
       default: include
       description: include returns text inline to 128 KiB (spills to file if larger); discard skips body.
     response_path:
+      x-paintedwolf-egress: false
       type: string
       description: Project path streaming body verbatim up to 256 MiB; returns receipt, not body.
     capability_request:
+      x-paintedwolf-egress: false
       type: object
       additionalProperties: false
       minProperties: 1
@@ -157,10 +187,12 @@ schema:
           properties: {ports: {description: Loopback TCP ports to allow.}}
           required: [ports]
     unredact:
+      x-paintedwolf-egress: false
       type: string
       maxLength: 64
       description: A redaction receipt from the same request. Never invent one.
     unix_socket:
+      x-paintedwolf-egress: false
       type: string
       description: "Unix domain socket to send the request through: absolute, relative to the statement cwd (the session folder by default), or `$name/path`. The socket is the destination and is approved like any local service socket; the URL supplies only the path and Host header."
   required: [url]

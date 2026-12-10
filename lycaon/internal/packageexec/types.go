@@ -49,6 +49,9 @@ type Execution struct {
 	AllowedHosts      []string  `json:"allowed_hosts,omitempty"`
 	SensitiveReads    []string  `json:"-"`
 	ApprovedReadPaths []string  `json:"approved_read_paths,omitempty"`
+	// CacheEnvironment maps each matched manager's cache variables to
+	// directories below the OS cache convention.
+	CacheEnvironment map[string]string `json:"-"`
 }
 
 // ExactIdentity returns the package identity included in approval/grant keys.

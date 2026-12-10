@@ -100,6 +100,11 @@ type Config struct {
 	RetiredToContentContract map[string]string `yaml:"retired_to_content_contract"`
 	// HostProducedTools lists rule-plane tools without model schemas.
 	HostProducedTools []string `yaml:"host_produced_tools"`
+	// CommandActivity presents executions of operations that are not
+	// command language catalog commands in command activity rows.
+	CommandActivity map[string][]ActivityEntry `yaml:"command_activity"`
+	// CommandActivityDefaults presents executions no entry presents.
+	CommandActivityDefaults map[string]ActivityEntry `yaml:"command_activity_defaults"`
 	// RuntimeRegisteredPrefixes identify tools registered after boot.
 	RuntimeRegisteredPrefixes []string `yaml:"runtime_registered_prefixes"`
 }

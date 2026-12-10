@@ -181,7 +181,7 @@ func OpenHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.
 			rev, root := sourceledger.VerificationState(ctx, tctx.Source.Observations, in.ProjectDir)
 			if rev == openingRevision && root == openingRoot && loader != "" {
 				pages.BindDocumentSource(tctx.Identity.SessionID, entry.ID, loader, rev, root, in.ProjectDir)
-				artifact = &progress.VerificationArtifact{Kind: "source_tree", Identity: root, Version: rev}
+				artifact = &progress.VerificationArtifact{Kind: progress.ArtifactSourceTree, Identity: root, Version: rev}
 			}
 		}
 		payload, _ := surveyjson.Marshal(OpenResult{SourceArtifact: artifact,

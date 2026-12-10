@@ -160,6 +160,15 @@
         "cat-option-v-shownonprinting",
         "cat-option-E-showends",
         "cat-option-T-showtabs"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Read file",
+          "phase": "inspect",
+          "needs_reads": true
+        }
       ]
     },
     {
@@ -291,6 +300,15 @@
         "head-option-c-bytes",
         "head-option-q-quiet",
         "head-option-v-verbose"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Read file",
+          "phase": "inspect",
+          "needs_reads": true
+        }
       ]
     },
     {
@@ -422,6 +440,15 @@
         "tail-option-c-bytes",
         "tail-option-q-quiet",
         "tail-option-v-verbose"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Read file",
+          "phase": "inspect",
+          "needs_reads": true
+        }
       ]
     },
     {
@@ -552,6 +579,15 @@
         "nl-option-v",
         "nl-option-w",
         "nl-option-s"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Read file",
+          "phase": "inspect",
+          "needs_reads": true
+        }
       ]
     },
     {
@@ -654,6 +690,23 @@
         "file-rejection",
         "file-option-b-brief",
         "file-option-i-mime"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Inspect binary",
+          "phase": "inspect",
+          "needs_reads": true,
+          "standalone": true
+        },
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Read file",
+          "phase": "inspect",
+          "needs_reads": true
+        }
       ]
     },
     {
@@ -782,6 +835,23 @@
         "xxd-option-s",
         "xxd-option-p",
         "xxd-option-g"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Inspect binary",
+          "phase": "inspect",
+          "needs_reads": true,
+          "standalone": true
+        },
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Read file",
+          "phase": "inspect",
+          "needs_reads": true
+        }
       ]
     },
     {
@@ -897,6 +967,23 @@
         "hexdump-option-C",
         "hexdump-option-n",
         "hexdump-option-s"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Inspect binary",
+          "phase": "inspect",
+          "needs_reads": true,
+          "standalone": true
+        },
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Read file",
+          "phase": "inspect",
+          "needs_reads": true
+        }
       ]
     },
     {
@@ -1000,6 +1087,14 @@
         "shasum-rejection",
         "shasum-option-c-check",
         "shasum-option-a"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "Check file info",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1090,6 +1185,14 @@
         "sha256sum-operands-valid",
         "sha256sum-rejection",
         "sha256sum-option-c-check"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "Check file info",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1180,6 +1283,14 @@
         "sha1sum-operands-valid",
         "sha1sum-rejection",
         "sha1sum-option-c-check"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "Check file info",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1270,6 +1381,14 @@
         "sha512sum-operands-valid",
         "sha512sum-rejection",
         "sha512sum-option-c-check"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "Check file info",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1360,6 +1479,14 @@
         "md5sum-operands-valid",
         "md5sum-rejection",
         "md5sum-option-c-check"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Checking file metadata",
+          "label": "Check file info",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -1478,6 +1605,23 @@
         "base64-option-d-decode-D",
         "base64-option-w-wrap",
         "base64-option-b"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Inspect binary",
+          "phase": "inspect",
+          "needs_reads": true,
+          "standalone": true
+        },
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Read file",
+          "phase": "inspect",
+          "needs_reads": true
+        }
       ]
     },
     {
@@ -1596,6 +1740,15 @@
         "repo-map-rejection",
         "repo-map-option-path",
         "repo-map-option-depth"
+      ],
+      "activity": [
+        {
+          "when": "always",
+          "group": "Mapping codebase",
+          "label": "Map repository",
+          "phase": "inspect",
+          "subject": "bundle"
+        }
       ]
     },
     {
@@ -1736,6 +1889,15 @@
         "summarize-rejection",
         "summarize-option-path",
         "summarize-option-focus"
+      ],
+      "activity": [
+        {
+          "when": "always",
+          "group": "Summarizing source",
+          "label": "Summarize source",
+          "phase": "inspect",
+          "subject": "focus"
+        }
       ]
     },
     {
@@ -1827,6 +1989,14 @@
         "outline-operands-valid",
         "outline-rejection",
         "outline-option-path"
+      ],
+      "activity": [
+        {
+          "when": "always",
+          "group": "Mapping codebase",
+          "label": "Outline symbols",
+          "phase": "inspect"
+        }
       ]
     },
     {
@@ -2039,6 +2209,23 @@
         "od-option-d",
         "od-option-o",
         "od-option-s"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Inspect binary",
+          "phase": "inspect",
+          "needs_reads": true,
+          "standalone": true
+        },
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Read file",
+          "phase": "inspect",
+          "needs_reads": true
+        }
       ]
     },
     {
@@ -2195,6 +2382,15 @@
         "strings-option-t-radix",
         "strings-option-e-encoding",
         "strings-option-o"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Reading files",
+          "label": "Read file",
+          "phase": "inspect",
+          "needs_reads": true
+        }
       ]
     }
   ]

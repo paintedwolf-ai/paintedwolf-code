@@ -100,7 +100,7 @@ func (t *SourceHistoryTool) addTreeChanges(
 func (t *SourceHistoryTool) treeContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	budget := t.treeBudget
 	if budget == 0 {
-		budget = tools.WindowSettleBudget
+		budget = sourceledger.WindowSettleBudget
 	}
 	return context.WithTimeout(ctx, budget)
 }

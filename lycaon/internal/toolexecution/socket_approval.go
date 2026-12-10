@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *Capabilities) awaitSocketCapabilities(
@@ -46,7 +47,7 @@ func (e *Capabilities) awaitSocketCapabilities(
 	for _, grant := range grants {
 		_, alreadyChat := chatByPair[capabilitygrants.SocketGrantPairKey(grant)]
 		targets = append(targets, hitl.SocketCapabilityTarget{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding, AlreadyChatGranted: alreadyChat})
-		approvalTargets = append(approvalTargets, hitl.ApprovalTarget{Kind: "socket", Label: grant.ApprovedPath, Details: map[string]any{"approved_path": grant.ApprovedPath, "resolved_path": grant.ResolvedPath}})
+		approvalTargets = append(approvalTargets, hitl.ApprovalTarget{Kind: api.ApprovalTargetKindSocket, Label: grant.ApprovedPath, Details: map[string]any{"approved_path": grant.ApprovedPath, "resolved_path": grant.ResolvedPath}})
 		authorityTargets = append(authorityTargets, hitl.ApprovalSocketTarget{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding})
 	}
 	socketPayload := &hitl.SocketCapability{
@@ -72,7 +73,7 @@ func (e *Capabilities) awaitSocketCapabilities(
 		subjectKind = hitl.ApprovalSubjectActionSet
 		presentationAction = "Use local services and direct network access"
 		approvalTargets = append(approvalTargets, hitl.ApprovalTarget{
-			Kind: "direct_ip", Label: DirectIPTargetLabel(direct.Action.Presentation.Command),
+			Kind: api.ApprovalTargetKindDirectIP, Label: DirectIPTargetLabel(direct.Action.Presentation.Command),
 			Details: map[string]any{"declared_destinations": direct.Lease.DeclaredDestinations, "visibility": hitl.DirectIPVisibilityUnobserved},
 		})
 		for i := range options {

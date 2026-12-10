@@ -20,11 +20,13 @@ import (
 const (
 	// commandWindowSettle allows trailing watcher events.
 	commandWindowSettle = 2 * time.Second
-	// A window's start settles through the watcher barrier up to
-	// windowStartQuietWait, falling back to windowStartUnprovenGrace when a
-	// root's barrier cannot be proven.
-	windowStartUnprovenGrace = 150 * time.Millisecond
-	windowStartQuietWait     = 750 * time.Millisecond
+	// windowFinalPassAllowance covers the final inventory pass that runs after
+	// commandWindowSettle, including its watcher quiet waits.
+	windowFinalPassAllowance = 4 * time.Second
+	// WindowSettleBudget bounds how long a read of the session's work waits for
+	// its closing windows: the settle wait plus the final pass. A window still
+	// settling after that is reported, not awaited.
+	WindowSettleBudget = commandWindowSettle + windowFinalPassAllowance
 )
 
 // CommandWindowInput opens one host-run command's observation window.

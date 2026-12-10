@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -156,7 +157,7 @@ func TestOpenWaitsForWatcherEventsStillArriving(t *testing.T) {
 	repochangetest.Acquire(t)
 	store, ctx, root := openLedgerOnDisk(t)
 	// The wait under test runs on its production values.
-	store.Commands.startUnprovenGrace, store.Commands.startQuietWait = windowStartUnprovenGrace, windowStartQuietWait
+	store.Commands.startUnprovenGrace, store.Commands.startQuietWait = sourcesnapshot.QuietGrace, sourcesnapshot.QuietWait
 	repochangetest.Watch(t, root)
 	t.Cleanup(func() { repochange.CloseRoot(root) })
 	writeRootFile(t, root, "seed.txt", "seed\n")
@@ -232,5 +233,13 @@ func TestRetentionFailureEndsTheRow(t *testing.T) {
 	testutil.FailErr(t, "count running rows", ledger.sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM source_command_windows WHERE state = 'running'`).Scan(&running))
 	if running != 0 {
 		t.Fatalf("running rows after the failed open = %d", running)
+	}
+}
+
+// A read waiting for a closing window outlasts its settle wait, so the final
+// pass has room to finish before the read reports the window as settling.
+func TestWindowSettleBudgetOutlastsTheSettleWait(t *testing.T) {
+	if WindowSettleBudget <= commandWindowSettle {
+		t.Fatalf("settle budget %v does not exceed the settle wait %v", WindowSettleBudget, commandWindowSettle)
 	}
 }

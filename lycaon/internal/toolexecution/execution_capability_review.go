@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *ProcessAuthority) preflightExecutionCapability(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
@@ -95,8 +96,8 @@ func (e *ProcessAuthority) executionCapabilityAction(ctx context.Context, tool s
 }
 
 func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action hitl.ProposedAction, tc tools.ToolContext, result *hitl.ApprovalResult) error {
-	subject, title, impact, consequence := executionCapabilityCopy(tc.Execution.HostExecution, tc.Execution.CredentialStore && !tc.Execution.ProcessControl)
-	targets := []hitl.ApprovalTarget{{Kind: string(subject), Label: action.Presentation.Command}}
+	subject, targetKind, title, impact, consequence := executionCapabilityCopy(tc.Execution.HostExecution, tc.Execution.CredentialStore && !tc.Execution.ProcessControl)
+	targets := []hitl.ApprovalTarget{{Kind: targetKind, Label: action.Presentation.Command}}
 	who := hitl.WhoAgentCommand
 	if action.Execution.ProcessAccess != "" {
 		subject = hitl.ApprovalSubjectAction
@@ -152,12 +153,12 @@ func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action 
 	return nil
 }
 
-func executionCapabilityCopy(host, credentialStore bool) (hitl.ApprovalSubjectKind, string, string, string) {
+func executionCapabilityCopy(host, credentialStore bool) (hitl.ApprovalSubjectKind, api.ApprovalTargetKind, string, string, string) {
 	if host {
-		return hitl.ApprovalSubjectHostExecution, hitl.HostExecutionTitle, hitl.HostExecutionWhat, hitl.HostExecutionIfWrong
+		return hitl.ApprovalSubjectHostExecution, api.ApprovalTargetKindHostExecution, hitl.HostExecutionTitle, hitl.HostExecutionWhat, hitl.HostExecutionIfWrong
 	}
 	if credentialStore {
-		return hitl.ApprovalSubjectCredentialStore, hitl.CredentialStoreTitle, hitl.CredentialStoreWhat, hitl.CredentialStoreIfWrong
+		return hitl.ApprovalSubjectCredentialStore, api.ApprovalTargetKindCredentialStore, hitl.CredentialStoreTitle, hitl.CredentialStoreWhat, hitl.CredentialStoreIfWrong
 	}
-	return hitl.ApprovalSubjectProcessControl, hitl.ProcessControlTitle, hitl.ProcessControlWhat, hitl.ProcessControlIfWrong
+	return hitl.ApprovalSubjectProcessControl, api.ApprovalTargetKindProcessControl, hitl.ProcessControlTitle, hitl.ProcessControlWhat, hitl.ProcessControlIfWrong
 }
