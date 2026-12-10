@@ -111,7 +111,13 @@ func TestCommandDoorsAdmitOnlyDeclaredForms(t *testing.T) {
 		}
 		facts := commandmode.Facts(argv)
 		facts.Pathspec = argv.EndOfOptions
-		if mode, ok := commandmode.SelectMode(spec, argv); ok {
+		selectMode := commandmode.SelectMode
+		if spec.ModeSelector == toolcontract.ModeSelectorSedScript {
+			selectMode = func(_ toolcontract.CommandSpecification, bound commandprogram.BoundArgv) (string, bool) {
+				return commandmode.SelectSedMode(context.Background(), bound)
+			}
+		}
+		if mode, ok := selectMode(spec, argv); ok {
 			effects = modeEffects(spec, mode)
 		} else {
 			for _, effect := range spec.Effects {
