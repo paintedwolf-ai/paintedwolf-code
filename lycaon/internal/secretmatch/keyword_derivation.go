@@ -38,7 +38,11 @@ func derivedKeywords(pattern string) []string {
 	if err != nil {
 		return nil
 	}
-	return withoutContainingMembers(selectKeywordSet(shapeOf(re.Simplify())))
+	set := selectKeywordSet(shapeOf(re.Simplify()))
+	if set == nil {
+		set = keywordBoundaries(re).gate
+	}
+	return withoutContainingMembers(set)
 }
 
 func shapeOf(re *syntax.Regexp) keywordShape {
