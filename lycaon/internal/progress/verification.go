@@ -85,20 +85,20 @@ func VerificationPredicateKinds() []VerificationPredicateKind {
 
 type VerificationArtifact struct {
 	Kind     VerificationArtifactKind `json:"kind"`
-	Identity string `json:"identity"`
-	Version  string `json:"version"`
+	Identity string                   `json:"identity"`
+	Version  string                   `json:"version"`
 }
 
 // Selector names the specific transition or suite. For page_count it is empty;
 // page count requires structural measurement. An exit expectation is explicit.
 type VerificationPredicate struct {
-	Checker        string `json:"checker,omitempty"`
-	ActionSelector string `json:"action_selector,omitempty"`
+	Checker        string                    `json:"checker,omitempty"`
+	ActionSelector string                    `json:"action_selector,omitempty"`
 	Kind           VerificationPredicateKind `json:"kind"`
 	Selector       string                    `json:"selector,omitempty"`
-	Expected       string `json:"expected,omitempty"`
-	Minimum        int    `json:"minimum,omitempty"`
-	Maximum        int    `json:"maximum,omitempty"`
+	Expected       string                    `json:"expected,omitempty"`
+	Minimum        int                       `json:"minimum,omitempty"`
+	Maximum        int                       `json:"maximum,omitempty"`
 }
 
 // VerificationObservation is produced by a host-owned adapter. Caller prose

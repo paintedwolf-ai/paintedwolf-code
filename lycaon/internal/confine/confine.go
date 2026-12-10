@@ -140,7 +140,7 @@ func (b Boundary) DeniesDirectSockets() bool {
 // Confinement describes the box for one command.
 type Confinement struct {
 	actionBinding
-	ProcessControl  bool
+	ProcessControl bool
 	// CredentialStore is the credential-store floor input.
 	CredentialStore CredentialStoreAccess
 	HostExecution   bool

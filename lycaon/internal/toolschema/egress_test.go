@@ -170,7 +170,7 @@ func TestEgressDeclarationPlacement(t *testing.T) {
 		"beneath declared": object(map[string]any{"a": map[string]any{
 			toolschema.EgressKey: false, "type": "object", "properties": map[string]any{"b": egressProperty(declared)},
 		}}),
-		"part on root": map[string]any{"type": "object", toolschema.EgressPartKey: toolschema.EgressPartHead},
+		"part on root": {"type": "object", toolschema.EgressPartKey: toolschema.EgressPartHead},
 		"part on items": object(map[string]any{"a": map[string]any{
 			"type": "array", "items": map[string]any{"type": "string", toolschema.EgressPartKey: toolschema.EgressPartHead},
 		}}),

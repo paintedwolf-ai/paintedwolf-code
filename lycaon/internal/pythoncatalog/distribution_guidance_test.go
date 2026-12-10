@@ -43,12 +43,12 @@ func TestDeclaredSubstitutesFollowTheManifest(t *testing.T) {
 // A guidance document breaking any declared rule is refused at load.
 func TestDistributionGuidanceRefusesInvalidDeclarations(t *testing.T) {
 	for name, doc := range map[string]string{
-		"unknown field":         "summaries: {}\nextra: 1\n",
-		"unnormalized summary":  "summaries: {Foo_Bar: x}\n",
-		"empty guidance":        "guidance: {requests: {text: \"\"}}\n",
-		"uppercase alias":       "import_aliases: {Foo: foo}\n",
-		"undeclared absence":    "substitutes: [{requested: [x], absence: gone, suggestion: s}]\n",
-		"repeated substitute":   "substitutes: [{requested: [x], absence: omitted, suggestion: s}, {requested: [x], absence: omitted, suggestion: s}]\n",
+		"unknown field":        "summaries: {}\nextra: 1\n",
+		"unnormalized summary": "summaries: {Foo_Bar: x}\n",
+		"empty guidance":       "guidance: {requests: {text: \"\"}}\n",
+		"uppercase alias":      "import_aliases: {Foo: foo}\n",
+		"undeclared absence":   "substitutes: [{requested: [x], absence: gone, suggestion: s}]\n",
+		"repeated substitute":  "substitutes: [{requested: [x], absence: omitted, suggestion: s}, {requested: [x], absence: omitted, suggestion: s}]\n",
 	} {
 		if _, err := parseDistributionGuidance([]byte(doc)); err == nil {
 			t.Errorf("%s: accepted", name)

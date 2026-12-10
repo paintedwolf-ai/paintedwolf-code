@@ -382,11 +382,11 @@ type InvocationDirect struct {
 // InvocationExecution carries process authority.
 type InvocationExecution struct {
 	// VerificationCheck is host-resolved check intent for command execution.
-	VerificationCheck   bool
-	ProcessReview       ProcessReviewer
-	ProcessControl      bool
-	CredentialStore     bool
-	HostExecution       bool
+	VerificationCheck bool
+	ProcessReview     ProcessReviewer
+	ProcessControl    bool
+	CredentialStore   bool
+	HostExecution     bool
 	// OSCredentialStores are the declared OS credential stores boot loaded.
 	OSCredentialStores  confine.OSCredentialStores
 	executionPermit     *executionPermit
