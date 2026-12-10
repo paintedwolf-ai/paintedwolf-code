@@ -28,7 +28,7 @@ and updates are in [Release](operations/release.md) and
 
 `./task setup-dev` checks each of these. Native Python engine selection and
 qualification are in [`scripts/portable-python/README.md`](../scripts/portable-python/README.md).
-The Nix flake also provides Linux development shells (`nix develop`).
+The Nix flake also provides Linux development shells (`nix develop`). Nix builds and admitted release rehearsal children, including the candidate executable, receive only variables in the [release build allowlist](../scripts/linux_release/build_environment.py).
 
 ## First-time setup
 

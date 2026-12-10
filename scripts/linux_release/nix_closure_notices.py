@@ -12,10 +12,12 @@ import sys
 
 PNAME = "painted-wolf-code-scanner-build-tools"
 STORE = r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]+"
-SYSTEMS = {"x86_64": "x86_64-linux", "aarch64": "aarch64-linux"}
 STORE_PATH = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[^/\s]+\Z")
 # Licences whose binary redistribution carries a corresponding-source obligation.
 COPYLEFT = re.compile(r"^(A?GPL|LGPL|MPL|EPL|EUPL|CDDL|OSL|CECILL)", re.IGNORECASE)
+# Native Linux machine to Nix system. This is the one definition: the release, cache and
+# distribution scripts import it, and this script also runs alone inside the Nix sandbox.
+SYSTEMS = {"x86_64": "x86_64-linux", "aarch64": "aarch64-linux"}
 
 
 def scanner_derivation(graph: dict, root: str, system: str) -> dict:
