@@ -77,7 +77,6 @@ describe("worker-badge-model", () => {
         state: "asking",
       } as NonNullable<BoardView["workers"]>[number],
     ]);
-
     expect(workersTabBadge([asking], [], board)).toEqual({
       kind: "running",
       count: 1,
@@ -130,7 +129,6 @@ describe("worker-badge-model", () => {
         state: "waiting",
       } as NonNullable<BoardView["workers"]>[number],
     ]);
-
     expect(workersTabBadge([held, openOverlay, waiting], [], board)).toBeUndefined();
   });
 

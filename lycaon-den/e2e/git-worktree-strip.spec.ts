@@ -231,7 +231,9 @@ webE2e(
       .poll(
         async () => {
           await remountGitTab(page);
-          return page.getByTestId("git-count").textContent().catch(() => "");
+          const count = page.getByTestId("git-count");
+          if (!(await count.isVisible().catch(() => false))) return "";
+          return count.textContent({ timeout: 1_000 }).catch(() => "");
         },
         { timeout: 30_000, intervals: [500, 1_000, 1_500, 2_000] },
       )
@@ -335,7 +337,15 @@ webE2e(
     await expect(page.getByTestId("git-worktree-unbind-modal")).toHaveCount(0);
 
     await page.getByTestId("git-worktree-land").click();
+    const landed = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname ===
+          `/v1/sessions/${encodeURIComponent(sessionId)}/git-worktree/land`,
+    );
     await page.getByTestId("git-worktree-land-confirm").click();
+    const landedResponse = await landed;
+    expect(landedResponse.ok(), await landedResponse.text()).toBe(true);
     await expect(page.getByTestId("git-worktree-result")).toContainText(
       "Merged 1 commit into main.",
     );

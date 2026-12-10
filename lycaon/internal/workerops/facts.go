@@ -240,21 +240,36 @@ func (r Reader) LatestResultJob(ctx context.Context, actor workerrecords.Actor, 
 
 // CountState counts the actor's session's workers in state.
 func (r Reader) CountState(ctx context.Context, actor workerrecords.Actor, state workerstate.State) (int, error) {
-	workers, err := r.Records.Workers(ctx, actor)
+	ids, err := r.StateResultJobIDs(ctx, actor, state)
 	if err != nil {
 		return 0, err
 	}
-	n := 0
+	return len(ids), nil
+}
+
+// StateResultJobIDs returns the latest result job ID (or worker ID when no round
+// job ID exists) for each worker of actor's session currently in state.
+func (r Reader) StateResultJobIDs(ctx context.Context, actor workerrecords.Actor, state workerstate.State) ([]string, error) {
+	workers, err := r.Records.Workers(ctx, actor)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
 	for _, w := range workers {
 		snap, err := r.ReadBounded(ctx, actor, w, 0)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
-		if snap.View.State == state {
-			n++
+		if snap.View.State != state {
+			continue
+		}
+		if round, ok := snap.LatestResult(); ok && strings.TrimSpace(round.JobID) != "" {
+			ids = append(ids, strings.TrimSpace(round.JobID))
+		} else {
+			ids = append(ids, strings.TrimSpace(w.ID))
 		}
 	}
-	return n, nil
+	return ids, nil
 }
 
 func (r Reader) job(jobID string) (api.WorkerTask, bool) {
