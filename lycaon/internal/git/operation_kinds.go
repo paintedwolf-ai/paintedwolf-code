@@ -21,10 +21,20 @@ var sequenceKinds = map[string][]string{
 // sequenceState is copied into the rehearsal for a continuation or abort.
 var sequenceState = []string{"sequencer", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "ORIG_HEAD", "MERGE_MSG", "AUTO_MERGE", "REBASE_HEAD"}
 
+// Actions that resume or abandon an interrupted operation of the request's kind.
+const (
+	actionContinue = "continue"
+	actionAbort    = "abort"
+	actionSkip     = "skip"
+)
+
 // continuing reports a request that resumes or abandons an interrupted
-// operation of its own kind.
+// operation of its own kind; only a sequence can skip its current step.
 func (r OperationRequest) continuing() bool {
-	return r.Action == "continue" || r.Action == "abort" || r.Action == "skip"
+	if _, sequence := sequenceKinds[r.Kind]; sequence && r.Action == actionSkip {
+		return true
+	}
+	return r.Action == actionContinue || r.Action == actionAbort
 }
 
 // validRepositoryPaths admits repository-relative pathspecs; "." is the

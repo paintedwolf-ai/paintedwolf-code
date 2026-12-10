@@ -88,7 +88,7 @@ func TestSortSpillBoundaries(t *testing.T) {
 	var exhausted *toolcontract.ProgramMemoryLimitError
 	quotaRun := h.run("sort", input)
 	quota := quotaRun.expectRefusal(t, "session spill quota", "COMMAND_LIMIT_EXCEEDED")
-	if !asMemoryLimit(quotaRun.err, &exhausted) || exhausted.Account != "session_spill_bytes" || quota.Data["limit_id"] != exhausted.Account || quota.Data["maximum"] != exhausted.Maximum || quota.Data["observed"] != exhausted.Observed {
+	if !asMemoryLimit(quotaRun.err, &exhausted) || exhausted.LimitID != "session_spill_bytes" || quota.Data["limit_id"] != exhausted.LimitID || quota.Data["maximum"] != exhausted.Maximum || quota.Data["observed"] != exhausted.Observed {
 		t.Fatalf("spill quota facts: %+v %v", quota, quotaRun.err)
 	}
 	h.quota.maximum = 1 << 30

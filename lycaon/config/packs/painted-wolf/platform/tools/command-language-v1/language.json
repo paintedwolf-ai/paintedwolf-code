@@ -607,7 +607,8 @@
       ],
       "enforcement": "Check before allocation, enqueue or effect; charge nested work to aggregate scope; no silent clamp.",
       "overflow": "terminal structured refusal; discard uncommitted staging; retain earlier effects",
-      "boundary_model": "Isolated injected-counter at/over transition. A complete program also obeys every enclosing/remaining budget; raw maxima are not independently guaranteed launch or admission sizes."
+      "boundary_model": "Isolated injected-counter at/over transition. A complete program also obeys every enclosing/remaining budget; raw maxima are not independently guaranteed launch or admission sizes.",
+      "record_scoped": true
     },
     {
       "id": "retained_output_bytes",
@@ -649,7 +650,8 @@
       ],
       "enforcement": "Reserve retained output handles before attachment or restoration; release only after durable references and active readers are collected.",
       "overflow": "terminal structured refusal; retain earlier effects and readable durable output",
-      "boundary_model": "Isolated injected-counter at/over transition. A complete program also obeys every enclosing/remaining budget; raw maxima are not independently guaranteed launch or admission sizes."
+      "boundary_model": "Isolated injected-counter at/over transition. A complete program also obeys every enclosing/remaining budget; raw maxima are not independently guaranteed launch or admission sizes.",
+      "memory_account": "session_output_state"
     },
     {
       "id": "session_spill_bytes",
@@ -663,7 +665,8 @@
       ],
       "enforcement": "Check before allocation, enqueue or effect; charge nested work to aggregate scope; no silent clamp.",
       "overflow": "terminal structured refusal; discard uncommitted staging; retain earlier effects",
-      "boundary_model": "Isolated injected-counter at/over transition. A complete program also obeys every enclosing/remaining budget; raw maxima are not independently guaranteed launch or admission sizes."
+      "boundary_model": "Isolated injected-counter at/over transition. A complete program also obeys every enclosing/remaining budget; raw maxima are not independently guaranteed launch or admission sizes.",
+      "memory_account": "session_spill"
     },
     {
       "id": "sort_memory_bytes",
@@ -901,7 +904,9 @@
         "evaluation_memory_bytes-at",
         "evaluation_memory_bytes-over"
       ],
-      "boundary_model": "Isolated injected-counter at/over transition. A complete program also obeys every enclosing/remaining budget; raw maxima are not independently guaranteed launch or admission sizes."
+      "boundary_model": "Isolated injected-counter at/over transition. A complete program also obeys every enclosing/remaining budget; raw maxima are not independently guaranteed launch or admission sizes.",
+      "memory_account": "working",
+      "record_scoped": true
     },
     {
       "id": "program_state_bytes",
@@ -915,7 +920,8 @@
         "program_state_bytes-at",
         "program_state_bytes-over"
       ],
-      "boundary_model": "Isolated injected-counter at/over transition. A complete program also obeys every enclosing/remaining budget; raw maxima are not independently guaranteed launch or admission sizes."
+      "boundary_model": "Isolated injected-counter at/over transition. A complete program also obeys every enclosing/remaining budget; raw maxima are not independently guaranteed launch or admission sizes.",
+      "memory_account": "state"
     },
     {
       "id": "expansion_memory_bytes",
@@ -1246,5 +1252,41 @@
     "parent_bytes": 16384,
     "progress_events": 32,
     "progress_bytes": 16384
+  },
+  "value_roles": {
+    "credentials": {
+      "credential": true,
+      "secret_sink": true
+    },
+    "header": {
+      "credential": true,
+      "secret_sink": true
+    },
+    "body": {
+      "credential": true,
+      "secret_sink": true
+    },
+    "part": {
+      "credential": true,
+      "secret_sink": true
+    },
+    "data": {
+      "credential": true
+    },
+    "cookie": {
+      "credential": true
+    },
+    "pattern": {
+      "subject": true
+    },
+    "glob": {
+      "subject": true
+    },
+    "query": {
+      "subject": true
+    },
+    "backup-suffix": {
+      "in_place_backup": true
+    }
   }
 }

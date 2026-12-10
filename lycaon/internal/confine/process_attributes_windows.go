@@ -5,13 +5,12 @@ package confine
 import (
 	"context"
 	"fmt"
-	"slices"
 )
 
 // ChildResourceLimit reports ErrLimitUnsupported: Windows has no per-process
 // resource limits.
 func ChildResourceLimit(_ context.Context, resource string) (ResourceLimit, error) {
-	if !slices.Contains(limitResources(), resource) {
+	if _, ok := limitResourceIndex(resource); !ok {
 		return ResourceLimit{}, fmt.Errorf("unknown resource %q", resource)
 	}
 	return ResourceLimit{}, ErrLimitUnsupported

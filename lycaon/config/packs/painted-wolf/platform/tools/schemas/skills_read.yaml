@@ -1,4 +1,5 @@
 description: Read the most relevant skill for a described need, or a referenced file from that skill.
+path_arguments: []
 schema:
   type: object
   properties:

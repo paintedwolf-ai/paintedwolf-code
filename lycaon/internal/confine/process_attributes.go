@@ -55,9 +55,13 @@ func ResourceLimitCapability(resource string) LimitCapability {
 	return declaredResourceLimits()[resource]
 }
 
-// limitResources are the resources a helper can set.
-func limitResources() []string {
-	return []string{"core", "fsize", "nofile", "stack", "cpu", "nproc", "as"}
+// limitResources are the resources a helper can set. Each platform's limit
+// table is indexed by this order.
+var limitResources = [...]string{"core", "fsize", "nofile", "stack", "cpu", "nproc", "as"}
+
+func limitResourceIndex(resource string) (int, bool) {
+	index := slices.Index(limitResources[:], resource)
+	return index, index >= 0
 }
 
 // arguments renders the attributes as helper flags. Windows launches without
@@ -79,7 +83,7 @@ func (a ProcessAttributes) arguments() []string {
 func parseResourceLimit(value string) (ResourceLimit, error) {
 	resource, bounds, ok := strings.Cut(value, "=")
 	soft, hard, pair := strings.Cut(bounds, ":")
-	if !ok || !pair || !slices.Contains(limitResources(), resource) {
+	if _, known := limitResourceIndex(resource); !ok || !pair || !known {
 		return ResourceLimit{}, fmt.Errorf("%s requires RESOURCE=SOFT:HARD, got %q", resourceLimitFlag, value)
 	}
 	limit := ResourceLimit{Resource: resource}

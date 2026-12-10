@@ -47,7 +47,7 @@ type Backend interface {
 // readForms are the catalog read commands and their operand rules.
 var readForms = map[string]operandRule{
 	"git status": anyOperands, "git diff": anyOperands, "git log": anyOperands, "git show": anyOperands,
-	"git blame": blameOperands, "git branch": branchOperands, "git tag": tagOperands, "git rev-parse": anyOperands,
+	"git blame": blameOperands, "git branch": anyOperands, "git tag": tagOperands, "git rev-parse": anyOperands,
 	"git rev-list": revListOperands, "git merge-base": mergeBaseOperands, "git remote": remoteOperands,
 	"git config": configOperands, "git stash list": noOperands, "git worktree list": noOperands, "git ls-files": anyOperands,
 	"git grep": grepOperands, "git describe": anyOperands, "git reflog": reflogOperands, "git shortlog": anyOperands,
@@ -172,6 +172,11 @@ func NewOwners(backend Backend) (*Owners, error) {
 			return nil, fmt.Errorf("git read command %s has no catalog specification", name)
 		}
 	}
+	for name, spec := range o.specs {
+		if spec.ReadsWorktree == nil {
+			return nil, fmt.Errorf("git command %s does not declare whether it reads the worktree", name)
+		}
+	}
 	for name := range mutateForms {
 		if _, ok := o.specs[name]; !ok {
 			return nil, fmt.Errorf("git mutation command %s has no catalog specification", name)
@@ -218,12 +223,15 @@ type Prepared struct {
 	// Command is the catalog command the argv bound to.
 	Command   string
 	Operation string
-	Mode      string
-	Argv      commandprogram.BoundArgv
-	Review    commandprogram.ArgvReview
-	command   *command
-	owners    *Owners
-	paths     *projectpaths.ProgramPaths
+	// Mode is the catalog effect mode; operationMode is the declared finer
+	// selection path review and worktree capture read.
+	Mode          string
+	operationMode toolcontract.OperationMode
+	Argv          commandprogram.BoundArgv
+	Review        commandprogram.ArgvReview
+	command       *command
+	owners        *Owners
+	paths         *projectpaths.ProgramPaths
 	// filesystem supplies the program's shared file effects and pinned inputs.
 	filesystem *mutation.Owners
 	// execution records the pinned file inputs.
@@ -259,21 +267,25 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, filesystem *mutation.
 	if reviewID == "" {
 		reviewID = spec.Name
 	}
-	mode := effectMode(spec, parsed, bound)
+	mode, operation, err := selectModes(spec, parsed, bound)
+	if err != nil {
+		return Prepared{}, err
+	}
 	review := bound.Review(reviewID)
-	review.PathTargets = gitPathTargets(bound, parsed, mode, paths.Cwd().Abs)
+	review.PathTargets = gitPathTargets(bound, parsed, operation, paths.Cwd().Abs)
 	return Prepared{
-		Command:    spec.Name,
-		Operation:  o.ops[spec.Name],
-		Mode:       mode,
-		Argv:       bound,
-		Review:     review,
-		command:    parsed,
-		owners:     o,
-		paths:      paths,
-		filesystem: filesystem,
-		execution:  request.Invocation.Identity.ExecutionID,
-		request:    request,
+		Command:       spec.Name,
+		Operation:     o.ops[spec.Name],
+		Mode:          mode,
+		operationMode: operation,
+		Argv:          bound,
+		Review:        review,
+		command:       parsed,
+		owners:        o,
+		paths:         paths,
+		filesystem:    filesystem,
+		execution:     request.Invocation.Identity.ExecutionID,
+		request:       request,
 	}, nil
 }
 
@@ -297,7 +309,7 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	// target forms once the path they create is bound, so the confinement
 	// carries exactly those recipients and paths.
 	name := p.command.spec.Name
-	if _, mutates := mutateForms[name]; mutates && !bisectReads[name] && !targetForms[name] && (!networkForms[name] || name == "git pull") {
+	if _, mutates := mutateForms[name]; mutates && !p.command.spec.ReadsOnly() && !targetForms[name] && (!networkForms[name] || name == "git pull") {
 		workspace, err := confine.NewActionWorkspace()
 		if err != nil {
 			return settle(0, err, p.command.spec.Name)

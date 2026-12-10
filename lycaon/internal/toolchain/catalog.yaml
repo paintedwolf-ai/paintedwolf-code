@@ -1,0 +1,152 @@
+version: 1
+
+# The toolchain catalog: the one definition of each toolchain's environment,
+# residual state and version probe. `./task codegen:toolchain-catalog`
+# compiles it into catalog.generated.go; nothing reads this file at run time.
+#
+# id                   a package-execution manager id from
+#                      config/packs/painted-wolf/security/host/package-execution-managers.yaml,
+#                      or else the executable the version probe runs.
+# languages            grammar names from filekind.SupportedLanguages(); the
+#                      pack board reports the toolchain for these languages.
+# cache_environment    variable -> directory below the OS cache convention.
+#                      Every agent command gets these, so a toolchain's stores
+#                      land in a default write root. Only variables that move a
+#                      cache alone: a home that also holds configuration or
+#                      credentials is never relocated.
+# opt_out_environment  variable -> value turning off telemetry or update checks.
+#                      Every agent command gets these.
+# home_environment     the variable naming the toolchain's home, which holds its
+#                      configuration. Read, never set.
+# residual_state       per-run state no variable relocates or turns off: a path
+#                      relative to an OS-convention base, with the reason it
+#                      cannot be moved. Each is a default write root.
+#   base               user_config (os.UserConfigDir).
+# version_probe        the ordinary invocation reporting the version; `pattern`
+#                      names a version pattern, whose first capture group is
+#                      the version.
+#
+# Order is the pack board's report priority.
+
+version_patterns:
+  semver: 'v?(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)'
+  # `go version` prints "go version go1.26.6 linux/amd64".
+  go_toolchain: '\bgo(\d[^\s]*)'
+
+toolchains:
+  - id: bun
+    languages: [javascript, typescript]
+    cache_environment:
+      BUN_INSTALL_CACHE_DIR: bun
+    opt_out_environment:
+      DO_NOT_TRACK: "1"
+    version_probe: {executable: bun, args: [--version], pattern: semver}
+
+  - id: node
+    languages: [javascript, typescript]
+    version_probe: {executable: node, args: [--version], pattern: semver}
+
+  # pnpm reads npm's update-notifier setting, declared on npm.
+  - id: pnpm
+    languages: [javascript, typescript]
+    cache_environment:
+      npm_config_store_dir: pnpm/store
+    version_probe: {executable: pnpm, args: [--version], pattern: semver}
+
+  - id: yarn
+    languages: [javascript, typescript]
+    cache_environment:
+      YARN_CACHE_FOLDER: yarn
+    opt_out_environment:
+      YARN_ENABLE_TELEMETRY: "0"
+    version_probe: {executable: yarn, args: [--version], pattern: semver}
+
+  - id: deno
+    languages: [javascript, typescript]
+    opt_out_environment:
+      DENO_NO_UPDATE_CHECK: "1"
+    version_probe: {executable: deno, args: [--version], pattern: semver}
+
+  - id: python3
+    languages: [python]
+    version_probe: {executable: python3, args: [--version], pattern: semver}
+
+  - id: uv
+    languages: [python]
+    cache_environment:
+      UV_CACHE_DIR: uv
+    version_probe: {executable: uv, args: [--version], pattern: semver}
+
+  - id: poetry
+    languages: [python]
+    version_probe: {executable: poetry, args: [--version], pattern: semver}
+
+  - id: go
+    languages: [go]
+    cache_environment:
+      GOCACHE: go-build
+    residual_state:
+      - base: user_config
+        path: go/telemetry
+        reason: >-
+          Go writes local telemetry counters on every run, including go version.
+          No environment variable moves or disables them; only `go telemetry off`
+          does, which writes the same directory.
+    version_probe: {executable: go, args: [version], pattern: go_toolchain}
+
+  - id: rustc
+    languages: [rust]
+    version_probe: {executable: rustc, args: [--version], pattern: semver}
+
+  # CARGO_HOME also holds config.toml, credentials and installed binaries, and
+  # Cargo has no variable that moves only its registry cache, so nothing is
+  # relocated: a confined fetch asks for a write root.
+  - id: cargo
+    languages: [rust]
+    home_environment: CARGO_HOME
+    version_probe: {executable: cargo, args: [--version], pattern: semver}
+
+  - id: ruby
+    languages: [ruby]
+    version_probe: {executable: ruby, args: [--version], pattern: semver}
+
+  - id: gem
+    languages: [ruby]
+    version_probe: {executable: bundle, args: [--version], pattern: semver}
+
+  - id: java
+    languages: [java, kotlin, scala, groovy]
+    version_probe: {executable: java, args: [-version], pattern: semver}
+
+  - id: maven
+    languages: [java, kotlin, scala, groovy]
+    version_probe: {executable: mvn, args: [--version], pattern: semver}
+
+  - id: gradle
+    languages: [java, kotlin, scala, groovy]
+    version_probe: {executable: gradle, args: [--version], pattern: semver}
+
+  - id: npm
+    languages: [javascript, typescript]
+    cache_environment:
+      npm_config_cache: npm
+    opt_out_environment:
+      npm_config_update_notifier: "false"
+    version_probe: {executable: npm, args: [--version], pattern: semver}
+
+  - id: pip
+    languages: [python]
+    cache_environment:
+      PIP_CACHE_DIR: pip
+    opt_out_environment:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    version_probe: {executable: pip, args: [--version], pattern: semver}
+
+  - id: dotnet
+    languages: [c_sharp]
+    cache_environment:
+      NUGET_HTTP_CACHE_PATH: NuGet/http-cache
+      NUGET_PLUGINS_CACHE_PATH: NuGet/plugin-cache
+    opt_out_environment:
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    version_probe: {executable: dotnet, args: [--version], pattern: semver}

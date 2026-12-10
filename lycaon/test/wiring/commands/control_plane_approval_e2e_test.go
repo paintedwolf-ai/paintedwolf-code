@@ -3,7 +3,6 @@ package commands
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -46,7 +45,7 @@ func TestCommandReviewsExactProtectedAttachmentFromScratch(t *testing.T) {
 	}
 	plan := cards[0].ToolApproval.Plan
 	if plan.Subject.Kind != wire.ApprovalSubjectKindReadPathSet || len(plan.Subject.Targets) != 1 ||
-		plan.Subject.Targets[0].Label != target || !strings.HasPrefix(plan.Subject.Targets[0].Kind, "control_plane_") ||
+		plan.Subject.Targets[0].Label != target || !controlPlaneTargetKind(plan.Subject.Targets[0].Kind) ||
 		len(plan.Options) != 1 || plan.Options[0].Rung != wire.ApprovalOptionRungOnce {
 		t.Fatalf("unexpected attachment review: %+v", plan)
 	}
@@ -105,7 +104,7 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 			}
 			plan := cards[0].ToolApproval.Plan
 			if plan.Subject.Kind != tc.kind || len(plan.Subject.Targets) != 1 ||
-				plan.Subject.Targets[0].Label != target || !strings.HasPrefix(plan.Subject.Targets[0].Kind, "control_plane_") ||
+				plan.Subject.Targets[0].Label != target || !controlPlaneTargetKind(plan.Subject.Targets[0].Kind) ||
 				plan.Subject.Targets[0].Details["create"] != tc.create ||
 				len(plan.Options) != 1 ||
 				plan.Options[0].Rung != wire.ApprovalOptionRungOnce {
@@ -122,4 +121,8 @@ func TestCommandReviewsExactControlPlaneFileForOneUse(t *testing.T) {
 			}
 		})
 	}
+}
+
+func controlPlaneTargetKind(kind wire.ApprovalTargetKind) bool {
+	return kind == wire.ApprovalTargetKindControlPlaneRead || kind == wire.ApprovalTargetKindControlPlaneWrite
 }

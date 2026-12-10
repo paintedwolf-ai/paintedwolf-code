@@ -2,7 +2,6 @@ package command
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -23,10 +22,7 @@ func agentCommandLaunch(tctx tools.ToolContext, subject string, confinement *con
 	}
 	launch.CurrentAuthority = tools.AgentLaunchAuthority(tctx, confinement, lease, commandEgressIdentity(tctx, subject, commandLine))
 	launch.RecordStart = tctx.Source.RecordViewProcess
-	if tctx.Files.PackageExecution != nil {
-		launch = launch.WithReducedEnvironment().WithExtraEnv(packageExecutionCacheEnv()...)
-	}
-	if confinement != nil && confinement.CredentialStore {
+	if confinement != nil && confinement.CredentialStore.Granted {
 		launch = launch.WithExtraEnv(credentialStoreSessionEnv()...)
 	}
 	return launch
@@ -40,29 +36,4 @@ func credentialStoreSessionEnv() []string {
 		}
 	}
 	return out
-}
-
-func packageExecutionCacheEnv() []string {
-	home, _ := os.UserHomeDir()
-	join := func(base, rel string) string {
-		if base == "" {
-			return ""
-		}
-		return filepath.Join(base, rel)
-	}
-	cacheBase := os.Getenv("XDG_CACHE_HOME")
-	if cacheBase == "" && home != "" {
-		cacheBase = filepath.Join(home, ".cache")
-	}
-	if cacheBase == "" {
-		return nil
-	}
-	return []string{
-		"BUN_INSTALL_CACHE_DIR=" + join(cacheBase, "bun"),
-		"npm_config_cache=" + join(cacheBase, "npm"),
-		"CARGO_HOME=" + join(cacheBase, "cargo"),
-		"PIP_CACHE_DIR=" + join(cacheBase, "pip"),
-		"UV_CACHE_DIR=" + join(cacheBase, "uv"),
-		"GOCACHE=" + join(cacheBase, "go-build"),
-	}
 }

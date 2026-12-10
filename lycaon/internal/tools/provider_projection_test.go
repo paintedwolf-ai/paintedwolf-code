@@ -1,6 +1,10 @@
 package tools
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/toolschema"
+)
 
 func TestProjectProviderToolMetaKeepsGuidance(t *testing.T) {
 	longDesc := "Abort overlay (like git merge --abort). overlay_id == job_id. Wrong approach or superseded — not for landable conflicts. Example: {\"overlay_id\":\"<job_id>\",\"reason\":\"Superseded\"}."
@@ -168,7 +172,7 @@ func TestProjectProviderToolMetaKeepsDirectIPUnion(t *testing.T) {
 
 func TestProjectProviderToolMetaDropsEveryRootForbiddenKey(t *testing.T) {
 	t.Parallel()
-	for _, key := range functionParametersRootForbiddenKeys {
+	for _, key := range toolschema.FunctionParametersRootForbiddenKeys() {
 		t.Run(key, func(t *testing.T) {
 			t.Parallel()
 			out := ProjectProviderToolMeta(ToolMeta{

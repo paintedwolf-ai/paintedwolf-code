@@ -84,7 +84,7 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 		}
 		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, args, toolrejection.ApprovalPlanInvalid())
 	}
-	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == "secret" })
+	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == api.ApprovalTargetKindSecret })
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
 		Action: action, Plan: plan, Decision: decision, Title: plan.Subject.Title,
 		ToolCallID: tc.Identity.ToolCallID, ProjectID: tc.Identity.ProjectID,
@@ -123,24 +123,30 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 	return ctx, nil
 }
 
+// capabilityReviewDenialCodeAndPath is the refusal a declined capability card
+// reports for its first target kind that has one; a path-backed refusal also
+// names the target's label. The switch names every approval target kind.
 func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string) {
 	if plan == nil {
 		return isolation.CodeApprovalUnavailable, ""
 	}
 	for _, target := range plan.Subject.Targets {
 		switch target.Kind {
-		case "write_root", "credential_file", "key_material":
+		case api.ApprovalTargetKindWriteRoot, api.ApprovalTargetKindCredentialFile, api.ApprovalTargetKindKeyMaterial:
 			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
-		case "read_path":
+		case api.ApprovalTargetKindReadPath:
 			return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
-		case "socket":
+		case api.ApprovalTargetKindSocket:
 			return isolation.CodeSocketPathDenied, strings.TrimSpace(target.Label)
-		case "process_control", "credential_store", "host_execution":
+		case api.ApprovalTargetKindProcessControl, api.ApprovalTargetKindCredentialStore, api.ApprovalTargetKindHostExecution:
 			return isolation.CodeExecutionCapabilityDenied, ""
-		case "direct_ip":
+		case api.ApprovalTargetKindDirectIP:
 			return isolation.CodeDirectIPDenied, ""
-		case "local_listen", "loopback_connect":
+		case api.ApprovalTargetKindLocalListen, api.ApprovalTargetKindLoopbackConnect:
 			return isolation.CodeLocalNetworkDenied, ""
+		case api.ApprovalTargetKindAction, api.ApprovalTargetKindPackage, api.ApprovalTargetKindDestination,
+			api.ApprovalTargetKindSecret, api.ApprovalTargetKindProcessInventory, api.ApprovalTargetKindProcess,
+			api.ApprovalTargetKindControlPlaneRead, api.ApprovalTargetKindControlPlaneWrite:
 		}
 	}
 	return isolation.CodeApprovalUnavailable, ""
@@ -248,7 +254,7 @@ func (e *Executor) prepareInvocationCapabilities(ctx context.Context, tool strin
 func reviewsCoverDirectIP(reviews []*hitl.PreparedApproval) bool {
 	for _, review := range reviews {
 		for _, target := range review.Request.ApprovalPlan.Subject.Targets {
-			if target.Kind == "direct_ip" {
+			if target.Kind == api.ApprovalTargetKindDirectIP {
 				return true
 			}
 		}

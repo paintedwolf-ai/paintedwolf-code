@@ -6,7 +6,14 @@ import (
 	"strings"
 )
 
+// Function parameter roots exclude relational constraints.
 var functionParametersRootForbiddenKeys = []string{"oneOf", "anyOf", "allOf", "enum", "const", "not"}
+
+// FunctionParametersRootForbiddenKeys returns the keys a function-parameters
+// root must not carry.
+func FunctionParametersRootForbiddenKeys() []string {
+	return slices.Clone(functionParametersRootForbiddenKeys)
+}
 
 var providerSchemaValueKeys = []string{
 	"description", "enum", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",

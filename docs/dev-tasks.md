@@ -934,8 +934,9 @@ those tools apply. Arguments that passthrough targets and non-catalog targets
 forward are still parsed by their own scripts when the run starts.
 
 Go lint accepts repeatable `--scope <package-pattern>` arguments, for example
-`./task lint:full -- --scope ./internal/launchguard`. Golangci-lint, which covers
-vet in full mode, and fast mode's Go vet receive that scope. Without `--scope`,
+`./task lint:full -- --scope ./internal/launchguard`. Golangci-lint receives that
+scope; it covers vet in full mode, and fast mode runs its vet linter alone before
+the fast-only linters, so both modes honor the same `nolint` directives. Without `--scope`,
 analysis covers `./...`. Other golangci-lint flags remain forwarded. The
 whole-program `lint:deadcode` check takes no scope; it runs in its own nightly
 lane.

@@ -31,7 +31,8 @@ var groundingEscalation = []invariants.Invariant{{
 		ambientFn := r.FuncDecl("internal/coordinator/grounding", "AmbientGroundingCoordinator.IsEscalated")
 		checksMode := false
 		ast.Inspect(ambientFn.Body, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "EscalateMode" {
+			// CircuitBreakerConfig.Blocks is the typed read of EscalateMode.
+			if sel, ok := n.(*ast.SelectorExpr); ok && (sel.Sel.Name == "EscalateMode" || sel.Sel.Name == "Blocks") {
 				checksMode = true
 				return false
 			}

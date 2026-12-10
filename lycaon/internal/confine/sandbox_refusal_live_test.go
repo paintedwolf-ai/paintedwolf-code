@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
 // refusalsOf collects kernel reports for one confined action.
@@ -114,6 +115,8 @@ func TestDiskSpaceQueriesAreNotRefused(t *testing.T) {
 	}
 }
 
+// Every catalog toolchain's version probe, run with the environment every
+// agent command gets, starts without refusals; so do the shell and Git.
 func TestOrdinaryToolchainsStartWithoutRefusals(t *testing.T) {
 	self := requireLiveBoundary(t)
 	confinefixture.RequireRefusalReports(t)
@@ -122,16 +125,23 @@ func TestOrdinaryToolchainsStartWithoutRefusals(t *testing.T) {
 	config := outsideTemporaryWriteRoots(t)
 	t.Setenv("HOME", config)
 	t.Setenv("XDG_CONFIG_HOME", config)
-	userCfg, err := os.UserConfigDir()
-	testutil.FailErr(t, "resolve user config dir", err)
-	testutil.FailErr(t, "initialize toolchain state", os.MkdirAll(filepath.Join(userCfg, "go", "telemetry"), 0700))
+	cache := filepath.Join(config, "cache")
+	t.Setenv("XDG_CACHE_HOME", cache)
+	testutil.FailErr(t, "initialize the cache convention", os.MkdirAll(cache, 0700))
+	for _, root := range toolchain.ResidualRoots() {
+		testutil.FailErr(t, "initialize residual toolchain state", os.MkdirAll(root, 0700))
+	}
+	for _, entry := range toolchain.Environment(confine.CacheConventionDir()) {
+		name, value, _ := strings.Cut(entry, "=")
+		t.Setenv(name, value)
+	}
 	probes := [][]string{
 		{"/bin/sh", "-c", "true"},
 		{"/usr/bin/env", "true"},
 		{"git", "--version"},
-		{"python3", "-c", "pass"},
-		{"node", "-e", "0"},
-		{"go", "version"},
+	}
+	for _, tc := range toolchain.All() {
+		probes = append(probes, append([]string{tc.VersionProbe.Executable}, tc.VersionProbe.Args...))
 	}
 	for _, probe := range probes {
 		name, err := exec.LookPath(probe[0])

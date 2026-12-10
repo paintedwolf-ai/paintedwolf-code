@@ -136,7 +136,14 @@
             "revision",
             "recovery"
           ],
-          "mode": "-i"
+          "mode": "-i",
+          "alternative": {
+            "next_action": "preview_stream",
+            "drop_options": [
+              "-i"
+            ],
+            "requires_path_targets": true
+          }
         },
         {
           "requires": [
@@ -211,6 +218,15 @@
         "sed-option-z-nulldata",
         "sed-option-I",
         "sed-option-u-unbuffered"
+      ],
+      "mode_selector": "sed-script",
+      "activity": [
+        {
+          "when": "mutation",
+          "group": "Editing files",
+          "label": "Edit file",
+          "phase": "mutate"
+        }
       ]
     },
     {
@@ -346,7 +362,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -403,7 +421,8 @@
       "fixture_ids": [
         "printf-operands-valid",
         "printf-rejection"
-      ]
+      ],
+      "option_grammar": "operands-only"
     },
     {
       "name": "echo",
@@ -452,7 +471,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -512,7 +533,8 @@
         "echo-option-n",
         "echo-option-e",
         "echo-option-E"
-      ]
+      ],
+      "option_grammar": "leading-flags"
     },
     {
       "name": "sort",
@@ -668,7 +690,8 @@
           "consumption": "fixed",
           "sample_values": [
             "sorted.txt"
-          ]
+          ],
+          "writes": true
         }
       ],
       "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. sort [-bcfhnrsuVz] [-k KEY ...] [-t SEP] [-o OUTPUT] [--] [PATH ...]",
@@ -693,7 +716,14 @@
             "revision",
             "recovery"
           ],
-          "mode": "-o"
+          "mode": "-o",
+          "when": [
+            {
+              "any_option": [
+                "-o"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -888,7 +918,12 @@
             "revision",
             "recovery"
           ],
-          "mode": "OUTPUT-supplied"
+          "mode": "OUTPUT-supplied",
+          "when": [
+            {
+              "min_operands": 2
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -1566,7 +1601,10 @@
         "xargs-option-s-maxchars",
         "xargs-option-x-exit",
         "xargs-option-o-opentty"
-      ]
+      ],
+      "child": {
+        "source": "operands"
+      }
     },
     {
       "name": "test",
@@ -1818,7 +1856,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -1893,7 +1933,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -1968,7 +2010,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],
@@ -2102,6 +2146,14 @@
       "fixture_ids": [
         "sleep-operands-valid",
         "sleep-rejection"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Controlling processes",
+          "label": "Wait for process",
+          "phase": "execute"
+        }
       ]
     },
     {
@@ -2179,6 +2231,15 @@
       "fixture_ids": [
         "which-operands-valid",
         "which-rejection"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -2379,6 +2440,15 @@
         "type-rejection",
         "type-option-a",
         "type-option-t"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -2424,12 +2494,19 @@
       "effects": [
         {
           "mode": "inspect",
-          "requires": ["pure"]
+          "requires": [
+            "pure"
+          ]
         },
         {
           "mode": "dispatch",
           "requires": [
             "bound-child-effect-set"
+          ],
+          "when": [
+            {
+              "non_assignment_operand": true
+            }
           ]
         }
       ],
@@ -2489,6 +2566,18 @@
         "env-rejection",
         "env-option-i-ignoreenvironment",
         "env-option-u-unset"
+      ],
+      "child": {
+        "source": "after_assignments"
+      },
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -2566,6 +2655,15 @@
       "fixture_ids": [
         "printenv-operands-valid",
         "printenv-rejection"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -2818,6 +2916,16 @@
       "fixture_ids": [
         "pwd-operands-valid",
         "pwd-rejection"
+      ],
+      "path_frame": "direct",
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -2962,6 +3070,15 @@
         "uname-option-r",
         "uname-option-v",
         "uname-option-m"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -3039,6 +3156,15 @@
       "fixture_ids": [
         "whoami-operands-valid",
         "whoami-rejection"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -3161,6 +3287,15 @@
         "id-option-g",
         "id-option-G",
         "id-option-n"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -3238,6 +3373,15 @@
       "fixture_ids": [
         "hostname-operands-valid",
         "hostname-rejection"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -3431,6 +3575,22 @@
         "date-option-j",
         "date-option-f",
         "date-option-v"
+      ],
+      "activity": [
+        {
+          "when": "read_only",
+          "group": "Reading files",
+          "label": "Read file",
+          "phase": "inspect",
+          "needs_reads": true
+        },
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -3980,6 +4140,15 @@
         "comm-option-i",
         "comm-option-checkorder",
         "comm-option-nocheckorder"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Comparing files",
+          "label": "Compare files",
+          "phase": "inspect",
+          "needs_reads": true
+        }
       ]
     },
     {
@@ -4613,6 +4782,15 @@
         "nproc-rejection",
         "nproc-option-all",
         "nproc-option-ignore"
+      ],
+      "activity": [
+        {
+          "when": "otherwise",
+          "group": "Inspecting environment",
+          "label": "Check environment",
+          "phase": "inspect",
+          "standalone": true
+        }
       ]
     },
     {
@@ -4680,7 +4858,8 @@
           "consumption": "fixed",
           "sample_values": [
             "out.txt"
-          ]
+          ],
+          "writes": true
         }
       ],
       "operands": "Declared PATH operands accept logical/native identity and --; scalar/text/query/program operands remain data. iconv [-c] [-f FROM] [-t TO] [-o OUTPUT] [--] [PATH ...] | iconv -l",
@@ -4705,7 +4884,14 @@
             "revision",
             "recovery"
           ],
-          "mode": "-o"
+          "mode": "-o",
+          "when": [
+            {
+              "any_option": [
+                "-o"
+              ]
+            }
+          ]
         }
       ],
       "platform_capabilities": [
@@ -4796,7 +4982,9 @@
       },
       "effects": [
         {
-          "requires": ["pure"],
+          "requires": [
+            "pure"
+          ],
           "mode": "always"
         }
       ],

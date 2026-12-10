@@ -125,13 +125,8 @@ func (o *Owners) SelectMode(argv commandprogram.Fields) (string, bool) {
 }
 
 func queryMode(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) string {
-	if mode, ok := commandmode.SelectMultiMode(spec, bound); ok {
-		return mode
-	}
-	if len(spec.Effects) == 1 {
-		return spec.Effects[0].Mode
-	}
-	return ""
+	mode, _ := commandmode.SelectMode(spec, bound)
+	return mode
 }
 
 // Prepare binds a reached command through the catalog option grammar. It

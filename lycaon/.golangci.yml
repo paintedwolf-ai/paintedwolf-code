@@ -1,5 +1,5 @@
 # Go static analysis for the lycaon module.
-# lint:fast: --fast-only plus gosec. lint:full: every enabled linter.
+# lint:fast: govet alone, then --fast-only. lint:full: every enabled linter.
 
 version: "2"
 
@@ -167,6 +167,11 @@ linters:
       # Author `rules test` CLI / conformance fixtures — no request-scoped
       # deadline; CheckRuleFiles is a batch verb over files.
       - text: '->RunFixture` should pass the context parameter'
+        linters:
+          - contextcheck
+      # Skill admission and reach scans describe text alone; caller
+      # cancellation must not change their answer.
+      - text: '->(ExecuteDetachedUnobserved|MutatingMixedModeInvocationsIn)` should pass the context parameter'
         linters:
           - contextcheck
       # Catalog initialization has a process lifetime.

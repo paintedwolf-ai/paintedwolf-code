@@ -5,6 +5,7 @@ description: >-
   provenance. Large pages return a head and section map; use offset and limit
   to read supporting passages. Images are screened before perception; extracted text
   is included when available. This tool does not write files or return raw bytes.
+path_arguments: []
 schema:
   type: object
   properties:

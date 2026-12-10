@@ -3,8 +3,10 @@ package forbiddencalls
 import (
 	"go/ast"
 	"go/token"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/toolchain"
 	"github.com/lycaon/lycaon/test/contract/invariants"
 )
 
@@ -253,16 +255,19 @@ var confinement = []invariants.Invariant{{
 		}
 	},
 }, {
-	// Confinement roots come from path facts, not ecosystem cache layouts.
-	Name:    "confine-names-no-ecosystem-caches",
-	Anchors: []invariants.Anchor{invariants.Package("internal/confine")},
-	Exempt:  []invariants.Exemption{{Key: "internal/confine/package_cache_roots.go", Reason: "the bounded package-store exception, held clear of executable install directories by the security contract"}},
+	// The toolchain catalog is the one definition of toolchain cache, opt-out
+	// and home variables and of residual state paths; code reads them from it.
+	Name:    "toolchain-facts-come-from-the-catalog",
+	Anchors: []invariants.Anchor{invariants.Func("internal/toolchain", "All")},
+	Exempt:  []invariants.Exemption{{Key: "internal/toolchain/catalog.generated.go", Reason: "the table generated from the catalog is its compiled form"}},
 	Check: func(r *invariants.Run) {
-		for _, f := range r.GoFiles(invariants.Production, "internal/confine") {
+		needles := toolchainFacts()
+		r.Expect(len(needles), "toolchain facts")
+		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
 			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, value string) {
-				for _, needle := range []string{"/pkg/mod/", ".npm", ".cargo", "GOPATH", "GOCACHE"} {
-					if strings.Contains(value, needle) && !r.Exempt(f.Rel) {
-						r.ReportAt(lit.Pos(), "names the ecosystem cache %s", needle)
+				for _, needle := range needles {
+					if containsToken(value, needle) && !r.Exempt(f.Rel) {
+						r.ReportAt(lit.Pos(), "names the toolchain fact %s: read it from internal/toolchain", needle)
 					}
 				}
 			})
@@ -288,4 +293,39 @@ func literalRoots(lit *ast.CompositeLit) bool {
 		}
 	}
 	return false
+}
+
+func toolchainFacts() []string {
+	var facts []string
+	for _, tc := range toolchain.All() {
+		for _, v := range slices.Concat(tc.CacheEnvironment, tc.OptOutEnvironment) {
+			facts = append(facts, v.Name)
+		}
+		if tc.HomeEnvironment != "" {
+			facts = append(facts, tc.HomeEnvironment)
+		}
+		for _, residual := range tc.Residual {
+			facts = append(facts, residual.Path)
+		}
+	}
+	return facts
+}
+
+// containsToken reports needle in value with no identifier character on
+// either side.
+func containsToken(value, needle string) bool {
+	identifier := func(b byte) bool {
+		return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+	}
+	for offset := 0; ; {
+		i := strings.Index(value[offset:], needle)
+		if i < 0 {
+			return false
+		}
+		start, end := offset+i, offset+i+len(needle)
+		if (start == 0 || !identifier(value[start-1])) && (end == len(value) || !identifier(value[end])) {
+			return true
+		}
+		offset = start + 1
+	}
 }

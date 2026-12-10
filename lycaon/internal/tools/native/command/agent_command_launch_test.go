@@ -2,65 +2,54 @@ package command
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
-	"strings"
+	"strconv"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolchain"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-func TestAgentCommandLaunchInjectsPackageCacheEnv(t *testing.T) {
-	home := t.TempDir()
+// Every agent command carries the toolchain catalog's environment, with each
+// cache pointed below a default write root.
+func TestAgentCommandLaunchCarriesTheToolchainEnvironment(t *testing.T) {
+	account, err := user.LookupId(strconv.Itoa(os.Getuid()))
+	testutil.FailErr(t, "look up account home", err)
+	// Shared temp closes cache writes, so the cache convention lives outside it.
+	home, err := os.MkdirTemp(account.HomeDir, ".paintedwolf-launch-test-") //nolint:usetesting // Must be outside machine temp.
+	testutil.FailErr(t, "create home outside temp", err)
+	t.Cleanup(func() { testutil.FailErr(t, "remove home fixture", os.RemoveAll(home)) })
 	t.Setenv("HOME", home)
-	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, "cache"))
-	tctx := tools.ToolContext{
-		Files: tools.InvocationFiles{PackageExecution: &packageexec.Execution{
-			Manager: "bun",
-		}},
-	}
+	cacheBase := filepath.Join(home, "cache")
+	t.Setenv("XDG_CACHE_HOME", cacheBase)
+	testutil.FailErr(t, "create the cache convention", os.Mkdir(cacheBase, 0o700))
 	confinement := &confine.Confinement{Roots: []string{t.TempDir()}}
-	launch := agentCommandLaunch(tctx, "test-command", confinement, nil, "synthetic command")
+	launch := agentCommandLaunch(tools.ToolContext{}, "test-command", confinement, nil, "synthetic command")
 
 	if launch.Environment != lycexec.EnvironmentReduced {
 		t.Fatalf("expected EnvironmentReduced, got %q", launch.Environment)
 	}
-
-	expectedKeys := []string{
-		"BUN_INSTALL_CACHE_DIR=",
-		"npm_config_cache=",
-		"CARGO_HOME=",
-		"PIP_CACHE_DIR=",
-		"UV_CACHE_DIR=",
-		"GOCACHE=",
+	roots, err := confine.WriteRootsForBoundary("", nil, nil, "")
+	if err != nil || !slices.Contains(roots, fspath.CanonicalPath(cacheBase)) {
+		t.Fatalf("cache convention %s is not a default write root: %v %v", cacheBase, roots, err)
 	}
-
-	cacheBase := os.Getenv("XDG_CACHE_HOME")
-	if cacheBase == "" {
-		cacheBase = filepath.Join(home, ".cache")
-	}
-	for _, key := range expectedKeys {
-		found := false
-		for _, env := range launch.ExtraEnv {
-			if strings.HasPrefix(env, key) {
-				found = true
-				val := strings.TrimPrefix(env, key)
-				if !confine.PathAtOrUnder(fspath.CanonicalPath(val), fspath.CanonicalPath(cacheBase)) {
-					t.Fatalf("expected %s to point within %s, got %s", key, cacheBase, val)
-				}
-				roots, err := confine.WriteRootsForBoundary("", nil, nil, "")
-				if err != nil || !slices.Contains(roots, fspath.CanonicalPath(cacheBase)) {
-					t.Fatalf("package execution cache %s is outside its actual default boundary: %v", key, err)
-				}
-				break
+	want := toolchain.Environment(cacheBase)
+	for _, tc := range toolchain.All() {
+		for _, v := range tc.CacheEnvironment {
+			if !slices.Contains(want, v.Name+"="+filepath.Join(cacheBase, v.Value)) {
+				t.Fatalf("toolchain environment does not point %s below %s: %v", v.Name, cacheBase, want)
 			}
 		}
-		if !found {
-			t.Fatalf("expected ExtraEnv to contain %s, got %v", key, launch.ExtraEnv)
+	}
+	for _, entry := range want {
+		if !slices.Contains(launch.ExtraEnv, entry) {
+			t.Fatalf("launch environment lacks %s: %v", entry, launch.ExtraEnv)
 		}
 	}
 }

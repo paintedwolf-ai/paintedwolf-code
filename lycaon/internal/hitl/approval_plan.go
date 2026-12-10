@@ -57,9 +57,9 @@ const secretScreeningGapDetail = "screening_gap"
 
 // ApprovalTarget is one canonical member of the reviewed subject.
 type ApprovalTarget struct {
-	Kind    string         `json:"kind"`
-	Label   string         `json:"label"`
-	Details map[string]any `json:"details,omitempty"`
+	Kind    api.ApprovalTargetKind `json:"kind"`
+	Label   string                 `json:"label"`
+	Details map[string]any         `json:"details,omitempty"`
 }
 
 // ApprovalSubject is the single subject shared by card, authority and ledger.

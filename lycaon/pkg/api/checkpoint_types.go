@@ -51,6 +51,31 @@ const (
 	ApprovalSubjectKindCredentialStore ApprovalSubjectKind = "credential_store"
 )
 
+// ApprovalTargetKind is what one reviewed target of an approval subject is.
+type ApprovalTargetKind string
+
+const (
+	ApprovalTargetKindAction            ApprovalTargetKind = "action"
+	ApprovalTargetKindPackage           ApprovalTargetKind = "package"
+	ApprovalTargetKindSocket            ApprovalTargetKind = "socket"
+	ApprovalTargetKindDestination       ApprovalTargetKind = "destination"
+	ApprovalTargetKindDirectIP          ApprovalTargetKind = "direct_ip"
+	ApprovalTargetKindSecret            ApprovalTargetKind = "secret"
+	ApprovalTargetKindProcessInventory  ApprovalTargetKind = "process_inventory"
+	ApprovalTargetKindProcess           ApprovalTargetKind = "process"
+	ApprovalTargetKindProcessControl    ApprovalTargetKind = "process_control"
+	ApprovalTargetKindCredentialStore   ApprovalTargetKind = "credential_store"
+	ApprovalTargetKindHostExecution     ApprovalTargetKind = "host_execution"
+	ApprovalTargetKindLocalListen       ApprovalTargetKind = "local_listen"
+	ApprovalTargetKindLoopbackConnect   ApprovalTargetKind = "loopback_connect"
+	ApprovalTargetKindReadPath          ApprovalTargetKind = "read_path"
+	ApprovalTargetKindWriteRoot         ApprovalTargetKind = "write_root"
+	ApprovalTargetKindCredentialFile    ApprovalTargetKind = "credential_file"
+	ApprovalTargetKindKeyMaterial       ApprovalTargetKind = "key_material"
+	ApprovalTargetKindControlPlaneRead  ApprovalTargetKind = "control_plane_read"
+	ApprovalTargetKindControlPlaneWrite ApprovalTargetKind = "control_plane_write"
+)
+
 type ApprovalSecretOriginKind string
 
 const (
