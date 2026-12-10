@@ -110,6 +110,7 @@ func reviewPreInvokeApprovals(
 		return ctx, err
 	}
 	ctx = hitl.WithPreparedApprovalAnswer(ctx, collected.reviews, final)
+	e.Capabilities.recordComposedSocketDecisions(ctx, tc, tool, collected.reviews, hitl.CheckpointAuthorizes(final))
 	if !hitl.CheckpointAuthorizes(final) {
 		if len(collected.reviews) > 0 && len(collected.reviews) == len(collected.toolPolicyReviews) {
 			return ctx, toolPolicyDeclineErr(e, final)
@@ -545,9 +546,11 @@ func (b *Boundary) collectFileAccessReviews(
 			}
 		}
 	}
-	if _, err := collect(b.preflightNativeControlPlaneReads(ctx, tool, inspectArgs, tc)); err != nil {
+	review, err := collect(b.preflightNativeControlPlaneReads(ctx, tool, inspectArgs, tc))
+	if err != nil {
 		return ctx, err
 	}
+	ctx = withPreparedNativeControlPlaneReads(ctx, review)
 	if b.sessionReadOverlay != nil {
 		tc.Files.SessionReadPaths = append([]string(nil), b.sessionReadOverlay(ctx, tc.Identity.SessionID, tc.Identity.ParentSessionID)...)
 	}
@@ -645,11 +648,26 @@ func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string)
 			return isolation.CodeExecutionCapabilityDenied, ""
 		case "direct_ip":
 			return isolation.CodeDirectIPDenied, ""
-		case "local_listen", "loopback_connect":
-			return isolation.CodeLocalNetworkDenied, ""
+		case "local_port":
+			return localPortDenialCode(target), ""
 		}
 	}
 	return isolation.CodeApprovalUnavailable, ""
+}
+
+// localPortDenialCode is the refusal the single-axis and combined local
+// network reviews give for the directions a local port target asks for.
+func localPortDenialCode(target hitl.ApprovalTarget) string {
+	listen, _ := target.Details["listen"].(bool)
+	connect, _ := target.Details["connect"].(bool)
+	switch {
+	case listen && connect:
+		return isolation.CodeLocalNetworkDenied
+	case listen:
+		return isolation.CodeLocalListenDenied
+	default:
+		return isolation.CodeLoopbackConnectDenied
+	}
 }
 
 func reviewsCoverDirectIP(reviews []*hitl.PreparedApproval) bool {

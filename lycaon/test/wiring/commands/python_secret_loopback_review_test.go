@@ -99,7 +99,7 @@ func (reviews *loopbackReviewCounts) approve(t *testing.T, card wire.CheckpointE
 		} else {
 			reviews.port++
 		}
-		return "approve_loopback_connect_once"
+		return "approve_local_port_once"
 	}
 	if plan.Presentation.Gate == wire.GateFirstHost && plan.Presentation.Tool == "python" && plan.Presentation.Command == "Python HTTP GET" {
 		reviews.firstHost++

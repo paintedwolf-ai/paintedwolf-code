@@ -16,16 +16,24 @@ func (tc *ToolContext) BeginInvocation() {
 	tc.Files.contentReviews = &contentReviews{}
 }
 
-// InheritExecutionApproval carries call-level approved execution authority
-// onto a child step within the same reviewed program call.
-func (tc *ToolContext) InheritExecutionApproval(parent ToolContext) {
+// InheritExecutionApproval issues a child step of the same reviewed program
+// call its own one-use permit for the call's approved execution authority,
+// bound to the child's execution and the reviewed launch boundary.
+func (tc *ToolContext) InheritExecutionApproval(parent ToolContext, executionID string) {
 	if !parent.HasExecutionApproval() {
 		return
 	}
+	reviewed := parent.Execution.executionPermit
+	reviewed.mu.Lock()
+	defer reviewed.mu.Unlock()
 	tc.Execution.ProcessControl = parent.Execution.ProcessControl
 	tc.Execution.CredentialStore = parent.Execution.CredentialStore
 	tc.Execution.HostExecution = parent.Execution.HostExecution
-	tc.Execution.executionPermit = parent.Execution.executionPermit
+	tc.Execution.executionPermit = &executionPermit{
+		session: reviewed.session, call: reviewed.call, action: executionID, boundary: reviewed.boundary,
+		processControl: reviewed.processControl, credentialStore: reviewed.credentialStore, hostExecution: reviewed.hostExecution,
+		stage: true,
+	}
 }
 
 // HTTPRequestEgressAttribution builds the confine.EgressCommand shared by

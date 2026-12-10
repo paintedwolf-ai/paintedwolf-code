@@ -67,8 +67,14 @@ func (e *Approvals) quietOptionsFor(action hitl.ProposedAction, decision *gate.D
 }
 
 // decisionQuieted requires quiet coverage for every reason. Standing redaction is checked separately.
+// A quiet answers by approving the current action alone, so a card whose
+// subject continues only on authority an option installs, such as a socket
+// permit, still asks.
 func (e *Approvals) decisionQuieted(chat string, in toolApprovalRaise) bool {
 	if e == nil || e.approvalGate == nil || in.Decision == nil {
+		return false
+	}
+	if in.Plan != nil && !in.Plan.OptionContinues(hitl.CurrentActionOption()) {
 		return false
 	}
 	if in.SecretScreenHit && in.SecretScreen == nil {
