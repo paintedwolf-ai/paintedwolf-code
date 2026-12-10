@@ -234,3 +234,11 @@ func TestRetentionFailureEndsTheRow(t *testing.T) {
 		t.Fatalf("running rows after the failed open = %d", running)
 	}
 }
+
+// A read waiting for a closing window outlasts its settle wait, so the final
+// pass has room to finish before the read reports the window as settling.
+func TestWindowSettleBudgetOutlastsTheSettleWait(t *testing.T) {
+	if WindowSettleBudget <= commandWindowSettle {
+		t.Fatalf("settle budget %v does not exceed the settle wait %v", WindowSettleBudget, commandWindowSettle)
+	}
+}

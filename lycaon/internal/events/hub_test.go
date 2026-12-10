@@ -20,7 +20,7 @@ func TestHubPublishSubscribe(t *testing.T) {
 	testutil.FailErr(t, "hub.Subscribe failed", err)
 	defer unsubscribe()
 
-	hub.Publish(ctx, api.EventTopicSession, PublishKey{Project: "54f6d2ef-89c3-56e9-9a76-f6b1a2a54476"}, api.SessionEvent{
+	hub.Publish(ctx, api.EventTopicSession, PublishKey{Project: "54f6d2ef-89c3-56e9-9a76-f6b1a2a54476", EntityRevision: 1}, api.SessionEvent{
 		ID: "session-1", ProjectID: "54f6d2ef-89c3-56e9-9a76-f6b1a2a54476", Action: api.SessionEventActionUpdated, Status: api.SessionStatusIdle,
 	})
 	hub.FlushDebounced()
@@ -164,7 +164,7 @@ func TestHubUnsubscribe(t *testing.T) {
 	testutil.FailErr(t, "hub.Subscribe failed", err)
 	unsubscribe()
 
-	_ = hub.Publish(ctx, api.EventTopicSession, PublishKey{Project: "54f6d2ef-89c3-56e9-9a76-f6b1a2a54476"}, api.SessionEvent{
+	_ = hub.Publish(ctx, api.EventTopicSession, PublishKey{Project: "54f6d2ef-89c3-56e9-9a76-f6b1a2a54476", EntityRevision: 1}, api.SessionEvent{
 		ID: "session-1", ProjectID: "54f6d2ef-89c3-56e9-9a76-f6b1a2a54476", Action: api.SessionEventActionUpdated, Status: api.SessionStatusIdle,
 	})
 	hub.FlushDebounced()
@@ -231,7 +231,7 @@ func TestHubProjectIsolation(t *testing.T) {
 	testutil.FailErr(t, "hub.Subscribe failed", err)
 	defer unsubscribe()
 
-	_ = hub.Publish(ctx, api.EventTopicSession, PublishKey{Project: "4e462c43-fa37-57eb-a684-39941434b792"}, api.SessionEvent{
+	_ = hub.Publish(ctx, api.EventTopicSession, PublishKey{Project: "4e462c43-fa37-57eb-a684-39941434b792", EntityRevision: 1}, api.SessionEvent{
 		ID: "session-2", ProjectID: "4e462c43-fa37-57eb-a684-39941434b792", Action: api.SessionEventActionUpdated, Status: api.SessionStatusIdle,
 	})
 	hub.FlushDebounced()
@@ -254,7 +254,7 @@ func TestHubMultipleSubscribers(t *testing.T) {
 	testutil.FailErr(t, "hub.Subscribe failed", err)
 	defer unsub2()
 
-	_ = hub.Publish(ctx, api.EventTopicSession, PublishKey{Project: "54f6d2ef-89c3-56e9-9a76-f6b1a2a54476"}, api.SessionEvent{
+	_ = hub.Publish(ctx, api.EventTopicSession, PublishKey{Project: "54f6d2ef-89c3-56e9-9a76-f6b1a2a54476", EntityRevision: 1}, api.SessionEvent{
 		ID: "session-1", ProjectID: "54f6d2ef-89c3-56e9-9a76-f6b1a2a54476", Action: api.SessionEventActionUpdated, Status: api.SessionStatusIdle,
 	})
 	hub.FlushDebounced()

@@ -57,7 +57,7 @@ func TestOutputCrashBoundary(t *testing.T) {
 			db := testdbfixture.OpenPath(t, filepath.Join(dir, "profile.db"))
 			s := NewSQL(db)
 			s.SetDataDir(dir)
-			s.SetEventOutbox(eventoutbox.New(db, events.NewMemoryHub()))
+			s.SetEventOutbox(eventoutbox.New(db, events.NewMemoryHub()), &events.Publisher{})
 			var eventCount int
 			testutil.FailErr(t, "read existing outbox", db.QueryRowContext(ctx, `SELECT count(*) FROM event_outbox`).Scan(&eventCount))
 			queued, err := s.Submissions.RecoverPromptSubmissions(ctx)

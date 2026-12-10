@@ -107,7 +107,7 @@ func BuildTypedChannel(projectDir string, ev evidence.Ledger, typed []TypedCitat
 			}
 		}
 		if path != "" {
-			if rel := normalizedReportPath(evidence.CitationRoots{ProjectDir: projectDir}, path, nil); rel != "" {
+			if rel := evidence.NormalizeResolvePath(evidence.CitationRoots{ProjectDir: projectDir}, path); rel != "" {
 				path = rel
 			} else {
 				path = filepath.ToSlash(path)

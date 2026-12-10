@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -17,7 +18,7 @@ func TestScreenedReplacementRetiresPreviousProjection(t *testing.T) {
 	ctx := t.Context()
 	st := openTurnSQLStore(t)
 	database := st.DB().(*db.Store)
-	st.SetEventOutbox(eventoutbox.New(database, nil))
+	st.SetEventOutbox(eventoutbox.New(database, nil), &events.Publisher{})
 	testutil.FailErr(t, "initialize active storage", MigratePromptRecovery(ctx, database, db.DataDir(database)))
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)

@@ -98,9 +98,11 @@ func (s *sqlCore) lockMutation(id string) func() {
 	return lock.Unlock
 }
 
-// SetEventOutbox makes transcript mutations publish from their transaction.
-func (s *Repositories) SetEventOutbox(outbox *eventoutbox.Outbox) {
+// SetEventOutbox makes mutations publish from their transaction. Session
+// events take their revisions from the counter the direct publisher shares.
+func (s *Repositories) SetEventOutbox(outbox *eventoutbox.Outbox, revisions SessionRevisionSource) {
 	s.core.outbox = outbox
+	s.core.sessionRevisions = revisions
 }
 
 // MutationEventsOutboxed reports whether session mutations commit events through the outbox.
@@ -111,11 +113,6 @@ func (s *Repositories) MutationEventsOutboxed() bool {
 // SetArtifactRecords lets evidence commits stamp handles onto artifact rows.
 func (s *Repositories) SetArtifactRecords(records *visual.Records) {
 	s.core.artifacts = records
-}
-
-// SetSessionRevisions sets the shared session-event revision source.
-func (s *Repositories) SetSessionRevisions(src SessionRevisionSource) {
-	s.core.sessionRevisions = src
 }
 
 // SetPromptPending sets the source of prompt_pending on outbox session events.
