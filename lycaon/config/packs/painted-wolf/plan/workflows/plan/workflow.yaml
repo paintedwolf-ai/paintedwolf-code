@@ -1,6 +1,7 @@
 id: plan
 version: 1.0.1
 name: Plan
+blueprint_label: Plan
 description: Research, expand, approve, then build. Optional critique from approve.
 surface_profile: plan
 trigger: /plan

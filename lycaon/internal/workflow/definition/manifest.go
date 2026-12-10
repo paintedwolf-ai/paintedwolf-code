@@ -32,6 +32,7 @@ type Manifest struct {
 	RequiresRepo       *bool
 	InitialPosture     string
 	CoordinatorProfile string
+	BlueprintLabel     string
 	SurfaceProfile     string
 	Phases             []string
 	PhaseDefs          []PhaseDef

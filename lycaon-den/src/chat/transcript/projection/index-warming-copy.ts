@@ -47,15 +47,19 @@ export function indexWarmingTopicNote(topic: string, trigger: string): string {
   }
 }
 
-export function indexWarmingTierDetail(tier?: string): string | null {
-  if (!tier) return null;
-  if (tier.includes("seed")) {
-    return "Also asked Summarizer for new publisher names to cache.";
+export function indexWarmingTierDetail(tier?: IndexWarmingMeta["tier"]): string | null {
+  switch (tier) {
+    case "seed":
+    case "crawl+seed":
+      return "Also asked Summarizer for new publisher names to cache.";
+    case "crawl":
+      return "Known and linked hosts only — no Summarizer seed.";
+    case undefined:
+      return null;
+    default:
+      tier satisfies never;
+      return null;
   }
-  if (tier === "crawl") {
-    return "Known and linked hosts only — no Summarizer seed.";
-  }
-  return null;
 }
 
 export function indexWarmingStatsLine(meta: IndexWarmingMeta): string | null {

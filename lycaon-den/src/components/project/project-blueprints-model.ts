@@ -22,27 +22,11 @@ export function blueprintPathLabel(bp: BlueprintSummary): string {
   return slash >= 0 ? path.slice(slash + 1) : path;
 }
 
-/** Derives a kind label from workflows or the filename. */
-export function blueprintKindLabel(bp: BlueprintSummary): string {
-  const compat = (bp.compatible_workflows ?? [])
-    .map((id) => id.trim())
-    .filter(Boolean);
-  if (compat.includes("plan") && !compat.includes("options")) return "Plan";
-  if (compat.includes("options") && !compat.includes("plan")) return "Decide";
-  const path = bp.path?.trim() ?? "";
-  if (!path) return "Blueprint";
-  const slash = path.lastIndexOf("/");
-  const base = slash >= 0 ? path.slice(slash + 1) : path;
-  if (base === "options-selection.md") return "Decide";
-  return base || "Blueprint";
-}
-
 export function defaultCompatibleWorkflow(
   compatible: readonly string[] | undefined,
 ): string | undefined {
   const ids = (compatible ?? []).map((id) => id.trim()).filter(Boolean);
   if (ids.length === 0) return undefined;
-  if (ids.includes("plan")) return "plan";
   return ids[0];
 }
 
@@ -55,8 +39,6 @@ export function workflowPickerLabel(
   const hit = catalog?.find((w) => w.id === id);
   const name = hit?.name?.trim();
   if (name) return name;
-  if (id === "plan") return "Plan";
-  if (id === "options") return "Decide";
   return id;
 }
 

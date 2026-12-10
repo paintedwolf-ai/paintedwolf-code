@@ -40,9 +40,6 @@ const (
 	warmTriggerStarved     = "starved_rewarm"
 	warmTriggerBootstrap   = "bootstrap"
 
-	warmTierCrawl     = "crawl"
-	warmTierSeed      = "seed"
-	warmTierCrawlSeed = "crawl+seed"
 )
 
 // Warmer builds and records the web index off the search path.
@@ -332,7 +329,7 @@ func (w *Warmer) warmAsync(sessionID string, onDone func(api.IndexWarmingMeta), 
 		defer w.wg.Done()
 		defer w.finishWarm(sessionID, work)
 		meta := run(ctx)
-		if ctx.Err() == nil && onDone != nil && (meta.Pages > 0 || strings.Contains(meta.Tier, "seed")) {
+		if ctx.Err() == nil && onDone != nil && (meta.Pages > 0 || meta.Tier.IsSeeded()) {
 			onDone(meta)
 		}
 	}()
@@ -393,12 +390,12 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 	// Preserve useful activity when a crawl is empty.
 	if len(crawlHosts) > 0 || crawlPages > 0 {
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
-			Trigger: req.trigger, Tier: warmTierCrawl, Topic: topic,
+			Trigger: req.trigger, Tier: api.IndexWarmingTierCrawl, Topic: topic,
 			Hosts: crawlHosts, Pages: crawlPages,
 			DurationMs: time.Since(start).Milliseconds(), SessionID: req.sessionID, ToolCallID: req.toolCallID,
 		})
 	}
-	meta.Tier = warmTierCrawl
+	meta.Tier = api.IndexWarmingTierCrawl
 	meta.Hosts = crawlHosts
 	meta.Pages = crawlPages
 
@@ -412,7 +409,7 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 			seedTrigger = warmTriggerSearchSeed
 		}
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
-			Trigger: seedTrigger, Tier: warmTierSeed, Topic: topic,
+			Trigger: seedTrigger, Tier: api.IndexWarmingTierSeed, Topic: topic,
 			SkipReason: warmSkipInteractive, SessionID: req.sessionID,
 		})
 		if meta.Pages == 0 && meta.SkipReason == "" {
@@ -427,13 +424,13 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 			seedTrigger = warmTriggerSearchSeed
 		}
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
-			Trigger: seedTrigger, Tier: warmTierSeed, Topic: topic,
+			Trigger: seedTrigger, Tier: api.IndexWarmingTierSeed, Topic: topic,
 			Hosts: seedHosts, Pages: seedPages,
 			DurationMs: time.Since(seedStart).Milliseconds(), SkipReason: skip,
 			SessionID: req.sessionID,
 		})
 		if skip == "" {
-			meta.Tier = warmTierCrawlSeed
+			meta.Tier = api.IndexWarmingTierCrawlSeed
 			meta.Hosts = unionHosts(meta.Hosts, seedHosts)
 			meta.Pages += seedPages
 			if req.trigger == warmTriggerSearch {

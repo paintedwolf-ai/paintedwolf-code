@@ -1,6 +1,7 @@
 id: options
 version: 1.0.1
 name: Decide
+blueprint_label: Decide
 description: Research the codebase, then debate the decision with a neutral skeptic
 trigger: /options
 request:

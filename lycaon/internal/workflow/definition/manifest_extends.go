@@ -60,6 +60,9 @@ func mergeManifest(parent, child Manifest) Manifest {
 	if strings.TrimSpace(child.Name) != "" {
 		out.Name = child.Name
 	}
+	if child.BlueprintLabel != "" {
+		out.BlueprintLabel = child.BlueprintLabel
+	}
 	if strings.TrimSpace(child.Description) != "" {
 		out.Description = child.Description
 	}
