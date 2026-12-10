@@ -4,7 +4,6 @@ import (
 	"regexp/syntax"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	gconfig "github.com/zricethezav/gitleaks/v8/config"
@@ -45,12 +44,8 @@ func derivedKeywords(pattern string) []string {
 func shapeOf(re *syntax.Regexp) keywordShape {
 	switch re.Op {
 	case syntax.OpLiteral:
-		runes := make([]keywordShape, len(re.Rune))
-		for i, r := range re.Rune {
-			images := foldImages(r, re.Flags&syntax.FoldCase != 0)
-			runes[i] = keywordShape{exact: images, prefix: images}
-		}
-		return concatShape(runes)
+		literal := []string{gconfig.FoldKeyword(string(re.Rune))}
+		return keywordShape{exact: literal, prefix: literal, contains: literal}
 	case syntax.OpCharClass:
 		return classShape(re.Rune)
 	case syntax.OpEmptyMatch, syntax.OpBeginLine, syntax.OpEndLine, syntax.OpBeginText, syntax.OpEndText,
@@ -91,18 +86,6 @@ func shapeOf(re *syntax.Regexp) keywordShape {
 		// Stars, any-char and anything else: a match may start anywhere.
 		return keywordShape{prefix: anyText}
 	}
-}
-
-// foldImages returns the folded forms r can match as: itself, or with
-// FoldCase every member of its simple fold orbit.
-func foldImages(r rune, foldCase bool) []string {
-	images := []string{gconfig.FoldKeyword(string(r))}
-	if foldCase {
-		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
-			images = append(images, gconfig.FoldKeyword(string(f)))
-		}
-	}
-	return sortedUnique(images)
 }
 
 // classShape enumerates small classes; a parsed (?i) class already lists
