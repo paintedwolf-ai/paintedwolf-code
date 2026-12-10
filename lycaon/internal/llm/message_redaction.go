@@ -41,8 +41,8 @@ type messageRedactor struct {
 }
 
 // Text screens one field and returns the copy that replaces it.
-func (r *messageRedactor) Text(field api.TextField, value string) string {
-	return r.screen.text(r.origin, field.Path, field.Label, value)
+func (r *messageRedactor) Text(path, label, value string) string {
+	return r.screen.text(r.origin, path, label, value)
 }
 
 // Whole screens a field that can only be kept or dropped intact.

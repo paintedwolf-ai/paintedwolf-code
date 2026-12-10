@@ -83,6 +83,8 @@ func fillField(v reflect.Value, text string, open map[reflect.Type]bool) {
 			}
 		}
 		delete(open, t)
+	default:
+		panic("testutil.FillFields cannot fill a " + t.Kind().String() + " field of " + t.String())
 	}
 }
 
@@ -124,6 +126,8 @@ func FindText(v any, needle string) []string {
 				}
 				walk(iter.Value(), path+"["+key.String()+"]")
 			}
+		default:
+			// Numbers, booleans, channels and functions hold no text.
 		}
 	}
 	walk(reflect.ValueOf(&v).Elem(), "")

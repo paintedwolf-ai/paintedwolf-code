@@ -8,20 +8,13 @@ import (
 	"unicode"
 )
 
-// TextField locates one string that MapText visits.
-type TextField struct {
-	// Path is the dotted wire path: struct fields by JSON name, list items by
-	// index, map values by their screened key, and map keys as <index>.key in
-	// sorted key order.
-	Path string
-	// Label is the screened map key that holds the value, or "" outside a map.
-	Label string
-}
-
 // TextScreen decides every string MapText reaches.
 type TextScreen interface {
-	// Text returns the replacement for one value.
-	Text(field TextField, value string) string
+	// Text returns the replacement for one value. Path is the dotted wire
+	// path: struct fields by JSON name, list items by index, map values by
+	// their screened key, and map keys as <index>.key in sorted key order.
+	// Label is the screened map key that holds the value, or "" outside a map.
+	Text(path, label, value string) string
 	// Whole reports whether a value that must stay byte-exact is dropped.
 	Whole(path string, values []string) bool
 }
@@ -113,7 +106,7 @@ func (w *textWalker) text(v reflect.Value, path, label string) (reflect.Value, b
 	if s == "" {
 		return v, false
 	}
-	screened := w.screen.Text(TextField{Path: path, Label: label}, s)
+	screened := w.screen.Text(path, label, s)
 	if screened == s {
 		return v, false
 	}
@@ -308,6 +301,8 @@ func wholeValues(v reflect.Value) []string {
 				walk(iter.Key())
 				walk(iter.Value())
 			}
+		default:
+			// Numbers, booleans, channels and functions hold no text.
 		}
 	}
 	walk(v)
