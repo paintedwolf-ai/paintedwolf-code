@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -48,6 +49,7 @@ const HostTaskCallPrefix = "task:"
 
 // WorkerDispatchRowInput is the enqueue identity for a parent-chat worker card.
 type WorkerDispatchRowInput struct {
+	Label          string
 	JobID          string
 	AgentType      string
 	Brief          string
@@ -140,7 +142,7 @@ func workerDispatchPairFrom(in WorkerDispatchRowInput) (workerDispatchPair, erro
 		tr = &api.ToolResult{Content: content}
 	}
 	guidance.ApplyTaskDispatchMetadata("task", tr, &api.WorkerDispatch{
-		WorkerID: jobID, ChildSessionID: in.ChildSessionID, AgentType: agentType,
+		WorkerID: jobID, ChildSessionID: in.ChildSessionID, AgentType: agentType, Label: in.Label,
 	})
 	tr.Tool = "task"
 	tr.ToolCallID = toolCallID
@@ -199,8 +201,9 @@ func (m *Cards) Project(ctx context.Context, parentID, jobID string, ws *api.Wor
 		return err
 	}
 	if _, ok := EnqueuedTaskToolMessageForJob(msgs, jobID); !ok {
-		in := WorkerDispatchRowInput{JobID: jobID, AgentType: ws.AgentType}
+		in := WorkerDispatchRowInput{JobID: jobID, AgentType: ws.AgentType, Label: workeridentity.DisplayLabel(ws.WorkerName, ws.AgentType, "")}
 		if task != nil {
+			in.Label = task.Label
 			in.AgentType = task.AgentType
 			in.Brief = task.Brief
 			in.ChildSessionID = task.ChildSessionID

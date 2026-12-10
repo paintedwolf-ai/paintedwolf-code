@@ -226,6 +226,7 @@ describe("reconcileActiveScope", () => {
     });
     store.actions.setWorkers([
       {
+        label: "implementer",
         id: "w-stale",
         parent_session_id: "sess-1",
         agent_type: "implementer",

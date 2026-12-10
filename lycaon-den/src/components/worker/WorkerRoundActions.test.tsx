@@ -99,6 +99,7 @@ describe("WorkerTranscript selected-round detail", () => {
     setLycaonClientForTest({ getWorkerHistory } as never);
 
     const worker: WorkerTask = {
+      label: "audit",
       id: "job-r2",
       worker_record_id: "rec-1",
       worker_name: "audit",
@@ -174,6 +175,7 @@ describe("WorkerTranscript selected-round detail", () => {
   it("offers Open reviewed checkpoint for reviewer workers", async () => {
     const appStore = createAppStore();
     const reviewer: WorkerTask = {
+      label: "reviewer-e",
       id: "job-rev",
       worker_record_id: "rec-rev",
       worker_name: "reviewer-e",

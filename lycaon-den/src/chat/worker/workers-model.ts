@@ -524,7 +524,8 @@ export function workerEventFromTaskToolMessage(
 ): WorkerEvent | null {
   if (toolMessage.role !== "tool") return null;
   const jobId = taskJobIdFromToolMessage(toolMessage);
-  if (!jobId) return null;
+  const label = toolMessage.tool_result?.dispatch?.label;
+  if (!jobId || !label) return null;
   const call = taskDispatchCallForWorker(messages, jobId);
   const brief = dispatchBriefFromArgs(call?.args);
   const agentFromArgs = dispatchAgentTypeFromArgs(call?.args);
@@ -532,6 +533,7 @@ export function workerEventFromTaskToolMessage(
   const summary = toolMessage.worker_summary;
   return {
     worker_id: jobId,
+    label,
     worker_record_id: summary?.worker_record_id?.trim() || undefined,
     worker_name:
       summary?.worker_name?.trim() || nameFromArgs || undefined,
@@ -606,6 +608,7 @@ export function syncWorkerFromTaskToolMessage(
   }
   appStore.actions.updateWorker({
     worker_id: ev.worker_id,
+    label: existing.label,
     worker_record_id: workerRecordId,
     worker_name: workerName,
     round,

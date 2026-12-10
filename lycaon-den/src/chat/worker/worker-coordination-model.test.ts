@@ -61,6 +61,7 @@ describe("worker-coordination-model", () => {
       ],
     } as unknown as BoardView;
     const row = (id: string, name?: string): WorkerTask => ({
+      label: "implementer",
       id,
       agent_type: "implementer",
       status: "running",
