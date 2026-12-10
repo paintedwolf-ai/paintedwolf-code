@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -97,18 +99,43 @@ func allowedPromotePathSet(task *api.WorkerTask, roots []projectroot.RootRef, al
 		return nil, nil
 	}
 	promote := PromoteRootsForTask(task, roots)
-	allowedFiles, err := expandOverlayPromoteFiles(promote, allowedRoots)
-	if err != nil {
-		return nil, err
-	}
-	allowed := make(map[string]struct{}, len(allowedFiles))
-	for _, p := range allowedFiles {
-		allowed[p] = struct{}{}
+	allowed := make(map[string]struct{}, len(allowedRoots))
+	for _, raw := range allowedRoots {
+		rel := normalizeAllowedPromotePath(promote, raw)
+		if rel != "" {
+			allowed[rel] = struct{}{}
+		}
 	}
 	return allowed, nil
 }
 
+func normalizeAllowedPromotePath(promote PromoteRoots, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if len(promote.Roots) <= 1 {
+		rel := filepath.ToSlash(filepath.Clean(raw))
+		rel = projectroot.BaselineDisplayPath(promote.Roots, promote.singleRootID(), rel)
+		if rel == "" || rel == "." || sandbox.HasParentTraversal(rel) {
+			return ""
+		}
+		return rel
+	}
+	root, scopeRel, ok := projectroot.ParseBaselinePath(promote.Roots, raw)
+	if !ok || scopeRel == "" || scopeRel == "." {
+		return ""
+	}
+	cleanSub := filepath.ToSlash(filepath.Clean(scopeRel))
+	if cleanSub == "" || cleanSub == "." || sandbox.HasParentTraversal(cleanSub) {
+		return ""
+	}
+	return projectroot.BaselineDisplayPath(promote.Roots, root.ID, cleanSub)
+}
+
 // validatePromotePaths keeps requested paths present in the overlay change set.
+// A requested path naming a folder selects every changed entry below it by
+// path-segment prefix, whether or not the folder itself is an entry.
 func validatePromotePaths(task *api.WorkerTask, roots []projectroot.RootRef, allowedRoots []string, requested []string) (paths []string, err error) {
 	if task == nil {
 		return nil, nil
@@ -117,20 +144,41 @@ func validatePromotePaths(task *api.WorkerTask, roots []projectroot.RootRef, all
 	if err != nil {
 		return nil, err
 	}
+	for _, raw := range allowedRoots {
+		if p := normalizeOverlayFilterPath(raw); p != "" {
+			if allowed == nil {
+				allowed = make(map[string]struct{}, len(allowedRoots))
+			}
+			allowed[p] = struct{}{}
+		}
+	}
+	sortedAllowed := make([]string, 0, len(allowed))
+	for p := range allowed {
+		sortedAllowed = append(sortedAllowed, p)
+	}
+	sort.Strings(sortedAllowed)
 	seen := map[string]struct{}{}
+	add := func(p string) {
+		if _, dup := seen[p]; dup {
+			return
+		}
+		seen[p] = struct{}{}
+		paths = append(paths, p)
+	}
 	for _, raw := range requested {
-		p := strings.TrimSpace(raw)
+		p := normalizeOverlayFilterPath(raw)
 		if p == "" {
 			continue
 		}
-		if _, dup := seen[p]; dup {
-			continue
+		if _, ok := allowed[p]; ok {
+			add(p)
 		}
-		seen[p] = struct{}{}
-		if _, ok := allowed[p]; !ok {
-			continue
+		prefix := p + "/"
+		for _, candidate := range sortedAllowed {
+			if strings.HasPrefix(candidate, prefix) {
+				add(candidate)
+			}
 		}
-		paths = append(paths, p)
 	}
 	return paths, nil
 }
@@ -329,9 +377,8 @@ func buildPromoteSpillResult(out api.WorkerMergeResult, assessment PromoteAssess
 	return spill
 }
 
-// WritePromoteSpill persists a full overlay assessment under the project host data dir.
-// Returns the host-data-relative wire path (promote-spills/<id>.json) for agent read.
-func WritePromoteSpill(hostDataDir, overlayID string, result api.WorkerMergeResult) (string, error) {
+// WritePromoteSpillWithCap persists a full overlay assessment with an optional byte cap override.
+func WritePromoteSpillWithCap(hostDataDir, overlayID string, result api.WorkerMergeResult, maxSpillBytes int) (string, error) {
 	hostDataDir = strings.TrimSpace(hostDataDir)
 	overlayID = strings.TrimSpace(overlayID)
 	if hostDataDir == "" || overlayID == "" {
@@ -342,8 +389,8 @@ func WritePromoteSpill(hostDataDir, overlayID string, result api.WorkerMergeResu
 	if err != nil {
 		return "", err
 	}
-	if tooloutput.SpillFileTooLarge(len(raw), 0) {
-		return "", fmt.Errorf("promote spill exceeds %d byte cap", tooloutput.EffectiveMaxSpillFileBytes(0))
+	if tooloutput.SpillFileTooLarge(len(raw), maxSpillBytes) {
+		return "", fmt.Errorf("promote spill exceeds %d byte cap", tooloutput.EffectiveMaxSpillFileBytes(maxSpillBytes))
 	}
 	abs := filepath.Join(hostDataDir, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(abs), 0o750); err != nil {
@@ -364,9 +411,14 @@ func (s *MergeService) attachPromoteSpill(hostDataDir, overlayID string, out *ap
 	if out == nil || len(assessment.Conflicts) == 0 {
 		return
 	}
-	rel, err := WritePromoteSpill(hostDataDir, overlayID, buildPromoteSpillResult(*out, assessment))
+	spillID := strings.TrimSpace(out.SpillID)
+	if spillID == "" {
+		spillID = nextPromoteSpillID(overlayID)
+	}
+	rel, err := WritePromoteSpillWithCap(hostDataDir, spillID, buildPromoteSpillResult(*out, assessment), out.SpillMaxBytes)
 	if err != nil || rel == "" {
 		return
 	}
+	out.SpillID = spillID
 	out.SpillPath = rel
 }

@@ -2419,6 +2419,7 @@ type WatchMatches struct {
 	ReservationState   string         `json:"reservation_state"`
 	DeliveryID         sql.NullString `json:"delivery_id"`
 	CreatedAt          string         `json:"created_at"`
+	ReceiptHandle      sql.NullString `json:"receipt_handle"`
 }
 
 type WatchPresentationClaims struct {

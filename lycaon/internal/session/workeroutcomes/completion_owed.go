@@ -1,0 +1,224 @@
+package workeroutcomes
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/coordinator/guard"
+	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// ResultFacts holds live completion facts for a worker job.
+type ResultFacts struct {
+	Disposition     string
+	Acknowledged    bool
+	DecisionPending bool
+}
+
+// Owed reports whether a completion with these facts still owes the
+// coordinator a wake or kick. A completion is owed unless it is acknowledged,
+// its disposition is not pending, and no worker decision is pending.
+func (f ResultFacts) Owed() bool {
+	if f.DecisionPending {
+		return true
+	}
+	if f.Disposition == "pending" {
+		return true
+	}
+	return !f.Acknowledged
+}
+
+// CompletionObservation is a single coherent live snapshot of a worker job's
+// obligation and renderable result notice at kick staging time.
+type CompletionObservation struct {
+	Owed      bool
+	Facts     ResultFacts
+	Notice    map[string]any
+	HasNotice bool
+}
+
+// ProgressClosureReader inspects the session's progress closure latch.
+type ProgressClosureReader interface {
+	Baseline(rootID string) (guard.ProgressClosureBaseline, bool)
+}
+
+// ResultFactsLookup reads live disposition and acknowledgement state for a job
+// without constructing full result notices or path lists.
+type ResultFactsLookup func(ctx context.Context, jobID string) (disposition string, acknowledged bool, ok bool, err error)
+
+// CompletionOwed reads live state for jobID in sessionID and reports whether
+// the completion still owes the coordinator a wake or kick. Any live-state
+// read error is returned alongside owed=true so callers preserve the obligation
+// for retry rather than treating an unavailable decision or result as settled.
+func (m *Results) CompletionOwed(ctx context.Context, sessionID, jobID string) (bool, ResultFacts, error) {
+	facts := ResultFacts{Disposition: "none"}
+	jobID = strings.TrimSpace(jobID)
+	if m == nil || jobID == "" {
+		return true, facts, nil
+	}
+	var factsLoaded bool
+	if m.resultFacts != nil {
+		disp, ack, ok, err := m.resultFacts(ctx, jobID)
+		if err != nil {
+			return true, ResultFacts{}, fmt.Errorf("read worker result facts for %s: %w", jobID, err)
+		}
+		if ok {
+			factsLoaded = true
+			facts.Disposition = normalizeResultDisposition(disp)
+			facts.Acknowledged = ack
+		}
+	} else if m.resultNotices != nil {
+		notice, ok, err := m.resultNotices(ctx, jobID)
+		if err != nil {
+			return true, ResultFacts{}, fmt.Errorf("read worker result notice for %s: %w", jobID, err)
+		}
+		if ok && notice != nil {
+			factsLoaded = true
+			if disp, ok := notice["disposition"].(string); ok && strings.TrimSpace(disp) != "" {
+				facts.Disposition = normalizeResultDisposition(disp)
+			}
+			if ack, ok := notice["acknowledged"].(bool); ok {
+				facts.Acknowledged = ack
+			}
+		}
+	}
+	if !factsLoaded && m.tasks != nil {
+		if task, ok := m.tasks.Get(jobID); ok && task != nil {
+			facts.Disposition = dispositionFromTask(task)
+		}
+	}
+	if m.closureArmedForJob(ctx, sessionID, jobID) {
+		facts.Acknowledged = false
+	}
+	if m.decisions != nil {
+		_, pending, err := m.decisions.GetByJob(ctx, jobID)
+		if err != nil {
+			return true, ResultFacts{}, fmt.Errorf("read worker decision for %s: %w", jobID, err)
+		}
+		facts.DecisionPending = pending
+	}
+	return facts.Owed(), facts, nil
+}
+
+// ObserveCompletion takes a single coherent live snapshot of jobID for kick
+// staging so clearance and rendering agree on the exact same state. Any read
+// failure returns an error so staging preserves the kick for retry without
+// rendering invented facts.
+func (m *Results) ObserveCompletion(ctx context.Context, sessionID, jobID string) (CompletionObservation, error) {
+	facts := ResultFacts{Disposition: "none"}
+	jobID = strings.TrimSpace(jobID)
+	if m == nil || jobID == "" {
+		return CompletionObservation{Owed: true, Facts: facts}, nil
+	}
+	var notice map[string]any
+	var hasNotice bool
+	if m.resultNotices != nil {
+		raw, ok, err := m.resultNotices(ctx, jobID)
+		if err != nil {
+			return CompletionObservation{}, fmt.Errorf("read worker result notice for %s: %w", jobID, err)
+		}
+		if ok && raw != nil {
+			hasNotice = true
+			notice = maps.Clone(raw)
+			if disp, ok := notice["disposition"].(string); ok && strings.TrimSpace(disp) != "" {
+				facts.Disposition = normalizeResultDisposition(disp)
+				notice["disposition"] = facts.Disposition
+			}
+			if ack, ok := notice["acknowledged"].(bool); ok {
+				facts.Acknowledged = ack
+			}
+		}
+	} else if m.resultFacts != nil {
+		disp, ack, ok, err := m.resultFacts(ctx, jobID)
+		if err != nil {
+			return CompletionObservation{}, fmt.Errorf("read worker result facts for %s: %w", jobID, err)
+		}
+		if ok {
+			facts.Disposition = normalizeResultDisposition(disp)
+			facts.Acknowledged = ack
+		}
+	}
+	if !hasNotice && m.resultFacts == nil && m.tasks != nil {
+		if task, ok := m.tasks.Get(jobID); ok && task != nil {
+			facts.Disposition = dispositionFromTask(task)
+		}
+	}
+	if m.closureArmedForJob(ctx, sessionID, jobID) {
+		facts.Acknowledged = false
+		if notice != nil {
+			notice["acknowledged"] = false
+		}
+	}
+	if m.decisions != nil {
+		_, pending, err := m.decisions.GetByJob(ctx, jobID)
+		if err != nil {
+			return CompletionObservation{}, fmt.Errorf("read worker decision for %s: %w", jobID, err)
+		}
+		facts.DecisionPending = pending
+	}
+	return CompletionObservation{
+		Owed:      facts.Owed(),
+		Facts:     facts,
+		Notice:    notice,
+		HasNotice: hasNotice,
+	}, nil
+}
+
+func (m *Results) closureArmedForJob(ctx context.Context, sessionID, jobID string) bool {
+	if m == nil || m.closure == nil || jobID == "" {
+		return false
+	}
+	rootID := strings.TrimSpace(sessionID)
+	if rootID == "" {
+		return false
+	}
+	if m.sessions != nil {
+		rootID = sessiontree.RootID(ctx, m.sessions, rootID)
+	}
+	baseline, armed := m.closure.Baseline(rootID)
+	return armed && slices.Contains(baseline.JobIDs, jobID)
+}
+
+func normalizeResultDisposition(disp string) string {
+	switch strings.ToLower(strings.TrimSpace(disp)) {
+	case "pending", "open":
+		return "pending"
+	case "landed", "merged":
+		return "landed"
+	case "rejected":
+		return "rejected"
+	case "shelved":
+		return "shelved"
+	default:
+		return "none"
+	}
+}
+
+func dispositionFromTask(task *api.WorkerTask) string {
+	if task == nil {
+		return "none"
+	}
+	if raw := strings.TrimSpace(string(task.ResultDisposition)); raw != "" {
+		return normalizeResultDisposition(raw)
+	}
+	switch task.MergeStatus {
+	case api.WorkerMergeStatusMerged:
+		return "landed"
+	case api.WorkerMergeStatusRejected:
+		return "rejected"
+	case api.WorkerMergeStatusPending:
+		if task.EffectiveScope().IsWrite() && strings.TrimSpace(task.WorkspaceRoot) != "" {
+			return "pending"
+		}
+	case api.WorkerMergeStatusApplying,
+		api.WorkerMergeStatusRebasing,
+		api.WorkerMergeStatusOrphaned,
+		api.WorkerMergeStatusAborted:
+		return "none"
+	}
+	return "none"
+}

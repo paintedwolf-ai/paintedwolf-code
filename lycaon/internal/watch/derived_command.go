@@ -129,7 +129,7 @@ func reconcileShellJoin(ctx context.Context, s *Store, owner Owner, commandHandl
 			return err
 		}
 	}
-	woke, err := settleSelectedLeasesForWatchTx(ctx, tx, reg.WatchID, now)
+	woke, err := settleSelectedLeasesForWatchTx(ctx, s, tx, reg.WatchID, now)
 	if err != nil {
 		return err
 	}
