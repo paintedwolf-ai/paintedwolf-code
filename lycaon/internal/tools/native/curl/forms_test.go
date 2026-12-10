@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
@@ -106,7 +107,7 @@ func TestCurlInsecureRefusesBeforeSending(t *testing.T) {
 	h := newHarness(t)
 	for _, spelling := range []string{"-k", "--insecure", "-sk"} {
 		r := h.curl(t.Context(), spelling, server.URL)
-		if rejected := toolrejection.AsToolReject(r.err); rejected == nil || rejected.Code != "COMMAND_TLS_VERIFICATION_REQUIRED" {
+		if rejected := toolrejection.AsToolReject(r.err); rejected == nil || rejected.Code != policycode.CommandTlsVerificationRequired {
 			t.Fatalf("%s returned %v", spelling, r.err)
 		}
 	}

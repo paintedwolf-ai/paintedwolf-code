@@ -8,6 +8,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/await/awaittest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -58,7 +59,7 @@ func TestCredentialFileAdmissionPrecedesToolDispatch(t *testing.T) {
 				tc.Effects.CredentialFiles = index
 				output, err := executor.Invoke(t.Context(), "probe", map[string]any{}, tc)
 				reject := toolrejection.AsToolReject(err)
-				if output != "" || dispatched || index.project != "project" || reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode || reject.Data["fault_stage"] != secretmatch.FaultStageManagedSecretStore {
+				if output != "" || dispatched || index.project != "project" || reject == nil || reject.Code != policycode.OutboundSecretScreenFailed || reject.Data["fault_stage"] != secretmatch.FaultStageManagedSecretStore {
 					t.Fatalf("output=%q dispatched=%v project=%q reject=%+v error=%v", output, dispatched, index.project, reject, err)
 				}
 			})

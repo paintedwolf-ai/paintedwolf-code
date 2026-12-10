@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -84,7 +85,7 @@ func TestCapabilityDenialRecordedWithoutGuidanceOrError(t *testing.T) {
 }
 
 func TestAttachUserGuidanceSetsAgentPublicKey(t *testing.T) {
-	reject := &toolrejection.ToolReject{Code: "OUTBOUND_SECRET_DENIED"}
+	reject := &toolrejection.ToolReject{Code: policycode.OutboundSecretDenied}
 	toolrejection.AttachUserGuidance(reject, "  Use the public endpoint.  ")
 	if got := reject.Data[toolrejection.UserGuidanceKey]; got != "Use the public endpoint." {
 		t.Fatalf("reject guidance = %#v", got)
@@ -96,11 +97,11 @@ func TestAttachUserGuidanceSetsAgentPublicKey(t *testing.T) {
 }
 
 func TestIsolationCheckpointRejectDistinguishesHumanDecisionFromUnavailability(t *testing.T) {
-	denied := isolationCheckpointReject(isolation.CodeDirectIPDenied, &hitl.CheckpointResponse{
+	denied := isolationCheckpointReject(policycode.SandboxDirectIpDenied, &hitl.CheckpointResponse{
 		Status: hitl.DecisionStatusRejected,
 		Result: &hitl.DecisionResult{Comments: "Use mediated egress."},
 	})
-	if denied.Code != isolation.CodeDirectIPDenied || denied.Data[toolrejection.UserGuidanceKey] != "Use mediated egress." {
+	if denied.Code != policycode.SandboxDirectIpDenied || denied.Data[toolrejection.UserGuidanceKey] != "Use mediated egress." {
 		t.Fatalf("human decision reject = %+v", denied)
 	}
 	for name, response := range map[string]*hitl.CheckpointResponse{
@@ -110,8 +111,8 @@ func TestIsolationCheckpointRejectDistinguishesHumanDecisionFromUnavailability(t
 		"pending":  {Status: hitl.DecisionStatusPending},
 	} {
 		t.Run(name, func(t *testing.T) {
-			reject := isolationCheckpointReject(isolation.CodeDirectIPDenied, response)
-			if reject.Code != isolation.CodeApprovalUnavailable {
+			reject := isolationCheckpointReject(policycode.SandboxDirectIpDenied, response)
+			if reject.Code != policycode.SandboxApprovalUnavailable {
 				t.Fatalf("unavailable approval reject = %+v", reject)
 			}
 		})
@@ -190,16 +191,16 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 			result: PathPreflightResult{
 				DenialCause: isolation.PathDenialControlPlanePolicy,
 			},
-			wantWriteCode: isolation.CodeControlPlaneDenied,
-			wantReadCode:  isolation.CodeControlPlaneDenied,
+			wantWriteCode: policycode.SandboxControlPlaneDenied.String(),
+			wantReadCode:  policycode.SandboxControlPlaneDenied.String(),
 		},
 		{
 			name: "path_too_long",
 			result: PathPreflightResult{
 				DenialCause: isolation.PathDenialPathTooLong,
 			},
-			wantWriteCode: isolation.CodePathTooLong,
-			wantReadCode:  isolation.CodePathTooLong,
+			wantWriteCode: policycode.SandboxPathTooLong.String(),
+			wantReadCode:  policycode.SandboxPathTooLong.String(),
 		},
 		{
 			name: "user_declined",
@@ -207,8 +208,8 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 				DenialCause:  isolation.PathDenialUserDeclined,
 				UserGuidance: "Keep writes inside the project workspace.",
 			},
-			wantWriteCode: isolation.CodeWriteRootDenied,
-			wantReadCode:  isolation.CodeReadPathDenied,
+			wantWriteCode: policycode.SandboxWriteRootDenied.String(),
+			wantReadCode:  policycode.SandboxReadPathDenied.String(),
 			wantGuidance:  "Keep writes inside the project workspace.",
 		},
 		{
@@ -216,16 +217,16 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 			result: PathPreflightResult{
 				DenialCause: isolation.PathDenialPriorUserDeclined,
 			},
-			wantWriteCode: isolation.CodeWriteRootDenied,
-			wantReadCode:  isolation.CodeReadPathDenied,
+			wantWriteCode: policycode.SandboxWriteRootDenied.String(),
+			wantReadCode:  policycode.SandboxReadPathDenied.String(),
 		},
 		{
 			name: "nonhuman_or_unattributed_rejected",
 			result: PathPreflightResult{
 				DenialCause: isolation.PathDenialNonHumanRejected,
 			},
-			wantWriteCode: isolation.CodeApprovalUnavailable,
-			wantReadCode:  isolation.CodeApprovalUnavailable,
+			wantWriteCode: policycode.SandboxApprovalUnavailable.String(),
+			wantReadCode:  policycode.SandboxApprovalUnavailable.String(),
 		},
 		{
 			name: "approval_unavailable_and_unknown_cause",
@@ -233,8 +234,8 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 				Authorized:  false,
 				DenialCause: isolation.PathDenialCause("unexpected_cause"),
 			},
-			wantWriteCode: isolation.CodeApprovalUnavailable,
-			wantReadCode:  isolation.CodeApprovalUnavailable,
+			wantWriteCode: policycode.SandboxApprovalUnavailable.String(),
+			wantReadCode:  policycode.SandboxApprovalUnavailable.String(),
 		},
 	}
 
@@ -277,11 +278,11 @@ func assertPathDenialPreflights(
 	checkErr := func(label string, err error, wantCode string) {
 		t.Helper()
 		refusal, ok := guidance.RefusalFromError(err)
-		if !ok || refusal == nil || refusal.Code() != wantCode {
+		if !ok || refusal == nil || refusal.Code().String() != wantCode {
 			t.Fatalf("%s refusal = %v, want code %s", label, err, wantCode)
 		}
 		cause := toolrejection.AsToolReject(err)
-		if cause == nil || cause.Code != wantCode {
+		if cause == nil || cause.Code.String() != wantCode {
 			t.Fatalf("%s underlying ToolReject = %+v, want code %s", label, cause, wantCode)
 		}
 		if got, _ := cause.Data[toolrejection.UserGuidanceKey].(string); got != wantGuidance {
@@ -321,7 +322,7 @@ func assertPathDenialPreflights(
 	_, redirectErr := exec.Boundary.ReviewRedirectRoot(t.Context(), toolCtx, "redirect-effect", ">", redirectSubject)
 	if !wantRuleFields {
 		checkErr("ReviewRedirectRoot", redirectErr, wantWriteCode)
-	} else if refusal, ok := guidance.RefusalFromError(redirectErr); !ok || refusal.Code() != wantWriteCode {
+	} else if refusal, ok := guidance.RefusalFromError(redirectErr); !ok || refusal.Code().String() != wantWriteCode {
 		t.Fatalf("ReviewRedirectRoot refusal = %v, want %s", redirectErr, wantWriteCode)
 	}
 
@@ -338,11 +339,11 @@ func assertPathDenialPreflights(
 func TestComposedLocalPortDenialFollowsTheRequestedDirections(t *testing.T) {
 	for _, tc := range []struct {
 		port hitl.LocalPort
-		want string
+		want policycode.Code
 	}{
-		{hitl.LocalPort{Port: 8080, Connect: true}, isolation.CodeLoopbackConnectDenied},
-		{hitl.LocalPort{Port: 8080, Listen: true}, isolation.CodeLocalListenDenied},
-		{hitl.LocalPort{AnyPort: true, Listen: true, Connect: true}, isolation.CodeLocalNetworkDenied},
+		{hitl.LocalPort{Port: 8080, Connect: true}, policycode.SandboxLoopbackConnectDenied},
+		{hitl.LocalPort{Port: 8080, Listen: true}, policycode.SandboxLocalListenDenied},
+		{hitl.LocalPort{AnyPort: true, Listen: true, Connect: true}, policycode.SandboxLocalNetworkDenied},
 	} {
 		plan := &hitl.ApprovalPlan{Subject: hitl.ApprovalSubject{
 			Kind:    hitl.ApprovalSubjectLocalPort,

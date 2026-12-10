@@ -20,6 +20,13 @@ Never hand-edit the generated outputs (`*.generated.yaml`, the Go files under
 `lycaon/pkg/api/`, the generated Den files and event schemas). Hint codes and
 agent ids do not belong here.
 
+## Policy code enums (`policy_family`)
+
+An enum that declares `policy_family: <family>` lists no `values`. The
+generator reads the stock policy registry and emits every code that declares
+the family, sorted, with the policy's `message` as the Go constant's comment.
+The policy units stay the one definition of those codes.
+
 ## One HTTP status per code
 
 An enum that declares `http_status: true` gives every value exactly one status,

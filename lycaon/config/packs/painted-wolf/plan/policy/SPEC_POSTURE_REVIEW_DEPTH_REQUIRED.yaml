@@ -10,6 +10,7 @@ x-paintedwolf-audience:
   - coordinator
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: rule:spec
+x-paintedwolf-families: [host_block, spec_posture]
 message: '## Plan review depth required before critic Tasks'
 what: '## Plan review depth required before critic Tasks'
 cause: '## Plan review depth required before critic Tasks'

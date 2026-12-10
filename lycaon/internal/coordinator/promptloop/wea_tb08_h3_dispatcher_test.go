@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -139,8 +140,8 @@ func TestWEATB08_H3_RetainedIdentityLookupDispatcherOutcome(t *testing.T) {
 	if run.failure == nil {
 		t.Fatal("dispatcher returned nil InvocationFailure")
 	}
-	if run.failure.Code != toolrejection.ToolOwnerFailedCode {
-		t.Fatalf("failure.Code = %q, want %q", run.failure.Code, toolrejection.ToolOwnerFailedCode)
+	if run.failure.Code != policycode.ToolOwnerFailed.String() {
+		t.Fatalf("failure.Code = %q, want %q", run.failure.Code, policycode.ToolOwnerFailed)
 	}
 	if run.failure.Class != api.FailureClassOwnerError {
 		t.Fatalf("failure.Class = %q, want %q", run.failure.Class, api.FailureClassOwnerError)
@@ -148,8 +149,8 @@ func TestWEATB08_H3_RetainedIdentityLookupDispatcherOutcome(t *testing.T) {
 	if run.failure.Retryable {
 		t.Fatalf("failure.Retryable = true, want false")
 	}
-	if !run.facts.HasCode(toolrejection.ToolOwnerFailedCode) {
-		t.Fatalf("facts.Codes = %v, want %q", run.facts.Codes, toolrejection.ToolOwnerFailedCode)
+	if !run.facts.HasCode(policycode.ToolOwnerFailed) {
+		t.Fatalf("facts.Codes = %v, want %q", run.facts.Codes, policycode.ToolOwnerFailed)
 	}
 
 	// 3. Settle the invocation receipt and verify persisted ledger state.
@@ -160,7 +161,7 @@ func TestWEATB08_H3_RetainedIdentityLookupDispatcherOutcome(t *testing.T) {
 	}
 	if settled.receipt.Status != api.InvocationStatusError ||
 		settled.receipt.Failure == nil ||
-		settled.receipt.Failure.Code != toolrejection.ToolOwnerFailedCode ||
+		settled.receipt.Failure.Code != policycode.ToolOwnerFailed.String() ||
 		settled.receipt.Failure.Class != api.FailureClassOwnerError ||
 		settled.receipt.Failure.Retryable ||
 		settled.receipt.Isolation != nil {
@@ -169,7 +170,7 @@ func TestWEATB08_H3_RetainedIdentityLookupDispatcherOutcome(t *testing.T) {
 
 	listed, err := recorder.ListSession(ctx, sessionID)
 	testutil.FailErr(t, "ListSession", err)
-	if len(listed) != 1 || listed[0].Failure == nil || listed[0].Failure.Code != toolrejection.ToolOwnerFailedCode {
+	if len(listed) != 1 || listed[0].Failure == nil || listed[0].Failure.Code != policycode.ToolOwnerFailed.String() {
 		t.Fatalf("persisted ledger receipts = %+v", listed)
 	}
 
@@ -251,7 +252,7 @@ func TestWEATB08_H3_BoundedWorkVsMissingIdentityDistinctContracts(t *testing.T) 
 			},
 			wantOutcome:       api.ToolResultOutcomeError,
 			wantReceiptStatus: api.InvocationStatusError,
-			wantCode:          toolrejection.ToolOwnerFailedCode,
+			wantCode:          policycode.ToolOwnerFailed.String(),
 			wantClass:         api.FailureClassOwnerError,
 			wantRetryable:     false,
 			wantTypedReject:   false,
@@ -265,7 +266,7 @@ func TestWEATB08_H3_BoundedWorkVsMissingIdentityDistinctContracts(t *testing.T) 
 			},
 			wantOutcome:       api.ToolResultOutcomeError,
 			wantReceiptStatus: api.InvocationStatusError,
-			wantCode:          toolrejection.ToolOwnerFailedCode,
+			wantCode:          policycode.ToolOwnerFailed.String(),
 			wantClass:         api.FailureClassOwnerError,
 			wantRetryable:     false,
 			wantTypedReject:   false,
@@ -275,7 +276,7 @@ func TestWEATB08_H3_BoundedWorkVsMissingIdentityDistinctContracts(t *testing.T) 
 			symptomClass: "bounded_work_classified",
 			owner:        "docs/tools.md command-language-v1 + internal/tools/native/command",
 			returnErr: func(_ context.Context, _ *invocation.SQLRecorder, _ tools.ToolContext) error {
-				return toolrejection.RejectInvalidArguments("COMMAND_LIMIT_EXCEEDED", map[string]any{
+				return toolrejection.RejectInvalidArguments(policycode.CommandLimitExceeded, map[string]any{
 					"limit_id":      "screen_work_units",
 					"resource_unit": "work_units",
 					"maximum":       int64(1 << 30),

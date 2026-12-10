@@ -228,7 +228,7 @@ func TestCopyDoesNotAffectTheDecision(t *testing.T) {
 		if res.Decision == nil {
 			t.Fatalf("copy %q produced no decision", what)
 		}
-		got = append(got, string(res.Decision.Effect)+"/"+res.Decision.Code)
+		got = append(got, string(res.Decision.Effect)+"/"+res.Decision.Code.String())
 	}
 	if got[0] != got[1] {
 		t.Fatalf("copy changed the decision: %q vs %q", got[0], got[1])

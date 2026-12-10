@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -64,7 +65,7 @@ func TestPolicyAdvisoryReachesActualModelRequest(t *testing.T) {
 			engine := prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})
 			mgr.SetPromptEngine(engine)
 			guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(engine))
-			rule := &oar.Rule{SpecVersion: "1.0", ID: "DELIVERY_PROBE", Kind: oar.KindPolicy, Anchor: anchor, Effect: oarcore.EffectNudge, OnError: "fail_closed", Enforcement: "enforce", Copy: oar.Copy{What: "Carry this boundary observation forward"}}
+			rule := &oar.Rule{SpecVersion: "1.0", ID: "DELIVERY_PROBE", Code: policycodetest.Declare(t, "DELIVERY_PROBE"), Kind: oar.KindPolicy, Anchor: anchor, Effect: oarcore.EffectNudge, OnError: "fail_closed", Enforcement: "enforce", Copy: oar.Copy{What: "Carry this boundary observation forward"}}
 			pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, oar.NewCounterStore())
 			pipeline.EnableAnchor(anchor)
 			pipeline.EnableAnchor(oar.AnchorCoordinatorCloseoutCheck)

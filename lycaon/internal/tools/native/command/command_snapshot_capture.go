@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
@@ -18,7 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/visual"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -46,11 +47,11 @@ func runCommandSnapshotCapture(
 	toolName string,
 ) (RunOutcome, error) {
 	if toolName != "command" {
-		return RunOutcome{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "snapshot_capture_is_command_only"})
+		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "snapshot_capture_is_command_only"})
 	}
 	for _, key := range []string{"terminal_capture", "pipeline", "stdin", "stdin_from", "stdout_to", "stderr_to", "background"} {
 		if value, exists := args[key]; exists && value != nil && value != false && value != "" {
-			return RunOutcome{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "snapshot_capture_incompatible", "field": key})
+			return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "snapshot_capture_incompatible", "field": key})
 		}
 	}
 
@@ -117,7 +118,7 @@ func runCommandSnapshotCapture(
 
 	f, err := fseffect.OpenRead(fseffect.Location{Root: filepath.Dir(outPath), Rel: filepath.Base(outPath)})
 	if err != nil {
-		return RunOutcome{}, toolrejection.RejectInvalidArguments("SNAPSHOT_FILE_NOT_PRODUCED", map[string]any{
+		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.SnapshotFileNotProduced, map[string]any{
 			"path":    outPath,
 			"env_var": envVar,
 			"reason":  "snapshot_file_missing_on_zero_exit",
@@ -127,7 +128,7 @@ func runCommandSnapshotCapture(
 
 	rawBytes, err := io.ReadAll(io.LimitReader(f, visual.MaxRasterBytes().Int64()))
 	if err != nil || len(rawBytes) == 0 {
-		return RunOutcome{}, toolrejection.RejectInvalidArguments("SNAPSHOT_FILE_NOT_PRODUCED", map[string]any{
+		return RunOutcome{}, toolrejection.RejectInvalidArguments(policycode.SnapshotFileNotProduced, map[string]any{
 			"path":    outPath,
 			"env_var": envVar,
 			"reason":  "snapshot_file_missing_on_zero_exit",
@@ -146,7 +147,7 @@ func runCommandSnapshotCapture(
 	norm, err := providerwire.NormalizeImageBytes(rawBytes, mime, visual.MaxRasterBytes())
 	if err != nil {
 		return RunOutcome{}, &toolrejection.ToolReject{
-			Code: "IMAGE_CORRUPTED",
+			Code: policycode.ImageCorrupted,
 			Data: map[string]any{
 				"path":             outPath,
 				"format":           format,

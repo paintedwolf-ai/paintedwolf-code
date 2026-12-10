@@ -12,7 +12,8 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/egress"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -85,7 +86,7 @@ func executeWatchTool(ctx context.Context, deps ToolDeps, args map[string]any, t
 	isWorker := strings.TrimSpace(tctx.Identity.WorkerJobID) != "" || (profileID != "" && profileID != toolcontract.CoordinatorProfileID)
 	if isWorker && delivery == DeliveryWake {
 		return "", &toolrejection.ToolReject{
-			Code: "WATCH_WAKE_NOT_ALLOWED",
+			Code: policycode.WatchWakeNotAllowed,
 			Data: map[string]any{"reason": "worker watches cannot request ambient wake"},
 		}
 	}
@@ -115,7 +116,7 @@ func executeWatchTool(ctx context.Context, deps ToolDeps, args map[string]any, t
 				return "", err
 			} else if dismissedHandle != "" {
 				return "", &toolrejection.ToolReject{
-					Code: "WATCH_DRAFT_DISMISSED",
+					Code: policycode.WatchDraftDismissed,
 					Data: map[string]any{"handle": dismissedHandle},
 				}
 			}
@@ -178,7 +179,7 @@ func executeWatchControlTool(ctx context.Context, deps ToolDeps, args map[string
 	}
 	owner := ownerFromToolContext(tctx)
 	if deps.Store == nil || !deps.Store.Configured() {
-		return "", &toolrejection.ToolReject{Code: "WATCH_HANDLE_UNKNOWN", Data: map[string]any{"handle": handle}}
+		return "", &toolrejection.ToolReject{Code: policycode.WatchHandleUnknown, Data: map[string]any{"handle": handle}}
 	}
 	switch op {
 	case "inspect":
@@ -205,7 +206,7 @@ func executeWatchControlTool(ctx context.Context, deps ToolDeps, args map[string
 		isWorker := owner.Kind == OwnerJob || (profileID != "" && profileID != toolcontract.CoordinatorProfileID)
 		if isWorker && mode == DeliveryWake {
 			return "", &toolrejection.ToolReject{
-				Code: "WATCH_WAKE_NOT_ALLOWED",
+				Code: policycode.WatchWakeNotAllowed,
 				Data: map[string]any{"reason": "worker watches cannot request ambient wake"},
 			}
 		}
@@ -245,15 +246,15 @@ func parseExpiresAtArg(raw any, now time.Time) (time.Time, error) {
 	s, ok := raw.(string)
 	s = strings.TrimSpace(s)
 	if !ok || s == "" {
-		return time.Time{}, &ValidationError{Code: "WATCH_EXPIRY_INVALID", Field: "expires_at", Message: "expires_at must be an RFC 3339 timestamp"}
+		return time.Time{}, &ValidationError{Code: policycode.WatchExpiryInvalid, Field: "expires_at", Message: "expires_at must be an RFC 3339 timestamp"}
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
-		return time.Time{}, &ValidationError{Code: "WATCH_EXPIRY_INVALID", Field: "expires_at", Message: "expires_at must be a valid RFC 3339 timestamp"}
+		return time.Time{}, &ValidationError{Code: policycode.WatchExpiryInvalid, Field: "expires_at", Message: "expires_at must be a valid RFC 3339 timestamp"}
 	}
 	ahead := parsed.Sub(now)
 	if ahead < MinLifetime || ahead > MaxLifetime {
-		return time.Time{}, &ValidationError{Code: "WATCH_EXPIRY_INVALID", Field: "expires_at", Message: "expires_at must be between 1 minute and 30 days ahead"}
+		return time.Time{}, &ValidationError{Code: policycode.WatchExpiryInvalid, Field: "expires_at", Message: "expires_at must be between 1 minute and 30 days ahead"}
 	}
 	return parsed.UTC(), nil
 }
@@ -338,7 +339,7 @@ func validateLoopbackAuthority(conditions []awaitstore.Condition, tctx tools.Too
 		switch cond.Kind {
 		case "port_ready":
 			if !tctx.Local.LoopbackConnectGranted || !loopbackPortAllowed(tctx.Local.LoopbackConnectPorts, cond.Port) {
-				return &toolrejection.ToolReject{Code: isolation.CodeTryLoopbackConnect, Data: map[string]any{"port": cond.Port}}
+				return &toolrejection.ToolReject{Code: policycode.SandboxTryLoopbackConnect, Data: map[string]any{"port": cond.Port}}
 			}
 		case "http_ready":
 			target, _ := url.Parse(cond.URL)
@@ -353,7 +354,7 @@ func validateLoopbackAuthority(conditions []awaitstore.Condition, tctx tools.Too
 				port, _ = strconv.Atoi(target.Port())
 			}
 			if !tctx.Local.LoopbackConnectGranted || !loopbackPortAllowed(tctx.Local.LoopbackConnectPorts, uint16(port)) {
-				return &toolrejection.ToolReject{Code: isolation.CodeTryLoopbackConnect, Data: map[string]any{"port": port}}
+				return &toolrejection.ToolReject{Code: policycode.SandboxTryLoopbackConnect, Data: map[string]any{"port": port}}
 			}
 		}
 	}
@@ -390,7 +391,7 @@ func screenWatchURLs(ctx context.Context, matcher *secretmatch.Matcher, tctx too
 		}
 		if matches := matcher.ScreenContext(ctx, cond.URL); len(matches) > 0 {
 			m := matches[0]
-			return &toolrejection.ToolReject{Code: "WAIT_PROBE_SECRET_UNSUPPORTED", Data: map[string]any{
+			return &toolrejection.ToolReject{Code: policycode.WaitProbeSecretUnsupported, Data: map[string]any{
 				"surface": "wait_probe", "rule_id": m.RuleID, "shape": m.GenericShape,
 			}}
 		}
@@ -407,7 +408,7 @@ func notAllowedReject(kind, profileID string, allowed map[string]bool) error {
 	}
 	sort.Strings(kinds)
 	return &toolrejection.ToolReject{
-		Code: "WAIT_CONDITION_NOT_ALLOWED",
+		Code: policycode.WaitConditionNotAllowed,
 		Data: map[string]any{"condition": kind, "profile": profileID, "wait_allowed_conditions": kinds},
 	}
 }
@@ -427,21 +428,21 @@ func mapToolReject(err error) error {
 			handles = []string{}
 		}
 		return &toolrejection.ToolReject{
-			Code: "WATCH_CAPACITY_REACHED",
+			Code: policycode.WatchCapacityReached,
 			Data: map[string]any{"watch_reclaimable_handles": handles},
 		}
 	}
 	var unknown *UnknownHandleError
 	if errors.As(err, &unknown) {
 		return &toolrejection.ToolReject{
-			Code: "WATCH_HANDLE_UNKNOWN",
+			Code: policycode.WatchHandleUnknown,
 			Data: map[string]any{"handle": unknown.Handle},
 		}
 	}
 	var termErr *TerminalError
 	if errors.As(err, &termErr) {
 		return &toolrejection.ToolReject{
-			Code: "WATCH_TERMINAL",
+			Code: policycode.WatchTerminal,
 			Data: map[string]any{"handle": termErr.Handle},
 		}
 	}

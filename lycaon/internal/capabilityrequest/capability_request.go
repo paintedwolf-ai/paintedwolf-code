@@ -10,7 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostresources"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -82,102 +82,34 @@ func ParseCapabilityRequest(args map[string]any) (*CapabilityRequest, *toolrejec
 	}
 	obj, ok := raw.(map[string]any)
 	if !ok {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
+		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{
 			"reason": "capability_request must be an object",
 		})
 	}
 	if len(obj) == 0 {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
+		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{
 			"reason": "capability_request must not be empty",
 		})
 	}
 	for key := range obj {
 		if !toolcontract.IsCapabilityRequestField(key) {
-			return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
+			return nil, toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{
 				"reason": "unsupported capability_request field",
 				"field":  key,
 			})
 		}
 	}
 	out := &CapabilityRequest{}
-	for name, target := range map[string]*bool{"process_control": &out.ProcessControl, "host_execution": &out.HostExecution} {
-		if raw, present := obj[name]; present {
-			switch value := raw.(type) {
-			case bool:
-				*target = value
-			case map[string]any:
-				*target = len(value) == 0
-			}
-			if !*target {
-				return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{"capability": name, "reason": name + " must be true or an empty object"})
+	parser := &fieldParser{out: out}
+	for _, field := range toolcontract.CapabilityRequestFieldTable[*toolrejection.ToolReject]() {
+		if raw, present := obj[field.Field]; present {
+			if reject := field.Parse(parser, raw); reject != nil {
+				return nil, reject
 			}
 		}
-	}
-	if raw, present := obj["credential_store"]; present {
-		value, ok := raw.(bool)
-		if !ok || !value {
-			return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{"capability": "credential_store", "reason": "credential_store must be true"})
-		}
-		out.CredentialStore = true
 	}
 	if out.HostExecution && BoolArg(args, "socks_proxy") {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{"reason": "host_execution does not use the mediated proxy"})
-	}
-
-	if resourcesRaw, ok := obj["host_resources"]; ok {
-		ids, reject := parseHostResourceIDs(resourcesRaw)
-		if reject != nil {
-			return nil, reject
-		}
-		out.HostResources = ids
-	}
-	if pathsRaw, ok := obj["socket_paths"]; ok {
-		paths, reject := parseSocketPaths(pathsRaw)
-		if reject != nil {
-			return nil, reject
-		}
-		out.SocketPaths = paths
-	}
-	if directRaw, ok := obj["direct_ip"]; ok {
-		direct, reject := parseDirectIP(directRaw)
-		if reject != nil {
-			return nil, reject
-		}
-		out.DirectIP = direct
-	}
-	if listenRaw, ok := obj["local_listen"]; ok {
-		listen, reject := parseLocalListen(listenRaw)
-		if reject != nil {
-			return nil, reject
-		}
-		out.LocalListen = listen
-	}
-	if connectRaw, ok := obj["loopback_connect"]; ok {
-		connect, reject := parseLoopbackConnect(connectRaw)
-		if reject != nil {
-			return nil, reject
-		}
-		out.LoopbackConnect = connect
-	}
-	if rootRaw, ok := obj["write_root"]; ok {
-		roots, directories, reject := parsePathSet(rootRaw, "write_root", MaxWriteRoots, "write_root must name between one and 32 absolute paths")
-		if reject != nil {
-			return nil, reject
-		}
-		out.WriteRoots = roots
-		out.DirectoryWriteRoots = directories
-	}
-	if pathRaw, ok := obj["read_path"]; ok {
-		paths, _, reject := parsePathSet(pathRaw, "read_path", MaxReadPaths, "read_path must name between one and 32 exact protected paths")
-		if reject != nil {
-			return nil, reject
-		}
-		out.ReadPaths = paths
-	}
-	if !out.ProcessControl && !out.CredentialStore && !out.HostExecution && len(out.HostResources) == 0 && len(out.SocketPaths) == 0 && out.DirectIP == nil && out.LocalListen == nil && out.LoopbackConnect == nil && len(out.WriteRoots) == 0 && len(out.ReadPaths) == 0 {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
-			"reason": "capability_request requires at least one declared capability",
-		})
+		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{"reason": "host_execution does not use the mediated proxy"})
 	}
 	if out.HostExecution {
 		// Host execution replaces every sandbox capability; the others are checked
@@ -185,6 +117,105 @@ func ParseCapabilityRequest(args map[string]any) (*CapabilityRequest, *toolrejec
 		return &CapabilityRequest{HostExecution: true}, nil
 	}
 	return out, nil
+}
+
+// fieldParser records each parsed capability_request field on out.
+type fieldParser struct {
+	out *CapabilityRequest
+}
+
+func (p *fieldParser) HostResources(raw any) *toolrejection.ToolReject {
+	ids, reject := parseHostResourceIDs(raw)
+	if reject != nil {
+		return reject
+	}
+	p.out.HostResources = ids
+	return nil
+}
+
+func (p *fieldParser) SocketPaths(raw any) *toolrejection.ToolReject {
+	paths, reject := parseSocketPaths(raw)
+	if reject != nil {
+		return reject
+	}
+	p.out.SocketPaths = paths
+	return nil
+}
+
+func (p *fieldParser) ProcessControl(raw any) *toolrejection.ToolReject {
+	return parseTrueOrEmpty(raw, "process_control", &p.out.ProcessControl)
+}
+
+func (p *fieldParser) HostExecution(raw any) *toolrejection.ToolReject {
+	return parseTrueOrEmpty(raw, "host_execution", &p.out.HostExecution)
+}
+
+func (p *fieldParser) CredentialStore(raw any) *toolrejection.ToolReject {
+	if value, ok := raw.(bool); !ok || !value {
+		return toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{"capability": "credential_store", "reason": "credential_store must be true"})
+	}
+	p.out.CredentialStore = true
+	return nil
+}
+
+func (p *fieldParser) DirectIP(raw any) *toolrejection.ToolReject {
+	direct, reject := parseDirectIP(raw)
+	if reject != nil {
+		return reject
+	}
+	p.out.DirectIP = direct
+	return nil
+}
+
+func (p *fieldParser) LocalListen(raw any) *toolrejection.ToolReject {
+	listen, reject := parseLocalListen(raw)
+	if reject != nil {
+		return reject
+	}
+	p.out.LocalListen = listen
+	return nil
+}
+
+func (p *fieldParser) LoopbackConnect(raw any) *toolrejection.ToolReject {
+	connect, reject := parseLoopbackConnect(raw)
+	if reject != nil {
+		return reject
+	}
+	p.out.LoopbackConnect = connect
+	return nil
+}
+
+func (p *fieldParser) WriteRoot(raw any) *toolrejection.ToolReject {
+	roots, directories, reject := parsePathSet(raw, "write_root", MaxWriteRoots, "write_root must name between one and 32 absolute paths")
+	if reject != nil {
+		return reject
+	}
+	p.out.WriteRoots = roots
+	p.out.DirectoryWriteRoots = directories
+	return nil
+}
+
+func (p *fieldParser) ReadPath(raw any) *toolrejection.ToolReject {
+	paths, _, reject := parsePathSet(raw, "read_path", MaxReadPaths, "read_path must name between one and 32 exact protected paths")
+	if reject != nil {
+		return reject
+	}
+	p.out.ReadPaths = paths
+	return nil
+}
+
+// parseTrueOrEmpty accepts true or an empty object.
+func parseTrueOrEmpty(raw any, name string, target *bool) *toolrejection.ToolReject {
+	switch value := raw.(type) {
+	case bool:
+		*target = value
+	case map[string]any:
+		*target = len(value) == 0
+	}
+	if !*target {
+		return toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{"capability": name, "reason": name + " must be true or an empty object"})
+	}
+	return nil
 }
 
 // CanonicalArguments reduces a host_execution request to itself, so every
@@ -213,7 +244,7 @@ func parsePathSet(raw any, capability string, limit int, limitError string) ([]s
 		values = []any{raw}
 	}
 	if len(values) == 0 || len(values) > limit {
-		return nil, nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
+		return nil, nil, toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{
 			"reason": limitError, "capability": capability,
 		})
 	}
@@ -241,7 +272,7 @@ func parseCapabilityPath(raw any, capability string) (string, *toolrejection.Too
 	path, ok := raw.(string)
 	path = filepath.Clean(strings.TrimSpace(path))
 	if !ok || !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || !utf8.ValidString(path) || len(path) > 1024 {
-		return "", toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
+		return "", toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{
 			"reason": capability + " must be one absolute path of at most 1024 bytes", "capability": capability,
 		})
 	}
@@ -250,7 +281,7 @@ func parseCapabilityPath(raw any, capability string) (string, *toolrejection.Too
 
 // parseLoopbackConnect accepts {} (any local port) or {ports: [8000, …]}.
 func parseLoopbackConnect(raw any) (*LoopbackConnectRequest, *toolrejection.ToolReject) {
-	ports, reject := parsePortCapability(raw, "loopback_connect", MaxLoopbackConnectPorts, isolation.CodeLoopbackConnectRequestInvalid)
+	ports, reject := parsePortCapability(raw, "loopback_connect", MaxLoopbackConnectPorts, policycode.SandboxLoopbackConnectRequestInvalid)
 	if reject != nil {
 		return nil, reject
 	}
@@ -259,14 +290,14 @@ func parseLoopbackConnect(raw any) (*LoopbackConnectRequest, *toolrejection.Tool
 
 // parseLocalListen accepts {} (any local port) or {ports: [8000, …]}.
 func parseLocalListen(raw any) (*LocalListenRequest, *toolrejection.ToolReject) {
-	ports, reject := parsePortCapability(raw, "local_listen", MaxLocalListenPorts, isolation.CodeLocalListenRequestInvalid)
+	ports, reject := parsePortCapability(raw, "local_listen", MaxLocalListenPorts, policycode.SandboxLocalListenRequestInvalid)
 	if reject != nil {
 		return nil, reject
 	}
 	return &LocalListenRequest{Ports: ports}, nil
 }
 
-func parsePortCapability(raw any, name string, limit int, code string) ([]uint16, *toolrejection.ToolReject) {
+func parsePortCapability(raw any, name string, limit int, code policycode.Code) ([]uint16, *toolrejection.ToolReject) {
 	obj, ok := raw.(map[string]any)
 	if !ok {
 		return nil, toolrejection.RejectInvalidArguments(code, map[string]any{
@@ -335,13 +366,13 @@ func capabilityPort(raw any) (int, bool) {
 func parseHostResourceIDs(raw any) ([]string, *toolrejection.ToolReject) {
 	values, err := StringList(raw)
 	if err != nil || len(values) == 0 || len(values) > hostresources.RequirementsMax {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
+		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{
 			"reason": "host_resources must contain 1 to 16 ids",
 		})
 	}
 	ids, parseErr := hostresources.ParseRequirements(strings.Join(values, ","))
 	if parseErr != nil {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeCapabilityRequestInvalid, map[string]any{
+		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{
 			"reason": parseErr.Error(),
 		})
 	}
@@ -351,17 +382,17 @@ func parseHostResourceIDs(raw any) ([]string, *toolrejection.ToolReject) {
 func parseSocketPaths(pathsRaw any) ([]string, *toolrejection.ToolReject) {
 	paths, err := StringList(pathsRaw)
 	if err != nil {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeSocketPathInvalid, map[string]any{
+		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathInvalid, map[string]any{
 			"reason": "socket_paths must be an array of strings",
 		})
 	}
 	if len(paths) == 0 {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeSocketPathInvalid, map[string]any{
+		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathInvalid, map[string]any{
 			"reason": "socket_paths must contain 1 to 8 paths",
 		})
 	}
 	if len(paths) > confine.MaxSocketGrants {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeSocketPathLimit, map[string]any{
+		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathLimit, map[string]any{
 			"limit": confine.MaxSocketGrants,
 			"count": len(paths),
 		})
@@ -371,7 +402,7 @@ func parseSocketPaths(pathsRaw any) ([]string, *toolrejection.ToolReject) {
 	for _, p := range paths {
 		p = strings.TrimSpace(p)
 		if p == "" || strings.ContainsRune(p, 0) || !utf8.ValidString(p) {
-			return nil, toolrejection.RejectInvalidArguments(isolation.CodeSocketPathInvalid, map[string]any{
+			return nil, toolrejection.RejectInvalidArguments(policycode.SandboxSocketPathInvalid, map[string]any{
 				"reason": "socket path must be non-empty valid UTF-8 without NUL",
 				"path":   p,
 			})
@@ -383,11 +414,6 @@ func parseSocketPaths(pathsRaw any) ([]string, *toolrejection.ToolReject) {
 		out = append(out, p)
 	}
 	sort.Strings(out)
-	if len(out) == 0 {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeSocketPathInvalid, map[string]any{
-			"reason": "socket_paths must contain 1 to 8 paths",
-		})
-	}
 	return out, nil
 }
 
@@ -395,7 +421,7 @@ func parseDirectIP(raw any) (*DirectIPRequest, *toolrejection.ToolReject) {
 	switch v := raw.(type) {
 	case bool:
 		if !v {
-			return nil, toolrejection.RejectInvalidArguments(isolation.CodeDirectIPRequestInvalid, map[string]any{
+			return nil, toolrejection.RejectInvalidArguments(policycode.SandboxDirectIpRequestInvalid, map[string]any{
 				"reason": "direct_ip: false is not a request — omit the field",
 			})
 		}
@@ -411,7 +437,7 @@ func parseDirectIP(raw any) (*DirectIPRequest, *toolrejection.ToolReject) {
 	case map[string]any:
 		return parseDirectIPObject(v)
 	default:
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeDirectIPRequestInvalid, map[string]any{
+		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxDirectIpRequestInvalid, map[string]any{
 			"reason": "direct_ip must be true, a destination list, or an object",
 		})
 	}
@@ -420,7 +446,7 @@ func parseDirectIP(raw any) (*DirectIPRequest, *toolrejection.ToolReject) {
 func parseDirectIPObject(obj map[string]any) (*DirectIPRequest, *toolrejection.ToolReject) {
 	for key := range obj {
 		if key != "declared_destinations" {
-			return nil, toolrejection.RejectInvalidArguments(isolation.CodeDirectIPRequestInvalid, map[string]any{
+			return nil, toolrejection.RejectInvalidArguments(policycode.SandboxDirectIpRequestInvalid, map[string]any{
 				"reason": "unsupported direct_ip field",
 				"field":  key,
 			})
@@ -433,12 +459,12 @@ func parseDirectIPObject(obj map[string]any) (*DirectIPRequest, *toolrejection.T
 	}
 	dests, err := StringList(destRaw)
 	if err != nil {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeDirectIPRequestInvalid, map[string]any{
+		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxDirectIpRequestInvalid, map[string]any{
 			"reason": "declared_destinations must be an array of strings",
 		})
 	}
 	if len(dests) > MaxDirectIPDeclaredDestinations {
-		return nil, toolrejection.RejectInvalidArguments(isolation.CodeDirectIPRequestInvalid, map[string]any{
+		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxDirectIpRequestInvalid, map[string]any{
 			"reason": "declared_destinations exceeds max",
 			"limit":  MaxDirectIPDeclaredDestinations,
 			"count":  len(dests),
@@ -452,7 +478,7 @@ func parseDirectIPObject(obj map[string]any) (*DirectIPRequest, *toolrejection.T
 			continue
 		}
 		if !utf8.ValidString(d) || hasNULOrControl(d) {
-			return nil, toolrejection.RejectInvalidArguments(isolation.CodeDirectIPRequestInvalid, map[string]any{
+			return nil, toolrejection.RejectInvalidArguments(policycode.SandboxDirectIpRequestInvalid, map[string]any{
 				"reason": "declared destination must be valid UTF-8 without NUL or control characters",
 			})
 		}
@@ -460,7 +486,7 @@ func parseDirectIPObject(obj map[string]any) (*DirectIPRequest, *toolrejection.T
 			continue
 		}
 		if len(d) > MaxDirectIPDeclaredBytes {
-			return nil, toolrejection.RejectInvalidArguments(isolation.CodeDirectIPRequestInvalid, map[string]any{
+			return nil, toolrejection.RejectInvalidArguments(policycode.SandboxDirectIpRequestInvalid, map[string]any{
 				"reason": "declared destination exceeds max byte length",
 				"limit":  MaxDirectIPDeclaredBytes,
 			})
@@ -521,7 +547,7 @@ func ParseSocksProxyArg(args map[string]any) (bool, *toolrejection.ToolReject) {
 	}
 	b, ok := raw.(bool)
 	if !ok {
-		return false, toolrejection.RejectInvalidArguments(isolation.CodeSocksProxyInvalid, map[string]any{
+		return false, toolrejection.RejectInvalidArguments(policycode.SandboxSocksProxyInvalid, map[string]any{
 			"reason": "socks_proxy must be a boolean",
 		})
 	}
@@ -538,7 +564,7 @@ func ResolveCapabilitySockets(req *CapabilityRequest) ([]confine.SocketGrant, *t
 	for _, path := range req.SocketPaths {
 		g, err := confine.ResolveSocketRequest(path)
 		if err != nil {
-			return nil, SocketResolveReject(err)
+			return nil, SocketPathReject(path, err)
 		}
 		if _, ok := byResolved[g.ResolvedPath]; ok {
 			continue
@@ -555,26 +581,31 @@ func ResolveCapabilitySockets(req *CapabilityRequest) ([]confine.SocketGrant, *t
 	return out, nil
 }
 
-func SocketResolveReject(err error) *toolrejection.ToolReject {
+// SocketPathReject refuses the socket requested at path. A resolution error
+// classifies the refusal; any other failure refuses that path.
+func SocketPathReject(path string, err error) *toolrejection.ToolReject {
 	var se *confine.SocketResolveError
-	if errors.As(err, &se) && se != nil {
-		code := isolation.CodeSocketPathRefused
-		switch se.Code {
-		case confine.SocketResolveInvalid:
-			code = isolation.CodeSocketPathInvalid
-		case confine.SocketResolveNotFound:
-			code = isolation.CodeSocketPathNotFound
-		case confine.SocketResolveNotSocket:
-			code = isolation.CodeSocketPathNotSocket
-		case confine.SocketResolveLimit:
-			code = isolation.CodeSocketPathLimit
-		case confine.SocketResolveChanged:
-			code = isolation.CodeSocketPathChanged
-		default:
-		}
-		return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})
+	if !errors.As(err, &se) || se == nil {
+		se = &confine.SocketResolveError{Code: confine.SocketResolveRefused, Path: path, Err: err}
 	}
-	return &toolrejection.ToolReject{Code: isolation.CodeSocketPathRefused, Data: map[string]any{
-		"reason": err.Error(),
-	}}
+	return SocketResolveReject(se)
+}
+
+// SocketResolveReject maps a socket resolution failure to its refusal.
+func SocketResolveReject(se *confine.SocketResolveError) *toolrejection.ToolReject {
+	code := policycode.SandboxSocketPathRefused
+	switch se.Code {
+	case confine.SocketResolveInvalid:
+		code = policycode.SandboxSocketPathInvalid
+	case confine.SocketResolveNotFound:
+		code = policycode.SandboxSocketPathNotFound
+	case confine.SocketResolveNotSocket:
+		code = policycode.SandboxSocketPathNotSocket
+	case confine.SocketResolveLimit:
+		code = policycode.SandboxSocketPathLimit
+	case confine.SocketResolveChanged:
+		code = policycode.SandboxSocketPathChanged
+	default:
+	}
+	return toolrejection.RejectInvalidArguments(code, map[string]any{"path": se.Path, "reason": se.Error()})
 }

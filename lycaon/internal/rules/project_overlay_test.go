@@ -9,11 +9,29 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// sessionCatalog resolves a code among the policy rows each session's catalog
+// declares, as the session catalog service does.
+type sessionCatalog map[string][]hintregistry.Entry
+
+func (c sessionCatalog) PolicyCode(_ context.Context, sessionID, id string) (policycode.Code, bool) {
+	return registered.In(c[sessionID], id)
+}
+
+const projectDeclaredCode = "PROJECT_DENY_WRITE"
+
+func projectDeclaringCatalog() (sessionCatalog, policycode.Code) {
+	row := hintregistry.Entry{Code: projectDeclaredCode, Properties: hintregistry.Properties{UIVisibility: api.ToolResultUiVisibilityBenign}}
+	return sessionCatalog{"declares": {row}}, registered.Row(row)
+}
 
 func TestProjectRulesOverlayMerge(t *testing.T) {
 	engine := newBundledPostureEngine(t)
@@ -22,7 +40,8 @@ func TestProjectRulesOverlayMerge(t *testing.T) {
 	if err := rules.RegisterRuleConditions(reg); err != nil {
 		testutil.FailErr(t, "register rule conditions", err)
 	}
-	overlay := rules.NewProjectRulesOverlay(reg)
+	catalog, declared := projectDeclaringCatalog()
+	overlay := rules.NewProjectRulesOverlay(reg, catalog)
 	dir := t.TempDir()
 	rulesDir := rules.ProjectRulesDir(dir)
 	if err := os.MkdirAll(rulesDir, 0o755); err != nil {
@@ -31,7 +50,7 @@ func TestProjectRulesOverlayMerge(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rulesDir, "custom.yaml"), []byte(`
 rules:
   - when: tool_is_write
-    code: PROJECT_DENY_WRITE
+    code: `+projectDeclaredCode+`
     message: project blocks write
 `), 0o644); err != nil {
 		testutil.FailErr(t, "write custom rule", err)
@@ -43,16 +62,17 @@ rules:
 	engine.ProjectSettingsApply = func(context.Context, string) bool { return true }
 
 	ctx := context.Background()
-	allow, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureBuild, ToolName: "write", ProjectDir: dir, ProjectID: "p1"}})
-	testutil.FailErr(t, "engine.Evaluate failed", err)
-	if allow.Allowed {
-		t.Fatal("expected project overlay deny on write")
-	}
-	if allow.Code != "PROJECT_DENY_WRITE" {
-		t.Fatalf("code = %q", allow.Code)
+	// A session whose catalog declares the code keeps it; one whose catalog
+	// does not raises the generic rule denial.
+	for session, want := range map[string]policycode.Code{"declares": declared, "undeclared": policycode.ApprovalRuleDenied} {
+		deny, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionID: session, SessionPosture: api.SessionPostureBuild, ToolName: "write", ProjectDir: dir, ProjectID: "p1"}})
+		testutil.FailErr(t, "engine.Evaluate failed", err)
+		if deny.Allowed || deny.Code != want || deny.Message != "project blocks write" {
+			t.Fatalf("session %s: outcome = %+v, want code %v", session, deny, want)
+		}
 	}
 
-	stillAllow, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureBuild, ToolName: "plan_from_blueprint", ProjectDir: dir, ProjectID: "p1"}})
+	stillAllow, err := engine.Evaluate(ctx, rules.EvalContext{EvalContext: conditions.EvalContext{SessionID: "declares", SessionPosture: api.SessionPostureBuild, ToolName: "plan_from_blueprint", ProjectDir: dir, ProjectID: "p1"}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if !stillAllow.Allowed {
 		t.Fatalf("expected bundled allow for delegation, got %q", stillAllow.Code)
@@ -66,7 +86,7 @@ func TestRulesActiveRootWinsOnTie(t *testing.T) {
 	if err := rules.RegisterRuleConditions(reg); err != nil {
 		testutil.FailErr(t, "register rule conditions", err)
 	}
-	overlay := rules.NewProjectRulesOverlay(reg)
+	overlay := rules.NewProjectRulesOverlay(reg, sessionCatalog{})
 	primary := t.TempDir()
 	active := t.TempDir()
 	writeProjectRule(t, primary, "primary blocks")
@@ -96,7 +116,7 @@ func TestProjectRulesInvalidYAMLFailsLoad(t *testing.T) {
 	if err := rules.RegisterRuleConditions(reg); err != nil {
 		testutil.FailErr(t, "register rule conditions", err)
 	}
-	overlay := rules.NewProjectRulesOverlay(reg)
+	overlay := rules.NewProjectRulesOverlay(reg, sessionCatalog{})
 	dir := t.TempDir()
 	rulesDir := rules.ProjectRulesDir(dir)
 	if err := os.MkdirAll(rulesDir, 0o755); err != nil {
@@ -114,7 +134,7 @@ func TestProjectRulesUnknownFieldFailsLoad(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	testutil.FailErr(t, "build condition registry", err)
 	testutil.FailErr(t, "register rule conditions", rules.RegisterRuleConditions(reg))
-	overlay := rules.NewProjectRulesOverlay(reg)
+	overlay := rules.NewProjectRulesOverlay(reg, sessionCatalog{})
 	dir := t.TempDir()
 	rulesDir := rules.ProjectRulesDir(dir)
 	testutil.FailErr(t, "create rules directory", os.MkdirAll(rulesDir, 0o755))
@@ -132,7 +152,7 @@ func TestProjectRulesEmptyEntryFailsLoad(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	testutil.FailErr(t, "build condition registry", err)
 	testutil.FailErr(t, "register rule conditions", rules.RegisterRuleConditions(reg))
-	overlay := rules.NewProjectRulesOverlay(reg)
+	overlay := rules.NewProjectRulesOverlay(reg, sessionCatalog{})
 	dir := t.TempDir()
 	rulesDir := rules.ProjectRulesDir(dir)
 	testutil.FailErr(t, "create rules directory", os.MkdirAll(rulesDir, 0o755))
@@ -148,7 +168,7 @@ func TestProjectRulesWarmRefusesOverlayFormatTooNew(t *testing.T) {
 	if err := rules.RegisterRuleConditions(reg); err != nil {
 		testutil.FailErr(t, "register rule conditions", err)
 	}
-	overlay := rules.NewProjectRulesOverlay(reg)
+	overlay := rules.NewProjectRulesOverlay(reg, sessionCatalog{})
 	dir := t.TempDir()
 	lycaonDir := filepath.Join(dir, settingsoverlay.DirName())
 	if err := os.MkdirAll(lycaonDir, 0o700); err != nil {
@@ -170,7 +190,7 @@ func TestProjectRulesWarmRefusesSecondaryOverlayFormat(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	testutil.FailErr(t, "build condition registry", err)
 	testutil.FailErr(t, "register rule conditions", rules.RegisterRuleConditions(reg))
-	overlay := rules.NewProjectRulesOverlay(reg)
+	overlay := rules.NewProjectRulesOverlay(reg, sessionCatalog{})
 	primary := t.TempDir()
 	secondary := t.TempDir()
 	overlayDir := filepath.Join(secondary, settingsoverlay.DirName())
@@ -189,7 +209,7 @@ func TestProjectRulesGetRefusesOverlayFormatThatBecameTooNew(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{})
 	testutil.FailErr(t, "build conditions registry", err)
 	testutil.FailErr(t, "register rule conditions", rules.RegisterRuleConditions(reg))
-	overlay := rules.NewProjectRulesOverlay(reg)
+	overlay := rules.NewProjectRulesOverlay(reg, sessionCatalog{})
 	dir := t.TempDir()
 	writeProjectRule(t, dir, "first")
 	testutil.FailErr(t, "warm", overlay.WarmOverlays([]string{dir}))
@@ -210,7 +230,7 @@ func TestProjectRulesOverlayReloadsContentWithUnchangedMetadata(t *testing.T) {
 	if err := rules.RegisterRuleConditions(reg); err != nil {
 		testutil.FailErr(t, "register rule conditions", err)
 	}
-	overlay := rules.NewProjectRulesOverlay(reg)
+	overlay := rules.NewProjectRulesOverlay(reg, sessionCatalog{})
 	dir := t.TempDir()
 
 	writeProjectRule(t, dir, "first")

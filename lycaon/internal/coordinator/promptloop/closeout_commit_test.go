@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonshape"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -32,8 +33,8 @@ func (closeoutLedgerReader) WatchMatches(context.Context, string, time.Time) ([]
 
 func TestCloseoutCitationsRequiredHostAssemblesImmediately(t *testing.T) {
 	for _, tc := range []struct{ surface, code string }{
-		{"implement_investigate", guidance.InvestCitationsRequiredCode},
-		{"implement_synthesis", guidance.SynthCitationsRequiredCode},
+		{"implement_investigate", policycode.InvestCitationsRequired.String()},
+		{"implement_synthesis", policycode.SynthCitationsRequired.String()},
 	} {
 		t.Run(tc.surface, func(t *testing.T) {
 			var committed api.Message
@@ -144,9 +145,9 @@ func TestCloseoutCitationsRequiredHostAssemblesImmediately(t *testing.T) {
 func TestCloseoutCitationRetryKeepsPinnedSynthesis(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	const pinned = "Honest report: tea install failed."
-	retained := activeRetained(pinned, 1, false, guidance.InvestHandleNotObservedCode)
+	retained := activeRetained(pinned, 1, false, policycode.InvestHandleNotObserved.String())
 	var noted guidance.CloseoutDraft
-	var decisionCode string
+	var decisionCode policycode.Code
 	hints := loadCoordinatorTestHintConfig(t)
 	st := &promptLoopTurnState{coordinatorFrame: testReportFrame(), draftSlotID: "slot-1", draftSlotAppended: true, turnBatchState: turnBatchState{turnTools: []string{"read"}}, turnCloseoutState: turnCloseoutState{closeoutRetry: closeoutRetryState{attempt: 1}}}
 	loop := NewPromptLoopForTest(PromptLoopDeps{
@@ -165,8 +166,8 @@ func TestCloseoutCitationRetryKeepsPinnedSynthesis(t *testing.T) {
 				if gc.Rejection.RejectObservation != "citation_repair_invalid" {
 					t.Fatalf("observation = %q", gc.Rejection.RejectObservation)
 				}
-				decisionCode = guidance.CitationRepairInvalidCode
-				return &oar.Decision{Code: decisionCode, Data: gc.RejectData[decisionCode]}, nil
+				decisionCode = policycode.CitationRepairInvalid
+				return &oar.Decision{Code: decisionCode, Data: gc.RejectData[decisionCode.String()]}, nil
 			}, CloseoutTrackingDeps: CloseoutTrackingDeps{NoteCloseoutGroundingReject: func(_ context.Context, _, _, _ string, draft guidance.CloseoutDraft, _ []jsonshape.Issue) (int, string) {
 				noted = draft
 				return 2, ""
@@ -190,7 +191,7 @@ func TestCloseoutCitationRetryKeepsPinnedSynthesis(t *testing.T) {
 		guidance.ReadCloseoutReport(rewrite, retained, false, citationmd.Options{}),
 	)
 	testutil.FailErr(t, "handleAcceptedCloseoutReport", err)
-	if out.committed || !out.retry || decisionCode == "" {
+	if out.committed || !out.retry || decisionCode.IsZero() {
 		t.Fatalf("outcome = %+v", out)
 	}
 	if noted.Synthesis != pinned || out.drafted.Synthesis != pinned {
@@ -205,8 +206,8 @@ func TestCloseoutMalformedRepairDirectiveRefusesWithoutImmediateStuck(t *testing
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	const pinned = "The timeout moved [read#9:42] to the caller."
 	const malformed = "[cite: c1 => read#1:1 extra words]"
-	retained := activeRetained(pinned, 1, false, guidance.InvestHandleNotObservedCode)
-	priorKey := guidance.GroundingOffenderKey(guidance.InvestHandleNotObservedCode, guidance.OffenderHintData([]string{"read#9:42"}))
+	retained := activeRetained(pinned, 1, false, policycode.InvestHandleNotObserved.String())
+	priorKey := guidance.GroundingOffenderKey(policycode.InvestHandleNotObserved.String(), guidance.OffenderHintData([]string{"read#9:42"}))
 	hints := loadCoordinatorTestHintConfig(t)
 	var observations []string
 	st := &promptLoopTurnState{
@@ -234,7 +235,7 @@ func TestCloseoutMalformedRepairDirectiveRefusesWithoutImmediateStuck(t *testing
 				if gc.Rejection.RejectObservation != "citation_repair_invalid" {
 					t.Fatalf("observation = %q, want citation_repair_invalid", gc.Rejection.RejectObservation)
 				}
-				return &oar.Decision{Code: guidance.CitationRepairInvalidCode, Data: gc.RejectData[guidance.CitationRepairInvalidCode]}, nil
+				return &oar.Decision{Code: policycode.CitationRepairInvalid, Data: gc.RejectData[policycode.CitationRepairInvalid.String()]}, nil
 			},
 			CloseoutTrackingDeps: CloseoutTrackingDeps{NoteCloseoutGroundingReject: func(_ context.Context, _, _, _ string, draft guidance.CloseoutDraft, _ []jsonshape.Issue) (int, string) {
 				if draft.Synthesis != pinned {
@@ -297,7 +298,7 @@ func TestCloseoutCitationRepairPreservesReportOnCommit(t *testing.T) {
 			name = "references removed"
 		}
 		t.Run(name, func(t *testing.T) {
-			retained := activeRetained("The merge failed [missing#1].\n\n```json\n"+`{"headline":"Conflicts remain","summary":"Repair is needed.","limits":["No commit created."]}`+"\n```", 1, true, guidance.InvestHandleNotObservedCode)
+			retained := activeRetained("The merge failed [missing#1].\n\n```json\n"+`{"headline":"Conflicts remain","summary":"Repair is needed.","limits":["No commit created."]}`+"\n```", 1, true, policycode.InvestHandleNotObserved.String())
 			ledger := evidence.AssembleLedger([]evidence.Record{{Handle: "command#1", Kind: "command", Shape: evidence.ShapeCommand, Body: []string{"merge conflict"}}})
 			var committed api.Message
 			var assembled bool

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -75,7 +76,7 @@ func placeJarSlots(ctx context.Context, deps Deps, tc tools.ToolContext, spec re
 			return ref
 		})
 		if missing != "" {
-			return "", &toolrejection.ToolReject{Code: CookieNotHeldCode, Data: map[string]any{"missing": []string{missing}}}
+			return "", &toolrejection.ToolReject{Code: policycode.HttpRequestCookieNotHeld, Data: map[string]any{"missing": []string{missing}}}
 		}
 		return out, nil
 	}
@@ -110,7 +111,7 @@ func placeJarSlots(ctx context.Context, deps Deps, tc tools.ToolContext, spec re
 				for name, expected := range values {
 					got, ok := cookies.Store.Lookup(hop.URL, name)
 					if !ok || got != expected {
-						return &toolrejection.ToolReject{Code: CookieNotHeldCode, Data: map[string]any{"jar": cookies.Name, "missing": []string{name}}}
+						return &toolrejection.ToolReject{Code: policycode.HttpRequestCookieNotHeld, Data: map[string]any{"jar": cookies.Name, "missing": []string{name}}}
 					}
 				}
 				return nil

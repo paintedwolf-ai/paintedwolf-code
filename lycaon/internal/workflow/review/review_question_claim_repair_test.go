@@ -7,10 +7,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
-	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 )
 
 func TestMissingClaimOutcomeReturnsExactClaimIDsWithoutInventingWork(t *testing.T) {
@@ -29,7 +29,7 @@ func TestMissingClaimOutcomeReturnsExactClaimIDsWithoutInventingWork(t *testing.
 	testutil.FailErr(t, "read question state", err)
 	_, err = mgr.Verdicts.Questions.Prepare(t.Context(), run, def, map[string]string{"verdict": "SELECTED", "claims": "[]", "coverage": `{"revision":"x","assessments":[]}`}, vars)
 	rejected := toolrejection.AsToolReject(err)
-	if rejected == nil || rejected.Code != workflowvalidation.ReviewLoopVerdictInvalidCode || rejected.Data["action"] != "edit_submission" {
+	if rejected == nil || rejected.Code != policycode.SubmitVerdictInvalid || rejected.Data["action"] != "edit_submission" {
 		t.Fatalf("wrong correction: %v", err)
 	}
 	missing, ok := rejected.Data["missing_claim_ids"].([]string)

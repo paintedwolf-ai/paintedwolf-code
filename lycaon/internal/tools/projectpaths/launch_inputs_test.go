@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	hostexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -62,7 +63,7 @@ func TestLaunchInputRefusesLinkOutsideAttachedRoot(t *testing.T) {
 		t.Fatal("launch input opened an executable outside the attached root")
 	}
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" {
+	if reject == nil || reject.Code != policycode.SurveyPathEscape {
 		t.Fatalf("launch input error = %v, want SURVEY_PATH_ESCAPE", err)
 	}
 }

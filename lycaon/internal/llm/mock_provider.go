@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -198,7 +199,7 @@ func mockVerifyForSourceEvidenceHold(messages []api.Message, available []tools.T
 			strings.TrimSpace(msg.ToolResult.Tool) == "verify" {
 			return nil
 		}
-		if strings.Contains(msg.Content, "SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT") {
+		if strings.Contains(msg.Content, policycode.SourceEvidenceUnmetBeforeCloseout.String()) {
 			return &modelcall.Completion{ToolCalls: []api.ToolCall{{
 				ID: "mock-source-evidence-verify", Name: "verify",
 				Args: map[string]any{"command": "true"},

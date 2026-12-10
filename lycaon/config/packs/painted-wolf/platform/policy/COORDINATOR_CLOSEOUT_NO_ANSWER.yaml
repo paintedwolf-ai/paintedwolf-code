@@ -11,6 +11,7 @@ when: '!paintedwolf.batch_closed && paintedwolf.workers_idle && paintedwolf.last
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-families: [host_block]
 message: Final report has no answer
 what: Final report has no answer
 cause: 'Once its citations and directives are set aside, the closeout says nothing.{% if paintedwolf.closeout_only_repair_directives %} No answer is retained for these directives to repair: a tool with effects retired it.{% endif %}'

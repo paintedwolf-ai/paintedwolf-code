@@ -8,6 +8,7 @@ when: paintedwolf.reject_observation == "report_inventory_unaccounted"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_synthesis
+x-paintedwolf-families: [fatal_report_defect, report_document]
 message: The run report leaves scanner groups unaccounted
 what: '{{ paintedwolf.rejection_reason }}: {{ paintedwolf.offenders_sample }}{% if paintedwolf.offenders_omitted %} +{{ paintedwolf.offenders_omitted }} more{% endif %}.'
 cause: The run's bound scans exist to inform its review, so the report accounts for every scanner group they reported.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -64,6 +65,10 @@ func TestPackProgressCatalogUsesRowDMLOnly(t *testing.T) {
 			rel = path
 		}
 		rel = filepath.ToSlash(rel)
+		if "packs/painted-wolf/"+rel == string(config.RetiredPolicyCodes) {
+			// The retired code list names every retired code, progress codes included.
+			return nil
+		}
 		if rel == "platform/host/anchors/oar-profile.yaml" {
 			// oar-profile.yaml declares expected_revision for COMMAND_REVISION_CONFLICT.
 			for _, token := range bannedPackProgressTokens {

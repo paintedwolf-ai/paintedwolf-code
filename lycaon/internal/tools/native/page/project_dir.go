@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -18,11 +19,11 @@ func resolveCaptureProjectDir(ctx context.Context, tctx tools.ToolContext, model
 		return "", nil
 	}
 	if len(tctx.Source.Roots) == 0 {
-		return "", &toolrejection.ToolReject{Code: "CAPTURE_PROJECT_DIR_MISSING", Data: map[string]any{"path": modelPath}}
+		return "", &toolrejection.ToolReject{Code: policycode.CaptureProjectDirMissing, Data: map[string]any{"path": modelPath}}
 	}
 	resolved, err := projectpaths.ResolveRead(ctx, nil, tctx, modelPath)
 	if err != nil {
-		return "", &toolrejection.ToolReject{Code: "CAPTURE_NAVIGATION_DENIED", Data: map[string]any{
+		return "", &toolrejection.ToolReject{Code: policycode.CaptureNavigationDenied, Data: map[string]any{
 			"reason":                 "project_dir_escape",
 			"capture_project_escape": true,
 			"path":                   modelPath,
@@ -40,12 +41,12 @@ func resolveCaptureDownloadDir(ctx context.Context, tctx tools.ToolContext, mode
 	}
 	resolved, err := projectpaths.ResolveWrite(ctx, nil, tctx, modelPath)
 	if err != nil {
-		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: "CAPTURE_DOWNLOAD_DIR_DENIED", Data: map[string]any{
+		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: policycode.CaptureDownloadDirDenied, Data: map[string]any{
 			"reason": "not_writable", "path": modelPath,
 		}}
 	}
 	if info, statErr := os.Stat(resolved.Abs); statErr != nil || !info.IsDir() {
-		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: "CAPTURE_DOWNLOAD_DIR_DENIED", Data: map[string]any{
+		return projectpaths.Resolved{}, &toolrejection.ToolReject{Code: policycode.CaptureDownloadDirDenied, Data: map[string]any{
 			"reason": "not_a_directory", "path": modelPath,
 		}}
 	}

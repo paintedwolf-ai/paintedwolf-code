@@ -7,6 +7,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -127,8 +128,8 @@ func TestArmedLeaseWakeTimeoutRecoveryAndErrorFormatting(t *testing.T) {
 		want string
 	}{
 		{&watch.CapacityError{LiveCount: 8, SlotCount: 8}, "live=8"},
-		{&watch.ValidationError{Code: "WATCH_CONDITION_INVALID", Field: "handles", Message: "empty"}, "WATCH_CONDITION_INVALID (handles): empty"},
-		{&watch.ValidationError{Code: "WATCH_EXPIRY_INVALID", Message: "too soon"}, "WATCH_EXPIRY_INVALID: too soon"},
+		{&watch.ValidationError{Code: policycode.WatchConditionInvalid, Field: "handles", Message: "empty"}, "WATCH_CONDITION_INVALID (handles): empty"},
+		{&watch.ValidationError{Code: policycode.WatchExpiryInvalid, Message: "too soon"}, "WATCH_EXPIRY_INVALID: too soon"},
 		{&watch.UnknownHandleError{Handle: "watch-99"}, "watch-99"},
 		{&watch.TerminalError{Handle: "watch-1", Outcome: watch.OutcomeCanceled}, "watch-1 is terminal"},
 	} {

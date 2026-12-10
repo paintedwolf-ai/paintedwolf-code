@@ -8,6 +8,7 @@ when: paintedwolf.progress_closure_armed && paintedwolf.progress_gated_tool
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-prerequisite-tool: update_progress
 message: Acknowledge settled worker results before more progress-gated work
 what: 'Settled worker rounds await acknowledgement before **`{{ tool }}`**{% if paintedwolf.settled_work %}: {{ paintedwolf.settled_work }}{% endif %}.'
 cause: Newly settled worker rounds have not been acknowledged in current progress state.

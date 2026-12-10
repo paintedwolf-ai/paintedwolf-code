@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/coordinator/assembly"
-	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
+
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -316,7 +317,7 @@ func TestReviewSurfacePromptLoopSystemCuesREV02(t *testing.T) {
 
 	// 1. completion_cue.go: both completioncue OAR hint codes must render non-empty
 	// and stay claim-sound under build & spec coordinator authorities.
-	for _, code := range []string{completioncue.CodeOutcomeCoverage, completioncue.CodeFinalItemCoverage} {
+	for _, code := range []string{policycode.PlanOutcomeCoverage.String(), policycode.PlanFinalItemCoverage.String()} {
 		content, found := ruleSet.RenderHint(code)
 		if !found {
 			t.Fatalf("RuleSet.RenderHint(%q) not found in stock catalog", code)
@@ -508,7 +509,7 @@ func TestReviewSurfaceProgramFeedbackRenderREV03(t *testing.T) {
 	executor.Rejections.SetBlockPlane(bp)
 
 	cause := &toolrejection.ToolReject{
-		Code: "COMMAND_LIMIT_EXCEEDED",
+		Code: policycode.CommandLimitExceeded,
 		Data: map[string]any{
 			"limit_id":         "evaluation_memory_bytes",
 			"resource_unit":    "bytes",
@@ -528,7 +529,7 @@ func TestReviewSurfaceProgramFeedbackRenderREV03(t *testing.T) {
 	if !ok || refusal == nil {
 		t.Fatalf("RenderProgramRefusal returned non-refusal feedback: %v", delivery.Feedback)
 	}
-	if refusal.Code() != cause.Code || !errors.Is(delivery.Feedback, cause) {
+	if refusal.Code().String() != cause.Code.String() || !errors.Is(delivery.Feedback, cause) {
 		t.Fatalf("RenderProgramRefusal lost cause/code: code=%q err=%v", refusal.Code(), delivery.Feedback)
 	}
 	if delivery.Details["native_operation"] != nil {

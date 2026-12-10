@@ -20,8 +20,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const WorkerSummaryTooLongCode = "WORKER_SUMMARY_TOO_LONG"
-
 type WorkerSummaryFinalizeOpts struct {
 	hostTurns HostTurnRunner
 	// WorkerJobID scopes every transcript read.
@@ -245,7 +243,7 @@ func missingReportOutcome(ctx context.Context, childSessionID, agentType string,
 	}
 	return WorkerSummaryOutcome{
 		Status:         string(api.WorkerSummaryStatusFailed),
-		HintCode:       evaluated.HintCode,
+		HintCode:       evaluated.HintCode.String(),
 		PolicyFeedback: evaluated.PolicyFeedback(),
 		Grounding:      &evaluated.Grounding,
 		Provenance:     provenance,

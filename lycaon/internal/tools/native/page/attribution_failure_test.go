@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/browser/preview"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -43,7 +44,7 @@ func TestMissingPageRetainsInvocationAttributionWithoutPublishingEffects(t *test
 			}
 			out, err := handler(t.Context(), args, tc)
 			var reject *toolrejection.ToolReject
-			if out != "" || !errors.As(err, &reject) || reject.Code != "PAGE_NOT_FOUND" || reject.Data["id"] != "missing" {
+			if out != "" || !errors.As(err, &reject) || reject.Code != policycode.PageNotFound || reject.Data["id"] != "missing" {
 				t.Fatalf("missing page result=%q error=%v", out, err)
 			}
 			if live.claim != [4]string{"caller", "missing", "message", "call"} || live.claims != 1 {
@@ -65,7 +66,7 @@ func TestRouteFixtureEscapeRefusesBeforePreviewClaim(t *testing.T) {
 		}},
 	}, tc)
 	var reject *toolrejection.ToolReject
-	if out != "" || !errors.As(err, &reject) || reject.Code != "CAPTURE_ROUTE_INVALID" || reject.Data["reason"] != "body_path_outside_workspace" || reject.Data["body_path"] != "../outside.json" {
+	if out != "" || !errors.As(err, &reject) || reject.Code != policycode.CaptureRouteInvalid || reject.Data["reason"] != "body_path_outside_workspace" || reject.Data["body_path"] != "../outside.json" {
 		t.Fatalf("escaped route result=%q error=%v", out, err)
 	}
 	if live.claims != 0 || live.effects != 0 {
@@ -106,7 +107,7 @@ func TestSVGArtifactViewportRefusalKeepsStructuredBoundsAndNoVisual(t *testing.T
 			}
 			if item.code != "" {
 				var reject *toolrejection.ToolReject
-				if !errors.As(err, &reject) || reject.Code != item.code {
+				if !errors.As(err, &reject) || reject.Code.String() != item.code {
 					t.Fatalf("SVG refusal lost structured code: %v", err)
 				}
 				if item.code == "RENDER_MARKUP_OVERSIZED" && (reject.Data["width"] != browser.MaxViewportDim+1 || reject.Data["height"] != 320 || reject.Data["render_viewport_exceeded"] != true) {
@@ -152,7 +153,7 @@ func TestVideoArtifactCannotBeProjectedThroughImageTool(t *testing.T) {
 		Identity: tools.InvocationIdentity{SessionID: "session"}, Effects: tools.InvocationEffects{Out: effects},
 	})
 	var reject *toolrejection.ToolReject
-	if out != "" || !errors.As(err, &reject) || reject.Code != "IMAGE_FORMAT_UNSUPPORTED" || reject.Data["handle"] != artifact.ID || reject.Data["extension"] != "video/mp4" || effects.Visual != nil {
+	if out != "" || !errors.As(err, &reject) || reject.Code != policycode.ImageFormatUnsupported || reject.Data["handle"] != artifact.ID || reject.Data["extension"] != "video/mp4" || effects.Visual != nil {
 		t.Fatalf("video artifact was not refused as an image: out=%q error=%v visual=%+v", out, err, effects.Visual)
 	}
 }
@@ -160,7 +161,7 @@ func TestVideoArtifactCannotBeProjectedThroughImageTool(t *testing.T) {
 func TestCaptureProcessHandleRequiresURL(t *testing.T) {
 	err := requireCaptureProcess(nil, "session", "", "process")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "CAPTURE_TARGET_INVALID" || reject.Data["reason"] != "process_handle_without_url" {
+	if !errors.As(err, &reject) || reject.Code != policycode.CaptureTargetInvalid || reject.Data["reason"] != "process_handle_without_url" {
 		t.Fatalf("unbound process capture refusal=%v", err)
 	}
 }

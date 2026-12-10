@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -14,16 +15,18 @@ import (
 func TestGroundingRejectionsNameRecallOnlyWhenOffered(t *testing.T) {
 	bp := stockBlockPlane(t)
 	for _, tc := range []struct {
-		code, tool, fallback string
-		data                 map[string]any
+		code     policycode.Code
+		tool     string
+		fallback string
+		data     map[string]any
 	}{
-		{"SUBMIT_VERDICT_CITATION_UNGROUNDED", "submit_verdict", "Cite only handles shown", map[string]any{"review_ungrounded_sample": []string{"read#9"}}},
-		{"SUBMIT_VERDICT_CITATIONS_REQUIRED", "submit_verdict", "Cite only handles shown", nil},
-		{"FINDING_UNGROUNDED", "record_finding", "acquire missing evidence through an available tool", map[string]any{"offenders_sample": "grep#9"}},
+		{policycode.SubmitVerdictCitationUngrounded, "submit_verdict", "Cite only handles shown", map[string]any{"review_ungrounded_sample": []string{"read#9"}}},
+		{policycode.SubmitVerdictCitationsRequired, "submit_verdict", "Cite only handles shown", nil},
+		{policycode.FindingUngrounded, "record_finding", "acquire missing evidence through an available tool", map[string]any{"offenders_sample": "grep#9"}},
 	} {
 		for _, offered := range [][]string{{"read", "recall"}, {"read"}, nil} {
 			callable := len(offered) == 2
-			t.Run(tc.code+"/"+strings.Join(offered, ","), func(t *testing.T) {
+			t.Run(tc.code.String()+"/"+strings.Join(offered, ","), func(t *testing.T) {
 				ctx := t.Context()
 				if offered != nil {
 					ctx = toolreach.WithRequest(ctx, toolreach.Offered(offered))

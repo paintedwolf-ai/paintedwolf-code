@@ -3,11 +3,11 @@ package jq
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
@@ -26,7 +26,7 @@ func mustEdit(t *testing.T, path, text, query string) string {
 func wantReject(t *testing.T, err error, code string) *toolrejection.ToolReject {
 	t.Helper()
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != code {
+	if !errors.As(err, &reject) || reject.Code.String() != code {
 		t.Fatalf("err = %v, want %s", err, code)
 	}
 	return reject

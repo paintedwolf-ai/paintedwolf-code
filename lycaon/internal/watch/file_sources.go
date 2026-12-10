@@ -18,6 +18,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 const (
@@ -117,7 +118,7 @@ func initFileAndGitBaselines(ctx context.Context, s *Store, req *RegisterRequest
 			}
 			oid, exists, err := git.ResolveFullRef(grant.Path, cond.Ref)
 			if err != nil {
-				return nil, nil, false, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: fmt.Sprintf("conditions.%d.root", altIdx), Message: err.Error()}
+				return nil, nil, false, &ValidationError{Code: policycode.WatchConditionInvalid, Field: fmt.Sprintf("conditions.%d.root", altIdx), Message: err.Error()}
 			}
 			req.Cursors[gitRefCursorKey(altIdx)] = formatGitRefState(oid, exists)
 		case "file_change":
@@ -137,7 +138,7 @@ func initFileAndGitBaselines(ctx context.Context, s *Store, req *RegisterRequest
 			}
 			snap, exceeded, gapReason, err := scanBoundedManifest(grant.Path, cond.Path, cond.Glob)
 			if err != nil {
-				return nil, nil, false, &ValidationError{Code: "WATCH_CONDITION_INVALID", Field: fmt.Sprintf("conditions.%d.path", altIdx), Message: err.Error()}
+				return nil, nil, false, &ValidationError{Code: policycode.WatchConditionInvalid, Field: fmt.Sprintf("conditions.%d.path", altIdx), Message: err.Error()}
 			}
 			if exceeded {
 				gap := &MatchInput{

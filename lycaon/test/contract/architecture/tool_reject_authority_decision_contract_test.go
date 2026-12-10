@@ -10,8 +10,9 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -44,25 +45,25 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	readRej := tools.ValidateCapabilityPathAuthority(map[string]any{
 		"capability_request": map[string]any{"read_path": []any{controlPlaneFile}},
 	}, "/tmp/fixture-scratch", "/tmp/fixture-output")
-	if readRej == nil || readRej.Code != isolation.CodeControlPlaneDenied {
-		t.Fatalf("ValidateCapabilityPathAuthority read_path = %+v, want %s", readRej, isolation.CodeControlPlaneDenied)
+	if readRej == nil || readRej.Code != policycode.SandboxControlPlaneDenied {
+		t.Fatalf("ValidateCapabilityPathAuthority read_path = %+v, want %s", readRej, policycode.SandboxControlPlaneDenied)
 	}
 	out = append(out, rejectinventory.Witness{
 		Tool: "command", Recipient: "coordinator", State: "control_plane_read_path",
 		Decision: rejectinventory.DecisionIdentity(confine.ControlPlanePathDenied),
-		Code:     readRej.Code,
+		Code:     readRej.Code.String(),
 	})
 
 	writeRej := tools.ValidateCapabilityPathAuthority(map[string]any{
 		"capability_request": map[string]any{"write_root": []any{controlPlaneFile}},
 	}, "/tmp/fixture-scratch", "/tmp/fixture-output")
-	if writeRej == nil || writeRej.Code != isolation.CodeControlPlaneDenied {
-		t.Fatalf("ValidateCapabilityPathAuthority write_root = %+v, want %s", writeRej, isolation.CodeControlPlaneDenied)
+	if writeRej == nil || writeRej.Code != policycode.SandboxControlPlaneDenied {
+		t.Fatalf("ValidateCapabilityPathAuthority write_root = %+v, want %s", writeRej, policycode.SandboxControlPlaneDenied)
 	}
 	out = append(out, rejectinventory.Witness{
 		Tool: "command", Recipient: "coordinator", State: "control_plane_write_root",
 		Decision: rejectinventory.DecisionIdentity(confine.ControlPlaneWriteRootDenied),
-		Code:     writeRej.Code,
+		Code:     writeRej.Code.String(),
 	})
 
 	// 2. Command-program effect, form, and operation admission (ProgramSurface).
@@ -113,12 +114,12 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	recordReject := func(state, wantCode, decision string, err error) {
 		t.Helper()
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej == nil || rej.Code != wantCode {
+		if !errors.As(err, &rej) || rej == nil || rej.Code.String() != wantCode {
 			t.Fatalf("%s: expected *toolrejection.ToolReject(%s), got %v", state, wantCode, err)
 		}
 		out = append(out, rejectinventory.Witness{
 			Tool: "command", Recipient: "worker:explore_readonly", State: state,
-			Decision: decision, Code: rej.Code,
+			Decision: decision, Code: rej.Code.String(),
 		})
 	}
 

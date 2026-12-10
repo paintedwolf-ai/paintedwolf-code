@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -78,7 +79,7 @@ func TestEditIdenticalReplacementSuppliesConflictFactsWithoutEffects(t *testing.
 	h := newHarness(t, map[string]string{"file.txt": "unchanged\n"})
 	result := h.run("", "edit", "--path", "file.txt", "--old-string", "unchanged", "--new-string", "unchanged")
 	reject := toolrejection.AsToolReject(result.err)
-	if reject == nil || reject.Code != "EDIT_ARGS_CONFLICT" {
+	if reject == nil || reject.Code != policycode.EditArgsConflict {
 		t.Fatalf("edit conflict %+v %v", result.result, result.err)
 	}
 	detail, ok := reject.Data["detail"].(string)

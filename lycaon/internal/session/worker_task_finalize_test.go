@@ -119,7 +119,7 @@ func TestEnsureWorkerCardProjectionAppendsMissingToolRowForOwningCall(t *testing
 	}
 }
 
-func TestCoordinatorDelegateDispatchOneCardThroughPatch(t *testing.T) {
+func TestCoordinatorTaskDispatchOneCardThroughPatch(t *testing.T) {
 	ctx := context.Background()
 	store := storetest.New(t, testdbseed.DefaultProjectID)
 	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
@@ -131,17 +131,17 @@ func TestCoordinatorDelegateDispatchOneCardThroughPatch(t *testing.T) {
 		Role:   api.MessageRoleAssistant,
 		Origin: api.MessageOriginModel,
 		ToolCalls: []api.ToolCall{{
-			ID:   "tc-delegate",
-			Name: "delegate_dispatch",
+			ID:   "tc-task",
+			Name: "task",
 			Args: map[string]any{"leg_id": "leg-1"},
 		}},
 	}); err != nil {
 		testutil.FailErr(t, "AppendMessages assistant", err)
 	}
 	enqueueJSON := `{"delegation_id":"dep-1","leg_id":"leg-1","worker_id":"` + jobID + `","status":"enqueued"}`
-	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{}, nil)
-	guidance.ApplyTaskDispatchMetadata("delegate_dispatch", tr, &api.WorkerDispatch{WorkerID: jobID, DelegationID: "dep-1", LegID: "leg-1"})
-	tr.ToolCallID = "tc-delegate"
+	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{})
+	guidance.ApplyTaskDispatchMetadata("task", tr, &api.WorkerDispatch{WorkerID: jobID, DelegationID: "dep-1", LegID: "leg-1"})
+	tr.ToolCallID = "tc-task"
 	tr.AssistantMessageID = "a1"
 	if err := store.Transcript.AppendMessages(ctx, parent.ID, api.Message{
 		ID:         "t1",
@@ -169,8 +169,8 @@ func TestCoordinatorDelegateDispatchOneCardThroughPatch(t *testing.T) {
 	for _, msg := range msgs {
 		if msg.Role == api.MessageRoleTool && msg.ToolResult != nil {
 			cards++
-			if msg.ToolResult.Tool != "delegate_dispatch" {
-				t.Fatalf("tool = %q want delegate_dispatch", msg.ToolResult.Tool)
+			if msg.ToolResult.Tool != "task" {
+				t.Fatalf("tool = %q want task", msg.ToolResult.Tool)
 			}
 			if msg.ToolResult.Dispatch == nil || msg.ToolResult.Dispatch.WorkerID != jobID {
 				t.Fatalf("dispatch = %+v", msg.ToolResult.Dispatch)
@@ -237,7 +237,7 @@ func TestProjectWorkerCardPreservesDispatchJobID(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	jobID := "550e8400-e29b-41d4-a716-446655440000"
 	enqueueJSON := `{"agent_type":"implementer","job_id":"` + jobID + `","status":"enqueued"}`
-	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{}, nil)
+	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{})
 	guidance.ApplyTaskDispatchMetadata("task", tr, &api.WorkerDispatch{WorkerID: jobID, AgentType: "implementer"})
 	toolMsg := api.Message{
 		ID:         "tool-1",
@@ -302,7 +302,7 @@ func TestProjectWorkerCardAfterDecisionResume(t *testing.T) {
 
 	jobID := "550e8400-e29b-41d4-a716-446655440001"
 	enqueueJSON := `{"agent_type":"implementer","job_id":"` + jobID + `","status":"enqueued"}`
-	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{}, nil)
+	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{})
 	guidance.ApplyTaskDispatchMetadata("task", tr, &api.WorkerDispatch{WorkerID: jobID, AgentType: "implementer"})
 	if err := store.Transcript.AppendMessages(ctx, parent.ID, api.Message{
 		ID:         "task-row",

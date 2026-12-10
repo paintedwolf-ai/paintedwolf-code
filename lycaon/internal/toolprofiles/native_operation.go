@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // evaluateNativeOperation retains live profile restrictions without requiring a
@@ -22,7 +23,7 @@ func (p *ProfilePolicyEngine) evaluateNativeOperation(ctx context.Context, profi
 	if err != nil {
 		return nil, err
 	}
-	code := "COMMAND_OPERATION_NOT_ALLOWED"
+	code := policycode.CommandOperationNotAllowed
 	if allowed {
 		effects, err := p.CommandEffects(ctx, profileID)
 		if err != nil {
@@ -31,7 +32,7 @@ func (p *ProfilePolicyEngine) evaluateNativeOperation(ctx context.Context, profi
 		if effects.Allows(bound.Effects()) {
 			return &platform.PolicyDecision{Allowed: true}, nil
 		}
-		code = "COMMAND_EFFECT_NOT_ALLOWED"
+		code = policycode.CommandEffectNotAllowed
 	}
 	return &platform.PolicyDecision{Blocked: true, RejectCode: code, RejectData: map[string]any{"tool": facts.Identity, "owner_ref": facts.Contract.Owner, "profile": profileID, "expected_form": "", "source_start_byte": invocation.Span.StartByte, "source_end_byte": invocation.Span.EndByte, "source_line": invocation.Span.Line, "source_column": invocation.Span.Column, "source_unit_id": invocation.SourceUnitID}}, nil
 }

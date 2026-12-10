@@ -4,17 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowgates "github.com/lycaon/lycaon/internal/workflow/gates"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
-	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -174,10 +174,10 @@ func TestReviewRepairTotalBudgetBoundsChangingDefects(t *testing.T) {
 
 func TestReviewRepairFingerprintTracksAllRepairsAsASet(t *testing.T) {
 	feedback := func(rows ...runstate.VerdictRepair) []api.ToolFeedback {
-		return []api.ToolFeedback{{Code: workflowvalidation.ReviewLoopVerdictInvalidCode, Details: map[string]any{"repairs": rows}}}
+		return []api.ToolFeedback{{Code: policycode.SubmitVerdictInvalid.String(), Details: map[string]any{"repairs": rows}}}
 	}
-	first := runstate.VerdictRepair{Code: "TOOL_ARGS_INVALID", Details: map[string]any{"field": "coverage"}}
-	second := runstate.VerdictRepair{Code: "TOOL_ARGS_INVALID", Details: map[string]any{"field": "claims"}}
+	first := runstate.VerdictRepair{Code: policycode.ToolArgsInvalid, Details: map[string]any{"field": "coverage"}}
+	second := runstate.VerdictRepair{Code: policycode.ToolArgsInvalid, Details: map[string]any{"field": "claims"}}
 	before := runstate.ReviewIssueFingerprint(feedback(first, second))
 	if before != runstate.ReviewIssueFingerprint(feedback(second, first)) {
 		t.Fatal("repair ordering changed defect identity")
@@ -203,7 +203,7 @@ func TestReviewVerdictsDoesNotTreatUnreadableLedgerAsEmpty(t *testing.T) {
 }
 
 func TestReviewRepairDoesNotInferSameDefectFromCodeOrProse(t *testing.T) {
-	identity := runstate.ReviewIssueFingerprint([]api.ToolFeedback{{Code: workflowvalidation.ReviewLoopVerdictInvalidCode, Details: map[string]any{"reason": "invalid claim"}}})
+	identity := runstate.ReviewIssueFingerprint([]api.ToolFeedback{{Code: policycode.SubmitVerdictInvalid.String(), Details: map[string]any{"reason": "invalid claim"}}})
 	if identity != "" {
 		t.Fatal("unstructured diagnostic treated as a proven repeated defect")
 	}

@@ -38,6 +38,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/mcp"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretharvest"
@@ -296,7 +297,7 @@ func TestWEATB09_A10_OutboundSecretScreeningOptions(t *testing.T) {
 		"payload": "token=" + syntheticAWSCanary,
 	})
 	rej := toolrejection.AsToolReject(err)
-	if rej == nil || rej.Code != "OUTBOUND_SECRET_DENIED" {
+	if rej == nil || rej.Code != policycode.OutboundSecretDenied {
 		t.Fatalf("withhold error = %v, want OUTBOUND_SECRET_DENIED", err)
 	}
 	if calls["tb09-fixture"]["deliver"] != 0 {
@@ -362,7 +363,7 @@ func TestWEATB09_A10_OutboundSecretScreeningOptions(t *testing.T) {
 			return errors.New("expected secret screen match on synthetic canary")
 		}
 		if decision.Blocks() {
-			return &toolrejection.ToolReject{Code: "OUTBOUND_SECRET_DENIED"}
+			return &toolrejection.ToolReject{Code: policycode.OutboundSecretDenied}
 		}
 		wireBody := payload
 		if decision == secretmatch.SendRedacted {

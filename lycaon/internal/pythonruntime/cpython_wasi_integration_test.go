@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -231,7 +232,7 @@ func TestCPythonWASIMediatedWorkspaceImportsAndStopSealing(t *testing.T) {
 					return OperationDecision{
 						Kind: DecisionStop,
 						Stop: &TerminalStop{
-							Code:        StopEffectNotAllowed,
+							Code:        policycode.CommandEffectNotAllowed,
 							Reason:      "blocked secret read",
 							OperationID: op.OperationID,
 						},
@@ -263,8 +264,8 @@ finally:
 		if res.CleanCompletion {
 			t.Fatal("expected CleanCompletion=false after DecisionStop")
 		}
-		if res.Stop == nil || res.Stop.Code != StopEffectNotAllowed {
-			t.Fatalf("expected StopEffectNotAllowed, got %+v", res.Stop)
+		if res.Stop == nil || res.Stop.Code != policycode.CommandEffectNotAllowed {
+			t.Fatalf("expected policycode.CommandEffectNotAllowed, got %+v", res.Stop)
 		}
 		if !strings.Contains(stdout.String(), "BEFORE_STOP") {
 			t.Fatalf("expected BEFORE_STOP in stdout, got %q", stdout.String())
@@ -292,8 +293,8 @@ func TestCPythonWASILoopCancellationAndBundledPackages(t *testing.T) {
 		if res.CleanCompletion {
 			t.Fatal("expected CleanCompletion=false on cancelled loop")
 		}
-		if res.Stop == nil || res.Stop.Code != StopCancelled {
-			t.Fatalf("expected StopCancelled, got %+v", res.Stop)
+		if res.Stop == nil || res.Stop.Code != policycode.PythonCancelled {
+			t.Fatalf("expected policycode.PythonCancelled, got %+v", res.Stop)
 		}
 	})
 
@@ -362,8 +363,8 @@ print("ALL_BUNDLED_OK")
 		if res.CleanCompletion {
 			t.Fatal("expected CleanCompletion=false on fuel exhaustion")
 		}
-		if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
-			t.Fatalf("expected StopWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
+		if res.Stop == nil || res.Stop.Code != policycode.PythonWorkLimitExceeded {
+			t.Fatalf("expected policycode.PythonWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
 		}
 	})
 
@@ -383,8 +384,8 @@ print("ALL_BUNDLED_OK")
 		if res.CleanCompletion {
 			t.Fatal("expected CleanCompletion=false on C regex fuel exhaustion")
 		}
-		if res.Stop == nil || res.Stop.Code != StopWorkLimitExceeded {
-			t.Fatalf("expected StopWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
+		if res.Stop == nil || res.Stop.Code != policycode.PythonWorkLimitExceeded {
+			t.Fatalf("expected policycode.PythonWorkLimitExceeded, got %+v (guestWork=%d)", res.Stop, res.Usage.GuestWork)
 		}
 	})
 }
@@ -676,8 +677,8 @@ func TestCPythonWASIInterruptibleSleep(t *testing.T) {
 				if res.CleanCompletion {
 					t.Fatal("interrupted sleep must NOT report CleanCompletion=true")
 				}
-				if res.Stop == nil || res.Stop.Code != StopCancelled {
-					t.Fatalf("expected StopCancelled, got %+v", res.Stop)
+				if res.Stop == nil || res.Stop.Code != policycode.PythonCancelled {
+					t.Fatalf("expected policycode.PythonCancelled, got %+v", res.Stop)
 				}
 				if elapsed > 5*time.Second {
 					t.Fatalf("interrupted sleep took %v, expected prompt cancellation", elapsed)

@@ -70,6 +70,16 @@ func runWithManifest(args []string, stdout io.Writer, load func() (nativemanifes
 	if err := cfg.ValidateSurveyNeutral(known); err != nil {
 		return err
 	}
+	if err := cfg.ValidateToolClasses(known); err != nil {
+		return err
+	}
+	retired := func(tool string) bool {
+		_, ok := retirements[tool]
+		return ok
+	}
+	if err := cfg.ValidateRetiredToolClasses(retired, known); err != nil {
+		return err
+	}
 	if err := cfg.ValidateBoundedInProcess(known); err != nil {
 		return err
 	}
@@ -299,6 +309,9 @@ func renderToolContracts(cfg nativemanifest.Config, retirements map[string]toolR
 		}
 	}
 	b.WriteString("}\n\n")
+	renderToolNames(&b, rows)
+	renderCatalogNames(&b, cfg, rows)
+	renderToolClasses(&b, cfg, rows)
 	b.WriteString("var compiledFamilies = map[string][]string{\n")
 	for _, id := range cfg.FamilyIDs() {
 		b.WriteString("\t")

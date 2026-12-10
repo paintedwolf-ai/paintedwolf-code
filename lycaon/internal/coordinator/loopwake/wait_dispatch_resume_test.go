@@ -3,8 +3,9 @@ package loopwake
 import (
 	"context"
 	"encoding/json"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -85,7 +86,7 @@ func TestWaitResumeRechecksLoopbackAuthority(t *testing.T) {
 			testutil.FailErr(t, "register wait", RegisterWaitTool(registry, loop.Subscriptions, WaitToolDeps{Store: store, RuntimeContext: t.Context(), WorkerKnown: func(context.Context, string, string) bool { return true }}))
 			_, err = registry.Run(t.Context(), "wait", map[string]any{"resume": true}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: id, ProjectID: testdbseed.DefaultProjectID, Agent: "coordinator", ToolCallID: "resume-call"}})
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != isolation.CodeTryLoopbackConnect {
+			if reject == nil || reject.Code != policycode.SandboxTryLoopbackConnect {
 				t.Fatalf("resume must review restored local access: %v", err)
 			}
 			if loop.Waits.IsSleeping(id) {

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/transcript"
@@ -25,7 +26,7 @@ func frozenFeedbackService(t *testing.T) *Service {
 }
 func TestCopy1QueuesFrozenExtensionAdvisories(t *testing.T) {
 	svc := frozenFeedbackService(t)
-	decision := &oar.Decision{Effect: oarcore.EffectNudge, Code: "example/EXTENSION", Copy: map[string]string{"what": "Frozen extension copy"}}
+	decision := &oar.Decision{Effect: oarcore.EffectNudge, Code: policycode.ToolArgsInvalid, Rule: "example/TOOL_ARGS_INVALID", Copy: map[string]string{"what": "Frozen extension copy"}}
 	testutil.FailErr(t, "queue frozen advisory", svc.queuePolicy(t.Context(), "session", oar.AnchorCoordinatorPostTurn, decision))
 	lease := svc.kicks.LeasePolicyFeedback("session")
 	if len(lease.Entries) != 1 {
@@ -34,7 +35,7 @@ func TestCopy1QueuesFrozenExtensionAdvisories(t *testing.T) {
 	message, err := svc.policyMessage(t.Context(), lease)
 	testutil.FailErr(t, "render queued feedback", err)
 	text := message.Content
-	if !strings.Contains(text, "Frozen extension copy") || !strings.Contains(text, "example/EXTENSION") {
+	if !strings.Contains(text, "Frozen extension copy") || !strings.Contains(text, policycode.ToolArgsInvalid.String()) {
 		t.Fatalf("[OAR-COPY-1] extension advisory lost its rendered copy or identity: %q", text)
 	}
 }

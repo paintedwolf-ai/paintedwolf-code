@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -27,11 +28,11 @@ func TestFP02RootNotAttachedPolicyBranchesOnAddressInCommand(t *testing.T) {
 		t.Helper()
 		gc := NewGuardContext()
 		gc.Invocation.Tool = tool
-		gc.ObservedRejectCode = "ROOT_NOT_ATTACHED"
+		gc.ObservedRejectCode = policycode.RootNotAttached
 		gc.ObservationData = occ
 		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
 		testutil.FailErr(t, "EvaluateBlock", err)
-		if res == nil || res.Decision == nil || res.Decision.Code != "ROOT_NOT_ATTACHED" {
+		if res == nil || res.Decision == nil || res.Decision.Code != policycode.RootNotAttached {
 			t.Fatalf("ROOT_NOT_ATTACHED did not fire; res = %+v", res)
 		}
 		return res.Decision

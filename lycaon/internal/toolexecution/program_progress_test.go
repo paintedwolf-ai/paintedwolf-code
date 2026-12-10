@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -25,7 +26,7 @@ func TestReachedMutationProgressUsesResolvedProjectTarget(t *testing.T) {
 	testutil.FailErr(t, "scratch write", CheckReachedMutationProgress(t.Context(), provider, definition, invocation, "", "/tmp/output"))
 	err := CheckReachedMutationProgress(t.Context(), provider, definition, invocation, "r1", "/project/config.json")
 	var refusal *toolrejection.ToolReject
-	if !errors.As(err, &refusal) || refusal.Code != "PROGRESS_MISSING" || refusal.Data["path"] != "/project/config.json" {
+	if !errors.As(err, &refusal) || refusal.Code != policycode.ProgressMissing || refusal.Data["path"] != "/project/config.json" {
 		t.Fatalf("project write refusal = %v", err)
 	}
 	provider.state.Missing = false
@@ -44,7 +45,7 @@ func TestOperationProgressUsesMetadataAndExistingExemptions(t *testing.T) {
 		err = CheckOperationProgress(definition, invocation, true, false, false)
 		var refusal *toolrejection.ToolReject
 		if policy != toolcontract.ProgressNotRequired {
-			if !errors.As(err, &refusal) || refusal.Code != "PROGRESS_MISSING" || refusal.OwnerRef != facts.Contract.Owner || refusal.Data["source_line"] != 1 {
+			if !errors.As(err, &refusal) || refusal.Code != policycode.ProgressMissing || refusal.OwnerRef != facts.Contract.Owner || refusal.Data["source_line"] != 1 {
 				t.Fatalf("lost actual progress refusal: %v", err)
 			}
 		} else if err != nil {
@@ -84,7 +85,7 @@ func TestReachedProgressGateRefreshesFinishObligationsBeforeMutation(t *testing.
 	provider.state.Reconciliation = &progress.Reconciliation{Unaccounted: []progress.UnaccountedResult{{Handle: "fixer#1"}}}
 	err := CheckReachedMutationProgress(t.Context(), provider, definition, invocation, "project-root", "/project/result.txt")
 	var refused *toolrejection.ToolReject
-	if !errors.As(err, &refused) || refused.Code != "PROGRESS_RECONCILIATION_REQUIRED" {
+	if !errors.As(err, &refused) || refused.Code != policycode.ProgressReconciliationRequired {
 		t.Fatalf("late finish bypassed write-door refresh: %v", err)
 	}
 	if refused.OwnerRef != "" || refused.Data["root_session_id"] != provider.state.RootSessionID {

@@ -8,11 +8,12 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
-	"github.com/lycaon/lycaon/internal/session/workercloseout"
+
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -93,8 +94,8 @@ func TestAppendWorkerSummaryOverBudgetRetainsPolicyFeedback(t *testing.T) {
 	if strings.Contains(msgs[1].WorkerSummary.Envelope, long) {
 		t.Fatalf("envelope still contains the uncapped survey")
 	}
-	if !strings.Contains(msgs[1].WorkerSummary.Envelope, workercloseout.WorkerSummaryTooLongCode) {
-		t.Fatalf("envelope = %q must retain %s from the evaluated budget", msgs[1].WorkerSummary.Envelope, workercloseout.WorkerSummaryTooLongCode)
+	if !strings.Contains(msgs[1].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong.String()) {
+		t.Fatalf("envelope = %q must retain %s from the evaluated budget", msgs[1].WorkerSummary.Envelope, policycode.WorkerSummaryTooLong)
 	}
 }
 

@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	api "github.com/lycaon/lycaon/pkg/api"
 )
@@ -54,7 +56,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		if len(mutation.AcknowledgeResults) > 0 {
 			if opts.Reconciler == nil {
 				return nil, &MutationRejection{
-					Code: "PROGRESS_RESULT_HANDLE_UNKNOWN",
+					Code: policycode.ProgressResultHandleUnknown,
 					Data: map[string]any{"unknown_handles": slices.Clone(mutation.AcknowledgeResults)},
 				}
 			}
@@ -68,7 +70,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 			}
 			if len(ack.UnknownHandles) > 0 {
 				return nil, &MutationRejection{
-					Code: "PROGRESS_RESULT_HANDLE_UNKNOWN",
+					Code: policycode.ProgressResultHandleUnknown,
 					Data: map[string]any{"unknown_handles": ack.UnknownHandles},
 				}
 			}
@@ -92,7 +94,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		if errors.As(err, &rejection) {
 			if opts.Reconciler != nil {
 				before.Reconciliation = opts.Reconciler.Reconciliation(key)
-				if rejection.Code == "PROGRESS_RESULT_HANDLE_UNKNOWN" {
+				if rejection.Code.String() == policycode.ProgressResultHandleUnknown.String() {
 					rejection.Data["unaccounted_results"] = opts.Reconciler.UnaccountedResults(key)
 				}
 			}
@@ -100,8 +102,7 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 			if rejection.Data == nil {
 				rejection.Data = map[string]any{}
 			}
-			switch rejection.Code {
-			case "PROGRESS_ITEM_NOT_FOUND", "PROGRESS_STALE_BASIS", "PROGRESS_RESULT_HANDLE_UNKNOWN":
+			if hintregistry.InFamily(rejection.Code.String(), hintregistry.FamilyProgressSnapshot) {
 				rejection.Data["snapshot"] = before
 			}
 		}

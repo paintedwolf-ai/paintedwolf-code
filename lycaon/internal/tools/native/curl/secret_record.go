@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -227,7 +228,7 @@ func (inv *invocation) reviewPassphrase(ctx context.Context) error {
 	}
 	if decision.Decision != secretmatch.SendUnchanged {
 		resolution.Withhold(ctx)
-		reject := &toolrejection.ToolReject{Code: toolrejection.OutboundSecretDeniedCode, Data: map[string]any{
+		reject := &toolrejection.ToolReject{Code: policycode.OutboundSecretDenied, Data: map[string]any{
 			"surface": "http_request", "rule_id": matches[0].RuleID, "host": label, "shape": passphraseShape,
 		}}
 		toolrejection.AttachUserGuidance(reject, decision.Guidance)
@@ -237,5 +238,5 @@ func (inv *invocation) reviewPassphrase(ctx context.Context) error {
 }
 
 func passphraseFault(stage string) error {
-	return &toolrejection.ToolReject{Code: toolrejection.OutboundSecretScreenFailedCode, Data: map[string]any{"surface": "http_request", "fault_stage": stage}}
+	return &toolrejection.ToolReject{Code: policycode.OutboundSecretScreenFailed, Data: map[string]any{"surface": "http_request", "fault_stage": stage}}
 }

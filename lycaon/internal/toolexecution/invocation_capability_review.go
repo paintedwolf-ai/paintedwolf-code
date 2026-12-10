@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"slices"
 	"strings"
 
@@ -463,7 +464,7 @@ func (e *Executor) collectToolPolicyReviews(
 			// follow the profile, so they are asked apart.
 			if reached && policyErr != nil && evalTC.Invocation.NativeOperation != nil {
 				var reject *toolrejection.ToolReject
-				if errors.As(policyErr, &reject) && reject.Code != hitl.CodeApprovalRuleDenied {
+				if errors.As(policyErr, &reject) && reject.Code != policycode.ApprovalRuleDenied {
 					return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
 				}
 			}
@@ -627,46 +628,46 @@ func (e *Executor) bindPreflightStageOperation(evalTool string, command toolcont
 	return &bound
 }
 
-func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string) {
+func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (policycode.Code, string) {
 	if plan == nil {
-		return isolation.CodeApprovalUnavailable, ""
+		return policycode.SandboxApprovalUnavailable, ""
 	}
 	for _, target := range plan.Subject.Targets {
 		switch target.Kind {
 		case "write_root", "credential_file", "key_material":
-			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
+			return policycode.SandboxWriteRootDenied, strings.TrimSpace(target.Label)
 		case "read_path":
-			return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
+			return policycode.SandboxReadPathDenied, strings.TrimSpace(target.Label)
 		case "path":
 			if access, _ := target.Details["access"].(string); access == string(pathgrant.AccessRead) {
-				return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
+				return policycode.SandboxReadPathDenied, strings.TrimSpace(target.Label)
 			}
-			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
+			return policycode.SandboxWriteRootDenied, strings.TrimSpace(target.Label)
 		case "socket":
-			return isolation.CodeSocketPathDenied, strings.TrimSpace(target.Label)
+			return policycode.SandboxSocketPathDenied, strings.TrimSpace(target.Label)
 		case "process_control", "credential_store", "host_execution":
-			return isolation.CodeExecutionCapabilityDenied, ""
+			return policycode.SandboxExecutionCapabilityDenied, ""
 		case "direct_ip":
-			return isolation.CodeDirectIPDenied, ""
+			return policycode.SandboxDirectIpDenied, ""
 		case "local_port":
 			return localPortDenialCode(target), ""
 		}
 	}
-	return isolation.CodeApprovalUnavailable, ""
+	return policycode.SandboxApprovalUnavailable, ""
 }
 
 // localPortDenialCode is the refusal the single-axis and combined local
 // network reviews give for the directions a local port target asks for.
-func localPortDenialCode(target hitl.ApprovalTarget) string {
+func localPortDenialCode(target hitl.ApprovalTarget) policycode.Code {
 	listen, _ := target.Details["listen"].(bool)
 	connect, _ := target.Details["connect"].(bool)
 	switch {
 	case listen && connect:
-		return isolation.CodeLocalNetworkDenied
+		return policycode.SandboxLocalNetworkDenied
 	case listen:
-		return isolation.CodeLocalListenDenied
+		return policycode.SandboxLocalListenDenied
 	default:
-		return isolation.CodeLoopbackConnectDenied
+		return policycode.SandboxLoopbackConnectDenied
 	}
 }
 

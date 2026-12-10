@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -85,7 +86,7 @@ type PolicyDecision struct {
 	Allowed bool
 	Blocked bool
 	// The executor renders structured refusals into the tool envelope.
-	RejectCode string
+	RejectCode policycode.Code
 	RejectData map[string]any
 	// BlockReason is the operator-facing cause recorded in the authz ledger.
 	BlockReason        string
