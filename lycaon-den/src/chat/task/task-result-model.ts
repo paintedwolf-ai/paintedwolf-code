@@ -1,6 +1,7 @@
 import type { Message } from "../../api/types.ts";
 import { presentedToolName } from "../tool/presented-tool-name.ts";
 
+/** The call that starts a worker, as opposed to one that messages a running worker. */
 export function isWorkerDispatchTool(toolName: string): boolean {
   return presentedToolName(toolName) === "task";
 }

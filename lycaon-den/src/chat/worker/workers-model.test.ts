@@ -10,6 +10,7 @@ import {
   normalizeWorkerEvent,
   sortWorkerTasks,
   syncWorkerFromTaskToolMessage,
+  taskDispatchCallForWorker,
   workerDispatchParamRows,
   workerRowTitle,
   workerRowTitleDisambiguated,
@@ -324,6 +325,7 @@ describe("workers-model", () => {
             id: "tc1",
             name: "task",
             args: {
+              name: "reviewer",
               agent_type: "implementer",
               brief: { goal: "## Goal\nAdd tests", done_when: ["Return results."] },
               files: ["src/foo.ts"],
@@ -339,7 +341,7 @@ describe("workers-model", () => {
         content: '{"job_id":"job-1","status":"enqueued"}',
         tool_result: {
           content: '{"job_id":"job-1","status":"enqueued"}',
-          dispatch: { worker_id: "job-1", agent_type: "implementer" },
+          dispatch: { worker_id: "job-1", child_session_id: "child-1", agent_type: "implementer" },
           tool: "task",
           tool_call_id: "tc1",
           assistant_message_id: "a1",
@@ -353,6 +355,11 @@ describe("workers-model", () => {
         created_at: "t",
       },
     ];
+    const otherRound = { ...worker("job-2", "running"), worker_name: "reviewer" };
+    expect(taskDispatchCallForWorker(messages, otherRound.id, otherRound)).toBeNull();
+    expect(taskDispatchCallForWorker(messages, otherRound.id, {
+      ...otherRound, child_session_id: "child-1",
+    })?.tool).toBe("task");
     expect(workerDispatchParamRows(row, messages)).toEqual([
       { label: "Agent", value: "implementer" },
       { label: "Scope", value: "write · focus: src/foo.ts" },
