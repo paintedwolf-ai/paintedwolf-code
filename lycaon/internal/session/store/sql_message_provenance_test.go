@@ -108,7 +108,7 @@ func TestObservedRowWithOriginCrossBatchAndError(t *testing.T) {
 	outbox.Start(ctx)
 	defer outbox.Close()
 	st := NewSQL(database)
-	st.SetEventOutbox(outbox)
+	st.SetEventOutbox(outbox, &events.Publisher{})
 
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{
 		Posture: api.SessionPostureBuild, ProjectID: testdbseed.DefaultProjectID,
