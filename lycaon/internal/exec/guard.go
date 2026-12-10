@@ -22,6 +22,9 @@ type runGuard interface {
 	// settledProcesses reports how many processes the host ended when the
 	// launch settled after the command's own process exited.
 	settledProcesses() int
+	// servedPID is the supervisor's PID in its execution namespace once the
+	// launch is confirmed, or 0 for an unsupervised command.
+	servedPID() int
 	// terminate asks the whole tree to exit and kills whatever remains after
 	// TerminateGrace.
 	terminate(*exec.Cmd)

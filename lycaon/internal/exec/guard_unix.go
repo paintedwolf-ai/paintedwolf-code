@@ -61,6 +61,7 @@ type unixGuard struct {
 	reaped       bool
 	settledCount int
 	snapshot     []osprocess.Incarnation
+	served       int
 	// terminated marks a tree that was asked to exit; release then sweeps
 	// whatever outlived the leader.
 	terminated bool
@@ -147,8 +148,9 @@ func (g *unixGuard) recordProcessGroupLocked(pid int) {
 // confirmLaunch reads the supervisor's launch report, then delivers a
 // termination requested while the launch was unconfirmed.
 func (g *unixGuard) confirmLaunch(cmd *exec.Cmd) error {
-	err := supervisorStartupError(cmd)
+	served, err := supervisorLaunch(cmd)
 	g.mu.Lock()
+	g.served = served
 	held := g.heldTerminate && err == nil
 	g.awaitingLaunch, g.heldTerminate = false, false
 	if g.timers.launch != nil {
@@ -177,6 +179,12 @@ func (g *unixGuard) wait(cmd *exec.Cmd) error {
 	g.settledCount = ended
 	g.mu.Unlock()
 	return err
+}
+
+func (g *unixGuard) servedPID() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.served
 }
 
 func (g *unixGuard) settledProcesses() int {

@@ -86,20 +86,12 @@ func TestSupervisorStartupReportsSupervisedPID(t *testing.T) {
 	if err := reportLaunch(w, nil); err != nil {
 		t.Fatalf("reportLaunch: %v", err)
 	}
-	if err := supervisorStartupError(cmd); err != nil {
-		t.Fatalf("supervisorStartupError: %v", err)
+	pid, err := supervisorLaunch(cmd)
+	if err != nil {
+		t.Fatalf("supervisorLaunch: %v", err)
 	}
-	if got := peekSupervisorPID(cmd); got != os.Getpid() {
-		t.Fatalf("peekSupervisorPID = %d, want %d", got, os.Getpid())
-	}
-	if got := takeSupervisorPID(cmd); got != os.Getpid() {
-		t.Fatalf("takeSupervisorPID = %d, want %d", got, os.Getpid())
-	}
-	if again := peekSupervisorPID(cmd); again != 0 {
-		t.Fatalf("peekSupervisorPID after take = %d, want 0", again)
-	}
-	if again := takeSupervisorPID(cmd); again != 0 {
-		t.Fatalf("second takeSupervisorPID = %d, want 0", again)
+	if pid != os.Getpid() {
+		t.Fatalf("supervisorLaunch PID = %d, want %d", pid, os.Getpid())
 	}
 }
 
