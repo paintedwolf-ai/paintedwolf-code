@@ -9,24 +9,21 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func vocabulary(t *testing.T) *policycode.Vocabulary {
 	t.Helper()
 	v, err := policycode.LoadVocabulary()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "policycode.LoadVocabulary failed", err)
 	return v
 }
 
 func outcomes(t *testing.T) *approvaloutcome.Config {
 	t.Helper()
 	cfg, err := approvaloutcome.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "approvaloutcome.Load failed", err)
 	return cfg
 }
 
@@ -35,9 +32,7 @@ func outcomes(t *testing.T) *approvaloutcome.Config {
 func TestDeclaredCodesCarryDeclaredVisibility(t *testing.T) {
 	registry := []byte(`{"hint_codes":{"QUIET_GUARD":{"category":"recoverable","emit":"guard:tool"},"LOUD_RULE":{"category":"recoverable","emit":"rule:spec"}}}`)
 	got, err := declaredCodes(registry, outcomes(t), vocabulary(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "declaredCodes failed", err)
 	byID := map[string]declared{}
 	for _, c := range got {
 		byID[c.id] = c
@@ -76,21 +71,13 @@ func TestDeclaredCodesRefuseInvalidRows(t *testing.T) {
 // visibility, is refused.
 func TestRetiredCodesStayOutOfTheLiveCatalog(t *testing.T) {
 	raw, err := config.Read(config.RetiredPolicyCodes)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "config.Read failed", err)
 	registry, err := os.ReadFile(filepath.Join("..", "..", "..", "schemas", "guidance_registry.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "read file", err)
 	live, err := declaredCodes(registry, outcomes(t), vocabulary(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "declaredCodes failed", err)
 	retired, err := retiredCodes(raw, live)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "retiredCodes failed", err)
 	for _, c := range retired {
 		code, ok := policycode.Resolve(c.id)
 		if !ok || code.UIVisibility() != c.visibility {
@@ -113,28 +100,26 @@ func TestRunWritesAndChecks(t *testing.T) {
 	root := t.TempDir()
 	module := filepath.Join(root, "lycaon")
 	if err := os.MkdirAll(filepath.Join(module, "internal", "policycode"), 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	if err := os.MkdirAll(filepath.Join(root, "schemas"), 0o755); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "create directory", err)
 	}
 	registry := `{"hint_codes":{"QUIET_GUARD":{"category":"recoverable","emit":"guard:tool"}}}`
 	if err := os.WriteFile(filepath.Join(root, "schemas", "guidance_registry.json"), []byte(registry), 0o600); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := run(module, true); err == nil {
 		t.Fatal("check accepted a missing file")
 	}
 	if err := run(module, false); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "run failed", err)
 	}
 	if err := run(module, true); err != nil {
 		t.Fatalf("check refused a fresh file: %v", err)
 	}
 	src, err := os.ReadFile(filepath.Join(module, "internal", "policycode", "codes.generated.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "read file", err)
 	if !strings.Contains(string(src), `QuietGuard`) {
 		t.Fatalf("generated source lacks the code:\n%s", src)
 	}
