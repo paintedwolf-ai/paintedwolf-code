@@ -1,3 +1,4 @@
+import { isIndexWarmingTier, isIndexWarmingTierSeeded } from "../../../api/vocab-groups.generated.ts";
 import type { IndexWarmingMeta } from "../../../api/types.ts";
 
 /** Index warming is visible only in verbose transcripts. */
@@ -69,18 +70,10 @@ export function indexWarmingTopicNote(topic: string, trigger: IndexWarmingMeta["
 }
 
 export function indexWarmingTierDetail(tier?: IndexWarmingMeta["tier"]): string | null {
-  switch (tier) {
-    case "seed":
-    case "crawl+seed":
-      return "Also asked Summarizer for new publisher names to cache.";
-    case "crawl":
-      return "Known and linked hosts only — no Summarizer seed.";
-    case undefined:
-      return null;
-    default:
-      tier satisfies never;
-      return null;
-  }
+  if (!isIndexWarmingTier(tier)) return null;
+  return isIndexWarmingTierSeeded(tier)
+    ? "Also asked Summarizer for new publisher names to cache."
+    : "Known and linked hosts only — no Summarizer seed.";
 }
 
 export function indexWarmingStatsLine(meta: IndexWarmingMeta): string | null {
