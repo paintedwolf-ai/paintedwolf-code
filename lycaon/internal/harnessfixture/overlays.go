@@ -19,6 +19,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -294,9 +295,11 @@ func replaceFiles(root string, files map[string]string) error {
 }
 
 func enqueueFixtureWorker(ctx context.Context, queue worker.WorkerQueue, sessions sessionstore.SessionRepository, parent *api.Session, root project.Root, overlay Overlay, id string, paths []string) (*api.Session, error) {
+	const agentType = "implementer"
 	_, err := queue.Enqueue(ctx, api.WorkerTask{
 		ID: id, ProjectID: parent.ProjectID, ParentSessionID: parent.ID,
-		WorkspaceRootID: root.ID, WorkspacePath: root.Path, AgentType: "implementer",
+		WorkspaceRootID: root.ID, WorkspacePath: root.Path, AgentType: agentType,
+		Label:           workeridentity.DisplayLabel("", agentType, workeridentity.WorkspaceKey(parent.ProjectID, "", id)),
 		ExecutionTarget: api.ExecutionTargetRunner, RunnerID: "local", Prompt: "Implement " + overlay.Label,
 		Brief: overlay.Label, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: paths},
 	})
@@ -304,7 +307,7 @@ func enqueueFixtureWorker(ctx context.Context, queue worker.WorkerQueue, session
 		return nil, err
 	}
 	child, err := sessions.CreateChild(ctx, parent, api.SpawnChildRequest{
-		AgentType: "implementer", Prompt: "Implement " + overlay.Label, Files: paths, WorkerJobID: id,
+		AgentType: agentType, Prompt: "Implement " + overlay.Label, Files: paths, WorkerJobID: id,
 	})
 	if err != nil {
 		return nil, err
