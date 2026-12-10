@@ -212,13 +212,13 @@ func (r *DefaultRegistry) Operation(name string) (Definition, bool) {
 	return def, ok
 }
 
-// ProgramStageOperation returns the registered operation owner, when it is
-// offered for command; a program stage bound to owner runs as it.
-func (r *DefaultRegistry) ProgramStageOperation(owner, command string) (Definition, bool) {
-	if r == nil || owner == "" {
+// ProgramStageOperation returns the registered operation tool, when it is
+// offered for command; a program stage bound to tool runs as it.
+func (r *DefaultRegistry) ProgramStageOperation(tool, command string) (Definition, bool) {
+	if r == nil || tool == "" {
 		return Definition{}, false
 	}
-	def, ok := r.Operation(owner)
+	def, ok := r.Operation(tool)
 	if !ok {
 		return Definition{}, false
 	}
@@ -231,11 +231,11 @@ func (r *DefaultRegistry) ProgramStageOperation(owner, command string) (Definiti
 }
 
 // ProgramStageTool is the identity a program stage for command is admitted
-// under: owner when the registry offers it for command, and otherwise the
+// under: tool when the registry offers it for command, and otherwise the
 // command itself.
-func (r *DefaultRegistry) ProgramStageTool(owner, command string) string {
-	if _, ok := r.ProgramStageOperation(owner, command); ok {
-		return owner
+func (r *DefaultRegistry) ProgramStageTool(tool, command string) string {
+	if _, ok := r.ProgramStageOperation(tool, command); ok {
+		return tool
 	}
 	return command
 }

@@ -421,24 +421,37 @@ func (e *Executor) collectToolPolicyReviews(
 			prepTC.HasExecutionApproval() ||
 			executionPrepared
 
-		evalPolicy := func(evalTool, opCommand string, evalArgs map[string]any, lowered, stage bool) error {
+		// stage is the reached command a stage evaluation decides; the entry's
+		// own evaluation has none.
+		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, evalArgs map[string]any) error {
 			evalTC := prepTC
-			if stage {
-				// A reached stage carries the entry that reached it, as in the run.
+			reached := stage.Name != ""
+			unbound := false
+			if reached {
+				// A reached stage carries the entry that reached it and runs bound
+				// to its own operation, without the entry's execution facts.
 				evalTC.Invocation.EntryTool = tool
-			}
-			if lowered {
+				evalTC.Execution = tools.InvocationExecution{}
+				boundOp := e.bindPreflightStageOperation(evalTool, stage, evalTC)
+				unbound = boundOp == nil
 				if def, ok := e.definitionFor(evalTool); ok {
 					evalTC.Invocation.Contract = def.Contract
 				} else if contract, ok := toolcontract.Lookup(evalTool); ok {
 					evalTC.Invocation.Contract = contract
+				} else if boundOp != nil {
+					evalTC.Invocation.Contract = boundOp.Definition().Facts().Contract
 				}
-				evalTC.Execution = tools.InvocationExecution{}
-				if boundOp := bindPreflightNativeOperation(evalTool, opCommand, evalTC); boundOp != nil {
+				if boundOp != nil {
 					evalTC.Invocation.NativeOperation = boundOp
 				}
 			}
 			evalConfReq := e.Boundary.actionConfineRequest(prepCtx, evalTC)
+			if unbound {
+				// An operation that binds only to what the stage reaches, such
+				// as an umbrella command's subcommand, is decided when reached.
+				// Deny rules depend on identity alone and still refuse now.
+				return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
+			}
 			var capturedApproval *hitl.ApprovalResult
 			captureCtx := context.WithValue(prepCtx, preInvokeToolPolicyCaptureKey{}, &capturedApproval)
 			_, policyErr := e.applyPreInvokePolicy(captureCtx, evalTool, profileID, evalArgs, &evalTC, evalConfReq, prepBoundaryApproved)
@@ -447,7 +460,7 @@ func (e *Executor) collectToolPolicyReviews(
 			// refusal may differ from the run's and is left to the stage.
 			// Deny rules depend on identity alone and still refuse now; they
 			// follow the profile, so they are asked apart.
-			if stage && policyErr != nil && evalTC.Invocation.NativeOperation != nil {
+			if reached && policyErr != nil && evalTC.Invocation.NativeOperation != nil {
 				var reject *toolrejection.ToolReject
 				if errors.As(policyErr, &reject) && reject.Code != hitl.CodeApprovalRuleDenied {
 					return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
@@ -469,27 +482,24 @@ func (e *Executor) collectToolPolicyReviews(
 
 		evaluatedLowered := map[string]bool{}
 		for _, op := range resolvedOps {
-			// Every reached stage is checked in the run under the identity
-			// the registry gives its owner, the entry's when it has none, so
-			// each is decided here under that same identity.
-			stageTool := tool
-			if op.Tool != "" {
-				stageTool = e.Metadata.registry.ProgramStageTool(op.Tool, op.Command)
-			}
+			// A reached stage runs as its own native operation: the catalog
+			// stage tool when the registry offers it for the command, and
+			// otherwise the command's own execution. The dispatcher resolves
+			// the same identity, so the stage is decided here under it.
+			stageTool := e.Metadata.registry.ProgramStageTool(op.Tool, op.Command)
+			review := op.Review
+			review.OperationID = stageTool
 			opKey := stageTool + "\x00" + strings.Join(op.Argv, "\x00")
 			if evaluatedLowered[opKey] {
 				continue
 			}
 			evaluatedLowered[opKey] = true
-			// A stage with no identity of its own runs as the entry, under
-			// the entry's execution facts.
-			lowered := stageTool != tool
-			if err := evalPolicy(stageTool, op.Command, op.Args, lowered, true); err != nil {
+			if err := evalPolicy(stageTool, op.Spec, review.Arguments()); err != nil {
 				return err
 			}
 		}
 		if len(out.reviews) > 0 {
-			if err := evalPolicy(tool, "", inspectArgs, false, false); err != nil {
+			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, inspectArgs); err != nil {
 				return err
 			}
 		}
@@ -547,16 +557,36 @@ func (b *Boundary) collectFileAccessReviews(
 	return ctx, nil
 }
 
-func bindPreflightNativeOperation(evalTool, opCommand string, evalTC tools.ToolContext) *toolcontract.BoundOperation {
+// bindPreflightStageOperation binds the definition the dispatcher binds for a
+// reached stage: the registry's operation for evalTool when it is offered for
+// the command, and otherwise the command's own catalog execution.
+func (e *Executor) bindPreflightStageOperation(evalTool string, command toolcontract.CommandSpecification, evalTC tools.ToolContext) *toolcontract.BoundOperation {
+	opCommand := command.Name
 	if evalTool == "" || opCommand == "" || evalTC.Identity.SessionID == "" || evalTC.EffectActionID() == "" {
 		return nil
 	}
-	contract, ok := toolcontract.Lookup(evalTool)
-	if !ok {
-		return nil
-	}
-	def, err := toolcontract.ToolOperation(evalTool, json.RawMessage(`{"type":"object"}`), contract)
-	if err != nil {
+	var def toolcontract.OperationDefinition
+	if _, offered := e.Metadata.registry.ProgramStageOperation(evalTool, opCommand); offered {
+		contract, ok := toolcontract.Lookup(evalTool)
+		if !ok {
+			return nil
+		}
+		offeredDef, err := toolcontract.ToolOperation(evalTool, json.RawMessage(`{"type":"object"}`), contract)
+		if err != nil {
+			return nil
+		}
+		def = offeredDef
+	} else if evalTool == opCommand {
+		catalog, err := toolcontract.ReadOnlyLanguageV1()
+		if err != nil {
+			return nil
+		}
+		catalogDef, err := toolcontract.CatalogCommandOperation(command, catalog.Language.Limits)
+		if err != nil {
+			return nil
+		}
+		def = catalogDef
+	} else {
 		return nil
 	}
 	mode := ""

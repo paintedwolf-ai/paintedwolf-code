@@ -2,6 +2,7 @@ package commandprogram
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"sync"
 
@@ -9,15 +10,18 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// ResolvedNativeOperation is one cataloged native operation resolved from a
-// command plan using the same parser, ResolveCommand lookup, and CatalogBinder
-// that ProgramDispatcher uses at run time.
+// ResolvedNativeOperation is one cataloged command resolved from a command
+// plan using the same parser, ResolveCommand lookup, and CatalogBinder that
+// ProgramDispatcher uses at run time.
 type ResolvedNativeOperation struct {
-	// Tool is the identity the stage runs as; empty means the program entry.
+	// Tool is the command's catalog stage tool; empty when it has none.
 	Tool    string
 	Command string
-	Args    map[string]any
-	Argv    []string
+	Spec    toolcontract.CommandSpecification
+	// Review is the bound form's review record; its OperationID is the
+	// caller's to set to the stage identity, as the dispatcher does.
+	Review ArgvReview
+	Argv   []string
 }
 
 // NativeResolutionResult is the typed outcome of preflight command resolution.
@@ -26,14 +30,15 @@ type NativeResolutionResult struct {
 	DynamicCommand bool
 }
 
-type catalogFormIndex struct {
-	byForm map[string]string
-}
+// createStageTools names the tool of utilities whose catalog entry has no
+// structured tool disposition: they create and replace files through the
+// write operation.
+var createStageTools = map[string]string{"touch": "write", "mktemp": "write", "patch": "write"}
 
-var catalogFormTools = sync.OnceValues(func() (catalogFormIndex, error) {
+var catalogStageTools = sync.OnceValues(func() (map[string]string, error) {
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	if err != nil {
-		return catalogFormIndex{}, err
+		return nil, err
 	}
 	byForm := make(map[string]string, len(catalog.Commands))
 	for _, disposition := range catalog.Tools {
@@ -42,15 +47,26 @@ var catalogFormTools = sync.OnceValues(func() (catalogFormIndex, error) {
 			continue
 		}
 		for _, form := range disposition.CommandForms {
-			form = strings.TrimSpace(form)
-			if form == "" {
-				continue
+			if form = strings.TrimSpace(form); form != "" {
+				byForm[form] = tool
 			}
-			byForm[form] = tool
 		}
 	}
-	return catalogFormIndex{byForm: byForm}, nil
+	maps.Copy(byForm, createStageTools)
+	return byForm, nil
 })
+
+// StageTool is the tool a command program binds a reached stage of command to,
+// from the catalog: its tool disposition, or the write operation for a file
+// creating utility; empty when the command has neither. The registry's
+// ProgramStageTool turns it into the identity the stage runs under.
+func StageTool(command string) (string, error) {
+	tools, err := catalogStageTools()
+	if err != nil {
+		return "", err
+	}
+	return tools[command], nil
+}
 
 // ResolveNativeOperations resolves every cataloged native operation in
 // commandLine using the same AST traversal, ResolveCommand lookup, and
@@ -63,7 +79,7 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 	if commandLine == "" {
 		return NativeResolutionResult{}, nil
 	}
-	idx, err := catalogFormTools()
+	stageTools, err := catalogStageTools()
 	if err != nil {
 		return NativeResolutionResult{}, err
 	}
@@ -104,8 +120,6 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 		if resolveErr != nil || !ok || spec.Name == "" {
 			return
 		}
-		// A form with no catalog identity runs as the program entry itself.
-		tool := idx.byForm[spec.Name]
 		if dynamicArg {
 			out.DynamicCommand = true
 		}
@@ -115,11 +129,11 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 		if bindErr != nil {
 			return
 		}
-		args := bound.Review(tool).Arguments()
 		out.Operations = append(out.Operations, ResolvedNativeOperation{
-			Tool:    tool,
+			Tool:    stageTools[spec.Name],
 			Command: spec.Name,
-			Args:    args,
+			Spec:    spec,
+			Review:  bound.Review(""),
 			Argv:    fields.Values(),
 		})
 	})

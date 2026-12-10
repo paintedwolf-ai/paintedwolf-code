@@ -169,7 +169,7 @@ func (d *ProgramDispatcher) validateCandidateInFrame(ctx context.Context, paths 
 	} else if definition, ok := d.run.registry.ProgramStageOperation(tool, spec.Name); ok {
 		operationDef = offeredProgramDefinition(tool, definition.Operation, operation.SecretSlots)
 	} else if tool == spec.Name {
-		operationDef, err = catalogOperationDefinition(spec, d.run.catalog.Language.Limits)
+		operationDef, err = toolcontract.CatalogCommandOperation(spec, d.run.catalog.Language.Limits)
 		if err != nil {
 			return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
 		}
