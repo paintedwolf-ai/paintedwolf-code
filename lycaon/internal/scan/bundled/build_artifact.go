@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 type artifactAttestations struct {
@@ -140,7 +142,7 @@ func verifyArtifactFile(path, digest string, size int64, executable bool, goos s
 	if err != nil {
 		return err
 	}
-	if info.Size() != size || (executable && goos != "windows" && info.Mode().Perm()&0o111 == 0) {
+	if info.Size() != size || (executable && !hostos.TargetConventions(goos).Executable(info.Mode())) {
 		return fmt.Errorf("artifact size or executable permissions differ: %s", path)
 	}
 	if err := VerifyFileSHA256(path, digest); err != nil {

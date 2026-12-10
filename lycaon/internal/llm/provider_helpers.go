@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	anthropicprovider "github.com/lycaon/lycaon/internal/llm/providers/anthropic"
@@ -12,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	vertexexpressprovider "github.com/lycaon/lycaon/internal/llm/providers/vertexexpress"
 
-	"runtime"
 	"strings"
 )
 
@@ -118,28 +118,9 @@ func (s *PolicyStore) ProviderReferenceScopes(providerID string) []string {
 	return scopes
 }
 
-// Platform tokens are shared by provider configuration and the wire contract.
-const (
-	PlatformmacOS   = "macos"
-	PlatformWindows = "windows"
-	PlatformLinux   = "linux"
-)
-
-// hostProductPlatform maps runtime.GOOS to a product platform token.
-var hostProductPlatform = defaultHostProductPlatform
-
-func defaultHostProductPlatform() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return PlatformmacOS
-	case "windows":
-		return PlatformWindows
-	case "linux":
-		return PlatformLinux
-	default:
-		return runtime.GOOS
-	}
-}
+// hostProductPlatform is the host's declared platform token, the token
+// provider configuration and the wire contract use.
+var hostProductPlatform = func() string { return string(hostos.Host{}.CatalogPlatform()) }
 
 // HostProductPlatform returns the sidecar host's product platform token.
 func HostProductPlatform() string {

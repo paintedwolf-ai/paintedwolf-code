@@ -2,7 +2,6 @@ package projectroot
 
 import (
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -18,9 +17,10 @@ func OutsideRef(id string) RootRef {
 }
 
 // OutsideRel maps an absolute host path to its path in the outside namespace.
-// Windows volumes have no single root to be relative to, so they have none.
+// A path on a named volume has no single root to be relative to, so it has
+// none.
 func OutsideRel(abs string) (string, bool) {
-	if runtime.GOOS == "windows" || !filepath.IsAbs(abs) {
+	if filepath.VolumeName(abs) != "" || !filepath.IsAbs(abs) {
 		return "", false
 	}
 	rel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(abs)), "/")

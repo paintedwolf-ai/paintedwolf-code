@@ -101,3 +101,23 @@ func TestInstallerIdentitySurvivesStartupFailures(t *testing.T) {
 		})
 	}
 }
+
+// A platform whose package ships no generation runtime is refused before any
+// adapter is looked for; one that ships a runtime goes on to look for it.
+func TestStartupRefusesPlatformsWithoutGeneration(t *testing.T) {
+	for _, generation := range []configlayout.Generation{
+		{},
+		{Backend: "vulkan"},
+		{Backend: "mlx", MetalLibrary: "mlx.metallib"},
+	} {
+		t.Setenv(configlayout.EnvEngineRoot, t.TempDir())
+		t.Setenv(configdir.EnvConfigDir, t.TempDir())
+		startup := localmodels.StartWith(t.Context(), generation)
+		if startup.Store == nil || startup.Runtime != nil {
+			t.Fatalf("%+v: store %v runtime %v", generation, startup.Store, startup.Runtime)
+		}
+		if refused := errors.Is(startup.Issue, localmodels.ErrGenerationUnsupported); refused != (generation.Backend == "") || startup.Issue == nil {
+			t.Fatalf("%+v: issue %v", generation, startup.Issue)
+		}
+	}
+}

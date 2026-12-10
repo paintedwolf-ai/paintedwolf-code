@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -27,8 +26,16 @@ type Startup struct {
 	Issue            error
 }
 
+// ErrGenerationUnsupported reports a platform whose release package ships no
+// local generation runtime.
+var ErrGenerationUnsupported = errors.New("local generation is not supported on this platform")
+
 // Start resolves the co-versioned executable, shaders, release keys, and seed.
 func Start(ctx context.Context, fixture bool) Startup {
+	return start(ctx, fixture, configlayout.HostInstall().Generation)
+}
+
+func start(ctx context.Context, fixture bool, generation configlayout.Generation) Startup {
 	result := Startup{Decision: bialy.ConfigFromEnvironment()}
 	if fixture {
 		return result
@@ -50,11 +57,9 @@ func Start(ctx context.Context, fixture bool) Startup {
 		result.Issue = err
 		return result
 	}
-	backend := "vulkan"
 	metal := ""
-	if runtime.GOOS == "darwin" {
-		backend = "mlx"
-		metal = filepath.Join(root, "generation", "mlx.metallib")
+	if generation.MetalLibrary != "" {
+		metal = filepath.Join(root, "generation", generation.MetalLibrary)
 	}
 	authorityPath := filepath.Join(root, "generation", "release-keys.json")
 	var authority *modelstore.Authority
@@ -68,6 +73,10 @@ func Start(ctx context.Context, fixture bool) Startup {
 		return result
 	}
 	result.Store = modelstore.New(filepath.Join(config, "local-models"), authority)
+	if generation.Backend == "" {
+		result.Issue = ErrGenerationUnsupported
+		return result
+	}
 	if binary == "" || root == "" {
 		result.Issue = errors.New("local generation adapter is unavailable")
 		return result
@@ -75,7 +84,7 @@ func Start(ctx context.Context, fixture bool) Startup {
 	result.Runtime, result.Issue = Build(ctx, Options{Store: result.Store,
 		Binary: binary, MetalLibrary: metal,
 		Authority:   authorityPath,
-		Seed:        filepath.Join(root, "generation", "models", backend),
+		Seed:        filepath.Join(root, "generation", "models", generation.Backend),
 		StoreRoot:   filepath.Join(config, "local-models"),
 		PhysicalRAM: hostprocess.PhysicalMemoryBytes(), Decision: result.Decision,
 	})

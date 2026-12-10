@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 const maxArtifactBytes = 512 << 20
@@ -128,28 +129,7 @@ func installArtifactFile(root, path, digest string, size int64, mode os.FileMode
 
 // ArtifactPath selects the declared target even when staging from a different OS.
 func ArtifactPath(root, version, goos string) string {
-	name := "opengrep"
-	if goos == "windows" {
-		name += ".exe"
-	}
-	return filepath.Join(EngineBundledDir(root, version), name)
-}
-
-func PlatformForTarget(target string) (string, string, error) {
-	switch target {
-	case "aarch64-apple-darwin":
-		return "darwin", "arm64", nil
-	case "x86_64-apple-darwin":
-		return "darwin", "amd64", nil
-	case "aarch64-unknown-linux-gnu":
-		return "linux", "arm64", nil
-	case "x86_64-unknown-linux-gnu":
-		return "linux", "amd64", nil
-	case "x86_64-pc-windows-msvc":
-		return "windows", "amd64", nil
-	default:
-		return "", "", fmt.Errorf("unsupported bundle target: %s", target)
-	}
+	return filepath.Join(EngineBundledDir(root, version), hostos.TargetConventions(goos).ExecutableName("opengrep"))
 }
 
 func verifyStageDirectories(root, version string) error {

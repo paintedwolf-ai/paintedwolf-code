@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/llm/credentials/credentialstest"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -33,24 +34,24 @@ const MinimalShipHTTPRetryYAML = `    http_retry:
 `
 
 func TestPlatformsSupported(t *testing.T) {
-	if !PlatformsSupported(nil, PlatformLinux) {
+	if !PlatformsSupported(nil, string(hostos.CatalogLinux)) {
 		t.Fatal("empty platforms should allow all hosts")
 	}
-	if !PlatformsSupported([]string{PlatformmacOS}, PlatformmacOS) {
+	if !PlatformsSupported([]string{string(hostos.CatalogMacOS)}, string(hostos.CatalogMacOS)) {
 		t.Fatal("macos should match")
 	}
-	if PlatformsSupported([]string{PlatformmacOS}, PlatformLinux) {
+	if PlatformsSupported([]string{string(hostos.CatalogMacOS)}, string(hostos.CatalogLinux)) {
 		t.Fatal("macos-only should reject linux")
 	}
 }
 
 func TestHostProductPlatformOverride(t *testing.T) {
 	t.Setenv("LYCAON_TEST", "1")
-	t.Cleanup(SetHostProductPlatformForTest(PlatformWindows))
-	if HostProductPlatform() != PlatformWindows {
+	t.Cleanup(SetHostProductPlatformForTest(string(hostos.CatalogWindows)))
+	if HostProductPlatform() != string(hostos.CatalogWindows) {
 		t.Fatalf("HostProductPlatform = %q", HostProductPlatform())
 	}
-	if !PlatformsSupportedHere([]string{PlatformWindows}) {
+	if !PlatformsSupportedHere([]string{string(hostos.CatalogWindows)}) {
 		t.Fatal("expected windows supported here")
 	}
 }
