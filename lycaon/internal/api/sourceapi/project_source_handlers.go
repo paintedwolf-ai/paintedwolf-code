@@ -43,13 +43,13 @@ func (s *Workspace) HandleGetProjectSource(w http.ResponseWriter, r *http.Reques
 		s.responses.InvalidQuery(w, err)
 		return
 	}
-	workspaceKey, expectedIncarnation, invalidField, invalidReason := validateSourceReadSelectors(r, includeDeleted)
-	if invalidField != "" {
-		s.responses.InvalidField(w, invalidField, invalidReason)
+	sel, invalid := sourceReadSelector(r, includeDeleted)
+	if invalid != nil {
+		s.responses.InvalidField(w, invalid.Field, invalid.Reason)
 		return
 	}
-	if workspaceKey != "" {
-		s.handleGetWorkerSource(w, r, p, workspaceKey, expectedIncarnation, req)
+	if sel.Selected() {
+		s.handleGetWorkerSource(w, r, p, sel, req)
 		return
 	}
 	p, ok = requestscope.ProjectForRequest(s.SessionQueries, s.responses, w, r, p)
@@ -295,13 +295,13 @@ func (s *Workspace) HandleGetProjectSourceRaw(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	workspaceKey, expectedIncarnation, invalidField, invalidReason := validateSourceReadSelectors(r, false)
-	if invalidField != "" {
-		s.responses.InvalidField(w, invalidField, invalidReason)
+	sel, invalid := sourceReadSelector(r, false)
+	if invalid != nil {
+		s.responses.InvalidField(w, invalid.Field, invalid.Reason)
 		return
 	}
-	if workspaceKey != "" {
-		s.handleGetWorkerSourceRaw(w, r, p, workspaceKey, expectedIncarnation)
+	if sel.Selected() {
+		s.handleGetWorkerSourceRaw(w, r, p, sel)
 		return
 	}
 	p, ok = requestscope.ProjectForRequest(s.SessionQueries, s.responses, w, r, p)
@@ -348,13 +348,13 @@ func (s *Workspace) HandleBrowseProjectSource(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	workspaceKey, expectedIncarnation, invalidField, invalidReason := validateSourceReadSelectors(r, false)
-	if invalidField != "" {
-		s.responses.InvalidField(w, invalidField, invalidReason)
+	sel, invalid := sourceReadSelector(r, false)
+	if invalid != nil {
+		s.responses.InvalidField(w, invalid.Field, invalid.Reason)
 		return
 	}
-	if workspaceKey != "" {
-		s.handleBrowseWorkerSource(w, r, p, workspaceKey, expectedIncarnation)
+	if sel.Selected() {
+		s.handleBrowseWorkerSource(w, r, p, sel)
 		return
 	}
 	p, ok = requestscope.ProjectForRequest(s.SessionQueries, s.responses, w, r, p)

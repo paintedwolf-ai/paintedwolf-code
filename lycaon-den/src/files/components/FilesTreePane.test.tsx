@@ -41,7 +41,7 @@ it("retains both scroll hosts when Files and Review exchange visibility", () => 
         history={history}
         lifecycleHooks={lifecycleHooks}
         walkInitialFile={null}
-        summarySelection={briefingSelectionForBuffer(null, null)}
+        summarySelection={briefingSelectionForBuffer(null, null, undefined)}
         onOpenSummaryLocation={() => {}}
         review={<p>Review changes</p>}
         tree={<p>Project files</p>}
