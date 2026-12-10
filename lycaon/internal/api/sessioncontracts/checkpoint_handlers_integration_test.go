@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -496,26 +497,25 @@ func TestCheckpointRejectsClientAuthoredGrantPredicate(t *testing.T) {
 }
 
 func TestGrandchildCheckpointListedOnRootAndResolvedViaChildSession(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv(configdir.EnvConfigDir, tmp)
-	svc, err := settings.NewService()
-	testutil.FailErr(t, "new settings service", err)
-
-	sqlDB := testdbfixture.OpenPath(t, filepath.Join(tmp, "grandchild-checkpoint-resolve.db"))
-	sessionStore := store.NewSQL(sqlDB)
-	reg := project.NewSQLRegistry(sqlDB)
 	dir := t.TempDir()
+	sqlDB := testdbfixture.Open(t, "grandchild-checkpoint-resolve.db")
+	store := store.NewSQL(sqlDB)
+	reg := project.NewSQLRegistry(sqlDB)
 	p, err := projecttest.CreateWithRoot(t.Context(), reg, dir)
 	testutil.FailErr(t, "create project", err)
 
-	root, err := sessionStore.Sessions.Create(t.Context(), wire.CreateSessionRequest{
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	svc, err := settings.NewService()
+	testutil.FailErr(t, "new settings service", err)
+
+	root, err := store.Sessions.Create(t.Context(), wire.CreateSessionRequest{
 		Posture:   wire.SessionPostureBuild,
 		ProjectID: p.ID,
 	}, p.ID)
 	testutil.FailErr(t, "create root session", err)
-	child, err := sessionStore.Sessions.CreateChild(t.Context(), root, wire.SpawnChildRequest{AgentType: "implementer"})
+	child, err := store.Sessions.CreateChild(t.Context(), root, wire.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child session", err)
-	grandchild, err := sessionStore.Sessions.CreateChild(t.Context(), child, wire.SpawnChildRequest{AgentType: "reviewer"})
+	grandchild, err := store.Sessions.CreateChild(t.Context(), child, wire.SpawnChildRequest{AgentType: "reviewer"})
 	testutil.FailErr(t, "create grandchild session", err)
 
 	hub := events.NewMemoryHub()
@@ -524,8 +524,8 @@ func TestGrandchildCheckpointListedOnRootAndResolvedViaChildSession(t *testing.T
 	approvals := settings.NewRuleApprovalGate(svc.Approvals, settingstest.EmptySources())
 	srv := api.NewServer(apitest.Dependencies(t, api.Dependencies{
 		Core: api.CoreDependencies{
-			Store: sessionStore, Projects: reg,
-			Sessions: session.NewHost(sessionStore, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil),
+			Store: store, Projects: reg,
+			Sessions: session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil),
 			Settings: svc,
 		},
 		Host:      api.HostDependencies{Events: hub},
@@ -541,18 +541,8 @@ func TestGrandchildCheckpointListedOnRootAndResolvedViaChildSession(t *testing.T
 		Gate: wire.GateUserRule, Key: "rule.pattern", Value: "api.example.test", Source: "test_fixture",
 	}}}
 	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: decision})
-	var selected hitl.ApprovalGrantOffer
-	for _, offer := range offers {
-		if offer.Scope == hitl.ApprovalGrantScopeProject {
-			selected = offer
-			break
-		}
-	}
-	if selected.ID == "" && len(offers) > 0 {
-		selected = offers[0]
-	}
-	if selected.ID == "" {
-		t.Fatalf("missing grant offer: %+v", offers)
+	if len(offers) == 0 {
+		t.Fatal("the approval gate offered no reusable choices")
 	}
 	dec, err := chkMgr.RequestCheckpoint(t.Context(), hitl.CheckpointRequest{
 		SessionID:      grandchild.ID,
@@ -577,10 +567,23 @@ func TestGrandchildCheckpointListedOnRootAndResolvedViaChildSession(t *testing.T
 	if len(listed.Checkpoints) != 1 || listed.Checkpoints[0].ID != dec.CheckpointID || listed.Checkpoints[0].SessionID != grandchild.ID {
 		t.Fatalf("listed checkpoints = %+v, want grandchild checkpoint %s on %s", listed.Checkpoints, dec.CheckpointID, grandchild.ID)
 	}
+	checkpoint := listed.Checkpoints[0]
+	if checkpoint.ToolApproval == nil {
+		t.Fatal("the listed checkpoint has no approval plan")
+	}
+	once := hitl.CurrentActionOption()
+	options := checkpoint.ToolApproval.Plan.Options
+	selected := slices.IndexFunc(options, func(option wire.ApprovalOption) bool {
+		return option.ID == once.ID && option.Kind == wire.ApprovalOptionKind(once.Kind) &&
+			option.Rung == wire.ApprovalOptionRung(once.Rung) && !option.Disabled
+	})
+	if selected < 0 {
+		t.Fatalf("the listed checkpoint has no selectable one-use option: %+v", options)
+	}
 
 	// 2. Resolve via the returned checkpoint.session_id as the root chat's person.
-	body := `{"kind":"tool_approval","action":"approve","option_id":"` + selected.ID + `"}`
-	resReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sessions/"+listed.Checkpoints[0].SessionID+"/checkpoints/"+listed.Checkpoints[0].ID, strings.NewReader(body))
+	body := `{"kind":"tool_approval","action":"approve","option_id":"` + options[selected].ID + `"}`
+	resReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sessions/"+checkpoint.SessionID+"/checkpoints/"+checkpoint.ID, strings.NewReader(body))
 	resReq.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
 	resReq.Header.Set("Content-Type", "application/json")
 	resW := httptest.NewRecorder()
@@ -590,7 +593,13 @@ func TestGrandchildCheckpointListedOnRootAndResolvedViaChildSession(t *testing.T
 	}
 	var resolved wire.CheckpointResponse
 	testutil.FailErr(t, "decode resolved checkpoint", json.Unmarshal(resW.Body.Bytes(), &resolved))
-	if resolved.Status != wire.CheckpointStatusApproved {
-		t.Fatalf("resolved status = %q, want approved", resolved.Status)
+	if resolved.Status != wire.CheckpointStatusApproved || resolved.ID != dec.CheckpointID || resolved.SessionID != grandchild.ID {
+		t.Fatalf("resolved checkpoint = %+v, want approved checkpoint %s on %s", resolved, dec.CheckpointID, grandchild.ID)
+	}
+	if resolved.Result["approved"] != true || resolved.Result["grant_ids"] != nil {
+		t.Fatalf("one-use approval result = %+v", resolved.Result)
+	}
+	if grants := approvals.ListGrants(""); len(grants) != 0 {
+		t.Fatalf("one-use approval created reusable grants: %+v", grants)
 	}
 }

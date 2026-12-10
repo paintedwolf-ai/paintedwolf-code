@@ -41,13 +41,16 @@ type ExecutionModeState struct {
 
 // ExecutionModeFamily maps a coordinator surface id to a steady execution-mode family.
 func ExecutionModeFamily(surfaceID string) string {
-	switch strings.TrimSpace(surfaceID) {
+	id := strings.TrimSpace(surfaceID)
+	if IsOverlayAdjudication(id) {
+		return ExecutionModeFamilyOrchestrate
+	}
+	switch id {
 	case "implement_investigate":
 		return ExecutionModeFamilyInvestigate
 	case spawn.SurfaceImplementSynthesis:
 		return ExecutionModeFamilyWrapup
-	case spawn.SurfaceImplementRouting, spawn.SurfaceImplementDispatch,
-		SurfaceImplementOverlayPromote, SurfaceImplementPark:
+	case spawn.SurfaceImplementRouting, spawn.SurfaceImplementDispatch, SurfaceImplementPark:
 		return ExecutionModeFamilyOrchestrate
 	default:
 		return ""

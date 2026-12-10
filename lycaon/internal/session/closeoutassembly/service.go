@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
@@ -28,9 +27,6 @@ type EvidenceStore interface {
 type Workspace interface {
 	Roots(context.Context, *api.Session) ([]projectroot.RootRef, error)
 }
-type State interface {
-	ForSession(context.Context, *api.Session) surface.ImplementSessionState
-}
 type Evidence interface {
 	guidance.CloseoutEvidenceReader
 	Tasks(context.Context, string, time.Time) ([]api.WorkerTask, error)
@@ -52,7 +48,6 @@ type Service struct {
 	transcriptStore    Transcript
 	evidenceStore      EvidenceStore
 	workspace          Workspace
-	state              State
 	evidence           Evidence
 	workflows          *WorkflowDomains
 	synthesisCurator   llm.Curator
@@ -61,8 +56,8 @@ type Service struct {
 	progress           progress.Store
 }
 
-func New(sessionStore Sessions, transcriptStore Transcript, evidenceStore EvidenceStore, workspace Workspace, state State, evidence Evidence) *Service {
-	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, evidenceStore: evidenceStore, workspace: workspace, state: state, evidence: evidence}
+func New(sessionStore Sessions, transcriptStore Transcript, evidenceStore EvidenceStore, workspace Workspace, evidence Evidence) *Service {
+	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, evidenceStore: evidenceStore, workspace: workspace, evidence: evidence}
 }
 func (s *Service) SetWorkflow(workflows *WorkflowDomains)          { s.workflows = workflows }
 func (s *Service) SetPrompts(prompts prompts.PromptTemplateEngine) { s.prompts = prompts }

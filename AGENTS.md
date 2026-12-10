@@ -40,11 +40,10 @@ policy before editing. Start unfamiliar work at [docs](docs/README.md) and
 - **Report the crux, changes, verification, and unresolved work.** Surface findings
   that contradict the request before changing direction. Report verification
   results once available; do not narrate queued or running checks.
-- **Use focused integration batches when they improve delivery.** An authorized
-  merge-queue coordinator may combine closely related PRs and their internal
-  dependencies into one reviewable integration PR. Dependencies within that
-  batch do not need separate landings on `main`. Keep one coherent concern per
-  batch; never use it as a catch-all for every open PR or unrelated work.
+- **Use integration batches when they improve delivery.** An authorized
+  merge-queue coordinator may combine ready PRs, up to every ready PR, and their
+  internal dependencies into one integration PR. Dependencies within that
+  batch do not need separate landings on `main`.
   Record the purpose, main base, source PRs and exact head OIDs, plus conflict
   resolutions and generated-source decisions. Include only complete source
   work; honor `no-combine`, explicit human holds and active author drafts.
@@ -58,8 +57,8 @@ policy before editing. Start unfamiliar work at [docs](docs/README.md) and
   PRs open and preserve their branches until the recorded source work is
   verified on `main`; record delivery through the batch and advance remaining
   dependents from the actual landed source. Automatic queue batching still
-  preserves queue order, active groups and its campaign holds. Unrelated or
-  unfinished work stays outside the batch.
+  preserves queue order, active groups and its campaign holds. Unfinished work
+  stays outside the batch.
 - **Keep backend and frontend presentation changes decoupled.** Backend PRs must
   not touch unrelated frontend presentation components. If an existing frontend
   file exceeds a maintainability threshold, leave it alone unless the PR is

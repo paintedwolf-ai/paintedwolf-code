@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -32,6 +33,8 @@ type CoordinatorTurnFrame struct {
 	Roster *AgentRoster
 	// Machine is the compiled capability state for this turn.
 	Machine Machine
+	// SessionState is the reading the current request was built from.
+	SessionState *surface.ImplementSessionState
 }
 
 // RequiresEvidence reports whether the active phase requires an evidence type.

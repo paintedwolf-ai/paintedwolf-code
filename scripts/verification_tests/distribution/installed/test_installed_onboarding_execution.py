@@ -272,3 +272,63 @@ class InstalledOnboardingTests(unittest.TestCase):
             with self.assertRaises(onboarding._InventoryChanged) as caught:
                 onboarding.form(api_none_win, app)
         self.assertEqual(caught.exception.identity, IDENTITY)
+
+    def test_actionable_vault_service_outage_fails_closed_without_modifying_credentials(self):
+        outage_win = Node(API.ROLE_FRAME, 'Painted Wolf Code', children=[
+            Node(99, 'Vault identity service is unavailable'),
+            Node(99, 'Your encrypted credentials are preserved. Reinstall or re-enable the service.'),
+            Node(API.ROLE_PUSH_BUTTON, 'Try again'),
+        ])
+        with self.assertRaises(onboarding._VaultServiceOutage) as caught:
+            onboarding.controls(outage_win, API)
+        self.assertTrue(caught.exception.retry_visible)
+        self.assertTrue(caught.exception.preserved_notice)
+
+        outage_app_node = Node(0, 'painted-wolf-code', children=[outage_win])
+        outage_app_node.get_process_id = lambda: IDENTITY['pid']
+        desktop = Node(0, 'desktop', children=[outage_app_node])
+        api_outage = SimpleNamespace(**vars(API), Registry=SimpleNamespace(getDesktop=lambda _i: desktop))
+        app = SimpleNamespace(timeout=5, observations={'session': {}}, try_ready=lambda: False, require_running=Mock())
+        with patch.object(onboarding, 'accessibility_bus', return_value=nullcontext()), \
+             patch.object(onboarding, 'load_api', return_value=api_outage), \
+             patch.object(onboarding, 'owned_process', return_value=True), \
+             patch.object(onboarding, 'process_identity', return_value=IDENTITY), \
+             patch.object(onboarding, 'complete') as complete_mock:
+            with self.assertRaisesRegex(CaseUnavailable, 'vault-identity-service-unavailable'):
+                onboarding.onboard(app)
+        complete_mock.assert_not_called()
+        self.assertEqual(app.observations['vault_service_outage']['custody_mode'], 'unavailable')
+        self.assertTrue(app.observations['vault_service_outage']['actionable_retry_visible'])
+        self.assertTrue(app.observations['vault_service_outage']['credentials_preserved_notice'])
+        self.assertEqual(app.observations['vault_service_outage']['ui_identity'], IDENTITY)
+
+    def test_outage_text_via_query_text_and_hidden_node_negative_control(self):
+        # WebKitGTK AT-SPI nodes often expose text via queryText() with an empty accessible name.
+        title_node = Node(99, '')
+        title_node.queryText = lambda: SimpleNamespace(
+            characterCount=35,
+            getText=lambda _start, _end: 'Vault identity service is unavailable',
+        )
+        preserved_node = Node(99, '')
+        preserved_node.queryText = lambda: SimpleNamespace(
+            characterCount=40,
+            getText=lambda _start, _end: 'Your encrypted credentials are preserved.',
+        )
+        empty_text_node = Node(99, '')
+        empty_text_node.queryText = lambda: SimpleNamespace(characterCount=0, getText=lambda _s, _e: '')
+        query_text_win = Node(API.ROLE_FRAME, 'Painted Wolf Code', children=[
+            empty_text_node,
+            title_node,
+            preserved_node,
+            Node(API.ROLE_PUSH_BUTTON, 'Try again'),
+        ])
+        with self.assertRaises(onboarding._VaultServiceOutage) as caught:
+            onboarding.controls(query_text_win, API)
+        self.assertTrue(caught.exception.retry_visible)
+        self.assertTrue(caught.exception.preserved_notice)
+
+        # Negative control: non-showing (hidden) outage nodes must not trigger false outage detection.
+        hidden_outage = Node(99, 'Vault identity service is unavailable')
+        hidden_outage.getState = lambda: SimpleNamespace(contains=lambda _state: False)
+        hidden_win = Node(API.ROLE_FRAME, 'Painted Wolf Code', children=[hidden_outage])
+        self.assertIsNone(onboarding.controls(hidden_win, API))

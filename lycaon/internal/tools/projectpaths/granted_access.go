@@ -5,8 +5,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -54,16 +54,22 @@ func resolveGranted(tctx tools.ToolContext, modelPath string, op sandbox.PathOp)
 		return Resolved{}, false
 	}
 	// Canonical paths keep aliases within the granted tree.
-	abs = filepath.Clean(filepath.FromSlash(fspath.CanonicalPath(abs)))
+	abs = pathgrant.Canonical(abs)
+	if abs == "" {
+		return Resolved{}, false
+	}
 	rootSession := strings.TrimSpace(tctx.Identity.ParentSessionID)
 	if rootSession == "" {
 		rootSession = strings.TrimSpace(tctx.Identity.SessionID)
 	}
-	access, ok := approvedAccess(tctx, rootSession, abs, op != sandbox.PathOpRead)
+	access, ok := lookupGrantedAccess(tctx, rootSession, abs, op != sandbox.PathOpRead)
 	if !ok {
 		return Resolved{}, false
 	}
-	anchor := filepath.Clean(filepath.FromSlash(fspath.CanonicalPath(access.Path)))
+	anchor := pathgrant.Canonical(access.Path)
+	if anchor == "" {
+		return Resolved{}, false
+	}
 	if !access.Tree {
 		// Missing parents need an existing effect anchor; authority stays on the leaf.
 		anchor = existingEffectAnchor(filepath.Dir(anchor))
@@ -84,15 +90,22 @@ func resolveGranted(tctx tools.ToolContext, modelPath string, op sandbox.PathOp)
 	}, true
 }
 
-func approvedAccess(tctx tools.ToolContext, rootSession, abs string, write bool) (Access, bool) {
+func lookupGrantedAccess(tctx tools.ToolContext, rootSession, abs string, write bool) (Access, bool) {
 	accesses := append([]hitl.GrantedPathDelta(nil), tctx.Files.ApprovedFileAccess...)
 	if tctx.Files.FileChangeReview != nil {
 		accesses = append(accesses, tctx.Files.PreparedFileAccess...)
 	}
+	reqAccess := pathgrant.AccessRead
+	if write {
+		reqAccess = pathgrant.AccessWrite
+	}
 	for _, access := range accesses {
-		// The frozen canonical path prevents symlink retargeting from redirecting approval.
-		if access.Path == abs && (!write || access.Write) {
-			return Access{Path: abs}, true
+		grantAccess := pathgrant.AccessRead
+		if access.Write {
+			grantAccess = pathgrant.AccessWrite
+		}
+		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: access.Path, Access: grantAccess, Tree: access.Tree}, abs, reqAccess) {
+			return Access{Path: pathgrant.Canonical(access.Path), Tree: access.Tree}, true
 		}
 	}
 	grantedAccessMu.RLock()
@@ -111,10 +124,20 @@ func approvedAccess(tctx tools.ToolContext, rootSession, abs string, write bool)
 // prepared for a pending file-change review. That review authorises only the
 // file changes it sees, so a change it will not see has no authority.
 func ReliesOnPreparedAccess(tctx tools.ToolContext, abs string) bool {
-	abs = filepath.Clean(filepath.FromSlash(fspath.CanonicalPath(abs)))
+	abs = pathgrant.Canonical(abs)
+	if abs == "" {
+		return false
+	}
 	prepared := false
 	for _, access := range tctx.Files.PreparedFileAccess {
-		prepared = prepared || access.Path == abs && access.Write
+		grantAccess := pathgrant.AccessRead
+		if access.Write {
+			grantAccess = pathgrant.AccessWrite
+		}
+		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: access.Path, Access: grantAccess, Tree: access.Tree}, abs, pathgrant.AccessWrite) {
+			prepared = true
+			break
+		}
 	}
 	if !prepared {
 		return false
@@ -124,6 +147,6 @@ func ReliesOnPreparedAccess(tctx tools.ToolContext, abs string) bool {
 		rootSession = strings.TrimSpace(tctx.Identity.SessionID)
 	}
 	tctx.Files.FileChangeReview = nil
-	_, held := approvedAccess(tctx, rootSession, abs, true)
+	_, held := lookupGrantedAccess(tctx, rootSession, abs, true)
 	return !held
 }

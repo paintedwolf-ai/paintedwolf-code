@@ -10821,10 +10821,10 @@ export interface components {
         WorkerMergeStatus: "pending" | "applying" | "merged" | "rebasing" | "orphaned" | "rejected" | "aborted";
         /**
          * @description Per-path merge status within one overlay promote. Every declared path
-         *     ends in one of clean, applied, or conflict — no skipped category.
+         *     ends in one of clean, applied, conflict, or dropped.
          * @enum {string}
          */
-        WorkerPromotePathOutcome: "clean" | "conflict" | "applied";
+        WorkerPromotePathOutcome: "clean" | "conflict" | "applied" | "dropped";
         /**
          * @description How a clean overlay path relates to pending sibling overlays on shared
          *     files. independent — 3-way clean; sibling order does not change outcome.
@@ -12788,6 +12788,8 @@ export interface components {
         /** @description Project file snapshots recorded by the host at the merge event. */
         OverlayPromotion: {
             files: components["schemas"]["FileEditSnapshot"][];
+            /** @description Further promoted text changes that files does not hold because the result reached its bound. Source history holds them. */
+            files_omitted?: number;
         };
         /**
          * @description Producer face: render (host-rasterized markup), capture (observed running surface), fetch (image retrieved from the web), user (prompt attachment), or workspace (a project image file read as is).
