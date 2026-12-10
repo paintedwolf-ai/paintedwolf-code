@@ -450,13 +450,19 @@ func TestObservationIsNoOlderThanTheCallersInvalidation(t *testing.T) {
 			}
 			defer release()
 
-			reads := store.work.dirReads.Load()
+			users := func() int {
+				store.navigation.mu.Lock()
+				defer store.navigation.mu.Unlock()
+				return store.navigation.users
+			}
+			idle := users()
 			earlier := make(chan error, 1)
 			go func() {
 				_, err := catalog.Directories.ObserveDirectory(t.Context(), "p", root, dir, DirectoryRead{Priority: backgroundwork.PriorityProactive})
 				earlier <- err
 			}()
-			testutil.WaitFor(t, "the earlier flight waits for a directory worker", func() bool { return store.work.dirReads.Load() > reads })
+			// The flight records its mark before it holds the root and queues for a worker.
+			testutil.WaitFor(t, "the earlier flight waits for a directory worker", func() bool { return users() > idle })
 
 			created := filepath.ToSlash(filepath.Join(dir, "created.txt"))
 			writeIndexFile(t, root.Path, created, "new")
