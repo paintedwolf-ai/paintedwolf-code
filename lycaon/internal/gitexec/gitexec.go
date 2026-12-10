@@ -53,6 +53,9 @@ type Opts struct {
 	// Input carries a host-built Git plumbing protocol, never shell text. It
 	// streams to stdin, so its size follows the operation it describes.
 	Input []byte
+	// Offline refuses every Git transport, local paths included, whatever the
+	// subcommand or repository configuration.
+	Offline bool
 }
 
 // hostConfigReader reads user transport and signing configuration.

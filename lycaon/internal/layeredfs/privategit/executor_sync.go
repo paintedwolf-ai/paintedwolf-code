@@ -1,82 +1,13 @@
 package privategit
 
 import (
-	"context"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
-
-func prepareAndAuthorizeGitArgs(ctx context.Context, view *managedView, targetWT, privGitDir string, policy RemotePolicy, args []string) ([]string, error) {
-	sub := args[0]
-	switch sub {
-	case "fetch", "pull", "ls-remote", "push":
-		isPush := sub == "push"
-		if (isPush && !policy.AllowPush) || (!isPush && !policy.AllowFetch) {
-			return nil, fmt.Errorf("%w: %s is disabled", ErrRemoteOperationRefused, sub)
-		}
-		remote, remoteURL := resolveTargetRemote(ctx, targetWT, privGitDir, args[1:])
-		if isPush && canonicalCleanPath(remoteURL) == canonicalCleanPath(view.trunkDir) && !policy.ApprovedRemotes[view.trunkDir] {
-			return nil, fmt.Errorf("%w: pushing directly to trunk is forbidden", ErrRemoteOperationRefused)
-		}
-		if !isRemoteApproved(policy.ApprovedRemotes, remote, remoteURL) {
-			return nil, fmt.Errorf("%w: remote %q (%s) is not approved for %s", ErrRemoteOperationRefused, remote, remoteURL, sub)
-		}
-		if policy.CredentialCheck != nil {
-			if err := policy.CredentialCheck(ctx, sub, remote, remoteURL); err != nil {
-				return nil, fmt.Errorf("%w: credential check failed: %w", ErrRemoteOperationRefused, err)
-			}
-		}
-	case "repack":
-		for _, a := range args[1:] {
-			if a == "-l" || a == "--local" || (strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.Contains(a, "l")) {
-				return args, nil
-			}
-		}
-		return append([]string{"repack", "-l"}, args[1:]...), nil
-	}
-	return args, nil
-}
-
-func resolveTargetRemote(ctx context.Context, targetWT, privGitDir string, restArgs []string) (string, string) {
-	remote := "origin"
-	for _, a := range restArgs {
-		if !strings.HasPrefix(a, "-") && a != "" {
-			remote = a
-			break
-		}
-	}
-	cfgDir := targetWT
-	cfgArgs := []string{"config", "--get", "remote." + remote + ".url"}
-	if privGitDir != "" && privGitDir != filepath.Join(targetWT, ".git") {
-		cfgDir = filepath.Dir(privGitDir)
-		cfgArgs = []string{"--git-dir=" + privGitDir, "config", "--get", "remote." + remote + ".url"}
-	}
-	if out, code, err := gitexec.Run(ctx, cfgDir, cfgArgs, gitexec.Opts{Profile: gitexec.ProfileHermetic}); err == nil && code == 0 {
-		if url := strings.TrimSpace(string(out)); url != "" {
-			return remote, url
-		}
-	}
-	return remote, remote
-}
-
-func isRemoteApproved(approved map[string]bool, remote, remoteURL string) bool {
-	if approved[remote] || approved[remoteURL] {
-		return true
-	}
-	cleanURL := canonicalCleanPath(remoteURL)
-	for k, ok := range approved {
-		if ok && cleanURL != "" && canonicalCleanPath(k) == cleanURL {
-			return true
-		}
-	}
-	return false
-}
 
 func syncCoreOverlayToWorktree(view *managedView) error {
 	if err := syncViewGitOverlay(view); err != nil {

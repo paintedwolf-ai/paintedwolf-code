@@ -236,7 +236,7 @@ func TestPythonReceiptA19PartialMoveRefusalAndHTTP(t *testing.T) {
 				Decision:            pythonruntime.DecisionDeny,
 				StopCode:            pythonruntime.StopEffectNotAllowed,
 				AuthoritativeTarget: pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "root-1", RelPath: ".git/hooks/pre-commit"},
-				Reason:              "protected path with token=supersecretvalue123",
+				Reason:              "protected path with token=ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3",
 			},
 		},
 		HTTPRecords: []pythonadmission.HTTPRecord{
@@ -278,7 +278,7 @@ func TestPythonReceiptA19PartialMoveRefusalAndHTTP(t *testing.T) {
 	if len(receipt.Refusals) != 1 || receipt.Refusals[0].OperationID != "adm-deny" {
 		t.Fatalf("refusals = %+v, want only adm-deny", receipt.Refusals)
 	}
-	if strings.Contains(receipt.Refusals[0].Reason, "supersecretvalue123") {
+	if strings.Contains(receipt.Refusals[0].Reason, "ghp_Kg5FiiXSE4tj3gDONnze6GMypjsxsCu09Aq3") {
 		t.Fatalf("refusal reason leaked secret: %q", receipt.Refusals[0].Reason)
 	}
 	if len(receipt.Network) != 3 {
