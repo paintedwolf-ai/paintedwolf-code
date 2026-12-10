@@ -73,16 +73,6 @@ var verificationPredicates = map[VerificationPredicateKind]struct {
 	PredicateExitStatus: {MethodChildExit, "no_child_exit_status"},
 }
 
-// VerificationPredicateKinds are every check an objective may declare.
-func VerificationPredicateKinds() []VerificationPredicateKind {
-	kinds := make([]VerificationPredicateKind, 0, len(verificationPredicates))
-	for kind := range verificationPredicates {
-		kinds = append(kinds, kind)
-	}
-	slices.Sort(kinds)
-	return kinds
-}
-
 type VerificationArtifact struct {
 	Kind     VerificationArtifactKind `json:"kind"`
 	Identity string                   `json:"identity"`

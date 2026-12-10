@@ -53,7 +53,7 @@ func TestVerificationKindsMatchTheToolSchema(t *testing.T) {
 		declaredArtifacts = append(declaredArtifacts, string(kind))
 	}
 	declaredPredicates := []string{}
-	for _, kind := range VerificationPredicateKinds() {
+	for kind := range verificationPredicates {
 		declaredPredicates = append(declaredPredicates, string(kind))
 		if verificationPredicates[kind].method == "" || verificationPredicates[kind].unobserved == "" {
 			t.Errorf("check %q declares no adapter or unobserved reason", kind)
