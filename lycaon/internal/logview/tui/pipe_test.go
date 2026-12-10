@@ -145,8 +145,8 @@ func TestPipeClipboardErrorSurfaces(t *testing.T) {
 // Each platform's interpreter runs the command line, named by its variable or
 // else its default.
 func TestPipeShellFollowsThePlatformInterpreter(t *testing.T) {
-	for platform, conventions := range hostos.DeclaredConventions() {
-		interpreter := conventions.Shell
+	for _, platform := range hostos.Platforms() {
+		interpreter := platform.Conventions().Shell
 		for _, named := range []string{"", "/opt/shell"} {
 			shell, args := pipeShell("wc -l", interpreter, func(key string) string {
 				if key == interpreter.Variable {

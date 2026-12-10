@@ -19,13 +19,12 @@ func resolve() (installation, error) {
 	if err != nil {
 		return installation{}, err
 	}
-	conventions := hostos.Host{}.Conventions()
 	bin := ""
-	if path := strings.TrimSpace(os.Getenv(EnvGitBinary)); path != "" && testEnvArmed() && isExecutable(path, conventions) {
+	if path := strings.TrimSpace(os.Getenv(EnvGitBinary)); path != "" && testEnvArmed() && isExecutable(path, hostos.Host{}.Conventions()) {
 		bin = path
 	}
 	if bin == "" {
-		bin = bundledBinary(configlayout.EngineRoot(), layout, conventions)
+		bin = BundledBinary(configlayout.EngineRoot())
 	}
 	if bin == "" {
 		return installation{}, &UnavailableError{Reason: "missing"}
@@ -49,6 +48,7 @@ func BundledBinary(root string) string {
 	return bundledBinary(root, layout, hostos.Host{}.Conventions())
 }
 
+// bundledBinary finds layout's executable under root when conventions let it run.
 func bundledBinary(root string, layout Layout, conventions hostos.Conventions) string {
 	if root == "" {
 		return ""

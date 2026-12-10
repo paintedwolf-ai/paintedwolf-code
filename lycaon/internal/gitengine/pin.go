@@ -65,7 +65,7 @@ type pinnedPlatform struct {
 func resolvePlatform(p pinFile, goos, goarch string) (pinnedPlatform, error) {
 	platform, ok := p.Platforms[platformKey(goos, goarch)]
 	if !ok {
-		return pinnedPlatform{}, fmt.Errorf("gitengine: pin.yaml missing platform entry for %s/%s", goos, goarch)
+		return pinnedPlatform{}, missingPlatformError(goos, goarch)
 	}
 	resolved := pinnedPlatform{
 		gitVersion:      strings.TrimSpace(platform.GitVersion),
@@ -109,43 +109,68 @@ func loadPin() (pinFile, error) {
 	return p, err
 }
 
-var pinned = sync.OnceValues(func() (pinnedPlatform, error) {
-	p, err := loadPin()
-	if err != nil {
-		return pinnedPlatform{}, err
-	}
-	// The pin is keyed by Go target.
-	return resolvePlatform(p, runtime.GOOS, runtime.GOARCH)
-})
-
-// DeclaredLayouts lists every pinned platform's layout, keyed by Go target
-// "goos-goarch".
-func DeclaredLayouts() (map[string]Layout, error) {
+// declaredPlatforms resolves every platform the pin declares, keyed by Go
+// target "goos-goarch". One invalid entry refuses the whole pin.
+var declaredPlatforms = sync.OnceValues(func() (map[string]pinnedPlatform, error) {
 	p, err := loadPin()
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string]Layout, len(p.Platforms))
+	out := make(map[string]pinnedPlatform, len(p.Platforms))
 	for key := range p.Platforms {
 		goos, goarch, _ := strings.Cut(key, "-")
 		platform, err := resolvePlatform(p, goos, goarch)
 		if err != nil {
 			return nil, err
 		}
+		out[key] = platform
+	}
+	return out, nil
+})
+
+// DeclaredLayouts lists every pinned platform's layout, keyed by Go target
+// "goos-goarch".
+func DeclaredLayouts() (map[string]Layout, error) {
+	platforms, err := declaredPlatforms()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]Layout, len(platforms))
+	for key, platform := range platforms {
 		out[key] = platform.layout
 	}
 	return out, nil
 }
 
-// PinnedLayout is the running platform's pinned toolchain layout.
+// PinnedLayout is the running platform's entry in DeclaredLayouts.
 func PinnedLayout() (Layout, error) {
-	platform, err := pinned()
-	return platform.layout, err
+	layouts, err := DeclaredLayouts()
+	if err != nil {
+		return Layout{}, err
+	}
+	return runningEntry(layouts)
 }
 
 func loadPinnedReportedVersion() (string, error) {
-	platform, err := pinned()
+	platforms, err := declaredPlatforms()
+	if err != nil {
+		return "", err
+	}
+	platform, err := runningEntry(platforms)
 	return platform.reportedVersion, err
+}
+
+// runningEntry selects the running Go target's entry from a per-platform map.
+func runningEntry[T any](entries map[string]T) (T, error) {
+	entry, ok := entries[platformKey(runtime.GOOS, runtime.GOARCH)]
+	if !ok {
+		return entry, missingPlatformError(runtime.GOOS, runtime.GOARCH)
+	}
+	return entry, nil
+}
+
+func missingPlatformError(goos, goarch string) error {
+	return fmt.Errorf("gitengine: pin.yaml missing platform entry for %s/%s", goos, goarch)
 }
 
 func platformKey(goos, goarch string) string {

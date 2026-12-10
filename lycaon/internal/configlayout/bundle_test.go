@@ -14,7 +14,7 @@ import (
 // layout or none.
 func platformInstalls() map[hostos.CatalogPlatform]Install {
 	out := map[hostos.CatalogPlatform]Install{}
-	for platform := range hostos.DeclaredConventions() {
+	for _, platform := range hostos.Platforms() {
 		out[platform] = installs[platform]
 	}
 	return out
@@ -88,7 +88,8 @@ func TestSiblingExecutableFollowsTheHostLayout(t *testing.T) {
 	write(filepath.Join(contents, "MacOS", "helper"), 0o755)
 	flat := filepath.Join(root, "build", "lycaon-dev")
 	write(flat, 0o755)
-	for platform, conventions := range hostos.DeclaredConventions() {
+	for _, platform := range hostos.Platforms() {
+		conventions := platform.Conventions()
 		install := platformInstalls()[platform]
 		helper := conventions.ExecutableName("helper")
 		write(filepath.Join(contents, "MacOS", helper), 0o755)

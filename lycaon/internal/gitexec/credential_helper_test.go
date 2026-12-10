@@ -18,7 +18,7 @@ func TestCredentialHelperResolutionPerPlatform(t *testing.T) {
 	keychain := "!'/opt/painted-wolf-code/pw' git-credential-osxkeychain"
 	for _, vaultServes := range []bool{true, false} {
 		for _, tc := range []struct {
-			helper      string
+			helper       string
 			unconfigured bool
 		}{
 			{"", true}, {"store", true}, {" store ", true},

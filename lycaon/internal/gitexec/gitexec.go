@@ -318,4 +318,3 @@ func (e execution) buildArgvWithSigning(ctx context.Context, cwd string, opts Op
 	}
 	return append(out, diffDriverFlagArgs(args)...), network, nil
 }
-

@@ -114,9 +114,6 @@ func (p CatalogPlatform) Conventions() Conventions {
 	return conventions[CatalogUnsupported]
 }
 
-// DeclaredConventions lists every declared platform's conventions.
-func DeclaredConventions() map[CatalogPlatform]Conventions { return maps.Clone(conventions) }
-
 // ExecutableName is the file name of the executable called name.
 func (c Conventions) ExecutableName(name string) string { return name + c.ExecutableSuffix }
 

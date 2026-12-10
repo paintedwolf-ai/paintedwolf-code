@@ -69,7 +69,8 @@ func TestEditingCommandsFollowTheModifierOrderOfTheCommandTable(t *testing.T) {
 func TestKeyboardFollowsThePlatformConvention(t *testing.T) {
 	undo, err := parseChord("Meta+z")
 	testutil.FailErr(t, "parseChord failed", err)
-	for platform, keyboard := range hostos.DeclaredConventions() {
+	for _, platform := range hostos.Platforms() {
+		keyboard := platform.Conventions()
 		mod, ok := modifierWith("Mod", keyboard)
 		want, declared := modifierKeys[string(keyboard.ShortcutModifier)]
 		if !ok || !declared || mod.name != want.name {

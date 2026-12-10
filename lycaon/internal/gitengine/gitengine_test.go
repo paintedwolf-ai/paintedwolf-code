@@ -39,7 +39,7 @@ func TestEachPinnedLayoutLocatesItsToolchain(t *testing.T) {
 	t.Parallel()
 	layouts, err := DeclaredLayouts()
 	testutil.FailErr(t, "read pinned layouts", err)
-	conventions := hostos.DeclaredConventions()
+	platforms := hostos.Platforms()
 	for key, layout := range layouts {
 		root := filepath.Join(t.TempDir(), "engine")
 		toolchain := filepath.Join(root, "gitengine")
@@ -49,7 +49,8 @@ func TestEachPinnedLayoutLocatesItsToolchain(t *testing.T) {
 		}
 		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(bin), 0o755))
 		testutil.FailErr(t, "write", os.WriteFile(bin, nil, 0o644))
-		for platform, c := range conventions {
+		for _, platform := range platforms {
+			c := platform.Conventions()
 			want := ""
 			if !c.PermissionBits {
 				want = bin
@@ -59,8 +60,8 @@ func TestEachPinnedLayoutLocatesItsToolchain(t *testing.T) {
 			}
 		}
 		testutil.FailErr(t, "chmod", os.Chmod(bin, 0o755))
-		for platform, c := range conventions {
-			if got := bundledBinary(root, layout, c); got != bin {
+		for _, platform := range platforms {
+			if got := bundledBinary(root, layout, platform.Conventions()); got != bin {
 				t.Errorf("%s under %s conventions missed the executable: %q", key, platform, got)
 			}
 		}
