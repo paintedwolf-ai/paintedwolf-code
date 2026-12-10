@@ -34,6 +34,9 @@ One rule, keyed to the session's attached folders, resolves every path, so the m
 
 Git pathspecs stay repository-relative because they name index entries and revisions ([Git](git.md)). Neither expansion nor a label grants anything: scope is checked again where the effect occurs ([path grants](authorization.md#path-grants)), and a schema, prompt or earlier classification never authorizes a later write. A folder that was removed or renamed refuses with the current list ([Projects](projects.md)).
 
+Tool classes are declared in the manifest's `tool_classes` lists, and each list is the only definition of its class. OAR facts such as `tool_is_task` and `tool_is_delegation`, the matching workflow conditions, guards, execution state and prompt facts read them through the generated contracts. `tool_is_state` and `tool_is_handoff` follow the contract owner (`workflow_state`, `handoff`). A tool outside the catalog, including an MCP or extension tool whose name starts with `state_` or `handoff_`, is in no class. A tool changes files when its contract declares the `file_change` capability; high-risk conditions, execution state and worker completion all read that one capability. Code generation refuses a class member with no contract.
+
+
 ## Command programs
 
 A `command` call is an ordinary bash program (pipes, loops, functions, substitutions, redirects, background jobs) with no shell behind it. Catalogued utilities run as native operations; other programs launch under confinement, and `external --` selects an installed program where a native form exists. An unsupported form refuses with a typed code; it never falls back to an installed binary or a shell.

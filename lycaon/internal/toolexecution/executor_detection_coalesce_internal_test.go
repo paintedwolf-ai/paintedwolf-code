@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"math/rand"
 	"net"
 	"net/netip"
@@ -567,8 +568,8 @@ func TestPreRunEgressVerdictMatchesInRunHopProperty(t *testing.T) {
 		prepCtx := hitl.WithApprovalPreparation(egressgate.WithReviewedRecipients(t.Context()))
 		reviews, pending, preErr := preparePreRunEgress(exec, prepCtx, tool, args, tc)
 		if denyHosts[strings.ToLower(host)] {
-			if reject := toolrejection.AsToolReject(preErr); reject == nil || reject.Code != hitl.CodeApprovalRuleDenied {
-				t.Fatalf("seed=%d iter=%d host=%s: pre-run refusal = %v, want %s", seed, iter, host, preErr, hitl.CodeApprovalRuleDenied)
+			if reject := toolrejection.AsToolReject(preErr); reject == nil || reject.Code != policycode.ApprovalRuleDenied {
+				t.Fatalf("seed=%d iter=%d host=%s: pre-run refusal = %v, want %s", seed, iter, host, preErr, policycode.ApprovalRuleDenied)
 			}
 		}
 

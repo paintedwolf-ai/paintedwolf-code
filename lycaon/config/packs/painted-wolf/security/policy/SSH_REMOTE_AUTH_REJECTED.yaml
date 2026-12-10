@@ -13,6 +13,7 @@ when: >-
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [sandbox_post_invoke]
 message: remote SSH server rejected public-key authentication with the signing agent available
 what: The remote SSH server rejected public-key authentication{% if paintedwolf.ssh_stage %} in `{{ paintedwolf.ssh_stage }}`{% endif %}{% if paintedwolf.ssh_destination %} at `{{ paintedwolf.ssh_destination }}`{% endif %}.
 cause: Transport and host-key verification succeeded and the approved SSH signing agent was available, so the remote server rejected the offered public key or account access.{% if paintedwolf.ssh_probed_paths %} Default client probes of {{ paintedwolf.ssh_probed_paths }} were also withheld by the key-material floor.{% endif %}

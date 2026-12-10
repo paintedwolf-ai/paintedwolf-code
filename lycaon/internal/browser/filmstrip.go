@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/contactsheet"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/policycode"
 	_ "golang.org/x/image/webp"
 )
 
@@ -60,7 +61,7 @@ func NormalizeCaptureMode(mode string) (string, error) {
 	case CaptureModeFilmstrip, CaptureModeTimeline:
 		return m, nil
 	default:
-		return "", browserengine.Reject("CAPTURE_MODE_INVALID", map[string]any{"mode": mode})
+		return "", browserengine.Reject(policycode.CaptureModeInvalid, map[string]any{"mode": mode})
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -245,7 +246,7 @@ func TestValidatePromoteSyntaxHostFailureAndInterruptOverrideEarlierSyntaxError(
 		if _, ok := data["unhealthy_in_scope_count"]; ok {
 			t.Fatalf("interrupted scan must not emit partial unhealthy_in_scope_count: %+v", data)
 		}
-		rendered := toolrejection.FormatDecisionReject(OverlayPromoteSyntaxUnhealthyCode, data, fmttr).Error()
+		rendered := toolrejection.FormatDecisionReject(policycode.OverlayPromoteSyntaxUnhealthy, data, fmttr).Error()
 		if strings.Contains(rendered, "file(s) did not parse") {
 			t.Fatalf("timeout rejection rendered partial syntax-count advice:\n%s", rendered)
 		}
@@ -293,7 +294,7 @@ func TestValidatePromoteSyntaxHostFailureAndInterruptOverrideEarlierSyntaxError(
 		if _, ok := data["unhealthy_count"]; ok {
 			t.Fatalf("failed scan must not emit partial unhealthy_count: %+v", data)
 		}
-		rendered := toolrejection.FormatDecisionReject(OverlayPromoteSyntaxUnhealthyCode, data, fmttr).Error()
+		rendered := toolrejection.FormatDecisionReject(policycode.OverlayPromoteSyntaxUnhealthy, data, fmttr).Error()
 		if strings.Contains(rendered, "file(s) did not parse") {
 			t.Fatalf("parser failure rejection rendered partial syntax-count advice:\n%s", rendered)
 		}
@@ -337,7 +338,7 @@ func TestValidatePromoteSyntaxHostFailureAndInterruptOverrideEarlierSyntaxError(
 		if _, ok := data["unhealthy_count"]; ok {
 			t.Fatalf("canceled scan must not emit partial unhealthy_count: %+v", data)
 		}
-		rendered := toolrejection.FormatDecisionReject(OverlayPromoteSyntaxUnhealthyCode, data, fmttr).Error()
+		rendered := toolrejection.FormatDecisionReject(policycode.OverlayPromoteSyntaxUnhealthy, data, fmttr).Error()
 		if strings.Contains(rendered, "file(s) did not parse") {
 			t.Fatalf("canceled rejection rendered partial syntax-count advice:\n%s", rendered)
 		}
@@ -407,7 +408,7 @@ func TestUniquePromotePlanKeyFallbackAndRenderedSyntaxRefusal(t *testing.T) {
 	if issue == nil {
 		t.Fatal("expected syntax refusal, got nil")
 	}
-	rendered := toolrejection.FormatDecisionReject(OverlayPromoteSyntaxUnhealthyCode, issue.rejectData("job-render"), fmttr).Error()
+	rendered := toolrejection.FormatDecisionReject(policycode.OverlayPromoteSyntaxUnhealthy, issue.rejectData("job-render"), fmttr).Error()
 	if !strings.Contains(rendered, "3 file(s) did not parse; 1 of them are in the paths this worker was asked to change.") {
 		t.Fatalf("rendered syntax refusal missing expected counts:\n%s", rendered)
 	}

@@ -10,28 +10,16 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
-// Compare reject codes returned by scan_compare validation.
-const (
-	CompareRejectOldNotFound        = "SCAN_COMPARE_OLD_NOT_FOUND"
-	CompareRejectNewNotFound        = "SCAN_COMPARE_NEW_NOT_FOUND"
-	CompareRejectNotComplete        = "SCAN_COMPARE_NOT_COMPLETE"
-	CompareRejectProjectMismatch    = "SCAN_COMPARE_PROJECT_MISMATCH"
-	CompareRejectSameScan           = "SCAN_COMPARE_SAME_SCAN"
-	CompareRejectScannerMismatch    = "SCAN_COMPARE_SCANNER_MISMATCH"
-	CompareRejectDefinitionMismatch = "SCAN_COMPARE_DEFINITION_MISMATCH"
-	CompareRejectFingerprintScheme  = "SCAN_COMPARE_FINGERPRINT_SCHEME_MISMATCH"
-	CompareRejectCoverageIncomplete = "SCAN_COMPARE_COVERAGE_INCOMPLETE"
-)
-
 // CompareReject is a structured scan_compare validation failure, formatted for tools.
 type CompareReject struct {
-	Code string
+	Code policycode.Code
 	Data map[string]any
 }
 
@@ -39,7 +27,7 @@ func (e *CompareReject) Error() string {
 	if e == nil {
 		return ""
 	}
-	return e.Code
+	return e.Code.String()
 }
 
 // An omitted baseline selects the preceding compatible complete scan.
@@ -60,7 +48,7 @@ func ResolveCompareBaseline(ctx context.Context, coord ScanCoordinator, oldScanI
 		return "", err
 	}
 	if latest == nil {
-		return "", &CompareReject{Code: CompareRejectNewNotFound}
+		return "", &CompareReject{Code: policycode.ScanCompareNewNotFound}
 	}
 	baseline, err := coord.PreviousComplete(ctx, *latest)
 	if err != nil {
@@ -68,7 +56,7 @@ func ResolveCompareBaseline(ctx context.Context, coord ScanCoordinator, oldScanI
 	}
 	if baseline == nil || strings.TrimSpace(baseline.ID) == "" {
 		return "", &CompareReject{
-			Code: CompareRejectOldNotFound,
+			Code: policycode.ScanCompareOldNotFound,
 			Data: map[string]any{"reason": "no_previous_complete", "scan_baseline_missing": true},
 		}
 	}
@@ -86,7 +74,7 @@ func (c *CoordinatorImpl) Compare(ctx context.Context, oldScanID, newScanID stri
 		return nil, fmt.Errorf("old_scan_id and new_scan_id required")
 	}
 	if oldScanID == newScanID {
-		return nil, &CompareReject{Code: CompareRejectSameScan}
+		return nil, &CompareReject{Code: policycode.ScanCompareSameScan}
 	}
 
 	metadata, err := c.findings.metadata(ctx, []string{oldScanID, newScanID})
@@ -103,10 +91,10 @@ func (c *CoordinatorImpl) Compare(ctx context.Context, oldScanID, newScanID stri
 		}
 	}
 	if oldScan == nil {
-		return nil, &CompareReject{Code: CompareRejectOldNotFound}
+		return nil, &CompareReject{Code: policycode.ScanCompareOldNotFound}
 	}
 	if newScan == nil {
-		return nil, &CompareReject{Code: CompareRejectNewNotFound}
+		return nil, &CompareReject{Code: policycode.ScanCompareNewNotFound}
 	}
 	if err := validateComparison(oldScan, newScan); err != nil {
 		return nil, err
@@ -132,25 +120,25 @@ func (c *CoordinatorImpl) Compare(ctx context.Context, oldScanID, newScanID stri
 
 func validateComparison(oldScan, newScan *api.CodeScan) error {
 	if oldScan.Status != api.CodeScanStatusComplete || newScan.Status != api.CodeScanStatusComplete {
-		return &CompareReject{Code: CompareRejectNotComplete, Data: map[string]any{"scan_old_status": string(oldScan.Status), "scan_new_status": string(newScan.Status)}}
+		return &CompareReject{Code: policycode.ScanCompareNotComplete, Data: map[string]any{"scan_old_status": string(oldScan.Status), "scan_new_status": string(newScan.Status)}}
 	}
 	if oldScan.CanonicalPath != newScan.CanonicalPath {
-		return &CompareReject{Code: CompareRejectProjectMismatch}
+		return &CompareReject{Code: policycode.ScanCompareProjectMismatch}
 	}
 	if oldScan.ScannerID != newScan.ScannerID {
-		return &CompareReject{Code: CompareRejectScannerMismatch}
+		return &CompareReject{Code: policycode.ScanCompareScannerMismatch}
 	}
 	if oldScan.FingerprintScheme == "" || oldScan.FingerprintScheme != newScan.FingerprintScheme {
-		return &CompareReject{Code: CompareRejectFingerprintScheme}
+		return &CompareReject{Code: policycode.ScanCompareFingerprintSchemeMismatch}
 	}
 	if oldScan.ExecutionFingerprint == "" || oldScan.ExecutionFingerprint != newScan.ExecutionFingerprint {
-		return &CompareReject{Code: CompareRejectDefinitionMismatch}
+		return &CompareReject{Code: policycode.ScanCompareDefinitionMismatch}
 	}
 	if !CoversGeneration(oldScan.CoverageStatus) || !CoversGeneration(newScan.CoverageStatus) {
-		return &CompareReject{Code: CompareRejectCoverageIncomplete}
+		return &CompareReject{Code: policycode.ScanCompareCoverageIncomplete}
 	}
 	if oldScan.FindingSetID == "" || newScan.FindingSetID == "" {
-		return &CompareReject{Code: CompareRejectCoverageIncomplete}
+		return &CompareReject{Code: policycode.ScanCompareCoverageIncomplete}
 	}
 	return nil
 }
@@ -351,7 +339,7 @@ func (c *CoordinatorImpl) validateBoundedComparison(ctx context.Context, oldScan
 		return err
 	}
 	if !slices.Equal(before, after) {
-		return &CompareReject{Code: CompareRejectCoverageIncomplete}
+		return &CompareReject{Code: policycode.ScanCompareCoverageIncomplete}
 	}
 	return nil
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -89,7 +90,7 @@ func TestRedirectAbandonLeavesDestination(t *testing.T) {
 func conflictCode(err error) bool {
 	var conflict *native.ExecutionRevisionConflict
 	reject := toolrejection.AsToolReject(err)
-	return errors.As(err, &conflict) || (reject != nil && (reject.Code == "COMMAND_REVISION_CONFLICT" || reject.Code == "TEXT_WRITE_CONFLICT"))
+	return errors.As(err, &conflict) || (reject != nil && (reject.Code == policycode.CommandRevisionConflict || reject.Code == policycode.TextWriteConflict))
 }
 
 func TestRedirectConflictsWhenDestinationMovesAfterCapture(t *testing.T) {
@@ -98,7 +99,7 @@ func TestRedirectConflictsWhenDestinationMovesAfterCapture(t *testing.T) {
 	testutil.FailErr(t, "concurrent human change", os.WriteFile(h.path("out.txt"), []byte("human\n"), 0o644))
 	_, err := staged.Publish(t.Context())
 	reject := toolrejection.AsToolReject(err)
-	if !conflictCode(err) || reject == nil || reject.Code != "COMMAND_REVISION_CONFLICT" {
+	if !conflictCode(err) || reject == nil || reject.Code != policycode.CommandRevisionConflict {
 		t.Fatalf("moved destination did not conflict: %v", err)
 	}
 	if h.read("out.txt") != "human\n" {
@@ -190,7 +191,7 @@ func TestInputRedirectRefusesChangedCapturedBytes(t *testing.T) {
 	defer input.Close()
 	testutil.FailErr(t, "later change", os.WriteFile(h.path("in.txt"), []byte("changed bytes!\n"), 0644))
 	data, err := io.ReadAll(input)
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "COMMAND_REVISION_CONFLICT" || len(data) != 0 {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.CommandRevisionConflict || len(data) != 0 {
 		t.Fatalf("changed input escaped under captured pin: %q %v", data, err)
 	}
 	pins := h.pins.pins[inv.Identity.ExecutionID]
@@ -214,7 +215,7 @@ func TestRedirectOutsideRootsIsRefusedWithoutEffect(t *testing.T) {
 	}
 	r := h.run("", "rm", "-f", "--", outside)
 	reject := toolrejection.AsToolReject(r.err)
-	if r.result.Terminal != toolcontract.ProducerRefused || reject == nil || reject.Code != r.result.StopCode || r.result.EffectCertainty != toolcontract.NoEffect {
+	if r.result.Terminal != toolcontract.ProducerRefused || reject == nil || reject.Code.String() != r.result.StopCode.String() || r.result.EffectCertainty != toolcontract.NoEffect {
 		t.Fatalf("rm outside roots %+v %v %q", r.result, r.err, r.stderr)
 	}
 }
@@ -389,7 +390,7 @@ func TestEditReplaceLinesCodeRewriteAndSourceCapture(t *testing.T) {
 		t.Fatalf("edit: %+v %v %q", r.result, r.err, h.read("file.txt"))
 	}
 	same := h.run("", "edit", "--path", "file.txt", "--old-string", "BETA", "--new-string", "BETA")
-	if reject := toolrejection.AsToolReject(same.err); reject == nil || reject.Code != "EDIT_ARGS_CONFLICT" || reject.Data["detail"] != "old_string and new_string must differ" {
+	if reject := toolrejection.AsToolReject(same.err); reject == nil || reject.Code != policycode.EditArgsConflict || reject.Data["detail"] != "old_string and new_string must differ" {
 		t.Fatalf("identical edit strings: %+v %v", same.result, same.err)
 	}
 	if r := h.run("", "replace-lines", "--path", "file.txt", "--start", "2", "--end", "3", "--content", "two\nthree"); r.err != nil || r.result.Status != 0 || h.read("file.txt") != "alpha\ntwo\nthree\n" {

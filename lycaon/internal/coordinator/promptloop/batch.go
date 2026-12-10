@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -23,6 +24,18 @@ import (
 	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+// storedCode resolves a code the session carries by identifier, such as a
+// program receipt's stop code, against the session's catalog. Without a
+// catalog resolver only stock codes resolve.
+func (l *toolInvocations) storedCode(ctx context.Context, sessionID, id string) policycode.Code {
+	if l.Deps.PolicyCode == nil {
+		code, _ := policycode.Resolve(id)
+		return code
+	}
+	code, _ := l.Deps.PolicyCode(ctx, sessionID, id)
+	return code
+}
 
 // ExecuteBatchForContract executes one tool-call batch through the production
 // tool-batch pipeline for contract tests verifying live refusal emission.
@@ -557,7 +570,7 @@ func (l *toolBatch) announceToolAskAfterCommit(ctx context.Context, sessionID, t
 	if l == nil || l.Projection.Deps.AnnouncePendingToolAsk == nil {
 		return
 	}
-	if strings.TrimSpace(strings.ToLower(toolName)) != "ask_user" {
+	if strings.TrimSpace(strings.ToLower(toolName)) != toolcontract.ToolAskUser {
 		return
 	}
 	l.Projection.Deps.AnnouncePendingToolAsk(ctx, sessionID)
@@ -593,7 +606,7 @@ func (l *toolBatch) executeOneToolCall(
 ) singleToolOutcome {
 	ctx = toolreach.WithRequest(ctx, tools.TurnReach(toolCtx))
 	if proseTurn && !workerProseAllowsTool(sess, tc.Name) {
-		return l.refuseToolCall(tc, assistantMessageID, l.Tools.rejectToolOccurrence(ctx, sess, tc, toolCtx, "TOOL_INVOKE_PROSE_TURN", nil))
+		return l.refuseToolCall(tc, assistantMessageID, l.Tools.rejectToolOccurrence(ctx, sess, tc, toolCtx, policycode.ToolInvokeProseTurn, nil))
 	}
 	ctx, doomPreCount, reject := l.preflightToolCall(ctx, sess, sessionID, assistantMessageID, tc, taskAllowlist, toolCtx.Source.EditorReadBases)
 	if reject != nil {
@@ -633,8 +646,8 @@ func (l *toolBatch) executeOneToolCall(
 	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentToolResult, oar.ContentObservation{Segments: []oar.ContentSegment{
 		oarContentSegment(run.content, api.MessageRoleTool, toolOrigin, api.ContentAuthorityNone, api.ContentTrustTierUntrusted, tc.Name),
 	}}, tc.Name, tc.Args); blocked {
-		run.failure = rejectionFailure(reject.Code(), "content_policy_rejection", invocationFailureOwner(run.contract, run.captures), reject.Facts.FeedbackFor(reject.Code()).Details)
-		settled, settleErr := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "content_policy", reject.Code(), run.captures.ownerRef)
+		run.failure = rejectionFailure(reject.Code().String(), "content_policy_rejection", invocationFailureOwner(run.contract, run.captures), reject.Facts.FeedbackFor(reject.Code()).Details)
+		settled, settleErr := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "content_policy", reject.Code().String(), run.captures.ownerRef)
 		if settleErr != nil {
 			return l.settlementHostFault(tc, assistantMessageID, run, settleErr)
 		}
@@ -642,7 +655,7 @@ func (l *toolBatch) executeOneToolCall(
 	}
 
 	if program := run.captures.commandProgram; program != nil && program.State == "rejected" {
-		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected).WithCode(program.StopCode)
+		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected).WithCode(l.Tools.storedCode(ctx, sessionID, program.StopCode))
 	}
 	toolMsg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &run)
 	settled, settleErr := l.settleToolResult(ctx, tc, toolCtx, toolMsg, run)

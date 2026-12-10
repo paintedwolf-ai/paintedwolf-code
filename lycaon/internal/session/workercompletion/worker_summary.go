@@ -3,7 +3,6 @@ package workercompletion
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"maps"
 	"strings"
 	"unicode/utf8"
@@ -13,20 +12,13 @@ import (
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-const (
-	// WorkerSummaryNoArtifactCode blocks an implementer summary with no disk artifact proof.
-	WorkerSummaryNoArtifactCode     = "WORKER_SUMMARY_NO_ARTIFACT"
-	workerScoutNoSurveyEvidenceCode = "WORKER_SCOUT_NO_SURVEY_EVIDENCE"
-)
-
-// WorkerSummaryNoProseCode marks a missing parent survey.
-const WorkerSummaryNoProseCode = "WORKER_TURN_NO_PROSE"
 
 // WorkerSummaryEvalInput binds a report to its worker evidence.
 type WorkerSummaryEvalInput struct {
@@ -62,7 +54,7 @@ type WorkerSummaryEvalResult struct {
 	Status     string
 	Summary    string
 	Report     WorkerCompletionReport
-	HintCode   string
+	HintCode   policycode.Code
 	HintData   map[string]any
 	HintCopy   map[string]string
 	HintEffect oarcore.Effect
@@ -101,13 +93,13 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 	obs := workerSummaryObs{MissingReport: in.MissingReport && !in.SpendLimitReached, SpendLimitReached: in.SpendLimitReached, NoProse: brief == "" && !missing}
 	switch {
 	case obs.SpendLimitReached:
-		obs.RejectDataCodes = append(obs.RejectDataCodes, WorkerSpendLimitReachedCode)
+		obs.RejectDataCodes = append(obs.RejectDataCodes, policycode.WorkerSpendLimitReached.String())
 	case obs.MissingReport:
-		obs.RejectDataCodes = append(obs.RejectDataCodes, WorkerCompletionReportMissingCode)
+		obs.RejectDataCodes = append(obs.RejectDataCodes, policycode.WorkerCompletionReportMissing.String())
 	}
 	if in.MaxChars > 0 && utf8.RuneCountInString(brief) > in.MaxChars {
 		obs.ActualChars, obs.MaxChars = utf8.RuneCountInString(brief), in.MaxChars
-		obs.RejectDataCodes = append(obs.RejectDataCodes, "WORKER_SUMMARY_TOO_LONG")
+		obs.RejectDataCodes = append(obs.RejectDataCodes, policycode.WorkerSummaryTooLong.String())
 	}
 	if obs.MissingReport {
 		return decideWorkerSummary(ctx, in, &audit, brief, obs, report)
@@ -116,7 +108,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 	if prompts.AgentIsReadScout(in.AgentType) && strings.EqualFold(strings.TrimSpace(report.LegStatus), "complete") {
 		if !audit.recordScoutSurveyCheck() {
 			obs.NoSurveyEvidence = true
-			obs.RejectDataCodes = append(obs.RejectDataCodes, workerScoutNoSurveyEvidenceCode)
+			obs.RejectDataCodes = append(obs.RejectDataCodes, policycode.WorkerScoutNoSurveyEvidence.String())
 		}
 	}
 
@@ -142,11 +134,11 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 			obs.Offenders = append(obs.Offenders, offenders...)
 			obs.RejectDataCodes = append(obs.RejectDataCodes, citationEval.Code)
 			switch citationEval.Code {
-			case guidance.SurfaceClaimUngroundedCode:
+			case policycode.SurfaceClaimUngrounded.String():
 				obs.SurfaceClaimUngrounded = true
-			case guidance.PageMeasureUngroundedCode:
+			case policycode.PageMeasureUngrounded.String():
 				obs.PageMeasureUngrounded = true
-			case guidance.WorkerURLNotObservedCode:
+			case policycode.WorkerUrlNotObserved.String():
 				obs.UnobservedCitedURLs = append([]string(nil), offenders...)
 			default:
 				obs.UnobservedCitedHandles = append([]string(nil), offenders...)
@@ -177,7 +169,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 		proof := childHadImplementerArtifact(ctx, in.ProjectDir, in.BaseRevision, in.ChildMessages, in.WorkspaceCheck, in.WorkspaceChanges)
 		if !audit.recordImplementerArtifactCheck(proof) {
 			obs.NoArtifact = true
-			obs.RejectDataCodes = append(obs.RejectDataCodes, WorkerSummaryNoArtifactCode)
+			obs.RejectDataCodes = append(obs.RejectDataCodes, policycode.WorkerSummaryNoArtifact.String())
 		}
 	}
 
@@ -219,7 +211,7 @@ func decideWorkerSummary(
 	tools.RegisterRecoveryFacts(toolreach.WithRequest(ctx, in.Reach), gc)
 	publishWorkerSummaryFacts(gc, in.AgentType, obs)
 	putWorkerRejectData(gc, obs, data)
-	var code string
+	var code policycode.Code
 	var effect oarcore.Effect
 	var copy map[string]string
 	res, err := in.Pipeline.EvaluateBlock(ctx, oar.AnchorWorkerReportCheck, gc)
@@ -236,12 +228,12 @@ func decideWorkerSummary(
 		}
 	}
 	status := "complete"
-	if code != "" {
+	if !code.IsZero() {
 		status = "partial"
 	}
 	result := WorkerSummaryEvalResult{Status: status, Summary: summary, Report: report, HintCode: code, HintData: data, HintCopy: copy, HintEffect: effect}
 	if audit != nil {
-		result.Grounding = audit.finish(observedValid && code == "", code, report)
+		result.Grounding = audit.finish(observedValid && code.IsZero(), code.String(), report)
 	}
 	return result, nil
 }
@@ -289,25 +281,25 @@ func putWorkerRejectData(gc *oar.GuardContext, obs workerSummaryObs, data map[st
 		gc.PutRejectData(code, data)
 	}
 	if obs.NoProse {
-		gc.PutRejectData(WorkerSummaryNoProseCode, data)
+		gc.PutRejectData(policycode.WorkerTurnNoProse.String(), data)
 	}
 	if obs.NoSurveyEvidence {
-		gc.PutRejectData(workerScoutNoSurveyEvidenceCode, data)
+		gc.PutRejectData(policycode.WorkerScoutNoSurveyEvidence.String(), data)
 	}
 	if obs.SurfaceClaimUngrounded {
-		gc.PutRejectData(guidance.SurfaceClaimUngroundedCode, data)
+		gc.PutRejectData(policycode.SurfaceClaimUngrounded.String(), data)
 	}
 	if obs.PageMeasureUngrounded {
-		gc.PutRejectData(guidance.PageMeasureUngroundedCode, data)
+		gc.PutRejectData(policycode.PageMeasureUngrounded.String(), data)
 	}
 	if len(obs.UnobservedCitedHandles) > 0 {
-		gc.PutRejectData(guidance.WorkerEvidenceHandleUnknownCode, data)
+		gc.PutRejectData(policycode.WorkerEvidenceHandleUnknown.String(), data)
 	}
 	if len(obs.UnobservedCitedURLs) > 0 {
-		gc.PutRejectData(guidance.WorkerURLNotObservedCode, data)
+		gc.PutRejectData(policycode.WorkerUrlNotObserved.String(), data)
 	}
 	if obs.NoArtifact {
-		gc.PutRejectData(WorkerSummaryNoArtifactCode, data)
+		gc.PutRejectData(policycode.WorkerSummaryNoArtifact.String(), data)
 	}
 }
 
@@ -351,17 +343,17 @@ func toolMessageFailed(msg api.Message) bool {
 // FormatFeedback preserves the occurrence's frozen copy through retry and delivery.
 func (r WorkerSummaryEvalResult) FormatFeedback(ctx context.Context, hints *guidance.HintConfig) (string, error) {
 	if r.HintCopy != nil {
-		return guidance.RenderPolicyCopy(ctx, r.HintCode, string(r.HintEffect), r.HintCopy, nil)
+		return guidance.RenderPolicyCopy(ctx, r.HintCode.String(), string(r.HintEffect), r.HintCopy, nil)
 	}
-	return guidance.FormatWorkerSummaryFeedback(hints, r.HintCode, r.HintData)
+	return guidance.FormatWorkerSummaryFeedback(hints, r.HintCode.String(), r.HintData)
 }
 
 // PolicyFeedback freezes the decision and its occurrence data for durable delivery.
 func (r WorkerSummaryEvalResult) PolicyFeedback() *api.WorkerPolicyFeedback {
-	if r.HintCode == "" {
+	if r.HintCode.IsZero() {
 		return nil
 	}
-	return &api.WorkerPolicyFeedback{Code: r.HintCode, Effect: string(r.HintEffect), Copy: maps.Clone(r.HintCopy), Details: jsonvalue.CloneMap(r.HintData)}
+	return &api.WorkerPolicyFeedback{Code: r.HintCode.String(), Effect: string(r.HintEffect), Copy: maps.Clone(r.HintCopy), Details: jsonvalue.CloneMap(r.HintData)}
 }
 
 // applyLineCorrections writes host-corrected lines back onto the citations

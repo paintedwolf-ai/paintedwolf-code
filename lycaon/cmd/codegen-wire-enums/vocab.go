@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"gopkg.in/yaml.v3"
 )
 
@@ -23,7 +26,10 @@ type EnumDef struct {
 	StateMachine  *StateMachine `yaml:"state_machine"`
 	SQLCheck      *SQLCheck     `yaml:"sql_check"`
 	Values        []EnumValue   `yaml:"values"`
-	sourcePath    string
+	// PolicyFamily makes the enum the codes of one policy code family, in
+	// place of listed values.
+	PolicyFamily string `yaml:"policy_family"`
+	sourcePath   string
 }
 
 type StateMachine struct {
@@ -84,6 +90,14 @@ func loadVocabDir(dir string) ([]EnumDef, error) {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
 		e.sourcePath = path
+		if family := strings.TrimSpace(e.PolicyFamily); family != "" {
+			if len(e.Values) > 0 {
+				return nil, fmt.Errorf("%s: policy_family and values are exclusive", path)
+			}
+			if e.Values, err = policyFamilyValues(hintregistry.Family(family)); err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
+		}
 		if err := e.validate(ent.Name()); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
 		}
@@ -322,4 +336,35 @@ func (e *EnumDef) validateSQLCheck() error {
 		return fmt.Errorf("sql_check needs path and column")
 	}
 	return nil
+}
+
+// policyFamilyValues lists the stock policy codes that declare family, each
+// with its policy message as the constant's comment.
+func policyFamilyValues(family hintregistry.Family) ([]EnumValue, error) {
+	catalog, err := extpacks.ResolveStockCatalog(context.Background(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("resolve stock policy: %w", err)
+	}
+	entries, err := hintregistry.ListEffectiveWithCatalog(catalog)
+	if err != nil {
+		return nil, err
+	}
+	var out []EnumValue
+	for _, entry := range entries {
+		if !entry.Properties.Has(family) {
+			continue
+		}
+		var body struct {
+			Message string `yaml:"message"`
+		}
+		if err := yaml.Unmarshal(entry.Body, &body); err != nil {
+			return nil, fmt.Errorf("policy %s: %w", entry.Code, err)
+		}
+		out = append(out, EnumValue{ID: entry.Code, Go: snakeToExported(strings.ToLower(entry.Code)), Comment: strings.TrimSpace(body.Message) + "."})
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("policy family %q declares no codes", family)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -590,7 +591,7 @@ rules:
 		if err != nil {
 			t.Fatalf("Evaluate(%q): %v", cmd, err)
 		}
-		if !res.Denied || res.DenyCode != "APPROVAL_RULE_DENIED" {
+		if !res.Denied || res.DenyCode != policycode.ApprovalRuleDenied {
 			t.Fatalf("command %q must be denied even under Advanced Off: res=%+v", cmd, res)
 		}
 	}

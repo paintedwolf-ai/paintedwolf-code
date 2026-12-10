@@ -40,7 +40,7 @@ func acquireCoordinatorSources(m *Host, store *sessionstore.Repositories, client
 	m.Coordinator.Tools = &promptsource.Tools{
 		Results: &promptsource.ToolResults{Batch: m.Coordinator.Batch, Guards: m.Coordinator.Guards,
 			Guidance: m.Coordinator.Guidance, Policy: m.ToolPolicy, WorkerState: m.Workers.State},
-		DataDir: m.Workspace.DataDir, Feedback: m.Coordinator.Feedback, Guards: m.Coordinator.Guards,
+		Catalog: &m.Catalog, DataDir: m.Workspace.DataDir, Feedback: m.Coordinator.Feedback, Guards: m.Coordinator.Guards,
 		History: m.Runner.History, Naming: m.Chats.Naming, Processes: m.Processes,
 		SessionStore: store.Sessions, EvidenceStore: store.Evidence, Verification: m.Verification, Workspace: m.Workspace,
 	}

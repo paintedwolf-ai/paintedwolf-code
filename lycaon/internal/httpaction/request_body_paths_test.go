@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -40,7 +41,7 @@ func TestRequestBodyPathsResolveAcrossRoots(t *testing.T) {
 
 	_, err = assembleBody(ctx, nil, tctx, map[string]any{"form": []any{map[string]any{"name": "upload", "path": "@missing/payload.txt"}}}, nil, nil)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "UNKNOWN_ROOT_LABEL" {
+	if !errors.As(err, &reject) || reject.Code != policycode.UnknownRootLabel {
 		t.Fatalf("form.path with an unknown label = %v, want UNKNOWN_ROOT_LABEL", err)
 	}
 }

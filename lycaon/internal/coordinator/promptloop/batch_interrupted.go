@@ -6,7 +6,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -28,7 +30,7 @@ func (l *toolBatch) settleUnattemptedCalls(
 		if settled[call.ID] {
 			continue
 		}
-		reject := l.Tools.toolReject("TOOL_BATCH_NOT_RUN", map[string]any{"tool": call.Name})
+		reject := l.Tools.toolReject(policycode.ToolBatchNotRun, map[string]any{"tool": call.Name})
 		msg := l.Tools.toolRejectMessage(call.Name, call.ID, assistantID, call.Args, reject)
 		var err error
 		history, err = l.persistClassifiedToolOutcome(ctx, sessionID, sess, history,
@@ -85,7 +87,7 @@ func (l *toolBatch) settleToolResult(
 		status = api.InvocationStatusRejected
 		evidenceKind = "rejection"
 		run.invoked = run.captures.commandStarted
-		run.failure = rejectionFailure(program.StopCode, "host_rejection", invocationFailureOwner(run.contract, run.captures), run.facts.FeedbackFor(program.StopCode).Details)
+		run.failure = rejectionFailure(program.StopCode, "host_rejection", invocationFailureOwner(run.contract, run.captures), run.facts.FeedbackFor(l.Tools.storedCode(ctx, toolCtx.Identity.SessionID, program.StopCode)).Details)
 	} else if !run.succeeded() {
 		status = api.InvocationStatusError
 		evidenceKind = "error"
@@ -95,7 +97,7 @@ func (l *toolBatch) settleToolResult(
 	}
 	ownerRef := invocationOwnerRef(run.captures.ownerRef, toolMsg.ToolResult)
 	run.sourceRevision, run.sourceRootDigest = invocation.SourceRevisionForRoot(tools.HostWriteRoot(toolCtx))
-	if tc.Name == "complete_leg" {
+	if tc.Name == toolcontract.ToolCompleteLeg {
 		run.sourceRevision, run.sourceRootDigest = sourceledger.SettledVerificationState(ctx, toolCtx.Source.Observations, tools.HostWriteRoot(toolCtx))
 	}
 	if source := run.captures.sourceRun; source != nil {
@@ -150,9 +152,9 @@ func (l *toolBatch) settlePreInvokeReject(ctx context.Context, run toolInvocatio
 	}
 	code := run.reject.Code()
 	if run.failure == nil {
-		run.failure = rejectionFailure(code, "policy_rejection", invocationFailureOwner(run.contract, run.captures), run.reject.Facts.FeedbackFor(code).Details)
+		run.failure = rejectionFailure(code.String(), "policy_rejection", invocationFailureOwner(run.contract, run.captures), run.reject.Facts.FeedbackFor(code).Details)
 	}
-	return l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "rejection", code, run.captures.ownerRef)
+	return l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "rejection", code.String(), run.captures.ownerRef)
 }
 
 // refusePreInvokeReject records refusal and repeat escalation.
@@ -165,9 +167,9 @@ func (l *toolBatch) refusePreInvokeReject(
 	reject *guidance.Refusal,
 ) singleToolOutcome {
 	code := reject.Code()
-	advance := l.Tools.overlayIntegrateRejectEndsToolLoop(ctx, sess, sessionID, code)
+	advance := l.Tools.overlayIntegrateRejectEndsToolLoop(ctx, sess, sessionID, code.String())
 	if !advance {
-		_ = l.Nudges.recordDoomLoopAttempt(ctx, sessionID, assistantMessageID, tc.Name, tc.Args, rejectionFailure(code, "policy_rejection", "", reject.Facts.FeedbackFor(code).Details), false)
+		_ = l.Nudges.recordDoomLoopAttempt(ctx, sessionID, assistantMessageID, tc.Name, tc.Args, rejectionFailure(code.String(), "policy_rejection", "", reject.Facts.FeedbackFor(code).Details), false)
 		// Recorded first so the escalation reads the current total.
 		if escalated := l.Nudges.escalateRepeatedCode(ctx, sessionID, tc.Name, reject); escalated != nil {
 			combined := *reject
@@ -191,9 +193,9 @@ func (l *toolBatch) settleRejectedInvocation(
 ) singleToolOutcome {
 	if run.failure == nil {
 		code := run.facts.PrimaryCode()
-		run.failure = rejectionFailure(code, "host_rejection", invocationFailureOwner(run.contract, run.captures), run.facts.FeedbackFor(code).Details)
+		run.failure = rejectionFailure(code.String(), "host_rejection", invocationFailureOwner(run.contract, run.captures), run.facts.FeedbackFor(code).Details)
 	}
-	settled, err := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "rejection", run.facts.PrimaryCode(), run.captures.ownerRef)
+	settled, err := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "rejection", run.facts.PrimaryCode().String(), run.captures.ownerRef)
 	if err != nil {
 		return l.settlementHostFault(tc, assistantMessageID, run, err)
 	}
@@ -210,12 +212,12 @@ func (l *toolBatch) settleRejectedToolCall(
 	run toolInvocation,
 ) singleToolOutcome {
 	rejectCode := run.facts.PrimaryCode()
-	advance := l.Tools.overlayIntegrateRejectEndsToolLoop(ctx, sess, sessionID, rejectCode)
+	advance := l.Tools.overlayIntegrateRejectEndsToolLoop(ctx, sess, sessionID, rejectCode.String())
 	// Host-managed failures do not count as caller repetition.
 	if !advance && run.failure.CallerFault() {
 		failure := run.failure
 		if failure == nil {
-			failure = rejectionFailure(rejectCode, "host_rejection", "", run.facts.FeedbackFor(rejectCode).Details)
+			failure = rejectionFailure(rejectCode.String(), "host_rejection", "", run.facts.FeedbackFor(rejectCode).Details)
 		}
 		_ = l.Nudges.recordDoomLoopAttempt(ctx, sessionID, assistantMessageID, tc.Name, tc.Args, failure, false)
 		// Recorded first so the escalation reads the current total.
@@ -225,7 +227,7 @@ func (l *toolBatch) settleRejectedToolCall(
 		}
 	}
 	if l.Projection.Deps.OnToolReject != nil {
-		l.Projection.Deps.OnToolReject(ctx, sessionID, tc.ID, rejectCode, run.content, run.facts)
+		l.Projection.Deps.OnToolReject(ctx, sessionID, tc.ID, rejectCode.String(), run.content, run.facts)
 	}
 	out := singleToolOutcome{
 		toolName:          tc.Name,
@@ -248,5 +250,5 @@ func rejectForCallError(err error) *guidance.Refusal {
 	if reject, ok := guidance.RefusalFromError(err); ok {
 		return reject
 	}
-	return guidance.NewRefusal("", err.Error())
+	return guidance.NewRefusal(policycode.Code{}, err.Error())
 }

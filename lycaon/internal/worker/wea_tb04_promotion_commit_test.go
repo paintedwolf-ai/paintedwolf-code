@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/prompts"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -271,7 +272,7 @@ func tb04RequireRejectCode(t *testing.T, err error, wantCode string) *toolreject
 	if !errors.As(err, &reject) {
 		t.Fatalf("expected ToolReject(%s), got %T: %v", wantCode, err, err)
 	}
-	if reject.Code != wantCode {
+	if reject.Code.String() != wantCode {
 		t.Fatalf("reject code = %q, want %q (err=%v)", reject.Code, wantCode, err)
 	}
 	return reject
@@ -377,7 +378,7 @@ func TestWEATB04_W04_AtomicPromotionCommitAndLeaseBoundary(t *testing.T) {
 
 	// Second promotion on already-merged job must be rejected with OVERLAY_PROMOTE_NOT_PENDING.
 	_, err = f.merge.PromoteOverlay(ctx, f.parent, "tb04-w04-atomic", api.PromoteOverlayInput{})
-	tb04RequireRejectCode(t, err, OverlayPromoteNotPendingCode)
+	tb04RequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
 }
 
 // Slot W04.2: Concurrent promotion conflict — two overlapping workers race behind a barrier;
@@ -441,7 +442,7 @@ func TestWEATB04_W04_ConcurrentPromotionConflictNeverSilentlyWins(t *testing.T) 
 		if winner.res.Status != api.WorkerMergeStatusMerged {
 			t.Fatalf("winner %s status = %q, want merged", winner.jobID, winner.res.Status)
 		}
-		tb04RequireRejectCode(t, loser.err, OverlayPromoteConflictCode)
+		tb04RequireRejectCode(t, loser.err, policycode.OverlayPromoteConflict.String())
 
 		// Winner's bytes must be intact; loser's clean file must NOT have landed partially.
 		wantShared := "package p\nfunc Value() int { return 1 }\n"
@@ -472,7 +473,7 @@ func TestWEATB04_W04_ConcurrentPromotionConflictNeverSilentlyWins(t *testing.T) 
 				}},
 			}},
 		})
-		tb04RequireRejectCode(t, err, OverlayPromoteResolutionsRequiredCode)
+		tb04RequireRejectCode(t, err, policycode.OverlayPromoteResolutionsRequired.String())
 		if gotHash := tb04HashTree(t, f.primary); gotHash != beforeInvalidHash {
 			t.Fatalf("invalid resolution modified primary tree: %s != %s", gotHash, beforeInvalidHash)
 		}
@@ -521,7 +522,7 @@ func TestWEATB04_W04_ConcurrentPromotionConflictNeverSilentlyWins(t *testing.T) 
 			afterFirstHash := tb04HashTree(t, f.primary)
 
 			_, err = f.merge.PromoteOverlay(ctx, f.parent, secondID, api.PromoteOverlayInput{})
-			tb04RequireRejectCode(t, err, OverlayPromoteConflictCode)
+			tb04RequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
 			if got := tb04HashTree(t, f.primary); got != afterFirstHash {
 				t.Fatalf("conflicting second worker altered primary: %s != %s", got, afterFirstHash)
 			}
@@ -565,7 +566,7 @@ func TestWEATB04_W04_OverlappingOpaqueBinaryConflictNeverSilentlyDropped(t *test
 
 			// Automatic promote must reject with OVERLAY_PROMOTE_CONFLICT and report artifact conflict.
 			conflictOut, err := f.merge.PromoteOverlay(ctx, f.parent, "tb04-bin-"+tc.name, api.PromoteOverlayInput{})
-			tb04RequireRejectCode(t, err, OverlayPromoteConflictCode)
+			tb04RequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
 			if len(conflictOut.Conflicts) != 1 || conflictOut.Conflicts[0].Path != "asset.bin" ||
 				conflictOut.Conflicts[0].Reason != api.WorkerPromoteReasonArtifact {
 				t.Fatalf("binary conflict = %+v, want single artifact conflict on asset.bin", conflictOut.Conflicts)
@@ -622,7 +623,7 @@ func TestWEATB04_W04_PromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *test
 
 	// While the lease is live (unexpired), another PromoteOverlay must be refused.
 	_, err = f.merge.PromoteOverlay(ctx, f.parent, "tb04-lease-job", api.PromoteOverlayInput{})
-	tb04RequireRejectCode(t, err, OverlayPromoteNotPendingCode)
+	tb04RequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
 
 	// Simulate an interrupted promotion that wrote partial primary bytes via a real promoteTransaction
 	// and then stalled until its lease expired.
@@ -665,7 +666,7 @@ func TestWEATB04_W04_PromotionLeaseExpiryReclaimPreventsDuplicateLanding(t *test
 	}
 	// Duplicate PromoteOverlay must be rejected with OVERLAY_PROMOTE_NOT_PENDING.
 	_, err = f.merge.PromoteOverlay(ctx, f.parent, "tb04-lease-job", api.PromoteOverlayInput{})
-	tb04RequireRejectCode(t, err, OverlayPromoteNotPendingCode)
+	tb04RequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
 }
 
 // =============================================================================
@@ -873,7 +874,7 @@ func TestWEATB04_W10_RestartBoundaryAroundReportValidation(t *testing.T) {
 		}
 		if badReceipt, badErr := workercompletion.AcceptWorkerReport(ctx, jobID, badInput); badReceipt != nil || badErr == nil {
 			t.Fatalf("AcceptWorkerReport accepted empty brief: receipt=%+v err=%v", badReceipt, badErr)
-		} else if reject := toolrejection.AsToolReject(badErr); reject == nil || reject.Code != "WORKER_TURN_NO_PROSE" {
+		} else if reject := toolrejection.AsToolReject(badErr); reject == nil || reject.Code != policycode.WorkerTurnNoProse {
 			t.Fatalf("empty brief rejection = %v (reject=%+v), want WORKER_TURN_NO_PROSE", badErr, reject)
 		}
 
@@ -1354,7 +1355,7 @@ func TestWEATB04_W10_RestartBoundaryAroundPromotionCommit(t *testing.T) {
 		}
 		// Duplicate promote after restart must be refused (no duplicate landing).
 		_, err = f.merge.PromoteOverlay(ctx, f.parent, "tb04-w10-prom-after", api.PromoteOverlayInput{})
-		tb04RequireRejectCode(t, err, OverlayPromoteNotPendingCode)
+		tb04RequireRejectCode(t, err, policycode.OverlayPromoteNotPending.String())
 	})
 }
 

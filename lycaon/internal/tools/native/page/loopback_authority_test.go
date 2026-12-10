@@ -9,6 +9,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -35,7 +36,7 @@ func TestURLModeRequiresTheLoopbackConnectGrant(t *testing.T) {
 	} {
 		err := requireLoopbackAuthority(target, ungranted)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" {
+		if !errors.As(err, &reject) || reject.Code != policycode.SandboxTryLoopbackConnect {
 			t.Fatalf("ungranted %s: err=%v, want SANDBOX_TRY_LOOPBACK_CONNECT", target, err)
 		}
 		if reject.Data["port"] == nil {

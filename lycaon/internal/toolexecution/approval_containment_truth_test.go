@@ -14,7 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -176,7 +177,7 @@ func TestSpawnRefusesASocketTheBoundaryLacks(t *testing.T) {
 		t.Fatal("a socket without a permit reached launch")
 	}
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != isolation.CodeSocketPathChanged || spawnReject == nil {
-		t.Fatalf("invoke = %v (spawn reject %+v), want a spawn refusal %s", err, spawnReject, isolation.CodeSocketPathChanged)
+	if !errors.As(err, &reject) || reject.Code != policycode.SandboxSocketPathChanged || spawnReject == nil {
+		t.Fatalf("invoke = %v (spawn reject %+v), want a spawn refusal %s", err, spawnReject, policycode.SandboxSocketPathChanged)
 	}
 }

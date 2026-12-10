@@ -10,6 +10,7 @@ on_fire:
   - increment_breaker
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:grounding
+x-paintedwolf-families: [host_block]
 message: Completion claimed without a completed worker round behind it
 what: 'Planned work {{ paintedwolf.leg_id }} has no completed, reported round behind it.'
 cause: '{% if paintedwolf.closeout_round_incomplete %}The latest round of worker {{ paintedwolf.worker }} ended without completing.{% endif %}{% if paintedwolf.closeout_criteria_unmet %}Result {{ paintedwolf.overlay_id }} from worker {{ paintedwolf.worker }} does not meet: {{ paintedwolf.unmet_criteria }}.{% endif %}'

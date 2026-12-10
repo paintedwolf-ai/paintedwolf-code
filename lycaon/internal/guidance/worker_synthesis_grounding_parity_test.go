@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,12 +36,12 @@ func TestWorkerSynthesisGroundingParity_sameInputSameVerdict(t *testing.T) {
 	}{
 		{name: "grounded", finding: guidance.WorkerFindingInput{Path: "src/a.go", Line: 1, Excerpt: "package a"}},
 		{name: "bare-path", finding: guidance.WorkerFindingInput{Path: "src/a.go"},
-			wantWorker: guidance.WorkerEvidenceHandleUnknownCode, wantSynth: guidance.SynthCitationUnverifiableCode},
+			wantWorker: policycode.WorkerEvidenceHandleUnknown.String(), wantSynth: policycode.SynthCitationUnverifiable.String()},
 		{name: "wrong-excerpt", finding: guidance.WorkerFindingInput{Path: "src/a.go", Evidence: "read#1", Line: 1, Excerpt: "package b"},
-			wantWorker: guidance.WorkerEvidenceHandleUnknownCode, wantSynth: guidance.SynthCitationUnverifiableCode},
+			wantWorker: policycode.WorkerEvidenceHandleUnknown.String(), wantSynth: policycode.SynthCitationUnverifiable.String()},
 		{name: "handle-only", finding: guidance.WorkerFindingInput{Evidence: "read#1", Line: 1, Excerpt: "package a"}, synthOnly: true},
 		{name: "fabricated", finding: guidance.WorkerFindingInput{Path: "internal/phantom.go", Line: 1, Excerpt: "package phantom"},
-			wantWorker: guidance.WorkerEvidenceHandleUnknownCode, wantSynth: guidance.SynthHandleNotInLegsCode},
+			wantWorker: policycode.WorkerEvidenceHandleUnknown.String(), wantSynth: policycode.SynthHandleNotInLegs.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

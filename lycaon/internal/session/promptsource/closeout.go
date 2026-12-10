@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/limits"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/closeoutassembly"
@@ -42,7 +43,7 @@ func (m *Closeout) Build() promptloop.CloseoutDeps {
 		EvaluateContentAnchor: func(ctx context.Context, sess *api.Session, anchor string, observation oar.ContentObservation, tool string, args map[string]any) (*guidance.Refusal, bool) {
 			reject, blocked, err := m.Policy.ContentBlock(ctx, sess, anchor, observation, tool, args)
 			if err != nil {
-				return guidance.NewRefusal("", err.Error()), true
+				return guidance.NewRefusal(policycode.Code{}, err.Error()), true
 			}
 			return reject, blocked
 		},

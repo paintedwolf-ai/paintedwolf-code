@@ -3,13 +3,14 @@ package loopwake
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -227,7 +228,7 @@ func waitRequestReject(err error) error {
 	if toolrejection.AsToolReject(err) != nil {
 		return err
 	}
-	return &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{
 		"tool": "wait", "reason": err.Error(),
 	}}
 }
@@ -247,7 +248,7 @@ func prepareWaitRequest(ctx context.Context, loop *WaitSubscriptions, deps WaitT
 	}
 	for _, handle := range request.WorkerHandles {
 		if !deps.WorkerKnown(ctx, tctx.Identity.SessionID, handle) {
-			return waitRequest{}, &toolrejection.ToolReject{Code: "WORKER_NAME_UNKNOWN", Data: map[string]any{"tool": "wait", "worker": handle}}
+			return waitRequest{}, &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"tool": "wait", "worker": handle}}
 		}
 	}
 	if err := screenWaitURLs(ctx, deps, tctx, request.Conditions); err != nil {

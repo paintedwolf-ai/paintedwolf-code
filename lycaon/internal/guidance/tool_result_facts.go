@@ -3,11 +3,11 @@ package guidance
 import (
 	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,7 +23,7 @@ type ToolResultFacts struct {
 	// The zero outcome resolves as completed.
 	Outcome api.ToolResultOutcome
 	// Codes retain feedback order, with a settled refusal first for card selection.
-	Codes []string
+	Codes []policycode.Code
 	// Feedback retains distinct observations; Codes is its unique code projection.
 	Feedback []api.ToolFeedback
 	// Confine is the post-invoke boundary observation.
@@ -72,24 +72,24 @@ func (f ToolResultFacts) Succeeded() bool {
 func (f ToolResultFacts) UnstatedNonSuccess() bool {
 	switch f.Resolution() {
 	case api.ToolResultOutcomeError, api.ToolResultOutcomeRejected:
-		return f.PrimaryCode() == ""
+		return f.PrimaryCode().IsZero()
 	default:
 		return false
 	}
 }
 
 // PrimaryCode drives card selection.
-func (f ToolResultFacts) PrimaryCode() string {
+func (f ToolResultFacts) PrimaryCode() policycode.Code {
 	if len(f.Codes) == 0 {
-		return ""
+		return policycode.Code{}
 	}
 	return f.Codes[0]
 }
 
 // HasCode reports whether code was already raised against this result.
-func (f ToolResultFacts) HasCode(code string) bool {
-	code = strings.TrimSpace(code)
-	if code == "" {
+func (f ToolResultFacts) HasCode(code policycode.Code) bool {
+
+	if code.IsZero() {
 		return false
 	}
 	for _, existing := range f.Codes {
@@ -100,8 +100,19 @@ func (f ToolResultFacts) HasCode(code string) bool {
 	return false
 }
 
+// CodeOf returns the raised code whose identifier is id; feedback carries the
+// identifier, Codes the declared value.
+func (f ToolResultFacts) CodeOf(id string) (policycode.Code, bool) {
+	for _, code := range f.Codes {
+		if code.String() == id {
+			return code, true
+		}
+	}
+	return policycode.Code{}, false
+}
+
 // WithCode adds a code once.
-func (f ToolResultFacts) WithCode(code string) ToolResultFacts {
+func (f ToolResultFacts) WithCode(code policycode.Code) ToolResultFacts {
 	if f.HasCode(code) {
 		return f
 	}
@@ -109,25 +120,25 @@ func (f ToolResultFacts) WithCode(code string) ToolResultFacts {
 }
 
 // WithFeedback raises one code with its details and subject.
-func (f ToolResultFacts) WithFeedback(code string, details map[string]any, subject *api.FeedbackSubject) ToolResultFacts {
-	code = strings.TrimSpace(code)
-	if code == "" {
+func (f ToolResultFacts) WithFeedback(code policycode.Code, details map[string]any, subject *api.FeedbackSubject) ToolResultFacts {
+
+	if code.IsZero() {
 		return f
 	}
 	if len(details) == 0 {
 		details = nil
 	}
 	for _, item := range f.Feedback {
-		if item.Code == code && reflect.DeepEqual(item.Subject, subject) && reflect.DeepEqual(item.Details, details) {
+		if item.Code == code.String() && reflect.DeepEqual(item.Subject, subject) && reflect.DeepEqual(item.Details, details) {
 			return f
 		}
 	}
 	next := f
 	if !f.HasCode(code) {
-		next.Codes = append(append(make([]string, 0, len(f.Codes)+1), f.Codes...), code)
+		next.Codes = append(append(make([]policycode.Code, 0, len(f.Codes)+1), f.Codes...), code)
 	}
 	next.Feedback = append(append(make([]api.ToolFeedback, 0, len(f.Feedback)+1), f.Feedback...), api.ToolFeedback{
-		Code: code, Details: cloneDetails(details), Subject: cloneFeedbackSubject(subject),
+		Code: code.String(), Details: cloneDetails(details), Subject: cloneFeedbackSubject(subject),
 	})
 	return next
 }
@@ -154,7 +165,9 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 		next.ProviderErrorCode = other.ProviderErrorCode
 	}
 	for _, feedback := range feedbackForFacts(other) {
-		next = next.WithFeedback(feedback.Code, feedback.Details, feedback.Subject)
+		if code, ok := other.CodeOf(feedback.Code); ok {
+			next = next.WithFeedback(code, feedback.Details, feedback.Subject)
+		}
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
 	next.Confine = f.Confine.Merge(other.Confine)
@@ -166,13 +179,13 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 }
 
 // FeedbackFor returns the observation for code.
-func (f ToolResultFacts) FeedbackFor(code string) api.ToolFeedback {
+func (f ToolResultFacts) FeedbackFor(code policycode.Code) api.ToolFeedback {
 	for _, item := range f.Feedback {
-		if item.Code == code {
+		if item.Code == code.String() {
 			return item
 		}
 	}
-	return api.ToolFeedback{Code: code}
+	return api.ToolFeedback{Code: code.String()}
 }
 
 func cloneDetails(in map[string]any) map[string]any {

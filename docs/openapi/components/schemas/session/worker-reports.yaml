@@ -440,20 +440,7 @@ components:
           type: integer
           description: How many subjects there are; larger than the sample when it was capped.
     CompletionReportDefectCode:
-      type: string
-      description: >
-        The closeout rejection code of the failed requirement. `REPORT_FENCE_UNREADABLE`:
-        the coordinator's report JSON had members the report does not declare, or of
-        the wrong type; the host stored the members it could read and names the rest.
-        `REPORT_DOCUMENT_INVALID`: a field broke the report schema's rules.
-        `REPORT_CLAIM_UNREPORTED`: a claim
-        the review left open or overturned has no finding. `REPORT_INVENTORY_UNACCOUNTED`:
-        scanner groups have neither an assessment nor a set-aside.
-      enum:
-      - REPORT_FENCE_UNREADABLE
-      - REPORT_DOCUMENT_INVALID
-      - REPORT_CLAIM_UNREPORTED
-      - REPORT_INVENTORY_UNACCOUNTED
+      $ref: ../completion-report-defect-code.generated.yaml#/components/schemas/CompletionReportDefectCode
     CompletionReportAsk:
       x-go-generate: true
       type: object

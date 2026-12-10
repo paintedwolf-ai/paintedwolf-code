@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -123,7 +124,7 @@ func fixtureCommand(argv []string, stdout io.Writer) (toolcontract.ProducerResul
 		_, err := io.WriteString(stdout, strings.Join(argv[2:], " ")+"\n")
 		return completed(n), err
 	case "refuse":
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: "PERMISSION_DENIED", EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: policycode.WritePathDenied, EffectCertainty: toolcontract.NoEffect}, nil
 	case "invalid":
 		return toolcontract.ProducerResult{Status: 300, Terminal: toolcontract.ProducerCompleted, EffectCertainty: toolcontract.NoEffect}, nil
 	case "broken":

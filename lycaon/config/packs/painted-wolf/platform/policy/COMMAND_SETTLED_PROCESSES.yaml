@@ -12,6 +12,7 @@ when: paintedwolf.confine_applied && paintedwolf.settled_processes > 0
 effect: warn
 x-paintedwolf-category: informational
 x-paintedwolf-emit: guard:command_settled_processes
+x-paintedwolf-families: [sandbox_post_invoke]
 message: command left processes running and they were stopped with it
 what: 'Processes left running when the command exited and stopped with it: {{ paintedwolf.settled_processes }}.'
 fix: To keep a server running, start it as a background job in its foreground mode.

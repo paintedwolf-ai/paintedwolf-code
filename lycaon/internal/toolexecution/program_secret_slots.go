@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -27,7 +28,7 @@ func validateNativeSecretSlotsDetailed(facts toolcontract.OperationFacts, argv *
 		return nil
 	}
 	data := describeOutsideSink(facts, argv, scanned, firstPath)
-	return &toolrejection.ToolReject{Code: "SECRET_REFERENCE_OUTSIDE_SINK", Data: data}
+	return &toolrejection.ToolReject{Code: policycode.SecretReferenceOutsideSink, Data: data}
 }
 
 func describeOutsideSink(facts toolcontract.OperationFacts, argv *commandprogram.ArgvReview, scanned map[string]any, firstPath string) map[string]any {

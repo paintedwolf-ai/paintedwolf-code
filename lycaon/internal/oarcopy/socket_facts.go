@@ -4,7 +4,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func publishSocketReferences(facts, data map[string]any) {
@@ -16,7 +17,7 @@ func publishSocketReferences(facts, data map[string]any) {
 			}
 		}
 	}
-	if code, _ := data["rejection_code"].(string); code == isolation.CodeSocketPermitRequired {
+	if code, _ := data["rejection_code"].(string); code == policycode.SandboxSocketPermitRequired.String() {
 		if path, ok := data["path"].(string); ok {
 			paths = append(append([]string(nil), paths...), path)
 		}

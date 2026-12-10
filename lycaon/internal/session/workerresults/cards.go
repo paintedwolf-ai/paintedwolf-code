@@ -135,7 +135,7 @@ func workerDispatchPairFrom(in WorkerDispatchRowInput) (workerDispatchPair, erro
 	content := string(raw)
 	tr := guidance.ComposeToolResult(content, guidance.ToolResultFacts{
 		Outcome: api.ToolResultOutcomeCompleted,
-	}, nil)
+	})
 	if tr == nil {
 		tr = &api.ToolResult{Content: content}
 	}

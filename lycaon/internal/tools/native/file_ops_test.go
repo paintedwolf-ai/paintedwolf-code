@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -74,7 +75,7 @@ func TestCopyToolRejectsDirectory(t *testing.T) {
 		},
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "COPY_IS_DIRECTORY" {
+	if !errors.As(err, &reject) || reject.Code != policycode.CopyIsDirectory {
 		t.Fatalf("err = %v want COPY_IS_DIRECTORY", err)
 	}
 }
@@ -93,7 +94,7 @@ func TestCopyToolRejectsSizeExceeded(t *testing.T) {
 		"max_file_bytes": 50,
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "COPY_SIZE_EXCEEDED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.CopySizeExceeded {
 		t.Fatalf("err = %v want COPY_SIZE_EXCEEDED", err)
 	}
 	if _, err := os.Lstat(filepath.Join(tmpDir, "copy.txt")); !errors.Is(err, os.ErrNotExist) {
@@ -110,7 +111,7 @@ func TestCopyToolRejectsBulk(t *testing.T) {
 	tool := &CopyTool{Boundary: nativefixture.Boundary(t)}
 	_, err := tool.Run(context.Background(), map[string]any{"copies": copies}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "COPY_BULK_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.CopyBulkDenied {
 		t.Fatalf("err = %v want COPY_BULK_DENIED", err)
 	}
 }
@@ -130,7 +131,7 @@ func TestCopyToolRejectsGitPath(t *testing.T) {
 		},
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "GIT_INTERNALS_WRITE_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 		t.Fatalf("err = %v want GIT_INTERNALS_WRITE_DENIED", err)
 	}
 }
@@ -192,7 +193,7 @@ func TestMoveToolRejectsNotFound(t *testing.T) {
 		},
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "MOVE_NOT_FOUND" {
+	if !errors.As(err, &reject) || reject.Code != policycode.MoveNotFound {
 		t.Fatalf("err = %v want MOVE_NOT_FOUND", err)
 	}
 }
@@ -267,7 +268,7 @@ func TestMoveAcrossRootsKeepsCopyByteLimit(t *testing.T) {
 		Pairs: []FilePair{{From: "large.bin", To: "@other/large.bin"}},
 	}, tctx)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "COPY_SIZE_EXCEEDED" || len(result.Moved)+len(result.DestinationCopied) != 0 {
+	if reject == nil || reject.Code != policycode.CopySizeExceeded || len(result.Moved)+len(result.DestinationCopied) != 0 {
 		t.Fatalf("oversized move result = %+v, err = %v", result, err)
 	}
 	if _, err := os.Stat(source); err != nil {
@@ -321,7 +322,7 @@ func TestMkdirToolRejectsFileExists(t *testing.T) {
 		"paths": []any{"file.txt"},
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "MKDIR_FILE_EXISTS" {
+	if !errors.As(err, &reject) || reject.Code != policycode.MkdirFileExists {
 		t.Fatalf("err = %v want MKDIR_FILE_EXISTS", err)
 	}
 	data, err := os.ReadFile(filepath.Join(tmpDir, "file.txt"))
@@ -339,7 +340,7 @@ func TestMkdirToolRejects777(t *testing.T) {
 		"mode":  "777",
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "MKDIR_MODE_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.MkdirModeDenied {
 		t.Fatalf("err = %v want MKDIR_MODE_DENIED", err)
 	}
 }
@@ -371,7 +372,7 @@ func TestMkdirToolRejectsPathEscape(t *testing.T) {
 		"paths": []any{"../outside"},
 	}, nativefixture.Context(root))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "MKDIR_PATH_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.MkdirPathDenied {
 		t.Fatalf("err = %v want MKDIR_PATH_DENIED", err)
 	}
 	if _, err := os.Lstat(filepath.Join(base, "outside")); !errors.Is(err, os.ErrNotExist) {

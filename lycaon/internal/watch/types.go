@@ -7,6 +7,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 const (
@@ -230,7 +231,7 @@ func (e *CapacityError) Error() string {
 
 // ValidationError identifies a rejected watch request code and invalid field.
 type ValidationError struct {
-	Code    string
+	Code    policycode.Code
 	Field   string
 	Fields  []string
 	Message string

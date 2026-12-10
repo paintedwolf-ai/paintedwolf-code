@@ -5,17 +5,18 @@ import (
 	"debug/elf"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/descriptors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/dotversion"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/ocrengine"
 	"github.com/lycaon/lycaon/internal/platformfloor"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/userpath"
 )
 
@@ -293,7 +294,7 @@ func (gitEngineProbe) Run(_ context.Context, env Env) Result {
 				detail["found"] = ue.Found
 			}
 		}
-		return Result{Status: StatusDegraded, Code: CodeGitEngineUnavailable, Detail: detail}
+		return Result{Status: StatusDegraded, Code: policycode.GitEngineUnavailable.String(), Detail: detail}
 	}
 	return Result{Status: StatusOK}
 }
@@ -345,7 +346,7 @@ func (browserEngineProbe) Run(ctx context.Context, env Env) Result {
 	if reason == "" {
 		reason = ReasonBrowserUnusable
 	}
-	return Result{Status: StatusDegraded, Code: CodeBrowserEngineUnavailable, Detail: map[string]string{
+	return Result{Status: StatusDegraded, Code: policycode.BrowserEngineUnavailable.String(), Detail: map[string]string{
 		"reason": string(reason),
 	}}
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -86,7 +87,7 @@ func TestEvaluateCloseoutCitations_commandReadPathTracesParaphrase(t *testing.T)
 		}},
 	}
 	eval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{ProjectDir: root}, "implement_investigate", report, guidance.CloseoutEvidence{Ledger: ev})
-	if eval.Code != guidance.InvestCitationUnverifiableCode {
+	if eval.Code != policycode.InvestCitationUnverifiable.String() {
 		t.Fatalf("command-read path with paraphrased excerpt should fail closed: code=%q offenders=%v", eval.Code, eval.Offenders)
 	}
 	res := evidence.Resolve(evidence.CitationRoots{ProjectDir: root}, evidence.Triple{
@@ -119,7 +120,7 @@ func TestEvaluateCloseoutCitations_unreadPathFails(t *testing.T) {
 		}},
 	}
 	eval := guidance.EvaluateCloseoutCitations(evidence.CitationRoots{ProjectDir: root}, "implement_investigate", report, guidance.CloseoutEvidence{Ledger: ev})
-	if eval.Code != guidance.InvestHandleNotObservedCode {
-		t.Fatalf("code = %q want %s", eval.Code, guidance.InvestHandleNotObservedCode)
+	if eval.Code != policycode.InvestHandleNotObserved.String() {
+		t.Fatalf("code = %q want %s", eval.Code, policycode.InvestHandleNotObserved)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/project"
@@ -292,7 +293,7 @@ func TestPromptAskWriteRejectSurfacesApprovalDenied(t *testing.T) {
 
 	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
 	testutil.FailErr(t, "store.GetMessages failed", err)
-	wantDenied := outcomes.ApprovalOutcome(approvaloutcome.CodeApprovalDenied, nil)
+	wantDenied := outcomes.ApprovalOutcome(policycode.ApprovalDenied.String(), nil)
 	foundDenied := false
 	for _, m := range msgs {
 		if m.Role == api.MessageRoleTool && m.Content == wantDenied {

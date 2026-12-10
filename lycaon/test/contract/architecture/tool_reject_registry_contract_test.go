@@ -10,6 +10,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -29,8 +31,9 @@ func scanToolRejectEmission(t *testing.T) rejectinventory.Inventory {
 	inv, err := rejectinventory.Scan(filepath.Join(contractcheck.RepoRoot(t), "lycaon"), rejectinventory.Options{
 		Patterns: []string{"./internal/...", "./pkg/..."},
 		Decoded: map[string]rejectinventory.Enumerator{
-			// A refusal carries an OAR decision only when the decision blocks.
-			"github.com/lycaon/lycaon/internal/oarcore.Rule.ID": func() ([]string, error) {
+			// A rule's code is the policy row it is compiled from; a refusal
+			// carries an OAR decision only when the decision blocks.
+			"github.com/lycaon/lycaon/internal/oar.Rule.Code": func() ([]string, error) {
 				var ids []string
 				for _, rule := range toolfixture.StockOARRules(t).All() {
 					if rule.Effect == oarcore.EffectBlock {
@@ -135,7 +138,7 @@ func TestToolRejectCodesFormatAsStructuredRejectedBlocks(t *testing.T) {
 			}
 			seen[code] = true
 			if _, ok := cfg.HintCodes[code]; ok {
-				checkStructuredRejectBlock(t, cfg, formatter, code)
+				checkStructuredRejectBlock(t, cfg, formatter, policycodetest.Resolve(t, code))
 			}
 		}
 	}
@@ -144,7 +147,7 @@ func TestToolRejectCodesFormatAsStructuredRejectedBlocks(t *testing.T) {
 	}
 }
 
-func checkStructuredRejectBlock(t *testing.T, cfg *guidance.HintConfig, formatter *guidance.StaticRejectFormatter, code string) {
+func checkStructuredRejectBlock(t *testing.T, cfg *guidance.HintConfig, formatter *guidance.StaticRejectFormatter, code policycode.Code) {
 	t.Helper()
 	formatted := toolrejection.FormatDecisionReject(code, map[string]any{
 		"tool": "summarize", "path": "README.md", "profile": "coordinator",
@@ -158,11 +161,11 @@ func checkStructuredRejectBlock(t *testing.T, cfg *guidance.HintConfig, formatte
 	if !strings.Contains(msg, "Rejected:") {
 		t.Fatalf("%s: formatted reject must contain Rejected:, got %q", code, msg)
 	}
-	if !strings.Contains(msg, "Code: "+code) {
+	if !strings.Contains(msg, "Code: "+code.String()) {
 		t.Fatalf("%s: formatted reject missing Code line:\n%s", code, msg)
 	}
 	// Refusals include structured copy.
-	if strings.TrimSpace(msg) == code {
+	if strings.TrimSpace(msg) == code.String() {
 		t.Fatalf("%s: FormatDecisionReject returned bare code (would wire as completed)", code)
 	}
 
@@ -171,37 +174,17 @@ func checkStructuredRejectBlock(t *testing.T, cfg *guidance.HintConfig, formatte
 	if !ok {
 		t.Fatalf("%s: FormatDecisionReject must return a refusal carrying its code", code)
 	}
-	if refusal.Code() != code {
+	if refusal.Code().String() != code.String() {
 		t.Fatalf("%s: refusal code = %q", code, refusal.Code())
 	}
-	tr := guidance.ComposeToolResult(refusal.Body, refusal.Facts, cfg)
+	tr := guidance.ComposeToolResult(refusal.Body, refusal.Facts)
 	if tr == nil {
 		t.Fatalf("%s: ComposeToolResult returned nil", code)
 	}
 	if tr.Outcome != api.ToolResultOutcomeRejected {
 		t.Fatalf("%s: outcome = %q want rejected", code, tr.Outcome)
 	}
-	if tr.PrimaryCode() != code {
+	if tr.PrimaryCode() != code.String() {
 		t.Fatalf("%s: tool_result.codes = %v", code, tr.Codes)
-	}
-}
-
-// Missing policy copy does not change refusal metadata.
-func TestUnregisteredRejectCodeStillWiresAsRejected(t *testing.T) {
-	t.Parallel()
-	fallback := toolrejection.FormatDecisionReject("NOT_IN_REGISTRY_INVARIANT_TEST", nil, guidance.NewStaticRejectFormatter(&guidance.HintConfig{HintCodes: map[string]guidance.HintEntry{}}))
-	refusal, ok := guidance.RefusalFromError(fallback)
-	if !ok {
-		t.Fatalf("missing-hint fallback must still be a refusal, got %T", fallback)
-	}
-	if !strings.HasPrefix(refusal.Body, "Rejected:") || !strings.Contains(refusal.Body, "Code: NOT_IN_REGISTRY_INVARIANT_TEST") {
-		t.Fatalf("missing-hint fallback must still be structured, got %q", refusal.Body)
-	}
-	tr := guidance.ComposeToolResult(refusal.Body, refusal.Facts, nil)
-	if tr.Outcome != api.ToolResultOutcomeRejected {
-		t.Fatalf("fallback outcome = %q want rejected", tr.Outcome)
-	}
-	if tr.PrimaryCode() != "NOT_IN_REGISTRY_INVARIANT_TEST" {
-		t.Fatalf("fallback codes = %v", tr.Codes)
 	}
 }

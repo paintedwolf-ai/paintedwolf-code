@@ -1,13 +1,14 @@
 package worker
 
 import (
-	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -41,7 +42,7 @@ func TestRejectionReachesLaterRoundsOfTheLane(t *testing.T) {
 	_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-job-4"}, f.workerID, workerrecords.RoundSpec{JobID: "job-4", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit running round", err)
 	_, err = merge.RejectOverlay(t.Context(), "coord", "job-1", "wrong approach")
-	wantReject(t, err, OverlayRejectWorkerWorkingCode)
+	wantReject(t, err, policycode.OverlayRejectWorkerWorking.String())
 	if states := f.changeStates(t); len(states) != 0 {
 		t.Fatalf("refused rejection disposed results: %+v", states)
 	}

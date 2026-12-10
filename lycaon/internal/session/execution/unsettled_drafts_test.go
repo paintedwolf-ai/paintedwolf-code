@@ -30,7 +30,7 @@ func TestRecoveryWithdrawsUnsettledLiveDrafts(t *testing.T) {
 			t.Run(fixture.name+"/"+scope, func(t *testing.T) {
 				ctx := t.Context()
 				st := fixture.open(t)
-				recovery := NewRecovery(st.Sessions, st.Turns, transcript.New(st.Sessions, st.Transcript, st.Turns, st.People, nil), NewStatus(st.Sessions, st.Transcript), nil)
+				recovery := NewRecovery(st.Sessions, st.Turns, transcript.New(st.Sessions, st.Transcript, st.Turns, st.People, nil), NewStatus(st.Sessions, st.Transcript), nil, nil)
 				sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 				testutil.FailErr(t, "create session", err)
 				turn, err := st.Turns.BeginTurn(ctx, store.TurnStart{SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.TurnOriginUser, InputJSON: "{}"})
@@ -80,7 +80,7 @@ func TestRecoveryWithdrawsDraftAfterFencingUnpublishedOutput(t *testing.T) {
 			database := testdbfixture.Open(t, "recover-unpublished-draft.db")
 			testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 			st := store.NewSQL(database)
-			recovery := NewRecovery(st.Sessions, st.Turns, transcript.New(st.Sessions, st.Transcript, st.Turns, st.People, nil), NewStatus(st.Sessions, st.Transcript), nil)
+			recovery := NewRecovery(st.Sessions, st.Turns, transcript.New(st.Sessions, st.Transcript, st.Turns, st.People, nil), NewStatus(st.Sessions, st.Transcript), nil, nil)
 			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
 			testutil.FailErr(t, "mark session busy", st.Sessions.SetSessionStatus(ctx, sess.ID, api.SessionStatusBusy))

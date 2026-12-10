@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -139,8 +140,8 @@ func TestExecuteHandlesSettlementConflictsAndPartialFailure(t *testing.T) {
 		if res.CleanCompletion {
 			t.Fatal("expected CleanCompletion=false when SettlementReport has conflicts")
 		}
-		if res.Stop == nil || res.Stop.Code != StopRevisionConflict {
-			t.Fatalf("expected StopRevisionConflict, got %+v", res.Stop)
+		if res.Stop == nil || res.Stop.Code != policycode.CommandRevisionConflict {
+			t.Fatalf("expected policycode.CommandRevisionConflict, got %+v", res.Stop)
 		}
 	})
 

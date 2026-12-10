@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/contactsheet"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
@@ -111,19 +112,19 @@ func handleViewImageByHandle(ctx context.Context, deps ViewImageDeps, tctx tools
 	case strings.EqualFold(strings.TrimSpace(mime), contactsheet.FilmstripMime):
 		poster, err := browser.FilmstripPoster(raw)
 		if err != nil {
-			return "", &toolrejection.ToolReject{Code: "IMAGE_CORRUPTED", Data: map[string]any{"path": in.Handle, "handle": in.Handle, "format": "png", "rejection_reason": err.Error()}}
+			return "", &toolrejection.ToolReject{Code: policycode.ImageCorrupted, Data: map[string]any{"path": in.Handle, "handle": in.Handle, "format": "png", "rejection_reason": err.Error()}}
 		}
 		raw = poster
 		mime = "image/png"
 	case strings.EqualFold(strings.TrimSpace(mime), timelinearchive.Mime):
 		poster, err := timelinearchive.Poster(raw)
 		if err != nil {
-			return "", &toolrejection.ToolReject{Code: "IMAGE_CORRUPTED", Data: map[string]any{"path": in.Handle, "handle": in.Handle, "format": "png", "rejection_reason": err.Error()}}
+			return "", &toolrejection.ToolReject{Code: policycode.ImageCorrupted, Data: map[string]any{"path": in.Handle, "handle": in.Handle, "format": "png", "rejection_reason": err.Error()}}
 		}
 		raw = poster
 		mime = "image/png"
 	case !visual.IsRasterMime(mime):
-		return "", &toolrejection.ToolReject{Code: "IMAGE_FORMAT_UNSUPPORTED", Data: map[string]any{
+		return "", &toolrejection.ToolReject{Code: policycode.ImageFormatUnsupported, Data: map[string]any{
 			"path": in.Handle, "handle": in.Handle, "extension": mime, "supported_formats": strings.Join(attachmentformat.WorkspaceImageExtensions(), ", "),
 		}}
 	}
@@ -161,7 +162,7 @@ func handleViewImageByHandle(ctx context.Context, deps ViewImageDeps, tctx tools
 }
 
 func renderHandleNotFound(handle string) error {
-	return &toolrejection.ToolReject{Code: "RENDER_HANDLE_NOT_FOUND", Data: map[string]any{"handle": handle}}
+	return &toolrejection.ToolReject{Code: policycode.RenderHandleNotFound, Data: map[string]any{"handle": handle}}
 }
 
 func emitHandleView(tctx tools.ToolContext, renderHandle, storedID string, raw []byte, mime string, source api.VisualArtifactSource,
@@ -217,7 +218,7 @@ func handleViewImageByPath(ctx context.Context, deps ViewImageDeps, tctx tools.T
 	declared, ok := attachmentformat.WorkspaceImageMIME(ext)
 	if !ok {
 		return "", &toolrejection.ToolReject{
-			Code: "IMAGE_FORMAT_UNSUPPORTED",
+			Code: policycode.ImageFormatUnsupported,
 			Data: map[string]any{
 				"path":              in.Path,
 				"extension":         ext,
@@ -254,9 +255,9 @@ func readWorkspaceImage(resolved projectpaths.Resolved, modelPath string, maxByt
 	case err == nil:
 		return raw, nil
 	case errors.Is(err, os.ErrNotExist):
-		return nil, &toolrejection.ToolReject{Code: "IMAGE_NOT_FOUND", Data: map[string]any{"path": modelPath}}
+		return nil, &toolrejection.ToolReject{Code: policycode.ImageNotFound, Data: map[string]any{"path": modelPath}}
 	case errors.Is(err, projectpaths.ErrIsDirectory):
-		return nil, &toolrejection.ToolReject{Code: "IMAGE_IS_DIRECTORY", Data: map[string]any{"path": modelPath}}
+		return nil, &toolrejection.ToolReject{Code: policycode.ImageIsDirectory, Data: map[string]any{"path": modelPath}}
 	case errors.As(err, &tooLarge):
 		return nil, imageBytesExceeded(modelPath, tooLarge.Size, maxBytes)
 	default:
@@ -265,7 +266,7 @@ func readWorkspaceImage(resolved projectpaths.Resolved, modelPath string, maxByt
 }
 
 func imageBytesExceeded(modelPath string, size int64, maxBytes int) error {
-	return &toolrejection.ToolReject{Code: "IMAGE_BYTES_EXCEEDED", Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.ImageBytesExceeded, Data: map[string]any{
 		"path": modelPath, "bytes": size, "max_bytes": maxBytes,
 	}}
 }
@@ -282,13 +283,13 @@ func parseViewImageArgs(args map[string]any) (viewImageArgs, error) {
 	in.Path = strings.TrimSpace(in.Path)
 	in.Handle = strings.TrimSpace(in.Handle)
 	if (in.Path == "") == (in.Handle == "") {
-		return viewImageArgs{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return viewImageArgs{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"reason":  "source_required",
 			"message": "exactly one of path or handle is required",
 		})
 	}
 	if in.Scale < 0 {
-		return viewImageArgs{}, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{
+		return viewImageArgs{}, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{
 			"reason": "negative_scale",
 		})
 	}

@@ -9,9 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -96,8 +98,14 @@ func TestCancelServiceRejectsForeignSession(t *testing.T) {
 	testutil.FailErr(t, "Enqueue", err)
 
 	svc := &CancelService{Queue: queue}
-	if _, err := svc.CancelForSession(ctx, "sess-a", jobID, ""); err == nil {
-		t.Fatal("expected session mismatch error")
+	for id, want := range map[string]policycode.Code{
+		jobID:         policycode.WorkerCancelSessionMismatch,
+		"missing-job": policycode.WorkerCancelNotFound,
+	} {
+		_, err := svc.CancelForSession(ctx, "sess-a", id, "")
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != want {
+			t.Fatalf("cancel %s = %v, want %s", id, err, want)
+		}
 	}
 }
 

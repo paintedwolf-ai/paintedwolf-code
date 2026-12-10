@@ -5,10 +5,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,9 +23,9 @@ func TestACOP01WriteLegGitWarningAnnotatesTheCommand(t *testing.T) {
 			names = append(names, "source_history")
 		}
 		ctx := toolreach.WithRequest(context.Background(), toolreach.Offered(names))
-		raised := guidance.ToolResultFacts{}.WithFeedback(toolrejection.GitNoRepositoryOnWriteLegCode, nil, nil)
+		raised := guidance.ToolResultFacts{}.WithFeedback(policycode.GitNoRepositoryOnWriteLeg, nil, nil)
 		out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{"command": "git status"}, output, 1, raised)
-		if !facts.HasCode(toolrejection.GitNoRepositoryOnWriteLegCode) || !facts.Succeeded() {
+		if !facts.HasCode(policycode.GitNoRepositoryOnWriteLeg) || !facts.Succeeded() {
 			t.Fatalf("facts = %+v, want the warning on a result that still succeeded", facts)
 		}
 		if strings.Contains(out, "`source_history(") != offered {
@@ -40,13 +41,13 @@ func TestGrepStoppedFilesWarnsOnACompletedCommand(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	sess := &api.Session{ID: "sess-grep-stopped"}
 	const output = `{"status":2}`
-	raised := guidance.ToolResultFacts{}.WithFeedback(toolrejection.GrepStoppedFilesCode, map[string]any{
+	raised := guidance.ToolResultFacts{}.WithFeedback(policycode.GrepStoppedFiles, map[string]any{
 		"grep_input_path": "b.txt", "grep_stop_line": 2, "grep_record_bytes": int64(200001), "grep_stop_resource": "regex_work_steps",
 		"grep_stop_memory": false, "grep_lines_emitted_before_stop": 1, "grep_pattern_literal": false, "grep_stopped_count": 1,
 		"grep_stopped_inputs": []string{"b.txt:2"}, "grep_searched_files": 3, "grep_matched_files": 3,
 	}, nil)
 	out, facts := mgr.ToolPolicy.AfterTool(context.Background(), sess, "command", map[string]any{"command": "grep -r x ."}, output, 1, raised)
-	if !facts.HasCode(toolrejection.GrepStoppedFilesCode) || out == output {
+	if !facts.HasCode(policycode.GrepStoppedFiles) || out == output {
 		t.Fatalf("facts = %+v, out = %q", facts, out)
 	}
 }

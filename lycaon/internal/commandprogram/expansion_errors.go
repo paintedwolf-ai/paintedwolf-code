@@ -5,16 +5,8 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-)
-
-const (
-	codeLimitExceeded       = "COMMAND_LIMIT_EXCEEDED"
-	codeOperandInvalid      = "COMMAND_OPERAND_INVALID"
-	codeSyntaxUnsupported   = "COMMAND_SYNTAX_UNSUPPORTED"
-	codeSecretOutsideSink   = "SECRET_REFERENCE_OUTSIDE_SINK"
-	codeSecretValueOpaque   = "SECRET_VALUE_OPAQUE"
-	codeSecretVariableUnset = "SECRET_VARIABLE_UNSET"
 )
 
 // ExpansionError is a typed refusal of expansion or invocation-variable state,
@@ -22,7 +14,7 @@ const (
 // Limit, Unit, Maximum and Observed describe an exceeded catalog ceiling.
 // The containing command never dispatches after one.
 type ExpansionError struct {
-	Code                   string
+	Code                   policycode.Code
 	Span                   toolcontract.SourceSpan
 	Expected               string
 	Limit                  string
@@ -98,7 +90,7 @@ var languageBounds = sync.OnceValues(func() (catalogBounds, error) {
 })
 
 func (b catalogBounds) exceeded(id string, observed int64, span toolcontract.SourceSpan) *ExpansionError {
-	return &ExpansionError{Code: codeLimitExceeded, Span: span, Expected: "bounded " + id, Limit: id, Unit: b.unit[id], Maximum: b.maximum[id], Observed: observed}
+	return &ExpansionError{Code: policycode.CommandLimitExceeded, Span: span, Expected: "bounded " + id, Limit: id, Unit: b.unit[id], Maximum: b.maximum[id], Observed: observed}
 }
 
 // expansionLimits are the ceilings word expansion reads on every word.
@@ -123,12 +115,12 @@ func catalogExpansionLimits() (expansionLimits, error) {
 }
 
 func invalidValue(span toolcontract.SourceSpan, expected string) *ExpansionError {
-	return &ExpansionError{Code: codeOperandInvalid, Span: span, Expected: expected}
+	return &ExpansionError{Code: policycode.CommandOperandInvalid, Span: span, Expected: expected}
 }
 
 func opaqueSecretError(span toolcontract.SourceSpan, variable, operation string) *ExpansionError {
 	return &ExpansionError{
-		Code:            codeSecretValueOpaque,
+		Code:            policycode.SecretValueOpaque,
 		Span:            span,
 		Expected:        "expand a secret variable whole without computing on its value",
 		SecretVariable:  variable,

@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -450,7 +451,7 @@ func (b *WriteRootCheckpointBroker) recordRuleDeny(
 	}
 	b.Authz.AppendToolDenied(ctx, authzledger.ToolDeniedRecord{
 		SessionID: sessionID, Tool: tool, ProjectDir: projectDir, Args: args,
-		BlockReason: hitl.CodeApprovalRuleDenied, RejectCode: hitl.CodeApprovalRuleDenied,
+		BlockReason: policycode.ApprovalRuleDenied.String(), RejectCode: policycode.ApprovalRuleDenied.String(),
 		ApprovalRules: citations,
 	})
 }

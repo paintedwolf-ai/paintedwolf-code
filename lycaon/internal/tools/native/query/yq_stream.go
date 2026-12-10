@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
@@ -36,7 +37,7 @@ func (r *yqInput) Read(p []byte) (int, error) {
 	n, err := r.source.Read(p)
 	r.observed += int64(n)
 	if r.observed > r.maximum {
-		return max(n-1, 0), safecmd.Reject("JQ_INPUT_TOO_LARGE", map[string]any{"path": "<stdin>", "max_bytes": r.maximum})
+		return max(n-1, 0), safecmd.Reject(policycode.JqInputTooLarge, map[string]any{"path": "<stdin>", "max_bytes": r.maximum})
 	}
 	return n, err
 }

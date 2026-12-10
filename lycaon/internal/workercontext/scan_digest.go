@@ -7,9 +7,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-var scanDrilldownTools = []string{"scan_summary", "scan_query"}
+var scanDrilldownTools = toolcontract.ClassMembers(toolcontract.ClassScanDrilldown)
 
 func attachWorkerScanDigest(ctx context.Context, out inject.WorkerLegContext, projectDir, workflowRunID string, list scan.WorkerScanLister) (inject.WorkerLegContext, error) {
 	if list == nil || strings.TrimSpace(projectDir) == "" || !holdsAny(out.LegTools, scanDrilldownTools) {

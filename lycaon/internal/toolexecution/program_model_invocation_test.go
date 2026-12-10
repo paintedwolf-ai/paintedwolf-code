@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -103,7 +104,7 @@ func TestProgramPolicyObservationDefersIntrinsicRejectionUntilSettlement(t *test
 	if observation.submitted["command"] != "cat input" || memory.InUse().State <= baseline {
 		t.Fatal("policy observation lost actual envelope or snapshot admission")
 	}
-	cause := &toolrejection.ToolReject{Code: "READ_PATH_DENIED", Data: map[string]any{"path": "input"}}
+	cause := &toolrejection.ToolReject{Code: policycode.SandboxReadPathDenied, Data: map[string]any{"path": "input"}}
 	executor := NewExecutor(nil, nil, "fixture")
 	if got := executor.Rejections.rejectBeforeInvoke(ctx, "read", "fixture", map[string]any{"path": "input"}, cause); got != cause { //nolint:errorlint // Receipt settlement requires the exact original error object, without wrapping.
 		t.Fatal("native preinvoke rejection was rendered before receipt settlement")

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -196,7 +197,7 @@ func (a *citationGroundingAudit) recordFindingCitationVerdicts(eval guidance.Wor
 }
 
 func (a *citationGroundingAudit) tracedCitationCheckMeta() (label, id string) {
-	if label, id, ok := a.hints.EvidenceCheckMeta(guidance.WorkerExcerptHandleMismatchCode); ok && label != "" && id != "" {
+	if label, id, ok := a.hints.EvidenceCheckMeta(policycode.WorkerExcerptHandleMismatch.String()); ok && label != "" && id != "" {
 		return label, id
 	}
 	return "Finding excerpts", "finding_excerpts"

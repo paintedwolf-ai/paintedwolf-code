@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 
@@ -229,8 +230,8 @@ func recordEgressRuleDeny(
 	runtime.authzRecorder.AppendToolDenied(ctx, authzledger.ToolDeniedRecord{
 		SessionID: cmd.SessionID, ParentSessionID: cmd.RootSessionID,
 		Tool: tool, Args: map[string]any{"command": cmd.CommandLine, "host": host},
-		ProjectDir: cmd.ProjectDir, RejectCode: hitl.CodeApprovalRuleDenied,
-		BlockReason: hitl.CodeApprovalRuleDenied,
+		ProjectDir: cmd.ProjectDir, RejectCode: policycode.ApprovalRuleDenied.String(),
+		BlockReason: policycode.ApprovalRuleDenied.String(),
 		ApprovalRules: []authzledger.ApprovalRuleCitation{{
 			Category: string(rule.Category), Pattern: rule.Pattern, Effect: string(rule.Effect),
 			UnitID: rule.Source.UnitID, PackID: rule.Source.PackID, Scope: string(rule.Source.Scope),

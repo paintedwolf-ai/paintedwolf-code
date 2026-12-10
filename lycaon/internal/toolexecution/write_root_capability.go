@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -39,7 +40,7 @@ func (e *Boundary) preflightWriteRoot(ctx context.Context, tool string, args map
 func (e *Boundary) preflightWriteRootPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) error {
 	if _, policy := confine.AgentPolicyPath(root, tools.ConfineRootsForAction(*tc)...); policy {
 		if tc.Invocation.Contract.Owner == "terminals" {
-			return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: "POLICY_WRITE_REQUIRES_COMMAND", Data: map[string]any{"path": root}})
+			return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: policycode.PolicyWriteRequiresCommand, Data: map[string]any{"path": root}})
 		}
 		return e.preparePolicyWrite(tc, root)
 	}
@@ -104,7 +105,7 @@ func (e *Boundary) redirectGranted(ctx context.Context, tc *tools.ToolContext, p
 func (e *Boundary) reviewWriteRoot(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, root string) error {
 	if e.writeRootPreflight == nil {
 		return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-			Code: isolation.CodeApprovalUnavailable,
+			Code: policycode.SandboxApprovalUnavailable,
 			Data: map[string]any{"reason": "write-root approval is not configured"},
 		})
 	}
@@ -114,7 +115,7 @@ func (e *Boundary) reviewWriteRoot(ctx context.Context, tool string, args map[st
 	}
 	if !res.Authorized {
 		return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args,
-			pathPreflightReject(tool, args, *tc, "write_root", root, isolation.CodeWriteRootDenied, res))
+			pathPreflightReject(tool, args, *tc, "write_root", root, policycode.SandboxWriteRootDenied, res))
 	}
 	if res.ControlPlanePermit != nil {
 		tc.Files.ControlPlanePermits = append(slices.Clone(tc.Files.ControlPlanePermits), res.ControlPlanePermit)
@@ -129,7 +130,7 @@ func approvalRuleDeniedReject(tool, profileID, path, cmd string, rules []hitl.Ap
 		data["command"] = cmd
 	}
 	return &toolrejection.ToolReject{
-		Code:         hitl.CodeApprovalRuleDenied,
+		Code:         policycode.ApprovalRuleDenied,
 		Data:         data,
 		FailureClass: api.FailureClassPolicyRejection,
 	}
@@ -139,7 +140,7 @@ func pathPreflightReject(
 	tool string,
 	args map[string]any,
 	tc tools.ToolContext,
-	capability, path, deniedCode string,
+	capability string, path string, deniedCode policycode.Code,
 	res PathPreflightResult,
 ) *toolrejection.ToolReject {
 	switch res.DenialCause {
@@ -147,12 +148,12 @@ func pathPreflightReject(
 		return approvalRuleDeniedReject(tool, tc.Identity.Agent, path, commandsurface.PrimaryCommandLine(args, nil), res.DeniedRules)
 	case isolation.PathDenialControlPlanePolicy:
 		return &toolrejection.ToolReject{
-			Code: isolation.CodeControlPlaneDenied,
+			Code: policycode.SandboxControlPlaneDenied,
 			Data: map[string]any{"path": path, "capability": capability},
 		}
 	case isolation.PathDenialPathTooLong:
 		return &toolrejection.ToolReject{
-			Code: isolation.CodePathTooLong,
+			Code: policycode.SandboxPathTooLong,
 			Data: map[string]any{"path": path, "capability": capability},
 		}
 	case isolation.PathDenialUserDeclined, isolation.PathDenialPriorUserDeclined, isolation.PathDenialNonHumanRejected:
@@ -161,7 +162,7 @@ func pathPreflightReject(
 		return reject
 	default:
 		return &toolrejection.ToolReject{
-			Code: isolation.CodeApprovalUnavailable,
+			Code: policycode.SandboxApprovalUnavailable,
 			Data: map[string]any{"path": path, "reason": "approval did not install authority"},
 		}
 	}

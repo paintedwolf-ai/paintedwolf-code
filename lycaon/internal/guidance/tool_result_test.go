@@ -3,15 +3,16 @@ package guidance
 import (
 	"testing"
 
-	"github.com/lycaon/lycaon/config"
-
-	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/approvaloutcome"
+	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestComposeToolResultCompleted(t *testing.T) {
-	tr := ComposeToolResult("package main\n", ToolResultFacts{}, nil)
+	tr := ComposeToolResult("package main\n", ToolResultFacts{})
 	if tr == nil {
 		t.Fatal("expected tool result")
 	}
@@ -26,91 +27,19 @@ func TestComposeToolResultCompleted(t *testing.T) {
 	}
 }
 
-// Quiet chrome follows the registry row for the raised code; the body never
-// enters the decision.
-func TestComposeToolResultUiVisibilityFollowsRegistry(t *testing.T) {
-	bundled, err := LoadHintConfig(extpacks.Bundled(config.PlatformPolicy))
-	testutil.FailErr(t, "LoadHintConfig failed", err)
-	stock, err := LoadHintConfigStock()
-	testutil.FailErr(t, "LoadHintConfigStock failed", err)
-
-	for name, tc := range map[string]struct {
-		hints   *HintConfig
-		facts   ToolResultFacts
-		outcome api.ToolResultOutcome
-		vis     api.ToolResultUiVisibility
-	}{
-		"coordinator read reject is benign": {
-			hints:   bundled,
-			facts:   ToolResultFacts{Outcome: api.ToolResultOutcomeRejected, Codes: []string{"COORDINATOR_READ_OUTSIDE_SCOPE"}},
-			outcome: api.ToolResultOutcomeRejected,
-			vis:     api.ToolResultUiVisibilityBenign,
-		},
-		"progress missing is benign": {
-			hints:   stock,
-			facts:   ToolResultFacts{Outcome: api.ToolResultOutcomeRejected, Codes: []string{"PROGRESS_MISSING"}},
-			outcome: api.ToolResultOutcomeRejected,
-			vis:     api.ToolResultUiVisibilityBenign,
-		},
-		"code with no registry row is benign": {
-			hints:   nil,
-			facts:   ToolResultFacts{Outcome: api.ToolResultOutcomeRejected, Codes: []string{"PROGRESS_MISSING"}},
-			outcome: api.ToolResultOutcomeRejected,
-			vis:     api.ToolResultUiVisibilityBenign,
-		},
-		"refusal with no code stays visible": {
-			hints:   nil,
-			facts:   ToolResultFacts{Outcome: api.ToolResultOutcomeRejected},
-			outcome: api.ToolResultOutcomeRejected,
-			vis:     api.ToolResultUiVisibilityNormal,
-		},
-		"spec posture reject is normal": {
-			hints:   stock,
-			facts:   ToolResultFacts{Outcome: api.ToolResultOutcomeRejected, Codes: []string{"SPEC_POSTURE_STUB_REQUIRED"}},
-			outcome: api.ToolResultOutcomeRejected,
-			vis:     api.ToolResultUiVisibilityNormal,
-		},
-		"informational banner on a completed call is benign": {
-			hints:   bundled,
-			facts:   ToolResultFacts{Codes: []string{"BOARD_EMPTY_SKIP_TO_VERIFY"}},
-			outcome: api.ToolResultOutcomeCompleted,
-			vis:     api.ToolResultUiVisibilityBenign,
-		},
-		"phase exit required is visible": {
-			hints:   bundled,
-			facts:   ToolResultFacts{Codes: []string{"WORKFLOW_PHASE_EXIT_REQUIRED"}},
-			outcome: api.ToolResultOutcomeCompleted,
-			vis:     api.ToolResultUiVisibilityNormal,
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			tr := ComposeToolResult("body", tc.facts, tc.hints)
-			if tr == nil {
-				t.Fatal("expected tool result")
-			}
-			if tr.Outcome != tc.outcome {
-				t.Fatalf("outcome = %q want %q", tr.Outcome, tc.outcome)
-			}
-			if tr.UiVisibility != tc.vis {
-				t.Fatalf("ui_visibility = %q want %q", tr.UiVisibility, tc.vis)
-			}
-		})
-	}
-}
-
 // Every raised code reaches the wire in raise order.
 func TestComposeToolResultCarriesEveryRaisedCode(t *testing.T) {
 	facts := ToolResultFacts{}.
-		WithCode("BANNER_TASK_QUEUED").
-		WithCode("BANNER_WORKER_INFLIGHT_ROSTER")
-	tr := ComposeToolResult("body", facts, nil)
+		WithCode(policycode.BoardEmptySkipToVerify).
+		WithCode(policycode.OverlayPromoteSpill)
+	tr := ComposeToolResult("body", facts)
 	if len(tr.Codes) != 2 {
 		t.Fatalf("codes = %v want both raised codes", tr.Codes)
 	}
-	if tr.Codes[0] != "BANNER_TASK_QUEUED" || tr.Codes[1] != "BANNER_WORKER_INFLIGHT_ROSTER" {
+	if tr.Codes[0] != policycode.BoardEmptySkipToVerify.String() || tr.Codes[1] != policycode.OverlayPromoteSpill.String() {
 		t.Fatalf("codes = %v want raise order preserved", tr.Codes)
 	}
-	if tr.PrimaryCode() != "BANNER_TASK_QUEUED" {
+	if tr.PrimaryCode() != policycode.BoardEmptySkipToVerify.String() {
 		t.Fatalf("primary = %q want the first raised", tr.PrimaryCode())
 	}
 }
@@ -124,7 +53,7 @@ func TestComposeToolResultIgnoresRefusalProseInTheBody(t *testing.T) {
 		"command output quoting a denial":   `{"tail":"grep: permission denied\n","ok":true}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			tr := ComposeToolResult(body, ToolResultFacts{}, nil)
+			tr := ComposeToolResult(body, ToolResultFacts{})
 			if tr == nil {
 				t.Fatal("expected tool result")
 			}
@@ -139,7 +68,7 @@ func TestComposeToolResultIgnoresRefusalProseInTheBody(t *testing.T) {
 func TestComposeToolResultCarriesStatedFailure(t *testing.T) {
 	tr := ComposeToolResult("touch: /root/x: permission denied", ToolResultFacts{
 		Outcome: api.ToolResultOutcomeError,
-	}, nil)
+	})
 	if tr.Outcome != api.ToolResultOutcomeError {
 		t.Fatalf("outcome = %q want error", tr.Outcome)
 	}
@@ -153,17 +82,6 @@ func TestApplyTaskDispatchMetadata(t *testing.T) {
 		t.Fatalf("tool = %q want task", tr.Tool)
 	}
 	if tr.Dispatch == nil || tr.Dispatch.WorkerID != "job-abc" || tr.Dispatch.ChildSessionID != "child-abc" {
-		t.Fatalf("dispatch = %+v", tr.Dispatch)
-	}
-	if tr.UiVisibility != api.ToolResultUiVisibilityNormal {
-		t.Fatalf("ui_visibility = %q want normal", tr.UiVisibility)
-	}
-}
-
-func TestApplyDelegateDispatchMetadata(t *testing.T) {
-	tr := &api.ToolResult{Content: "Worker dispatched"}
-	ApplyTaskDispatchMetadata("delegate_dispatch", tr, &api.WorkerDispatch{WorkerID: "job-dd", LegID: "leg-1"})
-	if tr.Dispatch == nil || tr.Dispatch.WorkerID != "job-dd" {
 		t.Fatalf("dispatch = %+v", tr.Dispatch)
 	}
 	if tr.UiVisibility != api.ToolResultUiVisibilityNormal {
@@ -191,7 +109,7 @@ func TestApplyInstructWorkerDispatchMetadata(t *testing.T) {
 func TestApplyTaskDispatchMetadataIgnoresMissingDispatch(t *testing.T) {
 	body := `{"agent_type":"implementer","job_id":"550e8400-e29b-41d4-a716-446655440000","status":"enqueued"}
 Code: BANNER_TASK_QUEUED`
-	tr := ComposeToolResult(body, ToolResultFacts{}, nil)
+	tr := ComposeToolResult(body, ToolResultFacts{})
 	ApplyTaskDispatchMetadata("task", tr, nil)
 	if tr.Dispatch != nil {
 		t.Fatalf("dispatch inferred from the body: %+v", tr.Dispatch)
@@ -200,7 +118,7 @@ Code: BANNER_TASK_QUEUED`
 
 func TestApplyTaskDispatchMetadataIgnoresNonDispatchTools(t *testing.T) {
 	for _, tool := range []string{"read", "grep", "write"} {
-		tr := ComposeToolResult("result", ToolResultFacts{}, nil)
+		tr := ComposeToolResult("result", ToolResultFacts{})
 		ApplyTaskDispatchMetadata(tool, tr, &api.WorkerDispatch{WorkerID: "job-abc"})
 		if tr.Dispatch != nil {
 			t.Fatalf("%s took a dispatch: %+v", tool, tr.Dispatch)
@@ -208,19 +126,59 @@ func TestApplyTaskDispatchMetadataIgnoresNonDispatchTools(t *testing.T) {
 	}
 }
 
-// A refusal's outcome and code come from its facts with the stock hint
-// registry, whatever its body says.
+// A refusal's outcome and code come from its facts, whatever its body says.
 func TestRefusalComposesRejectedWithItsCode(t *testing.T) {
-	hints, err := LoadHintConfigStock()
-	testutil.FailErr(t, "load hint registry", err)
-	for _, code := range []string{"DISALLOWED_AGENT", "COORDINATOR_READ_OUTSIDE_SCOPE", "SPEC_POSTURE_STUB_REQUIRED"} {
+	entries, err := hintregistry.ListEffective()
+	testutil.FailErr(t, "load registry", err)
+	for _, entry := range entries {
+		code, ok := registered.Lookup(entry.Code)
+		if !ok {
+			t.Fatalf("%s: registry row does not resolve", entry.Code)
+		}
 		refusal := NewRefusal(code, "refusal body")
-		tr := ComposeToolResult(refusal.Body, refusal.Facts, hints)
+		tr := ComposeToolResult(refusal.Body, refusal.Facts)
 		if tr == nil {
-			t.Fatalf("%s: no tool result", code)
+			t.Fatalf("%s: no tool result", entry.Code)
 		}
-		if tr.Outcome != api.ToolResultOutcomeRejected || len(tr.Codes) != 1 || tr.PrimaryCode() != code {
-			t.Fatalf("%s: outcome = %q codes = %v", code, tr.Outcome, tr.Codes)
+		if tr.Outcome != api.ToolResultOutcomeRejected || len(tr.Codes) != 1 || tr.PrimaryCode() != entry.Code {
+			t.Fatalf("%s: outcome = %q codes = %v", entry.Code, tr.Outcome, tr.Codes)
 		}
+	}
+}
+
+// A result takes the visibility its code declares: a registry row's category,
+// severity and emit channel, or an approval outcome's catalog row. A result
+// with no code is ordinary.
+func TestComposeToolResultTakesDeclaredVisibility(t *testing.T) {
+	entries, err := hintregistry.ListEffective()
+	if err != nil {
+		t.Fatalf("load registry: %v", err)
+	}
+	for _, entry := range entries {
+		code, ok := registered.Lookup(entry.Code)
+		if !ok {
+			t.Errorf("%s: registry row does not resolve", entry.Code)
+			continue
+		}
+		if got, want := ComposeToolResult("body", ToolResultFacts{}.WithCode(code)).UiVisibility, entry.Properties.UIVisibility; got != want {
+			t.Errorf("%s: ui_visibility = %q, row declares %q", entry.Code, got, want)
+		}
+	}
+	outcomes, err := approvaloutcome.Load()
+	if err != nil {
+		t.Fatalf("load approval outcomes: %v", err)
+	}
+	for id, entry := range outcomes.Outcomes {
+		code, ok := policycode.Resolve(id)
+		if !ok {
+			t.Errorf("%s: approval outcome has no generated code", id)
+			continue
+		}
+		if got := ComposeToolResult("body", ToolResultFacts{}.WithCode(code)).UiVisibility; got != entry.UIVisibility {
+			t.Errorf("%s: ui_visibility = %q, catalog declares %q", id, got, entry.UIVisibility)
+		}
+	}
+	if got := ComposeToolResult("body", ToolResultFacts{}).UiVisibility; got != api.ToolResultUiVisibilityNormal {
+		t.Errorf("no code: ui_visibility = %q, want normal", got)
 	}
 }

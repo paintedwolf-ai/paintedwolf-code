@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
@@ -239,7 +240,7 @@ func outputPolicyEvaluator(t *testing.T, pipeline *oar.GuardPipeline) func(conte
 			return nil, false
 		}
 		decision := result.Decision
-		body, err := guidance.RenderPolicyCopy(ctx, decision.Code, string(decision.Effect), decision.Copy, decision.Data)
+		body, err := guidance.RenderPolicyCopy(ctx, decision.Code.String(), string(decision.Effect), decision.Copy, decision.Data)
 		testutil.FailErr(t, "render output policy", err)
 		return guidance.NewRefusal(decision.Code, body).WithPolicyCopy(decision.Copy).WithDetails(decision.Data, nil), true
 	}
@@ -257,7 +258,7 @@ func boolInt(b bool) int {
 func TestDroppedToolCallNeedsItsPolicyDecision(t *testing.T) {
 	cause := &failure.ProviderToolCallUnparsedError{ProviderID: "desktop", Model: "m", Cause: io.ErrUnexpectedEOF}
 	req := modelcall.CompletionRequest{Tools: []tools.ToolMeta{{Name: "read"}}}
-	other := guidance.NewRefusal("SECRET_IN_OUTPUT", "withheld")
+	other := guidance.NewRefusal(policycode.ToolArgsInvalid, "withheld")
 	for _, tc := range []struct {
 		decision *guidance.Refusal
 		want     error

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -118,7 +119,7 @@ func TestGrepParallelFilesShareOneOutputLimit(t *testing.T) {
 	h.owners.StreamBytes = 15
 	r := h.exec("", "grep", "needle", "a", "b")
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || int64(len(r.stdout)) > h.owners.StreamBytes {
+	if reject == nil || reject.Code != policycode.CommandLimitExceeded || int64(len(r.stdout)) > h.owners.StreamBytes {
 		t.Fatalf("shared output limit: result=%+v error=%v stdout=%q", r.result, r.err, r.stdout)
 	}
 }

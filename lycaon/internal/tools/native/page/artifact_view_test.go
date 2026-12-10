@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/contactsheet"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -43,7 +44,7 @@ func TestImageArtifactUsesResolvedRootAndKeepsStoredRasterReference(t *testing.T
 	foreign := ViewImageHandler(ViewImageDeps{VisualStore: store})
 	raw, err = foreign(t.Context(), map[string]any{"handle": artifact.ID}, tc)
 	var reject *toolrejection.ToolReject
-	if raw != "" || !errors.As(err, &reject) || reject.Code != "RENDER_HANDLE_NOT_FOUND" || effect.Visual != nil {
+	if raw != "" || !errors.As(err, &reject) || reject.Code != policycode.RenderHandleNotFound || effect.Visual != nil {
 		t.Fatalf("foreign root exposed artifact: raw=%q err=%v", raw, err)
 	}
 }
@@ -111,7 +112,7 @@ func TestFilmstripArtifactHandleViewsContactSheetPNG(t *testing.T) {
 	})
 	testutil.FailErr(t, "store corrupt filmstrip", err)
 	var reject *toolrejection.ToolReject
-	if _, err := handler(t.Context(), map[string]any{"handle": corruptFilm.ID}, tc); !errors.As(err, &reject) || reject.Code != "IMAGE_CORRUPTED" {
+	if _, err := handler(t.Context(), map[string]any{"handle": corruptFilm.ID}, tc); !errors.As(err, &reject) || reject.Code != policycode.ImageCorrupted {
 		t.Fatalf("expected IMAGE_CORRUPTED for corrupt filmstrip, got %v", err)
 	}
 	if reason, _ := reject.Data["rejection_reason"].(string); reason == "" {
@@ -133,7 +134,7 @@ func TestFilmstripArtifactHandleViewsContactSheetPNG(t *testing.T) {
 		Bytes: []byte("corrupt-tl"),
 	})
 	testutil.FailErr(t, "store corrupt timeline", err)
-	if _, err := handler(t.Context(), map[string]any{"handle": corruptTL.ID}, tc); !errors.As(err, &reject) || reject.Code != "IMAGE_CORRUPTED" {
+	if _, err := handler(t.Context(), map[string]any{"handle": corruptTL.ID}, tc); !errors.As(err, &reject) || reject.Code != policycode.ImageCorrupted {
 		t.Fatalf("expected IMAGE_CORRUPTED for corrupt timeline, got %v", err)
 	}
 	if reason, _ := reject.Data["rejection_reason"].(string); reason == "" {

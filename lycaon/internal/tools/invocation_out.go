@@ -90,7 +90,9 @@ func (o *ToolInvocationOut) MergeChild(child *ToolInvocationOut, scope MergeScop
 	switch scope {
 	case MergeStageOK:
 		for _, item := range child.Facts.Feedback {
-			o.Facts = o.Facts.WithFeedback(item.Code, item.Details, item.Subject)
+			if code, ok := child.Facts.CodeOf(item.Code); ok {
+				o.Facts = o.Facts.WithFeedback(code, item.Details, item.Subject)
+			}
 		}
 		o.Facts.Confine = o.Facts.Confine.Merge(child.Facts.Confine)
 		fallthrough // Both outcomes retain the published reference places.

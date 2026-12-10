@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -96,7 +97,7 @@ func TestMutationRefusesAHeldPathWhoseFileChangedOutside(t *testing.T) {
 			if reject := toolrejection.AsToolReject(r.err); reject != nil {
 				code = reject.Code
 			}
-			if code != "COMMAND_REVISION_CONFLICT" {
+			if code != policycode.CommandRevisionConflict {
 				t.Fatalf("%v = %+v err=%v stderr=%q", tc.words, r.result, r.err, r.stderr)
 			}
 			if after := h.tree(); !maps.Equal(before, after) {

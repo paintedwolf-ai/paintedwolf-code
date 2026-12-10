@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // locatorFields name an element; every targeted step reads them.
@@ -56,7 +57,7 @@ func (a CaptureAction) setFields() []string {
 // or one with a step carrying a field its type does not read.
 func validateActions(actions []CaptureAction) error {
 	if len(actions) > MaxCaptureActions {
-		return browserengine.Reject("CAPTURE_ACTIONS_BOUNDS", map[string]any{"count": len(actions), "max": MaxCaptureActions})
+		return browserengine.Reject(policycode.CaptureActionsBounds, map[string]any{"count": len(actions), "max": MaxCaptureActions})
 	}
 	for i, act := range actions {
 		reads, known := stepFields[act.kind()]
@@ -72,7 +73,7 @@ func validateActions(actions []CaptureAction) error {
 		if len(unused) == 0 {
 			continue
 		}
-		return browserengine.Reject("CAPTURE_ACTION_FIELDS_UNUSED", map[string]any{
+		return browserengine.Reject(policycode.CaptureActionFieldsUnused, map[string]any{
 			"index":         strconv.Itoa(i),
 			"type":          act.kind(),
 			"unused_fields": strings.Join(unused, ", "),
