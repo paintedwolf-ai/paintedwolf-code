@@ -165,7 +165,7 @@ func (s *sequenceRun) startGroup(ctx context.Context, group StageGroup) error {
 	}
 	if len(wired) > 0 && wired[len(wired)-1].cmd != nil && wired[len(wired)-1].cmd.Process != nil {
 		lastCmd := wired[len(wired)-1].cmd
-		served := takeSupervisorPID(lastCmd)
+		served := wired[len(wired)-1].guard.servedPID()
 		if served <= 0 {
 			served = lastCmd.Process.Pid
 		}

@@ -437,7 +437,7 @@ func startWiredStages(ctx context.Context, wired []wiredStage, plan LaunchPlan, 
 			return err
 		}
 		if started != nil {
-			pid := peekSupervisorPID(wired[i].cmd)
+			pid := wired[i].guard.servedPID()
 			if pid <= 0 {
 				pid = wired[i].cmd.Process.Pid
 			}
