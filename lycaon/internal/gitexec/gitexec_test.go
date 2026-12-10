@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -28,14 +27,8 @@ func useBundledGit(t *testing.T) string {
 
 func bundledGitBinary(t *testing.T) string {
 	t.Helper()
-	root := testutil.CheckoutRoot(t)
-	engineRoot := filepath.Join(root, "lycaon-den", "src-tauri", "engine-root", "gitengine")
-	bin := filepath.Join(engineRoot, "bin", "git")
-	if runtime.GOOS == "windows" {
-		bin = filepath.Join(engineRoot, "cmd", "git.exe")
-	}
-	st, err := os.Stat(bin)
-	if err != nil || st.IsDir() || (runtime.GOOS != "windows" && st.Mode()&0o111 == 0) {
+	bin := gitengine.BundledBinary(filepath.Join(testutil.CheckoutRoot(t), "lycaon-den", "src-tauri", "engine-root"))
+	if bin == "" {
 		t.Skip("bundled git missing — run ./task gitengine:fetch")
 	}
 	return bin
@@ -44,11 +37,9 @@ func bundledGitBinary(t *testing.T) string {
 func bundledGitLFSBinary(t *testing.T) string {
 	t.Helper()
 	git := bundledGitBinary(t)
-	if runtime.GOOS == "windows" {
-		root := filepath.Dir(filepath.Dir(git))
-		return filepath.Join(root, "mingw64", "libexec", "git-core", "git-lfs.exe")
-	}
-	return filepath.Join(filepath.Dir(git), "git-lfs")
+	layout, err := gitengine.PinnedLayout()
+	testutil.FailErr(t, "read pinned layout", err)
+	return filepath.Join(layout.Root(git), filepath.FromSlash(layout.LFS))
 }
 
 func initRepo(t *testing.T, dir string) {
@@ -168,37 +159,30 @@ func TestLFSFilterPrefixWhenPresent(t *testing.T) {
 	}
 }
 
-func TestBundledToolPathsByOperatingSystem(t *testing.T) {
+// Every pinned platform's toolchain environment follows its declared layout.
+func TestToolchainEnvironmentFollowsEachPinnedLayout(t *testing.T) {
 	t.Parallel()
+	layouts, err := gitengine.DeclaredLayouts()
+	testutil.FailErr(t, "read pinned layouts", err)
 	root := filepath.Join("root", "engine")
-	if got, want := gitExecPathForOS(filepath.Join(root, "bin", "git"), "linux"), filepath.Join(root, "libexec", "git-core"); got != want {
-		t.Fatalf("Linux git exec path = %q, want %q", got, want)
-	}
-	if got, want := gitExecPathForOS(filepath.Join(root, "cmd", "git.exe"), "windows"), filepath.Join(root, "mingw64", "libexec", "git-core"); got != want {
-		t.Fatalf("Windows git exec path = %q, want %q", got, want)
-	}
-	if got, want := shellQuoteForOS(`C:\Program Files\Painted Wolf\git-lfs.exe`, "windows"), `'C:/Program Files/Painted Wolf/git-lfs.exe'`; got != want {
-		t.Fatalf("Windows LFS filter path = %q, want %q", got, want)
-	}
-}
-
-func TestBundledRuntimeEnvironmentByOperatingSystem(t *testing.T) {
-	t.Parallel()
-	root := filepath.Join("root", "engine")
-	for _, goos := range []string{"linux", "darwin"} {
-		if env := bundledRuntimeEnvForOS(filepath.Join(root, "bin", "git"), goos, "/host/bin"); len(env) != 0 {
-			t.Fatalf("%s bundled runtime env = %q, want none", goos, env)
+	const hostPath = "host-path"
+	for platform, layout := range layouts {
+		env := toolchainEnvFor(filepath.Join(root, filepath.FromSlash(layout.Git)), layout, hostPath)
+		want := []string{"GIT_EXEC_PATH=" + filepath.Join(root, filepath.FromSlash(layout.ExecPath))}
+		if len(layout.RuntimePath) > 0 {
+			var dirs []string
+			for _, dir := range layout.RuntimePath {
+				dirs = append(dirs, filepath.Join(root, filepath.FromSlash(dir)))
+			}
+			want = append(want, "PATH="+strings.Join(append(dirs, hostPath), string(filepath.ListSeparator)))
+		}
+		if !slices.Equal(env, want) {
+			t.Errorf("%s toolchain env = %q, want %q", platform, env, want)
 		}
 	}
-	windows := bundledRuntimeEnvForOS(filepath.Join(root, "cmd", "git.exe"), "windows", `C:\Windows\System32`)
-	wantWindows := "PATH=" + filepath.Join(root, "mingw64", "bin") + ";" +
-		filepath.Join(root, "usr", "bin") + `;C:\Windows\System32`
-	if len(windows) != 1 || windows[0] != wantWindows {
-		t.Fatalf("Windows bundled runtime env = %q, want %q", windows, wantWindows)
-	}
 }
 
-func TestLinuxGitTrustsTheFirstReadableHostCABundle(t *testing.T) {
+func TestGitNeedingTheHostBundleTrustsTheFirstReadableOne(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing.crt")
@@ -216,7 +200,7 @@ func TestLinuxGitTrustsTheFirstReadableHostCABundle(t *testing.T) {
 		candidates = []string{missing, directory, unreadable, bundle, later}
 	}
 	for _, profile := range []Profile{ProfileNetwork, ProfileHermetic} {
-		env, err := hostTrustEnvFrom("linux", profile, candidates)
+		env, err := hostTrustEnvFrom(true, profile, candidates)
 		if err != nil || len(env) != 1 || env[0] != "GIT_SSL_CAINFO="+bundle {
 			t.Fatalf("profile %v trust env = %q, %v; want %s", profile, env, err, bundle)
 		}
@@ -224,14 +208,14 @@ func TestLinuxGitTrustsTheFirstReadableHostCABundle(t *testing.T) {
 
 	none := []string{missing, directory}
 	var unavailable *CABundleUnavailableError
-	if _, err := hostTrustEnvFrom("linux", ProfileNetwork, none); !errors.As(err, &unavailable) || !slices.Equal(unavailable.Searched, none) {
+	if _, err := hostTrustEnvFrom(true, ProfileNetwork, none); !errors.As(err, &unavailable) || !slices.Equal(unavailable.Searched, none) {
 		t.Fatalf("network invocation without a bundle = %v", err)
 	}
-	if env, err := hostTrustEnvFrom("linux", ProfileHermetic, none); err != nil || len(env) != 0 {
+	if env, err := hostTrustEnvFrom(true, ProfileHermetic, none); err != nil || len(env) != 0 {
 		t.Fatalf("local invocation without a bundle = %q, %v", env, err)
 	}
-	if env, err := hostTrustEnvFrom("darwin", ProfileNetwork, none); err != nil || len(env) != 0 {
-		t.Fatalf("macOS trust env = %q, %v; the bundled toolchain uses its own", env, err)
+	if env, err := hostTrustEnvFrom(false, ProfileNetwork, none); err != nil || len(env) != 0 {
+		t.Fatalf("trust env for a toolchain with its own store = %q, %v", env, err)
 	}
 	if !slices.Equal(hostCABundles[:2], []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"}) || len(hostCABundles) != 6 {
 		t.Fatalf("host CA search order = %q", hostCABundles)

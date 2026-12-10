@@ -4,7 +4,6 @@ package bialy
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/decide"
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 const (
@@ -203,8 +203,5 @@ func (c Config) Args() []string {
 
 func isExecutable(path string) bool {
 	st, err := os.Stat(path)
-	if err != nil || st.IsDir() {
-		return false
-	}
-	return runtime.GOOS == "windows" || st.Mode()&0o111 != 0
+	return err == nil && !st.IsDir() && hostos.Host{}.Conventions().Executable(st.Mode())
 }

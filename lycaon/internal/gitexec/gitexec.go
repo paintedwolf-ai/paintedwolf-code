@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -319,16 +317,4 @@ func (e execution) buildArgvWithSigning(ctx context.Context, cwd string, opts Op
 		}
 	}
 	return append(out, diffDriverFlagArgs(args)...), network, nil
-}
-
-func gitExecPath(bin string) string {
-	return gitExecPathForOS(bin, runtime.GOOS)
-}
-
-func gitExecPathForOS(bin, goos string) string {
-	if goos == "windows" {
-		// Windows stores helpers outside cmd.
-		return filepath.Clean(filepath.Join(filepath.Dir(bin), "..", "mingw64", "libexec", "git-core"))
-	}
-	return filepath.Clean(filepath.Join(filepath.Dir(bin), "..", "libexec", "git-core"))
 }

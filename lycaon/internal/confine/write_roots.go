@@ -3,7 +3,6 @@ package confine
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -70,10 +69,10 @@ func (c Confinement) writeRoots() ([]string, error) {
 // WriteRootsForBoundary is the write profile for one confinement: attached
 // roots, session scratch, OS caches, durable grants, and per-action granted overlays.
 func WriteRootsForBoundary(projectID string, projectRoots, granted []string, sessionScratchRoot string) ([]string, error) {
-	return filesystemRoots(projectID, projectRoots, granted, sessionScratchRoot, osDefaultWriteRoots())
+	return filesystemRoots(projectID, projectRoots, granted, sessionScratchRoot, osDefaultWriteRoots(), platformRealization.pathAliases)
 }
 
-func filesystemRoots(projectID string, projectRoots, granted []string, sessionScratchRoot string, defaults []string) ([]string, error) {
+func filesystemRoots(projectID string, projectRoots, granted []string, sessionScratchRoot string, defaults []string, aliases []pathAlias) ([]string, error) {
 	roots := []string{}
 	add := func(p string) {
 		if strings.TrimSpace(p) == "" {
@@ -83,15 +82,14 @@ func filesystemRoots(projectID string, projectRoots, granted []string, sessionSc
 		if cp != "" {
 			roots = append(roots, cp)
 		}
-		// Seatbelt checks paths before symlink traversal; register both raw and canonical Darwin aliases.
-		if runtime.GOOS == "darwin" {
-			for _, alias := range []string{"/var", "/tmp"} {
-				if rest, ok := pathUnder(cp, "/private"+alias); ok {
-					roots = append(roots, alias+rest)
-				}
-				if _, ok := pathUnder(filepath.Clean(p), alias); ok {
-					roots = append(roots, filepath.Clean(p))
-				}
+		// The boundary matches a path before resolving its links, so a root
+		// is registered under both spellings of each aliased directory.
+		for _, alias := range aliases {
+			if rest, ok := pathUnder(cp, alias.Target); ok {
+				roots = append(roots, alias.Link+rest)
+			}
+			if _, ok := pathUnder(filepath.Clean(p), alias.Link); ok {
+				roots = append(roots, filepath.Clean(p))
 			}
 		}
 	}
@@ -196,7 +194,7 @@ func NativeFilesystemRootForPath(projectID string, roots, granted []string, sess
 	if !write {
 		defaults = osDefaultWriteRoots()
 	}
-	allowed, err := filesystemRoots(projectID, roots, granted, sessionScratch, defaults)
+	allowed, err := filesystemRoots(projectID, roots, granted, sessionScratch, defaults, platformRealization.pathAliases)
 	if err != nil {
 		return "", err
 	}
@@ -220,4 +218,20 @@ func UnrecordedRoots() []string {
 		}
 	}
 	return roots
+}
+
+// realization is how a platform's boundary sees paths and the environment a
+// confined process needs; each platform declares it in its own file.
+type realization struct {
+	// pathAliases are directory links the boundary matches before resolving
+	// them; a root below a target is also registered under its link.
+	pathAliases []pathAlias
+	// xcrunCache is true where developer tool shims keep an xcrun lookup
+	// cache that must move into a writable root.
+	xcrunCache bool
+}
+
+// pathAlias is a directory link and its canonical target.
+type pathAlias struct {
+	Link, Target string
 }

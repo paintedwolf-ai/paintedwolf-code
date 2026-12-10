@@ -157,6 +157,10 @@ func (e execution) unsafeRepoConfigKeys(ctx context.Context, dir string) ([]stri
 	if err != nil {
 		return nil, err
 	}
+	toolchain, err := toolchainEnv(bin)
+	if err != nil {
+		return nil, err
+	}
 	auditCtx, cancel := context.WithTimeout(ctx, repoConfigAuditTimeout)
 	defer cancel()
 
@@ -171,8 +175,7 @@ func (e execution) unsafeRepoConfigKeys(ctx context.Context, dir string) ([]stri
 			"GIT_CONFIG_NOSYSTEM=1",
 			"GIT_TERMINAL_PROMPT=0",
 			"GIT_PAGER=cat",
-			"GIT_EXEC_PATH=" + gitExecPath(bin),
-		}, bundledRuntimeEnv(bin)...),
+		}, toolchain...),
 	})
 	if err != nil {
 		return nil, err

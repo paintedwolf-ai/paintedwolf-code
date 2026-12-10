@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -366,8 +365,8 @@ func validateProfileInputs(c Confinement) (Confinement, error) {
 	return c, nil
 }
 
-func renderSeatbeltProfile(c Confinement) (string, error) {
-	if runtime.GOOS == "darwin" {
+func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter) (string, error) {
+	if sockets.CommandEndpoint {
 		if err := validateSocketRealization(c.SocketGrants, socketref.RetainedObject); err != nil {
 			return "", err
 		}
