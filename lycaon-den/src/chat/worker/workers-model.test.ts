@@ -1,3 +1,4 @@
+import { findingAgentLabel } from "./worker-coordination-model.ts";
 import { describe, expect, it } from "vitest";
 import type { WorkerTask } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
@@ -29,6 +30,7 @@ function worker(
   createdAt = "2026-01-01T00:00:00Z",
 ): WorkerTask {
   return {
+    label: "implementer",
     id,
     parent_session_id: "sess-1",
     agent_type: "implementer",
@@ -144,12 +146,20 @@ describe("workers-model", () => {
     ).toBe("implementer");
   });
 
+  it("uses the wire label for the same worker across roster and peer views", () => {
+    const row = { ...worker("job", "running"), label: "Audit team", worker_name: "audit", agent_type: "reviewer" };
+    expect(workerRowTitle(row)).toBe(row.label);
+    expect(workerRowAgentHeading(row)).toBe(row.label);
+    expect(findingAgentLabel([row], row.id)).toBe(row.label);
+    expect(workerRowAgentHeading({ ...row, parent_worker_name: "parent" })).toBe("Audit team · started by parent");
+  });
+
   it("disambiguates duplicate drawer titles", () => {
     const peers = [
-      { ...worker("job-aaaa-bbbb-cccc", "running"), brief: "Build game" },
+      { ...worker("job-aaaa-bbbb-cccc", "running"), label: "first builder", brief: "Build game" },
       { ...worker("job-dddd-eeee-ffff", "complete"), brief: "Build game" },
     ];
-    expect(workerRowTitleDisambiguated(peers[0]!, peers)).toContain("job-aaaa");
+    expect(workerRowTitleDisambiguated(peers[0]!, peers)).toBe("Build game · first builder");
   });
 
   it("maps complete job with partial result to partial row status", () => {
@@ -284,7 +294,7 @@ describe("workers-model", () => {
           tool_result: {
             content:
               '{"job_id":"job-1","child_session_id":"child-1","agent_type":"path-explorer","status":"enqueued"}',
-            dispatch: { worker_id: "job-1", child_session_id: "child-1", agent_type: "path-explorer" },
+            dispatch: { worker_id: "job-1", child_session_id: "child-1", agent_type: "path-explorer", label: "Path explorer" },
             tool: "task",
             tool_call_id: "tc1",
             assistant_message_id: "a1",
@@ -372,7 +382,7 @@ describe("workers-model", () => {
   it("normalizeWorkerEvent fills parent_session_id from active session", () => {
     expect(
       normalizeWorkerEvent(
-        { worker_id: "job-1", status: "running" },
+        { label: "Worker", worker_id: "job-1", status: "running" },
         "sess-1",
       ).parent_session_id,
     ).toBe("sess-1");
@@ -390,6 +400,7 @@ describe("workers-model", () => {
       parent_session_id: "child-1",
       child_session_id: "grandchild-1",
       worker_name: "sub-audit",
+      label: "sub-audit",
       parent_worker_name: "audit",
     };
     const unrelated: WorkerTask = {

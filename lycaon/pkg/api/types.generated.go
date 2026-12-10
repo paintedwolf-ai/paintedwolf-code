@@ -12936,7 +12936,9 @@ type WorkerDiffStat struct {
 
 // WorkerDispatch
 type WorkerDispatch struct {
-	WorkerID       string `json:"worker_id"`
+	WorkerID string `json:"worker_id"`
+	// Roster display label at dispatch. Older stored dispatches may omit it.
+	Label          string `json:"label,omitempty"`
 	ChildSessionID string `json:"child_session_id,omitempty"`
 	AgentType      string `json:"agent_type,omitempty"`
 	DelegationID   string `json:"delegation_id,omitempty"`
@@ -12945,8 +12947,10 @@ type WorkerDispatch struct {
 
 // WorkerEvent
 type WorkerEvent struct {
-	Dependencies      []WorkerDependency      `json:"dependencies,omitempty"`
-	WorkerID          string                  `json:"worker_id"`
+	Dependencies []WorkerDependency `json:"dependencies,omitempty"`
+	WorkerID     string             `json:"worker_id"`
+	// Human-facing display label for this worker.
+	Label             string                  `json:"label"`
 	WorkerRecordID    string                  `json:"worker_record_id,omitempty"`
 	WorkerName        string                  `json:"worker_name,omitempty"`
 	Round             int                     `json:"round,omitempty"`
@@ -13215,7 +13219,9 @@ type WorkerWorkspaceChangeSummary struct {
 
 // WorkerWorkspaceDescriptor Summary of one worker's own copy of the project in a session family.
 type WorkerWorkspaceDescriptor struct {
-	WorkspaceKey       string                        `json:"workspace_key"`
+	WorkspaceKey string `json:"workspace_key"`
+	// Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
+	Label              string                        `json:"label"`
 	WorkerRecordID     string                        `json:"worker_record_id,omitempty"`
 	BindingJobID       string                        `json:"binding_job_id"`
 	WorkerName         string                        `json:"worker_name,omitempty"`

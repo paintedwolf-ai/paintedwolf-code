@@ -3,6 +3,7 @@ package sourcecontracts
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,7 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
-	"github.com/lycaon/lycaon/internal/workerworkspace"
+
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -67,7 +68,7 @@ func setupWorkerSourceFixture(t *testing.T) (*hostapi.Server, *wire.Project, wir
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 	workertest.BindBranch(t, database, jobID, branchRoot)
-	workspaceKey := workerworkspace.Key(p.ID, "", jobID)
+	workspaceKey := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	return srv, &p, sess, primary, branchRoot, jobID, workspaceKey
 }
 

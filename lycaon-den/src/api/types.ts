@@ -6482,6 +6482,8 @@ export interface components {
             dependencies?: components["schemas"]["WorkerDependency"][];
             /** Format: uuid */
             worker_id: string;
+            /** @description Human-facing display label for this worker. */
+            label: string;
             /** Format: uuid */
             worker_record_id?: string;
             worker_name?: string;
@@ -11027,6 +11029,8 @@ export interface components {
             after_workers?: string[];
             /** Format: uuid */
             id: string;
+            /** @description Human-facing display label for this worker. */
+            label: string;
             /**
              * Format: uuid
              * @description Durable worker record identity across rounds.
@@ -12675,6 +12679,8 @@ export interface components {
         WorkerDispatch: {
             /** Format: uuid */
             worker_id: string;
+            /** @description Roster display label at dispatch. Older stored dispatches may omit it. */
+            label?: string;
             /** Format: uuid */
             child_session_id?: string;
             agent_type?: string;
@@ -13565,6 +13571,8 @@ export interface components {
         WorkerWorkspaceDescriptor: {
             /** Format: uuid */
             workspace_key: string;
+            /** @description Name people see for this workspace; the host derives it from the worker's name, agent type, or key. */
+            label: string;
             /** Format: uuid */
             worker_record_id?: string;
             /** Format: uuid */

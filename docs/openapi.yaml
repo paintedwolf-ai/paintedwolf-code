@@ -17785,6 +17785,7 @@ components:
       type: object
       required:
         - worker_id
+        - label
         - status
       additionalProperties: false
       properties:
@@ -17795,6 +17796,9 @@ components:
         worker_id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Human-facing display label for this worker.
         worker_record_id:
           type: string
           format: uuid
@@ -28755,6 +28759,7 @@ components:
       type: object
       required:
         - id
+        - label
         - status
         - agent_type
         - created_at
@@ -28772,6 +28777,9 @@ components:
         id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Human-facing display label for this worker.
         worker_record_id:
           type: string
           format: uuid
@@ -33236,6 +33244,9 @@ components:
         worker_id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Roster display label at dispatch. Older stored dispatches may omit it.
         child_session_id:
           type: string
           format: uuid
@@ -35258,6 +35269,7 @@ components:
       required:
         - workspace_key
         - binding_job_id
+        - label
         - state
         - roots
       description: Summary of one worker's own copy of the project in a session family.
@@ -35265,6 +35277,10 @@ components:
         workspace_key:
           type: string
           format: uuid
+        label:
+          type: string
+          minLength: 1
+          description: Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
         worker_record_id:
           type: string
           format: uuid

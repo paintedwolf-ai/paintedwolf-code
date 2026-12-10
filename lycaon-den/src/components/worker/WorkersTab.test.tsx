@@ -10,6 +10,7 @@ import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixture
 const noop = () => {};
 
 const running: WorkerTask = {
+  label: "implementer",
   id: "job-1",
   child_session_id: "child-1",
   parent_session_id: "sess-1",
@@ -21,6 +22,7 @@ const running: WorkerTask = {
 
 // Completed but its branch is still open on the overlay — merge pending.
 const mergePending: WorkerTask = {
+  label: "reviewer",
   id: "job-2",
   parent_session_id: "sess-1",
   agent_type: "reviewer",
@@ -32,6 +34,7 @@ const mergePending: WorkerTask = {
 
 // Completed and landed on primary — terminal, should not appear.
 const merged: WorkerTask = {
+  label: "scout",
   id: "job-3",
   parent_session_id: "sess-1",
   agent_type: "scout",
@@ -42,6 +45,7 @@ const merged: WorkerTask = {
 } as WorkerTask;
 
 const failed: WorkerTask = {
+  label: "implementer",
   id: "job-fail",
   parent_session_id: "sess-1",
   agent_type: "implementer",
@@ -67,6 +71,7 @@ describe("WorkersTab", () => {
   it("lists all real session workers including failed, canceled, and nested workers in normal mode", () => {
     const onSelect = vi.fn();
     const nested: WorkerTask = {
+      label: "sub-audit",
       id: "job-nested",
       parent_session_id: "child-1",
       child_session_id: "grandchild-1",

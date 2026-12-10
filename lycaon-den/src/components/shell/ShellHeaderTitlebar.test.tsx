@@ -52,6 +52,7 @@ describe("ShellHeaderTitlebar session tabs", () => {
     const appStore = createAppStore();
     appStore.actions.setWorkers([
       {
+        label: "implementer",
         id: "w1",
         child_session_id: "child-1",
         parent_session_id: "s1",

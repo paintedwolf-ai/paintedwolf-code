@@ -38,7 +38,7 @@ describe("session drawer", () => {
   it("shows one thing at a time: the worklog or a worker", () => {
     const { value, appStore, dispose } = drawer();
     appStore.actions.setWorkers([
-      { id: "w-default", parent_session_id: "s1", project_id: "p", agent_type: "implementer", status: "running", created_at: "2026-01-01T00:00:00Z" },
+      { label: "implementer", id: "w-default", parent_session_id: "s1", project_id: "p", agent_type: "implementer", status: "running", created_at: "2026-01-01T00:00:00Z" },
     ]);
     expect(value.drawerContent()).toBeNull();
     flush(() => value.openWorklog());
@@ -84,6 +84,7 @@ describe("session drawer", () => {
 
     appStore.actions.setWorkers([
       {
+        label: "implementer",
         id: "job-child",
         child_session_id: "child-sess",
         parent_session_id: "s-parent",
@@ -116,6 +117,7 @@ describe("session drawer", () => {
 
     appStore.actions.setWorkers([
       {
+        label: "implementer",
         id: "w-search",
         parent_session_id: "s1",
         project_id: "p",
