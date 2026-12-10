@@ -63,6 +63,8 @@ func replaceContextAt(node *gotreesitter.Node, lang *gotreesitter.Language) api.
 			return api.SearchReplaceContextCommentOrString
 		case tsparse.TextInterpolation:
 			return api.SearchReplaceContextCode
+		case tsparse.TextCode:
+			// Code takes the context of its nearest enclosing classified node.
 		}
 	}
 	return api.SearchReplaceContextCode

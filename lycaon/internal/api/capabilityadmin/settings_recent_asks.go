@@ -64,7 +64,7 @@ func (s *Inventory) HandleListApprovalAsks(w http.ResponseWriter, r *http.Reques
 }
 
 type recentAskAccumulator struct {
-	row      wire.ApprovalRecentAskRow
+	row         wire.ApprovalRecentAskRow
 	subjects    []string
 	hostPattern string
 	hostOnly    bool

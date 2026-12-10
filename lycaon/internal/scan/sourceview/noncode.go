@@ -83,6 +83,8 @@ func ParseNonCode(ctx context.Context, language string, source []byte) (*NonCode
 			mark(node, true)
 		case tsparse.TextInterpolation:
 			mark(node, false)
+		case tsparse.TextCode:
+			// Code is unmarked; its children may still hold comments or literals.
 		}
 		for i := 0; i < node.ChildCount(); i++ {
 			walk(node.Child(i))

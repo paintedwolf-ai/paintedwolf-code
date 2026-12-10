@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
+	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -20,9 +21,7 @@ func TestRecentAskHostPatternIsSharedRecordedPattern(t *testing.T) {
 					Tool: "network", Gate: string(wire.GateSecretOutbound), HostPattern: pattern,
 					SubjectTitle: fmt.Sprintf("subject %d", i),
 				}))
-				if err != nil {
-					t.Fatal(err)
-				}
+				testutil.FailErr(t, "json.Marshal failed", err)
 				events = append(events, authzcontext.Event{SessionID: "s1", Outcome: authzcontext.EventOutcomeAllowed, DetailJSON: string(raw)})
 			}
 			rows := aggregateRecentAsks(events, nil)

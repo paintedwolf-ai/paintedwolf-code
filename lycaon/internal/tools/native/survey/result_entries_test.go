@@ -3,6 +3,8 @@ package survey
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // The entry count is read from the result object, whatever text follows it.
@@ -20,9 +22,7 @@ func TestResultEntriesCountTheResultObject(t *testing.T) {
 				decode func(string) (int, bool)
 			}{"grep": {grep, GrepResultEntries}, "find": {find, FindResultEntries}} {
 				raw, err := json.Marshal(tc.page)
-				if err != nil {
-					t.Fatal(err)
-				}
+				testutil.FailErr(t, "json.Marshal failed", err)
 				if got, ok := tc.decode(string(raw) + suffix); !ok || got != n {
 					t.Errorf("%s with %d entries, suffix %q: %d, %v", name, n, suffix, got, ok)
 				}
