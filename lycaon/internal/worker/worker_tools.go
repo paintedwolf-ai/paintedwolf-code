@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -92,7 +93,11 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			tctx.Effects.Out.OwnerRef = receipt.JobID
 			// The new round's completion lands on this result, as a task's does.
 			if receipt.Outcome == workerops.OutcomeStarted {
-				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: receipt.JobID, ChildSessionID: started.ChildSessionID, AgentType: started.AgentType}
+				key := workeridentity.WorkspaceKey(tctx.Identity.ProjectID, started.WorkerRecordID, receipt.JobID)
+				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{
+					WorkerID: receipt.JobID, ChildSessionID: started.ChildSessionID, AgentType: started.AgentType,
+					Label: workeridentity.DisplayLabel(receipt.Worker, started.AgentType, key),
+				}
 			}
 		}
 		raw, err := json.Marshal(receipt)

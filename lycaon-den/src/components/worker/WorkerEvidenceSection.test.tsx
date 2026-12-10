@@ -61,6 +61,7 @@ describe("WorkerEvidenceSection", () => {
       <WorkerEvidenceSection
         onSelect={vi.fn()}
         worker={{
+          label: "path-explorer",
           id: "job-1",
           agent_type: "path-explorer",
           status: "complete",
@@ -116,6 +117,7 @@ describe("WorkerEvidenceSection", () => {
       <WorkerEvidenceSection
         onSelect={vi.fn()}
         worker={{
+          label: "path-explorer",
           id: "job-2",
           agent_type: "path-explorer",
           status: "complete",
@@ -152,6 +154,7 @@ describe("WorkerEvidenceSection", () => {
       <WorkerEvidenceSection
         onSelect={vi.fn()}
         worker={{
+          label: "path-explorer",
           id: "job-1",
           agent_type: "path-explorer",
           status: "complete",
@@ -229,6 +232,7 @@ describe("WorkerEvidenceSection", () => {
       <WorkerEvidenceSection
         onSelect={vi.fn()}
         worker={{
+          label: "path-explorer",
           id: "job-3",
           agent_type: "path-explorer",
           status: "running",

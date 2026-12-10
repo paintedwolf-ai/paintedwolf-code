@@ -35,6 +35,7 @@ describe("subscribeEvents integration", () => {
 
     appStore.actions.setWorkers([
       {
+        label: "implementer",
         id: "task-1",
         agent_type: "implementer",
         status: "running",

@@ -40,6 +40,7 @@ describe("session-activity", () => {
     });
     appStore.actions.setWorkers([
       {
+        label: "implementer",
         id: "w1",
         parent_session_id: "s1",
         project_id: "p1",

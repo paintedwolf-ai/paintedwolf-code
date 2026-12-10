@@ -30,6 +30,7 @@ describe("worker-child-message-buffer", () => {
       },
       workers: [
         {
+          label: "implementer",
           id: "job-1",
           status: "running",
           agent_type: "implementer",
@@ -53,6 +54,7 @@ describe("worker-child-message-buffer", () => {
     });
 
     appStore.actions.updateWorker({
+      label: "Worker",
       worker_id: "job-1",
       status: "running",
       child_session_id: "child-1",

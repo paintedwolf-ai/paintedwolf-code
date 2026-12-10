@@ -12613,6 +12613,8 @@ export interface components {
         WorkerDispatch: {
             /** Format: uuid */
             worker_id: string;
+            /** @description Roster display label at dispatch. Older stored dispatches may omit it. */
+            label?: string;
             /** Format: uuid */
             child_session_id?: string;
             agent_type?: string;
