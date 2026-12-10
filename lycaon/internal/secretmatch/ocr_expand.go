@@ -21,7 +21,7 @@ func buildOCRDetector(base gconfig.Config, c ocrConfusionCatalog) *detect.Detect
 			}
 		}
 		if len(rule.Keywords) > 0 {
-			rule.Keywords = expandOCRKeywords(rule.Keywords, c)
+			rule.Keywords = expandOCRKeywords(rule.Keywords, gconfig.FoldKeyword, c)
 		}
 		if len(rule.Allowlists) > 0 {
 			allows := make([]*gconfig.Allowlist, len(rule.Allowlists))
@@ -43,7 +43,7 @@ func buildOCRDetector(base gconfig.Config, c ocrConfusionCatalog) *detect.Detect
 					}
 				}
 				if len(a.StopWords) > 0 {
-					if expanded := expandOCRKeywords(a.StopWords, c); expanded != nil {
+					if expanded := expandOCRKeywords(a.StopWords, strings.ToLower, c); expanded != nil {
 						clone.StopWords = expanded
 					}
 				}
@@ -239,7 +239,9 @@ func addRunesToCharClass(existing, added []rune) []rune {
 	return out
 }
 
-func expandOCRKeywords(keywords []string, c ocrConfusionCatalog) []string {
+// expandOCRKeywords normalizes each word the way its matcher compares it, then
+// adds its OCR-confusion variants.
+func expandOCRKeywords(keywords []string, normalize func(string) string, c ocrConfusionCatalog) []string {
 	seen := map[string]struct{}{}
 	var out []string
 	add := func(s string) {
@@ -252,9 +254,9 @@ func expandOCRKeywords(keywords []string, c ocrConfusionCatalog) []string {
 		}
 	}
 	for _, kw := range keywords {
-		lower := strings.ToLower(kw)
-		variants := keywordVariants(lower, c)
-		if len(variants) == 0 && lower != "" {
+		kw = normalize(kw)
+		variants := keywordVariants(kw, c)
+		if len(variants) == 0 && kw != "" {
 			// A partial keyword prefilter would hide regex matches. Run the
 			// bounded regex without that prefilter when expansion is too large.
 			return nil

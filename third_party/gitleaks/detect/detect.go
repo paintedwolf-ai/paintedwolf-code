@@ -22,7 +22,6 @@ import (
 	"github.com/fatih/semgroup"
 	"github.com/rs/zerolog"
 	"github.com/spf13/viper"
-	"golang.org/x/exp/maps"
 )
 
 const (
@@ -88,6 +87,13 @@ type Detector struct {
 	// matching given a set of words (keywords from the rules in the config)
 	prefilter ahocorasick.Trie
 
+	// prefilterSize is the number of prefilter patterns.
+	prefilterSize int
+
+	// ruleGates holds the prefilter pattern numbers of each keyword-gated
+	// rule, keyed like Config.Rules.
+	ruleGates map[string][]int
+
 	// a list of known findings that should be ignored
 	baseline []report.Finding
 
@@ -120,6 +126,27 @@ func NewDetector(cfg config.Config) *Detector {
 // NewDetectorContext is the same as NewDetector but supports passing in a
 // context to use for timeouts
 func NewDetectorContext(ctx context.Context, cfg config.Config) *Detector {
+	index := map[string]int{}
+	var keywords []string
+	pattern := func(keyword string) int {
+		keyword = config.FoldKeyword(keyword)
+		i, ok := index[keyword]
+		if !ok {
+			i = len(keywords)
+			index[keyword] = i
+			keywords = append(keywords, keyword)
+		}
+		return i
+	}
+	for keyword := range cfg.Keywords {
+		pattern(keyword)
+	}
+	gates := make(map[string][]int, len(cfg.Rules))
+	for id, rule := range cfg.Rules {
+		for _, keyword := range rule.Keywords {
+			gates[id] = append(gates[id], pattern(keyword))
+		}
+	}
 	return &Detector{
 		commitMap:      make(map[string]bool),
 		gitleaksIgnore: make(map[string]struct{}),
@@ -127,7 +154,9 @@ func NewDetectorContext(ctx context.Context, cfg config.Config) *Detector {
 		commitMutex:    &sync.Mutex{},
 		findings:       make([]report.Finding, 0),
 		Config:         cfg,
-		prefilter:      *ahocorasick.NewTrieBuilder().AddStrings(maps.Keys(cfg.Keywords)).Build(),
+		prefilter:      *ahocorasick.NewTrieBuilder().AddStrings(keywords).Build(),
+		prefilterSize:  len(keywords),
+		ruleGates:      gates,
 		Sema:           semgroup.NewGroup(ctx, 40),
 	}
 }
@@ -323,44 +352,15 @@ ScanLoop:
 		case <-ctx.Done():
 			break ScanLoop
 		default:
-			// build keyword map for prefiltering rules
-			keywords := make(map[string]bool)
-			meter.Allocate(int64(len(currentRaw)) * 4)
-			normalizedRaw := strings.ToLower(currentRaw)
-			if meter == nil {
-				matches := d.prefilter.MatchString(normalizedRaw)
-				for _, m := range matches {
-					keywords[normalizedRaw[m.Pos():int(m.Pos())+len(m.Match())]] = true
-				}
-			} else {
-				// Presence, not occurrence enumeration, is the prefilter policy.
-				for key := range d.Config.Keywords {
-					meter.Allocate(int64(len(key)) + 64)
-					meter.Work(int64(len(normalizedRaw)) + int64(len(key)))
-					if strings.Contains(normalizedRaw, key) {
-						keywords[key] = true
-					}
-				}
-			}
+			present := d.presentKeywords(currentRaw, meter)
 
-			for _, rule := range d.Config.Rules {
+			for id, rule := range d.Config.Rules {
 				select {
 				case <-ctx.Done():
 					break ScanLoop
 				default:
-					if len(rule.Keywords) == 0 {
-						// if no keywords are associated with the rule always scan the
-						// fragment using the rule
+					if d.ruleApplies(id, present, meter) {
 						findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
-						continue
-					}
-
-					// check if keywords are in the fragment
-					for _, k := range rule.Keywords {
-						if _, ok := keywords[strings.ToLower(k)]; ok {
-							findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
-							break
-						}
 					}
 				}
 			}
