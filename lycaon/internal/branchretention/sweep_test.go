@@ -2,15 +2,17 @@ package branchretention
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount/workcounttest"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
@@ -127,4 +129,21 @@ func TestDefaultConfigIsBounded(t *testing.T) {
 	if cfg.IdleAge != 7*24*time.Hour || cfg.BudgetBytes != 4<<30 || cfg.SweepInterval != time.Hour {
 		t.Fatalf("bundled config = %+v", cfg)
 	}
+}
+
+func TestSweepLoopCountsScheduledWakes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		root := t.TempDir()
+		passes := 0
+		deps := Deps{BranchRoot: root, Jobs: func(context.Context) (map[string]JobState, error) {
+			passes++
+			return nil, nil
+		}}
+		workcounttest.CheckPeriodic(t, "branchretention.Run", time.Hour, func(ctx context.Context) error {
+			return Run(ctx, deps, Config{SweepInterval: time.Hour})
+		})
+		if passes != 3 {
+			t.Fatalf("sweeps = %d, want startup and two periodic passes", passes)
+		}
+	})
 }
