@@ -102,10 +102,10 @@ func batch7AuthorityScope(site rejectinventory.Site) bool {
 		return true
 	case "internal/toolexecution/direct_ip_capability.go":
 		return site.Line == 240 ||
-			site.Line == 402 ||
-			site.Line == 412 ||
-			site.Line == 426 ||
-			site.Line == 428
+			site.Line == 406 ||
+			site.Line == 416 ||
+			site.Line == 430 ||
+			site.Line == 432
 	default:
 		return false
 	}
