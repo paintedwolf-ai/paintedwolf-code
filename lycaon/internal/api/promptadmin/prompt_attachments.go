@@ -340,39 +340,10 @@ func PromptContentParts(prose string, attachments, references []promptattach.Fra
 		Source:    promptattach.SubjectBindingSource,
 	})
 	for _, framed := range attachments {
-		parts = append(parts, wire.MessageContentPart{
-			Content:        strings.TrimSpace(framed.Fence),
-			Origin:         wire.MessageOriginAttachment,
-			Authority:      wire.ContentAuthorityNone,
-			TrustTier:      wire.ContentTrustTierUntrusted,
-			Source:         strings.TrimSpace(framed.Source),
-			MediaType:      strings.TrimSpace(framed.MediaType),
-			AttachmentKind: framed.AttachmentKind,
-			BlobID:         strings.TrimSpace(framed.BlobID),
-			ArtifactID:     framed.ArtifactID,
-			Path:           strings.TrimSpace(framed.Path),
-			SizeBytes:      framed.SizeBytes,
-		})
+		parts = append(parts, framedContentPart(framed, wire.MessageOriginAttachment))
 	}
 	for _, framed := range references {
-		parts = append(parts, wire.MessageContentPart{
-			Content:         strings.TrimSpace(framed.Fence),
-			Origin:          wire.MessageOriginRetrieval,
-			Authority:       wire.ContentAuthorityNone,
-			TrustTier:       wire.ContentTrustTierUntrusted,
-			Source:          strings.TrimSpace(framed.Source),
-			MediaType:       strings.TrimSpace(framed.MediaType),
-			Path:            strings.TrimSpace(framed.Path),
-			RootID:          strings.TrimSpace(framed.RootID),
-			SizeBytes:       framed.SizeBytes,
-			ReferenceKind:   framed.ReferenceKind,
-			ArtifactID:      framed.ArtifactID,
-			HitKind:         strings.TrimSpace(framed.HitKind),
-			SourceRef:       strings.TrimSpace(framed.SourceRef),
-			SourceSessionID: strings.TrimSpace(framed.SourceSessionID),
-			StartLine:       framed.StartLine,
-			EndLine:         framed.EndLine,
-		})
+		parts = append(parts, framedContentPart(framed, wire.MessageOriginRetrieval))
 	}
 	parts = append(parts, secrets...)
 	return parts
@@ -411,3 +382,26 @@ func (s *Submission) publishAttachmentNotice(ctx context.Context, sessionID stri
 
 // ErrAttachmentScannedNoText marks attachments without extractable text.
 var ErrAttachmentScannedNoText error = noticeerr.NewSentinel("attachment_scanned_no_text", wire.NoticeCodeAttachmentScannedNoText)
+
+func framedContentPart(framed promptattach.FramedPart, origin wire.MessageOrigin) wire.MessageContentPart {
+	return wire.MessageContentPart{
+		Content:         strings.TrimSpace(framed.Fence),
+		Origin:          origin,
+		Authority:       wire.ContentAuthorityNone,
+		TrustTier:       wire.ContentTrustTierUntrusted,
+		Source:          strings.TrimSpace(framed.Source),
+		MediaType:       strings.TrimSpace(framed.MediaType),
+		AttachmentKind:  framed.AttachmentKind,
+		BlobID:          strings.TrimSpace(framed.BlobID),
+		Path:            strings.TrimSpace(framed.Path),
+		RootID:          strings.TrimSpace(framed.RootID),
+		SizeBytes:       framed.SizeBytes,
+		ReferenceKind:   framed.ReferenceKind,
+		ArtifactID:      framed.ArtifactID,
+		HitKind:         strings.TrimSpace(framed.HitKind),
+		SourceRef:       strings.TrimSpace(framed.SourceRef),
+		SourceSessionID: strings.TrimSpace(framed.SourceSessionID),
+		StartLine:       framed.StartLine,
+		EndLine:         framed.EndLine,
+	}
+}
