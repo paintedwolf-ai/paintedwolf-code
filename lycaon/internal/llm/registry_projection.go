@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/cost"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	"github.com/lycaon/lycaon/internal/modelfeed"
@@ -146,6 +147,7 @@ func (r *registryCatalog) listMetaForEntry(
 		MaxConcurrentRequests: entry.MaxConcurrentRequests,
 		ID:                    entry.ID,
 		Kind:                  entry.Kind,
+		PickerGroup:           entry.kind().PickerGroup,
 		Label:                 entry.Label,
 		BaseURL:               entry.BaseURL,
 		EndpointStyle:         string(entry.EndpointStyle.Normalize()),
@@ -189,6 +191,7 @@ func (r *registryCatalog) catalogOnlyMeta(entry CatalogEntry, snapshot *provider
 		MaxConcurrentRequests: entry.MaxConcurrentRequests,
 		ID:                    entry.ID,
 		Kind:                  entry.Kind,
+		PickerGroup:           entry.kind().PickerGroup,
 		Label:                 entry.Label,
 		BaseURL:               entry.BaseURL,
 		EndpointStyle:         string(entry.EndpointStyle.Normalize()),
@@ -258,7 +261,7 @@ func (r *registryCore) InvalidateListCache() {
 }
 
 func (r *registryCatalog) providerUsageQuota(ctx context.Context, entry CatalogEntry) *api.ProviderUsageQuota {
-	if entry.Kind != "cloudflare-workers-ai" || !r.IsConfigured(entry.ID) {
+	if entry.kind().QuotaSource != providerkind.QuotaCloudflareUsage || !r.IsConfigured(entry.ID) {
 		return nil
 	}
 	accountID, err := openaicompat.CloudflareAccountIDFromBaseURL(entry.BaseURL)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"gopkg.in/yaml.v3"
@@ -170,7 +171,7 @@ func (p ProviderEntry) validateThinkingControls() error {
 	case "":
 		return nil
 	case "low", "medium", "high":
-		if providerEntryKind(p) == "anthropic" {
+		if kind, ok := providerkind.Lookup(providerEntryKind(p)); ok && kind.AdaptiveOrchestrationEffort {
 			return nil
 		}
 	}

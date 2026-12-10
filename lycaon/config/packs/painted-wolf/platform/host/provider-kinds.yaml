@@ -1,0 +1,171 @@
+# Provider kinds and the host behaviour each one declares.
+#
+# This file is the one definition of the set of provider kinds. The host reads
+# it through internal/llm/providerkind; the providers.yaml templates, stored
+# instances, the adapter registry, the model feed and pricing keys, and the
+# provider wire all derive from it. A kind that is not listed here is refused
+# when the provider catalog loads. Defaults an instance may override (label,
+# endpoint, key hint, ambient credential chain, retry and prompt-cache
+# profiles, platforms) stay on the providers.yaml templates.
+#
+# protocol: the adapter's wire contract.
+#   openai_compatible | anthropic_messages | ollama_chat | native_generation |
+#   bedrock_converse | gemini_generate_content
+# chat_base_url: how the chat endpoint follows from the configured endpoint.
+#   configured (default): the configured endpoint as written.
+#   resource_root_openai_v1: the configured endpoint is a resource root
+#   without a path; chat requests go to <root>/openai/v1.
+# model_listing: where assignable model ids come from.
+#   feed_first (default): the model feed when it maps this kind and is
+#   usable, enriched by discovery; otherwise discovery.
+#   inference_profiles: discovered inference profiles; the feed prices the
+#   model each profile routes to.
+#   deployments: the person's deployment names; the feed prices the model
+#   each deployment is priced as.
+#   discovery_priced_by_feed: discovered ids; a usable feed must also list
+#   the model.
+#   discovery_with_feed: discovered ids that the feed also lists.
+# unlisted_models_unsupported: feed models missing from a successful live
+#   listing cannot be called.
+# requires_account_id: the endpoint names the person's account.
+# quota_source: none (default) | cloudflare_usage
+# picker_group: where instances sit in provider and model pickers.
+#   local | cloud | custom
+# api_key_optional: the person chooses whether the endpoint needs a key.
+# adaptive_orchestration_effort: the kind accepts an adaptive orchestration
+#   effort (low, medium, high).
+# model_default_tag: an id without a tag names the same model as id:<tag>.
+# feed_id_prefixes: prefixes removed from a discovered model id to find its
+#   feed row; the first that matches is removed.
+# feed_key: the model feed's key for this kind.
+# pricing_dialects: other pricing sources' names for this kind.
+# rate_kind: the kind whose rates this kind bills at.
+# rate_id_prefixes: prefixes removed from a model id before a rate lookup;
+#   the first that matches is removed.
+# rate_id_publisher_segment: model ids begin with a publisher segment that
+#   rate tables omit.
+kinds:
+  nativegen:
+    protocol: native_generation
+    picker_group: local
+
+  openai:
+    protocol: openai_compatible
+    picker_group: cloud
+    feed_key: openai
+
+  anthropic:
+    protocol: anthropic_messages
+    picker_group: cloud
+    adaptive_orchestration_effort: true
+    feed_key: anthropic
+
+  together:
+    protocol: openai_compatible
+    picker_group: cloud
+    feed_key: togetherai
+    pricing_dialects: [together_ai]
+
+  openai-compatible:
+    protocol: openai_compatible
+    picker_group: custom
+    api_key_optional: true
+
+  azure:
+    protocol: openai_compatible
+    chat_base_url: resource_root_openai_v1
+    model_listing: deployments
+    picker_group: cloud
+    feed_key: azure
+
+  ollama:
+    protocol: ollama_chat
+    picker_group: local
+    model_default_tag: latest
+
+  lmstudio:
+    protocol: openai_compatible
+    picker_group: local
+
+  omlx:
+    protocol: openai_compatible
+    picker_group: local
+
+  litellm-proxy:
+    protocol: openai_compatible
+    picker_group: local
+
+  gemini:
+    protocol: openai_compatible
+    picker_group: cloud
+    feed_key: google
+    pricing_dialects: [google_ai]
+    rate_id_prefixes: [models/]
+
+  fireworks:
+    protocol: openai_compatible
+    picker_group: cloud
+    feed_key: fireworks-ai
+    pricing_dialects: [fireworks_ai]
+
+  deepinfra:
+    protocol: openai_compatible
+    picker_group: cloud
+    feed_key: deepinfra
+
+  bedrock:
+    protocol: bedrock_converse
+    model_listing: inference_profiles
+    picker_group: cloud
+    feed_key: amazon-bedrock
+    pricing_dialects: [bedrock]
+    # Cross-region inference profiles prefix a geographic token.
+    rate_id_prefixes: [us-gov., us., eu., apac., jp., au., ca., sa., global.]
+
+  vertex:
+    protocol: openai_compatible
+    model_listing: discovery_priced_by_feed
+    picker_group: cloud
+    feed_key: google-vertex
+    feed_id_prefixes: [google/]
+    pricing_dialects: [vertex_ai]
+    rate_id_publisher_segment: true
+
+  vertex-express:
+    protocol: gemini_generate_content
+    model_listing: discovery_with_feed
+    picker_group: cloud
+    feed_key: google
+    rate_kind: gemini
+
+  openrouter:
+    protocol: openai_compatible
+    picker_group: cloud
+    feed_key: openrouter
+
+  cloudflare-workers-ai:
+    protocol: openai_compatible
+    picker_group: cloud
+    requires_account_id: true
+    quota_source: cloudflare_usage
+    feed_key: cloudflare-workers-ai
+
+  scaleway:
+    protocol: openai_compatible
+    picker_group: cloud
+    feed_key: scaleway
+
+  mistral:
+    protocol: openai_compatible
+    picker_group: cloud
+    feed_key: mistral
+
+  cerebras:
+    protocol: openai_compatible
+    picker_group: cloud
+    unlisted_models_unsupported: true
+    feed_key: cerebras
+
+  doubleword:
+    protocol: openai_compatible
+    picker_group: cloud

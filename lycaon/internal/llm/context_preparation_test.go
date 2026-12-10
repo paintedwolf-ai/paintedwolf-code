@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -21,35 +22,55 @@ func (p *preparationCapture) PrepareContext(_ context.Context, req modelcall.Com
 	return modelcall.ContextPreparation{PreparedTokens: 2}, nil
 }
 
-func TestContextPreparationUsesOnlyConfiguredLocalProvider(t *testing.T) {
-	for _, kind := range []string{"nativegen", "openai-compatible"} {
-		t.Run(kind, func(t *testing.T) {
-			capture := &preparationCapture{}
-			registry := newTestRegistry()
-			registry.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
-				Providers:  map[string]modelcall.Provider{"p": &loggingProvider{inner: capture}},
-				Entries:    map[string]CatalogEntry{"p": {ID: "p", Kind: kind}},
-				Configured: map[string]bool{"p": true},
-			}))
-			if registry.CanPrepareContext("p") != (kind == "nativegen") || registry.CanPrepareContext("missing") {
-				t.Fatal("preparation eligibility did not match configured local capability")
-			}
-			registry.SetOutboundSecretScreen(NewModelSecretScreen(modelScreenMatcher(t), nil))
-			result, err := registry.PrepareContext(t.Context(), &ModelSelection{ProviderID: "p", Model: "m"}, modelcall.CompletionRequest{
-				Messages: []api.Message{{Role: api.MessageRoleSystem, Content: "Instructions", PromptCacheBreakpoint: api.PromptCacheTierStanding}},
-			})
-			testutil.FailErr(t, "prepare selected context", err)
-			if len(capture.calls) != 0 {
-				t.Fatal("preparation generated a completion")
-			}
-			if kind == "nativegen" {
-				if result.PreparedTokens != 2 || len(capture.prepared) != 1 || capture.prepared[0].Model != "m" {
-					t.Fatalf("preparation = %+v; calls = %d", result, len(capture.prepared))
-				}
-			} else if result.PreparedTokens != 0 || len(capture.prepared) != 0 {
-				t.Fatal("preparation contacted an external provider")
-			}
+type nonPreparingProvider struct{ thinkingCaptureProvider }
+
+// Preparation runs only through an adapter that prepares context, whatever
+// the instance's kind, and only for a configured instance.
+func TestContextPreparationFollowsTheAdapter(t *testing.T) {
+	for _, preparing := range []bool{true, false} {
+		capture := &preparationCapture{}
+		var adapter modelcall.Provider = &nonPreparingProvider{}
+		if preparing {
+			adapter = capture
+		}
+		registry := newTestRegistry()
+		registry.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
+			Providers:  map[string]modelcall.Provider{"p": &loggingProvider{inner: adapter}},
+			Entries:    map[string]CatalogEntry{"p": {ID: "p", Kind: "openai-compatible"}},
+			Configured: map[string]bool{"p": true},
+		}))
+		if registry.CanPrepareContext("p") != preparing || registry.CanPrepareContext("missing") {
+			t.Fatalf("preparing adapter %v: eligibility did not follow the adapter", preparing)
+		}
+		registry.SetOutboundSecretScreen(NewModelSecretScreen(modelScreenMatcher(t), nil))
+		result, err := registry.PrepareContext(t.Context(), &ModelSelection{ProviderID: "p", Model: "m"}, modelcall.CompletionRequest{
+			Messages: []api.Message{{Role: api.MessageRoleSystem, Content: "Instructions", PromptCacheBreakpoint: api.PromptCacheTierStanding}},
 		})
+		testutil.FailErr(t, "prepare selected context", err)
+		if len(capture.calls) != 0 {
+			t.Fatal("preparation generated a completion")
+		}
+		if preparing && (result.PreparedTokens != 2 || len(capture.prepared) != 1 || capture.prepared[0].Model != "m") {
+			t.Fatalf("preparation = %+v; calls = %d", result, len(capture.prepared))
+		}
+		if !preparing && result.PreparedTokens != 0 {
+			t.Fatalf("a non-preparing adapter reported preparation %+v", result)
+		}
+	}
+}
+
+// Only the bundled runtime prepares context; no network adapter does, so
+// preparation never sends a candidate prompt to an external provider.
+func TestNoNetworkAdapterPreparesContext(t *testing.T) {
+	kinds, err := providerkind.Load()
+	testutil.FailErr(t, "load provider kinds", err)
+	for _, kind := range kinds.Names() {
+		if spec, _ := kinds.Lookup(kind); spec.BundledRuntime() {
+			continue
+		}
+		if _, ok := contextPreparer(buildFaultConformanceProvider(t, kind, "http://127.0.0.1:9")); ok {
+			t.Errorf("%s: a network adapter prepares context", kind)
+		}
 	}
 }
 

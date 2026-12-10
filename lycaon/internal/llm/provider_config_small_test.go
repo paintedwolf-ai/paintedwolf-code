@@ -248,7 +248,7 @@ func TestToolCallRejectionProfilesBelongToTheKindCatalog(t *testing.T) {
 	if _, err := resolveLocalEntry(ProviderEntry{ID: "desktop", Kind: "ollama", ToolCallRejectionProfile: "custom"}, ship); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("mismatched local profile: %v", err)
 	}
-	if _, err := resolveLocalEntry(ProviderEntry{ID: "other", Kind: "unknown", ToolCallRejectionProfile: "ollama"}, ship); err == nil || !strings.Contains(err.Error(), "no provider kind template") {
+	if _, err := resolveLocalEntry(ProviderEntry{ID: "other", Kind: "openai", ToolCallRejectionProfile: "ollama"}, ship); err == nil || !strings.Contains(err.Error(), "no provider kind template") {
 		t.Fatalf("profile without a kind template: %v", err)
 	}
 	cfg := ProviderConfig{
