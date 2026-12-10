@@ -129,7 +129,7 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 				LatestJobID:        w.LatestJobID,
 				Round:              w.Round,
 				ScopeMode:          w.ScopeMode,
-				WorkspaceState:     w.WorkspaceState,
+				WorkspaceState:     string(w.WorkspaceState),
 				State:              w.State,
 				Reason:             w.Reason,
 				StateLabel:         w.StateLabel,

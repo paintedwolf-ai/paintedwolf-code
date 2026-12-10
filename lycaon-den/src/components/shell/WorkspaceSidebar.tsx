@@ -2,7 +2,6 @@ import { type Nav, type ShellNavigation } from "./shell-navigation-state.ts";
 import { type ShellScope } from "./shell-scope.ts";
 import { createProjectLifecycle } from "./project-lifecycle.ts";
 import { For, Show, createEffect, createSignal } from "solid-js";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { type Project } from "../../api/types.ts";
 import { moveSessionPin, setSessionPinned } from "../../chat/session/session-retirement.ts";
 import { draftCount, type HomeSection } from "../../home/home-model.ts";
@@ -52,6 +51,7 @@ import { type ShellSearchState } from "./shell-search-state.ts";
 import { type ShellStagePlacement } from "./shell-stage-placement.ts";
 import { WindowControls } from "./WindowControls.tsx";
 import { windowEdgeAttributes } from "./window-edges.ts";
+import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 /** Entering the sidebar lands on the current chat, then any chat, then any rail control. */
 const SIDEBAR_ENTRY_PRIORITY = [

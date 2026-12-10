@@ -14,7 +14,7 @@ func PublishCloseoutGrounding(gc *oar.GuardContext, surfaceID string, draft guid
 	}
 	gc.Session.Surface = strings.TrimSpace(surfaceID)
 	if verdict.CitationsRequired {
-		gc.Rejection.RejectObservation = "citations_required"
+		gc.Rejection.RejectObservation = oar.RejectObservationCitationsRequired
 		putCloseoutRejectData(gc, verdict.HintData,
 			guidance.SynthCitationsRequiredCode, guidance.InvestCitationsRequiredCode)
 		return

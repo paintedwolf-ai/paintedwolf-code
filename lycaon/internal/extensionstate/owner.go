@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/catalogview"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Publisher propagates committed generations to catalog consumers.
@@ -35,17 +36,17 @@ type Journal interface {
 
 // Operation records one recoverable desired and lock publication.
 type Operation struct {
-	Scope           string `json:"scope"`
-	ProjectID       string `json:"project_id"`
-	ProjectDir      string `json:"project_dir"`
-	DesiredPath     string `json:"desired_path"`
-	LockPath        string `json:"lock_path"`
-	PrevDesired     []byte `json:"previous_desired"`
-	PrevDesiredGone bool   `json:"previous_desired_missing"`
-	PrevLock        []byte `json:"previous_lock"`
-	PrevLockGone    bool   `json:"previous_lock_missing"`
-	NextDesired     []byte `json:"next_desired"`
-	NextLock        []byte `json:"next_lock"`
+	Scope           api.ExtensionsDesiredScope `json:"scope"`
+	ProjectID       string                     `json:"project_id"`
+	ProjectDir      string                     `json:"project_dir"`
+	DesiredPath     string                     `json:"desired_path"`
+	LockPath        string                     `json:"lock_path"`
+	PrevDesired     []byte                     `json:"previous_desired"`
+	PrevDesiredGone bool                       `json:"previous_desired_missing"`
+	PrevLock        []byte                     `json:"previous_lock"`
+	PrevLockGone    bool                       `json:"previous_lock_missing"`
+	NextDesired     []byte                     `json:"next_desired"`
+	NextLock        []byte                     `json:"next_lock"`
 }
 
 // Owner orchestrates every extension mutation.
@@ -117,7 +118,7 @@ func (o *Owner) Apply(ctx context.Context, intent Intent) (Result, error) {
 	if intent.Op == nil {
 		return Result{}, fmt.Errorf("extension mutation requires an operation")
 	}
-	if scope.Kind == "project" && !projectFileOp(intent.Op) {
+	if scope.Kind == api.ExtensionsScopeProject && !projectFileOp(intent.Op) {
 		return Result{}, ErrProjectMutationUnsupported
 	}
 	releaseCache, err := extpacks.AcquireCacheMutationLock()
@@ -262,7 +263,7 @@ func (o *Owner) candidate(scope Scope, snap stateSnapshot, prep *prepared) (extp
 		return extpacks.DesiredState{}, extpacks.LockFile{}, err
 	}
 	desired, lock := device.Desired, device.Lock
-	if scope.Kind == "project" {
+	if scope.Kind == api.ExtensionsScopeProject {
 		desired = projectDesired
 		lock = extpacks.EmptyLock()
 	}
@@ -338,7 +339,7 @@ func (o *Owner) validateCandidate(
 	}
 	var projectDisabled []string
 	projectID := ""
-	if scope.Kind == "project" {
+	if scope.Kind == api.ExtensionsScopeProject {
 		projectDisabled = candDesired.Disabled
 		projectID = scope.ProjectDir
 	} else {
@@ -415,7 +416,7 @@ type commitPair struct {
 func encodeCommitPair(scope Scope, snap stateSnapshot, candDesired extpacks.DesiredState, candLock extpacks.LockFile) (commitPair, error) {
 	var pair commitPair
 	var err error
-	if scope.Kind == "project" {
+	if scope.Kind == api.ExtensionsScopeProject {
 		pair.desired, err = encodeProjectSuggestion(snap, candDesired)
 		if err != nil {
 			return commitPair{}, err
@@ -434,7 +435,7 @@ func encodeCommitPair(scope Scope, snap stateSnapshot, candDesired extpacks.Desi
 		pair.priorDesired = snap.DeviceDesired
 		pair.priorLock = snap.DeviceLock
 	}
-	if scope.Kind == "project" {
+	if scope.Kind == api.ExtensionsScopeProject {
 		pair.desiredPath = extpacks.ProjectDesiredPath(scope.ProjectDir)
 	} else {
 		pair.desiredPath, err = extpacks.DeviceDesiredPath()
@@ -518,13 +519,13 @@ func (o *Owner) commit(ctx context.Context, scope Scope, expectedRevision string
 	if err := prep.plan.PublishCacheRoots(); err != nil {
 		return failPublication(err, true)
 	}
-	if scope.Kind != "project" {
+	if scope.Kind != api.ExtensionsScopeProject {
 		if err := writeStateFile(pair.lockPath, pair.lock, pair.priorLock); err != nil {
 			return failPublication(err, false)
 		}
 	}
 	if err := writeStateFile(pair.desiredPath, pair.desired, pair.priorDesired); err != nil {
-		if scope.Kind != "project" {
+		if scope.Kind != api.ExtensionsScopeProject {
 			restoreErr := restoreStateFile(pair.lockPath, pair.priorLock)
 			if restoreErr != nil {
 				err = fmt.Errorf("%w (lock restore also failed: %w)", err, restoreErr)
@@ -556,7 +557,7 @@ func (o *Owner) commit(ctx context.Context, scope Scope, expectedRevision string
 		Desired:     candDesired,
 		Warnings:    prep.warnings,
 	}
-	if scope.Kind == "device" {
+	if scope.Kind == api.ExtensionsScopeDevice {
 		result.PackageChanges = lockChangesFrom(snap, candLock)
 	}
 	if prep.plan != nil {
@@ -576,7 +577,7 @@ func (o *Owner) commit(ctx context.Context, scope Scope, expectedRevision string
 
 // publish updates consumers after commit.
 func (o *Owner) publish(ctx context.Context, scope Scope, result *Result) {
-	if scope.Kind == "device" {
+	if scope.Kind == api.ExtensionsScopeDevice {
 		if err := o.refreshDevice(ctx); err != nil {
 			result.Warnings = append(result.Warnings,
 				fmt.Sprintf("device catalog refresh pending: %v", err))
@@ -602,7 +603,7 @@ func (o *Owner) refreshDevice(ctx context.Context) error {
 		o.Publisher.InvalidateProjects(ctx, "")
 	}
 	if o.Events != nil {
-		o.Events.ExtensionsChanged(ctx, Scope{Kind: "device"})
+		o.Events.ExtensionsChanged(ctx, Scope{Kind: api.ExtensionsScopeDevice})
 	}
 	return nil
 }
@@ -668,7 +669,7 @@ func lockChangesFrom(snap stateSnapshot, next extpacks.LockFile) []extpacks.Pack
 	}
 	changed := make([]extpacks.PackageChange, 0, len(next.Packages))
 	for _, c := range extpacks.LockChanges(current, next) {
-		if c.Kind != "unchanged" {
+		if c.Kind != api.ExtensionPackageChangeKindUnchanged {
 			changed = append(changed, c)
 		}
 	}

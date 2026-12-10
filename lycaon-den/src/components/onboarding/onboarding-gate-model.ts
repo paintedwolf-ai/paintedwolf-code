@@ -1,6 +1,6 @@
 import type { LocalGenerationStatus } from "../../api/types.ts";
-import type { ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { DEFAULT_SPLIT_COMPANION } from "../../shell/stage-placement.ts";
+import type { ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 /** Gate pages in walking order; the progress cue counts this list. */
 export const ONBOARDING_GATE_PAGES = [

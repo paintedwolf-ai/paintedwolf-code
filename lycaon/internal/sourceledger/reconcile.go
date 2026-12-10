@@ -124,7 +124,7 @@ func (s *Inventory) prepareObservation(ctx context.Context, projectID string, he
 	} else {
 		afterBytes = after.bytes
 		afterSHA = after.sha
-		if head.State == "absent" || head.VersionID == "" && head.ContentSha256 == "" {
+		if api.SourceVersionState(head.State) == api.SourceVersionStateAbsent || head.VersionID == "" && head.ContentSha256 == "" {
 			op = api.SourceChangeOpCreate
 		}
 	}
@@ -141,7 +141,7 @@ func (s *Inventory) prepareObservation(ctx context.Context, projectID string, he
 			if after != nil && after.kind != "" {
 				return after.kind
 			}
-			if head.State == "link" {
+			if api.SourceVersionState(head.State) == api.SourceVersionStateLink {
 				return EntryKindLink
 			}
 			return EntryKindFile

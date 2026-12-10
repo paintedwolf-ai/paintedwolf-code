@@ -159,10 +159,13 @@ func isOverlayRemediationWrite(tool string, args map[string]any) bool {
 	if rel == "" {
 		return false
 	}
-	formatRel := settingsoverlay.Rel(settingsoverlay.FormatFileName)
-	ignoresRel := settingsoverlay.Rel(settingsoverlay.BasenameIgnores)
-	return rel == formatRel || strings.HasSuffix(rel, "/"+formatRel) ||
-		rel == ignoresRel || strings.HasSuffix(rel, "/"+ignoresRel)
+	for _, name := range settingsoverlay.FormatGatedFiles() {
+		gated := settingsoverlay.Rel(name)
+		if rel == gated || strings.HasSuffix(rel, "/"+gated) {
+			return true
+		}
+	}
+	return false
 }
 
 // Host workflow requirements are intrinsic refusals; OAR owns their selected copy.

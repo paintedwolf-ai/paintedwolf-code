@@ -7,8 +7,9 @@ func TestVerificationResolvesExactScopedPredicate(t *testing.T) {
 	current := o.Artifact
 	proof := VerificationObservation{ReceiptID: "child", Objective: o, Method: "structural_pdf", Executed: true, Count: 2}
 	for _, tc := range []struct {
-		name, status string
-		edit         func(*VerificationArtifact, *VerificationObservation)
+		name   string
+		status VerificationStatus
+		edit   func(*VerificationArtifact, *VerificationObservation)
 	}{
 		{"measured", "verified", func(*VerificationArtifact, *VerificationObservation) {}},
 		{"over limit", "failed", func(_ *VerificationArtifact, p *VerificationObservation) { p.Count = 3 }},

@@ -405,7 +405,7 @@ func buildInsertParams(spec RepoSpec, toplevel, id string, obs observedCheckout)
 		WorktreePath:     obs.inspect.Root,
 		Branch:           obs.entry.Branch,
 		BaseBranch:       "",
-		State:            "active",
+		State:            string(CheckoutActive),
 		Kind:             string(obs.inspect.Kind),
 		Available:        boolInt(obs.inspect.Available),
 		Managed:          0,

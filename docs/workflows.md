@@ -91,6 +91,9 @@ A phase has no kind enum. It declares structure through explicit keys, one per c
 | `intake:` | The request and context keys the phase collects on entry |
 | `transitions:` | Named choice edges with their actor and gate condition |
 | `explain:` | The note the host writes when it enters a phase it holds |
+| `role:` | The phase's part in the run: `draft` prepares the Blueprint before approval, `build` builds the approved Blueprint. A phase without a role claims none, and its Blueprint card shows it as unknown |
+
+Host behaviour follows these declarations, never a phase's id. The Blueprint card shows the current phase's `activity_label`, drafts during a `role: draft` phase, builds during a `role: build` phase, is done at a `terminal` one, and shows any other phase as unknown; approval readiness follows the phase declaring `human_approval`; and a phase entered from one with `bind_topology_stage` receives that stage's output. Unknown values of an enumerated key, such as `role` or `advance.when_gate_met`, are refused when the manifest loads.
 
 `phaseYAML` in `internal/workflow/definition/manifest_yaml_types.go` is the complete field list. The same declarations are available to bundled, project, extension, and session-composed workflows, subject to project trust, scope, and the gate-leaf split under [Custom workflows](#custom-workflows).
 

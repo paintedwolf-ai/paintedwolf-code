@@ -3,6 +3,8 @@ package workerruntime
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/orchestration"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -127,10 +129,7 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 		AgentsMDChain: deps.Sessions.Manager.Coordinator.PolicyIndex.ForPaths,
 		Repo:          nil, // Bound via SetRepoProvider.
 		Topology: func(workflowID string) string {
-			if strings.TrimSpace(workflowID) == "default-pipeline" {
-				return "pipeline"
-			}
-			return strings.TrimSpace(workflowID)
+			return topologyPattern(deps.Catalog.Effective, workflowID)
 		},
 		AgentsFor:  agentsForSession,
 		MatcherFor: playbooksForSession,
@@ -180,4 +179,14 @@ func offeredLegTools(metas []tools.ToolMeta, machine inject.Machine, hasWatches 
 		}
 	}
 	return names
+}
+
+// topologyPattern is the pattern a topology declares for workflowID, or the id
+// itself when it names no topology.
+func topologyPattern(catalog *extpacks.EffectiveCatalog, workflowID string) string {
+	workflowID = strings.TrimSpace(workflowID)
+	if spec, err := orchestration.TopologySpecForID(catalog, workflowID); err == nil && spec.Pattern != "" {
+		return string(spec.Pattern)
+	}
+	return workflowID
 }

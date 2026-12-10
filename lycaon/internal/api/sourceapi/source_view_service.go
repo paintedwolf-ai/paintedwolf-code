@@ -66,7 +66,7 @@ type sourceView struct {
 	workspaceID    string
 	ctx            context.Context
 	cancel         context.CancelFunc
-	state          string
+	state          wire.SourceViewState
 	failure        *wire.SourceViewFailure
 	commands       *pagedview.Commands[string]
 	notifier       *pagedview.Notifier

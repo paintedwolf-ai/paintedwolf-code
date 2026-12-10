@@ -771,6 +771,12 @@ components:
       $ref: components/schemas/common.yaml#/components/schemas/NoticeCopy
     WakeState:
       $ref: components/schemas/wake-state.generated.yaml#/components/schemas/WakeState
+    WatchConditionKind:
+      $ref: components/schemas/watch-condition-kind.generated.yaml#/components/schemas/WatchConditionKind
+    WatchGateKind:
+      $ref: components/schemas/watch-condition-kind.generated.yaml#/components/schemas/WatchGateKind
+    StandingWatchTargetKind:
+      $ref: components/schemas/standing-watch-target-kind.generated.yaml#/components/schemas/StandingWatchTargetKind
     WakeReason:
       $ref: components/schemas/wake-reason.generated.yaml#/components/schemas/WakeReason
     TurnOutcomeKind:
@@ -1185,8 +1191,22 @@ components:
       $ref: components/schemas/session/messages.yaml#/components/schemas/MessageRole
     MessageLiveStatus:
       $ref: components/schemas/session/messages.yaml#/components/schemas/MessageLiveStatus
+    ActionResultOutcome:
+      $ref: components/schemas/session/actions.yaml#/components/schemas/ActionResultOutcome
     DraftStatus:
       $ref: components/schemas/session/messages.yaml#/components/schemas/DraftStatus
+    CommandProgramState:
+      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandProgramState
+    CommandProgramProgressState:
+      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandProgramProgressState
+    CommandProgressReceiptState:
+      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandProgressReceiptState
+    CommandExecutionState:
+      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandExecutionState
+    CommandActivityState:
+      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandActivityState
+    CommandActivityPhase:
+      $ref: components/schemas/session/command-programs.yaml#/components/schemas/CommandActivityPhase
     DraftVersion:
       $ref: components/schemas/session/messages.yaml#/components/schemas/DraftVersion
     DraftVersionsResponse:

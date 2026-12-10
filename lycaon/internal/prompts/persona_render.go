@@ -122,15 +122,9 @@ func validatePersonaContractRenderForReader(
 	if ws, hasWS := data["web_search_enabled"].(bool); hasWS {
 		webEnabled = ws
 	}
-	for _, must := range def.MustSubstringsRendered {
-		must = strings.TrimSpace(must)
+	for _, entry := range def.MustSubstringsRendered {
+		must := entry.Required(webEnabled)
 		if must == "" {
-			continue
-		}
-		if must == "Stale-training check" && !webEnabled {
-			if !strings.Contains(body, "External facts:") {
-				violations = append(violations, "missing_substring:External facts:")
-			}
 			continue
 		}
 		if must == "web_search" && !webEnabled {

@@ -41,7 +41,7 @@ func TestAgentEffectBatchRetainsIndividualIntentAndDefiniteNonEffects(t *testing
 	for _, id := range ids {
 		row, found, err := service.Journal.load(t.Context(), id)
 		testutil.FailErr(t, "read durable intent", err)
-		if !found || row.Status != sourceMutationPrepared {
+		if !found || row.Status != SourceMutationPrepared {
 			t.Fatalf("intent before effects = %+v", row)
 		}
 	}
@@ -55,9 +55,9 @@ func TestAgentEffectBatchRetainsIndividualIntentAndDefiniteNonEffects(t *testing
 	for i, id := range ids {
 		row, _, err := service.Journal.load(t.Context(), id)
 		testutil.FailErr(t, "read durable completion before settlement", err)
-		want := sourceMutationFailed
+		want := SourceMutationFailed
 		if i == 0 {
-			want = sourceMutationFileApplied
+			want = SourceMutationFileApplied
 		}
 		if row.Status != want {
 			t.Fatalf("entry %d recorded status=%s", i, row.Status)
@@ -72,9 +72,9 @@ func TestAgentEffectBatchRetainsIndividualIntentAndDefiniteNonEffects(t *testing
 	for i, id := range ids {
 		row, _, err := service.Journal.load(t.Context(), id)
 		testutil.FailErr(t, "read settled intent", err)
-		want := sourceMutationFailed
+		want := SourceMutationFailed
 		if i == 0 {
-			want = sourceMutationCommitted
+			want = SourceMutationCommitted
 		}
 		if row.Status != want {
 			t.Fatalf("entry %d status = %s", i, row.Status)
@@ -127,7 +127,7 @@ func TestAgentEffectBatchAppliedFailureRecoversWithoutReplayingFiles(t *testing.
 	for i, id := range ids {
 		row, _, err := service.Journal.load(t.Context(), id)
 		testutil.FailErr(t, "read applied intent", err)
-		if row.Status != sourceMutationFileApplied {
+		if row.Status != SourceMutationFileApplied {
 			t.Fatalf("failed settlement status=%s", row.Status)
 		}
 		var count int
@@ -210,7 +210,7 @@ func TestAgentEffectBatchAdmitsBeforeIntentAndReleasesAbandonment(t *testing.T) 
 	batch.Close()
 	row, _, err := service.Journal.load(t.Context(), id)
 	testutil.FailErr(t, "read abandoned intent", err)
-	if row.Status != sourceMutationFailed || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
+	if row.Status != SourceMutationFailed || memory.InUse() != (toolcontract.ProgramMemoryUsage{}) {
 		t.Fatalf("abandonment status=%s usage=%+v", row.Status, memory.InUse())
 	}
 }

@@ -107,16 +107,12 @@ func BuildWorkerTaskAssignmentData(ctx context.Context, in WorkerTaskAssignmentI
 		}
 		verdicts[i].Fields = fields
 	}
-	viewKind := strings.TrimSpace(in.ViewKind)
-	if viewKind == "" && norm.Mode == api.TaskScopeModeWrite {
-		viewKind = "materialized"
-	}
 	_, discoveredGit := gitrepo.Discover(in.ProjectDir)
 	hasGit := norm.Mode != api.TaskScopeModeWrite && (in.HasGit || discoveredGit)
 	data := WorkerTaskAssignmentData{
 		WorkerName:        strings.TrimSpace(in.WorkerName),
 		RoundInstructions: strings.TrimSpace(in.RoundInstructions),
-		ViewKind:          viewKind,
+		ViewKind:          strings.TrimSpace(in.ViewKind),
 		HasGit:            hasGit,
 		AgentType:         strings.TrimSpace(in.AgentType),
 		WorkerJobID:       strings.TrimSpace(in.WorkerJobID),

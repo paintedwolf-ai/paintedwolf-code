@@ -95,7 +95,7 @@ func (view *sourceView) applyComparisonIntent(r *http.Request, intent wire.Sourc
 	}
 	view.mu.Lock()
 	defer view.mu.Unlock()
-	if view.state != "ready" {
+	if view.state != wire.SourceViewStateReady {
 		return &comparisonFailure{wire.ApiErrorCodeSourceViewPreparing, "The source comparison is not ready."}
 	}
 	if view.comparisonData.comparison != nil {

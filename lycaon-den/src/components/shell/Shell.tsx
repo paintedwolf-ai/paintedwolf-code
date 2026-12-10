@@ -23,7 +23,6 @@ import { createHomeLaunchController } from "./home-launch-controller.ts";
 import { createSessionNavigation } from "./session-navigation.ts";
 import { createProjectLifecycle, createWorkspaceProjectRemoval } from "./project-lifecycle.ts";
 import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { isAnySessionActivityLive } from "../../chat/session/session-activity.ts";
 import { contributionFrameReady } from "../../contributions/contribution-store.ts";
 import { APP_SCOPE, projectScope } from "../../notices/notice-scope.ts";
@@ -72,6 +71,7 @@ import { ProjectDialogs } from "./ProjectDialogs.tsx";
 import { createShellAttention } from "./shell-attention.ts";
 import { traceShellPresentation } from "./shell-presentation-trace.ts";
 import { WorkspaceOverlays } from "./WorkspaceOverlays.tsx";
+import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 export function Shell(props: ShellProps) {
   const itemSubject = windowSubject();

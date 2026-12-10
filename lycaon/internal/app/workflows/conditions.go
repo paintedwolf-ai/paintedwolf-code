@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -22,6 +21,7 @@ import (
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ConditionDependencies declares dependencies needed to construct condition and rule engines.
@@ -94,7 +94,7 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 	}
 	r.BundledRules = bundledRules
 
-	if err := rules.ValidatePostureRules(deps.Postures, sessionposture.AllSessionPostures(), r.BundledRules); err != nil {
+	if err := rules.ValidatePostureRules(deps.Postures, api.AllSessionPostureValues(), r.BundledRules); err != nil {
 		return fmt.Errorf("posture rules: %w", err)
 	}
 

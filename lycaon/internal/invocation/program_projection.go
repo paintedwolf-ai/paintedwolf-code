@@ -128,7 +128,7 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 		out.FreshInvocationLimitation = "outcome_requires_owner_reconciliation"
 	case !exact:
 		out.FreshInvocationLimitation = "exact_source_not_retained"
-	case out.Program.State != "rejected":
+	case out.Program.State != api.CommandProgramStateRejected:
 		out.FreshInvocationLimitation = "program_is_not_a_zero_execution_rejection"
 	default:
 		out.FreshInvocationReference = out.Program.SourceRef

@@ -112,7 +112,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 		return decideWorkerSummary(ctx, in, &audit, brief, obs, report)
 	}
 
-	if prompts.AgentIsReadScout(in.AgentType) && strings.EqualFold(strings.TrimSpace(report.LegStatus), "complete") {
+	if prompts.AgentIsReadScout(in.AgentType) && strings.EqualFold(strings.TrimSpace(string(report.LegStatus)), string(api.CompletionLegStatusComplete)) {
 		if !audit.recordScoutSurveyCheck() {
 			obs.NoSurveyEvidence = true
 			obs.RejectDataCodes = append(obs.RejectDataCodes, workerScoutNoSurveyEvidenceCode)
@@ -172,7 +172,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 		audit.passVacuous("url_citations", "URL citations", "No URL citations in report")
 	}
 
-	if isImplementerAgent(in.AgentType) && report.LegStatus != "partial" && report.LegStatus != "blocked" {
+	if isImplementerAgent(in.AgentType) && !api.CompletionLegStatus(report.LegStatus).IsUnfinished() {
 		proof := childHadImplementerArtifact(ctx, in.ProjectDir, in.BaseRevision, in.ChildMessages, in.WorkspaceCheck, in.WorkspaceChanges)
 		if !audit.recordImplementerArtifactCheck(proof) {
 			obs.NoArtifact = true

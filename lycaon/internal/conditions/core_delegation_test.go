@@ -2,7 +2,6 @@ package conditions_test
 
 import (
 	"context"
-	"errors"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"testing"
 
@@ -88,7 +87,7 @@ func TestCoreSpawnGuards(t *testing.T) {
 	}
 }
 
-func TestCoreGroundingAndRetiredPredicates(t *testing.T) {
+func TestCoreGroundingPredicate(t *testing.T) {
 	reg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
 		GroundingBlocked: func(context.Context, string) (bool, error) {
 			return true, nil
@@ -102,24 +101,6 @@ func TestCoreGroundingAndRetiredPredicates(t *testing.T) {
 		t.Fatalf("grounding_blocked = %v err=%v", ok, err)
 	}
 
-	retired := []string{
-		"delegation_active",
-		"delegation_phase_setup",
-		"delegation_phase_worker",
-		"delegation_phase_done",
-		"leg_pending",
-		"all_legs_complete",
-		"leg_failed",
-		"worker_jobs_pending",
-		"completion_criteria_met",
-		"file_modified_since_base",
-	}
-	for _, name := range retired {
-		ok, err := reg.Evaluate(name, ec)
-		if ok || !errors.Is(err, conditions.ErrUnknownCondition) {
-			t.Fatalf("%s = (%v, %v) want (false, ErrUnknownCondition)", name, ok, err)
-		}
-	}
 }
 
 func TestCoreHostGuards(t *testing.T) {

@@ -39,16 +39,18 @@ func commandResult(result api.ToolResult) Parts {
 // programParts describes a program that recorded no activities from its own state.
 func programParts(parts Parts, program api.CommandProgramReceipt) Parts {
 	switch program.State {
-	case "completed":
+	case api.CommandProgramStateCompleted:
 		parts.Facts = append(parts.Facts, completedResultFact(program.StatusCode))
-	case "failed":
+	case api.CommandProgramStateFailed:
 		parts.Facts = append(parts.Facts, failedResultFact(program.StatusCode))
-	case "refused", "rejected":
+	case api.CommandProgramStateRejected:
 		parts.Facts = append(parts.Facts, resultFact("refused"))
-	case "interrupted":
+	case api.CommandProgramStateInterrupted:
 		parts.Facts = append(parts.Facts, resultFact("interrupted"))
+	case api.CommandProgramStateRunning, api.CommandProgramStateWaiting:
+		// There is no settled result to display.
 	}
-	if program.StopCode != "" && program.State != "completed" {
+	if program.StopCode != "" && program.State != api.CommandProgramStateCompleted {
 		parts.Facts = append(parts.Facts, stoppedByFact("host_stop", program.StopCode))
 	}
 	if len(parts.Facts) > 0 {
@@ -82,21 +84,23 @@ func ForActivity(program api.CommandProgramReceipt, activity api.CommandActivity
 		}
 	}
 	switch activity.State {
-	case "completed":
+	case api.CommandActivityStateCompleted:
 		facts = append(facts, completedResultFact(activity.StatusCode))
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
-	case "failed":
+	case api.CommandActivityStateFailed:
 		facts = append(facts, failedResultFact(activity.StatusCode))
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
-	case "refused":
+	case api.CommandActivityStateRefused:
 		facts = append(facts, resultFact("refused"))
 		if code := firstNonEmpty(program.StopCode, firstCode(result)); code != "" {
 			facts = append(facts, stoppedByFact("host_stop", code))
 		}
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
-	case "interrupted":
+	case api.CommandActivityStateInterrupted:
 		facts = append(facts, resultFact("interrupted"))
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
+	case api.CommandActivityStateRunning, api.CommandActivityStateWaiting, api.CommandActivityStateUnknown:
+		// There is no settled result to display.
 	}
 	repeated := activity.ExecutionCount > 1 && activity.Repetitions > 1
 	if activity.ExecutionCount > 1 {
@@ -117,7 +121,7 @@ func ForActivity(program api.CommandProgramReceipt, activity api.CommandActivity
 	}
 	if activity.JobHandle != "" {
 		state := "finished"
-		if activity.State == "running" || activity.State == "waiting" {
+		if activity.State.IsActive() {
 			state = "running"
 		}
 		facts = append(facts, processFact(state))
@@ -168,11 +172,13 @@ func retarget(spans []api.RedactedSpan, field string) []api.RedactedSpan {
 	return out
 }
 
-func activityStatus(state string) string {
-	switch state {
-	case "running", "waiting":
+// activityStatus reads the state's declared groups. A state outside the
+// vocabulary is shown as an error, never as done.
+func activityStatus(state api.CommandActivityState) string {
+	switch {
+	case state.IsActive():
 		return statusRunning
-	case "failed", "refused", "interrupted":
+	case state.IsUnsuccessful(), !slices.Contains(api.AllCommandActivityStateValues(), state):
 		return statusError
 	}
 	return statusDone
@@ -192,7 +198,7 @@ func failedResultFact(code *int) api.ActionFact {
 	return resultFact("failed")
 }
 
-func rejectedOutcome(result api.ToolResult) string {
+func rejectedOutcome(result api.ToolResult) api.ActionResultOutcome {
 	if result.Outcome == api.ToolResultOutcomeRejected {
 		return "refused"
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -32,7 +33,7 @@ func settledProgressBasis(history []api.Message, sessionID, openingUserMessageID
 	}
 	result := resultMessage.ToolResult
 	inv := result.Invocation
-	if resultMessage.ID == "" || inv.Evidence.Kind != "commit" || inv.Evidence.Ref != resultMessage.ID {
+	if resultMessage.ID == "" || inv.Evidence.Kind != string(toolcontract.EvidenceCommit) || inv.Evidence.Ref != resultMessage.ID {
 		return nil, "", nil
 	}
 	if inv.ID == "" || !inv.Invoked || inv.Status != api.InvocationStatusCompleted || inv.Failure != nil || inv.Tool != result.Tool || inv.ToolCallID == "" || inv.ToolCallID != result.ToolCallID || inv.Owner != "progress" {

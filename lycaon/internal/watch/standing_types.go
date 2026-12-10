@@ -11,6 +11,7 @@ import (
 	"time"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -57,9 +58,20 @@ const (
 	RunMissed           WatchRunStatus = "missed"
 )
 
+// Underway reports a run admitted to its session and not yet settled. A
+// pending run has not been admitted.
+func (s WatchRunStatus) Underway() bool {
+	switch s {
+	case RunQueued, RunRunning, RunWaitingForOwner:
+		return true
+	default:
+		return false
+	}
+}
+
 type StandingTarget struct {
-	Kind      string `json:"kind"`
-	SessionID string `json:"session_id,omitempty"`
+	Kind      api.StandingWatchTargetKind `json:"kind"`
+	SessionID string                      `json:"session_id,omitempty"`
 }
 
 type StandingKeptFrom struct {

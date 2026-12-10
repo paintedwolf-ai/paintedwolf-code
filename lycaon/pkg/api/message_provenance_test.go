@@ -53,23 +53,24 @@ func TestMessageUserInstructionContentExcludesAttachmentParts(t *testing.T) {
 	}
 }
 
-// Marking reads one axis: whether somebody outside this machine wrote the bytes.
-// A local tool result is untrusted for instruction purposes but carries no marker.
+// Marking reads one declared axis: whether somebody outside this machine wrote
+// the bytes. Externally written content is never trusted for instructions, and
+// an origin nothing declares is neither marked nor trusted.
 func TestExternalAuthorshipIsOneAxis(t *testing.T) {
-	for origin, want := range map[MessageOrigin]bool{
-		MessageOriginRetrieval:  true,
-		MessageOriginPeerAgent:  true,
-		MessageOriginAttachment: true,
-		MessageOriginHost:       false,
-		MessageOriginUser:       false,
-		MessageOriginModel:      false,
-		MessageOriginProject:    false,
-		MessageOriginTool:       false,
-		MessageOriginUnknown:    false,
-		"":                      false,
-	} {
-		if got := ExternallyAuthored(origin); got != want {
-			t.Errorf("ExternallyAuthored(%q) = %t, want %t", origin, got, want)
+	for origin, traits := range messageOrigins {
+		if got := ExternallyAuthored(origin); got != traits.external {
+			t.Errorf("ExternallyAuthored(%q) = %t, want declared %t", origin, got, traits.external)
+		}
+		if got := defaultContentTrustTier(origin); got != traits.trust {
+			t.Errorf("defaultContentTrustTier(%q) = %q, want declared %q", origin, got, traits.trust)
+		}
+		if traits.external && traits.trust != ContentTrustTierUntrusted {
+			t.Errorf("origin %q is external but starts %q", origin, traits.trust)
+		}
+	}
+	for _, undeclared := range []MessageOrigin{"", MessageOrigin("undeclared_origin")} {
+		if ExternallyAuthored(undeclared) || defaultContentTrustTier(undeclared) != ContentTrustTierUnknown {
+			t.Errorf("undeclared origin %q must be unmarked and of unknown trust", undeclared)
 		}
 	}
 }

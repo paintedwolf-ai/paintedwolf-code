@@ -1,0 +1,15 @@
+name: InvocationStatus
+go_const_prefix: InvocationStatus
+description: Durable state of one registered tool call.
+groups:
+  terminal: The call has ended; its receipt records how.
+values:
+  - id: running
+  - id: completed
+    groups: [terminal]
+  - id: rejected
+    groups: [terminal]
+  - id: error
+    groups: [terminal]
+  - id: interrupted
+    groups: [terminal]

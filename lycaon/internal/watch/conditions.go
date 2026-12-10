@@ -17,23 +17,8 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
-
-var allWatchConditionKinds = map[string]bool{
-	"next_worker_done":        true,
-	"all_workers_idle":        true,
-	"overlay_promote_pending": true,
-	"worker_decision_needed":  true,
-	"worker_failed":           true,
-	"scan_done":               true,
-	"process_done":            true,
-	"process_output":          true,
-	"http_ready":              true,
-	"port_ready":              true,
-	"file_change":             true,
-	"git_ref":                 true,
-	"timer":                   true,
-}
 
 var validCalendarWeekdays = map[string]bool{
 	"monday": true, "tuesday": true, "wednesday": true, "thursday": true,
@@ -70,7 +55,7 @@ func parseConditionsArg(raw any, now, effectiveExpiry time.Time, deps ToolDeps, 
 		if !ok || kind == "" {
 			return nil, invalidField(prefix+".kind", "condition kind is required")
 		}
-		if kind == ConditionWatchMatch || kind == "program_done" || !allWatchConditionKinds[kind] {
+		if declared, ok := watchkind.Lookup(kind); !ok || !declared.Watch {
 			return nil, invalidField(prefix+".kind", fmt.Sprintf("condition kind %q is not valid for watch", kind))
 		}
 		if allowed != nil && !allowed[kind] {
@@ -95,7 +80,7 @@ func allowedConditionsForCall(profiles map[string]map[string]bool, profileID str
 		if !v {
 			continue
 		}
-		if rootless && (k == "file_change" || k == "git_ref") {
+		if rootless && watchkind.Is(k, watchkind.IsSourceBacked) {
 			continue
 		}
 		out[k] = true
@@ -154,34 +139,8 @@ func parseSingleWatchCondition(prefix, kind string, obj map[string]any, now, eff
 }
 
 func checkAllowedConditionKeys(prefix, kind string, obj map[string]any) error {
-	allowed := map[string]bool{"kind": true}
-	switch kind {
-	case "next_worker_done", "worker_decision_needed", "worker_failed", "process_done":
-		allowed["handles"] = true
-	case "process_output":
-		allowed["handle"] = true
-		allowed["cursor"] = true
-	case "http_ready":
-		for _, k := range []string{"url", "method", "status_min", "status_max", "port"} {
-			allowed[k] = true
-		}
-	case "port_ready":
-		allowed["host"] = true
-		allowed["port"] = true
-	case "file_change":
-		for _, k := range []string{"root", "path", "glob", "include_own"} {
-			allowed[k] = true
-		}
-	case "git_ref":
-		allowed["root"] = true
-		allowed["ref"] = true
-	case "timer":
-		for _, k := range []string{"delay_ms", "at", "calendar", "time_zone"} {
-			allowed[k] = true
-		}
-	}
 	for k := range obj {
-		if !allowed[k] {
+		if k != "kind" && !watchkind.Accepts(kind, k) {
 			return invalidField(prefix+"."+k, fmt.Sprintf("%s does not accept %s", kind, k))
 		}
 	}
@@ -528,10 +487,10 @@ func parseStandingDraftArg(raw any, conditions []awaitstore.Condition, delivery 
 		return nil, invalidDraft("standing watch drafts force delivery=collect and cannot use delivery=wake", "standing", "delivery")
 	}
 	for i, cond := range conditions {
-		if cond.Kind != "timer" && cond.Kind != "git_ref" && cond.Kind != "file_change" {
+		if !watchkind.Is(cond.Kind, watchkind.IsStanding) {
 			return nil, invalidDraft("standing drafts allow only timer, git_ref, or file_change conditions", "standing", fmt.Sprintf("conditions.%d.kind", i))
 		}
-		if cond.Kind == "file_change" && cond.IncludeOwn {
+		if cond.IncludeOwn {
 			return nil, invalidDraft("standing file_change watches cannot set include_own", "standing", fmt.Sprintf("conditions.%d.include_own", i))
 		}
 	}

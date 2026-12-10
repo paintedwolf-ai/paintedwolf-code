@@ -9,13 +9,17 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
+// catalogWorkflowIDs lists the startable workflows; sealed retired versions stay
+// resolvable for pinned runs and are not part of the start catalog.
 func catalogWorkflowIDs(t *testing.T, catalog *extpacks.EffectiveCatalog) map[string]bool {
 	t.Helper()
 	manifests, _, err := workflowdef.LoadPackManifestsForCatalog(catalog)
 	testutil.FailErr(t, "loadCatalogManifestsWithSources failed", err)
 	ids := map[string]bool{}
 	for _, m := range manifests {
-		ids[m.ID] = true
+		if !m.Retired {
+			ids[m.ID] = true
+		}
 	}
 	return ids
 }

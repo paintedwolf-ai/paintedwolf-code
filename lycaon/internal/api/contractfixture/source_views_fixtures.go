@@ -31,7 +31,7 @@ func ComparisonRowsForTest(t *testing.T, server *hostapi.Server, projectID strin
 	return frame
 }
 
-func ComparisonViewForTest(t *testing.T, server *hostapi.Server, projectID string, source wire.SourceComparisonSelector, mode string) wire.SourceComparisonView {
+func ComparisonViewForTest(t *testing.T, server *hostapi.Server, projectID string, source wire.SourceComparisonSelector, mode wire.SourceComparisonDisplayMode) wire.SourceComparisonView {
 	t.Helper()
 	encoded, err := json.Marshal(wire.SourceComparisonViewCreate{Kind: "comparison", OperationID: uuid.NewString(), ClientID: "test-window", Source: source, Intent: wire.SourceComparisonIntent{Mode: mode}})
 	testutil.FailErr(t, "encode comparison view", err)

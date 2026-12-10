@@ -114,7 +114,7 @@ Unmet validation remains visible as advisory evidence; it does not by itself dow
 
 ## Status model
 
-Three closed vocabularies describe one worker. The worker's own verdict on its assignment is the report's **leg status**: `complete`, `partial`, or `blocked` (`internal/session/workercompletion/leg_status.go`). The host's record of how execution settled is **`api.WorkerSummaryStatus`**: `complete`, `partial`, `failed`, `canceled`, `held`, `open`, `needs_decision`. Den renders a third, narrower set for the row a person sees. A worker may report `blocked` on a leg the host settles as complete; `blocked` never appears as an execution status.
+Three closed vocabularies describe one worker. The worker's own verdict on its assignment is the report's **leg status**, declared in [`CompletionLegStatus.yaml`](openapi/vocab/CompletionLegStatus.yaml). The host's record of how execution settled is the **execution status**, declared in [`WorkerSummaryStatus.yaml`](openapi/vocab/WorkerSummaryStatus.yaml) with its groups: which statuses succeeded, which wake the coordinator, which can resume, and which leave the overlay unfinished. Go and Den read those groups from generated code; no consumer keeps its own list. Den renders a third, narrower set for the row a person sees. A worker may report `blocked` on a leg the host settles as complete; `blocked` never appears as an execution status.
 
 | Condition | Execution status | Consequence |
 |---|---|---|
@@ -124,7 +124,9 @@ Three closed vocabularies describe one worker. The worker's own verdict on its a
 | A decision is required before the assignment can continue | `needs_decision` / `held` | suspension, not settlement: the job and workspace are preserved |
 | The run could not settle, or was stopped | `failed` / `canceled` | preserve the trace; the coordinator decides retry, replace, or discard |
 
-`ResolveWorkerSummaryStatus` (`internal/session/overlay_promote.go`) rewrites a `complete` report to `open` whenever the overlay is still open or awaiting promote, so a worker that did everything right reads as `open` until integration. `api.WorkerSummaryLegSucceeded` treats `complete` and `open` as the two success states, which keeps an unpromoted overlay out of the failure bucket.
+A result must declare one of these statuses when it settles. The queue records a result without one as `failed` with `WORKER_RESULT_STATUS_MISSING`, keeping only host-observed changes; neither the queue nor the parent card derives a status from the summary text.
+
+`ResolveWorkerSummaryStatus` (`internal/session/overlay_promote.go`) rewrites a `complete` report to `open` whenever the overlay is still open or awaiting promote, so a worker that did everything right reads as `open` until integration. Both `complete` and `open` belong to the vocabulary's `succeeded` group, which keeps an unpromoted overlay out of the failure bucket.
 
 ## Bounded summary
 

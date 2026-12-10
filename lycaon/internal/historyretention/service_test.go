@@ -53,9 +53,9 @@ func TestDefaultPolicyRetainsAllHistoricalClasses(t *testing.T) {
 	if p.EligibleCount != 0 {
 		t.Fatalf("indefinite policy selected %d owners", p.EligibleCount)
 	}
-	for _, class := range classes {
-		_, err := listCandidates(t.Context(), s.Database, class, "", "2026-09-11T12:00:00Z", "", "")
-		testutil.FailErr(t, "query "+class, err)
+	for _, rule := range classRules {
+		_, err := listCandidates(t.Context(), s.Database, rule.class, "", "2026-09-11T12:00:00Z", "", "")
+		testutil.FailErr(t, "query "+rule.class, err)
 	}
 	testutil.FailErr(t, "measure storage", s.refreshUsage(t.Context()))
 }

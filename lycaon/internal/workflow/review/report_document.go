@@ -85,10 +85,10 @@ func checkReportFindings(report guidance.CoordinatorCompletionReport, facts Repo
 			if f.ID != claim.ID {
 				continue
 			}
-			if claim.Class == workflowdef.ClaimOpen && f.Disposition != "unresolved" {
+			if claim.Class == workflowdef.ClaimOpen && api.CompletionReportFindingDisposition(f.Disposition) != api.CompletionReportFindingDispositionUnresolved {
 				out = append(out, invalid("finding %q is an open question; use disposition unresolved", f.ID))
 			}
-			if claim.Class != workflowdef.ClaimOpen && f.Disposition == "unresolved" {
+			if claim.Class != workflowdef.ClaimOpen && api.CompletionReportFindingDisposition(f.Disposition) == api.CompletionReportFindingDispositionUnresolved {
 				out = append(out, invalid("finding %q contradicts its resolved claim", f.ID))
 			}
 		}

@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
-	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -363,7 +363,7 @@ func (c *CoordinatorImpl) unobservedBoundaries(ctx context.Context, snapshotID s
 	}
 	out := make([]string, 0, len(rows))
 	for _, row := range rows {
-		if (sourcesnapshot.Boundary{Reason: row.Reason}).Budgeted() {
+		if sandbox.BoundaryReason(row.Reason).Budgeted() {
 			out = append(out, row.RootPath+"\x00"+row.Path)
 		}
 	}

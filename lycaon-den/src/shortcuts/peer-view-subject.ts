@@ -1,10 +1,8 @@
 /** Resolves durable subjects for peer-view commands. */
-import type { ContextNavItemId } from "../../shared/app-state-types.ts";
 import type { ItemWindowView } from "../platform/windows/item-windows.ts";
 import { editorWindow, type EditorWindow } from "../platform/windows/editor-windows.ts";
 import type { WindowSubject } from "../platform/windows/window-subject.ts";
-
-export type WorkspaceKind = "main" | "session" | "file" | "context";
+import type { ContextNavItemId, WorkspaceKind } from "../../shared/shell-vocabulary.generated.ts";
 
 export type PeerOpenSubject =
   | {

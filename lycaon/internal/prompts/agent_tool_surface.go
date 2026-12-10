@@ -18,12 +18,6 @@ const (
 	AgentToolSurfacePartialRef = "partials/agent-tool-surface.md"
 )
 
-// preventiveRejectEmitters surface recoverable codes before tool use.
-var preventiveRejectEmitters = map[string]bool{
-	"guard:write_scope":     true,
-	"guard:command_surface": true,
-}
-
 type AgentToolArgView struct {
 	Name         string
 	RequiredArgs []string
@@ -244,10 +238,10 @@ func recoverableRejectCodes(hints map[string]hintCodeRow, toolNames []string) []
 		if entry.Category != "recoverable" {
 			continue
 		}
-		emit := strings.TrimSpace(entry.Emit)
-		if !preventiveRejectEmitters[emit] {
+		if !entry.Preventive {
 			continue
 		}
+		emit := strings.TrimSpace(entry.Emit)
 		if !hintAppliesToTools(entry.Tools, allowed) {
 			continue
 		}

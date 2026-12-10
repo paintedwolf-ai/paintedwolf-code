@@ -3,6 +3,7 @@ package loopwake
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -101,7 +102,7 @@ func mapWatchReject(err error) error {
 
 func evaluateDirectCondition(ctx context.Context, loop *WaitSubscriptions, sessionID string, request waitRequest, triggers []WaitTrigger) *awaitstore.Condition {
 	if len(request.ProcessHandles) > 0 {
-		if winner, ready := loop.processConditionOutcome(ctx, sessionID, awaitstore.Condition{Kind: "process_done", Handles: request.ProcessHandles}); ready {
+		if winner, ready := loop.processConditionOutcome(ctx, sessionID, awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: request.ProcessHandles}); ready {
 			return &winner
 		}
 	}
@@ -111,16 +112,16 @@ func evaluateDirectCondition(ctx context.Context, loop *WaitSubscriptions, sessi
 	pendingUserInput := loop.Facts.sessionHasPendingUserInput(ctx, sessionID)
 	if !batchClosed && !pendingUserInput && batchPhase != batch.PhasePreDispatch &&
 		waitSubscribesNextWorkerDone(triggers) && loop.Cycles.WorkerCycleIsIdle(ctx, sessionID) {
-		return &awaitstore.Condition{Kind: "next_worker_done", Outcome: "satisfied", Report: "The dispatched workers have finished."}
+		return &awaitstore.Condition{Kind: string(WaitTriggerNextWorkerDone), Outcome: awaitstore.OutcomeSatisfied, Report: "The dispatched workers have finished."}
 	}
 	if !batchClosed && !soloDurationWait && !pendingUserInput && waitSubscribesAllWorkersIdle(triggers) && loop.Cycles.WorkerCycleIsIdle(ctx, sessionID) {
-		return &awaitstore.Condition{Kind: "all_workers_idle", Outcome: "satisfied", Report: "No workers are pending or running."}
+		return &awaitstore.Condition{Kind: string(WaitTriggerAllWorkersIdle), Outcome: awaitstore.OutcomeSatisfied, Report: "No workers are pending or running."}
 	}
 	if !batchClosed && !pendingUserInput && waitSubscribesScanDone(triggers) && !loop.scanCycleOpen(ctx, sessionID) {
-		return &awaitstore.Condition{Kind: "scan_done", Outcome: "satisfied", Report: "No security scans are pending or running for this project."}
+		return &awaitstore.Condition{Kind: string(WaitTriggerScanDone), Outcome: awaitstore.OutcomeSatisfied, Report: "No security scans are pending or running for this project."}
 	}
 	if len(request.ProcessHandles) == 0 && !batchClosed && !pendingUserInput && waitSubscribesProcessDone(triggers) && !loop.processCycleOpen(sessionID, request.ProcessHandles) {
-		return &awaitstore.Condition{Kind: "process_done", Outcome: "satisfied", Report: "No selected commands are running for this session."}
+		return &awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Outcome: awaitstore.OutcomeSatisfied, Report: "No selected commands are running for this session."}
 	}
 	return nil
 }
@@ -178,9 +179,9 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 	if !selResult.Parked {
 		status := selResult.Winner.Kind
 		if status == "" {
-			status = watch.ConditionWatchMatch
+			return "", fmt.Errorf("wait settled without a condition kind")
 		}
-		if selResult.Winner.Kind == "process_done" {
+		if status == string(WaitTriggerProcessDone) {
 			ObserveProcessWait(sessionID, selResult.Winner, loop.loopDeps().ObserveProcess)
 		}
 		out, err := surveyjson.Marshal(WaitToolResult{

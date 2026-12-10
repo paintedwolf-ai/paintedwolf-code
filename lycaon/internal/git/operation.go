@@ -52,10 +52,26 @@ type RepositoryState struct {
 	StashLog  string   `json:"stash_log,omitempty"`
 }
 
+// OperationStatus is how one Git operation ended.
+type OperationStatus string
+
+const (
+	OperationCompleted OperationStatus = "completed"
+	OperationNoOp      OperationStatus = "no_op"
+	OperationConflicts OperationStatus = "conflicts"
+	OperationFailed    OperationStatus = "failed"
+)
+
+// Succeeded reports an operation that ended as intended, with or without a
+// change. Any other value, including one outside the vocabulary, did not.
+func (s OperationStatus) Succeeded() bool {
+	return s == OperationCompleted || s == OperationNoOp
+}
+
 // OperationResult separates rehearsal refusals from attempted workspace effects.
 type OperationResult struct {
 	Available     bool            `json:"available"`
-	Status        string          `json:"status"`
+	Status        OperationStatus `json:"status"`
 	Attempted     bool            `json:"attempted"`
 	ExitCode      int             `json:"exit_code"`
 	Before        RepositoryState `json:"before"`
@@ -94,7 +110,7 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 	}
 	defer prepared.close()
 	result = prepared.result
-	if result.Status == "failed" {
+	if result.Status == OperationFailed {
 		return result, nil
 	}
 	if req.Review != nil {
@@ -181,30 +197,30 @@ func (p *preparedOperation) apply(ctx context.Context, repo gitrepo.Repo) (resul
 	}
 	result.AfterObserved = true
 	result.Status = operationStatus(result.Before, result.After, code, runErr)
-	if result.Status == "completed" || result.Status == "no_op" || result.Status == "conflicts" {
+	if result.Status.Succeeded() || result.Status == OperationConflicts {
 		if result.After.Head != p.expectedState.Head || result.After.Branch != p.expectedState.Branch || result.After.MergeHead != p.expectedState.MergeHead || result.After.Stash != p.expectedState.Stash {
-			result.Status = "failed"
+			result.Status = OperationFailed
 			result.Diagnostics += "\nGit state differs from the reviewed result."
 		}
 		if err := p.verifyFiles(observation, repo.Root); err != nil {
-			result.Status = "failed"
+			result.Status = OperationFailed
 			result.Diagnostics += "\n" + err.Error()
 		}
 	}
 	return result, nil
 }
 
-func operationStatus(before, after RepositoryState, code int, err error) string {
+func operationStatus(before, after RepositoryState, code int, err error) OperationStatus {
 	if len(after.Conflicts) > 0 {
-		return "conflicts"
+		return OperationConflicts
 	}
 	if err != nil || code != 0 {
-		return "failed"
+		return OperationFailed
 	}
 	if reflect.DeepEqual(before, after) {
-		return "no_op"
+		return OperationNoOp
 	}
-	return "completed"
+	return OperationCompleted
 }
 
 func readRepositoryMetadata(ctx context.Context, dir string) (RepositoryState, error) {

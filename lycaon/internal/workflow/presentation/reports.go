@@ -31,7 +31,7 @@ func (m *Runs) ReportAvailable(ctx context.Context, runID string) (bool, error) 
 func reportAvailable(run *api.WorkflowRun, manifest workflowdef.Manifest, vars map[string]any) bool {
 	if run != nil && manifest.ReportEnabled() && (run.PauseReason == runstate.ReviewBlockedReason || run.Status == api.WorkflowRunStatusCanceled) {
 		repair, err := runstate.CurrentReviewRepair(vars, run.CurrentPhase)
-		if err == nil && repair != nil && repair.State == "blocked" && repair.Snapshot != nil {
+		if err == nil && repair != nil && repair.State == runstate.ReviewRepairBlocked && repair.Snapshot != nil {
 			return true
 		}
 	}

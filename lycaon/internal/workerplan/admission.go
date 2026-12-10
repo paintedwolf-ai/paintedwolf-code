@@ -311,7 +311,7 @@ func (s *Service) SupersedeSettledWorkflowWorker(
 		if len(rounds) == 0 || rounds[len(rounds)-1].SettledAt == "" {
 			continue
 		}
-		if _, err := s.records.Close(ctx, actor, op, w.ID, "superseded"); err != nil {
+		if _, err := s.records.Close(ctx, actor, op, w.ID, workerrecords.CloseSuperseded); err != nil {
 			return err
 		}
 	}

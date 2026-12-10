@@ -1,4 +1,3 @@
-import type { ContextNavItemId } from "../../../shared/app-state-types.ts";
 
 /** Starting layout page of the first-run gate. */
 export const ONBOARDING_LAYOUT_COPY = {
@@ -14,3 +13,4 @@ export const ONBOARDING_LAYOUT_COPY = {
       : `${stageLabel} stays open beside the conversation.`,
   settingsHint: "Change this later in Settings › General › Layout.",
 } as const;
+import type { ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";

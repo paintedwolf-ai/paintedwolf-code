@@ -102,8 +102,13 @@ func BindPublication(definition OperationDefinition, invocation OperationInvocat
 		return BoundOperation{}, fmt.Errorf("publication kind required")
 	}
 	effects, _ := NewCommandEffects(CommandMutation)
-	return BoundOperation{definition: definition, invocation: invocation, command: command, mode: "publication", effects: effects, publication: kind}, nil
+	return BoundOperation{definition: definition, invocation: invocation, command: command, mode: PublicationEffectMode, effects: effects, publication: kind}, nil
 }
+
+// PublicationEffectMode is the effect mode the host records for a bound
+// publication; no catalog form declares it.
+const PublicationEffectMode = "publication"
+
 func (b BoundOperation) Publication() PublicationKind { return b.publication }
 
 // OutputRedirectOperator reports whether operator publishes to a file. A

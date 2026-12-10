@@ -50,7 +50,7 @@ func (view *sourceView) snapshot(ctx context.Context) (wire.SourceView, error) {
 func (view *sourceViewRead) snapshot(ctx context.Context) (wire.SourceView, error) {
 	intentRevision := view.intentRevision
 	if view.navigation.tree == nil {
-		extent := wire.SourceViewExtent{Complete: view.state == "ready"}
+		extent := wire.SourceViewExtent{Complete: view.state == wire.SourceViewStateReady}
 		if view.comparisonData.projection != nil {
 			rows, err := view.comparisonData.projection.Extent(ctx)
 			if err != nil {
@@ -74,13 +74,13 @@ func (view *sourceViewRead) snapshot(ctx context.Context) (wire.SourceView, erro
 		}
 		var preparation *sourcetree.PreparationError
 		if errors.As(err, &preparation) {
-			view.state = "failed"
+			view.state = wire.SourceViewStateFailed
 			view.failure = sourcePreparationFailure(preparation, "The file tree could not be prepared.")
 			err = nil
 		}
 		if errors.Is(err, pagedview.ErrPreparing) {
 			err = nil
-			view.state = "preparing"
+			view.state = wire.SourceViewStatePreparing
 			revision = pagedview.Revision{Projection: view.projectionRevision}
 		}
 	}
@@ -152,13 +152,12 @@ func (s *Views) publishSourceView(view *sourceView) {
 	}
 	event := wire.SourceViewEvent{ViewID: view.id}
 	if tree := snapshot.Tree; tree != nil {
-		event.Kind, event.IntentRevision, event.ProjectionRevision = "tree", tree.IntentRevision, tree.ProjectionRevision
-		event.Terminal = tree.State == "failed"
-
+		event.Kind, event.IntentRevision, event.ProjectionRevision = wire.SourceViewKindTree, tree.IntentRevision, tree.ProjectionRevision
+		event.Terminal = tree.State == wire.SourceViewStateFailed
 	} else {
 		comparison := snapshot.Comparison
-		event.Kind, event.IntentRevision, event.ProjectionRevision = "comparison", comparison.IntentRevision, comparison.ProjectionRevision
-		event.Terminal = comparison.State != "preparing"
+		event.Kind, event.IntentRevision, event.ProjectionRevision = wire.SourceViewKindComparison, comparison.IntentRevision, comparison.ProjectionRevision
+		event.Terminal = comparison.State == wire.SourceViewStateReady || comparison.State == wire.SourceViewStateFailed
 	}
 	_ = s.Events.Publish(view.ctx, wire.EventTopicSourceView, events.PublishKey{Project: view.scope.Project, Facet: view.id}, event)
 }
@@ -170,9 +169,9 @@ func (s *Views) publishSourceViewInvalidated(view *sourceView) {
 	}
 	view.intentMu.RLock()
 	view.mu.Lock()
-	kind := "comparison"
+	kind := wire.SourceViewKindComparison
 	if view.navigation.tree != nil {
-		kind = "tree"
+		kind = wire.SourceViewKindTree
 	}
 	event := wire.SourceViewEvent{ViewID: view.id, Kind: kind, IntentRevision: view.commands.Revision(), ProjectionRevision: view.projectionRevision, Terminal: true, Invalidated: true}
 	view.mu.Unlock()

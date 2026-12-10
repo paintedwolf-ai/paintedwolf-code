@@ -114,7 +114,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 		}
 		if len(request.ProcessHandles) > 0 {
 			winner, ready := loop.processConditionOutcome(ctx, tctx.Identity.SessionID, awaitstore.Condition{
-				Kind: "process_done", Handles: request.ProcessHandles,
+				Kind: string(WaitTriggerProcessDone), Handles: request.ProcessHandles,
 			})
 			if ready {
 				retStatus = "process_done"

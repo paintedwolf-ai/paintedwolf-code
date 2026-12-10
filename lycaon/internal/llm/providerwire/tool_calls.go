@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -34,61 +35,50 @@ type StreamTool struct {
 	ExtraContent map[string]any
 }
 
-// ToolArgsParseOutcome classifies raw tool-call argument text at the decoder boundary.
-const (
-	ToolArgsOutcomeObject      = "object"
-	ToolArgsOutcomeEmptyObject = "empty_object"
-	ToolArgsOutcomeAbsent      = "absent"
-	ToolArgsOutcomeNull        = "null"
-	ToolArgsOutcomeTruncated   = "truncated"
-	ToolArgsOutcomeMalformed   = "malformed"
-	ToolArgsOutcomePartial     = "partial"
-)
-
 // DecodeToolCallArguments parses raw wire argument text while keeping absent text,
 // JSON null, literal empty objects, truncated JSON, and malformed JSON distinct.
 func DecodeToolCallArguments(raw string, lengthCapped, done bool) (args map[string]any, truncated, malformed bool, outcome string) {
 	if raw == "" {
-		return nil, false, false, ToolArgsOutcomeAbsent
+		return nil, false, false, observability.ToolArgsOutcomeAbsent
 	}
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
 		switch {
 		case lengthCapped:
-			return nil, true, false, ToolArgsOutcomeTruncated
+			return nil, true, false, observability.ToolArgsOutcomeTruncated
 		case done:
-			return nil, false, true, ToolArgsOutcomeMalformed
+			return nil, false, true, observability.ToolArgsOutcomeMalformed
 		default:
-			return nil, false, false, ToolArgsOutcomePartial
+			return nil, false, false, observability.ToolArgsOutcomePartial
 		}
 	}
 	if trimmed == "null" {
 		if done {
-			return nil, false, true, ToolArgsOutcomeNull
+			return nil, false, true, observability.ToolArgsOutcomeNull
 		}
-		return nil, false, false, ToolArgsOutcomeNull
+		return nil, false, false, observability.ToolArgsOutcomeNull
 	}
 	if err := json.Unmarshal([]byte(trimmed), &args); err != nil {
 		switch {
 		case lengthCapped:
-			return nil, true, false, ToolArgsOutcomeTruncated
+			return nil, true, false, observability.ToolArgsOutcomeTruncated
 		case done:
 			// Complete arguments require valid JSON.
-			return nil, false, true, ToolArgsOutcomeMalformed
+			return nil, false, true, observability.ToolArgsOutcomeMalformed
 		default:
-			return nil, false, false, ToolArgsOutcomePartial
+			return nil, false, false, observability.ToolArgsOutcomePartial
 		}
 	}
 	if args == nil {
 		if done {
-			return nil, false, true, ToolArgsOutcomeNull
+			return nil, false, true, observability.ToolArgsOutcomeNull
 		}
-		return nil, false, false, ToolArgsOutcomeNull
+		return nil, false, false, observability.ToolArgsOutcomeNull
 	}
 	if len(args) == 0 {
-		return args, false, false, ToolArgsOutcomeEmptyObject
+		return args, false, false, observability.ToolArgsOutcomeEmptyObject
 	}
-	return args, false, false, ToolArgsOutcomeObject
+	return args, false, false, observability.ToolArgsOutcomeObject
 }
 
 // RawArgumentsDigest returns a bounded SHA-256 hex digest of raw argument text.

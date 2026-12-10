@@ -134,7 +134,7 @@ func (view *sourceViewRead) searchTree(r *http.Request, query sourceViewSearchQu
 }
 
 func (view *sourceViewRead) searchComparison(r *http.Request, query sourceViewSearchQuery, cursor sourceViewSearchCursor, scope string) (*wire.SourceComparisonSearchPage, error) {
-	if view.state != "ready" {
+	if view.state != wire.SourceViewStateReady {
 		return nil, &comparisonFailure{wire.ApiErrorCodeSourceViewPreparing, "The source comparison is not ready."}
 	}
 	revision := viewProjectionRevision(view.intentRevision, view.projectionRevision)

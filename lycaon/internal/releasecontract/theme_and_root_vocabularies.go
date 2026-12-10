@@ -6,7 +6,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"regexp"
 	"strconv"
 )
 
@@ -15,8 +14,9 @@ const (
 	projectRootsPath    = "lycaon/internal/projectroot/roots.go"
 )
 
-// virtualRootLabel matches the constants that name host namespaces agents address like roots.
-var virtualRootLabel = regexp.MustCompile(`^Virtual[A-Z][A-Za-z]*Label$`)
+// virtualRootDeclaration is the projectroot variable that lists every host
+// namespace agents address like roots.
+const virtualRootDeclaration = "virtualRootLabels"
 
 type schemaNode struct {
 	Type       any                   `json:"type"`
@@ -57,7 +57,9 @@ func themeKeys(source releaseSource) (map[string]string, error) {
 	return keys, walk("", root)
 }
 
-// virtualRoots reads the virtual root labels from the projectroot constants.
+// virtualRoots reads the labels the projectroot declaration lists, resolving
+// each element to its string constant. A tree without the declaration
+// predates it and declares no virtual roots to retire.
 func virtualRoots(source releaseSource) (map[string]string, error) {
 	raw, err := source.show(projectRootsPath)
 	if err != nil {
@@ -67,32 +69,55 @@ func virtualRoots(source releaseSource) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	labels := map[string]string{}
+	constants := map[string]string{}
+	var elements []ast.Expr
+	declared := false
 	for _, decl := range file.Decls {
 		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.CONST {
+		if !ok {
 			continue
 		}
 		for _, spec := range gen.Specs {
-			value := spec.(*ast.ValueSpec)
+			value, ok := spec.(*ast.ValueSpec)
+			if !ok {
+				continue
+			}
 			for i, name := range value.Names {
-				if !virtualRootLabel.MatchString(name.Name) || i >= len(value.Values) {
+				if i >= len(value.Values) {
 					continue
 				}
-				literal, ok := value.Values[i].(*ast.BasicLit)
-				if !ok || literal.Kind != token.STRING {
-					return nil, fmt.Errorf("virtual root %s is not a string literal", name.Name)
+				switch {
+				case gen.Tok == token.CONST:
+					if literal, ok := value.Values[i].(*ast.BasicLit); ok && literal.Kind == token.STRING {
+						constants[name.Name], _ = strconv.Unquote(literal.Value)
+					}
+				case gen.Tok == token.VAR && name.Name == virtualRootDeclaration:
+					list, ok := value.Values[i].(*ast.CompositeLit)
+					if !ok {
+						return nil, fmt.Errorf("%s: %s is not a list literal", projectRootsPath, virtualRootDeclaration)
+					}
+					declared, elements = true, list.Elts
 				}
-				label, err := strconv.Unquote(literal.Value)
-				if err != nil {
-					return nil, err
-				}
-				labels[label] = ""
 			}
 		}
 	}
+	labels := map[string]string{}
+	if !declared {
+		return labels, nil
+	}
+	for _, element := range elements {
+		ident, ok := element.(*ast.Ident)
+		label, known := "", false
+		if ok {
+			label, known = constants[ident.Name]
+		}
+		if !known || label == "" {
+			return nil, fmt.Errorf("%s: %s lists an element that is not a string constant", projectRootsPath, virtualRootDeclaration)
+		}
+		labels[label] = ""
+	}
 	if len(labels) == 0 {
-		return nil, fmt.Errorf("%s declares no virtual roots", projectRootsPath)
+		return nil, fmt.Errorf("%s: %s declares no virtual roots", projectRootsPath, virtualRootDeclaration)
 	}
 	return labels, nil
 }

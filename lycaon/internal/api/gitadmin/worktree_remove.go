@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -466,7 +467,7 @@ func writeCheckoutEditorBlocker(
 		}
 		if err == nil {
 			msg := "A file save is still finishing in this worktree (" + mutPath + "). Wait for it to finish before returning to the project folder."
-			if mutStatus == "conflict" {
+			if editordoc.MutationStatus(mutStatus) == editordoc.MutationConflict {
 				msg = "A file save in " + mutPath + " has an unresolved conflict. Open the file in Files to resolve it before returning to the project folder."
 			}
 			s.responses.FailDetails(w, wire.ApiErrorCodeWorktreeDirty, map[string]any{

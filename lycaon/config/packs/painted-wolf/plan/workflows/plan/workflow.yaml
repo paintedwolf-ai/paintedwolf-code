@@ -43,6 +43,7 @@ injects:
     tier: workflow
 phases:
   - id: research
+    role: draft
     activity_label: Researching the project
     depth_param: research_depth
     complete_when: gates_satisfied
@@ -53,6 +54,7 @@ phases:
       closeout: gated
     next: expand
   - id: expand
+    role: draft
     activity_label: Writing the plan
     blueprint_write: true
     complete_when: gates_satisfied
@@ -61,6 +63,7 @@ phases:
       closeout: gated
     next: approve
   - id: approve
+    role: draft
     activity_label: Waiting for your approval
     human_approval:
       readiness: plan_stub_valid
@@ -73,6 +76,7 @@ phases:
         actors: [human, coordinator]
         label: Run critique
   - id: review
+    role: draft
     activity_label: Reviewing the plan
     blueprint_write: true
     depth_param: review_depth
@@ -89,6 +93,7 @@ phases:
     next: approve
   - id: execute
     activity_label: Building the changes
+    role: build
     invoke_workflow:
       workflow_id: implement
       version: "1.0.0"

@@ -2,7 +2,13 @@
 import type { FactLookup } from "./conditions.ts";
 import type { ContributionFactId } from "./contribution-facts.generated.ts";
 import { createSignal } from "solid-js";
-import type { EditorLineLayout } from "../settings/editor/editor-prefs.ts";
+import type {
+  ContextNavItemId,
+  EditorLineLayout,
+  FocusRegionId,
+  ShellView,
+  WorkspaceKind,
+} from "../../shared/shell-vocabulary.generated.ts";
 
 export type ShellEditorFacts = {
   active: boolean;
@@ -14,11 +20,11 @@ export type ShellEditorFacts = {
 };
 
 export type ShellFactState = {
-  activeView: string;
-  mountedRegions: readonly string[];
-  workspaceKind: string;
+  activeView: ShellView;
+  mountedRegions: readonly FocusRegionId[];
+  workspaceKind: WorkspaceKind;
   isPeerWorkspace: boolean;
-  contextFeatures: readonly string[];
+  contextFeatures: readonly ContextNavItemId[];
   composerFocused: boolean;
   /** Destination reachability from this workspace, distinct from mounted. */
   chatNavigable: boolean;
@@ -71,10 +77,10 @@ const FACT_BINDERS: Record<
   mcp_requirement_ready: (s, operand) => s.requirementReady(operand),
   configuration_on: (s, operand) => s.configurationOn(operand),
   active_view: (s, operand) => s.activeView === operand,
-  view_mounted: (s, operand) => s.mountedRegions.includes(operand),
+  view_mounted: (s, operand) => s.mountedRegions.some((region) => region === operand),
   workspace_kind: (s, operand) => s.workspaceKind === operand,
   peer_workspace: (s) => s.isPeerWorkspace,
-  context_feature: (s, operand) => s.contextFeatures.includes(operand),
+  context_feature: (s, operand) => s.contextFeatures.some((feature) => feature === operand),
   composer_focused: (s) => s.composerFocused,
   chat_navigable: (s) => s.chatNavigable,
   context_navigable: (s) => s.contextNavigable,

@@ -181,7 +181,7 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 		if _, active, waitErr := e.Waits.ForSession(ctx, child.ID); waitErr != nil {
 			return api.WorkerResult{}, waitErr
 		} else if active {
-			return api.WorkerResult{Status: "waiting", Response: "parked"}, nil
+			return api.WorkerResult{Status: string(api.WorkerStatusWaiting), Response: "parked"}, nil
 		}
 	}
 

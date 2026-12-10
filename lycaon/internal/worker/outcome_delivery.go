@@ -37,9 +37,6 @@ func (b *SessionOutcomeBridge) OnWorkerComplete(ctx context.Context, jobID strin
 	status := strings.TrimSpace(result.Status)
 	var errs []error
 	if ok && parentID != "" {
-		if status == "" {
-			status = "complete"
-		}
 		projectedStatus, err := b.Results.ProjectResult(ctx, task, result)
 		if err != nil {
 			return fmt.Errorf("project worker result: %w", err)
@@ -91,7 +88,7 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 	if projectErr := b.Results.ProjectFailure(ctx, task, err); projectErr != nil {
 		return fmt.Errorf("project worker failure: %w", projectErr)
 	}
-	if proofErr := b.Results.RecordTerminalProof(ctx, parentID, jobID, "failed"); proofErr != nil {
+	if proofErr := b.Results.RecordTerminalProof(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed)); proofErr != nil {
 		return fmt.Errorf("record worker failure proof: %w", proofErr)
 	}
 	if b.Inner != nil {
@@ -113,10 +110,10 @@ func (b *SessionOutcomeBridge) OnWorkerFailed(ctx context.Context, jobID string,
 		}
 		watchClaimed := false
 		if b.OnWorkerWatchTerminal != nil {
-			watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, "failed", summary)
+			watchClaimed = b.OnWorkerWatchTerminal(ctx, parentID, jobID, string(api.WorkerSummaryStatusFailed), summary)
 		}
 		if !watchClaimed || strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "" {
-			b.scheduleParentWake(ctx, task, jobID, "failed")
+			b.scheduleParentWake(ctx, task, jobID, string(api.WorkerSummaryStatusFailed))
 		}
 	}
 	return errors.Join(errs...)
@@ -134,7 +131,7 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 	if parentID == "" || b.Workers == nil {
 		return
 	}
-	if api.WorkerSummaryLegSucceeded(api.WorkerSummaryStatus(status)) {
+	if api.WorkerSummaryStatus(status).IsSucceeded() {
 		b.Closure.Arm(ctx, parentID, jobID)
 	}
 	if (strings.TrimSpace(task.LegID) != "" || strings.TrimSpace(task.DelegationID) != "") && b.Loop != nil {
@@ -195,6 +192,20 @@ func (p *LocalWorkerPoller) deliverPendingOutcomes(ctx context.Context) error {
 	return errors.Join(failures...)
 }
 
+// committedResult is the result a settled job delivers. A stored result
+// without a declared status, or no stored result, settles under the rule
+// Complete applies, so delivery neither guesses a status nor retries forever.
+func committedResult(stored *api.WorkerResult) api.WorkerResult {
+	var result api.WorkerResult
+	if stored != nil {
+		result = *stored
+	}
+	if _, declared := result.DeclaredStatus(); !declared {
+		return undeclaredStatusResult(result)
+	}
+	return result
+}
+
 // deliverOutcome projects and acknowledges a committed outcome.
 func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerTask) error {
 	// A peer must observe earlier delivery acknowledgements before evaluating the cycle.
@@ -211,11 +222,7 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 	}
 	switch task.Status {
 	case api.WorkerStatusComplete, api.WorkerStatusHeld:
-		result := api.WorkerResult{Status: "complete"}
-		if task.Result != nil {
-			result = *task.Result
-		}
-		if err := p.Outcomes.OnWorkerComplete(ctx, task.ID, result); err != nil {
+		if err := p.Outcomes.OnWorkerComplete(ctx, task.ID, committedResult(task.Result)); err != nil {
 			return fmt.Errorf("deliver completion for %s: %w", task.ID, err)
 		}
 	case api.WorkerStatusFailed:
@@ -223,10 +230,10 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 			return fmt.Errorf("deliver failure for %s: %w", task.ID, err)
 		}
 	case api.WorkerStatusCanceled:
-		result := api.WorkerResult{Status: "canceled", Response: "canceled"}
+		result := api.WorkerResult{Status: string(api.WorkerSummaryStatusCanceled), Response: "canceled"}
 		if task.Result != nil {
 			result = *task.Result
-			result.Status = "canceled"
+			result.Status = string(api.WorkerSummaryStatusCanceled)
 		}
 		if err := p.Outcomes.OnWorkerComplete(ctx, task.ID, result); err != nil {
 			return fmt.Errorf("deliver cancellation for %s: %w", task.ID, err)

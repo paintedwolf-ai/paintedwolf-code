@@ -88,17 +88,7 @@ components:
           $ref: 'session/identity.yaml#/components/schemas/SessionMode'
           description: Upgrade the session to Agent when sending queued prompts.
         op:
-          type: string
-          enum:
-          - reorder
-          - link
-          - unlink
-          - remove
-          - update
-          - hold
-          - fire_now
-          - send
-          - cancel_send
+          $ref: 'queue-mutate-op.generated.yaml#/components/schemas/QueueMutateOp'
         expected_revision:
           x-go-type: "uint64"
           type: integer

@@ -136,22 +136,6 @@ const SocketGrantRevokeAppliesTo = "Applies to the next local-service operation.
 
 // --- Settings: Security scanners ---
 
-type LandedChangeScope string
-
-const (
-	LandedChangeScopePathScoped LandedChangeScope = "path_scoped"
-	LandedChangeScopeFullRoot   LandedChangeScope = "full_root"
-)
-
-func IsKnownLandedChangeScope(s LandedChangeScope) bool {
-	switch s {
-	case LandedChangeScopePathScoped, LandedChangeScopeFullRoot:
-		return true
-	default:
-		return false
-	}
-}
-
 // SourceVerify is how much of the tree a scan's source publication re-reads.
 type SourceVerify string
 

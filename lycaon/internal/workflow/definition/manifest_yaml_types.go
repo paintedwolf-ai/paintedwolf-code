@@ -157,6 +157,7 @@ type phaseYAML struct {
 	ModeRefs           []string            `yaml:"mode_refs"`
 	Advance            *phaseAdvanceYAML   `yaml:"advance"`
 	Loop               *phaseLoopYAML      `yaml:"loop"`
+	Role               string              `yaml:"role,omitempty"`
 	Intake             []string            `yaml:"intake"`
 	HumanApproval      *humanApprovalYAML  `yaml:"human_approval"`
 	ReviewLoop         *reviewLoopYAML     `yaml:"review_loop"`

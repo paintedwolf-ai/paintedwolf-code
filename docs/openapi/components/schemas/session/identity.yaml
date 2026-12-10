@@ -427,12 +427,7 @@ components:
           items:
             $ref: background.yaml#/components/schemas/SessionBackgroundExecutionJob
     SessionPosture:
-      type: string
-      enum:
-      - spec
-      - build
-      - orchestrate
-      - vet
+      $ref: ../session-posture.generated.yaml#/components/schemas/SessionPosture
     SessionStatus:
       $ref: ../session-status.generated.yaml#/components/schemas/SessionStatus
     SessionMode:

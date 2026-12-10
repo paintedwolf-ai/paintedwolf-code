@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 const (
@@ -329,7 +330,7 @@ func applyProbeGroupResult(s *Store, ctx context.Context, snapshot *probeGroup, 
 	})
 
 	stateChanged := false
-	if snapshot.condition.Kind == "file_change" || snapshot.condition.Kind == "git_ref" {
+	if watchkind.Is(snapshot.condition.Kind, watchkind.IsSourceBacked) {
 		seenWatch := map[string]bool{}
 		for _, sub := range subs {
 			if seenWatch[sub.watchID] {
@@ -440,7 +441,7 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 	_, _, err = s.RecordMatch(ctx, reg.WatchID, MatchInput{
 		SourceKind:   cond.Kind,
 		OccurrenceID: occID,
-		Outcome:      "satisfied",
+		Outcome:      awaitstore.OutcomeSatisfied,
 		Evidence:     ev,
 	}, map[string]string{
 		armedKey: "false",
@@ -465,7 +466,7 @@ func revokeWatchAuthority(s *Store, ctx context.Context, reg Registration, sourc
 	_, _, _ = s.RecordMatch(ctx, reg.WatchID, MatchInput{
 		SourceKind:   sourceKind,
 		OccurrenceID: fmt.Sprintf("revoked:%s:%s", sourceKind, reg.WatchID),
-		Outcome:      "revoked",
+		Outcome:      awaitstore.OutcomeRevoked,
 		RetainedRef:  ref,
 		Restricted:   true,
 		Evidence: map[string]any{

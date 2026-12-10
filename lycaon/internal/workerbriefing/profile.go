@@ -29,7 +29,7 @@ const (
 var summaryLabels = []string{"Contribution", "Verification", "Remaining"}
 
 var (
-	summaryTemplate = briefing.Template{ID: briefing.WorkerResultQuestion, Version: "3"}
+	summaryTemplate = briefing.Template{ID: "worker_result", Version: "3", AdmitsReasoning: true}
 	summaryContract = briefing.Contract{MaxRunes: 1800, Labels: summaryLabels}
 )
 

@@ -22,15 +22,9 @@ const (
 	defaultHTTPMaxBody = 32 * 1024
 )
 
-var jsonSecretFieldRE = buildJSONSecretFieldRE()
-
-func buildJSONSecretFieldRE() *regexp.Regexp {
-	alts := make([]string, 0, len(secretFieldNames))
-	for _, name := range secretFieldNames {
-		alts = append(alts, strings.ReplaceAll(regexp.QuoteMeta(name), "_", "[_-]?"))
-	}
-	return regexp.MustCompile(`(?i)"([^"]*(?:` + strings.Join(alts, "|") + `)[^"]*)"\s*:\s*"[^"]*"`)
-}
+// jsonSecretFieldRE matches a JSON string member whose key holds a field
+// credential name from the catalog as a fragment.
+var jsonSecretFieldRE = regexp.MustCompile(`(?i)"([^"]*(?:` + fieldCredentialFragments() + `)[^"]*)"\s*:\s*"[^"]*"`)
 
 // HTTPDebugEnabled reports whether inbound HTTP exchanges are mirrored to a debug log file.
 func HTTPDebugEnabled() bool {

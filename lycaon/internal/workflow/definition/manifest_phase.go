@@ -9,6 +9,13 @@ import (
 
 const maxExtendsDepth = 3
 
+// AssignmentBinding selects how review agents are bound to review work. The
+// empty binding assigns reviewers from coverage.
+type AssignmentBinding string
+
+// AssignmentBindingExplicit binds each reviewer to one declared work item.
+const AssignmentBindingExplicit AssignmentBinding = "explicit"
+
 // FeedbackResponseType selects how a request_user_feedback phase collects its answer.
 type FeedbackResponseType string
 
@@ -124,7 +131,7 @@ type BlueprintDef struct {
 
 // ReviewLoopDef defines a bounded parallel review cycle.
 type ReviewLoopDef struct {
-	AssignmentBinding         string
+	AssignmentBinding         AssignmentBinding
 	CoverageReviewers         []string
 	FollowupAttempts          int
 	ReconcilesPhase           string
@@ -173,13 +180,15 @@ type PhaseDef struct {
 	CoordinatorSurface string
 	SurfaceTemplate    string
 	ModeRefs           []string
-	AdvanceWhenGateMet AdvanceWhenGateMet
+	AdvanceWhenGateMet api.AdvanceWhenGateMet
 	LoopExit           LoopExit
-	Intake             []string
-	HumanApproval      *HumanApprovalConfig
-	ReviewLoop         *ReviewLoopDef
-	DepthParam         string
-	Transitions        []PhaseTransitionDef
+	// Role is the phase's declared part in the run; empty is role-neutral.
+	Role          PhaseRole
+	Intake        []string
+	HumanApproval *HumanApprovalConfig
+	ReviewLoop    *ReviewLoopDef
+	DepthParam    string
+	Transitions   []PhaseTransitionDef
 	// BlueprintWrite declares that this phase's coordinator authors or revises
 	// the workflow Blueprint. Composition validates the surface capability.
 	BlueprintWrite bool
@@ -385,6 +394,9 @@ func MergePhaseDef(parent, child PhaseDef) PhaseDef {
 	if child.LoopExit != "" {
 		out.LoopExit = child.LoopExit
 	}
+	if child.Role != "" {
+		out.Role = child.Role
+	}
 	if len(child.Intake) > 0 {
 		out.Intake = append([]string(nil), child.Intake...)
 	}
@@ -419,7 +431,7 @@ func (m Manifest) PhaseForRun(run *api.WorkflowRun, id string) (PhaseDef, bool) 
 	if !ok {
 		return def, false
 	}
-	if def.CloseoutRetries == 0 && m.Controls.Report != nil && m.Controls.Report.Retries > 0 && PhaseHasGate(def, "topology_report_delivered") {
+	if def.CloseoutRetries == 0 && m.Controls.Report != nil && m.Controls.Report.Retries > 0 && PhaseDeliversReport(def) {
 		def.CloseoutRetries = m.Controls.Report.Retries
 	}
 	if !RunHasParent(run) || strings.TrimSpace(def.ChildCompleteWhen) == "" {

@@ -18,7 +18,7 @@ type limitedRemoval struct {
 	failed   bool
 }
 
-func (m *limitedRemoval) Remove(ctx context.Context, id, operation string, projectDeleted bool) (string, error) {
+func (m *limitedRemoval) Remove(ctx context.Context, id, operation string, projectDeleted bool) (wire.ManagedFilesState, error) {
 	m.attempts++
 	if m.failed {
 		original, staged, err := m.paths(id, operation)

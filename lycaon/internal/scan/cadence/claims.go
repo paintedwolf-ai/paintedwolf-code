@@ -76,7 +76,7 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 			continue
 		}
 		if active, found := openByScanner[row.ScannerID]; found {
-			if row.ActiveScanID == "" && proactiveTrigger(active.Trigger) {
+			if row.ActiveScanID == "" && scanbase.ProactiveTrigger(active.Trigger) {
 				row.ActiveScanID = active.ID
 				row.UpdatedAt = now
 				if err := b.c.series.UpsertSeries(ctx, *row); err != nil {

@@ -45,8 +45,6 @@ const (
 	warmTierCrawlSeed = "crawl+seed"
 )
 
-const sourceDeclaredPage = "declared_page"
-
 // Warmer builds and records the web index off the search path.
 type Warmer struct {
 	discovery *Discovery

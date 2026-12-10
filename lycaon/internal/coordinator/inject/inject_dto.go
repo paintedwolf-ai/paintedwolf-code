@@ -54,6 +54,8 @@ type WorkflowRuntimeSnapshot struct {
 	// without a report document.
 	PhaseOwesReport bool
 	CloseoutRetries int
+	// PhaseHumanApproval reports that the current phase declares human_approval.
+	PhaseHumanApproval bool
 	// ReportRating is the rating a report document answers, when the workflow
 	// declares one.
 	CoverageReview    string

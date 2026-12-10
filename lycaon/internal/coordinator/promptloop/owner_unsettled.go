@@ -39,7 +39,7 @@ func resultHasOwnerFailed(tr *api.ToolResult) bool {
 	}
 	if tr.Invocation != nil && tr.Invocation.Failure != nil {
 		return strings.TrimSpace(tr.Invocation.Failure.Code) == toolrejection.ToolOwnerFailedCode &&
-			strings.TrimSpace(tr.Invocation.Failure.Class) == "owner_error"
+			strings.TrimSpace(tr.Invocation.Failure.Class) == api.FailureClassOwnerError
 	}
 	return false
 }

@@ -377,8 +377,10 @@ func validatePutIdentity(req PutRequest) error {
 }
 
 func validatePutProvenance(req PutRequest) error {
-	switch req.Origin {
-	case OriginGenerated:
+	if _, ok := originProperties[req.Origin]; !ok {
+		return fmt.Errorf("%w: unknown origin %q", ErrInvalidPut, req.Origin)
+	}
+	if req.Origin == OriginGenerated {
 		if req.EntropyBits < 128 || req.EntropyBits > 1024 {
 			return fmt.Errorf("%w: generated entropy is outside its limit", ErrInvalidPut)
 		}
@@ -387,12 +389,8 @@ func validatePutProvenance(req PutRequest) error {
 		default:
 			return invalidField(ErrInvalidPut, "format", "must name base64url, hex, or alphanumeric")
 		}
-	case OriginAskUserResponse, OriginDetected, OriginFileMarked, OriginComposerMarked, OriginSettingsEntered, OriginCookieJar, OriginTokenJar:
-		if req.Format != "" || req.EntropyBits != 0 {
-			return fmt.Errorf("%w: imported values cannot claim generated metadata", ErrInvalidPut)
-		}
-	default:
-		return fmt.Errorf("%w: unknown origin %q", ErrInvalidPut, req.Origin)
+	} else if req.Format != "" || req.EntropyBits != 0 {
+		return fmt.Errorf("%w: imported values cannot claim generated metadata", ErrInvalidPut)
 	}
 	if agentAuthoredOrigin(req.Origin) == (req.PersonID != "") {
 		return fmt.Errorf("%w: a %s value names a person exactly when a person supplied it", ErrInvalidPut, req.Origin)

@@ -364,7 +364,7 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 		if run.toolCtx.Effects.Out != nil {
 			result.facts = result.facts.Merge(run.toolCtx.Effects.Out.Facts)
 		}
-		if program := captures.commandProgram; program != nil && program.State == "completed" && program.StatusCode != nil {
+		if program := captures.commandProgram; program != nil && program.State == api.CommandProgramStateCompleted && program.StatusCode != nil {
 			result.facts.CommandExitedZero = *program.StatusCode == 0
 		}
 		// Every returned result, including failures, crosses policy before logging or delivery.

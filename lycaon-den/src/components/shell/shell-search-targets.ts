@@ -1,4 +1,4 @@
-import { CONTEXT_NAV_CATALOG, type RecentSession } from "../../../shared/app-state-types.ts";
+import { type RecentSession } from "../../../shared/app-state-types.ts";
 import type { Project } from "../../api/types.ts";
 import type { AttentionIndex } from "../../attention/attention-model.ts";
 import { sessionTitle } from "../../chat/session/session-title.ts";
@@ -6,6 +6,7 @@ import type { CrossbarGotoTarget } from "../../search/crossbar-model.ts";
 import { PROJECT_SETTINGS_OVERLAY_COPY } from "../../settings/security/project-settings-overlay-copy.ts";
 import { SETTINGS_REGISTRY, settingContext } from "../../settings/settings-registry.ts";
 import { availabilityFromProject, STAGE_REGISTRY } from "../stage/stage-registry.tsx";
+import { CONTEXT_NAV_CATALOG } from "../../../shared/shell-vocabulary.generated.ts";
 
 // Settings targets; Crossbar shows them only for a typed query.
 const settingGotoTargets: CrossbarGotoTarget[] = SETTINGS_REGISTRY.map(

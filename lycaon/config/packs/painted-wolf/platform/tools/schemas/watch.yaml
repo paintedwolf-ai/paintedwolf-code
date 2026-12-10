@@ -1,5 +1,31 @@
 tags: [process, sync]
 description: "Observe conditions asynchronously; returns a handle and watch_match condition for wait (call wait directly if blocked now). One-off <=30d in this chat: omit standing, use delivery wake for idle turns, and state in one sentence when you return. Recurring, new-chat, or >30d: set standing, state schedule + top proposal card in one sentence (never ask chat confirmation), name overlapping_standing, and never poll or loop."
+# Host properties of each watch condition kind. This map is the only
+# definition of them: codegen-native-tool-contracts reads it (with wait.yaml's)
+# into internal/watchkind and the OpenAPI watch condition kinds. Each kind in a
+# conditions enum is declared once across wait.yaml and watch.yaml.
+#   arguments: condition fields the kind accepts besides kind.
+#   standing: a person may own it as a standing watch.
+#   source_backed: matches against a project root's files or Git refs.
+#   scheduled: fires on the clock.
+#   one_shot: a match always ends the watch; one_shot_with: only when that
+#     argument is set.
+#   coordinator_snapshot: initial matches come from the chat's worker and scan state.
+#   worker_decision: a worker's open decision matches it.
+x-paintedwolf-condition-kinds:
+  next_worker_done: {arguments: [handles], coordinator_snapshot: true, worker_decision: true}
+  all_workers_idle: {coordinator_snapshot: true}
+  overlay_promote_pending: {coordinator_snapshot: true}
+  scan_done: {one_shot: true, coordinator_snapshot: true}
+  process_done: {arguments: [handles], one_shot_with: handles}
+  http_ready: {arguments: [url, method, status_min, status_max, port]}
+  port_ready: {arguments: [host, port]}
+  worker_decision_needed: {arguments: [handles], coordinator_snapshot: true, worker_decision: true}
+  worker_failed: {arguments: [handles], coordinator_snapshot: true}
+  process_output: {arguments: [handle, cursor]}
+  file_change: {arguments: [root, path, glob, include_own], standing: true, source_backed: true}
+  git_ref: {arguments: [root, ref], standing: true, source_backed: true}
+  timer: {arguments: [delay_ms, at, calendar, time_zone], standing: true, scheduled: true, one_shot_with: at}
 schema:
   type: object
   properties:

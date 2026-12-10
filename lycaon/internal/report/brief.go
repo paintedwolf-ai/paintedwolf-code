@@ -262,9 +262,12 @@ func completenessReason(input ReportInput, level string) string {
 		}
 	}
 	var parts []string
-	for _, kind := range gapOrder {
+	for _, spec := range gapKinds {
+		if spec.Effect == gapDisclosedOnly {
+			continue
+		}
 		for _, g := range input.Gaps {
-			if g.Kind != kind || g.Count == 0 {
+			if g.Kind != spec.Kind || g.Count == 0 {
 				continue
 			}
 			if phrase := gapPhrase(g); phrase != "" {
@@ -283,12 +286,6 @@ func completenessReason(input ReportInput, level string) string {
 	}
 	out := sentence(strings.Join(parts, ", and ")) + "."
 	return out
-}
-
-// gapOrder puts the gaps that leave work incomplete first.
-var gapOrder = []string{
-	GapInventoryUnaccounted, GapCoverageUnreviewed, GapClaimsOpen, GapLegsUnfinished, GapScansFailed,
-	GapLegsPartial, GapWorkersPartial, GapScansMoved,
 }
 
 func gapPhrase(g ReportGap) string {

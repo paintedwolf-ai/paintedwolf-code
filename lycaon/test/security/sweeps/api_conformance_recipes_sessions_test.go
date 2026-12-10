@@ -15,7 +15,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/blueprint"
-	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
@@ -184,7 +183,7 @@ func sessionRegisterManifests(s *conformanceSweep) error {
 			ID: sessionFeedbackWorkflow, Version: "1.0.0",
 			PhaseDefs: []workflowdef.PhaseDef{{
 				ID: "clarify", CompleteWhen: "user_feedback_received:clarify",
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto, Next: "done",
+				AdvanceWhenGateMet: wire.AdvanceWhenGateMetAuto, Next: "done",
 				OnEnter: workflowdef.PhaseOnEnter{RequestUserFeedback: &workflowdef.UserFeedbackPrompt{Prompt: "REST or GraphQL?"}},
 			}, {ID: "done"}},
 		})
@@ -192,7 +191,7 @@ func sessionRegisterManifests(s *conformanceSweep) error {
 			ID: sessionDecisionWorkflow, Version: "1.0.0",
 			PhaseDefs: []workflowdef.PhaseDef{{
 				ID: "confirm", CompleteWhen: "user_decision:confirm,yes",
-				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
+				AdvanceWhenGateMet: wire.AdvanceWhenGateMetAuto,
 				OnEnter: workflowdef.PhaseOnEnter{RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
 					Prompt: "Proceed?", ResponseType: workflowdef.FeedbackResponseSingleChoice, Options: []string{"yes", "no"},
 				}},
@@ -997,7 +996,7 @@ func sessionPrepareInvokeSessionCommand(ctx context.Context, s *conformanceSweep
 	}
 	for _, command := range frame.View.Contributions.Commands() {
 		resolved, ok := frame.View.Contributions.ResolveCommand(command)
-		if !ok || resolved.Action.Kind != contribution.ActionEditorAction || !strings.HasSuffix(command.ID, ":editor-verb-summarize") {
+		if !ok || resolved.Action.Kind != wire.ContributionActionEditorAction || !strings.HasSuffix(command.ID, ":editor-verb-summarize") {
 			continue
 		}
 		return sessionJSON(map[string]string{"id": s.fixture.session.ID, "command_id": command.ID}, map[string]any{

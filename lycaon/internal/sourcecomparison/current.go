@@ -195,7 +195,7 @@ func (d *CurrentDocument) row(row int) (api.SourceReaderRow, error) {
 	if _, err := d.text.ReadAt(text, coordinate.offset); err != nil {
 		return api.SourceReaderRow{}, err
 	}
-	return api.SourceReaderRow{Index: row, End: row + 1, Kind: "equal", Text: string(text), BeforeLine: int(coordinate.line), AfterLine: int(coordinate.line), Column: int(coordinate.column), Changed: []api.SourceReaderSpan{}}, nil
+	return api.SourceReaderRow{Index: row, End: row + 1, Kind: api.SourceReaderRowKindEqual, Text: string(text), BeforeLine: int(coordinate.line), AfterLine: int(coordinate.line), Column: int(coordinate.column), Changed: []api.SourceReaderSpan{}}, nil
 }
 
 func (d *CurrentDocument) Extent(context.Context) (int64, error) { return int64(d.Summary.Rows), nil }

@@ -25,7 +25,7 @@ func (r *registryCore) LocalGenerationStatus() api.LocalGenerationStatus {
 		status = r.localStartup
 	}
 	out := api.LocalGenerationStatus{
-		OfflineInstaller: r.offlineInstaller, State: string(status.State), RecoveryAction: string(status.Action), Detail: status.Detail,
+		OfflineInstaller: r.offlineInstaller, State: api.LocalRuntimeState(status.State), RecoveryAction: string(status.Action), Detail: status.Detail,
 		Revision: status.Revision, ContextTokens: status.ContextTokens,
 	}
 	r.localRuntime.SelectionStatus(&out)
@@ -34,10 +34,10 @@ func (r *registryCore) LocalGenerationStatus() api.LocalGenerationStatus {
 		if err != nil {
 			out.Detail = err.Error()
 		} else {
-			out.SelectionState = selection.State
+			out.SelectionState = api.LocalModelSelectionState(selection.State)
 			out.SelectedModel = selection.Model
-			if selection.State == "opted_out" && out.State != "unavailable" {
-				out.State = "opted_out"
+			if out.SelectionState == api.LocalModelSelectionStateOptedOut && out.State != api.LocalRuntimeStateUnavailable {
+				out.State = api.LocalRuntimeStateOptedOut
 				out.RecoveryAction = "none"
 			}
 		}
@@ -54,7 +54,7 @@ func (r *registryCatalog) projectLocalRuntime(in []api.ProviderMeta) []api.Provi
 		}
 		status := r.LocalGenerationStatus()
 		out[i].LocalRuntime = &status
-		out[i].Configured = r.localRuntime != nil && status.SelectionState == "selected" && status.State != "stopped" && status.State != "unavailable"
+		out[i].Configured = r.localRuntime != nil && status.SelectionState == api.LocalModelSelectionStateSelected && status.State != api.LocalRuntimeStateStopped && status.State != api.LocalRuntimeStateUnavailable
 		out[i].ReadyToAssign = false
 		for _, model := range out[i].Models {
 			if model.ID == status.SelectedModel && out[i].Configured {

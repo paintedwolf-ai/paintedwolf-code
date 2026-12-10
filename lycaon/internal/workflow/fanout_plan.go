@@ -223,7 +223,7 @@ func validateFanoutPlan(plan runstate.FanoutPlan, allowedAgents, excludedAgents 
 	allow := agentAllowSet(allowedAgents)
 	excluded := agentAllowSet(excludedAgents)
 	for i, leg := range plan.Legs {
-		if leg.AgentType == "coordinator" {
+		if coordinatorAgent(leg.AgentType) {
 			return fmt.Errorf("legs[%d]: coordinator cannot be a worker leg", i)
 		}
 		if _, ok := excluded[leg.AgentType]; ok {
@@ -246,7 +246,7 @@ func formatWorkerAgentAllowlist(ids []string) string {
 	out := make([]string, 0, len(ids))
 	for _, id := range ids {
 		id = strings.TrimSpace(id)
-		if id == "" || id == "coordinator" {
+		if id == "" || coordinatorAgent(id) {
 			continue
 		}
 		out = append(out, id)

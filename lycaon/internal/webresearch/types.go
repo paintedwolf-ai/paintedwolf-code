@@ -26,8 +26,8 @@ type WebHit struct {
 
 // SkippedProvider records a provider that did not run.
 type SkippedProvider struct {
-	Provider string `json:"provider"`
-	Reason   string `json:"reason"`
+	Provider string        `json:"provider"`
+	Reason   OutcomeReason `json:"reason"`
 }
 
 // WebSearchResult is the web_search tool JSON payload.

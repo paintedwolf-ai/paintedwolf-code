@@ -1,0 +1,67 @@
+package contribution
+
+import (
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// Every rule that varies by action kind reads the kind's declared entry.
+func TestEveryActionKindRuleReadsItsDeclaredEntry(t *testing.T) {
+	treatments := []api.ContributionResultTreatment{"", "unknown"}
+	for _, spec := range actionKindSpecs {
+		treatments = append(treatments, spec.DefaultResult)
+		treatments = append(treatments, spec.Results...)
+	}
+	if len(actionKindSpecs) != len(api.AllContributionActionKindValues()) {
+		t.Fatalf("%d declared action kinds, %d entries", len(api.AllContributionActionKindValues()), len(actionKindSpecs))
+	}
+	for _, kind := range api.AllContributionActionKindValues() {
+		if _, ok := actionKindSpecs[kind]; !ok {
+			t.Fatalf("action kind %s has no entry", kind)
+		}
+	}
+	for kind, spec := range actionKindSpecs {
+		if !slices.Contains(api.AllContributionExecutorValues(), spec.Executor) ||
+			!slices.Contains(api.AllContributionInvocationScopeValues(), spec.Invocation) ||
+			!slices.Contains(api.AllContributionResultTreatmentValues(), spec.DefaultResult) {
+			t.Fatalf("%s names an undeclared executor, invocation or result: %+v", kind, spec)
+		}
+		if spec.Policy == "" || spec.Executor == "" || spec.Invocation == "" || spec.DefaultResult == "" || spec.Icon == "" {
+			t.Fatalf("%s declares an empty property: %+v", kind, spec)
+		}
+		if ProviderPolicyFor(kind) != spec.Policy || ExecutorFor(kind) != spec.Executor ||
+			InvocationScopeFor(kind) != spec.Invocation || DefaultResultFor(kind) != spec.DefaultResult ||
+			DefaultIconFor(kind) != spec.Icon {
+			t.Errorf("%s: accessor disagrees with its entry", kind)
+		}
+		for _, result := range treatments {
+			want := result == "" || slices.Contains(spec.Results, result)
+			if got := validateResult(kind, result) == nil; got != want {
+				t.Errorf("%s result %q admitted = %v, want %v", kind, result, got, want)
+			}
+		}
+		action := Action{Kind: kind}
+		err := validateAction(action, false)
+		var authority authorityError
+		if refused := errors.As(err, &authority); refused != (spec.Policy == PolicyStockOnly) {
+			t.Errorf("%s non-stock authority refusal = %v (err %v)", kind, refused, err)
+		}
+		withInput := &Operation{Action: action, Input: []InputField{{ID: "instruction", Title: "Instruction", Type: PropertyString}}}
+		if !spec.ConsumesInput && validateOperation(withInput, true) == nil {
+			t.Errorf("%s does not consume input but operation input was admitted", kind)
+		}
+		withOutput := &Operation{Action: action, Output: []OutputField{{ID: "value", Type: PropertyString}}}
+		if !spec.ProducesOutput && validateOperation(withOutput, true) == nil {
+			t.Errorf("%s produces no output but operation output was admitted", kind)
+		}
+	}
+	if err := validateAction(Action{Kind: "unknown"}, true); err == nil {
+		t.Error("unknown action kind admitted")
+	}
+	if err := validateResult("unknown", api.ContributionResultEffect); err == nil {
+		t.Error("unknown action kind admitted a result")
+	}
+}

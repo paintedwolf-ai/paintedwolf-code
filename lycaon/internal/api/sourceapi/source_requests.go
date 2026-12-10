@@ -139,7 +139,7 @@ func (s *Mutations) startSourceRequest(w http.ResponseWriter, r *http.Request, o
 		return
 	}
 	state := run.Snapshot()
-	if state.State == "interrupted" || state.State == "canceled" {
+	if state.State.IsStopped() {
 		httpio.WriteJSON(w, http.StatusAccepted, SourceOperationDTO(state))
 		return
 	}
@@ -150,7 +150,7 @@ func (s *Mutations) startSourceRequest(w http.ResponseWriter, r *http.Request, o
 
 func recordTerminalFirstAnswer(ctx context.Context, run *fileops.Run) (fileops.FirstAnswerKind, error) {
 	state := run.Snapshot()
-	if state.State == "interrupted" || state.State == "canceled" {
+	if state.State.IsStopped() {
 		return run.RecordFirstAnswer(ctx, fileops.FirstAnswerAccepted)
 	}
 	return run.RecordFirstAnswer(ctx, fileops.FirstAnswerResult)

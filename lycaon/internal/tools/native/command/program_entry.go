@@ -677,7 +677,7 @@ func (r *ProgramRuntime) settleProgram(ctx context.Context, run *programRun, res
 	settlement.Status = &result.Status
 	if stopped || result.Terminal == toolcontract.ProducerInterrupted {
 		status := 130
-		settlement.State, settlement.Status, settlement.StopCode = "interrupted", &status, toolrejection.ToolOwnerInterruptedCode
+		settlement.State, settlement.Status, settlement.StopCode = api.CommandProgramStateInterrupted, &status, toolrejection.ToolOwnerInterruptedCode
 	}
 	return r.Recorder.SettleProgram(context.WithoutCancel(ctx), run.root.Identity.ProgramID, settlement)
 }

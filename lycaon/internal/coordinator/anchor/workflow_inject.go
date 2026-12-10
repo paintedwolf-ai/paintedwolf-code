@@ -30,11 +30,7 @@ func NewWorkflowBinding(in WorkflowInject, workflowID, version string) (*Binding
 	if effect == "" {
 		return nil, fmt.Errorf("inject on %s: missing effect", on)
 	}
-	tier := strings.TrimSpace(in.Tier)
-	if tier == "" {
-		tier = "workflow"
-	}
-	if !strings.EqualFold(tier, "workflow") {
+	if tier := strings.TrimSpace(in.Tier); tier != "" && BindingTier(tier) != BindingTierWorkflow {
 		return nil, fmt.Errorf("inject on %s: tier must be workflow (got %q)", on, tier)
 	}
 	wf := strings.TrimSpace(workflowID)
@@ -48,7 +44,7 @@ func NewWorkflowBinding(in WorkflowInject, workflowID, version string) (*Binding
 	b := &Binding{
 		On: on, Selector: in.Selector, Effect: effect,
 		When: strings.TrimSpace(in.When), Render: strings.TrimSpace(in.Render),
-		HintCode: strings.TrimSpace(in.HintCode), Tier: "workflow",
+		HintCode: strings.TrimSpace(in.HintCode), Tier: BindingTierWorkflow,
 		workflowVersion: ver,
 	}
 	if b.IsInform() && b.Render == "" {

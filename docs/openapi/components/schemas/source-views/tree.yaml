@@ -137,11 +137,7 @@ components:
           minLength: 1
           maxLength: 128
         state:
-          type: "string"
-          enum:
-            - "preparing"
-            - "ready"
-            - "failed"
+          $ref: "../source-view-state.generated.yaml#/components/schemas/SourceViewState"
         extent:
           $ref: "views.yaml#/components/schemas/SourceViewExtent"
         expires_at:

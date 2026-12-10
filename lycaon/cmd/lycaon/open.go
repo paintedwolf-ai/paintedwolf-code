@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/clisocket"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -66,7 +67,7 @@ func reportOpen(resp clisocket.Response) error {
 	if len(resp.Projects) == 1 {
 		label = resp.Projects[0].Name
 	}
-	if resp.Action == "create" {
+	if resp.Action == api.CLIOpenActionCreate {
 		fmt.Println("Confirm the new project in Painted Wolf Code.")
 		return nil
 	}

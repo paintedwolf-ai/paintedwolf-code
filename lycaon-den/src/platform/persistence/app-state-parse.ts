@@ -1,42 +1,6 @@
 import { parseFilesTreeIntentState } from "../../files/tree/files-tree-intent-state.ts";
 import { parseComposerAttachmentDrafts } from "../../chat/composer/composer-attachment-persistence.ts";
-import {
-  DEFAULT_SESSION_TITLE,
-  DEN_FILES_TREE_LEVELS,
-  APP_STATE_VERSION,
-  EMPTY_APP_STATE_V1,
-  RECENTS_CAP,
-  CACHED_PROJECTS_CAP,
-  TRANSCRIPT_ROW_HEIGHTS_SESSION_CAP,
-  COMPOSER_DRAFTS_SESSION_CAP,
-  CONTEXT_NAV_CATALOG,
-  CHAT_LIST_SORTS,
-  type CachedProject,
-  type ContextNavItemId,
-  type DenAppStateV1,
-  type DenDebugPrefs,
-  type DenChatPrefs,
-  type DenChatListPrefs,
-  type DenContextNavPrefs,
-  type DenDisplayPrefs,
-  type DenEditorPrefs,
-  type DenEditorAgentActivityKinds,
-  type DenEditorScrollbarTickKinds,
-  type DenExternalOpenPrefs,
-  type DenFirstTimeTipsPrefs,
-  type DenNotificationPrefs,
-  type DenOnboardingPrefs,
-  type DenWhatsNewPrefs,
-  type DenAppearancePrefs,
-  isProductTextScale,
-  type DenShortcutPrefs,
-  type DenLayoutPrefs,
-  type DenListPanePrefs,
-  type DenListPanesPrefs,
-  type RecentSession,
-  type SplitPane,
-  type StagePlacement,
-} from "../../../shared/app-state-types.ts";
+import { DEFAULT_SESSION_TITLE, DEN_FILES_TREE_LEVELS, APP_STATE_VERSION, EMPTY_APP_STATE_V1, RECENTS_CAP, CACHED_PROJECTS_CAP, TRANSCRIPT_ROW_HEIGHTS_SESSION_CAP, COMPOSER_DRAFTS_SESSION_CAP, CHAT_LIST_SORTS, type CachedProject, type DenAppStateV1, type DenDebugPrefs, type DenChatPrefs, type DenChatListPrefs, type DenContextNavPrefs, type DenDisplayPrefs, type DenEditorPrefs, type DenEditorAgentActivityKinds, type DenEditorScrollbarTickKinds, type DenExternalOpenPrefs, type DenFirstTimeTipsPrefs, type DenNotificationPrefs, type DenOnboardingPrefs, type DenWhatsNewPrefs, type DenAppearancePrefs, isProductTextScale, type DenShortcutPrefs, type DenLayoutPrefs, type DenListPanePrefs, type DenListPanesPrefs, type RecentSession, type SplitPane, type StagePlacement } from "../../../shared/app-state-types.ts";
 import { SYSTEM_FONT, sanitizeFontFamily } from "../../fonts/font-catalog.ts";
 import { isFirstTimeTipId } from "../../first-time-tips/first-time-tips-catalog.ts";
 import { parseTranscriptRowHeightsSessions } from "../../chat/transcript/layout/transcript-row-heights-persist.ts";
@@ -56,6 +20,7 @@ import { clampListPanePrefs } from "../../list/list-pane-model.ts";
 import { clampNavWidthPx } from "../../shell/shell-layout-model.ts";
 import { normalizeChatWidthPx } from "../../shell/stage-placement.ts";
 import { normalizeBinding } from "../../shortcuts/chord.ts";
+import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type AppStateDoc = Record<string, unknown>;
 

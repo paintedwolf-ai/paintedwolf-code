@@ -400,7 +400,7 @@ components:
         fix:
           type: string
         severity:
-          type: string
+          $ref: ../scan-guidance-severity.generated.yaml#/components/schemas/ScanGuidanceSeverity
         rule_id:
           type: string
           pattern: '^[a-zA-Z0-9_.:/-]+$'

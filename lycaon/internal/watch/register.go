@@ -242,19 +242,6 @@ func (s *Store) DismissedStandingDraftHandle(ctx context.Context, sessionID stri
 	return "", rows.Err()
 }
 
-func isTerminalCondition(cond awaitstore.Condition) bool {
-	switch cond.Kind {
-	case ConditionProcessDone:
-		return len(cond.Handles) > 0
-	case "scan_done":
-		return true
-	case "timer":
-		return strings.TrimSpace(cond.At) != ""
-	default:
-		return false
-	}
-}
-
 func collectInitialProcessMatches(ctx context.Context, s *Store, req RegisterRequest) ([]MatchInput, error) {
 	var out []MatchInput
 	seen := map[string]bool{}
@@ -279,18 +266,17 @@ func collectInitialProcessMatches(ctx context.Context, s *Store, req RegisterReq
 			if occ == "" {
 				occ = "process_done:" + handle
 			}
-			outcome := fact.Outcome
-			if outcome == "" {
-				outcome = "satisfied"
+			if fact.Outcome == "" {
+				return nil, fmt.Errorf("process completion for %s has no outcome", handle)
 			}
 			out = append(out, MatchInput{
 				SourceKind:   ConditionProcessDone,
 				OccurrenceID: occ,
-				Outcome:      outcome,
+				Outcome:      fact.Outcome,
 				Evidence: map[string]any{
 					"kind":    ConditionProcessDone,
 					"handle":  handle,
-					"outcome": outcome,
+					"outcome": string(fact.Outcome),
 					"code":    fact.Code,
 					"report":  fact.Report,
 				},

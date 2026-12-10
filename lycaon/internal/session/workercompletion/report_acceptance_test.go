@@ -74,7 +74,7 @@ func TestPartialWorkerReportDoesNotRequireCompletedImplementation(t *testing.T) 
 				return
 			}
 			testutil.FailErr(t, "accept incomplete worker result", err)
-			if receipt == nil || receipt.Report.LegStatus != status {
+			if receipt == nil || string(receipt.Report.LegStatus) != status {
 				t.Fatalf("lost incomplete disposition: %+v", receipt)
 			}
 		})

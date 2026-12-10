@@ -608,7 +608,7 @@ func reclaimMemoryRecovery(ctx context.Context, s *SourceMutationService) error 
 		if row.Plan.RootPath != "" {
 			recoveryRoots[filepath.Clean(row.Plan.RootPath)] = true
 		}
-		if row.Status != sourceMutationCommitted {
+		if row.Status != SourceMutationCommitted {
 			retained[row.Plan.RecoveryID] = true
 			if row.Plan.RootPath != "" {
 				liveSlotPaths[filepath.Clean(filepath.Join(settingsoverlay.RecoveryDir(row.Plan.RootPath), recoverySlotName(row.ID)))] = true

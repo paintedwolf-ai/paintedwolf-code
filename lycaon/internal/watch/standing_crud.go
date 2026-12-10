@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 const standingWatchColumns = `wr.watch_id, wr.project_id, COALESCE(wr.owner_person_id, ''),
@@ -280,7 +281,7 @@ func loadAgentWatchForKeep(ctx context.Context, s *Store, sessionID, handle stri
 		return Registration{}, &KeepUnavailableError{Handle: handle, Reason: "watch has already ended"}
 	}
 	for _, c := range reg.Conditions {
-		if c.Kind != "timer" && c.Kind != "git_ref" && c.Kind != "file_change" {
+		if !watchkind.Is(c.Kind, watchkind.IsStanding) {
 			return Registration{}, &KeepUnavailableError{Handle: handle, Reason: fmt.Sprintf("condition %s cannot be kept as a standing watch", c.Kind)}
 		}
 	}
@@ -348,7 +349,7 @@ func finalizeKeptAgentWatchTx(ctx context.Context, s *Store, tx *sql.Tx, liveAge
 	if err := insertTerminalOutcomeMatchTx(ctx, tx, liveAgent.WatchID, MatchInput{
 		SourceKind:   "standing_keep",
 		OccurrenceID: "kept:" + standingID,
-		Outcome:      string(OutcomeKept),
+		Outcome:      awaitstore.OutcomeKept,
 		RetainedRef:  finalReceipt.ReceiptID,
 		Evidence: map[string]any{
 			"kind": "standing_keep", "outcome": string(OutcomeKept),
@@ -415,7 +416,7 @@ func (e *StandingEngine) CancelByPerson(ctx context.Context, sessionID, handle s
 	if wasLive && outcome == OutcomeDismissed {
 		_ = insertTerminalOutcomeMatchTx(ctx, tx, reg.WatchID, MatchInput{
 			SourceKind: "standing_dismiss", OccurrenceID: "dismissed:" + reg.WatchID,
-			Outcome: string(OutcomeDismissed), RetainedRef: receipt.ReceiptID,
+			Outcome: awaitstore.OutcomeDismissed, RetainedRef: receipt.ReceiptID,
 			Evidence: map[string]any{"kind": "standing_dismiss", "outcome": string(OutcomeDismissed), "reason": "person declined standing watch proposal"},
 		}, now)
 	}

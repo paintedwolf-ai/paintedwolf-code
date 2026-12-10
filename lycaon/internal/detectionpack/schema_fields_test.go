@@ -33,3 +33,21 @@ func TestDetectionRuleSchemaFieldProjectionMatchesRuntime(t *testing.T) {
 		t.Fatalf("schema fields=%v runtime=%v", doc.Fields, want)
 	}
 }
+
+// SocketCapability is the broadest declared scope present; a scope outside
+// the declared order reads as broader than every declared one.
+func TestSocketCapabilityIsTheBroadestScope(t *testing.T) {
+	if got := socketCapability(nil); got != "none" {
+		t.Fatalf("no scopes = %q", got)
+	}
+	for i, scope := range socketScopesByAuthority {
+		scopes := slices.Clone(socketScopesByAuthority[:i+1])
+		slices.Reverse(scopes)
+		if got := socketCapability(scopes); got != scope {
+			t.Fatalf("scopes %v = %q, want %q", scopes, got, scope)
+		}
+		if got := socketCapability(append(scopes, "unlisted")); got != "unlisted" {
+			t.Fatalf("an undeclared scope ranked below %q", got)
+		}
+	}
+}

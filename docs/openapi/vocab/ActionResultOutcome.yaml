@@ -1,0 +1,31 @@
+name: ActionResultOutcome
+go_const_prefix: ActionResultOutcome
+description: How an action ended, as its result fact states it.
+groups:
+  unsuccessful: The action did not do what was asked; its card shows an error.
+values:
+  - id: passed
+  - id: failed
+    groups: [unsuccessful]
+  - id: refused
+    groups: [unsuccessful]
+  - id: interrupted
+    groups: [unsuccessful]
+  - id: completed
+  - id: created
+  - id: updated
+  - id: deleted
+  - id: moved
+  - id: copied
+  - id: committed
+  - id: merged
+  - id: checked_out
+  - id: answered
+  - id: approved
+  - id: declined
+  - id: pass
+  - id: fail
+    groups: [unsuccessful]
+  - id: captured
+  - id: loaded
+  - id: canceled

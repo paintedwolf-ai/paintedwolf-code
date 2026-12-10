@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (r *ProgramRuntime) settleParked(ctx context.Context, run *programRun, ending *programEnding, parked tools.ParkedProgram) {
@@ -56,7 +57,7 @@ func (r *ProgramRuntime) promoteParked(ctx context.Context, e *programEvaluation
 			return tools.PromotedProgram{}, err
 		}
 		body, err := surveyjson.Marshal(RunningProgramResult{
-			ProgramID: e.run.root.Identity.ProgramID, State: "running", Handle: handle,
+			ProgramID: e.run.root.Identity.ProgramID, State: api.CommandProgramStateRunning, Handle: handle,
 		})
 		if err != nil {
 			published(false)

@@ -1,5 +1,7 @@
 components:
   schemas:
+    ActionResultOutcome:
+      $ref: ../action-result-outcome.generated.yaml#/components/schemas/ActionResultOutcome
     ActionDescriptor:
       x-go-generate: true
       type: object
@@ -91,9 +93,8 @@ components:
           description: "source_observation: windows still settling when the result was published."
           items: {type: string, format: uuid}
         outcome:
-          type: string
+          $ref: "#/components/schemas/ActionResultOutcome"
           description: "result: how the action ended."
-          enum: [passed, failed, refused, interrupted, completed, created, updated, deleted, moved, copied, committed, merged, checked_out, answered, approved, declined, pass, fail, captured, loaded, canceled]
         exit_code:
           type: integer
           x-go-pointer: true

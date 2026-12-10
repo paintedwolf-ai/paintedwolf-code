@@ -220,7 +220,7 @@ func reconcileGitRefAlternative(s *Store, ctx context.Context, reg Registration,
 	return emitSourceWatchMatch(s, ctx, reg, MatchInput{
 		SourceKind:   "git_ref",
 		OccurrenceID: occID,
-		Outcome:      "satisfied",
+		Outcome:      awaitstore.OutcomeSatisfied,
 		Evidence:     ev,
 	}, map[string]string{key: curState})
 }

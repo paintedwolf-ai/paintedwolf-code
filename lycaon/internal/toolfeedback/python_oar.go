@@ -53,13 +53,11 @@ func needsPythonOARRecovery(gc *oar.GuardContext, tr *toolrejection.ToolReject) 
 	return gc != nil && tr != nil && gc.Invocation.Tool == "python"
 }
 
-// isReadOnlyPosture determines read-only posture strictly from resolved
-// session posture, worker mutation capability, and structured effect facts —
-// never from profile-name substring heuristics.
+// isReadOnlyPosture determines read-only posture strictly from the session's
+// ask mode, worker mutation capability, and structured effect facts.
 func isReadOnlyPosture(gc *oar.GuardContext, tr *toolrejection.ToolReject) bool {
 	if gc != nil {
-		posture := strings.ToLower(strings.TrimSpace(gc.Session.SessionPosture))
-		if posture == "ask" || posture == "read_only" {
+		if sessionAsksOnly(gc) {
 			return true
 		}
 		if gc.Session.WorkerLeg && !gc.Workers.ProfileMutationCapable {

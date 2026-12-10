@@ -178,8 +178,8 @@ func (s *Store) bufferCreateEffect(ctx context.Context, q *db.Queries, in prepar
 		Seq: seq, ID: afterVersionID, FileID: fileID, ProjectID: in.ProjectID,
 		BranchID: branchStr, DerivedFromVersionID: nullableString(in.DerivedFromVersionID),
 		OperationID: nullableString(operationID), RootID: in.RootID, Path: in.Path,
-		State: "content", ContentSha256: in.AfterSHA256, ByteSize: obj.Size,
-		CaptureState: "stored", CaptureReason: "", CaptureQuality: in.CaptureQuality,
+		State: string(api.SourceVersionStateContent), ContentSha256: in.AfterSHA256, ByteSize: obj.Size,
+		CaptureState: string(api.SourceCaptureStateStored), CaptureReason: "", CaptureQuality: in.CaptureQuality,
 		CreatedTs: ts, Landing: LandingWorkingFile,
 	})
 	cache.effects = append(cache.effects, db.InsertSourceEffectParams{
@@ -192,7 +192,7 @@ func (s *Store) bufferCreateEffect(ctx context.Context, q *db.Queries, in prepar
 	cache.heads = append(cache.heads, db.UpsertSourceHeadEntryParams{
 		ProjectID: in.ProjectID, BranchID: branchStr, RootID: in.RootID,
 		FileID: fileID, VersionID: afterVersionID, DirectoryID: parent.ID,
-		Name: name, State: "content", ContentSha256: in.AfterSHA256,
+		Name: name, State: string(api.SourceVersionStateContent), ContentSha256: in.AfterSHA256,
 		Ordinal: ordinal, ObservedTs: ts,
 	})
 	cache.presentations = append(cache.presentations, db.InsertSourceAgentPresentationParams{
@@ -349,7 +349,7 @@ func (s *Store) recordEffectWithCache(ctx context.Context, q *db.Queries, operat
 	if err := upsertSourceHead(ctx, q, db.SourceBranchHeads{
 		ProjectID: in.ProjectID, BranchID: in.BranchID.String(),
 		FileID: fileID, VersionID: afterVersionID,
-		RootID: in.RootID, Path: in.Path, State: state, ContentSha256: afterSHA,
+		RootID: in.RootID, Path: in.Path, State: string(state), ContentSha256: afterSHA,
 		Ordinal: ordinal, ObservedTs: in.TS.Format(time.RFC3339Nano),
 	}, cache); err != nil {
 		return err
@@ -378,13 +378,13 @@ func (s *Store) recordEffectWithCache(ctx context.Context, q *db.Queries, operat
 }
 
 // recordedVersionContent resolves the target state and inherits content for a rename.
-func recordedVersionContent(ctx context.Context, q *db.Queries, in preparedRecord, head *db.SourceBranchHeads) (string, string, int64, error) {
-	state, afterSHA, afterSize := "content", in.AfterSHA256, in.AfterSize
+func recordedVersionContent(ctx context.Context, q *db.Queries, in preparedRecord, head *db.SourceBranchHeads) (api.SourceVersionState, string, int64, error) {
+	state, afterSHA, afterSize := api.SourceVersionStateContent, in.AfterSHA256, in.AfterSize
 	switch {
 	case in.Op == api.SourceChangeOpDelete:
-		state, afterSHA, afterSize = "absent", "", 0
+		state, afterSHA, afterSize = api.SourceVersionStateAbsent, "", 0
 	case in.EntryKind == EntryKindDirectory:
-		state, afterSHA, afterSize = "directory", "", 0
+		state, afterSHA, afterSize = api.SourceVersionStateDirectory, "", 0
 	case in.Op == api.SourceChangeOpRename && afterSHA == "" && head != nil:
 		afterSHA = head.ContentSha256
 		parent, err := q.GetSourceVersion(ctx, head.VersionID)
@@ -403,7 +403,7 @@ func recordedVersionContent(ctx context.Context, q *db.Queries, in preparedRecor
 	}
 
 	if state == "content" && in.EntryKind == EntryKindLink {
-		state = "link"
+		state = api.SourceVersionStateLink
 	}
 
 	return state, afterSHA, afterSize, nil

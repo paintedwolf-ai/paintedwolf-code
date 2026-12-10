@@ -71,7 +71,7 @@ func (l *turnCloseout) observeCloseoutReport(ctx context.Context, sess *api.Sess
 		return observation, nil
 	}
 	if hit, offenders := guidance.CloseoutCitationsSubsetOfPrior(history, verdict.Grounding); hit {
-		gc.Rejection.RejectObservation = "closeout_no_new_evidence"
+		gc.Rejection.RejectObservation = oar.RejectObservationCloseoutNoNewEvidence
 		gc.PutRejectData(guidance.CloseoutNoNewEvidenceCode(surfaceID), guidance.OffenderHintData(offenders))
 	}
 	return observation, nil

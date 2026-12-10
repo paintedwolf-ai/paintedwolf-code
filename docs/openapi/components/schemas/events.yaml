@@ -548,8 +548,7 @@ components:
       required: [state, outcome]
       properties:
         state:
-          type: string
-          enum: [completed, failed, refused, interrupted]
+          $ref: ./session/command-programs.yaml#/components/schemas/CommandActivityState
         outcome:
           type: string
     BackgroundProcessEvent:

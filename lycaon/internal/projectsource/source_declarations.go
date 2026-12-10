@@ -2,7 +2,9 @@ package projectsource
 
 import (
 	"context"
+	"maps"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -176,6 +178,31 @@ const (
 	DeclarationCatalogRefreshing DeclarationGapReason = "catalog_refreshing"
 	DeclarationIndexWarming      DeclarationGapReason = "index_warming"
 )
+
+// declarationGapRetryable declares, for every gap reason, whether a later
+// pass can close the gap: a time budget that ran out, or a catalog or index
+// still warming. The other reasons are reported as coverage gaps.
+var declarationGapRetryable = map[DeclarationGapReason]bool{
+	DeclarationPending:           false,
+	DeclarationTimeBudget:        true,
+	DeclarationSymbolBudget:      false,
+	DeclarationFilesSkipped:      false,
+	DeclarationCatalogWarming:    true,
+	DeclarationCatalogIncomplete: true,
+	DeclarationCatalogRefreshing: true,
+	DeclarationIndexWarming:      true,
+}
+
+// Retryable reports whether a later pass may close the gap. An undeclared
+// reason is not retried.
+func (r DeclarationGapReason) Retryable() bool {
+	return declarationGapRetryable[r]
+}
+
+// DeclarationGapReasons lists every declared gap reason in a stable order.
+func DeclarationGapReasons() []DeclarationGapReason {
+	return slices.Sorted(maps.Keys(declarationGapRetryable))
+}
 
 // DeclarationGap preserves a discovery failure without interpreting diagnostic prose.
 // Reason is the search subsystem's coverage code; Count and Limit keep its units.

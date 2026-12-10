@@ -10,6 +10,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 func parseWaitRequest(args map[string]any) (waitRequest, error) {
@@ -127,21 +128,8 @@ func resolveConditions(raw any) (waitSubscription, error) {
 }
 
 func validateConditionShape(trigger WaitTrigger, obj map[string]any) error {
-	allowed := map[string]bool{"kind": true}
-	switch trigger {
-	case WaitTriggerProcessDone, WaitTriggerNextWorkerDone, WaitTriggerWatchMatch:
-		allowed["handles"] = true
-	case WaitTriggerHTTPReady:
-		for _, field := range []string{"url", "method", "status_min", "status_max", "port"} {
-			allowed[field] = true
-		}
-	case WaitTriggerPortReady:
-		allowed["host"] = true
-		allowed["port"] = true
-	case WaitTriggerTimer, WaitTriggerAllWorkersIdle, WaitTriggerOverlayPromote, WaitTriggerScanDone, WaitTriggerProgramDone:
-	}
 	for field := range obj {
-		if !allowed[field] {
+		if field != "kind" && !watchkind.Accepts(string(trigger), field) {
 			return fmt.Errorf("%s does not accept %s", trigger, field)
 		}
 	}
@@ -189,7 +177,7 @@ func ParseHTTPReadyCondition(obj map[string]any) (awaitstore.Condition, error) {
 	if minimum < 100 || maximum > 599 || minimum > maximum {
 		return awaitstore.Condition{}, fmt.Errorf("http_ready status range must be within 100..599")
 	}
-	return awaitstore.Condition{Kind: "http_ready", URL: target.String(), Method: method, StatusMin: minimum, StatusMax: maximum}, nil
+	return awaitstore.Condition{Kind: string(WaitTriggerHTTPReady), URL: target.String(), Method: method, StatusMin: minimum, StatusMax: maximum}, nil
 }
 
 // ParsePortReadyCondition validates and normalizes a port_ready condition.
@@ -206,7 +194,7 @@ func ParsePortReadyCondition(obj map[string]any) (awaitstore.Condition, error) {
 	if port < 1 || port > 65535 {
 		return awaitstore.Condition{}, fmt.Errorf("port_ready requires a port from 1 to 65535")
 	}
-	return awaitstore.Condition{Kind: "port_ready", Host: host, Port: uint16(port)}, nil
+	return awaitstore.Condition{Kind: string(WaitTriggerPortReady), Host: host, Port: uint16(port)}, nil
 }
 
 func intValue(raw any, fallback int) int {

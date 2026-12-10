@@ -1,6 +1,5 @@
 import { type ShellScope } from "./shell-scope.ts";
 import { createEffect, createMemo, untrack } from "solid-js";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { type WindowSubject } from "../../platform/windows/window-subject.ts";
 import { isContextNavItemId } from "../../settings/editor/context-nav-prefs.ts";
 import { currentSplitFocusRegion } from "../../shell/workspace-layout.ts";
@@ -16,6 +15,7 @@ import { mainWorkspaceViewPresents } from "../../platform/windows/workspace-view
 import { editorDocumentParticipantsFor } from "../../files/documents/editor-document.ts";
 import { type FileBufferKey } from "../../files/components/project-files-model.ts";
 import { openSourceInFilesStage } from "../../files/components/project-files-open.ts";
+import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type PeerWindowDependencies = Pick<ShellScope,
   "shell" | "appStore" | "projects" | "activeProjectId" | "activeProject" | "stageAvailable" | "projectSessions" | "activeChat"> & {

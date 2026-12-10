@@ -1,11 +1,4 @@
-import {
-  ADVANCED_SETTINGS_TABS,
-  APP_SETTINGS,
-  GENERAL_SETTINGS_TABS,
-  type AdvancedSettingsTab,
-  type GeneralSettingsTab,
-  type SettingsSection,
-} from "./settings-nav-model.ts";
+import { ADVANCED_SETTINGS_TABS, APP_SETTINGS, GENERAL_SETTINGS_TABS, type AdvancedSettingsTab, type GeneralSettingsTab } from "./settings-nav-model.ts";
 import {
   APPROVALS_SETTINGS_COPY,
   NEVER_ASK_COPY,
@@ -23,6 +16,7 @@ import { COST_SETTINGS_COPY } from "./budgets/cost-settings-copy.ts";
 import { DATA_SETTINGS_COPY } from "./storage/data-settings-copy.ts";
 import { CREDENTIAL_VAULT_COPY } from "./storage/credential-vault-copy.ts";
 import { CACHE_SETTINGS_COPY } from "./storage/cache-settings-copy.ts";
+import { type SettingsSection } from "../../shared/shell-vocabulary.generated.ts";
 
 /** Sections whose panels switch between tabs of their own. */
 export type SettingsSectionTabs = {

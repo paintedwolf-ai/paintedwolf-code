@@ -71,7 +71,7 @@ func (f *frontier) hasNonMemoryCandidate() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, c := range f.candidates {
-		if c.Source != sourceIndexMemory {
+		if !c.Source.traits().remembered {
 			return true
 		}
 	}
@@ -460,7 +460,7 @@ func (h *hostCrawler) drain() []indexCandidate {
 		local := h.results[key]
 		if len(local) == 0 {
 			root := key + "/"
-			out = append(out, indexCandidate{URL: root, Title: sitemapTitle(root), Source: "llm_seed"})
+			out = append(out, indexCandidate{URL: root, Title: sitemapTitle(root), Source: sourceModelSeed})
 			continue
 		}
 		out = append(out, local...)

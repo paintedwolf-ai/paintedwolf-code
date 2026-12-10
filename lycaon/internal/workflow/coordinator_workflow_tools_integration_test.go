@@ -87,7 +87,7 @@ func TestAdvanceToolMatchesHTTPGateShape(t *testing.T) {
 			CompleteWhen:       vocabulary.CompleteWhenGatesSatisfied,
 			Gates:              []string{"plan_stub_valid"},
 			Next:               "next",
-			AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetCoordinator,
+			AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
 		}, {ID: "next"}},
 	})
 	mgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{"gate-shape@1.0.0": manifest})

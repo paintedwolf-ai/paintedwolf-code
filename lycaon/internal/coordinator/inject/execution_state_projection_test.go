@@ -384,7 +384,7 @@ func TestRejectedCommandProgramProjectsRejectionAndChecklistPrerequisite(t *test
 	rejectedCmd.ToolResult.CommandProgram = &api.CommandProgramReceipt{
 		ID:              "prog-1",
 		ParentReceiptID: rejectedCmd.ToolResult.Invocation.ID,
-		State:           string(api.InvocationStatusRejected),
+		State:           api.CommandProgramStateRejected,
 		StopCode:        "PROGRESS_MISSING",
 	}
 
@@ -434,7 +434,7 @@ func TestRejectedCommandProgramProjectsRejectionAndChecklistPrerequisite(t *test
 	oversizeReject.ToolResult.CommandProgram = &api.CommandProgramReceipt{
 		ID:              "prog-2",
 		ParentReceiptID: oversizeReject.ToolResult.Invocation.ID,
-		State:           string(api.InvocationStatusRejected),
+		State:           api.CommandProgramStateRejected,
 		StopCode:        "PROGRESS_MISSING",
 		Activities: []api.CommandActivity{{
 			Subject: "cat <<EOF ... > run_game_capture.py",
@@ -457,7 +457,7 @@ func TestRejectedCommandProgramProjectsRejectionAndChecklistPrerequisite(t *test
 	oversizeRetry.ToolResult.CommandProgram = &api.CommandProgramReceipt{
 		ID:              "prog-3",
 		ParentReceiptID: oversizeRetry.ToolResult.Invocation.ID,
-		State:           string(api.InvocationStatusCompleted),
+		State:           api.CommandProgramStateCompleted,
 		Activities: []api.CommandActivity{{
 			Subject:          "cat <<EOF ... > run_game_capture.py",
 			CompletedEffects: 1,

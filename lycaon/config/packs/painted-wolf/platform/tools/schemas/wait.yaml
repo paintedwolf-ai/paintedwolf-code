@@ -1,6 +1,10 @@
 tags: [process, sync]
 description: >-
   Park without a worker slot. Omit conditions for a timer; use until_complete to avoid periodic wakes.
+# Host properties of the condition kinds only wait accepts; watch.yaml
+# declares the rest and documents the properties.
+x-paintedwolf-condition-kinds:
+  watch_match: {arguments: [handles]}
 schema:
   type: object
   properties:

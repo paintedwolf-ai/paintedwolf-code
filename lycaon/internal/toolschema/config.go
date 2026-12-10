@@ -33,6 +33,9 @@ type Entry struct {
 	DescriptionEffects map[string]string `yaml:"description_effects,omitempty"`
 	Tags               []string          `yaml:"tags,omitempty"`
 	Schema             map[string]any    `yaml:"schema"`
+	// ConditionKinds declares host properties of the condition kinds a wait
+	// or watch schema enumerates.
+	ConditionKinds map[string]ConditionKind `yaml:"x-paintedwolf-condition-kinds,omitempty"`
 }
 
 // Meta is registry-facing tool metadata derived from config.
@@ -73,6 +76,9 @@ func parseEntry(data []byte) (Entry, error) {
 		if !slices.Contains(validDescriptionEffectKeys, k) {
 			return Entry{}, fmt.Errorf("unknown description_effects key %q", k)
 		}
+	}
+	if err := validateConditionKinds(entry); err != nil {
+		return Entry{}, err
 	}
 	return entry, nil
 }

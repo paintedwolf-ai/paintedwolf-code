@@ -156,13 +156,17 @@ func (e *promptSurface) workerTurnReader(
 	return e.requestReader(ctx, sess, nil, frame)
 }
 
+// errWorkerAgentUnset refuses a worker request whose session names no agent.
+var errWorkerAgentUnset = errors.New("worker session has no agent type")
+
 func (e *promptSurface) workerProfileID(ctx context.Context, sess *api.Session) (string, error) {
 	agentType := ""
 	if sess != nil {
 		agentType = strings.TrimSpace(sess.AgentType)
 	}
 	if agentType == "" {
-		agentType = "implementer"
+		// A worker child is created with its agent; one without names no tools.
+		return "", errWorkerAgentUnset
 	}
 	if agents := e.agentsForSession(ctx, sess); agents != nil {
 		if profile, err := agents.Get(agentType); err == nil && strings.TrimSpace(profile.ToolProfile) != "" {

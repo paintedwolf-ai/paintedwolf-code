@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/tokenest"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/trainingcapture"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -509,7 +510,7 @@ func (l *modelTurn) checkModelOutput(ctx context.Context, sess *api.Session, st 
 		if st != nil && st.portableRecovery() != nil {
 			return true, st.portableRecovery().failure
 		}
-		if st == nil || len(response.TextAction.Tools) == 0 || reject == nil || reject.Code() != "TOOL_ACTION_IN_TEXT" {
+		if st == nil || len(response.TextAction.Tools) == 0 || reject == nil || reject.Code() != toolrejection.ToolActionInTextCode {
 			return true, reject
 		}
 		st.output.rejection = reject

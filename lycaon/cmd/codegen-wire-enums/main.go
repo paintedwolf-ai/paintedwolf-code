@@ -93,6 +93,11 @@ func planOutputs(absRoot string) ([]outputFile, error) {
 		}
 	}
 
+	if body, ok := renderGroupsTS(enums); ok {
+		path := filepath.Join(absRoot, "lycaon-den", "src", "api", "vocab-groups.generated.ts")
+		outputs = append(outputs, outputFile{path: path, body: body, hint: "Den vocabulary groups"})
+	}
+
 	if e, ok := findEnum(enums, "ApiErrorCode"); ok {
 		path := filepath.Join(absRoot, "lycaon-den", "src", "api", "api-error-recovery.generated.ts")
 		outputs = append(outputs, outputFile{path: path, body: renderErrorRecoveryTS(e), hint: "Den API error recovery"})

@@ -331,13 +331,11 @@ INSERT INTO session_entries (id, session_id, ord, resource_kind, resource_id, cr
 VALUES (?, ?, ?, ?, ?, ?);
 
 -- ord, ts, and author_person_id are creation-time fields and stay out of
--- updates; a settled draft displays when it began.
+-- updates; a settled draft displays when it began. The message codec's
+-- updatable JSON columns are written in the same transaction from its table.
 -- name: UpdateMessage :execrows
-UPDATE messages SET role = ?, content = ?, origin = ?, authority = ?, trust_tier = ?, content_parts_json = ?, host_secret_redaction_json = ?, kind = ?, host_signal_id = ?, tool_calls_json = ?, tool_result_json = ?,
-    worker_summary_json = ?, grounding_json = ?, navigation_refs_json = ?, compacted_chunk_json = ?, workflow_feedback_json = ?, blueprint_json = ?,
-    artifact_ids_json = ?, evidence_handles_json = ?,
-    compaction_checkpoint = ?, visibility = ?, draft_version_count = ?, draft_status = ?, seq = ?, reasoning_json = ?,
-    completion_report_json = ?
+UPDATE messages SET role = ?, content = ?, origin = ?, authority = ?, trust_tier = ?, kind = ?, host_signal_id = ?,
+    navigation_refs_json = ?, compaction_checkpoint = ?, visibility = ?, draft_version_count = ?, draft_status = ?, seq = ?
 WHERE session_id = ? AND id = ?;
 
 -- name: PatchMessageNavigation :exec

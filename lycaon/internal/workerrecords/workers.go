@@ -293,6 +293,12 @@ type CloseReceipt struct {
 
 // Close ends a worker's use: a withdrawn plan leg, or a worker whose session
 // can no longer be used. Its history stays readable.
+// Close reasons the host writes itself.
+const (
+	CloseSuperseded = "superseded"
+	CloseWithdrawn  = "withdrawn"
+)
+
 func (s *Store) Close(ctx context.Context, actor Actor, op Op, workerID, reason string) (CloseReceipt, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {

@@ -275,7 +275,7 @@ func (l *promptContext) compileRuntimeToolPlanForSurface(
 	openWorld bool,
 	sess *api.Session,
 ) toolsurface.Plan {
-	if strings.TrimSpace(runCtx.AdvanceWhenGateMet) == "coordinator" {
+	if strings.TrimSpace(runCtx.AdvanceWhenGateMet) == string(api.AdvanceWhenGateMetCoordinator) {
 		plan = plan.Promote("workflow_advance")
 	}
 	if !l.webSearchEnabled() {

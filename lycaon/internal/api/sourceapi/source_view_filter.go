@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sourcetree"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // changeTreeFilter runs under the view lock. Published rows from the previous
@@ -20,10 +21,10 @@ func (view *sourceView) changeTreeFilter(query string) *sourcetree.Filtered {
 	view.filtering.filterGeneration = uuid.NewString()
 	view.projectionRevision = uuid.NewString()
 	view.filtering.filterDirty = true
-	view.state = "preparing"
+	view.state = wire.SourceViewStatePreparing
 	view.failure = nil
 	if view.navigation.treeIntent.Filter == "" && !view.reviewing.reviewPreparing {
-		view.state = "ready"
+		view.state = wire.SourceViewStateReady
 	}
 	if view.filtering.filterCancel != nil {
 		view.filtering.filterCancel()
@@ -97,7 +98,7 @@ func (s *Trees) prepareTreeFilter(lifetime context.Context, view *sourceView) {
 		old := view.filtering.filtered
 		if err == nil {
 			view.filtering.filtered = filtered
-			view.state = "ready"
+			view.state = wire.SourceViewStateReady
 			view.failure = nil
 		} else {
 			view.failLocked(err)

@@ -102,7 +102,7 @@ func batch9AuthorityScope(site rejectinventory.Site) bool {
 		"internal/session/control_plane_review.go":
 		return true
 	case "internal/toolexecution/socket_capability.go":
-		return site.Line == 206
+		return slices.Contains(site.Codes, isolation.CodeSocketPathChanged)
 	default:
 		return false
 	}

@@ -118,6 +118,15 @@ func (c *Catalog) Emit(code Code, field string, data map[string]any) api.Compose
 	}
 }
 
+// InFile records the catalog file a diagnostic is about; a diagnostic that
+// already names its file keeps it.
+func InFile(path string, d api.ComposeValidationError) api.ComposeValidationError {
+	if d.Path == "" {
+		d.Path = path
+	}
+	return d
+}
+
 // EmitDefault renders one diagnostic from the default catalog.
 func EmitDefault(code Code, field string, data map[string]any) api.ComposeValidationError {
 	c, err := Default()

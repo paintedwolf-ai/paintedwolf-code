@@ -1,0 +1,6 @@
+# StandingWatchTargetKind — the chat a standing watch run is delivered to.
+name: StandingWatchTargetKind
+go_const_prefix: StandingWatchTargetKind
+values:
+  - id: new_chat
+  - id: existing_chat

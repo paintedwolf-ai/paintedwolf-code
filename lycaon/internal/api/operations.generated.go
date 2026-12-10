@@ -13,7 +13,24 @@ type generatedOperation struct {
 	Params []string
 	// RecordsPersonAction records each completed call as a person action.
 	RecordsPersonAction bool
+	// RateLimit is the declared admission class; empty takes the method default.
+	RateLimit operationRateLimit
+	// BoundedControlRead may spend the provisional control slot.
+	BoundedControlRead bool
 }
+
+// operationRateLimit is an OpenAPI x-rate-limit class.
+type operationRateLimit string
+
+// Declared x-rate-limit classes.
+const (
+	rateLimitSessions operationRateLimit = "sessions"
+	rateLimitPrompts  operationRateLimit = "prompts"
+	rateLimitSource   operationRateLimit = "source"
+	rateLimitEditor   operationRateLimit = "editor"
+	rateLimitPresence operationRateLimit = "presence"
+	rateLimitExempt   operationRateLimit = "exempt"
+)
 
 var (
 	operationAbortSession                       = generatedOperation{ID: "abortSession", Method: "POST", Path: "/v1/sessions/{id}/abort", Params: []string{"id"}, RecordsPersonAction: true}
@@ -23,7 +40,7 @@ var (
 	operationApplyExtensionPackProfile          = generatedOperation{ID: "applyExtensionPackProfile", Method: "POST", Path: "/v1/extensions/packs/{pack_id}/profiles/{profile_name}/apply", Params: []string{"pack_id", "profile_name"}, RecordsPersonAction: true}
 	operationApplyExtensionPackUpdate           = generatedOperation{ID: "applyExtensionPackUpdate", Method: "POST", Path: "/v1/extensions/packs/{pack_id}/update", Params: []string{"pack_id"}, RecordsPersonAction: true}
 	operationApplySearchReplacement             = generatedOperation{ID: "applySearchReplacement", Method: "POST", Path: "/v1/search/replace/apply", RecordsPersonAction: true}
-	operationApplySourceViewIntent              = generatedOperation{ID: "applySourceViewIntent", Method: "POST", Path: "/v1/projects/{id}/source/views/{view_id}/apply", Params: []string{"id", "view_id"}}
+	operationApplySourceViewIntent              = generatedOperation{ID: "applySourceViewIntent", Method: "POST", Path: "/v1/projects/{id}/source/views/{view_id}/apply", Params: []string{"id", "view_id"}, RateLimit: rateLimitSource}
 	operationApproveBlueprint                   = generatedOperation{ID: "approveBlueprint", Method: "POST", Path: "/v1/projects/{id}/blueprints/{blueprint_id}/approve", Params: []string{"id", "blueprint_id"}, RecordsPersonAction: true}
 	operationAssessProjectRemoval               = generatedOperation{ID: "assessProjectRemoval", Method: "GET", Path: "/v1/projects/{id}/removal-assessment", Params: []string{"id"}}
 	operationAttachProjectRoot                  = generatedOperation{ID: "attachProjectRoot", Method: "POST", Path: "/v1/projects/{id}/roots", Params: []string{"id"}, RecordsPersonAction: true}
@@ -47,7 +64,7 @@ var (
 	operationCompactSession                     = generatedOperation{ID: "compactSession", Method: "POST", Path: "/v1/sessions/{id}/compact", Params: []string{"id"}, RecordsPersonAction: true}
 	operationCompleteMcpOAuth                   = generatedOperation{ID: "completeMcpOAuth", Method: "POST", Path: "/v1/mcp/providers/{provider_id}/oauth/complete", Params: []string{"provider_id"}, RecordsPersonAction: true}
 	operationCompleteProjectManagedSecretReveal = generatedOperation{ID: "completeProjectManagedSecretReveal", Method: "POST", Path: "/v1/projects/{id}/secrets/{secret_id}/reveal-challenges/{challenge_id}/complete", Params: []string{"id", "secret_id", "challenge_id"}, RecordsPersonAction: true}
-	operationCompleteProjectSourcePresentation  = generatedOperation{ID: "completeProjectSourcePresentation", Method: "POST", Path: "/v1/projects/{id}/source/seen", Params: []string{"id"}}
+	operationCompleteProjectSourcePresentation  = generatedOperation{ID: "completeProjectSourcePresentation", Method: "POST", Path: "/v1/projects/{id}/source/seen", Params: []string{"id"}, RateLimit: rateLimitSource}
 	operationComposeWorkflow                    = generatedOperation{ID: "composeWorkflow", Method: "POST", Path: "/v1/sessions/{id}/workflows/compose", Params: []string{"id"}, RecordsPersonAction: true}
 	operationComposeWorkflowFromTemplate        = generatedOperation{ID: "composeWorkflowFromTemplate", Method: "POST", Path: "/v1/sessions/{id}/workflows/compose-from-template", Params: []string{"id"}, RecordsPersonAction: true}
 	operationCopyProjectSource                  = generatedOperation{ID: "copyProjectSource", Method: "POST", Path: "/v1/projects/{id}/source/copy", Params: []string{"id"}, RecordsPersonAction: true}
@@ -67,10 +84,10 @@ var (
 	operationCreateProjectSourcePin             = generatedOperation{ID: "createProjectSourcePin", Method: "POST", Path: "/v1/projects/{id}/source/pins", Params: []string{"id"}, RecordsPersonAction: true}
 	operationCreateProvider                     = generatedOperation{ID: "createProvider", Method: "POST", Path: "/v1/providers", RecordsPersonAction: true}
 	operationCreateScanner                      = generatedOperation{ID: "createScanner", Method: "POST", Path: "/v1/scanners", RecordsPersonAction: true}
-	operationCreateSession                      = generatedOperation{ID: "createSession", Method: "POST", Path: "/v1/sessions", RecordsPersonAction: true}
+	operationCreateSession                      = generatedOperation{ID: "createSession", Method: "POST", Path: "/v1/sessions", RecordsPersonAction: true, RateLimit: rateLimitSessions}
 	operationCreateSessionArtifact              = generatedOperation{ID: "createSessionArtifact", Method: "POST", Path: "/v1/sessions/{id}/artifacts", Params: []string{"id"}, RecordsPersonAction: true}
-	operationCreateSourcePresentation           = generatedOperation{ID: "createSourcePresentation", Method: "POST", Path: "/v1/projects/{id}/source/views/{view_id}/presentations", Params: []string{"id", "view_id"}}
-	operationCreateSourceView                   = generatedOperation{ID: "createSourceView", Method: "POST", Path: "/v1/projects/{id}/source/views", Params: []string{"id"}}
+	operationCreateSourcePresentation           = generatedOperation{ID: "createSourcePresentation", Method: "POST", Path: "/v1/projects/{id}/source/views/{view_id}/presentations", Params: []string{"id", "view_id"}, RateLimit: rateLimitSource}
+	operationCreateSourceView                   = generatedOperation{ID: "createSourceView", Method: "POST", Path: "/v1/projects/{id}/source/views", Params: []string{"id"}, RateLimit: rateLimitSource}
 	operationCreateStandingWatch                = generatedOperation{ID: "createStandingWatch", Method: "POST", Path: "/v1/projects/{id}/watches", Params: []string{"id"}, RecordsPersonAction: true}
 	operationDeleteBlueprint                    = generatedOperation{ID: "deleteBlueprint", Method: "DELETE", Path: "/v1/projects/{id}/blueprints/{blueprint_id}", Params: []string{"id", "blueprint_id"}, RecordsPersonAction: true}
 	operationDeleteDetectionPack                = generatedOperation{ID: "deleteDetectionPack", Method: "DELETE", Path: "/v1/detection-packs/{pack_id}", Params: []string{"pack_id"}, RecordsPersonAction: true}
@@ -93,7 +110,7 @@ var (
 	operationDeleteWebResearchCredential        = generatedOperation{ID: "deleteWebResearchCredential", Method: "DELETE", Path: "/v1/web-research/providers/{provider_id}/credential", Params: []string{"provider_id"}, RecordsPersonAction: true}
 	operationDetachProjectRoot                  = generatedOperation{ID: "detachProjectRoot", Method: "DELETE", Path: "/v1/projects/{id}/roots/{root_id}", Params: []string{"id", "root_id"}, RecordsPersonAction: true}
 	operationDetectFolder                       = generatedOperation{ID: "detectFolder", Method: "GET", Path: "/v1/projects/detect"}
-	operationDigestSourceComparisons            = generatedOperation{ID: "digestSourceComparisons", Method: "POST", Path: "/v1/projects/{id}/source/comparison-digests", Params: []string{"id"}}
+	operationDigestSourceComparisons            = generatedOperation{ID: "digestSourceComparisons", Method: "POST", Path: "/v1/projects/{id}/source/comparison-digests", Params: []string{"id"}, RateLimit: rateLimitSource}
 	operationDiscardEditorDocument              = generatedOperation{ID: "discardEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/discard", Params: []string{"id", "document_id"}, RecordsPersonAction: true}
 	operationDiscardGit                         = generatedOperation{ID: "discardGit", Method: "POST", Path: "/v1/projects/{id}/git/repos/{repo_id}/discard", Params: []string{"id", "repo_id"}, RecordsPersonAction: true}
 	operationDismissVerifySettings              = generatedOperation{ID: "dismissVerifySettings", Method: "POST", Path: "/v1/settings/verify/dismiss", RecordsPersonAction: true}
@@ -108,14 +125,14 @@ var (
 	operationFireWorkflowTransition             = generatedOperation{ID: "fireWorkflowTransition", Method: "POST", Path: "/v1/workflow-runs/{id}/transitions/{transition_id}", Params: []string{"id", "transition_id"}, RecordsPersonAction: true}
 	operationGetActiveWorkflowRun               = generatedOperation{ID: "getActiveWorkflowRun", Method: "GET", Path: "/v1/sessions/{id}/workflow-runs/active", Params: []string{"id"}}
 	operationGetAgentPresence                   = generatedOperation{ID: "getAgentPresence", Method: "GET", Path: "/v1/projects/{id}/agent-presence", Params: []string{"id"}}
-	operationGetApprovalsSettings               = generatedOperation{ID: "getApprovalsSettings", Method: "GET", Path: "/v1/settings/approvals"}
+	operationGetApprovalsSettings               = generatedOperation{ID: "getApprovalsSettings", Method: "GET", Path: "/v1/settings/approvals", BoundedControlRead: true}
 	operationGetAttention                       = generatedOperation{ID: "getAttention", Method: "GET", Path: "/v1/attention"}
 	operationGetBackupCapabilities              = generatedOperation{ID: "getBackupCapabilities", Method: "GET", Path: "/v1/backup/capabilities"}
 	operationGetBlueprint                       = generatedOperation{ID: "getBlueprint", Method: "GET", Path: "/v1/projects/{id}/blueprints/{blueprint_id}", Params: []string{"id", "blueprint_id"}}
 	operationGetBoard                           = generatedOperation{ID: "getBoard", Method: "GET", Path: "/v1/projects/{id}/board", Params: []string{"id"}}
 	operationGetBriefingRecord                  = generatedOperation{ID: "getBriefingRecord", Method: "GET", Path: "/v1/projects/{id}/briefings/records/{record_id}", Params: []string{"id", "record_id"}}
 	operationGetChatContent                     = generatedOperation{ID: "getChatContent", Method: "GET", Path: "/v1/sessions/{id}/messages/{message_id}/content", Params: []string{"id", "message_id"}}
-	operationGetChatVault                       = generatedOperation{ID: "getChatVault", Method: "GET", Path: "/v1/sessions/{id}/vault", Params: []string{"id"}}
+	operationGetChatVault                       = generatedOperation{ID: "getChatVault", Method: "GET", Path: "/v1/sessions/{id}/vault", Params: []string{"id"}, BoundedControlRead: true}
 	operationGetCodeScan                        = generatedOperation{ID: "getCodeScan", Method: "GET", Path: "/v1/projects/{id}/scans/{scan_id}", Params: []string{"id", "scan_id"}}
 	operationGetCommandProgramReceipt           = generatedOperation{ID: "getCommandProgramReceipt", Method: "GET", Path: "/v1/sessions/{id}/program-receipts/{program_id}", Params: []string{"id", "program_id"}}
 	operationGetCommandReceiptDocument          = generatedOperation{ID: "getCommandReceiptDocument", Method: "GET", Path: "/v1/sessions/{id}/program-receipt-document", Params: []string{"id"}}
@@ -136,7 +153,7 @@ var (
 	operationGetHistoryStorage                  = generatedOperation{ID: "getHistoryStorage", Method: "GET", Path: "/v1/history-storage"}
 	operationGetHomeStart                       = generatedOperation{ID: "getHomeStart", Method: "GET", Path: "/v1/home-starts/{launch_id}", Params: []string{"launch_id"}}
 	operationGetHomeStartCapabilities           = generatedOperation{ID: "getHomeStartCapabilities", Method: "GET", Path: "/v1/home-starts/capabilities"}
-	operationGetHost                            = generatedOperation{ID: "getHost", Method: "GET", Path: "/v1/host"}
+	operationGetHost                            = generatedOperation{ID: "getHost", Method: "GET", Path: "/v1/host", BoundedControlRead: true}
 	operationGetHostResources                   = generatedOperation{ID: "getHostResources", Method: "GET", Path: "/v1/host-resources"}
 	operationGetLimitsSettings                  = generatedOperation{ID: "getLimitsSettings", Method: "GET", Path: "/v1/settings/limits"}
 	operationGetLocalData                       = generatedOperation{ID: "getLocalData", Method: "GET", Path: "/v1/local-data"}
@@ -198,7 +215,7 @@ var (
 	operationKeepWatch                          = generatedOperation{ID: "keepWatch", Method: "POST", Path: "/v1/sessions/{id}/watches/{watch_handle}/keep", Params: []string{"id", "watch_handle"}, RecordsPersonAction: true}
 	operationLandGitWorktree                    = generatedOperation{ID: "landGitWorktree", Method: "POST", Path: "/v1/sessions/{id}/git-worktree/land", Params: []string{"id"}, RecordsPersonAction: true}
 	operationLaunchBlueprint                    = generatedOperation{ID: "launchBlueprint", Method: "POST", Path: "/v1/projects/{id}/blueprints/{blueprint_id}/launch", Params: []string{"id", "blueprint_id"}, RecordsPersonAction: true}
-	operationLeaveEditorDocument                = generatedOperation{ID: "leaveEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/leave", Params: []string{"id", "document_id"}}
+	operationLeaveEditorDocument                = generatedOperation{ID: "leaveEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/leave", Params: []string{"id", "document_id"}, RateLimit: rateLimitExempt}
 	operationListApprovalAsks                   = generatedOperation{ID: "listApprovalAsks", Method: "GET", Path: "/v1/approval-asks"}
 	operationListApprovalGrants                 = generatedOperation{ID: "listApprovalGrants", Method: "GET", Path: "/v1/approval-grants"}
 	operationListBlueprints                     = generatedOperation{ID: "listBlueprints", Method: "GET", Path: "/v1/projects/{id}/blueprints", Params: []string{"id"}}
@@ -253,9 +270,9 @@ var (
 	operationMakeProjectSourceEditable          = generatedOperation{ID: "makeProjectSourceEditable", Method: "POST", Path: "/v1/projects/{id}/source/editable", Params: []string{"id"}, RecordsPersonAction: true}
 	operationMarkEditorSecret                   = generatedOperation{ID: "markEditorSecret", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/secret-spans/mark", Params: []string{"id", "document_id"}, RecordsPersonAction: true}
 	operationMarkSessionSeen                    = generatedOperation{ID: "markSessionSeen", Method: "POST", Path: "/v1/sessions/{id}/seen", Params: []string{"id"}}
-	operationObserveEditorDocument              = generatedOperation{ID: "observeEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/observe", Params: []string{"id", "document_id"}}
+	operationObserveEditorDocument              = generatedOperation{ID: "observeEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/observe", Params: []string{"id", "document_id"}, RateLimit: rateLimitEditor}
 	operationOpenChatLocationFile               = generatedOperation{ID: "openChatLocationFile", Method: "POST", Path: "/v1/projects/{id}/source/outside-locations/{location_id}/files", Params: []string{"id", "location_id"}, RecordsPersonAction: true}
-	operationOpenEditorDocument                 = generatedOperation{ID: "openEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents", Params: []string{"id"}}
+	operationOpenEditorDocument                 = generatedOperation{ID: "openEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents", Params: []string{"id"}, RateLimit: rateLimitEditor}
 	operationOpenOutsideFile                    = generatedOperation{ID: "openOutsideFile", Method: "POST", Path: "/v1/projects/{id}/source/outside-files", Params: []string{"id"}, RecordsPersonAction: true}
 	operationOpenProjectTrustReview             = generatedOperation{ID: "openProjectTrustReview", Method: "POST", Path: "/v1/projects/{id}/trust/review", Params: []string{"id"}}
 	operationPauseStandingWatch                 = generatedOperation{ID: "pauseStandingWatch", Method: "POST", Path: "/v1/projects/{id}/watches/{watch_id}/pause", Params: []string{"id", "watch_id"}, RecordsPersonAction: true}
@@ -268,12 +285,12 @@ var (
 	operationPreviewSessionRewind               = generatedOperation{ID: "previewSessionRewind", Method: "POST", Path: "/v1/sessions/{id}/rewind/preview", Params: []string{"id"}}
 	operationPromoteProject                     = generatedOperation{ID: "promoteProject", Method: "POST", Path: "/v1/projects/{id}/promotion", Params: []string{"id"}, RecordsPersonAction: true}
 	operationPruneHistory                       = generatedOperation{ID: "pruneHistory", Method: "POST", Path: "/v1/history-storage/prune", RecordsPersonAction: true}
-	operationPublishEditorDocumentPresence      = generatedOperation{ID: "publishEditorDocumentPresence", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/presence", Params: []string{"id", "document_id"}}
+	operationPublishEditorDocumentPresence      = generatedOperation{ID: "publishEditorDocumentPresence", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/presence", Params: []string{"id", "document_id"}, RateLimit: rateLimitPresence}
 	operationPullGit                            = generatedOperation{ID: "pullGit", Method: "POST", Path: "/v1/projects/{id}/git/repos/{repo_id}/pull", Params: []string{"id", "repo_id"}, RecordsPersonAction: true}
 	operationPushGit                            = generatedOperation{ID: "pushGit", Method: "POST", Path: "/v1/projects/{id}/git/repos/{repo_id}/push", Params: []string{"id", "repo_id"}, RecordsPersonAction: true}
 	operationQueryCodeScan                      = generatedOperation{ID: "queryCodeScan", Method: "POST", Path: "/v1/projects/{id}/scans/{scan_id}/query", Params: []string{"id", "scan_id"}}
 	operationQueryProjectFindings               = generatedOperation{ID: "queryProjectFindings", Method: "POST", Path: "/v1/projects/{id}/findings/query", Params: []string{"id"}}
-	operationReadEditorDocumentStatuses         = generatedOperation{ID: "readEditorDocumentStatuses", Method: "POST", Path: "/v1/projects/{id}/editor-documents/status", Params: []string{"id"}}
+	operationReadEditorDocumentStatuses         = generatedOperation{ID: "readEditorDocumentStatuses", Method: "POST", Path: "/v1/projects/{id}/editor-documents/status", Params: []string{"id"}, RateLimit: rateLimitEditor}
 	operationRecordDenPerfEvents                = generatedOperation{ID: "recordDenPerfEvents", Method: "POST", Path: "/v1/debug/den-perf"}
 	operationRedoProjectSourceHistory           = generatedOperation{ID: "redoProjectSourceHistory", Method: "POST", Path: "/v1/projects/{id}/source/history/redo", Params: []string{"id"}, RecordsPersonAction: true}
 	operationRefreshHostResources               = generatedOperation{ID: "refreshHostResources", Method: "POST", Path: "/v1/host-resources/refresh"}
@@ -281,21 +298,21 @@ var (
 	operationRefreshPricingSource               = generatedOperation{ID: "refreshPricingSource", Method: "POST", Path: "/v1/settings/pricing/sources/{source_id}/refresh", Params: []string{"source_id"}}
 	operationRefreshProviderModels              = generatedOperation{ID: "refreshProviderModels", Method: "POST", Path: "/v1/providers/{provider_id}/refresh", Params: []string{"provider_id"}}
 	operationReissueHomeStartFirstPrompt        = generatedOperation{ID: "reissueHomeStartFirstPrompt", Method: "POST", Path: "/v1/home-starts/{launch_id}/reissue-first-prompt", Params: []string{"launch_id"}, RecordsPersonAction: true}
-	operationReleaseSourcePresentation          = generatedOperation{ID: "releaseSourcePresentation", Method: "DELETE", Path: "/v1/projects/{id}/source/views/{view_id}/presentations/{presentation_id}", Params: []string{"id", "view_id", "presentation_id"}}
-	operationReleaseSourceView                  = generatedOperation{ID: "releaseSourceView", Method: "DELETE", Path: "/v1/projects/{id}/source/views/{view_id}", Params: []string{"id", "view_id"}}
-	operationReleaseSourceViewportInterest      = generatedOperation{ID: "releaseSourceViewportInterest", Method: "DELETE", Path: "/v1/projects/{id}/source/views/{view_id}/interests/{interest_id}", Params: []string{"id", "view_id", "interest_id"}}
+	operationReleaseSourcePresentation          = generatedOperation{ID: "releaseSourcePresentation", Method: "DELETE", Path: "/v1/projects/{id}/source/views/{view_id}/presentations/{presentation_id}", Params: []string{"id", "view_id", "presentation_id"}, RateLimit: rateLimitExempt}
+	operationReleaseSourceView                  = generatedOperation{ID: "releaseSourceView", Method: "DELETE", Path: "/v1/projects/{id}/source/views/{view_id}", Params: []string{"id", "view_id"}, RateLimit: rateLimitExempt}
+	operationReleaseSourceViewportInterest      = generatedOperation{ID: "releaseSourceViewportInterest", Method: "DELETE", Path: "/v1/projects/{id}/source/views/{view_id}/interests/{interest_id}", Params: []string{"id", "view_id", "interest_id"}, RateLimit: rateLimitExempt}
 	operationReloadEditorDocument               = generatedOperation{ID: "reloadEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/reload", Params: []string{"id", "document_id"}, RecordsPersonAction: true}
 	operationReloadExtensionPack                = generatedOperation{ID: "reloadExtensionPack", Method: "POST", Path: "/v1/extensions/packs/{pack_id}/reload", Params: []string{"pack_id"}, RecordsPersonAction: true}
 	operationRenameProjectSource                = generatedOperation{ID: "renameProjectSource", Method: "POST", Path: "/v1/projects/{id}/source/rename", Params: []string{"id"}, RecordsPersonAction: true}
 	operationRepairLocalGeneration              = generatedOperation{ID: "repairLocalGeneration", Method: "POST", Path: "/v1/providers/{provider_id}/repair", Params: []string{"provider_id"}, RecordsPersonAction: true}
-	operationReplaceEditorDocument              = generatedOperation{ID: "replaceEditorDocument", Method: "PUT", Path: "/v1/projects/{id}/editor-documents/{document_id}", Params: []string{"id", "document_id"}}
-	operationReplaceEditorDocumentRetention     = generatedOperation{ID: "replaceEditorDocumentRetention", Method: "PUT", Path: "/v1/projects/{id}/editor-documents/retention", Params: []string{"id"}}
+	operationReplaceEditorDocument              = generatedOperation{ID: "replaceEditorDocument", Method: "PUT", Path: "/v1/projects/{id}/editor-documents/{document_id}", Params: []string{"id", "document_id"}, RateLimit: rateLimitEditor}
+	operationReplaceEditorDocumentRetention     = generatedOperation{ID: "replaceEditorDocumentRetention", Method: "PUT", Path: "/v1/projects/{id}/editor-documents/retention", Params: []string{"id"}, RateLimit: rateLimitEditor}
 	operationReplaceProjectManagedSecretValue   = generatedOperation{ID: "replaceProjectManagedSecretValue", Method: "PUT", Path: "/v1/projects/{id}/secrets/{secret_id}/value", Params: []string{"id", "secret_id"}, RecordsPersonAction: true}
 	operationReplaceProjectSource               = generatedOperation{ID: "replaceProjectSource", Method: "PUT", Path: "/v1/projects/{id}/source", Params: []string{"id"}, RecordsPersonAction: true}
-	operationReplaceProjectView                 = generatedOperation{ID: "replaceProjectView", Method: "PUT", Path: "/v1/projects/{id}/view", Params: []string{"id"}}
+	operationReplaceProjectView                 = generatedOperation{ID: "replaceProjectView", Method: "PUT", Path: "/v1/projects/{id}/view", Params: []string{"id"}, RateLimit: rateLimitPresence}
 	operationReplaceProviderCredential          = generatedOperation{ID: "replaceProviderCredential", Method: "PUT", Path: "/v1/providers/{provider_id}/credential", Params: []string{"provider_id"}, RecordsPersonAction: true}
 	operationReplaceScannerSlot                 = generatedOperation{ID: "replaceScannerSlot", Method: "PUT", Path: "/v1/scanners/slots/{category}", Params: []string{"category"}, RecordsPersonAction: true}
-	operationReplaceSourceViewportInterest      = generatedOperation{ID: "replaceSourceViewportInterest", Method: "PUT", Path: "/v1/projects/{id}/source/views/{view_id}/interests/{interest_id}", Params: []string{"id", "view_id", "interest_id"}}
+	operationReplaceSourceViewportInterest      = generatedOperation{ID: "replaceSourceViewportInterest", Method: "PUT", Path: "/v1/projects/{id}/source/views/{view_id}/interests/{interest_id}", Params: []string{"id", "view_id", "interest_id"}, RateLimit: rateLimitSource}
 	operationReplaceWebResearchCredential       = generatedOperation{ID: "replaceWebResearchCredential", Method: "PUT", Path: "/v1/web-research/providers/{provider_id}/credential", Params: []string{"provider_id"}, RecordsPersonAction: true}
 	operationRequestBriefing                    = generatedOperation{ID: "requestBriefing", Method: "POST", Path: "/v1/projects/{id}/briefings", Params: []string{"id"}}
 	operationRequestFileBriefing                = generatedOperation{ID: "requestFileBriefing", Method: "POST", Path: "/v1/projects/{id}/source/file-briefings", Params: []string{"id"}}
@@ -333,7 +350,7 @@ var (
 	operationSearchProjectSource                = generatedOperation{ID: "searchProjectSource", Method: "GET", Path: "/v1/projects/{id}/source/search", Params: []string{"id"}}
 	operationSearchSourceView                   = generatedOperation{ID: "searchSourceView", Method: "GET", Path: "/v1/projects/{id}/source/views/{view_id}/presentations/{presentation_id}/search", Params: []string{"id", "view_id", "presentation_id"}}
 	operationSelectLocalModel                   = generatedOperation{ID: "selectLocalModel", Method: "POST", Path: "/v1/providers/{provider_id}/local-model/select", Params: []string{"provider_id"}, RecordsPersonAction: true}
-	operationSendPrompt                         = generatedOperation{ID: "sendPrompt", Method: "POST", Path: "/v1/sessions/{id}/prompts", Params: []string{"id"}, RecordsPersonAction: true}
+	operationSendPrompt                         = generatedOperation{ID: "sendPrompt", Method: "POST", Path: "/v1/sessions/{id}/prompts", Params: []string{"id"}, RecordsPersonAction: true, RateLimit: rateLimitPrompts}
 	operationStartFullScan                      = generatedOperation{ID: "startFullScan", Method: "POST", Path: "/v1/projects/{id}/scans", Params: []string{"id"}, RecordsPersonAction: true}
 	operationStartMcpOAuth                      = generatedOperation{ID: "startMcpOAuth", Method: "POST", Path: "/v1/mcp/providers/{provider_id}/oauth/start", Params: []string{"provider_id"}}
 	operationStartWorkflowRun                   = generatedOperation{ID: "startWorkflowRun", Method: "POST", Path: "/v1/sessions/{id}/workflow-runs", Params: []string{"id"}, RecordsPersonAction: true}
@@ -342,9 +359,9 @@ var (
 	operationStopHomeStart                      = generatedOperation{ID: "stopHomeStart", Method: "POST", Path: "/v1/home-starts/{launch_id}/stop", Params: []string{"launch_id"}, RecordsPersonAction: true}
 	operationStopProjectBackgroundProcess       = generatedOperation{ID: "stopProjectBackgroundProcess", Method: "POST", Path: "/v1/projects/{id}/background/{process_id}/stop", Params: []string{"id", "process_id"}, RecordsPersonAction: true}
 	operationStreamSession                      = generatedOperation{ID: "streamSession", Method: "GET", Path: "/v1/sessions/{id}/stream", Params: []string{"id"}}
-	operationSubmitEditorDocumentUpdate         = generatedOperation{ID: "submitEditorDocumentUpdate", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/updates", Params: []string{"id", "document_id"}}
+	operationSubmitEditorDocumentUpdate         = generatedOperation{ID: "submitEditorDocumentUpdate", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/updates", Params: []string{"id", "document_id"}, RateLimit: rateLimitEditor}
 	operationSubscribeEvents                    = generatedOperation{ID: "subscribeEvents", Method: "GET", Path: "/v1/events"}
-	operationSyncEditorDocument                 = generatedOperation{ID: "syncEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/sync", Params: []string{"id", "document_id"}}
+	operationSyncEditorDocument                 = generatedOperation{ID: "syncEditorDocument", Method: "POST", Path: "/v1/projects/{id}/editor-documents/{document_id}/sync", Params: []string{"id", "document_id"}, RateLimit: rateLimitEditor}
 	operationTestProvider                       = generatedOperation{ID: "testProvider", Method: "POST", Path: "/v1/providers/{provider_id}/test", Params: []string{"provider_id"}}
 	operationTestWebResearchProvider            = generatedOperation{ID: "testWebResearchProvider", Method: "POST", Path: "/v1/web-research/providers/{provider_id}/test", Params: []string{"provider_id"}}
 	operationUndoProjectSourceHistory           = generatedOperation{ID: "undoProjectSourceHistory", Method: "POST", Path: "/v1/projects/{id}/source/history/undo", Params: []string{"id"}, RecordsPersonAction: true}
@@ -384,7 +401,7 @@ var (
 	operationUpdateWebResearchSettings          = generatedOperation{ID: "updateWebResearchSettings", Method: "PATCH", Path: "/v1/settings/web-research", RecordsPersonAction: true}
 	operationUploadAttachment                   = generatedOperation{ID: "uploadAttachment", Method: "POST", Path: "/v1/projects/{id}/attachments", Params: []string{"id"}, RecordsPersonAction: true}
 	operationWatchPreview                       = generatedOperation{ID: "watchPreview", Method: "POST", Path: "/v1/sessions/{id}/previews/watch", Params: []string{"id"}}
-	operationWithdrawProjectSourcePresentation  = generatedOperation{ID: "withdrawProjectSourcePresentation", Method: "DELETE", Path: "/v1/projects/{id}/source/seen/{file_id}", Params: []string{"id", "file_id"}}
+	operationWithdrawProjectSourcePresentation  = generatedOperation{ID: "withdrawProjectSourcePresentation", Method: "DELETE", Path: "/v1/projects/{id}/source/seen/{file_id}", Params: []string{"id", "file_id"}, RateLimit: rateLimitExempt}
 )
 
 var allGeneratedOperations = []generatedOperation{

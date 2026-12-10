@@ -105,7 +105,7 @@ func TestFailureCodeComesFromTheInvocationWhenTheResultHasNone(t *testing.T) {
 }
 
 func TestVerdictPassesOnlyWhenTerminal(t *testing.T) {
-	for terminal, want := range map[bool]string{true: "pass", false: "fail"} {
+	for terminal, want := range map[bool]api.ActionResultOutcome{true: api.ActionResultOutcomePass, false: api.ActionResultOutcomeFail} {
 		d := ForResult(api.ToolResult{Tool: "submit_verdict", Verdict: &api.VerdictOutcome{Verdict: "approve", Terminal: terminal}}, nil)
 		if got, _ := fact(d.Facts, api.ActionFactResult); got.Outcome != want {
 			t.Fatalf("terminal=%v result %+v", terminal, got)

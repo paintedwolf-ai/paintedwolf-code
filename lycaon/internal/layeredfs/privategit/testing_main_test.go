@@ -147,7 +147,7 @@ func newMountedViewWithManager(t *testing.T, mgr *Manager, viewID, trunkDir stri
 	testutil.FailErr(t, "layeredfs.New", err)
 	testutil.FailErr(t, "MountedClaimWithBinding", mgr.MountedClaimWithBinding(MountedViewBinding{
 		ViewID: viewID, WorkerID: "worker-" + viewID, RootID: "primary",
-		TrunkDir: trunkDir, MountPath: wtDoubleDir, AdapterID: "fuselinux",
+		TrunkDir: trunkDir, MountPath: wtDoubleDir, Mounted: true,
 		Core: core, MountID: "unit-mount-" + viewID, Active: true,
 	}, authorized...))
 	t.Cleanup(func() {

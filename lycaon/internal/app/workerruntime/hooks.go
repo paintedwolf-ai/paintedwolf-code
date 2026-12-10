@@ -48,14 +48,6 @@ func (r *Runtime) OnWorkflowPhaseEnter(ctx context.Context, rc *workflowphases.R
 		if digest, ok := vars["evidence_digest"].(string); ok && strings.TrimSpace(digest) != "" {
 			env.EvidenceDigest = strings.TrimSpace(digest)
 		}
-		if out, ok := vars["topology_outputs"].(map[string]any); ok {
-			for _, key := range []string{"fan_out", "pack"} {
-				if text, _ := out[key].(string); strings.TrimSpace(text) != "" {
-					env.TopologyOutput = strings.TrimSpace(text)
-					break
-				}
-			}
-		}
 		if crit, ok := runstate.DotPathString(vars, "options.criterion"); ok {
 			env.DesignForkCriterion = crit
 		}
@@ -78,6 +70,7 @@ func (r *Runtime) OnWorkflowPhaseEnter(ctx context.Context, rc *workflowphases.R
 			env.Vars["review_verdict"] = verdicts
 		}
 		if manifest, err := r.deps.Workflows.Manager.Resolver.ForRunID(ctx, rc.RunID); err == nil {
+			env.TopologyOutput = enteredTopologyOutput(manifest, rc.Phase, vars)
 			if phase, ok := manifest.PhaseByID(rc.Phase); ok {
 				if plan, found := runstate.FanoutPlanForPhase(vars, phase); found {
 					env.FanoutPlanText = runstate.FormatFanoutPlan(plan)
@@ -351,4 +344,19 @@ func recordInactiveRun(ctx context.Context, sessionID string, err error) {
 		reason = wire.WakeReasonLookupFailed
 	}
 	actionoutcome.Register(ctx, sessionID).Resolve(actionoutcome.WakeResult(reason))
+}
+
+// enteredTopologyOutput is the output of the topology stage bound by the phase
+// that leads into entered, as the manifest declares it.
+func enteredTopologyOutput(manifest workflowdef.Manifest, entered string, vars map[string]any) string {
+	outputs, _ := vars["topology_outputs"].(map[string]any)
+	for _, def := range manifest.PhaseDefs {
+		if def.Next != entered || def.BindTopologyStage == "" {
+			continue
+		}
+		if text, _ := outputs[def.BindTopologyStage].(string); strings.TrimSpace(text) != "" {
+			return strings.TrimSpace(text)
+		}
+	}
+	return ""
 }

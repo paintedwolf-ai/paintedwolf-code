@@ -282,15 +282,16 @@ func (in ReportInput) Completeness() string {
 		if g.Count == 0 {
 			continue
 		}
-		switch g.Kind {
-		case GapClaimsOpen:
+		switch gapEffectOf(g.Kind) {
+		case gapNeedsAssessment:
 			if !in.openClaimsAssessed() {
 				return CompletenessIncomplete
 			}
-		case GapInventoryUnaccounted, GapLegsUnfinished, GapScansFailed, GapCoverageUnreviewed:
+		case gapLeavesIncomplete:
 			return CompletenessIncomplete
-		case GapLegsPartial, GapWorkersPartial, GapScansMoved:
+		case gapLeavesMostly:
 			level = CompletenessMostly
+		case gapDisclosedOnly:
 		}
 	}
 	if in.CoverageFacts != nil {
@@ -559,7 +560,7 @@ func (in ReportInput) openClaimsAssessed() bool {
 	}
 	assessed := map[string]bool{}
 	for _, fact := range in.CoverageFacts.Gaps {
-		if fact.Kind == "review_question" {
+		if reviewcoverage.IsQuestion(fact) {
 			for _, assessment := range in.CoverageReview.Assessments {
 				if assessment.ID == fact.ID && assessment.Disposition != reviewcoverage.Covered {
 					assessed[fact.Subject] = true

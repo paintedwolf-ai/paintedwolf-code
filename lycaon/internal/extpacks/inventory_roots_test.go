@@ -8,7 +8,11 @@ import (
 )
 
 func UnitKindRoots() []string {
-	return append([]string(nil), inventoryKindRoots...)
+	roots := make([]string, 0, len(kindRoots))
+	for _, spec := range kindRoots {
+		roots = append(roots, spec.Root)
+	}
+	return roots
 }
 
 func TestFixedPathHostYAMLIsNotAUnit(t *testing.T) {

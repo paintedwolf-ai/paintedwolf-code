@@ -6,6 +6,7 @@ package actioncard
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/toolpresentation"
@@ -125,9 +126,21 @@ const (
 // descriptorStatus follows a program's own state when the result carries one.
 func descriptorStatus(result api.ToolResult) string {
 	if program := result.CommandProgram; program != nil {
-		return activityStatus(program.State)
+		return programStatus(program.State)
 	}
 	return resultStatus(result)
+}
+
+// programStatus reads the program state's declared groups. A state outside
+// the vocabulary is shown as an error, never as done.
+func programStatus(state api.CommandProgramState) string {
+	switch {
+	case state.IsActive():
+		return statusRunning
+	case state.IsUnsuccessful(), !slices.Contains(api.AllCommandProgramStateValues(), state):
+		return statusError
+	}
+	return statusDone
 }
 
 func resultStatus(result api.ToolResult) string {

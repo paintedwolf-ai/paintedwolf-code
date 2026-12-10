@@ -137,6 +137,7 @@ func (b *Runtime) BindCurator() {
 			Fallback: compaction.TruncateSummarizer{},
 			Cost:     b.Costs,
 			Purpose:  "curate",
+			Class:    llm.UtilityClassQuality,
 		})
 		b.Curator = curator
 	}

@@ -100,7 +100,7 @@ func (t *SourceHistoryTool) addTreeChanges(
 func (t *SourceHistoryTool) treeContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	budget := t.treeBudget
 	if budget == 0 {
-		budget = tools.WindowSettleBudget
+		budget = sourceledger.WindowSettleBudget
 	}
 	return context.WithTimeout(ctx, budget)
 }
@@ -304,7 +304,7 @@ func sideHolds(side sourceledger.ComparisonSide, text string) bool {
 }
 
 func sideReadable(side sourceledger.ComparisonSide) bool {
-	return side.Availability == sourceledger.ContentAvailable || side.Availability == sourceledger.ContentAbsent
+	return side.Availability == api.SourceContentAvailabilityAvailable || side.Availability == api.SourceContentAvailabilityAbsent
 }
 
 func treeSideName(side, versionID string) string {
