@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import Mock, patch
 import yaml
 import focused_outcomes
+from capture_storage import config_directory, ledger_path
 from preparation import validate_service_controls, validate_worker_controls
 import smoke
 from smoke_grading import verify_flows
@@ -86,7 +87,8 @@ class CompletionWakeTests(unittest.TestCase):
     def test_progress_args_attaches_latest_revision_and_aligned_item_ids(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
-            with sqlite3.connect(root / 'store.db') as db:
+            config_directory(root).mkdir()
+            with sqlite3.connect(ledger_path(root)) as db:
                 db.execute('CREATE TABLE messages(session_id,ord,tool_result_json)')
                 snapshot = {
                     'revision': 'a' * 64,
@@ -175,7 +177,8 @@ class CompletionWakeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
-            with sqlite3.connect(root / 'store.db') as db:
+            config_directory(root).mkdir()
+            with sqlite3.connect(ledger_path(root)) as db:
                 db.execute('CREATE TABLE worker_jobs(id, parent_session_id, child_session_id)')
                 db.execute('CREATE TABLE workers(name, child_session_id)')
                 db.execute('CREATE TABLE worker_results(id, worker_job_id)')
@@ -225,7 +228,8 @@ class CompletionWakeTests(unittest.TestCase):
     def test_progress_args_attaches_latest_revision_and_aligned_item_ids(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
-            with sqlite3.connect(root / 'store.db') as db:
+            config_directory(root).mkdir()
+            with sqlite3.connect(ledger_path(root)) as db:
                 db.execute('CREATE TABLE messages(session_id,ord,tool_result_json)')
                 snapshot = {
                     'revision': 'a' * 64,
@@ -337,7 +341,8 @@ class WorkerPreflightTests(unittest.TestCase):
 
 class RelationalProgressReconciliationTests(unittest.TestCase):
     def _seed_store(self, root):
-        with sqlite3.connect(root / 'store.db') as db:
+        config_directory(root).mkdir(exist_ok=True)
+        with sqlite3.connect(ledger_path(root)) as db:
             db.execute('CREATE TABLE session_progress_items(session_id, item_id, ord, state, label)')
             db.execute('CREATE TABLE worker_results(id, worker_job_id, created_at)')
             db.execute('CREATE TABLE worker_rounds(job_id)')
@@ -353,7 +358,7 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
 
             def fake_invoke(_app, sess, tool, args):
                 calls.append((tool, args))
-                with sqlite3.connect(root / 'store.db') as db:
+                with sqlite3.connect(ledger_path(root)) as db:
                     if 'replace' in args:
                         db.execute('DELETE FROM session_progress_items WHERE session_id=?', (sess,))
                         for idx, row in enumerate(args['replace']):
@@ -367,7 +372,7 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
                                    (handle, '', '2026-01-01T00:00:00Z'))
                 return {}
 
-            with sqlite3.connect(root / 'store.db') as db:
+            with sqlite3.connect(ledger_path(root)) as db:
                 db.execute('INSERT INTO worker_jobs VALUES(?,?,?)', ('job-1', 'sess-1', '{}'))
                 db.execute('INSERT INTO worker_rounds VALUES(?)', ('job-1',))
                 db.execute('INSERT INTO worker_results VALUES(?,?,?)', ('scout#1', 'job-1', '1'))
@@ -379,7 +384,7 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
                     'acknowledge_results': ['scout#1'],
                 }))
 
-                with sqlite3.connect(root / 'store.db') as db:
+                with sqlite3.connect(ledger_path(root)) as db:
                     db.execute('INSERT INTO worker_jobs VALUES(?,?,?)', ('job-2', 'sess-1', '{}'))
                     db.execute('INSERT INTO worker_rounds VALUES(?)', ('job-2',))
                     db.execute('INSERT INTO worker_results VALUES(?,?,?)', ('impl#1', 'job-2', '2'))
@@ -401,7 +406,7 @@ class RelationalProgressReconciliationTests(unittest.TestCase):
             project.mkdir()
             (project / 'a.txt').write_text('ok')
             self._seed_store(root)
-            with sqlite3.connect(root / 'store.db') as db:
+            with sqlite3.connect(ledger_path(root)) as db:
                 db.execute('INSERT INTO worker_jobs VALUES(?,?,?)', ('j-ok', 'sess-1', '{}'))
                 db.execute('INSERT INTO worker_rounds VALUES(?)', ('j-ok',))
                 db.execute('INSERT INTO worker_results VALUES(?,?,?)', ('impl#1', 'j-ok', '1'))

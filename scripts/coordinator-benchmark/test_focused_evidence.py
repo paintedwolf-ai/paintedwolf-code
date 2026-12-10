@@ -4,6 +4,7 @@ import tempfile
 import unittest
 import uuid
 from test_episode_evidence import EvidenceCase
+from capture_storage import preparation_directory
 from focused_evidence import preparation_checks, prepared_case, sandbox_checks, returned_worker_checks
 
 
@@ -15,9 +16,9 @@ class FocusedEvidenceControls(EvidenceCase):
             case={'session_id':session}
             spec={'prelude':[{'id':'step'}]}
             with self.assertRaises(ValueError): prepared_case(root,case,spec)
-            (root/'conversation-preparation').mkdir()
+            preparation_directory(root).mkdir(parents=True)
             entry={'session_id':session,'entry_at':'2026-09-07T12:00:00Z'}
-            (root/'conversation-preparation'/f'{session}.entry.json').write_text(json.dumps(entry))
+            (preparation_directory(root)/f'{session}.entry.json').write_text(json.dumps(entry))
             self.assertEqual(prepared_case(root,case,spec),{**case,'preparation':entry})
             with self.assertRaises(ValueError):
                 prepared_case(root,{**case,'preparation':{**entry,'entry_at':'changed'}},spec)

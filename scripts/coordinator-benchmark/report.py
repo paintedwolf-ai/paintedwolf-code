@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from capture import verify_capture_files
+from capture_storage import ledger_path, outcomes_directory, preparation_directory, projects_directory
 import math
 import pathlib
 import subprocess
@@ -268,13 +269,13 @@ def captured_trial(record, item, config, suite, seen, source):
 
 def measurement_inputs(capture):
     evidence = [capture / name for name in ['report.json', 'configuration.json', 'suite.json', 'llm-requests.jsonl']]
-    evidence.extend(p for p in [capture / 'store.db', capture / 'runtime-verified.json'] if p.exists())
+    evidence.extend(p for p in [ledger_path(capture), capture / 'runtime-verified.json'] if p.exists())
     evidence.extend(sorted((capture / 'episode-evidence').glob('*.json')))
-    evidence.extend(sorted((capture / 'conversation-preparation').glob('*.json')))
+    evidence.extend(sorted(preparation_directory(capture).glob('*.json')))
     evidence.extend(p for p in (capture / 'graded-project').rglob('*') if p.is_file())
     evidence.extend(p for p in (capture / 'graded-outside').rglob('*') if p.is_file())
-    evidence.extend(sorted((capture / 'worker-scripts' / 'outcomes').glob('*.json')))
-    evidence.extend(sorted((capture / 'projects').glob('*/evidence/*/tests/verify.jsonl')))
+    evidence.extend(sorted(outcomes_directory(capture).glob('*.json')))
+    evidence.extend(sorted(projects_directory(capture).glob('*/evidence/*/tests/verify.jsonl')))
     return evidence
 
 

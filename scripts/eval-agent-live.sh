@@ -85,7 +85,10 @@ main() {
     EVAL_RUN_DIR="$(mktemp -d /tmp/paintedwolf-agent-eval.XXXXXX)"
   fi
   chmod 700 "$EVAL_RUN_DIR"
-  mkdir "$EVAL_RUN_DIR/config" "$EVAL_RUN_DIR/module"
+  mkdir "$EVAL_RUN_DIR/module"
+  EVAL_CAPTURE_STORAGE=(python3 scripts/coordinator-benchmark/capture_storage.py)
+  EVAL_CONFIG="$("${EVAL_CAPTURE_STORAGE[@]}" path config --capture "$EVAL_RUN_DIR")"
+  EVAL_LEDGER="$("${EVAL_CAPTURE_STORAGE[@]}" path ledger --capture "$EVAL_RUN_DIR")"
   EVAL_PID='' EVAL_DRIVER_PID=''
   eval_cleanup() {
     if [[ -n "$EVAL_DRIVER_PID" ]]; then
@@ -96,18 +99,12 @@ main() {
       kill "$EVAL_PID" 2>/dev/null || true
       wait "$EVAL_PID" 2>/dev/null || true
     fi
-    rm -f "$EVAL_RUN_DIR/config/credential-vault.age" "$EVAL_RUN_DIR/config/.credential-vault-development-identity" \
-      "$EVAL_RUN_DIR/config/providers.local.yaml" "$EVAL_RUN_DIR/config/model-policy.yaml" "$EVAL_RUN_DIR/config/api.token"
+    "${EVAL_CAPTURE_STORAGE[@]}" scrub --capture "$EVAL_RUN_DIR"
   }
   trap eval_cleanup EXIT
   trap 'exit 130' INT TERM
-  for eval_config_file in providers.local.yaml model-policy.yaml credential-vault.age .credential-vault-development-identity; do
-    if [[ -f "$EVAL_SOURCE_CONFIG/$eval_config_file" ]]; then
-      cp "$EVAL_SOURCE_CONFIG/$eval_config_file" "$EVAL_RUN_DIR/config/$eval_config_file"
-    fi
-  done
-  python3 scripts/coordinator-benchmark/capture_storage.py --engine "$EVAL_ENGINE" \
-    --catalog "${EVAL_MODULE:-$PWD/lycaon}/config" --capture "$EVAL_RUN_DIR"
+  "${EVAL_CAPTURE_STORAGE[@]}" stage --engine "$EVAL_ENGINE" \
+    --catalog "${EVAL_MODULE:-$PWD/lycaon}/config" --source-config "$EVAL_SOURCE_CONFIG" --capture "$EVAL_RUN_DIR"
   sha256 "$EVAL_RUN_DIR/engine" >"$EVAL_RUN_DIR/engine.sha256"
   # Recall pressure belongs only to its isolated stress run.
   if [[ "$EVAL_RECALL_STRESS" == true ]]; then
@@ -121,10 +118,10 @@ fs.writeFileSync(path, text);
 NODE
   fi
   EVAL_PORT="$(node -e 'const s=require("node:net").createServer();s.listen(0,"127.0.0.1",()=>{process.stdout.write(String(s.address().port));s.close();});')"
-  export LYCAON_CONFIG_DIR="$EVAL_RUN_DIR/config" LYCAON_CONFIG_ROOT="$EVAL_RUN_DIR/module"
+  export LYCAON_CONFIG_DIR="$EVAL_CONFIG" LYCAON_CONFIG_ROOT="$EVAL_RUN_DIR/module"
   export LYCAON_ADDR="127.0.0.1:$EVAL_PORT" LYCAON_API_TOKEN="$(openssl rand -hex 24)"
-  printf '%s' "$LYCAON_API_TOKEN" >"$EVAL_RUN_DIR/config/api.token"
-  chmod 600 "$EVAL_RUN_DIR/config/api.token"
+  printf '%s' "$LYCAON_API_TOKEN" >"$EVAL_CONFIG/api.token"
+  chmod 600 "$EVAL_CONFIG/api.token"
   unset LYCAON_DOCUMENT_CORE_BINARY LYCAON_DECIDE_BINARY LYCAON_DECIDE_DISABLED
   unset LYCAON_DECIDE_MODEL_DIR LYCAON_DECIDE_HEADS LYCAON_DECIDE_METALLIB LYCAON_DECIDE_DEVICE
   export LYCAON_DEV=1 LYCAON_HARNESS=1 LYCAON_LLM_MOCK=0
@@ -140,7 +137,7 @@ NODE
   export LYCAON_SESSION_DEBUG_FILE="$EVAL_RUN_DIR/sessions.jsonl"
   export LYCAON_TOOL_DEBUG_FILE="$EVAL_RUN_DIR/tool-invocations.jsonl"
   "$EVAL_RUN_DIR/engine" decide ensure
-  "$EVAL_RUN_DIR/engine" serve --db "$LYCAON_CONFIG_DIR/store.db" >"$EVAL_RUN_DIR/sidecar.log" 2>&1 &
+  "$EVAL_RUN_DIR/engine" serve --db "$EVAL_LEDGER" >"$EVAL_RUN_DIR/sidecar.log" 2>&1 &
   EVAL_PID=$!
   EVAL_URL="http://$LYCAON_ADDR"
   echo "Isolated live evaluation: $EVAL_RUN_DIR (owned sidecar pid $EVAL_PID)"
@@ -165,7 +162,7 @@ NODE
   # The driver resolves repository-relative fixture paths from the Go module.
   (cd lycaon && "$EVAL_DRIVER" eval tool-usage "${EVAL_LIVE_ARGS[@]}" --suite "$EVAL_SUITE" \
     --addr "$EVAL_URL" --expect-model "$EVAL_MODEL" --label "$EVAL_LABEL" --cases "$EVAL_CASES" \
-    --runs "$EVAL_RUNS" --state-db "$LYCAON_CONFIG_DIR/store.db" --timeout "$EVAL_TIMEOUT" --capture "$EVAL_RUN_DIR" --out "$EVAL_RUN_DIR/report.json") &
+    --runs "$EVAL_RUNS" --state-db "$EVAL_LEDGER" --timeout "$EVAL_TIMEOUT" --capture "$EVAL_RUN_DIR" --out "$EVAL_RUN_DIR/report.json") &
   EVAL_DRIVER_PID=$!
   while kill -0 "$EVAL_DRIVER_PID" 2>/dev/null; do
     if ! kill -0 "$EVAL_PID" 2>/dev/null; then
@@ -182,6 +179,7 @@ NODE
   wait "$EVAL_PID" || true
   EVAL_PID=''
   "$EVAL_DRIVER" eval tool-usage --refresh "$EVAL_RUN_DIR/report.json"
+  "${EVAL_CAPTURE_STORAGE[@]}" verify --capture "$EVAL_RUN_DIR"
   return "$EVAL_STATUS"
 }
 main "$@"

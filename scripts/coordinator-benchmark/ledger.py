@@ -2,11 +2,9 @@
 from datetime import datetime
 from decimal import Decimal
 import json
-import pathlib
 import re
+from capture_storage import outcomes_directory
 from episode_evidence import read, member
-
-OUTCOMES = pathlib.Path('worker-scripts') / 'outcomes'
 
 
 def instant(value):
@@ -29,7 +27,7 @@ def jobs(facts, session_id):
 
 def scripted_outcome(capture, job_id):
     """Read the latest private receipt for a scripted worker."""
-    path = capture / OUTCOMES / (job_id + '.json')
+    path = outcomes_directory(capture) / (job_id + '.json')
     history = json.loads(path.read_text()) if path.is_file() else []
     return history[-1] if history else None
 
@@ -43,7 +41,7 @@ def scripted_execution_errors(capture, case, spec):
     for job in executed:
         if job['id'] in seeds:
             continue
-        path = capture / OUTCOMES / (job['id'] + '.json')
+        path = outcomes_directory(capture) / (job['id'] + '.json')
         history = json.loads(path.read_text()) if path.is_file() else []
         if (not history and job['status'] != 'cancelled') or any(event.get('kind') == 'error' for event in history):
             errors.append(job['id'])

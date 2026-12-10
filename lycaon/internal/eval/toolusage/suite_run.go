@@ -38,6 +38,7 @@ type SuiteReport struct {
 	ExpectedModel string       `json:"expected_model"`
 	Started       time.Time    `json:"started"`
 	CaptureDir    string       `json:"capture_dir"`
+	StateDB       string       `json:"state_db,omitempty"`
 	WorkDir       string       `json:"work_dir"`
 	Cases         []CaseReport `json:"cases"`
 	PromptTokens  int          `json:"prompt_tokens"`
@@ -111,7 +112,7 @@ func RunSuite(ctx context.Context, opts SuiteOptions) (SuiteReport, error) {
 		return SuiteReport{}, err
 	}
 	report := SuiteReport{Version: 1, SuiteID: opts.Suite.ID, SuiteSHA256: opts.Suite.Digest, Label: opts.Label,
-		ExpectedModel: opts.ExpectedModel, Started: time.Now().UTC(), CaptureDir: opts.CaptureDir, WorkDir: work}
+		ExpectedModel: opts.ExpectedModel, Started: time.Now().UTC(), CaptureDir: opts.CaptureDir, StateDB: opts.StateDB, WorkDir: work}
 	if err := saveSuiteReport(opts.Output, report); err != nil {
 		return report, err
 	}

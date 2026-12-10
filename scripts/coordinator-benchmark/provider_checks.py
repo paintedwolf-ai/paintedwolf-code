@@ -17,10 +17,10 @@ from snapshot import ROOT, identity
 from smoke import Application
 sys.path.append(str(ROOT / 'scripts'))
 from built_runtime import engine_path
+from capture_storage import PRIVATE_INPUTS
 
 CLOUD_PROVIDER_KINDS=('openai','anthropic','together','azure','gemini','fireworks',
                       'bedrock','vertex','vertex-express','openrouter','cloudflare-workers-ai')
-CONFIG_FILES=('providers.local.yaml','model-policy.yaml','credential-vault.age','.credential-vault-development-identity')
 
 
 def load_plan(path):
@@ -174,7 +174,7 @@ def run_checks(application, plan, provider_ids, out, binary_sha256):
 
 def source_fingerprint(source):
     return identity({name:hashlib.sha256((source/name).read_bytes()).hexdigest()
-                     for name in CONFIG_FILES if (source/name).is_file()})
+                     for name in PRIVATE_INPUTS if (source/name).is_file()})
 
 
 def main():

@@ -8,7 +8,7 @@ import yaml
 from local_runtime import ollama_model
 from snapshot import file_hash, RUNTIME_METADATA
 from progress import save
-from capture_storage import RUNTIME_EXECUTABLES
+from capture_storage import RUNTIME_EXECUTABLES, config_directory
 
 MODEL_CONTROLS = ('reasoning_effort', 'max_tokens', 'temperature', 'context_length', 'think_style', 'thinking_always_on')
 
@@ -100,7 +100,7 @@ def validate_expected(result, plan):
 
 def capture(run, config=None, time_limit='0s', application=None, expected_plan=None):
     try:
-        result = describe(config or run / 'config', run / 'engine', run / 'module/config', time_limit, application)
+        result = describe(config or config_directory(run), run / 'engine', run / 'module/config', time_limit, application)
         save(run / 'configuration.json', result)
         if expected_plan is not None:
             validate_expected(result, expected_plan)

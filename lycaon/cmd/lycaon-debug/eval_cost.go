@@ -12,14 +12,14 @@ import (
 
 func runEvalCost(args []string) error {
 	flags := flag.NewFlagSet("eval cost", flag.ContinueOnError)
-	capture := flags.String("capture", "", "closed application capture directory")
+	ledger := flags.String("ledger", "", "closed application ledger")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *capture == "" || flags.NArg() != 0 {
-		return fmt.Errorf("eval cost requires --capture")
+	if *ledger == "" || flags.NArg() != 0 {
+		return fmt.Errorf("eval cost requires --ledger")
 	}
-	result, err := episode.ReadCost(context.Background(), *capture)
+	result, err := episode.ReadCost(context.Background(), *ledger)
 	if err != nil {
 		return err
 	}

@@ -109,7 +109,7 @@ func TestABundleBindsEveryFileAndBlobAndNamesTheCommittedOutput(t *testing.T) {
 	f := newBundleFixture(t)
 	before := digest(t, filepath.Join(f.capture, "store.db"))
 	out := filepath.Join(t.TempDir(), "bundle")
-	manifest, err := WriteBundle(t.Context(), BundleRequest{Capture: f.capture, Captures: f.captures, SessionID: "root", Out: out})
+	manifest, err := WriteBundle(t.Context(), BundleRequest{Ledger: filepath.Join(f.capture, "store.db"), Captures: f.captures, SessionID: "root", Out: out})
 	testutil.FailErr(t, "write bundle", err)
 	if manifest.Schema != BundleSchema || manifest.RootSessionID != "root" || manifest.StoreSHA256 != before {
 		t.Fatalf("manifest = %+v", manifest)
@@ -166,7 +166,7 @@ func TestABundleBindsEveryFileAndBlobAndNamesTheCommittedOutput(t *testing.T) {
 	if catalog.Bundle != BundleSchema || len(catalog.Sources) != 2 {
 		t.Fatalf("catalog = %+v", catalog)
 	}
-	if _, err := WriteBundle(t.Context(), BundleRequest{Capture: f.capture, Captures: f.captures, SessionID: "root", Out: out}); err == nil {
+	if _, err := WriteBundle(t.Context(), BundleRequest{Ledger: filepath.Join(f.capture, "store.db"), Captures: f.captures, SessionID: "root", Out: out}); err == nil {
 		t.Fatal("an existing bundle was overwritten")
 	}
 }
@@ -174,14 +174,14 @@ func TestABundleBindsEveryFileAndBlobAndNamesTheCommittedOutput(t *testing.T) {
 func TestABundleRefusesUnknownCapturesAndIncompleteRequests(t *testing.T) {
 	f := newBundleFixture(t)
 	testutil.FailErr(t, "write foreign record", os.WriteFile(filepath.Join(f.captures, "d.json"), []byte(`{"schema":"other/1","session_id":"root"}`), 0o600))
-	if _, err := WriteBundle(t.Context(), BundleRequest{Capture: f.capture, Captures: f.captures, SessionID: "root", Out: filepath.Join(t.TempDir(), "b")}); err == nil || !strings.Contains(err.Error(), "unknown schema") {
+	if _, err := WriteBundle(t.Context(), BundleRequest{Ledger: filepath.Join(f.capture, "store.db"), Captures: f.captures, SessionID: "root", Out: filepath.Join(t.TempDir(), "b")}); err == nil || !strings.Contains(err.Error(), "unknown schema") {
 		t.Fatalf("unknown schema: %v", err)
 	}
-	if _, err := WriteBundle(t.Context(), BundleRequest{Capture: f.capture, SessionID: "root", Out: filepath.Join(t.TempDir(), "b")}); err == nil {
+	if _, err := WriteBundle(t.Context(), BundleRequest{Ledger: filepath.Join(f.capture, "store.db"), SessionID: "root", Out: filepath.Join(t.TempDir(), "b")}); err == nil {
 		t.Fatal("a bundle without its training captures was written")
 	}
 	out := filepath.Join(t.TempDir(), "b")
-	manifest, err := WriteBundle(t.Context(), BundleRequest{Capture: f.capture, Captures: filepath.Join(t.TempDir(), "none"), SessionID: "root", Out: out})
+	manifest, err := WriteBundle(t.Context(), BundleRequest{Ledger: filepath.Join(f.capture, "store.db"), Captures: filepath.Join(t.TempDir(), "none"), SessionID: "root", Out: out})
 	testutil.FailErr(t, "bundle without captures", err)
 	if manifest.Files["captures.jsonl"] != digest(t, filepath.Join(out, "captures.jsonl")) || len(readLines(t, filepath.Join(out, "captures.jsonl"))) != 0 {
 		t.Fatalf("empty captures = %+v", manifest)

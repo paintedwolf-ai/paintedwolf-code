@@ -3,6 +3,7 @@ import json
 import pathlib
 import re
 import uuid
+from capture_storage import preparation_directory
 from focused_outcomes import required_fields, read_json, same
 from episode_evidence import read, member
 import ledger
@@ -14,7 +15,7 @@ def prepared_case(capture, case, spec):
     if not spec.get('prelude'):
         return case
     session = str(uuid.UUID(case['session_id']))
-    receipt = capture / 'conversation-preparation' / (session + '.entry.json')
+    receipt = preparation_directory(capture) / (session + '.entry.json')
     if not receipt.exists():
         raise ValueError('durable candidate entry is missing')
     entry = json.loads(receipt.read_text())
