@@ -3,7 +3,7 @@
 TEST_RUN_LEASE_HELPER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-run-lease.py"
 
 TEST_RUN_ROOT="$(python3 "$(dirname "${TEST_RUN_LEASE_HELPER}")/artifact_paths.py" run-root)"
-PW_HOST_TMPDIR="${TEST_RUN_ROOT%/*}"
+PW_HOST_TMPDIR="$(dirname "${TEST_RUN_ROOT}")"
 export PW_HOST_TMPDIR
 
 test_run_prune_abandoned() {

@@ -7,6 +7,7 @@ import signal
 import subprocess
 import time
 
+from artifact_paths import run_root
 from verification_batch import status_details
 from verification_health import ownership, process_snapshot
 import verification_lifecycle.custody as custody
@@ -157,7 +158,9 @@ def reclaim(queue, entry):
             break
     else:
         # A killed holder may still wait on a mount of its own run.
-        run_lease.collect_runs(frozenset(killed), Path(entry["run_root"]) if entry.get("run_root") else None)
+        # Leases written before the temp volume was recorded lived under /tmp.
+        root = Path(entry["run_root"]) if entry.get("run_root") else run_root({"TMPDIR": "/tmp"})
+        run_lease.collect_runs(frozenset(killed), root)
         await_release(queue, ticket, RECLAIM_SECONDS)
     return [stopped[pid] for pid in sorted(stopped)]
 
