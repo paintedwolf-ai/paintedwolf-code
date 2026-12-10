@@ -499,11 +499,7 @@ func (r *NativeEngineRuntime) nativeInvocationArgs(inv Invocation) ([]string, er
 }
 
 func (r *NativeEngineRuntime) cancelledNativeInvocation(ctx context.Context, inv Invocation, latch *StopLatch, start time.Time) *ExecutionResult {
-	reason := "execution canceled"
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		reason = "execution timed out"
-	}
-	latch.Trigger(TerminalStop{Code: StopCancelled, Reason: reason})
+	latch.Trigger(contextEndedStop(ctx.Err()))
 	res := &ExecutionResult{
 		ExecutionID:     inv.ExecutionID,
 		Backend:         BackendNativeAOT,
@@ -554,11 +550,7 @@ func (r *NativeEngineRuntime) classifyNativeOutcome(
 		res.ExitCode = 1
 		res.CleanCompletion = false
 	case pythonnative.StatusCanceled:
-		reason := "execution canceled"
-		if execCtx.Err() == context.DeadlineExceeded {
-			reason = "execution timed out"
-		}
-		latch.Trigger(TerminalStop{Code: StopCancelled, Reason: reason})
+		latch.Trigger(contextEndedStop(execCtx.Err()))
 		res.Stop = latch.Stop()
 		res.ExitCode = 1
 		res.CleanCompletion = false
@@ -633,4 +625,12 @@ func (r *NativeEngineRuntime) buildPreopens(
 		}
 	}
 	return out, wsFS
+}
+
+// contextEndedStop is the stop a run records when its context ends.
+func contextEndedStop(err error) TerminalStop {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return TerminalStop{Code: StopCancelled, Reason: "execution timed out"}
+	}
+	return TerminalStop{Code: StopCancelled, Reason: "execution canceled"}
 }
