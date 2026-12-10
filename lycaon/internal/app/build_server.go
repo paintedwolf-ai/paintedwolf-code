@@ -266,7 +266,7 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "extension-operations", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		Run: func(ctx context.Context) error {
-			if err := extpacks.RecoverMetaPackTransactions(); err != nil {
+			if err := extpacks.RecoverMetaPackTransactions(ctx); err != nil {
 				return err
 			}
 			return extensionJournal.Recover(ctx, owner.Publisher, owner.Events)

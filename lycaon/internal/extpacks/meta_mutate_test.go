@@ -17,7 +17,7 @@ func TestPrepareMetaMemberMutationMissingMembersRejectsEnable(t *testing.T) {
 		ID: StockMetaPackID, Name: "Stock", Version: "1.0.0",
 		Members: []string{"pw/a", "pw/missing"},
 	})
-	_, err := PrepareMetaMemberMutation(StockMetaPackID, true)
+	_, err := PrepareMetaMemberMutation(t.Context(), StockMetaPackID, true)
 	if !errors.Is(err, ErrMissingMembers) {
 		t.Fatalf("want ErrMissingMembers, got %v", err)
 	}
@@ -33,7 +33,7 @@ func TestPrepareMetaMemberMutationRefusesDisablingTheStockSuite(t *testing.T) {
 		ID: StockMetaPackID, Name: "Stock", Version: "1.0.0",
 		Members: []string{"pw/a", "pw/b"},
 	})
-	_, err := PrepareMetaMemberMutation(StockMetaPackID, false)
+	_, err := PrepareMetaMemberMutation(t.Context(), StockMetaPackID, false)
 	if !errors.Is(err, ErrStockMetaPack) {
 		t.Fatalf("want ErrStockMetaPack, got %v", err)
 	}
@@ -50,7 +50,7 @@ func TestPrepareMetaMemberMutationDisableWarnsAndDisablesPresent(t *testing.T) {
 		Members: []string{"pw/a", "pw/b", "pw/missing"},
 	})
 
-	mutation, err := PrepareMetaMemberMutation("acme/kit", false)
+	mutation, err := PrepareMetaMemberMutation(t.Context(), "acme/kit", false)
 	testutil.FailErr(t, "PrepareMetaMemberMutation", err)
 	if len(mutation.Warnings) == 0 || !strings.Contains(mutation.Warnings[0], "pw/missing") {
 		t.Fatalf("expected missing warning, got %v", mutation.Warnings)
@@ -72,7 +72,7 @@ func TestPrepareMetaMemberMutationApplyToPrunesStaleFlagOnlyRowsForMissingMember
 		Members: []string{"pw/a", "pw/missing-flag-only", "pw/missing-installed"},
 	})
 
-	mutation, err := PrepareMetaMemberMutation("acme/kit", false)
+	mutation, err := PrepareMetaMemberMutation(t.Context(), "acme/kit", false)
 	testutil.FailErr(t, "PrepareMetaMemberMutation", err)
 
 	enabled := false
@@ -95,7 +95,7 @@ func TestPrepareMetaMemberMutationApplyToPrunesStaleFlagOnlyRowsForMissingMember
 }
 
 func TestRemoveMetaPackStock(t *testing.T) {
-	err := RemoveMetaPack(StockMetaPackID)
+	err := RemoveMetaPack(t.Context(), StockMetaPackID)
 	if !errors.Is(err, ErrStockMetaPack) {
 		t.Fatalf("want ErrStockMetaPack, got %v", err)
 	}

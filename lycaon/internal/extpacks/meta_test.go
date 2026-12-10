@@ -240,7 +240,7 @@ func TestExtendsCoResolveConflict(t *testing.T) {
 	})
 	installMetaForTest(t, "path:"+suiteRoot)
 
-	content, err := DiscoverAllContent(nil)
+	content, err := DiscoverAllContent(t.Context(), nil)
 	testutil.FailErr(t, "DiscoverAllContentFor", err)
 	desired, _, err := LoadMergedDesired(nil)
 	testutil.FailErr(t, "LoadMergedDesired", err)
@@ -578,7 +578,7 @@ func installMetaForTest(t *testing.T, source string) {
 	lockData, err := EncodeLock(lock)
 	testutil.FailErr(t, "encode lock", err)
 	testutil.FailErr(t, "bind meta cache root", plan.BindCacheRoots(desiredPath, lockPath, desiredData, lockData))
-	testutil.FailErr(t, "publish meta cache root", plan.PublishCacheRoots())
+	testutil.FailErr(t, "publish meta cache root", plan.PublishCacheRoots(t.Context()))
 	testutil.FailErr(t, "write desired", os.WriteFile(desiredPath, desiredData, 0o600))
 	testutil.FailErr(t, "write lock", os.WriteFile(lockPath, lockData, 0o600))
 	testutil.FailErr(t, "finalize meta cache root", plan.FinalizeCacheRoots())

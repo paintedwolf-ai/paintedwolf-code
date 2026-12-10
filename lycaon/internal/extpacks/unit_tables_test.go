@@ -12,7 +12,7 @@ import (
 // Each attached project resolves its own catalog; projects that resolve to
 // the same units must not each retain a copy of every unit.
 func TestProjectCatalogsShareEqualUnitTables(t *testing.T) {
-	content, err := DiscoverAllContent(nil)
+	content, err := DiscoverAllContent(t.Context(), nil)
 	testutil.FailErr(t, "discover content", err)
 	tables := map[uintptr]int{}
 	var catalogs []*EffectiveCatalog
