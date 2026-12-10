@@ -391,6 +391,8 @@ func (e *Capabilities) awaitDirectIPCapability(
 		return nil
 	}
 	switch final.Status {
+	case hitl.DecisionStatusPending:
+		// A pending checkpoint has no terminal lifecycle event.
 	case hitl.DecisionStatusRejected, hitl.DecisionStatusApproved:
 		e.emitDirectIPLifecycle(tools.DirectIPLifecycleEvent{
 			Phase:                tools.DirectIPLifecycleDenied,
