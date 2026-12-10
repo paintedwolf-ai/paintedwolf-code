@@ -15,8 +15,8 @@ const walkerMark = "walker-mark"
 // markScreen rewrites the mark wherever it appears and records each path.
 type markScreen struct{ paths []string }
 
-func (s *markScreen) Text(field api.TextField, value string) string {
-	s.paths = append(s.paths, field.Path)
+func (s *markScreen) Text(path, _, value string) string {
+	s.paths = append(s.paths, path)
 	return strings.ReplaceAll(value, walkerMark, "screened")
 }
 
@@ -57,8 +57,8 @@ func TestMapTextSharesWhatTheScreenKeeps(t *testing.T) {
 
 type keepScreen struct{}
 
-func (keepScreen) Text(_ api.TextField, value string) string { return value }
-func (keepScreen) Whole(string, []string) bool               { return false }
+func (keepScreen) Text(_, _, value string) string { return value }
+func (keepScreen) Whole(string, []string) bool    { return false }
 
 // objectScreen replaces each decoded object before its strings are screened.
 type objectScreen struct {
