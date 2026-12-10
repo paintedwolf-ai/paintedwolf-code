@@ -33,11 +33,6 @@ const (
 	BoundaryLazy BoundaryReason = "lazy"
 )
 
-// AllBoundaryReasons returns every declared BoundaryReason.
-func AllBoundaryReasons() []BoundaryReason {
-	return []BoundaryReason{BoundaryUnreadable, BoundaryDirectoryCap, BoundarySubtreeCap, BoundaryWalkBudget, BoundaryScope, BoundaryLazy}
-}
-
 // Budgeted reports whether a cost bound, rather than policy or an IO failure,
 // drew the boundary. An undeclared reason counts as budgeted, so it never
 // passes as complete observation.

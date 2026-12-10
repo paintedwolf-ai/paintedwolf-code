@@ -1,9 +1,16 @@
 package sandbox
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
+)
 
 func TestBoundaryReasonBudgetedFollowsTheSurveyBounds(t *testing.T) {
-	for _, reason := range AllBoundaryReasons() {
+	reasons, err := enumvalues.Of[BoundaryReason]()
+	testutil.FailErr(t, "enumerate boundary reasons", err)
+	for _, reason := range reasons {
 		bound := reason == BoundaryDirectoryCap || reason == BoundarySubtreeCap || reason == BoundaryWalkBudget
 		if reason.Budgeted() != bound {
 			t.Errorf("%q budgeted=%v, want %v", reason, reason.Budgeted(), bound)
