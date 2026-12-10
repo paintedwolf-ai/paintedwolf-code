@@ -123,50 +123,31 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 	return ctx, nil
 }
 
-// capabilityTargetDenial is the refusal a declined capability card reports for
-// a target kind; withPath also names the target's label.
-type capabilityTargetDenial struct {
-	code     string
-	withPath bool
-}
-
-// capabilityTargetDenials covers every approval target kind; a kind with no
-// capability refusal of its own maps to the zero value.
-var capabilityTargetDenials = map[api.ApprovalTargetKind]capabilityTargetDenial{
-	api.ApprovalTargetKindWriteRoot:         {isolation.CodeWriteRootDenied, true},
-	api.ApprovalTargetKindCredentialFile:    {isolation.CodeWriteRootDenied, true},
-	api.ApprovalTargetKindKeyMaterial:       {isolation.CodeWriteRootDenied, true},
-	api.ApprovalTargetKindReadPath:          {isolation.CodeReadPathDenied, true},
-	api.ApprovalTargetKindSocket:            {isolation.CodeSocketPathDenied, true},
-	api.ApprovalTargetKindProcessControl:    {isolation.CodeExecutionCapabilityDenied, false},
-	api.ApprovalTargetKindCredentialStore:   {isolation.CodeExecutionCapabilityDenied, false},
-	api.ApprovalTargetKindHostExecution:     {isolation.CodeExecutionCapabilityDenied, false},
-	api.ApprovalTargetKindDirectIP:          {isolation.CodeDirectIPDenied, false},
-	api.ApprovalTargetKindLocalListen:       {isolation.CodeLocalNetworkDenied, false},
-	api.ApprovalTargetKindLoopbackConnect:   {isolation.CodeLocalNetworkDenied, false},
-	api.ApprovalTargetKindAction:            {},
-	api.ApprovalTargetKindPackage:           {},
-	api.ApprovalTargetKindDestination:       {},
-	api.ApprovalTargetKindSecret:            {},
-	api.ApprovalTargetKindProcessInventory:  {},
-	api.ApprovalTargetKindProcess:           {},
-	api.ApprovalTargetKindControlPlaneRead:  {},
-	api.ApprovalTargetKindControlPlaneWrite: {},
-}
-
+// capabilityReviewDenialCodeAndPath is the refusal a declined capability card
+// reports for its first target kind that has one; a path-backed refusal also
+// names the target's label. The switch names every approval target kind.
 func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string) {
 	if plan == nil {
 		return isolation.CodeApprovalUnavailable, ""
 	}
 	for _, target := range plan.Subject.Targets {
-		denial := capabilityTargetDenials[target.Kind]
-		if denial.code == "" {
-			continue
+		switch target.Kind {
+		case api.ApprovalTargetKindWriteRoot, api.ApprovalTargetKindCredentialFile, api.ApprovalTargetKindKeyMaterial:
+			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
+		case api.ApprovalTargetKindReadPath:
+			return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
+		case api.ApprovalTargetKindSocket:
+			return isolation.CodeSocketPathDenied, strings.TrimSpace(target.Label)
+		case api.ApprovalTargetKindProcessControl, api.ApprovalTargetKindCredentialStore, api.ApprovalTargetKindHostExecution:
+			return isolation.CodeExecutionCapabilityDenied, ""
+		case api.ApprovalTargetKindDirectIP:
+			return isolation.CodeDirectIPDenied, ""
+		case api.ApprovalTargetKindLocalListen, api.ApprovalTargetKindLoopbackConnect:
+			return isolation.CodeLocalNetworkDenied, ""
+		case api.ApprovalTargetKindAction, api.ApprovalTargetKindPackage, api.ApprovalTargetKindDestination,
+			api.ApprovalTargetKindSecret, api.ApprovalTargetKindProcessInventory, api.ApprovalTargetKindProcess,
+			api.ApprovalTargetKindControlPlaneRead, api.ApprovalTargetKindControlPlaneWrite:
 		}
-		if denial.withPath {
-			return denial.code, strings.TrimSpace(target.Label)
-		}
-		return denial.code, ""
 	}
 	return isolation.CodeApprovalUnavailable, ""
 }
