@@ -10,12 +10,13 @@ import (
 
 func testPolicyMsg(rootID, path, content string) api.Message {
 	return api.Message{
-		ID:        "host-agent-policy-test/" + rootID + "/" + path,
-		Role:      api.MessageRoleSystem,
-		Content:   content,
-		Origin:    api.MessageOriginProject,
-		Authority: api.ContentAuthorityDeveloper,
-		TrustTier: api.ContentTrustTierTrusted,
+		RequestFrame: api.RequestFrameProjectGuidance,
+		ID:           "host-agent-policy-test/" + rootID + "/" + path,
+		Role:         api.MessageRoleSystem,
+		Content:      content,
+		Origin:       api.MessageOriginProject,
+		Authority:    api.ContentAuthorityDeveloper,
+		TrustTier:    api.ContentTrustTierTrusted,
 		SourceContext: &api.SourceContext{
 			Locations: []api.NavigationTarget{{
 				ProjectID: "proj",
@@ -157,5 +158,23 @@ func TestBuildCompletionMessagesPlacesRootPolicyBeforeHistoryAndAfterStanding(t 
 	}
 	if !(standingIdx < rootIdx && rootIdx < historyIdx && historyIdx < nestedIdx && nestedIdx < overlayIdx) {
 		t.Fatalf("unexpected ordering: standing=%d root=%d history=%d nested=%d overlay=%d", standingIdx, rootIdx, historyIdx, nestedIdx, overlayIdx)
+	}
+}
+
+func TestProjectPolicyPrefixRequiresTrustedWholeMessage(t *testing.T) {
+	base := testPolicyMsg("root", "AGENTS.md", "guidance")
+	for _, change := range []func(*api.Message){
+		func(m *api.Message) { m.RequestFrame = "" },
+		func(m *api.Message) { m.Role = api.MessageRoleUser },
+		func(m *api.Message) { m.Origin = api.MessageOriginTool },
+		func(m *api.Message) { m.Authority = api.ContentAuthorityNone },
+		func(m *api.Message) { m.TrustTier = api.ContentTrustTierUntrusted },
+		func(m *api.Message) { m.ContentParts = []api.MessageContentPart{{Content: "part"}} },
+	} {
+		msg := base
+		change(&msg)
+		if _, _, ok := projectPolicyLocation(msg); ok {
+			t.Errorf("ineligible policy entered pre-history prefix: %+v", msg)
+		}
 	}
 }

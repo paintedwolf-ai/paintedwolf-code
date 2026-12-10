@@ -197,7 +197,7 @@ func (m *Service) ForPaths(ctx context.Context, sessionID, workspacePath string,
 }
 
 func (m *Service) message(ctx context.Context, sess *api.Session, block governance.AgentsMDInject) api.Message {
-	msg := api.Message{Role: api.MessageRoleSystem, Content: block.Content, Origin: api.MessageOriginProject, Authority: api.ContentAuthorityDeveloper, TrustTier: api.ContentTrustTierTrusted}
+	msg := api.Message{RequestFrame: api.RequestFrameProjectGuidance, Role: api.MessageRoleSystem, Content: block.Content, Origin: api.MessageOriginProject, Authority: api.ContentAuthorityDeveloper, TrustTier: api.ContentTrustTierTrusted}
 	roots, rootsErr := m.sessionRoots(ctx, sess)
 	if rootsErr != nil {
 		return msg

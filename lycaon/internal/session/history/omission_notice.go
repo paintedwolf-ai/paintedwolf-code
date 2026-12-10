@@ -79,7 +79,7 @@ func omissionNoticeForRecall(ctx context.Context, recall bool, id string, from, 
 		return nil, err
 	}
 	return &api.Message{
-		ID: id, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
+		ID: id, RequestFrame: api.RequestFrameHistoryCoverage, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 		HostSignalID: formatOmissionSignal(from, through), ContextPinned: true, Content: text,
 	}, nil
@@ -95,7 +95,7 @@ func omissionFallbackNoticeForRecall(ctx context.Context, recall bool, id string
 		return nil, err
 	}
 	return &api.Message{
-		ID: id, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
+		ID: id, RequestFrame: api.RequestFrameHistoryCoverage, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost,
 		Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
 		ContextPinned: true, Content: text,
 	}, nil

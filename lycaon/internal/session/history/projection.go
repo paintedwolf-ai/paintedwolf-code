@@ -220,7 +220,7 @@ func (m *Service) ApplyView(ctx context.Context, sess *api.Session, history []ap
 	}
 	var beforeIntent, tail, notice []api.Message
 	for i, msg := range history {
-		if msg.ID == historyCoverageNoticeID {
+		if msg.RequestFrame == api.RequestFrameHistoryCoverage {
 			notice = append(notice[:0], msg)
 			continue
 		}

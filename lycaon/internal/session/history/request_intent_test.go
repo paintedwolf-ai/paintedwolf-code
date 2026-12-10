@@ -227,7 +227,7 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 	}))
 
 	staleNotice := api.Message{
-		ID:             historyCoverageNoticeID,
+		RequestFrame: api.RequestFrameHistoryCoverage, ID: historyCoverageNoticeID,
 		Role:           api.MessageRoleSystem,
 		Origin:         api.MessageOriginHost,
 		Authority:      api.ContentAuthoritySystem,
@@ -267,7 +267,7 @@ func assertUnrecoverableOmissionFallback(t *testing.T, budgets RequestBudgets) {
 	t.Helper()
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	staleNotice := api.Message{
-		ID:            historyCoverageNoticeID,
+		RequestFrame: api.RequestFrameHistoryCoverage, ID: historyCoverageNoticeID,
 		Role:          api.MessageRoleSystem,
 		Origin:        api.MessageOriginHost,
 		Authority:     api.ContentAuthoritySystem,
