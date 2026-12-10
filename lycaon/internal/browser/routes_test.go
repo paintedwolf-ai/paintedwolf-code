@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"encoding/json"
 	"errors"
 	"net/url"
 	"strings"
@@ -100,5 +101,28 @@ func TestValidateRoutesNamesTheBrokenRule(t *testing.T) {
 	}
 	if err := ValidateRoutes([]RouteRule{{URL: "*", DelayMS: 10}, {URL: "/api/*", Body: "{}"}}); err != nil {
 		t.Fatalf("valid routes rejected: %v", err)
+	}
+}
+
+func TestRouteActionKeepsActiveRulesWhenReplacementIsInvalid(t *testing.T) {
+	drive := newPageDrive(newRouteTable(nil))
+	valid := CaptureAction{Routes: []RouteRule{{URL: "/items", Status: 201}}}
+	raw, err := routeAction(drive, valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		OK     bool `json:"ok"`
+		Active int  `json:"routes_active"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil || !result.OK || result.Active != 1 {
+		t.Fatalf("route action returned %s, %v", raw, err)
+	}
+	if _, err := routeAction(drive, CaptureAction{Routes: []RouteRule{{URL: "/bad", Status: 42}}}); err == nil {
+		t.Fatal("accepted invalid replacement")
+	}
+	route, _, ok := drive.routes.match("GET", mustURL(t, "https://example.test/items"))
+	if !ok || route.Status != 201 {
+		t.Fatalf("original route after rejected replacement = %+v, matched %v", route, ok)
 	}
 }
