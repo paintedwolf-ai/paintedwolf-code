@@ -26,7 +26,7 @@ func (t *WriteTool) PublishAccepted(ctx context.Context, tc tools.ToolContext, m
 	}
 	result := tools.EditorDocumentApplied{Document: doc}
 	if err := assertProfileWriteScope(ctx, t.Boundary, tc, path, "write"); err != nil {
-		return result, writeScopeReject(ctx, t.Boundary, path, tc.ProfileID(), "write", err)
+		return result, writeScopeReject(ctx, t.Boundary, tc, path, tc.ProfileID(), "write", err)
 	}
 	if err := beforeWorkerMutation(ctx, tc, path); err != nil {
 		return result, err

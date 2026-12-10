@@ -58,14 +58,22 @@ type State struct {
 	workspace       WorkspacePath
 	overlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string
 	delivered       DeliveredWorkers
+	deliveredIDs    DeliveredWorkerIDs
 }
 
 // DeliveredWorkers counts a coordinator session's workers whose result awaits
 // the coordinator.
 type DeliveredWorkers func(ctx context.Context, sessionID string) (int, error)
 
+// DeliveredWorkerIDs lists the result job IDs of a coordinator session's
+// delivered workers whose result awaits the coordinator.
+type DeliveredWorkerIDs func(ctx context.Context, sessionID string) ([]string, error)
+
 // SetDeliveredWorkers sets how delivered workers are counted.
 func (m *State) SetDeliveredWorkers(count DeliveredWorkers) { m.delivered = count }
+
+// SetDeliveredWorkerIDs sets how delivered worker result job IDs are listed.
+func (m *State) SetDeliveredWorkerIDs(list DeliveredWorkerIDs) { m.deliveredIDs = list }
 
 type StatePorts struct {
 	Workers         CycleLedger
@@ -247,6 +255,47 @@ func ParentSessionMergedWriteChangedPaths(
 	return out
 }
 
+// CountsForSession returns lightweight worker and result counts/IDs for live
+// refusal facts without enumerating overlay changed paths or progress snapshots.
+func (m *State) CountsForSession(ctx context.Context, sess *api.Session) surface.ImplementSessionState {
+	if m == nil || sess == nil {
+		return surface.ImplementSessionState{}
+	}
+	state := surface.ImplementSessionState{}
+	if m.workers != nil {
+		if active, err := ParentSessionInFlightWorkers(ctx, m.workers, sess.ProjectID, sess.ID); err == nil {
+			state.WorkersInFlight = len(active)
+		}
+		if pending, err := ParentSessionPendingOverlayPromote(ctx, m.workers, sess.ProjectID, sess.ID); err == nil {
+			ids := make([]string, 0, len(pending))
+			for i := range pending {
+				if id := strings.TrimSpace(pending[i].ID); id != "" {
+					ids = append(ids, id)
+				}
+			}
+			state.PendingOverlayIDs = ids
+		}
+	}
+	if m.deliveredIDs != nil {
+		if ids, err := m.deliveredIDs(ctx, sess.ID); err == nil {
+			state.DeliveredJobIDs = ids
+			state.WorkersDelivered = len(ids)
+		}
+	} else if m.delivered != nil {
+		if n, err := m.delivered(ctx, sess.ID); err == nil {
+			state.WorkersDelivered = n
+		}
+	}
+	if m.workflows != nil {
+		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
+			b := batch.Read(vars)
+			state.BatchPhase = b.Phase
+			state.BatchSeq = b.Seq
+		}
+	}
+	return state
+}
+
 // ForSession returns coordinator turn axes from the worker job ledger.
 func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.ImplementSessionState {
 	if m == nil || sess == nil {
@@ -278,7 +327,14 @@ func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.Imple
 			state.PendingOverlayPaths = paths
 		}
 	}
-	if m.delivered != nil {
+	if m.deliveredIDs != nil {
+		if ids, err := m.deliveredIDs(ctx, sess.ID); err != nil {
+			workerCycleLog.Warn("delivered worker ids failed", "session_id", sess.ID, "err", err)
+		} else {
+			state.DeliveredJobIDs = ids
+			state.WorkersDelivered = len(ids)
+		}
+	} else if m.delivered != nil {
 		if n, err := m.delivered(ctx, sess.ID); err != nil {
 			workerCycleLog.Warn("delivered worker count failed", "session_id", sess.ID, "err", err)
 		} else {

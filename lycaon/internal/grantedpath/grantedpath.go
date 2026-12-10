@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
@@ -22,7 +22,15 @@ const (
 	ModeWrite Mode = "write"
 )
 
-func (m Mode) permits(want Mode) bool { return m == ModeWrite || m == want }
+func (m Mode) access() pathgrant.Access {
+	if m == ModeWrite {
+		return pathgrant.AccessWrite
+	}
+	if m == ModeRead {
+		return pathgrant.AccessRead
+	}
+	return ""
+}
 
 // Grant is filesystem access a person allowed.
 type Grant struct {
@@ -30,7 +38,7 @@ type Grant struct {
 	ID string
 	// SourceCheckpointID identifies the rollback checkpoint of this chat-scoped grant.
 	SourceCheckpointID string
-	// Path is absolute and cleaned.
+	// Path is absolute and canonical.
 	Path string
 	Mode Mode
 	// Tree covers Path and every descendant. Exact grants cover Path only.
@@ -39,35 +47,11 @@ type Grant struct {
 	ExpiresAt *time.Time
 }
 
-func (g Grant) covers(abs string, mode Mode, now time.Time) bool {
-	if !g.Mode.permits(mode) {
-		return false
-	}
+func (g Grant) covers(canonicalAbs string, mode Mode, now time.Time) bool {
 	if g.ExpiresAt != nil && !g.ExpiresAt.After(now) {
 		return false
 	}
-	return CoversPath(g.Path, g.Tree, abs)
-}
-
-// CoversPath reports whether grantPath includes abs. A tree grant covers the
-// path and every descendant; an exact grant covers only that path.
-func CoversPath(grantPath string, tree bool, abs string) bool {
-	grantPath = Normalize(grantPath)
-	abs = Normalize(abs)
-	if grantPath == "" || abs == "" {
-		return false
-	}
-	if abs == grantPath {
-		return true
-	}
-	if !tree {
-		return false
-	}
-	prefix := grantPath
-	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
-		prefix += string(filepath.Separator)
-	}
-	return strings.HasPrefix(abs, prefix)
+	return pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: g.Path, Access: g.Mode.access(), Tree: g.Tree}, canonicalAbs, mode.access())
 }
 
 // DurableSource returns durable grants for one project.
@@ -97,7 +81,7 @@ func (r *Runtime) SetDurableSource(fn DurableSource) {
 func (r *Runtime) Grant(rootSession string, g Grant) (bool, error) {
 	rootSession = strings.TrimSpace(rootSession)
 	g.ID = strings.TrimSpace(g.ID)
-	g.Path = Normalize(g.Path)
+	g.Path = pathgrant.Canonical(g.Path)
 	g.SourceCheckpointID = strings.TrimSpace(g.SourceCheckpointID)
 	if r == nil || rootSession == "" || g.ID == "" || g.Path == "" || !filepath.IsAbs(g.Path) {
 		return false, fmt.Errorf("granted path authority is incomplete")
@@ -173,7 +157,7 @@ func (r *Runtime) Covers(rootSession, projectID, abs string, mode Mode) (Grant, 
 	if r == nil {
 		return Grant{}, false
 	}
-	clean := Normalize(abs)
+	clean := pathgrant.Canonical(abs)
 	if clean == "" {
 		return Grant{}, false
 	}
@@ -190,7 +174,7 @@ func (r *Runtime) Covers(rootSession, projectID, abs string, mode Mode) (Grant, 
 	r.mu.RUnlock()
 	if durable != nil {
 		for _, g := range durable(projectID) {
-			g.Path = Normalize(g.Path)
+			g.Path = pathgrant.Canonical(g.Path)
 			if g.covers(clean, mode, now) {
 				return g, true
 			}
@@ -229,13 +213,4 @@ func (r *Runtime) Forget(rootSession string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.byRoot.Delete(rootSession)
-}
-
-// Normalize resolves path aliases through the deepest existing ancestor.
-func Normalize(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return ""
-	}
-	return filepath.Clean(filepath.FromSlash(fspath.CanonicalPath(path)))
 }

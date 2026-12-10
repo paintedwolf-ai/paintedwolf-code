@@ -6,9 +6,9 @@ metadata:
 
 # Orchestrate a large task
 
-**Entry check:** the work has several useful worker outcomes, concurrent or dependent, or one bounded assignment that benefits from isolation, a worker capability, or extra context. Keep trivial work inline.{% if not profile_has_task %}
+**Entry check:** work with several concurrent or dependent worker outcomes, or one bounded assignment needing isolation, a worker capability, or extra context. Keep trivial work inline, and do it before dispatching: while workers run you read and direct, and edits wait for them or go to them.{% if not profile_has_task %}
 
-You are a worker for this procedure: apply decomposition, dependency, and verification within your own assignment and report work that needs another role to the parent. Do not dispatch, invent worker results, or widen scope.{% endif %}
+You are a worker: apply decomposition, dependency, and verification within your assignment and report work needing another role to the parent. Do not dispatch, invent results, or widen scope.{% endif %}
 
 ## The loop
 
@@ -21,21 +21,21 @@ You are a worker for this procedure: apply decomposition, dependency, and verifi
 5. **Verify your own assignment against its `done_when` before reporting.**
 6. **Hand back evidence, not prose**: integrated overlays, explicit rejections, or a named blocker.{% endif %}
 7. **Keep dependent stages sequential.**{% if profile_has_record_finding %} `record_finding` shares short grounded findings; it is not a prerequisite channel.{% endif %}
-8. **Wait for every worker, inspect complete envelopes, integrate write overlays explicitly, and verify the combined result.**
+8. **Wait for every worker, read each result's report and change summary, open what needs a closer look{% if profile_has_preview_overlay %} with `preview_overlay`{% endif %}, integrate write overlays explicitly, and verify the combined result once no worker is running.**
 
 Stop when every checklist row is closed by an integrated overlay, an explicit rejection{% if profile_has_shelve_overlay %} or shelved result{% endif %}, or a named blocker. Send a partial result back to its worker{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %} at most once; a second failure is a decomposition problem.
 
 ## Procedures
 
-{% if profile_has_task %}Read the full orchestration procedure before the first dispatch; it holds the sizing table, the `task()` fields, and the dispatch shape.
+{% if profile_has_task %}Read the full procedure before first dispatch for sizing, `task()` fields, and dispatch shape.
 
-- [Orchestrate a large task](references/orchestrate_a_large_task.md): briefing, width, and integration mechanics. Topology choices: [briefs and topologies](references/orchestrate_a_large_task-briefs-and-topologies.md).
-- [Research then implement](references/research_then_implement.md): versions, APIs, standards, or unfamiliar architecture could change the build.
-- [Compare implementation approaches](references/compare_implementation_approaches.md): architecture, library, algorithm, or migration shape is undecided; judge isolated alternatives against a frozen rubric.
-- [Parallelize a configuration matrix](references/parallelize_a_configuration_matrix.md): one acceptance contract across platforms, versions, providers, or flags.
-- [Parallelize independent fixes](references/parallelize_independent_fixes.md): separable failures or findings partitioned by root cause without overlapping paths.
-- [Sweep a policy class](references/sweep_a_policy_class.md): one rule applied everywhere in scope, with a guard so it cannot return.
-{% else %}The orchestration procedure and its references are held by the coordinating parent; request specifics through your report if a worker needs one.
+- [Orchestrate a large task](references/orchestrate_a_large_task.md): briefing, width, integration. Topologies: [briefs and topologies](references/orchestrate_a_large_task-briefs-and-topologies.md).
+- [Research then implement](references/research_then_implement.md): versions, APIs, or unfamiliar architecture could change the build.
+- [Compare implementation approaches](references/compare_implementation_approaches.md): undecided design; judge isolated alternatives on a frozen rubric.
+- [Parallelize a configuration matrix](references/parallelize_a_configuration_matrix.md): one contract across platforms, versions, providers, or flags.
+- [Parallelize independent fixes](references/parallelize_independent_fixes.md): separable failures partitioned by root cause on disjoint paths.
+- [Sweep a policy class](references/sweep_a_policy_class.md): one rule applied across scope with a regression guard.
+{% else %}The procedure and references are held by the coordinator; request specifics in your report if needed.
 {% endif %}
 ## Report
 

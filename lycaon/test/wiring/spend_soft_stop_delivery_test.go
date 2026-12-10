@@ -106,6 +106,10 @@ func (spendSoftStopEmptyEvidence) WorkerLegs(context.Context, string, time.Time)
 	return nil, nil
 }
 
+func (spendSoftStopEmptyEvidence) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, nil
+}
+
 type forcedErrorSpendSoftStopEngine struct {
 	prompts.PromptTemplateEngine
 	forcedCalls int
