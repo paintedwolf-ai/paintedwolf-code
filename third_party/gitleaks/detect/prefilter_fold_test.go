@@ -25,6 +25,7 @@ func TestPrefilterFoldAdmitsOnlyItsBackingStore(t *testing.T) {
 			var charged int64
 			meter := budget.New(t.Context(), budget.Limits{
 				MaxAllocationBytes: limit,
+				MaxWork:            math.MaxInt64,
 				Reserve:            func(n int64) error { charged += n; return nil },
 			})
 			folded := foldedPrefilterText(raw, meter)
@@ -40,7 +41,7 @@ func TestPrefilterFoldAdmitsOnlyItsBackingStore(t *testing.T) {
 				t.Fatalf("fold of %q × %d changed=%v used %g buffers", unit, size, changed, allocs)
 			}
 			if changed {
-				refusing := budget.New(t.Context(), budget.Limits{MaxAllocationBytes: limit - 1})
+				refusing := budget.New(t.Context(), budget.Limits{MaxAllocationBytes: limit - 1, MaxWork: math.MaxInt64})
 				// Refusal should allocate only the meter's terminal error.
 				got := foldRefusalAllocs(t, limit, func() { _ = foldedPrefilterText(raw, refusing) })
 				want := foldRefusalAllocs(t, limit, func() { refusing.Allocate(limit) })

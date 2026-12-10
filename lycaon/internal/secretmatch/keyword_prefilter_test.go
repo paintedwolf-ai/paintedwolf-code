@@ -87,16 +87,50 @@ func overlappingOccurrences(text, keyword string) int64 {
 	}
 }
 
-// P1: the prefilter charges one unit per normalized byte plus one per trie
-// callback, with no per-keyword term, for the whole catalog keyword set and
-// for a subset of it.
+// A canonical fragment is inspected once before the trie walks it. A changed
+// fragment also copies or revisits every source byte to emit its folded form.
+func prefilterWork(raw, folded string, keywords []string) int64 {
+	work := int64(len(raw)) + int64(len(folded))
+	if raw != folded {
+		work += int64(len(raw))
+	}
+	for _, keyword := range keywords {
+		work += overlappingOccurrences(folded, keyword)
+	}
+	return work
+}
+
+// Dispatch visits the rule and checks through the first present keyword,
+// or all its keywords when none is present.
+func ruleDispatchWork(folded string, gate []string) (work int64, open bool) {
+	first := slices.IndexFunc(gate, func(keyword string) bool { return strings.Contains(folded, keyword) })
+	if first >= 0 {
+		return int64(1 + first + 1), true
+	}
+	return int64(1 + len(gate)), len(gate) == 0
+}
+
+func requireExactDetectorWork(t *testing.T, d *detect.Detector, text string, want int64) {
+	t.Helper()
+	//nolint:staticcheck // DetectBounded requires a detector fragment.
+	fragment := detect.Fragment{Raw: text}
+	if _, err := d.DetectBounded(t.Context(), fragment, prefilterLimits(want)); err != nil {
+		t.Fatalf("work budget %d should suffice for %d raw bytes: %v", want, len(text), err)
+	}
+	findings, err := d.DetectBounded(t.Context(), fragment, prefilterLimits(want-1))
+	var refused *budget.Error
+	if !errors.As(err, &refused) || refused.Resource != "work" || findings != nil {
+		t.Fatalf("work budget %d should refuse without findings, got %v, %v", want-1, findings, err)
+	}
+}
+
+// P1: fold passes, the trie walk and its callbacks have no per-keyword term.
 func TestKeywordPrefilterWorkIsIndependentOfKeywordCount(t *testing.T) {
 	full := catalogKeywords(t)
 	var subset []string
 	for i := 0; i < len(full); i += 2 {
 		subset = append(subset, full[i])
 	}
-	ctx := context.Background()
 	corpus := parityCorpus(t)
 	for name, keywords := range map[string][]string{"catalog": full, "half catalog": subset} {
 		// No rules: the bounded detector's only work is the prefilter.
@@ -105,21 +139,46 @@ func TestKeywordPrefilterWorkIsIndependentOfKeywordCount(t *testing.T) {
 			cfg.Keywords[keyword] = struct{}{}
 		}
 		d := detect.NewDetector(cfg)
-		for _, text := range corpus {
-			normalized := gconfig.FoldKeyword(text)
-			want := int64(len(normalized))
-			for _, keyword := range keywords {
-				want += overlappingOccurrences(normalized, keyword)
+		t.Run(name, func(t *testing.T) {
+			for _, text := range corpus {
+				normalized := gconfig.FoldKeyword(text)
+				requireExactDetectorWork(t, d, text, prefilterWork(text, normalized, keywords))
 			}
-			//nolint:staticcheck // The detector does not expose a replacement fragment.
-			if _, err := d.DetectBounded(ctx, detect.Fragment{Raw: text}, prefilterLimits(want)); err != nil {
-				t.Fatalf("%s keywords: prefilter over %d bytes exceeded %d work: %v", name, len(normalized), want, err)
+		})
+	}
+}
+
+// Every subset of these keywords exercises both single and shared gates in
+// opposite orders. A path-only rule has a fixed evaluation charge per raw byte.
+func TestDetectorWorkIncludesEachVisitedRuleAndGateProbe(t *testing.T) {
+	t.Parallel()
+	keywords := []string{"alpha", "beta", "gamma"}
+	gates := [][]string{keywords, {"gamma", "beta", "alpha"}, nil}
+	for _, catalog := range [][][]string{gates[:1], gates} {
+		cfg := gconfig.Config{Rules: map[string]gconfig.Rule{}}
+		for i, gate := range catalog {
+			id := fmt.Sprintf("path-%d", i)
+			cfg.Rules[id] = gconfig.Rule{RuleID: id, Path: regexp.MustCompile("^$"), Keywords: gate}
+		}
+		d := detect.NewDetector(cfg)
+		for subset := 0; subset < 1<<len(keywords); subset++ {
+			raw := "public"
+			for i, keyword := range keywords {
+				if subset&(1<<i) != 0 {
+					raw += " " + keyword
+				}
 			}
-			//nolint:staticcheck // The detector does not expose a replacement fragment.
-			_, err := d.DetectBounded(ctx, detect.Fragment{Raw: text}, prefilterLimits(want-1))
-			var refused *budget.Error
-			if !errors.As(err, &refused) || refused.Resource != "work" {
-				t.Fatalf("%s keywords: prefilter over %d bytes charged less than %d work: %v", name, len(normalized), want, err)
+			for _, text := range []string{raw, strings.ToUpper(raw), raw + "ſ", raw + "\xff"} {
+				folded := gconfig.FoldKeyword(text)
+				want := prefilterWork(text, folded, keywords)
+				for _, gate := range catalog {
+					visit, open := ruleDispatchWork(folded, gate)
+					want += visit
+					if open {
+						want += int64(len(text))
+					}
+				}
+				requireExactDetectorWork(t, d, text, want)
 			}
 		}
 	}
