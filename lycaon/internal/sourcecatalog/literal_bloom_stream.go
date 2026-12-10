@@ -4,7 +4,7 @@ import (
 	"io"
 	"unicode/utf8"
 
-	"github.com/lycaon/lycaon/internal/litprefilter"
+	gconfig "github.com/zricethezav/gitleaks/v8/config"
 )
 
 // literalBloomStream folds complete runes directly into the trigram window.
@@ -51,10 +51,7 @@ func (s *literalBloomStream) writeChunk(raw []byte) {
 				s.invalidate()
 				return
 			}
-			if 'a' <= c && c <= 'z' {
-				c -= 'a' - 'A'
-			}
-			s.addByte(c)
+			s.addByte(byte(gconfig.FoldKeywordRune(rune(c))))
 			raw = raw[1:]
 			continue
 		}
@@ -73,7 +70,7 @@ func (s *literalBloomStream) addEncodedRune(raw []byte) int {
 		return size
 	}
 	var encoded [utf8.UTFMax]byte
-	for _, b := range utf8.AppendRune(encoded[:0], litprefilter.CanonicalFold(r)) {
+	for _, b := range utf8.AppendRune(encoded[:0], gconfig.FoldKeywordRune(r)) {
 		s.addByte(b)
 	}
 	return size
