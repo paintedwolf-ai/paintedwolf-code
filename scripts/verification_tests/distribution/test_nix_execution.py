@@ -82,8 +82,7 @@ sys.exit(int(control.get('nonflake_exit', 0)))
                     patch.object(nix.platform, "system", return_value="Linux"), \
                     patch.object(nix.platform, "machine", return_value="x86_64"):
                 command = nix.command("build", self.root, component)
-                self.assertIn(component, nix.COMPONENTS)
-                self.assertEqual(command[-1], "git+file://" + str(self.root) + "#packages.x86_64-linux." + component)
+                self.assertEqual(command[-1], "git+file://" + str(self.root) + "#legacyPackages.x86_64-linux.qualification." + component)
                 self.assertEqual(command[command.index("sandbox") + 1], "true")
                 self.assertIn("--no-write-lock-file", command)
 
@@ -169,14 +168,14 @@ sys.exit(int(control.get('nonflake_exit', 0)))
             with self.subTest(machine=machine), patch.object(nix.platform, "system", return_value="Linux"), \
                     patch.object(nix.platform, "machine", return_value=machine):
                 command = nix.command("build", self.root, "nixos-module")
-                self.assertEqual(command[-1], "git+file://" + str(self.root) + "#checks." + system + ".nixos-module")
+                self.assertEqual(command[-1], "git+file://" + str(self.root) + "#legacyPackages." + system + ".qualification.nixos-module")
                 self.assertIn("--no-write-lock-file", command)
 
     def test_finalized_scanner_has_a_fixed_native_component_selection(self):
         with patch.object(nix.platform, "system", return_value="Linux"), \
                 patch.object(nix.platform, "machine", return_value="x86_64"):
             command = nix.command("build", self.root, "scanner-finalized")
-            self.assertEqual(command[-1], "git+file://" + str(self.root) + "#packages.x86_64-linux.scanner-finalized")
+            self.assertEqual(command[-1], "git+file://" + str(self.root) + "#legacyPackages.x86_64-linux.qualification.scanner-finalized")
             self.assertIn("sandbox", command)
             self.assertIn("true", command)
 

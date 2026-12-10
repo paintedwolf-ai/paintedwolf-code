@@ -69,7 +69,7 @@ in rust.buildRustPackage {
   meta = {
     description = "Painted Wolf Code E4B generation service with Vulkan support";
     license = lib.licenses.asl20;
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = import ./supported-systems.nix;
     mainProgram = "nativegen";
   };
 }

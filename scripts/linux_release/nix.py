@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -19,11 +20,6 @@ from .support_matrix import machines
 from .nix_runner import NIX
 
 ROOT = Path(__file__).resolve().parents[2]
-COMPONENTS = ("default", "bun-lock", "frontend", "shell", "engine", "bound-engine", "bialy", "nativegen", "model-bundle", "generation-seed-check", "document-core",
-              "desktop-settings-observer", "desktop-shell-check", "resources", "browser", "gitengine", "ocr",
-              "decision-resources", "scanner-original", "scanner-finalized", "notices", "notice-tools",
-              "closure-notices", "scanner-host-tools", "nixos-module", *factory_source.VM_COMPONENTS,
-              "nix-workflow-fixture")
 
 
 def destination(root: Path, path: Path | None) -> Path | None:
@@ -45,16 +41,19 @@ def copy_closure(nix: list[str], outputs: list[str], path: Path, environment: di
 
 
 def command(operation: str, root: Path, component: str = "default", source: str | None = None) -> list[str]:
+    external = source is not None
+    if not re.fullmatch(r"[a-z][a-z0-9-]*", component):
+        raise ValueError("invalid Nix component name")
     source = source or "git+file://" + str(root)
     if operation == "check":
         return NIX + ["flake", "check", "-L", "--no-build", "--all-systems", "--no-write-lock-file", source]
     if platform.system() != "Linux" or platform.machine() not in machines():
         raise ValueError("native Nix package builds require Linux amd64 or arm64")
     system = machines()[platform.machine()]["nix_system"]
-    section = "checks" if component == "nixos-module" else "packages"
+    section = "packages." + system if external else "legacyPackages." + system + ".qualification"
     return NIX + ["build", "-L", "--json", "--no-link", "--no-write-lock-file",
                   "--option", "sandbox", "true", "--max-jobs", "1", "--cores", "1",
-                  source + "#" + section + "." + system + "." + component]
+                  source + "#" + section + "." + component]
 
 
 def execute(operation: str, root: Path = ROOT, component: str = "default",
@@ -68,7 +67,6 @@ def execute(operation: str, root: Path = ROOT, component: str = "default",
             raise ValueError("Explicit application input is restricted to scanner host-tools builds")
         if not application_root.is_absolute() or application_root.resolve() != application_root:
             raise ValueError("Application input must be a physical absolute checkout")
-        import re
         if not re.fullmatch("[0-9a-f]{40}", application_commit):
             raise ValueError("Application input requires a full immutable commit")
         if subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=application_root, text=True).strip() != str(application_root):
@@ -192,7 +190,7 @@ def prepare_lock(root, factory_root, commit, role, environment, report):
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=("check", "build"))
-    parser.add_argument("--component", choices=COMPONENTS, default="default")
+    parser.add_argument("--component", default="default")
     parser.add_argument("--archive-dir", type=Path)
     parser.add_argument("--factory-source-root", type=Path)
     parser.add_argument("--factory-source-commit")
