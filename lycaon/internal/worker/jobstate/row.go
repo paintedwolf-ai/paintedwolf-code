@@ -3,6 +3,7 @@ package jobstate
 import (
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -70,6 +71,7 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if err := loadWorkerRoundWire(ctx, database, &task); err != nil {
 		return nil, err
 	}
+	task.Label = workeridentity.DisplayLabel(task.WorkerName, task.AgentType, workeridentity.WorkspaceKey(task.ProjectID, task.WorkerRecordID, task.ID))
 	task.CreatedAt, err = db.ParseTime(r.CreatedAt)
 	if err != nil {
 		return nil, err

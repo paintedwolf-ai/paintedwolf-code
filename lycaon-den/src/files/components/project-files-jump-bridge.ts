@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 /** Session-scoped jump history by project. */
 
 import {
@@ -64,11 +65,11 @@ export function retargetProjectJumpHistory(
   const mapEntry = (entry: JumpEntry): JumpEntry | null => {
     const parsed = parseFileBufferKey(entry.bufferKey);
     let nextKey = entry.bufferKey;
-    if (parsed?.kind === "path" && parsed.rootId === rootId && !parsed.jobId) {
+    if (parsed?.kind === "path" && parsed.rootId === rootId && !isWorkerFileBuffer({ jobId: parsed.jobId })) {
       const nextPath = retargetPathUnderPath(parsed.path, fromPath, toPath);
       if (nextPath != null) nextKey = fileBufferKey(toRootId, nextPath);
     }
-    if (entry.rootId !== rootId || entry.jobId) {
+    if (entry.rootId !== rootId || isWorkerFileBuffer(entry)) {
       return { ...entry, bufferKey: nextKey };
     }
     const nextPath = retargetPathUnderPath(entry.path, fromPath, toPath);

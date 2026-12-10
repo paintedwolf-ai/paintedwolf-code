@@ -2,6 +2,7 @@ package sourcecontracts
 
 import (
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -21,7 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
-	"github.com/lycaon/lycaon/internal/workerworkspace"
+
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -75,7 +76,7 @@ func TestWorkerSourceReadsUseRecordedRootLayout(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 	workertest.BindBranch(t, database, workerID, branchRoot)
-	workspaceKey := workerworkspace.Key(p.ID, "", workerID)
+	workspaceKey := workeridentity.WorkspaceKey(p.ID, "", workerID)
 	read := func(root string) *httptest.ResponseRecorder {
 		t.Helper()
 		q := url.Values{"path": {"same.go"}, "root_id": {root}, "session_id": {sess.ID}, "workspace_key": {workspaceKey}}

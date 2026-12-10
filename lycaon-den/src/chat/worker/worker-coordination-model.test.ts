@@ -73,17 +73,17 @@ describe("worker-coordination-model", () => {
     expect(reservationsFor(undefined, row("job-a"))).toEqual([]);
   });
 
-  it("findingAgentLabel names the author's worker, else its agent type, else a short job id", () => {
+  it("findingAgentLabel uses the roster label for a known author", () => {
     const workers: WorkerTask[] = [
-      { id: "job-a", agent_type: "code-reviewer", status: "running", created_at: "t", worker_name: "reviewer" },
-      { id: "job-b", agent_type: "code-reviewer", status: "running", created_at: "t" },
+      { id: "job-a", label: "named reviewer", agent_type: "code-reviewer", status: "running", created_at: "t", worker_name: "reviewer" },
+      { id: "job-b", label: "second reviewer", agent_type: "code-reviewer", status: "running", created_at: "t" },
     ];
-    expect(findingAgentLabel(workers, "job-a")).toBe("reviewer");
-    expect(findingAgentLabel(workers, "job-b")).toBe("code-reviewer");
+    expect(findingAgentLabel(workers, "job-a")).toBe("named reviewer");
+    expect(findingAgentLabel(workers, "job-b")).toBe("second reviewer");
     expect(
       findingAgentLabel(workers, "C7503D7A-EC68-4AE8-B6FC-CBDEC7350B17"),
-    ).toBe("C7503D7A");
+    ).toBe("");
     expect(findingAgentLabel(workers, "")).toBe("");
-    expect(findingAgentLabel(undefined, "short")).toBe("short");
+    expect(findingAgentLabel(undefined, "short")).toBe("");
   });
 });

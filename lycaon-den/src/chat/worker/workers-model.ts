@@ -86,22 +86,10 @@ export function workerRowStatus(worker: WorkerTask): WorkerRowStatus {
   }
 }
 
-export function workerAgentLabel(worker: WorkerTask): string {
-  return worker.agent_type?.trim() || "worker";
-}
-
 /** Heading for a Workers tab row; nested workers show "<name> · started by <parent>". */
 export function workerRowAgentHeading(worker: WorkerTask): string {
-  const name = worker.worker_name?.trim();
-  const agent = workerAgentLabel(worker);
   const parent = worker.parent_worker_name?.trim();
-  if (parent) {
-    return `${name || agent} · started by ${parent}`;
-  }
-  if (name && name !== agent) {
-    return `${name} · ${agent}`;
-  }
-  return agent;
+  return parent ? `${worker.label} · started by ${parent}` : worker.label;
 }
 
 /** First non-empty line of text, for card titles and drawer rows. */
@@ -114,7 +102,7 @@ export function workerBriefTitleLine(
 }
 
 export function workerRowTitle(worker: WorkerTask): string {
-  return workerBriefTitleLine(worker.brief) ?? workerAgentLabel(worker);
+  return workerBriefTitleLine(worker.brief) ?? worker.label;
 }
 
 /** Disambiguate duplicate briefs in the workers drawer. */
@@ -125,15 +113,14 @@ export function workerRowTitleDisambiguated(
   const title = workerRowTitle(worker);
   const dupes = peers.filter((w) => workerRowTitle(w) === title);
   if (dupes.length <= 1) return title;
-  const id = worker.id?.trim();
-  if (id && id.length >= 8) return `${title} · ${id.slice(0, 8)}`;
-  return title;
+  return title === worker.label ? title : `${title} · ${worker.label}`;
 }
 
 /** Stable comparison for store writes — skip when SSE/HTTP payloads are unchanged. */
 export function workerStoreFingerprint(worker: WorkerTask): string {
   return [
     worker.id,
+    worker.label,
     worker.status,
     worker.worker_record_id ?? "",
     worker.worker_name ?? "",

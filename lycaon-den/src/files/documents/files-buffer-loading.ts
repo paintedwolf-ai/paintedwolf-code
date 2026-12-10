@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import { outsideFileId } from "../source/outside-namespace.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { retainFileDocument } from "../documents/files-residency.ts";
@@ -88,7 +89,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         const res = opened.source;
         const releaseOpened = () => { if (opened.document) void releaseUnclaimedEditorDocument(projectId(), opened.document).catch(() => undefined); };
         if (!isCurrent()) { releaseOpened(); return; }
-        const isWorker = Boolean(buf.workspaceKey || buf.jobId);
+        const isWorker = isWorkerFileBuffer(buf);
         const expectedKind = isWorker ? "worker" : "project";
         if (res.workspace_kind !== expectedKind) {
           releaseOpened();
@@ -163,8 +164,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           !sourceLoaded &&
           err instanceof LycaonApiError &&
           err.code === "source_not_found" &&
-          !buf.workspaceKey &&
-          !buf.jobId
+          !isWorkerFileBuffer(buf)
         ) {
           const wt = bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
           const listing = await (wt

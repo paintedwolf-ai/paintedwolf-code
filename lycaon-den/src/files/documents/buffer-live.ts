@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import { isFormatConfigPath } from "../../components/source/editor/format-settings.ts";
 import { refreshFileDocumentMetadata } from "./files-document-metadata.ts";
 /** Apply source changes to open buffers. */
@@ -61,7 +62,7 @@ function reactsTo(
     if (!jobId) return false;
     return (buf.jobId ?? "") === jobId;
   }
-  if (buf.workspaceKey || buf.jobId) return false;
+  if (isWorkerFileBuffer(buf)) return false;
   if (workspaceId && buf.workspaceId && buf.workspaceId !== workspaceId) return false;
   return true;
 }

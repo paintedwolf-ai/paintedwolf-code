@@ -167,6 +167,7 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
       rootId: buffer().rootId,
       path: buffer().path,
       ...(buffer().jobId ? { jobId: buffer().jobId } : {}),
+      workspaceKey: buffer().workspaceKey,
       line,
     });
     rememberReturn(line);
@@ -187,6 +188,7 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
       rootId: buffer().rootId,
       path: buffer().path,
       ...(buffer().jobId ? { jobId: buffer().jobId } : {}),
+      workspaceKey: buffer().workspaceKey,
       line,
     });
     rememberReturn(line);

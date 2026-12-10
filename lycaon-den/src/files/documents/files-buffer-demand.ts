@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import { createEffect, createMemo, untrack } from "solid-js";
 import { filesBufferNeedsBody, type FileBuffer } from "./files-buffer-state.ts";
 import { markFilesBufferLoading } from "./project-files-buffer-io.ts";
@@ -31,7 +32,7 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
     const durable: string[] = [];
     for (const key of s.order) {
       const buf = s.byKey[key];
-      if (!buf || buf.preview || buf.jobId) continue;
+      if (!buf || buf.preview || isWorkerFileBuffer(buf)) continue;
       durable.push([
         buf.rootId,
         buf.rootLabel,
@@ -41,7 +42,7 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
         buf.pinned ? "pinned" : "",
       ].join("\0"));
     }
-    return { id: projectId(), activeKey: active && !active.preview && !active.jobId ? active.key : undefined, durable };
+    return { id: projectId(), activeKey: active && !active.preview && !isWorkerFileBuffer(active) ? active.key : undefined, durable };
   }, ({ id, activeKey, durable }) => {
     if (activeKey) hotExitActiveKey = activeKey;
     const next = [hotExitActiveKey, ...durable].join("\x01");
@@ -63,7 +64,7 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
     }
     if (!buf.loading) return;
     if (historical) return { id, key: buf.key, action: "show-version" } as const;
-    if (buf.jobId || workspaceSettled()) return { id, buf, action: "load" } as const;
+    if (isWorkerFileBuffer(buf) || workspaceSettled()) return { id, buf, action: "load" } as const;
   }, (demand) => {
     if (!demand) return;
     const { id, action } = demand;
@@ -86,7 +87,7 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
     const neighbors = [s.order[index - 1], s.order[index + 1]].flatMap((neighbor) => {
       const buf = neighbor ? s.byKey[neighbor] : undefined;
       if (!buf) return [];
-      const eligible = ready && !buf.loadError && !versionForBuffer(buf) && (Boolean(buf.jobId) || workspaceSettled());
+      const eligible = ready && !buf.loadError && !versionForBuffer(buf) && (isWorkerFileBuffer(buf) || workspaceSettled());
       return [{ buf, eligible }];
     });
     return { id: projectId(), key, neighbors };
@@ -123,7 +124,7 @@ export function observeFilesBufferDemand(options: BufferDemandOptions) {
         projectId: projectId(), requestedKey: key, presentationPending: editorPresentationPending(),
         displayedKey: pane ? parseFilesPaneKey(pane)?.key ?? null : null,
         readInFlight: !!buf && sharedBufferLoadRequests.inFlight(bufferRequestIdentity(projectId(), buf)),
-        workspaceResolving: !buf?.jobId && !workspaceSettled(),
+        workspaceResolving: !isWorkerFileBuffer(buf) && !workspaceSettled(),
         preparing: pendingPreparation(buf),
         elapsedMs: Date.now() - started,
       });

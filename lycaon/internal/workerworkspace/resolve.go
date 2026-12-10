@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/people"
@@ -340,7 +341,7 @@ func (s *Service) ResolveForJob(ctx context.Context, person people.Person, proje
 	if !ok || task == nil {
 		return nil, nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
-	key := Key(projectID, task.WorkerRecordID, task.ID)
+	key := workeridentity.WorkspaceKey(projectID, task.WorkerRecordID, task.ID)
 	resolved, err := s.Resolve(ctx, person, projectID, sessionID, key, "", IntentLive)
 	return resolved, task, err
 }

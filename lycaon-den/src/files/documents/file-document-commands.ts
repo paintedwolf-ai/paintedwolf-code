@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import { createSignal } from "solid-js";
 import { canEditLoadedSource, sourceSaveErrorMessage } from "../../components/source/editor/source-editor-model.ts";
 import { LycaonApiError } from "../../api/http.ts";
@@ -43,24 +44,25 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
   };
   const [savedFlash, setSavedFlash] = createSignal(false);
   const sourceEditable = (buf: FileBuffer) =>
-    !buf.workspaceKey &&
+    !isWorkerFileBuffer(buf) &&
     canEditLoadedSource({
       kind: buf.kind,
       overLimit: buf.overLimit,
       sha256: buf.baseSha256,
       encoding: buf.encoding,
       jobId: buf.jobId,
+      workspaceKey: buf.workspaceKey,
       writable: buf.writable,
     });
   const editable = (buf: FileBuffer) =>
-    !buf.workspaceKey &&
+    !isWorkerFileBuffer(buf) &&
     versionForBuffer(buf) == null &&
     !buf.loading && !buf.loadError && !buf.editorResolving && !buf.editorEditingBlock &&
     !buf.editorOpening &&
     (Boolean(buf.checkoutUnavailable && buf.documentId) || sourceEditable(buf)) &&
     editorReplica(buf.documentId) != null;
   const saveable = (buf: FileBuffer) =>
-    !buf.workspaceKey &&
+    !isWorkerFileBuffer(buf) &&
     versionForBuffer(buf) == null &&
     !buf.checkoutUnavailable &&
     sourceEditable(buf) &&
@@ -112,8 +114,7 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
       .map((key) => state().byKey[key])
       .find((candidate) =>
         candidate != null &&
-        !candidate.workspaceKey &&
-        !candidate.jobId &&
+        !isWorkerFileBuffer(candidate) &&
         candidate.rootId === buffer.rootId &&
         candidate.path === buffer.path
       );
@@ -133,13 +134,14 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
       rootId: buffer.rootId,
       path: buffer.path,
       ...(buffer.jobId ? { jobId: buffer.jobId } : {}),
+      workspaceKey: buffer.workspaceKey,
       line: 1,
     });
   };
 
   const makeBufferEditable = (buffer: FileBuffer) => {
     const c = client();
-    if (!c || buffer.workspaceKey || buffer.jobId || !buffer.baseSha256 || !buffer.rootId) return;
+    if (!c || isWorkerFileBuffer(buffer) || !buffer.baseSha256 || !buffer.rootId) return;
     const change = beginEditorStateChange();
     setSaveError(null);
     void c.makeProjectSourceEditable(
