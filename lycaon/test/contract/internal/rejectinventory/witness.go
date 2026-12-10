@@ -47,17 +47,17 @@ type Finding struct {
 }
 
 func (f Finding) String() string {
-	return fmt.Sprintf("%s:%d in %s %v: %s", f.Site.Rel, f.Site.Line, f.Site.Func, f.Site.Codes, f.Detail)
+	return fmt.Sprintf("%s in %s %v: %s", f.Site.Location(), f.Site.Func, f.Site.Codes, f.Detail)
 }
 
-// UnwitnessedDecisions returns the authority sites selected by inScope that no
+// UnwitnessedDecisions returns every authority site that no
 // witness reaches. A witness covers a site only when its code is one the site
 // emits and its decision is a producer on one of the site's decision routes,
 // so evidence for another emitter of the same code does not count.
-func UnwitnessedDecisions(inv Inventory, inScope func(Site) bool, witnesses []Witness) []Finding {
+func UnwitnessedDecisions(inv Inventory, witnesses []Witness) []Finding {
 	var out []Finding
 	for _, site := range inv.Sites {
-		if !site.Authority || !inScope(site) {
+		if !site.Authority {
 			continue
 		}
 		if !witnessed(site, witnesses) {

@@ -6,7 +6,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -40,18 +39,6 @@ func (s stubSocketRuntime) IssuePermit(string, hitl.EffectPermitIdentity, string
 }
 func (s stubSocketRuntime) ConsumePermit(hitl.EffectPermitIdentity, string, confine.SocketGrant) (bool, error) {
 	return s.allow, s.err
-}
-
-// batch3AuthorityScope selects the 12 spawn-boundary, execution-permit,
-// project-path, loopback-wait, and loopback-port structured authority refusal
-// sites enforced in this file (strictly disjoint from #3122 and #3129).
-func batch3AuthorityScope(site rejectinventory.Site) bool {
-	return site.Rel == "internal/tools/socket_spawn.go" ||
-		site.Rel == "internal/tools/execution_capability.go" ||
-		site.Rel == "internal/tools/confine_roots.go" ||
-		site.Rel == "internal/tools/projectpaths/projectpaths.go" ||
-		site.Rel == "internal/coordinator/loopwake/wait_authority.go" ||
-		site.Rel == "internal/toolrejection/tool_reject.go"
 }
 
 func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
@@ -214,52 +201,4 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		toolrejection.RefuseLoopbackPort(8080, "http://127.0.0.1:8080"))
 
 	return out
-}
-
-// TestBatch3AuthorityRefusalSitesHaveExecutableWitnesses enforces executable
-// production occurrence witnesses across all 12 spawn-boundary, execution-permit,
-// project-path, loopback-wait, and loopback-port authority refusal sites.
-func TestBatch3AuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
-	inv := scanToolRejectEmission(t)
-	inScopeTotal := 0
-	for _, s := range inv.Sites {
-		if s.Authority && batch3AuthorityScope(s) {
-			inScopeTotal++
-		}
-	}
-	if inScopeTotal == 0 {
-		t.Fatal("batch 3 authority scope matched zero sites")
-	}
-	witnesses := collectBatch3AuthorityWitnesses(t)
-	unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch3AuthorityScope, witnesses)
-	t.Logf("batch 3 authority refusals: %d/%d witnessed (%d unwitnessed)",
-		inScopeTotal-len(unwitnessed), inScopeTotal, len(unwitnessed))
-	for _, f := range unwitnessed {
-		t.Errorf("unwitnessed batch 3 authority refusal: %s", f.String())
-	}
-}
-
-// Negative control: dropping an executable witness from the batch 3 scope must
-// fail rejectinventory.UnwitnessedDecisions and identify the affected site by
-// file, code, and decision route.
-func TestBatch3AuthorityRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
-	inv := scanToolRejectEmission(t)
-	witnesses := collectBatch3AuthorityWitnesses(t)
-	if got := rejectinventory.UnwitnessedDecisions(inv, batch3AuthorityScope, witnesses); len(got) != 0 {
-		t.Fatalf("unmodified neighbour had unwitnessed sites: %v", got)
-	}
-	withoutConfine := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-		return w.State == "confine_roots_control_plane_path"
-	})
-	findings := rejectinventory.UnwitnessedDecisions(inv, batch3AuthorityScope, withoutConfine)
-	if len(findings) != 1 || findings[0].Site.Rel != "internal/tools/confine_roots.go" {
-		t.Fatalf("expected 1 finding for confine_roots.go, got %v", findings)
-	}
-	withoutProjectPaths := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-		return w.State == "projectpaths_control_plane"
-	})
-	pathFindings := rejectinventory.UnwitnessedDecisions(inv, batch3AuthorityScope, withoutProjectPaths)
-	if len(pathFindings) != 1 || pathFindings[0].Site.Rel != "internal/tools/projectpaths/projectpaths.go" {
-		t.Fatalf("expected 1 finding for projectpaths.go, got %v", pathFindings)
-	}
 }

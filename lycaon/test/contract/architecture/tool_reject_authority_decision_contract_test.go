@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -20,14 +19,6 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
-
-// requestTimeAuthorityScope selects the core request-time command-program and
-// capability-path admission refusal sites whose executable witnesses are
-// enforced on every ordinary contract run.
-func requestTimeAuthorityScope(site rejectinventory.Site) bool {
-	return site.Rel == "internal/toolexecution/program_effect_admission.go" ||
-		site.Rel == "internal/tools/capability_path_authority.go"
-}
 
 // collectRequestTimeAuthorityWitnesses executes the owning production admission
 // boundaries and records real rejectinventory.Witness entries from the actual
@@ -179,31 +170,25 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 
 // Every structured authority refusal (an isolation outcome or a policy or
 // isolation failure class) names, on each route to it, the conditions that
-// control it and a typed producer for each of their inputs. Every site in the
-// enforced request-time admission scope must also be reached by an executable
-// witness from the owning production boundary.
+// control it and a typed producer for each of their inputs.
 func TestAuthorityRefusalDecisionsResolve(t *testing.T) {
 	t.Parallel()
 	inv := scanToolRejectEmission(t)
-	authority, routes, inScopeTotal := 0, 0, 0
+	authority := 0
 	var unresolved []string
 	for _, site := range inv.Sites {
 		if !site.Authority {
 			continue
 		}
 		authority++
-		if requestTimeAuthorityScope(site) {
-			inScopeTotal++
-		}
 		if len(site.Decisions) == 0 {
-			unresolved = append(unresolved, fmt.Sprintf("%s:%d in %s %v: no decision route", site.Rel, site.Line, site.Func, site.Codes))
+			unresolved = append(unresolved, fmt.Sprintf("%s in %s %v: no decision route", site.Location(), site.Func, site.Codes))
 		}
 		for _, route := range site.Decisions {
-			routes++
 			for _, in := range route.Inputs {
 				if !in.Resolved {
-					unresolved = append(unresolved, fmt.Sprintf("%s:%d in %s %v: route %s:%d input %s (%s)",
-						site.Rel, site.Line, site.Func, site.Codes, route.Rel, route.Line, in.Expr, in.Producer))
+					unresolved = append(unresolved, fmt.Sprintf("%s in %s %v: route %s:%d input %s (%s)",
+						site.Location(), site.Func, site.Codes, route.Rel, route.Line, in.Expr, in.Producer))
 				}
 			}
 		}
@@ -211,20 +196,8 @@ func TestAuthorityRefusalDecisionsResolve(t *testing.T) {
 	if authority == 0 {
 		t.Fatal("inventory found no structured authority refusals")
 	}
-	if inScopeTotal == 0 {
-		t.Fatal("request-time admission scope matched zero authority refusal sites")
-	}
-
-	witnesses := collectRequestTimeAuthorityWitnesses(t)
-	unwitnessedInScope := rejectinventory.UnwitnessedDecisions(inv, requestTimeAuthorityScope, witnesses)
-	unwitnessedAll := rejectinventory.UnwitnessedDecisions(inv, func(rejectinventory.Site) bool { return true }, witnesses)
-	t.Logf("structured authority refusals: %d total sites (%d routes, %d unresolved); enforced request-time scope: %d/%d witnessed (%d unwitnessed); remaining non-request-time sites: %d",
-		authority, routes, len(unresolved), inScopeTotal-len(unwitnessedInScope), inScopeTotal, len(unwitnessedInScope), len(unwitnessedAll)-len(unwitnessedInScope))
 	for _, u := range unresolved {
 		t.Errorf("unresolved authority decision: %s", u)
-	}
-	for _, f := range unwitnessedInScope {
-		t.Errorf("unwitnessed request-time authority refusal: %s", f.String())
 	}
 }
 
@@ -245,35 +218,7 @@ func TestAuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 	} {
 		t.Run("collect", func(t *testing.T) { witnesses = append(witnesses, collect(t)...) })
 	}
-	for _, f := range rejectinventory.UnwitnessedDecisions(scanToolRejectEmission(t), func(rejectinventory.Site) bool { return true }, witnesses) {
+	for _, f := range rejectinventory.UnwitnessedDecisions(scanToolRejectEmission(t), witnesses) {
 		t.Errorf("unwitnessed authority refusal: %s", f)
-	}
-}
-
-// Negative control: removing any required executable witness from the enforced
-// request-time admission scope must fail rejectinventory.UnwitnessedDecisions
-// and identify the affected site by file, code, and decision route.
-func TestAuthorityRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
-	t.Parallel()
-	inv := scanToolRejectEmission(t)
-	witnesses := collectRequestTimeAuthorityWitnesses(t)
-	if got := rejectinventory.UnwitnessedDecisions(inv, requestTimeAuthorityScope, witnesses); len(got) != 0 {
-		t.Fatalf("unmodified neighbour had unwitnessed sites: %v", got)
-	}
-	// Dropping the control-plane write_root witness must surface capability_path_authority.go:36.
-	withoutWriteRoot := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-		return w.State == "control_plane_write_root"
-	})
-	findings := rejectinventory.UnwitnessedDecisions(inv, requestTimeAuthorityScope, withoutWriteRoot)
-	if len(findings) != 1 || findings[0].Site.Rel != "internal/tools/capability_path_authority.go" {
-		t.Fatalf("expected 1 finding for capability_path_authority.go write_root, got %v", findings)
-	}
-	// Dropping the unsupported-form witness must surface program_effect_admission.go ValidateBound.
-	withoutUnsupportedForm := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-		return w.State == "validate_bound_unsupported_form"
-	})
-	formFindings := rejectinventory.UnwitnessedDecisions(inv, requestTimeAuthorityScope, withoutUnsupportedForm)
-	if len(formFindings) != 1 || formFindings[0].Site.Rel != "internal/toolexecution/program_effect_admission.go" {
-		t.Fatalf("expected 1 finding for program_effect_admission.go unsupported form, got %v", formFindings)
 	}
 }

@@ -35,11 +35,16 @@ type Site struct {
 	Outcome   Outcome
 	Kind      Kind
 	Rel       string
-	Line      int
+	line      int
 	Func      string
 	Upstream  string
 	Authority bool
 	Decisions []DecisionContext
+}
+
+// Location identifies the source in diagnostics. Witness selection uses the typed decision.
+func (s Site) Location() string {
+	return fmt.Sprintf("%s:%d", s.Rel, s.line)
 }
 
 // Unresolved is an emission whose code has no finite typed producer.
@@ -263,7 +268,7 @@ func (s *scan) record(inv *Inventory, d funcDecl, key, rel string, n ast.Node, e
 		return
 	}
 	site := Site{
-		Outcome: res.outcome, Kind: em.kind, Rel: rel, Line: line,
+		Outcome: res.outcome, Kind: em.kind, Rel: rel, line: line,
 		Func: key, Upstream: res.upstream, Authority: em.authority,
 	}
 	for _, code := range res.codes {

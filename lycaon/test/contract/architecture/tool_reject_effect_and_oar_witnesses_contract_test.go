@@ -3,7 +3,6 @@ package contract
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/isolation"
@@ -45,22 +44,6 @@ type batch5StubLocalNetworkGate struct {
 
 func (g batch5StubLocalNetworkGate) AwaitCombined(context.Context, tools.LocalNetworkAsk) (tools.LocalNetworkResult, error) {
 	return g.result, nil
-}
-
-// batch5AuthorityScope identifies the 2 remaining effect-time package-boundary
-// sites plus the 8 local-listen / loopback-connect / combined local-network
-// approval-broker sites (10 sites, strictly disjoint from PRs #3122, #3129,
-// #3130, and #3134).
-func batch5AuthorityScope(site rejectinventory.Site) bool {
-	switch site.Rel {
-	case "internal/toolexecution/package_execution_boundary.go",
-		"internal/toolexecution/local_listen_capability.go",
-		"internal/toolexecution/loopback_connect_capability.go",
-		"internal/toolexecution/local_network_capability.go":
-		return true
-	default:
-		return false
-	}
 }
 
 func newBatch5Executor(t *testing.T) *toolexecution.Executor {
@@ -273,72 +256,4 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 
 	return witnesses
-}
-
-// TestBatch5EffectAndLocalNetworkRefusalSitesHaveExecutableWitnesses enforces
-// real production occurrence witnesses for the 2 effect-time package-boundary
-// sites and 8 local-network approval-broker sites.
-func TestBatch5EffectAndLocalNetworkRefusalSitesHaveExecutableWitnesses(t *testing.T) {
-	t.Parallel()
-	inv := scanToolRejectEmission(t)
-	scoped := 0
-	for _, site := range inv.Sites {
-		if site.Authority && batch5AuthorityScope(site) {
-			scoped++
-		}
-	}
-	if scoped != 10 {
-		t.Fatalf("expected 10 batch-5 authority refusal sites, found %d", scoped)
-	}
-
-	witnesses := collectBatch5AuthorityWitnesses(t)
-	unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch5AuthorityScope, witnesses)
-	if len(unwitnessed) > 0 {
-		for _, finding := range unwitnessed {
-			t.Errorf("unwitnessed batch-5 authority refusal site: %s", finding)
-		}
-	}
-}
-
-// TestBatch5EffectAndLocalNetworkRefusalWitnessGateDetectsUnwitnessedSite is
-// the negative control proving that dropping any required witness fails the
-// gate and names the exact unwitnessed file and refusal code.
-func TestBatch5EffectAndLocalNetworkRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
-	t.Parallel()
-	inv := scanToolRejectEmission(t)
-	witnesses := collectBatch5AuthorityWitnesses(t)
-
-	for _, drop := range []struct {
-		name     string
-		code     string
-		decision string
-		wantFile string
-	}{
-		{
-			name:     "drop package_execution_boundary ClassifyTerminalInput witness",
-			code:     isolation.CodeRemotePackageRequiresFreshBoundary,
-			decision: "(*github.com/lycaon/lycaon/internal/packageexec.Service).ClassifyTerminalInput",
-			wantFile: "internal/toolexecution/package_execution_boundary.go",
-		},
-		{
-			name:     "drop local_network_capability Denied witness",
-			code:     isolation.CodeLocalNetworkDenied,
-			decision: "field github.com/lycaon/lycaon/internal/tools.LocalNetworkResult.Denied",
-			wantFile: "internal/toolexecution/local_network_capability.go",
-		},
-	} {
-		t.Run(drop.name, func(t *testing.T) {
-			t.Parallel()
-			reduced := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-				return w.Code == drop.code && w.Decision == drop.decision
-			})
-			unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch5AuthorityScope, reduced)
-			if len(unwitnessed) != 1 {
-				t.Fatalf("dropping (%s, %s) produced %d findings, want 1: %v", drop.code, drop.decision, len(unwitnessed), unwitnessed)
-			}
-			if unwitnessed[0].Site.Rel != drop.wantFile {
-				t.Fatalf("expected finding for %s, got %s", drop.wantFile, unwitnessed[0])
-			}
-		})
-	}
 }

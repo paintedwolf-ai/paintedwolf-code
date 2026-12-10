@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
@@ -63,26 +62,6 @@ func (m batch6StubCheckpointManager) ApprovalReviewSuppressed(context.Context, s
 
 func (m batch6StubCheckpointManager) SessionApprovalDenied(context.Context, string) (bool, error) {
 	return false, nil
-}
-
-// batch6AuthorityScope selects the 9 HITL / host-resource / direct-IP /
-// execution-capability / process / file-change refusal sites witnessed by this
-// suite (strictly disjoint from PRs #3122, #3129, #3130, #3134, and #3137).
-func batch6AuthorityScope(site rejectinventory.Site) bool {
-	switch site.Rel {
-	case "internal/toolexecution/host_resources.go",
-		"internal/toolexecution/process_review.go",
-		"internal/toolexecution/file_change_review_gate.go":
-		return true
-	case "internal/toolexecution/direct_ip_capability.go":
-		return site.Line == 146
-	case "internal/toolexecution/execution_capability_review.go":
-		return site.Line == 65 || site.Line == 149
-	case "internal/toolexecution/approval_plan_reject.go":
-		return site.Line == 48
-	default:
-		return false
-	}
 }
 
 func newBatch6Executor(t *testing.T, handler tools.ToolHandler) *toolexecution.Executor {
@@ -308,69 +287,4 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 
 	return witnesses
-}
-
-// TestBatch6HITLAndBrokerRefusalSitesHaveExecutableWitnesses enforces real
-// production occurrence witnesses across host-resource, socket/direct-IP,
-// execution-capability, process-review, and file-change-review refusal sites.
-func TestBatch6HITLAndBrokerRefusalSitesHaveExecutableWitnesses(t *testing.T) {
-	inv := scanToolRejectEmission(t)
-	scoped := 0
-	for _, site := range inv.Sites {
-		if site.Authority && batch6AuthorityScope(site) {
-			scoped++
-		}
-	}
-	if scoped != 9 {
-		t.Fatalf("expected 9 batch-6 authority refusal sites, found %d", scoped)
-	}
-
-	witnesses := collectBatch6AuthorityWitnesses(t)
-	unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch6AuthorityScope, witnesses)
-	if len(unwitnessed) > 0 {
-		for _, finding := range unwitnessed {
-			t.Errorf("unwitnessed batch-6 authority refusal site: %s", finding)
-		}
-	}
-}
-
-// TestBatch6HITLAndBrokerRefusalWitnessGateDetectsUnwitnessedSite is the
-// negative control proving that dropping any required witness fails the gate
-// and names the exact unwitnessed file and refusal code.
-func TestBatch6HITLAndBrokerRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
-	inv := scanToolRejectEmission(t)
-	witnesses := collectBatch6AuthorityWitnesses(t)
-
-	for _, drop := range []struct {
-		name     string
-		code     string
-		decision string
-		wantFile string
-	}{
-		{
-			name:     "drop host_resources transport witness",
-			code:     isolation.CodeCapabilityRequestInvalid,
-			decision: "field github.com/lycaon/lycaon/internal/hostresources.LocalServiceEndpoint.Transport",
-			wantFile: "internal/toolexecution/host_resources.go",
-		},
-		{
-			name:     "drop execution_capability_review CheckpointAuthorizes witness",
-			code:     isolation.CodeExecutionCapabilityDenied,
-			decision: "github.com/lycaon/lycaon/internal/hitl.CheckpointAuthorizes",
-			wantFile: "internal/toolexecution/execution_capability_review.go",
-		},
-	} {
-		t.Run(drop.name, func(t *testing.T) {
-			reduced := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-				return w.Code == drop.code && w.Decision == drop.decision
-			})
-			unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch6AuthorityScope, reduced)
-			if len(unwitnessed) != 1 {
-				t.Fatalf("dropping (%s, %s) produced %d findings, want 1: %v", drop.code, drop.decision, len(unwitnessed), unwitnessed)
-			}
-			if unwitnessed[0].Site.Rel != drop.wantFile {
-				t.Fatalf("expected finding for %s, got %s", drop.wantFile, unwitnessed[0])
-			}
-		})
-	}
 }

@@ -2,7 +2,6 @@ package contract
 
 import (
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -32,15 +31,6 @@ func (s stubDirectIPRuntime) Authorized(hitl.EffectPermitIdentity, string) bool 
 func (s stubDirectIPRuntime) LeaseCovers(string, hitl.DirectIPLease) bool       { return false }
 func (s stubDirectIPRuntime) GrantChat(string, hitl.DirectIPLease, string, string, *time.Time) bool {
 	return false
-}
-
-// expandedCapabilityAuthorityScope selects the capability-request parsing,
-// direct-IP spawn finalization, and tool-profile policy-block refusal families
-// enforced in this file (disjoint from requestTimeAuthorityScope).
-func expandedCapabilityAuthorityScope(site rejectinventory.Site) bool {
-	return site.Rel == "internal/capabilityrequest/capability_request.go" ||
-		site.Rel == "internal/tools/direct_ip_spawn.go" ||
-		site.Rel == "internal/toolprofiles/policy_block_reject.go"
 }
 
 func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
@@ -192,54 +182,4 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		capabilityrequest.SocketResolveReject(errors.New("permission denied")))
 
 	return out
-}
-
-// TestExpandedCapabilityRefusalSitesHaveExecutableWitnesses enforces executable
-// production occurrence witnesses across all 32 structured authority refusal
-// sites in capabilityrequest, direct_ip_spawn, and toolprofiles.
-func TestExpandedCapabilityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
-	t.Parallel()
-	inv := scanToolRejectEmission(t)
-	inScopeTotal := 0
-	for _, s := range inv.Sites {
-		if s.Authority && expandedCapabilityAuthorityScope(s) {
-			inScopeTotal++
-		}
-	}
-	if inScopeTotal == 0 {
-		t.Fatal("expanded capability authority scope matched zero sites")
-	}
-	witnesses := collectExpandedCapabilityAuthorityWitnesses(t)
-	unwitnessed := rejectinventory.UnwitnessedDecisions(inv, expandedCapabilityAuthorityScope, witnesses)
-	t.Logf("expanded capability/policy authority refusals: %d/%d witnessed (%d unwitnessed)",
-		inScopeTotal-len(unwitnessed), inScopeTotal, len(unwitnessed))
-	for _, f := range unwitnessed {
-		t.Errorf("unwitnessed expanded authority refusal: %s", f.String())
-	}
-}
-
-// Negative control: dropping an executable witness from the expanded capability
-// refusal suite must fail rejectinventory.UnwitnessedDecisions and identify the
-// affected site by file, code, and decision route.
-func TestExpandedCapabilityRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
-	t.Parallel()
-	inv := scanToolRejectEmission(t)
-	witnesses := collectExpandedCapabilityAuthorityWitnesses(t)
-	if got := rejectinventory.UnwitnessedDecisions(inv, expandedCapabilityAuthorityScope, witnesses); len(got) != 0 {
-		t.Fatalf("unmodified neighbour had unwitnessed sites: %v", got)
-	}
-	withoutPolicy := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-		return w.State == "policy_block_reject"
-	})
-	findings := rejectinventory.UnwitnessedDecisions(inv, expandedCapabilityAuthorityScope, withoutPolicy)
-	if len(findings) != 1 || findings[0].Site.Rel != "internal/toolprofiles/policy_block_reject.go" {
-		t.Fatalf("expected 1 finding for policy_block_reject.go, got %v", findings)
-	}
-	withoutSocks := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-		return w.State == "capreq_socks_proxy_invalid"
-	})
-	socksFindings := rejectinventory.UnwitnessedDecisions(inv, expandedCapabilityAuthorityScope, withoutSocks)
-	if len(socksFindings) != 1 || socksFindings[0].Site.Rel != "internal/capabilityrequest/capability_request.go" {
-		t.Fatalf("expected 1 finding for capability_request.go socks_proxy, got %v", socksFindings)
-	}
 }

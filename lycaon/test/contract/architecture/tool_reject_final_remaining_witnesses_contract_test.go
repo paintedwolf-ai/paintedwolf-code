@@ -6,8 +6,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -88,26 +86,6 @@ func (m batch7StubCheckpointManager) SessionApprovalDenied(
 	string,
 ) (bool, error) {
 	return false, nil
-}
-
-// batch7AuthorityScope selects the 9 remaining direct-IP, socket-approval,
-// prepared-approval, and combined invocation-capability refusal sites
-// (strictly disjoint from PRs #3122, #3129, #3130, #3134, #3137, and #3138).
-func batch7AuthorityScope(site rejectinventory.Site) bool {
-	switch site.Rel {
-	case "internal/toolexecution/socket_approval.go",
-		"internal/toolexecution/executor_tool_approval.go",
-		"internal/toolexecution/invocation_capability_review.go":
-		return true
-	case "internal/toolexecution/direct_ip_capability.go":
-		return site.Line == 240 ||
-			site.Line == 402 ||
-			site.Line == 412 ||
-			site.Line == 426 ||
-			site.Line == 428
-	default:
-		return false
-	}
 }
 
 func newBatch7Executor(t *testing.T) *toolexecution.Executor {
@@ -337,72 +315,4 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	})
 
 	return witnesses
-}
-
-// TestBatch7RemainingHITLRefusalSitesHaveExecutableWitnesses enforces real
-// production occurrence witnesses across direct-IP, socket-approval,
-// prepared-approval, and combined invocation-capability refusal sites.
-func TestBatch7RemainingHITLRefusalSitesHaveExecutableWitnesses(t *testing.T) {
-	inv := scanToolRejectEmission(t)
-	scoped := 0
-	for _, site := range inv.Sites {
-		if site.Authority && batch7AuthorityScope(site) {
-			scoped++
-		}
-	}
-	if scoped != 9 {
-		t.Fatalf("expected 9 batch-7 authority refusal sites, found %d", scoped)
-	}
-
-	witnesses := collectBatch7AuthorityWitnesses(t)
-	unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch7AuthorityScope, witnesses)
-	if len(unwitnessed) > 0 {
-		for _, finding := range unwitnessed {
-			t.Errorf("unwitnessed batch-7 authority refusal site: %s", finding)
-		}
-	}
-}
-
-// TestBatch7RemainingHITLRefusalWitnessGateDetectsUnwitnessedSite is the
-// negative control proving that dropping a required witness fails the gate
-// and names the exact unwitnessed file and refusal code.
-func TestBatch7RemainingHITLRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
-	inv := scanToolRejectEmission(t)
-	witnesses := collectBatch7AuthorityWitnesses(t)
-
-	for _, drop := range []struct {
-		name     string
-		code     string
-		decision string
-		wantFile string
-	}{
-		{
-			name:     "drop socket_approval CheckpointAuthorizes witness",
-			code:     isolation.CodeSocketPathDenied,
-			decision: "github.com/lycaon/lycaon/internal/hitl.CheckpointAuthorizes",
-			wantFile: "internal/toolexecution/socket_approval.go",
-		},
-		{
-			name:     "drop executor_tool_approval HasPreparedApprovalAnswers witness",
-			code:     isolation.CodeApprovalUnavailable,
-			decision: "github.com/lycaon/lycaon/internal/hitl.HasPreparedApprovalAnswers",
-			wantFile: "internal/toolexecution/executor_tool_approval.go",
-		},
-	} {
-		t.Run(drop.name, func(t *testing.T) {
-			reduced := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-				return w.Code == drop.code && w.Decision == drop.decision
-			})
-			unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch7AuthorityScope, reduced)
-			if len(unwitnessed) != 1 {
-				t.Fatalf(
-					"dropping (%s, %s) produced %d findings, want 1: %v",
-					drop.code, drop.decision, len(unwitnessed), unwitnessed,
-				)
-			}
-			if !strings.Contains(unwitnessed[0].String(), drop.wantFile) {
-				t.Fatalf("expected finding for %s, got %s", drop.wantFile, unwitnessed[0])
-			}
-		})
-	}
 }

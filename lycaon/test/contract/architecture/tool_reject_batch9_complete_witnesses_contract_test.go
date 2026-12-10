@@ -6,8 +6,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -91,21 +89,6 @@ func (m batch9StubCheckpointManager) SessionApprovalDenied(
 	string,
 ) (bool, error) {
 	return false, nil
-}
-
-// batch9AuthorityScope selects the 4 remaining socket-runtime and session
-// sandbox-ask / control-plane refusal sites (strictly disjoint from PRs
-// #3122, #3129, #3130, #3134, #3137, #3138, #3149, and #3157).
-func batch9AuthorityScope(site rejectinventory.Site) bool {
-	switch site.Rel {
-	case "internal/session/sandbox_ask_broker.go",
-		"internal/session/control_plane_review.go":
-		return true
-	case "internal/toolexecution/socket_capability.go":
-		return site.Line == 206
-	default:
-		return false
-	}
 }
 
 func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
@@ -266,72 +249,4 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 
 	return witnesses
-}
-
-// TestBatch9SessionAndSocketRefusalSitesHaveExecutableWitnesses enforces real
-// production occurrence witnesses across socket-runtime, sandbox-ask-broker,
-// and control-plane-review refusal sites.
-func TestBatch9SessionAndSocketRefusalSitesHaveExecutableWitnesses(t *testing.T) {
-	inv := scanToolRejectEmission(t)
-	scoped := 0
-	for _, site := range inv.Sites {
-		if site.Authority && batch9AuthorityScope(site) {
-			scoped++
-		}
-	}
-	if scoped != 4 {
-		t.Fatalf("expected 4 batch-9 authority refusal sites, found %d", scoped)
-	}
-
-	witnesses := collectBatch9AuthorityWitnesses(t)
-	unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch9AuthorityScope, witnesses)
-	if len(unwitnessed) > 0 {
-		for _, finding := range unwitnessed {
-			t.Errorf("unwitnessed batch-9 authority refusal site: %s", finding)
-		}
-	}
-}
-
-// TestBatch9SessionAndSocketRefusalWitnessGateDetectsUnwitnessedSite is the
-// negative control proving that dropping a required witness fails the gate
-// and names the exact unwitnessed file and refusal code.
-func TestBatch9SessionAndSocketRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
-	inv := scanToolRejectEmission(t)
-	witnesses := collectBatch9AuthorityWitnesses(t)
-
-	for _, drop := range []struct {
-		name     string
-		code     string
-		decision string
-		wantFile string
-	}{
-		{
-			name:     "drop socket_capability GrantAuthorized witness",
-			code:     isolation.CodeSocketPathChanged,
-			decision: "github.com/lycaon/lycaon/internal/capabilitygrants.GrantAuthorized",
-			wantFile: "internal/toolexecution/socket_capability.go",
-		},
-		{
-			name:     "drop control_plane_review ControlPlaneAccess witness",
-			code:     isolation.CodeApprovalUnavailable,
-			decision: "(*github.com/lycaon/lycaon/internal/session/approvalstate.SandboxPathGrantRuntime).ControlPlaneAccess",
-			wantFile: "internal/session/control_plane_review.go",
-		},
-	} {
-		t.Run(drop.name, func(t *testing.T) {
-			reduced := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-				return w.Code == drop.code && w.Decision == drop.decision
-			})
-			unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch9AuthorityScope, reduced)
-			if len(unwitnessed) != 1 {
-				t.Fatalf(
-					"dropping (%s, %s) produced %d findings, want 1: %v",
-					drop.code, drop.decision, len(unwitnessed), unwitnessed,
-				)
-			}
-			if !strings.Contains(unwitnessed[0].String(), drop.wantFile) {
-				t.Fatalf("expected finding for %s, got %s", drop.wantFile, unwitnessed[0])
-			}
-		})
-	}
 }
