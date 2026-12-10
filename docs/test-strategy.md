@@ -85,6 +85,8 @@ flowchart LR
 
 Performance cases judge countable work, not elapsed time or rates. The engine counts the work it starts in named monotonic families (process launches, store statements, source change batches, scans, catalog walks, API requests, waited admissions, startup tasks, model discovery), served at `GET /v1/diagnostics/work` and, for a profile that sets `diagnostics.work_snapshot: true`, written to an owner-only `engine-work.json` once per batch of counted changes. Fixed-period loops count their wakes and declare their period and statements per wake, so idle store work must equal the declared loops' wakes times their declared statements, and nothing else counts.
 
+Blocking waits and poll iterations count against the API operation, startup, or session turn that waits. Detached catalog refreshes and model discovery count their own work. The `blocking_waits` family counts a lease, lock, catalog build, watcher drain, or listing that blocked the caller. The `poll_iterations` family counts each recheck after a sleep. The `declared_waits` gauge bounds designed waits per operation, and performance cases require zero polls.
+
 ## Shared test infrastructure
 
 Repository-wide source assertions read one corpus snapshot

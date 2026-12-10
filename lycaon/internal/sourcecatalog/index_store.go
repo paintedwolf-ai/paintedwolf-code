@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // indexSchema stores admitted paths for file queries. Secondary indexes use
@@ -178,46 +179,47 @@ func hiddenIndexPath(rel string) bool {
 }
 
 func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root) (*indexStore, error) {
-	c.treeLifecycle.RLock()
-	defer c.treeLifecycle.RUnlock()
 	cleaned, err := cleanRoots([]Root{root})
 	if err != nil {
 		return nil, err
 	}
 	root = cleaned[0]
-	if c.fenced[rootBinding{projectID, root.Path}] > 0 {
-		return nil, pagedview.ErrExpired
-	}
 	policy := c.policyFor(ctx, root.Path).forRoot(root)
 	if err := policy.scope.Err(); err != nil {
 		return nil, err
 	}
 	key := "index\x00" + rootKey(projectID, root)
-	c.mu.Lock()
-	found, _ := c.trees[key].(*indexStore)
-	c.mu.Unlock()
-	if found == nil && !root.OnDemand {
-		// The first walk starts after the watch opens, so the opening resync
-		// and every later change are already ordered after it.
-		c.openRootWatch(ctx, root.watchRoot())
+	if c.watch != nil && !root.OnDemand {
+		if err := c.watchNewIndexRoot(ctx, projectID, root, key); err != nil {
+			return nil, err
+		}
 	}
-	c.mu.Lock()
+	return admitStore(ctx, c, func(createdDir string) (*indexStore, storeAdmission, error) {
+		return c.admitIndexStoreLocked(ctx, projectID, root, policy, key, createdDir)
+	})
+}
+
+// admitIndexStoreLocked runs with treeLifecycle read-locked.
+func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string, root Root, policy walkPolicy, key, createdDir string) (*indexStore, storeAdmission, error) {
+	if c.fenced[rootBinding{projectID, root.Path}] > 0 {
+		return nil, storeAdmission{}, pagedview.ErrExpired
+	}
+	workcount.LockCounted(ctx, &c.mu)
 	defer c.mu.Unlock()
 	if c.trees == nil {
 		c.trees = make(map[string]projectionStore)
 	}
 	if found, ok := c.trees[key].(*indexStore); ok && found != nil {
 		found.lastUsed = time.Now()
-		return found, nil
+		return found, storeAdmission{}, nil
 	}
 	dir, err := c.treeDirPath()
 	if err != nil {
-		return nil, err
+		return nil, storeAdmission{}, err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+	if dir != createdDir {
+		return nil, storeAdmission{dir: dir}, nil
 	}
-
 	policyIdentity := root.discoveryIdentity()
 	if policy.scope != nil {
 		policyIdentity += policy.scope.Identity()
@@ -225,15 +227,56 @@ func (c *TreeStores) indexStore(ctx context.Context, projectID string, root Root
 	sum := sha256.Sum256([]byte(indexSchema + "\x00" + key + "\x00" + policyIdentity))
 	// Projects attached to the same filesystem root share its structural checkpoint.
 	structureSum := sha256.Sum256([]byte(structuralFormat + "\x00" + rangePageFormat + "\x00" + root.Path + "\x00" + policyIdentity))
-	s := &indexStore{stores: c, structureFile: filepath.Join(dir, hex.EncodeToString(structureSum[:])+structuralFileSuffix), storeCore: storeCore{
-		instance: pageCacheSerial.Add(1), projectID: projectID, root: root, file: filepath.Join(dir, hex.EncodeToString(sum[:])+treeFileSuffix),
+	file := filepath.Join(dir, hex.EncodeToString(sum[:])+treeFileSuffix)
+	structureFile := filepath.Join(dir, hex.EncodeToString(structureSum[:])+structuralFileSuffix)
+	if gate := c.gates.covering(root.Path, file, structureFile); gate != nil {
+		return nil, storeAdmission{gate: gate}, nil
+	}
+	s := &indexStore{stores: c, structureFile: structureFile, storeCore: storeCore{
+		instance: pageCacheSerial.Add(1), projectID: projectID, root: root, file: file,
 		full: true, lastUsed: time.Now(), policy: policy,
 	}}
 	s.invalidateObservationsLocked(nil)
 	s.invalidation.initial = s.invalidation.full
 	c.trees[key] = s
-	c.evictTreeStores(key)
-	return s, nil
+	return s, storeAdmission{release: c.evictTreeStores(key)}, nil
+}
+
+// storeAdmission is what admitting a new store needs first: lifecycle work
+// to wait behind, or a tree directory to create, with the evicted stores'
+// structures to close once the tree locks are released.
+type storeAdmission struct {
+	gate    *treeGate
+	dir     string
+	release func()
+}
+
+// admitStore admits a store under the tree locks and does every file call
+// and wait the admission needs with them released.
+func admitStore[S any](ctx context.Context, c *TreeStores, admit func(createdDir string) (*S, storeAdmission, error)) (*S, error) {
+	createdDir := ""
+	for {
+		workcount.RLockCounted(ctx, &c.treeLifecycle)
+		store, admission, err := admit(createdDir)
+		c.treeLifecycle.RUnlock()
+		if admission.release != nil {
+			admission.release()
+		}
+		switch {
+		case err != nil || store != nil:
+			return store, err
+		case admission.gate != nil:
+			if err := waitGate(ctx, admission.gate); err != nil {
+				return nil, err
+			}
+		default:
+			holds.filesystemCall()
+			if err := os.MkdirAll(admission.dir, 0o700); err != nil {
+				return nil, err
+			}
+			createdDir = admission.dir
+		}
+	}
 }
 
 // IndexReader pins one read transaction over a published file index generation.

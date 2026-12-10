@@ -23,6 +23,7 @@ func (w *writeAdmission) Lock(ctx context.Context) (func(), error) {
 		return func() { <-w.gate }, nil
 	default:
 	}
+	workcount.Waited(ctx, workcount.WaitLock)
 	select {
 	case w.gate <- struct{}{}:
 		writeAdmissions.Inc("acquired")
