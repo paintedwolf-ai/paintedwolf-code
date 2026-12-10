@@ -1,6 +1,10 @@
 package preview
 
 import (
+	"github.com/lycaon/lycaon/internal/workcount/workcounttest"
+	"testing/synctest"
+	"time"
+
 	"context"
 	"fmt"
 	"testing"
@@ -85,4 +89,25 @@ func TestPreviewCleanupStopsItsCastAfterTheRequestEnds(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPreviewCountsIdleCastWakes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		protocol := &cleanupProtocol{events: make(chan *cdp.Event)}
+		defer close(protocol.events)
+		controller := NewController(DefaultConfig(), nil)
+		workcounttest.CheckPeriodic(t, "browser/preview.Controller.castLoop", time.Second, func(ctx context.Context) error {
+			client := rod.New().Context(ctx).NoDefaultDevice().Client(protocol)
+			if err := client.Connect(); err != nil {
+				return err
+			}
+			page, err := client.PageFromTarget("page")
+			if err != nil {
+				return err
+			}
+			handle := &castHandle{done: make(chan struct{})}
+			controller.castLoop(ctx, &stream{minInterval: time.Second, cast: handle}, page.Context(ctx), handle)
+			return ctx.Err()
+		})
+	})
 }

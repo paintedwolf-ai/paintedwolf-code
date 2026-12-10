@@ -1,6 +1,9 @@
 package historyretention
 
 import (
+	"github.com/lycaon/lycaon/internal/workcount/workcounttest"
+	"testing/synctest"
+
 	"errors"
 	"fmt"
 	"os"
@@ -199,4 +202,11 @@ func TestActiveProjectIsExcludedWithoutHydratingHistory(t *testing.T) {
 	if p.EligibleCount != 0 {
 		t.Fatalf("busy project selected: %+v", p)
 	}
+}
+
+func TestRetentionLoopCountsHourlyWakes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestService(t)
+		workcounttest.CheckPeriodic(t, "historyretention.Service.Run", time.Hour, s.Run)
+	})
 }
