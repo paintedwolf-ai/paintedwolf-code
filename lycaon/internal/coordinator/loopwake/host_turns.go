@@ -25,7 +25,7 @@ type HostTurns struct {
 	depsMu              sync.RWMutex
 	deps                HostTurnsDeps
 	promptActive        sync.Map
-	asyncTurns          sync.WaitGroup
+	asyncDrained        chan struct{}
 	asyncTurnsMu        sync.Mutex
 	asyncEpoch          uint64
 	asyncTurnsBySession map[string]map[*asyncTurnWork]struct{}
@@ -153,9 +153,7 @@ func (l *HostTurns) spawnAsyncTurn(ctx context.Context, sessionID string, fn fun
 	timeout := l.Facts.sessionLimits(ctx, sessionID).CoordinatorHostTurnTimeout()
 	ctx, cancel := context.WithTimeout(actionoutcome.IndependentWork(context.WithoutCancel(ctx)), timeout)
 	work := l.registerAsyncTurn(sessionID, cancel)
-	l.asyncTurns.Add(1)
 	go func() {
-		defer l.asyncTurns.Done()
 		defer l.finishAsyncTurn(sessionID, work)
 		defer observability.GuardPanic("coordinator.loopwake.async_turn")
 		fn(ctx)
@@ -165,6 +163,9 @@ func (l *HostTurns) registerAsyncTurn(sessionID string, cancel context.CancelFun
 	work := &asyncTurnWork{cancel: cancel, done: make(chan struct{})}
 	l.asyncTurnsMu.Lock()
 	l.asyncEpoch++
+	if len(l.asyncTurnsBySession) == 0 {
+		l.asyncDrained = make(chan struct{})
+	}
 	if l.asyncTurnsBySession == nil {
 		l.asyncTurnsBySession = make(map[string]map[*asyncTurnWork]struct{})
 	}
@@ -184,9 +185,13 @@ func (l *HostTurns) finishAsyncTurn(sessionID string, work *asyncTurnWork) {
 	if len(l.asyncTurnsBySession[sessionID]) == 0 {
 		delete(l.asyncTurnsBySession, sessionID)
 	}
-	close(work.done)
-	l.asyncTurnsMu.Unlock()
 	work.cancel()
+	close(work.done)
+	if len(l.asyncTurnsBySession) == 0 {
+		close(l.asyncDrained)
+		l.asyncDrained = nil
+	}
+	l.asyncTurnsMu.Unlock()
 }
 func (l *HostTurns) cancelAndDrainAsyncTurns(sessionID string) {
 	l.asyncTurnsMu.Lock()
@@ -200,35 +205,33 @@ func (l *HostTurns) cancelAndDrainAsyncTurns(sessionID string) {
 		<-work.done
 	}
 }
-func (l *HostTurns) cancelAllAsyncTurns() {
-	l.asyncTurnsMu.Lock()
-	var cancels []context.CancelFunc
-	for _, set := range l.asyncTurnsBySession {
-		for work := range set {
-			cancels = append(cancels, work.cancel)
-		}
-	}
-	l.asyncTurnsMu.Unlock()
-	for _, cancel := range cancels {
-		cancel()
-	}
-}
+// WaitForAsyncTurns waits for the registry's next idle transition. A later
+// admission starts a separate interval, even while earlier waiters wake up.
 func (l *HostTurns) WaitForAsyncTurns(ctx context.Context) {
 	if l == nil {
 		return
 	}
-	done := make(chan struct{})
-	go func() {
-		l.asyncTurns.Wait()
-		close(done)
-	}()
+	l.asyncTurnsMu.Lock()
+	drained := l.asyncDrained
+	l.asyncTurnsMu.Unlock()
+	if drained == nil {
+		return
+	}
 	select {
-	case <-done:
+	case <-drained:
 		return
 	case <-ctx.Done():
 	}
-	l.cancelAllAsyncTurns()
-	<-done
+	l.asyncTurnsMu.Lock()
+	if l.asyncDrained == drained {
+		for _, set := range l.asyncTurnsBySession {
+			for work := range set {
+				work.cancel()
+			}
+		}
+	}
+	l.asyncTurnsMu.Unlock()
+	<-drained
 }
 
 // Epoch increases each time an async coordinator turn is admitted.
