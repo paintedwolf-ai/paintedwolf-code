@@ -194,6 +194,8 @@ func isKingfisherRule(rule gconfig.Rule) bool {
 // same raw findings per rule, and the same deduplicated findings, as it does
 // with every Kingfisher rule ungated.
 func TestKingfisherKeywordsPreserveFindings(t *testing.T) {
+	t.Parallel()
+
 	tpl, cfg, confusions, err := buildMatcherTemplate(Bundled())
 	testutil.FailErr(t, "build bundled matcher", err)
 	gated := cloneMatcherTemplate(tpl, cfg, confusions)
