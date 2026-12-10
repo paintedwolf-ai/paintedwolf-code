@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
@@ -127,4 +128,20 @@ func TestIndexReadsCountReadinessWaitsPerOperation(t *testing.T) {
 	if after := operationWaits(); !maps.Equal(before, after) {
 		t.Fatalf("reading a ready index changed the operation's waits from %v to %v", before, after)
 	}
+}
+
+func TestSettledIndexIsReadableBeforeWorkerReturns(t *testing.T) {
+	root := Root{ID: "r", Path: t.TempDir()}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		store := &indexStore{storeCore: storeCore{
+			root: root, building: true, done: make(chan struct{}), touched: start,
+		}}
+		store.publishFinalLocked(TreeStatus{State: StateReady, Complete: true, ValidatedAt: start}, repochange.CurrentEpoch(root.Path))
+		status, err := openStore(t.Context(), store, time.Hour, nil)
+		testutil.FailErr(t, "open settled generation", err)
+		if !status.Complete || status.Refreshing || !time.Now().Equal(start) {
+			t.Fatalf("opening a settled generation took %v and returned %+v", time.Since(start), status)
+		}
+	})
 }
