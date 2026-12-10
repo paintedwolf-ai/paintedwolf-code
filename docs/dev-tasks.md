@@ -1140,7 +1140,9 @@ an override is active, and takes `GOCACHE_TRIM_UNUSED_HOURS` for age-based
 maintenance.
 
 Every scheduled operation, whether a batch stage or a single run, gets its own
-leased directory under the run root and runs with `TMPDIR` and `GOTMPDIR`
+leased directory on the original host temp volume. Set `TMPDIR` before submitting
+work to choose that volume. Admission remains shared across temp volumes.
+The operation runs with `TMPDIR` and `GOTMPDIR`
 pointing into it. Go work directories, linker scratch, and test temp files
 therefore follow the run lease: normal exit removes the directory, and a killed
 or cancelled run's directory is reclaimed once no descendant holds its lease.

@@ -13,7 +13,6 @@ LOCK_SH="${ROOT}/scripts/digest-run-lock.sh"
 source "${LOCK_SH}"
 # shellcheck source=test-run-isolation.sh
 source "${ROOT}/scripts/test-run-isolation.sh"
-TEST_RUN_ROOT="/tmp/paintedwolf-snapshot-caches-${UID}"
 
 usage() {
   echo "usage: $0 run -- command [args...]" >&2

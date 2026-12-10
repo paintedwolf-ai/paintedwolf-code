@@ -16,11 +16,11 @@ import tempfile
 import time
 from typing import IO, Iterator, NamedTuple
 
+from artifact_paths import host_temp, run_root
+
 UNMOUNT_TIMEOUT_SECONDS = 15
 OWNER_RELEASE_SECONDS = 15
 HOLDERS_EXIT_SECONDS = 5
-# Short paths keep Unix sockets within platform limits; test-run-isolation.sh names the same root.
-RUN_ROOT = Path(f"/tmp/paintedwolf-test-runs-{os.getuid()}") if hasattr(os, "getuid") else None
 SIGKILL_PENDING = 1 << 8
 FUSE_CONNECTIONS = Path("/sys/fs/fuse/connections")
 
@@ -302,7 +302,7 @@ def operation_temp(kind: str, root: Path | None = None) -> Iterator[tuple[Path, 
 
     Yields the directory and the lease descriptor the operation's child must inherit.
     """
-    root = RUN_ROOT if root is None else root
+    root = run_root(os.environ) if root is None else root
     run, lease = create(root, kind)
     try:
         yield run / "tmp", lease.fileno()
@@ -313,16 +313,13 @@ def operation_temp(kind: str, root: Path | None = None) -> Iterator[tuple[Path, 
 
 def temp_environment(environment: dict, directory: Path) -> dict:
     """Point an operation's temp at its run; PW_HOST_TMPDIR keeps the host's for state meant to outlive it."""
-    host = environment.get("PW_HOST_TMPDIR") or environment.get("TMPDIR") or tempfile.gettempdir()
     # GOTMPDIR overrides a configured `go env` value that TMPDIR alone would not.
-    return {**environment, "TMPDIR": str(directory), "GOTMPDIR": str(directory), "PW_HOST_TMPDIR": host}
+    return {**environment, "TMPDIR": str(directory), "GOTMPDIR": str(directory), "PW_HOST_TMPDIR": str(host_temp(environment))}
 
 
-def collect_runs(killed: frozenset = frozenset()) -> None:
+def collect_runs(killed: frozenset = frozenset(), root: Path | None = None) -> None:
     """Teardown's collection: settles what a killed run stranded, and never fails its caller."""
-    if RUN_ROOT is None:
-        return
     try:
-        prune(RUN_ROOT, killed=killed)
+        prune(run_root(os.environ) if root is None else root, killed=killed)
     except (OSError, ValueError, subprocess.SubprocessError) as failure:
         print(f"test-run-lease: collecting runs: {failure}", file=sys.stderr)

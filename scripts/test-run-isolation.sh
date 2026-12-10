@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 
-# Short paths keep Unix sockets within platform limits.
-TEST_RUN_ROOT="/tmp/paintedwolf-test-runs-${UID}"
 TEST_RUN_LEASE_HELPER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-run-lease.py"
+
+TEST_RUN_ROOT="$(python3 "$(dirname "${TEST_RUN_LEASE_HELPER}")/artifact_paths.py" run-root)"
+PW_HOST_TMPDIR="$(dirname "${TEST_RUN_ROOT}")"
+export PW_HOST_TMPDIR
 
 test_run_prune_abandoned() {
   python3 "${TEST_RUN_LEASE_HELPER}" prune "${TEST_RUN_ROOT}"
@@ -64,7 +66,6 @@ test_run_export_isolation() {
   export PATH="${goroot}/bin:${PATH}"
   # The container client's configuration selects the daemon that holds the reference images.
   export DOCKER_CONFIG="${DOCKER_CONFIG:-${HOME}/.docker}"
-  export PW_HOST_TMPDIR="${PW_HOST_TMPDIR:-${TMPDIR:-/tmp}}"
   export HOME="${run_dir}/home"
   export TMPDIR="${run_dir}/tmp"
   # A configured `go env GOTMPDIR` would otherwise place build work outside the run.

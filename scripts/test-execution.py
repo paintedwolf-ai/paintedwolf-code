@@ -17,7 +17,7 @@ import uuid
 
 from verification_advisories import admission_notice
 from verification_lifecycle.terminal import TerminalSettlement, retained
-from artifact_paths import user_cache_base
+from artifact_paths import run_root, user_cache_base
 from verification_history import record_duration
 from verification_resources import (EXCLUSIVE, Reservation, blocked_reason, bounded_environment,
                                     foreground_git_environment, order_of, worker_budget)
@@ -313,6 +313,8 @@ class Lease:
         self.entry = {"pid": os.getpid(), "owner_identity": owner_identity(os.getpid()),
                       "name": name, "source": os.getcwd(), "workers": workers,
                       "state": "queued", "queued_at": time.time()}
+        if os.name != "nt":
+            self.entry["run_root"] = str(run_root(os.environ))
         self.entry.update(metadata or {})
         self.path = None
         self.file = None
@@ -498,6 +500,9 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False):
 
 
 def main():
+    from verification_batch import inherited_custody
+    # Read before this process opens files of its own.
+    custody = inherited_custody(os.environ)
     # Native command fixtures need the interpreter behind the launcher, before test PATH isolation.
     os.environ["PW_TEST_HOST_PYTHON"] = str(Path(sys.executable).resolve())
     parser = argparse.ArgumentParser(description=__doc__)
@@ -583,7 +588,7 @@ def main():
         from verification_execute import Executor
         if not queue.inherited():
             raise ValueError("batch execution requires active admission")
-        return Executor(queue, command[0]).run()
+        return Executor(queue, command[0], custody).run()
     if args.action == "plan":
         separator = command.index("--") if "--" in command else len(command)
         if not queue.inherited():
@@ -591,7 +596,7 @@ def main():
             return run(queue, "verification plan", [sys.executable, __file__, "plan", "--", *command],
                        invocation_profile(command[:separator], command[separator + 1:]))
         from verification_execute import direct
-        return direct(command[:separator], command[separator + 1:])
+        return direct(command[:separator], command[separator + 1:], custody)
     from verification_plan import catalog
     # A script that admits itself by name holds what the catalog declares for that name.
     spec = catalog()["resources"].get(args.name, EXCLUSIVE) if args.action == "run" else EXCLUSIVE
