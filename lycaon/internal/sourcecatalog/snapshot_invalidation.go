@@ -297,35 +297,35 @@ func treeStoreEvictableLocked(store projectionStore) bool {
 func retireTreeStore(store projectionStore) bool {
 	core := store.core()
 	core.mu.Lock()
-	defer core.mu.Unlock()
-	return retireTreeStoreLocked(store)
+	retired, release := retireTreeStoreLocked(store)
+	core.mu.Unlock()
+	release()
+	return retired
 }
 
 // retireTreeStoreLocked rechecks all store-local admissions before retirement.
-func retireTreeStoreLocked(store projectionStore) bool {
+// The returned release closes the store's structures after the caller unlocks.
+func retireTreeStoreLocked(store projectionStore) (bool, func()) {
 	core := store.core()
 	if !treeStoreEvictableLocked(store) {
-		return false
+		return false, func() {}
 	}
 	core.retired = true
-	if index, ok := store.(*indexStore); ok {
-		if index.inventory.cancel != nil {
-			index.inventory.cancel()
-		}
-		if index.diagCancel != nil {
-			index.diagCancel()
-		}
-		_ = index.observations.CancelAll()
-		_ = index.checkpoint.Drain()
-		index.pins.drained = true
-		index.releaseCompletedStructureLocked()
-		_ = index.navigation.Drain()
-		if index.structure != nil {
-			index.structure.close()
-			index.structure = nil
-		}
+	index, ok := store.(*indexStore)
+	if !ok {
+		return true, func() {}
 	}
-	return true
+	if index.inventory.cancel != nil {
+		index.inventory.cancel()
+	}
+	if index.diagCancel != nil {
+		index.diagCancel()
+	}
+	_ = index.observations.CancelAll()
+	_ = index.checkpoint.Drain()
+	index.pins.drained = true
+	_ = index.navigation.Drain()
+	return true, index.detachStructuresLocked(true)
 }
 
 // HoldRoot keeps a root's index store resident for an open view. Between reads

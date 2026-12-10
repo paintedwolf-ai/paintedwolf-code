@@ -165,7 +165,7 @@ func mutate(ctx context.Context, stateRoot string, fn func(*Registry) error) err
 	defer func() { _ = lock.Close() }()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("workerplacement.mutate", 10*time.Millisecond)
+	tick := workcount.StartPoll(ctx, "workerplacement.mutate", 10*time.Millisecond)
 	defer tick.Stop()
 	for {
 		held, lockErr := filelock.TryExclusive(lock)

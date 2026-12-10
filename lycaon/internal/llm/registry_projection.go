@@ -140,7 +140,7 @@ func (r *registryCatalog) listMetaForEntry(
 	}
 	configured := snapshot.configured[entry.ID]
 	merged := r.mergeForEntrySnapshotWithFeed(
-		ctx, entry, snapshot, feedDoc, feedStatus, feedUsable,
+		ctx, entry, snapshot, feedDoc, feedStatus, feedUsable, r.discoverModelsCurrent,
 	)
 	meta := api.ProviderMeta{
 		MaxConcurrentRequests: entry.MaxConcurrentRequests,

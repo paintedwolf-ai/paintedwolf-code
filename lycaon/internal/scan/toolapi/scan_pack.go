@@ -124,7 +124,7 @@ func (v ResultViews) waitForFullPass(ctx context.Context, passID string) (scanba
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("scan/toolapi.ResultViews.waitForFullPass", 250*time.Millisecond)
+	tick := workcount.StartPoll(ctx, "scan/toolapi.ResultViews.waitForFullPass", 250*time.Millisecond)
 	defer tick.Stop()
 	for {
 		pass, err := v.FullPasses.FullPass(ctx, passID)

@@ -24,7 +24,7 @@ func WaitForScanID(ctx context.Context, store *ReadStore, scanID string, poll ti
 	}
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("scan.WaitForScanID", poll)
+	tick := workcount.StartPoll(ctx, "scan.WaitForScanID", poll)
 	defer tick.Stop()
 	seen := map[string]struct{}{scanID: {}}
 	for {

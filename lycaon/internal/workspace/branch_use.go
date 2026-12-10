@@ -99,7 +99,7 @@ func AcquireBranchUse(ctx context.Context, branchRoot string) (release func(), e
 	}
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("workspace.AcquireBranchUse", 10*time.Millisecond)
+	tick := workcount.StartPoll(ctx, "workspace.AcquireBranchUse", 10*time.Millisecond)
 	defer tick.Stop()
 	for {
 		held, lockErr := filelock.TryShared(file)

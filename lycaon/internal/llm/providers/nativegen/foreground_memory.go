@@ -193,7 +193,7 @@ var ErrMemoryProbe = errors.New("native generation: macOS memory headroom is una
 func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, capacity *liveLoadError, deadline time.Time, warning *memoryEnvelope) error {
 	ticks := time.NewTicker(time.Second)
 	defer ticks.Stop()
-	tick := workcount.StartPeriodic("llm/providers/nativegen.Runtime.waitForLiveMemory", time.Second)
+	tick := workcount.StartPoll(ctx, "llm/providers/nativegen.Runtime.waitForLiveMemory", time.Second)
 	defer tick.Stop()
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()

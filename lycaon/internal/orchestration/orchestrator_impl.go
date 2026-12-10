@@ -740,7 +740,7 @@ func (o *OrchestratorImpl) waitForWorkflowStagePhase(ctx context.Context, state 
 	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("orchestration.OrchestratorImpl.waitForWorkflowStagePhase", 100*time.Millisecond)
+	tick := workcount.StartPoll(ctx, "orchestration.OrchestratorImpl.waitForWorkflowStagePhase", 100*time.Millisecond)
 	defer tick.Stop()
 	for {
 		if err := o.workflows.Policy.AssertRunnable(ctx, state.workflowRunID); err != nil {
@@ -772,7 +772,7 @@ func (o *OrchestratorImpl) settleUnits(ctx context.Context, batchID string, unit
 	settled := make([]*TopologyUnit, len(unitIDs))
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("orchestration.OrchestratorImpl.settleUnits", 25*time.Millisecond)
+	tick := workcount.StartPoll(ctx, "orchestration.OrchestratorImpl.settleUnits", 25*time.Millisecond)
 	defer tick.Stop()
 	for {
 		open := 0
@@ -805,7 +805,7 @@ func (o *OrchestratorImpl) settleUnits(ctx context.Context, batchID string, unit
 func (o *OrchestratorImpl) waitForUnit(ctx context.Context, batchID, unitID string) (*TopologyUnit, error) {
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("orchestration.OrchestratorImpl.waitForUnit", 25*time.Millisecond)
+	tick := workcount.StartPoll(ctx, "orchestration.OrchestratorImpl.waitForUnit", 25*time.Millisecond)
 	defer tick.Stop()
 	for {
 		unit, err := o.workers.GetUnit(ctx, batchID, unitID)

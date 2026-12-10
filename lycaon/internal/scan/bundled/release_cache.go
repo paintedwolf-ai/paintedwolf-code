@@ -90,7 +90,7 @@ func lockReleaseCache(ctx context.Context, root, digest string) (*os.File, error
 	}
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
-	tick := workcount.StartPeriodic("scan/bundled.lockReleaseCache", 100*time.Millisecond)
+	tick := workcount.StartPoll(ctx, "scan/bundled.lockReleaseCache", 100*time.Millisecond)
 	defer tick.Stop()
 	for {
 		if err := ctx.Err(); err != nil {

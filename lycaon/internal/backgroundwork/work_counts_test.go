@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // Every grant counts as acquired for each resource it holds; only a grant not
@@ -106,4 +107,33 @@ func TestBrokerCountsReleasesAndReportsCapacity(t *testing.T) {
 	if got := b.Capacity(); !maps.Equal(got, want) {
 		t.Fatalf("capacity %v, want %v", got, want)
 	}
+}
+
+// A request that queues counts one lease wait for the operation that made it,
+// however many resources it holds; one granted on request counts none.
+func TestBrokerCountsLeaseWaitsPerOperation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		resource := Resource("lease-wait-test")
+		b := New(map[Resource]Limits{resource: {Total: 1}, ResourceCPU: {Total: 1}})
+		ctx := workcount.Operation(t.Context(), "lease-wait-test")
+		waits := workcount.For("blocking_waits")
+		key := "lease-wait-test." + string(workcount.WaitLease)
+		holder, err := b.Acquire(ctx, Request{Resources: []Resource{resource}})
+		testutil.FailErr(t, "occupy the resource", err)
+		if got := waits.Count(key); got != 0 {
+			t.Fatalf("a grant given on request counted %d lease waits", got)
+		}
+		granted := make(chan func(), 1)
+		go func() {
+			next, acquireErr := b.Acquire(ctx, Request{Resources: []Resource{resource, ResourceCPU}})
+			testutil.FailErr(t, "queued request", acquireErr)
+			granted <- next
+		}()
+		synctest.Wait()
+		holder()
+		(<-granted)()
+		if got := waits.Count(key); got != 1 {
+			t.Fatalf("one queued request counted %d lease waits, want 1", got)
+		}
+	})
 }

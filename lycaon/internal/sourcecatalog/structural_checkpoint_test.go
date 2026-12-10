@@ -345,7 +345,7 @@ func TestStructuralCheckpointCompactionPreservesPinnedGeneration(t *testing.T) {
 	}
 	defer func() {
 		store.mu.Lock()
-		store.releaseCompletedStructureLocked()
+		store.detachStructuresLocked(false)()
 		if store.structure != nil {
 			store.structure.close()
 			store.structure = nil
@@ -472,7 +472,7 @@ func TestStructuralCompactionAbsorbsHeadPublishedUnderTheCopy(t *testing.T) {
 	}
 	defer func() {
 		store.mu.Lock()
-		store.releaseCompletedStructureLocked()
+		store.detachStructuresLocked(false)()
 		if store.structure != nil {
 			store.structure.close()
 			store.structure = nil
@@ -531,7 +531,7 @@ func TestStructuralCheckpointSkipsUnchangedMembership(t *testing.T) {
 	installStructuralIncrement(t, store, 1, "a")
 	defer func() {
 		store.mu.Lock()
-		store.releaseCompletedStructureLocked()
+		store.detachStructuresLocked(false)()
 		if store.structure != nil {
 			store.structure.close()
 			store.structure = nil

@@ -277,7 +277,7 @@ func (r *registryCore) effectiveModelsForEntryLocked(
 		return nil
 	}
 	profile := p.Profile()
-	discovered, discoverErr := r.discoverModelsFresh(ctx, entry.ID, profile, entry.BaseURL, apiKey)
+	discovered, discoverErr := r.discoverModelsCurrent(ctx, entry.ID, profile, entry.BaseURL, apiKey)
 	merged := mergeAssignableModels(
 		entry.Kind, entry.Models, discovered, discoverErr, feedDoc, feedStatus, feedUsable,
 	)
@@ -291,7 +291,7 @@ func (r *registryCore) mergeForEntrySnapshot(
 ) mergeResult {
 	feedDoc, feedStatus, feedUsable := r.feedSnapshot()
 	return r.mergeForEntrySnapshotWithFeed(
-		ctx, entry, snapshot, feedDoc, feedStatus, feedUsable,
+		ctx, entry, snapshot, feedDoc, feedStatus, feedUsable, r.discoverModelsFresh,
 	)
 }
 
@@ -302,6 +302,7 @@ func (r *registryCore) mergeForEntrySnapshotWithFeed(
 	feedDoc *modelfeed.Document,
 	feedStatus string,
 	feedUsable bool,
+	discover discoverModels,
 ) mergeResult {
 	if snapshot == nil || !snapshot.configured[entry.ID] {
 		return mergeResult{
@@ -315,7 +316,7 @@ func (r *registryCore) mergeForEntrySnapshotWithFeed(
 	if p := snapshot.providers[entry.ID]; p != nil {
 		profile = p.Profile()
 	}
-	discovered, discoverErr := r.discoverModelsFresh(
+	discovered, discoverErr := discover(
 		ctx,
 		entry.ID,
 		profile,

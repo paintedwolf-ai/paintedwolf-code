@@ -5,8 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"time"
-
-	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // A long drain reports its progress rather than only its end.
@@ -97,28 +95,32 @@ func AdmitMaintenance(ctx context.Context, database Handle) error {
 }
 
 // This is pacing, not an operation deadline: unfinished cleanup retains its
-// wake. Busy writers may defer a turn only a bounded number of times.
+// wake. Each write restarts the quiet period, so the wait wakes on write
+// activity and on its own timers, never to re-check. Busy writers defer a turn
+// for a bounded time; a turn that starts while a transaction is open queues
+// for the single writer connection behind it.
 func waitForMaintenanceTurn(ctx context.Context, store *Store) error {
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
-	tick := workcount.StartPeriodic("db.waitForMaintenanceTurn", 100*time.Millisecond)
-	defer tick.Stop()
-	writes := store.writeCount.Load()
-	busyTurns := 0
+	store.writes.watch()
+	defer store.writes.unwatch()
+	quiet := time.NewTimer(maintenanceQuietPeriod)
+	defer quiet.Stop()
+	yield := time.NewTimer(maintenanceTurnMaxYield)
+	defer yield.Stop()
+	deferrals := int64(0)
 	for {
+		began := store.writes.next()
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
-			tick.Wake()
-			current := store.writeCount.Load()
-			quiet := current == writes && store.writer.Stats().InUse == 0
-			writes = current
-			busyTurns++
-			if quiet || busyTurns >= maintenanceTurnMaxTicks {
-				store.maintenanceState.noteTurn(int64(busyTurns), !quiet)
-				return nil
-			}
+		case <-began:
+			deferrals++
+			quiet.Reset(maintenanceQuietPeriod)
+		case <-quiet.C:
+			store.maintenanceState.noteTurn(deferrals, false)
+			return nil
+		case <-yield.C:
+			store.maintenanceState.noteTurn(deferrals, true)
+			return nil
 		}
 	}
 }
