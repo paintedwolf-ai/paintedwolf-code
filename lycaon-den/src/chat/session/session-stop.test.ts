@@ -162,7 +162,7 @@ describe("stopChatActivity", () => {
 
     await stopChatActivity(appStore, client, "s1", "p1", "/tmp/p", projectRows);
 
-    expect(listWorkers).toHaveBeenCalledWith("proj-1", { sessionId: "s1" });
+    expect(listWorkers).toHaveBeenCalledWith("proj-1", { sessionId: "s1", scope: "family" });
   });
 
   it("a disconnected stop does not clear llm turn chrome", async () => {
