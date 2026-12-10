@@ -53,7 +53,7 @@ A stop records durable cancellation intent before interrupting execution, and th
 
 The worker supplies judgment: summary, findings with their evidence, open questions, next work and its own leg status. The host supplies what it can observe: changed files, receipts, source revision and digest, artifacts and overlay state. Worker-supplied copies of host-observed fields are discarded, so each fact has one authority.
 
-The worker's leg status and the host's execution status (`api.WorkerSummaryStatus`) are separate vocabularies. A complete report with unlanded changes reads as `open`, a success state, so an unlanded result never counts as a failure.
+The worker's leg status and the host's execution status (`api.WorkerSummaryStatus`) are separate vocabularies. A complete report with unlanded changes reads as `open`, a success state, so an unlanded result never counts as a failure. A result must declare a status from the settlement vocabulary. The queue records a missing or unknown status as `failed` with `WORKER_RESULT_STATUS_MISSING`, retaining only host-observed changes.
 
 ## Changed paths
 
