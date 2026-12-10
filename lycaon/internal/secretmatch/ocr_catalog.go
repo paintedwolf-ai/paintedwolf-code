@@ -120,8 +120,7 @@ func addProjectedOCRClass(index map[rune][]rune, members []rune) {
 	slices.Sort(members)
 	members = slices.Compact(members)
 	for _, r := range members {
-		partners := index[r]
-		partners = append(partners, members...)
+		partners := slices.Concat(index[r], members)
 		slices.Sort(partners)
 		index[r] = slices.Compact(partners)
 	}
