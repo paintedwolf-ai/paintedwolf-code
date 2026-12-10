@@ -228,6 +228,28 @@ func TestAuthorityRefusalDecisionsResolve(t *testing.T) {
 	}
 }
 
+// TestAuthorityRefusalSitesHaveExecutableWitnesses matches every scanned
+// authority emission to a runtime witness by code and typed decision producer.
+func TestAuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
+	var witnesses []rejectinventory.Witness
+	for _, collect := range []func(*testing.T) []rejectinventory.Witness{
+		collectRequestTimeAuthorityWitnesses,
+		collectExpandedCapabilityAuthorityWitnesses,
+		collectBatch3AuthorityWitnesses,
+		collectBatch4AuthorityWitnesses,
+		collectBatch5AuthorityWitnesses,
+		collectBatch6AuthorityWitnesses,
+		collectBatch7AuthorityWitnesses,
+		collectBatch8AuthorityWitnesses,
+		collectBatch9AuthorityWitnesses,
+	} {
+		t.Run("collect", func(t *testing.T) { witnesses = append(witnesses, collect(t)...) })
+	}
+	for _, f := range rejectinventory.UnwitnessedDecisions(scanToolRejectEmission(t), func(rejectinventory.Site) bool { return true }, witnesses) {
+		t.Errorf("unwitnessed authority refusal: %s", f)
+	}
+}
+
 // Negative control: removing any required executable witness from the enforced
 // request-time admission scope must fail rejectinventory.UnwitnessedDecisions
 // and identify the affected site by file, code, and decision route.
