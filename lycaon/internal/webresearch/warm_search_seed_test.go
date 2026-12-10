@@ -38,7 +38,7 @@ func TestWarmQueryUnderfilledSearchSeedSkipsWithoutModel(t *testing.T) {
 	for _, a := range acts {
 		if a.Trigger == api.IndexWarmingTriggerSearchSeed && a.Tier == api.IndexWarmingTierSeed {
 			found = true
-			if a.SkipReason != warmSkipNoModel {
+			if a.SkipReason != warmSkipNoModel.detail {
 				t.Fatalf("skip = %q want %q", a.SkipReason, warmSkipNoModel)
 			}
 		}
@@ -106,7 +106,7 @@ func TestSearchSeedSuccessMarksQueryRewarmed(t *testing.T) {
 	defer release()
 	caps := defaultWarmCaps()
 	_, _, skip := w.warmSeed(context.Background(), d, query, "", "", caps, caps.SeedProbes)
-	if skip != "" {
+	if skip.kind != "" {
 		t.Fatalf("warmSeed skip = %q", skip)
 	}
 	index.MarkQueryRewarmed(t.Context(), query, "")

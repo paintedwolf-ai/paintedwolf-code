@@ -20,13 +20,20 @@ const (
 	warmTopicTokens = 24
 	warmTopicLen    = 80
 
-	warmSkipBusy        = "discovery busy"
-	warmSkipHourCap     = "hourly seed cap"
-	warmSkipNoModel     = "summarizer unavailable"
-	warmSkipInteractive = "interactive search active"
-	warmSkipNotLive     = "no live session"
-
 	warmMaxPageURLs = 12
+)
+
+// warmSkip carries the decision separately from its display text.
+type warmSkip struct {
+	kind   api.IndexWarmingSkipKind
+	detail string
+}
+
+var (
+	warmSkipBusy = warmSkip{api.IndexWarmingSkipKindBusy, "discovery busy"}
+	warmSkipHourCap = warmSkip{api.IndexWarmingSkipKindHourCap, "hourly seed cap"}
+	warmSkipNoModel = warmSkip{api.IndexWarmingSkipKindNoModel, "summarizer unavailable"}
+	warmSkipInteractive = warmSkip{api.IndexWarmingSkipKindInteractive, "interactive search active"}
 )
 
 // Warmer builds and records the web index off the search path.
@@ -363,8 +370,8 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 
 	release, acquired := w.discovery.tryAcquire()
 	if !acquired {
-		w.index.QueueActivity(ctx, webindex.WarmActivity{Trigger: req.trigger, Topic: topic, SkipReason: warmSkipBusy, SessionID: req.sessionID, ToolCallID: req.toolCallID})
-		meta.SkipReason = warmSkipBusy
+		w.index.QueueActivity(ctx, webindex.WarmActivity{Trigger: req.trigger, Topic: topic, SkipReason: warmSkipBusy.detail, SessionID: req.sessionID, ToolCallID: req.toolCallID})
+		meta.SkipKind, meta.SkipReason = warmSkipBusy.kind, warmSkipBusy.detail
 		return meta
 	}
 	defer release()
@@ -397,10 +404,10 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 		}
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
 			Trigger: seedTrigger, Tier: api.IndexWarmingTierSeed, Topic: topic,
-			SkipReason: warmSkipInteractive, SessionID: req.sessionID,
+			SkipReason: warmSkipInteractive.detail, SessionID: req.sessionID,
 		})
 		if meta.Pages == 0 && meta.SkipReason == "" {
-			meta.SkipReason = warmSkipInteractive
+			meta.SkipKind, meta.SkipReason = warmSkipInteractive.kind, warmSkipInteractive.detail
 		}
 	} else if seedEligible {
 		seedStart := time.Now()
@@ -413,10 +420,10 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
 			Trigger: seedTrigger, Tier: api.IndexWarmingTierSeed, Topic: topic,
 			Hosts: seedHosts, Pages: seedPages,
-			DurationMs: time.Since(seedStart).Milliseconds(), SkipReason: skip,
+			DurationMs: time.Since(seedStart).Milliseconds(), SkipReason: skip.detail,
 			SessionID: req.sessionID,
 		})
-		if skip == "" {
+		if skip.kind == "" {
 			meta.Tier = api.IndexWarmingTierCrawlSeed
 			meta.Hosts = unionHosts(meta.Hosts, seedHosts)
 			meta.Pages += seedPages
@@ -428,7 +435,7 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 				w.index.MarkQueryRewarmed(ctx, markQuery, req.projectID)
 			}
 		} else if meta.Pages == 0 && meta.SkipReason == "" {
-			meta.SkipReason = skip
+			meta.SkipKind, meta.SkipReason = skip.kind, skip.detail
 		}
 	}
 
@@ -529,13 +536,13 @@ func (w *Warmer) warmDocHosts(ctx context.Context, d *directDiscoverer, urls []s
 }
 
 // warmSeed crawls and ingests a model-generated seed plan.
-func (w *Warmer) warmSeed(ctx context.Context, d *directDiscoverer, query, projectID, projectDir string, caps WarmCaps, probeBudget int) (hosts []string, result warmProbeResult, skip string) {
+func (w *Warmer) warmSeed(ctx context.Context, d *directDiscoverer, query, projectID, projectDir string, caps WarmCaps, probeBudget int) (hosts []string, result warmProbeResult, skip warmSkip) {
 	w.wireDiscovererSeed(d, projectID, projectDir)
 	if d.summarizer == nil {
 		return nil, warmProbeResult{}, warmSkipNoModel
 	}
 	if probeBudget <= 0 {
-		return nil, warmProbeResult{}, ""
+		return nil, warmProbeResult{}, warmSkip{}
 	}
 	crawler := newHostCrawlerPreSlotted(ctx, w.discovery)
 	defer crawler.wait()
@@ -546,7 +553,7 @@ func (w *Warmer) warmSeed(ctx context.Context, d *directDiscoverer, query, proje
 		if errors.Is(err, errSeedWarmCap) {
 			return nil, warmProbeResult{}, warmSkipHourCap
 		}
-		return nil, warmProbeResult{}, clipTopic(err.Error())
+		return nil, warmProbeResult{}, warmSkip{api.IndexWarmingSkipKindFailure, clipTopic(err.Error())}
 	}
 	crawlPhrases := plan.crawlPhrases(query)
 	for _, base := range plan.hostBases() {
@@ -562,7 +569,7 @@ func (w *Warmer) warmSeed(ctx context.Context, d *directDiscoverer, query, proje
 			hosts = append(hosts, strings.ToLower(h))
 		}
 	}
-	return hosts, warmProbeResult{pages: len(fr.hits), probes: fr.spent}, ""
+	return hosts, warmProbeResult{pages: len(fr.hits), probes: fr.spent}, warmSkip{}
 }
 
 // runWarmFrontier probes until work, budget, or time is exhausted.

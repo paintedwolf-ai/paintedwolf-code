@@ -197,7 +197,7 @@ func TestWarmSkipsWhenDiscoveryBusy(t *testing.T) {
 	index.Flush()
 	acts, err := index.RecentActivity(context.Background(), 3)
 	testutil.FailErr(t, "activity", err)
-	if len(acts) != 1 || acts[0].SkipReason != warmSkipBusy {
+	if len(acts) != 1 || acts[0].SkipReason != warmSkipBusy.detail {
 		t.Fatalf("activity = %+v want busy skip recorded", acts)
 	}
 }
@@ -228,7 +228,7 @@ func TestWarmSeedTierRespectsHourCap(t *testing.T) {
 	defer release()
 	caps := defaultWarmCaps()
 	_, _, skip := w.warmSeed(ctx, d, "widget frobnicator guide", "", "", caps, caps.SeedProbes)
-	if skip != warmSkipHourCap {
+	if skip.kind != warmSkipHourCap.kind {
 		t.Fatalf("skip = %q want %q", skip, warmSkipHourCap)
 	}
 }
@@ -252,7 +252,7 @@ func TestWarmSeedTierStreamsAndIngests(t *testing.T) {
 	defer release()
 	caps := defaultWarmCaps()
 	hosts, result, skip := w.warmSeed(context.Background(), d, "widget frobnicator guide", "", "", caps, caps.SeedProbes)
-	if skip != "" || result.pages == 0 || len(hosts) == 0 {
+	if skip.kind != "" || result.pages == 0 || len(hosts) == 0 {
 		t.Fatalf("hosts=%v result=%+v skip=%q", hosts, result, skip)
 	}
 	index.Flush()

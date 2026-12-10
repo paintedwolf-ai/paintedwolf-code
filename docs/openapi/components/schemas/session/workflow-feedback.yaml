@@ -115,6 +115,8 @@ components:
         duration_ms:
           type: integer
           format: int64
+        skip_kind:
+          $ref: ../index-warming-skip-kind.generated.yaml#/components/schemas/IndexWarmingSkipKind
         skip_reason:
           type: string
     WorkflowFeedbackMeta:
