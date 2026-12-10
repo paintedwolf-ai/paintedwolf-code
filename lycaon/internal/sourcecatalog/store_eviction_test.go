@@ -45,10 +45,24 @@ func TestTreeEvictionDoesNotWaitForAnotherRoot(t *testing.T) {
 	}
 }
 
+// Another root's admission makes the selected store compete for the one slot.
+func evictionCandidate(t *testing.T) (*indexStore, func()) {
+	t.Helper()
+	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
+	catalog := New()
+	catalog.Trees.limit = 1
+	t.Cleanup(func() { testutil.FailErr(t, "drain eviction fixture", catalog.Drain(context.Background())) })
+	admit := func() *indexStore {
+		t.Helper()
+		store, err := catalog.Trees.indexStore(t.Context(), "project", Root{ID: "root", Path: t.TempDir()})
+		testutil.FailErr(t, "admit eviction candidate", err)
+		return store
+	}
+	return admit(), func() { admit() }
+}
+
 func TestTreeEvictionRechecksPinAdmittedAfterSelection(t *testing.T) {
-	store := checkpointTestStore(t)
-	store.stores.trees = map[string]projectionStore{"eviction": store}
-	t.Cleanup(func() { testutil.FailErr(t, "drain eviction fixture", store.stores.Drain(t.Context())) })
+	store, evict := evictionCandidate(t)
 	generation, segment, page := lifecycleGeneration(t, store, 1)
 	store.mu.Lock()
 	store.initializeStructureLocked()
@@ -62,7 +76,8 @@ func TestTreeEvictionRechecksPinAdmittedAfterSelection(t *testing.T) {
 	pin, err := store.retainGeneration(1, false)
 	testutil.FailErr(t, "retain selected generation", err)
 	defer pin.Release()
-	if retireTreeStore(store) {
+	evict()
+	if store.retired {
 		t.Fatal("eviction retired a newly pinned generation")
 	}
 	_, err = segment.bytes.Read(t.Context(), page&structuralOffsetMask)
@@ -73,7 +88,8 @@ func TestTreeEvictionRechecksPinAdmittedAfterSelection(t *testing.T) {
 		t.Fatalf("protected segment references = %d", segment.refs.Load())
 	}
 	pin.Release()
-	if !retireTreeStore(store) {
+	evict()
+	if !store.retired {
 		t.Fatal("released store remained ineligible for retirement")
 	}
 	if _, err := segment.bytes.Read(t.Context(), page&structuralOffsetMask); !errors.Is(err, errStructuralSegmentsClosed) {
@@ -88,7 +104,7 @@ func TestTreeEvictionRechecksPinAdmittedAfterSelection(t *testing.T) {
 // or pin holds it. Retiring it under an open projection would fail every later
 // write with ErrExpired.
 func TestTreeEvictionSkipsStoreWithOpenProjection(t *testing.T) {
-	store := checkpointTestStore(t)
+	store, evict := evictionCandidate(t)
 	rows, err := newProjectionRows(t.Context(), store)
 	testutil.FailErr(t, "open projection rows", err)
 	store.mu.Lock()
@@ -97,12 +113,14 @@ func TestTreeEvictionSkipsStoreWithOpenProjection(t *testing.T) {
 	if selected {
 		t.Fatal("eviction selected a store whose projection rows are open")
 	}
-	if retireTreeStore(store) {
+	evict()
+	if store.retired {
 		t.Fatal("eviction retired a store whose projection rows are open")
 	}
 	testutil.FailErr(t, "write through the open projection", rows.Release(t.Context()))
 	rows.Close()
-	if !retireTreeStore(store) {
+	evict()
+	if !store.retired {
 		t.Fatal("store stayed ineligible after its projection closed")
 	}
 }
