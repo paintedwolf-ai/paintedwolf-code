@@ -457,10 +457,10 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	if err := d.checkPreparedPolicy(ctx, d.run.tc, spec, mode, request, d.paths.Cwd(), prepared.Review); err != nil {
 		return d.refuseArgv(ctx, spec, request, err, streams)
 	}
-	// The tool comes from the program stage table the registry also gives the
-	// pre-run review (ProgramStage): a tool offered for the command runs as
-	// itself, and every other stage runs under its command's own identity,
-	// natively or hosted.
+	// A tool the registry offers for the command runs as itself, and every
+	// other stage runs under its command's own identity, natively or hosted:
+	// the registry's ProgramStageTool, which the pre-run review also decides
+	// each reached stage under.
 	tool := prepared.Tool
 	if tool == "" {
 		tool = operation.Tool

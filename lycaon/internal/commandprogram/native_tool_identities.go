@@ -2,7 +2,9 @@ package commandprogram
 
 import (
 	"context"
+	"maps"
 	"strings"
+	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -10,9 +12,10 @@ import (
 
 // ResolvedNativeOperation is one cataloged command resolved from a command
 // plan using the same parser, ResolveCommand lookup, and CatalogBinder that
-// ProgramDispatcher uses at run time. The identity it runs under is the
-// registry's ProgramStage for Command.
+// ProgramDispatcher uses at run time.
 type ResolvedNativeOperation struct {
+	// Tool is the command's catalog stage tool; empty when it has none.
+	Tool    string
 	Command string
 	Spec    toolcontract.CommandSpecification
 	// Review is the bound form's review record; its OperationID is the
@@ -27,6 +30,44 @@ type NativeResolutionResult struct {
 	DynamicCommand bool
 }
 
+// createStageTools names the tool of utilities whose catalog entry has no
+// structured tool disposition: they create and replace files through the
+// write operation.
+var createStageTools = map[string]string{"touch": "write", "mktemp": "write", "patch": "write"}
+
+var catalogStageTools = sync.OnceValues(func() (map[string]string, error) {
+	catalog, err := toolcontract.ReadOnlyLanguageV1()
+	if err != nil {
+		return nil, err
+	}
+	byForm := make(map[string]string, len(catalog.Commands))
+	for _, disposition := range catalog.Tools {
+		tool := strings.TrimSpace(disposition.Tool)
+		if tool == "" {
+			continue
+		}
+		for _, form := range disposition.CommandForms {
+			if form = strings.TrimSpace(form); form != "" {
+				byForm[form] = tool
+			}
+		}
+	}
+	maps.Copy(byForm, createStageTools)
+	return byForm, nil
+})
+
+// StageTool is the tool a command program binds a reached stage of command to,
+// from the catalog: its tool disposition, or the write operation for a file
+// creating utility; empty when the command has neither. The registry's
+// ProgramStageTool turns it into the identity the stage runs under.
+func StageTool(command string) (string, error) {
+	tools, err := catalogStageTools()
+	if err != nil {
+		return "", err
+	}
+	return tools[command], nil
+}
+
 // ResolveNativeOperations resolves every cataloged native operation in
 // commandLine using the same AST traversal, ResolveCommand lookup, and
 // CatalogBinder argument binding that ProgramDispatcher uses at run time.
@@ -37,6 +78,10 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 	commandLine = strings.TrimSpace(commandLine)
 	if commandLine == "" {
 		return NativeResolutionResult{}, nil
+	}
+	stageTools, err := catalogStageTools()
+	if err != nil {
+		return NativeResolutionResult{}, err
 	}
 	limits, err := toolcontract.CatalogProgramMemoryLimits()
 	if err != nil {
@@ -85,6 +130,7 @@ func ResolveNativeOperations(ctx context.Context, commandLine string) (NativeRes
 			return
 		}
 		out.Operations = append(out.Operations, ResolvedNativeOperation{
+			Tool:    stageTools[spec.Name],
 			Command: spec.Name,
 			Spec:    spec,
 			Review:  bound.Review(""),
