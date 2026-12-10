@@ -55,10 +55,10 @@ func TestApprovalRejectsUnencodableIdentityBeforeCoalescing(t *testing.T) {
 				t.Fatalf("unencodable action reached coalescing: response=%+v err=%v coalesced=%t", response, err, coalescer.called)
 			}
 			permission := &hitl.SecretPermission{}
-			if key := permission.Key(hitl.GrantKey(action)); key != "" {
+			if key := permission.Key(hitl.GrantKey(action).String()); key != "" {
 				t.Fatalf("secret suffix made an unusable identity usable: %q", key)
 			}
-			if key := directIPCoalesceKey(hitl.GrantKey(action), "request"); key != "" {
+			if key, err := directIPCoalesceKey(hitl.GrantKey(action).String(), "request"); err == nil {
 				t.Fatalf("direct-IP suffix made an unusable identity usable: %q", key)
 			}
 			if key := capabilitygrants.SocketSetCoalesceKey(action, []confine.SocketGrant{{ApprovedPath: "/socket", ResolvedPath: "/socket"}}); key != "" {

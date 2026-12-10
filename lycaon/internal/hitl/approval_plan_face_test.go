@@ -306,7 +306,7 @@ func TestDirectIPPlanAllowedAfterFailure(t *testing.T) {
 	}
 	grant := hitl.ApprovalGrant{
 		ID: "grant_task", Scope: hitl.ApprovalGrantScopeChat,
-		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryDirectIP, Pattern: lease.IdentityKey()},
+		Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryDirectIP, Pattern: lease.ConfinementDigest},
 		Title:     hitl.TitleAllowForThisChat, Coverage: "this exact command",
 		ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "the command changes",
 	}
