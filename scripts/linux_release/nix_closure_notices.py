@@ -10,12 +10,13 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from license_policy import evaluate
+
 PNAME = "painted-wolf-code-scanner-build-tools"
 STORE = r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]+"
 SYSTEMS = {"x86_64": "x86_64-linux", "aarch64": "aarch64-linux"}
 STORE_PATH = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[^/\s]+\Z")
-# Licences whose binary redistribution carries a corresponding-source obligation.
-COPYLEFT = re.compile(r"^(A?GPL|LGPL|MPL|EPL|EUPL|CDDL|OSL|CECILL)", re.IGNORECASE)
 
 
 def scanner_derivation(graph: dict, root: str, system: str) -> dict:
@@ -79,7 +80,11 @@ def command(nix, source, environment):
 
 
 def copyleft(licence: dict) -> bool:
-    return any(isinstance(value, str) and COPYLEFT.match(value) for value in (licence.get("spdx"), licence.get("name")))
+    expression = licence.get("spdx")
+    if not expression:
+        # Redistributable proprietary firmware has no corresponding source.
+        return not (licence.get("free") is False and licence.get("redistributable") is True)
+    return evaluate(expression, lambda family: family is not None)
 
 
 def attribute(catalog: dict, store_paths: list[str]) -> dict:
