@@ -138,11 +138,49 @@ class InstalledL4bDriversTests(unittest.TestCase):
                 patch.object(security_vault, 'InstalledApp', return_value=app1), \
                 patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
             status, obs, _ = security_vault.service_and_password_onboarding({})
-        self.assertEqual(status, 'unverified')
+        self.assertEqual(status, 'passed')
+        self.assertEqual(obs['custody_contract'], 'identity_service')
+        self.assertFalse(obs['password_onboarding_supported'])
+        self.assertTrue(obs['unattended_startup'])
         self.assertEqual(obs['sub_assertions'], {
             'service_backed_custody_observed': True,
-            'password_fallback_onboarding_observed': False,
+            'unattended_service_startup_observed': True,
         })
+
+        # Fresh-install systemd socket activation: service is inactive until InstalledApp connects
+        events = []
+        app_sock_act = _fake_app(rev=3, pid=1004)
+
+        def _enter_and_activate(*_args):
+            events.append('app_enter')
+            return app_sock_act
+
+        app_sock_act.__enter__.side_effect = _enter_and_activate
+
+        def _socket_activated_service():
+            events.append('service_check')
+            return (True, 'active') if 'app_enter' in events else (False, 'inactive')
+
+        with patch.object(security_vault, '_service_active', side_effect=_socket_activated_service), \
+                patch.object(security_vault, 'SOCKET', fake_sock), \
+                patch.object(security_vault, 'InstalledApp', return_value=app_sock_act), \
+                patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
+            st_sa, obs_sa, _ = security_vault.service_and_password_onboarding({})
+        self.assertEqual(st_sa, 'passed')
+        self.assertTrue(obs_sa['service_active'])
+        self.assertEqual(obs_sa['service_state'], 'active')
+        self.assertEqual(events, ['app_enter', 'service_check'])
+
+        # Negative control: unexpected legacy password onboarding prompt fails identity_service contract
+        app_with_pw = _fake_app(rev=4, pid=1003)
+        app_with_pw.observations['onboarding'] = {'mode': 'create'}
+        with patch.object(security_vault, '_service_active', return_value=(True, 'active')), \
+                patch.object(security_vault, 'SOCKET', fake_sock), \
+                patch.object(security_vault, 'InstalledApp', return_value=app_with_pw), \
+                patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
+            st_pw, obs_pw, _ = security_vault.service_and_password_onboarding({})
+        self.assertEqual(st_pw, 'failed')
+        self.assertFalse(obs_pw['unattended_startup'])
 
         # Negative control: missing vault socket fails cleanly without raising FileNotFoundError
         missing_sock = MagicMock()
@@ -161,6 +199,23 @@ class InstalledL4bDriversTests(unittest.TestCase):
                 patch.object(security_vault, 'InstalledApp', return_value=_fake_app(health_status=500)), \
                 patch.object(security_vault, 'interactive_window', return_value={'visible': True}):
             self.assertEqual(security_vault.service_and_password_onboarding({})[0], 'failed')
+
+        # Negative control: vault service outage during app startup propagates CaseUnavailable fail-closed
+        outage_err = CaseUnavailable('vault-identity-service-unavailable')
+        outage_err.observations = {
+            'vault_service_outage': {
+                'custody_mode': 'unavailable',
+                'actionable_retry_visible': True,
+                'credentials_preserved_notice': True,
+            },
+        }
+        outage_app = MagicMock()
+        outage_app.__enter__.side_effect = outage_err
+        with patch.object(security_vault, 'SOCKET', fake_sock), \
+                patch.object(security_vault, 'InstalledApp', return_value=outage_app):
+            with self.assertRaisesRegex(CaseUnavailable, 'vault-identity-service-unavailable') as caught_outage:
+                security_vault.service_and_password_onboarding({})
+        self.assertTrue(caught_outage.exception.observations['vault_service_outage']['credentials_preserved_notice'])
 
         with patch.object(security_vault, '_service_active', return_value=(True, 'active')), \
                 patch.object(security_vault, 'InstalledApp', side_effect=[app1, app2]), \

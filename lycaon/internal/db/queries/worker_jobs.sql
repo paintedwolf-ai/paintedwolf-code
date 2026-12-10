@@ -517,6 +517,39 @@ WHERE project_id = sqlc.arg(project_id)
 ORDER BY created_at, id
 LIMIT sqlc.arg(page_limit);
 
+-- name: ListSessionFamilyWorkerPage :many
+WITH RECURSIVE family(id) AS (
+    SELECT CAST(sqlc.arg(root_session_id) AS TEXT)
+    UNION
+    SELECT s.id
+    FROM sessions s
+    JOIN family f ON (
+        s.parent_session_id = f.id
+        OR EXISTS (
+            SELECT 1 FROM worker_jobs j
+            WHERE j.parent_session_id = f.id
+              AND j.child_session_id = s.id
+              AND j.project_id = sqlc.arg(project_id)
+        )
+    )
+    WHERE s.project_id = sqlc.arg(project_id)
+)
+SELECT w.id, w.project_id, w.workspace_root_id, w.workspace_path, w.workspace_key, w.delegation_id, w.leg_id, w.parent_session_id, w.source_tool_call_id, w.source_args_digest, w.child_session_id, w.workflow_run_id, w.workflow_phase, w.workflow_work_id,
+       w.execution_target, w.runner_id, w.claimed_by, w.claim_token, w.attempt, w.heartbeat_at, w.lease_expires_at,
+       w.agent_type, w.status, w.spawn_reason, w.prompt, w.brief, w.files_json, w.scope_json, w.result_json,
+       w.error, w.failure_json, w.created_at, w.started_at, w.completed_at, w.workspace_baseline_id, w.workspace_overlay_id, w.workspace_relpath, w.merge_status,
+       w.overlay_id, w.max_tool_loops, w.budget_request_json, w.tool_loops_used, w.tool_calls_used,
+       w.cancel_requested_at, w.merge_claim_token, w.merge_heartbeat_at, w.merge_lease_expires_at
+FROM worker_jobs w
+WHERE w.project_id = sqlc.arg(project_id)
+  AND w.parent_session_id IN (SELECT id FROM family)
+  AND (CAST(sqlc.arg(status) AS TEXT) = '' OR w.status = sqlc.arg(status))
+  AND w.created_at <= CAST(sqlc.arg(before_created_at) AS TEXT)
+  AND (w.created_at > CAST(sqlc.arg(after_created_at) AS TEXT)
+    OR (w.created_at = sqlc.arg(after_created_at) AND w.id > CAST(sqlc.arg(after_id) AS TEXT)))
+ORDER BY w.created_at, w.id
+LIMIT sqlc.arg(page_limit);
+
 -- name: InsertWorkerPrerequisite :exec
 INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES (?, ?);
 

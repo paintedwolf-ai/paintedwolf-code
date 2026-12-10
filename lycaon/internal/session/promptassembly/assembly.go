@@ -55,7 +55,7 @@ func Assemble(sess *api.Session, history []api.Message, deps Config) ([]api.Mess
 		TokensBefore: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(out)),
 		Strategies:   strategies,
 	}
-	if deps.SurfaceID == surface.SurfaceImplementOverlayPromote {
+	if surface.IsOverlayAdjudication(deps.SurfaceID) {
 		out = compaction.DietOverlayPromoteMessages(out)
 		report.Strategies = append(report.Strategies, "surface:overlay_promote")
 	}
