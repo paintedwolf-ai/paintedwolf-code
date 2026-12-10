@@ -3,10 +3,16 @@ package api
 import (
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 )
 
 func TestCodeScanStatusActiveOnlyBeforeSettlement(t *testing.T) {
-	for _, status := range AllCodeScanStatuses() {
+	statuses, err := enumvalues.Of[CodeScanStatus]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range statuses {
 		want := status == CodeScanStatusPending || status == CodeScanStatusRunning
 		if status.Active() != want {
 			t.Errorf("%q active=%v", status, status.Active())

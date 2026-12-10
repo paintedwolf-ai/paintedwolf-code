@@ -41,12 +41,6 @@ const (
 	CodeScanStatusSuperseded CodeScanStatus = "superseded"
 )
 
-// AllCodeScanStatuses returns every declared CodeScanStatus.
-func AllCodeScanStatuses() []CodeScanStatus {
-	return []CodeScanStatus{CodeScanStatusPending, CodeScanStatusRunning, CodeScanStatusComplete, CodeScanStatusFailed,
-		CodeScanStatusTimedOut, CodeScanStatusCanceled, CodeScanStatusSuperseded}
-}
-
 // Active reports a scan that is queued or running. An undeclared status is
 // not active.
 func (s CodeScanStatus) Active() bool {

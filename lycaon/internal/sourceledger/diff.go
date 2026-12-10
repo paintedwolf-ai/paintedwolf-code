@@ -269,6 +269,8 @@ func (s *Comparisons) comparisonSide(ctx context.Context, projectID, versionID s
 		State: api.SourceVersionState(version.State), SHA256: version.ContentSha256, SizeBytes: version.ByteSize,
 		Reason: version.CaptureReason}
 	switch api.SourceVersionState(version.State) {
+	case api.SourceVersionStateContent, api.SourceVersionStateLink:
+		// Read retained bytes below.
 	case api.SourceVersionStateAbsent:
 		out.Availability = api.SourceContentAvailabilityAbsent
 		return out, nil

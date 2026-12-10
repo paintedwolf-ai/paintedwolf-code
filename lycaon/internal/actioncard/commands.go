@@ -39,6 +39,8 @@ func commandResult(result api.ToolResult) Parts {
 // programParts describes a program that recorded no activities from its own state.
 func programParts(parts Parts, program api.CommandProgramReceipt) Parts {
 	switch program.State {
+	case api.CommandProgramStateRunning, api.CommandProgramStateWaiting:
+		// The program has no result yet.
 	case api.CommandProgramStateCompleted:
 		parts.Facts = append(parts.Facts, completedResultFact(program.StatusCode))
 	case api.CommandProgramStateFailed:
@@ -82,6 +84,8 @@ func ForActivity(program api.CommandProgramReceipt, activity api.CommandActivity
 		}
 	}
 	switch activity.State {
+	case api.CommandActivityStateRunning, api.CommandActivityStateWaiting, api.CommandActivityStateUnknown:
+		// No settled result is available.
 	case api.CommandActivityStateCompleted:
 		facts = append(facts, completedResultFact(activity.StatusCode))
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
