@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -220,15 +219,15 @@ func buildComposedApprovalRaise(
 
 func toolPolicyDeclineErr(e *Executor, final *hitl.CheckpointResponse) error {
 	if final == nil {
-		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalDenied)
+		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
 	}
 	switch final.Status {
 	case hitl.DecisionStatusRejected, hitl.DecisionStatusApproved:
-		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalDenied)
+		return e.Approvals.approvalRefusal(policycode.ApprovalDenied)
 	case hitl.DecisionStatusExpired:
-		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalExpired)
+		return e.Approvals.approvalRefusal(policycode.ApprovalExpired)
 	case hitl.DecisionStatusCanceled:
-		return e.Approvals.approvalRefusal(approvaloutcome.CodeApprovalCanceled)
+		return e.Approvals.approvalRefusal(policycode.ApprovalCanceled)
 	default:
 		return fmt.Errorf("approval decision unresolved: %s", final.Status)
 	}
