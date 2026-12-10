@@ -4,14 +4,14 @@ import os
 import time
 from uuid import uuid4
 
-from .app import InstalledApp
-from .desktop_ui import DesktopUI, interactive_window
-from .profile_observer import default_model_policy
-from .provider import MODEL
-from .recovery_key_field import RecoveryKeyField
-from .providers.onboarding import credential_turn
-from .records import CaseFailed
-from .ui_adapter import dismiss_first_run_gate, open_ai_providers_settings
+from ..app import InstalledApp
+from ..desktop_ui import DesktopUI, interactive_window
+from ..profile_observer import default_model_policy
+from ..provider import MODEL
+from .key_field import RecoveryKeyField
+from ..providers.onboarding import credential_turn
+from ..records import CaseFailed
+from ..ui_adapter import dismiss_first_run_gate, open_ai_providers_settings
 
 
 def seed_definition(directory, provider):

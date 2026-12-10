@@ -1,17 +1,21 @@
 package contentblob_test
 
 import (
-	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/timelayout"
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/contentblob"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workcount/workcounttest"
 )
 
 func openGCTestDB(t *testing.T) (*db.Store, string) {
@@ -139,4 +143,20 @@ func TestRunGCBatchSkipsStillReferencedBlob(t *testing.T) {
 	if string(got) != "body that stays referenced" {
 		t.Fatalf("surviving blob content changed: %q", got)
 	}
+}
+
+func TestBlobMaintenanceCountsWakesDuringPublication(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dataDir := t.TempDir()
+		release := bloblifecycle.AcquirePublication(dataDir)
+		defer release()
+		workcounttest.CheckPeriodic(t, "contentblob.RunGC", 5*time.Minute, func(ctx context.Context) error {
+			return contentblob.RunGC(ctx, contentblob.GCDeps{DataDir: dataDir})
+		})
+		cfg := contentblob.DensityConfig{}
+		cfg.Density.PollIntervalMs = 2500
+		workcounttest.CheckPeriodic(t, "contentblob.RunDensity", cfg.PollInterval(), func(ctx context.Context) error {
+			return contentblob.RunDensity(ctx, contentblob.DensityDeps{DataDir: dataDir}, cfg)
+		})
+	})
 }

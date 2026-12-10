@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .app import InstalledApp
-from .desktop_ui import interactive_window
-from .process import run
-from .products import require_owned_guest
-from .records import CaseUnavailable, retain
+from ..app import InstalledApp
+from ..desktop_ui import interactive_window
+from ..process import run
+from ..products import require_owned_guest
+from ..records import CaseUnavailable, retain
 
 PROBES = (
     ("document-runtime", "pw", ("diagnostics", "document-core"), 0),

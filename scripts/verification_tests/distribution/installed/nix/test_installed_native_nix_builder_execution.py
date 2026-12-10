@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from linux_release.installed_cases.development import native_remote as native
-from linux_release.installed_cases import nix_fixture
+from linux_release.installed_cases.nix import fixture as nix_fixture
 
 NONCE = 'b' * 32
 PROGRAM = Path('/nix/store/test/bin/nix')
@@ -21,7 +21,7 @@ FIXTURE = {'client': {'path':str(PROGRAM), 'sha256':'b'*64}, 'remote_builder':RE
 class NativeBuilderTests(unittest.TestCase):
     def test_binding_preserves_installed_package_and_observes_native_client(self):
         original = {'artifact': {'installation':'deb'}, 'payload':{'package':'bound'}}
-        with patch('linux_release.installed_cases.package_development.native_nix_client', return_value=PROGRAM), \
+        with patch('linux_release.installed_cases.native_package.development.native_nix_client', return_value=PROGRAM), \
                 patch.object(native, 'file_identity', return_value={'sha256':'digest'}) as identity:
             result = native.native_binding(original)
         identity.assert_called_once_with(PROGRAM)

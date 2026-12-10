@@ -13,7 +13,8 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from scripts.linux_release.installed_cases.development import cancellation_gui as cancellation
-from scripts.linux_release.installed_cases import package_development, packages
+from scripts.linux_release.installed_cases.native_package import development as package_development
+from scripts.linux_release.installed_cases import packages
 from scripts.linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 
