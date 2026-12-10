@@ -21,14 +21,14 @@ func enclosingBranches(d funcDecl, node ast.Node) []string {
 			}
 			return branches
 		case *ast.IfStmt:
-			if seenIf {
-				continue
-			}
-			seenIf = true
 			prefix := "if "
 			if path[i-1] == parent.Else {
 				prefix = "else "
 			}
+			if seenIf {
+				prefix = "outer " + prefix
+			}
+			seenIf = true
 			condition := ast.Unparen(parent.Cond)
 			switch expr := condition.(type) {
 			case *ast.BinaryExpr:
