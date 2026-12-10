@@ -106,7 +106,7 @@ func TestWarmSearchAsyncIngestsFromHitHosts(t *testing.T) {
 	if meta == nil {
 		t.Fatal("want onDone for post-search warm")
 	}
-	if meta.Trigger != "search" || meta.Pages == 0 {
+	if meta.Trigger != api.IndexWarmingTriggerSearch || meta.Pages == 0 {
 		t.Fatalf("meta = %+v want search crawl pages", meta)
 	}
 	index.Flush()
@@ -117,10 +117,10 @@ func TestWarmSearchAsyncIngestsFromHitHosts(t *testing.T) {
 	testutil.FailErr(t, "activity", err)
 	attributed := false
 	for _, a := range acts {
-		if a.Trigger == "search" && a.Tier == "seed" {
+		if a.Trigger == api.IndexWarmingTriggerSearch && a.Tier == api.IndexWarmingTierSeed {
 			t.Fatalf("activity = %+v want no seed tier for post-search warm", acts)
 		}
-		if a.Trigger == "search" && a.SessionID == "sess-warm-test" && a.ToolCallID == "call-warm-test" {
+		if a.Trigger == api.IndexWarmingTriggerSearch && a.SessionID == "sess-warm-test" && a.ToolCallID == "call-warm-test" {
 			attributed = true
 		}
 	}
@@ -147,7 +147,7 @@ func TestWarmDeclaredURLCrawlIngestsWithWarmedOrigin(t *testing.T) {
 	if meta == nil {
 		t.Fatal("want onDone for a warm that ingested pages")
 	}
-	if meta.Pages == 0 || meta.Tier != "crawl" {
+	if meta.Pages == 0 || meta.Tier != api.IndexWarmingTierCrawl {
 		t.Fatalf("meta = %+v want crawl pages", meta)
 	}
 	index.Flush()
@@ -156,7 +156,7 @@ func TestWarmDeclaredURLCrawlIngestsWithWarmedOrigin(t *testing.T) {
 	}
 	acts, err := index.RecentActivity(context.Background(), 5)
 	testutil.FailErr(t, "activity", err)
-	if len(acts) == 0 || acts[0].Tier != "crawl" || acts[0].Pages == 0 {
+	if len(acts) == 0 || acts[0].Tier != api.IndexWarmingTierCrawl || acts[0].Pages == 0 {
 		t.Fatalf("activity = %+v", acts)
 	}
 }
@@ -229,7 +229,7 @@ func TestWarmSeedTierRespectsHourCap(t *testing.T) {
 	caps := defaultWarmCaps()
 	_, _, skip := w.warmSeed(ctx, d, "widget frobnicator guide", "", "", caps, caps.SeedProbes)
 	if skip.kind != warmSkipHourCap.kind {
-		t.Fatalf("skip = %q want %q", skip, warmSkipHourCap)
+		t.Fatalf("skip = %q want %q", skip.kind, warmSkipHourCap.kind)
 	}
 }
 
@@ -429,7 +429,7 @@ func TestWarmFetchAsyncCrawlsFetchedHost(t *testing.T) {
 		meta = &m
 	default:
 	}
-	if meta == nil || meta.Trigger != "fetch" || meta.Pages == 0 || meta.Tier != "crawl" {
+	if meta == nil || meta.Trigger != api.IndexWarmingTriggerFetch || meta.Pages == 0 || meta.Tier != api.IndexWarmingTierCrawl {
 		t.Fatalf("meta = %+v want fetch-triggered crawl pages", meta)
 	}
 	index.Flush()
@@ -439,7 +439,7 @@ func TestWarmFetchAsyncCrawlsFetchedHost(t *testing.T) {
 	acts, err := index.RecentActivity(context.Background(), 5)
 	testutil.FailErr(t, "activity", err)
 	for _, a := range acts {
-		if a.Trigger == "fetch" && a.Tier == api.IndexWarmingTierSeed {
+		if a.Trigger == api.IndexWarmingTriggerFetch && a.Tier == api.IndexWarmingTierSeed {
 			t.Fatalf("activity = %+v: fetch warm must never run the seed tier", acts)
 		}
 	}

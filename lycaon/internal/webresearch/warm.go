@@ -398,27 +398,19 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 	seedEligible := w.mode() == WarmingFull &&
 		req.trigger == api.IndexWarmingTriggerSearch && underfilled
 	if seedEligible && w.discovery.interactiveSearchActive() && w.summarizerSharesCoordinator(req.projectDir) {
-		seedTrigger := req.trigger
-		if req.trigger == api.IndexWarmingTriggerSearch {
-			seedTrigger = api.IndexWarmingTriggerSearchSeed
-		}
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
-			Trigger: seedTrigger, Tier: api.IndexWarmingTierSeed, Topic: topic,
+			Trigger: api.IndexWarmingTriggerSearchSeed, Tier: api.IndexWarmingTierSeed, Topic: topic,
 			SkipReason: warmSkipInteractive.detail, SessionID: req.sessionID,
 		})
-		if meta.Pages == 0 && meta.SkipReason == "" {
+		if meta.Pages == 0 {
 			meta.SkipKind, meta.SkipReason = warmSkipInteractive.kind, warmSkipInteractive.detail
 		}
 	} else if seedEligible {
 		seedStart := time.Now()
 		seedHosts, seedResult, skip := w.warmSeed(ctx, d, req.query, req.projectID, req.projectDir, caps, caps.SeedProbes)
 		seedPages := seedResult.pages
-		seedTrigger := req.trigger
-		if req.trigger == api.IndexWarmingTriggerSearch {
-			seedTrigger = api.IndexWarmingTriggerSearchSeed
-		}
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
-			Trigger: seedTrigger, Tier: api.IndexWarmingTierSeed, Topic: topic,
+			Trigger: api.IndexWarmingTriggerSearchSeed, Tier: api.IndexWarmingTierSeed, Topic: topic,
 			Hosts: seedHosts, Pages: seedPages,
 			DurationMs: time.Since(seedStart).Milliseconds(), SkipReason: skip.detail,
 			SessionID: req.sessionID,
@@ -427,14 +419,12 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 			meta.Tier = api.IndexWarmingTierCrawlSeed
 			meta.Hosts = unionHosts(meta.Hosts, seedHosts)
 			meta.Pages += seedPages
-			if req.trigger == api.IndexWarmingTriggerSearch {
-				markQuery := req.outcomeQuery
-				if markQuery == "" {
-					markQuery = req.taskHint
-				}
-				w.index.MarkQueryRewarmed(ctx, markQuery, req.projectID)
+			markQuery := req.outcomeQuery
+			if markQuery == "" {
+				markQuery = req.taskHint
 			}
-		} else if meta.Pages == 0 && meta.SkipReason == "" {
+			w.index.MarkQueryRewarmed(ctx, markQuery, req.projectID)
+		} else if meta.Pages == 0 {
 			meta.SkipKind, meta.SkipReason = skip.kind, skip.detail
 		}
 	}

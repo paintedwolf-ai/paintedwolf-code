@@ -39,7 +39,7 @@ func TestWarmQueryUnderfilledSearchSeedSkipsWithoutModel(t *testing.T) {
 		if a.Trigger == api.IndexWarmingTriggerSearchSeed && a.Tier == api.IndexWarmingTierSeed {
 			found = true
 			if a.SkipReason != warmSkipNoModel.detail {
-				t.Fatalf("skip = %q want %q", a.SkipReason, warmSkipNoModel)
+				t.Fatalf("skip = %q want %q", a.SkipReason, warmSkipNoModel.detail)
 			}
 		}
 	}

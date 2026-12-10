@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/config/configtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // warmTestLive supplies explicit session presence for scheduled warming.
@@ -44,7 +45,7 @@ func TestWarmRunnerStackWarmSkipLeavesStackUnstamped(t *testing.T) {
 	testutil.FailErr(t, "activity", err)
 	var sawStack bool
 	for _, a := range acts {
-		if a.Trigger == "stack_warm" && a.Tier == "seed" && a.SkipReason == warmSkipNoModel.detail {
+		if a.Trigger == api.IndexWarmingTriggerStack && a.Tier == api.IndexWarmingTierSeed && a.SkipReason == warmSkipNoModel.detail {
 			sawStack = true
 		}
 	}
@@ -73,7 +74,7 @@ func TestWarmRunnerStackWarmCrawlOnlyNoSeed(t *testing.T) {
 	testutil.FailErr(t, "activity", err)
 	var crawl, seed int
 	for _, a := range acts {
-		if a.Trigger != "stack_warm" {
+		if a.Trigger != api.IndexWarmingTriggerStack {
 			continue
 		}
 		switch a.Tier {
@@ -211,7 +212,7 @@ func TestWarmRunnerHistoryRewarmRespectsCooldown(t *testing.T) {
 	testutil.FailErr(t, "activity", err)
 	count := 0
 	for _, a := range acts {
-		if a.Trigger == "history_rewarm" {
+		if a.Trigger == api.IndexWarmingTriggerRewarm {
 			count++
 		}
 	}
@@ -233,7 +234,7 @@ func TestWarmRunnerBootstrapOnceWhenNearEmpty(t *testing.T) {
 	testutil.FailErr(t, "activity", err)
 	var boot int
 	for _, a := range acts {
-		if a.Trigger == "bootstrap" {
+		if a.Trigger == api.IndexWarmingTriggerBootstrap {
 			boot++
 			if a.SkipReason != warmSkipNoModel.detail {
 				t.Fatalf("bootstrap activity = %+v want model-unavailable skip", a)
@@ -285,7 +286,7 @@ func TestWarmRunnerStarvedRewarmNoModelKeepsQueue(t *testing.T) {
 	testutil.FailErr(t, "activity", err)
 	var sawStarved bool
 	for _, a := range acts {
-		if a.Trigger == "starved_rewarm" {
+		if a.Trigger == api.IndexWarmingTriggerStarved {
 			sawStarved = true
 			if a.SkipReason != warmSkipNoModel.detail {
 				t.Fatalf("activity = %+v want model-unavailable skip", a)
@@ -356,7 +357,7 @@ func TestWarmRunnerStackWarmCrawlsRegistryDocs(t *testing.T) {
 	testutil.FailErr(t, "activity", err)
 	var hosts []string
 	for _, a := range acts {
-		if a.Trigger == "stack_warm" && a.Tier == "crawl" {
+		if a.Trigger == api.IndexWarmingTriggerStack && a.Tier == api.IndexWarmingTierCrawl {
 			hosts = append(hosts, a.Hosts...)
 		}
 	}
