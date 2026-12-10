@@ -1,12 +1,16 @@
 package secretmatch
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	gconfig "github.com/zricethezav/gitleaks/v8/config"
 	"github.com/zricethezav/gitleaks/v8/detect"
 	"github.com/zricethezav/gitleaks/v8/regexp"
@@ -88,6 +92,97 @@ func TestCapturePositionsPreserveRepeatedEvidence(t *testing.T) {
 		}
 		if got := MatchByteSpans(text, m.ScreenOCR(text)); !slices.Equal(got, spans) || m.RedactOCRString(t.Context(), text) != want {
 			t.Fatalf("OCR capture form %+v: got spans %v, want %v", form, got, spans)
+		}
+	}
+}
+
+func TestSpecificFindingSuppressesOnlyCoveredGenericOccurrences(t *testing.T) {
+	t.Parallel()
+	const value = "SampleFixtureValue27"
+	const generic, specific = "fixture-generic", "fixture-specific"
+	cfg := gconfig.Config{Rules: map[string]gconfig.Rule{
+		generic:  {RuleID: generic, Regex: regexp.MustCompile(value)},
+		specific: {RuleID: specific, Regex: regexp.MustCompile(`[<\[]((?:detail:)?` + value + `)[>\]]`)},
+	}, OrderedRules: []string{generic, specific}}
+	m := &Matcher{detector: detect.NewDetector(cfg)}
+	forms := []captureFixture{{"", value, ""}, {"<", value, ">"}, {"[", "detail:" + value, "]"}}
+	type occurrence struct {
+		rule       string
+		start, end int
+	}
+	for _, left := range forms {
+		for _, right := range forms {
+			var input, output strings.Builder
+			want := map[occurrence]int{}
+			for _, f := range []captureFixture{left, right} {
+				input.WriteString(" · " + f.before)
+				output.WriteString(" · " + f.before)
+				at := input.Len()
+				input.WriteString(f.capture)
+				rule := specific
+				if f.before == "" {
+					rule = generic
+				}
+				want[occurrence{rule, at, input.Len()}]++
+				input.WriteString(f.after)
+				output.WriteString(RedactedMarker + f.after)
+			}
+			text := input.String()
+			//nolint:staticcheck // DetectContext takes the fork's fragment type.
+			findings := m.detector.DetectContext(t.Context(), detect.Fragment{Raw: text})
+			got := map[occurrence]int{}
+			for _, f := range findings {
+				got[occurrence{f.RuleID, f.SecretStart, f.SecretEnd}]++
+			}
+			if !maps.Equal(got, want) || m.RedactString(t.Context(), text) != output.String() {
+				t.Fatalf("occurrences on %q: got %v, want %v", text, got, want)
+			}
+			var out strings.Builder
+			_, err := m.ScreenBytes(t.Context(), strings.NewReader(text), &out, "", StreamPolicy{}, StreamBounds{InputBytes: 1 << 20, OutputBytes: 1 << 20, MemoryBytes: 32 << 20, DetectorWork: 1 << 30}, nil, nil, nil)
+			testutil.FailErr(t, "project generic and specific findings", err)
+			if out.String() != output.String() {
+				t.Fatalf("stream projection of %q: got %q, want %q", text, out.String(), output.String())
+			}
+		}
+	}
+}
+
+func TestCaptureSelectionPreservesOptionalAndBoundarySemantics(t *testing.T) {
+	t.Parallel()
+	const text = "SampleFixtureValue27"
+	pattern := regexp.MustCompile(`^(missing)?(` + text + `)$`)
+	for _, group := range []int{0, 1, 2} {
+		const content, path = "content", "path"
+		cfg := gconfig.Config{Rules: map[string]gconfig.Rule{
+			content: {RuleID: content, Regex: pattern, SecretGroup: group},
+			path:    {RuleID: path, Path: regexp.MustCompile(`\.fixture$`)},
+		}, OrderedRules: []string{content, path}}
+		m := &Matcher{detector: detect.NewDetector(cfg)}
+		//nolint:staticcheck // DetectContext takes the fork's fragment type.
+		findings := m.detector.DetectContext(t.Context(), detect.Fragment{Raw: text, FilePath: "document.fixture"})
+		type selected struct {
+			value      string
+			start, end int
+		}
+		got := map[string]selected{}
+		for _, f := range findings {
+			got[f.RuleID] = selected{f.Secret, f.SecretStart, f.SecretEnd}
+			original, err := json.Marshal(f)
+			testutil.FailErr(t, "encode finding", err)
+			f.SecretStart, f.SecretEnd = f.SecretStart+10, f.SecretEnd+20
+			changed, err := json.Marshal(f)
+			testutil.FailErr(t, "encode finding with shifted internal interval", err)
+			if !bytes.Equal(original, changed) {
+				t.Fatal("internal source interval changed serialized finding")
+			}
+		}
+		value := text
+		if group == 1 {
+			value = ""
+		}
+		want := map[string]selected{content: {value, 0, len(text)}, path: {}}
+		if !maps.Equal(got, want) || m.RedactString(t.Context(), text) != RedactedMarker {
+			t.Fatalf("group %d: got %v, want %v with full capture redacted", group, got, want)
 		}
 	}
 }
