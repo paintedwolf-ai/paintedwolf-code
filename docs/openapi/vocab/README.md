@@ -127,10 +127,10 @@ Other region forms:
   value for the surrounding `CASE`. A rank is declared under `ranks:` with what
   it orders, and every value gives its position with `rank: {<rank>: <n>}`.
 - `-- codegen:<Predicate>[@<alias>]` holds a predicate from `predicates/`,
-  written over that row alias. A predicate is a conjunction of clauses: a
-  column `in` or `not_in` values of a vocabulary, or a flag or payload column
-  that is `absent`. The generator also emits `Is<Predicate>` over the Go row
-  type, so SQL and Go classify rows by the same definition.
+  written over that row alias. A vocabulary clause tests a column against
+  `in` or `not_in` values. A boolean clause with `unset: true` requires a
+  false flag. All clauses must hold. The generator also emits `Is<Predicate>`
+  over the Go row type, so SQL and Go classify rows by the same definition.
 
 The `sqlschema` invariant `vocabulary-lists-have-declared-sources` refuses a
 schema list of identifier values that is neither a region nor a `values:` list.

@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-const declaredVocabularyListsShape = "923670d36d67a1d452dab8a0c669cc4b26a39a70bf9a171053d06b1c0e3234e6"
+const declaredVocabularyListsShape = "bac3b90b4de6071cb760882d90471b10fb43f94d0ba22f2c280c36b89877d6d9"
 
 //go:embed declared_vocabulary_lists.sql
 var declaredVocabularyListsSQL []byte
