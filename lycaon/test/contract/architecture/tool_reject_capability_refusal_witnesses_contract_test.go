@@ -3,9 +3,9 @@ package contract
 import (
 	"errors"
 	"strings"
-	"unicode/utf8"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
@@ -44,7 +44,7 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 			t.Fatalf("%s: got %+v, want *ToolReject(%s)", state, rej, wantCode)
 		}
 		out = append(out, rejectinventory.Witness{
-			Sources: sources,
+			Sources:   sources,
 			Tool:      tool,
 			Recipient: "coordinator",
 			State:     state,
@@ -211,10 +211,10 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.parseDirectIP.raw",
 		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/capabilityrequest.parseDirectIP", Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "case bool"})
 	for _, tc := range []struct {
-		state string
-		value any
+		state    string
+		value    any
 		decision string
-		branch string
+		branch   string
 	}{
 		{"destinations require strings", 1, rejectinventory.DecisionIdentity(capabilityrequest.StringList), "if !="},
 		{"too many destinations", make([]string, capabilityrequest.MaxDirectIPDeclaredDestinations+1), rejectinventory.DecisionIdentity(capabilityrequest.StringList), "if MaxDirectIPDeclaredDestinations"},

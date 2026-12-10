@@ -52,7 +52,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			t.Fatalf("%s: got %+v, want *ToolReject(%s)", state, rej, wantCode)
 		}
 		out = append(out, rejectinventory.Witness{
-			Sources: sources,
+			Sources:   sources,
 			Tool:      tool,
 			Recipient: "coordinator",
 			State:     state,

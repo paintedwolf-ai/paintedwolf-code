@@ -31,7 +31,6 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
 	var witnesses refusalWitnesses
 
-
 	ctx := t.Context()
 
 	watchReg := tools.NewDefaultRegistry()

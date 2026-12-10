@@ -38,7 +38,7 @@ type Site struct {
 	line      int
 	Func      string
 	Target    string
-	Branches []string `json:",omitempty"`
+	Branches  []string `json:",omitempty"`
 	Upstream  string
 	Authority bool
 	Decisions []DecisionContext

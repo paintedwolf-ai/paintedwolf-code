@@ -127,7 +127,7 @@ func describeRoutes(site Site) string {
 type Source struct {
 	Function string
 	Target   string
-	Branch string `json:",omitempty"`
+	Branch   string `json:",omitempty"`
 }
 
 func (src Source) identifies(site Site) bool {

@@ -49,7 +49,7 @@ func TestNativeClaimPreservesPermitForPathnameGrant(t *testing.T) {
 	rt := &memorySocketRuntime{}
 	tc := ToolContext{
 		Identity: InvocationIdentity{SessionID: "session", ToolCallID: "claim"},
-		Socket: InvocationSocket{SocketGrants: []confine.SocketGrant{grant}, SocketCapabilityRuntime: rt, SocketActionDigest: "reviewed"},
+		Socket:   InvocationSocket{SocketGrants: []confine.SocketGrant{grant}, SocketCapabilityRuntime: rt, SocketActionDigest: "reviewed"},
 	}
 	rt.IssuePermit(tc.ChatSessionID(), tc.PermitIdentity(), tc.Socket.SocketActionDigest, grant)
 	_, reject := ClaimDeclaredSocket(t.Context(), tc, path)

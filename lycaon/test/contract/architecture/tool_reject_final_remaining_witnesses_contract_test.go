@@ -107,7 +107,6 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
 	var witnesses refusalWitnesses
 
-
 	ctx := t.Context()
 	projectRoot := t.TempDir()
 	cmdContract, ok := toolcontract.Lookup("command")

@@ -55,7 +55,7 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	}
 	out = append(out, rejectinventory.Witness{
 		Tool: "command", Recipient: "coordinator", State: "control_plane_read_path",
-		Sources: []rejectinventory.Source{{Function: rejectinventory.DecisionIdentity(tools.ValidateCapabilityPathAuthority), Target: rejectCarrier}},
+		Sources:  []rejectinventory.Source{{Function: rejectinventory.DecisionIdentity(tools.ValidateCapabilityPathAuthority), Target: rejectCarrier}},
 		Decision: rejectinventory.DecisionIdentity(confine.ControlPlanePathDenied),
 		Code:     readRej.Code,
 	})
