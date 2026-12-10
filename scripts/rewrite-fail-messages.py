@@ -43,7 +43,7 @@ STEP_BY_FUNC = {
     "sandbox.LoadPathScopes": "load path-scopes.yaml",
     "sandbox.LoadConfig": "load sandbox config",
     "toolpolicy.LoadProfileRuntimeRules": "load agent-tool-profiles runtime rules",
-    "workflow.LoadTemplatesFromDir": "load workflow templates",
+    "workflowcomposition.LoadTemplatesEffective": "load workflow templates",
     "guidance.FormatCoordinatorNudge": "render coordinator nudge template",
     "codesReferencedInRulesYAML": "scan hint codes referenced in rules YAML",
     "review.PutProject": "write project review.yaml",

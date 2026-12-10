@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/drafts/draftstest"
@@ -40,7 +40,7 @@ func ContractWorkflowComposer(t *testing.T) *workflowcomposition.Composer {
 
 func ContractWorkflowTemplates(t *testing.T) workflowcomposition.TemplateCatalog {
 	t.Helper()
-	catalog, err := workflowcomposition.LoadTemplatesFromDir(extpacks.Bundled(config.PlatformFlows.Join("_templates")))
+	catalog, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "load workflow templates", err)
 	return catalog
 }
@@ -67,7 +67,11 @@ func AllResolvedManifests() (map[string]workflowdef.Manifest, error) {
 		return nil, err
 	}
 	bundled := reg.All()
-	templates, err := workflowcomposition.LoadTemplatesFromDir(extpacks.Bundled(config.PlatformFlows.Join("_templates")))
+	stock, err := extpacks.ResolveStockCatalog(context.Background(), nil)
+	if err != nil {
+		return nil, err
+	}
+	templates, err := workflowcomposition.LoadTemplatesEffective(stock)
 	if err != nil {
 		return nil, err
 	}
