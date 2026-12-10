@@ -24,7 +24,7 @@ func Of[T ~string]() ([]T, error) {
 	}
 	pkg := pkgs[0]
 	if len(pkg.Errors) != 0 {
-		return nil, fmt.Errorf("loading %s: %s", typ.PkgPath(), pkg.Errors[0])
+		return nil, fmt.Errorf("loading %s: %w", typ.PkgPath(), pkg.Errors[0])
 	}
 	scope := pkg.Types.Scope()
 	decl, ok := scope.Lookup(typ.Name()).(*types.TypeName)
