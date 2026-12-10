@@ -44,6 +44,7 @@ type ContextMessageProvenance struct {
 	PromptCacheBreakpoint api.PromptCacheTier
 	// DraftRecoveryTarget names the reused assistant draft this recovery row precedes.
 	DraftRecoveryTarget string
+	RequestFrame api.RequestFrameRole `json:"-"`
 	// ModelProjected prevents duplicate data markers after an IR round trip.
 	ModelProjected bool
 }
@@ -88,7 +89,8 @@ func ContextMessageFromAPI(m api.Message) ContextMessage {
 			DraftRecoveryTarget:   api.DraftRecoveryTarget(m),
 			SourceContext:         m.SourceContext,
 			HostSecretRedaction:   cloneHostSecretRedaction(m.HostSecretRedaction),
-			ModelProjected:        m.ModelProjected,
+			RequestFrame:          m.RequestFrame,
+		ModelProjected:        m.ModelProjected,
 			ModelReasoning:        m.ModelReasoning,
 		},
 		ContextMessageCompaction: ContextMessageCompaction{
@@ -153,6 +155,7 @@ func ContextMessageToAPI(m ContextMessage) api.Message {
 		HostSecretRedaction:   cloneHostSecretRedaction(m.HostSecretRedaction),
 		DietStamp:             m.DietStamp,
 		DietStampSource:       m.DietStampSource,
+		RequestFrame:          m.RequestFrame,
 		ModelProjected:        m.ModelProjected,
 		ModelReasoning:        m.ModelReasoning,
 	}

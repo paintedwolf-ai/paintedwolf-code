@@ -10,6 +10,7 @@ import (
 
 func testPolicyMsg(rootID, path, content string) api.Message {
 	return api.Message{
+		RequestFrame: api.RequestFrameProjectGuidance,
 		ID:        "host-agent-policy-test/" + rootID + "/" + path,
 		Role:      api.MessageRoleSystem,
 		Content:   content,

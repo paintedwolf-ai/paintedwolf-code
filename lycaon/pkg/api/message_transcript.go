@@ -318,6 +318,7 @@ var rehydrateKeeps = DeclareFields[Message](FieldSet{
 	"DietStampSource":       "compaction state belongs to the projection",
 	"ContextPinned":         "prompt assembly marks the projection",
 	"PromptCacheBreakpoint": "prompt assembly marks the projection",
+	"RequestFrame":          "transient request assembly role",
 	"ModelProjected":        "prompt assembly marks the projection",
 	"ModelReasoning":        "restored below only for an unchanged assistant turn",
 })

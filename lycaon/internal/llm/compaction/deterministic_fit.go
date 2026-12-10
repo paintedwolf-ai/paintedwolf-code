@@ -217,21 +217,22 @@ func latestUserIntentIndex(body []ContextMessage) int {
 func contextTrimNotice() ContextMessage {
 	return ContextMessage{
 		ID:            contextTrimNoticeID,
-		Role:          string(api.MessageRoleSystem),
-		Content:       guidance.ContextTrimNotice,
-		ContextPinned: true,
 		ContextMessageProvenance: ContextMessageProvenance{
-			Origin:    api.MessageOriginHost,
+			RequestFrame: api.RequestFrameContextTrim,
+			Origin: api.MessageOriginHost,
 			Authority: api.ContentAuthoritySystem,
 			TrustTier: api.ContentTrustTierTrusted,
 		},
+		Role:          string(api.MessageRoleSystem),
+		Content:       guidance.ContextTrimNotice,
+		ContextPinned: true,
 	}
 }
 
 // hasContextTrimNotice reports whether an earlier pass already stated the cut.
 func hasContextTrimNotice(messages []ContextMessage) bool {
 	for i := range messages {
-		if messages[i].ID == contextTrimNoticeID {
+		if messages[i].RequestFrame == api.RequestFrameContextTrim {
 			return true
 		}
 	}
@@ -242,7 +243,7 @@ func hasContextTrimNotice(messages []ContextMessage) bool {
 func withoutContextTrimNotice(messages []ContextMessage) []ContextMessage {
 	kept := messages[:0:0]
 	for i := range messages {
-		if messages[i].ID == contextTrimNoticeID {
+		if messages[i].RequestFrame == api.RequestFrameContextTrim {
 			continue
 		}
 		kept = append(kept, messages[i])

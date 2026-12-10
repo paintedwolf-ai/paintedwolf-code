@@ -488,6 +488,8 @@ type Message struct {
 	// GeneratingTokens estimates tokens for the active stream.
 	GeneratingTokens int       `json:"generating_tokens,omitempty"`
 	CreatedAt        time.Time `json:"created_at"`
+	// RequestFrame is assigned by the producer during prompt assembly.
+	RequestFrame RequestFrameRole `json:"-"`
 	// ModelProjected prevents repeated data marking within one request.
 	ModelProjected bool `json:"-"`
 	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.

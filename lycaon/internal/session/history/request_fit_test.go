@@ -487,7 +487,7 @@ func TestRequestProjectionReplaceKeepsTrailingFrameAfterOpenerFirstAndMovedCover
 	initialHistory := []api.Message{chk, sum, u2, a2}
 	proj := projectRequest(messages, initialHistory)
 
-	notice := api.Message{ID: historyCoverageNoticeID, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "Coverage notice"}
+	notice := api.Message{RequestFrame: api.RequestFrameHistoryCoverage, ID: historyCoverageNoticeID, Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "Coverage notice"}
 	reorderedHistory := []api.Message{u2, chk, sum, notice, a2}
 	replaced := proj.replace(reorderedHistory)
 

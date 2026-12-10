@@ -63,7 +63,7 @@ func TestInterleaveSkillGuidanceAnchorsInHistoryPrefix(t *testing.T) {
 
 	// Once the turn's opening prefix is compacted or omitted after u1, turn-open preload is not re-injected.
 	selected.Tool = ""
-	omission := api.Message{ID: "host-history-coverage", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "Messages omitted"}
+	omission := api.Message{RequestFrame: api.RequestFrameHistoryCoverage, ID: "host-history-coverage", Role: api.MessageRoleSystem, Origin: api.MessageOriginHost, Content: "Messages omitted"}
 	gotCompacted := testTurnContext(e).interleaveSkillGuidance(t.Context(), sess, "coordinator", inject.CoordinatorTurnFrame{}, nil, nil, []api.Message{u1, omission, a2, t2})
 	if len(gotCompacted) != 4 {
 		t.Fatalf("expected turn-open preload to omit after turn prefix compaction/omission: %+v", gotCompacted)

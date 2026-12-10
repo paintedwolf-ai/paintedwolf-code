@@ -42,7 +42,7 @@ func (e *turnContextAssembler) skillProcedureWithTool(ctx context.Context, sess 
 	if err != nil || block == "" {
 		return api.Message{}, "", false
 	}
-	return api.Message{ID: "host-skill-procedure", Role: api.MessageRoleSystem, Content: block,
+	return api.Message{ID: "host-skill-procedure", RequestFrame: api.RequestFrameSkillProcedure, Role: api.MessageRoleSystem, Content: block,
 		Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}, preload.Tool, true
 }
 
@@ -68,7 +68,7 @@ func (e *turnContextAssembler) skillPointerInject(ctx context.Context, sess *api
 	if err != nil || block == "" {
 		return api.Message{}, false
 	}
-	return api.Message{ID: "host-skill-pointer", Role: api.MessageRoleSystem, Content: block,
+	return api.Message{ID: "host-skill-pointer", RequestFrame: api.RequestFrameSkillPointer, Role: api.MessageRoleSystem, Content: block,
 		Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted}, true
 }
 
@@ -136,7 +136,7 @@ func firstToolBatchEndInTurn(messages []api.Message, from int, tool string) int 
 }
 
 func isCompactedOrOmittedTurnBoundary(msg api.Message) bool {
-	if msg.CompactionCheckpoint || msg.ID == "host-history-coverage" || msg.ID == "host-context-trim-notice" {
+	if msg.CompactionCheckpoint || msg.RequestFrame.Properties().HistoryBoundary {
 		return true
 	}
 	return messageview.IsCompactionSummary(msg.ContentParts)
