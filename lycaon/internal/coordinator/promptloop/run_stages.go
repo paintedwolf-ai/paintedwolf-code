@@ -38,10 +38,10 @@ const (
 )
 
 type promptLoopTurnState struct {
-	citationRepair       bool
-	turnID               string
-	attemptID            string
-	history              []api.Message
+	citationRepair bool
+	turnID         string
+	attemptID      string
+	history        []api.Message
 	// draftSlotID identifies the draft updated by the current model turn.
 	draftSlotID       string
 	draftSlotAppended bool

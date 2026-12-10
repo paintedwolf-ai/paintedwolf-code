@@ -268,18 +268,18 @@ func (m *Service) executePromptRun(
 	}
 
 	result, err := m.Coordinator.RunPrompt(ctx, promptloop.PromptRunInput{
-		SessionID:            sessionID,
-		TurnID:               turn.Turn.ID,
-		AttemptID:            turn.Attempt.ID,
-		Session:              sess,
-		History:              assembly.History,
-		ProfileID:            assembly.ProfileID,
-		UserPrompt:           userPrompt,
-		HostTurn:             hostTurn,
-		HostSignalID:         in.HostSignalID(),
-		ProseFinish:          in.ProseFinish,
-		ToolCtx:              assembly.ToolCtx,
-		Machine:              assembly.Machine,
+		SessionID:    sessionID,
+		TurnID:       turn.Turn.ID,
+		AttemptID:    turn.Attempt.ID,
+		Session:      sess,
+		History:      assembly.History,
+		ProfileID:    assembly.ProfileID,
+		UserPrompt:   userPrompt,
+		HostTurn:     hostTurn,
+		HostSignalID: in.HostSignalID(),
+		ProseFinish:  in.ProseFinish,
+		ToolCtx:      assembly.ToolCtx,
+		Machine:      assembly.Machine,
 	})
 	if err != nil {
 		return execution, err
