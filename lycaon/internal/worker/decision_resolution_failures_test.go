@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -35,7 +36,7 @@ func decisionFailureFixture(t *testing.T) (*db.Store, *SQLDecisionResolver, api.
 	messages := sessionstore.NewSQL(database)
 	queue := NewSQLServices(database, 1).Queue
 	outbox := eventoutbox.New(database, nil)
-	messages.SetEventOutbox(outbox)
+	messages.SetEventOutbox(outbox, &events.Publisher{})
 	queue.SetEventOutbox(outbox)
 	return database, NewSQLDecisionResolver(messages, queue), decision
 }
