@@ -12,6 +12,7 @@ import (
 	llmtranscript "github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -40,10 +41,11 @@ func TestQueuedAdvisoryRetentionAndProjection(t *testing.T) {
 	if len(codes) == 0 {
 		t.Fatal("no registered guidance codes")
 	}
+	code := policycodetest.Resolve(t, codes[0])
 	for _, anchor := range declaredAnchors(t) {
 		for _, effect := range oarcore.Effects() {
 			sessionID := anchor + "/" + string(effect)
-			decision := &oar.Decision{Effect: effect, Code: codes[0], Rule: "rule", Copy: map[string]string{"what": "Advisory copy"}}
+			decision := &oar.Decision{Effect: effect, Code: code, Rule: "rule", Copy: map[string]string{"what": "Advisory copy"}}
 			testutil.FailErr(t, sessionID, svc.DeliverAdvisories(t.Context(), sessionID, anchor, decision))
 			lease := svc.kicks.LeasePolicyFeedback(sessionID)
 			if queued := len(lease.Entries) == 1; queued == oar.InlineAdvisory(anchor, decision.Effect) {
@@ -92,7 +94,7 @@ func TestQueuedAdvisoryRetentionAndProjection(t *testing.T) {
 // The model-visible bytes of one queued advisory row.
 func TestQueuedAdvisoryModelRenderGolden(t *testing.T) {
 	svc := frozenFeedbackService(t)
-	decision := &oar.Decision{Effect: oarcore.EffectNudge, Code: "example/EXTENSION", Rule: "example-rule", Copy: map[string]string{
+	decision := &oar.Decision{Effect: oarcore.EffectNudge, Code: policycodetest.Declare(t, "example/EXTENSION"), Rule: "example-rule", Copy: map[string]string{
 		"what": "The reply cites no evidence", "why": "Claims need a source", "fix": "Cite the read that shows it",
 	}}
 	testutil.FailErr(t, "queue advisory", svc.queuePolicy(t.Context(), "session", oar.AnchorCoordinatorPostTurn, decision))
