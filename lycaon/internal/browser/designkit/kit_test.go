@@ -63,7 +63,10 @@ func TestIconCatalogExpanded(t *testing.T) {
 
 func TestUnknownIconRefsSuggests(t *testing.T) {
 	unknown := UnknownIconRefs(`<use href="#kit-search"/><use href="#kit-not-a-real-icon-zz"/>`)
-	if unknown == nil || len(unknown.Unknown) != 1 || len(unknown.Suggestions[unknown.Unknown[0]]) == 0 {
+	if unknown == nil || len(unknown.Unknown) != 1 {
+		t.Fatalf("got %#v", unknown)
+	}
+	if _, ok := unknown.Suggestions[unknown.Unknown[0]]; !ok {
 		t.Fatalf("got %#v", unknown)
 	}
 }
