@@ -33,6 +33,7 @@ function worker(
   createdAt = "2026-01-01T00:00:00Z",
 ): WorkerTask {
   return {
+    label: "implementer",
     id,
     parent_session_id: "sess-1",
     agent_type: "implementer",
@@ -288,7 +289,7 @@ describe("workers-model", () => {
           tool_result: {
             content:
               '{"job_id":"job-1","child_session_id":"child-1","agent_type":"path-explorer","status":"enqueued"}',
-            dispatch: { worker_id: "job-1", child_session_id: "child-1", agent_type: "path-explorer" },
+            dispatch: { worker_id: "job-1", child_session_id: "child-1", agent_type: "path-explorer", label: "Path explorer" },
             tool: "task",
             tool_call_id: "tc1",
             assistant_message_id: "a1",
@@ -377,7 +378,7 @@ describe("workers-model", () => {
   it("normalizeWorkerEvent fills parent_session_id from active session", () => {
     expect(
       normalizeWorkerEvent(
-        { worker_id: "job-1", status: "running" },
+        { label: "Worker", worker_id: "job-1", status: "running" },
         "sess-1",
       ).parent_session_id,
     ).toBe("sess-1");

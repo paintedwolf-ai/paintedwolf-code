@@ -34,6 +34,7 @@ describe("SessionTranscript workers and synthesis", () => {
       goal: "Update files", jobId: "job-1", ord: [1, 2],
     }));
     const [workers, setWorkers] = createSignal<WorkerTask[]>([{
+      label: "implementer",
       id: "job-1", parent_session_id: "s1", agent_type: "implementer",
       created_at: "t", status: "complete", merge_status: "pending",
     }]);

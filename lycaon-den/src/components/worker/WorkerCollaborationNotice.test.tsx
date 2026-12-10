@@ -21,6 +21,7 @@ function basePart(overrides: Partial<ToolPartView>): ToolPartView {
 }
 
 const sampleWorker: WorkerTask = {
+  label: "auth-impl",
   id: "job-2",
   worker_record_id: "rec-1",
   worker_name: "auth-impl",

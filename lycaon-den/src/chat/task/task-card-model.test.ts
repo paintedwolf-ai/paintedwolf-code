@@ -39,6 +39,7 @@ describe("task-card-model", () => {
     ["failed", "error"],
   ] as const)("preserves current %s outcomes across delayed transcript projections", (status, expected) => {
     const worker: WorkerTask = {
+      label: "implementer",
       id: "job-1",
       parent_session_id: "sess-1",
       agent_type: "implementer",
@@ -83,6 +84,7 @@ describe("task-card-model", () => {
     ).toBe("canceled");
     expect(taskCardStatus(taskPart())).toBe("done");
     const runningWorker: WorkerTask = {
+      label: "implementer",
       id: "job-1",
       parent_session_id: "sess-1",
       agent_type: "implementer",
@@ -109,6 +111,7 @@ describe("task-card-model", () => {
     ["orphaned", "partial"],
   ] as const)("uses current %s merge state over an open summary", (mergeStatus, expected) => {
     const worker: WorkerTask = {
+      label: "implementer",
       id: "job-1",
       agent_type: "implementer",
       status: "complete",
@@ -122,6 +125,7 @@ describe("task-card-model", () => {
 
   it("taskAgentType uses durable worker identity and immutable call args", () => {
     const worker: WorkerTask = {
+      label: "implementer",
       id: "job-cv",
       parent_session_id: "sess-1",
       agent_type: "implementer",
@@ -178,6 +182,7 @@ describe("task-card-model", () => {
 
   it("taskActivityDisplay surfaces large workspace preparation", () => {
     const worker: WorkerTask = {
+      label: "implementer",
       id: "job-1",
       agent_type: "implementer",
       status: "running",

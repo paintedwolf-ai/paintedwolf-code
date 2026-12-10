@@ -89,6 +89,7 @@ function lease(kind: ActivityEvent["kind"], extra: Partial<ActivityEvent> = {}):
 
 function runningWorker(): WorkerTask {
   return {
+    label: "implementer",
     id: "worker-1",
     parent_session_id: SESSION_ID,
     project_id: PROJECT_ID,

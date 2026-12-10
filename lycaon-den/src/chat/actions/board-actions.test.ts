@@ -201,6 +201,7 @@ describe("createBoardRefreshScheduler", () => {
       updated_at: "t",
     });
     appStore.actions.setWorkers([{
+      label: "implementer",
       id: "worker-1",
       parent_session_id: "sess-1",
       agent_type: "implementer",
@@ -209,8 +210,9 @@ describe("createBoardRefreshScheduler", () => {
     }]);
     const projects = [{ id: "proj-1", roots: [] }] as unknown as Project[];
     const read = refreshSessionWorkers(appStore, client, "/repo", projects, "sess-1");
-    appStore.actions.updateWorker({ worker_id: "worker-1", status: "complete" });
+    appStore.actions.updateWorker({ label: "Worker", worker_id: "worker-1", status: "complete" });
     resolveWorkers([{
+      label: "implementer",
       id: "worker-1",
       parent_session_id: "sess-1",
       agent_type: "implementer",
@@ -254,6 +256,7 @@ describe("createBoardRefreshScheduler", () => {
       updated_at: "t",
     });
     appStore.actions.setWorkers([{
+      label: "implementer",
       id: "worker-1",
       parent_session_id: "sess-1",
       agent_type: "implementer",
@@ -620,7 +623,7 @@ describe("foreground list request ordering", () => {
     const response = pending<WorkerTask[]>();
     const foreground = refreshSessionWorkers(appStore, stubClient({ listWorkers: () => response.promise, listCheckpoints: async () => [] }), "/project", [], "s1");
     await refreshSessionWorkers(appStore, stubClient({ listWorkers: async () => [], listCheckpoints: async () => [] }), "/project", [], "background");
-    response.resolve([{ id: "foreground", parent_session_id: "s1", agent_type: "implementer", status: "running", created_at: "t" }]);
+    response.resolve([{ label: "implementer", id: "foreground", parent_session_id: "s1", agent_type: "implementer", status: "running", created_at: "t" }]);
     await foreground;
     expect(appStore.state.workers.map((worker) => worker.id)).toEqual(["foreground"]);
   });
@@ -675,7 +678,7 @@ describe("foreground list request ordering", () => {
     const newer = pending<WorkerTask[]>();
     const oldRead = refreshSessionWorkers(appStore, stubClient({ listWorkers: () => older.promise, listCheckpoints: async () => [] }), "/project", [], "s1");
     const newRead = refreshSessionWorkers(appStore, stubClient({ listWorkers: () => newer.promise, listCheckpoints: async () => [] }), "/project", [], "s1");
-    const oldRows: WorkerTask[] = [{ id: "old", parent_session_id: "s1", agent_type: "implementer", status: "running", created_at: "t" }];
+    const oldRows: WorkerTask[] = [{ label: "implementer", id: "old", parent_session_id: "s1", agent_type: "implementer", status: "running", created_at: "t" }];
     const newRows: WorkerTask[] = [{ ...oldRows[0]!, id: "new" }];
     if (olderFirst) {
       older.resolve(oldRows);

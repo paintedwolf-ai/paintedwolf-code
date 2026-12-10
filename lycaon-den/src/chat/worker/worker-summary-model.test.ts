@@ -9,6 +9,7 @@ import {
 } from "./worker-evidence-model.ts";
 
 const worker: WorkerTask = {
+  label: "implementer",
   id: "job-1",
   agent_type: "implementer",
   status: "complete",

@@ -26,6 +26,7 @@ const runningPart: ToolPartView = {
 };
 
 const runningWorker = (): WorkerTask => ({
+  label: "implementer",
   id: "job-1",
   parent_session_id: "sess-1",
   agent_type: "implementer",

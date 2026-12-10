@@ -25,6 +25,7 @@ function boardOf(workers: NonNullable<BoardView["workers"]>): BoardView {
 describe("worker-badge-model", () => {
   it("counts a grandchild worker's pending human checkpoint as '1 need you'", () => {
     const child = task({
+      label: "audit",
       id: "job-child",
       worker_record_id: "rec-child",
       worker_name: "audit",
@@ -32,6 +33,7 @@ describe("worker-badge-model", () => {
       status: "running",
     });
     const grandchild = task({
+      label: "sub-audit",
       id: "job-grandchild",
       worker_record_id: "rec-grandchild",
       worker_name: "sub-audit",
@@ -61,6 +63,7 @@ describe("worker-badge-model", () => {
 
   it("counts an asking worker as running, never as 'need you'", () => {
     const asking = task({
+      label: "scout",
       id: "job-ask",
       worker_record_id: "rec-ask",
       worker_name: "scout",
@@ -87,12 +90,14 @@ describe("worker-badge-model", () => {
 
   it("counts held jobs and completed jobs with open overlays as neither running nor need you", () => {
     const held = task({
+      label: "paused-worker",
       id: "job-held",
       worker_record_id: "rec-held",
       worker_name: "paused-worker",
       status: "held",
     });
     const openOverlay = task({
+      label: "open-worker",
       id: "job-open",
       worker_record_id: "rec-open",
       worker_name: "open-worker",
@@ -101,6 +106,7 @@ describe("worker-badge-model", () => {
       scope: { mode: "write" },
     });
     const waiting = task({
+      label: "waiting-worker",
       id: "job-wait",
       worker_record_id: "rec-wait",
       worker_name: "waiting-worker",
@@ -134,11 +140,13 @@ describe("worker-badge-model", () => {
 
   it("counts held jobs and completed jobs with open overlays as neither when no board row exists", () => {
     const held = task({
+      label: "Worker",
       id: "job-held-no-board",
       worker_record_id: "rec-held-no-board",
       status: "held",
     });
     const openOverlay = task({
+      label: "Worker",
       id: "job-open-no-board",
       worker_record_id: "rec-open-no-board",
       status: "complete",
@@ -150,12 +158,14 @@ describe("worker-badge-model", () => {
 
   it("collapses two rounds of the same worker record into one running count", () => {
     const r1 = task({
+      label: "Worker",
       id: "job-r1",
       worker_record_id: "rec-1",
       round: 1,
       status: "complete",
     });
     const r2 = task({
+      label: "Worker",
       id: "job-r2",
       worker_record_id: "rec-1",
       round: 2,
