@@ -16,9 +16,6 @@ all:
     field: Kind
     vocabulary: MessageKind
     not_in: [workflow_boundary, user_continuation]
-  - column: workflow_boundary_json
-    field: WorkflowBoundary
-    absent: payload
   - column: compaction_checkpoint
     field: CompactionCheckpoint
-    absent: flag
+    unset: true

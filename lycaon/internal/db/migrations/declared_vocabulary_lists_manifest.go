@@ -15,7 +15,7 @@ var declaredVocabularyListsStep = Step{
 	ID:       "declared-vocabulary-lists",
 	From:     Baseline{Revision: 5, Shape: sessionEntrySlotsShape},
 	To:       Baseline{Revision: 5, Shape: declaredVocabularyListsShape},
-	Checksum: "1b3f1a9f5f0f6c05b480793cdc5a923f1388f8d309e119adde5b2a5df8a2ee2a",
+	Checksum: "eca9f652358241155dfce2613f361d60ed5aca49c3ea4d4a005440d865848f39",
 }
 
 func declaredVocabularyListsPart() Part {

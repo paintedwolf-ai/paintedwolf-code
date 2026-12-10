@@ -36,10 +36,10 @@ CREATE TRIGGER IF NOT EXISTS messages_fts_update AFTER UPDATE ON messages BEGIN
 END;
 DROP INDEX IF EXISTS idx_messages_user_turn;
 CREATE INDEX idx_messages_user_turn ON messages(session_id, ord, id)
-    WHERE role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND COALESCE(workflow_boundary_json, '') = '' AND compaction_checkpoint = 0;
+    WHERE role IN ('user') AND visibility NOT IN ('internal') AND kind NOT IN ('workflow_boundary', 'user_continuation') AND compaction_checkpoint = 0;
 DROP TRIGGER IF EXISTS allocate_session_source_turn;
 CREATE TRIGGER allocate_session_source_turn AFTER INSERT ON messages
-WHEN NEW.role IN ('user') AND NEW.visibility NOT IN ('internal') AND NEW.kind NOT IN ('workflow_boundary', 'user_continuation') AND COALESCE(NEW.workflow_boundary_json, '') = '' AND NEW.compaction_checkpoint = 0
+WHEN NEW.role IN ('user') AND NEW.visibility NOT IN ('internal') AND NEW.kind NOT IN ('workflow_boundary', 'user_continuation') AND NEW.compaction_checkpoint = 0
 BEGIN
     INSERT INTO session_source_turns(session_id, opening_message_id, turn)
     SELECT NEW.session_id, NEW.id, COALESCE(MAX(turn), 0) + 1
