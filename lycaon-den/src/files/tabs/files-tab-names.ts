@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { bufferCheckoutQualifier } from "../source/files-checkout-scope.ts";
 import { outsideHostPath } from "../source/outside-namespace.ts";
@@ -34,8 +35,8 @@ export function filesTabNames(buffers: readonly FileIdentity[], isOutside: (root
         }
         if (parents.some((peer, at) => at !== index && peer.join("/") === parent.join("/"))) {
           const sameRoot = group.filter(peer => peer.rootId === buffer.rootId);
-          const isWorker = Boolean(buffer.workspaceKey || buffer.jobId);
-          const distinctCheckouts = sameRoot.some(peer => !peer.workspaceKey && !peer.jobId && !isWorker && (peer.branchId ?? "") !== (buffer.branchId ?? ""));
+          const isWorker = isWorkerFileBuffer(buffer);
+          const distinctCheckouts = sameRoot.some(peer => !isWorkerFileBuffer(peer) && !isWorker && (peer.branchId ?? "") !== (buffer.branchId ?? ""));
           const checkoutLabel = distinctCheckouts ? bufferCheckoutQualifier(buffer) : "";
           const workerTag = buffer.workspaceKey
             ? workerWorkspaceLabel(undefined, buffer.workerLabel)

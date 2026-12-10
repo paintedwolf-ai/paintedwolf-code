@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import { snapshot } from "solid-js";
 import { chatContentDocumentKey, type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { defaultEol } from "../../components/source/editor/eol.ts";
@@ -123,7 +124,7 @@ export function openFilesBuffer(
 ): FileBufferKey {
   const jobId = args.jobId?.trim() || undefined;
   const workspaceKey = args.workspaceKey?.trim() || undefined;
-  const isWorker = Boolean(workspaceKey || jobId);
+  const isWorker = isWorkerFileBuffer(args);
   const origin = args.origin ?? "reader";
   ensureProject(projectId);
   const currentState = projectFilesState(projectId);
@@ -319,7 +320,7 @@ function restoreClosedBuffer(
     projectId,
     (state) => {
       if (state.byKey[buffer.key]) return;
-      if (bufferKeyAtAddress(state, buffer.rootId, buffer.path, buffer.jobId, buffer.branchId)) return;
+      if (bufferKeyAtAddress(state, buffer.rootId, buffer.path, buffer.jobId, buffer.branchId, buffer.workspaceKey)) return;
       const suspended = buffer.content.state === "document" && !editorReplica(buffer.documentId);
       state.byKey[buffer.key] = {
         ...buffer,
@@ -366,7 +367,7 @@ export function closeFilesBuffer(
   }
   const buffer = state.byKey[key];
   if (!buffer) return null;
-  if (buffer.dirty && !buffer.jobId && !buffer.documentId) return null;
+  if (buffer.dirty && !isWorkerFileBuffer(buffer) && !buffer.documentId) return null;
   const discard = options.discardDraft === true && buffer.dirty && buffer.documentId != null;
   if (buffer.dirty && buffer.documentId && !discard) scheduleEditorDocumentDraft(projectId, buffer);
   const index = state.order.indexOf(key);
@@ -415,7 +416,7 @@ export function retargetFilesBufferStoreUnderPath(
       for (const key of state.order) {
         const buf = state.byKey[key];
         if (!buf || buf.rootId !== rootId) continue;
-        if (buf.jobId) continue; // Worker views retain their address.
+        if (isWorkerFileBuffer(buf)) continue; // Worker views retain their address.
         const nextPath = retargetPathUnderPath(buf.path, fromPath, toPath);
         if (nextPath == null) continue;
         updates.push({ oldKey: key, buf: { ...buf, rootId: toRootId, path: nextPath } });
@@ -482,7 +483,7 @@ export async function prepareFilesRootDetach(
     if (!buffer || buffer.rootId !== rootId) continue;
     flushFilesDraftSyncFor(projectId, key);
     const current = projectFilesStateIfPresent(projectId)?.byKey[key];
-    if (current?.dirty && !current.jobId && !current.documentId) {
+    if (current?.dirty && !isWorkerFileBuffer(current) && !current.documentId) {
       throw new Error(`Couldn't preserve the unsaved draft for ${current.path}.`);
     }
     if (current?.documentId) documentIds.push(current.documentId);

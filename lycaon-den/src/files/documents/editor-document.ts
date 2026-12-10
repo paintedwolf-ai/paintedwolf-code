@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import { isOutsideRoot } from "../source/outside-namespace.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { LycaonApiError } from "../../api/http.ts";
@@ -167,9 +168,9 @@ export function editorReplica(documentId: string | null | undefined): DocumentRe
 
 registerFilesBufferReplicaReader(editorReplica);
 
-export async function suspendFileDocument(projectId: string, rootId: string, path: string, documentId?: string, jobId?: string): Promise<boolean> {
-  const buffers = Object.values(projectFilesState(projectId).byKey).filter(buffer => documentId ? buffer.documentId === documentId : buffer.rootId === rootId && buffer.path === path && buffer.jobId === jobId);
-  const resource = documentResourceKey(projectId, { rootId, path, documentId, jobId, fileId: buffers[0]?.fileId });
+export async function suspendFileDocument(projectId: string, rootId: string, path: string, documentId?: string, jobId?: string, workspaceKey?: string): Promise<boolean> {
+  const buffers = Object.values(projectFilesState(projectId).byKey).filter(buffer => documentId ? buffer.documentId === documentId : buffer.rootId === rootId && buffer.path === path && (workspaceKey ? buffer.workspaceKey === workspaceKey : !buffer.workspaceKey && buffer.jobId === jobId));
+  const resource = documentResourceKey(projectId, { rootId, path, documentId, jobId, workspaceKey, fileId: buffers[0]?.fileId });
   if (documentResidency.isProtected(resource)) return false;
   for (const buffer of buffers) {
     captureBufferViewState(buffer, getFilesEditorView(projectId, buffer.key));
@@ -213,7 +214,7 @@ export function receiveEditorDocumentEvent(event: EditorDocumentEvent): void {
 }
 
 export async function resolveEditorDocument(projectId: string, buffer: EditorDraft, incarnation?: string, held?: DocumentReservation, priority: ResidencyPriority = "foreground", current = () => true): Promise<EditorDocumentState | null> {
-  if (buffer.kind !== "text" || buffer.jobId || buffer.deleted) return null;
+  if (buffer.kind !== "text" || isWorkerFileBuffer(buffer) || buffer.deleted) return null;
   if (buffer.documentId) {
     acquisitions.set(buffer.documentId, (acquisitions.get(buffer.documentId) ?? 0) + 1);
     const closing = evictions.get(buffer.documentId);
@@ -388,7 +389,7 @@ export function receiveOpenedEditorDocument(projectId: string, client: LycaonCli
 export async function releaseUnclaimedEditorDocument(projectId: string, document: EditorDocument): Promise<void> {
   const wanted = (connections.get(projectId) ?? []).some(connection =>
     connection.drafts.all().some(buffer => {
-      if (buffer.jobId || buffer.deleted) return false;
+      if (isWorkerFileBuffer(buffer) || buffer.deleted) return false;
       if (buffer.documentId === document.id) return true;
       const bufWorkspace = buffer.workspaceId || connection.workspaceId?.();
       return bufWorkspace === document.workspace_id && buffer.rootId === document.root_id && buffer.path === document.path &&
@@ -476,7 +477,7 @@ export async function withEditorDocumentReplica<T>(projectId: string, buffer: Ed
     const replica = editorReplica(id);
     return replica ? await run(replica) : null;
   } finally {
-    try { if (cold) await suspendFileDocument(projectId, buffer.rootId, buffer.path, id ?? undefined, buffer.jobId); }
+    try { if (cold) await suspendFileDocument(projectId, buffer.rootId, buffer.path, id ?? undefined, buffer.jobId, buffer.workspaceKey); }
     finally { reservation.release(); }
   }
 }

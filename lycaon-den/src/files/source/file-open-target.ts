@@ -44,9 +44,9 @@ type VerifiedLiveFileOpenTarget = {
 
 /** True for a file from a worker's own workspace. Composed panes, such as a trust review's diffs, are not files. */
 export function isWorkerFileBuffer(
-  buffer: Pick<FileBuffer, "kind" | "workspaceKey" | "jobId"> | null | undefined,
+  buffer: { kind?: FileBuffer["kind"]; workspaceKey?: string | null; jobId?: string | null } | null | undefined,
 ): boolean {
-  if (!buffer || isComposedBufferKind(buffer.kind)) return false;
+  if (!buffer || (buffer.kind && isComposedBufferKind(buffer.kind))) return false;
   return Boolean(buffer.workspaceKey?.trim() || buffer.jobId?.trim());
 }
 

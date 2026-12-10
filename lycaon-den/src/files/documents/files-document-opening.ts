@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import { createEffect, onCleanup, snapshot } from "solid-js";
 import { useResidentLive } from "../../ui/resident-activity.ts";
 import type { LycaonClient } from "../../api/client.ts";
@@ -11,11 +12,11 @@ import { WORKSPACE_IDENTITY_RECONCILE_LIMIT } from "../source/files-workspace-fa
 import { structurallyEqual } from "../../store/projection-store.ts";
 
 function supportsDocument(buffer: FileBuffer): boolean {
-  return buffer.content.state !== "suspended" && !buffer.loading && !buffer.loadError && !buffer.deleted && (
+  return !isWorkerFileBuffer(buffer) && buffer.content.state !== "suspended" && !buffer.loading && !buffer.loadError && !buffer.deleted && (
     Boolean(buffer.documentId && buffer.checkoutUnavailable) ||
     canEditLoadedSource({
       kind: buffer.kind, overLimit: buffer.overLimit, sha256: buffer.baseSha256,
-      encoding: buffer.encoding, jobId: buffer.jobId, writable: buffer.writable,
+      encoding: buffer.encoding, jobId: buffer.jobId, workspaceKey: buffer.workspaceKey, writable: buffer.writable,
     })
   );
 }
@@ -89,7 +90,7 @@ export function createFilesDocumentOpening(options: {
     release: async (document) => {
       const wanted = Object.values(projectFilesState(projectId).byKey).some((buffer) =>
         buffer.documentId === document.documentId || ((buffer.workspaceId || workspace()) === document.workspaceId &&
-          !buffer.jobId && !buffer.deleted && buffer.path === document.path && buffer.rootId === document.rootId));
+          !isWorkerFileBuffer(buffer) && !buffer.deleted && buffer.path === document.path && buffer.rootId === document.rootId));
       if (!wanted) await evictEditorDocument(document.documentId);
     },
   });

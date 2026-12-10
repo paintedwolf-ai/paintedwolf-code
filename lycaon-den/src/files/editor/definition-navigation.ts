@@ -44,6 +44,7 @@ export function createDefinitionNavigation({
         rootId: buf.rootId,
         path: buf.path,
         ...(buf.jobId ? { jobId: buf.jobId } : {}),
+        workspaceKey: buf.workspaceKey,
         line: cursor().line,
       });
     }

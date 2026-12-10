@@ -93,7 +93,7 @@ export function bufferRequestIdentity(
     buffer.workspaceKey ?? "",
     buffer.rootId,
     buffer.path,
-    buffer.jobId ?? "",
+    buffer.workspaceKey ? "" : buffer.jobId ?? "",
     buffer.branchId ?? (buffer.documentId ? `doc:${buffer.documentId}` : ""),
   ].join("\u0000");
 }

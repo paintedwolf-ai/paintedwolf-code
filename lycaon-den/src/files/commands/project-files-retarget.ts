@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 /** Retarget every open-file address in one reactive update. */
 
 import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
@@ -20,7 +21,7 @@ export function retargetOpenFilesUnderPath(
     const buffer = state.byKey[key];
     if (
       buffer?.rootId === rootId &&
-      !buffer.jobId &&
+      !isWorkerFileBuffer(buffer) &&
       retargetPathUnderPath(buffer.path, fromPath, toPath) != null
     ) {
       flushFilesDraftSyncFor(projectId, key);

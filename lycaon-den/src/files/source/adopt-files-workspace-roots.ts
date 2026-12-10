@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "./file-open-target.ts";
 import type { SourceWorkspace } from "../../api/types.ts";
 import { ensureProject, setFilesStore } from "../documents/files-buffer-state.ts";
 import { recordWorkspaceRootCheckouts } from "./files-checkout-scope.ts";
@@ -12,7 +13,7 @@ export function adoptFilesWorkspaceRoots(projectId: string, workspace: SourceWor
     state.rootBranches = branches;
     for (const key of state.order) {
       const buf = state.byKey[key];
-      if (!buf || buf.jobId) continue;
+      if (!buf || isWorkerFileBuffer(buf)) continue;
       const rootMeta = meta[buf.rootId];
       if (!rootMeta) continue;
       if (buf.branchId === undefined && !buf.documentId && !buf.fileId) {
