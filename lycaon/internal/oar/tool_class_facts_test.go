@@ -16,7 +16,11 @@ func TestToolClassFactsFollowCatalogDeclarations(t *testing.T) {
 	t.Parallel()
 	cfg, err := nativemanifest.Load()
 	testutil.FailErr(t, "load native tool manifest", err)
-	names := append(toolcontract.ContractNames(), "state_x", "handoff_x", "mcp__srv__state_x", "ext_handoff_x")
+	var names []string
+	for _, row := range cfg.ToolContractRows() {
+		names = append(names, row.Tool)
+	}
+	names = append(names, "state_x", "handoff_x", "mcp__srv__state_x", "ext_handoff_x")
 	for _, name := range names {
 		declared := cfg.ToolClassesOf(name)
 		contract, inCatalog := toolcontract.Lookup(name)

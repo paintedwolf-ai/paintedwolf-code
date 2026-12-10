@@ -2,7 +2,6 @@ package hintregistry
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -146,13 +145,6 @@ var (
 	propertiesMu    sync.Mutex
 	propertiesCache = map[weak.Pointer[extpacks.EffectiveCatalog]]map[string]Properties{}
 )
-
-// EffectiveProperties returns every policy code's declared properties from the
-// process catalog.
-func EffectiveProperties() (map[string]Properties, error) {
-	all, err := effectiveProperties()
-	return maps.Clone(all), err
-}
 
 func effectiveProperties() (map[string]Properties, error) {
 	catalog, err := extpacks.CatalogForConsumers()

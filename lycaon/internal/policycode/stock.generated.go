@@ -2,7 +2,7 @@
 // Source: schemas/guidance_registry.json, security/host/approval-outcome-codes.yaml,
 // platform/host/retired-policy-codes.yaml
 
-package codevalue
+package policycode
 
 import "github.com/lycaon/lycaon/pkg/api"
 

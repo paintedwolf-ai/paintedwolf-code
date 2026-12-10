@@ -12,11 +12,12 @@ import (
 // Every row of the effective registry resolves to a code carrying the row's
 // visibility; an identifier with no row does not resolve.
 func TestLookupResolvesEveryEffectiveRow(t *testing.T) {
-	all, err := hintregistry.EffectiveProperties()
+	entries, err := hintregistry.ListEffective()
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, props := range all {
+	for _, entry := range entries {
+		id, props := entry.Code, entry.Properties
 		code, ok := registered.Lookup(id)
 		if !ok || code.String() != id || code.UIVisibility() != props.UIVisibility {
 			t.Errorf("%s = %+v, %v; row declares %q", id, code, ok, props.UIVisibility)

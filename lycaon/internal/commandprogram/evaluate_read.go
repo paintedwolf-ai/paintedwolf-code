@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -80,7 +79,7 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		if readErr != nil {
 			return ownerResult(readErr), readErr
 		}
-		if secretmatch.ContainsReferenceToken(string(record)) {
+		if toolcontract.SecretReferenceTokenPattern.MatchString(string(record)) {
 			opaqueErr := opaqueSecretError(s.Span, "", "read")
 			return ownerResult(opaqueErr), f.expansionRefusal(s.SyntaxLocation, opaqueErr)
 		}

@@ -112,7 +112,7 @@ func TestRetiredCodesStayOutOfTheLiveCatalog(t *testing.T) {
 func TestRunWritesAndChecks(t *testing.T) {
 	root := t.TempDir()
 	module := filepath.Join(root, "lycaon")
-	if err := os.MkdirAll(filepath.Join(module, "internal", "policycode", "internal", "codevalue"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(module, "internal", "policycode"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(root, "schemas"), 0o755); err != nil {

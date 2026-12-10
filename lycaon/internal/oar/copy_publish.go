@@ -25,9 +25,9 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 			data[api.ToolFeedbackNextCalls] = steps.Calls
 		}
 	}
-	return Decision{
+	decision := Decision{
 		Effect: r.Effect,
-		Code:   Decision{Effect: r.Effect, Code: r.Code}.RaisedCode(),
+		Code:   r.Code,
 		Rule:   r.Qualified(),
 		Data:   data,
 		OnFire: append([]OnFireAction(nil), r.OnFire...),
@@ -35,4 +35,6 @@ func decisionFromRule(ctx context.Context, r *Rule, gc *GuardContext, data map[s
 
 		NextStepsErr: nextStepsErr,
 	}
+	decision.Code = decision.RaisedCode()
+	return decision
 }

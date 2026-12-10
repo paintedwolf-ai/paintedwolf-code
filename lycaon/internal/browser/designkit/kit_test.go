@@ -1,7 +1,6 @@
 package designkit
 
 import (
-	"errors"
 	"strings"
 	"testing"
 
@@ -62,15 +61,10 @@ func TestIconCatalogExpanded(t *testing.T) {
 	}
 }
 
-func TestValidateIconRefsSuggests(t *testing.T) {
-	err := ValidateIconRefs(`<use href="#kit-search"/><use href="#kit-not-a-real-icon-zz"/>`)
-	if err == nil {
-		t.Fatal("expected unknown icon")
-	}
-	ire := &IconRefError{}
-	ok := errors.As(err, &ire)
-	if !ok || len(ire.Unknown) != 1 {
-		t.Fatalf("got %#v", err)
+func TestUnknownIconRefsSuggests(t *testing.T) {
+	unknown := UnknownIconRefs(`<use href="#kit-search"/><use href="#kit-not-a-real-icon-zz"/>`)
+	if unknown == nil || len(unknown.Unknown) != 1 || len(unknown.Suggestions[unknown.Unknown[0]]) == 0 {
+		t.Fatalf("got %#v", unknown)
 	}
 }
 

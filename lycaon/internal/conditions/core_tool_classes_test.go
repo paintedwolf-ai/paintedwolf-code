@@ -22,7 +22,11 @@ func TestToolClassConditionsFollowCatalogDeclarations(t *testing.T) {
 	testutil.FailErr(t, "build conditions registry", err)
 	cfg, err := nativemanifest.Load()
 	testutil.FailErr(t, "load native tool manifest", err)
-	names := append(toolcontract.ContractNames(), "state_x", "handoff_x", "mcp__srv__state_x", "ext_handoff_x")
+	var names []string
+	for _, row := range cfg.ToolContractRows() {
+		names = append(names, row.Tool)
+	}
+	names = append(names, "state_x", "handoff_x", "mcp__srv__state_x", "ext_handoff_x")
 	for _, name := range names {
 		declared := cfg.ToolClassesOf(name)
 		contract, inCatalog := toolcontract.Lookup(name)
@@ -67,7 +71,10 @@ func TestHighRiskFollowsNamedAgentProfile(t *testing.T) {
 			}
 		}
 	}
-	for _, tool := range toolcontract.ContractNames() {
+	cfg, err := nativemanifest.Load()
+	testutil.FailErr(t, "load native tool manifest", err)
+	for _, row := range cfg.ToolContractRows() {
+		tool := row.Tool
 		if !toolcontract.IsClass(tool, toolcontract.ClassStartsWorkerRound) || toolcontract.InvocationClassesOf(tool).Delegation {
 			continue
 		}

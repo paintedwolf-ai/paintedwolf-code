@@ -1,20 +1,16 @@
 package secretmatch
 
 import (
-	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // A reference token is the host's value-free handle for a managed secret. The
 // host writes it wherever the value would appear, so it is host grammar, never
 // evidence: detectors read it masked, and no redaction may rewrite one.
 const referenceTokenPrefix = "{{paintedwolf-secret:"
-
-// ReferenceTokenPattern is the shared token grammar for host and guest validation.
-const ReferenceTokenPattern = `\{\{paintedwolf-secret:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}\}`
-
-var referenceTokenPattern = regexp.MustCompile(ReferenceTokenPattern)
 
 // ReferenceToken returns the token for a managed secret id.
 func ReferenceToken(id string) string {
@@ -24,7 +20,7 @@ func ReferenceToken(id string) string {
 // ParseReferenceToken accepts only one complete token, ignoring surrounding space.
 func ParseReferenceToken(token string) (string, bool) {
 	token = strings.TrimSpace(token)
-	match := referenceTokenPattern.FindStringSubmatch(token)
+	match := toolcontract.SecretReferenceTokenPattern.FindStringSubmatch(token)
 	if len(match) != 2 || match[0] != token {
 		return "", false
 	}
@@ -33,20 +29,20 @@ func ParseReferenceToken(token string) (string, bool) {
 
 // ContainsReferenceToken reports a complete token anywhere in text.
 func ContainsReferenceToken(text string) bool {
-	return referenceTokenPattern.MatchString(text)
+	return toolcontract.SecretReferenceTokenPattern.MatchString(text)
 }
 
 // ReferenceTokenIndexes returns each complete token's byte span followed by its
 // id's byte span, as regexp submatch indexes.
 func ReferenceTokenIndexes(text string) [][]int {
-	return referenceTokenPattern.FindAllStringSubmatchIndex(text, -1)
+	return toolcontract.SecretReferenceTokenPattern.FindAllStringSubmatchIndex(text, -1)
 }
 
 // CountReferenceTokens counts complete tokens directly in a byte buffer.
 func CountReferenceTokens(data []byte) int {
 	count := 0
 	for {
-		at := referenceTokenPattern.FindIndex(data)
+		at := toolcontract.SecretReferenceTokenPattern.FindIndex(data)
 		if at == nil {
 			return count
 		}
@@ -59,7 +55,7 @@ func CountReferenceTokens(data []byte) int {
 // A token in the username carries its own colon, which is host grammar.
 func CutBasicCredentials(text string) (username, password string, ok bool) {
 	start := 0
-	for _, span := range referenceTokenPattern.FindAllStringIndex(text, -1) {
+	for _, span := range toolcontract.SecretReferenceTokenPattern.FindAllStringIndex(text, -1) {
 		if i := strings.IndexByte(text[start:span[0]], ':'); i >= 0 {
 			return text[:start+i], text[start+i+1:], true
 		}
@@ -74,7 +70,7 @@ func CutBasicCredentials(text string) (username, password string, ok bool) {
 // ReplaceReferenceTokens rewrites each complete token through replace, which
 // receives the token's id.
 func ReplaceReferenceTokens(text string, replace func(id string) string) string {
-	return referenceTokenPattern.ReplaceAllStringFunc(text, func(token string) string {
+	return toolcontract.SecretReferenceTokenPattern.ReplaceAllStringFunc(text, func(token string) string {
 		id, _ := ParseReferenceToken(token)
 		return replace(id)
 	})
@@ -89,7 +85,7 @@ func ContainsMalformedReferenceToken(text string) bool {
 			return false
 		}
 		start := offset + at
-		span := referenceTokenPattern.FindStringIndex(text[start:])
+		span := toolcontract.SecretReferenceTokenPattern.FindStringIndex(text[start:])
 		if len(span) < 2 || span[0] != 0 {
 			return true
 		}
@@ -114,7 +110,7 @@ func maskReferenceTokens(text string) referenceTokenMask {
 	if !strings.Contains(text, referenceTokenPrefix) {
 		return referenceTokenMask{text: text}
 	}
-	indexes := referenceTokenPattern.FindAllStringIndex(text, -1)
+	indexes := toolcontract.SecretReferenceTokenPattern.FindAllStringIndex(text, -1)
 	if len(indexes) == 0 {
 		return referenceTokenMask{text: text}
 	}
@@ -174,7 +170,7 @@ func WithinReferenceTokens(text, value string) bool {
 	if value == "" || !strings.Contains(text, referenceTokenPrefix) {
 		return false
 	}
-	indexes := referenceTokenPattern.FindAllStringIndex(text, -1)
+	indexes := toolcontract.SecretReferenceTokenPattern.FindAllStringIndex(text, -1)
 	found := false
 	for offset := 0; ; {
 		at := strings.Index(text[offset:], value)

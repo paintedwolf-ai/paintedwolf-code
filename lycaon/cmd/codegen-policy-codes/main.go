@@ -1,7 +1,7 @@
 // Command codegen-policy-codes writes the stock policy code catalog: in
 // internal/policycode/codes.generated.go one named value per code the stock
 // policy registry and the approval outcome catalog declare, with the result
-// visibility the policy vocabulary gives it; in the codevalue package the
+// visibility the policy vocabulary gives it; in stock.generated.go the
 // lookup table of those codes and the retired codes, which keep resolving for
 // persisted records but have no name host code could raise.
 package main
@@ -69,7 +69,7 @@ func run(root string, check bool) error {
 	}
 	for path, src := range map[string][]byte{
 		filepath.Join(root, "internal", "policycode", "codes.generated.go"):                          named,
-		filepath.Join(root, "internal", "policycode", "internal", "codevalue", "stock.generated.go"): table,
+		filepath.Join(root, "internal", "policycode", "stock.generated.go"): table,
 	} {
 		if err := emit(path, src, check); err != nil {
 			return err
@@ -190,10 +190,10 @@ func renderNamed(codes []declared) ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteString(header)
 	b.WriteString("package policycode\n\n")
-	b.WriteString("import (\n\t\"github.com/lycaon/lycaon/internal/policycode/internal/codevalue\"\n\t\"github.com/lycaon/lycaon/pkg/api\"\n)\n\n")
+	b.WriteString("import \"github.com/lycaon/lycaon/pkg/api\"\n\n")
 	b.WriteString("// Declared codes.\nvar (\n")
 	for _, c := range codes {
-		fmt.Fprintf(&b, "\t%s = codevalue.New(%s, %s)\n", c.ident, strconv.Quote(c.id), visibilityIdent(c.visibility))
+		fmt.Fprintf(&b, "\t%s = Code{%s, %s}\n", c.ident, strconv.Quote(c.id), visibilityIdent(c.visibility))
 	}
 	b.WriteString(")\n")
 	return format.Source(b.Bytes())
@@ -204,7 +204,7 @@ func renderStock(codes []declared) ([]byte, error) {
 	slices.SortFunc(codes, func(a, b declared) int { return strings.Compare(a.id, b.id) })
 	var b bytes.Buffer
 	b.WriteString(header)
-	b.WriteString("package codevalue\n\n")
+	b.WriteString("package policycode\n\n")
 	b.WriteString("import \"github.com/lycaon/lycaon/pkg/api\"\n\n")
 	b.WriteString("var stock = map[string]Code{\n")
 	for _, c := range codes {

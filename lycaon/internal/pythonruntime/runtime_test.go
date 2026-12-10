@@ -240,7 +240,8 @@ func TestWazeroRuntimeMemoryLimit(t *testing.T) {
 		t.Fatalf("expected compile-time memory limit rejection, got %v", err)
 	}
 
-	// Runtime memory.grow beyond DefaultMemoryLimitPages fails and out-of-bounds access latches policycode.PythonMemoryLimitExceeded.
+	// Runtime memory.grow beyond DefaultMemoryLimitPages fails, and an
+	// out-of-bounds access latches policycode.PythonMemoryLimitExceeded.
 	rt, err := NewWazeroRuntime(ctx, RuntimeConfig{
 		WasmBytes:               wasmMemoryGrowAndOOBModule(),
 		DefaultMemoryLimitPages: 4,

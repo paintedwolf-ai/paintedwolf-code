@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -22,10 +23,10 @@ func TestSpecPostureBlocksStateWhenStubInvalid(t *testing.T) {
 		testutil.FailErr(t, "register rule conditions", err)
 	}
 	engine := rulestest.BundledEngine(t, reg)
-	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "state_create"}})
+	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: toolcontract.ToolStateStart}})
 	testutil.FailErr(t, "engine.Evaluate failed", err)
 	if out.Allowed {
-		t.Fatal("expected deny for state_create with invalid stub")
+		t.Fatal("expected deny for state_start with invalid stub")
 	}
 	if out.PhaseRequired != "1" {
 		t.Fatalf("phase_required = %q want 1", out.PhaseRequired)

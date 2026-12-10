@@ -28,5 +28,5 @@ func Declare(t testing.TB, id string) policycode.Code {
 	if _, ok := policycode.Resolve(id); ok {
 		t.Fatalf("policy code %q is a stock code; name it instead of declaring it", id)
 	}
-	return codevalue.New(id, api.ToolResultUiVisibilityNormal)
+	return policycode.New(id, api.ToolResultUiVisibilityNormal, codevalue.Key{})
 }

@@ -16,7 +16,8 @@ func TestRejectedChangeFollowsFileChangeCapability(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load native tool manifest: %v", err)
 	}
-	for _, tool := range toolcontract.ContractNames() {
+	for _, row := range cfg.ToolContractRows() {
+		tool := row.Tool
 		declared := false
 		for _, capability := range cfg.ExecutionCapabilities[tool] {
 			declared = declared || capability == "file_change"
@@ -33,11 +34,12 @@ func TestRejectedChangeFollowsFileChangeCapability(t *testing.T) {
 // prerequisite, and a later completed call of the declared tool is noted on a
 // rejected change's row.
 func TestPrerequisitesFollowPolicyDeclarations(t *testing.T) {
-	all, err := hintregistry.EffectiveProperties()
+	entries, err := hintregistry.ListEffective()
 	if err != nil {
 		t.Fatalf("load policy properties: %v", err)
 	}
-	for code, props := range all {
+	for _, entry := range entries {
+		code, props := entry.Code, entry.Properties
 		gated := executionReceipt(toolcontract.ToolVerify, "gated", api.InvocationStatusRejected, code)
 		if got, want := rejectedChange(gated.ToolResult), props.PrerequisiteTool == toolcontract.ToolUpdateProgress; got != want {
 			t.Errorf("%s: rejected change = %v, declares update_progress = %v", code, got, want)
