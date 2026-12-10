@@ -15,8 +15,17 @@ GO_STUB = r"""#!{python}
 import json, os, pathlib, sys
 args = sys.argv[1:]
 if args[0] == "run":
-    if "./cmd/portable-python-artifact" in args and os.environ.get("STAGE_TEST_NO_PYTHON_IDENTITY"):
-        sys.exit(0)
+    if "./cmd/portable-python-artifact" in args:
+        if os.environ.get("STAGE_TEST_RUNS"):
+            with open(os.environ["STAGE_TEST_RUNS"], "a") as log:
+                log.write(json.dumps(args) + "\n")
+        if "-mode" in args and args[args.index("-mode") + 1] == "verify-bundle":
+            if os.environ.get("STAGE_TEST_FAIL_PYTHON_VERIFY"):
+                sys.stderr.write("portable-python-artifact: artifact manifest engine_tag mismatch\n")
+                sys.exit(1)
+            sys.exit(0)
+        if os.environ.get("STAGE_TEST_NO_PYTHON_IDENTITY"):
+            sys.exit(0)
     print("aWRlbnRpdHk=")
     sys.exit(0)
 assert args[0] == "build", args
@@ -80,6 +89,7 @@ class StageEngineFloorTests(unittest.TestCase):
                 tool.chmod(0o700)
             env = {key: value for key, value in os.environ.items()
                    if key not in {"MACOSX_DEPLOYMENT_TARGET", "CGO_ENABLED", "LYCAON_OPENGREP_CANDIDATE"}}
+            runs = work / "runs.jsonl"
             env.update(HOME=str(home), PATH=str(tools) + os.pathsep + env["PATH"], STAGE_TEST_BUILDS=str(builds))
             command = ["bash", str(fixture / "scripts" / "stage-engine.sh"), "--release"]
             missing_identity = subprocess.run(command, env={**env, "STAGE_TEST_NO_PYTHON_IDENTITY": "1"},
@@ -87,8 +97,19 @@ class StageEngineFloorTests(unittest.TestCase):
             self.assertNotEqual(missing_identity.returncode, 0)
             self.assertIn("Portable Python produced no build identity", missing_identity.stderr)
             self.assertFalse(builds.exists())
-            result = subprocess.run(command, env=env, capture_output=True, text=True)
+            failed_verify = subprocess.run(command, env={**env, "STAGE_TEST_FAIL_PYTHON_VERIFY": "1"},
+                                           capture_output=True, text=True)
+            self.assertNotEqual(failed_verify.returncode, 0)
+            self.assertIn("engine_tag mismatch", failed_verify.stderr)
+            self.assertFalse(builds.exists())
+            result = subprocess.run(command, env={**env, "STAGE_TEST_RUNS": str(runs)}, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
+            python_runs = [json.loads(line) for line in runs.read_text().splitlines()]
+            verify_calls = [call for call in python_runs if "verify-bundle" in call]
+            self.assertEqual(len(verify_calls), 1, python_runs)
+            self.assertIn("-build-identity", verify_calls[0])
+            self.assertEqual(verify_calls[0][verify_calls[0].index("-build-identity") + 1], "aWRlbnRpdHk=")
+            self.assertEqual(verify_calls[0][verify_calls[0].index("-target") + 1], "aarch64-apple-darwin")
             recorded = [json.loads(line) for line in builds.read_text().splitlines()]
             self.assertEqual([build["package"] for build in recorded], ["./cmd/lycaon", "./cmd/pw-logs"])
             for build in recorded:

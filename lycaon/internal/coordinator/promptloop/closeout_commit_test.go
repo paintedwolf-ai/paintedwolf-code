@@ -26,6 +26,10 @@ func (closeoutLedgerReader) WorkerLegs(context.Context, string, time.Time) ([]gu
 	return nil, nil
 }
 
+func (closeoutLedgerReader) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, nil
+}
+
 func TestCloseoutCitationsRequiredHostAssemblesImmediately(t *testing.T) {
 	for _, tc := range []struct{ surface, code string }{
 		{"implement_investigate", guidance.InvestCitationsRequiredCode},

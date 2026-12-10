@@ -14,10 +14,21 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type coordinatorProfileKey struct {
+	runID     string
+	runPhase  string
+	surfaceID string
+}
+
 // promptSurface resolves and renders one immutable host wiring snapshot.
 type promptSurface struct {
-	deps  promptSurfaceDeps
-	cache *SessionPromptCache
+	deps         promptSurfaceDeps
+	cache        *SessionPromptCache
+	state        surface.ImplementSessionState
+	stateLoaded  bool
+	profile      surface.TurnProfile
+	profileKey   coordinatorProfileKey
+	profileValid bool
 }
 
 func (e *promptSurface) resolveSystemPromptRef(ctx context.Context, sess *api.Session) (string, error) {

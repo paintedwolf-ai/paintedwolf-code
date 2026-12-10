@@ -211,6 +211,18 @@ func (k *KickEngine) TakePendingKickIDUnless(sessionID string, skip KickSkip) st
 	return k.sessionKickQueue(sessionID).stage(skip, &k.nextLease)
 }
 
+// StagedSubject returns the subject of the currently staged kick, if any.
+func (k *KickEngine) StagedSubject(sessionID string) string {
+	if k == nil || strings.TrimSpace(sessionID) == "" {
+		return ""
+	}
+	item := k.sessionKickQueue(sessionID).stagedItem()
+	if item == nil {
+		return ""
+	}
+	return item.subject
+}
+
 // PendingKickIDsUnless drops the kicks skip reports and lists the rest in
 // the order a turn delivers them.
 func (k *KickEngine) PendingKickIDsUnless(sessionID string, skip KickSkip) []string {

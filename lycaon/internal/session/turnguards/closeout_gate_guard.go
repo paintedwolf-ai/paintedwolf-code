@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -22,11 +23,11 @@ const closeoutGateDelayMaxPerPrompt = 2
 const overlayDispositionRequiredCode = "OVERLAY_DISPOSITION_REQUIRED_BEFORE_CLOSEOUT"
 
 // PendingOverlays keeps execution completion separate from delivery to the primary tree.
-func (m *Service) PendingOverlays(ctx context.Context, sess *api.Session, invokeAllowed bool) (*guidance.Refusal, bool) {
+func (m *Service) PendingOverlays(ctx context.Context, sess *api.Session, implState surface.ImplementSessionState, invokeAllowed bool) (*guidance.Refusal, bool) {
 	if m == nil || sess == nil || sess.IsWorkerChild() {
 		return nil, false
 	}
-	pending := m.openResults(ctx, m.state.ForSession(ctx, sess).PendingOverlayIDs)
+	pending := m.openResults(ctx, implState.PendingOverlayIDs)
 	if len(pending) == 0 {
 		return nil, false
 	}
@@ -149,10 +150,11 @@ func (m *Service) AssertCompletion(ctx context.Context, sess *api.Session) error
 	if m == nil || sess == nil || sess.IsWorkerChild() {
 		return nil
 	}
-	if reject, blocked := m.PendingOverlays(ctx, sess, false); blocked {
+	implState := m.state.ForSession(ctx, sess)
+	if reject, blocked := m.PendingOverlays(ctx, sess, implState, false); blocked {
 		return reject
 	}
-	idle := m.state.ForSession(ctx, sess).WorkersInFlight == 0
+	idle := implState.WorkersInFlight == 0
 	if reject, blocked := m.PlanCloseout(ctx, sess, idle, false); blocked {
 		return reject
 	}

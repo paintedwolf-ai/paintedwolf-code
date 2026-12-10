@@ -121,7 +121,7 @@ func (e *promptSurface) resolveTurnRoster(
 	history []api.Message,
 	turn *TurnAssemblyScratch,
 ) *inject.AgentRoster {
-	profile, _ := e.resolveCoordinatorProfile(ctx, sess, frame, history, turn)
+	profile, _ := e.coordinatorProfile(ctx, sess, frame, history, turn)
 	_, rootCount, _, _, _ := e.workspaceRootsForTurn(ctx, sess, turn)
 	repoKnownEmpty := false
 	if path := strings.TrimSpace(sess.WorkspacePath); path != "" {
@@ -149,7 +149,7 @@ func (e *promptSurface) toolAddressable(ctx context.Context, sess *api.Session, 
 	if e == nil {
 		return false
 	}
-	profile, _ := e.resolveCoordinatorProfile(ctx, sess, frame, history, turn)
+	profile, _ := e.coordinatorProfile(ctx, sess, frame, history, turn)
 	_, rootCount, _, _, _ := e.workspaceRootsForTurn(ctx, sess, turn)
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	return err == nil && plan.Addressable(tool)
@@ -179,7 +179,7 @@ func (e *promptSurface) turnReader(
 	history []api.Message,
 	turn *TurnAssemblyScratch,
 ) (prompts.Reader, error) {
-	profile, _ := e.resolveCoordinatorProfile(ctx, sess, frame, history, turn)
+	profile, _ := e.coordinatorProfile(ctx, sess, frame, history, turn)
 	if frame.Roster != nil && strings.TrimSpace(frame.Roster.Facts.SurfaceID) != "" {
 		profile.SurfaceID = strings.TrimSpace(frame.Roster.Facts.SurfaceID)
 	}
@@ -202,6 +202,11 @@ func (e *promptSurface) turnReader(
 func (e *promptSurface) requestReader(ctx context.Context, sess *api.Session, history []api.Message, frame inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 	if e == nil || e.deps.TurnReader == nil {
 		return prompts.Reader{}, errTurnReaderNotConfigured
+	}
+	if e.stateLoaded {
+		e.stampCurrentState(&frame)
+	} else if surface.IsCoordinatorSession(sess) && !sess.IsWorkerChild() {
+		e.stampSessionState(ctx, sess, &frame)
 	}
 	reader, err := e.deps.TurnReader(ctx, sess, history, frame)
 	if err != nil {

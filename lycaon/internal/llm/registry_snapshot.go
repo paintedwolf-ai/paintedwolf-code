@@ -201,4 +201,3 @@ func (s *providerRegistrySnapshot) cloneProviders() map[string]modelcall.Provide
 	}
 	return out
 }
-

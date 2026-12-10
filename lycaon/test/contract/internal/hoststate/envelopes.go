@@ -210,6 +210,9 @@ func boundaryValuesForVar(v AnchorVarSpec) ([]any, error) {
 		first, second := sampleListItemsForVar(v.Name)
 		return []any{[]string{}, []string{first}, []string{first, second}}, nil
 	case "object":
+		if v.Name == "worker_result" {
+			return workerResultSampleObjects(), nil
+		}
 		return []any{nil, sampleObjectForVar(v.Name, 0)}, nil
 	case "object[]":
 		one := sampleObjectForVar(v.Name, 0)
@@ -318,7 +321,53 @@ func sampleObjectForVar(name string, index int) map[string]any {
 	case "gate_obligations":
 		ids := []string{"fanout_planned", "worker_cycle_ready"}
 		return map[string]any{"id": ids[index%len(ids)], "description": "Complete obligation " + suffix}
+	case "worker_result":
+		pair := workerResultDispositionStates[index%len(workerResultDispositionStates)]
+		obj := map[string]any{
+			"id":            "worker_result-" + suffix,
+			"worker":        "impl-" + suffix,
+			"leg_status":    "complete",
+			"result_handle": "res-" + suffix,
+			"disposition":   pair.disposition,
+			"acknowledged":  pair.acknowledged,
+		}
+		// Today's coordinator-worker-task-finished template reads worker_result.changed
+		// as a path list; BR01 replaces it with the bounded changed summary object.
+		if pair.disposition != "none" {
+			obj["changed"] = []string{"src/file" + suffix + ".go"}
+		}
+		return obj
 	default:
 		return map[string]any{"id": name + "-" + suffix, "summary": "item " + suffix, "status": "ok"}
 	}
+}
+
+type workerResultDispositionState struct {
+	disposition  string
+	acknowledged bool
+}
+
+// workerResultDispositionStates enumerates all 5 dispositions × 2 acknowledged
+// states (10 pairs): acknowledgement (accounted_at) is recorded independently
+// of overlay disposition, so (pending, acknowledged=true) is also reachable.
+var workerResultDispositionStates = []workerResultDispositionState{
+	{disposition: "pending", acknowledged: false},
+	{disposition: "landed", acknowledged: false},
+	{disposition: "rejected", acknowledged: false},
+	{disposition: "shelved", acknowledged: false},
+	{disposition: "none", acknowledged: false},
+	{disposition: "pending", acknowledged: true},
+	{disposition: "landed", acknowledged: true},
+	{disposition: "rejected", acknowledged: true},
+	{disposition: "shelved", acknowledged: true},
+	{disposition: "none", acknowledged: true},
+}
+
+func workerResultSampleObjects() []any {
+	out := make([]any, 0, 1+len(workerResultDispositionStates))
+	out = append(out, nil)
+	for i := range workerResultDispositionStates {
+		out = append(out, sampleObjectForVar("worker_result", i))
+	}
+	return out
 }

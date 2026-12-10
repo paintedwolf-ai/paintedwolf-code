@@ -27,7 +27,7 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 	t.Run("exit 0", func(t *testing.T) {
 		t.Parallel()
 		out := &tools.ToolInvocationOut{}
-		statePythonCardFacts(out, &portablepython.ToolResponse{ExitCode: 0, CleanCompletion: true})
+		statePythonCardFactsWithCode(out, &portablepython.ToolResponse{ExitCode: 0, CleanCompletion: true}, "")
 		f, ok := findFact(out.CardFacts, api.ActionFactResult)
 		if !ok || f.Outcome != "passed" || f.ExitCode == nil || *f.ExitCode != 0 {
 			t.Fatalf("exit 0 card facts = %+v", out.CardFacts)
@@ -37,7 +37,7 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 	t.Run("nonzero exit", func(t *testing.T) {
 		t.Parallel()
 		out := &tools.ToolInvocationOut{}
-		statePythonCardFacts(out, &portablepython.ToolResponse{ExitCode: 1})
+		statePythonCardFactsWithCode(out, &portablepython.ToolResponse{ExitCode: 1}, "")
 		f, ok := findFact(out.CardFacts, api.ActionFactResult)
 		if !ok || f.Outcome != "failed" || f.ExitCode == nil || *f.ExitCode != 1 {
 			t.Fatalf("nonzero exit card facts = %+v", out.CardFacts)
@@ -47,10 +47,10 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 	t.Run("stopped by host", func(t *testing.T) {
 		t.Parallel()
 		out := &tools.ToolInvocationOut{}
-		statePythonCardFacts(out, &portablepython.ToolResponse{
+		statePythonCardFactsWithCode(out, &portablepython.ToolResponse{
 			ExitCode: 1,
 			Stop:     &pythonruntime.TerminalStop{Code: pythonruntime.StopWorkLimitExceeded},
-		})
+		}, "")
 		rf, ok := findFact(out.CardFacts, api.ActionFactResult)
 		if !ok || rf.Outcome != "failed" || rf.ExitCode != nil {
 			t.Fatalf("host stop result fact = %+v", out.CardFacts)
@@ -64,10 +64,10 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 	t.Run("cancelled", func(t *testing.T) {
 		t.Parallel()
 		out := &tools.ToolInvocationOut{}
-		statePythonCardFacts(out, &portablepython.ToolResponse{
+		statePythonCardFactsWithCode(out, &portablepython.ToolResponse{
 			ExitCode: 1,
 			Stop:     &pythonruntime.TerminalStop{Code: pythonruntime.StopCancelled},
-		})
+		}, "")
 		rf, ok := findFact(out.CardFacts, api.ActionFactResult)
 		if !ok || rf.Outcome != "interrupted" || rf.ExitCode != nil {
 			t.Fatalf("cancelled result fact = %+v", out.CardFacts)
@@ -80,11 +80,11 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 	t.Run("preview server started", func(t *testing.T) {
 		t.Parallel()
 		out := &tools.ToolInvocationOut{}
-		statePythonCardFacts(out, &portablepython.ToolResponse{
+		statePythonCardFactsWithCode(out, &portablepython.ToolResponse{
 			ExitCode:        0,
 			CleanCompletion: true,
 			PreviewRecord:   &pythonadmission.PreviewListenerRecord{JobID: "prev-1", Address: "127.0.0.1:8000", Active: true},
-		})
+		}, "")
 		rf, ok := findFact(out.CardFacts, api.ActionFactResult)
 		if !ok || rf.Outcome != "completed" || rf.ExitCode != nil {
 			t.Fatalf("preview server result fact = %+v", out.CardFacts)
@@ -107,11 +107,11 @@ func TestStatePythonCardFactsOutcomes(t *testing.T) {
 			Target:      pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "root-1", RelPath: "failed.txt"},
 		})
 		out := &tools.ToolInvocationOut{}
-		statePythonCardFacts(out, &portablepython.ToolResponse{
+		statePythonCardFactsWithCode(out, &portablepython.ToolResponse{
 			ExitCode:         0,
 			CleanCompletion:  false,
 			DocumentEvidence: docLog,
-		})
+		}, "")
 		rf, ok := findFact(out.CardFacts, api.ActionFactResult)
 		if !ok || rf.Outcome != "failed" || rf.ExitCode != nil {
 			t.Fatalf("non-clean settlement result fact = %+v", out.CardFacts)
@@ -163,10 +163,10 @@ func TestStatePythonCardFactsChangedCount(t *testing.T) {
 	})
 
 	out := &tools.ToolInvocationOut{}
-	statePythonCardFacts(out, &portablepython.ToolResponse{
+	statePythonCardFactsWithCode(out, &portablepython.ToolResponse{
 		ExitCode:         1,
 		DocumentEvidence: log,
-	})
+	}, "")
 	var gotChanged int
 	var gotOutcome string
 	for _, f := range out.CardFacts {
@@ -187,14 +187,14 @@ func TestStatePythonCardFactsReceiptIDPropagation(t *testing.T) {
 	const id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 
 	stored := &tools.ToolInvocationOut{}
-	statePythonCardFacts(stored, &portablepython.ToolResponse{ExitCode: 0, ReceiptID: id})
+	statePythonCardFactsWithCode(stored, &portablepython.ToolResponse{ExitCode: 0, ReceiptID: id}, "")
 	if stored.PythonReceiptID != id {
 		t.Fatalf("PythonReceiptID = %q, want %q", stored.PythonReceiptID, id)
 	}
 
 	// A22: when storing the receipt failed, ReceiptID is empty and PythonReceiptID stays empty.
 	notStored := &tools.ToolInvocationOut{}
-	statePythonCardFacts(notStored, &portablepython.ToolResponse{ExitCode: 0, ReceiptID: ""})
+	statePythonCardFactsWithCode(notStored, &portablepython.ToolResponse{ExitCode: 0, ReceiptID: ""}, "")
 	if notStored.PythonReceiptID != "" {
 		t.Fatalf("PythonReceiptID = %q, want empty", notStored.PythonReceiptID)
 	}

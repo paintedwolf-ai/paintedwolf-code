@@ -60,7 +60,14 @@ func TestCoordinatorSurfaceInvariants_workersExpandCapabilityBeyondCoordinatorWi
 	if !coord.Tools["command"] {
 		t.Fatal("coordinator profile must grant command as its ceiling (surface-gated per turn)")
 	}
-	if contractcheck.ContainsString(surfaces[surfaceImplementDispatch], "command") {
-		t.Fatal("implement_dispatch must not expose command — orchestration delegates execution to workers")
+	if !contractcheck.ContainsString(surfaces[surfaceImplementDispatch], "command") {
+		t.Fatal("implement_dispatch must expose read-only command while coordinating workers")
+	}
+	dispatchRow, err := catalog.Surface(surfaceImplementDispatch)
+	contractcheck.FailErr(t, "load implement_dispatch declaration", err)
+	dispatchEffects, err := toolcontract.NewCommandEffects(dispatchRow.CommandEffects...)
+	contractcheck.FailErr(t, "compile implement_dispatch effects", err)
+	if dispatchEffects != readOnly {
+		t.Fatalf("implement_dispatch command_effects = %v, want read_only only — mutating/external/egress work delegates to workers", dispatchEffects.Classes())
 	}
 }

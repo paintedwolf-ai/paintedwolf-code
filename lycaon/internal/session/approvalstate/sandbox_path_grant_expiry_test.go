@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 )
 
@@ -24,7 +25,7 @@ func TestSandboxPathGrantExpiresAtItsDeadline(t *testing.T) {
 	if !rt.GrantChat(rootSession, chatRoot, "grant_chat", "cp-chat", nil) {
 		t.Fatal("chat grant was not stored")
 	}
-	if roots := rt.SessionWriteRoots(rootSession); len(roots) != 1 || roots[0] != filepath.Clean(chatRoot) {
+	if roots := rt.SessionWriteRoots(rootSession); len(roots) != 1 || roots[0] != pathgrant.Canonical(chatRoot) {
 		t.Fatalf("roots past the deadline = %v, want only the chat root", roots)
 	}
 	if grants := rt.ListChatGrants(rootSession); len(grants) != 2 {
