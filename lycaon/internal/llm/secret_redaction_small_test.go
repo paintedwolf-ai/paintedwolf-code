@@ -316,6 +316,7 @@ func messageEnumValues(t *testing.T) map[string][]string {
 			}
 			delete(open, rt)
 		default:
+			// Other kinds declare no string constants and contain no types.
 		}
 	}
 	walk(reflect.TypeFor[api.Message](), map[reflect.Type]bool{})
