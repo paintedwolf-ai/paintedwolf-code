@@ -51,7 +51,7 @@ func (s *literalBloomStream) writeChunk(raw []byte) {
 				s.invalidate()
 				return
 			}
-			s.addByte(byte(gconfig.FoldKeywordRune(rune(c))))
+			s.addByte(byte(gconfig.FoldKeywordRune(rune(c)))) //nolint:gosec // G115: folding an ASCII byte yields ASCII.
 			raw = raw[1:]
 			continue
 		}
