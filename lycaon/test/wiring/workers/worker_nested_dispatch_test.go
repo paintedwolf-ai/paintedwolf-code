@@ -6,7 +6,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/session/workeradmission"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -57,8 +58,8 @@ func TestNestedDispatchRefusalNamesTheRequestedProfile(t *testing.T) {
 	f.seed("parser.go", "package parser\n")
 	args := map[string]any{"agent_type": "implementer", "brief": map[string]any{"goal": "Fix the helper.", "done_when": []any{"The helper is fixed."}}}
 	result, child := nestedResult(t, f, "implementer", args, "parser.go")
-	const code = workeradmission.TaskScopeWriteRequiredCode
-	if result.Outcome != api.ToolResultOutcomeRejected || !slices.Equal(result.Codes, []string{code}) {
+	code := policycode.TaskScopeWriteRequired
+	if result.Outcome != api.ToolResultOutcomeRejected || !slices.Equal(result.Codes, []string{code.String()}) {
 		t.Fatalf("nested task = %s %v, want rejected with %s", result.Outcome, result.Codes, code)
 	}
 	if got := (guidance.ToolResultFacts{Feedback: result.Feedback}).FeedbackFor(code).Details["agent_type"]; got != "implementer" {
@@ -78,7 +79,7 @@ func TestReadOnlyWorkerNestedDispatchRefusedByItsProfile(t *testing.T) {
 		t.Fatalf("nested task = %s %v, want a typed refusal", result.Outcome, result.Codes)
 	}
 	want, _ := agentdef.ToolProfileFor("repo-researcher")
-	if profile := (guidance.ToolResultFacts{Feedback: result.Feedback}).FeedbackFor(result.Codes[0]).Details["profile"]; want == "" || profile != want {
+	if profile := (guidance.ToolResultFacts{Feedback: result.Feedback}).FeedbackFor(policycodetest.Resolve(t, result.Codes[0])).Details["profile"]; want == "" || profile != want {
 		t.Fatalf("%s profile = %v, want the worker's %q", result.Codes[0], profile, want)
 	}
 	if jobs := nestedJobs(t, f, child); len(jobs) != 0 {
@@ -95,7 +96,7 @@ func TestNestedDispatchIdentityRefusalNamesTheCallerProfile(t *testing.T) {
 		t.Fatalf("nested task = %s %v, want a typed refusal", result.Outcome, result.Codes)
 	}
 	want, _ := agentdef.ToolProfileFor("implementer")
-	if profile := (guidance.ToolResultFacts{Feedback: result.Feedback}).FeedbackFor(result.Codes[0]).Details["profile"]; want == "" || profile != want {
+	if profile := (guidance.ToolResultFacts{Feedback: result.Feedback}).FeedbackFor(policycodetest.Resolve(t, result.Codes[0])).Details["profile"]; want == "" || profile != want {
 		t.Fatalf("%s profile = %v, want the calling worker's %q", result.Codes[0], profile, want)
 	}
 	if jobs := nestedJobs(t, f, child); len(jobs) != 0 {
