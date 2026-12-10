@@ -41,8 +41,11 @@ func collectDirectoryObservation(ctx context.Context, store *indexStore, dir str
 	if limit := demand(); candidate && (limit <= 0 || cached.Entries <= limit) {
 		// Several membership changes can share the same directory timestamps.
 		match, err := matchDirectoryMembership(ctx, store, cached, scan)
-		if err != nil || match {
-			return cached, match, err
+		if err != nil {
+			return observation, false, err
+		}
+		if match {
+			return cached, true, nil
 		}
 		if _, err := directory.entries.file.Seek(0, io.SeekStart); err != nil {
 			return observation, false, err

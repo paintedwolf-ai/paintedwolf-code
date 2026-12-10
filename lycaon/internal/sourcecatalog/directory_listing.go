@@ -95,24 +95,28 @@ func matchDirectoryMembership(ctx context.Context, store *indexStore, cached Dir
 	if err != nil || count != int64(cached.Entries) {
 		return false, err
 	}
+	missing := errors.New("directory membership differs")
+	seen := make(map[int64]uint64)
 	matched := 0
 	observed, err := scan(func(batch directoryDiscovery) error {
 		for _, node := range batch.nodes {
-			item, _, err := children.LocateItem(ctx, DirectoryOrder(node.name, node.isDir))
+			item, rank, err := children.LocateItem(ctx, DirectoryOrder(node.name, node.isDir))
 			if errors.Is(err, pagedview.ErrMissing) {
-				return errObservationChanged
+				return missing
 			}
 			if err != nil {
 				return err
 			}
-			if item.Value.Symlink != node.isSymlink {
-				return errObservationChanged
+			word, bit := rank/64, uint64(1)<<(rank%64)
+			if item.Value.Symlink != node.isSymlink || seen[word]&bit != 0 {
+				return missing
 			}
+			seen[word] |= bit
 			matched++
 		}
 		return nil
 	})
-	if errors.Is(err, errObservationChanged) {
+	if errors.Is(err, missing) {
 		return false, nil
 	}
 	return err == nil && observed.Complete && matched == cached.Entries && observed.Entries == matched, err
