@@ -3,7 +3,6 @@ package transcript
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -75,21 +74,4 @@ func (m *Service) Update(ctx context.Context, sessionID, messageID string, msg a
 	}
 	m.PublishPatch(ctx, sessionID, stored)
 	return nil
-}
-
-// SupersedeWorkerReport retains rejected reports for search and collapsed history.
-func (m *Service) SupersedeWorkerReport(ctx context.Context, sessionID, messageID string) error {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.turnStore == nil || m.people == nil) {
-		return fmt.Errorf("session store not configured")
-	}
-	messageID = strings.TrimSpace(messageID)
-	if messageID == "" {
-		return fmt.Errorf("message id required")
-	}
-	existing, err := m.transcriptStore.GetMessage(ctx, sessionID, messageID)
-	if err != nil {
-		return err
-	}
-	existing.Kind = api.MessageKindSuperseded
-	return m.Update(ctx, sessionID, messageID, existing)
 }
