@@ -22,8 +22,13 @@ def support():
 def architectures():
     """Join the release artifact identity to Linux qualification by Go architecture."""
     platforms = json.loads((CATALOG.parents[1] / "release-platforms.json").read_bytes())["platforms"]
-    targets = {row["goarch"]: row["artifact_arch"] for row in platforms if row["goos"] == "linux"}
-    return {row["id"]: {**row, "machine": targets[row["id"]]} for row in support()["architectures"]}
+    linux = [row for row in platforms if row["goos"] == "linux"]
+    targets = {row["goarch"]: row["artifact_arch"] for row in linux}
+    declared = indexed(support()["architectures"], "architectures")
+    if (len(targets) != len(linux) or len(set(targets.values())) != len(linux)
+            or targets.keys() != declared.keys()):
+        raise ValueError("release and qualification catalogs must name the same distinct Linux architectures")
+    return {name: {**row, "machine": targets[name]} for name, row in declared.items()}
 
 
 @cache
@@ -63,7 +68,9 @@ def identifiers(value: object) -> list[str]:
     return value
 
 
-def qualification(environment: dict, capabilities: set[str]) -> dict:
+def qualification(environment: dict, capabilities: set[str], channels=None) -> dict:
+    if channels is None:
+        channels = support()["nixos_factory_channels"]
     document = fields(environment.get("qualification"), {"releases", "display", "scaling"})
     releases = document["releases"]
     if not isinstance(releases, list) or not releases:
@@ -82,7 +89,7 @@ def qualification(environment: dict, capabilities: set[str]) -> dict:
         if release["snapshot_kind"] not in {"package-inventory", "nixos-revision"}:
             raise ValueError("qualification release has an unknown snapshot authority")
         if release["snapshot_kind"] == "nixos-revision":
-            if release["os_ids"] != ["nixos"] or channel not in support()["nixos_factory_channels"]:
+            if release["os_ids"] != ["nixos"] or channel not in channels:
                 raise ValueError("NixOS qualification requires an explicit supported channel")
         elif channel is not None:
             raise ValueError("native package inventory cannot assert a NixOS channel")
@@ -216,7 +223,7 @@ def expand(catalog: dict) -> list[dict]:
         text_fields(environment, ("distribution", "release", "desktop", "display", "session",
                                   "portal", "security", "scaling", "coverage"))
         issues(environment)
-        qualification(environment, set(capabilities))
+        qualification(environment, set(capabilities), channels)
         arches = references(environment, "architectures", architectures)
         modes = references(environment, "installations", installations)
         if environment["desktop"] not in desktops or sum(installations[mode]["distribution_inventory"] for mode in modes) != 1:

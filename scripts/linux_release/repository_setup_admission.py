@@ -9,6 +9,7 @@ import stat
 import tempfile
 from urllib.parse import urlsplit
 
+from .support_matrix import setup_packages
 from .openpgp import selection
 from .repository_transaction import configuration
 from .repository_setup import package_identity
@@ -35,7 +36,7 @@ def admit_setup(package: Path, checksums: Path, signature: Path, catalog: Path, 
                 source_commit, version, channel, repository_generation, inventory_sha256,
                 base_url, signing_generation, key_fingerprint, rehearsal=False):
     """The controller supplies authority facts after verifying retained server artifact provenance."""
-    if (family not in {"deb", "rpm"} or channel not in release_channels()
+    if (family not in setup_packages() or channel not in release_channels()
             or not isinstance(source_commit, str) or not re.fullmatch("[0-9a-f]{40}", source_commit)
             or any(not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value)
                    for value in [repository_generation, inventory_sha256])):

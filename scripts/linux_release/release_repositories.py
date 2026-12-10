@@ -68,8 +68,10 @@ def native_version(family: str, path: Path) -> str:
         arguments = ["dpkg-deb", "-f", str(path), "Version"]
     elif family == "rpm":
         arguments = ["rpm", "-qp", "--nosignature", "--qf", "%{VERSION}-%{RELEASE}", str(path)]
-    else:
+    elif family == "pacman":
         return pacman_repository.package_info(path)["pkgver"]
+    else:
+        raise ValueError(f"unsupported native version reader {family!r}")
     return subprocess.check_output(arguments, text=True, timeout=60).strip()
 
 
@@ -78,6 +80,8 @@ def plan(artifacts: Path, version: str, source_commit: str, catalog: Path | None
     """One apt and one dnf generation for every architecture, one pacman generation per architecture."""
     read_version = read_version or native_version
     families = package_extensions().keys() if families is None else families
+    if set(families) - package_extensions().keys():
+        raise ValueError("unknown release package family")
     generations = []
     if not public_linux(catalog):
         return generations

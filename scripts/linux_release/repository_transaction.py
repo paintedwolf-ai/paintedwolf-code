@@ -11,6 +11,7 @@ import shutil
 import tempfile
 from urllib.parse import urlsplit
 
+from .support_matrix import setup_packages
 from .openpgp import selection
 from .repository_objects import encoded, immutable, replace
 from .repository_operations import OPERATIONS, archive_trust, mark_withdrawal, retained, transition
@@ -57,7 +58,7 @@ def publish(receipt: dict, directory: Path, store: Path, base_url: str, catalog:
     if (url.scheme != "https" or not url.netloc or url.query or url.fragment
             or url.username is not None):
         raise ValueError("repository origin requires an HTTPS URL without credentials or query")
-    if receipt.get("family") not in ("deb", "rpm"):
+    if receipt.get("family") not in setup_packages():
         raise ValueError("repository transaction requires a declared package family")
     admit(receipt, directory, catalog, rehearsal)
     key, public = selection(catalog, rehearsal)
