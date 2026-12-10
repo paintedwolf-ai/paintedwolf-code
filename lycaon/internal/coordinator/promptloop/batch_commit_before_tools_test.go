@@ -282,7 +282,7 @@ func TestOverlayPromoteDietStampFollowsRaisedCode(t *testing.T) {
 				msg := &api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Content: content, Codes: codes}}
 				stampDietFieldsOnCommit(tool, msg)
 				want := tooloutput.IsOverlayPromoteTool(tool) && (content == conflict || slices.Contains(codes, compaction.OverlayPromoteSpillCode))
-				if got := msg.DietStampSource == compaction.DietStampSourceOverlayMerge; got != want {
+				if got := msg.Diet != nil && msg.Diet.Source == api.MessageDietSourceOverlayMerge; got != want {
 					t.Errorf("%s, codes %v, content %q: stamped %v, want %v", tool, codes, content, got, want)
 				}
 			}
