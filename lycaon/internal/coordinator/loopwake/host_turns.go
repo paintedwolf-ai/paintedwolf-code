@@ -205,6 +205,7 @@ func (l *HostTurns) cancelAndDrainAsyncTurns(sessionID string) {
 		<-work.done
 	}
 }
+
 // WaitForAsyncTurns waits for the registry's next idle transition. A later
 // admission starts a separate interval, even while earlier waiters wake up.
 func (l *HostTurns) WaitForAsyncTurns(ctx context.Context) {
