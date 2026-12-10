@@ -346,6 +346,7 @@ describe("workers-model", () => {
           tool_call_id: "tc1",
           assistant_message_id: "a1",
           tool_args: {
+            name: "reviewer",
             agent_type: "implementer",
             brief: { goal: "## Goal\nAdd tests", done_when: ["Return results."] },
             files: ["src/foo.ts"],
@@ -361,6 +362,7 @@ describe("workers-model", () => {
       ...otherRound, child_session_id: "child-1",
     })?.tool).toBe("task");
     expect(workerDispatchParamRows(row, messages)).toEqual([
+      { label: "Name", value: "reviewer" },
       { label: "Agent", value: "implementer" },
       { label: "Scope", value: "write · focus: src/foo.ts" },
       { label: "Files", value: "src/foo.ts" },
