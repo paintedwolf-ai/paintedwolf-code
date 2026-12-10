@@ -7,6 +7,7 @@ import {
 
 function taskRow(overrides: Partial<WorkerTask> & Pick<WorkerTask, "id">): WorkerTask {
   return {
+    label: "implementer",
     agent_type: "implementer",
     status: "complete",
     created_at: "2026-11-15T01:00:00Z",

@@ -57,6 +57,7 @@ describe("ToolPartCard", () => {
         taskWorker={() => ({
           id: "job-1",
           parent_session_id: "sess-1",
+          label: "repo-researcher",
           agent_type: "repo-researcher",
           status: "running",
           created_at: "2026-01-01T00:00:00Z",
@@ -92,6 +93,7 @@ describe("ToolPartCard", () => {
         taskWorker={() => ({
           id: "job-cv",
           parent_session_id: "sess-1",
+          label: "implementer",
           agent_type: "implementer",
           status: "complete",
           created_at: "2026-01-01T00:00:00Z",

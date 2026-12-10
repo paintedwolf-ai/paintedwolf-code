@@ -1,3 +1,4 @@
+import { findingAgentLabel } from "./worker-coordination-model.ts";
 import { describe, expect, it } from "vitest";
 import type { ToolPartView } from "../tool/tool-part-model.ts";
 import type { WorkerTask } from "../../api/types.ts";
@@ -147,6 +148,14 @@ describe("workers-model", () => {
         ...worker("job-1", "complete"),
       }),
     ).toBe("implementer");
+  });
+
+  it("uses the wire label for the same worker across roster and peer views", () => {
+    const row = { ...worker("job", "running"), label: "Audit team", worker_name: "audit", agent_type: "reviewer" };
+    expect(workerRowTitle(row)).toBe(row.label);
+    expect(workerRowAgentHeading(row)).toBe(row.label);
+    expect(findingAgentLabel([row], row.id)).toBe(row.label);
+    expect(workerRowAgentHeading({ ...row, parent_worker_name: "parent" })).toBe("Audit team · started by parent");
   });
 
   it("disambiguates duplicate drawer titles", () => {

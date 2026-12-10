@@ -284,6 +284,7 @@ describe("createAppStore", () => {
       {
         id: "w1",
         parent_session_id: "sess-1",
+        label: "implementer",
         agent_type: "implementer",
         status: "running" as const,
         created_at: "t",

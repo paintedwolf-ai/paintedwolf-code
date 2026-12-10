@@ -13,6 +13,7 @@ function tracedWorkerWithCitation(
 ): WorkerTask {
   return {
     id: "job-explore",
+    label: "path-explorer",
     agent_type: "path-explorer",
     status: "complete",
     created_at: "2026-01-01T00:00:00Z",
