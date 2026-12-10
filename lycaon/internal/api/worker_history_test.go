@@ -255,7 +255,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		JobID:           job3,
 		ExecutionTarget: "local",
 		Instruction:     "Verify zero-duration floor",
-		Brief:           "Fix retry backoff and its zero-duration floor",
+		Goal:            "Fix retry backoff and its zero-duration floor",
 	})
 	testutil.FailErr(t, "start round 3", err)
 	queued, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "msg-queued"}, created.WorkerID, workerrecords.MessageSpec{
