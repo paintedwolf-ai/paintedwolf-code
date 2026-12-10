@@ -1,4 +1,4 @@
-// Single holder of each repository's worktree list for this window, and of the default worktree rule; picks, labels and entry lookups derive from it.
+// The window's repository inventories and default rule supply picks, labels, and entry lookups.
 import { createEffect, createMemo, createRoot, createSignal, getOwner, onCleanup, runWithOwner, untrack, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { GitRepoEntry, GitWorktreeEntry, GitWorktreesView } from "../../api/types.ts";
@@ -28,7 +28,7 @@ function patchRecord(key: string, next: Partial<WorktreeInventoryRecord>): void 
   setRevision((n) => n + 1);
 }
 
-/** The default worktree of a repository for a chat: its bound worktree, otherwise the project folder, available or not. */
+/** Default to the chat's bound worktree or, if unbound, its project folder regardless of availability. */
 function repoDefault(view: GitWorktreesView | undefined): { id?: string; kind: "chatWorktree" | "projectFolder" } {
   const bound = view?.bound_worktree_id?.trim();
   if (bound) return { id: bound, kind: "chatWorktree" };
@@ -147,7 +147,7 @@ function availableRepoIds(repos: readonly GitRepoEntry[] | undefined): string[] 
   return (repos ?? []).flatMap((r) => (r.available && r.repo_id?.trim() ? [r.repo_id.trim()] : []));
 }
 
-/** Creates the window's worktree choice scope: loads the active project's inventories and reconciles picks on each publish. */
+/** Load the active project's inventories and reconcile the window's picks on each publication. */
 export function createWorktreeChoiceScope(options: {
   appStore: AppStore;
   client: () => LycaonClient | null;

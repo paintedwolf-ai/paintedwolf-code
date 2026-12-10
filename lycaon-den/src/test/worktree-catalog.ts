@@ -1,4 +1,4 @@
-// Shared catalog of worktree inventories: the shapes a repository's worktree list takes for each chat, with the picks made before it loaded.
+// Shared per-chat repository inventories and the picks made before the inventories loaded.
 import type { GitWorktreeEntry, GitWorktreesView, Session } from "../api/types.ts";
 
 export const CATALOG_PROJECT = "project-wt";

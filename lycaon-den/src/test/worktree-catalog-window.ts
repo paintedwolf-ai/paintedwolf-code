@@ -1,4 +1,4 @@
-// A window over the worktree catalog: an app store and choice scope holding a shape's picks, loading each chat's inventories on request.
+// The window owns the store and picks for one catalog shape and loads each chat's inventory on request.
 import { flush } from "solid-js";
 import { onTestFinished, vi } from "vitest";
 import type { GitWorktreesView } from "../api/types.ts";

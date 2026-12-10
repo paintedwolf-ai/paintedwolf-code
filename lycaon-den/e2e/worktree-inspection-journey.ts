@@ -84,7 +84,7 @@ async function openGitPanel(page: Page) {
   await dismissTips(page);
 }
 
-/** The current chat's Git panel; other chats keep their hidden Git tabs mounted, and another stage carries the tab in its title bar. */
+/** Other chats keep hidden Git panels mounted, and another stage includes the tab label in its title bar. */
 async function shownGitPanel(page: Page, label: string): Promise<Locator> {
   const tab = page.locator('[data-testid="tab-git"], [data-testid="stage-tab-git"]').filter({ visible: true }).first();
   await expect(tab).toBeVisible({ timeout: 20_000 });

@@ -12,7 +12,7 @@ export function workspaceRootCheckout(projectId: string, rootId: string): Worksp
   return projectFilesStateIfPresent(projectId.trim())?.rootCheckouts[rootId.trim()];
 }
 
-/** The project folder's worktree id for a root: the root's own when it shows the project folder, else its repository's. */
+/** Use the root's worktree ID when it shows the project folder. Otherwise use the repository's. */
 function projectFolderWorktreeId(projectId: string, rootId: string): string | undefined {
   const root = workspaceRootCheckout(projectId, rootId);
   if (!root?.worktreeId) return undefined;

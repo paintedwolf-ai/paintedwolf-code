@@ -2,7 +2,7 @@ import { loadFailed, loaded } from "./load-state.ts";
 import type { StoreSetter } from "solid-js";
 import type { AppState, AppStoreActions } from "./app-state-model.ts";
 
-// Single definition of the worktree pick key and the window's chat for a project; every pick read and write derives from these.
+// All worktree picks use this key and the window's chat for the project.
 export function gitWorktreeTargetKey(projectId: string, chatId: string, repoId: string): string {
   return `${projectId.trim()}\u0000${chatId.trim()}\u0000${repoId.trim()}`;
 }

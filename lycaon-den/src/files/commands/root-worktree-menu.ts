@@ -54,7 +54,7 @@ function worktreeItems(
   });
 }
 
-/** The worktree actions of a project root: choose among two or more worktrees, and return to the default after a pick. */
+/** Offer a choice for two or more worktrees, and a return to the default after a pick. */
 export function rootWorktreeMenuItems(projectId: string, rootId: string): ContextMenuItem[] {
   const scope = worktreeChoiceScope();
   const repoId = workspaceRootCheckout(projectId, rootId)?.repoId;

@@ -1,4 +1,4 @@
-// Single writer of a project's root checkout facts: each root's path, branch, repository and worktree as last published.
+// Owns each project root's last published path, branch, repository, and worktree.
 import type { SourceWorkspace } from "../../api/types.ts";
 import { ensureProject, setFilesStore, type WorkspaceRootCheckout } from "../documents/files-buffer-state.ts";
 
