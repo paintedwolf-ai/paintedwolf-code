@@ -15,7 +15,8 @@ func statQuote(name string) string {
 		special := strings.ContainsRune("!\"$&()*;<=?>[\\^`|", r)
 		printable := statPrintable(r) && (r != utf8.RuneError || strings.HasPrefix(name[pos:], string(utf8.RuneError)))
 		quote = quote || !printable || special || r == ' ' || r == '\''
-		double = double && printable && !special && !strings.ContainsRune("{}#~", r)
+		prefix := pos == 0 && (r == '#' || r == '~')
+		double = double && printable && !special && (prefix || !strings.ContainsRune("{}#~", r))
 	}
 	if !quote {
 		return name
