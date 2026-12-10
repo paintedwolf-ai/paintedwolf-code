@@ -1,4 +1,4 @@
-package security_test
+package contract
 
 import (
 	"errors"
