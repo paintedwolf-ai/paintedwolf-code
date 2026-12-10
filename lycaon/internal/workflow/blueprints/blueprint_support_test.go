@@ -36,11 +36,45 @@ func TestCompatibleWorkflowIDsConvention(t *testing.T) {
 		{ID: "implement"},
 	}
 	// A featured manifest leads, whatever its id.
-	ids := CompatibleWorkflowIDs(blueprint.ConventionPath("foo.md"), manifests)
+	ids := CompatibleWorkflows(blueprint.ConventionPath("foo.md"), manifests).IDs
 	if len(ids) != 2 || ids[0] != "plan" {
 		t.Fatalf("ids = %#v", ids)
 	}
-	if CompatibleWorkflowIDs("@plan", manifests) != nil {
+	if CompatibleWorkflows("@plan", manifests).IDs != nil {
 		t.Fatal("@plan must yield no compatible workflows")
+	}
+}
+
+func TestBlueprintLabelsFollowCompatibleWorkflowDeclarations(t *testing.T) {
+	catalog, _, err := workflowdef.LoadPackManifestsForCatalog(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := blueprint.ConventionPath("source.md")
+	for key, manifest := range catalog {
+		resolved, err := workflowdef.ResolveManifestChain(manifest, catalog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, declares := range []bool{false, true} {
+			for _, additional := range []bool{false, true} {
+				m := resolved
+				if !declares {
+					m.BlueprintLabel = ""
+				}
+				manifests := []workflowdef.Manifest{m}
+				if additional {
+					manifests = append(manifests, workflowdef.Manifest{ID: "another-workflow", Blueprint: &workflowdef.BlueprintDef{}})
+				}
+				compat := CompatibleWorkflows(path, manifests)
+				want := "Blueprint"
+				if len(compat.IDs) == 1 && compat.IDs[0] == m.ID && m.BlueprintLabel != "" {
+					want = m.BlueprintLabel
+				}
+				if compat.Label != want {
+					t.Errorf("%s compatible %v: label %q, want %q", key, compat.IDs, compat.Label, want)
+				}
+			}
+		}
 	}
 }

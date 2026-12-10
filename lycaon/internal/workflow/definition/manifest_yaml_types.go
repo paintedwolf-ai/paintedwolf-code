@@ -20,6 +20,7 @@ type workflowFile struct {
 	Featured           *bool                            `yaml:"featured"`
 	RequiresRepo       *bool                            `yaml:"requires_repo"`
 	CoordinatorProfile string                           `yaml:"coordinator_profile"`
+	BlueprintLabel     string                           `yaml:"blueprint_label,omitempty"`
 	SurfaceProfile     string                           `yaml:"surface_profile"`
 	Agents             []agentYAML                      `yaml:"agents"`
 	Gates              []string                         `yaml:"gates"`

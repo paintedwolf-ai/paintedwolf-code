@@ -439,7 +439,7 @@ func TestWarmFetchAsyncCrawlsFetchedHost(t *testing.T) {
 	acts, err := index.RecentActivity(context.Background(), 5)
 	testutil.FailErr(t, "activity", err)
 	for _, a := range acts {
-		if a.Trigger == "fetch" && a.Tier == warmTierSeed {
+		if a.Trigger == "fetch" && a.Tier == api.IndexWarmingTierSeed {
 			t.Fatalf("activity = %+v: fetch warm must never run the seed tier", acts)
 		}
 	}

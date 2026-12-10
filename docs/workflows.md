@@ -244,6 +244,9 @@ Bug-bash, reconnaissance, and security-survey workflows assemble the same primit
 
 A Blueprint is a governing Markdown file under `.paintedwolf/blueprints/`. It is project content: inspectable, editable, reviewable, and commit-worthy. Each blueprint carries a stable UUID `id` in its YAML frontmatter (written at creation; a hand-authored file without one has a UUID derived from its project and path until the host next writes it) and is addressed on the wire by that UUID. Its path in the project is a field, not an address; `GET /v1/projects/{id}/blueprints?path=` filters to the blueprint at a path. All blueprint HTTP operations are project-scoped under `/v1/projects/{id}/blueprints`.
 
+A workflow may set `blueprint_label` in its manifest. The project blueprint list shows this label when the blueprint has one compatible workflow and that workflow declares a label. All other blueprints use “Blueprint”.
+
+
 A workflow run may bind one `blueprint_path`. Approval binds the reviewed bytes, not merely the path: editing approved content supersedes the approval, and deleting it revokes the grant. A session rewind may restore Blueprint bytes because they are project content, while the authorization record follows its own lifecycle.
 
 A phase that creates or revises the document declares `blueprint_write: true`, and validation requires its coordinator surface to expose a Blueprint-capable write tool. A Blueprint-consuming workflow must declare at least one such phase, preventing approval of an untouched scaffold.

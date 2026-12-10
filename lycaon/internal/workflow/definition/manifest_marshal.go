@@ -38,6 +38,7 @@ func manifestToWorkflowFile(m Manifest) workflowFile {
 		Featured:           m.Featured,
 		RequiresRepo:       m.RequiresRepo,
 		CoordinatorProfile: m.CoordinatorProfile,
+		BlueprintLabel:     m.BlueprintLabel,
 		SurfaceProfile:     m.SurfaceProfile,
 		Agents:             manifestAgentYAML(m),
 		Gates:              append([]string(nil), m.Gates...),

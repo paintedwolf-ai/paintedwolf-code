@@ -103,7 +103,7 @@ components:
         trigger:
           type: string
         tier:
-          type: string
+          $ref: ../index-warming-tier.generated.yaml#/components/schemas/IndexWarmingTier
         topic:
           type: string
         hosts:
