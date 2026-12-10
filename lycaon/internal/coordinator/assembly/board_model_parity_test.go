@@ -2,6 +2,7 @@ package assembly
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -29,6 +30,8 @@ func TestEveryProviderKindRendersTheSameBoard(t *testing.T) {
 	renderer := promptstest.InjectRenderer(t)
 	catalog, err := surfacecatalog.Load()
 	testutil.FailErr(t, "load surface catalog", err)
+	providers, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.local.yaml"))
+	testutil.FailErr(t, "load provider catalog", err)
 	boards := []api.BoardSnapshot{
 		{PackContentHash: "idle"},
 		{PackContentHash: "scanned", Scans: &api.BoardScansSlice{CurrentAssessment: &api.BoardScanSummary{AssessmentID: "assessment-1", Status: api.CodeScanStatusComplete}}},
@@ -51,7 +54,8 @@ func TestEveryProviderKindRendersTheSameBoard(t *testing.T) {
 			for _, legend := range []bool{true, false} {
 				base := api.Session{ID: "s1", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: workspace, AgentType: "coordinator"}
 				unrouted := render(reader, board, legend, &base)
-				for _, kind := range llm.ProviderKinds() {
+				for _, tmpl := range providers.KindTemplates() {
+					kind := tmpl.Kind
 					routed := base
 					routed.ProviderID, routed.Model = kind, kind+"-model"
 					if got := render(reader, board, legend, &routed); got != unrouted {
