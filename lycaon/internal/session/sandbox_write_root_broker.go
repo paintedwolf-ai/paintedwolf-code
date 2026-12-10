@@ -145,7 +145,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 		roots = []string{projectDir}
 	}
 	grants := b.Runtime.SessionWriteRoots(rootSessionID, in.ProjectID)
-	writeRoots, err := confine.WriteRootsForBoundary(in.ProjectID, roots, grants, in.SessionScratchRoot)
+	writeRoots, err := confine.WriteRootsForBoundary(roots, grants, in.SessionScratchRoot)
 	if err != nil {
 		return out, err
 	}
