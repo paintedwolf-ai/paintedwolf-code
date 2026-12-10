@@ -11,6 +11,7 @@ import uuid
 
 from .app import InstalledApp
 from .approval import token
+from .profile_observer import tool_document
 from .provider import MODEL, ProviderFixture
 from .workflow import ToolTurn, accepted, wait_settled
 
@@ -39,20 +40,6 @@ REQUIRED_PREV = {'terminal-fixture-open': None, 'terminal-fixture-send': 'termin
                  'terminal-fixture-close': 'terminal-fixture-read-0'}
 FIXED_PHASES = {'terminal_open': 'terminal-fixture-open', 'terminal_send': 'terminal-fixture-send',
                 'terminal_close': 'terminal-fixture-close'}
-
-
-def _extract_tool_json(raw: str) -> str:
-    text = raw.strip()
-    if text.startswith('{'):
-        return text
-    if text.startswith('Data from tool:'):
-        text = text.split('Data from tool:', 1)[1].lstrip()
-    if '\nData from host' in text:
-        text = text.split('\nData from host', 1)[0].strip()
-    if text.startswith('[terminal_session#'):
-        _, _, rest = text.partition('\n')
-        text = rest.strip()
-    return text
 
 
 def _reconcile_messages(messages: list[dict]) -> dict[str, str]:
@@ -99,9 +86,7 @@ def _reconcile_messages(messages: list[dict]) -> dict[str, str]:
 
 
 def document(raw: str, identifier: str | None = None) -> dict:
-    if not isinstance(raw, str) or len(raw.encode()) > 128 << 10:
-        raise ValueError('terminal fixture omitted a bounded structured result')
-    value = json.loads(_extract_tool_json(raw))
+    value = tool_document(raw, 'terminal_session')
     if (not isinstance(value, dict) or not token(value.get('id')) or len(value['id']) > 128
             or identifier is not None and value['id'] != identifier
             or value.get('confined') is not True or value.get('host_execution', False) is not False):

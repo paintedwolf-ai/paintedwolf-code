@@ -34,6 +34,23 @@ def observed_wire_states():
     return frozenset(sessions["enum"]), frozenset(results["components"]["schemas"]["ToolResultOutcome"]["enum"])
 
 
+def tool_document(raw, handle_kind):
+    """Decode the tool payload from the published provider/transcript content envelope."""
+    if not isinstance(raw, str) or len(raw.encode()) > 128 << 10:
+        raise ValueError("tool result must be a bounded text document")
+    text = raw.strip().removeprefix("Data from tool:\n").lstrip()
+    first, newline, rest = text.partition("\n")
+    if newline and re.fullmatch(r"\[" + re.escape(handle_kind) + r"#[0-9]+\]", first):
+        text = rest.lstrip()
+    payload, end = json.JSONDecoder().raw_decode(text)
+    tail = text[end:].strip()
+    if tail:
+        header, _, metadata = tail.partition("\n")
+        if header != "Data from host (tool_feedback):" or not isinstance(json.loads(metadata), dict):
+            raise ValueError("unexpected tool feedback envelope")
+    return payload
+
+
 def identifier(value):
     if not isinstance(value, str) or str(uuid.UUID(value)) != value:
         raise ValueError('profile observation requires a canonical durable UUID')
