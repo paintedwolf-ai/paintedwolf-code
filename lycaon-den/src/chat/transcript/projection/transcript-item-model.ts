@@ -161,6 +161,13 @@ export type TranscriptItem =
       text: string;
     }
   | { kind: "workflow_boundary"; key: string; label: string }
+  | {
+      /** A host notice for the person; its row carries the catalog code and that code's message. */
+      kind: "host_notice";
+      key: string;
+      code: string;
+      text: string;
+    }
   | TranscriptTimeItem;
 
 /** Rows inserted by transcript-time-rows.ts. */

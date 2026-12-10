@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -64,8 +65,14 @@ type EnumValue struct {
 	Recovery string `yaml:"recovery"`
 	// ModelHistory says whether rows of a MessageKind enter model history.
 	ModelHistory string `yaml:"model_history"`
-	Deprecated   bool   `yaml:"deprecated"`
-	Successor    string `yaml:"successor"`
+	// DenPresentation names the Den transcript item drawn for rows of a
+	// MessageKind, or hidden.
+	DenPresentation string `yaml:"den_presentation"`
+	Deprecated      bool   `yaml:"deprecated"`
+	Successor       string `yaml:"successor"`
+	// Retired marks a value with no writer, kept so values a published build
+	// stored stay readable.
+	Retired bool `yaml:"retired"`
 }
 
 func loadVocabDir(dir string) ([]EnumDef, error) {
@@ -154,10 +161,16 @@ func (e *EnumDef) validate(fileName string) error {
 		if err := e.validateModelHistory(i); err != nil {
 			return err
 		}
+		if err := e.validateDenPresentation(i); err != nil {
+			return err
+		}
 	}
 	for i, value := range e.Values {
 		if value.Deprecated && value.Successor == "" {
 			return fmt.Errorf("values[%d]: deprecated value requires successor", i)
+		}
+		if value.Retired && value.Deprecated {
+			return fmt.Errorf("values[%d]: retired and deprecated are exclusive", i)
 		}
 		if !value.Deprecated && value.Successor != "" {
 			return fmt.Errorf("values[%d]: successor requires deprecated", i)
@@ -196,6 +209,28 @@ func (e *EnumDef) validateModelHistory(i int) error {
 	}
 	return nil
 }
+
+// validateDenPresentation requires every MessageKind value to name what Den
+// draws for its rows, and rejects the declaration anywhere else. Den's type
+// check confirms each name is one of its transcript items.
+func (e *EnumDef) validateDenPresentation(i int) error {
+	e.Values[i].DenPresentation = strings.TrimSpace(e.Values[i].DenPresentation)
+	declared := e.Values[i].DenPresentation
+	if e.Name != "MessageKind" {
+		if declared != "" {
+			return fmt.Errorf("values[%d]: den_presentation is only valid for MessageKind", i)
+		}
+		return nil
+	}
+	if !denPresentationPattern.MatchString(declared) {
+		return fmt.Errorf("values[%d]: den_presentation must be a lower_snake_case Den item or %s, got %q", i, denPresentationHidden, declared)
+	}
+	return nil
+}
+
+var denPresentationPattern = regexp.MustCompile(`^[a-z][a-z_]*$`)
+
+const denPresentationHidden = "hidden"
 
 const (
 	modelHistoryIncluded = "included"

@@ -8,6 +8,7 @@ import { DraftRail } from "./DraftRail.tsx";
 import { AssistantChatTurn } from "./AssistantChatTurn.tsx";
 import { BlueprintCard } from "../blueprint/BlueprintCard.tsx";
 import type { ChatBlueprintState } from "../blueprint/chat-blueprint-state.ts";
+import { HostNoticeRow, hostNoticeItem } from "./HostNoticeRow.tsx";
 import type { CitationExploreContext } from "../citation/CitationGroundingPanel.tsx";
 import { ProgressSnapshot } from "./ProgressSnapshot.tsx";
 import { TranscriptTimeMarker, TranscriptUnreadMarker, TurnTail } from "./TranscriptTimeRows.tsx";
@@ -433,6 +434,9 @@ export function TranscriptItemRow(props: {
             </Show>
           </div>
         )}
+      </Match>
+      <Match when={hostNoticeItem(item())}>
+        {(notice) => <HostNoticeRow item={notice()} sessionId={props.sessionId} />}
       </Match>
     </Switch>
   );
