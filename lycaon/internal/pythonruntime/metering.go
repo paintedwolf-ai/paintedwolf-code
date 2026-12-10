@@ -272,7 +272,7 @@ func readVectorCount(payload []byte) (uint32, int, error) {
 	if err != nil {
 		return 0, 0, err
 	}
-	if uint64(count) > uint64(len(payload)-pos) {
+	if int64(count) > int64(len(payload)-pos) {
 		return 0, 0, fmt.Errorf("%w: %d entries in %d bytes", errTruncatedSection, count, len(payload)-pos)
 	}
 	return count, pos, nil
