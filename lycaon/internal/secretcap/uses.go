@@ -11,7 +11,6 @@ import (
 )
 
 const (
-
 	maxUseHistory = 200
 )
 

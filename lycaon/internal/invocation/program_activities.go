@@ -74,6 +74,7 @@ func readProgramActivities(ctx context.Context, tx *sql.Tx, program api.CommandP
 }
 
 // admittedProgramExecution excludes execution rows that only record preparation or refusal.
+//
 //go:embed admitted_program_execution.sql
 var admittedProgramExecution string
 
