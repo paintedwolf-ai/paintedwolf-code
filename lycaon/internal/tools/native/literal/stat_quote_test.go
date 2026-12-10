@@ -18,6 +18,8 @@ func TestStatQuotedNames(t *testing.T) {
 	for name, want := range map[string]string{
 		"input": "input", "two words": "'two words'", "can't": `"can't"`, "cost'$5": `'cost'\''$5'`,
 		"line\nbreak": `'line'$'\n''break'`, "{": "'{'", "日本語": "日本語",
+		"#can't": `"#can't"`, "~can't": `"~can't"`, "a#b'c": `'a#b'\''c'`,
+		"bad\xffbyte": `'bad'$'\377''byte'`, "tab\t\nend": `'tab'$'\t\n''end'`,
 		"link to target": `'link to target' -> "can't"`,
 	} {
 		t.Run(name, func(t *testing.T) {
