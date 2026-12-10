@@ -6,32 +6,54 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
-// writeScopeReject maps profile write-scope failures to WRITE_SCOPE_DENIED.
-// Coordinator profile errors stay raw for ScopeObservation (COORDINATOR_INVESTIGATE_DENIED_PATH).
-func writeScopeReject(ctx context.Context, boundary *sandbox.Boundary, path, profileID, tool string, err error) error {
-	return mapWriteScopeDenied(ctx, boundary, path, profileID, tool, err, false)
+// writeScopeReject maps profile write-scope failures to WRITE_SCOPE_DENIED, or
+// COORDINATOR_ORCHESTRATE_WRITE_DENIED on orchestrate-family coordinator surfaces.
+// Coordinator profile errors on non-orchestrate surfaces stay raw for ScopeObservation.
+func writeScopeReject(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, path, profileID, tool string, err error) error {
+	return mapWriteScopeDenied(ctx, boundary, tctx.Turn, path, profileID, tool, err, false)
 }
 
 // ProgramWriteScopeReject preserves a typed denial when a command child settles
 // inside the program instead of returning its scope error to the tool executor.
-func ProgramWriteScopeReject(ctx context.Context, boundary *sandbox.Boundary, profileID, tool string, err error) error {
-	return mapWriteScopeDenied(ctx, boundary, "", profileID, tool, err, true)
+func ProgramWriteScopeReject(ctx context.Context, boundary *sandbox.Boundary, tctx tools.ToolContext, profileID, tool string, err error) error {
+	return mapWriteScopeDenied(ctx, boundary, tctx.Turn, "", profileID, tool, err, true)
 }
 
-func mapWriteScopeDenied(ctx context.Context, boundary *sandbox.Boundary, path, profileID, tool string, err error, mapCoordinator bool) error {
+func coordinatorOrchestrateWriteDenied(turn tools.InvocationTurn, path, profileID, tool string) *toolrejection.ToolReject {
+	data := map[string]any{
+		"tool":                tool,
+		"profile":             profileID,
+		"turn_surface":        strings.TrimSpace(turn.TurnSurfaceID),
+		"workers_in_flight":   turn.WorkersInFlight,
+		"results_pending":     turn.ResultsPending,
+		"direct_work_returns": turn.DirectWorkReturns,
+	}
+	if path != "" {
+		data["path"] = path
+	}
+	return &toolrejection.ToolReject{
+		Code: "COORDINATOR_ORCHESTRATE_WRITE_DENIED",
+		Data: data,
+	}
+}
+
+func mapWriteScopeDenied(ctx context.Context, boundary *sandbox.Boundary, turn tools.InvocationTurn, path, profileID, tool string, err error, mapCoordinator bool) error {
 	if err == nil {
 		return nil
 	}
 	if !mapCoordinator && errors.Is(err, sandbox.ErrPathEscape) {
 		return &toolrejection.ToolReject{Code: "SURVEY_PATH_ESCAPE", Data: map[string]any{"path": path, "reason": err.Error()}}
 	}
-	if !mapCoordinator && profileID == coordinatorProfileID {
+	isOrchestrateCoord := profileID == coordinatorProfileID && surface.ExecutionModeFamily(turn.TurnSurfaceID) == surface.ExecutionModeFamilyOrchestrate
+	if !mapCoordinator && profileID == coordinatorProfileID && !isOrchestrateCoord {
 		return err
 	}
 	var scopeErr *sandbox.ScopeError
@@ -40,6 +62,9 @@ func mapWriteScopeDenied(ctx context.Context, boundary *sandbox.Boundary, path, 
 	}
 	if path == "" {
 		path = scopeErr.Path
+	}
+	if isOrchestrateCoord {
+		return coordinatorOrchestrateWriteDenied(turn, path, profileID, tool)
 	}
 	var globs []string
 	if boundary != nil {

@@ -24,7 +24,7 @@ paths:
         never rebuild an evicted tree. Pass expected_incarnation to detect a
         replaced workspace (409 worker_workspace_replaced). Combining
         workspace_key with file_id, worktree_id, or include_deleted, or passing
-        the retired worker_id parameter, is rejected with 400 invalid_request.
+        the removed worker_id parameter, is rejected with 400 invalid_request.
 
         Pass root_id to pin the read to one attached root. Omitted, every root
         is searched primary-first — ambiguous when two roots hold the same
@@ -53,24 +53,8 @@ paths:
         schema:
           type: string
           format: uuid
-      - name: workspace_key
-        in: query
-        required: false
-        description: |
-          Worker workspace key (UUIDv5) for a worker's own copy of the project in the
-          request's session family. Strict resolution with no project fallback.
-        schema:
-          type: string
-          format: uuid
-      - name: expected_incarnation
-        in: query
-        required: false
-        description: |
-          Expected opaque incarnation token for workspace_key. Returns 409
-          worker_workspace_replaced if the workspace was replaced.
-        schema:
-          type: string
-          minLength: 1
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerWorkspaceKeyQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerExpectedIncarnationQuery
       - name: include_deleted
         in: query
         description: Open retained deletion history when the exact root-addressed path is absent. Existing files always take precedence. Requires root_id or file_id; does not search history for other paths.
@@ -461,20 +445,8 @@ paths:
         schema:
           type: string
           format: uuid
-      - name: workspace_key
-        in: query
-        required: false
-        description: Worker workspace key (UUIDv5) for a worker's own copy of the project in the session family
-        schema:
-          type: string
-          format: uuid
-      - name: expected_incarnation
-        in: query
-        required: false
-        description: Expected opaque incarnation token for workspace_key
-        schema:
-          type: string
-          minLength: 1
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerWorkspaceKeyQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerExpectedIncarnationQuery
       responses:
         '200':
           description: Image bytes

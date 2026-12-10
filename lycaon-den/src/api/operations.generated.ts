@@ -229,11 +229,13 @@ export const API_OPERATIONS = {
   getFileBriefing: { method: "GET", path: "/v1/projects/{id}/source/file-briefings", query: [
     {"name":"document_id","type":"string"},
     {"name":"document_revision","type":"integer","minimum":1},
+    {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"path","type":"string","required":true},
     {"name":"presentation","type":"string","required":true,"enum":["current","document","version"]},
     {"name":"root_id","type":"string","required":true},
+    {"name":"session_id","type":"string"},
     {"name":"version_id","type":"string"},
-    {"name":"worker_id","type":"string"},
+    {"name":"workspace_key","type":"string"},
   ] },
   getFileSummariesSettings: { method: "GET", path: "/v1/settings/file-summaries" },
   getGitDiff: { method: "GET", path: "/v1/projects/{id}/git/repos/{repo_id}/diff", query: [
@@ -590,6 +592,7 @@ export const API_OPERATIONS = {
     {"name":"cursor","type":"string"},
     {"name":"limit","type":"integer","minimum":1,"maximum":500},
     {"name":"project_id","type":"string","required":true},
+    {"name":"scope","type":"string","enum":["direct","family"]},
     {"name":"session_id","type":"string","required":true},
     {"name":"status","type":"string","enum":["pending","running","waiting","complete","failed","canceled","held"]},
   ] },
@@ -686,7 +689,9 @@ export const API_OPERATIONS = {
   replaceSourceViewportInterest: { method: "PUT", path: "/v1/projects/{id}/source/views/{view_id}/interests/{interest_id}" },
   replaceWebResearchCredential: { method: "PUT", path: "/v1/web-research/providers/{provider_id}/credential" },
   requestBriefing: { method: "POST", path: "/v1/projects/{id}/briefings" },
-  requestFileBriefing: { method: "POST", path: "/v1/projects/{id}/source/file-briefings" },
+  requestFileBriefing: { method: "POST", path: "/v1/projects/{id}/source/file-briefings", query: [
+    {"name":"session_id","type":"string"},
+  ] },
   reserveHomeStart: { method: "PUT", path: "/v1/home-starts/{launch_id}" },
   resetStore: { method: "POST", path: "/v1/store/reset" },
   resolveCheckpoint: { method: "POST", path: "/v1/sessions/{id}/checkpoints/{checkpoint_id}" },

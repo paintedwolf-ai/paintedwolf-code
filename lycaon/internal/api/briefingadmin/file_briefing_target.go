@@ -5,9 +5,10 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/api/workersource"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/filebriefing"
+	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -29,14 +30,24 @@ func invalidFileBriefingRequest(message string) error {
 	return fileBriefingValidationError{message: message}
 }
 
-func (s *Handler) resolveFileBriefing(ctx context.Context, p *project.Project, req wire.FileBriefingRequest) (resolvedFileBriefing, error) {
+// briefingScope is the request context a briefing reads its source in.
+type briefingScope struct {
+	// project is scoped to the request session; base is the URL project a
+	// worker workspace resolves against, as worker source reads do.
+	project, base *project.Project
+	caller        people.Person
+	sessionID     string
+	worker        workersource.Selector
+}
+
+func (s *Handler) resolveFileBriefing(ctx context.Context, scope briefingScope, req wire.FileBriefingRequest) (resolvedFileBriefing, error) {
 	req.RootID, req.Path = strings.TrimSpace(req.RootID), strings.TrimSpace(req.Path)
 	req.Presentation = strings.TrimSpace(req.Presentation)
-	req.WorkerID, req.DocumentID = strings.TrimSpace(req.WorkerID), strings.TrimSpace(req.DocumentID)
-	req.VersionID = strings.TrimSpace(req.VersionID)
+	req.DocumentID, req.VersionID = strings.TrimSpace(req.DocumentID), strings.TrimSpace(req.VersionID)
 	if req.RootID == "" || req.Path == "" {
 		return resolvedFileBriefing{}, invalidFileBriefingRequest("root_id and path are required")
 	}
+	p := scope.project
 	// A briefing sends file text to a model, so it reads admitted roots only.
 	if projectRootPath(p, req.RootID) == "" {
 		return resolvedFileBriefing{}, projectsource.ErrSourcePathDenied
@@ -46,16 +57,16 @@ func (s *Handler) resolveFileBriefing(ctx context.Context, p *project.Project, r
 	switch req.Presentation {
 	case "current":
 		if req.DocumentID != "" || req.DocumentRevision != 0 || req.VersionID != "" {
-			return resolvedFileBriefing{}, invalidFileBriefingRequest("current presentation accepts only worker_id")
+			return resolvedFileBriefing{}, invalidFileBriefingRequest("current presentation accepts only workspace_key and expected_incarnation")
 		}
-		resolved, err = s.resolveCurrentBriefing(ctx, p, req)
+		resolved, err = s.resolveCurrentBriefing(ctx, scope, req)
 	case "document":
-		if req.WorkerID != "" || req.VersionID != "" {
+		if scope.worker.Selected() || req.VersionID != "" {
 			return resolvedFileBriefing{}, invalidFileBriefingRequest("document presentation accepts only document_id and document_revision")
 		}
 		resolved, err = s.resolveDocumentBriefing(ctx, p, req)
 	case "version":
-		if req.WorkerID != "" || req.DocumentID != "" || req.DocumentRevision != 0 {
+		if scope.worker.Selected() || req.DocumentID != "" || req.DocumentRevision != 0 {
 			return resolvedFileBriefing{}, invalidFileBriefingRequest("version presentation accepts only version_id")
 		}
 		resolved, err = s.resolveVersionBriefing(ctx, p, req)
@@ -94,13 +105,26 @@ func (s *Handler) resolveVersionBriefing(ctx context.Context, p *project.Project
 	}}, nil
 }
 
-func (s *Handler) resolveCurrentBriefing(ctx context.Context, p *project.Project, req wire.FileBriefingRequest) (resolvedFileBriefing, error) {
-	branchRoot, releaseBranch := s.workerBranchRoot(ctx, p.ID, req.WorkerID)
-	defer releaseBranch()
-	p, err := requestscope.SourceProjectInBranch(p, branchRoot)
+func (s *Handler) resolveCurrentBriefing(ctx context.Context, scope briefingScope, req wire.FileBriefingRequest) (resolvedFileBriefing, error) {
+	if !scope.worker.Selected() {
+		return currentBriefing(scope.project, req)
+	}
+	workspace, err := workersource.Open(ctx, s.WorkerWorkspaces, scope.caller, scope.base, scope.sessionID, scope.worker, req.RootID)
 	if err != nil {
 		return resolvedFileBriefing{}, err
 	}
+	defer workspace.Release()
+	resolved, err := currentBriefing(workspace.Project, req)
+	if err != nil {
+		return resolvedFileBriefing{}, err
+	}
+	if err := workspace.Revalidate(); err != nil {
+		return resolvedFileBriefing{}, err
+	}
+	return resolved, nil
+}
+
+func currentBriefing(p *project.Project, req wire.FileBriefingRequest) (resolvedFileBriefing, error) {
 	read, err := projectsource.ReadProjectSource(p, projectsource.SourceReadRequest{
 		Path: req.Path, RootID: req.RootID,
 	})

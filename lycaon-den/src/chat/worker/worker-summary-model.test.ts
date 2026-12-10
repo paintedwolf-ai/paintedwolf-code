@@ -6,7 +6,6 @@ import {
 import {
   buildWorkerEvidenceFallbackView,
   resolveCitationGrounding,
-  workerSummaryMetaForJob,
 } from "./worker-evidence-model.ts";
 
 const worker: WorkerTask = {
@@ -52,12 +51,6 @@ describe("worker-summary-model", () => {
     expect(workerSummaryTaskStatus(summaryMeta({ status: "failed" }))).toBe("error");
     expect(workerSummaryTaskStatus(summaryMeta({ status: "partial" }))).toBe("partial");
     expect(workerSummaryTaskStatus(summaryMeta({ status: "open" }))).toBe("open");
-  });
-
-  it("finds worker summary meta by job id", () => {
-    expect(
-      workerSummaryMetaForJob([summaryMessage], "job-1")?.status,
-    ).toBe("complete");
   });
 });
 

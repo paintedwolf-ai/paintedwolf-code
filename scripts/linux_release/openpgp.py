@@ -141,6 +141,11 @@ def verify_rpm(package: Path, public: Path, fingerprint: str) -> None:
         if len(fields) != len(tags):
             raise ValueError("RPM signature query returned an unexpected shape")
         signatures = [field for field in fields if field.strip() != "(none)"]
+        if "OPENPGP" in run(["rpm", "--querytags"], home).decode().splitlines():
+            openpgp_output = run(["rpm", *options, "-qp", "--nomanifest", "--qf", "[%{OPENPGP}\n]",
+                                  str(package.resolve())], home)
+            signatures.extend(line.strip() for line in openpgp_output.decode().splitlines()
+                              if line.strip() and line.strip() != "(none)")
         if not signatures:
             raise ValueError("RPM has no OpenPGP signature")
         for signature in signatures:
