@@ -54,6 +54,10 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	if path == "" {
 		return promoteMutation{}, false, nil
 	}
+	action := api.WorkerPromoteResolutionAction(strings.TrimSpace(string(res.Action)))
+	if action == api.WorkerPromoteResolutionActionDrop || action == api.WorkerPromoteResolutionActionKeepOurs {
+		return promoteMutation{}, false, nil
+	}
 	identity, err := promote.locateIdentity(task, path)
 	if err != nil {
 		return promoteMutation{}, false, err
@@ -65,10 +69,7 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	plan := promoteMutation{
 		path: path, rootID: identity.RootID, original: original, originalExists: originalExists, originalMode: originalMode, targetExists: true,
 	}
-	action := api.WorkerPromoteResolutionAction(strings.TrimSpace(string(res.Action)))
 	switch action {
-	case api.WorkerPromoteResolutionActionDrop, api.WorkerPromoteResolutionActionKeepOurs:
-		return promoteMutation{}, false, nil
 	case api.WorkerPromoteResolutionActionKeepTheirs:
 		plan.target, err = readPromoteFile(identity.Branch)
 	case "", api.WorkerPromoteResolutionActionKeepBoth:

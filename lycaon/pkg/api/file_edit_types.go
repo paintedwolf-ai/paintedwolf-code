@@ -15,8 +15,9 @@ const (
 const (
 	// MaxFileEdits bounds the files one result shows a diff for.
 	MaxFileEdits = 64
-	// MaxFileEditBytes bounds the before and after text one result retains.
-	MaxFileEditBytes = 4 << 20
+	// MaxFileEditBytes bounds the before and after text one result retains;
+	// retained text is screened before it is stored.
+	MaxFileEditBytes = 512 << 10
 )
 
 // RecordFileEdit adds one landed text change to a result's edits and reports
@@ -42,16 +43,15 @@ func RecordFileEdit(edits []FileEditSnapshot, edit FileEditSnapshot) ([]FileEdit
 		if fileEditUnchanged(*held) {
 			return slices.Delete(edits, i, i+1), true
 		}
+		if fileEditTotalBytes(edits) > MaxFileEditBytes {
+			return slices.Delete(edits, i, i+1), false
+		}
 		return edits, true
 	}
 	if fileEditUnchanged(edit) {
 		return edits, true
 	}
-	size := fileEditBytes(edit)
-	for _, held := range edits {
-		size += fileEditBytes(held)
-	}
-	if len(edits) >= MaxFileEdits || size > MaxFileEditBytes {
+	if len(edits) >= MaxFileEdits || fileEditTotalBytes(edits)+fileEditBytes(edit) > MaxFileEditBytes {
 		return edits, false
 	}
 	return append(edits, edit), true
@@ -78,4 +78,12 @@ func fileEditBytes(edit FileEditSnapshot) int {
 		size += len(*edit.Before)
 	}
 	return size
+}
+
+func fileEditTotalBytes(edits []FileEditSnapshot) int {
+	total := 0
+	for _, held := range edits {
+		total += fileEditBytes(held)
+	}
+	return total
 }

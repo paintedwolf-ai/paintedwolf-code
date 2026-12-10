@@ -118,7 +118,7 @@ func (s *Store) ReconcileStoppedSessions(ctx context.Context, sessionIDs ...stri
 			return StopSummary{}, err
 		}
 		for _, reg := range regs {
-			if _, _, err := cancelRegistrationTx(ctx, tx, reg, OutcomeCanceled, now); err != nil {
+			if _, _, err := cancelRegistrationTx(ctx, s, tx, reg, OutcomeCanceled, now); err != nil {
 				return StopSummary{}, err
 			}
 			publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
