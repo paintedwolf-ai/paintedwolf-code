@@ -1,6 +1,8 @@
 package maintainability
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -78,16 +80,38 @@ func excludedPath(relative string) bool {
 	return slices.Contains(parts, "vendor") || slices.Contains(parts, "node_modules") || slices.Contains(parts, "testdata")
 }
 
+//go:embed test-code.json
+var testCodeRule []byte
+
+// testCode is the one declaration of test code, which scripts changed coverage reads too.
+var testCode = func() (rule struct {
+	Directories []string `json:"directories"`
+	Names       []string `json:"names"`
+}) {
+	if err := json.Unmarshal(testCodeRule, &rule); err != nil || len(rule.Directories) == 0 || len(rule.Names) == 0 {
+		panic(fmt.Sprintf("maintainability test-code rule is invalid: %v", err))
+	}
+	for _, pattern := range rule.Names {
+		if _, err := path.Match(pattern, ""); err != nil {
+			panic(fmt.Sprintf("maintainability test-code name glob %q: %v", pattern, err))
+		}
+	}
+	return rule
+}()
+
 func testPath(relative string) bool {
-	for _, part := range strings.Split(relative, "/") {
-		switch part {
-		case "test", "tests", "e2e", "testutil", "testcorpus", "testsupport", "testfixture", "verification_tests", "__tests__":
+	for _, part := range strings.Split(path.Dir(relative), "/") {
+		if slices.Contains(testCode.Directories, part) {
 			return true
 		}
 	}
 	name := path.Base(relative)
-	return name == "tests.rs" || strings.HasSuffix(name, "_test.go") || strings.Contains(name, ".test.") || strings.Contains(name, ".spec.") ||
-		strings.HasPrefix(name, "test_") || strings.HasSuffix(name, "_test.py") || strings.Contains(name, "_testutil.") || strings.Contains(name, "_testsupport.")
+	for _, pattern := range testCode.Names {
+		if matched, _ := path.Match(pattern, name); matched {
+			return true
+		}
+	}
+	return false
 }
 
 // generatedOutputs trusts generator declarations, never filenames or

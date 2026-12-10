@@ -285,6 +285,11 @@ arguments a recipe does not use and would run the whole target instead. Use
 `test:digest` for packages no declared target owns. A scoped Go digest should
 include the `./test/contract/...` packages the change can affect.
 
+The catalog's `passthrough_arguments` section lists exact argument sequences.
+For `den:test:rust` and `decide:test`, `--compile-only` builds the normal test
+targets with their pinned features and resources. Runtime verification requires
+executing the tests.
+
 Both Go lint modes accept repeatable `--scope <package-pattern>` arguments. Fast lint runs the golangci-lint vet analyzer before its other linters so both modes honor the same `nolint` directives.
 
 ### Receipts, retention, and background jobs

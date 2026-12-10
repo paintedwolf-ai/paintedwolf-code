@@ -37,10 +37,12 @@ func (s Suite) CategoryNames() []string {
 	return names
 }
 
-// ReportedFinding is a finding with the files its artifact is made from.
+// ReportedFinding is a finding with the files its artifact is made from and
+// whether its kind stops the change.
 type ReportedFinding struct {
 	Finding
 	Sources []string `json:"sources"`
+	Fails   bool     `json:"fails"`
 }
 
 // Report is the machine-readable result of one suite.
@@ -76,7 +78,7 @@ func NewReport(s Suite, p Policy, findings []Finding, untouched map[string]int, 
 		if files == nil {
 			files = []string{}
 		}
-		report.Findings = append(report.Findings, ReportedFinding{f, files})
+		report.Findings = append(report.Findings, ReportedFinding{f, files, f.Kind.Fails()})
 	}
 	if report.Untouched == nil {
 		report.Untouched = map[string]int{}

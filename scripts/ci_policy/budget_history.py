@@ -6,24 +6,14 @@ import json
 import subprocess
 import zipfile
 
+from .budget_snapshot import MEMORY, policy_inputs, scope, SHA, key
 from .budget_evidence import MAX_ARCHIVE_BYTES
-from .budget_snapshot import SHA, key
 from .github import pages, repository
 import change_report
 
 ROOT = Path(__file__).resolve().parents[2]
-DIRECTORIES = frozenset({'source_directories', 'test_directories'})
-MEMORY_CATEGORIES = frozenset({'package_memory_ordinary', 'package_memory_race'})
-POLICY = 'lycaon/test/contract/maintainability-budgets.yaml'
 REVIEWS = 'lycaon/test/contract/maintainability-reviews/'
 EXCEPTIONS = 'lycaon/test/contract/maintainability-exceptions/'
-MEMORY_POLICY_PATHS = frozenset({
-    'scripts/ci_policy/resources.json',
-    'scripts/ci_policy/resources.py',
-    'scripts/go-test-exec.py',
-    'lycaon/go.mod',
-    'lycaon/go.sum',
-})
 MEMORY_REVIEWS = 'scripts/ci_policy/memory-reviews/'
 
 
@@ -84,10 +74,10 @@ def intake(run, rows, prior):
     added, removed = change_report.added_and_removed(root, base, head)
     directories = {str(Path(path).parent) for path in added + removed}
     for identity, row in rows.items():
-        category = row['category']
-        if category in {'source_directories', 'test_directories'}:
+        kind = scope(row['category'])
+        if kind == 'directory':
             touched = row['id'] in directories
-        elif category.startswith('go_'):
+        elif kind == 'type':
             touched = any(any(span['first'] <= line <= span['last'] for line in lines.get(span['file'], []))
                           for span in row['spans'])
         else:
@@ -127,18 +117,16 @@ def measured_scope(row):
     outside that scope cannot be tied to it and refuses reconciliation.
     """
     category, artifact = row['category'], row['id']
-    if category.startswith('go_'):
-        scope = ('directory', artifact.rpartition('/')[0])
-        inside = all(str(PurePosixPath(source).parent) == scope[1] for source in row.get('sources', []))
-    elif category in MEMORY_CATEGORIES:
-        scope = ('directory', artifact)
-        inside = row.get('sources', [artifact]) == [artifact]
+    kind = scope(category)
+    if kind == 'type':
+        measured = ('directory', artifact.rpartition('/')[0])
+        inside = all(str(PurePosixPath(source).parent) == measured[1] for source in row.get('sources', []))
     else:
-        scope = ('directory' if category in DIRECTORIES else 'file', artifact)
+        measured = ('file' if kind == 'file' else 'directory', artifact)
         inside = row.get('sources', [artifact]) == [artifact]
-    if not scope[1] or not inside:
+    if not measured[1] or not inside:
         raise ValueError(f'{category} {artifact} cannot be tied to its measured paths')
-    return scope
+    return measured
 
 
 class MainChanges:
@@ -155,15 +143,15 @@ class MainChanges:
     def changed(self, row):
         """Whether the artifact's measured paths, thresholds, exception, or review changed."""
         kind, path = measured_scope(row)
-        if row['category'] in MEMORY_CATEGORIES:
+        if row['category'] in MEMORY:
             boundaries = row.get('review', {}).get('boundaries', {})
-            if (self.paths.intersection(MEMORY_POLICY_PATHS)
+            if (self.paths.intersection(policy_inputs(row['category']))
                     or any(p.startswith(MEMORY_REVIEWS) for p in self.paths)
                     or any(b in self.paths for b in boundaries)):
                 return True
             prefix = path + '/'
             return any(p == path or p.startswith(prefix) for p in self.paths)
-        if POLICY in self.paths or key(row['category'], row['id']) in self.records:
+        if self.paths.intersection(policy_inputs(row['category'])) or key(row['category'], row['id']) in self.records:
             return True
         if kind == 'file':
             return path in self.paths

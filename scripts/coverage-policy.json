@@ -5,6 +5,39 @@
     "changed": {
       "percent": 70,
       "grace": 5
+    },
+    "portable_python_witnesses": {
+      "artifact-cli": {
+        "binaries": [
+          "cmd/portable-python-artifact"
+        ],
+        "tests": "^TestPortablePythonArtifactInstalledBundle$"
+      },
+      "runtime": {
+        "binaries": [
+          "internal/pythonruntime",
+          "internal/portablepython"
+        ],
+        "tests": "^(TestCPythonWASI|TestEndToEndCPythonWASI|TestNativeEngine(LiveExecution|ImportAuditLive|ServiceLifetime)|TestStreamCRemediation)",
+        "image": true
+      },
+      "installed": {
+        "binaries": [
+          "internal/app/execution",
+          "test/contract/portablepython"
+        ],
+        "tests": "^(TestInstalled(SessionAcceptanceSuite|PortablePythonReadOnlyParity)|TestPortablePython(FinalQualification|CombinedCommandAndOAR)|TestAppExecutionBuildAutoDiscoversPortablePythonImage|TestNativeQual_|TestPY(09|10|11|12|13|14)|TestDirectPythonHostStopRendersAlongsideSettledEvidence$|TestManagedPythonHeldDeclineAndStalePublication$)",
+        "git": true
+      },
+      "pytest-http": {
+        "binaries": [
+          "test/wiring/commands"
+        ],
+        "tests": "^TestPythonManagedPytestRefusalProjection$",
+        "when_targets": [
+          "internal/toolhost"
+        ]
+      }
     }
   },
   "den": {
@@ -28,7 +61,11 @@
       "test:runner": {
         "start": "scripts",
         "pattern": "test_*execution.py",
-        "requirements": "scripts/ci_policy/runner-requirements.txt"
+        "requirements": "scripts/ci_policy/runner-requirements.txt",
+        "entry": "scripts/ci_policy/runner_tests.py",
+        "areas": [
+          "scripts"
+        ]
       },
       "generation staging": {
         "start": "scripts/generation",

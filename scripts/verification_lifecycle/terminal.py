@@ -18,12 +18,14 @@ if os.name != "nt":
 DRAIN_SECONDS = 0.1
 SIGNAL_SECONDS = 2
 BLOCKED_COLLECTION_INTERVAL = 40
+# Settlement states in which a terminal result is still owed: being collected, or blocked on its producer.
+UNSETTLED = frozenset({"settling", "blocked"})
 
 
 def retained(entry):
     """A live settling owner guards admission while a capability is probed/reacquired."""
     state = entry.get("terminal_settlement", {}).get("state")
-    if state not in {"settling", "blocked"}:
+    if state not in UNSETTLED:
         return False
     try:
         return ownership(entry.get("pid"), entry.get("owner_identity"), process_snapshot()) not in {"exited", "replaced"}

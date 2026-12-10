@@ -6,12 +6,13 @@ from pathlib import Path
 import tempfile
 from unittest.mock import patch
 
+from ci_policy.hosted_plan import PROFILES
 import verification_plan
 
 LIVE = json.loads(verification_plan.CATALOG.read_text())
 
 
-def lane(*targets, profiles=("fast", "check", "integration", "nightly"), **fields):
+def lane(*targets, profiles=tuple(sorted(PROFILES)), **fields):
     selected = {"changes": ["always"]} if set(profiles) & {"fast", "integration"} else {}
     return {"targets": list(targets), "minutes": 10, "profiles": list(profiles), "suite": "all",
             "setup": "verification", **selected, **fields}
@@ -29,6 +30,8 @@ def plan(ci=None, provisions=None, check=("test:short",), fast=("test:short",), 
     data = copy.deepcopy(LIVE)
     data["ci"] = lanes() if ci is None else ci
     data["provisions"] = provisions or {}
+    # The live areas select live lanes; a fixture lane names the computed areas.
+    data["impact"]["areas"] = {}
     data["groups"]["check"], data["groups"]["check-fast"] = list(check), list(fast)
     data["go"]["test:stress"]["packages"] = list(stress)
     if mutate:

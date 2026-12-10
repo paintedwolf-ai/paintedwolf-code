@@ -8,7 +8,7 @@ import subprocess
 import time
 
 from verification_batch import status_details
-from verification_health import ownership, process_snapshot
+from verification_health import ADVERSE_STATES, ownership, process_snapshot
 import verification_lifecycle.custody as custody
 from verification_state import read_state, write_json
 
@@ -16,7 +16,6 @@ if os.name != "nt":
     from verification_lifecycle import run_lease
 
 USAGE = 'usage: ./task test:cancel -- <ticket> --reason "<why>" [--force]'
-ADVERSE_HEALTH = {"supervision_lost", "supervisor_stopped", "suspected_stall"}
 MAX_RECORDS = 64
 RELEASE_SECONDS = 15
 RECLAIM_SECONDS = 5
@@ -91,7 +90,7 @@ def refusal(status, entry, force):
     if shared_with_others(status, entry):
         return None
     health = (entry.get("health") or {}).get("state")
-    if health in ADVERSE_HEALTH:
+    if health in ADVERSE_STATES:
         return None
     observed = f"health is {health}" if health else "it has no adverse health observation"
     return (f"{entry['name']} ({entry['ticket']}) is verifying work no other request shares and {observed}. "
