@@ -112,6 +112,7 @@ describe("line layout controls", () => {
 
   it("keeps current-file tabs unmarked, preserves special tab icons, and never overrides editor identity to Preview", () => {
     const currentBuf = makeBuffer({ name: "extremely-long-configuration-filename.json", dirty: true });
+    const diffBuf = makeBuffer({ key: "diff:1" as FileBufferKey, kind: "diff", name: " Diff " });
     resetEditorPrefsForTests({ pretty: true });
 
     // Editable current-file identity stays "editing" (never "preview").
@@ -167,7 +168,7 @@ describe("line layout controls", () => {
           onClose={noop}
         />
         <FilesTab
-          buffer={makeBuffer({ key: "diff:1" as FileBufferKey, kind: "diff", name: " Diff " })}
+          buffer={diffBuf}
           name={{ name: "Diff", qualifier: "", label: "Diff", path: "Diff" }}
           stateLabels={[]}
           nameChange={() => null}
