@@ -344,7 +344,7 @@ func renderSQLCheck(e EnumDef, source []byte) ([]byte, error) {
 	for _, value := range e.Values {
 		values = append(values, fmt.Sprintf("'%s'", strings.ReplaceAll(value.ID, "'", "''")))
 	}
-	replacement := []byte("        status IN (" + strings.Join(values, ", ") + ")\n        ")
+	replacement := []byte("        " + e.SQLCheck.Column + " IN (" + strings.Join(values, ", ") + ")\n        ")
 	out := append([]byte(nil), source[:lineEnd]...)
 	out = append(out, replacement...)
 	out = append(out, source[end:]...)

@@ -1071,17 +1071,15 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (i
 }
 
 const insertSessionEntry = `-- name: InsertSessionEntry :exec
-INSERT INTO session_entries (id, session_id, ord, resource_kind, resource_id, created_at)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO session_entries (id, session_id, ord, created_at)
+VALUES (?, ?, ?, ?)
 `
 
 type InsertSessionEntryParams struct {
-	ID           string `json:"id"`
-	SessionID    string `json:"session_id"`
-	Ord          int64  `json:"ord"`
-	ResourceKind string `json:"resource_kind"`
-	ResourceID   string `json:"resource_id"`
-	CreatedAt    string `json:"created_at"`
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+	Ord       int64  `json:"ord"`
+	CreatedAt string `json:"created_at"`
 }
 
 func (q *Queries) InsertSessionEntry(ctx context.Context, arg InsertSessionEntryParams) error {
@@ -1089,8 +1087,6 @@ func (q *Queries) InsertSessionEntry(ctx context.Context, arg InsertSessionEntry
 		arg.ID,
 		arg.SessionID,
 		arg.Ord,
-		arg.ResourceKind,
-		arg.ResourceID,
 		arg.CreatedAt,
 	)
 	return err

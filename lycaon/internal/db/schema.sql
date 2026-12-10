@@ -1354,6 +1354,8 @@ CREATE TABLE IF NOT EXISTS model_outputs (
 
 CREATE INDEX IF NOT EXISTS idx_model_outputs_session_settled
     ON model_outputs(session_id, settled_at, id);
+CREATE INDEX IF NOT EXISTS idx_model_outputs_session_message
+    ON model_outputs(session_id, message_id);
 CREATE INDEX IF NOT EXISTS idx_model_outputs_content_blob
     ON model_outputs(project_id, content_blob_sha256) WHERE content_blob_sha256 != '';
 
@@ -1419,23 +1421,15 @@ BEGIN
     DELETE FROM prompt_attachment_admissions WHERE submission_id = NEW.id;
 END;
 
--- Immutable session ordering. Entries identify a typed durable resource or a
--- stable transcript slot without copying its payload.
+-- Immutable session ordering. Each entry is one transcript slot; the message
+-- row that fills it carries the payload and its typed links.
 CREATE TABLE IF NOT EXISTS session_entries (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     ord INTEGER NOT NULL CHECK (ord > 0),
-    resource_kind TEXT NOT NULL CHECK (
-        resource_kind IN ('utterance', 'model_output', 'tool_receipt', 'worker_job', 'workflow_event', 'host_event')
-    ),
-    resource_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    UNIQUE (session_id, ord),
-    UNIQUE (session_id, resource_kind, resource_id)
+    UNIQUE (session_id, ord)
 ) STRICT;
-
-CREATE INDEX IF NOT EXISTS idx_session_entries_resource
-    ON session_entries(resource_kind, resource_id);
 
 -- Durable transcript payload and API read model. Human/host utterance payloads
 -- are facts here; model-output and worker-result fields are repairable
@@ -1444,9 +1438,17 @@ CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY,
     entry_id TEXT NOT NULL UNIQUE REFERENCES session_entries(id) ON DELETE CASCADE,
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'tool', 'system')),
+    role TEXT NOT NULL CHECK (
+        -- codegen:MessageRole:start
+        role IN ('user', 'assistant', 'tool', 'system')
+        -- codegen:MessageRole:end
+    ),
     content TEXT NOT NULL,
-    origin TEXT NOT NULL CHECK (origin IN ('host', 'user', 'model', 'tool', 'peer_agent', 'project', 'attachment', 'retrieval', 'unknown')),
+    origin TEXT NOT NULL CHECK (
+        -- codegen:MessageOrigin:start
+        origin IN ('host', 'user', 'model', 'tool', 'peer_agent', 'project', 'attachment', 'retrieval', 'unknown')
+        -- codegen:MessageOrigin:end
+    ),
     authority TEXT NOT NULL CHECK (authority IN ('system', 'developer', 'user', 'none', 'unknown')),
     trust_tier TEXT NOT NULL CHECK (trust_tier IN ('trusted', 'untrusted', 'unknown')),
     -- The person who wrote a prompt message. Other user-role rows, such as a

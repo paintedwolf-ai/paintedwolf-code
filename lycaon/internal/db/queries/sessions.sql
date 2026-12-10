@@ -327,8 +327,8 @@ INSERT INTO messages (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: InsertSessionEntry :exec
-INSERT INTO session_entries (id, session_id, ord, resource_kind, resource_id, created_at)
-VALUES (?, ?, ?, ?, ?, ?);
+INSERT INTO session_entries (id, session_id, ord, created_at)
+VALUES (?, ?, ?, ?);
 
 -- ord, ts, and author_person_id are creation-time fields and stay out of
 -- updates; a settled draft displays when it began.
