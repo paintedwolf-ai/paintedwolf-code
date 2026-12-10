@@ -225,7 +225,7 @@ func TestWatchedFourDirectoryMembershipReads(t *testing.T) {
 	read("", 4)
 	for i, name := range []string{"added.go", "second.go"} {
 		writeIndexFile(t, root.Path, "src/"+name, "changed")
-		catalog.InvalidateRoot(root.Path, filepath.Join(root.Path, "src", name))
+		catalog.InvalidateRoot(root.Path, "src/"+name)
 		read(name, int64(5+i))
 	}
 	read("second.go", 6)
