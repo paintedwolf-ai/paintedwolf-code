@@ -178,6 +178,27 @@ func exactNativeReadOperands(ctx context.Context, tc tools.ToolContext) []string
 	return paths
 }
 
+// withPreparedNativeControlPlaneReads lets the rest of a pre-run review judge
+// the exact native reads the card grants once as granted; the run reads them
+// only through the permits that answer installs.
+func withPreparedNativeControlPlaneReads(ctx context.Context, review *hitl.PreparedApproval) context.Context {
+	if review == nil || review.Request.ApprovalPlan == nil {
+		return ctx
+	}
+	var paths []string
+	for _, option := range review.Request.ApprovalPlan.Options {
+		for _, delta := range option.Authority {
+			if delta.Grant == nil || delta.Grant.Predicate.ControlPlane == nil {
+				continue
+			}
+			if access := delta.Grant.Predicate.ControlPlane; access.NativeRead && access.Binding.Access == confine.AccessRead {
+				paths = append(paths, access.Binding.Path)
+			}
+		}
+	}
+	return settings.WithExactControlPlaneReads(ctx, paths)
+}
+
 func withReviewedNativeControlPlaneReads(ctx context.Context, tc tools.ToolContext) context.Context {
 	identity := tc.NativeControlPlaneReadIdentity()
 	var paths []string

@@ -227,7 +227,7 @@ func freshProgramOwnerContext(name string, contract toolcontract.Contract, execu
 	if parent.HasExecutionApproval() && (contract.Supports(toolcontract.CapabilityHostExecution) ||
 		contract.Supports(toolcontract.CapabilityProcessControl) ||
 		contract.Supports(toolcontract.CapabilityCredentialStore)) {
-		tc.InheritExecutionApproval(parent)
+		tc.InheritExecutionApproval(parent, executionID)
 	}
 	if len(parent.Files.ControlPlanePermits) > 0 {
 		tc.Files.ControlPlanePermits = append([]*confine.ControlPlanePermit(nil), parent.Files.ControlPlanePermits...)

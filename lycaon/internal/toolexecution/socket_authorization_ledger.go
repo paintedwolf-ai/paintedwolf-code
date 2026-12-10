@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
 )
 
 func (e *Capabilities) recordCapabilityRequested(ctx context.Context, tc tools.ToolContext, tool string, grants []confine.SocketGrant) {
@@ -27,6 +28,20 @@ func (e *Capabilities) recordCapabilityRequested(ctx context.Context, tc tools.T
 		Tool:      tool,
 		Sockets:   sockets,
 	})
+}
+
+// recordComposedSocketDecisions records the person's decision on each socket a
+// call's one card reviewed, as the socket's own card records it.
+func (e *Capabilities) recordComposedSocketDecisions(ctx context.Context, tc tools.ToolContext, tool string, reviews []*hitl.PreparedApproval, allowed bool) {
+	for _, review := range reviews {
+		if review.Request.SocketCapability == nil {
+			continue
+		}
+		for _, target := range review.Request.SocketCapability.Targets {
+			grant := confine.SocketGrant{ApprovedPath: target.ApprovedPath, ResolvedPath: target.ResolvedPath, Binding: target.Binding}
+			e.recordCapabilityDecision(ctx, tc, tool, grant, allowed, authzledger.AuthorizationSourceHuman)
+		}
+	}
 }
 
 func (e *Capabilities) recordCapabilityDecision(ctx context.Context, tc tools.ToolContext, tool string, grant confine.SocketGrant, allowed bool, authSource string) {
