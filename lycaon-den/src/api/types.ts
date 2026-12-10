@@ -6431,6 +6431,8 @@ export interface components {
             dependencies?: components["schemas"]["WorkerDependency"][];
             /** Format: uuid */
             worker_id: string;
+            /** @description Human-facing display label for this worker. */
+            label: string;
             /** Format: uuid */
             worker_record_id?: string;
             worker_name?: string;
@@ -10967,6 +10969,8 @@ export interface components {
             after_workers?: string[];
             /** Format: uuid */
             id: string;
+            /** @description Human-facing display label for this worker. */
+            label: string;
             /**
              * Format: uuid
              * @description Durable worker record identity across rounds.

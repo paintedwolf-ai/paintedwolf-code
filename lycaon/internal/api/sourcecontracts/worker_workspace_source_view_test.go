@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -22,7 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
-	"github.com/lycaon/lycaon/internal/workerworkspace"
+
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -151,7 +152,7 @@ func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndChatSwitch(t *testing.T) 
 	})
 	testutil.FailErr(t, "enqueue job1", err)
 	workertest.BindBranch(t, database, job1, branch1)
-	key1 := workerworkspace.Key(p.ID, "", job1)
+	key1 := workeridentity.WorkspaceKey(p.ID, "", job1)
 
 	branch2 := workertest.NewBranch(t, database)
 	testutil.FailErr(t, "write branch2 file", os.WriteFile(filepath.Join(branch2, "worker2.ts"), []byte("w2\n"), 0o644))
@@ -166,7 +167,7 @@ func TestWorkerWorkspaceTreeSectionsDisclosureLocateAndChatSwitch(t *testing.T) 
 	})
 	testutil.FailErr(t, "enqueue job2", err)
 	workertest.BindBranch(t, database, job2, branch2)
-	key2 := workerworkspace.Key(p.ID, "", job2)
+	key2 := workeridentity.WorkspaceKey(p.ID, "", job2)
 
 	// 1. Without include_workers: no worker_workspaces, no workers section.
 	viewNoWorkers := createTreeViewForTest(t, srv, &p, workspaceID, wire.SourceTreeIntent{ChatID: chat1.ID})

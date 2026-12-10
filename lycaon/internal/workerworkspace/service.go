@@ -17,7 +17,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -27,13 +26,11 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
-
-// keyNamespace is the fixed UUIDv5 namespace for worker workspace keys.
-var keyNamespace = uuid.MustParse("4f8a2b1c-9e3d-4c7a-8b5f-1a6e9d2c7f3b")
 
 // State is the lifecycle state of a worker's own copy of the project.
 type State string
@@ -76,16 +73,7 @@ type Descriptor struct {
 // Label names the workspace for people: the worker's name, else its agent
 // type, else a short form of its key.
 func (d Descriptor) Label() string {
-	if name := strings.TrimSpace(d.WorkerName); name != "" {
-		return name
-	}
-	if agent := strings.TrimSpace(d.AgentType); agent != "" {
-		return agent
-	}
-	if len(d.WorkspaceKey) >= 8 {
-		return "worker-" + d.WorkspaceKey[:8]
-	}
-	return "worker"
+	return workeridentity.DisplayLabel(d.WorkerName, d.AgentType, d.WorkspaceKey)
 }
 
 // SessionReader loads session metadata for membership validation.
@@ -221,15 +209,6 @@ func (s *Service) Stats() Stats {
 		FamilyLookups:  s.familyLookups.Load(),
 		FamilyJobsRead: s.familyJobsRead.Load(),
 	}
-}
-
-// Key derives the stable UUIDv5 key for a worker workspace within a project.
-func Key(projectID, workerRecordID, jobID string) string {
-	id := strings.TrimSpace(workerRecordID)
-	if id == "" {
-		id = strings.TrimSpace(jobID)
-	}
-	return uuid.NewSHA1(keyNamespace, []byte(strings.TrimSpace(projectID)+":"+id)).String()
 }
 
 type laneBinding struct {
@@ -484,7 +463,7 @@ func (s *Service) buildLaneBinding(
 	roots := s.descriptorRoots(ctx, &taskCopy, branchRoot)
 
 	desc := Descriptor{
-		WorkspaceKey:   Key(projectID, workerRecordID, latest.ID),
+		WorkspaceKey:   workeridentity.WorkspaceKey(projectID, workerRecordID, latest.ID),
 		WorkerRecordID: workerRecordID,
 		BindingJobID:   taskCopy.ID,
 		WorkerName:     strings.TrimSpace(latest.WorkerName),

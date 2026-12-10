@@ -10354,8 +10354,10 @@ type WorkerDispatch struct {
 
 // WorkerEvent
 type WorkerEvent struct {
-	Dependencies      []WorkerDependency      `json:"dependencies,omitempty"`
-	WorkerID          string                  `json:"worker_id"`
+	Dependencies []WorkerDependency `json:"dependencies,omitempty"`
+	WorkerID     string             `json:"worker_id"`
+	// Human-facing display label for this worker.
+	Label             string                  `json:"label"`
 	WorkerRecordID    string                  `json:"worker_record_id,omitempty"`
 	WorkerName        string                  `json:"worker_name,omitempty"`
 	Round             int                     `json:"round,omitempty"`

@@ -150,10 +150,10 @@ describe("workers-model", () => {
 
   it("disambiguates duplicate drawer titles", () => {
     const peers = [
-      { ...worker("job-aaaa-bbbb-cccc", "running"), brief: "Build game" },
+      { ...worker("job-aaaa-bbbb-cccc", "running"), label: "first builder", brief: "Build game" },
       { ...worker("job-dddd-eeee-ffff", "complete"), brief: "Build game" },
     ];
-    expect(workerRowTitleDisambiguated(peers[0]!, peers)).toContain("job-aaaa");
+    expect(workerRowTitleDisambiguated(peers[0]!, peers)).toBe("Build game · first builder");
   });
 
   it("maps complete job with partial result to partial row status", () => {
@@ -452,6 +452,7 @@ describe("workers-model", () => {
       parent_session_id: "child-1",
       child_session_id: "grandchild-1",
       worker_name: "sub-audit",
+      label: "sub-audit",
       parent_worker_name: "audit",
     };
     const unrelated: WorkerTask = {
