@@ -2,8 +2,10 @@ package command
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -17,7 +19,12 @@ import (
 // Every agent command carries the toolchain catalog's environment, with each
 // cache pointed below a default write root.
 func TestAgentCommandLaunchCarriesTheToolchainEnvironment(t *testing.T) {
-	home := t.TempDir()
+	account, err := user.LookupId(strconv.Itoa(os.Getuid()))
+	testutil.FailErr(t, "look up account home", err)
+	// Shared temp closes cache writes, so the cache convention lives outside it.
+	home, err := os.MkdirTemp(account.HomeDir, ".paintedwolf-launch-test-") //nolint:usetesting // Must be outside machine temp.
+	testutil.FailErr(t, "create home outside temp", err)
+	t.Cleanup(func() { testutil.FailErr(t, "remove home fixture", os.RemoveAll(home)) })
 	t.Setenv("HOME", home)
 	cacheBase := filepath.Join(home, "cache")
 	t.Setenv("XDG_CACHE_HOME", cacheBase)

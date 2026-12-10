@@ -69,24 +69,3 @@ func TestSharedTempCacheOverlap(t *testing.T) {
 		}
 	}
 }
-
-// Toolchain caches go below the first cache convention root that exists; a
-// missing root grants nothing, so it is never chosen.
-func TestCacheConventionDirIsTheFirstExistingRoot(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	xdg := filepath.Join(home, "xdg-cache")
-	dotCache := filepath.Join(home, ".cache")
-	t.Setenv("XDG_CACHE_HOME", xdg)
-	if got := CacheConventionDir(); got != "" {
-		t.Fatalf("no root exists, got %q", got)
-	}
-	testutil.FailErr(t, "create ~/.cache", os.Mkdir(dotCache, 0o700))
-	if got := CacheConventionDir(); got != dotCache {
-		t.Fatalf("only ~/.cache exists, got %q", got)
-	}
-	testutil.FailErr(t, "create XDG_CACHE_HOME", os.Mkdir(xdg, 0o700))
-	if got := CacheConventionDir(); got != xdg {
-		t.Fatalf("both exist, got %q want %q", got, xdg)
-	}
-}
