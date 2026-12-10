@@ -482,7 +482,15 @@ while True: time.sleep(.1)
         wrapper.write_text('#!/usr/bin/env bash\nexec "$TEST_PYTHON" "$TEST_EXECUTION" task -- '
                            '"$TEST_TASK" "$TEST_ROOT" "$@"\n')
         wrapper.chmod(0o700)
-        self.env.update(TEST_PYTHON=sys.executable, TEST_EXECUTION=str(SCRIPT),
+        # The fixture sidecar is a shell script and has no native ABI requirement.
+        executor = self.root / "fixture-execution.py"
+        executor.write_text(
+            "import runpy, sys\n"
+            "from unittest.mock import patch\n"
+            f"sys.path.insert(0, {str(SCRIPT.parent)!r})\n"
+            "with patch('verification_plan.host_glibc', return_value=None):\n"
+            f"    runpy.run_path({str(SCRIPT)!r}, run_name='__main__')\n")
+        self.env.update(TEST_PYTHON=sys.executable, TEST_EXECUTION=str(executor),
                         TEST_TASK=str(task), TEST_ROOT=str(self.root),
                         LYCAON_E2E_STATE_DIR=str(self.root / "state"),
                         LYCAON_E2E_ADDR="127.0.0.1:1", LYCAON_E2E_VITE_PORT="2",
@@ -504,7 +512,10 @@ while True: time.sleep(.1)
     def test_harness_preparation_waits_then_releases_queue_before_interaction(self):
         self.queue.pause("fixture preparation pause")
         harness = self.harness_fixture()
-        self.await_state(lambda: len(self.queue.status()["runs"]) == 1)
+        self.await_state(lambda: len(self.queue.status()["runs"]) == 1 or harness.poll() is not None)
+        if harness.poll() is not None:
+            _, err = harness.communicate()
+            self.fail(f"harness exited before admission: {err}")
         self.assertFalse((self.root / "built").exists())
         self.assertFalse((self.root / "ready").exists())
         self.queue.resume()
