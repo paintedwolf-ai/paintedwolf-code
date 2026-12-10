@@ -1,5 +1,16 @@
 {
   "schema_version": 2,
+  "distribution_inputs": {
+    "version": "VERSION",
+    "flake_lock": "flake.lock",
+    "platforms": "packaging/release-platforms.json",
+    "update_keys": "packaging/update-keys.json",
+    "signing": "packaging/linux/signing/keys.json",
+    "cache": "packaging/linux/nix-cache-trust.json",
+    "linux_support": "packaging/linux/support-matrix.json",
+    "history": "packaging/distribution-legacy-releases.json",
+    "legacy_platforms": "packaging/distribution-legacy-platforms.json"
+  },
   "channels": {
     "stable": {
       "prerelease": false,

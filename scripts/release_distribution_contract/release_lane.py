@@ -39,8 +39,14 @@ class ReleaseDocument:
         self.artifacts, self.updater, self.root = artifacts, updater, root
         self.source, self.controller, self.admission = source, controller, admission
         self.plan = plan
-        self.catalog = root / "packaging/release-platforms.json"
-        version = (root / "VERSION").read_text().strip()
+        controller_catalog = Path(__file__).resolve().parents[2] / "packaging/release-platforms.json"
+        names = json.loads(controller_catalog.read_bytes())["distribution_inputs"]
+        require(isinstance(names, dict) and all(isinstance(name, str) and name and not Path(name).is_absolute()
+                and Path(name).as_posix() == name and ".." not in Path(name).parts for name in names.values())
+                and len(set(names.values())) == len(names), "invalid release distribution input manifest")
+        self.inputs = {role: root / name for role, name in names.items()}
+        self.catalog = self.inputs["platforms"]
+        version = self.inputs["version"].read_text().strip()
         from release_semver import parse
         self.version, self.channel = version, parse(version).channel
         self.tree = subprocess.check_output(["git", "-C", str(root), "rev-parse", source + "^{tree}"], text=True).strip()
@@ -51,15 +57,14 @@ class ReleaseDocument:
         self.admission(self.source)
         require(subprocess.check_output(["git", "-C", str(self.root), "rev-parse", "HEAD"], text=True).strip()
                 == self.source, "distribution requires the selected release checkout")
-        for name in ("VERSION", "flake.lock", "packaging/release-platforms.json", "packaging/update-keys.json",
-                     "packaging/linux/signing/keys.json", "packaging/linux/nix-cache-trust.json", "packaging/linux/support-matrix.json",
-                     "packaging/distribution-legacy-releases.json", "packaging/distribution-legacy-platforms.json"):
+        for path in self.inputs.values():
+            name = path.relative_to(self.root).as_posix()
             committed = subprocess.check_output(["git", "-C", str(self.root), "show", self.source + ":" + name])
-            require(snapshot(self.root / name)[0]["sha256"] == hashlib.sha256(committed).hexdigest(),
+            require(snapshot(path)[0]["sha256"] == hashlib.sha256(committed).hexdigest(),
                     "distribution source inputs differ from the selected committed tree")
         from . import public_history
         from release_semver import compare, parse
-        history = public_history.load(self.root / "packaging/distribution-legacy-releases.json")
+        history = public_history.load(self.inputs["history"])
         require(compare(parse(self.version), parse(history["document_release_floor"])) >= 0,
                 "distribution document predates its closed legacy publication boundary")
         types = {}
@@ -72,9 +77,9 @@ class ReleaseDocument:
                 require((self.artifacts / (name + ".sha256")).read_text().strip() == actual,
                         "distribution package differs from its collected final checksum")
                 types[name] = "application/octet-stream"
-        registry = load_registry(self.root / "packaging/update-keys.json")
+        registry = load_registry(self.inputs["update_keys"])
         trust(self.rehearsal, registry if self.rehearsal else None, self.origin)
-        policy_path = self.root / "packaging/linux/nix-cache-trust.json"
+        policy_path = self.inputs["cache"]
         if self.rehearsal:
             cache_policy = json.loads(snapshot(policy_path, retain=True, limit=65536)[1])
         else:
@@ -89,9 +94,9 @@ class ReleaseDocument:
         return {"mode": "rehearsal" if self.rehearsal else "production", "version": self.version, "origin": self.origin,
                 "source_commit": self.source, "source_tree": self.tree, "controller_commit": self.controller,
                 "signing_generation": registry["signing_generation"], "package_content_types": types,
-                "repositories": self.deliveries.repositories(catalog=self.root / "packaging/linux/signing/keys.json",
+                "repositories": self.deliveries.repositories(catalog=self.inputs["signing"],
                     platforms=self.catalog, rehearsal=self.rehearsal, prefix=self.repository_prefix),
-                "nix": self.deliveries.cache(self.root / "flake.lock", policy=cache_policy,
+                "nix": self.deliveries.cache(self.inputs["flake_lock"], policy=cache_policy,
                     rehearsal=self.rehearsal, prefix=self.cache_prefix)}
 
     def __call__(self, binding):
@@ -104,7 +109,7 @@ class ReleaseDocument:
 
     def prepare(self, output):
         return prepare(output.resolve(), self.facts(), self.catalog, self.updater, self.artifacts, authorize=self,
-                       registry=load_registry(self.root / "packaging/update-keys.json") if self.rehearsal else None,
+                       registry=load_registry(self.inputs["update_keys"]) if self.rehearsal else None,
                        signer=self.signer)
 
 

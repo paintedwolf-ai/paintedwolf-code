@@ -1,6 +1,7 @@
 {
   "format_version": 1,
   "helpers": ["pw", "pw-logs", "pw-document-core", "pw-desktop-settings", "bialy", "nativegen", "pw-vault-identity", "pw-launch-entry", "pw-generations", "pw-mount-intake-transition"],
+  "document_probe": {"engine": "pw", "document_core": "pw-document-core"},
   "application": "painted-wolf-code",
   "runtime_attestation_helpers": ["pw", "pw-logs", "pw-vault-identity", "pw-document-core", "bialy", "nativegen"],
   "native_package_only": ["pw-generations"],

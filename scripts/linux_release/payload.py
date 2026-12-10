@@ -28,6 +28,10 @@ def load(path=CATALOG):
         raise ValueError("payload.setuid_bootstrap must name one program installed outside the payload under /usr/libexec/painted-wolf-code")
     if not isinstance(catalog.get("application"), str) or not NAME.fullmatch(catalog["application"]) or catalog["application"] in catalog["helpers"]:
         raise ValueError("Linux application must have a distinct executable identity")
+    probe = catalog.get("document_probe")
+    if (not isinstance(probe, dict) or probe.keys() != {"engine", "document_core"}
+            or len(set(probe.values())) != len(probe) or not set(probe.values()) <= set(catalog["helpers"])):
+        raise ValueError("Linux document probe must bind its engine and document helper")
     for field in ("runtime_attestation_helpers", "native_package_only"):
         roles = catalog.get(field)
         if (not isinstance(roles, list) or not roles or any(role not in catalog["helpers"] for role in roles)

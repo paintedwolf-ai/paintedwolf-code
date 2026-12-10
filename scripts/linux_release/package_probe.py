@@ -14,6 +14,7 @@ import stat
 import subprocess
 import tempfile
 
+from .payload import load as load_payload
 from .support_matrix import machines, support
 
 POLICY = Path('/proc/sys/kernel/apparmor_restrict_unprivileged_userns')
@@ -72,7 +73,7 @@ def selected(tree, host=None):
     if manifest.get('format_version') != 2 or manifest.get('install_root') != '/' + INSTALL:
         raise ValueError('extracted package manifest has an unsupported identity')
     result = {'tree': str(tree), 'manifest': manifest_identity}
-    for name in ('pw', 'pw-document-core'):
+    for name in load_payload()['document_probe'].values():
         path = tree / INSTALL / 'bin' / name
         measured = physical(path, owner=(0, uid), executable=True)
         matches = [row for row in manifest['executables'] if row.get('path') == '/' + INSTALL + '/bin/' + name]
@@ -84,7 +85,7 @@ def selected(tree, host=None):
         if len(header) != 20 or header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[18:20], 'little') != machines()[machine]['elf_machine']:
             raise ValueError('package diagnostic executable is not native ELF64')
         result[name] = measured
-    profile_source(result['pw']['path'])
+    profile_source(result[load_payload()['document_probe']['engine']]['path'])
     return result
 
 
@@ -164,11 +165,12 @@ def diagnostic(arguments, env):
 def fixed_diagnostic(binding):
     with tempfile.TemporaryDirectory(prefix='paintedwolf-package-diagnostic-') as temporary:
         state = Path(temporary)
+        roles = load_payload()['document_probe']
         env = {**os.environ, 'HOME': str(state), 'XDG_CONFIG_HOME': str(state / 'config'),
                'XDG_DATA_HOME': str(state / 'data'), 'XDG_CACHE_HOME': str(state / 'cache'),
-               'LYCAON_DOCUMENT_CORE_BINARY': binding['pw-document-core']['path'],
+               'LYCAON_DOCUMENT_CORE_BINARY': binding[roles['document_core']]['path'],
                'LYCAON_ENGINE_ROOT': str(Path(binding['tree']) / INSTALL / 'engine-root')}
-        result = diagnostic([binding['pw']['path'], 'diagnostics', 'document-core'], env)
+        result = diagnostic([binding[roles['engine']]['path'], 'diagnostics', 'document-core'], env)
         return result
 
 
