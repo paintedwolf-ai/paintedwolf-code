@@ -3778,6 +3778,11 @@
       "emit": "guard:worker_summary",
       "summary": "This worker job has no accepted completion report."
     },
+    "WORKER_RESULT_STATUS_MISSING": {
+      "branch_instruction": "State that the round settled without a status. Do not present it as complete or rerun completed work merely to obtain a report.",
+      "category": "recoverable",
+      "summary": "The worker round ended with a result that declared no status the host recognizes."
+    },
     "WORKER_SCOUT_NO_SURVEY_EVIDENCE": {
       "branch_instruction": "Do not mark the leg complete without its required survey evidence; preserve any existing work and report the unresolved scope.",
       "category": "recoverable",

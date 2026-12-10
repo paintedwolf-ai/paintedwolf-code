@@ -248,7 +248,7 @@ func TestRenderViewContextBlockP1RenderMatrix(t *testing.T) {
 
 type replaceTextScreen struct{ old, new string }
 
-func (s replaceTextScreen) Text(_ api.TextField, value string) string {
+func (s replaceTextScreen) Text(_, _, value string) string {
 	return strings.ReplaceAll(value, s.old, s.new)
 }
 

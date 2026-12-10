@@ -287,35 +287,13 @@ func normalizeFindingSeverity(severity string) string {
 	}
 }
 
-// NormalizeWorkerCompletionState validates a worker state.
-func NormalizeWorkerCompletionState(state string) string {
-	switch strings.TrimSpace(strings.ToLower(state)) {
-	case "complete":
-		return "complete"
-	case "partial":
-		return "partial"
-	case "open":
-		return "open"
-	case "needs_decision":
-		return "needs_decision"
-	case "held":
-		return "held"
-	case "canceled":
-		return "canceled"
-	case "failed":
-		return "failed"
-	default:
-		return ""
-	}
-}
-
 func workerStateLegStatus(state string) string {
-	switch NormalizeWorkerCompletionState(state) {
-	case string(api.WorkerSummaryStatusComplete), string(api.WorkerSummaryStatusOpen):
+	switch api.WorkerSummaryStatus(state) {
+	case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusOpen:
 		return LegStatusComplete
-	case string(api.WorkerSummaryStatusNeedsDecision), string(api.WorkerSummaryStatusHeld):
+	case api.WorkerSummaryStatusNeedsDecision, api.WorkerSummaryStatusHeld:
 		return LegStatusBlocked
-	case string(api.WorkerSummaryStatusPartial), string(api.WorkerSummaryStatusCanceled), string(api.WorkerSummaryStatusFailed):
+	case api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusFailed:
 		return LegStatusPartial
 	default:
 		return ""
