@@ -9176,7 +9176,7 @@ paths:
         - name: worker
           in: query
           required: true
-          description: Worker name or round job id on the session roster.
+          description: Round job ID, worker record ID, or child session ID on the session roster, in lookup order.
           schema:
             type: string
             minLength: 1

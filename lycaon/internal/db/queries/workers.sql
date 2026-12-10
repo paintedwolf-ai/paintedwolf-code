@@ -13,6 +13,18 @@ SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_se
        closed_at, closed_reason, next_round_ordinal, next_message_seq, operation_id, created_at, updated_at
 FROM workers WHERE id = ?;
 
+-- name: ResolveHistoryWorkerID :one
+WITH candidates(worker_id, priority) AS (
+    SELECT worker_id, 1 FROM worker_rounds WHERE job_id = sqlc.arg(identity)
+    UNION ALL
+    SELECT id, 2 FROM workers WHERE id = sqlc.arg(identity)
+    UNION ALL
+    SELECT id, 3 FROM workers WHERE child_session_id = sqlc.arg(identity)
+)
+SELECT w.id FROM candidates c JOIN workers w ON w.id = c.worker_id
+WHERE w.session_id = sqlc.arg(session_id)
+ORDER BY c.priority LIMIT 1;
+
 -- name: GetWorkerByName :one
 SELECT id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id,
        delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,

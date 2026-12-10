@@ -2123,6 +2123,31 @@ func (q *Queries) RecordWorkerResultCriteriaOutcomes(ctx context.Context, arg Re
 	return result.RowsAffected()
 }
 
+const resolveHistoryWorkerID = `-- name: ResolveHistoryWorkerID :one
+WITH candidates(worker_id, priority) AS (
+    SELECT worker_id, 1 FROM worker_rounds WHERE job_id = ?2
+    UNION ALL
+    SELECT id, 2 FROM workers WHERE id = ?2
+    UNION ALL
+    SELECT id, 3 FROM workers WHERE child_session_id = ?2
+)
+SELECT w.id FROM candidates c JOIN workers w ON w.id = c.worker_id
+WHERE w.session_id = ?1
+ORDER BY c.priority LIMIT 1
+`
+
+type ResolveHistoryWorkerIDParams struct {
+	SessionID string `json:"session_id"`
+	Identity  string `json:"identity"`
+}
+
+func (q *Queries) ResolveHistoryWorkerID(ctx context.Context, arg ResolveHistoryWorkerIDParams) (string, error) {
+	row := q.db.QueryRowContext(ctx, resolveHistoryWorkerID, arg.SessionID, arg.Identity)
+	var id string
+	err := row.Scan(&id)
+	return id, err
+}
+
 const setWorkerResultChangeState = `-- name: SetWorkerResultChangeState :execrows
 INSERT INTO worker_result_dispositions (
     result_id, worker_id, change_state, change_operation_id, landed_change_id, shelve_reason, changed_at
