@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -40,6 +41,26 @@ func TestWorktreeDirectoryReuseFourDirectoryFixtureAndMutations(t *testing.T) {
 	h.owners.Catalog = catalog
 	h.cwd = wt
 
+	root := sourcecatalog.Root{ID: h.tc.Source.ActiveRootID, Path: wt}
+	project := h.tc.Identity.ProjectID
+	var previous sourcecatalog.WorkCounters
+	checkReads := func(preparations, reuses, mutations int64) {
+		t.Helper()
+		work, err := catalog.Trees.ProductWorkCounters(t.Context(), project, root)
+		testutil.FailErr(t, "read catalog work counters", err)
+		validations := work.MembershipValidationReads - previous.MembershipValidationReads
+		reads := work.DirReads - previous.DirReads
+		// Each warm reuse needs one validation. A changed directory can need
+		// one too when its timestamps match the previous observation.
+		if validations < reuses || validations > reuses+mutations || reads != preparations+validations || work.PublishedBatches != 0 {
+			t.Fatalf("catalog work %+v -> %+v for preparations=%d reuses=%d mutations=%d", previous, work, preparations, reuses, mutations)
+		}
+		if repochange.DirWatched(wt, ".") {
+			t.Fatal("external worktree acquired a watcher")
+		}
+		previous = work
+	}
+
 	for attempt := range 2 {
 		r := h.exec("", "find", ".", "-name", "target.go")
 		r.expect(t, "linked worktree find", "./.hidden/target.go\n./pkg/target.go\n./src/target.go\n", "", 0)
@@ -47,6 +68,7 @@ func TestWorktreeDirectoryReuseFourDirectoryFixtureAndMutations(t *testing.T) {
 		if work["held_directory_remaining"] != 0 || work["identity_descriptor_remaining"] != 0 {
 			t.Fatalf("attempt %d leaked descriptors: %v", attempt, work)
 		}
+		checkReads(work["directory_preparations"], work["directory_reuses"], 0)
 		if attempt == 0 && work["directory_preparations"] != 4 {
 			t.Fatalf("cold preparations = %v, want 4", work)
 		}
@@ -66,26 +88,24 @@ func TestWorktreeDirectoryReuseFourDirectoryFixtureAndMutations(t *testing.T) {
 	}
 
 	// Another reader may publish the changed membership before find reaches src.
-	root := sourcecatalog.Root{ID: h.tc.Source.ActiveRootID, Path: wt}
-	project := h.tc.Identity.ProjectID
+	checkReads(1, 3, 1)
+	if mutWork["held_directory_remaining"] != 0 || mutWork["identity_descriptor_remaining"] != 0 {
+		t.Fatalf("mutation leaked descriptors: %v", mutWork)
+	}
 	testutil.FailErr(t, "rename published descendant", os.Rename(filepath.Join(wt, "src/added-target.go"), filepath.Join(wt, "src/refreshed-target.go")))
 	observation, err := catalog.Directories.ObserveDirectory(t.Context(), project, root, "src", sourcecatalog.DirectoryRead{})
 	testutil.FailErr(t, "publish changed src membership", err)
 	if !observation.Complete {
 		t.Fatalf("src membership is incomplete: %+v", observation)
 	}
+	checkReads(1, 0, 1)
 	refreshed := h.exec("", "find", ".", "-name", "*target.go")
 	refreshed.expect(t, "after published src mutation", "./.hidden/target.go\n./pkg/target.go\n./src/refreshed-target.go\n", "", 0)
-	if work := logs.records[refreshed.execution]; work["directory_reuses"] != 4 || work["directory_preparations"] != 0 {
+	if work := logs.records[refreshed.execution]; work["directory_reuses"] != 4 || work["directory_preparations"] != 0 || work["held_directory_remaining"] != 0 || work["identity_descriptor_remaining"] != 0 {
 		t.Fatalf("expected 4 reuses after src membership was published, got %v", work)
 	}
 
-	// Reading counters does not start the full SQLite inventory.
-	work, err := catalog.Trees.ProductWorkCounters(t.Context(), project, root)
-	testutil.FailErr(t, "read catalog work counters", err)
-	if work.DirReads != 6 || work.PublishedBatches != 0 {
-		t.Fatalf("expected six directory reads and no full inventory batches, got %+v", work)
-	}
+	checkReads(0, 4, 0)
 }
 
 func TestWorktreeDirectoryLiveParityAndRevocation(t *testing.T) {
