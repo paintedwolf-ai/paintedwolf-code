@@ -241,7 +241,7 @@ func TestWazeroRuntimeMemoryLimit(t *testing.T) {
 		t.Fatalf("expected static memory limit rejection, got %v", err)
 	}
 
-	// Only growth past the limit stops with StopMemoryLimitExceeded; a trap or
+	// Only growth past the limit stops with policycode.PythonMemoryLimitExceeded; a trap or
 	// growth inside the limit is decided without reading error text.
 	growOne := []byte{0x41, 0x01, 0x40, 0x00, 0x1a} // i32.const 1; memory.grow; drop
 	oobLoad := []byte{0x41, 0x80, 0x80, 0x14, 0x28, 0x02, 0x00, 0x1a}
@@ -265,7 +265,7 @@ func TestWazeroRuntimeMemoryLimit(t *testing.T) {
 			if res.CleanCompletion != tc.clean || ws.settledClean != tc.clean {
 				t.Fatalf("clean=%v workspace clean=%v, want %v (diag=%v)", res.CleanCompletion, ws.settledClean, tc.clean, res.Diagnostics)
 			}
-			if gotStop := res.Stop != nil && res.Stop.Code == StopMemoryLimitExceeded; gotStop != tc.memoryStop {
+			if gotStop := res.Stop != nil && res.Stop.Code == policycode.PythonMemoryLimitExceeded; gotStop != tc.memoryStop {
 				t.Fatalf("stop = %+v, want memory stop %v (diag=%v)", res.Stop, tc.memoryStop, res.Diagnostics)
 			}
 		})
