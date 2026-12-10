@@ -11,8 +11,11 @@ import subprocess
 
 from scripts.release_semver import parse, parse_release_build
 
-CHANNELS = ("nixos-26.05", "nixos-unstable")
-VM_COMPONENTS = ("nixos-gnome-vm", "nixos-plasma-vm")
+from .support_matrix import support
+
+CHANNELS = tuple(support()["nixos_factory_channels"])
+VM_COMPONENTS = tuple(row["nixos_factory_component"] for row in support()["desktops"].values()
+                      if "nixos_factory_component" in row)
 
 
 def committed(root, commit, path):

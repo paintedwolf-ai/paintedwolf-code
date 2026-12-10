@@ -69,7 +69,7 @@ def qualification(environment: dict, capabilities: set[str]) -> dict:
         if release["snapshot_kind"] not in {"package-inventory", "nixos-revision"}:
             raise ValueError("qualification release has an unknown snapshot authority")
         if release["snapshot_kind"] == "nixos-revision":
-            if release["os_ids"] != ["nixos"] or channel not in {"nixos-26.05", "nixos-unstable"}:
+            if release["os_ids"] != ["nixos"] or channel not in support()["nixos_factory_channels"]:
                 raise ValueError("NixOS qualification requires an explicit supported channel")
         elif channel is not None:
             raise ValueError("native package inventory cannot assert a NixOS channel")
@@ -157,7 +157,14 @@ def expand(catalog: dict) -> list[dict]:
     desktops = catalog.get("desktops")
     if not isinstance(desktops, dict) or not desktops:
         raise ValueError("qualification requires declared desktop observations")
+    channels = catalog.get("nixos_factory_channels")
+    if (not isinstance(channels, list) or not channels or any(not isinstance(name, str) or
+            not re.fullmatch(r"nixos-[a-z0-9]+(?:[.-][a-z0-9]+)*", name) for name in channels)
+            or len(channels) != len(set(channels))):
+        raise ValueError("invalid NixOS factory channel selection")
     for desktop in desktops.values():
+        if "nixos_factory_component" in desktop:
+            identifiers([desktop["nixos_factory_component"]])
         identifiers(desktop["session_ids"])
         if type(desktop.get("extracted_package_probe")) is not bool:
             raise ValueError("desktop must declare extracted package probe eligibility")

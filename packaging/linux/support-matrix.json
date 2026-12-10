@@ -2578,8 +2578,10 @@
       "https://nixos.org/blog/announcements/2026/nixos-2605/"
     ]
   },
+  "nixos_factory_channels": ["nixos-26.05", "nixos-unstable"],
   "desktops": {
     "GNOME": {
+      "nixos_factory_component": "nixos-gnome-vm",
       "session_ids": [
         "gnome",
         "gnome-xorg",
@@ -2588,6 +2590,7 @@
       "extracted_package_probe": true
     },
     "Plasma": {
+      "nixos_factory_component": "nixos-plasma-vm",
       "session_ids": [
         "kde",
         "plasma",

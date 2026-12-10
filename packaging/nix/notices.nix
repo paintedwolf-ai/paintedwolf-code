@@ -70,7 +70,10 @@ let
       mkdir -p "$out"
       export CARGO_HOME="$TMPDIR/cargo-home"
       mkdir -p "$CARGO_HOME"
-      ${lib.concatStringsSep "\n" (lib.mapAttrsToList (name: path: ''
+      ${lib.concatStringsSep "\n" (lib.mapAttrsToList (name: path: let
+        manifest = builtins.fromTOML (builtins.readFile (source + "/${path}/Cargo.toml"));
+        features = manifest.package.metadata.notices.features or [];
+      in ''
         mkdir -p ${path}/.cargo
         cat > ${path}/.cargo/config.toml <<'CARGO_CONFIG'
         [source.crates-io]
@@ -82,7 +85,7 @@ let
           cd ${path}
           cargo-about generate --frozen --fail --format json \
             --config ${source}/lycaon-den/src-tauri/about.toml \
-            ${lib.optionalString (name == "decide-crates" || name == "generation-crates") ''--features mlx,vulkan''} \
+            ${lib.optionalString (features != []) "--features ${lib.escapeShellArg (lib.concatStringsSep "," features)}"} \
             -o "$out/${name}.json"
         )
       '') cratePaths)}
