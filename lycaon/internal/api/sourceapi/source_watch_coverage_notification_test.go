@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -59,6 +60,18 @@ func (r *recordingSourceSink) snapshot() []wire.SourceChangesEvent {
 	return out
 }
 
+// linkedRoot returns a directory reached through a symlink, so the root path the
+// registry resolves differs from the path the test created on every platform.
+func linkedRoot(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	testutil.FailErr(t, "create root", os.Mkdir(target, 0o750))
+	link := filepath.Join(dir, "link")
+	testutil.FailErr(t, "link root", os.Symlink(target, link))
+	return link
+}
+
 func publishWatchCoverageForTest(ctx context.Context, w *Watch, p *project.Project) {
 	if p == nil || len(p.Roots) == 0 || ctx.Err() != nil {
 		return
@@ -103,9 +116,9 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 	})
 	server.Watch.CoverageForRoot = getCov
 
-	projA, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+	projA, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
 	testutil.FailErr(t, "create project A", err)
-	projB, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+	projB, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
 	testutil.FailErr(t, "create project B", err)
 	rootA, rootB := projA.Roots[0].Path, projB.Roots[0].Path
 
@@ -218,7 +231,7 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 		}
 	})
 
-	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
 	testutil.FailErr(t, "create project", err)
 	rootA := proj.Roots[0].Path
 	rootB, err := project.ResolveExistingDir(t.TempDir())
@@ -459,7 +472,7 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 			})
 			server.Watch.CoverageForRoot = getCov
 
-			proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, t.TempDir())
+			proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
 			testutil.FailErr(t, "create project", err)
 			rootA := proj.Roots[0].Path
 			t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), proj.ID) })
