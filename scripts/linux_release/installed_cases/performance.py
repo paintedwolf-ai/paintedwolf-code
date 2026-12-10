@@ -14,7 +14,7 @@ import tempfile
 import time
 
 from .app import InstalledApp, process_identity
-from .graphics_device import drm_device
+from .graphics_device import drm_device, nvidia_devices
 from .desktop_workflow_latency_gui import workflow_samples_gui
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
@@ -221,6 +221,7 @@ def _probe_graphics_renderer() -> dict:
 def _inspect_process_tree_gpu_fds(root_pid: int) -> dict:
     """Inspect /proc/<pid>/fd of the running installed desktop process tree for open hardware GPU device nodes."""
     pids = _descendant_pids(root_pid)
+    proprietary_gpus = nvidia_devices()
     gpu_fds: list[dict] = []
     fd_permission_denied_pids: list[int] = []
     for pid in pids:
@@ -243,7 +244,7 @@ def _inspect_process_tree_gpu_fds(root_pid: int) -> dict:
             try:
                 target = os.readlink(entry)
                 held = entry.stat()
-                gpu = drm_device(held)
+                gpu = drm_device(held) or held.st_rdev in proprietary_gpus
             except PermissionError:
                 fd_permission_denied_pids.append(pid)
                 continue

@@ -15,6 +15,21 @@ def drm_device(info):
     return (sysdev / "subsystem").resolve().name == "drm" and (sysdev / "device").exists()
 
 
+def nvidia_devices():
+    """Kernel device numbers for physical GPUs bound to the NVIDIA driver."""
+    devices = set()
+    for info in Path("/proc/driver/nvidia/gpus").glob("*/information"):
+        try:
+            fields = dict(line.split(":", 1) for line in info.read_text().splitlines() if ":" in line)
+            minor = int(fields["Device Minor"])
+            node = Path(f"/dev/nvidia{minor}").stat()
+            if stat.S_ISCHR(node.st_mode) and os.minor(node.st_rdev) == minor:
+                devices.add(node.st_rdev)
+        except (KeyError, OSError, ValueError):
+            continue
+    return devices
+
+
 def observe():
     egl = ctypes.CDLL("libEGL.so.1")
     handle, integer = ctypes.c_void_p, ctypes.c_int
@@ -49,6 +64,11 @@ def observe():
                 path = string(device.value, attribute)
                 if path and drm_device(os.stat(path)):
                     return {"kind": "hardware", "device": os.fsdecode(path)}
+        if b"EGL_NV_device_cuda" in extensions:
+            cuda = ctypes.c_ssize_t()
+            query_cuda = function("eglQueryDeviceAttribEXT", integer, handle, integer, ctypes.POINTER(ctypes.c_ssize_t))
+            if query_cuda(device.value, 0x323A, ctypes.byref(cuda)) and cuda.value >= 0:
+                return {"kind": "hardware", "device": f"CUDA:{cuda.value}"}
         raise ValueError("active EGL display has no corroborated hardware or software identity")
     finally:
         function("eglTerminate", integer, handle)(display)
