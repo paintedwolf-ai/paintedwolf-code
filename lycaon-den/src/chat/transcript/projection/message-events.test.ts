@@ -282,6 +282,7 @@ describe("applyMessageEvent", () => {
             '{"job_id":"job-1","child_session_id":"child-1","status":"enqueued"}',
           tool: "task",
           dispatch: {
+            label: "Build team",
             worker_id: "job-1",
             child_session_id: "child-1",
           },
@@ -293,6 +294,7 @@ describe("applyMessageEvent", () => {
     expect(store.state.workers).toHaveLength(1);
     expect(store.state.workers[0]).toMatchObject({
       id: "job-1",
+      label: "Build team",
       parent_session_id: "parent-1",
       child_session_id: "child-1",
     });
