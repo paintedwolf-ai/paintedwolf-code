@@ -95,9 +95,10 @@ instead of each test walking and parsing the tree. The invariants contract,
 `lycaon/test/contract/invariants/`, loads the Go tree, its type-checked program,
 `schema.sql` and the catalogs once. Each invariant is a row in its family's
 table, naming anchors that must exist, exemptions that must each match and
-selections that must not be empty. Every family seeds a violation, a renamed
-anchor, a stale exemption and an empty selection in a self-test, and each must
-fail, so an invariant cannot silently stop selecting anything.
+selections that must not be empty. Exercise each rule against the production source or catalog it governs.
+A violation, missing anchor, stale exemption, empty required selection or
+unreadable input fails the contract. Do not add fixture suites that test the
+invariant tests themselves.
 
 ### Contract organization
 
