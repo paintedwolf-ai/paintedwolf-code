@@ -135,8 +135,10 @@ function indexedResource(resource: SourceIndexResource): Resource {
       return { label: "AGENTS.md", description: "Agent instructions", path: resource.path };
     case "contributing":
       return { label: "CONTRIBUTING", description: "Contribution guide", path: resource.path };
-    default:
+    case "readme":
       return { label: "README", description: "Project overview", path: resource.path };
+    default:
+      return { label: resource.path, description: "Indexed file", path: resource.path };
   }
 }
 

@@ -166,7 +166,7 @@ func TestInstructStartsARoundAndAccountsForTheResult(t *testing.T) {
 		Worker: "surveyor", Instructions: "implement the fix you found", AgentType: "implementer", Brief: "Fix the parser",
 	}, f.enqueue("job-2"))
 	testutil.FailErr(t, "instruct", err)
-	if receipt.Outcome != workerops.OutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" || receipt.Accounted != "result-job-1" {
+	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.Round != 2 || receipt.JobID != "job-2" || receipt.Accounted != "result-job-1" {
 		t.Fatalf("receipt = %+v", receipt)
 	}
 	if len(f.released) != 1 || f.released[0] != "job-2" {
@@ -194,7 +194,7 @@ func TestInstructQueuesForARunningRound(t *testing.T) {
 	testutil.FailErr(t, "admit", err)
 	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("instruct"), workerops.Instruction{Worker: "surveyor", Instructions: "also read the encoder"}, f.enqueue("unused"))
 	testutil.FailErr(t, "instruct", err)
-	if receipt.Outcome != workerops.OutcomeQueued || receipt.Round != 1 || len(f.enqueued) != 0 {
+	if receipt.Outcome != api.WorkerInstructOutcomeQueued || receipt.Round != 1 || len(f.enqueued) != 0 {
 		t.Fatalf("receipt = %+v enqueued = %d", receipt, len(f.enqueued))
 	}
 	// An agent change waits for the round to end.
@@ -220,7 +220,7 @@ func TestInstructWakesAParkedWorker(t *testing.T) {
 	f.jobs["job-1"].Status = api.WorkerStatusWaiting
 	receipt, err := f.svc.Instruct(t.Context(), f.coord, op("parked"), workerops.Instruction{Worker: "surveyor", Instructions: "the server is up now"}, f.enqueue("unused"))
 	testutil.FailErr(t, "instruct parked", err)
-	if receipt.Outcome != workerops.OutcomeQueued || len(f.woken) != 1 || f.woken[0] != "job-1" {
+	if receipt.Outcome != api.WorkerInstructOutcomeQueued || len(f.woken) != 1 || f.woken[0] != "job-1" {
 		t.Fatalf("receipt = %+v woken = %v", receipt, f.woken)
 	}
 }
@@ -470,12 +470,12 @@ func TestConcurrentInstructionsStartOneRound(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	outcomes := map[workerops.Outcome]int{}
+	outcomes := map[api.WorkerInstructOutcome]int{}
 	for i := range 2 {
 		testutil.FailErr(t, "instruct "+strconv.Itoa(i), errs[i])
 		outcomes[receipts[i].Outcome]++
 	}
-	if outcomes[workerops.OutcomeStarted] != 1 || outcomes[workerops.OutcomeQueued] != 1 || next.Load() != 1 {
+	if outcomes[api.WorkerInstructOutcomeStarted] != 1 || outcomes[api.WorkerInstructOutcomeQueued] != 1 || next.Load() != 1 {
 		t.Fatalf("outcomes = %v, enqueued %d", outcomes, next.Load())
 	}
 }

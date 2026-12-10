@@ -4,7 +4,7 @@ import { nextNumberedProviderLabel, providerKindIsCustom, uniqueProviderId } fro
 import { kindOffersCredentialChoice } from "../../../settings/providers/provider-credential-modes.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
 import { providerEndpointError } from "../../../settings/providers/cloudflare-endpoint.ts";
-import { type ProviderCardDraft, refreshFailureCopy, emptyCardUI, emptyForm, endpointStyle, formatConfiguredModels, parseConfiguredModels } from "./provider-form-model.ts";
+import { type ProviderCardDraft, refreshFailureCopy, emptyCardUI, emptyForm, endpointEditable, endpointStyle, formatConfiguredModels, parseConfiguredModels } from "./provider-form-model.ts";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ProviderKindTemplate } from "../../../api/types.ts";
 import type { SettingsStore } from "../../../store/settings-store.ts";
@@ -79,7 +79,7 @@ export function createProviderActions(options: ProviderActionsOptions) {
     const baseUrl = form().baseUrl.trim();
     const tmpl = selectedTemplate();
     const style = endpointStyle(tmpl?.endpoint_style);
-    if (!form().kind || (style !== "derived" && !baseUrl)) return;
+    if (!form().kind || (style !== "derived" && !(endpointEditable(style) && baseUrl))) return;
     if (providerEndpointError(form().kind, baseUrl)) return;
     const typedLabel = form().label.trim();
     const ids = existingIds();

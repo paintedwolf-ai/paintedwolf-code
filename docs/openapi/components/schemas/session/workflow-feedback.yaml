@@ -104,6 +104,12 @@ components:
           type: string
         tier:
           type: string
+          description: >-
+            Which passes filled the cache: crawl probed known and linked hosts;
+            crawl+seed also asked the summarizer for new publishers.
+          enum:
+          - crawl
+          - crawl+seed
         topic:
           type: string
         hosts:

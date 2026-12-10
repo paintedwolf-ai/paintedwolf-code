@@ -187,6 +187,7 @@ var (
 	operationGetWebResearchSettings             = generatedOperation{ID: "getWebResearchSettings", Method: "GET", Path: "/v1/settings/web-research"}
 	operationGetWorkerChanges                   = generatedOperation{ID: "getWorkerChanges", Method: "GET", Path: "/v1/workers/{id}/changes", Params: []string{"id"}}
 	operationGetWorkerHistory                   = generatedOperation{ID: "getWorkerHistory", Method: "GET", Path: "/v1/workers/history"}
+	operationGetWorkerJobWorkspace              = generatedOperation{ID: "getWorkerJobWorkspace", Method: "GET", Path: "/v1/sessions/{id}/workers/{worker_id}/workspace", Params: []string{"id", "worker_id"}}
 	operationGetWorkflowRun                     = generatedOperation{ID: "getWorkflowRun", Method: "GET", Path: "/v1/workflow-runs/{id}", Params: []string{"id"}}
 	operationGetWorkflowRunReport               = generatedOperation{ID: "getWorkflowRunReport", Method: "GET", Path: "/v1/workflow-runs/{id}/report", Params: []string{"id"}}
 	operationHoldProjectManagedSecret           = generatedOperation{ID: "holdProjectManagedSecret", Method: "POST", Path: "/v1/projects/{id}/secrets/{secret_id}/hold", Params: []string{"id", "secret_id"}, RecordsPersonAction: true}
@@ -315,6 +316,7 @@ var (
 	operationRestoreProjectSourceCommitState    = generatedOperation{ID: "restoreProjectSourceCommitState", Method: "POST", Path: "/v1/projects/{id}/source/commits/{commit_sha}/restore", Params: []string{"id", "commit_sha"}, RecordsPersonAction: true}
 	operationRestoreProjectSourceVersion        = generatedOperation{ID: "restoreProjectSourceVersion", Method: "POST", Path: "/v1/projects/{id}/source/versions/{version_id}/restore", Params: []string{"id", "version_id"}, RecordsPersonAction: true}
 	operationRestoreRecoverySnapshot            = generatedOperation{ID: "restoreRecoverySnapshot", Method: "POST", Path: "/v1/backup/restore/recovery-snapshot", RecordsPersonAction: true}
+	operationRestoreWorkerWorkspace             = generatedOperation{ID: "restoreWorkerWorkspace", Method: "POST", Path: "/v1/sessions/{id}/worker-workspaces/{workspace_key}/restore", Params: []string{"id", "workspace_key"}, RecordsPersonAction: true}
 	operationResumeStandingWatch                = generatedOperation{ID: "resumeStandingWatch", Method: "POST", Path: "/v1/projects/{id}/watches/{watch_id}/resume", Params: []string{"id", "watch_id"}, RecordsPersonAction: true}
 	operationResumeWorkflowRun                  = generatedOperation{ID: "resumeWorkflowRun", Method: "POST", Path: "/v1/workflow-runs/{id}/resume", Params: []string{"id"}, RecordsPersonAction: true}
 	operationRetrySourceOperation               = generatedOperation{ID: "retrySourceOperation", Method: "POST", Path: "/v1/projects/{id}/source/operations/{operation_id}/retry", Params: []string{"id", "operation_id"}, RecordsPersonAction: true}
@@ -559,6 +561,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationGetWebResearchSettings,
 	operationGetWorkerChanges,
 	operationGetWorkerHistory,
+	operationGetWorkerJobWorkspace,
 	operationGetWorkflowRun,
 	operationGetWorkflowRunReport,
 	operationHoldProjectManagedSecret,
@@ -687,6 +690,7 @@ var allGeneratedOperations = []generatedOperation{
 	operationRestoreProjectSourceCommitState,
 	operationRestoreProjectSourceVersion,
 	operationRestoreRecoverySnapshot,
+	operationRestoreWorkerWorkspace,
 	operationResumeStandingWatch,
 	operationResumeWorkflowRun,
 	operationRetrySourceOperation,

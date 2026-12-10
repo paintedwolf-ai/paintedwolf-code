@@ -46,12 +46,25 @@ import {
 } from "../api/project-path.ts";
 import { prefersReducedMotion } from "../platform/interaction/reduced-motion.ts";
 import { formatSentenceCase } from "../format/format-sentence-case.ts";
+import type { WorkerRowStatus } from "../chat/worker/workers-model.ts";
 
 const MAX_WORKER_CARD_PATH_MENU = 5;
 
+/** Progress label once a worker has stopped running. */
+const WORKER_PROGRESS_SETTLED_LABEL = {
+  running: "Worker running",
+  needs_decision: "Worker finished",
+  done: "Worker finished",
+  partial: "Worker finished",
+  open: "Worker finished",
+  canceled: "Worker canceled",
+  error: "Worker failed",
+  unknown: "Worker status unknown",
+} as const satisfies Record<WorkerRowStatus, string>;
+
 type ShellProps = {
   agent: () => string;
-  status: () => string;
+  status: () => WorkerRowStatus;
   stateLabel?: () => string | undefined;
   disposition?: () => WorkerDispositionBadge | undefined;
   unread?: () => WorkerUnreadBadge | undefined;
@@ -264,8 +277,7 @@ export function TaskCardShell(props: ShellProps) {
 
   const progressAriaLabel = (value: WorkerCardProgress) => {
     if (!running()) {
-      if (props.status() === "canceled") return "Worker canceled";
-      return props.status() === "error" ? "Worker failed" : "Worker finished";
+      return WORKER_PROGRESS_SETTLED_LABEL[props.status()];
     }
     return `Tool ${value.batch.done} of ${value.batch.total} in this turn`;
   };

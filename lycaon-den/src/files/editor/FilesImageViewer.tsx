@@ -1,4 +1,5 @@
 import { outsideFileId } from "../source/outside-namespace.ts";
+import { WORKER_WORKSPACE_UNAVAILABLE } from "../source/worker-workspace-unavailable.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { createPresentationWaiting } from "../../ui/presentation.ts";
 import { observeSurfaceFailure } from "../../notices/surface-failure.ts";
@@ -113,19 +114,32 @@ export function FilesImageViewer(props: Props) {
     // A successful source refresh can replace bytes at the same path.
     void buf.editRevision;
     const projectId = props.projectId;
-    const fileId = outsideFileId(projectId, buf);
-    const worktreeId = buf.jobId || fileId
+    if (buf.jobId && !buf.workspaceKey) {
+      return { unavailable: true as const };
+    }
+    const isWorker = Boolean(buf.workspaceKey);
+    const fileId = isWorker ? undefined : outsideFileId(projectId, buf);
+    const worktreeId = isWorker || fileId
       ? undefined
       : bufferCheckoutWorktreeId(projectId, buf) ?? activeProjectWorktreeIds(projectId);
     return {
+      unavailable: false as const,
       client: c, projectId, path: buf.path,
-      rootId: buf.rootId || undefined, fileId, worktreeId, jobId: buf.jobId, sessionId: props.sessionId,
+      rootId: buf.rootId || undefined, fileId, worktreeId,
+      workspaceKey: buf.workspaceKey, expectedIncarnation: buf.incarnation,
+      sessionId: props.sessionId,
     };
   });
   let loadedSource: ReturnType<typeof source> | undefined;
 
   createEffect(() => live() ? source() : null, (request) => {
     if (!request || request === loadedSource) return;
+    if (request.unavailable) {
+      loadedSource = request;
+      setLoadingRaw(false);
+      setLoadError(WORKER_WORKSPACE_UNAVAILABLE);
+      return;
+    }
     let cancelled = false;
     let candidateUrl: string | undefined;
     const abort = new AbortController();
@@ -135,7 +149,7 @@ export function FilesImageViewer(props: Props) {
       rootId: request.rootId,
       ...(request.fileId ? { fileId: request.fileId } : {}),
       ...(request.worktreeId ? { worktreeId: request.worktreeId } : {}),
-      workerId: request.jobId,
+      ...(request.workspaceKey ? { workspaceKey: request.workspaceKey, ...(request.expectedIncarnation ? { expectedIncarnation: request.expectedIncarnation } : {}) } : {}),
       sessionId: request.sessionId,
       signal: abort.signal,
     })

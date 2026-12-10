@@ -163,8 +163,8 @@ func (b *LocalNetworkCheckpointBroker) buildCard(ctx context.Context, in tools.L
 			"connect_ports": listenPortInts(connectPorts),
 		}},
 	}
-	listenLead := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, listenPorts, targets[0].Details)
-	connectLead := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, connectPorts, targets[1].Details)
+	listenLead := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, listenPorts, &targets[0])
+	connectLead := applyPortHolderDetails(ctx, b.Provenance, invokingSessionID, in.ProjectDir, connectPorts, &targets[1])
 	lead := listenLead
 	if connectLead != "" && connectLead != listenLead {
 		if lead != "" {

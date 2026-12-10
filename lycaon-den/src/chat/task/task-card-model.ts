@@ -10,7 +10,7 @@ import {
 } from "../transcript/projection/generating-tokens.ts";
 import { workerFailureDisplay } from "../worker/worker-failure-model.ts";
 import { workerFactActivityLine } from "../worker/worker-state-presentation.ts";
-import { workerRowStatus } from "../worker/workers-model.ts";
+import { workerRowStatus, type WorkerRowStatus } from "../worker/workers-model.ts";
 import { workerSummaryTaskStatus } from "../worker/worker-summary-model.ts";
 import { formatBytes } from "../../format/format-bytes.ts";
 
@@ -18,7 +18,7 @@ export type TaskActivityContext = {
   worker?: WorkerTask;
   boardWorker?: BoardWorker;
   pendingApproval?: PendingWorkerApproval;
-  workerStatus?: string | null;
+  workerStatus?: WorkerRowStatus | null;
   lastActivity?: string | null;
   workerMessages?: readonly Message[];
 };
@@ -46,36 +46,53 @@ function firstUsefulActivity(
   return null;
 }
 
-function statusFallback(part: ToolPartView, worker?: WorkerTask): string {
-  const status = taskStatus(part);
-  if (status === "running") return "Spawning worker…";
-  if (status === "error") {
-    const failure = workerFailureDisplay(worker);
-    if (failure?.message) {
-      return failure.message.length > 96
-        ? `${failure.message.slice(0, 93)}…`
-        : failure.message;
-    }
-    const err = trimLine(part.error);
-    if (err) return err.length > 96 ? `${err.slice(0, 93)}…` : err;
-    return "Worker failed";
-  }
-  if (status === "done") return "Completed";
-  return "In progress…";
+function clipLine(text: string): string {
+  return text.length > 96 ? `${text.slice(0, 93)}…` : text;
 }
 
-export function taskStatus(part: ToolPartView): string {
-  if (part.status === "running") return "running";
-  if (part.status === "error") return "error";
-  return "done";
+function statusFallback(part: ToolPartView, worker?: WorkerTask): string {
+  const status = taskStatus(part);
+  switch (status) {
+    case "running":
+      return "Spawning worker…";
+    case "error": {
+      const message = workerFailureDisplay(worker)?.message || trimLine(part.error);
+      return message ? clipLine(message) : "Worker failed";
+    }
+    case "done":
+      return "Completed";
+  }
 }
+
+/** Status of the dispatch call itself, before any worker fact is known. */
+export function taskStatus(part: ToolPartView): Extract<WorkerRowStatus, "running" | "error" | "done"> {
+  switch (part.status) {
+    case "running":
+      return "running";
+    case "error":
+      return "error";
+    case "completed":
+      return "done";
+  }
+}
+
+const WORKER_ACTIVITY_STATUS = {
+  running: "running",
+  needs_decision: "needs a decision",
+  done: "finished",
+  open: "open on branch",
+  partial: "finished (unverified)",
+  error: "failed",
+  canceled: "canceled",
+  unknown: "status unknown",
+} as const satisfies Record<WorkerRowStatus, string>;
 
 /** Current terminal, merge, and later-round facts supersede an earlier projection. */
 export function taskCardStatus(
   part: ToolPartView,
   worker?: WorkerTask,
   boardWorker?: BoardWorker,
-): string {
+): WorkerRowStatus {
   if (boardWorker?.state === "asking") return "needs_decision";
   if (boardWorker?.state === "failed" || boardWorker?.state === "recovering") {
     return "error";
@@ -189,20 +206,11 @@ export function taskActivityDisplay(
   ]);
   if (fromWorker) return fromWorker;
 
-  const workerStatus = ctx?.workerStatus?.trim().toLowerCase();
+  const workerStatus = ctx?.workerStatus;
   if (workerStatus) {
     const agent = taskAgentType(part, ctx?.worker);
-    if (workerStatus === "running") return `${agent} · running`;
-    if (workerStatus === "needs_decision") return `${agent} · needs a decision`;
-    if (workerStatus === "done") return `${agent} · finished`;
-    if (workerStatus === "open") return `${agent} · open on branch`;
-    if (workerStatus === "partial") return `${agent} · finished (unverified)`;
-    if (workerStatus === "error") {
-      const failure = workerFailureDisplay(ctx?.worker);
-      if (failure?.headline) return `${agent} · ${failure.headline.toLowerCase()}`;
-      return `${agent} · failed`;
-    }
-    return `${agent} · ${workerStatus}`;
+    const headline = workerStatus === "error" ? workerFailureDisplay(ctx?.worker)?.headline : undefined;
+    return `${agent} · ${headline?.toLowerCase() ?? WORKER_ACTIVITY_STATUS[workerStatus]}`;
   }
 
   return statusFallback(part, ctx?.worker);

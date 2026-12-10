@@ -1,6 +1,6 @@
 import type { NavigationReference, NavigationTarget } from "../../api/types.ts";
 import { Show, createMemo, createSignal, onCleanup } from "solid-js";
-import { openSourceLocation, sourceEntryKind, type OpenSourceLocationArgs } from "../../platform/navigation/open-source.ts";
+import { openSourceLocation, sourceEntryKind, type OpenSourceLocationArgs, type SourceEntryKind } from "../../platform/navigation/open-source.ts";
 import { isAbsolutePath } from "../../platform/files/reveal-in-file-manager.ts";
 import { resolveLegacyLiveCandidates } from "../../files/source/file-open-target.ts";
 import { NavigationChooser } from "../transcript/NavigationChooser.tsx";
@@ -39,7 +39,7 @@ export type SourcePathLinkProps = SourcePathVariant & {
   rootId?: string;
   /** Absolute, root-relative, or root-qualified path; absent paths render as labels. */
   path?: string;
-  entryKind?: "file" | "folder" | "unknown";
+  entryKind?: SourceEntryKind;
   line?: number;
   /** Inclusive end line when opening a selection range. */
   endLine?: number;
@@ -67,6 +67,8 @@ export type SourcePathLinkProps = SourcePathVariant & {
   /** Worker overlay; null selects the project tree. */
   jobId?: string | null;
 };
+
+const MISSING_PATH = "This path is missing from the attached project folders.";
 
 function variantClass(props: SourcePathVariant): string {
   return cn(
@@ -103,6 +105,11 @@ export function SourcePathLink(props: SourcePathLinkProps) {
   const rootRefs = () => props.rootRefs ?? source()?.rootRefs;
   const jobId = () =>
     props.jobId === undefined ? source()?.jobId : props.jobId ?? undefined;
+  // The context names the workspace only for its own job.
+  const workerWorkspace = () => {
+    const id = jobId();
+    return id && source()?.jobId === id ? source()?.workerWorkspace : undefined;
+  };
   const scopedDestination = useChatDestinationScope();
   const chatDestination = () =>
     props.chatDestination === undefined ? scopedDestination() : props.chatDestination;
@@ -125,6 +132,10 @@ export function SourcePathLink(props: SourcePathLinkProps) {
   let menuGeneration = 0;
   onCleanup(() => { menuGeneration++; });
 
+  const sessionScope = () => {
+    const sessionId = chatDestination()?.sessionId;
+    return sessionId ? { sessionId } : {};
+  };
   const recordedTarget = () => props.navigationTarget?.project_id === projectId() ? props.navigationTarget : undefined;
   const openArgsFromNavigationTarget = (target: NavigationTarget): OpenSourceLocationArgs => ({
     intent: "permanent",
@@ -134,6 +145,8 @@ export function SourcePathLink(props: SourcePathLinkProps) {
     fileId: target.file_id,
     entryKind: target.entry_kind,
     jobId: target.worker_id,
+    ...(target.workspace_key ? { workspaceKey: target.workspace_key, ...(target.incarnation ? { expectedIncarnation: target.incarnation } : {}) } : {}),
+    ...sessionScope(),
     line: props.line,
     endLine: props.endLine,
     ...(target.repo_id ? { repoId: target.repo_id } : {}),
@@ -153,6 +166,8 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       line: props.line,
       endLine: props.endLine,
       jobId: jobId(),
+      ...workerWorkspace(),
+      ...sessionScope(),
       ...(repoId ? { repoId } : {}),
       ...(worktreeId ? { worktreeId, selectCheckout: props.selectCheckout ?? true } : {}),
     };
@@ -214,13 +229,14 @@ export function SourcePathLink(props: SourcePathLinkProps) {
       }
     }
     if (!recordedTarget() && rootRefs()?.length && !resolvedPath()) {
-      if (resolutionError() === "ambiguous" && targetAnchor) {
+      const kind = addressedKind();
+      if (resolutionError() === "ambiguous" && targetAnchor && kind !== "unknown") {
         beginSourceNavigation();
         const rootCandidates: NavigationTarget[] = (rootRefs() ?? []).map((root) => ({
           project_id: pid,
           root_id: root.id,
           path: p.replace(/^\/+/, ""),
-          entry_kind: entryKind() === "folder" ? "folder" : "file",
+          entry_kind: kind,
         }));
         setChooser({
           anchor: targetAnchor,
@@ -253,7 +269,7 @@ export function SourcePathLink(props: SourcePathLinkProps) {
         ? openSourceLocation(target, { client: getLycaonClient() })
         : openSourceLocation(target));
       if (result.status === "rejected") notices.reportError(new Error(result.reason));
-      if (result.status === "noop") notices.reportError(new Error("This path is unavailable in the attached project folders."));
+      if (result.status === "noop") notices.reportError(new Error(result.reason === "missing" ? MISSING_PATH : "This path is unavailable in the attached project folders."));
     } catch (error) { notices.reportError(error); }
   };
 
@@ -284,15 +300,18 @@ export function SourcePathLink(props: SourcePathLinkProps) {
     if (relativePath() === ".") return "folder";
     return props.entryKind;
   };
+  // An absent kind addresses a file, as it does for openSourceLocation.
+  const addressedKind = (): SourceEntryKind => entryKind() ?? "file";
   const chatRef = createMemo(() => {
     const abs = absolutePath();
-    if (!abs || entryKind() === "unknown") return null;
+    const kind = addressedKind();
+    if (!abs || kind === "unknown") return null;
     return projectPathChatRef({
       absolutePath: abs,
       rootId: props.rootId,
       jobId: jobId(),
       projectId: projectId(),
-      entryKind: entryKind() === "folder" ? "folder" : "file",
+      entryKind: kind,
       rootRefs: rootRefs() ?? [],
       chatDestination: chatDestination(),
     });
@@ -308,9 +327,14 @@ export function SourcePathLink(props: SourcePathLinkProps) {
     const destination = chatDestination();
     try {
       const kind = target.entryKind === "unknown"
-        ? await sourceEntryKind({ projectId: target.projectId, rootId: resolved.rootId, path: relative, jobId: target.jobId }, getLycaonClient())
+        ? await sourceEntryKind({
+          projectId: target.projectId, rootId: resolved.rootId, path: relative,
+          jobId: target.jobId, workspaceKey: target.workspaceKey, expectedIncarnation: target.expectedIncarnation, sessionId: target.sessionId,
+          worktreeId: target.worktreeId,
+        }, getLycaonClient())
         : target.entryKind ?? "file";
       if (generation !== menuGeneration) return;
+      if (kind === "missing") throw new Error(MISSING_PATH);
       setMenu({ anchor, items: projectPathMenuItems({
         line: target.line, absolutePath: resolved.absolutePath,
         rootId: target.rootId, jobId: target.jobId, projectId: target.projectId,

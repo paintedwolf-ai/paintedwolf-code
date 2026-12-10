@@ -88,10 +88,13 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if err != nil {
 			return "", workerToolReject(InstructWorkerTool, in.Worker, in.AgentType, err)
 		}
+		if tctx.Effects.Out != nil {
+			tctx.Effects.Out.Instruction = &api.WorkerInstructReceipt{Outcome: receipt.Outcome, Round: receipt.Round, InstructionSeq: receipt.InstructionSeq}
+		}
 		if tctx.Effects.Out != nil && receipt.JobID != "" {
 			tctx.Effects.Out.OwnerRef = receipt.JobID
 			// The new round's completion lands on this result, as a task's does.
-			if receipt.Outcome == workerops.OutcomeStarted {
+			if receipt.Outcome == api.WorkerInstructOutcomeStarted {
 				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: receipt.JobID, ChildSessionID: started.ChildSessionID, AgentType: started.AgentType}
 			}
 		}

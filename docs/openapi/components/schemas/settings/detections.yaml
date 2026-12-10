@@ -30,12 +30,7 @@ components:
           pattern: '^[a-z0-9_-]+$'
           description: The pack id the row named. Absent when the row omitted one.
         code:
-          type: string
-          description: >
-            Why the row was refused, from a closed set shared with the scanner
-            catalogue: project_unknown_id, project_fields_forbidden,
-            project_unreadable, duplicate_id, invalid_entry. Clients branch on
-            this rather than on detail.
+          $ref: '../detection-pack-reject-code.generated.yaml#/components/schemas/DetectionPackRejectCode'
         detail:
           type: string
           description: What was wrong, for display beside the row.

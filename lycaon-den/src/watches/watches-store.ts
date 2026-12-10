@@ -12,6 +12,7 @@ import type {
   WatchRunEvent,
 } from "../api/types.ts";
 import { persistAppStateInBackground } from "../store/app-state-background-write.ts";
+import { projectWatchPayload } from "./project-watch-payload.ts";
 import {
   appStateUnwritten,
   flushAppState,
@@ -324,11 +325,12 @@ function applyProjectWatchesSnapshot(
   s.agent.clear();
   for (const item of snap.watches) {
     s.revisions.set(item.watch_id, item.revision);
-    if (item.standing_watch) {
-      s.standing.set(item.watch_id, item.standing_watch);
-    } else if (item.agent_watch) {
-      s.agent.set(item.watch_id, item.agent_watch);
-      upsertSessionWatchInternal(item.agent_watch);
+    const routed = projectWatchPayload(item);
+    if (routed?.kind === "standing") {
+      s.standing.set(item.watch_id, routed.watch);
+    } else if (routed?.kind === "agent") {
+      s.agent.set(item.watch_id, routed.watch);
+      upsertSessionWatchInternal(routed.watch);
     }
   }
   s.hasUnpriced = snap.has_unpriced_standing_watch;
@@ -484,10 +486,11 @@ export function ensureSessionWatchesHydrated(
 }
 
 function applyProjectedWatch(pw: ProjectWatch): void {
-  if (pw.standing_watch) {
-    upsertStandingWatchInStore(pw.standing_watch);
-  } else if (pw.agent_watch) {
-    upsertAgentWatchInStore(pw.agent_watch);
+  const routed = projectWatchPayload(pw);
+  if (routed?.kind === "standing") {
+    upsertStandingWatchInStore(routed.watch);
+  } else if (routed?.kind === "agent") {
+    upsertAgentWatchInStore(routed.watch);
   }
 }
 

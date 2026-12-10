@@ -67,6 +67,10 @@ export type FileBuffer = {
   documentRevision: number | null;
   /** Worker whose live overlay serves this read-only view. */
   jobId?: string;
+  /** Worker workspace key addressing this worker's own copy of the project. */
+  workspaceKey?: string;
+  /** Incarnation token of the worker workspace when resolved/loaded. */
+  incarnation?: string;
   /** Scroll and emphasis target, cleared after presentation. */
   revealLine?: number | null;
   /** 1-based column paired with revealLine (quick-open `:line:col`). */

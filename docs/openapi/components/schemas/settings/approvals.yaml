@@ -31,6 +31,7 @@ components:
       - rules
       - managed_rules
       - merged_from
+      - approval_posture
       - ai_rationale_enabled
       - never_ask
       additionalProperties: false

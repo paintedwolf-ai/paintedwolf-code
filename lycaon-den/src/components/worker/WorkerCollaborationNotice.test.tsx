@@ -62,12 +62,7 @@ describe("WorkerCollaborationNotice", () => {
     const applied = collaborationNoticeForToolPart(
       basePart({
         args: { worker: "auth-impl", instructions: "Cover expired refresh tokens." },
-        output: JSON.stringify({
-          worker: "auth-impl",
-          outcome: "started",
-          round: 2,
-          instruction_seq: 4,
-        }),
+        instruction: { outcome: "started", round: 2, instruction_seq: 4 },
       }),
       { sessionWorkers: [sampleWorker] },
     );
@@ -85,11 +80,7 @@ describe("WorkerCollaborationNotice", () => {
     const queued = collaborationNoticeForToolPart(
       basePart({
         args: { worker: "auth-impl", instructions: "Also run integration tests." },
-        output: JSON.stringify({
-          worker: "auth-impl",
-          outcome: "queued",
-          instruction_seq: 5,
-        }),
+        instruction: { outcome: "queued", instruction_seq: 5 },
       }),
       { sessionWorkers: [sampleWorker] },
     );

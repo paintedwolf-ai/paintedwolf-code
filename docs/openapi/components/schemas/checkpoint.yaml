@@ -99,6 +99,13 @@ components:
           type: string
         label:
           type: string
+        identity_status:
+          $ref: './package-identity-status.generated.yaml#/components/schemas/PackageIdentityStatus'
+        holders:
+          type: array
+          description: Listeners holding the reviewed local ports, on local listen and loopback connect targets.
+          items:
+            $ref: session/tool-results.yaml#/components/schemas/LoopbackListenerHolder
         details:
           type: object
           additionalProperties: true

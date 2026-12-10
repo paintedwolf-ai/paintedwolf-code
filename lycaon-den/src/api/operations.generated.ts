@@ -24,8 +24,10 @@ export const API_OPERATIONS = {
   bindGitWorktree: { method: "PUT", path: "/v1/sessions/{id}/git-worktree" },
   browseProjectSource: { method: "GET", path: "/v1/projects/{id}/source/browse", query: [
     {"name":"dir","type":"string"},
+    {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
+    {"name":"workspace_key","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   cancelLocalModelTransfer: { method: "POST", path: "/v1/providers/{provider_id}/local-model/cancel" },
@@ -129,6 +131,7 @@ export const API_OPERATIONS = {
     {"name":"recursive","type":"boolean"},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
+    {"name":"workspace_key","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   deleteProjectSourcePin: { method: "DELETE", path: "/v1/projects/{id}/source/pins/{pin_id}" },
@@ -228,11 +231,13 @@ export const API_OPERATIONS = {
   getFileBriefing: { method: "GET", path: "/v1/projects/{id}/source/file-briefings", query: [
     {"name":"document_id","type":"string"},
     {"name":"document_revision","type":"integer","minimum":1},
+    {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"path","type":"string","required":true},
     {"name":"presentation","type":"string","required":true,"enum":["current","document","version"]},
     {"name":"root_id","type":"string","required":true},
+    {"name":"session_id","type":"string"},
     {"name":"version_id","type":"string"},
-    {"name":"worker_id","type":"string"},
+    {"name":"workspace_key","type":"string"},
   ] },
   getFileSummariesSettings: { method: "GET", path: "/v1/settings/file-summaries" },
   getGitDiff: { method: "GET", path: "/v1/projects/{id}/git/repos/{repo_id}/diff", query: [
@@ -286,12 +291,13 @@ export const API_OPERATIONS = {
   ] },
   getProjectSource: { method: "GET", path: "/v1/projects/{id}/source", query: [
     {"name":"decode_as","type":"string","enum":["utf-16le","utf-16be"]},
+    {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"file_id","type":"string"},
     {"name":"include_deleted","type":"boolean"},
     {"name":"path","type":"string","minLength":1},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
-    {"name":"worker_id","type":"string"},
+    {"name":"workspace_key","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getProjectSourceAttribution: { method: "GET", path: "/v1/projects/{id}/source/attribution", query: [
@@ -339,11 +345,12 @@ export const API_OPERATIONS = {
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getProjectSourceRaw: { method: "GET", path: "/v1/projects/{id}/source/raw", query: [
+    {"name":"expected_incarnation","type":"string","minLength":1},
     {"name":"file_id","type":"string"},
     {"name":"path","type":"string","minLength":1},
     {"name":"root_id","type":"string"},
     {"name":"session_id","type":"string"},
-    {"name":"worker_id","type":"string"},
+    {"name":"workspace_key","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   getProjectSourceRevisionReview: { method: "GET", path: "/v1/projects/{id}/source/revisions/review", query: [
@@ -404,6 +411,7 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string","required":true},
     {"name":"worker","type":"string","required":true,"minLength":1},
   ] },
+  getWorkerJobWorkspace: { method: "GET", path: "/v1/sessions/{id}/workers/{worker_id}/workspace" },
   getWorkflowRun: { method: "GET", path: "/v1/workflow-runs/{id}" },
   getWorkflowRunReport: { method: "GET", path: "/v1/workflow-runs/{id}/report" },
   holdProjectManagedSecret: { method: "POST", path: "/v1/projects/{id}/secrets/{secret_id}/hold" },
@@ -675,6 +683,7 @@ export const API_OPERATIONS = {
   replaceProjectManagedSecretValue: { method: "PUT", path: "/v1/projects/{id}/secrets/{secret_id}/value" },
   replaceProjectSource: { method: "PUT", path: "/v1/projects/{id}/source", query: [
     {"name":"session_id","type":"string"},
+    {"name":"workspace_key","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   replaceProjectView: { method: "PUT", path: "/v1/projects/{id}/view" },
@@ -683,7 +692,9 @@ export const API_OPERATIONS = {
   replaceSourceViewportInterest: { method: "PUT", path: "/v1/projects/{id}/source/views/{view_id}/interests/{interest_id}" },
   replaceWebResearchCredential: { method: "PUT", path: "/v1/web-research/providers/{provider_id}/credential" },
   requestBriefing: { method: "POST", path: "/v1/projects/{id}/briefings" },
-  requestFileBriefing: { method: "POST", path: "/v1/projects/{id}/source/file-briefings" },
+  requestFileBriefing: { method: "POST", path: "/v1/projects/{id}/source/file-briefings", query: [
+    {"name":"session_id","type":"string"},
+  ] },
   reserveHomeStart: { method: "PUT", path: "/v1/home-starts/{launch_id}" },
   resetStore: { method: "POST", path: "/v1/store/reset" },
   resolveCheckpoint: { method: "POST", path: "/v1/sessions/{id}/checkpoints/{checkpoint_id}" },
@@ -716,6 +727,7 @@ export const API_OPERATIONS = {
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
   restoreRecoverySnapshot: { method: "POST", path: "/v1/backup/restore/recovery-snapshot" },
+  restoreWorkerWorkspace: { method: "POST", path: "/v1/sessions/{id}/worker-workspaces/{workspace_key}/restore" },
   resumeStandingWatch: { method: "POST", path: "/v1/projects/{id}/watches/{watch_id}/resume" },
   resumeWorkflowRun: { method: "POST", path: "/v1/workflow-runs/{id}/resume" },
   retrySourceOperation: { method: "POST", path: "/v1/projects/{id}/source/operations/{operation_id}/retry" },
@@ -1040,6 +1052,7 @@ export type OperationPathParameters = {
   getWebResearchSettings: Record<string, never>;
   getWorkerChanges: { id: string | number; };
   getWorkerHistory: Record<string, never>;
+  getWorkerJobWorkspace: { id: string | number; worker_id: string | number; };
   getWorkflowRun: { id: string | number; };
   getWorkflowRunReport: { id: string | number; };
   holdProjectManagedSecret: { id: string | number; secret_id: string | number; };
@@ -1168,6 +1181,7 @@ export type OperationPathParameters = {
   restoreProjectSourceCommitState: { id: string | number; commit_sha: string | number; };
   restoreProjectSourceVersion: { id: string | number; version_id: string | number; };
   restoreRecoverySnapshot: Record<string, never>;
+  restoreWorkerWorkspace: { id: string | number; workspace_key: string | number; };
   resumeStandingWatch: { id: string | number; watch_id: string | number; };
   resumeWorkflowRun: { id: string | number; };
   retrySourceOperation: { id: string | number; operation_id: string | number; };

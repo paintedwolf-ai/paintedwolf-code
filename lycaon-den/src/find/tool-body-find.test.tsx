@@ -424,6 +424,7 @@ describe("tool body find + collapsed reveal", () => {
       label: "Run tests",
       subject: "go test ./...",
       group: "Running commands",
+      headline_tier: 0,
       phase: "execute" as const,
       outcome: "Completed",
       state: "completed" as const,

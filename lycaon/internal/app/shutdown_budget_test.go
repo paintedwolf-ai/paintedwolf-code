@@ -5,14 +5,16 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/shellcontract"
 )
 
 // The shell shutdown budget includes every graceful phase before forced termination.
-func TestShutdownBudgetSecondsMatchesTheDrainPhases(t *testing.T) {
+func TestShellShutdownBudgetMatchesTheDrainPhases(t *testing.T) {
 	t.Parallel()
-	if got := time.Duration(ShutdownBudgetSeconds) * time.Second; got != ShutdownBudget {
-		t.Fatalf("ShutdownBudgetSeconds states %v but the phases sum to %v; "+
-			"the shell sizes its graceful-stop wait from the declaration", got, ShutdownBudget)
+	if got := time.Duration(shellcontract.Values.ShutdownBudgetSeconds) * time.Second; got != ShutdownBudget {
+		t.Fatalf("the shell contract states %v but the phases sum to %v; "+
+			"the shell sizes its graceful-stop wait from the contract", got, ShutdownBudget)
 	}
 }
 

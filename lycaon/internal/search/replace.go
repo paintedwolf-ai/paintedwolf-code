@@ -206,7 +206,7 @@ type ReplaceFileOutcome struct {
 	Path    string
 	Applied bool
 	Skipped bool
-	Reason  string
+	Reason  api.SearchReplaceSkipReason
 	Matches int
 }
 
@@ -249,7 +249,7 @@ func planOneReplaceFile(
 	base := ReplaceFileOutcome{RootID: file.RootID, Path: file.Path}
 	if !replacementPathAllowed(req.Query, file.Path) || !paths.allows(file.Path) {
 		base.Skipped = true
-		base.Reason = "source_path_denied"
+		base.Reason = api.SearchReplaceSkipPathDenied
 		return base, nil
 	}
 	read, err := req.Store.ReadReplaceContent(file.RootID, file.Path)
@@ -260,44 +260,44 @@ func planOneReplaceFile(
 	}
 	if read.Binary {
 		base.Skipped = true
-		base.Reason = "source_binary"
+		base.Reason = api.SearchReplaceSkipBinary
 		return base, nil
 	}
 	if read.Truncated || read.SHA256 == "" {
 		base.Skipped = true
-		base.Reason = "source_too_large"
+		base.Reason = api.SearchReplaceSkipTooLarge
 		return base, nil
 	}
 	wantSHA := strings.ToLower(strings.TrimSpace(file.SHA256))
 	if wantSHA == "" || !strings.EqualFold(read.SHA256, wantSHA) {
 		base.Skipped = true
-		base.Reason = "source_write_conflict"
+		base.Reason = api.SearchReplaceSkipWriteConflict
 		return base, nil
 	}
 	hunks := collectReplaceHunks(read.Content, matcher, req.Replacement)
 	kept := selectHunks(hunks, file.HunkIndexes)
 	if len(kept) == 0 {
 		base.Skipped = true
-		base.Reason = "no_hunks_selected"
+		base.Reason = api.SearchReplaceSkipNoHunksSelected
 		return base, nil
 	}
 	next, ok := applyHunksToContent(read.Content, kept)
 	if !ok {
 		base.Skipped = true
-		base.Reason = "source_write_conflict"
+		base.Reason = api.SearchReplaceSkipWriteConflict
 		return base, nil
 	}
 	limits := textfile.LimitsForRaw(replaceReadMaxBytes)
 	beforeRaw, err := textfile.EncodeBounded(read.Content, read.Encoding, limits)
 	if err != nil {
 		base.Skipped = true
-		base.Reason = "source_binary"
+		base.Reason = api.SearchReplaceSkipBinary
 		return base, nil
 	}
 	afterRaw, err := textfile.EncodeBounded(next, read.Encoding, limits)
 	if err != nil {
 		base.Skipped = true
-		base.Reason = "source_binary"
+		base.Reason = api.SearchReplaceSkipBinary
 		return base, nil
 	}
 	base.Applied = true
@@ -338,21 +338,21 @@ func applyHunksToContent(content string, kept []ReplaceHunk) (string, bool) {
 	return content, true
 }
 
-func replaceSkipReason(err error) string {
+func replaceSkipReason(err error) api.SearchReplaceSkipReason {
 	switch {
 	case err == nil:
 		return ""
 	case errors.Is(err, ErrReplaceWriteConflict):
-		return "source_write_conflict"
+		return api.SearchReplaceSkipWriteConflict
 	case errors.Is(err, ErrReplaceTooLarge):
-		return "source_too_large"
+		return api.SearchReplaceSkipTooLarge
 	case errors.Is(err, ErrReplaceBinary):
-		return "source_binary"
+		return api.SearchReplaceSkipBinary
 	case errors.Is(err, ErrReplaceNotFound):
-		return "source_not_found"
+		return api.SearchReplaceSkipNotFound
 	case errors.Is(err, ErrReplacePathDenied):
-		return "source_path_denied"
+		return api.SearchReplaceSkipPathDenied
 	default:
-		return "source_write_failed"
+		return api.SearchReplaceSkipWriteFailed
 	}
 }

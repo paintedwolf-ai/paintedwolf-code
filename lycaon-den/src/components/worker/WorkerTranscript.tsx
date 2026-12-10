@@ -18,6 +18,7 @@ import {
 import { liveGeneratingTokensFromMessages } from "../../chat/transcript/projection/generating-tokens.ts";
 import { workerTranscriptRowsForDisplay } from "../../chat/worker/worker-transcript-coalesce.ts";
 import { loadWorkerTranscriptPage, watchWorkerTranscriptLoadMore } from "../../chat/worker/worker-transcript-load-more.ts";
+import { createWorkerJobWorkspace } from "../../chat/worker/worker-job-workspace.ts";
 import type { TranscriptPageEdge } from "../../chat/transcript/layout/transcript-window.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { scrollportMotionContaining } from "../../platform/scrolling/scrollport-motion.ts";
@@ -101,6 +102,11 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
   const activityRows = () => (loadingEdge() === "start" ? [] : props.displayMessages());
   // Across a tail gap the rows end before the live tail, so nothing below them is current.
   const showsLiveEnd = () => !resident()?.hasTailGap;
+  const jobWorkspace = createWorkerJobWorkspace(
+    getLycaonClient,
+    () => props.worker().child_session_id?.trim() || props.worker().parent_session_id?.trim() || "",
+    workerId,
+  );
   const [requestPagingCheck, setRequestPagingCheck] = createSignal<() => void>();
   createEffect(() => ({ body: activityBody(), pane: paneRoot() }), ({ body, pane }) => {
     const viewport = pane
@@ -211,6 +217,7 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
             sessionId={props.worker().child_session_id?.trim() || null}
             projectId={props.worker().project_id?.trim() || undefined}
             branchJobId={props.worker().id}
+            branchWorkspace={jobWorkspace()}
             checkpointClient={getLycaonClient()}
             checkpointAppStore={props.appStore}
             projectDir={props.projectDir}

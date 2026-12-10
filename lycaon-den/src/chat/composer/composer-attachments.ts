@@ -301,6 +301,11 @@ export function isByteAttachmentKind(kind: ComposerPendingKind): boolean {
   return isPayloadKind(kind) || kind === "reject";
 }
 
+/** True when the chip carries payload bytes or was refused as a payload, narrowed to that shape. */
+export function isByteAttachment(att: ComposerPendingAttachment): att is ComposerPendingByteAttachment {
+  return isByteAttachmentKind(att.kind);
+}
+
 /** True when the chip reaches the model as one image: an image, or a video's frame sheet. */
 export function countsAsImage(attachment: ComposerPendingKind | ComposerPendingAttachment): boolean {
   const kind = typeof attachment === "string" ? attachment : attachment.kind;

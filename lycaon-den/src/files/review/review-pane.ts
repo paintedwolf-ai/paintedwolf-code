@@ -231,7 +231,8 @@ export function reviewScopeAvailable(scope: ReviewLensScope, availability: Revie
       return availability.chatSelected;
     case "commit":
       return availability.commitAvailable;
-    default:
+    case "new":
+    case "pin":
       return true;
   }
 }

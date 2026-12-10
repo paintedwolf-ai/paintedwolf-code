@@ -7,17 +7,18 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/api/workersource"
 	"github.com/lycaon/lycaon/internal/filebriefing"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func (s *Handler) HandleRequestFileBriefing(w http.ResponseWriter, r *http.Request) {
-	p, ok := requestscope.ProjectByURLID(s.ProjectRegistry, s.responses, w, r)
+	base, ok := requestscope.ProjectByURLID(s.ProjectRegistry, s.responses, w, r)
 	if !ok {
 		return
 	}
-	p, ok = requestscope.ProjectForRequest(s.SessionStore, s.responses, w, r, p)
+	p, ok := requestscope.ProjectForRequest(s.SessionStore, s.responses, w, r, base)
 	if !ok {
 		return
 	}
@@ -32,8 +33,6 @@ func (s *Handler) HandleRequestFileBriefing(w http.ResponseWriter, r *http.Reque
 	}
 	req.RootID, req.Path = strings.TrimSpace(req.RootID), strings.TrimSpace(req.Path)
 	req.Presentation, req.Trigger = strings.TrimSpace(req.Presentation), strings.TrimSpace(req.Trigger)
-	req.WorkerID, req.DocumentID = strings.TrimSpace(req.WorkerID), strings.TrimSpace(req.DocumentID)
-	req.VersionID = strings.TrimSpace(req.VersionID)
 	if req.RootID == "" || req.Path == "" {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "root_id and path are required")
 		return
@@ -42,13 +41,14 @@ func (s *Handler) HandleRequestFileBriefing(w http.ResponseWriter, r *http.Reque
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "trigger must be automatic or manual")
 		return
 	}
-	resolved, err := s.resolveFileBriefing(r.Context(), p, req)
+	sel, invalid := workersource.NewSelector(req.WorkspaceKey, req.ExpectedIncarnation)
+	if invalid != nil {
+		s.responses.InvalidField(w, invalid.Field, invalid.Reason)
+		return
+	}
+	resolved, err := s.resolveFileBriefing(r.Context(), s.briefingScope(r, base, p, sel), req)
 	if err != nil {
-		if code, message, ok := FileBriefingRequestError(err); ok {
-			s.responses.Fail(w, code, message)
-		} else {
-			s.responses.InternalError(w, r, err)
-		}
+		s.writeResolveError(w, r, err)
 		return
 	}
 	briefing, err := s.FileBriefings.Request(r.Context(), resolved.target(p), req.Trigger)
@@ -64,11 +64,11 @@ func (s *Handler) HandleRequestFileBriefing(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Handler) HandleGetFileBriefing(w http.ResponseWriter, r *http.Request) {
-	p, ok := requestscope.ProjectByURLID(s.ProjectRegistry, s.responses, w, r)
+	base, ok := requestscope.ProjectByURLID(s.ProjectRegistry, s.responses, w, r)
 	if !ok {
 		return
 	}
-	p, ok = requestscope.ProjectForRequest(s.SessionStore, s.responses, w, r, p)
+	p, ok := requestscope.ProjectForRequest(s.SessionStore, s.responses, w, r, base)
 	if !ok {
 		return
 	}
@@ -90,18 +90,20 @@ func (s *Handler) HandleGetFileBriefing(w http.ResponseWriter, r *http.Request) 
 		s.responses.InvalidQuery(w, queryErr)
 		return
 	}
+	sel, invalid := workersource.QuerySelector(r.URL.Query())
+	if invalid != nil {
+		s.responses.InvalidField(w, invalid.Field, invalid.Reason)
+		return
+	}
 	req := wire.FileBriefingRequest{
 		RootID: rootID, Path: path, Presentation: strings.TrimSpace(r.URL.Query().Get("presentation")), Trigger: "automatic",
-		WorkerID: strings.TrimSpace(r.URL.Query().Get("worker_id")), DocumentID: strings.TrimSpace(r.URL.Query().Get("document_id")),
+		WorkspaceKey: sel.WorkspaceKey, ExpectedIncarnation: sel.ExpectedIncarnation,
+		DocumentID:       strings.TrimSpace(r.URL.Query().Get("document_id")),
 		DocumentRevision: documentRevision, VersionID: strings.TrimSpace(r.URL.Query().Get("version_id")),
 	}
-	resolved, err := s.resolveFileBriefing(r.Context(), p, req)
+	resolved, err := s.resolveFileBriefing(r.Context(), s.briefingScope(r, base, p, sel), req)
 	if err != nil {
-		if code, message, ok := FileBriefingRequestError(err); ok {
-			s.responses.Fail(w, code, message)
-		} else {
-			s.responses.InternalError(w, r, err)
-		}
+		s.writeResolveError(w, r, err)
 		return
 	}
 	briefing, err := s.FileBriefings.Get(r.Context(), resolved.target(p))
@@ -110,6 +112,22 @@ func (s *Handler) HandleGetFileBriefing(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, filebriefing.Response(briefing))
+}
+
+func (s *Handler) briefingScope(r *http.Request, base, p *project.Project, sel workersource.Selector) briefingScope {
+	return briefingScope{project: p, base: base, caller: requestscope.Caller(r), sessionID: r.URL.Query().Get("session_id"), worker: sel}
+}
+
+func (s *Handler) writeResolveError(w http.ResponseWriter, r *http.Request, err error) {
+	if failure, ok := workersource.FailureFor(err); ok {
+		s.responses.FailDetails(w, failure.Code, failure.Details, failure.Message)
+		return
+	}
+	if code, message, ok := FileBriefingRequestError(err); ok {
+		s.responses.Fail(w, code, message)
+		return
+	}
+	s.responses.InternalError(w, r, err)
 }
 
 func projectRootPath(p *project.Project, rootID string) string {

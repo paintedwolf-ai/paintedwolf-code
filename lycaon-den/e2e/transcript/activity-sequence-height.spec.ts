@@ -12,7 +12,7 @@ modelIndependentWebE2e("the first activity arrow preserves the collapsed card he
   const call = crypto.randomUUID();
   const created = "2026-10-30T10:00:00Z";
   const activities: CommandActivity[] = ["Running programs", "Reading files"].map((group, index) => ({
-    id: String(index), group, label: index ? "Read file" : "Run process",
+    id: String(index), group, headline_tier: 1, label: index ? "Read file" : "Run process",
     subject: index ? "result.txt" : "make", directory: ".", state: "completed",
     outcome: "Completed", execution_ids: [String(index)], spans: [], steps: [],
   }));

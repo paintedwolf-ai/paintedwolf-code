@@ -1,4 +1,4 @@
-import type { ApprovalSecretDestinationKind, ElevatedAccessEffect } from "../../api/types.ts";
+import type { ApprovalSecretDestinationKind, ApprovalSubjectKind, ElevatedAccessEffect } from "../../api/types.ts";
 
 const ELEVATED_EFFECT_LABELS: Record<ElevatedAccessEffect, string> = {
   direct_network: "direct network access",
@@ -7,6 +7,23 @@ const ELEVATED_EFFECT_LABELS: Record<ElevatedAccessEffect, string> = {
   credential_store: "OS credential store access",
   local_service: "local service access",
 };
+
+const TARGET_SET_NOUN = {
+  action: "actions",
+  action_set: "actions",
+  socket_set: "local services",
+  direct_ip: "addresses",
+  process_control: "processes",
+  credential_store: "credential stores",
+  host_execution: "commands",
+  local_listen: "ports",
+  loopback_connect: "local services",
+  destination_set: "destinations",
+  write_root_set: "write locations",
+  read_path_set: "read locations",
+  secret: "secrets",
+  package_set: "packages",
+} as const satisfies Record<ApprovalSubjectKind, string>;
 
 /** Static approval UI copy. */
 
@@ -55,7 +72,10 @@ export const APPROVALS_COPY = {
       runCommand: "Run command",
       useTool: (tool: string) => `Use ${tool}`,
       applyChanges: "Apply changes",
+      /** A checkpoint kind this version cannot show. */
+      unknown: "Review a request",
     },
+    unknownKind: "This version of Painted Wolf Code can't show this request. Update the app to decide it.",
     /** Primary verbs: Allow for permissions, Apply for bytes; kind-specific only
      * when the verb is the meaning. */
     allow: "Allow",
@@ -134,19 +154,8 @@ export const APPROVALS_COPY = {
     },
     /** Full target sets open in Files. */
     targetSet: {
-      show: (count: number, kind?: string) => {
-        const noun =
-          kind === "destination_set"
-            ? "destinations"
-            : kind === "action_set"
-              ? "actions"
-              : kind === "socket_set"
-                ? "local services"
-                : kind === "write_root_set"
-                  ? "write locations"
-                  : kind === "package_set"
-                    ? "packages"
-                  : "items";
+      show: (count: number, kind?: ApprovalSubjectKind) => {
+        const noun = kind !== undefined && Object.hasOwn(TARGET_SET_NOUN, kind) ? TARGET_SET_NOUN[kind] : "targets";
         return `Show all ${count} ${noun}`;
       },
     },
@@ -155,6 +164,7 @@ export const APPROVALS_COPY = {
       notFound: "Package or version not found in the registry identity index — this approval will not be reused",
       unavailable: "Registry identity unavailable — this approval will not be reused",
       unsupported: "Registry identity is not supported — this approval will not be reused",
+      unknown: "Registry identity unknown — this approval will not be reused",
       publishedToday: "published today",
       publishedDaysAgo: (days: number) => `published ${days} days ago`,
       verifiedSource: "source attestation verified",
@@ -217,6 +227,8 @@ export const APPROVALS_COPY = {
           "The service runs outside the sandbox with your permissions. It may act on files, processes, devices, or the network on this command's behalf, and those inner actions may not be visible here.",
         direct_ip:
           "The app cannot observe or check the destinations this command reaches.",
+        /** A consequence this version does not know. */
+        unknown: "This version of Painted Wolf Code can't describe this risk. Review the details before you allow it.",
       },
     },
     decision: {

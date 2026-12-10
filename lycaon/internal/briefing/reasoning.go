@@ -1,6 +1,10 @@
 package briefing
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 // SourceReasoning is the source kind of the model's own reasoning excerpt.
 const SourceReasoning = "reasoning"
@@ -41,6 +45,7 @@ func ReasoningItem(in ReasoningInput, audience string) ReasoningEvidence {
 		text, ref = in.Excerpt.Text, in.Excerpt.Ref
 	}
 	item, clamped := boundedItem(reasoningItemKey, RoleContext, SourceReasoning, ref, text, sectionRunes, in.Gap, audience)
+	item.TextForm = api.BriefingTextFormProse
 	var quality []string
 	sent := item.Inclusion == IncludedWhole || item.Inclusion == IncludedTruncated
 	if excerpt := in.Excerpt; excerpt != nil && sent {

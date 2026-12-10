@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/pkg/api"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -47,7 +49,9 @@ type Item struct {
 	Inclusion  Inclusion `json:"inclusion"`
 	Reason     string    `json:"reason,omitempty"`
 	Text       string    `json:"-"`
-	Digest     string    `json:"digest,omitempty"`
+	// TextForm is how Text reads; it never enters the hash.
+	TextForm api.BriefingTextForm `json:"-"`
+	Digest   string               `json:"digest,omitempty"`
 	// Audience is the session whose readers may see the item; empty means
 	// anyone who can read the project. It never enters the hash.
 	Audience string `json:"-"`
@@ -165,17 +169,22 @@ func (m Manifest) Unavailable() int {
 // displayItem is an item with the excerpt it submitted.
 type displayItem struct {
 	Item
-	Text     string `json:"text,omitempty"`
-	Audience string `json:"audience,omitempty"`
+	Text     string               `json:"text,omitempty"`
+	TextForm api.BriefingTextForm `json:"text_form"`
+	Audience string               `json:"audience,omitempty"`
 }
 
 // Display serializes the sealed manifest with each item's submitted excerpt,
-// which is what an evidence view shows.
+// which is what an evidence view shows. An item without a declared text form
+// is refused.
 func (m Manifest) Display() ([]byte, error) {
 	sealed := m.Sealed()
 	items := make([]displayItem, len(sealed.Items))
 	for i, item := range sealed.Items {
-		items[i] = displayItem{Item: item, Text: item.Text, Audience: item.Audience}
+		if !slices.Contains(api.AllBriefingTextFormValues(), item.TextForm) {
+			return nil, fmt.Errorf("briefing item %s declares no text form", item.Key)
+		}
+		items[i] = displayItem{Item: item, Text: item.Text, TextForm: item.TextForm, Audience: item.Audience}
 	}
 	return json.Marshal(struct {
 		Manifest

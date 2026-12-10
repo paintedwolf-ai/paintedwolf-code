@@ -177,20 +177,6 @@ var targetKinds = map[TargetKind]bool{
 	TargetSymbol: true, TargetFinding: true, TargetInstruction: true,
 }
 
-// PresetID names a host-managed execution boundary.
-type PresetID string
-
-const (
-	PresetInspectFile PresetID = "inspect_file"
-	PresetEditFile    PresetID = "edit_file"
-	PresetEditSibling PresetID = "edit_sibling"
-	PresetFixFinding  PresetID = "fix_finding"
-)
-
-var presetIDs = map[PresetID]bool{
-	PresetInspectFile: true, PresetEditFile: true, PresetEditSibling: true, PresetFixFinding: true,
-}
-
 // PropertyType is the closed configuration value universe.
 type PropertyType string
 

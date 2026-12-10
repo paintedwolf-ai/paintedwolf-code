@@ -56,7 +56,7 @@ func TestFileOperationDurableReceiptAndRestart(t *testing.T) {
 func TestFileOperationObserversSeeEveryPersistedState(t *testing.T) {
 	service := NewService(NewStore(nil))
 	var states []string
-	service.Observe(func(r Request) { states = append(states, r.State+"/"+r.Phase) })
+	service.Observe(func(r Request) { states = append(states, r.State+"/"+string(r.Phase)) })
 	run, _, err := service.Admit(t.Context(), requestFixture(), false)
 	testutil.FailErr(t, "admit", err)
 	run.Execute(t.Context(), func(ctx context.Context) Outcome {

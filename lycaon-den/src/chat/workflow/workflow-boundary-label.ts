@@ -25,8 +25,10 @@ export function workflowBoundaryLabel(
   meta: WorkflowBoundaryMeta | undefined,
   run?: WorkflowRun,
 ): string {
-  const event = meta?.event ?? "started";
   const name = workflowDisplayName(meta?.workflow_id, run);
+  // A row without its boundary event names the workflow and claims no transition.
+  if (!meta) return name;
+  const event = meta.event;
   switch (event) {
     case "started":
       return `${name} started`;
@@ -47,6 +49,7 @@ export function workflowBoundaryLabel(
     case "resumed":
       return `${name} resumed`;
     default:
-      return `${name} ${event}`;
+      event satisfies never;
+      return name;
   }
 }

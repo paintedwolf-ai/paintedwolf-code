@@ -18,7 +18,7 @@ import { APPROVALS_COPY } from "../../settings/security/approvals-copy.ts";
 import { focusRegion } from "../../shortcuts/focus-region.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { BriefingEvidenceLink, BriefingSummary, type SummarySection } from "../../briefing/BriefingSummary.tsx";
-import type { BriefingEvidenceRef } from "../../api/types.ts";
+import type { ApprovalSubjectKind, BriefingEvidenceRef } from "../../api/types.ts";
 import { Scrollport } from "../primitives/Scrollport.tsx";
 import {
   createDockCollapse,
@@ -547,7 +547,7 @@ function TargetList(p: { targets: ApprovalTarget[]; preview?: (target: ApprovalT
 
 export function SubjectTargets(p: {
   title: string;
-  kind?: string;
+  kind?: ApprovalSubjectKind;
   targets: ApprovalTarget[];
   preview?: (target: ApprovalTarget) => string;
   sharedFact?: string;

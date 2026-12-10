@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/briefing"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ProfileID names file summaries among briefing profiles.
@@ -29,9 +30,9 @@ func materialManifest(input Input, facts fileFacts, coverage materialCoverage, p
 		Template: briefing.Template{ID: ProfileID, Version: textDigest(cfg.SystemPrompt)},
 		Contract: briefing.Contract{MaxRunes: cfg.Generation.MaxOutputChars},
 		Items: []briefing.Item{
-			{Key: "file", Role: briefing.RoleStructure, SourceKind: "file", Ref: input.Path, Revision: input.SourceSHA256, Inclusion: briefing.IncludedWhole, Text: jsonString(facts)},
-			{Key: "selection", Role: briefing.RoleContext, SourceKind: "selection", Ref: input.Path, Inclusion: briefing.IncludedWhole, Text: jsonString(coverage)},
-			{Key: "material", Role: briefing.RoleObservation, SourceKind: "file_excerpt", Ref: input.Path, Revision: input.SourceSHA256, Inclusion: inclusion, Text: prompt},
+			{Key: "file", TextForm: api.BriefingTextFormLiteral, Role: briefing.RoleStructure, SourceKind: "file", Ref: input.Path, Revision: input.SourceSHA256, Inclusion: briefing.IncludedWhole, Text: jsonString(facts)},
+			{Key: "selection", TextForm: api.BriefingTextFormLiteral, Role: briefing.RoleContext, SourceKind: "selection", Ref: input.Path, Inclusion: briefing.IncludedWhole, Text: jsonString(coverage)},
+			{Key: "material", TextForm: api.BriefingTextFormLiteral, Role: briefing.RoleObservation, SourceKind: "file_excerpt", Ref: input.Path, Revision: input.SourceSHA256, Inclusion: inclusion, Text: prompt},
 		},
 	}
 }

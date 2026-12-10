@@ -12,6 +12,7 @@ import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
 import { scheduleFilesHotExitPersist } from "../documents/files-hot-exit.ts";
 import { presentOpenedDocument, receiveOpenedEditorDocument, releaseUnclaimedEditorDocument } from "../documents/editor-document.ts";
 import { openFileBufferSource } from "../source/files-source-read.ts";
+import { WORKER_WORKSPACE_UNAVAILABLE } from "../source/worker-workspace-unavailable.ts";
 import { setSelectedFileVersion } from "../history/files-version-selection.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { applyFilesBufferEditorDocument, applyFilesBufferLoad, applyFilesBufferLoadError, setFilesBufferCapacityError, finishFilesBufferLoad, markFilesBufferLoading } from "../documents/project-files-buffer-io.ts";
@@ -218,21 +219,25 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
       bufferLoadRequests.isCurrent(requestKey, reopenToken) && projectFilesState(projectId()).byKey[settledKey] != null;
     void (async () => {
       try {
-        const wt = buf.jobId ? undefined : bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
+        if (buf.jobId && !buf.workspaceKey) {
+          throw new Error(WORKER_WORKSPACE_UNAVAILABLE);
+        }
+        const isWorker = Boolean(buf.workspaceKey);
+        const wt = isWorker ? undefined : bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
         const res = await c.getProjectSource(projectId(), buf.path, {
-          workerId: buf.jobId,
+          ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),
           rootId: buf.rootId || undefined,
-          fileId: outsideFileId(projectId(), buf),
+          fileId: isWorker ? undefined : outsideFileId(projectId(), buf),
           sessionId: sourceSessionId(),
           ...(wt ? { worktreeId: wt } : {}),
           decodeAs,
         });
         if (!isCurrent()) return;
-        if (res.workspace_kind !== (buf.jobId ? "worker" : "project")) {
+        if (res.workspace_kind !== (isWorker ? "worker" : "project")) {
           throw new Error("Source read returned the wrong workspace kind.");
         }
         const linkedCheckout = Boolean(buf.worktreeId || (buf.branchId && buf.branchId !== ""));
-        if (!buf.jobId && !linkedCheckout && res.workspace_id !== filesWorkspaceId()) {
+        if (!isWorker && !linkedCheckout && res.workspace_id !== filesWorkspaceId()) {
           refreshProjectWorkspace(res.workspace_id);
           return;
         }

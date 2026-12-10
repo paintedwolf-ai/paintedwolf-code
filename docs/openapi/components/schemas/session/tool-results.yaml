@@ -142,6 +142,10 @@ components:
           x-go-pointer: true
           $ref: "#/components/schemas/WorkerDispatch"
           description: Producer-stated worker dispatch identity.
+        instruction:
+          x-go-pointer: true
+          $ref: "#/components/schemas/WorkerInstructReceipt"
+          description: What an instruct_worker call did.
         completion:
           x-go-pointer: true
           $ref: "#/components/schemas/ToolCompletion"
@@ -389,6 +393,24 @@ components:
         id:
           type: string
           pattern: '^[A-Za-z0-9_.:-]+$'
+    WorkerInstructReceipt:
+      x-go-generate: true
+      type: object
+      required: [outcome, instruction_seq]
+      additionalProperties: false
+      properties:
+        outcome:
+          $ref: '../worker-instruct-outcome.generated.yaml#/components/schemas/WorkerInstructOutcome'
+        round:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The worker round the instruction reached.
+        instruction_seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The instruction's place in the worker conversation.
     WorkerDispatch:
       x-go-generate: true
       type: object
@@ -609,9 +631,30 @@ components:
           description: The write removed the file; its diff has no current file target.
         path:
           type: string
+        checkout:
+          x-go-pointer: true
+          $ref: "#/components/schemas/FileEditCheckout"
         before:
           type: [string, "null"]
         after:
+          type: string
+    FileEditCheckout:
+      x-go-generate: true
+      type: object
+      required: [worktree_id, root_id, path]
+      additionalProperties: false
+      description: >-
+        Registered Git checkout that holds an edit outside the attached
+        folders, with the attached folder that checkout mirrors and the file's
+        path within it.
+      properties:
+        worktree_id:
+          type: string
+          format: uuid
+        root_id:
+          type: string
+          format: uuid
+        path:
           type: string
     OverlayPromotion:
       x-go-generate: true

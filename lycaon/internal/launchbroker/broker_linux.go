@@ -59,13 +59,6 @@ type PeerQuery struct {
 	Handles []uint64 `json:"handles"`
 }
 
-// PeerMatch reports the broker's fail-closed attribution decision.
-type PeerMatch struct {
-	Matched bool   `json:"matched"`
-	PID     int    `json:"pid,omitempty"`
-	Handle  uint64 `json:"handle,omitempty"`
-}
-
 // ControlSpace is the ancillary buffer a receiver needs for one request.
 func ControlSpace() int {
 	return unix.CmsgSpace((RequiredFiles+MaxExtraFiles)*4) + controlSlack
@@ -90,16 +83,6 @@ type Request struct {
 	// ExtraFileLayout marks inherited slots as open (1) or closed (0).
 	// An omitted layout keeps every supplied slot open.
 	ExtraFileLayout string `json:"extra_file_layout,omitempty"`
-}
-
-// Event is one report on a call channel.
-type Event struct {
-	Started int        `json:"started,omitempty"`
-	Exited  bool       `json:"exited,omitempty"`
-	Code    int        `json:"code,omitempty"`
-	Signal  int        `json:"signal,omitempty"`
-	Error   string     `json:"error,omitempty"`
-	Peer    *PeerMatch `json:"peer,omitempty"`
 }
 
 // Validate checks a request's shape.

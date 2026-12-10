@@ -5,7 +5,7 @@ import { render, screen } from "@solidjs/testing-library";
 import { SessionTranscript } from "./SessionTranscript.tsx";
 
 describe("SessionTranscript worker layout", () => {
-  it("renders worker summary envelope as markdown", () => {
+  it("renders worker summary prose as markdown", () => {
     render(() => (
       <SessionTranscript
         layout="worker"
@@ -13,10 +13,7 @@ describe("SessionTranscript worker layout", () => {
           {
             id: "ws-1",
             role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-            content: `<task job_id="job-1" state="complete">
-  <summary>Short</summary>
-  <task_result>## Worker result</task_result>
-</task>`,
+            content: "## Worker result",
             created_at: "2026-01-01T00:00:00Z",
           },
         ]}
@@ -36,10 +33,7 @@ describe("SessionTranscript worker layout", () => {
           {
             id: "ws-2",
             role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-            content: `<task job_id="job-2" state="complete">
-  <summary>Short</summary>
-  <task_result>The fix landed in \`src/foo.ts\`.</task_result>
-</task>`,
+            content: "The fix landed in `src/foo.ts`.",
             grounding: {
               traced: true,
               cited_evidence: [{ path: "src/foo.ts", line: 9 }],

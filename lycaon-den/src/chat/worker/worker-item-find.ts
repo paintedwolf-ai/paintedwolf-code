@@ -21,7 +21,38 @@ export async function searchWorkerItem(item: DisplayTranscriptItem, sessionId: s
     }
     return found.slice(0,10000);
   }
-  const text = "text" in item ? workerTranscriptMarkdownSource(item.text) : "content" in item ? item.content : "label" in item ? item.label :
-    "steps" in item ? item.steps.map(step=>step.label).join("\n") : item.kind === "checkpoint" ? [item.meta.subject,item.meta.causing_command].filter(Boolean).join("\n") : "";
-  return findLiteralOffsets(text,query,sensitive).map(match=>({ from:match.start,to:match.start+match.length }));
+  return findLiteralOffsets(workerItemSearchText(item),query,sensitive).map(match=>({ from:match.start,to:match.start+match.length }));
+}
+
+/** The text each row kind shows, so find matches what the reader sees. */
+function workerItemSearchText(item: DisplayTranscriptItem): string {
+  switch (item.kind) {
+    case "user":
+    case "pending_user":
+    case "assistant":
+    case "draft":
+    case "fallback":
+      return workerTranscriptMarkdownSource(item.text);
+    case "blueprint_card":
+      return item.content;
+    case "activity_span":
+    case "workflow_boundary":
+      return item.label;
+    case "progress_complete":
+    case "progress_update":
+      return item.steps.map(step=>step.label).join("\n");
+    case "checkpoint":
+      return [item.meta.subject,item.meta.causing_command].filter(Boolean).join("\n");
+    case "workflow_feedback":
+    case "workflow_explain":
+    case "tool":
+    case "activity_group":
+    case "worker_group":
+    case "worker_file_edit":
+    case "file_edit":
+    case "time_marker":
+    case "unread_marker":
+    case "turn_tail":
+      return "";
+  }
 }

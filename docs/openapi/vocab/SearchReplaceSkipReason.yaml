@@ -1,0 +1,39 @@
+# SearchReplaceSkipReason — why a selected file was left unchanged by a replace.
+name: SearchReplaceSkipReason
+go_const_prefix: SearchReplaceSkip
+description: >-
+  Why a selected file was left unchanged by a search-and-replace apply.
+ts_labels:
+  path: lycaon-den/src/search/search-replace-skip-reason.generated.ts
+  const: SKIP_REASON_LABELS
+  type_import: ../api/types.ts
+  doc: Labels beside each file a replace left unchanged.
+values:
+  - id: source_path_denied
+    go: PathDenied
+    comment: the path is outside what the replace may write.
+    label: Not allowed here
+  - id: source_binary
+    go: Binary
+    comment: the file is binary.
+    label: Binary file
+  - id: source_too_large
+    go: TooLarge
+    comment: the file exceeds the replace size cap.
+    label: File too large
+  - id: source_write_conflict
+    go: WriteConflict
+    comment: the file changed after the preview.
+    label: Changed since preview
+  - id: source_not_found
+    go: NotFound
+    comment: the file no longer exists.
+    label: File not found
+  - id: source_write_failed
+    go: WriteFailed
+    comment: the write failed for another reason.
+    label: Couldn’t write the file
+  - id: no_hunks_selected
+    go: NoHunksSelected
+    comment: every change in the file was deselected.
+    label: No changes selected

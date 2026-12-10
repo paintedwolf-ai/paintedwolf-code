@@ -3,6 +3,7 @@ import {
   appendPivotFilter,
   applyFieldSuggestion,
   filterToken,
+  formatLintMessage,
   lintFromApiError,
   removeFilterToken,
   setQueryFilter,
@@ -76,7 +77,9 @@ describe("search-query-model", () => {
   });
 
   it("lints empty query", () => {
-    expect(lintSearchQuery("   ")?.kind).toBe("syntax");
+    const lint = lintSearchQuery("   ");
+    expect(lint?.kind).toBe("empty_query");
+    expect(lint && formatLintMessage(lint)).not.toBe(lint?.message);
   });
 
   it("rewrites project scope", () => {
@@ -364,11 +367,11 @@ describe("lintFromApiError", () => {
     });
   });
 
-  it("defaults safely without details", () => {
-    expect(lintFromApiError({ message: "boom" })).toEqual({
-      offset: 0,
-      kind: "syntax",
-      message: "boom",
-    });
+  it("keeps an undeclared or unrecognized kind unknown and shows the host's message", () => {
+    for (const details of [undefined, { kind: "future_kind" }]) {
+      const lint = lintFromApiError({ message: "boom", details });
+      expect(lint).toEqual({ offset: 0, kind: "unknown", message: "boom" });
+      expect(formatLintMessage(lint)).toBe("boom");
+    }
   });
 });

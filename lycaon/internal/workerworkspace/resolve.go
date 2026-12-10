@@ -1,0 +1,395 @@
+package workerworkspace
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspace"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+// Intent selects how Resolve acquires a worker workspace.
+type Intent string
+
+const (
+	// IntentLive leases an existing tree without renewing retention or rebuilding.
+	IntentLive Intent = "live"
+	// IntentRestore explicitly rebuilds an evicted tree, serialized per binding.
+	IntentRestore Intent = "restore"
+)
+
+// FaultKind classifies typed worker workspace resolution failures.
+type FaultKind string
+
+const (
+	FaultNotFound          FaultKind = "not_found"
+	FaultReplaced          FaultKind = "replaced"
+	FaultCleared           FaultKind = "cleared"
+	FaultGone              FaultKind = "gone"
+	FaultVolumeUnavailable FaultKind = "volume_unavailable"
+	FaultUnavailable       FaultKind = "unavailable"
+)
+
+// Fault is a typed worker workspace resolution error.
+type Fault struct {
+	Kind       FaultKind
+	Restorable bool
+	Message    string
+	Cause      error
+}
+
+func (f *Fault) Error() string {
+	if f == nil {
+		return ""
+	}
+	if f.Message != "" {
+		return f.Message
+	}
+	return string(f.Kind)
+}
+
+func (f *Fault) Unwrap() error {
+	if f == nil {
+		return nil
+	}
+	return f.Cause
+}
+
+// Resolved holds an active lease and captured root map for one worker workspace.
+// Always call Release when finished.
+type Resolved struct {
+	Lease          *worker.BranchLease
+	RootMap        []projectroot.RootRef
+	Incarnation    string
+	Descriptor     Descriptor
+	BindingJobID   string
+	Restore        *RestoreResult
+	incarnations   interface{ TokenForLane(string, int64) string }
+	laneGeneration int64
+}
+
+// Release releases the held branch lease. Safe to call more than once.
+func (r *Resolved) Release() {
+	if r == nil || r.Lease == nil {
+		return
+	}
+	r.Lease.Release()
+}
+
+// Revalidate verifies that the leased branch's incarnation has not advanced
+// since acquisition. A mismatch returns a FaultReplaced error.
+func (r *Resolved) Revalidate() error {
+	if r == nil || r.Lease == nil || r.incarnations == nil {
+		return nil
+	}
+	current := r.incarnations.TokenForLane(r.Lease.Root, r.laneGeneration)
+	if current != r.Incarnation {
+		return &Fault{
+			Kind:    FaultReplaced,
+			Message: "worker workspace was replaced while reading",
+		}
+	}
+	return nil
+}
+
+// Resolve validates session-family and project membership for workspaceKey and
+// resolves it according to intent.
+//
+// IntentLive uses LeaseExistingBranch(Touch: false) and never rebuilds.
+// IntentRestore runs EnsureWorkerBranch(binding_job_id) single-flight per
+// binding and returns the restore report alongside a live lease.
+func (s *Service) Resolve(
+	ctx context.Context,
+	person people.Person,
+	projectID, sessionID, workspaceKey, expectedIncarnation string,
+	intent Intent,
+) (*Resolved, error) {
+	workspaceKey = strings.TrimSpace(workspaceKey)
+	expectedIncarnation = strings.TrimSpace(expectedIncarnation)
+	if workspaceKey == "" {
+		return nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
+	}
+	bindings, err := s.familyBindings(ctx, person, projectID, sessionID)
+	if err != nil {
+		return nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
+	}
+	matched := bindingForKey(bindings, workspaceKey)
+	if matched == nil {
+		return nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
+	}
+
+	switch intent {
+	case IntentLive:
+		return s.resolveLive(ctx, matched, expectedIncarnation)
+	case IntentRestore:
+		return s.resolveRestore(ctx, matched)
+	default:
+		return nil, fmt.Errorf("unknown worker workspace resolve intent %q", intent)
+	}
+}
+
+func (s *Service) resolveLive(ctx context.Context, b *laneBinding, expectedIncarnation string) (*Resolved, error) {
+	if b.descriptor.State == StatePreparing || b.descriptor.State == StateRecovering {
+		return nil, &Fault{
+			Kind:    FaultUnavailable,
+			Message: "worker workspace is not ready yet",
+		}
+	}
+	lease, err := worker.LeaseExistingBranch(ctx, b.bindingTask, worker.BranchLeaseOptions{Touch: false})
+	if err != nil {
+		return nil, mapBranchLeaseError(err)
+	}
+	if err := ctx.Err(); err != nil {
+		lease.Release()
+		return nil, err
+	}
+	if err := s.lifeCtx.Err(); err != nil {
+		lease.Release()
+		return nil, err
+	}
+	inc := s.incarnations.TokenForLane(lease.Root, b.descriptor.LaneGeneration)
+	if expectedIncarnation != "" && expectedIncarnation != inc {
+		lease.Release()
+		return nil, &Fault{
+			Kind:    FaultReplaced,
+			Message: "worker workspace was replaced",
+		}
+	}
+	rootMap, err := workspace.BranchRootRefs(lease.Root)
+	if err != nil {
+		lease.Release()
+		return nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace root layout unavailable", Cause: err}
+	}
+	desc := b.descriptor
+	desc.State = StateReady
+	desc.Incarnation = inc
+	return &Resolved{
+		Lease:          lease,
+		RootMap:        rootMap,
+		Incarnation:    inc,
+		Descriptor:     desc,
+		BindingJobID:   b.descriptor.BindingJobID,
+		incarnations:   s.incarnations,
+		laneGeneration: b.descriptor.LaneGeneration,
+	}, nil
+}
+
+func (s *Service) resolveRestore(ctx context.Context, b *laneBinding) (*Resolved, error) {
+	if b.descriptor.State == StatePreparing || b.descriptor.State == StateRecovering {
+		return nil, &Fault{
+			Kind:    FaultUnavailable,
+			Message: "worker workspace is not ready to restore",
+		}
+	}
+	if s.branches == nil {
+		return nil, &Fault{Kind: FaultUnavailable, Message: "worker branch service unavailable"}
+	}
+	res, err := s.runRestoreSingleFlight(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	// Acquire a non-touching lease on the now-present tree so callers hold a
+	// proper lease, and verify the lease matches the incarnation produced by
+	// the restore flight.
+	lease, err := worker.LeaseExistingBranch(ctx, b.bindingTask, worker.BranchLeaseOptions{Touch: false})
+	if err != nil {
+		return nil, mapBranchLeaseError(err)
+	}
+	if err := ctx.Err(); err != nil {
+		lease.Release()
+		return nil, err
+	}
+	if err := s.lifeCtx.Err(); err != nil {
+		lease.Release()
+		return nil, err
+	}
+	inc := s.incarnations.TokenForLane(lease.Root, b.descriptor.LaneGeneration)
+	if inc != res.Incarnation {
+		lease.Release()
+		return nil, &Fault{
+			Kind:    FaultReplaced,
+			Message: "worker workspace was replaced during restore",
+		}
+	}
+	rootMap, err := workspace.BranchRootRefs(lease.Root)
+	if err != nil {
+		lease.Release()
+		return nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace root layout unavailable", Cause: err}
+	}
+	res.Incarnation = inc
+	res.Descriptor.Incarnation = inc
+	return &Resolved{
+		Lease:          lease,
+		RootMap:        rootMap,
+		Incarnation:    inc,
+		Descriptor:     res.Descriptor,
+		BindingJobID:   b.descriptor.BindingJobID,
+		Restore:        &res,
+		incarnations:   s.incarnations,
+		laneGeneration: b.descriptor.LaneGeneration,
+	}, nil
+}
+
+func (s *Service) runRestoreSingleFlight(ctx context.Context, b *laneBinding) (RestoreResult, error) {
+	if err := ctx.Err(); err != nil {
+		return RestoreResult{}, err
+	}
+	key := b.descriptor.WorkspaceKey
+	s.restoreMu.Lock()
+	if s.closed {
+		s.restoreMu.Unlock()
+		return RestoreResult{}, context.Canceled
+	}
+	flight, exists := s.restores[key]
+	var launch func()
+	if !exists {
+		flight = &restoreFlight{done: make(chan struct{})}
+		s.restores[key] = flight
+		s.flights.Add(1)
+		binding := *b
+		bg := s.background
+		launch = func() {
+			if bg != nil {
+				bg.Go(ctx, func(flightCtx context.Context) {
+					s.runRestoreFlight(flightCtx, key, flight, binding)
+				})
+				return
+			}
+			go s.runRestoreFlight(context.WithoutCancel(ctx), key, flight, binding)
+		}
+	}
+	s.restoreMu.Unlock()
+	if launch != nil {
+		launch()
+	}
+	if exists && s.restoreJoinHook != nil {
+		s.restoreJoinHook()
+	}
+
+	select {
+	case <-flight.done:
+		return flight.result, flight.err
+	case <-ctx.Done():
+		return RestoreResult{}, ctx.Err()
+	}
+}
+
+func (s *Service) runRestoreFlight(flightCtx context.Context, key string, f *restoreFlight, binding laneBinding) {
+	defer s.flights.Done()
+	runCtx, cancel := context.WithCancel(flightCtx)
+	stopLife := context.AfterFunc(s.lifeCtx, cancel) //nolint:contextcheck // Service shutdown triggers cancellation.
+	defer stopLife()
+	defer cancel()
+	defer func() {
+		s.restoreMu.Lock()
+		delete(s.restores, key)
+		s.restoreMu.Unlock()
+		close(f.done)
+	}()
+
+	if err := runCtx.Err(); err != nil {
+		f.err = err
+		return
+	}
+	_, lease, report, err := s.branches.EnsureWorkerBranch(runCtx, binding.descriptor.BindingJobID)
+	if err != nil {
+		f.err = mapBranchLeaseError(err)
+		return
+	}
+	if err := runCtx.Err(); err != nil {
+		lease.Release()
+		f.err = err
+		return
+	}
+	root := lease.Root
+	inc := s.incarnations.TokenForLane(root, binding.descriptor.LaneGeneration)
+	lease.Release()
+
+	desc := binding.descriptor
+	desc.State = StateReady
+	desc.Incarnation = inc
+	f.result = RestoreResult{
+		Descriptor:       desc,
+		Restored:         report.Rebuilt,
+		Incarnation:      inc,
+		UnavailableFiles: append([]string(nil), report.Materialize.Unavailable...),
+		SubstitutedFiles: append([]string(nil), report.Materialize.Substituted...),
+		Materialize:      report.Materialize,
+	}
+}
+
+// ResolveForJob resolves a specific job's worker workspace if it is a
+// member of the session family. Used by navigation resolution.
+func (s *Service) ResolveForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (*Resolved, *wire.WorkerTask, error) {
+	key, task, err := s.jobWorkspaceKey(projectID, jobID)
+	if err != nil {
+		return nil, nil, err
+	}
+	resolved, err := s.Resolve(ctx, person, projectID, sessionID, key, "", IntentLive)
+	return resolved, task, err
+}
+
+// jobWorkspaceKey names the workspace key of jobID's worker record.
+func (s *Service) jobWorkspaceKey(projectID, jobID string) (string, *wire.WorkerTask, error) {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" || s == nil || s.workers == nil {
+		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
+	}
+	task, ok := s.workers.Get(jobID)
+	if !ok || task == nil {
+		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
+	}
+	return Key(projectID, task.WorkerRecordID, task.ID), task, nil
+}
+
+// DescriptorForJob returns the worker workspace that holds jobID's writes in
+// the session family, from database facts only: no lease and no rebuild. A
+// job without its own workspace (shared scope or review) is FaultNotFound.
+func (s *Service) DescriptorForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (Descriptor, error) {
+	key, _, err := s.jobWorkspaceKey(projectID, jobID)
+	if err != nil {
+		return Descriptor{}, err
+	}
+	bindings, err := s.familyBindings(ctx, person, projectID, sessionID)
+	if err != nil {
+		return Descriptor{}, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
+	}
+	matched := bindingForKey(bindings, key)
+	if matched == nil {
+		return Descriptor{}, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
+	}
+	return matched.descriptor, nil
+}
+
+func bindingForKey(bindings []laneBinding, workspaceKey string) *laneBinding {
+	for i := range bindings {
+		if bindings[i].descriptor.WorkspaceKey == workspaceKey {
+			return &bindings[i]
+		}
+	}
+	return nil
+}
+
+func mapBranchLeaseError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	switch {
+	case errors.Is(err, workspace.ErrBranchVolumeUnavailable):
+		return &Fault{Kind: FaultVolumeUnavailable, Message: "worker workspace volume is not connected", Cause: err}
+	case errors.Is(err, worker.ErrWorkerBranchCleared):
+		return &Fault{Kind: FaultCleared, Restorable: true, Message: "worker workspace was cleared to save space", Cause: err}
+	case errors.Is(err, worker.ErrWorkerBranchGone):
+		return &Fault{Kind: FaultGone, Message: "worker workspace is no longer available", Cause: err}
+	default:
+		return &Fault{Kind: FaultUnavailable, Message: "worker workspace is temporarily unavailable", Cause: err}
+	}
+}

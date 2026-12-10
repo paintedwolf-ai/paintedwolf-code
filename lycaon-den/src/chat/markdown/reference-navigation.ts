@@ -47,6 +47,7 @@ export function createReferenceNavigation(props: {
       dispatched = true;
       const result = await openSourceLocation({
         projectId: ref.project_id, rootId: ref.root_id, jobId: ref.worker_id, fileId: ref.file_id,
+        workspaceKey: ref.workspace_key, expectedIncarnation: ref.incarnation,
         repoId: ref.repo_id, worktreeId: ref.worktree_id, selectCheckout: Boolean(ref.worktree_id),
         path: ref.path, entryKind: ref.entry_kind, line: ref.line,
         endLine: ref.end_line,

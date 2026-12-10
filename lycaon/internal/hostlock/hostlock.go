@@ -21,11 +21,6 @@ import (
 // The shell distinguishes it from other startup failures: retrying cannot help.
 var ErrStoreInstanceLocked = errors.New("store already served by another engine")
 
-// ExitCodeStoreInstanceLocked is `serve`'s exit status when the store lock is
-// held. The shell mirrors it as STORE_INSTANCE_LOCKED_EXIT in sidecar/startup.rs,
-// and a test there fails on drift.
-const ExitCodeStoreInstanceLocked = 69
-
 // StoreLockedError is a refused claim, naming the store and the holder's pid
 // when it stamped one.
 type StoreLockedError struct {

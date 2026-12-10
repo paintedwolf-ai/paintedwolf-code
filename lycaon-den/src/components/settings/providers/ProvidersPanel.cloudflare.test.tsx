@@ -43,6 +43,7 @@ describe("Cloudflare provider setup", () => {
       configured: true,
       ready_to_assign: false,
       credential_present: true,
+      credential_source: "stored",
       features: { tool_calls: true, thinking: false, prompt_cache: "none" },
       models: [],
     };

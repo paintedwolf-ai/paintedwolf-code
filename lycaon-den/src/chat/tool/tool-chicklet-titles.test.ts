@@ -344,12 +344,15 @@ describe("tool-chicklet-titles", () => {
       ).toBe("watcher rebuilding");
     });
 
-    it("titles wait calls from explicit reasons or subscribed conditions", () => {
+    it("titles wait calls from subscribed conditions, else the authored reason", () => {
       expect(
         resolveChickletTitle("wait", {
           reason: "Let server warm up",
           conditions: [{ kind: "process_done", handles: ["h-1"] }],
         }),
+      ).toBe("Waiting for a command to finish");
+      expect(
+        resolveChickletTitle("wait", { reason: "Let server warm up", conditions: [] }),
       ).toBe("Let server warm up");
       expect(
         resolveChickletTitle("wait", {

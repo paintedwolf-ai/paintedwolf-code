@@ -46,6 +46,7 @@ import { ProviderDetailCard } from "./ProviderDetailCard.tsx";
 import {
   type NewProviderForm,
   emptyForm,
+  editableEndpointStyle,
   endpointStyle,
   endpointLabel,
   parseConfiguredModels,
@@ -111,7 +112,8 @@ export function ProvidersPanel(props: Props) {
   const canAddProvider = (draft: NewProviderForm) =>
     !draft.busy && !!draft.kind &&
     !providerEndpointError(draft.kind, draft.baseUrl) &&
-    (endpointStyle(templateFor(draft.kind)?.endpoint_style) === "derived" || !!draft.baseUrl.trim()) &&
+    (endpointStyle(templateFor(draft.kind)?.endpoint_style) === "derived" ||
+      (editableEndpointStyle(templateFor(draft.kind)?.endpoint_style) !== undefined && !!draft.baseUrl.trim())) &&
     (draft.kind !== "azure" || parseConfiguredModels(draft.models).length > 0);
 
   createEffect(
@@ -222,8 +224,9 @@ export function ProvidersPanel(props: Props) {
         />
       </DenField>
       <Show
-        when={endpointStyle(selectedTemplate()?.endpoint_style) !== "derived"}
+        when={editableEndpointStyle(selectedTemplate()?.endpoint_style)}
       >
+        {(style) => <>
         <Show when={form.kind === "cloudflare-workers-ai"}>
           <CloudflareAccountField
             baseUrl={form.baseUrl}
@@ -232,9 +235,7 @@ export function ProvidersPanel(props: Props) {
           />
         </Show>
         <DenField
-          label={endpointLabel(
-            endpointStyle(selectedTemplate()?.endpoint_style),
-          )}
+          label={endpointLabel(style())}
         >
           <DenInput
             type="text"
@@ -262,6 +263,7 @@ export function ProvidersPanel(props: Props) {
             </p>
           )}
         </Show>
+        </>}
       </Show>
       <Show
         when={endpointStyle(selectedTemplate()?.endpoint_style) === "derived"}

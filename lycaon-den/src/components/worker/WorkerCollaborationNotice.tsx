@@ -10,6 +10,7 @@ import { useTranscriptEntry } from "../../chat/transcript/presentation/transcrip
 import {
   findSessionWorker,
   matchWorkerForTask,
+  summaryRowStatus,
   type OpenWorkerOptions,
 } from "../../chat/worker/workers-model.ts";
 import { boardWorkerForTask } from "../../store/workers-board-sync.ts";
@@ -31,13 +32,6 @@ interface WorkerCollaborationNoticeView {
   instructionStatus?: WorkerInstructionStatus;
 }
 
-type InstructReceipt = {
-  worker?: string;
-  outcome?: string;
-  round?: number;
-  instruction_seq?: number;
-};
-
 function stringArg(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -46,23 +40,6 @@ function clipText(value: string, max = 140): string {
   const singleLine = value.replace(/\s+/g, " ").trim();
   if (singleLine.length <= max) return singleLine;
   return `${singleLine.slice(0, max - 1).trimEnd()}…`;
-}
-
-function parseInstructReceipt(output?: string | null): InstructReceipt | null {
-  const raw = output?.trim();
-  if (!raw || !raw.startsWith("{")) return null;
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    return {
-      worker: typeof parsed.worker === "string" ? parsed.worker.trim() : undefined,
-      outcome: typeof parsed.outcome === "string" ? parsed.outcome.trim() : undefined,
-      round: typeof parsed.round === "number" ? parsed.round : undefined,
-      instruction_seq:
-        typeof parsed.instruction_seq === "number" ? parsed.instruction_seq : undefined,
-    };
-  } catch {
-    return null;
-  }
 }
 
 function instructionStatusLabel(status: WorkerInstructionStatus): string {
@@ -86,14 +63,13 @@ export function collaborationNoticeForToolPart(
   },
 ): WorkerCollaborationNoticeView | null {
   if (part.tool === "instruct_worker") {
-    const receipt = parseInstructReceipt(part.output);
+    const receipt = part.instruction ?? undefined;
     const argWorker = stringArg(part.args?.worker);
     const workerRef =
       part.workerSummary?.worker_record_id?.trim() ||
       part.workerSummary?.worker_name?.trim() ||
       part.workerSummary?.worker_id?.trim() ||
       part.jobId?.trim() ||
-      receipt?.worker ||
       argWorker;
     const worker = findSessionWorker(opts.sessionWorkers, workerRef);
     const bw = boardWorkerForTask(opts.board, worker);
@@ -101,7 +77,6 @@ export function collaborationNoticeForToolPart(
       bw?.name?.trim() ||
       worker?.worker_name?.trim() ||
       part.workerSummary?.worker_name?.trim() ||
-      receipt?.worker ||
       argWorker ||
       worker?.agent_type?.trim() ||
       "worker";
@@ -111,24 +86,21 @@ export function collaborationNoticeForToolPart(
       part.workerSummary?.round ??
       receipt?.round ??
       (receipt?.outcome === "started" ? worker?.round : undefined);
-    const messageSeq =
-      typeof receipt?.instruction_seq === "number" && receipt.instruction_seq > 0
-        ? receipt.instruction_seq
-        : undefined;
+    const messageSeq = receipt?.instruction_seq;
+    // A declared settlement status means the instructed round ran.
+    const settled = summaryRowStatus(part.workerSummary?.status);
     const instructionStatus: WorkerInstructionStatus | undefined =
       part.status === "error" || part.outcome === "rejected" || part.outcome === "error"
         ? "not_applied"
         : receipt?.outcome === "queued"
           ? "queued"
-          : receipt?.outcome === "started" || part.workerSummary != null
+          : receipt?.outcome === "started" || settled !== undefined
             ? "applied"
             : undefined;
     const decisionQuestion =
       part.workerSummary?.decision_request?.question?.trim() || bw?.question?.trim();
     const settledAsking =
-      part.workerSummary?.decision_request != null ||
-      part.workerSummary?.status === "held" ||
-      (part.workerSummary != null && bw?.state === "asking");
+      settled === "needs_decision" || (settled !== undefined && bw?.state === "asking");
     const instructions = stringArg(part.args?.instructions);
     const headline = settledAsking
       ? `${workerLabel} needs an answer`
@@ -188,8 +160,7 @@ export function collaborationNoticeForToolPart(
     const decisionQuestion =
       part.workerSummary?.decision_request?.question?.trim() || bw?.question?.trim();
     const asking =
-      part.workerSummary?.decision_request != null ||
-      part.workerSummary?.status === "held" ||
+      summaryRowStatus(part.workerSummary?.status) === "needs_decision" ||
       bw?.state === "asking";
     const detail = asking
       ? decisionQuestion

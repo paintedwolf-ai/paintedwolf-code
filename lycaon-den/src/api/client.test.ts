@@ -84,15 +84,20 @@ describe("LycaonClient", () => {
 
     const client = createLycaonClient(connection);
     await client.getProjectSource("proj-uuid", "internal/cli/root.go", {
-      workerId: "job-uuid",
+      workspaceKey: "ws-uuid",
+      expectedIncarnation: "inc-1",
+      includeDeleted: true,
     });
 
     const url = String(at(fetchMock.mock.calls, 0)[0]);
     expect(url).toContain("path=internal%2Fcli%2Froot.go");
-    expect(url).toContain("worker_id=job-uuid");
+    expect(url).toContain("workspace_key=ws-uuid");
+    expect(url).toContain("expected_incarnation=inc-1");
+    expect(url).not.toContain("include_deleted");
+    expect(url).not.toContain("worker_id");
   });
 
-  it("omits worker_id on source reads outside a worker branch", async () => {
+  it("omits workspace_key on source reads outside a worker workspace", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(new Response(JSON.stringify({}), { status: 200 }));
@@ -101,7 +106,23 @@ describe("LycaonClient", () => {
     const client = createLycaonClient(connection);
     await client.getProjectSource("proj-uuid", "src/a.ts");
 
-    expect(String(at(fetchMock.mock.calls, 0)[0])).not.toContain("worker_id");
+    const url = String(at(fetchMock.mock.calls, 0)[0]);
+    expect(url).not.toContain("workspace_key");
+    expect(url).not.toContain("worker_id");
+  });
+
+  it.each([
+    { scope: "project", target: { worktreeId: "wt-uuid" }, query: "worktree_id=wt-uuid" },
+    { scope: "worker", target: { worktreeId: "wt-uuid", workspaceKey: "ws-uuid", expectedIncarnation: "inc-1" }, query: "workspace_key=ws-uuid&expected_incarnation=inc-1" },
+  ])("lists a directory of the $scope workspace", async ({ target, query }) => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ entries: [] }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const client = createLycaonClient(connection);
+    await client.browseProjectSource("proj-uuid", { rootId: "root-uuid", dir: "src", ...target }, "sess-uuid");
+
+    expect(new URL(String(at(fetchMock.mock.calls, 0)[0])).search)
+      .toBe(`?root_id=root-uuid&dir=src&session_id=sess-uuid&${query}`);
   });
 
   it("sends only the file identity when reading an outside source", async () => {
@@ -111,7 +132,7 @@ describe("LycaonClient", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const client = createLycaonClient(connection);
-    const opts = { fileId: "file-uuid", rootId: "outside", workerId: "worker" };
+    const opts = { fileId: "file-uuid", rootId: "outside", workspaceKey: "ws-uuid", expectedIncarnation: "inc-1" };
     await client.getProjectSource("proj-uuid", "home/me/diagram.svg", opts);
     await client.getProjectSourceRaw("proj-uuid", "home/me/diagram.svg", opts);
     const queries = fetchMock.mock.calls.map(([url]) => new URL(String(url)).search);
@@ -160,6 +181,14 @@ describe("LycaonClient", () => {
       "http://127.0.0.1:8787/v1/projects/proj-uuid/source/index?session_id=sess-uuid",
       "http://127.0.0.1:8787/v1/projects/proj-uuid/agent-context?root_id=root-uuid&path=src%2Fmain.ts&session_id=sess-uuid",
     ]);
+  });
+
+  it("asks for a worker job's workspace within the session family", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ workspace_key: "k" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const client = createLycaonClient(connection);
+    await expect(client.getWorkerJobWorkspace("sess-uuid", "job-uuid")).resolves.toEqual({ workspace_key: "k" });
+    expect(String(at(fetchMock.mock.calls, 0)[0])).toContain("/v1/sessions/sess-uuid/workers/job-uuid/workspace");
   });
 
   it("passes session_id query param on board reads", async () => {

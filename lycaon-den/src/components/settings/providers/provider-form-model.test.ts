@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterProviderKindGroups } from "./provider-form-model.ts";
+import { editableEndpointStyle, endpointStyle, filterProviderKindGroups } from "./provider-form-model.ts";
 
 type Groups = Parameters<typeof filterProviderKindGroups>[0];
 
@@ -41,5 +41,21 @@ describe("provider kind filter", () => {
       ["Second group", ["gamma_kind"]],
     ]);
     expect(shownKinds("absent")).toEqual([]);
+  });
+});
+
+describe("endpoint style", () => {
+  it("reads the catalog default, keeps an unknown style unknown, and edits only typed endpoints", () => {
+    const cases = [
+      [undefined, "url", "url"],
+      ["url", "url", "url"],
+      ["region", "region", "region"],
+      ["derived", "derived", undefined],
+      ["future_style", "unknown", undefined],
+    ] as const;
+    for (const [value, style, editable] of cases) {
+      expect(endpointStyle(value)).toBe(style);
+      expect(editableEndpointStyle(value)).toBe(editable);
+    }
   });
 });

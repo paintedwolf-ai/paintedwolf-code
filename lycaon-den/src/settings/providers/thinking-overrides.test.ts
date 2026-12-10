@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ModelPolicy, ThinkingOverride } from "../../api/types.ts";
-import { replaceThinkingOverride, thinkingModelRefs, thinkingOptions, thinkingOverrideFor, thinkingOverrideValid } from "./thinking-overrides.ts";
+import { replaceThinkingOverride, thinkingModelRefs, thinkingOptions, thinkingOverrideFor, thinkingOverrideValid, thinkingValue, thinkingValueLabel } from "./thinking-overrides.ts";
 
 const ref = { provider_id: "one", model: "shared" };
 const fixed: ThinkingOverride = { ...ref, mode: "fixed", effort: "high" };
@@ -33,5 +33,20 @@ describe("thinking overrides", () => {
     const capabilities = { state: "supported" as const, budget: { min: 1024 } };
     expect(thinkingOverrideValid({ ...ref, mode: "fixed", budget_tokens: 4096 }, capabilities)).toBe(true);
     expect(thinkingOverrideValid({ ...ref, mode: "fixed", budget_tokens: 512 }, capabilities)).toBe(false);
+  });
+  it("reads a fixed override only when it sets exactly one control", () => {
+    const controls = [{ effort: "high" }, { enabled: false }, { budget_tokens: 2048 }] as const;
+    const fixedOf = (picked: readonly (typeof controls)[number][]): ThinkingOverride =>
+      Object.assign({ ...ref, mode: "fixed" as const }, ...picked);
+    for (let mask = 0; mask < 1 << controls.length; mask += 1) {
+      const picked = controls.filter((_, i) => mask & (1 << i));
+      const override = fixedOf(picked);
+      const unknown = picked.length !== 1;
+      expect(thinkingValue(override) === "").toBe(unknown);
+      expect(thinkingValueLabel(override) === "Unknown thinking setting").toBe(unknown);
+    }
+    const future = { ...ref, mode: "adaptive" } as unknown as ThinkingOverride;
+    expect(thinkingValue(future)).toBe("");
+    expect(thinkingValueLabel(future)).toBe(thinkingValueLabel(fixedOf([])));
   });
 });

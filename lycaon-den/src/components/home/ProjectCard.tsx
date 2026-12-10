@@ -115,7 +115,7 @@ export function ProjectCard(props: Props) {
           </Show>
           <span class="project-card__sub">
             {props.project.folderLabel}
-            <Show when={props.project.lastActivityLabel !== "new"}>
+            <Show when={props.project.lastActivityAtMs !== null}>
               {" · "}
               {props.project.lastActivityLabel}
             </Show>

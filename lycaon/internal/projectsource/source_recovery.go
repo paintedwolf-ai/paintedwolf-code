@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"io"
 	"io/fs"
 	"os"
@@ -18,7 +17,9 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type sourceRecovery struct {
@@ -59,7 +60,7 @@ func (s *sourceRecovery) captureRecovery(ctx context.Context, plan *sourceMutati
 		return fmt.Errorf("%w: %w", ErrSourceRecoveryFailed, err)
 	}
 	defer func() { _ = scope.Close() }()
-	retained, err := s.beginRecoveryCapture(ctx, plan, "preserving")
+	retained, err := s.beginRecoveryCapture(ctx, plan, api.SourceOperationPhasePreserving)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrSourceRecoveryFailed, err)
 	}
@@ -150,7 +151,7 @@ func (s *SourceEffects) applySourceRestore(ctx context.Context, row *sourceMutat
 	if err := s.recovery.restoreRecoveryManifest(ctx, plan, stageScope, "entry"); err != nil {
 		return fmt.Errorf("%w: %w", ErrSourceRecoveryFailed, err)
 	}
-	reportSourceProgress(ctx, "verifying", plan.RecoveryCount, 0)
+	reportSourceProgress(ctx, api.SourceOperationPhaseVerifying, plan.RecoveryCount, 0)
 	if err := requireSourceFingerprint(ctx, target, plan.TreeSHA, row.memory); err != nil {
 		return err
 	}
@@ -194,7 +195,7 @@ func (s *sourceRecovery) walkRecovery(ctx context.Context, plan *sourceMutationP
 }
 
 func (s *sourceRecovery) restoreRecoveryManifest(ctx context.Context, plan *sourceMutationPlan, scope *os.Root, base string) error {
-	progress := newSourceWorkProgress(ctx, "restoring")
+	progress := newSourceWorkProgress(ctx, api.SourceOperationPhaseRestoring)
 	if err := s.walkRecovery(ctx, plan, false, func(entry sourceledger.RecoveryEntry) error {
 		if err := s.restoreRecoveryEntry(ctx, entry, scope, base, progress); err != nil {
 			return err
@@ -305,7 +306,7 @@ type sourceRecoveryCapture struct {
 	quota    int64
 }
 
-func (s *sourceRecovery) beginRecoveryCapture(ctx context.Context, plan *sourceMutationPlan, phase string) (*sourceRecoveryCapture, error) {
+func (s *sourceRecovery) beginRecoveryCapture(ctx context.Context, plan *sourceMutationPlan, phase api.SourceOperationPhase) (*sourceRecoveryCapture, error) {
 	capture := &sourceRecoveryCapture{service: s, plan: plan, quota: s.quota(), digest: newSourceTreeDigest(), progress: newSourceWorkProgress(ctx, phase)}
 	if s.objects != nil {
 		writer, err := s.objects.BeginRecovery(ctx, plan.ProjectID, plan.RecoveryID)

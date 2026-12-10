@@ -126,14 +126,11 @@ function waitConditionTitle(
   }
 }
 
-/** Named reasons win; default "Waiting" yields to condition details. */
+/** Subscribed conditions are typed and win; the authored reason titles a wait without one. */
 function waitToolChickletTitle(
   args: Record<string, unknown>,
 ): string | undefined {
   const reason = titleArgument(args.reason);
-  if (reason && reason.toLowerCase() !== "waiting") {
-    return truncateTitle(reason);
-  }
   const conditions = Array.isArray(args.conditions) ? args.conditions : [];
   for (const kind of WAIT_CHICKLET_PRIORITY) {
     for (const raw of conditions) {

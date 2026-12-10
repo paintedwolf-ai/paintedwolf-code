@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var ErrConflict = errors.New("file operation identity conflict")
@@ -32,7 +33,8 @@ type Request struct {
 	SessionID                                                               string
 	Turn                                                                    int
 	Body                                                                    []byte
-	State, Phase                                                            string
+	State                                                                   string
+	Phase                                                                   api.SourceOperationPhase
 	EntriesProcessed, BytesProcessed                                        int64
 	Cancelable                                                              bool
 	ResponseStatus                                                          int
@@ -283,9 +285,9 @@ func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile func(co
 	if !applied && r.Terminal() {
 		return nil
 	}
-	r.State, r.Phase, r.Cancelable = "interrupted", "interrupted", false
+	r.State, r.Phase, r.Cancelable = "interrupted", api.SourceOperationPhaseInterrupted, false
 	if applied {
-		r.State, r.Phase = "completed", "completed"
+		r.State, r.Phase = "completed", api.SourceOperationPhaseCompleted
 		r.ResponseStatus, r.ResponseBody = outcome.Status, outcome.Body
 	}
 	if r.CompletedAt == nil {

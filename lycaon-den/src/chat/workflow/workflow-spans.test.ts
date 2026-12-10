@@ -941,7 +941,7 @@ describe("workflow-spans", () => {
           catalog_digest: "catalog", source_digest: "source", source_ref: "source-ref",
           state: "waiting", detail_ref: "detail", progress_state: "unchanged", started_at: "t",
           activities: [{
-            id: "build", label: "Run process", subject: "cargo build", group: "Running programs",
+            id: "build", label: "Run process", subject: "cargo build", group: "Running programs", headline_tier: 1,
             state: "waiting", outcome: "Waiting", spans: [], execution_ids: [],
           }],
         },

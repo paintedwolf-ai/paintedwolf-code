@@ -1,0 +1,105 @@
+paths:
+  /v1/sessions/{id}/workers/{worker_id}/workspace:
+    get:
+      tags:
+      - sessions
+      operationId: getWorkerJobWorkspace
+      summary: Get the worker workspace a job writes in
+      description: |
+        Summary of the worker's own copy of the project that holds this job's
+        writes, for links that name only the job. Computed from database facts
+        and volume stats; takes no lease and rebuilds nothing. A job without
+        its own copy of the project (one that reads the shared project tree or
+        reviews a result) has no worker workspace.
+      parameters:
+      - $ref: ../../components/parameters.yaml#/components/parameters/SessionId
+      - name: worker_id
+        in: path
+        required: true
+        description: Worker job in the session family.
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: The job's worker workspace
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/session/worker-workspaces.yaml#/components/schemas/WorkerWorkspaceDescriptor
+        '400':
+          $ref: ../../components/responses.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ../../components/responses.yaml#/components/responses/Unauthorized
+        '404':
+          description: Session not found, or the job has no worker workspace in this session family (worker_workspace_not_found)
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+        '503':
+          description: Worker workspace facts are temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+        default:
+          $ref: ../../components/responses.yaml#/components/responses/Error
+  /v1/sessions/{id}/worker-workspaces/{workspace_key}/restore:
+    post:
+      tags:
+      - sessions
+      operationId: restoreWorkerWorkspace
+      x-person-action: record
+      summary: Restore a retention-cleared worker workspace tree
+      description: |
+        Explicit person action to materialize an evicted copy of a worker's
+        project workspace back onto disk. Concurrent calls for the same
+        workspace share a single rebuild. If the tree is already present,
+        returns restored: false with an unchanged incarnation.
+      parameters:
+      - $ref: ../../components/parameters.yaml#/components/parameters/SessionId
+      - name: workspace_key
+        in: path
+        required: true
+        description: Worker workspace key (UUIDv5) for a worker's own copy of the project in the session family.
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Workspace restored or already present
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/session/worker-workspaces.yaml#/components/schemas/RestoreWorkerWorkspaceResponse
+        '400':
+          $ref: ../../components/responses.yaml#/components/responses/BadRequest
+        '401':
+          $ref: ../../components/responses.yaml#/components/responses/Unauthorized
+        '404':
+          description: Session or worker workspace not found in this session family
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+        '409':
+          description: Worker workspace was replaced by a newer incarnation (worker_workspace_replaced)
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+        '410':
+          description: Worker workspace tree is gone and cannot be restored (worker_workspace_gone)
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+        '503':
+          description: Worker workspace volume unavailable or transient acquisition failure
+          content:
+            application/json:
+              schema:
+                $ref: ../../components/schemas/common.yaml#/components/schemas/Error
+        default:
+          $ref: ../../components/responses.yaml#/components/responses/Error

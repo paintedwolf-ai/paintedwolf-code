@@ -17,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/egress"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -369,7 +370,7 @@ func applyPortHolderDetails(
 	provenance LoopbackProvenanceResolver,
 	invokingSessionID, projectDir string,
 	ports []uint16,
-	details map[string]any,
+	target *hitl.ApprovalTarget,
 ) string {
 	if provenance == nil || len(ports) == 0 {
 		return ""
@@ -400,53 +401,10 @@ func applyPortHolderDetails(
 			}
 		}
 	}
-	if details != nil {
-		if len(allHolders) > 0 {
-			holderMaps := make([]map[string]any, 0, len(allHolders))
-			for _, h := range allHolders {
-				m := map[string]any{
-					"kind": string(h.Kind),
-				}
-				if h.Addr.IsValid() {
-					m["address"] = h.Addr.String()
-				}
-				if h.PID > 0 {
-					m["pid"] = h.PID
-				}
-				if h.ProcessName != "" {
-					m["process_name"] = h.ProcessName
-				}
-				if h.SessionID != "" {
-					m["session_id"] = h.SessionID
-				}
-				if h.SessionTitle != "" {
-					m["session_title"] = h.SessionTitle
-				}
-				if h.ProjectID != "" {
-					m["project_id"] = h.ProjectID
-				}
-				if h.ProjectName != "" {
-					m["project_name"] = h.ProjectName
-				}
-				if h.Handle != "" {
-					m["handle"] = h.Handle
-				}
-				if h.Command != "" {
-					m["command"] = h.Command
-				}
-				if h.Background {
-					m["background"] = true
-				}
-				if h.ContainerID != "" {
-					m["container_id"] = h.ContainerID
-				}
-				if h.ContainerName != "" {
-					m["container_name"] = h.ContainerName
-				}
-				holderMaps = append(holderMaps, m)
-			}
-			details["holders"] = holderMaps
-		}
+	for _, h := range allHolders {
+		target.Holders = append(target.Holders, wireLoopbackHolder(h))
+	}
+	if details := target.Details; details != nil {
 		if mismatch {
 			details["container_mismatch"] = true
 		}
@@ -472,6 +430,28 @@ func applyPortHolderDetails(
 	return strings.Join(descriptions, " ")
 }
 
+func wireLoopbackHolder(h LoopbackHolder) api.LoopbackListenerHolder {
+	var addr string
+	if h.Addr.IsValid() {
+		addr = h.Addr.String()
+	}
+	return api.LoopbackListenerHolder{
+		Kind:          string(h.Kind),
+		Address:       addr,
+		PID:           h.PID,
+		ProcessName:   h.ProcessName,
+		SessionID:     h.SessionID,
+		SessionTitle:  h.SessionTitle,
+		ProjectID:     h.ProjectID,
+		ProjectName:   h.ProjectName,
+		Handle:        h.Handle,
+		Command:       h.Command,
+		Background:    h.Background,
+		ContainerID:   h.ContainerID,
+		ContainerName: h.ContainerName,
+	}
+}
+
 // ObserveLoopbackEndpoint implements tools.LoopbackEndpointObserver.
 func (p *DefaultLoopbackProvenance) ObserveLoopbackEndpoint(
 	ctx context.Context,
@@ -487,25 +467,7 @@ func (p *DefaultLoopbackProvenance) ObserveLoopbackEndpoint(
 	}
 	holders := make([]api.LoopbackListenerHolder, 0, len(ev.Holders))
 	for _, h := range ev.Holders {
-		var addr string
-		if h.Addr.IsValid() {
-			addr = h.Addr.String()
-		}
-		holders = append(holders, api.LoopbackListenerHolder{
-			Kind:          string(h.Kind),
-			Address:       addr,
-			PID:           h.PID,
-			ProcessName:   h.ProcessName,
-			SessionID:     h.SessionID,
-			SessionTitle:  h.SessionTitle,
-			ProjectID:     h.ProjectID,
-			ProjectName:   h.ProjectName,
-			Handle:        h.Handle,
-			Command:       h.Command,
-			Background:    h.Background,
-			ContainerID:   h.ContainerID,
-			ContainerName: h.ContainerName,
-		})
+		holders = append(holders, wireLoopbackHolder(h))
 	}
 	fact := &api.LoopbackListenerFact{
 		ConnectedAddress:  peer.String(),

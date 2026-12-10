@@ -51,18 +51,6 @@ export function kindIsAmbientOnly(
   return Boolean(tmpl?.ambient_auth) && !(tmpl?.requires_api_key ?? false);
 }
 
-export type ProviderCredentialSource = "none" | "stored" | "ambient";
-
-/** The host reports the resolved credential source; unresolved ambient chains report none. */
-export function providerCredentialSource(
-  provider: ProviderMeta,
-): ProviderCredentialSource {
-  return (
-    provider.credential_source ??
-    (provider.credential_present ? "stored" : "none")
-  );
-}
-
 /** The kind template an instance belongs to, if the catalog still lists it. */
 export function templateForProvider(
   provider: ProviderMeta,

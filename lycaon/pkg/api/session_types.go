@@ -378,6 +378,27 @@ const (
 	NavigationUnavailable NavigationStatus = "unavailable"
 )
 
+// NavigationUnavailableReason classifies why a worker-scoped navigation target is unavailable.
+type NavigationUnavailableReason string
+
+const (
+	NavigationUnavailableReasonWorkspaceCleared  NavigationUnavailableReason = "workspace_cleared"
+	NavigationUnavailableReasonWorkspaceGone     NavigationUnavailableReason = "workspace_gone"
+	NavigationUnavailableReasonVolumeUnavailable NavigationUnavailableReason = "volume_unavailable"
+)
+
+// WorkerWorkspaceState classifies the lifecycle state of a worker's own copy of the project.
+type WorkerWorkspaceState string
+
+const (
+	WorkerWorkspaceStatePreparing         WorkerWorkspaceState = "preparing"
+	WorkerWorkspaceStateRecovering        WorkerWorkspaceState = "recovering"
+	WorkerWorkspaceStateVolumeUnavailable WorkerWorkspaceState = "volume_unavailable"
+	WorkerWorkspaceStateReady             WorkerWorkspaceState = "ready"
+	WorkerWorkspaceStateCleared           WorkerWorkspaceState = "cleared"
+	WorkerWorkspaceStateGone              WorkerWorkspaceState = "gone"
+)
+
 // MessageOrigin identifies the producer of model-visible content.
 type MessageOrigin string
 

@@ -676,9 +676,8 @@ func TestSandboxPortBrokersDescribeHoldersOnApprovalCards(t *testing.T) {
 	if connectCard.Plan.Presentation.Lead != wantLead8000 {
 		t.Fatalf("loopback card lead = %q, want %q", connectCard.Plan.Presentation.Lead, wantLead8000)
 	}
-	holdersRaw, ok := connectCard.Plan.Subject.Targets[0].Details["holders"].([]any)
-	if !ok || len(holdersRaw) != 2 {
-		t.Fatalf("loopback card holders = %#v, want 2 entries", connectCard.Plan.Subject.Targets[0].Details["holders"])
+	if holders := connectCard.Plan.Subject.Targets[0].Holders; len(holders) != 2 {
+		t.Fatalf("loopback card holders = %#v, want 2 entries", holders)
 	}
 	if connectCard.Plan.Subject.Targets[0].Details["container_mismatch"] != true {
 		t.Fatalf("expected container_mismatch=true on target details, got %#v", connectCard.Plan.Subject.Targets[0].Details)

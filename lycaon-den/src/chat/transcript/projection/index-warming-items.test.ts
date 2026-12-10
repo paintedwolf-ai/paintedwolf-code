@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Message } from "../../../api/types.ts";
+import type { IndexWarmingMeta, Message } from "../../../api/types.ts";
 import { messagesToTranscriptItems } from "./transcript-items.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
-import { shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
+import { indexWarmingTierDetail, shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
 
 function msg(overrides: Partial<Message>): Message {
   return {
@@ -134,5 +134,15 @@ describe("index_warming transcript visibility", () => {
     const quiet = createTranscriptDisplayProjector()(messages, undefined, { verboseMode: false })[0]!;
     expect(quiet).toHaveLength(1);
     expect(quiet[0]?.kind).toBe("activity_group");
+  });
+});
+
+describe("index warming tier detail", () => {
+  it("describes each declared tier distinctly and leaves an absent or unknown tier without detail", () => {
+    const declared = ["crawl", "crawl+seed"] as const satisfies readonly NonNullable<IndexWarmingMeta["tier"]>[];
+    const details = declared.map((tier) => indexWarmingTierDetail(tier));
+    expect(details.every((detail) => detail)).toBe(true);
+    expect(new Set(details).size).toBe(declared.length);
+    for (const tier of [undefined, "", "seed", "future+seed"]) expect(indexWarmingTierDetail(tier)).toBeNull();
   });
 });

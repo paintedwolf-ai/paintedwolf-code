@@ -528,7 +528,7 @@ describe("tool-part-model", () => {
 
 it("shows a background activity's observed process outcome rather than its launch status", () => {
  resetBackgroundProcessStoreForTests();
- const part:ToolPartView={id:"activity",toolCallId:"launch",assistantMessageId:"assistant",messageId:"result",tool:"command",kind:"command",status:"completed",process:{handle:"job",running:true},commandActivity:{fact:{id:"process",group:"Running programs",phase:"execute",label:"Run process",subject:"helper",state:"completed",outcome:"Exited 0",execution_ids:[],spans:[]},members:[],calls:[],receiptScopes:[]}};
+ const part:ToolPartView={id:"activity",toolCallId:"launch",assistantMessageId:"assistant",messageId:"result",tool:"command",kind:"command",status:"completed",process:{handle:"job",running:true},commandActivity:{fact:{id:"process",group:"Running programs", headline_tier: 1,phase:"execute",label:"Run process",subject:"helper",state:"completed",outcome:"Exited 0",execution_ids:[],spans:[]},members:[],calls:[],receiptScopes:[]}};
  expect(toolCompletionLabel(part,"activity-job")).toBe("Running");
  applyBackgroundProcessEvent({session_id:"activity-job",process_id:"job",stream:"exit",end_offset:0,running:false,exit_code:7,activity:{state:"failed",outcome:"Failed · exit 7"}});
  expect(toolCompletionLabel(part,"activity-job")).toBe("Failed · exit 7");
@@ -545,7 +545,7 @@ describe("folded counts on an activity's outcome", () => {
   const step = (id: string): CommandActivityStep => ({ id, command: id, count: 1, running: 0, waiting: 0, failed: 0, refused: 0, interrupted: 0, state: "completed", outcome: "Finished" });
   const call = (id: string): ToolPartView => ({ id, toolCallId: id, assistantMessageId: "assistant", messageId: id, tool: "command", kind: "command", status: "completed" });
   function activity(fact: Partial<CommandActivity>, extra: Partial<NonNullable<ToolPartView["commandActivity"]>> = {}, part: Partial<ToolPartView> = {}): ToolPartView {
-    const recorded: CommandActivity = { id: "fact", group: "Reading files", phase: "inspect", label: "Read source", subject: "source.rs", state: "completed", outcome: "Exited 0", execution_ids: [], spans: [], ...fact };
+    const recorded: CommandActivity = { id: "fact", group: "Reading files", headline_tier: 1, phase: "inspect", label: "Read source", subject: "source.rs", state: "completed", outcome: "Exited 0", execution_ids: [], spans: [], ...fact };
     return { ...call("row"), ...part, commandActivity: { fact: recorded, members: [recorded], calls: [call("a"), call("b"), call("c")], receiptScopes: [], ...extra } };
   }
   beforeEach(() => resetBackgroundProcessStoreForTests());
