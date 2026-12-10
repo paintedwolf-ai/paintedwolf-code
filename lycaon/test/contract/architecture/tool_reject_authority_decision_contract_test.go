@@ -206,6 +206,7 @@ func TestAuthorityRefusalDecisionsResolve(t *testing.T) {
 func TestAuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 	var witnesses []rejectinventory.Witness
 	for _, collect := range []func(*testing.T) []rejectinventory.Witness{
+		collectBatchDispatchWitnesses,
 		collectRequestTimeAuthorityWitnesses,
 		collectExpandedCapabilityAuthorityWitnesses,
 		collectBatch3AuthorityWitnesses,

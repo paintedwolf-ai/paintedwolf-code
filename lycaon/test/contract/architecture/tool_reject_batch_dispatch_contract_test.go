@@ -1,0 +1,75 @@
+package contract
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/heldcall"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/toolsurface"
+	"github.com/lycaon/lycaon/pkg/api"
+	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
+	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
+)
+
+type fullHeldRegistry struct{}
+
+func (fullHeldRegistry) Run(context.Context, heldcall.Spec, heldcall.Func) (heldcall.Outcome, error) {
+	return heldcall.Outcome{}, &heldcall.CapacityError{Limit: 1}
+}
+
+func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
+	t.Helper()
+	reg := tools.NewDefaultRegistry()
+	handler := func(context.Context, map[string]any, tools.ToolContext) (string, error) {
+		return strings.Repeat("x", 512), nil
+	}
+	for _, name := range []string{"read", "git_show"} {
+		contractcheck.FailErr(t, "register "+name, reg.Register(name, handler))
+	}
+	hints, err := guidance.LoadHintConfigStock()
+	contractcheck.FailErr(t, "load refusal guidance", err)
+	loop := promptloop.NewPromptLoop(promptloop.PromptLoopDeps{
+		Context: promptloop.ContextDeps{
+			Tools: reg,
+			Limits: func(context.Context, *api.Session) settings.SessionLimits {
+				return settings.SessionLimits{MaxToolResultBytes: 64, MaxToolSpillBytes: 128}
+			},
+		},
+		Tools: promptloop.ToolsDeps{HeldCalls: fullHeldRegistry{}},
+		Projection: promptloop.ProjectionDeps{
+			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
+		},
+		Closeout: promptloop.CloseoutDeps{RejectFmt: guidance.NewStaticRejectFormatter(hints)},
+	})
+	const pkg = "github.com/lycaon/lycaon/internal/coordinator/promptloop"
+	var out []rejectinventory.Witness
+	for _, tc := range []struct {
+		tool, code, decision string
+		turn                 promptloop.ContractTurn
+	}{
+		{"read", "TOOL_INVOKE_PROSE_TURN", pkg + ".workerProseAllowsTool", promptloop.ContractTurn{ProseFinish: true}},
+		{"read", "TOOL_NOT_OFFERED", "field github.com/lycaon/lycaon/internal/tools.InvocationTurn.TurnOfferedToolNames", promptloop.ContractTurn{OfferedTools: []string{"command"}}},
+		{"write", "COORDINATOR_ORCHESTRATE_WRITE_DENIED", pkg + ".surfaceAllowsTool", promptloop.ContractTurn{Plan: toolsurface.Compile([]string{"read"}, nil)}},
+		{"missing", toolrejection.ToolOwnerFailedCode, "(github.com/lycaon/lycaon/internal/tools.ToolRegistry).Definition", promptloop.ContractTurn{}},
+		{"git_show", "HELD_CALL_CAP_REACHED", "errors.As", promptloop.ContractTurn{}},
+		{"read", tooloutput.ToolResultTooLargeCode, "(*" + pkg + ".toolBatch).fitToolOutput", promptloop.ContractTurn{}},
+	} {
+		sess := &api.Session{ID: tc.code, AgentType: "coordinator"}
+		call := api.ToolCall{ID: "call", Name: tc.tool}
+		history, err := loop.ExecuteBatchForContract(t.Context(), sess, api.CoordinatorRunContext{}, nil, "", tc.turn, []api.ToolCall{call})
+		contractcheck.FailErr(t, tc.code, err)
+		msg := history[len(history)-1]
+		if msg.ToolResult == nil || len(msg.ToolResult.Codes) == 0 || msg.ToolResult.Codes[0] != tc.code {
+			t.Fatalf("%s: settled result = %+v", tc.code, msg.ToolResult)
+		}
+		out = append(out, rejectinventory.Witness{Tool: tc.tool, Code: msg.ToolResult.Codes[0], Decision: tc.decision})
+	}
+	return out
+}
