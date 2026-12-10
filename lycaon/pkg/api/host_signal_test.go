@@ -25,16 +25,16 @@ func TestHostSignalRoundTripsEveryRegisteredCode(t *testing.T) {
 		for _, subject := range subjects {
 			for _, draft := range drafts {
 				signal := api.DraftRecoverySignal(draft, api.RepairSignal(api.ToolFeedback{Code: code, Subject: subject}))
-				parsed := api.ParseHostSignal(signal)
-				if parsed.DraftTarget != draft {
-					t.Fatalf("%q: draft target = %q, want %q", signal, parsed.DraftTarget, draft)
+				target, _, repair := api.ParseHostSignal(signal)
+				if target != draft {
+					t.Fatalf("%q: draft target = %q, want %q", signal, target, draft)
 				}
-				if parsed.Repair == nil || parsed.Repair.Code != code {
-					t.Fatalf("%q: repair = %+v, want code %q", signal, parsed.Repair, code)
+				if repair == nil || repair.Code != code {
+					t.Fatalf("%q: repair = %+v, want code %q", signal, repair, code)
 				}
-				if (parsed.Repair.Subject == nil) != (subject == nil) ||
-					(subject != nil && *parsed.Repair.Subject != *subject) {
-					t.Fatalf("%q: subject = %+v, want %+v", signal, parsed.Repair.Subject, subject)
+				if (repair.Subject == nil) != (subject == nil) ||
+					(subject != nil && *repair.Subject != *subject) {
+					t.Fatalf("%q: subject = %+v, want %+v", signal, repair.Subject, subject)
 				}
 				row := hostGuidanceRow(signal)
 				if !api.IsActiveRepair(row) || api.DraftRecoveryTarget(row) != draft {
@@ -49,10 +49,10 @@ func TestHostSignalRoundTripsEveryRegisteredCode(t *testing.T) {
 	}
 	for _, draft := range drafts {
 		signal := api.DraftRecoverySignal(draft, api.HostSignalPolicyFeedback)
-		parsed := api.ParseHostSignal(signal)
+		_, inner, repair := api.ParseHostSignal(signal)
 		row := hostGuidanceRow(signal)
-		if parsed.Repair != nil || parsed.Signal != api.HostSignalPolicyFeedback || api.IsActiveRepair(row) || api.DraftRecoveryTarget(row) != draft {
-			t.Fatalf("%q: non-repair signal parsed as %+v", signal, parsed)
+		if repair != nil || inner != api.HostSignalPolicyFeedback || api.IsActiveRepair(row) || api.DraftRecoveryTarget(row) != draft {
+			t.Fatalf("%q: non-repair signal parsed as signal %q, repair %+v", signal, inner, repair)
 		}
 	}
 }

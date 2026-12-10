@@ -14,17 +14,6 @@ const (
 	hostSignalSeparator       = ":"
 )
 
-// HostSignal is the parsed form of a recovery guidance HostSignalID.
-type HostSignal struct {
-	// DraftTarget is the draft whose replacement consumes the guidance.
-	DraftTarget string
-	// Signal is the guidance occurrence identity inside a draft-recovery binding.
-	Signal string
-	// Repair holds the refused attempt's code and subject; nil when the signal
-	// is not repair guidance.
-	Repair *ToolFeedback
-}
-
 // DraftRecoverySignal binds host guidance to the draft whose replacement consumes it.
 // The suffix retains the guidance occurrence identity for deduplication. A draft
 // ID containing the separator cannot be bound and leaves the signal unbound.
@@ -54,32 +43,34 @@ func RepairSignal(feedback ToolFeedback) string {
 }
 
 // ParseHostSignal reads a HostSignalID written by DraftRecoverySignal or
-// RepairSignal. Any other signal parses to itself with no draft or repair.
-// Codes and subject kinds are host identifiers without the separator, so only
-// a subject ID may contain it.
-func ParseHostSignal(signalID string) HostSignal {
-	out := HostSignal{Signal: signalID}
+// RepairSignal: the draft whose replacement consumes the guidance, the
+// guidance occurrence identity inside that binding, and the refused attempt's
+// code and subject (nil when the signal is not repair guidance). Any other
+// signal parses to itself with no draft or repair. Codes and subject kinds are
+// host identifiers without the separator, so only a subject ID may contain it.
+func ParseHostSignal(signalID string) (draftTarget, signal string, repair *ToolFeedback) {
+	signal = signalID
 	if rest, ok := strings.CutPrefix(signalID, draftRecoverySignalPrefix); ok {
 		if target, inner, ok := strings.Cut(rest, hostSignalSeparator); ok && target != "" {
-			out.DraftTarget, out.Signal = target, inner
+			draftTarget, signal = target, inner
 		}
 	}
-	rest, ok := strings.CutPrefix(out.Signal, repairSignalPrefix)
+	rest, ok := strings.CutPrefix(signal, repairSignalPrefix)
 	if !ok {
-		return out
+		return draftTarget, signal, nil
 	}
 	code, subject, scoped := strings.Cut(rest, hostSignalSeparator)
 	if code == "" {
-		return out
+		return draftTarget, signal, nil
 	}
-	out.Repair = &ToolFeedback{Code: code}
+	repair = &ToolFeedback{Code: code}
 	if !scoped {
-		return out
+		return draftTarget, signal, repair
 	}
 	if kind, id, ok := strings.Cut(subject, hostSignalSeparator); ok && kind != "" && id != "" {
-		out.Repair.Subject = &FeedbackSubject{Kind: kind, ID: id}
+		repair.Subject = &FeedbackSubject{Kind: kind, ID: id}
 	}
-	return out
+	return draftTarget, signal, repair
 }
 
 // IsActiveRepair reports repair guidance that still addresses the model.
@@ -87,7 +78,8 @@ func IsActiveRepair(message Message) bool {
 	if !isHostGuidance(message) || message.DraftStatus == DraftStatusWithdrawn {
 		return false
 	}
-	return ParseHostSignal(message.HostSignalID).Repair != nil
+	_, _, repair := ParseHostSignal(message.HostSignalID)
+	return repair != nil
 }
 
 func isHostGuidance(message Message) bool {
@@ -102,7 +94,8 @@ func DraftRecoveryTarget(message Message) string {
 	if !isHostGuidance(message) {
 		return ""
 	}
-	return ParseHostSignal(message.HostSignalID).DraftTarget
+	draftTarget, _, _ := ParseHostSignal(message.HostSignalID)
+	return draftTarget
 }
 
 // orderDraftRecovery restores causal order without moving immutable transcript rows.
