@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/api/workersource"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
@@ -120,8 +121,8 @@ func TestWorkerWorkspaceRestoreErrorPathsAndDTO(t *testing.T) {
 		}
 	})
 
-	t.Run("toWorkerWorkspaceDescriptorDTO copies roots and fields", func(t *testing.T) {
-		dto := toWorkerWorkspaceDescriptorDTO(workerworkspace.Descriptor{
+	t.Run("restored descriptor includes its label and roots", func(t *testing.T) {
+		dto := workersource.Descriptor(workerworkspace.Descriptor{
 			WorkspaceKey:   validKey,
 			WorkerRecordID: "rec-1",
 			BindingJobID:   "job-1",
@@ -134,8 +135,8 @@ func TestWorkerWorkspaceRestoreErrorPathsAndDTO(t *testing.T) {
 				{CapturedRootID: "r1", Label: "primary", IsPrimary: true},
 				{CapturedRootID: "r2", Label: "extra", IsPrimary: false},
 			},
-		})
-		if dto.WorkspaceKey != validKey || dto.State != wire.WorkerWorkspaceStateReady || len(dto.Roots) != 2 || !dto.Roots[0].IsPrimary || dto.Roots[1].CapturedRootID != "r2" {
+		}, nil)
+		if dto.Label != "w1" || dto.WorkspaceKey != validKey || dto.State != wire.WorkerWorkspaceStateReady || len(dto.Roots) != 2 || !dto.Roots[0].IsPrimary || dto.Roots[1].CapturedRootID != "r2" {
 			t.Fatalf("dto = %+v", dto)
 		}
 	})

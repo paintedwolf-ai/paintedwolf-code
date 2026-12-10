@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/api/workersource"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/people"
@@ -44,42 +45,6 @@ func workerDescriptorsEqual(a, b []wire.WorkerWorkspaceDescriptor) bool {
 	return true
 }
 
-func toWireWorkerWorkspaceDescriptor(d workerworkspace.Descriptor, marks *workerworkspace.ChangeMarks) wire.WorkerWorkspaceDescriptor {
-	roots := make([]wire.WorkerWorkspaceRoot, 0, len(d.Roots))
-	for _, r := range d.Roots {
-		roots = append(roots, wire.WorkerWorkspaceRoot{
-			CapturedRootID: r.CapturedRootID,
-			Label:          r.Label,
-			IsPrimary:      r.IsPrimary,
-			DisplayPrefix:  r.DisplayPrefix,
-		})
-	}
-	dto := wire.WorkerWorkspaceDescriptor{
-		WorkspaceKey:   d.WorkspaceKey,
-		WorkerRecordID: d.WorkerRecordID,
-		BindingJobID:   d.BindingJobID,
-		Label:          d.Label(),
-		WorkerName:     d.WorkerName,
-		AgentType:      d.AgentType,
-		Brief:          d.Brief,
-		State:          wire.WorkerWorkspaceState(d.State),
-		Incarnation:    d.Incarnation,
-		Roots:          roots,
-	}
-	if marks != nil && marks.Ready {
-		if marks.Unavailable {
-			dto.ChangesUnavailable = true
-		} else {
-			dto.ChangeSummary = &wire.WorkerWorkspaceChangeSummary{
-				Changed:         marks.Summary.Changed,
-				Deleted:         marks.Summary.Deleted,
-				UnmappedChanges: marks.Summary.UnmappedChanges,
-			}
-		}
-	}
-	return dto
-}
-
 func (s *Trees) chatWorkerWorkspaces(ctx context.Context, scope pagedview.Scope, chatID string, includeWorkers bool) (workerWorkspaceProjection, error) {
 	if !includeWorkers || strings.TrimSpace(chatID) == "" {
 		return workerWorkspaceProjection{}, nil
@@ -108,7 +73,7 @@ func (s *Trees) chatWorkerWorkspaces(ctx context.Context, scope pagedview.Scope,
 		if root := strings.TrimSpace(d.BranchRoot); root != "" {
 			out.branchRoots[filepath.Clean(root)] = struct{}{}
 		}
-		out.details = append(out.details, toWireWorkerWorkspaceDescriptor(d, nil))
+		out.details = append(out.details, workersource.Descriptor(d, nil))
 		out.tree = append(out.tree, sourcetree.WorkerWorkspace{
 			WorkspaceKey:   d.WorkspaceKey,
 			WorkerRecordID: d.WorkerRecordID,
