@@ -272,9 +272,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
       </Show>
 
       <Show
-        when={kindOffersCredentialChoice(
-          templateForProvider(provider(), props.kinds()),
-        )}
+        when={kindOffersCredentialChoice(template())}
       >
         <DenField label={MODELS_SETTINGS_COPY.providerCredentialLabel}>
           <div
@@ -324,7 +322,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
         )}
       </Show>
 
-      <Show when={providerShowsApiKeyControls(provider())}>
+      <Show when={providerShowsApiKeyControls(provider(), template())}>
         <DenField
           label={
             <span class="den-settings-provider-key-label">

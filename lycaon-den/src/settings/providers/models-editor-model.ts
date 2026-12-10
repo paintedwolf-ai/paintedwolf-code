@@ -552,11 +552,14 @@ export function providerNeedsApiKey(provider: ProviderMeta): boolean {
 }
 
 /** Keeps stored credentials reachable across authentication modes. */
-export function providerShowsApiKeyControls(provider: ProviderMeta): boolean {
+export function providerShowsApiKeyControls(
+  provider: ProviderMeta,
+  kind: Pick<ProviderKindTemplate, "api_key_optional"> | undefined,
+): boolean {
   return (
     providerUsesApiKey(provider) ||
     provider.credential_present ||
-    provider.picker_group === "custom"
+    kind?.api_key_optional === true
   );
 }
 

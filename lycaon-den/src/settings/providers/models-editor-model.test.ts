@@ -244,59 +244,20 @@ describe("models-editor-model", () => {
     ).toBe(false);
   });
 
-  it("providerShowsApiKeyControls skips keyless local kinds", () => {
-    expect(
-      providerShowsApiKeyControls({
-        id: "ollama",
-        ...providerKindProperties["ollama"],
-        kind: "ollama",
-        configured: true,
-        ready_to_assign: true,
-        credential_present: false,
-        requires_api_key: false,
-        features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
-        models: [providerModel("m")],
-      }),
-    ).toBe(false);
-    expect(
-      providerShowsApiKeyControls({
-        id: "lmstudio",
-        ...providerKindProperties["lmstudio"],
-        kind: "lmstudio",
-        configured: true,
-        ready_to_assign: true,
-        credential_present: false,
-        requires_api_key: false,
-        features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
-        models: [],
-      }),
-    ).toBe(false);
-    expect(
-      providerShowsApiKeyControls({
-        id: "fireworks",
-        ...providerKindProperties["fireworks"],
-        kind: "fireworks",
-        configured: false,
-        ready_to_assign: false,
-        credential_present: false,
-        requires_api_key: true,
-        features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
-        models: [],
-      }),
-    ).toBe(true);
-    expect(
-      providerShowsApiKeyControls({
-        id: "my-compat",
-        ...providerKindProperties["openai-compatible"],
-        kind: "openai-compatible",
-        configured: true,
-        ready_to_assign: true,
-        credential_present: false,
-        requires_api_key: false,
-        features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
-        models: [],
-      }),
-    ).toBe(true);
+  it("keeps credential controls reachable for required, stored or optional keys in every picker group", () => {
+    for (const { picker_group } of Object.values(providerKindProperties)) {
+      for (const requires_api_key of [false, true]) {
+        for (const credential_present of [false, true]) {
+          for (const api_key_optional of [undefined, false, true]) {
+            const provider = { ...providers[0]!, picker_group, requires_api_key, credential_present };
+            const kind = api_key_optional === undefined ? undefined : { api_key_optional };
+            expect(providerShowsApiKeyControls(provider, kind)).toBe(
+              requires_api_key || credential_present || api_key_optional === true,
+            );
+          }
+        }
+      }
+    }
   });
 
   it("providerIsReady gates on host ready_to_assign only", () => {
@@ -455,7 +416,7 @@ describe("models-editor-model", () => {
       ],
     };
     expect(providerPickerGroup(remoteLiteLLM)).toBe("local");
-    expect(providerShowsApiKeyControls(remoteLiteLLM)).toBe(true);
+    expect(providerShowsApiKeyControls(remoteLiteLLM, providerKindProperties["litellm"])).toBe(true);
     expect(providerEndpointIsLoopback(remoteLiteLLM.base_url)).toBe(false);
     expect(providerEndpointIsLoopback("http://localhost:4000/v1")).toBe(true);
     expect(remoteLiteLLM.secret_screen_trusted).toBeUndefined();
