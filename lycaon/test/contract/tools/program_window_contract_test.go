@@ -94,8 +94,10 @@ git bisect reset`, tc)
 	}
 }
 
-// A program's window has settled by the time the overview reads, so its effects
-// list with their window. A window is observation, not authorship, so the actor stays external.
+// Once a program's window has settled, the overview lists its effects with
+// their window. A window is observation, not authorship, so the actor stays
+// external. The overview's own wait is bounded by wall time, so the read follows
+// the window's settled signal instead of racing that budget.
 func TestSourceHistoryOverviewACCW02ProgramEffectsListSettled(t *testing.T) {
 
 	repochangetest.Acquire(t)
@@ -124,8 +126,12 @@ func TestSourceHistoryOverviewACCW02ProgramEffectsListSettled(t *testing.T) {
 	if out.Status != 0 || out.SourceWindow == nil {
 		t.Fatalf("generator outcome = %+v", out)
 	}
+	windows := ledger.Commands.OpenSessionWindows(tc.Identity.ProjectID, tc.Identity.SessionID)
 	close(settlePeriod)
-	for _, window := range ledger.Commands.OpenSessionWindows(tc.Identity.ProjectID, tc.Identity.SessionID) {
+	for _, window := range windows {
+		if !window.Closing {
+			t.Fatalf("window %s still running after the program returned", window.ID)
+		}
 		testutil.AwaitClosed(t, "program window "+window.ID+" settles", window.Settled)
 	}
 	tool := &survey.SourceHistoryTool{Boundary: f.Seed.Boundary}
