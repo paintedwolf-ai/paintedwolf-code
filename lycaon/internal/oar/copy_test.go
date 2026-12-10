@@ -42,7 +42,7 @@ func TestRenderCopyJoinsListsAndOmitsZero(t *testing.T) {
 }
 
 func TestCopyDoesNotChangeDecisionCode(t *testing.T) {
-	r := &Rule{ID: "X", Effect: EffectBlock, Copy: Copy{What: "blocked {{ tool }}"}}
+	r := &Rule{ID: "X", Effect: oarcore.EffectBlock, Copy: Copy{What: "blocked {{ tool }}"}}
 	gc := NewGuardContext()
 	gc.Invocation.Tool = "read"
 	a := decisionFromRule(t.Context(), r, gc, map[string]any{"tool": "read"})

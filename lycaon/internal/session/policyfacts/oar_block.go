@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -38,7 +39,7 @@ func RejectFromGuardErr(ctx context.Context, err error) *guidance.Refusal {
 	}
 	var nudge *guidance.ErrGroundingNudge
 	if errors.As(err, &nudge) && nudge != nil {
-		body, renderErr := guidance.RenderPolicyCopy(ctx, nudge.Code, string(oar.EffectBlock), nudge.Copy, nudge.Data)
+		body, renderErr := guidance.RenderPolicyCopy(ctx, nudge.Code, string(oarcore.EffectBlock), nudge.Copy, nudge.Data)
 		if renderErr != nil {
 			body = nudge.Code
 		}
@@ -67,7 +68,7 @@ func (m *Service) CloseoutBlock(ctx context.Context, sess *api.Session, gc *oar.
 		return nil, nil
 	}
 	d := res.Decision
-	if d.Effect != oar.EffectBlock {
+	if d.Effect != oarcore.EffectBlock {
 		return nil, nil
 	}
 	return d, nil
@@ -273,7 +274,7 @@ func (m *Service) ContentBlock(ctx context.Context, sess *api.Session, anchor st
 	if err != nil {
 		return nil, false, err
 	}
-	if res == nil || !res.Enforced || res.Decision == nil || res.Decision.Effect != oar.EffectBlock {
+	if res == nil || !res.Enforced || res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
 		return nil, false, nil
 	}
 	return m.feedback.RenderResult(ctx, anchor, res)

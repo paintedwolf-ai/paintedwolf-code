@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -33,7 +33,7 @@ func scanToolRejectEmission(t *testing.T) rejectinventory.Inventory {
 			"github.com/lycaon/lycaon/internal/oarcore.Rule.ID": func() ([]string, error) {
 				var ids []string
 				for _, rule := range toolfixture.StockOARRules(t).All() {
-					if rule.Effect == oar.EffectBlock {
+					if rule.Effect == oarcore.EffectBlock {
 						ids = append(ids, rule.ID)
 					}
 				}

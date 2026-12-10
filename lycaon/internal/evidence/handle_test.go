@@ -176,11 +176,11 @@ func TestNamespaceLedger_composesScopesWithoutChangingHandleIdentity(t *testing.
 }
 
 func TestNamespaceLedger_preservesDistinctMarkerHandles(t *testing.T) {
-	a, ok := evidence.DialedHostRecord("a.example")
+	a, ok := evidence.ContactRecord(evidence.ContactOwn, "a.example")
 	if !ok {
 		t.Fatal("expected first dialed-host record")
 	}
-	b, ok := evidence.DialedHostRecord("b.example")
+	b, ok := evidence.ContactRecord(evidence.ContactOwn, "b.example")
 	if !ok {
 		t.Fatal("expected second dialed-host record")
 	}

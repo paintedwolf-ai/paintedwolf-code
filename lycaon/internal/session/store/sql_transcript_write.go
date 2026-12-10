@@ -147,7 +147,7 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 			}
 			return err
 		}
-		if msg.HostSignalID == agentModeEnabledSignalID {
+		if msg.ID == AgentEnabledMessageID(id) {
 			if err := qtx.MarkRootSessionAgentNoticeDelivered(ctx, id); err != nil {
 				return err
 			}

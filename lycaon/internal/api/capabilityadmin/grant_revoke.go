@@ -107,7 +107,7 @@ func (s *Grants) HandleRevokeApprovalGrants(w http.ResponseWriter, r *http.Reque
 // remains visible and retryable, rather than resurrecting on restart.
 func (s *Grants) revokeApprovalRecord(ctx context.Context, id string) wire.ElevatedAccessRevokeResult {
 	result := wire.ElevatedAccessRevokeResult{ID: id, Disposition: "failed"}
-	if !strings.HasPrefix(id, "grant_") && !strings.HasPrefix(id, "quiet_") {
+	if !strings.HasPrefix(id, "grant_") && !hitl.IsQuietRecordID(id) {
 		result.Code = wire.ApiErrorCodeInvalidRequest
 		result.Message = "invalid grant id"
 		return result
@@ -120,7 +120,7 @@ func (s *Grants) revokeApprovalRecord(ctx context.Context, id string) wire.Eleva
 		return result
 	}
 	var found bool
-	if strings.HasPrefix(id, "quiet_") {
+	if hitl.IsQuietRecordID(id) {
 		found = s.Gate.RevokeAskQuiet(id)
 	} else {
 		found, err = s.revokeGrantByID(ctx, id)

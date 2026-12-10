@@ -261,7 +261,7 @@ func (p *CaseProducer) computeShadowing(site string, atoms []string) shadowResul
 		if r == rule {
 			break
 		}
-		if r.Effect == oar.EffectBlock && r.Enforcement != "monitor" && selects(r.Tools(), rule.Tools()) {
+		if r.Effect == oarcore.EffectBlock && r.Enforcement != "monitor" && selects(r.Tools(), rule.Tools()) {
 			earlier = append(earlier, r)
 		}
 	}
