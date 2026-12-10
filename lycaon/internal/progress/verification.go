@@ -73,7 +73,7 @@ const (
 type VerificationDecision struct {
 	ReceiptID string             `json:"receipt_id,omitempty"`
 	Status    VerificationStatus `json:"status"`
-	Reason    string `json:"reason,omitempty"`
+	Reason    string             `json:"reason,omitempty"`
 }
 
 func (o VerificationObjective) Validate() error {

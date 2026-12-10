@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/browserengine"
 )
 
-
 // VideoUndecodableCode rejects media the browser could not decode.
 const VideoUndecodableCode = "VIDEO_UNDECODABLE"
 
