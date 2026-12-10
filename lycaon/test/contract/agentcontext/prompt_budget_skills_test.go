@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolvocab"
-
 )
 
 func promptBudgetSkillRosterVarsForSet(
