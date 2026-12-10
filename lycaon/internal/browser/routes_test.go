@@ -108,9 +108,7 @@ func TestRouteActionKeepsActiveRulesWhenReplacementIsInvalid(t *testing.T) {
 	drive := newPageDrive(newRouteTable(nil))
 	valid := CaptureAction{Routes: []RouteRule{{URL: "/items", Status: 201}}}
 	raw, err := routeAction(drive, valid)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "apply valid route", err)
 	var result struct {
 		OK     bool `json:"ok"`
 		Active int  `json:"routes_active"`

@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
 )
 
@@ -174,9 +175,7 @@ func TestTimelineManifestScreensEventTextAndPreservesActionLabels(t *testing.T) 
 		Events:  []timelinearchive.Event{{Kind: "console", AtMS: 25, Detail: map[string]any{"text": "result: " + secret}}},
 	}
 	got, err := screenManifest(t.Context(), &HeldPage{Projector: captureprojection.New(matcher, nil)}, manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "screen timeline manifest", err)
 	if len(got.Actions) != 1 || got.Actions[0] != manifest.Actions[0] || len(got.Events) != 1 {
 		t.Fatalf("screened timeline lost an action or event: %+v", got)
 	}
