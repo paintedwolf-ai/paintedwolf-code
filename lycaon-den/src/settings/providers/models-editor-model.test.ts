@@ -515,13 +515,13 @@ describe("models-editor-model", () => {
     ]);
   });
 
-  it("modelAssignmentOptionGroupsForPicker keeps orphan assignments in their section", () => {
+  it("modelAssignmentOptionGroupsForPicker preserves an unavailable assignment without inferring its group", () => {
     const value = { provider_id: "openai", model: "gpt-4o-mini" };
     const groups = modelAssignmentOptionGroupsForPicker([], value);
     expect(groups).toEqual([
       {
-        group: "cloud",
-        label: "Cloud / hosted",
+        group: "other",
+        label: MODELS_SETTINGS_COPY.providerGroupOther,
         options: [
           {
             provider_id: "openai",
