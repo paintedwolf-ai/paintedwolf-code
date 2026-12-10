@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestValidateActionsNamesFieldsAStepDoesNotRead(t *testing.T) {
@@ -62,12 +63,10 @@ func TestStepKindsAreTheSchemaStepKinds(t *testing.T) {
 	offered := map[string]bool{}
 	for _, schema := range []string{"page_act.yaml", "capture_page.yaml"} {
 		raw, err := config.ReadEmbedded(config.ToolSchemasDir.Join(schema))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "config.ReadEmbedded failed", err)
 		var doc any
 		if err := yaml.Unmarshal(raw, &doc); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "unmarshal YAML document", err)
 		}
 		kinds := schemaStepKinds(doc)
 		if len(kinds) == 0 {

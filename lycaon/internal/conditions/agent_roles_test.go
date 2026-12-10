@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // agent_is_plan_writer follows the named agent's declared plan capability for
@@ -13,12 +14,10 @@ import (
 func TestAgentIsPlanWriterFollowsDeclaredCapability(t *testing.T) {
 	reg := conditions.NewRegistry()
 	if err := conditions.RegisterCoreConditions(reg, conditions.CoreDeps{}); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "conditions.RegisterCoreConditions failed", err)
 	}
 	profiles, err := agentdef.LoadEffective()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "agentdef.LoadEffective failed", err)
 	cases := map[string]bool{"": false, "agent-the-catalog-does-not-know": false}
 	for _, p := range profiles {
 		cases[p.ID] = slices.Contains(p.Capabilities, agentdef.CapabilityPlan)

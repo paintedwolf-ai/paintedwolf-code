@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // objectiveSchemaEnums reads the artifact and predicate kinds update_progress
@@ -13,9 +15,7 @@ import (
 func objectiveSchemaEnums(t *testing.T) (artifacts, predicates []string) {
 	t.Helper()
 	raw, err := os.ReadFile("../../config/packs/painted-wolf/platform/tools/schemas/update_progress.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "read file", err)
 	var doc struct {
 		Schema struct {
 			Properties struct {
@@ -41,7 +41,7 @@ func objectiveSchemaEnums(t *testing.T) (artifacts, predicates []string) {
 		} `yaml:"schema"`
 	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "unmarshal YAML document", err)
 	}
 	o := doc.Schema.Properties.Objective.Properties
 	return o.Artifact.Properties.Kind.Enum, o.Predicate.Properties.Kind.Enum

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
@@ -11,9 +12,7 @@ import (
 // diagnostics of that code, and its list values compare as sets.
 func TestReviewIdentityFollowsEveryDeclaredField(t *testing.T) {
 	cfg, err := guidance.LoadHintConfigStock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "guidance.LoadHintConfigStock failed", err)
 	declared := 0
 	for code, entry := range cfg.HintCodes {
 		for _, field := range entry.ReviewIdentity {

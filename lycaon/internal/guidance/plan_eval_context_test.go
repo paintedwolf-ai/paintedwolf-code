@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
@@ -114,9 +115,7 @@ func TestPlanEvalFlagsFromVars_SkipPhases(t *testing.T) {
 // workflow, and its marker completes exactly the milestones that declare it.
 func TestPlanMilestoneSkipsFollowPlanWorkflowPhases(t *testing.T) {
 	reg, err := workflowdef.RegistryFromDirs("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "workflowdef.RegistryFromDirs failed", err)
 	var plan workflowdef.Manifest
 	for _, m := range reg.All() {
 		if m.ID == "plan" {

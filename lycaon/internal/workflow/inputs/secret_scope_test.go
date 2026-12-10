@@ -8,6 +8,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
@@ -15,9 +16,7 @@ import (
 func TestSecretScopesMatchAskUserSchema(t *testing.T) {
 	path := filepath.Join(configlayout.FindModuleRoot(), "config", "packs", "painted-wolf", "platform", "tools", "schemas", "ask_user.yaml")
 	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "read file", err)
 	var doc struct {
 		Schema struct {
 			Properties struct {
@@ -32,7 +31,7 @@ func TestSecretScopesMatchAskUserSchema(t *testing.T) {
 		} `yaml:"schema"`
 	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "unmarshal YAML document", err)
 	}
 	enum := doc.Schema.Properties.Secret.Properties.Scope.Enum
 	if len(enum) == 0 {
