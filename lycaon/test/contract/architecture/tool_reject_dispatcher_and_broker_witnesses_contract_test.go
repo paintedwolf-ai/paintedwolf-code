@@ -242,8 +242,8 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 
 	for _, denial := range []struct {
-		cause isolation.PathDenialCause
-		code  string
+		cause    isolation.PathDenialCause
+		code     string
 		function string
 	}{
 		{isolation.PathDenialApprovalRule, hitl.CodeApprovalRuleDenied, "approvalRuleDeniedReject"},
