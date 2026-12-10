@@ -2,7 +2,7 @@
 members = ["crates/wheel-glide", "crates/webkit-harness", "crates/desktop-settings-observer", "crates/composite-layers", "crates/host-conditions"]
 resolver = "2"
 
-# One set of Apple bindings for the shell, the wheel glide, the composited-layer reader, the host conditions reader, and the WebKit harness.
+# Share Apple bindings across the shell, wheel glide, layer and host readers, and WebKit harness.
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -498,7 +498,7 @@ describe("chat Git binding", () => {
       if (!shapeRepo || !v) continue;
       const repoId = shapeRepo.repoId;
       for (const entry of v.worktrees.filter((e) => e.available && e.worktree_id !== catalogDefault(v))) {
-        // Each host answer is held until the test releases it, so an interruption lands between any two answers or after the last.
+        // Hold each host answer so an interruption can land between answers or after the last.
         for (const interruption of interruptions) {
           for (let landsAfter = 0; landsAfter < 3; landsAfter += 1) {
             resetWorktreeInventoryForTests();

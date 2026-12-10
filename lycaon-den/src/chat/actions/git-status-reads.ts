@@ -130,7 +130,7 @@ export async function refreshGitRepos(
   return { repos: view.repos, active_repo_id: view.active_repo_id ?? "" };
 }
 
-/** A project's repositories for the window's worktree scope; only the current chat's project updates the store's set. */
+/** Load the window's worktree scope. Only the current chat's project updates the store. */
 export async function loadProjectRepos(
   appStore: AppStore,
   client: LycaonClient,

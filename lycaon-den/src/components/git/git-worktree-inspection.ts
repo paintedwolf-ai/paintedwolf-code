@@ -1,4 +1,4 @@
-// Single definition of how a repository's shown worktree follows from its pick and default, and the only writer of picks.
+// Owns worktree picks and resolves the displayed worktree from the pick and default.
 import { flush } from "solid-js";
 import { LycaonApiError } from "../../api/http.ts";
 import type { GitWorktreeEntry, GitWorktreesView } from "../../api/types.ts";

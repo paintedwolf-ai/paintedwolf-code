@@ -132,7 +132,7 @@ export interface AppState {
   gitActiveRepoId?: string;
   /** Session-only Git scope pin. */
   gitScopePin?: GitScope | null;
-  /** Window-local worktree picks keyed by `gitWorktreeTargetKey` (never persisted); a repository without a pick shows its default. */
+  /** Window-local picks keyed by `gitWorktreeTargetKey`. A repository without a pick shows its default. */
   gitWorktreeTargets: Record<string, string>;
   /** Monotonic generation incremented when a window worktree pick changes. */
   gitWorktreeEpoch: number;
