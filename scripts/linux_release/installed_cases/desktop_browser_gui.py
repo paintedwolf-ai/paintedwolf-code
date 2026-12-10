@@ -86,12 +86,10 @@ def _parse_gui_page_refusal(results: list[dict]) -> dict:
         raise CaseFailed("local service fixture omitted its unique page refusal")
     row = rows[0]
     outcome = row.get("outcome")
-    content = str(row.get("content") or "")
-    codes = list(row.get("codes") or [])
+    codes = row.get("codes")
     if outcome == "completed":
         raise CaseFailed("unapproved local service unexpectedly succeeded instead of refusing loopback")
-    has_typed_code = "SANDBOX_TRY_LOOPBACK_CONNECT" in codes or "SANDBOX_TRY_LOOPBACK_CONNECT" in content
-    if not has_typed_code:
+    if outcome != "rejected" or not isinstance(codes, list) or "SANDBOX_TRY_LOOPBACK_CONNECT" not in codes:
         raise CaseFailed(
             f"local service fixture omitted typed SANDBOX_TRY_LOOPBACK_CONNECT refusal (outcome={outcome!r})"
         )

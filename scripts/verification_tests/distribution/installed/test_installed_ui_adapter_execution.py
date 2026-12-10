@@ -2101,14 +2101,14 @@ class InstalledUiAdapterTests(unittest.TestCase):
             with patch.object(profile_observer, 'profile', side_effect=lambda _a: nullcontext(prof)):
                 unverified = profile_observer.provider_for_endpoint(
                     app, 'Installed UI litellm', 'http://127.0.0.1:4555/v1',
-                    expected_kind='litellm-proxy',
+                    expected_kind='litellm-proxy', requires_credential=True,
                 )
                 self.assertEqual(unverified['requires_api_key'], True)
                 self.assertEqual(unverified['credential_present'], False)
 
                 verified = profile_observer.provider_for_endpoint(
                     app, 'Installed UI litellm', 'http://127.0.0.1:4555/v1',
-                    expected_kind='litellm-proxy', credential_observed=True,
+                    expected_kind='litellm-proxy', requires_credential=True, credential_observed=True,
                 )
                 self.assertEqual(verified['requires_api_key'], True)
                 self.assertEqual(verified['credential_present'], True)
@@ -2125,7 +2125,7 @@ class InstalledUiAdapterTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         profile_observer.provider_for_endpoint(
                             app, 'Installed UI litellm', 'http://127.0.0.1:4555/v1',
-                            expected_kind='litellm-proxy',
+                            expected_kind='litellm-proxy', requires_credential=True,
                         )
 
         # add_litellm_provider_via_ui refuses when fixture never observed authenticated discovery,

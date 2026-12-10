@@ -319,7 +319,7 @@ def add_litellm_provider_via_ui(app, fixture) -> tuple[str, dict, list[str]]:
             app,
             label,
             fixture.base_url,
-            expected_kind='litellm-proxy',
+            expected_kind='litellm-proxy', requires_credential=True,
             credential_observed=True,
         )
         if witness is not None and witness.get('requires_api_key') is True and witness.get('credential_present') is True:

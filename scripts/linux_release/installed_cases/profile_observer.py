@@ -221,12 +221,13 @@ def provider_for_endpoint(
     endpoint: str,
     *,
     expected_kind: str = 'openai-compatible',
+    requires_credential: bool = False,
     credential_observed: bool = False,
 ) -> dict | None:
     """Read-only nonsecret witness of a custom provider in providers.local.yaml."""
     if not isinstance(label, str) or not 1 <= len(label) <= 128 or not isinstance(endpoint, str) or not endpoint:
         raise ValueError('provider observer requires bounded label and endpoint')
-    if expected_kind not in {'openai-compatible', 'litellm-proxy'}:
+    if not isinstance(expected_kind, str) or not expected_kind or type(requires_credential) is not bool:
         raise ValueError('provider observer requires an explicit supported provider kind')
     if type(credential_observed) is not bool:
         raise ValueError('provider observer credential_observed flag must be a boolean')
@@ -289,7 +290,7 @@ def provider_for_endpoint(
             or row.get('label') != label or row.get('kind') != expected_kind
             or row.get('base_url') != endpoint):
         raise ValueError('normal provider setup differs from its fixture identity')
-    if expected_kind == 'openai-compatible':
+    if not requires_credential:
         if req_key is True or persisted_credential is True or credential_observed:
             raise ValueError('normal provider setup differs from its keyless fixture identity')
         requires_api_key = False
