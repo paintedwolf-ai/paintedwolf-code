@@ -47,6 +47,8 @@ func programParts(parts Parts, program api.CommandProgramReceipt) Parts {
 		parts.Facts = append(parts.Facts, resultFact("refused"))
 	case api.CommandProgramStateInterrupted:
 		parts.Facts = append(parts.Facts, resultFact("interrupted"))
+	case api.CommandProgramStateRunning, api.CommandProgramStateWaiting:
+		// There is no settled result to display.
 	}
 	if program.StopCode != "" && program.State != api.CommandProgramStateCompleted {
 		parts.Facts = append(parts.Facts, stoppedByFact("host_stop", program.StopCode))
@@ -97,6 +99,8 @@ func ForActivity(program api.CommandProgramReceipt, activity api.CommandActivity
 	case api.CommandActivityStateInterrupted:
 		facts = append(facts, resultFact("interrupted"))
 		descriptor.Row = append(descriptor.Row, api.ActionFactResult)
+	case api.CommandActivityStateRunning, api.CommandActivityStateWaiting, api.CommandActivityStateUnknown:
+		// There is no settled result to display.
 	}
 	repeated := activity.ExecutionCount > 1 && activity.Repetitions > 1
 	if activity.ExecutionCount > 1 {

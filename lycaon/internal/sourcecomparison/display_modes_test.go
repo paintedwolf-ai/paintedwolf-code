@@ -28,6 +28,8 @@ func TestEveryDisplayModeFollowsItsDeclaredLayout(t *testing.T) {
 				inserts++
 			case api.SourceReaderRowKindDelete:
 				deletes++
+			case api.SourceReaderRowKindEqual:
+				// Equal rows contribute to none of the difference counts.
 			}
 			if row.Peer != nil {
 				peers++

@@ -118,6 +118,8 @@ func (p sourceMutationPlan) sourceChanges() []sourcefeed.Change {
 		change.FromPath = p.FromPath
 		change.AbsPath, change.FromAbsPath = p.ToAbs, p.FromAbs
 		change.AfterMode, change.HasAfterMode = p.BeforeMode, p.BeforeMode != 0
+	case api.SourceChangeOpCreate, api.SourceChangeOpDelete:
+		// The base change already describes creation and deletion.
 	}
 	return []sourcefeed.Change{change}
 }

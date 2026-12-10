@@ -2,6 +2,8 @@
 // as an internal helper process instead of the engine.
 package helperprocess
 
+import "slices"
+
 const (
 	// CommandSupervisor supervises one confined command.
 	CommandSupervisor = "__command-supervisor"
@@ -20,10 +22,5 @@ func Entry(args []string) bool {
 	if len(args) < 2 {
 		return false
 	}
-	for _, entry := range entries {
-		if args[1] == entry {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(entries, args[1])
 }
