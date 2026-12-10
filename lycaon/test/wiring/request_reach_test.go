@@ -3,6 +3,7 @@ package wiring
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"maps"
 	"reflect"
 	"slices"
@@ -34,6 +35,8 @@ import (
 type reachOracle struct {
 	names    *toolvocab.Catalog
 	profiles []sandbox.ToolProfile
+	// agents are the stock agent ids whose roster rows describe that agent.
+	agents map[string]bool
 }
 
 func newReachOracle(t *testing.T) *reachOracle {
@@ -47,7 +50,13 @@ func newReachOracle(t *testing.T) *reachOracle {
 	testutil.FailErr(t, "load tool schemas", err)
 	names, err := toolvocab.NewCatalog(schemas, profiles, toolvocab.Provenance{})
 	testutil.FailErr(t, "tool vocabulary", err)
-	return &reachOracle{names: names, profiles: profiles}
+	defs, err := agentdef.LoadEffectiveWithCatalog(eff)
+	testutil.FailErr(t, "load agents", err)
+	agents := make(map[string]bool, len(defs))
+	for _, def := range defs {
+		agents[def.ID] = true
+	}
+	return &reachOracle{names: names, profiles: profiles, agents: agents}
 }
 
 // argFields is every argument path a schema accepts, with each path's head.
@@ -149,6 +158,9 @@ func (o *reachOracle) check(t *testing.T, req modelcall.CompletionRequest, profi
 				}
 				continue
 			}
+			// A roster row's indented lines name the listed agent's tools; the
+			// roster sweeps check them against that agent.
+			text = toolvocabtest.SplitRosterClaims(text, o.agents).Own
 			reachText := text
 			if m.Role == api.MessageRoleTool {
 				var rejectedTool string

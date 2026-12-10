@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolpresentation"
+	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -61,8 +62,8 @@ func profileTools(p sandbox.ToolProfile) []string {
 // rosterRows maps each agent id to its roster row and the lines under it.
 func rosterRows(text string, agents map[string]bool) map[string]string {
 	rows := map[string]string{}
-	for _, b := range splitRosterClaims(text, agents).rows {
-		rows[b.agentID] = b.row + "\n" + b.under
+	for _, b := range toolvocabtest.SplitRosterClaims(text, agents).Rows {
+		rows[b.AgentID] = b.Row + "\n" + b.Under
 	}
 	return rows
 }
