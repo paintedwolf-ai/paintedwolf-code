@@ -22575,6 +22575,7 @@ components:
           $ref: '#/components/schemas/MessageDiet'
         note_carrier_id:
           type: string
+          format: uuid
           description: For an agent note, the assistant message whose tool calls it reads above. Absent on other messages and on notes recorded before the host stamped it.
     MessageKind:
       type: string

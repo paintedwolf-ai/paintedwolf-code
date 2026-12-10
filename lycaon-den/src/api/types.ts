@@ -8393,7 +8393,10 @@ export interface components {
             /** @description Evidence handles produced when this tool result was committed (diet-retention exempt) */
             evidence_handles?: string[];
             diet?: components["schemas"]["MessageDiet"];
-            /** @description For an agent note, the assistant message whose tool calls it reads above. Absent on other messages and on notes recorded before the host stamped it. */
+            /**
+             * Format: uuid
+             * @description For an agent note, the assistant message whose tool calls it reads above. Absent on other messages and on notes recorded before the host stamped it.
+             */
             note_carrier_id?: string;
         };
         /** @enum {string} */
