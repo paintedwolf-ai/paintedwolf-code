@@ -6,13 +6,13 @@ from pathlib import Path
 import sys
 
 
-def build(package, closure):
+def build(package, closure, bubblewrap_output):
     generation = package / "lib/painted-wolf-code"
     libraries = []
     executables = []
     helpers = ("WebKitWebProcess", "WebKitNetworkProcess", "WebKitGPUProcess")
     for output in sorted(set(closure)):
-        if "-bubblewrap-" in output.name:
+        if output == bubblewrap_output:
             bubblewrap = output / "bin/bwrap"
             if bubblewrap.is_file() and bubblewrap.resolve() == bubblewrap:
                 executables.append(str(bubblewrap))
@@ -42,4 +42,4 @@ def build(package, closure):
 if __name__ == "__main__":
     selected = Path(sys.argv[1])
     names = Path(sys.argv[2]).read_text().splitlines()
-    print(json.dumps(build(selected, map(Path, names)), separators=(",", ":")))
+    print(json.dumps(build(selected, map(Path, names), Path(sys.argv[3])), separators=(",", ":")))

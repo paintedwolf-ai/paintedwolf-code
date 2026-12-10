@@ -15,7 +15,7 @@ import urllib.request
 from release_distribution import PUBLIC_READ_HEADERS, cask_version
 from release_distribution_contract import confirmation
 from release_distribution_contract.ledger import require_publishable
-from release_semver import release_channels, parse
+from release_semver import publication_channels, release_channels, parse
 from release_distribution_contract.withdrawal import identities
 from release_distribution_contract.halt_plan import FIELDS, FACTS
 
@@ -116,7 +116,7 @@ def prepare(distribution: dict, *, receipt=None, binding=None) -> dict:
             if good in distribution["bad_versions"]:
                 raise ValueError("a withdrawal cannot restore another version in the same plan")
             require_publishable(good)
-            if channel == "stable" and parse(good).channel != "stable":
+            if channel not in publication_channels(parse(good).channel):
                 raise ValueError("Stable cannot restore a prerelease")
             if tap_action == "withdraw":
                 replacement = download(f"release-metadata/{good}/{token}.rb")

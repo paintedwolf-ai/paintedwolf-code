@@ -14,7 +14,8 @@ from urllib.parse import urlsplit
 from .support_matrix import setup_packages
 from .openpgp import selection
 from .repository_objects import encoded, immutable, replace
-from .repository_operations import OPERATIONS, archive_trust, mark_withdrawal, retained, transition
+from .repository_objects import OPERATIONS
+from .repository_operations import archive_trust, mark_withdrawal, retained, transition
 from .repository_validation import admit
 
 

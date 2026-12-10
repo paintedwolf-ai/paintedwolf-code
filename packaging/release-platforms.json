@@ -16,12 +16,14 @@
       "prerelease": false,
       "also_publishes": ["preview"],
       "cask": "painted-wolf-code.rb",
+      "download_page": "/download/",
       "repository_suffix": ""
     },
     "preview": {
       "prerelease": true,
       "also_publishes": [],
       "cask": "painted-wolf-code@preview.rb",
+      "download_page": "/download/preview/",
       "repository_suffix": "-preview"
     }
   },

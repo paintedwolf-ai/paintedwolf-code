@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..installed_cases.records import MAX_STREAMS
 from .variants import requirements
-from ..support_matrix import expand
+from ..support_matrix import expand, package_extensions
 
 MAX_BYTES = 64 << 30
 MAX_FILE = 16 << 30
@@ -29,7 +29,7 @@ def limits(catalog: dict, final: dict | None = None) -> dict:
             cases += len(variants) * len(row['cases'])
             selected_targets = {(artifact_id, row['environment'], item['id']) for item in variants}
             targets.update(selected_targets)
-            if installation in {'deb', 'rpm', 'pacman'}:
+            if installation in package_extensions():
                 native_targets.update(selected_targets)
     if not targets:
         raise ValueError('campaign capacity selected no catalog targets')

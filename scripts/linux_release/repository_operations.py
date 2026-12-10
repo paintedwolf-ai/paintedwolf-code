@@ -8,9 +8,8 @@ from pathlib import Path
 import re
 
 from scripts.release_semver import compare, parse
-from .repository_objects import encoded, immutable
+from .repository_objects import OPERATIONS, encoded, immutable
 
-OPERATIONS = {"publish", "recover", "rotate", "withdraw"}
 
 
 def identity(receipt: dict) -> str:

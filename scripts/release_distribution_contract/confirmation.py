@@ -103,7 +103,7 @@ def wait_for_website(base: str, expected: dict, seconds: int = 1800, *, catalog:
             elif expected["version"] is not None and not legacy_catalog:
                 raise ValueError("new publication cannot select the legacy package baseline")
             # Preview builds are offered only on the unlisted preview page.
-            page = "/download/" if expected["channel"] == "stable" else "/download/preview/"
+            page = release_channels()[expected["channel"]]["download_page"]
             request = urllib.request.Request(base.rstrip("/") + page, headers=PUBLIC_READ_HEADERS)
             with urllib.request.urlopen(request, timeout=20) as response:
                 no_store(response.headers)

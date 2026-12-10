@@ -55,7 +55,7 @@ let
       ++ lib.filter (value: builtins.hasContext value) sessionModules;
   };
   launchPolicy = pkgs.runCommand "painted-wolf-desktop-launch.json" {} ''
-    ${pkgs.python3}/bin/python ${./launch-policy.py} ${cfg.package} ${launchClosure}/store-paths > "$out"
+    ${pkgs.python3}/bin/python ${./launch-policy.py} ${cfg.package} ${launchClosure}/store-paths ${pkgs.bubblewrap} > "$out"
   '';
   desktopEntry = pkgs.runCommand "painted-wolf-protected-desktop-entry" {} ''
     mkdir -p "$out/share/applications"

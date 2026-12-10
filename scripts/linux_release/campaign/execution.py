@@ -234,7 +234,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
                                     "tier": row["tier"], "execution": "native", "status": row_status,
                                     "cases": cases, "environment_facts": facts,
                                     "variants": [{"id": variant_id, "status": row_status,
-                                                  "observed": observed(observations, snapshot, variant_observation)}]})
+                                                  "observed": observed(observations, snapshot, variant_observation, variant["release"])}]})
                     for later_row in rows[row_index + 1:]:
                         later_cases = [retain(binding, later_row["capability"], later_case, retained, "unverified",
                                               {"reason": "campaign-interrupted-before-case", "interrupted_by": interrupted_by})
@@ -243,7 +243,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
                                         "tier": later_row["tier"], "execution": "native", "status": "unverified",
                                         "cases": later_cases, "environment_facts": facts,
                                         "variants": [{"id": variant_id, "status": "unverified",
-                                                      "observed": observed(observations, snapshot, variant_observation)}]})
+                                                      "observed": observed(observations, snapshot, variant_observation, variant["release"])}]})
                     if not isinstance(error, Exception):
                         interrupted_base = error
                     break
@@ -254,7 +254,7 @@ def execute(catalog: dict, final: dict, source: str, artifact_id: str, file_root
                                 "tier": row["tier"], "execution": "native", "status": status,
                                 "cases": cases, "environment_facts": facts,
                                 "variants": [{"id": variant_id, "status": status,
-                                              "observed": observed(observations, snapshot, variant_observation)}]})
+                                              "observed": observed(observations, snapshot, variant_observation, variant["release"])}]})
                 continue
             break
     finally:
