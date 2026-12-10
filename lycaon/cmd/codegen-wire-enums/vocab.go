@@ -15,17 +15,17 @@ import (
 
 // EnumDef is one docs/openapi/vocab/<Name>.yaml file.
 type EnumDef struct {
-	Name          string        `yaml:"name"`
-	Description   string        `yaml:"description"`
-	GoConstPrefix string        `yaml:"go_const_prefix"`
-	GoFile        string        `yaml:"go_file"`
-	JSONSchema    string        `yaml:"json_schema"`
-	HTTPStatus    bool          `yaml:"http_status"`
-	TSLabels      *TSLabels     `yaml:"ts_labels"`
+	Name          string    `yaml:"name"`
+	Description   string    `yaml:"description"`
+	GoConstPrefix string    `yaml:"go_const_prefix"`
+	GoFile        string    `yaml:"go_file"`
+	JSONSchema    string    `yaml:"json_schema"`
+	HTTPStatus    bool      `yaml:"http_status"`
+	TSLabels      *TSLabels `yaml:"ts_labels"`
 	// TSGroups renders the groups as Den constants, so client code reads the
 	// same membership as the host.
-	TSGroups *TSGroups `yaml:"ts_groups"`
-	StateMachine  *StateMachine `yaml:"state_machine"`
+	TSGroups     *TSGroups     `yaml:"ts_groups"`
+	StateMachine *StateMachine `yaml:"state_machine"`
 	// GoPackage is the repository directory of the package that owns a
 	// storage vocabulary. Such a vocabulary is not on the wire: it renders Go
 	// into that package and SQL regions, and no OpenAPI schema.

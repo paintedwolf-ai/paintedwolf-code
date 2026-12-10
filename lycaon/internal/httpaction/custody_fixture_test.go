@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"

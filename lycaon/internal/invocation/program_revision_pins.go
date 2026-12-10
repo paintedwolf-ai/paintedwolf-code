@@ -23,7 +23,8 @@ import (
 // costs one compressed segment per thousand files rather than a row each.
 // Segments cascade with their execution, as rows do.
 const (
-	revisionPinSegment  = 1024
+	revisionPinSegment = 1024
+
 	// maxSegmentBody bounds one segment's decompressed body.
 	maxSegmentBody = 16 << 20
 )

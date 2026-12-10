@@ -18,6 +18,7 @@ const reportSummariesSQL = reportAttributionSQL + `, buckets AS MATERIALIZED (
  )`
 
 // Remove the UTC suffix before MAX so fractional seconds sort after whole seconds.
+//
 //go:embed cost_bucket_summary.sql
 var costBucketSummarySQL string
 
