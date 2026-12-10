@@ -167,7 +167,7 @@ type Decision struct {
 // whether or not its rule carries a code: one built outside the policy loader
 // may carry none, and it then raises the generic rule denial.
 func (d Decision) RaisedCode() policycode.Code {
-	if d.Code.IsZero() && d.Effect == EffectBlock {
+	if d.Code.IsZero() && d.Effect == oarcore.EffectBlock {
 		return policycode.ApprovalRuleDenied
 	}
 	return d.Code
