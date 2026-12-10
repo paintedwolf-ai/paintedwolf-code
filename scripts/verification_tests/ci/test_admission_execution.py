@@ -337,11 +337,40 @@ class AdmissionTests(unittest.TestCase):
                         stream.write('go')
                 return rss, hwm
 
+            # Hold the launcher's image over two reads of its output. The first
+            # observable event gives the monitor a full iteration before exec.
+            original_exec = os.execve
+            before_exec = b'holding wrapper image\n'
+            ack_read, ack_write = os.pipe()
+            def delayed_exec(binary, argv, env):
+                for _ in range(2):
+                    os.write(1, before_exec)
+                    os.read(ack_read, 1)
+                original_exec(binary, argv, env)
+
+            def acknowledge_output(data):
+                if data == before_exec:
+                    os.write(ack_write, b'x')
+
+            sampled_launchers = []
+            def sample_package(pid):
+                command = Path(f'/proc/{pid}/cmdline').read_bytes()
+                if command and os.fsencode(fixture) not in command.split(b'\0'):
+                    sampled_launchers.append(command)
+                return synchronized_proc_status_memory(pid)
+
             limit = 256 * 1024 * 1024
-            with tempfile.NamedTemporaryFile(dir=root) as owner, \
-                    patch.object(resources, 'proc_status_memory', side_effect=synchronized_proc_status_memory):
-                status, _, _, violation, leaked, memory = wrapper.execute(
-                    str(fixture), [], {'PATH': os.environ['PATH']}, owner, False, lambda: {}, limit)
+            try:
+                with tempfile.NamedTemporaryFile(dir=root) as owner, \
+                        patch.object(wrapper.os, 'execve', delayed_exec), \
+                        patch.object(wrapper, 'write_all', acknowledge_output), \
+                        patch.object(resources, 'proc_status_memory', side_effect=sample_package):
+                    status, _, _, violation, leaked, memory = wrapper.execute(
+                        str(fixture), [], {'PATH': os.environ['PATH']}, owner, False, lambda: {}, limit)
+            finally:
+                os.close(ack_read)
+                os.close(ack_write)
+            self.assertFalse(sampled_launchers)
             self.assertEqual(os.waitstatus_to_exitcode(status), 0)
             self.assertIsNone(violation)
             self.assertEqual(leaked, {})
