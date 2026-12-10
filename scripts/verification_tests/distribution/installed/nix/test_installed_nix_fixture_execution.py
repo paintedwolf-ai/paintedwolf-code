@@ -5,7 +5,7 @@ import copy
 from pathlib import Path
 import unittest
 
-from scripts.linux_release.installed_cases import nix_fixture as fixture
+from scripts.linux_release.installed_cases.nix import fixture as fixture
 
 
 def selected():

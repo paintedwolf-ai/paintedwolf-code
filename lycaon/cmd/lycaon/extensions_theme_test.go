@@ -154,3 +154,14 @@ func TestNewThemeRunsOutsideCheckout(t *testing.T) {
 		}
 	}
 }
+
+func TestNewThemeRejectsUnknownPalette(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "theme.yaml")
+	err := runExtNewTheme([]string{"--from", "custom", "--name", "Custom", "--id", "example:custom", "--out", path})
+	if err == nil || !strings.Contains(err.Error(), "unknown stock theme") {
+		t.Fatalf("unexpected palette result: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("invalid palette created output: %v", err)
+	}
+}

@@ -5,9 +5,9 @@ import shlex
 import unittest
 from unittest.mock import MagicMock, patch
 
-from linux_release.installed_cases import nix_cancellation
+from linux_release.installed_cases.nix import cancellation as nix_cancellation
 from linux_release.installed_cases.records import CaseUnavailable
-from scripts.linux_release.installed_cases.nix_cancellation import stopped
+from scripts.linux_release.installed_cases.nix.cancellation import stopped
 
 BINDING = {'binding': True}
 SESSION = '11111111-1111-4111-8111-111111111111'

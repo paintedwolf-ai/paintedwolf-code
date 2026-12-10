@@ -14,7 +14,7 @@ RECEIPT = "10000000-0000-4000-8000-000000000003"
 
 class NixGuiReceiptTests(unittest.TestCase):
     def test_unavailable_control_keeps_its_bounded_role_and_inventory_facts(self):
-        from linux_release.installed_cases import package_development as driver
+        from linux_release.installed_cases.native_package import development as driver
         error = driver.CaseUnavailable("normal-native-control-observation-deadline")
         control = {"role": 29, "name": "Other choices", "match_count": 0, "inventory_complete": False}
         error.observations = {"desktop_control": {**control, "text_value": "private"}, "extra": "ignored"}
@@ -53,7 +53,7 @@ class NixGuiReceiptTests(unittest.TestCase):
         from contextlib import ExitStack
         from types import SimpleNamespace
         from unittest.mock import MagicMock
-        from linux_release.installed_cases import package_development as native
+        from linux_release.installed_cases.native_package import development as native
 
         phases = [dict(socket_errno=13, exit_code=1, pid_namespace=41, stdout=""),
                   dict(socket_errno=0, exit_code=0, pid_namespace=40, stdout='{"version":"2.35.3"}')]

@@ -16,21 +16,21 @@ import tempfile
 import time
 import uuid
 
-from .app import InstalledApp
-from .approval import approve_host_execution
-from .conversation_gui import _wait_session_idle
-from .development.nix_receipt import command_receipt
-from .lifecycle import handle, mirror
-from .nix_gui_approval import approve_nix_host_once, offline_nix_command
-from .nix_cancellation import scenario as nix_cancellation_scenario
-from .nix_fixture import load as load_nix_fixture
-from .development.native_remote import scenario as nix_remote_scenario
-from .nix_workflows import SOCKET as NIX_SOCKET, daemon_facts, witness
-from .products import require_owned_guest
-from .provider import ProviderFixture
-from .records import CaseFailed, CaseUnavailable, retain
-from .ui_adapter import GuiToolTurn
-from .workflow import ToolTurn, accepted, wait_settled
+from ..app import InstalledApp
+from ..approval import approve_host_execution
+from ..conversation_gui import _wait_session_idle
+from ..development.nix_receipt import command_receipt
+from ..lifecycle import handle, mirror
+from ..nix.gui_approval import approve_nix_host_once, offline_nix_command
+from ..nix.cancellation import scenario as nix_cancellation_scenario
+from ..nix.fixture import load as load_nix_fixture
+from ..development.native_remote import scenario as nix_remote_scenario
+from ..nix_workflows import SOCKET as NIX_SOCKET, daemon_facts, witness
+from ..products import require_owned_guest
+from ..provider import ProviderFixture
+from ..records import CaseFailed, CaseUnavailable, retain
+from ..ui_adapter import GuiToolTurn
+from ..workflow import ToolTurn, accepted, wait_settled
 
 CASES = frozenset({
     "nix-store-and-dev-shell",
@@ -276,7 +276,7 @@ def _exercise_cancellation_and_no_silent_escalation(binding: dict) -> tuple[str,
         try:
             with app:
                 if app.observations.get('private_api_available') is False:
-                    from .development.cancellation_gui import exercise
+                    from ..development.cancellation_gui import exercise
                     exercise(app, project, CONFINEMENT_PROBE_SCRIPT, host_namespace, observations)
                     passed = True
                 else:

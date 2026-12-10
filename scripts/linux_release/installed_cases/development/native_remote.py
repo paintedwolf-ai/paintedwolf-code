@@ -11,7 +11,7 @@ from ...campaign.runtime import file_identity
 from ..app import InstalledApp
 from ..conversation_gui import _wait_session_idle
 from ..gui_host_approval import approve_gui_host_once
-from ..nix_remote import SCRIPT, select, successful
+from ..nix.remote import SCRIPT, select, successful
 from ..nix_workflows import witness
 from .command import PlannedCommandFixture
 from ..records import CaseFailed
@@ -20,7 +20,7 @@ from .nix_receipt import command_receipt
 
 
 def native_binding(binding):
-    from ..package_development import native_nix_client
+    from ..native_package.development import native_nix_client
     program = native_nix_client()
     identity = file_identity(program)
     return {**binding, 'payload': {**binding.get('payload', {}),
@@ -81,7 +81,7 @@ def scenario(binding):
                     or second.observations['project_id'] == first.observations['project_id']):
                 raise CaseFailed('installed remote build did not open a separate project and session')
             observations['phases'].append(run_phase(second, provider, fixture, 'approved'))
-        from ..nix_fixture import load
+        from ..nix.fixture import load
         if load(native_binding(binding)) != fixture:
             raise ValueError('remote Nix fixture identity changed during the installed run')
         ordinary, approved = [phase['native'] for phase in observations['phases']]

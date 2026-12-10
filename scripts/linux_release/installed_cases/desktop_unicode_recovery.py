@@ -136,7 +136,7 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
         if (capability, case) == ("external-files", "unicode-and-uri-paths"):
             observations, streams = _run_unicode_and_uri_paths(binding)
         else:
-            from .recovery_credential import run
+            from .recovery.credential import run
             observations, streams = run(binding)
         status = "passed"
     except CaseUnavailable as error:

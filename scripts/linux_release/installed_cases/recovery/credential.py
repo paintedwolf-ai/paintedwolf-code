@@ -4,14 +4,14 @@ from pathlib import Path
 import stat
 from uuid import uuid4
 
-from .app import InstalledApp, process_identity
-from .desktop_ui import DesktopUI, interactive_window
-from .interrupted_recovery import published, restored
-from .products import require_owned_guest
-from .provider import ProviderFixture
-from .recovery_provider import restored_credential_turn, save_and_use, seed_definition
-from .records import CaseFailed, CaseUnavailable
-from . import interrupted_recovery
+from ..app import InstalledApp, process_identity
+from ..desktop_ui import DesktopUI, interactive_window
+from ..interrupted_recovery import published, restored
+from ..products import require_owned_guest
+from ..provider import ProviderFixture
+from .provider import restored_credential_turn, save_and_use, seed_definition
+from ..records import CaseFailed, CaseUnavailable
+from .. import interrupted_recovery
 
 FIXTURE = {"format_version": 1, "fixture": "released-corpus-1.0.2"}
 
