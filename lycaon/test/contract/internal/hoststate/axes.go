@@ -150,6 +150,7 @@ func resolverReachedSurfaces(postures []sessionprofiles.PostureSpec) (map[string
 	ambientStates := []surface.ImplementSessionState{
 		{},
 		{WorkersInFlight: 1},
+		{WorkersInFlight: 1, WorkersDelivered: 1, PendingOverlayIDs: []string{"overlay-1"}},
 		{WrapupGatesLoaded: true, BatchReadyForSynthesis: true},
 	}
 	for _, mode := range api.AllSessionModeValues() {

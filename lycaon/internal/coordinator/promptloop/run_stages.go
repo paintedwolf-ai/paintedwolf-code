@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/completioncue"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -52,6 +53,8 @@ type promptLoopTurnState struct {
 	agentEnabledNoticeDelivered bool
 	coordinatorFrame            inject.CoordinatorTurnFrame
 	machine                     inject.Machine
+	turnImplState               surface.ImplementSessionState
+	turnImplStateLoaded         bool
 
 	turnStreamState
 	turnBatchState

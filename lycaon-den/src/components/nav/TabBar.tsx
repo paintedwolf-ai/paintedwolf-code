@@ -27,6 +27,8 @@ import { Scrollport } from "../primitives/Scrollport.tsx";
 export type TabSpec = {
   id: TabId;
   label: string;
+  /** Accessible name override when a badge carries status semantics beyond the count. */
+  ariaLabel?: string;
   /** Optional first-time guidance anchor for this tab. */
   firstTimeTip?: FirstTimeTipId;
   /** Glyph used by compact chips. */
@@ -494,7 +496,7 @@ export function TabBar(props: TabBarProps) {
                         }]}
                         aria-expanded={open() === id ? "true" : "false"}
                         aria-controls={panelId}
-                        aria-label={tab()?.label}
+                        aria-label={tab()?.ariaLabel ?? tab()?.label}
                         data-tip={tab()?.icon ? tab()?.label : undefined}
                         data-tip-when-clipped={
                           tab()?.icon && !inStage() ? ".tabs__chip-label" : undefined

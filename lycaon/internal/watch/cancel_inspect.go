@@ -58,7 +58,7 @@ func (s *Store) Cancel(ctx context.Context, owner Owner, handle string) (CancelR
 		return CancelReceipt{}, err
 	}
 	prevFinalID := reg.Lifecycle.FinalReceiptID
-	receipt, woke, err := cancelRegistrationTx(ctx, tx, reg, OutcomeCanceled, now)
+	receipt, woke, err := cancelRegistrationTx(ctx, s, tx, reg, OutcomeCanceled, now)
 	if err != nil {
 		return CancelReceipt{}, err
 	}
@@ -215,7 +215,7 @@ func (s *Store) MarkSourceLost(ctx context.Context, watchID string) error {
 		return err
 	}
 	publishAgentWatchEventTx(ctx, s, tx, reg, reg.Lifecycle.Revision+1)
-	woke, err := settleSelectedLeasesForWatchTx(ctx, tx, reg.WatchID, now)
+	woke, err := settleSelectedLeasesForWatchTx(ctx, s, tx, reg.WatchID, now)
 	if err != nil {
 		return err
 	}

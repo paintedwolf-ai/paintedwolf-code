@@ -32,7 +32,8 @@ func (st *promptLoopTurnState) requestFrame() *inject.CoordinatorTurnFrame {
 		return nil
 	}
 	if st.coordinatorFrameReady {
-		return &st.coordinatorFrame
+		frame := st.coordinatorFrame
+		return &frame
 	}
 	return nil
 }
@@ -61,6 +62,7 @@ func (l *modelTurn) buildTurnRequest(
 	if frame != nil {
 		frameValue = *frame
 		st.coordinatorFrame = frameValue
+		st.coordinatorFrame.SessionState = nil
 	}
 	if st != nil && st.proseTurn(sess, iterIndex, maxIter) {
 		st.proseFinish = true

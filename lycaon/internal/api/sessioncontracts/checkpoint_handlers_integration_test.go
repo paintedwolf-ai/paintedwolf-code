@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -492,5 +493,113 @@ func TestCheckpointRejectsClientAuthoredGrantPredicate(t *testing.T) {
 	srv.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("client-authored authority status = %d want 400 body = %s", w.Code, w.Body.String())
+	}
+}
+
+func TestGrandchildCheckpointListedOnRootAndResolvedViaChildSession(t *testing.T) {
+	dir := t.TempDir()
+	sqlDB := testdbfixture.Open(t, "grandchild-checkpoint-resolve.db")
+	store := store.NewSQL(sqlDB)
+	reg := project.NewSQLRegistry(sqlDB)
+	p, err := projecttest.CreateWithRoot(t.Context(), reg, dir)
+	testutil.FailErr(t, "create project", err)
+
+	t.Setenv(configdir.EnvConfigDir, t.TempDir())
+	svc, err := settings.NewService()
+	testutil.FailErr(t, "new settings service", err)
+
+	root, err := store.Sessions.Create(t.Context(), wire.CreateSessionRequest{
+		Posture:   wire.SessionPostureBuild,
+		ProjectID: p.ID,
+	}, p.ID)
+	testutil.FailErr(t, "create root session", err)
+	child, err := store.Sessions.CreateChild(t.Context(), root, wire.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create child session", err)
+	grandchild, err := store.Sessions.CreateChild(t.Context(), child, wire.SpawnChildRequest{AgentType: "reviewer"})
+	testutil.FailErr(t, "create grandchild session", err)
+
+	hub := events.NewMemoryHub()
+	pub := &events.Publisher{Hub: hub}
+	chkMgr := hitl.NewCheckpoints(hitl.NewSQLStore(sqlDB), pub, authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(sqlDB)}})
+	approvals := settings.NewRuleApprovalGate(svc.Approvals, settingstest.EmptySources())
+	srv := api.NewServer(apitest.Dependencies(t, api.Dependencies{
+		Core: api.CoreDependencies{
+			Store: store, Projects: reg,
+			Sessions: session.NewHost(store, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil),
+			Settings: svc,
+		},
+		Host:      api.HostDependencies{Events: hub},
+		Approvals: api.ApprovalsDependencies{Checkpoints: chkMgr, ApprovalGate: approvals},
+	}), nil, api.TestAPIToken)
+
+	action := hitl.ProposedAction{
+		Invocation: hitl.ActionInvocation{Tool: "network", Args: map[string]any{"host": "api.example.test"}},
+		Scope:      hitl.ActionScope{ProjectID: p.ID, ProjectDir: dir, SessionID: grandchild.ID},
+		Execution:  hitl.ActionExecution{Contained: hitl.ContainedForRequest(confine.Request{Roots: []string{dir}})},
+	}
+	decision := &gate.Decision{Primary: wire.GateUserRule, Cited: []gate.Fact{{
+		Gate: wire.GateUserRule, Key: "rule.pattern", Value: "api.example.test", Source: "test_fixture",
+	}}}
+	offers := approvals.GrantOffers(action, &hitl.ApprovalResult{Decision: decision})
+	if len(offers) == 0 {
+		t.Fatal("the approval gate offered no reusable choices")
+	}
+	dec, err := chkMgr.RequestCheckpoint(t.Context(), hitl.CheckpointRequest{
+		SessionID:      grandchild.ID,
+		Kind:           wire.CheckpointKindToolApproval,
+		ToolCallID:     "call-grandchild",
+		ProposedAction: &action,
+		GrantOffers:    offers,
+		Decision:       decision,
+	})
+	testutil.FailErr(t, "RequestCheckpoint", err)
+
+	// 1. Root chat lists family pending checkpoints and receives the grandchild checkpoint.
+	listReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/sessions/"+root.ID+"/checkpoints?status=pending&include_children=true", nil)
+	listReq.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
+	listW := httptest.NewRecorder()
+	srv.ServeHTTP(listW, listReq)
+	if listW.Code != http.StatusOK {
+		t.Fatalf("list checkpoints status = %d body = %s", listW.Code, listW.Body.String())
+	}
+	var listed wire.CheckpointListResponse
+	testutil.FailErr(t, "decode listed checkpoints", json.Unmarshal(listW.Body.Bytes(), &listed))
+	if len(listed.Checkpoints) != 1 || listed.Checkpoints[0].ID != dec.CheckpointID || listed.Checkpoints[0].SessionID != grandchild.ID {
+		t.Fatalf("listed checkpoints = %+v, want grandchild checkpoint %s on %s", listed.Checkpoints, dec.CheckpointID, grandchild.ID)
+	}
+	checkpoint := listed.Checkpoints[0]
+	if checkpoint.ToolApproval == nil {
+		t.Fatal("the listed checkpoint has no approval plan")
+	}
+	once := hitl.CurrentActionOption()
+	options := checkpoint.ToolApproval.Plan.Options
+	selected := slices.IndexFunc(options, func(option wire.ApprovalOption) bool {
+		return option.ID == once.ID && option.Kind == wire.ApprovalOptionKind(once.Kind) &&
+			option.Rung == wire.ApprovalOptionRung(once.Rung) && !option.Disabled
+	})
+	if selected < 0 {
+		t.Fatalf("the listed checkpoint has no selectable one-use option: %+v", options)
+	}
+
+	// 2. Resolve via the returned checkpoint.session_id as the root chat's person.
+	body := `{"kind":"tool_approval","action":"approve","option_id":"` + options[selected].ID + `"}`
+	resReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sessions/"+checkpoint.SessionID+"/checkpoints/"+checkpoint.ID, strings.NewReader(body))
+	resReq.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
+	resReq.Header.Set("Content-Type", "application/json")
+	resW := httptest.NewRecorder()
+	srv.ServeHTTP(resW, resReq)
+	if resW.Code != http.StatusOK {
+		t.Fatalf("resolve grandchild checkpoint status = %d body = %s", resW.Code, resW.Body.String())
+	}
+	var resolved wire.CheckpointResponse
+	testutil.FailErr(t, "decode resolved checkpoint", json.Unmarshal(resW.Body.Bytes(), &resolved))
+	if resolved.Status != wire.CheckpointStatusApproved || resolved.ID != dec.CheckpointID || resolved.SessionID != grandchild.ID {
+		t.Fatalf("resolved checkpoint = %+v, want approved checkpoint %s on %s", resolved, dec.CheckpointID, grandchild.ID)
+	}
+	if resolved.Result["approved"] != true || resolved.Result["grant_ids"] != nil {
+		t.Fatalf("one-use approval result = %+v", resolved.Result)
+	}
+	if grants := approvals.ListGrants(""); len(grants) != 0 {
+		t.Fatalf("one-use approval created reusable grants: %+v", grants)
 	}
 }

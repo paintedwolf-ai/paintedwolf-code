@@ -11,10 +11,11 @@ import (
 )
 
 type coordinatorKickResult struct {
-	recorder   *hoststate.CoverageTracker
-	rendered   int
-	violations []string
-	err        error
+	recorder      *hoststate.CoverageTracker
+	rendered      int
+	violations    []string
+	i14Violations []string
+	err           error
 }
 
 func (k *kickSweep) parallelCoordinatorKicks(ctx context.Context, tracker *hoststate.CoverageTracker, reg *anchor.Registry, kicks []string, reps []coordRep) error {
@@ -39,6 +40,11 @@ func (k *kickSweep) parallelCoordinatorKicks(ctx context.Context, tracker *hosts
 				sweep.report = func(violation string) {
 					result.violations = append(result.violations, violation)
 				}
+				if k.reportI14 != nil {
+					sweep.reportI14 = func(violation string) {
+						result.i14Violations = append(result.i14Violations, violation)
+					}
+				}
 				result.err = sweep.coordinatorKicks(taskCtx, reg, []string{kick}, reps)
 				result.rendered = sweep.rendered
 			})
@@ -48,6 +54,9 @@ func (k *kickSweep) parallelCoordinatorKicks(ctx context.Context, tracker *hosts
 			tracker.MergeTemplateRecording(result.recorder)
 			for _, violation := range result.violations {
 				k.report(violation)
+			}
+			for _, violation := range result.i14Violations {
+				k.reportI14(violation)
 			}
 			k.rendered += result.rendered
 			if result.err != nil {
