@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -58,9 +59,7 @@ func TestCheckpointResultStoredShape(t *testing.T) {
 	for _, result := range results {
 		for _, content := range contents {
 			stored, err := checkpointResultJSON(result, content)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "checkpointResultJSON failed", err)
 			gotResult, gotContent, err := decodeCheckpointResult(stored)
 			if err != nil || (gotResult == nil) != (result == nil) || (gotContent == nil) != (content == nil) {
 				t.Fatalf("round trip %v/%v: %v/%v %v", result, content, gotResult, gotContent, err)

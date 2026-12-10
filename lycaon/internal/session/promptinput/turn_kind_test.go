@@ -93,9 +93,7 @@ func TestJournalKeepsTheStoredKindAndDerivesReleasedJournals(t *testing.T) {
 		recovery, host := ownPayload(kind)
 		stored := turnPayload{recovery: recovery, hostSignal: host}.input(kind)
 		raw, err := json.Marshal(stored)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "json.Marshal failed", err)
 		var current Input
 		if err := current.ReadJournal(string(raw)); err != nil || current.TurnKind != kind {
 			t.Errorf("stored kind %q: read %q, %v", kind, current.TurnKind, err)
@@ -103,13 +101,11 @@ func TestJournalKeepsTheStoredKindAndDerivesReleasedJournals(t *testing.T) {
 
 		var fields map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &fields); err != nil {
-			t.Fatal(err)
+			testutil.FailErr(t, "unmarshal JSON document", err)
 		}
 		delete(fields, "turn_kind")
 		released, err := json.Marshal(fields)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "json.Marshal failed", err)
 		var derived Input
 		if err := derived.ReadJournal(string(released)); err != nil || derived.TurnKind != kind {
 			t.Errorf("released journal for %q: derived %q, %v", kind, derived.TurnKind, err)
@@ -120,12 +116,10 @@ func TestJournalKeepsTheStoredKindAndDerivesReleasedJournals(t *testing.T) {
 	}
 
 	both, err := json.Marshal(turnPayload{recovery: true, hostSignal: true}.input(""))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "json.Marshal failed", err)
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(both, &fields); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "unmarshal JSON document", err)
 	}
 	delete(fields, "turn_kind")
 	ambiguous, _ := json.Marshal(fields)

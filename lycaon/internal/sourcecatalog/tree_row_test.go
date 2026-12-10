@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type valuesScanner []any
@@ -22,9 +24,7 @@ func TestTreeNodeChangeDetectionMatchesStoredRow(t *testing.T) {
 	base := TreeNode{Entry: Entry{Path: "a", Modified: time.Unix(1, 0).UTC()}}
 	roundTrip := func(n TreeNode) TreeNode {
 		out, err := scanTreeNode(valuesScanner(treeValues(n)))
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "scanTreeNode failed", err)
 		return out
 	}
 	for _, field := range reflect.VisibleFields(reflect.TypeOf(base)) {
