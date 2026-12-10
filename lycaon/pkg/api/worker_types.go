@@ -327,6 +327,7 @@ const (
 )
 
 type WorkerTask struct {
+	Label             string                  `json:"label"`
 	Dependencies      []WorkerDependency      `json:"dependencies,omitempty"`
 	AfterWorkers      []string                `json:"after_workers,omitempty"`
 	ID                string                  `json:"id"`

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -159,7 +160,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	})
 	testutil.FailErr(t, "enqueue write worker", err)
 	workertest.BindBranch(t, database, jobID, branch)
-	expectedKey := workerworkspace.Key(proj.ID, "", jobID)
+	expectedKey := workeridentity.WorkspaceKey(proj.ID, "", jobID)
 
 	goneJobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
 		Prompt: "g", Brief: "g", ProjectID: proj.ID, ParentSessionID: sess.ID,

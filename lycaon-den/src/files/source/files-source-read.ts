@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "./file-open-target.ts";
 import { outsideFileId } from "./outside-namespace.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "./files-checkout-scope.ts";
 import { documentResidency, documentResourceKey, documentOpeningReservation, documentAdmissionBytes, type DocumentReservation, type ResidencyPriority } from "../documents/document-residency.ts";
@@ -121,7 +122,7 @@ export async function openFileBufferSource(client: LycaonClient, projectId: stri
 
 async function readOpenedFileBuffer(client: LycaonClient, projectId: string,
   buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "documentId" | "fileId" | "writable" | "worktreeId" | "branchId" | "workspaceId" | "workspaceKey" | "incarnation">>, reservation: DocumentReservation, sessionId?: string): Promise<OpenedFileBufferSource> {
-  if (buffer.workspaceKey || buffer.jobId || !buffer.rootId) return { source: await readFileBufferSource(client, projectId, buffer, sessionId) };
+  if (isWorkerFileBuffer(buffer) || !buffer.rootId) return { source: await readFileBufferSource(client, projectId, buffer, sessionId) };
   await prepareClientIdentity();
   const retained = await retainedOpening(projectId, { rootId: buffer.rootId, path: buffer.path, documentId: buffer.documentId, branchId: buffer.branchId, workspaceId: buffer.workspaceId }, reservation);
   const fileId = outsideFileId(projectId, buffer);

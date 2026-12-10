@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import * as Y from "yjs";
 import { clientIdentity } from "../../platform/connection/client-identity.ts";
 import { editorReplica } from "../documents/editor-document.ts";
@@ -86,7 +87,7 @@ export function captureBufferViewState(
   buf: FileBuffer,
   view: EditorView | undefined | null,
 ): DenEditorViewStateEntry | null {
-  if (!view || buf.jobId || isEditorViewStateRestoring(buf.key)) return null;
+  if (!view || isWorkerFileBuffer(buf) || isEditorViewStateRestoring(buf.key)) return null;
   const sha = (buf.baseSha256 ?? "").trim();
   if (!sha) return null;
   const record = captureEditorViewState(view, sha);
@@ -104,9 +105,9 @@ export function captureBufferViewState(
 }
 
 function lookupBufferViewState(
-  buf: Pick<FileBuffer, "rootId" | "path" | "jobId" | "baseSha256" | "documentId">,
+  buf: Pick<FileBuffer, "rootId" | "path" | "jobId" | "workspaceKey" | "baseSha256" | "documentId">,
 ): DenEditorViewStateEntry | undefined {
-  if (buf.jobId) return undefined;
+  if (isWorkerFileBuffer(buf)) return undefined;
   const entry = bufferViewStateKeys(buf).map(key => viewStates.get(key)).find(candidate => candidate != null);
   if (!entry) return undefined;
   const sha = (buf.baseSha256 ?? "").trim();
@@ -140,7 +141,7 @@ export function tryRestoreBufferViewState(
   buf: FileBuffer,
   view: EditorView,
 ): boolean {
-  if (buf.jobId) return false;
+  if (isWorkerFileBuffer(buf)) return false;
   const record = lookupBufferViewState(buf);
   if (!record) return false;
   markEditorViewStateRestoring(buf.key, true);
@@ -166,7 +167,7 @@ export function rememberClosedBufferForProject(
   buf: FileBuffer,
   view: EditorView | undefined | null,
 ): void {
-  if (buf.jobId || isComposedBufferKind(buf.kind)) return;
+  if (isWorkerFileBuffer(buf) || isComposedBufferKind(buf.kind)) return;
   let viewState: DenEditorViewStateEntry | null = null;
   if (view && !isEditorViewStateRestoring(buf.key)) {
     viewState = captureEditorViewState(view, (buf.baseSha256 ?? "").trim());
@@ -183,6 +184,7 @@ export function rememberClosedBufferForProject(
     pinned: buf.pinned,
     decodeAs: explicitSourceEncoding(buf.encoding),
     jobId: buf.jobId,
+    workspaceKey: buf.workspaceKey,
     viewState,
   });
   if (!entry) return;
@@ -218,7 +220,7 @@ export function readerBufferViewState(buffer: FileBuffer, sha: string): DenReade
 }
 
 export function captureReaderBufferViewState(buffer: FileBuffer, sha: string, reader: DenReaderViewState): void {
-  if (buffer.jobId || !sha) return;
+  if (isWorkerFileBuffer(buffer) || !sha) return;
   storeBufferViewState(buffer, { sha, reader, cursor: { anchor: 0, head: 0 }, scrollTop: 0, folds: [], capturedAt: Date.now() });
   scheduleSessionFidelityPersist();
 }

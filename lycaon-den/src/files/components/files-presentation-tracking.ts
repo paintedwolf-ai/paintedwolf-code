@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import { createEffect, onCleanup, untrack } from "solid-js";
 import { reportSurfaceFailure } from "../../notices/surface-failure.ts";
 import { useResidentInteractive } from "../../ui/resident-presence-context.tsx";
@@ -59,7 +60,7 @@ export function createFilesPresentationTracking(options: FilesPresentationOption
     const presentationClient = client();
     const presentationProject = currentProjectId();
     if (!buf || !presentationClient || !stage || !presentationInteractive() ||
-      editorPresentationPending() || !stageReady() || buf.jobId || versionForBuffer(buf) ||
+      editorPresentationPending() || !stageReady() || isWorkerFileBuffer(buf) || versionForBuffer(buf) ||
       buf.kind !== "text" || buf.loadError || buf.loading) {
       return { presentationProject, ready: undefined };
     }

@@ -17709,6 +17709,7 @@ components:
       type: object
       required:
         - worker_id
+        - label
         - status
       additionalProperties: false
       properties:
@@ -17719,6 +17720,9 @@ components:
         worker_id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Human-facing display label for this worker.
         worker_record_id:
           type: string
           format: uuid
@@ -28701,6 +28705,7 @@ components:
       type: object
       required:
         - id
+        - label
         - status
         - agent_type
         - created_at
@@ -28718,6 +28723,9 @@ components:
         id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Human-facing display label for this worker.
         worker_record_id:
           type: string
           format: uuid

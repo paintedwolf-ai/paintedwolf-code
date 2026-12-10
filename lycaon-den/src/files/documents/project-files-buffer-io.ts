@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../source/file-open-target.ts";
 import type { ProjectSourceReadResponse, SourceEncoding } from "../../api/types.ts";
 import { detectIndent, type IndentInfo } from "../../components/source/editor/indent-detect.ts";
 import { editorConfigPropsFromHost } from "../../components/source/editor/editorconfig.ts";
@@ -214,7 +215,7 @@ export function applyFilesBufferLoad(
       buf.incarnation = res.incarnation.trim();
     }
     buf.workerFault = null;
-    buf.editorOpening = kind === "text" && !res.over_limit && res.encoding && res.writable !== false && !buf.workspaceKey && !buf.jobId && !res.deleted
+    buf.editorOpening = kind === "text" && !res.over_limit && res.encoding && res.writable !== false && !isWorkerFileBuffer(buf) && !res.deleted
       ? { status: "opening" } : undefined;
     buf.unsupportedEncodingDetected = null;
     buf.content = { state: "source", text, base: text };
