@@ -29,6 +29,13 @@ func (c *Service) WorkerLegs(ctx context.Context, parentSessionID string, since 
 	return legs, nil
 }
 
+func (c *Service) WatchMatches(ctx context.Context, sessionID string, since time.Time) ([]string, error) {
+	if c == nil || c.watchMatches == nil {
+		return nil, nil
+	}
+	return c.watchMatches.CommittedWatchMatchHandles(ctx, sessionID, since)
+}
+
 // Tasks uses workflow ownership when present and intent time otherwise.
 func (m *Service) Tasks(ctx context.Context, sessionID string, since time.Time) ([]api.WorkerTask, error) {
 	if m == nil || m.workers == nil || (m.sessionStore == nil || m.evidenceStore == nil) {

@@ -27,7 +27,8 @@ func normalizePromoteDetail(detail string) string {
 }
 
 type promoteOutputOpts struct {
-	Detail string
+	Detail  string
+	Dropped []string
 }
 
 func projectConflictForOutput(c PromoteConflict, detail string) api.WorkerMergeConflict {
@@ -49,7 +50,7 @@ func projectConflictForOutput(c PromoteConflict, detail string) api.WorkerMergeC
 	return out
 }
 
-func buildPathStatus(assessment PromoteAssessment, applied []string) []api.WorkerPromotePathStatus {
+func buildPathStatus(assessment PromoteAssessment, applied []string, dropped []string) []api.WorkerPromotePathStatus {
 	appliedSet := map[string]struct{}{}
 	for _, p := range applied {
 		p = strings.TrimSpace(p)
@@ -57,17 +58,32 @@ func buildPathStatus(assessment PromoteAssessment, applied []string) []api.Worke
 			appliedSet[p] = struct{}{}
 		}
 	}
+	droppedSet := map[string]struct{}{}
+	for _, p := range dropped {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			droppedSet[p] = struct{}{}
+		}
+	}
 	orders := pathOrderByPath(assessment.PathOrders)
 	byPath := map[string]api.WorkerPromotePathStatus{}
 	for _, p := range assessment.CleanPaths {
+		if _, ok := droppedSet[p]; ok {
+			byPath[p] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeDropped}, orders[p])
+			continue
+		}
 		if _, ok := appliedSet[p]; ok {
 			byPath[p] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeApplied}, orders[p])
 			continue
 		}
 		byPath[p] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeClean}, orders[p])
 	}
-	// path_status includes unchanged, applied, and conflicting paths.
+	// path_status includes unchanged, applied, dropped, and conflicting paths.
 	for _, c := range assessment.Conflicts {
+		if _, ok := droppedSet[c.Path]; ok {
+			byPath[c.Path] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeDropped}, orders[c.Path])
+			continue
+		}
 		if _, ok := appliedSet[c.Path]; ok {
 			byPath[c.Path] = applyPathOrderToStatus(api.WorkerPromotePathStatus{Path: c.Path, Status: api.WorkerPromotePathOutcomeApplied}, orders[c.Path])
 			continue
@@ -82,6 +98,11 @@ func buildPathStatus(assessment PromoteAssessment, applied []string) []api.Worke
 	for p := range appliedSet {
 		if _, ok := byPath[p]; !ok {
 			byPath[p] = api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeApplied}
+		}
+	}
+	for p := range droppedSet {
+		if _, ok := byPath[p]; !ok {
+			byPath[p] = api.WorkerPromotePathStatus{Path: p, Status: api.WorkerPromotePathOutcomeDropped}
 		}
 	}
 	out := make([]api.WorkerPromotePathStatus, 0, len(byPath))

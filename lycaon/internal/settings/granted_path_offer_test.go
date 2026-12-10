@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -237,7 +237,7 @@ func TestCardNamesTheUncoveredCrossing(t *testing.T) {
 		if p == nil {
 			continue
 		}
-		if !grantedpath.CoversPath(p.Path, p.Tree, uncovered) {
+		if !pathgrant.Covers(pathgrant.Path{Path: p.Path, Access: pathgrant.AccessRead, Tree: p.Tree}, uncovered, pathgrant.AccessRead) {
 			t.Fatalf("offer %s mints a grant over %q, which does not cover %q", offer.ID, p.Path, uncovered)
 		}
 	}
@@ -612,16 +612,16 @@ func TestMultipleReadTargetsOfferOneCrossingHierarchy(t *testing.T) {
 	if len(offers) == 0 || offers[0].DirectoryScope != filepath.Dir(first) {
 		t.Fatalf("wrong selected crossing hierarchy: %+v", offers)
 	}
-	if grantedpath.CoversPath(offers[0].DirectoryScope, true, second) {
+	if pathgrant.Covers(pathgrant.Path{Path: offers[0].DirectoryScope, Access: pathgrant.AccessRead, Tree: true}, second, pathgrant.AccessRead) {
 		t.Fatal("nearest directory grant silently covered a sibling crossing")
 	}
 	previous := offers[0].DirectoryScope
 	for _, offer := range offers {
 		path := offer.DirectoryScope
-		if path == "" || filepath.Clean(path) != path || !grantedpath.CoversPath(path, true, first) {
+		if path == "" || filepath.Clean(path) != path || !pathgrant.Covers(pathgrant.Path{Path: path, Access: pathgrant.AccessRead, Tree: true}, first, pathgrant.AccessRead) {
 			t.Fatalf("option did not belong to selected crossing: %+v", offer)
 		}
-		if path != previous && !grantedpath.CoversPath(path, true, previous) {
+		if path != previous && !pathgrant.Covers(pathgrant.Path{Path: path, Access: pathgrant.AccessRead, Tree: true}, previous, pathgrant.AccessRead) {
 			t.Fatalf("unrelated crossing added to hierarchy: %q after %q", path, previous)
 		}
 		previous = path

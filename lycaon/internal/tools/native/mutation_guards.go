@@ -203,7 +203,7 @@ func assertChmodTarget(
 			}
 		}
 		if err := boundary.AssertWriteScope(ctx, resolved.Root.Path, resolvedRel, profileID); err != nil {
-			if reject := writeScopeReject(ctx, boundary, resolvedRel, profileID, "chmod", err); !errors.Is(reject, err) {
+			if reject := writeScopeReject(ctx, boundary, tctx, resolvedRel, profileID, "chmod", err); !errors.Is(reject, err) {
 				return mutationTarget{}, projectpaths.Resolved{}, 0, reject
 			}
 			return mutationTarget{}, projectpaths.Resolved{}, 0, &toolrejection.ToolReject{
@@ -265,7 +265,7 @@ func assertChownTarget(
 			}
 		}
 		if err := boundary.AssertWriteScope(ctx, resolved.Root.Path, resolvedRel, profileID); err != nil {
-			if reject := writeScopeReject(ctx, boundary, resolvedRel, profileID, "chown", err); !errors.Is(reject, err) {
+			if reject := writeScopeReject(ctx, boundary, tctx, resolvedRel, profileID, "chown", err); !errors.Is(reject, err) {
 				return mutationTarget{}, 0, 0, reject
 			}
 			return mutationTarget{}, 0, 0, &toolrejection.ToolReject{
@@ -393,7 +393,7 @@ func assertMutationFileSource(
 			}
 		}
 		if err := boundary.AssertWriteScope(ctx, resolved.Root.Path, resolvedRel, profileID); err != nil {
-			if reject := writeScopeReject(ctx, boundary, resolvedRel, profileID, tool, err); !errors.Is(reject, err) {
+			if reject := writeScopeReject(ctx, boundary, tctx, resolvedRel, profileID, tool, err); !errors.Is(reject, err) {
 				return projectpaths.Resolved{}, reject
 			}
 			return projectpaths.Resolved{}, &toolrejection.ToolReject{
@@ -425,10 +425,10 @@ func assertWritePath(
 	relSlash := filepath.ToSlash(relPath)
 	resolved, err := projectpaths.ResolveWrite(ctx, boundary, tctx, relPath)
 	if err != nil {
-		return projectpaths.Resolved{}, writePathReject(ctx, boundary, relSlash, profileID, tool, err, deny)
+		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tctx, relSlash, profileID, tool, err, deny)
 	}
 	if err := assertResolvedProfileWriteScope(ctx, boundary, tctx, resolved, relPath, tool); err != nil {
-		return projectpaths.Resolved{}, writePathReject(ctx, boundary, relSlash, profileID, tool, err, deny)
+		return projectpaths.Resolved{}, writePathReject(ctx, boundary, tctx, relSlash, profileID, tool, err, deny)
 	}
 	return resolved, nil
 }
@@ -436,11 +436,12 @@ func assertWritePath(
 func writePathReject(
 	ctx context.Context,
 	boundary *sandbox.Boundary,
+	tctx tools.ToolContext,
 	relSlash, profileID, tool string,
 	err error,
 	deny func(string) error,
 ) error {
-	if reject := writeScopeReject(ctx, boundary, relSlash, profileID, tool, err); !errors.Is(reject, err) {
+	if reject := writeScopeReject(ctx, boundary, tctx, relSlash, profileID, tool, err); !errors.Is(reject, err) {
 		return reject
 	}
 	var structured *toolrejection.ToolReject

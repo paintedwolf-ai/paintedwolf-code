@@ -35,6 +35,10 @@ func (sessionReadLedger) WorkerLegs(context.Context, string, time.Time) ([]guida
 	return nil, nil
 }
 
+func (sessionReadLedger) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, nil
+}
+
 // closeoutGroundingVerdict grounds one closeout draft against a turn that read
 // internal/retention.go.
 func closeoutGroundingVerdict(t *testing.T, surfaceID, markdown string) guard.CloseoutGroundingVerdict {

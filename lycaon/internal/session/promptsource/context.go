@@ -159,6 +159,7 @@ func (m *Context) Build() promptloop.ContextDeps {
 		},
 		BuildMessages:         m.Runtime.BuildCompletionMessages,
 		ImplementSessionState: m.WorkerState.ForSession,
+		OrchestrateCounts:     m.WorkerState.CountsForSession,
 		ContextSurfaceDeps: promptloop.ContextSurfaceDeps{
 			PrepareAgentPolicy:              m.PolicyIndex.PrepareBinding,
 			CoordinatorSurfaceActivityLabel: surface.LoadCoordinatorSurfaceActivityLabel,
@@ -293,6 +294,19 @@ func (m *Context) NextRequestReader(ctx context.Context, sess *api.Session, hist
 
 func (m *Context) WebSearchEnabled() bool {
 	return m.WebResearch == nil || m.WebResearch.SearchEnabled()
+}
+
+// AllowedAgents resolves sess's active workflow run and returns its declared
+// dispatch roster without taking a session-state reading.
+func (m *Context) AllowedAgents(ctx context.Context, sess *api.Session) ([]string, error) {
+	if m == nil || sess == nil || m.Frame == nil {
+		return nil, nil
+	}
+	frame, err := m.Frame.BuildCoordinatorTurnFrame(ctx, sess.ID, sess)
+	if err != nil {
+		return nil, err
+	}
+	return frame.RunContext.AllowedAgents, nil
 }
 
 func (m *Context) RunContext(ctx context.Context, sessionID string) (api.CoordinatorRunContext, error) {

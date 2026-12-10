@@ -76,6 +76,10 @@ func (r closeoutReader) WorkerLegs(context.Context, string, time.Time) ([]guidan
 	return append([]guidance.EvidenceLeg(nil), r.legs...), nil
 }
 
+func (r closeoutReader) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, nil
+}
+
 type childMessagesReader struct {
 	projectDir string
 	lookup     func(string) []api.Message

@@ -221,32 +221,14 @@ func intentWindow(history []api.Message) []api.Message {
 	return history[api.UserIntentBoundary(history):]
 }
 
-// MidTurnEvidence unions the session and worker-leg ledgers, and reports whether a
-// leg dispatched since the current intent has observations. An error is not an
-// empty ledger: nothing can be decided about citations.
-func MidTurnEvidence(ctx context.Context, reader CloseoutEvidenceReader, sessionID string, history []api.Message) (CloseoutEvidence, bool, error) {
+// MidTurnEvidence unions the session, worker-leg, and current watch-match
+// evidence for a mid-turn note audit. An error is not an empty ledger: nothing
+// can be decided about citations.
+func MidTurnEvidence(ctx context.Context, reader CloseoutEvidenceReader, sessionID string, history []api.Message) (CloseoutEvidence, error) {
 	if reader == nil {
-		return CloseoutEvidence{}, false, errors.New("evidence ledger not configured")
+		return CloseoutEvidence{}, errors.New("evidence ledger not configured")
 	}
-	ev, err := UnionCloseoutEvidence(ctx, reader, sessionID, history)
-	if err != nil {
-		return CloseoutEvidence{}, false, err
-	}
-	legs, err := CurrentIntentLegEvidence(ctx, reader, sessionID, history)
-	if err != nil {
-		return CloseoutEvidence{}, false, err
-	}
-	return ev, CloseoutLedgerHasCitableEvidence(legs), nil
-}
-
-// CurrentIntentLegEvidence is the evidence of worker legs dispatched since the
-// current user intent.
-func CurrentIntentLegEvidence(ctx context.Context, reader CloseoutEvidenceReader, sessionID string, history []api.Message) (CloseoutEvidence, error) {
-	legs, err := reader.WorkerLegs(ctx, strings.TrimSpace(sessionID), userIntentTime(history))
-	if err != nil {
-		return CloseoutEvidence{}, err
-	}
-	return UnionLegEvidence(ctx, reader, legs)
+	return UnionCloseoutEvidence(ctx, reader, sessionID, history)
 }
 
 // MidTurnWorkerFact is one worker's state as dispatch and result rows record it.
