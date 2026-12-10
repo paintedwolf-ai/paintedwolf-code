@@ -256,10 +256,9 @@ func (m *Matcher) screenWindow(ctx context.Context, window string, runeOffset in
 	if len(findings) == 0 {
 		return nil
 	}
-	lineIdx := buildLineIndex(window)
 	hits := make([]Match, 0, len(findings))
 	for i := range findings {
-		if match, ok := findingToMatch(window, &findings[i], lineIdx, m); ok {
+		if match, ok := findingToMatch(window, &findings[i], m); ok {
 			match.Start += runeOffset
 			match.End += runeOffset
 			hits = append(hits, match)
@@ -294,7 +293,7 @@ func screenWindows(s string, window, overlap int) []screenSpan {
 	}
 }
 
-func findingToMatch(s string, f *report.Finding, lineIdx []int, m *Matcher) (Match, bool) {
+func findingToMatch(s string, f *report.Finding, m *Matcher) (Match, bool) {
 	if f == nil {
 		return Match{}, false
 	}
@@ -328,7 +327,7 @@ func findingToMatch(s string, f *report.Finding, lineIdx []int, m *Matcher) (Mat
 	if m.placeholders.IsPlaceholder(secret) {
 		return Match{}, false
 	}
-	start, end := offsetsFromFinding(s, f, lineIdx, secret)
+	start, end := offsetsFromFinding(s, f)
 	if end <= start {
 		return Match{}, false
 	}
@@ -415,50 +414,12 @@ func GenericShape(secret string) string {
 	return example.String()
 }
 
-func buildLineIndex(s string) []int {
-	// lineIdx[i] = byte offset of the start of 0-based line i.
-	idx := []int{0}
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\n' {
-			idx = append(idx, i+1)
-		}
+func offsetsFromFinding(s string, f *report.Finding) (start, end int) {
+	if f.SecretStart < 0 || f.SecretStart >= f.SecretEnd || f.SecretEnd > len(s) {
+		return 0, 0
 	}
-	return idx
-}
-
-func offsetsFromFinding(s string, f *report.Finding, lineIdx []int, secret string) (start, end int) {
-	// Locate the capture within its reported line first.
-	if secret != "" && f.StartLine >= 0 && f.StartLine < len(lineIdx) {
-		lineStart := lineIdx[f.StartLine]
-		if i := strings.Index(s[lineStart:], secret); i >= 0 {
-			bStart := lineStart + i
-			bEnd := bStart + len(secret)
-			return utf8.RuneCountInString(s[:bStart]), utf8.RuneCountInString(s[:bEnd])
-		}
-	}
-	// Otherwise use column metadata (1-based columns, 0-based lines).
-	if f.StartLine >= 0 && f.StartColumn > 0 && f.StartLine < len(lineIdx) {
-		lineStart := lineIdx[f.StartLine]
-		bStart := lineStart + f.StartColumn - 1
-		if bStart >= 0 && bStart <= len(s) {
-			bEnd := bStart
-			if f.EndLine == f.StartLine && f.EndColumn > 0 {
-				bEnd = lineStart + f.EndColumn - 1
-			} else if secret != "" {
-				bEnd = bStart + len(secret)
-			}
-			if bEnd > bStart && bEnd <= len(s) {
-				return utf8.RuneCountInString(s[:bStart]), utf8.RuneCountInString(s[:bEnd])
-			}
-		}
-	}
-	// Locate the transient capture in the full input as a fallback.
-	if secret != "" {
-		if i := strings.Index(s, secret); i >= 0 {
-			return utf8.RuneCountInString(s[:i]), utf8.RuneCountInString(s[:i+len(secret)])
-		}
-	}
-	return 0, 0
+	start = utf8.RuneCountInString(s[:f.SecretStart])
+	return start, start + utf8.RuneCountInString(s[f.SecretStart:f.SecretEnd])
 }
 
 // SeverityRank orders match severities, highest first.
