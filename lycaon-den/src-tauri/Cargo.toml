@@ -1,8 +1,8 @@
 [workspace]
-members = ["crates/wheel-glide", "crates/webkit-harness", "crates/desktop-settings-observer"]
+members = ["crates/wheel-glide", "crates/webkit-harness", "crates/desktop-settings-observer", "crates/composite-layers", "crates/host-conditions"]
 resolver = "2"
 
-# One set of Apple bindings for the shell, the wheel glide, and the WebKit harness.
+# One set of Apple bindings for the shell, the wheel glide, the composited-layer reader, the host conditions reader, and the WebKit harness.
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -25,6 +25,7 @@ objc2-foundation = { version = "0.3", features = [
   "NSRunLoop",
   "NSURL",
   "NSURLRequest",
+  "NSProcessInfo",
   "block2",
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
@@ -57,12 +58,15 @@ objc2-core-graphics = { version = "0.3", default-features = false, features = [
   "CGEvent",
   "CGEventSource",
   "CGEventTypes",
+  "CGSession",
 ] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = [
   "std",
   "objc2-core-foundation",
   "CABase",
   "CADisplayLink",
+  "CALayer",
+  "CATransform3D",
 ] }
 objc2-web-kit = { version = "0.3", default-features = false, features = [
   "std",
@@ -127,6 +131,8 @@ libc.workspace = true
 rfd = { version = "0.17", default-features = false, features = ["gtk3"] }
 uuid = { version = "1", features = ["v4"] }
 wheel-glide = { path = "crates/wheel-glide" }
+composite-layers = { path = "crates/composite-layers" }
+host-conditions = { path = "crates/host-conditions" }
 
 # Clipboard, desktop portals, the file manager bus interface and window identity
 # use the GTK display connection the shell already runs on.
