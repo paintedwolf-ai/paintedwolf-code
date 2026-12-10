@@ -48,11 +48,17 @@ for (const scale of [1, 53 / 17]) {
         running: false, active_ms: 3000, work_ms: 3000, settled_at: "1970-01-01T00:00:03Z" };
       await route.fulfill({ response, json: data });
     });
+    const walkSummaryLoaded = page.waitForResponse(
+      (response) => response.url().includes("/source/walk-summary?") && response.ok(),
+      { timeout: 30_000 },
+    );
     await page.reload();
     await expectShellReady(page);
     await activateProject(page, project.id);
     await openSessionRow(page, session);
     const stage = liveChatStage(page);
+    await expect(stage.locator(`[data-msg-id="${next}"]`)).toBeVisible({ timeout: 30_000 });
+    await walkSummaryLoaded;
     const review = stage.getByTestId("turn-walk-card");
     await expect(review).toBeVisible();
     const reserve = await page.evaluate(async (value) => {
@@ -94,12 +100,14 @@ for (const scale of [1, 53 / 17]) {
       }).toBeLessThanOrEqual(0.5);
     }
     for (const chip of [diff.locator("button").first(), grounded.locator("button").first(), delta.locator("button").first()]) {
-      await chip.scrollIntoViewIfNeeded();
-      await expect.poll(() => chip.evaluate((button) => {
-        const rect = button.getBoundingClientRect();
-        return [rect.top + 0.5, rect.bottom - 0.5].every((y) =>
-          button.contains(document.elementFromPoint(rect.left + rect.width / 2, y)));
-      })).toBe(true);
+      await expect.poll(async () => {
+        await chip.scrollIntoViewIfNeeded();
+        return chip.evaluate((button) => {
+          const rect = button.getBoundingClientRect();
+          return [rect.top + 0.5, rect.bottom - 0.5].every((y) =>
+            button.contains(document.elementFromPoint(rect.left + rect.width / 2, y)));
+        });
+      }).toBe(true);
     }
     for (const [message, lastEdge, following] of [[user, user, created], [prose, label(grounded), review]] as const) {
       const actions = message.locator("xpath=ancestor::*[contains(@class,'transcript-viewport-row')][1]").locator(".den-msg-actions");

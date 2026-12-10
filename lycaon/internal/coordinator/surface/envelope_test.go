@@ -335,8 +335,9 @@ func TestResolveTurnProfileDeliveredWorkerSurface(t *testing.T) {
 		want     string
 	}{
 		{api.SessionPostureBuild, 0, surface.SurfaceImplementOverlayPromote},
-		{api.SessionPostureBuild, 2, surface.SurfaceImplementOverlayPromote},
+		{api.SessionPostureBuild, 2, surface.SurfaceImplementOverlayReview},
 		{api.SessionPostureVet, 0, "observe_investigate"},
+		{api.SessionPostureVet, 2, "observe_investigate"},
 	} {
 		profile := surface.ResolveTurnProfile(
 			api.CoordinatorRunContext{},

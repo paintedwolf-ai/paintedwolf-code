@@ -2,9 +2,9 @@ package settings
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/project"
 )
 
@@ -55,7 +55,10 @@ func (g *ProjectSurfaceGate) AppliesPath(ctx context.Context, rootPath string) b
 	if rootPath == "" {
 		return false
 	}
-	target := filepath.Clean(rootPath)
+	target := pathgrant.Canonical(rootPath)
+	if target == "" {
+		return false
+	}
 	projects, err := g.Projects.List(ctx)
 	if err != nil {
 		return false
@@ -75,11 +78,11 @@ func projectForPath(projects []project.Project, target string) (project.Project,
 	for _, p := range projects {
 		match := -1
 		for _, root := range p.Roots {
-			dir := filepath.Clean(strings.TrimSpace(root.Path))
-			if dir == "." || dir == "" {
+			dir := pathgrant.Canonical(root.Path)
+			if dir == "" {
 				continue
 			}
-			if !pathUnderRoot(target, dir) {
+			if !pathgrant.Covers(pathgrant.Path{Path: dir, Access: pathgrant.AccessRead, Tree: true}, target, pathgrant.AccessRead) {
 				continue
 			}
 			// Both roots contain target, so the longer string is the deeper directory.
@@ -101,19 +104,6 @@ func projectForPath(projects []project.Project, target string) (project.Project,
 		return project.Project{}, false
 	}
 	return containingProject, true
-}
-
-// pathUnderRoot follows the project open policy's case folding.
-func pathUnderRoot(target, root string) bool {
-	t := strings.ToLower(target)
-	r := strings.ToLower(root)
-	if t == r {
-		return true
-	}
-	if !strings.HasSuffix(r, string(filepath.Separator)) {
-		r += string(filepath.Separator)
-	}
-	return strings.HasPrefix(t, r)
 }
 
 // FilterPaths keeps only root paths whose project has this surface applying.

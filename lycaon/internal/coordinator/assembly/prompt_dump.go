@@ -82,32 +82,7 @@ func RenderPromptDump(
 	delete(occ, "root_count")
 	rootCount := len(roots)
 	roster := inject.ResolveAgentRoster(profile.SurfaceID, spawn.AmbientAllowedAgents(), rootCount, false, true)
-	profiles, err := sandbox.LoadToolProfiles()
-	if err != nil {
-		return "", err
-	}
-	plan, err := surface.CompileToolPlan(profile, rootCount)
-	if err != nil {
-		return "", err
-	}
-	var hasGit bool
-	if sess.WorkspacePath != "" {
-		_, hasGit = gitrepo.Discover(sess.WorkspacePath)
-	}
-	reader, err := prompts.NewReader(prompts.HostFacts{
-		SessionMode:    string(api.SessionModeAgent),
-		Profiles:       profiles,
-		RootCount:      rootCount,
-		HasGit:         hasGit,
-		HasAnyGitRoot:  hasGit,
-		WebSearch:      true,
-		SpawnAllowlist: roster.Effective,
-	}, prompts.TurnProjection{
-		ProfileID: prompts.CoordinatorProfileID,
-		SurfaceID: profile.SurfaceID,
-		Plan:      plan,
-		Offered:   plan.ImmediateNames(),
-	})
+	reader, err := promptDumpReader(sess, profile, rootCount, roster.Effective)
 	if err != nil {
 		return "", err
 	}
@@ -123,6 +98,8 @@ func RenderPromptDump(
 			ExecutionModePrevious: transition.ExecutionModePrevious,
 			ExecutionModeEntered:  transition.ExecutionModeEntered,
 			ExecutionModeLeft:     transition.ExecutionModeLeft,
+			DirectWorkReturns:     surface.DirectWorkReturns(surface.FlowTable{}, frame.RunContext, history, implState, sess),
+			SiblingsInFlight:      implState.WorkersInFlight,
 		},
 		implState.VerifyCommand,
 		occ,
@@ -220,4 +197,33 @@ func tripartiteFixtureProfile(
 	default:
 		return surface.ResolveTurnProfile(runCtx, sess, history, implState)
 	}
+}
+
+func promptDumpReader(sess *api.Session, profile surface.TurnProfile, rootCount int, effectiveAgents []string) (prompts.Reader, error) {
+	profiles, err := sandbox.LoadToolProfiles()
+	if err != nil {
+		return prompts.Reader{}, err
+	}
+	plan, err := surface.CompileToolPlan(profile, rootCount)
+	if err != nil {
+		return prompts.Reader{}, err
+	}
+	var hasGit bool
+	if sess.WorkspacePath != "" {
+		_, hasGit = gitrepo.Discover(sess.WorkspacePath)
+	}
+	return prompts.NewReader(prompts.HostFacts{
+		SessionMode:    string(api.SessionModeAgent),
+		Profiles:       profiles,
+		RootCount:      rootCount,
+		HasGit:         hasGit,
+		HasAnyGitRoot:  hasGit,
+		WebSearch:      true,
+		SpawnAllowlist: effectiveAgents,
+	}, prompts.TurnProjection{
+		ProfileID: prompts.CoordinatorProfileID,
+		SurfaceID: profile.SurfaceID,
+		Plan:      plan,
+		Offered:   plan.ImmediateNames(),
+	})
 }
