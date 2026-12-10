@@ -4,12 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -53,17 +54,13 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	return true, nil
 }
 
-// WorkerResultStatusMissingCode settles a result that declares no settlement
-// status. Its copy and properties live in the policy document of the same ID.
-const WorkerResultStatusMissingCode = "WORKER_RESULT_STATUS_MISSING"
-
 // undeclaredStatusResult settles a result without a recognized status as
 // failed. Only host-observed changes carry over; the worker's report stays on
 // its child session.
 func undeclaredStatusResult(result api.WorkerResult) api.WorkerResult {
 	return api.WorkerResult{
 		Status:       string(api.WorkerSummaryStatusFailed),
-		HintCode:     WorkerResultStatusMissingCode,
+		HintCode:     policycode.WorkerResultStatusMissing.String(),
 		ChangeReport: result.ChangeReport,
 	}
 }

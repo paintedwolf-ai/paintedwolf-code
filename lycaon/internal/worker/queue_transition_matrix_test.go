@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -283,7 +284,7 @@ func TestCompleteSettlesOnlyADeclaredResultStatus(t *testing.T) {
 					}
 					return
 				}
-				if got.Status != string(api.WorkerSummaryStatusFailed) || got.HintCode != worker.WorkerResultStatusMissingCode {
+				if got.Status != string(api.WorkerSummaryStatusFailed) || got.HintCode != policycode.WorkerResultStatusMissing.String() {
 					t.Fatalf("undeclared %q stored status %q code %q", status, got.Status, got.HintCode)
 				}
 				if got.Summary != "" || got.CompletionReport != nil || got.ChangeReport == nil || len(got.ChangeReport.ChangedPaths) != 1 {

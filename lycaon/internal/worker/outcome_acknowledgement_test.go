@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -209,7 +210,7 @@ func TestPendingCompletionDeliversOnceUnderTheDeclaredRule(t *testing.T) {
 				}
 				return
 			}
-			if got.Status != string(api.WorkerSummaryStatusFailed) || got.HintCode != WorkerResultStatusMissingCode || got.Summary != "" {
+			if got.Status != string(api.WorkerSummaryStatusFailed) || got.HintCode != policycode.WorkerResultStatusMissing.String() || got.Summary != "" {
 				t.Fatalf("undeclared result delivered as %+v", got)
 			}
 			if !reflect.DeepEqual(got.ChangeReport, want.ChangeReport) {
