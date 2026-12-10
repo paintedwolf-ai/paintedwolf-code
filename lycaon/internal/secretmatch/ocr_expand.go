@@ -21,7 +21,7 @@ func buildOCRDetector(base gconfig.Config, c ocrConfusionCatalog) *detect.Detect
 			}
 		}
 		if len(rule.Keywords) > 0 {
-			rule.Keywords = expandOCRKeywords(rule.Keywords, gconfig.FoldKeyword, c)
+			rule.Keywords = expandOCRKeywords(rule.Keywords, gconfig.FoldKeyword, c.keywordPartners)
 		}
 		if len(rule.Allowlists) > 0 {
 			allows := make([]*gconfig.Allowlist, len(rule.Allowlists))
@@ -43,7 +43,7 @@ func buildOCRDetector(base gconfig.Config, c ocrConfusionCatalog) *detect.Detect
 					}
 				}
 				if len(a.StopWords) > 0 {
-					if expanded := expandOCRKeywords(a.StopWords, strings.ToLower, c); expanded != nil {
+					if expanded := expandOCRKeywords(a.StopWords, strings.ToLower, c.lowerPartners); expanded != nil {
 						clone.StopWords = expanded
 					}
 				}
@@ -80,21 +80,24 @@ func expandSyntax(re *syntax.Regexp, c ocrConfusionCatalog) *syntax.Regexp {
 			out.Sub[i] = expandSyntax(sub, c)
 		}
 	}
+	partners := c.partners
+	if re.Flags&syntax.FoldCase != 0 {
+		partners = c.regexFoldPartners
+	}
 	switch re.Op {
 	case syntax.OpLiteral:
-		return expandLiteral(&out, c)
+		return expandLiteral(&out, partners)
 	case syntax.OpCharClass:
-		return expandCharClass(&out, c)
+		return expandCharClass(&out, partners)
 	default:
 		return &out
 	}
 }
 
-func expandLiteral(re *syntax.Regexp, c ocrConfusionCatalog) *syntax.Regexp {
-	fold := re.Flags&syntax.FoldCase != 0
+func expandLiteral(re *syntax.Regexp, index map[rune][]rune) *syntax.Regexp {
 	needsExpand := false
 	for _, r := range re.Rune {
-		if len(c.literalPartners(r, fold)) > 1 {
+		if len(index[r]) > 1 {
 			needsExpand = true
 			break
 		}
@@ -117,7 +120,7 @@ func expandLiteral(re *syntax.Regexp, c ocrConfusionCatalog) *syntax.Regexp {
 		litRunes = litRunes[:0]
 	}
 	for _, r := range re.Rune {
-		partners := c.literalPartners(r, fold)
+		partners := index[r]
 		if len(partners) <= 1 {
 			litRunes = append(litRunes, r)
 			continue
@@ -140,39 +143,7 @@ func expandLiteral(re *syntax.Regexp, c ocrConfusionCatalog) *syntax.Regexp {
 	}
 }
 
-func (c ocrConfusionCatalog) literalPartners(r rune, fold bool) []rune {
-	if !fold {
-		if p := c.partners[r]; len(p) > 0 {
-			return p
-		}
-		return nil
-	}
-	candidates := []rune{r, unicode.ToLower(r), unicode.ToUpper(r)}
-	set := map[rune]struct{}{}
-	confused := false
-	for _, cand := range candidates {
-		set[cand] = struct{}{}
-		if p := c.partners[cand]; len(p) > 0 {
-			confused = true
-			for _, pr := range p {
-				set[pr] = struct{}{}
-				set[unicode.ToLower(pr)] = struct{}{}
-				set[unicode.ToUpper(pr)] = struct{}{}
-			}
-		}
-	}
-	if !confused {
-		return nil
-	}
-	out := make([]rune, 0, len(set))
-	for pr := range set {
-		out = append(out, pr)
-	}
-	sort.Slice(out, func(a, b int) bool { return out[a] < out[b] })
-	return out
-}
-
-func expandCharClass(re *syntax.Regexp, c ocrConfusionCatalog) *syntax.Regexp {
+func expandCharClass(re *syntax.Regexp, index map[rune][]rune) *syntax.Regexp {
 	if len(re.Rune) == 0 || len(re.Rune)%2 != 0 || re.Rune[len(re.Rune)-1] == unicode.MaxRune {
 		return re
 	}
@@ -180,16 +151,9 @@ func expandCharClass(re *syntax.Regexp, c ocrConfusionCatalog) *syntax.Regexp {
 		return re
 	}
 	var added []rune
-	for _, cls := range c.classes {
-		hit := false
-		for _, g := range cls {
-			if charClassContains(re.Rune, g) {
-				hit = true
-				break
-			}
-		}
-		if hit {
-			added = append(added, cls...)
+	for glyph, partners := range index {
+		if charClassContains(re.Rune, glyph) {
+			added = append(added, partners...)
 		}
 	}
 	if len(added) == 0 {
@@ -241,7 +205,7 @@ func addRunesToCharClass(existing, added []rune) []rune {
 
 // expandOCRKeywords normalizes each word the way its matcher compares it, then
 // adds its OCR-confusion variants.
-func expandOCRKeywords(keywords []string, normalize func(string) string, c ocrConfusionCatalog) []string {
+func expandOCRKeywords(keywords []string, normalize func(string) string, index map[rune][]rune) []string {
 	seen := map[string]struct{}{}
 	var out []string
 	add := func(s string) {
@@ -255,7 +219,7 @@ func expandOCRKeywords(keywords []string, normalize func(string) string, c ocrCo
 	}
 	for _, kw := range keywords {
 		kw = normalize(kw)
-		variants := keywordVariants(kw, c)
+		variants := keywordVariants(kw, index)
 		if len(variants) == 0 && kw != "" {
 			// A partial keyword prefilter would hide regex matches. Run the
 			// bounded regex without that prefilter when expansion is too large.
@@ -268,11 +232,11 @@ func expandOCRKeywords(keywords []string, normalize func(string) string, c ocrCo
 	return out
 }
 
-func keywordVariants(lower string, c ocrConfusionCatalog) []string {
+func keywordVariants(lower string, index map[rune][]rune) []string {
 	runes := []rune(lower)
 	results := []string{lower}
 	for i, r := range runes {
-		partners := c.lowerPartners[r]
+		partners := index[r]
 		if len(partners) <= 1 {
 			continue
 		}
