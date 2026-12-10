@@ -62,7 +62,7 @@ func (bp *BlockPlane) Evaluate(ctx context.Context, anchor, tool, profile string
 	}
 	rendered, rerr := bp.Renderer.Render(ctx, oar.StageFromAnchor(anchor), decision)
 	if rerr != nil {
-		return rerr
+		return toolrejection.FormatDecisionReject(decision.RaisedCode(), nil, nil)
 	}
 	if rd, ok := oar.FirstBlock(rendered); ok && rd.Text != "" {
 		return guidance.NewRefusal(rd.Decision.RaisedCode(), rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, nil, rd.Decision.Data), nil)
@@ -153,10 +153,7 @@ func (bp *BlockPlane) rejectFromObservation(ctx context.Context, anchor, tool, p
 	}
 	rendered, rerr := bp.Renderer.Render(ctx, oar.StageFromAnchor(anchor), res.Decision)
 	if rerr != nil {
-		if gc.ObservedRejectCode.IsZero() {
-			return rerr
-		}
-		return toolrejection.RenderRejectBlock(gc.ObservedRejectCode, tr.Data, tr, nil)
+		return toolrejection.RenderRejectBlock(res.Decision.RaisedCode(), tr.Data, tr, nil)
 	}
 	if rd, ok := oar.FirstBlock(rendered); ok && rd.Text != "" {
 		return guidance.NewRefusal(rd.Decision.RaisedCode(), rd.Text).WithPolicyCopy(rd.Decision.Copy).WithDetails(oar.PolicyDecisionDetails(anchor, rd.Decision.Rule, tr.Data, rd.Decision.Data), nil).WithCause(tr)
