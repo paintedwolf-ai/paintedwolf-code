@@ -19,7 +19,7 @@ export function trustChangeVersion(change: TrustFileChange): FileVersionView {
 export function openTrustChange(review: ProjectTrustReview, change: TrustFileChange): void {
   openFilesBuffer(review.project_id, {
     kind: "diff", rootId: change.root_id, rootLabel: change.root_label,
-    path: change.path, jobId: `trust:${review.id}:${change.id}`, intent: "permanent",
+    path: change.path, previewSource: { source: "trust_change", reviewId: review.id, changeId: change.id }, intent: "permanent",
     diffPreview: { version: trustChangeVersion(change) },
   });
 }

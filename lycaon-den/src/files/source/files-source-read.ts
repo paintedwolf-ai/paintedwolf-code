@@ -1,3 +1,4 @@
+import { isSnapshotBuffer } from "../documents/file-buffer-source.ts";
 import { outsideFileId } from "./outside-namespace.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "./files-checkout-scope.ts";
 import { documentResidency, documentResourceKey, documentOpeningReservation, documentAdmissionBytes, type DocumentReservation, type ResidencyPriority } from "../documents/document-residency.ts";
@@ -20,9 +21,10 @@ export function explicitSourceEncoding(
 export async function readFileBufferSource(
   client: LycaonClient,
   projectId: string,
-  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "fileId" | "worktreeId" | "branchId">>,
+  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "source" | "rootId"> & Partial<Pick<FileBuffer, "fileId" | "worktreeId" | "branchId">>,
   sessionId?: string,
 ) {
+  if (isSnapshotBuffer(buffer.source)) throw new Error("Snapshot content comes from its recorded comparison.");
   const decodeAs = explicitSourceEncoding(buffer.encoding);
   const { path, jobId, rootId } = buffer;
   const worktreeId = jobId ? undefined : bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
@@ -99,7 +101,8 @@ function isSourceOnly(error: unknown): boolean {
 
 /** One round trip opens an editable file's host document, requesting only missing state. */
 export async function openFileBufferSource(client: LycaonClient, projectId: string,
-  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "documentId" | "fileId" | "writable" | "worktreeId" | "branchId" | "workspaceId">>, sessionId?: string, priority: ResidencyPriority = "foreground", current = () => true): Promise<OpenedFileBufferSource> {
+  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "source" | "rootId"> & Partial<Pick<FileBuffer, "documentId" | "fileId" | "writable" | "worktreeId" | "branchId" | "workspaceId">>, sessionId?: string, priority: ResidencyPriority = "foreground", current = () => true): Promise<OpenedFileBufferSource> {
+  if (isSnapshotBuffer(buffer.source)) throw new Error("Snapshot content comes from its recorded comparison.");
   const reservation = await documentResidency.acquire(documentResourceKey(projectId, buffer), documentOpeningReservation(), priority, current);
   if (!reservation) throw new DOMException("File opening was superseded.", "AbortError");
   try {
@@ -111,7 +114,7 @@ export async function openFileBufferSource(client: LycaonClient, projectId: stri
 }
 
 async function readOpenedFileBuffer(client: LycaonClient, projectId: string,
-  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "documentId" | "fileId" | "writable" | "worktreeId" | "branchId" | "workspaceId">>, reservation: DocumentReservation, sessionId?: string): Promise<OpenedFileBufferSource> {
+  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "source" | "rootId"> & Partial<Pick<FileBuffer, "documentId" | "fileId" | "writable" | "worktreeId" | "branchId" | "workspaceId">>, reservation: DocumentReservation, sessionId?: string): Promise<OpenedFileBufferSource> {
   if (buffer.jobId || !buffer.rootId) return { source: await readFileBufferSource(client, projectId, buffer, sessionId) };
   await prepareClientIdentity();
   const retained = await retainedOpening(projectId, { rootId: buffer.rootId, path: buffer.path, documentId: buffer.documentId, branchId: buffer.branchId, workspaceId: buffer.workspaceId }, reservation);

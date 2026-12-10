@@ -16,7 +16,7 @@ describe("file tab names", () => {
     const base = { name: "index.ts", path: "src/index.ts", rootLabel: "repo" };
     const names = filesTabNames([
       { ...base, key: "one", rootId: "root-one" }, { ...base, key: "two", rootId: "root-two" },
-      { ...base, key: "worker", rootId: "root-one", jobId: "job-one" },
+      { ...base, key: "worker", rootId: "root-one", source: "worker_job" as const, jobId: "job-one" },
     ]);
     expect(new Set([...names.values()].map(name => name.label)).size).toBe(3);
     expect(names.get("worker")?.qualifier).toContain("Worker job-one");
