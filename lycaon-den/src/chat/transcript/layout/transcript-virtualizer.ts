@@ -117,7 +117,8 @@ export function transcriptRowEstimatedHeight(
     case "checkpoint": return 40;
     case "progress_complete":
     case "progress_update": return 56;
-    case "workflow_boundary": return 32;
+    case "workflow_boundary":
+    case "host_notice": return 32;
     case "time_marker": return 24;
     case "unread_marker": return 16;
     case "turn_tail": return 20;
