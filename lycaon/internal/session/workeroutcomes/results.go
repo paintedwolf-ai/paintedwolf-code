@@ -43,8 +43,10 @@ type Results struct {
 	digests        *Digests
 	sessions       Sessions
 	limits         SessionLimits
+	closure        ProgressClosureReader
 	workerNames    workercompletion.WorkerNames
 	resultNotices  ResultNotices
+	resultFacts    ResultFactsLookup
 }
 
 // ResultNotices describes a settled worker round for its coordinator's
@@ -61,16 +63,18 @@ type ResultPorts struct {
 	Digests        *Digests
 	Sessions       Sessions
 	Limits         SessionLimits
+	Closure        ProgressClosureReader
 }
 
 func NewResults(ports ResultPorts) *Results {
-	return &Results{tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits}
+	return &Results{tasks: ports.Tasks, summaries: ports.Summaries, cancellations: ports.Cancellations, proofs: ports.Proofs, decisions: ports.Decisions, workflowSource: ports.WorkflowSource, digests: ports.Digests, sessions: ports.Sessions, limits: ports.Limits, closure: ports.Closure}
 }
 func (m *Results) SetSummaries(summaries SummaryProjection) { m.summaries = summaries }
 func (m *Results) SetWorkers(tasks TaskReader)              { m.tasks = tasks }
 func (m *Results) SetProofs(proofs TerminalProofs)          { m.proofs = proofs }
 func (m *Results) SetDecisions(decisions WorkerDecisions)   { m.decisions = decisions }
 func (m *Results) SetWorkflowSource(source ActiveWorkflow)  { m.workflowSource = source }
+func (m *Results) SetClosure(closure ProgressClosureReader) { m.closure = closure }
 
 // SetWorkerNames names the worker a job's round belongs to in its facts.
 func (m *Results) SetWorkerNames(names workercompletion.WorkerNames) {
@@ -79,6 +83,10 @@ func (m *Results) SetWorkerNames(names workercompletion.WorkerNames) {
 
 // SetResultNotices sets how a settled round is described to its coordinator.
 func (m *Results) SetResultNotices(notices ResultNotices) { m.resultNotices = notices }
+
+// SetResultFacts sets the lightweight live lookup of a round's disposition and
+// acknowledgement state used by CompletionOwed.
+func (m *Results) SetResultFacts(facts ResultFactsLookup) { m.resultFacts = facts }
 
 // ValidateWorkflow rejects incomplete worker-to-workflow composition.
 func (m *Results) ValidateWorkflow() error {
@@ -119,7 +127,8 @@ func (m *Results) workerSummaryStatusForJob(ctx context.Context, parentID, jobID
 	return ""
 }
 
-// EnvelopeForTerminal builds terminal worker facts.
+// EnvelopeForTerminal builds terminal worker identity and digest references;
+// result facts are read live at wake admission and kick delivery.
 func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completingJobID string) anchor.Envelope {
 	var env anchor.Envelope
 	if m == nil {
@@ -133,21 +142,11 @@ func (m *Results) EnvelopeForTerminal(ctx context.Context, sessionID, completing
 	if jobID == "" {
 		return env
 	}
+	env.Subject = jobID
 	now := time.Now().UTC()
 	env.CompletedAt = &now
 	if digest := m.digests.Take(jobID); digest != "" {
 		env.WorkerDigest = digest
-	}
-	if m.resultNotices != nil {
-		notice, ok, err := m.resultNotices(ctx, jobID)
-		if err != nil {
-			slog.WarnContext(ctx, "describe worker result for coordinator envelope", "job_id", jobID, "error", err)
-		} else if ok {
-			if env.Vars == nil {
-				env.Vars = map[string]any{}
-			}
-			env.Vars["worker_result"] = notice
-		}
 	}
 	if m.decisions != nil {
 		req, ok, err := m.decisions.GetByJob(ctx, jobID)

@@ -1,4 +1,5 @@
 import type { WorkerTask } from "../../api/types.ts";
+import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import {
   findSessionWorker,
   workerAgentLabel,
@@ -12,6 +13,7 @@ type Props = {
   open: boolean;
   appStore: AppStore;
   projectDir: string;
+  rootRefs?: readonly ResolveProjectRoot[];
   workers: WorkerTask[];
   selectedId: string | null;
   scrollToFocus?: WorkerDrawerFocus;
@@ -44,6 +46,7 @@ export function WorkersDrawer(props: Props) {
         workers={props.workers}
         appStore={props.appStore}
         projectDir={props.projectDir}
+        rootRefs={props.rootRefs}
         scrollToFocus={props.scrollToFocus}
         onScrollToFocusHandled={props.onScrollToFocusHandled}
       />

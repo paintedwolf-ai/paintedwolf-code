@@ -13,6 +13,8 @@ func TestIsAgentWireSpillRel(t *testing.T) {
 		"tool-output/a.txt",
 		"tool-output/notes..draft.txt",
 		"promote-spills/job-1.json",
+		"promote-spills/job-1.paths",
+		tooloutput.PromoteSpillPathsRelPath("job-1"),
 		"prompt-attachments/uuid-name.txt",
 	}
 	for _, p := range ok {
