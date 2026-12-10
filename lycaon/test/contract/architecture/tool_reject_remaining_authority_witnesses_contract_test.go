@@ -16,7 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/socketref"
-	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -206,12 +206,8 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	if !ok {
 		t.Fatal("http_request contract missing")
 	}
-	nativeContext := tools.ToolContext{Invocation: tools.Invocation{Contract: nativeContract}}
-	capabilities := toolexecution.NewExecutor(nil, nil, "implement").Capabilities
-	nativeErr := capabilities.CheckNativeSocketSupport(t.Context(), "http_request", nil, nativeContext,
-		[]string{sockPath}, socketref.Adapter{Native: socketref.NoRealization})
+	nativeReject := capabilityrequest.ValidateNativeSocketSupport(nativeContract, []string{sockPath}, socketref.Adapter{Native: socketref.NoRealization})
 	add("unsupported native socket", "http_request", "field github.com/lycaon/lycaon/internal/socketref.Adapter.Native",
-		isolation.CodeSocketPathRefused, toolrejection.AsToolReject(nativeErr))
-
+		isolation.CodeSocketPathRefused, nativeReject)
 	return out
 }

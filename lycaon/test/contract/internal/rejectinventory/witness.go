@@ -47,7 +47,7 @@ type Finding struct {
 }
 
 func (f Finding) String() string {
-	return fmt.Sprintf("%s in %s %v: %s", f.Site.Location(), f.Site.Func, f.Site.Codes, f.Detail)
+	return fmt.Sprintf("%s in %s via %s %v: %s", f.Site.Location(), f.Site.Func, f.Site.Target, f.Site.Codes, f.Detail)
 }
 
 // UnwitnessedDecisions returns every authority site that no
@@ -90,4 +90,31 @@ func describeRoutes(site Site) string {
 		out += fmt.Sprintf("route %s:%d inputs %v", route.Rel, route.Line, route.Producers())
 	}
 	return out
+}
+
+// Source selects the enclosing function and the function it calls or carrier it
+// constructs. Code distinguishes refusals of the same form within a function.
+type Source struct {
+	Function string
+	Target   string
+	Code     string
+}
+
+// Verify requires every emission selected by this source to have a witness in
+// its owning suite. A renamed or removed declaration must be reconciled.
+func (src Source) Verify(inv Inventory, witnesses []Witness) error {
+	found := false
+	for _, site := range inv.Sites {
+		if !site.Authority || site.Func != src.Function || site.Target != src.Target || !slices.Contains(site.Codes, src.Code) {
+			continue
+		}
+		found = true
+		if !witnessed(site, witnesses) {
+			return fmt.Errorf("%s: %s via %s has no witness for %s", site.Location(), src.Function, src.Target, src.Code)
+		}
+	}
+	if !found {
+		return fmt.Errorf("no authority site in %s via %s for %s", src.Function, src.Target, src.Code)
+	}
+	return nil
 }

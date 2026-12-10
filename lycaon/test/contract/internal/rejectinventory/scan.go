@@ -37,6 +37,7 @@ type Site struct {
 	Rel       string
 	line      int
 	Func      string
+	Target    string
 	Upstream  string
 	Authority bool
 	Decisions []DecisionContext
@@ -280,7 +281,7 @@ func (s *scan) record(inv *Inventory, d funcDecl, key, rel string, n ast.Node, e
 	}
 	site := Site{
 		Outcome: res.outcome, Kind: em.kind, Rel: rel, line: line,
-		Func: key, Upstream: res.upstream, Authority: em.authority,
+		Func: key, Target: em.target, Upstream: res.upstream, Authority: em.authority,
 	}
 	for _, code := range res.codes {
 		if guidancescan.HintCodeShape.MatchString(code) && !slices.Contains(site.Codes, code) {

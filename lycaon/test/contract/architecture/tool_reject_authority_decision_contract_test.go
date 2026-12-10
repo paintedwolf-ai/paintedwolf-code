@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -234,23 +235,70 @@ func TestAuthorityRefusalDecisionsResolve(t *testing.T) {
 // TestAuthorityRefusalSitesHaveExecutableWitnesses matches every scanned
 // authority emission to a runtime witness by code and typed decision producer.
 func TestAuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
+	inv := scanToolRejectEmission(t)
 	var witnesses []rejectinventory.Witness
-	for _, collect := range []func(*testing.T) []rejectinventory.Witness{
-		collectBatchDispatchWitnesses,
-		collectPostureRuleWitnesses,
-		collectRequestTimeAuthorityWitnesses,
-		collectExpandedCapabilityAuthorityWitnesses,
-		collectBatch3AuthorityWitnesses,
-		collectBatch4AuthorityWitnesses,
-		collectBatch5AuthorityWitnesses,
-		collectBatch6AuthorityWitnesses,
-		collectBatch7AuthorityWitnesses,
-		collectBatch8AuthorityWitnesses,
-		collectBatch9AuthorityWitnesses,
-	} {
-		t.Run("collect", func(t *testing.T) { witnesses = append(witnesses, collect(t)...) })
+	for _, suite := range authorityWitnessSuites() {
+		t.Run(suite.name, func(t *testing.T) {
+			group := suite.collect(t)
+			for _, src := range suite.sources {
+				if err := src.Verify(inv, group); err != nil {
+					t.Error(err)
+				}
+			}
+			witnesses = append(witnesses, group...)
+		})
 	}
-	for _, f := range rejectinventory.UnwitnessedDecisions(scanToolRejectEmission(t), witnesses) {
+	for _, f := range rejectinventory.UnwitnessedDecisions(inv, witnesses) {
 		t.Errorf("unwitnessed authority refusal: %s", f)
+	}
+}
+
+type authorityWitnessSuite struct {
+	name    string
+	collect func(*testing.T) []rejectinventory.Witness
+	sources []rejectinventory.Source
+}
+
+// Shared decisions across admission boundaries retain independent per-owner
+// evidence. Their sources are resolved by typed function and refusing call.
+func authorityWitnessSuites() []authorityWitnessSuite {
+	const execution = "github.com/lycaon/lycaon/internal/toolexecution."
+	const carrier = "github.com/lycaon/lycaon/internal/toolrejection.ToolReject"
+	const checkpoint = execution + "isolationCheckpointReject"
+	const pathPreflight = execution + "pathPreflightReject"
+	direct := rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightDirectIPCapability")
+	awaitDirect := rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "awaitDirectIPCapability")
+	process := rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "reviewExecutionCapabilities")
+	awaitProcess := rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "awaitExecutionCapability")
+	root := rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "reviewWriteRoot")
+	socket := rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightSocketCapability")
+	return []authorityWitnessSuite{
+		{"dispatch", collectBatchDispatchWitnesses, nil},
+		{"posture", collectPostureRuleWitnesses, nil},
+		{"request", collectRequestTimeAuthorityWitnesses, nil},
+		{"capability", collectExpandedCapabilityAuthorityWitnesses, nil},
+		{"socket admission", collectBatch3AuthorityWitnesses, nil},
+		{"redirect", collectBatch4AuthorityWitnesses, []rejectinventory.Source{
+			{Function: root, Target: carrier, Code: isolation.CodeApprovalUnavailable},
+			{Function: root, Target: pathPreflight, Code: isolation.CodeWriteRootDenied},
+			{Function: pathPreflight, Target: carrier, Code: isolation.CodeApprovalUnavailable},
+		}},
+		{"effects", collectBatch5AuthorityWitnesses, nil},
+		{"approval", collectBatch6AuthorityWitnesses, []rejectinventory.Source{
+			{Function: direct, Target: carrier, Code: isolation.CodeSocksProxyInvalid},
+			{Function: process, Target: carrier, Code: isolation.CodeApprovalUnavailable},
+			{Function: awaitProcess, Target: checkpoint, Code: isolation.CodeExecutionCapabilityDenied},
+			{Function: checkpoint, Target: carrier, Code: isolation.CodeApprovalUnavailable},
+		}},
+		{"direct network", collectBatch7AuthorityWitnesses, []rejectinventory.Source{
+			{Function: direct, Target: carrier, Code: isolation.CodeDirectIPAuthorizationChanged},
+			{Function: awaitDirect, Target: checkpoint, Code: isolation.CodeDirectIPDenied},
+		}},
+		{"execution boundary", collectBatch8AuthorityWitnesses, []rejectinventory.Source{
+			{Function: process, Target: carrier, Code: isolation.CodeExecutionBoundaryUnavailable},
+		}},
+		{"socket authorization", collectBatch9AuthorityWitnesses, []rejectinventory.Source{
+			{Function: socket, Target: carrier, Code: isolation.CodeSocketPathChanged},
+		}},
 	}
 }

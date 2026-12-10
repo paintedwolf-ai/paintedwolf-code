@@ -93,8 +93,9 @@ func (e *Capabilities) preflightSocketCapability(
 	if e.socketAdapter != nil {
 		adapter = *e.socketAdapter
 	}
-	if err := e.CheckNativeSocketSupport(ctx, tool, args, tc, socketPaths, adapter); err != nil {
-		return nil, err
+	if reject := capabilityrequest.ValidateNativeSocketSupport(contract, socketPaths, adapter); reject != nil {
+		e.recordUnsupportedNativeSockets(ctx, tc, tool, socketPaths)
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, reject)
 	}
 	chatSession := tc.ChatSessionID()
 	chatGrants := []confine.SocketGrant{}
@@ -384,11 +385,7 @@ func hasSocketPair(pairs map[string]struct{}, key string) bool {
 	return ok
 }
 
-// CheckNativeSocketSupport refuses native consumers whose platform cannot retain their socket.
-func (e *Capabilities) CheckNativeSocketSupport(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, socketPaths []string, adapter socketref.Adapter) error {
-	if len(socketPaths) == 0 || tc.Invocation.Contract.SocketArg == "" || adapter.Native == socketref.RetainedObject {
-		return nil
-	}
+func (e *Capabilities) recordUnsupportedNativeSockets(ctx context.Context, tc tools.ToolContext, tool string, socketPaths []string) {
 	denied := make([]confine.SocketGrant, 0, len(socketPaths))
 	for _, path := range socketPaths {
 		denied = append(denied, confine.SocketGrant{ApprovedPath: path})
@@ -397,5 +394,4 @@ func (e *Capabilities) CheckNativeSocketSupport(ctx context.Context, tool string
 	for _, grant := range denied {
 		e.recordCapabilityDecision(ctx, tc, tool, grant, false, authzledger.AuthorizationSourcePolicy)
 	}
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: isolation.CodeSocketPathRefused, Data: map[string]any{"path": socketPaths[0], "state": "socket_realization_unavailable", "enforcement": string(adapter.Native), "recovery": "use_approved_service_endpoint", "reason": socketref.ErrUnsupported.Error()}})
 }
