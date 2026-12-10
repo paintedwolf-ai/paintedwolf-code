@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"github.com/tetratelabs/wazero/experimental"
 )
@@ -13,7 +14,7 @@ const wasmPageBytes = 65536
 
 // memoryLimitAllocator backs guest linear memory and is the host's enforcement
 // point for the memory limit: a growth past the limit latches
-// StopMemoryLimitExceeded before memory.grow returns its failure to the guest.
+// policycode.PythonMemoryLimitExceeded before memory.grow returns its failure to the guest.
 type memoryLimitAllocator struct {
 	limitBytes uint64
 	latch      *StopLatch
@@ -32,7 +33,7 @@ type limitedLinearMemory struct {
 func (m *limitedLinearMemory) Reallocate(size uint64) []byte {
 	if size > m.limitBytes {
 		m.latch.Trigger(TerminalStop{
-			Code:   StopMemoryLimitExceeded,
+			Code:   policycode.PythonMemoryLimitExceeded,
 			Reason: fmt.Sprintf("guest memory growth to %d bytes exceeds the %d byte limit", size, m.limitBytes),
 		})
 		return nil
