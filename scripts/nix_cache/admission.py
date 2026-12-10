@@ -8,11 +8,12 @@ from pathlib import Path, PurePosixPath
 import re
 import stat
 
+from scripts.linux_release.support_matrix import machines
 from scripts.release_semver import parse
 
 
 STORE_PATH = r"/nix/store/[0123456789abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._=-]+"
-SYSTEMS = ("x86_64-linux", "aarch64-linux")
+SYSTEMS = tuple(row["nix_system"] for row in machines().values())
 REHEARSAL_KEY = "paintedwolf-rehearsal-"
 
 

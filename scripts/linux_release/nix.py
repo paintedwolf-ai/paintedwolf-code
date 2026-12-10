@@ -14,10 +14,10 @@ import tempfile
 import time
 
 from ..artifact_paths import artifact_root
+from .support_matrix import machines
 from . import nix_closure_notices as nix_scanner_tools, nix_runner, release_source as factory_source
 
 ROOT = Path(__file__).resolve().parents[2]
-SYSTEMS = {"x86_64": "x86_64-linux", "aarch64": "aarch64-linux"}
 NIX = ["nix", "--extra-experimental-features", "nix-command flakes"]
 CREDENTIALS = ("GH_TOKEN", "GITHUB_TOKEN", "LINUX_PACKAGE_SIGNING_KEY", "FEED_SIGNING_KEYS_JSON",
                "TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD")
@@ -55,9 +55,9 @@ def command(operation: str, root: Path, component: str = "default", source: str 
     source = source or "git+file://" + str(root)
     if operation == "check":
         return NIX + ["flake", "check", "-L", "--no-build", "--all-systems", "--no-write-lock-file", source]
-    if platform.system() != "Linux" or platform.machine() not in SYSTEMS:
+    if platform.system() != "Linux" or platform.machine() not in machines():
         raise ValueError("native Nix package builds require Linux amd64 or arm64")
-    system = SYSTEMS[platform.machine()]
+    system = machines()[platform.machine()]["nix_system"]
     section = "checks" if component == "nixos-module" else "packages"
     return NIX + ["build", "-L", "--json", "--no-link", "--no-write-lock-file",
                   "--option", "sandbox", "true", "--max-jobs", "1", "--cores", "1",
@@ -150,7 +150,7 @@ def execute(operation: str, root: Path = ROOT, component: str = "default",
 def nonflake_identity(root, environment):
     """Require default.nix to instantiate the flake's exact application for every system."""
     identities = {}
-    for system in SYSTEMS.values():
+    for system in (row["nix_system"] for row in machines().values()):
         flake = subprocess.run(NIX + ["eval", "--raw", "--no-write-lock-file",
                                       f"git+file://{root}#packages.{system}.default.drvPath"],
                                cwd=root, env=environment, text=True, stdout=subprocess.PIPE)

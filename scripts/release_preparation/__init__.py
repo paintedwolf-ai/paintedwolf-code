@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ci_policy.github import api, pages
 from linux_release.candidates import matrix
-from linux_release.nix_runner import SYSTEMS
+from linux_release.support_matrix import machines
 from release_distribution_contract.platforms import parse_platforms
 
 FORMAT = 1
@@ -47,7 +47,7 @@ def plan(catalog: dict) -> dict:
               if row.get("goos") == "darwin" and row.get("publication") == "public"]
     if len(darwin) != 1:
         raise ValueError("preparation requires exactly one public macOS row")
-    nix = [{"system": SYSTEMS[row["artifact_arch"]], "runner": row["runner"]} for row in linux]
+    nix = [{"system": machines()[row["artifact_arch"]]["nix_system"], "runner": row["runner"]} for row in linux]
     return {"linux": {"include": linux}, "nix": {"include": nix}, "macos": {"include": darwin}}
 
 

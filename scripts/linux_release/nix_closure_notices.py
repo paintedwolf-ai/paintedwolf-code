@@ -12,15 +12,15 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from license_policy import evaluate
+from linux_release.support_matrix import machines
 
 PNAME = "painted-wolf-code-scanner-build-tools"
 STORE = r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]+"
-SYSTEMS = {"x86_64": "x86_64-linux", "aarch64": "aarch64-linux"}
 STORE_PATH = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[^/\s]+\Z")
 
 
 def scanner_derivation(graph: dict, root: str, system: str) -> dict:
-    if (system not in SYSTEMS.values() or not isinstance(graph, dict)
+    if (system not in (row["nix_system"] for row in machines().values()) or not isinstance(graph, dict)
             or set(graph) != {"version", "derivations"} or graph["version"] != 4
             or not isinstance(graph["derivations"], dict)
             or not 0 < len(graph["derivations"]) <= 100000):
@@ -63,9 +63,9 @@ def scanner_derivation(graph: dict, root: str, system: str) -> dict:
 
 
 def command(nix, source, environment):
-    if platform.system() != "Linux" or platform.machine() not in SYSTEMS:
+    if platform.system() != "Linux" or platform.machine() not in machines():
         raise ValueError("scanner preparation requires a supported native Linux host")
-    system = SYSTEMS[platform.machine()]
+    system = machines()[platform.machine()]["nix_system"]
     selected = source + "#packages." + system + ".default"
     result = subprocess.run(nix + ["eval", "--raw", "--no-write-lock-file", selected + ".drvPath"],
                             env=environment, text=True, stdout=subprocess.PIPE, check=True)
