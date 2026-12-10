@@ -43,15 +43,6 @@ var outcomeFailed = map[Outcome]bool{
 	OutcomeSourceLost: true,
 }
 
-// AllOutcomes returns every declared Outcome.
-func AllOutcomes() []Outcome {
-	out := make([]Outcome, 0, len(outcomeFailed))
-	for outcome := range outcomeFailed {
-		out = append(out, outcome)
-	}
-	return out
-}
-
 // Failed reports an outcome that ended in failure. An undeclared outcome is
 // reported as a failure.
 func (o Outcome) Failed() bool {
