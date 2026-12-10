@@ -705,7 +705,7 @@ func TestFrameRolesSurviveFittingAndStayOffWire(t *testing.T) {
 			t.Fatalf("%s survived wire encoding", role)
 		}
 		conversation := api.Message{ID: "conversation", Ord: 1, Role: api.MessageRoleUser}
-		for _, id := range []string{"", "frame", historyCoverageNoticeID} {
+		for _, id := range []string{"", "frame", conversation.ID, historyCoverageNoticeID} {
 			row.ID = id
 			projection := projectRequest([]api.Message{row, conversation}, []api.Message{conversation})
 			if (len(projection.history) == 2) != role.Properties().ProjectedHistory {
