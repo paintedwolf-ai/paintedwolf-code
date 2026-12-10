@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -30,7 +30,7 @@ func TrimOverlayPromoteChunk(content string) (string, bool) {
 		return "", false
 	}
 	minimal := overlayPromoteChunkMinimal(inspection.result)
-	raw, err := surveyjson.Marshal(minimal)
+	raw, err := literaljson.Marshal(minimal)
 	if err != nil {
 		return "", false
 	}

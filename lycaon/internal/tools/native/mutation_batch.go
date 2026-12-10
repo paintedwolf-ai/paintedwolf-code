@@ -4,12 +4,12 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Each item commits independently. A later failure retains earlier receipts.
 func interruptedMutationBatch(completed any, cause error) (string, error) {
-	raw, err := surveyjson.Marshal(struct {
+	raw, err := literaljson.Marshal(struct {
 		BatchComplete bool `json:"batch_complete"`
 		Completed     any  `json:"completed"`
 	}{Completed: completed})

@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // removedText is the text a regular file holds just before its removal, for
@@ -82,7 +82,7 @@ func (t *DeleteTool) Run(ctx context.Context, args map[string]any, tctx tools.To
 		}
 		return "", err
 	}
-	raw, err := surveyjson.Marshal(resp)
+	raw, err := literaljson.Marshal(resp)
 	if err != nil {
 		return "", err
 	}

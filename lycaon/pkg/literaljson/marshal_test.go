@@ -1,4 +1,4 @@
-package surveyjson
+package literaljson
 
 import "testing"
 

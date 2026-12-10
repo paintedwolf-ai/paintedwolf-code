@@ -10,7 +10,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/input"
 	"github.com/go-rod/rod/lib/proto"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // keyStroke is one key with the modifiers held while it is pressed.
@@ -213,7 +213,7 @@ func pressAction(page *rod.Page, act CaptureAction) (json.RawMessage, error) {
 	if err := pressStroke(page, stroke); err != nil {
 		return nil, err
 	}
-	return surveyjson.Marshal(map[string]any{"ok": true, "key": act.Key})
+	return literaljson.Marshal(map[string]any{"ok": true, "key": act.Key})
 }
 
 // typeText sends each character as its own trusted key press into the focused field.
@@ -336,7 +336,7 @@ func typeAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMe
 		return nil, err
 	}
 	if editable, _ := before["editable"].(bool); !editable {
-		return surveyjson.Marshal(map[string]any{"ok": false, "error": "no focused field"})
+		return literaljson.Marshal(map[string]any{"ok": false, "error": "no focused field"})
 	}
 	if err := typeText(page, act.Value); err != nil {
 		return nil, err
@@ -346,7 +346,7 @@ func typeAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMe
 		return nil, err
 	}
 	if act.empty() {
-		return surveyjson.Marshal(map[string]any{"ok": true, "field": field})
+		return literaljson.Marshal(map[string]any{"ok": true, "field": field})
 	}
 	return pointerResult(aimed, map[string]any{"field": field})
 }

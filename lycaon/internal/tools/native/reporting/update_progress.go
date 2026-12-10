@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // ProgressScopeKey resolves the visible root session.
@@ -63,7 +63,7 @@ func ProgressHandler(store progress.Store, scopeKey ProgressScopeKey, reconcilia
 		if acked == nil {
 			acked = []string{}
 		}
-		raw, _ := surveyjson.Marshal(map[string]any{
+		raw, _ := literaljson.Marshal(map[string]any{
 			"status":                status,
 			"document_changed":      result.Updated,
 			"state_changed":         result.StateChanged,

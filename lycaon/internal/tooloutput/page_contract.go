@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // PageContract declares a contiguous, offset-addressed host result collection.
@@ -49,7 +49,7 @@ func fitPageJSON(original map[string]any, prefix, suffix string, maxBytes int) (
 				projected["next_offset"] = start + int64(count)
 				projected["truncated"] = true
 			}
-			raw, err := surveyjson.Marshal(projected)
+			raw, err := literaljson.Marshal(projected)
 			if err != nil {
 				return "", false, true
 			}

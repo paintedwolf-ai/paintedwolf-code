@@ -11,8 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 type stubWindowSourceObserver struct {
@@ -85,15 +85,15 @@ func TestCommitProgramWindowsReadBasis(t *testing.T) {
 		return docs, obs
 	}
 
-	encodedFull, err := surveyjson.Marshal(fullBody)
+	encodedFull, err := literaljson.Marshal(fullBody)
 	if err != nil {
 		t.Fatalf("marshal full body: %v", err)
 	}
-	encodedPartial, err := surveyjson.Marshal(partialBody)
+	encodedPartial, err := literaljson.Marshal(partialBody)
 	if err != nil {
 		t.Fatalf("marshal partial body: %v", err)
 	}
-	encodedStale, err := surveyjson.Marshal(staleBody)
+	encodedStale, err := literaljson.Marshal(staleBody)
 	if err != nil {
 		t.Fatalf("marshal stale body: %v", err)
 	}

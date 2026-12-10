@@ -10,9 +10,9 @@ import (
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Unstarted full-pass members have no scan; PassPhase explains their state.
@@ -331,7 +331,7 @@ func aggregateScanPack(ctx context.Context, store *scanbase.ReadStore, records [
 
 func scanPathsIdentity(paths []string) string {
 	normalized := scanbase.NormalizeScanPaths(paths)
-	raw, _ := surveyjson.Marshal(normalized)
+	raw, _ := literaljson.Marshal(normalized)
 	return string(raw)
 }
 
@@ -410,7 +410,7 @@ func scanPackIdentity(scanIDs []string) string {
 }
 
 func encodeScanPackResult(out ScanPackToolResult) (string, error) {
-	raw, err := surveyjson.Marshal(out)
+	raw, err := literaljson.Marshal(out)
 	if err != nil {
 		return "", err
 	}

@@ -12,7 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blobcache"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // FetchCacheEntry preserves the response metadata needed to render a cached
@@ -102,7 +102,7 @@ func WriteFetchCache(rawURL string, entry FetchCacheEntry) error {
 	hash := fetchCacheHash(rawURL)
 	blobcache.RemoveByPrefix(dir, hash)
 	entry.Ext = sanitizeExt(entry.Ext)
-	data, err := surveyjson.Marshal(entry)
+	data, err := literaljson.Marshal(entry)
 	if err != nil {
 		return err
 	}

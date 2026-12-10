@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"net/http"
 	"net/url"
 	"strings"
@@ -26,7 +26,7 @@ func serperRESTSpec() RESTSpec {
 			if count > 100 {
 				count = 100
 			}
-			return surveyjson.Marshal(map[string]any{
+			return literaljson.Marshal(map[string]any{
 				"q":   query,
 				"num": count,
 			})
@@ -84,7 +84,7 @@ func tavilyRESTSpec() RESTSpec {
 			if count > 20 {
 				count = 20
 			}
-			return surveyjson.Marshal(map[string]any{
+			return literaljson.Marshal(map[string]any{
 				"query":        query,
 				"max_results":  count,
 				"search_depth": "basic",
