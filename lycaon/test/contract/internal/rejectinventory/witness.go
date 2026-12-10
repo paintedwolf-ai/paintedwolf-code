@@ -61,10 +61,20 @@ func UnwitnessedDecisions(inv Inventory, witnesses []Witness) []Finding {
 	covered := make([]bool, len(inv.Sites))
 	for _, w := range witnesses {
 		var candidates []int
+		knownCode := false
 		for i, site := range inv.Sites {
-			if site.Authority && site.matches(w) {
+			if !site.Authority || !slices.Contains(site.Codes, w.Code) {
+				continue
+			}
+			knownCode = true
+			if site.hasDecision(w.Decision) {
 				candidates = append(candidates, i)
 			}
+		}
+		// A later human decline can appear beside admission observations.
+		// It claims no source and its receipt code is outside this inventory.
+		if !knownCode && w.Decision == "" && len(w.Sources) == 0 {
+			continue
 		}
 		if len(w.Sources) == 0 {
 			if len(candidates) == 1 {
@@ -98,12 +108,9 @@ func UnwitnessedDecisions(inv Inventory, witnesses []Witness) []Finding {
 	return out
 }
 
-func (site Site) matches(w Witness) bool {
-	if !slices.Contains(site.Codes, w.Code) {
-		return false
-	}
+func (site Site) hasDecision(decision string) bool {
 	for _, route := range site.Decisions {
-		if slices.Contains(route.Producers(), w.Decision) {
+		if slices.Contains(route.Producers(), decision) {
 			return true
 		}
 	}
