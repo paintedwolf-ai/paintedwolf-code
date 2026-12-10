@@ -1,11 +1,8 @@
 package sourcecatalog
 
 import (
-	"bytes"
 	"context"
 	"path/filepath"
-	"runtime"
-	"strconv"
 	"sync"
 	"sync/atomic"
 
@@ -22,9 +19,6 @@ const (
 	treeLifecycleLock treeLock = "tree_lifecycle"
 	treeStoreLock     treeLock = "tree_store"
 )
-
-// treeLocks is the catalog of tree-store locks.
-var treeLocks = []treeLock{treeStoresLock, treeLifecycleLock, treeStoreLock}
 
 // treeMutex is the tree-store map lock.
 type treeMutex struct{ mutex[treeStoresLockName] }
@@ -82,82 +76,34 @@ func (m *treeRWMutex) TryRLock() bool {
 	return true
 }
 
-// lockHolds attributes tree-lock holds to goroutines while tracking is on, so
-// a filesystem call made under a held tree lock is counted against that lock.
-// Tracking is off in the product; tests turn it on.
-type lockHolds struct {
-	tracking  atomic.Bool
-	mu        sync.Mutex
-	held      map[uint64]map[treeLock]int
-	acquires  map[treeLock]int
-	fileCalls map[treeLock]int
+// The test probe observes the lock and filesystem boundaries without doing I/O
+// or inspecting goroutines in ordinary catalog use.
+type treeLockProbe struct {
+	acquired       func(treeLock)
+	released       func(treeLock)
+	filesystemCall func()
 }
+
+type lockHolds struct{ probe atomic.Pointer[treeLockProbe] }
 
 var holds lockHolds
 
 func (h *lockHolds) acquired(lock treeLock) {
-	if !h.tracking.Load() {
-		return
+	if probe := h.probe.Load(); probe != nil {
+		probe.acquired(lock)
 	}
-	id := goroutineID()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.held[id] == nil {
-		h.held[id] = map[treeLock]int{}
-	}
-	h.held[id][lock]++
-	h.acquires[lock]++
 }
 
 func (h *lockHolds) released(lock treeLock) {
-	if !h.tracking.Load() {
-		return
-	}
-	id := goroutineID()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.held[id][lock] > 0 {
-		h.held[id][lock]--
+	if probe := h.probe.Load(); probe != nil {
+		probe.released(lock)
 	}
 }
 
-// filesystemCall marks a filesystem call on the tree-store path.
 func (h *lockHolds) filesystemCall() {
-	if !h.tracking.Load() {
-		return
+	if probe := h.probe.Load(); probe != nil {
+		probe.filesystemCall()
 	}
-	id := goroutineID()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for lock, n := range h.held[id] {
-		if n > 0 {
-			h.fileCalls[lock]++
-		}
-	}
-}
-
-// track starts attribution and returns a stop that reports, per tree lock,
-// its acquisitions and the filesystem calls made while it was held.
-func (h *lockHolds) track() func() (acquires, fileCalls map[treeLock]int) {
-	h.mu.Lock()
-	h.held, h.acquires, h.fileCalls = map[uint64]map[treeLock]int{}, map[treeLock]int{}, map[treeLock]int{}
-	h.mu.Unlock()
-	h.tracking.Store(true)
-	return func() (map[treeLock]int, map[treeLock]int) {
-		h.tracking.Store(false)
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		return h.acquires, h.fileCalls
-	}
-}
-
-// goroutineID reads the runtime's goroutine header; used only while tracking.
-func goroutineID() uint64 {
-	var buf [64]byte
-	header := buf[:runtime.Stack(buf[:], false)]
-	header = bytes.TrimPrefix(header, []byte("goroutine "))
-	id, _ := strconv.ParseUint(string(header[:bytes.IndexByte(header, ' ')]), 10, 64)
-	return id
 }
 
 // treeGate holds new stores back while lifecycle work does file I/O outside
