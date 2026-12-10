@@ -109,3 +109,23 @@ func TestShortContainerValuesAreNeverNeedles(t *testing.T) {
 		}
 	}
 }
+
+func TestExplicitAPIKeyAssignmentRedactsOnlyTheValue(t *testing.T) {
+	matcher := loadBundled(t)
+	const value = "Ab9k6_3ez2wR8xgYa7Mf"
+	for _, tc := range []struct {
+		input string
+		want  string
+	}{
+		{"api_key=" + value + " next=value", "api_key=" + RedactedMarker + " next=value"},
+		{`{"API-Key":"` + value + `"}`, `{"API-Key":"` + RedactedMarker + `"}`},
+		{"PUBLIC_API_KEY=" + value, "PUBLIC_API_KEY=" + value},
+		{"token=" + value, "token=" + value},
+		{"apiKey=enabled", "apiKey=enabled"},
+	} {
+		got, _ := matcher.ProjectLabeledWhere(t.Context(), "", tc.input, nil)
+		if got != tc.want {
+			t.Errorf("screened assignment = %q, want %q", got, tc.want)
+		}
+	}
+}

@@ -1,0 +1,10 @@
+id: assigned-api-key
+title: Explicit API key assignment
+regex: '(?i)(?:^|[\s,{(;''"])api[_-]?key[''"]?[ \t]*[:=][ \t]*[''"]?([a-z0-9][a-z0-9._~+/=-]{15,})'
+keywords:
+  - api_key
+  - api-key
+  - apikey
+severity: high
+secret_group: 1
+entropy: 3.5
