@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -44,6 +45,7 @@ type PresenceService struct {
 	authorshipTracker
 	presenceMu     sync.Mutex
 	presenceClosed bool
+	clock          commandprogram.Clock
 	participants   map[string]map[string]Participant
 	windowNumbers  map[string]int
 	clientPeople   map[string]string
@@ -114,6 +116,7 @@ func New(store *Store, ledger Ledger, history *sourceledger.History, roots RootS
 	s := &Service{
 		serviceCore: serviceCore{store: store, ledger: ledger, history: history, roots: roots},
 		PresenceService: PresenceService{
+			clock:         commandprogram.SystemClock(),
 			windowNumbers: make(map[string]int),
 			clientPeople:  make(map[string]string),
 			participants:  make(map[string]map[string]Participant),
@@ -154,9 +157,7 @@ func (s *Service) ForgetRemoved(documentIDs []string) {
 	defer s.presenceMu.Unlock()
 	for _, id := range documentIDs {
 		for _, participant := range s.participants[strings.TrimSpace(id)] {
-			if participant.expiry != nil {
-				participant.expiry.Stop()
-			}
+			participant.stopExpiry()
 		}
 		delete(s.participants, strings.TrimSpace(id))
 	}

@@ -64,6 +64,8 @@ type Config struct {
 	TestFileOperationHold func(context.Context, fileops.Request)
 	// TestProgramClock overrides the clock used for program inline wait budgets.
 	TestProgramClock commandprogram.Clock
+	// TestPresenceClock overrides the clock editor presence expires on.
+	TestPresenceClock commandprogram.Clock
 	// TestStoreCommitObserver sees each store write transaction as it commits.
 	TestStoreCommitObserver db.CommitObserver
 	// TestSecretMatcher supplies outbound secret matching in tests.
