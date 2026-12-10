@@ -256,14 +256,7 @@ func TestAuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 		{"socket authorization", collectBatch9AuthorityWitnesses},
 	} {
 		t.Run(suite.name, func(t *testing.T) {
-			for _, w := range suite.run(t) {
-				for _, source := range w.Sources {
-					if err := source.Verify(inv, w); err != nil {
-						t.Error(err)
-					}
-				}
-				witnesses = append(witnesses, w)
-			}
+			witnesses = append(witnesses, suite.run(t)...)
 		})
 	}
 	for _, f := range rejectinventory.UnwitnessedDecisions(inv, witnesses) {

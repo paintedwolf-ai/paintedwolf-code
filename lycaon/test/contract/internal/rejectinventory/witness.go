@@ -10,7 +10,7 @@ import (
 // Witness records one observed refusal: the typed decision that denied the
 // call, the inputs it was decided on, and the receipt the call settled with.
 type Witness struct {
-	Sources   []Source
+	Sources   []Source `json:",omitempty"`
 	Tool      string
 	Recipient string
 	State     string
@@ -48,35 +48,60 @@ type Finding struct {
 }
 
 func (f Finding) String() string {
+	if f.Site.Func == "" {
+		return f.Detail
+	}
 	return fmt.Sprintf("%s in %s via %s %v: %s", f.Site.Location(), f.Site.Func, f.Site.Target, f.Site.Codes, f.Detail)
 }
 
-// UnwitnessedDecisions returns every authority site that no
-// witness reaches. A witness covers a site only when its code is one the site
-// emits and its decision is a producer on one of the site's decision routes,
-// so evidence for another emitter of the same code does not count.
+// UnwitnessedDecisions attributes each observed refusal to its typed emission.
+// A code and producer suffice only when exactly one source emits that pair.
 func UnwitnessedDecisions(inv Inventory, witnesses []Witness) []Finding {
 	var out []Finding
-	for _, site := range inv.Sites {
-		if !site.Authority {
+	covered := make([]bool, len(inv.Sites))
+	for _, w := range witnesses {
+		var candidates []int
+		for i, site := range inv.Sites {
+			if site.Authority && site.matches(w) {
+				candidates = append(candidates, i)
+			}
+		}
+		if len(w.Sources) == 0 {
+			if len(candidates) == 1 {
+				covered[candidates[0]] = true
+			}
 			continue
 		}
-		if !witnessed(site, witnesses) {
-			out = append(out, Finding{Site: site, Detail: "no witness records this decision: " + describeRoutes(site)})
+		for _, source := range w.Sources {
+			var matched []int
+			for _, i := range candidates {
+				if source.identifies(inv.Sites[i]) {
+					matched = append(matched, i)
+				}
+			}
+			if len(matched) == 1 {
+				covered[matched[0]] = true
+				continue
+			}
+			out = append(out, Finding{Detail: fmt.Sprintf("%s via %s: %s from %s resolves to %d sites",
+				source.Function, source.Target, w.Code, w.Decision, len(matched))})
+		}
+	}
+	for i, site := range inv.Sites {
+		if site.Authority && !covered[i] {
+			out = append(out, Finding{Site: site, Detail: "no witness uniquely resolves this emission: " + describeRoutes(site)})
 		}
 	}
 	return out
 }
 
-func witnessed(site Site, witnesses []Witness) bool {
-	for _, w := range witnesses {
-		if !slices.Contains(site.Codes, w.Code) {
-			continue
-		}
-		for _, route := range site.Decisions {
-			if slices.Contains(route.Producers(), w.Decision) {
-				return true
-			}
+func (site Site) matches(w Witness) bool {
+	if !slices.Contains(site.Codes, w.Code) {
+		return false
+	}
+	for _, route := range site.Decisions {
+		if slices.Contains(route.Producers(), w.Decision) {
+			return true
 		}
 	}
 	return false
@@ -100,12 +125,6 @@ type Source struct {
 	Target   string
 }
 
-// Verify resolves a fixture's declaration to its observed code and decision.
-func (src Source) Verify(inv Inventory, witness Witness) error {
-	for _, site := range inv.Sites {
-		if site.Authority && site.Func == src.Function && site.Target == src.Target && witnessed(site, []Witness{witness}) {
-			return nil
-		}
-	}
-	return fmt.Errorf("%s via %s: no %s emission decided by %s", src.Function, src.Target, witness.Code, witness.Decision)
+func (src Source) identifies(site Site) bool {
+	return site.Func == src.Function && site.Target == src.Target
 }

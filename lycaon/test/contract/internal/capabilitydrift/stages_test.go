@@ -56,7 +56,7 @@ func fixtureInventory(t *testing.T) rejectinventory.Inventory {
 // has a witness that reached it.
 func discovery(inv rejectinventory.Inventory, witnesses []rejectinventory.Witness) verdict {
 	v := verdict{Check: "discovery", Pass: true}
-	for _, f := range rejectinventory.UnwitnessedDecisions(inv, func(rejectinventory.Site) bool { return true }, witnesses) {
+	for _, f := range rejectinventory.UnwitnessedDecisions(inv, witnesses) {
 		v.Pass = false
 		v.Findings = append(v.Findings, f.String())
 	}
