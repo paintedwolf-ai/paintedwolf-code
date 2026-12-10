@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"sort"
+
+	"github.com/lycaon/lycaon/internal/pagedview"
 )
 
 // ErrDirectoryNamespace marks when a bounded complete namespace is unavailable.
@@ -73,4 +75,45 @@ func readDirectoryNamespace(ctx context.Context, store *indexStore, dir string, 
 	}
 	sort.Slice(listing.Entries, func(i, j int) bool { return listing.Entries[i].Name < listing.Entries[j].Name })
 	return listing, nil
+}
+
+func matchDirectoryMembership(ctx context.Context, store *indexStore, cached DirectoryObservation, scan func(func(directoryDiscovery) error) (DirectoryObservation, error)) (bool, error) {
+	navigation, err := openNavigation(ctx, store)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = navigation.Close() }()
+	record, found, err := navigation.pages.directories.Get(ctx, cached.Path)
+	if err != nil || !found || record.observation.Sequence != cached.Sequence {
+		return false, err
+	}
+	children, err := navigation.Children(ctx, cached.Path)
+	if err != nil {
+		return false, err
+	}
+	count, err := children.Count(ctx)
+	if err != nil || count != int64(cached.Entries) {
+		return false, err
+	}
+	matched := 0
+	observed, err := scan(func(batch directoryDiscovery) error {
+		for _, node := range batch.nodes {
+			item, _, err := children.LocateItem(ctx, DirectoryOrder(node.name, node.isDir))
+			if errors.Is(err, pagedview.ErrMissing) {
+				return errObservationChanged
+			}
+			if err != nil {
+				return err
+			}
+			if item.Value.Symlink != node.isSymlink {
+				return errObservationChanged
+			}
+			matched++
+		}
+		return nil
+	})
+	if errors.Is(err, errObservationChanged) {
+		return false, nil
+	}
+	return err == nil && observed.Complete && matched == cached.Entries && observed.Entries == matched, err
 }
