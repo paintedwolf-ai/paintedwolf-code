@@ -93,8 +93,8 @@ func (e *Capabilities) preflightSocketCapability(
 	if e.socketAdapter != nil {
 		adapter = *e.socketAdapter
 	}
-	if contract.SocketArg != "" && adapter.Native != socketref.RetainedObject {
-		return nil, e.refuseUnsupportedNativeSocket(ctx, tool, args, tc, socketPaths, adapter.Native)
+	if err := e.CheckNativeSocketSupport(ctx, tool, args, tc, socketPaths, adapter); err != nil {
+		return nil, err
 	}
 	chatSession := tc.ChatSessionID()
 	chatGrants := []confine.SocketGrant{}
@@ -384,8 +384,11 @@ func hasSocketPair(pairs map[string]struct{}, key string) bool {
 	return ok
 }
 
-// Native consumers require retained-object realization before requesting approval.
-func (e *Capabilities) refuseUnsupportedNativeSocket(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, socketPaths []string, enforcement socketref.Enforcement) error {
+// CheckNativeSocketSupport refuses native consumers whose platform cannot retain their socket.
+func (e *Capabilities) CheckNativeSocketSupport(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, socketPaths []string, adapter socketref.Adapter) error {
+	if len(socketPaths) == 0 || tc.Invocation.Contract.SocketArg == "" || adapter.Native == socketref.RetainedObject {
+		return nil
+	}
 	denied := make([]confine.SocketGrant, 0, len(socketPaths))
 	for _, path := range socketPaths {
 		denied = append(denied, confine.SocketGrant{ApprovedPath: path})
@@ -394,5 +397,5 @@ func (e *Capabilities) refuseUnsupportedNativeSocket(ctx context.Context, tool s
 	for _, grant := range denied {
 		e.recordCapabilityDecision(ctx, tc, tool, grant, false, authzledger.AuthorizationSourcePolicy)
 	}
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: isolation.CodeSocketPathRefused, Data: map[string]any{"path": socketPaths[0], "state": "socket_realization_unavailable", "enforcement": string(enforcement), "recovery": "use_approved_service_endpoint", "reason": socketref.ErrUnsupported.Error()}})
+	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: isolation.CodeSocketPathRefused, Data: map[string]any{"path": socketPaths[0], "state": "socket_realization_unavailable", "enforcement": string(adapter.Native), "recovery": "use_approved_service_endpoint", "reason": socketref.ErrUnsupported.Error()}})
 }

@@ -16,6 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/socketref"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -199,6 +201,17 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"github.com/lycaon/lycaon/internal/httpaction.hopLoopbackTarget",
 		isolation.CodeTryLoopbackConnect,
 		toolrejection.RefuseLoopbackPort(8080, "http://127.0.0.1:8080"))
+
+	nativeContract, ok := toolcontract.Lookup("http_request")
+	if !ok {
+		t.Fatal("http_request contract missing")
+	}
+	nativeContext := tools.ToolContext{Invocation: tools.Invocation{Contract: nativeContract}}
+	capabilities := toolexecution.NewExecutor(nil, nil, "implement").Capabilities
+	nativeErr := capabilities.CheckNativeSocketSupport(t.Context(), "http_request", nil, nativeContext,
+		[]string{sockPath}, socketref.Adapter{Native: socketref.NoRealization})
+	add("unsupported native socket", "http_request", "field github.com/lycaon/lycaon/internal/socketref.Adapter.Native",
+		isolation.CodeSocketPathRefused, toolrejection.AsToolReject(nativeErr))
 
 	return out
 }
