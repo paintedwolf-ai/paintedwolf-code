@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -22,7 +23,7 @@ func sessionCommitStaging(ctx context.Context, gm git.GitManager, tctx tools.Too
 	// A commit in the next call includes the build's output though its window is
 	// still settling.
 	if windows := tctx.Source.History.Windows; windows != nil {
-		tools.AwaitClosingWindows(ctx, windows.OpenSessionWindows(tctx.Identity.ProjectID, tctx.Identity.SessionID), tools.WindowSettleBudget)
+		tools.AwaitClosingWindows(ctx, windows.OpenSessionWindows(tctx.Identity.ProjectID, tctx.Identity.SessionID), sourceledger.WindowSettleBudget)
 	}
 	changed, err := gm.ChangedPaths(ctx, cwd)
 	if err != nil {
