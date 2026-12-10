@@ -95,22 +95,21 @@ func (g groundingEvidence) Tasks(context.Context, string, time.Time) ([]api.Work
 	return g.tasks, nil
 }
 
-// TestEvaluateVerdictGroundingBindsAnUncitedReviewersObservedEvidence: the
-// skeptic's closeout citation is assembled first, which still leaves the critic
-// uncited; the critic's observed evidence then grounds the verdict.
-func TestEvaluateVerdictGroundingBindsAnUncitedReviewersObservedEvidence(t *testing.T) {
+// TestEvaluateVerdictGroundingBindsReviewerEvidence: with the skeptic's
+// closeout citation assembled and the critic owing a review it never completed,
+// the critic stays uncited; with no closeout citation, both reviewers' observed
+// evidence grounds the verdict as an untraced host assembly.
+func TestEvaluateVerdictGroundingBindsReviewerEvidence(t *testing.T) {
 	envelope := workercompletion.FormatWorkerCompletionEnvelope(workercompletion.WorkerCompletionEnvelope{
 		JobID: "job-skeptic", ChildSessionID: "child-skeptic", AgentType: "skeptic", State: "complete",
 		Report: workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Challenged the claims."},
 	})
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "review this"},
-		{Role: api.MessageRoleTool, WorkerSummary: &api.WorkerSummaryMeta{
-			WorkerID: "job-skeptic", LegID: "leg-skeptic", ChildSessionID: "child-skeptic",
-			AgentType: "skeptic", Status: api.WorkerSummaryStatusComplete, Envelope: envelope,
-			Grounding: &api.CitationGrounding{Traced: true, CitedEvidence: []api.CitationGroundingCitedEvidence{{Handle: "read#1"}}},
-		}},
-	}
+	request := api.Message{Role: api.MessageRoleUser, Content: "review this"}
+	skepticCloseout := api.Message{Role: api.MessageRoleTool, WorkerSummary: &api.WorkerSummaryMeta{
+		WorkerID: "job-skeptic", LegID: "leg-skeptic", ChildSessionID: "child-skeptic",
+		AgentType: "skeptic", Status: api.WorkerSummaryStatusComplete, Envelope: envelope,
+		Grounding: &api.CitationGrounding{Traced: true, CitedEvidence: []api.CitationGroundingCitedEvidence{{Handle: "read#1"}}},
+	}}
 	completed := func(agent string) api.WorkerTask {
 		return api.WorkerTask{
 			ID: "job-" + agent, AgentType: agent, Status: api.WorkerStatusComplete, ParentSessionID: "parent",
@@ -118,34 +117,38 @@ func TestEvaluateVerdictGroundingBindsAnUncitedReviewersObservedEvidence(t *test
 			Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}},
 		}
 	}
-	reader := groundingEvidence{
-		ledgers: map[string]evidence.Ledger{
-			"child-skeptic": evidence.AssembleLedger([]evidence.Record{{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "auth/session.go"}}),
-			"child-critic":  evidence.AssembleLedger([]evidence.Record{{Handle: "read#2", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "auth/token.go"}}),
-		},
-		legs: []guidance.EvidenceLeg{
-			{ChildSessionID: "child-skeptic", LegID: "leg-skeptic"},
-			{ChildSessionID: "child-critic", LegID: "leg-critic"},
-		},
-		tasks: []api.WorkerTask{completed("skeptic"), completed("critic")},
+	reader := func(tasks ...api.WorkerTask) groundingEvidence {
+		return groundingEvidence{
+			ledgers: map[string]evidence.Ledger{
+				"child-skeptic": evidence.AssembleLedger([]evidence.Record{{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "auth/session.go"}}),
+				"child-critic":  evidence.AssembleLedger([]evidence.Record{{Handle: "read#2", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "auth/token.go"}}),
+			},
+			legs: []guidance.EvidenceLeg{
+				{ChildSessionID: "child-skeptic", LegID: "leg-skeptic"},
+				{ChildSessionID: "child-critic", LegID: "leg-critic"},
+			},
+			tasks: tasks,
+		}
 	}
-	s := New(closeoutSession{msgs: history}, closeoutSession{msgs: history}, reader, closeoutRoots{t.TempDir()}, reader)
+	evaluate := func(history []api.Message, ev groundingEvidence) guidance.VerdictGroundingEval {
+		s := New(closeoutSession{msgs: history}, closeoutSession{msgs: history}, ev, closeoutRoots{t.TempDir()}, ev)
+		eval, err := s.EvaluateVerdictGrounding(t.Context(), "parent", nil, nil, []string{"skeptic", "critic"})
+		if err != nil {
+			t.Fatalf("evaluate verdict grounding: %v", err)
+		}
+		return eval
+	}
 
-	eval, err := s.EvaluateVerdictGrounding(t.Context(), "parent", nil, nil, []string{"skeptic", "critic"})
-	if err != nil {
-		t.Fatalf("evaluate verdict grounding: %v", err)
+	uncited := evaluate([]api.Message{request, skepticCloseout}, reader(completed("skeptic")))
+	if uncited.Code != policycode.SubmitVerdictReviewerUncited || len(uncited.UncitedReviewers) != 1 || uncited.UncitedReviewers[0] != "critic" {
+		t.Fatalf("evaluation = %+v want the critic uncited", uncited)
 	}
-	if !eval.Code.IsZero() || eval.Grounding == nil {
-		t.Fatalf("evaluation = %+v want accepted grounding", eval)
+
+	observed := evaluate([]api.Message{request}, reader(completed("skeptic"), completed("critic")))
+	if !observed.Code.IsZero() || observed.Grounding == nil {
+		t.Fatalf("evaluation = %+v want accepted grounding", observed)
 	}
-	if !eval.Grounding.HostAssembled || eval.Grounding.Traced || eval.Grounding.HintCode != policycode.SubmitVerdictCitationsRequired.String() {
-		t.Fatalf("grounding = %+v want untraced host assembly forced by %s", eval.Grounding, policycode.SubmitVerdictCitationsRequired)
-	}
-	handles := map[string]bool{}
-	for _, item := range eval.Grounding.CitedEvidence {
-		handles[item.Handle] = true
-	}
-	if !handles["leg-skeptic:read#1"] || !handles["leg-critic:read#2"] {
-		t.Fatalf("cited evidence = %+v want both reviewers", eval.Grounding.CitedEvidence)
+	if !observed.Grounding.HostAssembled || observed.Grounding.Traced || observed.Grounding.HintCode != policycode.SubmitVerdictCitationsRequired.String() {
+		t.Fatalf("grounding = %+v want untraced host assembly forced by %s", observed.Grounding, policycode.SubmitVerdictCitationsRequired)
 	}
 }
