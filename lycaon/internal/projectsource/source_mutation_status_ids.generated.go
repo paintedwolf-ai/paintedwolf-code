@@ -42,6 +42,52 @@ func SourceMutationStatusHoldsProjectValues() []SourceMutationStatus {
 	return []SourceMutationStatus{sourceMutationPrepared, sourceMutationFileApplied, sourceMutationDiverged}
 }
 
+// IsHoldsRetarget reports whether the value is in the holds_retarget group: An
+// editor retarget waits on the mutation, so the document keeps its source
+// reserved.
+func (v SourceMutationStatus) IsHoldsRetarget() bool {
+	switch v {
+	case sourceMutationPrepared, sourceMutationFileApplied, sourceMutationCommitted:
+		return true
+	}
+	return false
+}
+
+// SourceMutationStatusHoldsRetargetValues returns the holds_retarget group in vocab order.
+func SourceMutationStatusHoldsRetargetValues() []SourceMutationStatus {
+	return []SourceMutationStatus{sourceMutationPrepared, sourceMutationFileApplied, sourceMutationCommitted}
+}
+
+// IsInFlight reports whether the value is in the in_flight group: The mutation
+// may still reach disk, so recovery finishes it.
+func (v SourceMutationStatus) IsInFlight() bool {
+	switch v {
+	case sourceMutationPrepared, sourceMutationFileApplied:
+		return true
+	}
+	return false
+}
+
+// SourceMutationStatusInFlightValues returns the in_flight group in vocab order.
+func SourceMutationStatusInFlightValues() []SourceMutationStatus {
+	return []SourceMutationStatus{sourceMutationPrepared, sourceMutationFileApplied}
+}
+
+// IsPurgeable reports whether the value is in the purgeable group: Retention
+// may delete the mutation journal.
+func (v SourceMutationStatus) IsPurgeable() bool {
+	switch v {
+	case sourceMutationCommitted, sourceMutationFailed, sourceMutationDiverged:
+		return true
+	}
+	return false
+}
+
+// SourceMutationStatusPurgeableValues returns the purgeable group in vocab order.
+func SourceMutationStatusPurgeableValues() []SourceMutationStatus {
+	return []SourceMutationStatus{sourceMutationCommitted, sourceMutationFailed, sourceMutationDiverged}
+}
+
 // IsRecoveryClaim reports whether the value is in the recovery_claim group:
 // Recovery may still claim the mutation's manifest.
 func (v SourceMutationStatus) IsRecoveryClaim() bool {

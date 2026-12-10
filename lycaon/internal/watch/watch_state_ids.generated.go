@@ -29,6 +29,21 @@ func AllStateValues() []State {
 	return append([]State(nil), allStateValues...)
 }
 
+// IsOpen reports whether the value is in the open group: A person's standing
+// watch may still run.
+func (v State) IsOpen() bool {
+	switch v {
+	case StateEnabled, StatePaused:
+		return true
+	}
+	return false
+}
+
+// StateOpenValues returns the open group in vocab order.
+func StateOpenValues() []State {
+	return []State{StateEnabled, StatePaused}
+}
+
 // IsPersonOwned reports whether the value is in the person_owned group: A
 // person's standing watch holds the state; a chat watch is live or terminal.
 func (v State) IsPersonOwned() bool {
@@ -42,4 +57,19 @@ func (v State) IsPersonOwned() bool {
 // StatePersonOwnedValues returns the person_owned group in vocab order.
 func StatePersonOwnedValues() []State {
 	return []State{StateEnabled, StatePaused, StateDisabled, StateCompleted}
+}
+
+// IsWatching reports whether the value is in the watching group: The watch
+// samples its conditions.
+func (v State) IsWatching() bool {
+	switch v {
+	case StateLive, StateEnabled:
+		return true
+	}
+	return false
+}
+
+// StateWatchingValues returns the watching group in vocab order.
+func StateWatchingValues() []State {
+	return []State{StateLive, StateEnabled}
 }
