@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/filelock"
+	"github.com/lycaon/lycaon/internal/keylock"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
@@ -34,7 +35,25 @@ func lockFilePathFor(target string) (string, error) {
 	return filepath.Join(dir, hex.EncodeToString(sum[:16])+".lock"), nil
 }
 
-func lockExtensionPathAcrossProcesses(target string) (func(), error) {
+var extensionPathLocks keylock.Group
+
+func lockExtensionPath(ctx context.Context, target string) (func(), error) {
+	unlock, err := extensionPathLocks.Acquire(ctx, filepath.Clean(target))
+	if err != nil {
+		return nil, err
+	}
+	releaseFile, err := lockExtensionPathAcrossProcesses(ctx, target)
+	if err != nil {
+		unlock()
+		return nil, err
+	}
+	return func() {
+		releaseFile()
+		unlock()
+	}, nil
+}
+
+func lockExtensionPathAcrossProcesses(ctx context.Context, target string) (func(), error) {
 	path, err := lockFilePathFor(target)
 	if err != nil {
 		return nil, err
@@ -45,6 +64,10 @@ func lockExtensionPathAcrossProcesses(target string) (func(), error) {
 	}
 	deadline := time.Now().Add(extensionPathLockTimeout)
 	for {
+		if err := ctx.Err(); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
 		ok, err := filelock.TryExclusive(f)
 		if err != nil {
 			_ = f.Close()
@@ -60,7 +83,12 @@ func lockExtensionPathAcrossProcesses(target string) (func(), error) {
 			_ = f.Close()
 			return nil, fmt.Errorf("extension lock: %s is held by another process; retry", filepath.Base(target))
 		}
-		workcount.Polled(context.Background(), "extpacks.lockExtensionPathAcrossProcesses")
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			_ = f.Close()
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+			workcount.Polled(ctx, "extpacks.lockExtensionPathAcrossProcesses")
+		}
 	}
 }

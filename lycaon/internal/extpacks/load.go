@@ -14,7 +14,7 @@ func ResolveCatalog(ctx context.Context, projectDirs []string, scanners ScannerR
 		return nil, err
 	}
 	projectDir := firstProjectDir(projectDirs)
-	release, err := AcquireIntentLocks(projectDirs)
+	release, err := AcquireIntentLocks(ctx, projectDirs)
 	if err != nil {
 		return nil, err
 	}

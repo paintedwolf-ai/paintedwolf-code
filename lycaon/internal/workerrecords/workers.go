@@ -123,9 +123,13 @@ func (s *Store) CreateWorker(ctx context.Context, actor Actor, op Op, spec Worke
 		if spec.WorkflowRunID != "" {
 			runID = nullString(spec.WorkflowRunID)
 		}
+		charter, err := encodeCharter(spec.Charter)
+		if err != nil {
+			return WorkerReceipt{}, err
+		}
 		if err := q.InsertWorker(ctx, db.InsertWorkerParams{
 			ID: id, ProjectID: session.ProjectID, SessionID: actor.SessionID, Name: name,
-			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: encodeCharter(spec.Charter),
+			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: charter,
 			ChildSessionID: nullString(spec.ChildSessionID), DelegationID: nullString(spec.DelegationID),
 			LegID: nullString(spec.LegID), WorkflowRunID: runID, WorkflowPhase: spec.WorkflowPhase,
 			WorkflowWorkID: spec.WorkflowWorkID, BlueprintPath: spec.BlueprintPath,
@@ -377,7 +381,10 @@ func (s *Store) SetCharter(ctx context.Context, actor Actor, op Op, workerID str
 		if err != nil {
 			return Worker{}, err
 		}
-		w.CharterJson = encodeCharter(charter)
+		w.CharterJson, err = encodeCharter(charter)
+		if err != nil {
+			return Worker{}, err
+		}
 		if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: w.AgentType, ScopeMode: w.ScopeMode, CharterJson: w.CharterJson, UpdatedAt: s.stamp(), ID: w.ID}); err != nil {
 			return Worker{}, err
 		}
@@ -457,8 +464,12 @@ func (s *Store) UpdatePlanned(ctx context.Context, actor Actor, op Op, workerID 
 		if spec.WorkflowRunID != "" {
 			runID = nullString(spec.WorkflowRunID)
 		}
+		charter, err := encodeCharter(spec.Charter)
+		if err != nil {
+			return Worker{}, err
+		}
 		n, err := q.UpdatePlannedWorker(ctx, db.UpdatePlannedWorkerParams{
-			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: encodeCharter(spec.Charter),
+			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: charter,
 			WorkflowRunID: runID, WorkflowPhase: spec.WorkflowPhase,
 			BlueprintRevision: spec.BlueprintRevision, BaseSha: spec.BaseSHA,
 			FilesJson: encodeStringSlice(spec.Files), CriteriaJson: encodeStringSlice(spec.Criteria),
@@ -551,10 +562,9 @@ func normalizeCharter(charter api.WorkerTaskCharter) api.WorkerTaskCharter {
 	return charter
 }
 
-func encodeCharter(charter api.WorkerTaskCharter) string {
-	// A charter of strings always encodes.
-	raw, _ := json.Marshal(normalizeCharter(charter))
-	return string(raw)
+func encodeCharter(charter api.WorkerTaskCharter) (string, error) {
+	raw, err := json.Marshal(normalizeCharter(charter))
+	return string(raw), err
 }
 
 func decodeCharter(raw string) api.WorkerTaskCharter {

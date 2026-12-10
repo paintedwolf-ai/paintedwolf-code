@@ -90,6 +90,7 @@ func (tx *credentialOverlayTx) fireCrash(stage string) error {
 }
 
 func (tx *credentialOverlayTx) stage(
+	ctx context.Context,
 	cfg UserMCPConfig,
 	prevOv MCPProviderOverlay,
 	hadPrevOv bool,
@@ -129,7 +130,7 @@ func (tx *credentialOverlayTx) stage(
 		}
 		tx.staged = nextCreds
 		tx.vaultTouched = true
-		if err := tx.store.PutVerified(tx.providerID, nextCreds); err != nil {
+		if err := tx.store.PutVerified(ctx, tx.providerID, nextCreds); err != nil {
 			return err
 		}
 		if err := tx.fireCrash("after_pending_write"); err != nil {
@@ -165,7 +166,7 @@ func (tx *credentialOverlayTx) onValidateReject(err error) error {
 	return err
 }
 
-func (tx *credentialOverlayTx) commit() error {
+func (tx *credentialOverlayTx) commit(ctx context.Context) error {
 	if !tx.isUserScope || !tx.vaultTouched || tx.store == nil {
 		return nil
 	}
@@ -173,7 +174,7 @@ func (tx *credentialOverlayTx) commit() error {
 	cp := *tx.staged.PendingCommit
 	cp.Committed = true
 	committed.PendingCommit = &cp
-	if err := tx.store.PutVerified(tx.providerID, committed); err != nil {
+	if err := tx.store.PutVerified(ctx, tx.providerID, committed); err != nil {
 		return err
 	}
 	tx.committed = true
@@ -182,7 +183,7 @@ func (tx *credentialOverlayTx) commit() error {
 	}
 	finalized := committed
 	finalized.PendingCommit = nil
-	if err := tx.store.PutVerified(tx.providerID, finalized); err != nil {
+	if err := tx.store.PutVerified(ctx, tx.providerID, finalized); err != nil {
 		slog.Warn("mcp credential commit finalization deferred to startup",
 			"op", tx.op, "provider_id", tx.providerID, "error", err)
 	}
@@ -193,14 +194,14 @@ func (tx *credentialOverlayTx) isCommitted() bool {
 	return tx.committed
 }
 
-func (tx *credentialOverlayTx) rollback(context.Context) error {
+func (tx *credentialOverlayTx) rollback(ctx context.Context) error {
 	if err := tx.fireCrash("after_file_rollback_before_cred_rollback"); err != nil {
 		return err
 	}
 	if !tx.vaultTouched || tx.store == nil {
 		return nil
 	}
-	return tx.store.RestoreSnapshot(tx.providerID, tx.prevSnapshot)
+	return tx.store.RestoreSnapshot(ctx, tx.providerID, tx.prevSnapshot)
 }
 
 // ProviderCredentials owns provider credential and OAuth state.

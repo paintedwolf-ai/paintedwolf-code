@@ -1,8 +1,10 @@
 package extpacks
 
+import "context"
+
 // DiscoverAllContent returns stock and locked package content.
-func DiscoverAllContent(projectDirs []string) ([]PackContent, error) {
-	release, err := AcquireIntentLocks(projectDirs)
+func DiscoverAllContent(ctx context.Context, projectDirs []string) ([]PackContent, error) {
+	release, err := AcquireIntentLocks(ctx, projectDirs)
 	if err != nil {
 		return nil, err
 	}

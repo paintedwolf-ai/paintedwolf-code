@@ -38,7 +38,7 @@ func StockCatalog(t *testing.T) *extpacks.EffectiveCatalog {
 }
 
 func Resolve(ctx context.Context, desired extpacks.DesiredState, scanners extpacks.ScannerRequirementChecker) (*extpacks.EffectiveCatalog, error) {
-	content, err := extpacks.DiscoverAllContent(nil)
+	content, err := extpacks.DiscoverAllContent(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
