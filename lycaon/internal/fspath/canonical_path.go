@@ -75,11 +75,90 @@ func CanonicalExistingPath(path string) (string, bool) {
 // failed resolution: only a missing name is preserved. Anything else that stops
 // resolution, such as a denied or non-directory component, refuses.
 func CanonicalPathOrMissing(path string) (string, bool) {
-	if _, err := filepath.EvalSymlinks(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if path == "" || strings.ContainsRune(path, 0) {
 		return "", false
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		out := CanonicalPath(resolved)
+		return out, out != ""
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", false
+	}
+	if filepath.IsAbs(path) && hasDotDotSegment(path) {
+		return canonicalAbsOrMissingWithDotDot(path)
 	}
 	resolved := CanonicalPath(path)
 	return resolved, resolved != ""
+}
+
+func hasDotDotSegment(path string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(path), "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// canonicalAbsOrMissingWithDotDot resolves an absolute path containing ".."
+// segments left-to-right so symlinks are expanded before ".." is applied.
+func canonicalAbsOrMissingWithDotDot(path string) (string, bool) {
+	vol := filepath.VolumeName(path)
+	rest := filepath.ToSlash(path[len(vol):])
+	cur := vol + "/"
+	var missing []string
+	queue := strings.Split(rest, "/")
+	links := 0
+	for len(queue) > 0 {
+		seg := queue[0]
+		queue = queue[1:]
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			if len(missing) > 0 {
+				missing = missing[:len(missing)-1]
+				continue
+			}
+			info, err := os.Stat(cur)
+			if err != nil || !info.IsDir() {
+				return "", false
+			}
+			cur = filepath.Dir(cur)
+			continue
+		}
+		if len(missing) > 0 {
+			missing = append(missing, seg)
+			continue
+		}
+		next := filepath.Join(cur, seg)
+		if resolved, ok := canonicalizeExisting(next); ok {
+			cur = resolved
+			continue
+		}
+		if target, err := os.Readlink(next); err == nil {
+			links++
+			if links > 40 {
+				return "", false
+			}
+			targetVol := filepath.VolumeName(target)
+			targetSegs := strings.Split(filepath.ToSlash(target[len(targetVol):]), "/")
+			if filepath.IsAbs(target) {
+				cur = targetVol + "/"
+			}
+			queue = append(targetSegs, queue...)
+			continue
+		}
+		if _, err := os.Lstat(next); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			return "", false
+		}
+		missing = append(missing, seg)
+	}
+	out := cur
+	for _, seg := range missing {
+		out = filepath.Join(out, seg)
+	}
+	return compareForm(out), true
 }
 
 // compareForm normalizes separators without trimming the root.

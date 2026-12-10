@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -56,6 +57,7 @@ type PromotedProgram struct {
 type ProgramEffects struct {
 	FileEdits     []api.FileEditSnapshot
 	Omitted       int
+	OmittedEdits  fileedit.Omitted
 	Observation   *api.ActionFact
 	SourceContext *api.SourceContext
 }

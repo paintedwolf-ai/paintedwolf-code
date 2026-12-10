@@ -102,6 +102,15 @@ func (m *Host) SetWorkerResultNotices(notices workeroutcomes.ResultNotices) {
 	m.Workers.Results.SetResultNotices(notices)
 }
 
+// SetWorkerResultFacts sets the lightweight live lookup of a round's
+// disposition and acknowledgement state for wake/kick obligation checks.
+func (m *Host) SetWorkerResultFacts(facts workeroutcomes.ResultFactsLookup) {
+	if m == nil || m.Workers.Results == nil {
+		return
+	}
+	m.Workers.Results.SetResultFacts(facts)
+}
+
 // SetJobNames sets how closeout refusals name a pending job's worker and result.
 func (m *Host) SetJobNames(names turnguards.JobNames) {
 	if m != nil && m.Coordinator.Guards != nil {
@@ -128,6 +137,13 @@ func (m *Host) SetResultJobs(results turnguards.ResultJobs) {
 func (m *Host) SetDeliveredWorkers(count workeroutcomes.DeliveredWorkers) {
 	if m != nil && m.Workers.State != nil {
 		m.Workers.State.SetDeliveredWorkers(count)
+	}
+}
+
+// SetDeliveredWorkerIDs sets how surface selection lists delivered worker result job IDs.
+func (m *Host) SetDeliveredWorkerIDs(list workeroutcomes.DeliveredWorkerIDs) {
+	if m != nil && m.Workers.State != nil {
+		m.Workers.State.SetDeliveredWorkerIDs(list)
 	}
 }
 

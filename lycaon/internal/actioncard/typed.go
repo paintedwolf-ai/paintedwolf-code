@@ -17,7 +17,11 @@ func typedFacts(result api.ToolResult) []api.ActionFact {
 	if verdict := result.Verdict; verdict != nil {
 		facts = append(facts, resultFact(map[bool]string{true: "pass", false: "fail"}[verdict.Terminal]))
 	}
-	if fact, ok := changedFromPreviews(append(slices.Clone(result.FileEditPreviews), result.PromotionPreviews...), result.FileEditsOmitted); ok {
+	omitted := result.FileEditsOmitted
+	if result.OverlayPromotion != nil {
+		omitted += result.OverlayPromotion.FilesOmitted
+	}
+	if fact, ok := changedFromPreviews(append(slices.Clone(result.FileEditPreviews), result.PromotionPreviews...), omitted); ok {
 		facts = append(facts, fact)
 	}
 	if visual := result.Visual; visual != nil {
