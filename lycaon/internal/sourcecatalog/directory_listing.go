@@ -98,6 +98,7 @@ func matchDirectoryMembership(ctx context.Context, store *indexStore, cached Dir
 	missing := errors.New("directory membership differs")
 	seen := make(map[int64]uint64)
 	matched := 0
+	store.work.membershipValidationReads.Add(1)
 	observed, err := scan(func(batch directoryDiscovery) error {
 		for _, node := range batch.nodes {
 			item, rank, err := children.LocateItem(ctx, DirectoryOrder(node.name, node.isDir))
