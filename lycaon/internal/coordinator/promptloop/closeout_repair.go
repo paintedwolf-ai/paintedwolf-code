@@ -139,7 +139,7 @@ func closeoutBlockedNoticeCopy(refusal *guidance.Refusal) string {
 	if message := strings.TrimSpace(refusal.Copy["message"]); message != "" {
 		return message
 	}
-	return refusal.Code().String()
+	return refusal.Code()
 }
 
 func refusalDetails(refusal *guidance.Refusal) map[string]any {
