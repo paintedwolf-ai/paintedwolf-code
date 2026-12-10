@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -353,7 +354,7 @@ func TestStreamedRowCarriesLiveDraftStatusOutsideWorkers(t *testing.T) {
 				if !sess.IsWorkerChild() {
 					want = api.DraftStatusLive
 				}
-				rows := append(appended, projected...)
+				rows := slices.Concat(appended, projected)
 				if len(rows) == 0 {
 					t.Fatalf("%s/%s: no streamed row", profile.ID, sess.ID)
 				}
