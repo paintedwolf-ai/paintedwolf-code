@@ -7104,6 +7104,8 @@ export interface components {
         BlueprintSummary: {
             /** Format: uuid */
             id: string;
+            /** @description Display label resolved from compatible workflows. */
+            label: string;
             title: string;
             /** @description Project-relative path under the overlay blueprints/ directory */
             path: string;
@@ -12520,9 +12522,14 @@ export interface components {
             /** @description Run scope only. The document requirements this report still failed when its repairs ran out and the host stored it as drafted, one per failing requirement. Absent on a report the host accepted; a report that carries defects ends its run as not accepted. */
             defects?: components["schemas"]["CompletionReportDefect"][];
         };
+        /**
+         * @description Work attempted while warming the web index.
+         * @enum {string}
+         */
+        IndexWarmingTier: "crawl" | "seed" | "crawl+seed";
         IndexWarmingMeta: {
             trigger: string;
-            tier?: string;
+            tier?: components["schemas"]["IndexWarmingTier"];
             topic?: string;
             hosts?: string[];
             pages?: number;
@@ -34208,6 +34215,7 @@ export type CompletionReportSetAside = components["schemas"]["CompletionReportSe
 export type CompletionReportDefectCode = components["schemas"]["CompletionReportDefectCode"];
 export type CompletionReportDefect = components["schemas"]["CompletionReportDefect"];
 export type CompletionReportMeta = components["schemas"]["CompletionReportMeta"];
+export type IndexWarmingTier = components["schemas"]["IndexWarmingTier"];
 export type IndexWarmingMeta = components["schemas"]["IndexWarmingMeta"];
 export type InvocationStatus = components["schemas"]["InvocationStatus"];
 export type InvocationEvidence = components["schemas"]["InvocationEvidence"];
