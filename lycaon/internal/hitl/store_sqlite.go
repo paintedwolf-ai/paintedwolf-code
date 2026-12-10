@@ -3,7 +3,6 @@ package hitl
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
@@ -78,9 +77,9 @@ func checkpointInsertParams(row StoredCheckpoint) (db.InsertCheckpointParams, er
 	if err != nil {
 		return db.InsertCheckpointParams{}, fmt.Errorf("marshal payload: %w", err)
 	}
-	resultJSON, err := db.MarshalJSON(row.Result)
+	resultJSON, err := checkpointResultJSON(row.Result, row.ContentResult)
 	if err != nil {
-		return db.InsertCheckpointParams{}, fmt.Errorf("marshal result: %w", err)
+		return db.InsertCheckpointParams{}, err
 	}
 	authority, err := storedAuthority(row.AuthorityFormat, row.nativeAuthority)
 	if err != nil {
@@ -133,16 +132,9 @@ func (s *SQLStore) resolveCheckpoint(ctx context.Context, row StoredCheckpoint, 
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	resultPayload := map[string]any{}
-	if result != nil {
-		resultPayload["tool"] = result
-	}
-	if contentResult != nil {
-		resultPayload["content_apply"] = contentResult
-	}
-	resultJSON, err := db.MarshalJSON(resultPayload)
+	resultJSON, err := checkpointResultJSON(result, contentResult)
 	if err != nil {
-		return false, fmt.Errorf("marshal result: %w", err)
+		return false, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -412,34 +404,11 @@ func checkpointFromRow(r db.GetCheckpointRow) (*StoredCheckpoint, error) {
 	if err := db.UnmarshalJSON(r.PayloadJson, &row.Payload); err != nil {
 		return nil, err
 	}
-	if r.ResultJson.Valid && r.ResultJson.String != "" {
-		var wrapper map[string]any
-		if err := db.UnmarshalJSON(r.ResultJson, &wrapper); err != nil {
-			return nil, err
-		}
-		if raw, ok := wrapper["tool"]; ok {
-			if b, err := json.Marshal(raw); err == nil {
-				var dr DecisionResult
-				if json.Unmarshal(b, &dr) == nil {
-					row.Result = &dr
-				}
-			}
-		}
-		if raw, ok := wrapper["content_apply"]; ok {
-			if b, err := json.Marshal(raw); err == nil {
-				var cr ContentApplyResolve
-				if json.Unmarshal(b, &cr) == nil {
-					row.ContentResult = &cr
-				}
-			}
-		}
-		if row.Result == nil && row.ContentResult == nil {
-			var dr DecisionResult
-			if err := db.UnmarshalJSON(r.ResultJson, &dr); err == nil && (dr.Approved || dr.Comments != "") {
-				row.Result = &dr
-			}
-		}
+	result, contentResult, err := decodeCheckpointResult(r.ResultJson)
+	if err != nil {
+		return nil, fmt.Errorf("checkpoint %s result: %w", r.ID, err)
 	}
+	row.Result, row.ContentResult = result, contentResult
 	t, err := db.ParseTime(r.CreatedAt)
 	if err != nil {
 		return nil, err

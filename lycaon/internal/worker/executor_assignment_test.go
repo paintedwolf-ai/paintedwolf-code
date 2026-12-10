@@ -26,24 +26,30 @@ func (r *assignmentHistoryRunner) GetWorkerJobMessages(ctx context.Context, chil
 	return append(append([]api.Message(nil), r.messages...), reports...), err
 }
 
-func TestExecuteRetryKeepsExistingAssignment(t *testing.T) {
-	for _, attempt := range []int{1, 2} {
-		runner := &assignmentHistoryRunner{messages: []api.Message{
-			{ID: "assignment", Role: api.MessageRoleUser, WorkerID: "job-1", Content: "original rendered assignment"},
-			{ID: "tool-result", Role: api.MessageRoleTool, WorkerID: "job-1", Content: "done"},
-		}}
-		exec := newTestWorkerExecutor(t, runner)
-		_, err := exec.Execute(t.Context(), api.WorkerTask{
-			ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1",
-			Prompt: "assignment rendered differently on retry", Brief: "fixture",
-			AgentType: "implementer", Attempt: attempt,
-		}, WorkerRunContext{ProjectDir: "/p"})
-		testutil.FailErr(t, "execute worker retry", err)
-		if runner.childID != "child-1" || runner.jobID != "job-1" {
-			t.Fatalf("assignment history scope = %q/%q", runner.childID, runner.jobID)
-		}
-		if len(runner.spawnCalls) != 0 || len(runner.promptCalls) != 1 || runner.promptCalls[0].text != "" {
-			t.Fatalf("attempt %d replayed assignment: spawns=%v prompts=%+v", attempt, runner.spawnCalls, runner.promptCalls)
+func TestExecuteRetrySendsTheAssignmentUnlessItsRowIsDeclared(t *testing.T) {
+	const prompt = "assignment rendered on retry"
+	for _, kind := range append([]api.MessageKind{""}, api.AllMessageKindValues()...) {
+		for _, attempt := range []int{1, 2} {
+			runner := &assignmentHistoryRunner{messages: []api.Message{
+				{ID: "row", Role: api.MessageRoleUser, Kind: kind, WorkerID: "job-1", Content: "earlier row"},
+				{ID: "tool-result", Role: api.MessageRoleTool, WorkerID: "job-1", Content: "done"},
+			}}
+			exec := newTestWorkerExecutor(t, runner)
+			_, err := exec.Execute(t.Context(), api.WorkerTask{
+				ID: "job-1", ParentSessionID: "parent-1", ChildSessionID: "child-1",
+				Prompt: prompt, Brief: "fixture", AgentType: "implementer", Attempt: attempt,
+			}, WorkerRunContext{ProjectDir: "/p"})
+			testutil.FailErr(t, "execute worker retry", err)
+			if runner.childID != "child-1" || runner.jobID != "job-1" {
+				t.Fatalf("assignment history scope = %q/%q", runner.childID, runner.jobID)
+			}
+			if len(runner.spawnCalls) != 0 || len(runner.promptCalls) != 1 {
+				t.Fatalf("kind %q attempt %d: spawns=%v prompts=%+v", kind, attempt, runner.spawnCalls, runner.promptCalls)
+			}
+			sent := runner.promptCalls[0].text != ""
+			if want := kind != api.MessageKindWorkerAssignment; sent != want {
+				t.Errorf("kind %q attempt %d: assignment sent %v, want %v", kind, attempt, sent, want)
+			}
 		}
 	}
 }

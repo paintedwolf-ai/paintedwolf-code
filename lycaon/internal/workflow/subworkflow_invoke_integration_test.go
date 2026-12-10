@@ -101,7 +101,7 @@ func TestPlanImplementPhaseInvokesImplementChild(t *testing.T) {
 	}
 	_, err = mgr.Asks.RequestUserInput(ctx, sess.ID, workflowinputs.UserInputRequest{
 		Prompt:       "Approve the inherited Blueprint again?",
-		ResponseType: workflowdef.FeedbackResponseSingleChoice,
+		ResponseType: api.FeedbackResponseSingleChoice,
 		Options:      []string{"Approve", "Reject"},
 	})
 	reject := &workflowinputs.AskUserReject{}

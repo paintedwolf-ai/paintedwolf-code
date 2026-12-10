@@ -80,7 +80,7 @@ func (m *Service) FillSessionFacts(ctx context.Context, gc *oar.GuardContext, se
 		gc.Session.Principal = sess.OwnerPersonID
 		gc.Session.WorkerLeg = sess.IsWorkerChild()
 		if !gc.Session.WorkerLeg {
-			gc.Session.Role = "coordinator"
+			gc.Session.Role = oar.SessionRoleCoordinator
 			if gc.Session.Surface == "" && m.surface != nil && sess.ID != "" {
 				gc.Session.Surface = m.surface.PromptTurnSurfaceID(sess.ID)
 			}

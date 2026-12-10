@@ -109,7 +109,7 @@ func TestProgressMissingRetainsBoundedRejectedCallOnProjection(t *testing.T) {
 			gc := oar.NewGuardContext()
 			gc.Session.SessionID = t.Name()
 			gc.Session.SessionPosture = "build"
-			gc.Session.Role = "coordinator"
+			gc.Session.Role = oar.SessionRoleCoordinator
 			gc.ObserveToolCall(tc.tool, args)
 			ObserveProgressMissingBeforeDispatch(&api.Session{ID: t.Name()}, true, tc.tool, false, gc)
 			res, err := oartest.NewCoordinatorGuardPipeline(t).EvaluateBlock(t.Context(), oar.AnchorCoordinatorPreInvoke, gc)

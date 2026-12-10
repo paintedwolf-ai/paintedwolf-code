@@ -85,6 +85,11 @@ func besideChatSlot(offers []hitl.ApprovalGrantOffer, wider hitl.ApprovalGrantOf
 // raiseEgressCard raises the single-endpoint card.
 func (e *Network) raiseEgressCard(ctx context.Context, raise egressRaise) *hitl.CheckpointResponse {
 	offers := e.egressOffers(raise)
+	// A single-endpoint card carries no payload; a set ask carries its declared set.
+	var payload hitl.ApprovalPayload
+	if raise.subject.Declared != nil {
+		payload = raise.subject.Declared
+	}
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
 		Action:                 raise.action,
 		Title:                  raise.subject.Title,
@@ -94,7 +99,7 @@ func (e *Network) raiseEgressCard(ctx context.Context, raise egressRaise) *hitl.
 		Decision:               raise.decision,
 		Explanation:            raise.subject.Explanation,
 		Detection:              raise.detection,
-		DeclaredEndpoints:      raise.subject.Declared,
+		Payload:                payload,
 		GrantOffers:            offers,
 		SkipGrantOfferAutofill: true,
 		// The ledger records the attempted endpoint, even when the card covers a declared set.

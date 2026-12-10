@@ -6,28 +6,20 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 )
 
-// GateVerdicts that satisfy a gate when anchors are present.
-var passVerdicts = map[evidence.GateVerdict]bool{
-	evidence.GateVerdictPassed:   true,
-	evidence.GateVerdictApproved: true,
-}
-
-// AdvisoryTypes never satisfy dispatch or closeout gates alone.
-var advisoryTypes = map[evidence.GateType]bool{
-	evidence.GateTypePlanReview:    true,
-	evidence.GateTypePlanReviewAlt: true,
-}
-
 // EvidenceAnchored reports whether record verdict and artifacts satisfy gate policy.
 func EvidenceAnchored(rec evidence.Record) (bool, string) {
-	if advisoryTypes[rec.TypedGateType()] {
+	anchor, known := rec.TypedGateType().Anchor()
+	if !known {
+		return false, "unknown gate type"
+	}
+	if anchor == evidence.GateAnchorAdvisory {
 		return false, "advisory evidence type"
 	}
-	if !passVerdicts[rec.TypedGateVerdict()] {
+	if !rec.TypedGateVerdict().Passes() {
 		return false, "verdict not passing"
 	}
-	switch rec.TypedGateType() {
-	case evidence.GateTypeVerify, evidence.GateTypeTest:
+	switch anchor {
+	case evidence.GateAnchorCommandRun:
 		if rec.Artifacts == nil {
 			return false, "missing artifacts"
 		}
@@ -37,34 +29,39 @@ func EvidenceAnchored(rec evidence.Record) (bool, string) {
 		if cmd, _ := rec.Artifacts["command"].(string); strings.TrimSpace(cmd) == "" {
 			return false, "missing command anchor"
 		}
-	case evidence.GateTypeSecurity:
-		if rec.Artifacts == nil {
-			return false, "missing artifacts"
-		}
-		if snapshotID, _ := rec.Artifacts["source_snapshot_id"].(string); strings.TrimSpace(snapshotID) == "" {
-			return false, "missing source_snapshot_id anchor"
-		}
-		if _, ok := rec.Artifacts["sarif_statistics"]; !ok {
-			return false, "missing sarif_statistics anchor"
-		}
-		coverage, _ := rec.Artifacts["coverage_status"].(string)
-		if strings.TrimSpace(coverage) == "" {
-			return false, "missing coverage_status anchor"
-		}
-		if coverage != "complete" {
-			return false, "security scan coverage is " + coverage
-		}
-		if fingerprint, _ := rec.Artifacts["execution_fingerprint"].(string); strings.TrimSpace(fingerprint) == "" {
-			return false, "missing execution_fingerprint anchor"
-		}
-		if scheme, _ := rec.Artifacts["fingerprint_scheme"].(string); strings.TrimSpace(scheme) == "" {
-			return false, "missing fingerprint_scheme anchor"
-		}
-	case evidence.GateTypeSurveyClaims, evidence.GateTypeSurveyChallenged, evidence.GateTypeOptionsJudge:
+	case evidence.GateAnchorSecurityScan:
+		return securityScanAnchored(rec.Artifacts)
+	case evidence.GateAnchorCitedEvidence:
 		if !hasNonEmptyCitedEvidence(rec.Artifacts) {
 			return false, "missing cited_evidence anchor"
 		}
-	case evidence.GateTypeReview, evidence.GateTypePlanReview, evidence.GateTypePlanReviewAlt:
+	case evidence.GateAnchorVerdict, evidence.GateAnchorAdvisory:
+	}
+	return true, ""
+}
+
+func securityScanAnchored(artifacts map[string]any) (bool, string) {
+	if artifacts == nil {
+		return false, "missing artifacts"
+	}
+	if snapshotID, _ := artifacts["source_snapshot_id"].(string); strings.TrimSpace(snapshotID) == "" {
+		return false, "missing source_snapshot_id anchor"
+	}
+	if _, ok := artifacts["sarif_statistics"]; !ok {
+		return false, "missing sarif_statistics anchor"
+	}
+	coverage, _ := artifacts["coverage_status"].(string)
+	if strings.TrimSpace(coverage) == "" {
+		return false, "missing coverage_status anchor"
+	}
+	if coverage != "complete" {
+		return false, "security scan coverage is " + coverage
+	}
+	if fingerprint, _ := artifacts["execution_fingerprint"].(string); strings.TrimSpace(fingerprint) == "" {
+		return false, "missing execution_fingerprint anchor"
+	}
+	if scheme, _ := artifacts["fingerprint_scheme"].(string); strings.TrimSpace(scheme) == "" {
+		return false, "missing fingerprint_scheme anchor"
 	}
 	return true, ""
 }

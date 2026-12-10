@@ -13,10 +13,7 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 )
 
-const (
-	timerAnchorCursorKey = "timer:anchor"
-	watchTimerPrefix     = "watch-timer:"
-)
+const timerAnchorCursorKey = "timer:anchor"
 
 // NextTimerOccurrences returns up to count strictly-after UTC firing instants for a timer condition.
 func NextTimerOccurrences(cond awaitstore.Condition, anchor, after time.Time, count int) ([]time.Time, error) {
@@ -245,10 +242,10 @@ func scheduleWatchTimer(s *Store, reg Registration) {
 		}
 	}
 	if earliest.IsZero() {
-		s.heap.Remove(KindTimerTick, watchTimerPrefix+reg.WatchID)
+		s.heap.Remove(KindWatchTimer, reg.WatchID)
 		return
 	}
-	s.heap.Upsert(KindTimerTick, watchTimerPrefix+reg.WatchID, earliest)
+	s.heap.Upsert(KindWatchTimer, reg.WatchID, earliest)
 }
 
 func fireWatchTimer(ctx context.Context, s *Store, watchID string, now time.Time) error {

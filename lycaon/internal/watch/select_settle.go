@@ -53,6 +53,9 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 	}
 	now := s.clock.Now()
 	req.Owner = req.Owner.Normalized()
+	if err := req.Owner.Validate(); err != nil {
+		return SelectResult{}, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return SelectResult{}, err
@@ -373,7 +376,7 @@ func settleSelectedLeasesForWatchTx(ctx context.Context, s *Store, tx *sql.Tx, w
 		if err != nil {
 			return nil, err
 		}
-		owner := Owner{ProjectID: c.projectID, SessionID: c.sessionID, WorkerJobID: c.workerJobID}.Normalized()
+		owner := ScopeOwner(c.projectID, c.sessionID, c.workerJobID)
 		res, ready, err := claimSelectedImmediateTx(ctx, s, tx, owner, regs, DestinationLease, c.leaseID, now)
 		if err != nil || !ready {
 			if err != nil {

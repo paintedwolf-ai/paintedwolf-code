@@ -162,7 +162,7 @@ func TestContinuationSurvivesBackgroundPassesAndEnrichesOnce(t *testing.T) {
 			}
 		}
 		if msg.ID == "ordinary-oversized" {
-			if msg.CompactedChunk == nil || len(msg.ContentParts) != 1 || msg.ContentParts[0].Source != "compacted_chunk" {
+			if msg.CompactedChunk == nil || len(msg.ContentParts) != 1 || msg.ContentParts[0].Source != messageview.CompactedChunkSource {
 				t.Fatalf("ordinary oversized row was not chunk-compacted: %+v", msg)
 			}
 			foundOrdinaryCompacted = true
@@ -259,7 +259,7 @@ func TestReopenDamagedRewrittenViewRepairsOnce(t *testing.T) {
 						ID:             "sum-damaged",
 						Role:           api.MessageRoleAssistant,
 						Content:        "damaged chunked continuation",
-						ContentParts:   []api.MessageContentPart{{Content: "damaged chunked continuation", Source: "compacted_chunk"}},
+						ContentParts:   []api.MessageContentPart{{Content: "damaged chunked continuation", Source: messageview.CompactedChunkSource}},
 						CompactedChunk: &api.CompactedChunkMeta{OriginalTokens: 2500, CompactedTokens: 200, Strategy: "truncate"},
 					},
 				},

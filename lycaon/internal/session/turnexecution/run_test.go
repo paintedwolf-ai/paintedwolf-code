@@ -28,7 +28,7 @@ func newFinishingTurn(t *testing.T, st *store.Repositories) (*Service, store.Tur
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create chat", err)
 	journal := execution.NewJournal(st.Turns)
-	turn, err := journal.Begin(t.Context(), sess, promptinput.Input{Text: "Review the project."})
+	turn, err := journal.Begin(t.Context(), sess, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "Review the project."})
 	testutil.FailErr(t, "begin turn", err)
 	return &Service{Turns: journal, Settlement: turnsettlement.New(nil, nil, nil, nil, nil, nil)}, turn
 }

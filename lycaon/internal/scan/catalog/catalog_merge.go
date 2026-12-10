@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -223,57 +224,37 @@ func (m *catalogMerger) applyProjectEnableOverlay(rows []ScannerEntry) {
 	}
 }
 
+// projectRowFields are the only entry fields a project row may set: the row's
+// ID and whether the scanner is enabled. Fields YAML never decodes are not
+// project input either. Every other field, including one added later, makes a
+// project row more than enable-only.
+var projectRowFields = map[string]bool{"ID": true, "Enabled": true}
+
 // isEnableOnlyRow accepts only project-controlled fields.
 func isEnableOnlyRow(e ScannerEntry) bool {
-	if strings.TrimSpace(e.Driver) != "" {
-		return false
-	}
-	if strings.TrimSpace(e.Impl) != "" {
-		return false
-	}
-	if strings.TrimSpace(e.Engine) != "" {
-		return false
-	}
-	if strings.TrimSpace(e.ScopeKind) != "" {
-		return false
-	}
-	if len(e.Categories) > 0 {
-		return false
-	}
-	if strings.TrimSpace(e.Config) != "" {
-		return false
-	}
-	if len(e.Command) > 0 {
-		return false
-	}
-	if strings.TrimSpace(e.OutputParser) != "" {
-		return false
-	}
-	if strings.TrimSpace(e.MapperID) != "" {
-		return false
-	}
-	if strings.TrimSpace(e.Workdir) != "" {
-		return false
-	}
-	if e.Runtime != (RuntimePolicy{}) {
-		return false
-	}
-	if e.SkipIfBinaryMissing != nil {
-		return false
-	}
-	if len(e.Env) > 0 {
-		return false
-	}
-	if len(e.OkExitCodes) > 0 {
-		return false
-	}
-	if strings.TrimSpace(e.Label) != "" {
-		return false
-	}
-	if strings.TrimSpace(e.Description) != "" {
-		return false
+	v := reflect.ValueOf(e)
+	for _, field := range reflect.VisibleFields(v.Type()) {
+		if projectRowFields[field.Name] || field.Tag.Get("yaml") == "-" {
+			continue
+		}
+		if !blankEntryField(v.FieldByIndex(field.Index)) {
+			return false
+		}
 	}
 	return true
+}
+
+// blankEntryField treats whitespace strings and empty lists as unset, as the
+// catalog loader does.
+func blankEntryField(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.String:
+		return strings.TrimSpace(v.String()) == ""
+	case reflect.Slice, reflect.Map:
+		return v.Len() == 0
+	default:
+		return v.IsZero()
+	}
 }
 
 func catalogErrorCode(err error) string {

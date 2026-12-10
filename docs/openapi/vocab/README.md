@@ -9,7 +9,7 @@ keys are an **error**.
 1. Edit `docs/openapi/vocab/<EnumName>.yaml`: exact wire strings under
    `values` (per value: `id`, optional `go` const name, `comment` for the Go
    const doc, `deprecated` / `successor`), plus optional `description`,
-   `go_const_prefix`, `go_file`, `json_schema`, and `http_status`.
+   `go_const_prefix`, `go_file`, `json_schema`, `http_status`, and `tool_schemas`.
 2. Run `./task codegen:wire-enums`, then `./task openapi:bundle`, then
    `./task codegen:den-types`.
 3. Every `EventTopic` value must declare its `payload` component `$ref`. The
@@ -34,6 +34,15 @@ the code, so a code means one status everywhere. A `status:` on any other enum
 is an error. `ApiErrorCode` values are lowercase snake_case, a 404 code is
 `<resource>_not_found`, and a retired code is deleted rather than marked
 `deprecated` (the contract tests enforce all three).
+
+## Tool schema value lists (`tool_schemas`)
+
+A pack tool schema that lists every value of an enum declares that list once,
+here. `tool_schemas` names the schema files by repository path. In each file,
+the generator rewrites the flow sequence on every line that ends in
+`# codegen:<EnumName>` to the vocabulary's values in vocab order. A listed file
+with no marked line is an error. The comment does not reach the model: the
+parsed schema is the same as a hand-written list with the same values.
 
 ## State machines (`state_machine`)
 

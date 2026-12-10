@@ -191,6 +191,13 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 	},
 }
 
+var compiledRootlessCallArgs = map[string][]string{
+	"summarize": {
+		"content",
+		"task",
+	},
+}
+
 var compiledResourceImplied = map[string][]string{
 	"command_jobs": {
 		"command_output",

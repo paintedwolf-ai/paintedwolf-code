@@ -153,9 +153,9 @@ func retireWatchRuntime(s *Store, watchID string) {
 		return
 	}
 	s.heap.Remove(KindWatchExpiry, watchID)
-	s.heap.Remove(KindTimerTick, watchTimerPrefix+watchID)
-	s.heap.Remove(KindScheduleRun, standingTimerPrefix+watchID)
-	s.heap.Remove(KindScheduleRun, standingGapPrefix+watchID)
+	s.heap.Remove(KindWatchTimer, watchID)
+	s.heap.Remove(KindStandingTimer, watchID)
+	s.heap.Remove(KindStandingGap, watchID)
 	if s.sampler != nil {
 		s.sampler.unsubscribeWatch(watchID, s.heap)
 	}

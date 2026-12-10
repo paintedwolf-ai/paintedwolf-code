@@ -83,7 +83,7 @@ func TestAbortParkedPromotedCommandReapsTreeAndSettlesWait(t *testing.T) {
 	if running.WaitCondition == nil {
 		t.Fatalf("missing watch handoff: %s", resultMsg.body)
 	}
-	owner := watch.Owner{SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID}
+	owner := watch.Owner{Kind: watch.OwnerSession, SessionID: f.Session, ProjectID: testdbseed.DefaultProjectID}
 	park, err := watches.SelectOrPark(ctx, watch.SelectRequest{Owner: owner, Handles: []string{running.WatchHandle}, AllowPark: true, ParkLease: awaitstore.Lease{SessionID: f.Session, ProjectID: owner.ProjectID, RootSessionID: f.Session, ToolCallID: "wait-1", Deadline: time.Now().Add(time.Hour), UntilComplete: true, Conditions: []awaitstore.Condition{*running.WaitCondition}}})
 	testutil.FailErr(t, "park wait", err)
 	if !park.Parked {

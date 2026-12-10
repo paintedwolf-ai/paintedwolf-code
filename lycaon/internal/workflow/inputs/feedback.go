@@ -107,12 +107,12 @@ func (m *Feedback) resolveUserFeedback(ctx context.Context, answererID, sessionI
 			if err := runstate.ValidateCoordinatorAskForResolution(run, pending, phaseID); err != nil {
 				return nil, false, err
 			}
-			if pending.ResponseType != workflowdef.FeedbackResponseText && pending.ResponseType != workflowdef.FeedbackResponseSecret {
+			if pending.ResponseType != api.FeedbackResponseText && pending.ResponseType != api.FeedbackResponseSecret {
 				return nil, false, fmt.Errorf("%w: %q", runstate.ErrNotChoicePhase, phaseID)
 			}
 			isToolAsk = true
 			pending.State = runstate.CoordinatorAskAnswered
-			pending.ResponseType = workflowdef.FeedbackResponseText
+			pending.AnswerType = api.FeedbackResponseText
 			pending.Response = response
 			pending.ResolvedBy, pending.ResolvedByPersonID = "user", answererID
 			now := time.Now().UTC()
@@ -221,7 +221,7 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 	if len(cleaned) == 0 {
 		return nil, fmt.Errorf("%w: no choice provided for %q", runstate.ErrDecisionChoiceInvalid, phaseID)
 	}
-	if fb.ResolvedResponseType() == workflowdef.FeedbackResponseSingleChoice && len(cleaned) != 1 {
+	if fb.ResolvedResponseType() == api.FeedbackResponseSingleChoice && len(cleaned) != 1 {
 		return nil, fmt.Errorf("%w: single_choice phase %q expects exactly one choice", runstate.ErrDecisionChoiceInvalid, phaseID)
 	}
 	for _, c := range cleaned {
@@ -233,7 +233,7 @@ func (m *Feedback) ResolveUserDecision(ctx context.Context, sessionID, runID, ph
 		if !runstate.DecisionPending(vars, phaseID) {
 			return nil, false, fmt.Errorf("%w: %q", runstate.ErrDecisionNotPending, phaseID)
 		}
-		if fb.ResolvedResponseType() == workflowdef.FeedbackResponseMultiChoice {
+		if fb.ResolvedResponseType() == api.FeedbackResponseMultiChoice {
 			return runstate.SetDecisionChoices(vars, phaseID, cleaned, comment), true, nil
 		}
 		return runstate.SetDecisionChoice(vars, phaseID, cleaned[0], comment), true, nil
@@ -301,7 +301,7 @@ func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID,
 		if len(cleaned) == 0 {
 			return nil, false, fmt.Errorf("%w: no choice provided for %q", runstate.ErrDecisionChoiceInvalid, phaseID)
 		}
-		if rt == workflowdef.FeedbackResponseSingleChoice && len(cleaned) != 1 {
+		if rt == api.FeedbackResponseSingleChoice && len(cleaned) != 1 {
 			return nil, false, fmt.Errorf("%w: single_choice phase %q expects exactly one choice", runstate.ErrDecisionChoiceInvalid, phaseID)
 		}
 		for _, c := range cleaned {
@@ -309,12 +309,13 @@ func (m *Feedback) resolveSyntheticToolDecision(ctx context.Context, answererID,
 				return nil, false, fmt.Errorf("%w: %q not in phase options", runstate.ErrDecisionChoiceInvalid, c)
 			}
 		}
-		if rt == workflowdef.FeedbackResponseMultiChoice {
+		if rt == api.FeedbackResponseMultiChoice {
 			vars = runstate.SetDecisionChoices(vars, phaseID, cleaned, comment)
 		} else {
 			vars = runstate.SetDecisionChoice(vars, phaseID, cleaned[0], comment)
 		}
 		pending.State = runstate.CoordinatorAskAnswered
+		pending.AnswerType = rt
 		pending.Choices = append([]string(nil), cleaned...)
 		pending.Response = strings.Join(cleaned, ", ")
 		pending.ResolvedBy, pending.ResolvedByPersonID = "user", answererID

@@ -42,6 +42,9 @@ func (m *Service) admitPrompt(
 	if m == nil || (m.sessionStore == nil || m.submissionStore == nil || m.people == nil) {
 		return nil, false, fmt.Errorf("prompt manager unavailable")
 	}
+	if err := in.Validate(); err != nil {
+		return nil, false, err
+	}
 	parsed, err := uuid.Parse(strings.TrimSpace(operationID))
 	if err != nil {
 		return nil, false, fmt.Errorf("operation_id must be a UUID")
@@ -65,7 +68,7 @@ func (m *Service) admitPrompt(
 		return nil, false, readErr
 	}
 	modeIntent := in.ModeIntent
-	if in.Recovery != nil {
+	if in.IsRecoveryTurn() {
 		in, err = m.Recovery.Prepare(ctx, sessionID, in)
 		if err != nil {
 			return nil, false, err
@@ -384,7 +387,7 @@ func (m *Service) RunClaimedLocked(ctx context.Context, submissionID string, loc
 	}
 	if row.SubmittedBy != "" {
 		in.AuthorPersonID = row.SubmittedBy
-	} else if in.HostSignal != nil && in.HostSignal.TranscriptVisible {
+	} else if in.IsHostTurn() && in.HostSignal.TranscriptVisible {
 		in.AuthorPersonID = strings.TrimSpace(in.HostSignal.AuthorPersonID)
 	}
 	runCtx := ctx

@@ -69,7 +69,7 @@ func TestRecentToolNamesNewestFirstAndDistinct(t *testing.T) {
 
 func TestAttachmentKindsNameMediaMajorTypes(t *testing.T) {
 	t.Parallel()
-	in := promptinput.Input{
+	in := promptinput.Input{TurnKind: promptinput.TurnUser,
 		ArtifactIDs: []string{"a"},
 		ContentParts: []api.MessageContentPart{
 			{MediaType: "image/png"},

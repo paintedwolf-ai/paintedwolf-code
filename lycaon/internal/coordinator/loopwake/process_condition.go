@@ -64,7 +64,7 @@ func completionHandleError(ctx context.Context, loop *WaitSubscriptions, tc tool
 	if watches == nil {
 		return unavailable
 	}
-	view, err := watches.Inspect(ctx, watch.Owner{ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID, WorkerJobID: tc.Identity.WorkerJobID}, handle)
+	view, err := watches.Inspect(ctx, watch.ScopeOwner(tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.WorkerJobID), handle)
 	if err != nil {
 		var unknown *watch.UnknownHandleError
 		if errors.As(err, &unknown) {

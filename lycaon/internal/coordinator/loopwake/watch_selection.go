@@ -146,11 +146,7 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 	}
 
 	loop.interruptParkedProgram(ctx, sessionID, true)
-	owner := watch.Owner{
-		ProjectID:   tctx.Identity.ProjectID,
-		SessionID:   sessionID,
-		WorkerJobID: tctx.Identity.WorkerJobID,
-	}
+	owner := watch.ScopeOwner(tctx.Identity.ProjectID, sessionID, tctx.Identity.WorkerJobID)
 	selResult, err := watchStore.SelectOrPark(ctx, watch.SelectRequest{
 		Owner:        owner,
 		Handles:      request.WatchHandles,

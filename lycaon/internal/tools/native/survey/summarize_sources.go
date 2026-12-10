@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 type structureCacheEntry struct {
@@ -113,7 +114,7 @@ func (g *summarySources) structureFromContent(ctx context.Context, display, root
 		}
 		sc.ErrorKind = summarizeErrorKind(outline.Errors)
 	}
-	if outline.Source == "log" && outline.LogDigest != nil {
+	if outline.Kind == api.OutlineKindLogDigest {
 		sc.LogDigest = fmt.Sprintf("%s records=%d parsed=%d", outline.LogDigest.Format, outline.LogDigest.RecordCount, outline.LogDigest.ParsedCount)
 	}
 	if ip := g.moduleImport(ctx, display); ip != "" {

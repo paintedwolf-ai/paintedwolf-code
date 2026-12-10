@@ -21,8 +21,11 @@ type EnumDef struct {
 	HTTPStatus    bool          `yaml:"http_status"`
 	TSLabels      *TSLabels     `yaml:"ts_labels"`
 	StateMachine  *StateMachine `yaml:"state_machine"`
-	Values        []EnumValue   `yaml:"values"`
-	sourcePath    string
+	// ToolSchemas are repository paths of pack tool schemas whose lines marked
+	// "# codegen:<Name>" carry the complete value list as a flow sequence.
+	ToolSchemas []string    `yaml:"tool_schemas"`
+	Values      []EnumValue `yaml:"values"`
+	sourcePath  string
 }
 
 type StateMachine struct {
@@ -151,6 +154,13 @@ func (e *EnumDef) validate(fileName string) error {
 	}
 	if err := e.validateTSLabels(); err != nil {
 		return err
+	}
+	for i, path := range e.ToolSchemas {
+		path = strings.TrimSpace(path)
+		if path == "" || filepath.IsAbs(path) || strings.HasPrefix(filepath.Clean(path), "..") {
+			return fmt.Errorf("tool_schemas[%d]: repository-relative path required", i)
+		}
+		e.ToolSchemas[i] = path
 	}
 	return e.validateStateMachine(seen)
 }
