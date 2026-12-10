@@ -94,7 +94,7 @@ func (m batch9StubCheckpointManager) SessionApprovalDenied(
 func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
 	var witnesses []rejectinventory.Witness
-	recordReject := func(name string, err error, wantCode, decision string) {
+	recordReject := func(name string, err error, wantCode, decision string, sources ...rejectinventory.Source) {
 		t.Helper()
 		var reject *toolrejection.ToolReject
 		if !errors.As(err, &reject) || reject == nil {
@@ -106,6 +106,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		witnesses = append(witnesses, rejectinventory.Witness{
 			Code:     reject.Code,
 			Decision: decision,
+			Sources:  sources,
 		})
 	}
 
@@ -178,6 +179,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeSocketPathChanged,
 		"github.com/lycaon/lycaon/internal/capabilitygrants.GrantAuthorized",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightSocketCapability"), Target: rejectCarrier},
 	)
 
 	// 2 & 3. session/sandbox_ask_broker.go:88,92 — prepared approval paths.

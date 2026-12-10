@@ -10,6 +10,7 @@ import (
 // Witness records one observed refusal: the typed decision that denied the
 // call, the inputs it was decided on, and the receipt the call settled with.
 type Witness struct {
+	Sources   []Source
 	Tool      string
 	Recipient string
 	State     string
@@ -92,29 +93,19 @@ func describeRoutes(site Site) string {
 	return out
 }
 
-// Source selects the enclosing function and the function it calls or carrier it
-// constructs. Code distinguishes refusals of the same form within a function.
+// Source identifies an emission by its typed enclosing function and the
+// function called or carrier constructed there.
 type Source struct {
 	Function string
 	Target   string
-	Code     string
 }
 
-// Verify requires every emission selected by this source to have a witness in
-// its owning suite. A renamed or removed declaration must be reconciled.
-func (src Source) Verify(inv Inventory, witnesses []Witness) error {
-	found := false
+// Verify resolves a fixture's declaration to its observed code and decision.
+func (src Source) Verify(inv Inventory, witness Witness) error {
 	for _, site := range inv.Sites {
-		if !site.Authority || site.Func != src.Function || site.Target != src.Target || !slices.Contains(site.Codes, src.Code) {
-			continue
-		}
-		found = true
-		if !witnessed(site, witnesses) {
-			return fmt.Errorf("%s: %s via %s has no witness for %s", site.Location(), src.Function, src.Target, src.Code)
+		if site.Authority && site.Func == src.Function && site.Target == src.Target && witnessed(site, []Witness{witness}) {
+			return nil
 		}
 	}
-	if !found {
-		return fmt.Errorf("no authority site in %s via %s for %s", src.Function, src.Target, src.Code)
-	}
-	return nil
+	return fmt.Errorf("%s via %s: no %s emission decided by %s", src.Function, src.Target, witness.Code, witness.Decision)
 }

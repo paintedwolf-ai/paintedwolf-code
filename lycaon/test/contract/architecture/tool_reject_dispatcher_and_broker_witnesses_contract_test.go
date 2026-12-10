@@ -32,7 +32,7 @@ func (g batch4StubApprovalGate) Evaluate(context.Context, hitl.ProposedAction) (
 func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
 	var witnesses []rejectinventory.Witness
-	recordReject := func(name string, err error, wantCode, decision string) {
+	recordReject := func(name string, err error, wantCode, decision string, sources ...rejectinventory.Source) {
 		t.Helper()
 		var reject *toolrejection.ToolReject
 		if !errors.As(err, &reject) || reject == nil {
@@ -44,6 +44,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		witnesses = append(witnesses, rejectinventory.Witness{
 			Code:     reject.Code,
 			Decision: decision,
+			Sources:  sources,
 		})
 	}
 
@@ -220,6 +221,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeApprovalUnavailable,
 		"field github.com/lycaon/lycaon/internal/toolexecution.Boundary.writeRootPreflight",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "reviewWriteRoot"), Target: rejectCarrier},
 	)
 
 	// 4h. write_root_capability.go:84 — writeRootPreflight user-declined -> SANDBOX_WRITE_ROOT_DENIED.
@@ -236,15 +238,17 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeWriteRootDenied,
 		"field github.com/lycaon/lycaon/internal/toolexecution.PathPreflightResult.Authorized",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "reviewWriteRoot"), Target: executionPackage + ".pathPreflightReject"},
 	)
 
 	for _, denial := range []struct {
 		cause isolation.PathDenialCause
 		code  string
+		function string
 	}{
-		{isolation.PathDenialApprovalRule, hitl.CodeApprovalRuleDenied},
-		{isolation.PathDenialControlPlanePolicy, isolation.CodeControlPlaneDenied},
-		{"", isolation.CodeApprovalUnavailable},
+		{isolation.PathDenialApprovalRule, hitl.CodeApprovalRuleDenied, "approvalRuleDeniedReject"},
+		{isolation.PathDenialControlPlanePolicy, isolation.CodeControlPlaneDenied, "pathPreflightReject"},
+		{"", isolation.CodeApprovalUnavailable, "pathPreflightReject"},
 	} {
 		exec := toolexecution.NewExecutor(nil, nil, "implement")
 		exec.Boundary.SetWriteRootPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (toolexecution.PathPreflightResult, error) {
@@ -252,7 +256,8 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		})
 		_, err := exec.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-denied", ">", outsideWrite, outsideDir)
 		recordReject("redirect root "+string(denial.cause), err, denial.code,
-			"field github.com/lycaon/lycaon/internal/toolexecution.PathPreflightResult.DenialCause")
+			"field github.com/lycaon/lycaon/internal/toolexecution.PathPreflightResult.DenialCause",
+			rejectinventory.Source{Function: executionPackage + "." + denial.function, Target: rejectCarrier})
 	}
 
 	return witnesses

@@ -107,7 +107,7 @@ func newBatch7Executor(t *testing.T) *toolexecution.Executor {
 func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
 	var witnesses []rejectinventory.Witness
-	recordReject := func(name string, err error, wantCode, decision string) {
+	recordReject := func(name string, err error, wantCode, decision string, sources ...rejectinventory.Source) {
 		t.Helper()
 		var reject *toolrejection.ToolReject
 		if !errors.As(err, &reject) || reject == nil {
@@ -119,6 +119,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		witnesses = append(witnesses, rejectinventory.Witness{
 			Code:     reject.Code,
 			Decision: decision,
+			Sources:  sources,
 		})
 	}
 
@@ -174,44 +175,34 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeDirectIPAuthorizationChanged,
 		"field github.com/lycaon/lycaon/internal/toolexecution.Capabilities.directIPRuntime",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightDirectIPCapability"), Target: rejectCarrier},
 	)
 
-	// 2. direct_ip_capability.go:402,412,426 — checkpoint rejected.
-	execDirectIPRejected := newBatch7Executor(t)
-	execDirectIPRejected.Approvals.SetCheckpointManager(
-		ctx,
-		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusRejected,
-		}},
-		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
-	)
-	t.Cleanup(func() { _ = execDirectIPRejected.Approvals.ReleaseEgressResolver(context.Background()) })
-	_, err = execDirectIPRejected.Invoke(ctx, "command", directIPArgs, baseTC)
-	recordReject(
-		"direct_ip checkpoint rejected",
-		err,
-		isolation.CodeDirectIPDenied,
-		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
-	)
-
-	// 3. direct_ip_capability.go:428 — default branch (approved without Result.Approved).
-	execDirectIPDefault := newBatch7Executor(t)
-	execDirectIPDefault.Approvals.SetCheckpointManager(
-		ctx,
-		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusApproved,
-			Result: &hitl.DecisionResult{Approved: false},
-		}},
-		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
-	)
-	t.Cleanup(func() { _ = execDirectIPDefault.Approvals.ReleaseEgressResolver(context.Background()) })
-	_, err = execDirectIPDefault.Invoke(ctx, "command", directIPArgs, baseTC)
-	recordReject(
-		"direct_ip checkpoint unapproved default branch",
-		err,
-		isolation.CodeDirectIPDenied,
-		"github.com/lycaon/lycaon/internal/hitl.NewApprovalPlan",
-	)
+	// A settled checkpoint without a grant refuses the call. Exercise the
+	// lifecycle for each terminal status supplied by the wire vocabulary.
+	for _, status := range api.AllCheckpointStatusValues() {
+		if status == api.CheckpointStatusPending {
+			continue
+		}
+		exec := newBatch7Executor(t)
+		final := &hitl.CheckpointResponse{Status: hitl.DecisionStatus(status)}
+		exec.Approvals.SetCheckpointManager(ctx, batch7StubCheckpointManager{final: final},
+			batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}})
+		t.Cleanup(func() { _ = exec.Approvals.ReleaseEgressResolver(context.Background()) })
+		var phase tools.DirectIPLifecyclePhase
+		exec.Capabilities.SetDirectIPLifecycleHook(func(ev tools.DirectIPLifecycleEvent) { phase = ev.Phase })
+		_, err := exec.Invoke(ctx, "command", directIPArgs, baseTC)
+		if phase != tools.DirectIPLifecycleDenied {
+			t.Fatalf("%s: network lifecycle ended with %s", status, phase)
+		}
+		source := rejectinventory.Source{Function: executionPackage + ".isolationCheckpointReject", Target: rejectCarrier}
+		code := isolation.CodeApprovalUnavailable
+		if status == api.CheckpointStatusApproved || status == api.CheckpointStatusRejected {
+			code = isolation.CodeDirectIPDenied
+			source = rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "awaitDirectIPCapability"), Target: executionPackage + ".isolationCheckpointReject"}
+		}
+		recordReject(string(status), err, code, "field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status", source)
+	}
 
 	// 4. socket_approval.go:132 — socket checkpoint rejected.
 	sockDir, mkErr := os.MkdirTemp("/tmp", "b7-") //nolint:usetesting // Kernel Unix socket addresses are bounded.

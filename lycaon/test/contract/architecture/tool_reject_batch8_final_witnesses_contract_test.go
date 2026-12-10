@@ -22,7 +22,7 @@ import (
 func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
 	var witnesses []rejectinventory.Witness
-	recordReject := func(name string, err error, wantCode, decision string) {
+	recordReject := func(name string, err error, wantCode, decision string, sources ...rejectinventory.Source) {
 		t.Helper()
 		var gotCode string
 		if reject := toolrejection.AsToolReject(err); reject != nil {
@@ -43,6 +43,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		witnesses = append(witnesses, rejectinventory.Witness{
 			Code:     gotCode,
 			Decision: decision,
+			Sources:  sources,
 		})
 	}
 
@@ -172,6 +173,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeExecutionBoundaryUnavailable,
 		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.ProcessControl",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "reviewExecutionCapabilities"), Target: rejectCarrier},
 	)
 
 	return witnesses

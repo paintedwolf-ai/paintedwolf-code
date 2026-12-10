@@ -82,7 +82,7 @@ func newBatch6Executor(t *testing.T, handler tools.ToolHandler) *toolexecution.E
 func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
 	var witnesses []rejectinventory.Witness
-	recordReject := func(name string, err error, wantCode, decision string) {
+	recordReject := func(name string, err error, wantCode, decision string, sources ...rejectinventory.Source) {
 		t.Helper()
 		var reject *toolrejection.ToolReject
 		if !errors.As(err, &reject) || reject == nil {
@@ -94,6 +94,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		witnesses = append(witnesses, rejectinventory.Witness{
 			Code:     reject.Code,
 			Decision: decision,
+			Sources:  sources,
 		})
 	}
 
@@ -205,6 +206,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeSocksProxyInvalid,
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.SocksProxyEnv",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightDirectIPCapability"), Target: rejectCarrier},
 	)
 
 	// 5. internal/toolexecution/execution_capability_review.go:65 — evaluatePreSpawn nil (no approvalGate).
@@ -218,6 +220,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeApprovalUnavailable,
 		"(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).evaluatePreSpawn",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "reviewExecutionCapabilities"), Target: rejectCarrier},
 	)
 
 	hostDecision := &gate.Decision{
@@ -245,6 +248,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeExecutionCapabilityDenied,
 		"github.com/lycaon/lycaon/internal/hitl.CheckpointAuthorizes",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "awaitExecutionCapability"), Target: executionPackage + ".isolationCheckpointReject"},
 	)
 
 	// 7. internal/toolexecution/approval_plan_reject.go:48 — checkpoint expired -> SANDBOX_APPROVAL_UNAVAILABLE.
@@ -264,6 +268,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeApprovalUnavailable,
 		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
+		rejectinventory.Source{Function: executionPackage + ".isolationCheckpointReject", Target: rejectCarrier},
 	)
 
 	hostArgs := map[string]any{"command": "echo host", "capability_request": map[string]any{"host_execution": true}}
