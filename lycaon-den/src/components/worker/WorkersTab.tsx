@@ -6,7 +6,6 @@ import {
   canCancelWorker,
   findSessionWorker,
   sessionWorkerRows,
-  workerAgentLabel,
   workerDependencyLabel,
   workerRowAgentHeading,
   workerRowTitleDisambiguated,
@@ -169,7 +168,7 @@ export function WorkersTab(props: Props) {
                         "den-workers-tab-cancel--busy": busyWorkerId() === worker.id,
                       }]}
                       disabled={busyWorkerId() === worker.id}
-                      aria-label={`Cancel ${workerAgentLabel(worker)} worker`}
+                      aria-label={`Cancel ${worker.label} worker`}
                       data-testid={`workers-tab-cancel-${worker.id}`}
                       onClick={() => props.onCancel(worker.id)}
                     >
