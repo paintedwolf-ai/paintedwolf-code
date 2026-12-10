@@ -30,9 +30,9 @@ type warmSkip struct {
 }
 
 var (
-	warmSkipBusy = warmSkip{api.IndexWarmingSkipKindBusy, "discovery busy"}
-	warmSkipHourCap = warmSkip{api.IndexWarmingSkipKindHourCap, "hourly seed cap"}
-	warmSkipNoModel = warmSkip{api.IndexWarmingSkipKindNoModel, "summarizer unavailable"}
+	warmSkipBusy        = warmSkip{api.IndexWarmingSkipKindBusy, "discovery busy"}
+	warmSkipHourCap     = warmSkip{api.IndexWarmingSkipKindHourCap, "hourly seed cap"}
+	warmSkipNoModel     = warmSkip{api.IndexWarmingSkipKindNoModel, "summarizer unavailable"}
 	warmSkipInteractive = warmSkip{api.IndexWarmingSkipKindInteractive, "interactive search active"}
 )
 
