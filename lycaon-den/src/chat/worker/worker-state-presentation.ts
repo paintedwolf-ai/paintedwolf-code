@@ -106,7 +106,7 @@ export function workerStateBadgeLabel(
 
 /** Visible disposition of the worker's latest result, distinct from unread messages. */
 export function workerDispositionPresentation(
-  worker?: WorkerTask,
+  worker?: Pick<WorkerTask, "result_disposition" | "shelve_reason">,
   boardWorker?: BoardWorker,
 ): WorkerDispositionBadge | undefined {
   const disp = boardWorker?.result_disposition ?? worker?.result_disposition;

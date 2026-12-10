@@ -9,6 +9,7 @@ import { TabBar } from "./TabBar.tsx";
 function task(overrides: Partial<WorkerTask> & Pick<WorkerTask, "id">): WorkerTask {
   return {
     parent_session_id: "root-1",
+    label: "implementer",
     agent_type: "implementer",
     status: "complete",
     created_at: "2026-12-01T00:00:00Z",
