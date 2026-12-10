@@ -7,18 +7,15 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/credentialname"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // The bundled catalog parses, and the generated table holds exactly its entries.
 func TestBundledCatalogGeneratesTheTableCredentialnameReads(t *testing.T) {
 	raw, err := config.Read(config.CredentialNames)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "config.Read failed", err)
 	entries, err := parse(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "parse failed", err)
 	got := credentialname.Bundled().Entries()
 	if len(got) != len(entries) {
 		t.Fatalf("generated table has %d entries, catalog %d", len(got), len(entries))
@@ -36,13 +33,13 @@ func TestRunWritesThenChecksTheTable(t *testing.T) {
 		t.Fatal("check passed with no output file")
 	}
 	if err := run([]string{"--out-go", out}); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "run failed", err)
 	}
 	if err := run([]string{"--out-go", out, "--check"}); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "run failed", err)
 	}
 	if err := os.WriteFile(out, []byte("package credentialname\n"), 0o600); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "write file", err)
 	}
 	if err := run([]string{"--out-go", out, "--check"}); err == nil {
 		t.Fatal("check passed on a stale table")

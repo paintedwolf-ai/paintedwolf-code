@@ -5,19 +5,18 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestHeadCatalogAdmitsOnlyDeclaredHeadsOnce(t *testing.T) {
 	raw, err := config.ReadEmbedded(config.DecisionHeads)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "config.ReadEmbedded failed", err)
 	if _, err := parseHeadCatalog(raw); err != nil {
 		t.Fatalf("bundled catalog: %v", err)
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "unmarshal JSON document", err)
 	}
 	entries := doc["heads"].([]any)
 	mutate := func(change func(map[string]any)) []byte {
