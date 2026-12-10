@@ -40,10 +40,18 @@ def physical(path, directory=False):
     return info.st_dev, info.st_ino, info.st_uid, info.st_mode
 
 
-def schema(connection):
+SCAN_COLUMNS = {
+    'security_assessments': {'canonical_path': 'TEXT', 'target_kind': 'TEXT', 'is_complete': 'INTEGER',
+                             'required_scanners_json': 'TEXT'},
+    'code_scans': {'canonical_path': 'TEXT', 'scanner_id': 'TEXT', 'status': 'TEXT', 'attempt': 'INTEGER',
+                   'replacement_scan_id': 'TEXT'},
+}
+
+
+def schema(connection, columns=COLUMNS):
     if connection.execute('PRAGMA user_version').fetchone() not in {(4,), (5,)}:
         raise ValueError('profile observer does not support this store revision')
-    for table, required in COLUMNS.items():
+    for table, required in columns.items():
         row = connection.execute('SELECT type, sql FROM sqlite_schema WHERE name = ?', (table,)).fetchone()
         if row is None or row[0] != 'table' or not re.match(r'CREATE TABLE\b', row[1], re.IGNORECASE):
             raise ValueError('profile observer requires the declared physical tables')
@@ -145,6 +153,24 @@ def project_for_owned_root(app, fixture_path):
     if len(found) > 1:
         raise ValueError('fixture root has ambiguous project ownership')
     return None if not found else dict(zip(('project_id', 'root_id'), map(identifier, found[0])))
+
+
+def scan_ledger(app, root):
+    """Security assessments and scanner runs recorded for one owned root."""
+    with _database(app) as connection:
+        schema(connection, SCAN_COLUMNS)
+        assessments = rows(connection.execute(
+            'SELECT target_kind,is_complete,required_scanners_json FROM security_assessments '
+            'WHERE canonical_path=? LIMIT 257', (str(root),)))
+        scans = rows(connection.execute(
+            "SELECT COALESCE(scanner_id,''),status,attempt,replacement_scan_id FROM code_scans "
+            'WHERE canonical_path=? LIMIT 257', (str(root),)))
+    return {
+        'assessments': [{'target_kind': kind, 'complete': bool(complete), 'required_scanners': sorted(json.loads(required))}
+                        for kind, complete, required in assessments],
+        'scans': [{'scanner_id': scanner, 'status': status, 'attempt': attempt, 'replaced': bool(replacement)}
+                  for scanner, status, attempt, replacement in scans],
+    }
 
 
 def sessions_for_project(app, project_id):
