@@ -43,12 +43,9 @@ def _parse_gui_page_open(results: list[dict]) -> dict:
     row = rows[0]
     if row.get("outcome") != "completed":
         raise CaseFailed(f"page_open did not complete (outcome={row.get('outcome')!r})")
-    raw_content = str(row.get("content") or "").strip()
-    if raw_content.startswith("[page#") and "\n" in raw_content:
-        raw_content = raw_content.split("\n", 1)[1].strip()
     try:
-        document = json.loads(raw_content)
-    except (TypeError, json.JSONDecodeError) as error:
+        document = profile_observer.tool_document(row.get("content"), "page")
+    except ValueError as error:
         raise CaseFailed("page_open returned malformed JSON payload") from error
     if not isinstance(document, dict):
         raise CaseFailed("page_open returned non-object payload")
