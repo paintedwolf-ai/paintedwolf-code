@@ -58,6 +58,7 @@ async function installWorkerRoutes(page: Page): Promise<{ hold: (edge: "before" 
     await route.fulfill({ response });
   });
   const worker = (): WorkerTask => ({
+    label: "implementer",
     id: WORKER_ID,
     parent_session_id: sessionId,
     child_session_id: CHILD_SESSION_ID,

@@ -7,6 +7,7 @@ import {
 } from "./worker-branch-model.ts";
 
 const base: WorkerTask = {
+  label: "implementer",
   id: "job-1",
   agent_type: "implementer",
   status: "complete",

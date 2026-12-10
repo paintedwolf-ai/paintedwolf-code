@@ -10345,7 +10345,9 @@ type WorkerDiffStat struct {
 
 // WorkerDispatch
 type WorkerDispatch struct {
-	WorkerID       string `json:"worker_id"`
+	WorkerID string `json:"worker_id"`
+	// Roster display label at dispatch. Older stored dispatches may omit it.
+	Label          string `json:"label,omitempty"`
 	ChildSessionID string `json:"child_session_id,omitempty"`
 	AgentType      string `json:"agent_type,omitempty"`
 	DelegationID   string `json:"delegation_id,omitempty"`

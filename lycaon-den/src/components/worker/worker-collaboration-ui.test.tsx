@@ -21,6 +21,7 @@ describe("persistent worker collaboration UI", () => {
   it("renders one canonical TaskCard across rounds, updates disposition/unread badges, and renders chronological notices", () => {
     const appStore = createAppStore();
     const round1: WorkerTask = {
+      label: "auth-impl",
       id: "job-r1",
       worker_record_id: "rec-auth",
       worker_name: "auth-impl",
@@ -37,6 +38,7 @@ describe("persistent worker collaboration UI", () => {
       created_at: "2026-11-15T01:00:00Z",
     };
     const round2: WorkerTask = {
+      label: "auth-impl",
       id: "job-r2",
       worker_record_id: "rec-auth",
       worker_name: "auth-impl",
@@ -257,6 +259,7 @@ describe("persistent worker collaboration UI", () => {
     const appStore = createAppStore();
     appStore.actions.setWorkers([
       {
+        label: "auth-impl",
         id: "job-r2",
         worker_record_id: "rec-1",
         worker_name: "auth-impl",
@@ -318,6 +321,7 @@ describe("persistent worker collaboration UI", () => {
 
   it("renders sealed reviewer subjects and closes branch overlays across landed, rejected, and shelved dispositions", () => {
     const reviewer: WorkerTask = {
+      label: "reviewer",
       id: "job-rev",
       worker_record_id: "rec-rev",
       worker_name: "reviewer",
@@ -333,6 +337,7 @@ describe("persistent worker collaboration UI", () => {
     );
 
     const openOverlayWorker: WorkerTask = {
+      label: "implementer",
       id: "job-impl",
       parent_session_id: "sess-1",
       agent_type: "implementer",

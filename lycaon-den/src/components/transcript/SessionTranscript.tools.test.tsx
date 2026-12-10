@@ -402,6 +402,7 @@ describe("SessionTranscript tools and progress", () => {
     ];
     const workers: WorkerTask[] = [
       {
+        label: "web-researcher",
         id: "fd5c17f1-e76a-48d1-845e-9a9f35b0e8f4",
         parent_session_id: "2464e5bf-18f9-4995-8c6b-740347362a49",
         agent_type: "web-researcher",
@@ -478,6 +479,7 @@ describe("SessionTranscript tools and progress", () => {
     ];
     const [workers, setWorkers] = createSignal<WorkerTask[]>([
       {
+        label: "web-researcher",
         id: jobId,
         parent_session_id: sessionId,
         agent_type: "web-researcher",

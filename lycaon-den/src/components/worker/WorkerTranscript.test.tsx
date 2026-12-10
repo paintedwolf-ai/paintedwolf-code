@@ -16,6 +16,7 @@ vi.mock("../../platform/navigation/open-files-surface.ts", () => ({ openFilesSur
 
 function runningWorker(id = "job-1"): WorkerTask {
   return {
+    label: "implement",
     id,
     agent_type: "implement",
     status: "running",
@@ -26,6 +27,7 @@ function runningWorker(id = "job-1"): WorkerTask {
 
 function completeWorker(id = "job-1"): WorkerTask {
   return {
+    label: "implement",
     id,
     agent_type: "implement",
     status: "complete",

@@ -29,6 +29,7 @@ describe("session-tabs Workers badge chip and accessible name", () => {
     } as Session);
     appStore.actions.setWorkers([
       task({
+        label: "audit",
         id: "job-child",
         worker_record_id: "rec-child",
         worker_name: "audit",
@@ -37,6 +38,7 @@ describe("session-tabs Workers badge chip and accessible name", () => {
         status: "running",
       }),
       task({
+        label: "sub-audit",
         id: "job-grandchild",
         worker_record_id: "rec-gc",
         worker_name: "sub-audit",
@@ -47,6 +49,7 @@ describe("session-tabs Workers badge chip and accessible name", () => {
       }),
       // Another chat's nested worker in the same store must be excluded.
       task({
+        label: "other-sub",
         id: "job-other-nested",
         worker_record_id: "rec-other-gc",
         worker_name: "other-sub",
@@ -102,6 +105,7 @@ describe("session-tabs Workers badge chip and accessible name", () => {
     const appStore = createAppStore();
     appStore.actions.setWorkers([
       task({
+        label: "scout",
         id: "job-ask",
         worker_record_id: "rec-ask",
         worker_name: "scout",
@@ -111,6 +115,7 @@ describe("session-tabs Workers badge chip and accessible name", () => {
       }),
       // Another chat's nested running worker must not inflate the running count.
       task({
+        label: "other-sub",
         id: "job-other-nested",
         worker_record_id: "rec-other-gc",
         worker_name: "other-sub",

@@ -12,6 +12,7 @@ describe("createAppStore", () => {
     const store = createAppStore();
     store.actions.setWorkers([
       {
+        label: "parser",
         id: "w1",
         agent_type: "implementer",
         status: "complete",
@@ -197,6 +198,7 @@ describe("createAppStore", () => {
     const store = createAppStore();
     store.actions.setWorkers([
       {
+        label: "implementer",
         id: "w1",
         agent_type: "implementer",
         status: "complete",

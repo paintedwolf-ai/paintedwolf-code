@@ -17,6 +17,7 @@ vi.mock("../../settings/editor/file-summary-settings.ts", () => ({
 }));
 
 const activeWorker: WorkerTask = {
+  label: "reviewer-alpha",
   id: "job-2",
   worker_record_id: "rec-1",
   worker_name: "reviewer-alpha",

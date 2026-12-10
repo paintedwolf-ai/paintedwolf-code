@@ -3,9 +3,9 @@ package jobstate
 import (
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/workeridentity"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )

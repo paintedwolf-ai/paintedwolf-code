@@ -1,8 +1,9 @@
 package workeridentity
 
 import (
-	"github.com/google/uuid"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // keyNamespace is the fixed UUIDv5 namespace for worker workspace keys.

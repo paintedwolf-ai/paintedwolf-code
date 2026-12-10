@@ -8,6 +8,7 @@ import {
 describe("workerFailureDisplay", () => {
   it("renders structured closeout exhausted copy from wire failure", () => {
     const worker: WorkerTask = {
+      label: "code-reviewer",
       id: "job-1",
       agent_type: "code-reviewer",
       status: "failed" as const,
