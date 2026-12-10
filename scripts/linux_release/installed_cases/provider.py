@@ -20,6 +20,22 @@ def gui_endpoint(port: int) -> str:
     return f'http://127.0.0.1:{port}/v1'
 
 
+def _request_shape(request) -> dict | None:
+    if not isinstance(request, dict):
+        return None
+    messages, tools = request.get('messages'), request.get('tools')
+    return {
+        'model_matches': request.get('model') == MODEL,
+        'stream': bool(request.get('stream', False)),
+        'roles': [row.get('role') for row in messages if isinstance(row, dict)][:64]
+        if isinstance(messages, list) else None,
+        'tools': sorted(row['function']['name'] for row in tools
+                        if isinstance(row, dict) and isinstance(row.get('function'), dict)
+                        and isinstance(row['function'].get('name'), str))[:64]
+        if isinstance(tools, list) else None,
+    }
+
+
 class ProviderFixture:
     def __init__(self, calls: list[dict]):
         if not calls or len(calls) > 16:
@@ -32,6 +48,11 @@ class ProviderFixture:
         self.observations = []
         self.discovery_observations = []
         self.errors = []
+        # Shape of each refused completion request: its tools, message roles and streaming mode.
+        self.refusals = []
+        # When set, a request that offers no tools (a utility call such as a session title) is answered
+        # and recorded with utility=True instead of refused.
+        self.answers_utility = False
         self.lock = threading.Lock()
         self.server = None
         self.thread = None
@@ -57,6 +78,16 @@ class ProviderFixture:
                      if isinstance(row, dict) and row.get('type') == 'function'
                      and isinstance(row.get('function'), dict)
                      and isinstance(row['function'].get('name'), str)}
+        if not available and self.answers_utility:
+            with self.lock:
+                if len(self.observations) >= 64:
+                    raise ValueError('fixture request bound exceeded')
+                self.observations.append({'model': MODEL, 'roles': [row['role'] for row in messages],
+                                          'tools': [], 'completed': False, 'utility': True})
+            return {'id': 'qualification-utility', 'object': 'chat.completion', 'created': 1, 'model': MODEL,
+                    'choices': [{'index': 0, 'message': {'role': 'assistant', 'content': 'Fixture session'},
+                                 'finish_reason': 'stop'}],
+                    'usage': {'prompt_tokens': 1, 'completion_tokens': 1, 'total_tokens': 2}}
         def _is_trailing_visual_projection(idx: int) -> bool:
             if idx != len(messages) - 1 or idx < 1 or messages[idx]['role'] != 'user':
                 return False
@@ -205,6 +236,7 @@ class ProviderFixture:
 
             def do_POST(self):
                 self.connection.settimeout(10)
+                request = None
                 try:
                     length = int(self.headers.get('Content-Length', '0'))
                     if self.path != '/v1/chat/completions' or not 0 < length <= LIMIT:
@@ -235,6 +267,7 @@ class ProviderFixture:
                     with fixture.lock:
                         if len(fixture.errors) < 16:
                             fixture.errors.append(reason)
+                            fixture.refusals.append(_request_shape(request))
                     self.respond(400, {'error': 'fixture-request-refused'})
 
         # The kernel picks a free loopback port; the GUI case types the bound
