@@ -123,6 +123,7 @@ type AssemblyDeps struct {
 	SessionView             SessionView
 	AgentsMD                AgentsMD
 	Limits                  func(context.Context, *api.Session) settings.SessionLimits
+	WorkerSummaryMaxChars   func(context.Context, *api.Session) (int, error)
 	Agents                  AgentProfileResolver
 	Workflows               WorkflowManifestSource
 	CoordinatorFrame        inject.CoordinatorTurnFrameSource
@@ -147,7 +148,6 @@ type AssemblyDeps struct {
 	Selection             SelectionSource
 	SkillPreload          func(sessionID string) *turnload.SkillPreload
 	SkillPointer          func(sessionID string) *turnload.SkillRank
-	CompactNative         func(context.Context, *api.Session) bool
 	ModelVision           func(context.Context, *api.Session) bool
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	ExecutionModes        *surface.ExecutionModeStateStore

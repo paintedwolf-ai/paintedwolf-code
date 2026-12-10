@@ -91,7 +91,7 @@ func TestSSETopicInvalidationE2E(t *testing.T) {
 
 	// Provider events.
 	_ = OpenAPIPostJSON[wire.ProviderMeta](t, base, "/v1/providers", nil,
-		`{"id":"sse-test","base_url":"https://x.example/v1","models":[{"id":"m1"}]}`, http.StatusCreated)
+		`{"id":"sse-test","kind":"openai-compatible","base_url":"https://x.example/v1","models":[{"id":"m1"}]}`, http.StatusCreated)
 	createdEnv := hub.waitFor(t, wire.EventTopicProviders)
 	assertField(t, createdEnv, "provider_id", "sse-test")
 	assertField(t, createdEnv, "action", "created")

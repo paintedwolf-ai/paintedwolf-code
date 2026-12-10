@@ -228,14 +228,7 @@ func (r *registryCore) IsConfigured(id string) bool {
 
 // Get returns a typed configuration error for an unavailable provider.
 func (r *Registry) Get(id string) (modelcall.Provider, error) {
-	return r.selectedProvider(id, "", nil)
-}
-
-func (r *Registry) selectedProvider(id, model string, target *modelcall.RecoveryTarget) (modelcall.Provider, error) {
 	snapshot := r.snapshot.Load()
-	if err := snapshot.checkRecoveryTarget(target, id, model); err != nil {
-		return nil, err
-	}
 	if snapshot == nil {
 		return nil, &failure.ProviderNotConfiguredError{ProviderID: id}
 	}
@@ -337,7 +330,7 @@ func (r *Registry) RenderRequest(ctx context.Context, providerID, model string, 
 	if !ok {
 		return "", nil, fmt.Errorf("render request: provider %q is not configured", providerID)
 	}
-	driver, err := driverFactories.Build(ctx, entry.Kind, providerBuild{localRuntime: r.localRuntime, entry: entry, resolved: ResolveProvider(entry, "")})
+	driver, err := driverFactories.Build(ctx, entry.Kind, providerBuild{localRuntime: r.localRuntime, entry: entry})
 	if err != nil {
 		return entry.Kind, nil, fmt.Errorf("render request for %s: %w", entry.ID, err)
 	}
@@ -381,7 +374,7 @@ func (r *Registry) streamWithSelectionAdmitted(ctx context.Context, sel *ModelSe
 	if !configured {
 		return nil, &failure.ProviderNotConfiguredError{ProviderID: providerID}
 	}
-	p, err := r.selectedProvider(providerID, sel.Model, req.RecoveryTarget)
+	p, err := r.Get(providerID)
 	if err != nil {
 		return nil, err
 	}

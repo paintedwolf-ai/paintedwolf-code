@@ -364,9 +364,8 @@ func TestTryIdleMutationSameMutexAsPrompt(t *testing.T) {
 
 func TestEffectiveLimitsAppliesLiveDerived(t *testing.T) {
 	tmp := t.TempDir()
-	bundledPolicy := filepath.Join(tmp, "policy.yaml")
 	globalPolicy := filepath.Join(tmp, "global-policy.yaml")
-	if err := os.WriteFile(bundledPolicy, []byte(`
+	if err := os.WriteFile(globalPolicy, []byte(`
 coordinator:
   provider_id: fw
   model: accounts/fireworks/models/kimi-k2p7-code

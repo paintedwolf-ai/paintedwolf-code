@@ -70,6 +70,7 @@ func TestProviderUtilityCallsEnabled(t *testing.T) {
 func TestProviderRejectionRuleYAML(t *testing.T) {
 	cfg, err := decodeProviderConfig([]byte(`providers:
   - id: any-provider
+    kind: openai-compatible
     rejection_reasons:
       - status: 403
         code_path: error.type

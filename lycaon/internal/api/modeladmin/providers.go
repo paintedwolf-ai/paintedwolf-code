@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/project"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -96,8 +97,9 @@ func (s *Handler) CreateProvider(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	kind := strings.TrimSpace(req.Kind)
-	if kind == "" {
-		kind = id
+	if _, declared := providerkind.Lookup(kind); !declared {
+		s.rejectProviderField(w, "kind", "must be a declared provider kind")
+		return
 	}
 	s.writeProvider(w, r, id, llm.CatalogEntry{}, false, providerFields{
 		maxConcurrentRequests: req.MaxConcurrentRequests,
@@ -322,13 +324,17 @@ func (s *Handler) ListProviderKinds(w http.ResponseWriter, r *http.Request) {
 	out := make([]wire.ProviderKindTemplate, 0, len(templates))
 	for _, t := range templates {
 		out = append(out, wire.ProviderKindTemplate{
-			Kind:           t.Kind,
-			Label:          t.Label,
-			BaseURL:        t.BaseURL,
-			EndpointStyle:  string(t.EndpointStyle.Normalize()),
-			RequiresAPIKey: t.RequiresAPIKey,
-			AmbientAuth:    t.AmbientAuth,
-			Platforms:      append([]string(nil), t.Platforms...),
+			Kind:                t.Kind,
+			Label:               t.Label,
+			BaseURL:             t.BaseURL,
+			EndpointStyle:       string(t.EndpointStyle.Normalize()),
+			RequiresAPIKey:      t.RequiresAPIKey,
+			AmbientAuth:         t.AmbientAuth,
+			Platforms:           append([]string(nil), t.Platforms...),
+			PickerGroup:         t.PickerGroup,
+			RequiresDeployments: t.RequiresDeployments,
+			RequiresAccountID:   t.RequiresAccountID,
+			APIKeyOptional:      t.APIKeyOptional,
 		})
 	}
 	httpio.WriteJSON(w, http.StatusOK, wire.ProviderKindListResponse{Kinds: out})

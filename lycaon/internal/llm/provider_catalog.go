@@ -12,9 +12,12 @@ import (
 	"github.com/lycaon/lycaon/internal/catalogruntime"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerauth"
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
 )
 
@@ -60,6 +63,13 @@ type CatalogEntry struct {
 	ToolCallRejections providerprofile.ToolCallRejectionPolicy
 }
 
+// kind is the declared behaviour of the instance's kind; Reload refuses an
+// instance whose kind is not declared.
+func (e CatalogEntry) kind() providerkind.Kind {
+	k, _ := providerkind.Lookup(e.Kind)
+	return k
+}
+
 // SecretDestinationID is the resolved transport identity outbound secret
 // decisions bind to. The label is presentation only.
 func (e CatalogEntry) SecretDestinationID() string {
@@ -89,15 +99,27 @@ func (e CatalogEntry) LocalRejectionReasons() []ProviderRejectionRule {
 	return append([]ProviderRejectionRule(nil), e.RejectionReasons...)
 }
 
+// UndeclaredKindError refuses a provider whose kind provider-kinds.yaml does
+// not declare.
+type UndeclaredKindError struct{ Kind string }
+
+func (e *UndeclaredKindError) Error() string {
+	return fmt.Sprintf("provider kind %q is not declared", e.Kind)
+}
+
 // ProviderKindTemplate is a ship-catalog kind for the Add AI provider picker.
 type ProviderKindTemplate struct {
-	Kind           string
-	Label          string
-	BaseURL        string
-	EndpointStyle  EndpointStyle
-	RequiresAPIKey bool
-	AmbientAuth    string
-	Platforms      []string
+	Kind                string
+	Label               string
+	BaseURL             string
+	EndpointStyle       EndpointStyle
+	RequiresAPIKey      bool
+	AmbientAuth         string
+	Platforms           []string
+	PickerGroup         api.ProviderPickerGroup
+	RequiresDeployments bool
+	RequiresAccountID   bool
+	APIKeyOptional      bool
 }
 
 // ProviderCatalog holds ship kind templates and local live instances.
@@ -144,9 +166,19 @@ func (c *ProviderCatalog) Reload() error {
 	if err := ValidateCutoffRules(ship.ModelCutoff); err != nil {
 		return fmt.Errorf("provider kind catalog: %w", err)
 	}
+	kinds, err := providerkind.Load()
+	if err != nil {
+		return err
+	}
 	for _, p := range ship.Providers {
+		if _, ok := kinds.Lookup(providerEntryKind(p)); !ok {
+			return fmt.Errorf("provider kind catalog: %q: %w", p.ID, &UndeclaredKindError{Kind: providerEntryKind(p)})
+		}
 		if !p.EndpointStyle.Validate() {
 			return fmt.Errorf("provider kind catalog: %q: unsupported endpoint_style %q", p.ID, p.EndpointStyle)
+		}
+		if !providerauth.KnownChain(p.AmbientAuth) {
+			return fmt.Errorf("provider kind catalog: %q: unsupported ambient_auth %q", p.ID, p.AmbientAuth)
 		}
 		if p.HTTPRetry.IsZero() {
 			return fmt.Errorf("provider kind catalog: %q: http_retry is required", p.ID)
@@ -287,6 +319,9 @@ func resolveLocalEntry(p ProviderEntry, shipByKind map[string]ProviderEntry) (Ca
 			p.Models = modelinfo.CloneEntries(included.Models)
 		}
 		p.LocalFree = true
+	}
+	if _, ok := providerkind.Lookup(providerEntryKind(p)); !ok {
+		return CatalogEntry{}, fmt.Errorf("local providers: %q: %w", p.ID, &UndeclaredKindError{Kind: providerEntryKind(p)})
 	}
 	if !p.EndpointStyle.Validate() {
 		return CatalogEntry{}, fmt.Errorf("local providers: %q: unsupported endpoint_style %q", p.ID, p.EndpointStyle)
@@ -515,14 +550,19 @@ func (c *ProviderCatalog) KindTemplates() []ProviderKindTemplate {
 		if label == "" {
 			label = kind
 		}
+		spec, _ := providerkind.Lookup(kind)
 		out = append(out, ProviderKindTemplate{
-			Kind:           kind,
-			Label:          label,
-			BaseURL:        p.BaseURL,
-			EndpointStyle:  p.EndpointStyle.Normalize(),
-			RequiresAPIKey: p.RequiresKey(),
-			AmbientAuth:    p.AmbientAuth,
-			Platforms:      append([]string(nil), p.Platforms...),
+			Kind:                kind,
+			Label:               label,
+			BaseURL:             p.BaseURL,
+			EndpointStyle:       p.EndpointStyle.Normalize(),
+			RequiresAPIKey:      p.RequiresKey(),
+			AmbientAuth:         p.AmbientAuth,
+			Platforms:           append([]string(nil), p.Platforms...),
+			PickerGroup:         spec.PickerGroup,
+			RequiresDeployments: spec.RequiresDeployments(),
+			RequiresAccountID:   spec.RequiresAccountID,
+			APIKeyOptional:      spec.APIKeyOptional,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })

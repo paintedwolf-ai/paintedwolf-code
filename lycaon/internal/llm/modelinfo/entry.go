@@ -5,6 +5,7 @@ package modelinfo
 import (
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/llm/providerkind"
 	"github.com/lycaon/lycaon/internal/pricing"
 )
 
@@ -23,12 +24,10 @@ type Entry struct {
 	DiscoveredPricing *pricing.Rate   `yaml:"-"`
 
 	// Zero-value request controls are omitted.
-	Temperature *float64 `yaml:"temperature,omitempty"`
-	MaxTokens   int      `yaml:"max_tokens,omitempty"`
-	// AgentToolMaxTokens bounds one executable Agent round on a qualified artifact.
-	AgentToolMaxTokens int    `yaml:"-"`
-	ProviderMaxTokens  int    `yaml:"provider_max_tokens,omitempty"`
-	ReasoningEffort    string `yaml:"reasoning_effort,omitempty"`
+	Temperature       *float64 `yaml:"temperature,omitempty"`
+	MaxTokens         int      `yaml:"max_tokens,omitempty"`
+	ProviderMaxTokens int      `yaml:"provider_max_tokens,omitempty"`
+	ReasoningEffort   string   `yaml:"reasoning_effort,omitempty"`
 	// ReasoningEffortLevels overrides the family mapping for this provider's model.
 	ReasoningEffortLevels ReasoningEffortLevels `yaml:"reasoning_effort_levels,omitempty"`
 	// Capabilities is the resolved assignment evidence.
@@ -76,20 +75,23 @@ const (
 	PriceProvenanceCatalog PriceProvenance = "catalog"
 )
 
-// EquivalentID applies provider-defined model equivalence.
+// EquivalentID applies the model equivalence the provider kind declares: an
+// id without a tag names the same model as id:<model_default_tag>.
 func EquivalentID(kind, a, b string) bool {
 	a = strings.TrimSpace(a)
 	b = strings.TrimSpace(b)
 	if a == b {
 		return true
 	}
-	if strings.TrimSpace(kind) != "ollama" {
+	spec, ok := providerkind.Lookup(kind)
+	if !ok || spec.ModelDefaultTag == "" {
 		return false
 	}
-	if base, ok := strings.CutSuffix(a, ":latest"); ok && base != "" && base == b {
+	suffix := ":" + spec.ModelDefaultTag
+	if base, ok := strings.CutSuffix(a, suffix); ok && base != "" && base == b {
 		return true
 	}
-	base, ok := strings.CutSuffix(b, ":latest")
+	base, ok := strings.CutSuffix(b, suffix)
 	return ok && base != "" && base == a
 }
 

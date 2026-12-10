@@ -52,7 +52,7 @@ func TestUserCanRetryMemoryTimeoutWithoutChangingSelection(t *testing.T) {
 	_, r := fixtureProviderBackend(t, "mlx")
 	selection, err := r.config.ModelStore.Selection()
 	testutil.FailErr(t, "read selection", err)
-	if err := r.waitForLiveMemory(t.Context(), selection, &liveLoadError{required: 1}, time.Now(), nil); !errors.Is(err, ErrMemoryPressureTimeout) || errors.Is(err, inference.ErrCapacity) {
+	if err := r.waitForLiveMemory(t.Context(), selection, &liveLoadError{required: 1}, time.Now()); !errors.Is(err, ErrMemoryPressureTimeout) || errors.Is(err, inference.ErrCapacity) {
 		t.Fatalf("expired wait = %v", err)
 	}
 	current, err := r.config.ModelStore.Selection()
@@ -68,82 +68,10 @@ func TestGrowthChargesOnlyRemainingDeviceAllocations(t *testing.T) {
 	r.config.SystemMemory = func() (inference.LiveMemory, error) { return inference.LiveMemory{AvailableBytes: available}, nil }
 	plan := resourcePlan{KVCapacityBytes: 60, WorkspaceBytes: 20, AllocatorCacheBytes: 10, DeviceReservationBytes: 200}
 	obs := memoryObservation{KVBytes: 25, AllocatedDeviceBytes: 155}
-	testutil.FailErr(t, "fit the incremental allocation", r.checkGrowth(plan, obs, nil))
+	testutil.FailErr(t, "fit the incremental allocation", r.checkGrowth(plan, obs))
 	available--
-	if err := r.checkGrowth(plan, obs, nil); !errors.Is(err, inference.ErrCapacity) {
+	if err := r.checkGrowth(plan, obs); !errors.Is(err, inference.ErrCapacity) {
 		t.Fatalf("accepted the oversized allocation: %v", err)
-	}
-}
-
-func TestMeasuredWarningAdmissionRemainsRevisionAndWindowBound(t *testing.T) {
-	p, r := fixtureProviderBackend(t, "mlx")
-	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Question"}}, MaxTokens: 2}
-	r.config.ContextLimit = 8192
-	active, err := r.config.ModelStore.Active()
-	testutil.FailErr(t, "read test artifact", err)
-	artifact, err := runtimeArtifactID(active[DefaultModelID+"/mlx"])
-	testutil.FailErr(t, "identify test artifact", err)
-	const peak = 1 << 30
-	const margin = 2 << 30
-	r.memoryEnvelopes = []memoryEnvelope{{Artifact: artifact, PrefillChunk: r.config.PrefillChunk, MaxContext: 4096, PeakBytes: peak, MarginBytes: margin, ColdWarningQualified: true}}
-	if r.warningFor(artifact, 4097) != nil || r.warningFor("different revision", 5) != nil {
-		t.Fatal("warning envelope escaped its calibrated domain")
-	}
-	pressure := inference.PressureWarning
-	available := uint64(peak + margin)
-	r.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{AvailableBytes: available, Pressure: pressure}, nil
-	}
-	result, err := p.Complete(t.Context(), req)
-	testutil.FailErr(t, "complete foreground generation under calibrated warning", err)
-	if result.Content != "4" || r.ContextWindow() != 4096 {
-		t.Fatalf("warning admission: %q, window=%d", result.Content, r.ContextWindow())
-	}
-	available--
-	if _, _, err := r.loadBudget(&r.memoryEnvelopes[0], 0); !errors.Is(err, inference.ErrCapacity) {
-		t.Fatalf("accepted cold warning load below margin: %v", err)
-	}
-	available = 8 << 30
-	pressure = inference.PressureCritical
-	if _, _, err := r.loadBudget(&r.memoryEnvelopes[0], 0); !errors.Is(err, inference.ErrCapacity) {
-		t.Fatalf("critical load: %v", err)
-	}
-}
-
-func TestResidentWarningEnvelopeRequiresObservedAllocation(t *testing.T) {
-	_, r := fixtureProviderBackend(t, "mlx")
-	warning := &memoryEnvelope{PeakBytes: 2 << 30, MarginBytes: 1 << 30}
-	available := uint64(4 << 30)
-	r.config.SystemMemory = func() (inference.LiveMemory, error) {
-		return inference.LiveMemory{AvailableBytes: available, Pressure: inference.PressureWarning}, nil
-	}
-	if _, _, err := r.loadBudget(warning, 0); !errors.Is(err, inference.ErrCapacity) {
-		t.Fatalf("cold load under resident-only warning envelope: %v", err)
-	}
-	available = 2 << 30
-	_, _, err := r.loadBudget(warning, 1<<30)
-	testutil.FailErr(t, "fit measured peak after subtracting resident bytes", err)
-	available--
-	if _, _, err := r.loadBudget(warning, 1<<30); !errors.Is(err, inference.ErrCapacity) {
-		t.Fatalf("accepted resident warning growth below margin: %v", err)
-	}
-}
-
-func TestWindowFitsActualRequestAndDefersUncalibratedWarningSize(t *testing.T) {
-	_, r := fixtureProvider(t)
-	r.config.ContextLimit = 65536
-	window, err := r.loadWindow(12993+16384, nil, false)
-	testutil.FailErr(t, "fit the measured request", err)
-	if window != 29440 {
-		t.Fatalf("rounded context=%d", window)
-	}
-	_, err = r.loadWindow(29440, &memoryEnvelope{MaxContext: 16384}, true)
-	var transient *liveLoadError
-	if !errors.As(err, &transient) || errors.Is(err, ErrContextCapacityExceeded) {
-		t.Fatalf("warning-only ceiling became permanent: %v", err)
-	}
-	if _, err = r.loadWindow(65537, nil, false); !errors.Is(err, ErrContextCapacityExceeded) {
-		t.Fatalf("outside supported window: %v", err)
 	}
 }
 
@@ -257,5 +185,34 @@ func TestColdRendererWaitsThroughCriticalWithEnoughReclaimableBytes(t *testing.T
 	critical.Store(false)
 	if err := <-done; !errors.Is(err, ErrContextCapacityExceeded) || r.generation != 0 {
 		t.Fatalf("oversized request after pressure cleared: %v, generation %d", err, r.generation)
+	}
+}
+
+func TestWindowFitsActualRequest(t *testing.T) {
+	_, r := fixtureProvider(t)
+	r.config.ContextLimit = 65536
+	window, err := r.loadWindow(12993 + 16384)
+	testutil.FailErr(t, "fit the measured request", err)
+	if window != 29440 {
+		t.Fatalf("rounded context=%d", window)
+	}
+	if _, err = r.loadWindow(65537); !errors.Is(err, ErrContextCapacityExceeded) {
+		t.Fatalf("outside supported window: %v", err)
+	}
+}
+
+func TestLiveLoadBudgetAdmitsOnlyNormalPressure(t *testing.T) {
+	_, r := fixtureProviderBackend(t, "mlx")
+	for _, pressure := range []inference.MemoryPressure{inference.PressureNormal, inference.PressureWarning, inference.PressureCritical} {
+		r.config.SystemMemory = func() (inference.LiveMemory, error) {
+			return inference.LiveMemory{AvailableBytes: 8 << 30, Pressure: pressure}, nil
+		}
+		available, err := r.liveLoadBudget()
+		if (err == nil) != (pressure == inference.PressureNormal) || err != nil && !errors.Is(err, inference.ErrCapacity) {
+			t.Fatalf("pressure %v: available=%d err=%v", pressure, available, err)
+		}
+		if err == nil && available != 8<<30-liveLoadHeadroomBytes {
+			t.Fatalf("pressure %v: available=%d", pressure, available)
+		}
 	}
 }

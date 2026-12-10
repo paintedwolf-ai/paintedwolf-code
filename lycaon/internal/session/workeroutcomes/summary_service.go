@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -12,7 +11,7 @@ import (
 )
 
 type SummaryLimits interface {
-	Compaction(context.Context, *api.Session) compaction.CompactionConfig
+	WorkerSummaryMaxChars(context.Context, *api.Session) int
 }
 type SummaryDecisions interface {
 	GetByJob(context.Context, string) (api.WorkerDecisionRequest, bool, error)
