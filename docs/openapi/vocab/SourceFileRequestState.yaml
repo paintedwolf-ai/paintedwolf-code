@@ -4,6 +4,7 @@ go_package: lycaon/internal/db
 go_const_prefix: SourceFileRequestState
 description: The state of one source file request.
 groups:
+  purgeable: Retention may delete the request, since recovery never reads it again.
   recoverable: Startup recovery reads the request again.
   active: The request waits or runs.
   terminal: The request finished and records when.
@@ -13,10 +14,10 @@ values:
   - id: running
     groups: [active, recoverable]
   - id: completed
-    groups: [terminal]
+    groups: [terminal, purgeable]
   - id: failed
     groups: [terminal, recoverable]
   - id: canceled
-    groups: [terminal]
+    groups: [terminal, purgeable]
   - id: interrupted
     groups: [terminal, recoverable]

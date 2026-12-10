@@ -221,7 +221,7 @@ func TestProgramNativeDispatchRealEntryFixtures(t *testing.T) {
 		fc := newProgramReceiptFixture(t)
 		child := fc.childFor(t, tcCase.op)
 		res, ex, fr, tc, mem, invokeErr := runNative(t, fc, "fixture", child.Effects(), child, []string{tcCase.cmd, "input"}, tcCase.offered, func(context.Context, tools.ToolContext) (toolcontract.ProducerResult, error) {
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: tcCase.code, EffectCertainty: toolcontract.NoEffect}, tcCase.reject
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: tcCase.code, EffectCertainty: toolcontract.EffectNone}, tcCase.reject
 		})
 		refusal, proj := assertRenderedFeedback(t, fc, child, res, invokeErr, ex, fr, tc, mem, "rejected", tcCase.code)
 		if tcCase.code == "TOOL_NOT_OFFERED" && (!strings.Contains(refusal.Body, "request_tools") || !strings.Contains(proj, `"tool_loadable":true`)) {
@@ -250,7 +250,7 @@ func TestProgramNativeDispatchRealEntryFixtures(t *testing.T) {
 	f6 := newProgramReceiptFixture(t)
 	g6 := f6.childFor(t, "grep")
 	_, _, fr6, tc6, mem6, err6 := runNative(t, f6, "fixture", g6.Effects(), g6, []string{"grep", "input"}, nil, func(context.Context, tools.ToolContext) (toolcontract.ProducerResult, error) {
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, errors.New("stderr: Code: COMMAND_EFFECT_NOT_ALLOWED")
+		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, errors.New("stderr: Code: COMMAND_EFFECT_NOT_ALLOWED")
 	})
 	if prep6, prepErr := toolexecution.PrepareProgramFailure(t.Context(), fr6, f6.recorder, mem6, diagnosticScreen(f6), tc6, g6, err6); prep6 != nil || prepErr != nil {
 		t.Fatalf("misleading stderr fabricated native program failure: %+v %v", prep6, prepErr)

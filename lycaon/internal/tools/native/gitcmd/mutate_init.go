@@ -24,11 +24,11 @@ func runInit(ctx context.Context, p Prepared, tc tools.ToolContext, out *metered
 	}
 	bound, err := p.paths.Bind(ctx, target, true)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	ctx, done, err := bindTargetLaunch(ctx, p, tc, writeRoot(bound.Resolved.Abs))
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	failed := true
 	defer func() { done(failed) }()

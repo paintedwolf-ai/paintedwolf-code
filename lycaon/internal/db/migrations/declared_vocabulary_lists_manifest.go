@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-const declaredVocabularyListsShape = "c28150e68f84df24e0b988bc3aaf3dc96b678a8b0cefcfa607fcc29afeba1954"
+const declaredVocabularyListsShape = "923670d36d67a1d452dab8a0c669cc4b26a39a70bf9a171053d06b1c0e3234e6"
 
 //go:embed declared_vocabulary_lists.sql
 var declaredVocabularyListsSQL []byte
@@ -15,12 +15,12 @@ var declaredVocabularyListsStep = Step{
 	ID:       "declared-vocabulary-lists",
 	From:     Baseline{Revision: 5, Shape: sessionEntrySlotsShape},
 	To:       Baseline{Revision: 5, Shape: declaredVocabularyListsShape},
-	Checksum: "eb2dce8691d8d424d22ba2ff5e63732ff72f6340d44e94bc5563ce63e9dc0cd4",
+	Checksum: "1b3f1a9f5f0f6c05b480793cdc5a923f1388f8d309e119adde5b2a5df8a2ee2a",
 }
 
 func declaredVocabularyListsPart() Part {
 	return Part{
-		Source:        append(append(append([]byte{}, declaredVocabularyListsImplementation...), declaredVocabularyListsSQL...), tableRebuildImplementation...),
+		Source:        append(append(append(append([]byte{}, declaredVocabularyListsImplementation...), declaredVocabularyListsSQL...), declaredVocabularyListsRebuildSQL...), tableRebuildImplementation...),
 		RebuildTables: true,
 		Writes:        declaredVocabularyListsWrites,
 		Apply:         applyDeclaredVocabularyLists,

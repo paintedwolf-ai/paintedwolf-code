@@ -27,6 +27,22 @@ func AllWaitLeaseStatusValues() []WaitLeaseStatus {
 	return append([]WaitLeaseStatus(nil), allWaitLeaseStatusValues...)
 }
 
+// IsResumeCandidate reports whether the value is in the resume_candidate
+// group: The wait ended by a result, a timeout or an interruption, so the
+// latest one tells its caller what to resume.
+func (v WaitLeaseStatus) IsResumeCandidate() bool {
+	switch v {
+	case WaitLeaseStatusResolved, WaitLeaseStatusTimedOut, WaitLeaseStatusInterrupted:
+		return true
+	}
+	return false
+}
+
+// WaitLeaseStatusResumeCandidateValues returns the resume_candidate group in vocab order.
+func WaitLeaseStatusResumeCandidateValues() []WaitLeaseStatus {
+	return []WaitLeaseStatus{WaitLeaseStatusResolved, WaitLeaseStatusTimedOut, WaitLeaseStatusInterrupted}
+}
+
 // IsWoken reports whether the value is in the woken group: The wait ended by a
 // result or a timeout, so the worker resumes.
 func (v WaitLeaseStatus) IsWoken() bool {

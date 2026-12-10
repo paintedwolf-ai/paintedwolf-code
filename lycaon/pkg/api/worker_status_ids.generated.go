@@ -91,6 +91,21 @@ func WorkerStatusUnleasedValues() []WorkerStatus {
 	return []WorkerStatus{WorkerStatusPending, WorkerStatusWaiting, WorkerStatusHeld}
 }
 
+// IsUnsettled reports whether the value is in the unsettled group: The worker
+// has not settled, so its project keeps every root.
+func (v WorkerStatus) IsUnsettled() bool {
+	switch v {
+	case WorkerStatusPending, WorkerStatusRunning, WorkerStatusWaiting, WorkerStatusHeld:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusUnsettledValues returns the unsettled group in vocab order.
+func WorkerStatusUnsettledValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusPending, WorkerStatusRunning, WorkerStatusWaiting, WorkerStatusHeld}
+}
+
 // IsUnsuccessful reports whether the value is in the unsuccessful group: The
 // worker ended without a result, so work waiting on it cannot proceed.
 func (v WorkerStatus) IsUnsuccessful() bool {

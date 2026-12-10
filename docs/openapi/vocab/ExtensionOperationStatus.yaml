@@ -4,6 +4,10 @@ go_package: lycaon/internal/extensionstate
 go_untyped: true
 go_const_prefix: journal
 description: How far an extension operation reached.
+groups:
+  pending: The operation has not finished, so recovery completes or rolls it back.
 values:
   - id: prepared
+    groups: [pending]
   - id: files_applied
+    groups: [pending]

@@ -154,7 +154,7 @@ func (d *ProgramDispatcher) Launch(ctx context.Context, request commandprogram.O
 		return refusedResult("COMMAND_OPERAND_INVALID"), err
 	}
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}, err
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.EffectNone}, err
 	}
 	result, err = d.invokeExternal(ctx, request, streams)
 	if err == nil && result.Status == 0 {
@@ -212,7 +212,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		return refusedResult("COMMAND_OPERAND_INVALID"), err
 	}
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.NoEffect}, err
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: toolrejection.ToolOwnerInterruptedCode, EffectCertainty: toolcontract.EffectNone}, err
 	}
 	if resolved, ok, err := commandprogram.ResolveCommand(request.Argv); err == nil && ok && resolved.Name != "external" {
 		if bound, err := d.binder.Bind(resolved, request.Argv); err == nil && bound.Help {
@@ -804,7 +804,7 @@ func ownerFailure(err error) toolcontract.ProducerResult {
 	}
 	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}
 	if rejected := toolrejection.AsToolReject(err); rejected != nil {
-		result.Status, result.Terminal, result.StopCode, result.EffectCertainty = 2, toolcontract.ProducerRefused, rejected.Code, toolcontract.NoEffect
+		result.Status, result.Terminal, result.StopCode, result.EffectCertainty = 2, toolcontract.ProducerRefused, rejected.Code, toolcontract.EffectNone
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		result.Terminal = toolcontract.ProducerInterrupted

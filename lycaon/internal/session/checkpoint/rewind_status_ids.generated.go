@@ -44,6 +44,21 @@ func RewindStatusHoldsProjectValues() []RewindStatus {
 	return []RewindStatus{PhasePrepared, PhaseApplying, PhaseFilesApplied, PhaseDiverged}
 }
 
+// IsPurgeable reports whether the value is in the purgeable group: Retention
+// may delete the rewind journal.
+func (v RewindStatus) IsPurgeable() bool {
+	switch v {
+	case PhaseCommitted, PhaseRolledBack, PhaseDiverged:
+		return true
+	}
+	return false
+}
+
+// RewindStatusPurgeableValues returns the purgeable group in vocab order.
+func RewindStatusPurgeableValues() []RewindStatus {
+	return []RewindStatus{PhaseCommitted, PhaseRolledBack, PhaseDiverged}
+}
+
 // IsRecoverable reports whether the value is in the recoverable group: The
 // rewind stopped partway, so startup recovery finishes or rolls it back.
 func (v RewindStatus) IsRecoverable() bool {

@@ -55,7 +55,7 @@ func TestSequentialPlanRunsE2E(t *testing.T) {
 	testutil.WaitFor(t, "the admitted prompt settles", func() bool {
 		submission, err := sessionStore.Submissions.GetPromptSubmission(ctx, accepted.OperationID)
 		testutil.FailErr(t, "read admitted prompt", err)
-		if !submission.Status.Terminal() {
+		if !submission.Status.IsTerminal() {
 			return false
 		}
 		if submission.Status != store.PromptSubmissionComplete {

@@ -44,6 +44,21 @@ func SourceFileRequestStateActiveValues() []SourceFileRequestState {
 	return []SourceFileRequestState{SourceFileRequestStateQueued, SourceFileRequestStateRunning}
 }
 
+// IsPurgeable reports whether the value is in the purgeable group: Retention
+// may delete the request, since recovery never reads it again.
+func (v SourceFileRequestState) IsPurgeable() bool {
+	switch v {
+	case SourceFileRequestStateCompleted, SourceFileRequestStateCanceled:
+		return true
+	}
+	return false
+}
+
+// SourceFileRequestStatePurgeableValues returns the purgeable group in vocab order.
+func SourceFileRequestStatePurgeableValues() []SourceFileRequestState {
+	return []SourceFileRequestState{SourceFileRequestStateCompleted, SourceFileRequestStateCanceled}
+}
+
 // IsRecoverable reports whether the value is in the recoverable group: Startup
 // recovery reads the request again.
 func (v SourceFileRequestState) IsRecoverable() bool {

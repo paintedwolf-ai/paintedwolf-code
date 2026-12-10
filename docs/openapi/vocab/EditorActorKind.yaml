@@ -5,6 +5,7 @@ go_untyped: true
 go_const_prefix: actor
 description: Who changed an editor document.
 groups:
+  revertible: A change by this actor keeps undo bytes, so document history can revert it.
   document_actor: The actor changes a document's content; an external replica only relays changes.
   person_actor: A person stands behind the change, so the row names them.
   requests_mutation: The actor can ask the host to write an editor document.
@@ -12,7 +13,7 @@ values:
   - id: user
     groups: [document_actor, person_actor, requests_mutation]
   - id: agent
-    groups: [document_actor, requests_mutation]
+    groups: [document_actor, requests_mutation, revertible]
   - id: external
   - id: restore
-    groups: [document_actor, person_actor]
+    groups: [document_actor, person_actor, revertible]

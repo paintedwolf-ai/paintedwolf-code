@@ -28,3 +28,18 @@ var allInvocationProgramStateValues = []InvocationProgramState{
 func AllInvocationProgramStateValues() []InvocationProgramState {
 	return append([]InvocationProgramState(nil), allInvocationProgramStateValues...)
 }
+
+// IsActive reports whether the value is in the active group: The program has
+// not settled, so its executions may still change.
+func (v InvocationProgramState) IsActive() bool {
+	switch v {
+	case InvocationProgramStateRunning, InvocationProgramStateWaiting:
+		return true
+	}
+	return false
+}
+
+// InvocationProgramStateActiveValues returns the active group in vocab order.
+func InvocationProgramStateActiveValues() []InvocationProgramState {
+	return []InvocationProgramState{InvocationProgramStateRunning, InvocationProgramStateWaiting}
+}

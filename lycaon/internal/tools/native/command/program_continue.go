@@ -155,9 +155,9 @@ func programReceiptCertainty(outcome ProgramOutcome) toolcontract.EffectCertaint
 			if certainty != toolcontract.EffectAttempted {
 				certainty = toolcontract.EffectCompleted
 			}
-		case toolcontract.NoEffect:
+		case toolcontract.EffectNone:
 			if certainty == "" {
-				certainty = toolcontract.NoEffect
+				certainty = toolcontract.EffectNone
 			}
 		}
 	}

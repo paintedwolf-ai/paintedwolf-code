@@ -50,7 +50,7 @@ func TestBackgroundActivityPreservesClassifiedComparisonStatus(t *testing.T) {
 						return command.NativePrepared{}, err
 					}
 					return command.NativePrepared{Review: bound.Review("grep"), Invoke: func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
-						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: toolcontract.NativeComparisonPublication, EffectCertainty: toolcontract.NoEffect}, nil
+						return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: toolcontract.NativeComparisonPublication, EffectCertainty: toolcontract.EffectNone}, nil
 					}}, nil
 				}}
 				return map[string]command.NativeOperation{"grep": grep}

@@ -1,6 +1,9 @@
-# InvocationLifecycle: stored in invocation_receipts.lifecycle.
+# InvocationLifecycle: stored in invocation_receipts.lifecycle and carried by
+# InvocationReceipt.lifecycle. The nativemanifest constants and the OpenAPI
+# schema are generated from this file.
 name: InvocationLifecycle
 go_package: lycaon/internal/nativemanifest
+openapi: true
 go_untyped: true
 go_const_prefix: Lifecycle
 description: The kind of effect a tool call has, which decides how it recovers.

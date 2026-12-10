@@ -787,6 +787,38 @@ func (q *Queries) GetWorkerSummaryByToolCallID(ctx context.Context, arg GetWorke
 	return worker_summary_json, err
 }
 
+const hasActiveProjectSessions = `-- name: HasActiveProjectSessions :one
+SELECT EXISTS(
+    SELECT 1 FROM sessions s
+    WHERE s.project_id = ?1
+      AND s.archived_at IS NULL
+      AND (
+        s.status = 'busy'
+        OR s.activity_at > ?2
+        OR EXISTS (
+          SELECT 1 FROM turns t
+          WHERE t.session_id = s.id AND t.status IN (
+              -- codegen:TurnStatus.unpublished:start
+              'running', 'recovering'
+              -- codegen:TurnStatus.unpublished:end
+          )
+        )
+      )
+) AS active
+`
+
+type HasActiveProjectSessionsParams struct {
+	ProjectID   string `json:"project_id"`
+	ActiveSince string `json:"active_since"`
+}
+
+func (q *Queries) HasActiveProjectSessions(ctx context.Context, arg HasActiveProjectSessionsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasActiveProjectSessions, arg.ProjectID, arg.ActiveSince)
+	var active int64
+	err := row.Scan(&active)
+	return active, err
+}
+
 const insertCompactionSpillRef = `-- name: InsertCompactionSpillRef :exec
 INSERT INTO compaction_spill_refs (session_id, project_id, rel_path)
 VALUES (?, ?, ?)

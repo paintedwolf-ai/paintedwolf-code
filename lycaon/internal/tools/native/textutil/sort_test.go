@@ -205,8 +205,8 @@ func TestSortMergePreservesEndpointAndIndependentCloseFailure(t *testing.T) {
 				t.Fatalf("cause=%v closes=%d memory=%+v", err, reader.closes, inv.ports.Memory.InUse())
 			}
 			stages := []commandprogram.PipelineStageOutcome{
-				{ExecutionID: "sort", Result: toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, RequiredInputComplete: true, Closure: commandprogram.NativeConsumerClosure(output, err, "sort", "head")},
-				{ExecutionID: "head", Result: toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, RequiredInputComplete: true},
+				{ExecutionID: "sort", Result: toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, RequiredInputComplete: true, Closure: commandprogram.NativeConsumerClosure(output, err, "sort", "head")},
+				{ExecutionID: "head", Result: toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, RequiredInputComplete: true},
 			}
 			result, err := commandprogram.SettlePipeline("merge", stages, &commandprogram.OutcomeLatch{})
 			testutil.FailErr(t, "settle merged stream", err)
