@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/api/workersource"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -67,7 +68,7 @@ func (s *WorkerWorkspaces) HandleRestoreWorkerWorkspace(w http.ResponseWriter, r
 		substituted = []string{}
 	}
 	httpio.WriteJSON(w, http.StatusOK, wire.RestoreWorkerWorkspaceResponse{
-		Descriptor:       toWorkerWorkspaceDescriptorDTO(res.Descriptor),
+		Descriptor:       workersource.Descriptor(res.Descriptor, nil),
 		Restored:         res.Restored,
 		Incarnation:      res.Incarnation,
 		UnavailableFiles: unavailable,
@@ -97,27 +98,4 @@ func (s *WorkerWorkspaces) writeRestoreError(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	s.responses.InternalError(w, r, err)
-}
-
-func toWorkerWorkspaceDescriptorDTO(d workerworkspace.Descriptor) wire.WorkerWorkspaceDescriptor {
-	roots := make([]wire.WorkerWorkspaceRoot, 0, len(d.Roots))
-	for _, r := range d.Roots {
-		roots = append(roots, wire.WorkerWorkspaceRoot{
-			CapturedRootID: r.CapturedRootID,
-			Label:          r.Label,
-			IsPrimary:      r.IsPrimary,
-			DisplayPrefix:  r.DisplayPrefix,
-		})
-	}
-	return wire.WorkerWorkspaceDescriptor{
-		WorkspaceKey:   d.WorkspaceKey,
-		WorkerRecordID: d.WorkerRecordID,
-		BindingJobID:   d.BindingJobID,
-		WorkerName:     d.WorkerName,
-		AgentType:      d.AgentType,
-		Brief:          d.Brief,
-		State:          wire.WorkerWorkspaceState(d.State),
-		Incarnation:    d.Incarnation,
-		Roots:          roots,
-	}
 }
