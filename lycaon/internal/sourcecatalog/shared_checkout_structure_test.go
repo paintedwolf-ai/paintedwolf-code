@@ -240,10 +240,11 @@ func TestStructuralCompactionMetricsRecordInstallAndStaleDecline(t *testing.T) {
 	base := checkpointTestGeneration(t, store, nil, 20)
 	store.mu.Lock()
 	store.initializeStructureLocked()
-	store.installStructureLocked(cloneStructuralGeneration(base, 1))
+	releases := store.installStructureLocked(cloneStructuralGeneration(base, 1))
 	store.structure.compactionDebtBytes = structuralCompactionDebtBytes
 	store.structure.encodedBytes = 2 * structuralCompactionDebtBytes
 	store.mu.Unlock()
+	releases.run()
 
 	pin, err := store.retainGeneration(0, true)
 	testutil.FailErr(t, "retain generation", err)
@@ -266,9 +267,10 @@ func TestStructuralCompactionMetricsRecordInstallAndStaleDecline(t *testing.T) {
 	staleExpected := store.structure
 	newer := checkpointTestGeneration(t, store, nil, 25)
 	store.mu.Lock()
-	store.installStructureLocked(cloneStructuralGeneration(newer, store.structure.id+1))
+	newerReleases := store.installStructureLocked(cloneStructuralGeneration(newer, store.structure.id+1))
 	wantHead := store.structure
 	store.mu.Unlock()
+	newerReleases.run()
 
 	compacted := cloneStructuralGeneration(base, staleExpected.id+1)
 	declinedPin, err := store.installCompaction(t.Context(), staleExpected, compacted)

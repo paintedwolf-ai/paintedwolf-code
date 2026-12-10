@@ -130,6 +130,7 @@ func (s *indexStore) initializeStructureLocked() {
 func (p *GenerationPin) Release() {
 	p.once.Do(func() {
 		p.released.Store(true)
+		var retired *structuralGeneration
 		p.store.mu.Lock()
 		pin := p.store.pins.held[p.Generation]
 		if pin != nil {
@@ -141,16 +142,20 @@ func (p *GenerationPin) Release() {
 				if pin.value == p.store.structure {
 					p.store.structure = nil
 				}
-				pin.value.close()
-				noteStructuralProgress()
+				retired = pin.value
 			}
 		}
 		p.store.mu.Unlock()
+		if retired != nil {
+			retired.close()
+			noteStructuralProgress()
+		}
 	})
 }
 
-// The caller validates its captured head and invalidations under this same lock.
-func (s *indexStore) installStructureLocked(next *structuralGeneration) {
+// The caller validates its captured head under the lock and runs releases after unlocking.
+func (s *indexStore) installStructureLocked(next *structuralGeneration) deferredCloses {
+	var releases deferredCloses
 	previous := s.structure
 	s.structure = next
 	if previous != nil && previous.id != 0 && previous.id == s.pressureGeneration {
@@ -166,15 +171,16 @@ func (s *indexStore) installStructureLocked(next *structuralGeneration) {
 		completed := s.completed
 		s.completed = next
 		if completed != nil {
-			completed.close()
+			releases = append(releases, completed.close)
 		}
 	}
 	if previous != nil && s.pins.held[previous.id] == nil {
-		previous.close()
+		releases = append(releases, previous.close)
 		if previous.encodedBytes > next.encodedBytes {
-			noteStructuralProgress()
+			releases = append(releases, noteStructuralProgress)
 		}
 	}
+	return releases
 }
 
 func (s *indexStore) structurePublished(ctx context.Context) {

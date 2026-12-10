@@ -66,9 +66,10 @@ func TestTreeEvictionRechecksPinAdmittedAfterSelection(t *testing.T) {
 	generation, segment, page := lifecycleGeneration(t, store, 1)
 	store.mu.Lock()
 	store.initializeStructureLocked()
-	store.installStructureLocked(generation)
+	releases := store.installStructureLocked(generation)
 	selected := treeStoreEvictableLocked(store)
 	store.mu.Unlock()
+	releases.run()
 	if !selected {
 		t.Fatal("idle store was not an eviction candidate")
 	}
