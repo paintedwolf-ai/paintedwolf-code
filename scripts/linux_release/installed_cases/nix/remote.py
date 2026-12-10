@@ -16,13 +16,13 @@ import tempfile
 import urllib.parse
 import uuid
 
-from ..campaign.runtime import nix_command
-from .app import InstalledApp
-from .approval import approve_host_execution
-from .nix_fixture import derivation, load, path_presence, realized, store_file
-from .provider import ProviderFixture
-from .records import CaseUnavailable
-from .workflow import ToolTurn, wait_settled
+from ...campaign.runtime import nix_command
+from ..app import InstalledApp
+from ..approval import approve_host_execution
+from .fixture import derivation, load, path_presence, realized, store_file
+from ..provider import ProviderFixture
+from ..records import CaseUnavailable
+from ..workflow import ToolTurn, wait_settled
 
 
 def endpoint(value: str) -> tuple[str, int]:
@@ -155,7 +155,7 @@ def successful(ordinary: dict, approved: dict, remote: dict, namespace: int) -> 
 
 
 def scenario(binding: dict) -> tuple[str, dict, dict]:
-    from .nix_workflows import client, witness
+    from ..nix_workflows import client, witness
     client(binding)
     fixture, remote = select(binding)
     namespace = Path('/proc/self/ns/pid').stat().st_ino

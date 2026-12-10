@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
 
-from linux_release.installed_cases import nix_remote as remote
+from linux_release.installed_cases.nix import remote as remote
 from linux_release.installed_cases import nix_workflows
 from linux_release.installed_cases.records import CaseUnavailable
 

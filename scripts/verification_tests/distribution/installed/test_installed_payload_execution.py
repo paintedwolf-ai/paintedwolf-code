@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.linux_release.installed_cases.package_payload import (
+from scripts.linux_release.installed_cases.native_package.payload import (
     SETUID_LAUNCHER, BoundedReader, Entry, MetadataMismatch, cpio_entries, inspect, name, tar_entries, verify,
 )
 
@@ -112,7 +112,7 @@ class InstalledPayloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory) / "candidate.deb"
             package.write_bytes(b"unrelated package")
-            with patch("scripts.linux_release.installed_cases.package_payload.subprocess.Popen") as launch:
+            with patch("scripts.linux_release.installed_cases.native_package.payload.subprocess.Popen") as launch:
                 with self.assertRaisesRegex(ValueError, "selected artifact"):
                     inspect(package, "deb", "0" * 64)
                 launch.assert_not_called()

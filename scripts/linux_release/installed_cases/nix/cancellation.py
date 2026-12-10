@@ -7,14 +7,14 @@ import shlex
 import tempfile
 import time
 
-from .app import InstalledApp
-from .approval import approve_host_execution
-from .lifecycle import handle, mirror
-from .nix_fixture import load, observe, realized
-from .provider import ProviderFixture
-from .records import CaseUnavailable
-from .workflow import ToolTurn, accepted
-from ..campaign.runtime import nix_command
+from ..app import InstalledApp
+from ..approval import approve_host_execution
+from ..lifecycle import handle, mirror
+from .fixture import load, observe, realized
+from ..provider import ProviderFixture
+from ..records import CaseUnavailable
+from ..workflow import ToolTurn, accepted
+from ...campaign.runtime import nix_command
 
 
 def stopped(process: dict, before: dict, after: dict) -> bool:
@@ -24,7 +24,7 @@ def stopped(process: dict, before: dict, after: dict) -> bool:
 
 
 def scenario(binding: dict) -> tuple[str, dict, dict]:
-    from .nix_workflows import exercise
+    from ..nix_workflows import exercise
     authority, baseline, baseline_streams = exercise(binding, 'daemon')
     if authority != 'passed':
         return 'failed', {'daemon_authority': baseline}, baseline_streams

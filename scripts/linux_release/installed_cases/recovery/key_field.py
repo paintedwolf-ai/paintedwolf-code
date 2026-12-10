@@ -1,7 +1,7 @@
 """Write the synthetic key only in its installed provider's selected Settings card."""
-from .desktop_ui import DesktopUI
-from .provider import GUI_API_KEY
-from .records import CaseUnavailable
+from ..desktop_ui import DesktopUI
+from ..provider import GUI_API_KEY
+from ..records import CaseUnavailable
 
 
 class RecoveryKeyField(DesktopUI):
