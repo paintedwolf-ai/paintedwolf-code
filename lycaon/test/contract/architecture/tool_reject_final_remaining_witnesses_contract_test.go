@@ -260,7 +260,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	combinedCapArgs := map[string]any{
 		"command": "echo combined",
 		"capability_request": map[string]any{
-			"process_control": true,
+			"socket_paths": []any{sockPath},
 			"direct_ip": map[string]any{
 				"declared_destinations": []any{"1.2.3.4:443"},
 			},
@@ -281,7 +281,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"combined invocation capability non-human refusal",
 		err,
-		isolation.CodeExecutionCapabilityDenied,
+		isolation.CodeSocketPathDenied,
 		"(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).raiseAndWaitToolApproval",
 	)
 
