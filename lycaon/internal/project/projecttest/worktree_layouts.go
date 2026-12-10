@@ -1,12 +1,13 @@
 package projecttest
 
 import (
-	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -95,9 +96,9 @@ func (b *layoutBuilder) path(rel string) string { return filepath.Join(b.base, r
 func (b *layoutBuilder) repo(rel string, dirs ...string) string {
 	b.t.Helper()
 	top := b.path(rel)
-	writeFile(b.t, filepath.Join(top, "README"))
+	b.writeFile(filepath.Join(rel, "README"))
 	for _, dir := range dirs {
-		writeFile(b.t, filepath.Join(top, dir, "file"))
+		b.writeFile(filepath.Join(rel, dir, "file"))
 	}
 	gittest.InitCommit(b.t, top, "fixture")
 	return top
@@ -178,7 +179,7 @@ func unversionedRootLayout(t testing.TB) WorktreeLayout {
 	top := b.repo("repo")
 	b.worktree("repo", top)
 	loose := b.path("loose")
-	writeFile(t, filepath.Join(loose, "file"))
+	b.writeFile(filepath.Join("loose", "file"))
 	b.root("repo", top, "repo", ".")
 	b.root("loose", loose, "", "")
 	return b.layout
@@ -195,8 +196,12 @@ func projectionBoundaryLayout(t testing.TB) WorktreeLayout {
 	return b.layout
 }
 
-func writeFile(t testing.TB, path string) {
-	t.Helper()
-	testutil.FailErr(t, "mkdir fixture folder", os.MkdirAll(filepath.Dir(path), 0o755))
-	testutil.FailErr(t, "write fixture file", os.WriteFile(path, []byte("fixture\n"), 0o644))
+func (b *layoutBuilder) writeFile(rel string) {
+	b.t.Helper()
+	_, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: b.base, Rel: rel},
+		Source:   strings.NewReader("fixture\n"),
+		Mode:     0o644,
+	})
+	testutil.FailErr(b.t, "write fixture file", err)
 }

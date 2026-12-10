@@ -305,7 +305,6 @@ var StructGoInternal = map[string]string{
 	"TranscriptPageQuery":       "query-string carrier; parameters are declared in docs/openapi/components/parameters.yaml",
 	"ModelReasoning":            "Message carries it as json:\"-\"",
 	"DetectionPackRejectedRule": "pack loader diagnostic; DetectionPack carries the counts",
-	"TextField":                 "MapText visitor argument; never serialized",
 
 	"PromoteOverlayInput":     "promote_overlay tool arguments, not an HTTP body",
 	"WorkerPromoteResolution": "promote_overlay tool argument member",
