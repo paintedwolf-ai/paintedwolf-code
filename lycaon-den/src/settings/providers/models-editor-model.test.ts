@@ -453,7 +453,7 @@ describe("models-editor-model", () => {
       provider_id: "litellm-proxy",
       model: "claude-sonnet-4-5",
     });
-    expect(orphan.map((g) => g.group)).toEqual(["local"]);
+    expect(orphan.map((g) => g.group)).toEqual(["other"]);
   });
 
   it("modelAssignmentOptionGroups splits options into local, cloud, and custom", () => {
