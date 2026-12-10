@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
@@ -105,7 +106,7 @@ func offeredCoordinatorTools(t *testing.T, runCtx api.CoordinatorRunContext) fun
 
 func gateFeedbackToolCatalog(t *testing.T) *toolvocab.Catalog {
 	t.Helper()
-	eff := contractcheck.StockCatalog(t)
+	eff := extpackstest.StockCatalog(t)
 	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
 	contractcheck.FailErr(t, "load tool profiles", err)
 	schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)

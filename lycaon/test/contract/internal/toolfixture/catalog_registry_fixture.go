@@ -39,6 +39,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -192,7 +193,7 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 	t.Helper()
 	root := contractcheck.RepoRoot(t)
 	configRoot := filepath.Join(root, "lycaon")
-	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{ConfigRoot: configRoot, Catalog: contractcheck.StockCatalog(t)})
+	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{ConfigRoot: configRoot, Catalog: extpackstest.StockCatalog(t)})
 	contractcheck.FailErr(t, "toolhost.NewRuntime failed", err)
 	applyStockToolSchemas(t, rt)
 	sqlDB := contractRegistryStore(t)
@@ -292,7 +293,7 @@ func ContractServeBootRegistry(t *testing.T) *tools.DefaultRegistry {
 // shipped metadata, as the serving registry does.
 func RegisterCatalogToolsForContract(t *testing.T) *tools.DefaultRegistry {
 	t.Helper()
-	schemas, err := extpacks.LoadEffectiveRegistrySchemas(contractcheck.StockCatalog(t))
+	schemas, err := extpacks.LoadEffectiveRegistrySchemas(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "LoadEffectiveRegistrySchemas", err)
 	reg, err := tools.NewCatalogRegistry(schemas)
 	contractcheck.FailErr(t, "NewCatalogRegistry", err)
