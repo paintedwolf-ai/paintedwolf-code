@@ -12,46 +12,54 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	gconfig "github.com/zricethezav/gitleaks/v8/config"
 	"github.com/zricethezav/gitleaks/v8/detect"
-	"github.com/zricethezav/gitleaks/v8/regexp"
 )
 
-// asciiFoldMember returns the lowercase ASCII letter in r's simple fold orbit.
-func asciiFoldMember(r rune) (rune, bool) {
-	f := r
-	for {
-		if f < utf8.RuneSelf && unicode.IsLetter(f) {
-			return unicode.ToLower(f), true
-		}
-		if f = unicode.SimpleFold(f); f == r {
-			return 0, false
-		}
-	}
-}
-
-// Keyword search folds case exactly as (?i) does wherever an ASCII letter is
-// reachable, and lowercases every other rune.
-func TestKeywordFoldReachesTheASCIIMemberOfEveryFoldOrbit(t *testing.T) {
-	caseless := map[rune]*regexp.Regexp{}
+func TestKeywordFoldPreservesEveryCaseRelation(t *testing.T) {
+	t.Parallel()
 	for r := rune(0); r <= unicode.MaxRune; r++ {
 		if !utf8.ValidRune(r) {
 			continue
 		}
-		want := string(unicode.ToLower(r))
-		letter, ok := asciiFoldMember(r)
-		if ok {
-			want = string(letter)
-			re := caseless[letter]
-			if re == nil {
-				re = regexp.MustCompile(`(?i)^` + want + `$`)
-				caseless[letter] = re
-			}
-			if !re.MatchString(string(r)) {
-				t.Fatalf("(?i)%s does not match U+%04X; fold orbit and regex disagree", want, r)
+		folded := gconfig.FoldKeywordRune(r)
+		if utf8.RuneLen(folded) > utf8.RuneLen(r) {
+			t.Fatalf("folding %U into %U expanded its encoding", r, folded)
+		}
+		if r < utf8.RuneSelf && folded != unicode.ToLower(r) {
+			t.Fatalf("folding ASCII %U produced %U", r, folded)
+		}
+		for _, related := range [...]rune{folded, unicode.SimpleFold(r), unicode.ToLower(r), unicode.ToUpper(r), unicode.ToTitle(r)} {
+			if got := gconfig.FoldKeywordRune(related); got != folded {
+				t.Fatalf("folding %U and %U produced %U and %U", r, related, folded, got)
 			}
 		}
-		if got := gconfig.FoldKeyword(string(r)); got != want {
-			t.Fatalf("FoldKeyword(U+%04X) = %q, want %q", r, got, want)
+	}
+}
+
+func TestFoldedKeywordEncodingsAgree(t *testing.T) {
+	var input, want strings.Builder
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if utf8.ValidRune(r) {
+			input.WriteRune(r)
+			want.WriteRune(gconfig.FoldKeywordRune(r))
 		}
+	}
+	// Each invalid byte decodes as a replacement rune in the regex matcher.
+	for b := utf8.RuneSelf; b <= 255; b++ {
+		input.WriteByte(byte(b))
+		input.WriteByte(' ')
+		want.WriteRune(utf8.RuneError)
+		want.WriteByte(' ')
+	}
+	if got := gconfig.FoldKeyword(input.String()); got != want.String() {
+		t.Fatal("string fold differs from folding decoded runes")
+	}
+	canonical := want.String()
+	if allocs := testing.AllocsPerRun(3, func() { _ = gconfig.FoldKeyword(canonical) }); allocs != 0 {
+		t.Fatalf("folding canonical text allocated %g times", allocs)
+	}
+	const prefix = "prefix "
+	if got := gconfig.AppendFoldedKeyword([]byte(prefix), []byte(input.String())); string(got) != prefix+want.String() {
+		t.Fatal("appended fold differs from folding decoded runes")
 	}
 }
 
