@@ -32,6 +32,21 @@ func TestDedupeAndSortIsIndependentOfHitOrder(t *testing.T) {
 	}
 }
 
+func TestEqualSourceSpanWithDistinctCapturedValues(t *testing.T) {
+	first := Match{Start: 2, End: 12, RuleID: "same-rule", GenericShape: "AAA", Fingerprint: "first"}
+	otherShape := first
+	otherShape.GenericShape = "9999"
+	otherValue := first
+	otherValue.Fingerprint = "second"
+	for _, other := range []Match{otherShape, otherValue} {
+		forward := DedupeAndSort([]Match{first, other})
+		backward := DedupeAndSort([]Match{other, first})
+		if len(forward) != 1 || !slices.Equal(forward, backward) {
+			t.Fatalf("one source interval yielded inconsistent findings: %v and %v", forward, backward)
+		}
+	}
+}
+
 // hitPermutations returns the reversal, every rotation, and seeded shuffles.
 func hitPermutations(hits []Match) [][]Match {
 	reversed := slices.Clone(hits)

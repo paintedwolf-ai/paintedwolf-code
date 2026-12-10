@@ -447,6 +447,9 @@ func dedupeOverlaps(hits []Match) []Match {
 			cmp.Compare(a.Start, b.Start),
 			cmp.Compare(b.End, a.End),
 			cmp.Compare(a.RuleID, b.RuleID),
+			// Different decoded captures can occupy the same encoded source interval.
+			cmp.Compare(a.GenericShape, b.GenericShape),
+			cmp.Compare(a.Fingerprint, b.Fingerprint),
 		)
 	})
 	kept := make([]Match, 0, len(ordered))
