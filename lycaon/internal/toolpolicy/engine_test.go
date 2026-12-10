@@ -368,7 +368,7 @@ func TestProjectRuleRefusalKeepsTheCodeTheSessionCatalogDeclares(t *testing.T) {
 	eng := NewEngine(EngineDeps{Rules: posture})
 
 	for session, want := range map[string]policycode.Code{"declares": registered.Row(row), "undeclared": policycode.ApprovalRuleDenied} {
-		err := eng.EvaluateInvoke(t.Context(), &api.Session{ID: session, Posture: api.SessionPostureBuild, WorkspacePath: dir}, "write", nil)
+		err := eng.EvaluateInvoke(t.Context(), &api.Session{ID: session, ProjectID: "p1", Posture: api.SessionPostureBuild, WorkspacePath: dir}, "write", nil)
 		refusal, ok := guidance.RefusalFromError(err)
 		if !ok || refusal.Code() != want || toolrejection.AsToolReject(err).Code != want {
 			t.Fatalf("session %s: refusal = %v, want code %v", session, err, want)

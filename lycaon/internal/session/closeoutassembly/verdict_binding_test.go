@@ -121,7 +121,7 @@ func TestEvaluateVerdictGroundingBindsAnUncitedReviewersObservedEvidence(t *test
 	reader := groundingEvidence{
 		ledgers: map[string]evidence.Ledger{
 			"child-skeptic": evidence.AssembleLedger([]evidence.Record{{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "auth/session.go"}}),
-			"child-critic":  evidence.AssembleLedger([]evidence.Record{{Handle: "read#1", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "auth/token.go"}}),
+			"child-critic":  evidence.AssembleLedger([]evidence.Record{{Handle: "read#2", Kind: "read", Shape: evidence.ShapeFileRegion, Path: "auth/token.go"}}),
 		},
 		legs: []guidance.EvidenceLeg{
 			{ChildSessionID: "child-skeptic", LegID: "leg-skeptic"},
@@ -145,7 +145,7 @@ func TestEvaluateVerdictGroundingBindsAnUncitedReviewersObservedEvidence(t *test
 	for _, item := range eval.Grounding.CitedEvidence {
 		handles[item.Handle] = true
 	}
-	if !handles["leg-skeptic:read#1"] || !handles["leg-critic:read#1"] {
+	if !handles["leg-skeptic:read#1"] || !handles["leg-critic:read#2"] {
 		t.Fatalf("cited evidence = %+v want both reviewers", eval.Grounding.CitedEvidence)
 	}
 }

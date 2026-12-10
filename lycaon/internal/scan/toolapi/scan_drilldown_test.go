@@ -287,9 +287,11 @@ func TestNativeScanSummaryPackAndPassID(t *testing.T) {
 func TestScanToolsRefuseMissingOrIncompleteScansWithTypedCodes(t *testing.T) {
 	reg, _, store, projectDir := registerNativeScanTools(t)
 	const complete, pending = "11111111-aaaa-4aaa-8aaa-000000000001", "22222222-bbbb-4bbb-8bbb-000000000002"
+	canonical, err := scanbase.CanonicalPath(projectDir)
+	testutil.FailErr(t, "canonical project path", err)
 	for id, status := range map[string]wire.CodeScanStatus{complete: wire.CodeScanStatusComplete, pending: wire.CodeScanStatusPending} {
 		testutil.FailErr(t, "insert scan", store.Runs.Insert(context.Background(), wire.CodeScan{
-			ID: id, CanonicalPath: projectDir, ScannerID: "lycaon-sca",
+			ID: id, CanonicalPath: canonical, ScannerID: "lycaon-sca",
 			Categories: []wire.ScanCategory{wire.ScanCategorySCA}, Status: status, CreatedAt: time.Now().UTC(),
 		}, nil, ""))
 	}

@@ -63,7 +63,10 @@ func TestStandingWatchCreateRefusesEachInvalidField(t *testing.T) {
 		{"conditions[0].at", func(in *watch.StandingWatchInput) { in.Conditions = timer(awaitstore.Condition{At: "soon"}) }},
 		{"conditions[0].at", func(in *watch.StandingWatchInput) { in.Conditions = timer(awaitstore.Condition{At: "2000-01-01T09:00"}) }},
 		{"conditions[0].root", func(in *watch.StandingWatchInput) { in.Conditions[0].Root = "" }},
-		{"conditions[0].root", func(in *watch.StandingWatchInput) { in.Conditions[0].Root = "elsewhere" }},
+		{"conditions[0].root", func(in *watch.StandingWatchInput) {
+			in.Authority = watch.Authority{Roots: []watch.WatchRootGrant{{Label: "repo"}}}
+			in.Conditions[0].Root = "elsewhere"
+		}},
 		{"conditions[0].ref", func(in *watch.StandingWatchInput) { in.Conditions[0].Ref = "main" }},
 		{"conditions[0].include_own", func(in *watch.StandingWatchInput) {
 			in.Conditions = []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "watched.txt", IncludeOwn: true}}
@@ -75,6 +78,7 @@ func TestStandingWatchCreateRefusesEachInvalidField(t *testing.T) {
 			in.Conditions = []awaitstore.Condition{{Kind: "file_change", Root: "repo", Path: "../outside"}}
 		}},
 		{"conditions[0].root", func(in *watch.StandingWatchInput) {
+			in.Authority = watch.Authority{Roots: []watch.WatchRootGrant{{Label: "repo"}}}
 			in.Conditions = []awaitstore.Condition{{Kind: "file_change", Root: "elsewhere", Path: "watched.txt"}}
 		}},
 		{"conditions[0].glob", func(in *watch.StandingWatchInput) {
