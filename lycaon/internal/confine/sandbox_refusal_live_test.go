@@ -125,6 +125,9 @@ func TestOrdinaryToolchainsStartWithoutRefusals(t *testing.T) {
 	config := outsideTemporaryWriteRoots(t)
 	t.Setenv("HOME", config)
 	t.Setenv("XDG_CONFIG_HOME", config)
+	cache := filepath.Join(config, "cache")
+	t.Setenv("XDG_CACHE_HOME", cache)
+	testutil.FailErr(t, "initialize the cache convention", os.MkdirAll(cache, 0700))
 	for _, root := range toolchain.ResidualRoots() {
 		testutil.FailErr(t, "initialize residual toolchain state", os.MkdirAll(root, 0700))
 	}

@@ -33,11 +33,16 @@ func cacheConventionRoots(home string) []string {
 }
 
 // CacheConventionDir is the cache directory toolchain caches are pointed
-// below: the first absolute cache convention root, or "" when there is none.
+// below: the first cache convention root that exists, or "" when none does.
+// A missing root grants nothing, so a cache pointed into it could not be
+// created and the toolchain keeps its own default instead.
 func CacheConventionDir() string {
 	home, _ := os.UserHomeDir()
 	for _, root := range cacheConventionRoots(home) {
-		if filepath.IsAbs(root) {
+		if !filepath.IsAbs(root) {
+			continue
+		}
+		if info, err := os.Stat(root); err == nil && info.IsDir() {
 			return root
 		}
 	}

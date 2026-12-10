@@ -1,6 +1,7 @@
 package command
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolchain"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -19,6 +21,7 @@ func TestAgentCommandLaunchCarriesTheToolchainEnvironment(t *testing.T) {
 	t.Setenv("HOME", home)
 	cacheBase := filepath.Join(home, "cache")
 	t.Setenv("XDG_CACHE_HOME", cacheBase)
+	testutil.FailErr(t, "create the cache convention", os.Mkdir(cacheBase, 0o700))
 	confinement := &confine.Confinement{Roots: []string{t.TempDir()}}
 	launch := agentCommandLaunch(tools.ToolContext{}, "test-command", confinement, nil, "synthetic command")
 
