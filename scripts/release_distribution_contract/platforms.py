@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from functools import cache
 from pathlib import Path
 import re
 
@@ -51,31 +52,33 @@ def parse_platforms(raw: bytes) -> dict[str, dict]:
     return result
 
 
+@cache
+def supported_platforms():
+    """Select the trusted controller's catalog independently of the release being inspected."""
+    return load_platforms(LEGACY_PLATFORMS.with_name("release-platforms.json"))
+
+
 def validate_release_catalog(raw: bytes) -> dict[str, dict]:
     """Validate shipping inputs while keeping package publication separate from updates."""
     platforms = parse_platforms(raw)
     fields = {'artifact_arch', 'goarch', 'goos', 'package_extensions', 'publication',
               'runner', 'updater_extension', 'updater_key'}
-    identities = {
-        'darwin-aarch64': ('darwin', 'arm64', 'aarch64'),
-        'linux-x86_64': ('linux', 'amd64', 'x86_64'),
-        'linux-aarch64': ('linux', 'arm64', 'aarch64'),
-        'windows-x86_64': ('windows', 'amd64', 'x86_64'),
-    }
-    if set(platforms) != set(identities):
+    supported = supported_platforms()
+    if platforms.keys() != supported.keys():
         raise ValueError('release platform set differs from the supported adapters')
-    linux = {'linux-aarch64', 'linux-x86_64'}
+    linux = {key for key, rule in supported.items() if rule['goos'] == 'linux'}
     for key, row in platforms.items():
         if (set(row) != fields or not isinstance(row['runner'], str) or not row['runner']
-                or (row['goos'], row['goarch'], row['artifact_arch']) != identities[key]):
+                or any(row[field] != supported[key][field] for field in ('goos', 'goarch', 'artifact_arch'))):
             raise ValueError('release platform execution fields are invalid')
         if row['goos'] == 'linux':
-            if row['package_extensions'] != ['deb', 'rpm', 'pkg.tar.zst'] or row['updater_extension'] is not None:
+            if row['package_extensions'] != supported[key]['package_extensions'] or row['updater_extension'] is not None:
                 raise ValueError('native Linux requires every package form and no automatic updater')
         elif row['publication'] == 'public' and row['updater_extension'] is None:
             raise ValueError('public non-Linux platform requires its automatic updater')
     public = {key for key, row in platforms.items() if row['publication'] == 'public'}
-    if public not in ({'darwin-aarch64'}, {'darwin-aarch64', *linux}):
+    required = {key for key, row in supported.items() if row['goos'] == 'darwin'}
+    if public not in (required, required | linux):
         raise ValueError('release must retain macOS and publish both Linux architectures together')
     return platforms
 

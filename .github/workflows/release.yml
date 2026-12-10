@@ -1192,7 +1192,7 @@ jobs:
           while IFS= read -r selected; do
             PYTHONPATH=scripts python3 -m scripts.release_distribution_contract.channels check --file release-plan/channel-plan.json
             optional=()
-            if [[ "${CHANNEL}" == stable && "${selected}" == preview ]]; then optional=(--advance-if-newer); fi
+            if [[ "${selected}" != "${CHANNEL}" ]]; then optional=(--advance-if-newer); fi
             bash scripts/release-r2-publish-pointer.sh \
               --file release-metadata/latest.json --channel "${selected}" --generation "${SIGNING_GENERATION}" "${optional[@]}"
           done < <(jq -r '.channels[]' release-plan/channel-plan.json)

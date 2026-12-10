@@ -107,13 +107,11 @@ jobs:
           PLATFORM: ${{ matrix.updater_key }}
           CANDIDATE_RUNNER_LABEL: ${{ matrix.runner }}
           EXPECTED_GOARCH: ${{ matrix.goarch }}
+          ARTIFACT_ARCH: ${{ matrix.artifact_arch }}
         run: |
           set -euo pipefail
           [[ "$(go env GOOS)" == linux && "$(go env GOARCH)" == "${EXPECTED_GOARCH}" ]]
-          case "${EXPECTED_GOARCH}" in
-            amd64) [[ "$(rustc --print host-tuple)" == x86_64-unknown-linux-gnu ]] ;;
-            arm64) [[ "$(rustc --print host-tuple)" == aarch64-unknown-linux-gnu ]] ;;
-          esac
+          [[ "$(rustc --print host-tuple)" == "${ARTIFACT_ARCH}-unknown-linux-gnu" ]]
           ./task release:candidate:select -- --platform "${PLATFORM}" --runner-label "${CANDIDATE_RUNNER_LABEL}" \
             --architecture "${EXPECTED_GOARCH}"
       - name: Install Linux bundle and audit dependencies
@@ -292,10 +290,11 @@ jobs:
       - name: Verify the native runner
         env:
           EXPECTED_GOARCH: ${{ matrix.goarch }}
+          ARTIFACT_ARCH: ${{ matrix.artifact_arch }}
         run: |
           set -euo pipefail
           [[ "$(go env GOOS)" == darwin && "$(go env GOARCH)" == "${EXPECTED_GOARCH}" ]]
-          [[ "${EXPECTED_GOARCH}" == arm64 && "$(rustc --print host-tuple)" == aarch64-apple-darwin ]]
+          [[ "$(rustc --print host-tuple)" == "${ARTIFACT_ARCH}-apple-darwin" ]]
       - name: Restore the decision engine build
         uses: ./.github/actions/cache-decide
       - uses: ./.github/actions/cache-go
