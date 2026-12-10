@@ -126,7 +126,7 @@ func initFileAndGitBaselines(ctx context.Context, s *Store, req *RegisterRequest
 				gap := &MatchInput{
 					SourceKind:   "file_change",
 					OccurrenceID: fmt.Sprintf("file_gap:roots:%d", altIdx),
-					Outcome:      "coverage_exceeded",
+					Outcome:      awaitstore.OutcomeCoverageExceeded,
 					Evidence:     map[string]any{"kind": "file_change", "root": cond.Root, "path": cond.Path, "gap": "root_budget_exceeded"},
 				}
 				return manifests, gap, true, nil
@@ -143,7 +143,7 @@ func initFileAndGitBaselines(ctx context.Context, s *Store, req *RegisterRequest
 				gap := &MatchInput{
 					SourceKind:   "file_change",
 					OccurrenceID: fmt.Sprintf("file_gap:budget:%d", altIdx),
-					Outcome:      "coverage_exceeded",
+					Outcome:      awaitstore.OutcomeCoverageExceeded,
 					Evidence: map[string]any{
 						"kind": "file_change",
 						"root": cond.Root,
@@ -233,7 +233,7 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 			_, _, _ = s.RecordMatch(ctx, reg.WatchID, MatchInput{
 				SourceKind:   "file_change",
 				OccurrenceID: fmt.Sprintf("file_gap:%d:%s", altIdx, gapReason),
-				Outcome:      "coverage_exceeded",
+				Outcome:      awaitstore.OutcomeCoverageExceeded,
 				Evidence: map[string]any{
 					"kind": "file_change",
 					"root": cond.Root,
@@ -258,7 +258,7 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 			return emitSourceWatchMatch(s, ctx, reg, MatchInput{
 				SourceKind:   "file_change",
 				OccurrenceID: fmt.Sprintf("file_resync:%d:%s", altIdx, curEncoded),
-				Outcome:      "resync",
+				Outcome:      awaitstore.OutcomeResync,
 				Evidence: map[string]any{
 					"kind":        "file_change",
 					"root":        cond.Root,
@@ -335,7 +335,7 @@ func recordFileChangeEffectsAndDiffs(s *Store, ctx context.Context, in fileChang
 		ok, rErr := emitSourceWatchMatch(s, ctx, in.reg, MatchInput{
 			SourceKind:   "file_change",
 			OccurrenceID: "file_effect:" + eff.EffectID,
-			Outcome:      "satisfied",
+			Outcome:      awaitstore.OutcomeSatisfied,
 			Evidence:     ev,
 		}, map[string]string{
 			fileLedgerOrdCursorKey():         strconv.FormatInt(eff.Ordinal, 10),
@@ -382,7 +382,7 @@ func recordFileChangeEffectsAndDiffs(s *Store, ctx context.Context, in fileChang
 		ok, rErr := emitSourceWatchMatch(s, ctx, in.reg, MatchInput{
 			SourceKind:   "file_change",
 			OccurrenceID: occ,
-			Outcome:      "satisfied",
+			Outcome:      awaitstore.OutcomeSatisfied,
 			Evidence:     ev,
 		}, map[string]string{
 			fileLedgerOrdCursorKey():         strconv.FormatInt(in.maxOrd, 10),

@@ -6246,8 +6246,7 @@ export interface components {
             /** @description Latest 1-based round ordinal when at least one round exists. */
             round?: number;
             scope_mode?: string;
-            /** @description Derived workspace state for this worker (shared, retained, preparing, refreshed, reset, recovering). */
-            workspace_state?: string;
+            workspace_state?: components["schemas"]["WorkerWorkspaceState"];
             state: components["schemas"]["WorkerState"];
             reason?: components["schemas"]["WorkerStateReason"];
             /** @description Derived display label for state and reason. */
@@ -6530,8 +6529,7 @@ export interface components {
         BackgroundProcessTerminationReason: "exited" | "timed_out" | "stopped_by_agent" | "stopped_by_user" | "chat_deleted" | "project_deleted" | "root_detached" | "app_quit" | "worker_completed" | "worker_canceled";
         /** @description The settled command activity, including handled nonzero exits. */
         BackgroundProcessActivity: {
-            /** @enum {string} */
-            state: "completed" | "failed" | "refused" | "interrupted";
+            state: components["schemas"]["CommandActivityState"];
             outcome: string;
         };
         BackgroundProcessEvent: {
@@ -7321,8 +7319,7 @@ export interface components {
             effect_ids?: string[];
         };
         SourceStepBriefingScope: {
-            /** @enum {string} */
-            kind: "file" | "command" | "git" | "outside";
+            kind: components["schemas"]["SourceStepBriefingScopeKind"];
             branch_id?: string;
             root_ids: string[];
             file_id?: string;
@@ -7407,8 +7404,7 @@ export interface components {
             cache_epoch: string;
             /** @description Decimal integer; zero only while absent. */
             revision: string;
-            /** @enum {string} */
-            status: "absent" | "idle" | "pending" | "complete" | "failed" | "canceled";
+            status: components["schemas"]["BriefingAttemptStatus"];
             attempt_id?: string;
             /** @enum {string} */
             attempt_trigger?: "automatic" | "manual";
@@ -7768,7 +7764,7 @@ export interface components {
             code: string;
             message: string;
             fix?: string;
-            severity?: string;
+            severity?: components["schemas"]["ScanGuidanceSeverity"];
             rule_id?: string;
             file?: string;
             line?: number;
@@ -8409,8 +8405,43 @@ export interface components {
          * @enum {string}
          */
         MessageLiveStatus: "streaming" | "complete";
+        /**
+         * @description How an action ended, as its result fact states it.
+         * @enum {string}
+         */
+        ActionResultOutcome: "passed" | "failed" | "refused" | "interrupted" | "completed" | "created" | "updated" | "deleted" | "moved" | "copied" | "committed" | "merged" | "checked_out" | "answered" | "approved" | "declined" | "pass" | "fail" | "captured" | "loaded" | "canceled";
         /** @enum {string} */
         DraftStatus: "live" | "committed" | "withdrawn" | "rejected";
+        /**
+         * @description Lifecycle state of one command program receipt.
+         * @enum {string}
+         */
+        CommandProgramState: "running" | "waiting" | "completed" | "rejected" | "failed" | "interrupted";
+        /**
+         * @description What a command program's progress envelope did to the checklist.
+         * @enum {string}
+         */
+        CommandProgramProgressState: "unchanged" | "committed" | "rejected" | "unknown";
+        /**
+         * @description State of the progress envelope invocation inside one command program.
+         * @enum {string}
+         */
+        CommandProgressReceiptState: "running" | "unchanged" | "committed" | "rejected" | "unknown";
+        /**
+         * @description Lifecycle state of one host execution inside a command program.
+         * @enum {string}
+         */
+        CommandExecutionState: "prepared" | "waiting" | "running" | "completed" | "refused" | "failed" | "interrupted";
+        /**
+         * @description How one command activity, or one of its folded steps, stands.
+         * @enum {string}
+         */
+        CommandActivityState: "running" | "waiting" | "completed" | "refused" | "failed" | "interrupted" | "unknown";
+        /**
+         * @description Typed phase of one command activity. Folding and headline ranking compare this, never the display group.
+         * @enum {string}
+         */
+        CommandActivityPhase: "inspect" | "execute" | "mutate";
         DraftVersion: {
             version_index: number;
             body: string;
@@ -8942,11 +8973,8 @@ export interface components {
             source_coverage?: components["schemas"]["CommandFolderCoverage"][];
             /** @description source_observation: windows still settling when the result was published. */
             source_windows?: string[];
-            /**
-             * @description result: how the action ended.
-             * @enum {string}
-             */
-            outcome?: "passed" | "failed" | "refused" | "interrupted" | "completed" | "created" | "updated" | "deleted" | "moved" | "copied" | "committed" | "merged" | "checked_out" | "answered" | "approved" | "declined" | "pass" | "fail" | "captured" | "loaded" | "canceled";
+            /** @description result: how the action ended. */
+            outcome?: components["schemas"]["ActionResultOutcome"];
             /** @description result: process exit status. */
             exit_code?: number;
             /** @description result: HTTP response status. */
@@ -10708,8 +10736,7 @@ export interface components {
             default_enabled?: boolean;
             configured: boolean;
             credential_present: boolean;
-            /** @enum {string} */
-            credential_source?: "none" | "stored" | "environment";
+            credential_source?: components["schemas"]["WebResearchCredentialSource"];
             credential_slot?: string;
             credential_rejected?: components["schemas"]["WebResearchCredentialRejection"];
             /** @description Catalog flag — when true, endpoint may use http and private/LAN addresses (still blocking loopback and link-local metadata). */
@@ -12007,7 +12034,7 @@ export interface components {
             failed: number;
             refused: number;
             interrupted: number;
-            state: string;
+            state: components["schemas"]["CommandActivityState"];
             outcome: string;
         };
         CommandActivitySpan: {
@@ -12086,11 +12113,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             group: string;
-            /**
-             * @description Typed activity phase. Folding and headline ranking compare this, never the display group.
-             * @enum {string}
-             */
-            phase?: "inspect" | "execute" | "mutate";
+            phase?: components["schemas"]["CommandActivityPhase"];
             label: string;
             subject: string;
             /** @description One-line screened process command for external processes and background launches; omitted for other activities. */
@@ -12099,8 +12122,7 @@ export interface components {
             job_handle?: string;
             directory?: string;
             outcome: string;
-            /** @enum {string} */
-            state: "running" | "waiting" | "completed" | "refused" | "failed" | "interrupted" | "unknown";
+            state: components["schemas"]["CommandActivityState"];
             status_code?: number;
             /** @description Number of executions of the primary structural operation. */
             repetitions?: number;
@@ -12164,13 +12186,11 @@ export interface components {
             catalog_digest: string;
             source_digest: string;
             source_ref: string;
-            /** @enum {string} */
-            state: "running" | "waiting" | "completed" | "rejected" | "failed" | "interrupted";
+            state: components["schemas"]["CommandProgramState"];
             status_code?: number;
             stop_code?: string;
             detail_ref: string;
-            /** @enum {string} */
-            progress_state: "unchanged" | "committed" | "rejected" | "unknown";
+            progress_state: components["schemas"]["CommandProgramProgressState"];
             progress_ref?: string;
             /** Format: date-time */
             started_at: string;
@@ -12501,7 +12521,10 @@ export interface components {
             duration_ms?: number;
             skip_reason?: string;
         };
-        /** @enum {string} */
+        /**
+         * @description Durable state of one registered tool call.
+         * @enum {string}
+         */
         InvocationStatus: "running" | "completed" | "rejected" | "error" | "interrupted";
         InvocationEvidence: {
             kind: string;
@@ -12646,6 +12669,11 @@ export interface components {
             method: "inspection" | "targeted" | "project" | "blocked";
             reason: string;
         };
+        /**
+         * @description How much of its leg a worker's completion report covers.
+         * @enum {string}
+         */
+        CompletionLegStatus: "complete" | "partial" | "blocked";
         WorkerCompletionFinding: {
             path: string;
             evidence?: string;
@@ -12670,16 +12698,10 @@ export interface components {
             coverage_gaps?: components["schemas"]["WorkerCoverageGap"][];
             coverage_review?: components["schemas"]["CoverageReview"];
             verification?: components["schemas"]["CitationVerification"];
-            /**
-             * @description Leg status the worker declared; leg_status is the host-graded status.
-             * @enum {string}
-             */
-            declared_leg_status?: "complete" | "partial" | "blocked";
-            /**
-             * @description Host-graded leg status.
-             * @enum {string}
-             */
-            leg_status: "complete" | "partial" | "blocked";
+            /** @description Leg status the worker declared; leg_status is the host-graded status. */
+            declared_leg_status?: components["schemas"]["CompletionLegStatus"];
+            /** @description Host-graded leg status. */
+            leg_status: components["schemas"]["CompletionLegStatus"];
             files_modified?: string[];
             objectives_met?: string[];
             remaining_risk?: string[];
@@ -12868,9 +12890,13 @@ export interface components {
             /** @description Host citation audit of the verdict's cited evidence. */
             grounding?: components["schemas"]["CitationGrounding"];
         };
+        /**
+         * @description Who holds a listening loopback port an exchange reached.
+         * @enum {string}
+         */
+        LoopbackHolderKind: "this_session" | "other_session" | "container_forwarder" | "external_process" | "unknown";
         LoopbackListenerHolder: {
-            /** @enum {string} */
-            kind: "this_session" | "other_session" | "container_forwarder" | "external_process" | "unknown";
+            kind: components["schemas"]["LoopbackHolderKind"];
             address?: string;
             pid?: number;
             process_name?: string;
@@ -12895,8 +12921,7 @@ export interface components {
         };
         /** @description Host-observed loopback listener attribution for an http_request whose first hop connected to a loopback address. */
         LoopbackListenerFact: {
-            /** @enum {string} */
-            kind?: "this_session" | "other_session" | "container_forwarder" | "external_process" | "unknown";
+            kind?: components["schemas"]["LoopbackHolderKind"];
             address?: string;
             connected_address?: string;
             pid?: number;
@@ -13047,11 +13072,15 @@ export interface components {
          * @enum {string}
          */
         CoordinatorBatchPhase: "dispatch" | "integrate" | "synthesize" | "closed";
+        /**
+         * @description Whether an upstream worker's output is ready to use, still in progress, or needs intervention.
+         * @enum {string}
+         */
+        WorkerDependencyState: "ready" | "waiting" | "blocked";
         WorkerDependency: {
             /** Format: uuid */
             worker_id: string;
-            /** @enum {string} */
-            state: "ready" | "waiting" | "blocked";
+            state: components["schemas"]["WorkerDependencyState"];
         };
         /** @description Per-worker context occupancy mirrored to the Den worker-card ring: prompt tokens on the latest turn against the model window, plus the compaction trigger point. Same shape the coordinator context ring uses. */
         WorkerContextUsage: {
@@ -13413,8 +13442,7 @@ export interface components {
             program_id: string;
             /** Format: uuid */
             root_session_id: string;
-            /** @enum {string} */
-            state: "running" | "unchanged" | "committed" | "rejected" | "unknown";
+            state: components["schemas"]["CommandProgressReceiptState"];
             owner_invoked: boolean;
             arguments_representation?: string;
             arguments_digest: string;
@@ -13496,8 +13524,7 @@ export interface components {
             arguments_ref: string;
             /** @description Compact display only. Not authority or replay input. */
             command: string;
-            /** @enum {string} */
-            state: "prepared" | "waiting" | "running" | "completed" | "refused" | "failed" | "interrupted";
+            state: components["schemas"]["CommandExecutionState"];
             /** @description Durable before-owner marker; host loss can precede actual invocation. */
             owner_started: boolean;
             /** @description Actual invocation observed by the admission caller. Absence after a start marker is unknown. */
@@ -13961,12 +13988,16 @@ export interface components {
             /** @description Install choices available before opening the project. */
             extension_suggestions?: components["schemas"]["ExtensionSuggestionsResponse"];
         };
+        /**
+         * @description Whether a removal check read its subject; unknown checks block nothing but are reported.
+         * @enum {string}
+         */
+        ProjectRemovalCheckState: "checked" | "unknown";
         ProjectRemovalCheck: {
             /** Format: uuid */
             project_id: string;
             name: string;
-            /** @enum {string} */
-            state: "checked" | "unknown";
+            state: components["schemas"]["ProjectRemovalCheckState"];
             revision: string;
             /**
              * @description Why an unknown check could not read the project's references. Absent when checked.
@@ -14010,6 +14041,11 @@ export interface components {
             completed: number;
             total: number;
         };
+        /**
+         * @description Independent receipt for the deleted project's engine-managed data directory.
+         * @enum {string}
+         */
+        ManagedFilesState: "pending" | "removed" | "retained";
         ProjectRemovalResult: {
             progress?: components["schemas"]["ProjectRemovalProgress"] | null;
             assessment?: components["schemas"]["ProjectRemovalAssessment"] | null;
@@ -14021,11 +14057,7 @@ export interface components {
             project_state: "deleted" | "retained" | "unknown";
             /** @enum {string} */
             cleanup_state: "not_requested" | "removed" | "retained" | "failed" | "interrupted";
-            /**
-             * @description Independent receipt for the deleted project's engine-managed data directory.
-             * @enum {string}
-             */
-            managed_files_state?: "pending" | "removed" | "retained";
+            managed_files_state?: components["schemas"]["ManagedFilesState"];
             extensions: string[];
             reason: string;
             failure_code: string;
@@ -14184,6 +14216,11 @@ export interface components {
             label?: string;
         };
         /**
+         * @description Lifecycle of one durable source file request.
+         * @enum {string}
+         */
+        SourceOperationState: "queued" | "running" | "completed" | "failed" | "canceled" | "interrupted";
+        /**
          * @description Completed in-app creation. Only the normalized path comes back — a new
          *     file is read through GET /source like any other, which is where the
          *     editor gets the sha256 its first save must echo.
@@ -14232,8 +14269,7 @@ export interface components {
             /** Format: uuid */
             operation_id: string;
             complete: boolean;
-            /** @enum {string} */
-            state: "queued" | "running" | "completed" | "failed" | "canceled" | "interrupted";
+            state: components["schemas"]["SourceOperationState"];
             /** @description Current work phase. Progress counts describe that phase and may reset on phase changes. */
             phase: string;
             /** @enum {string} */
@@ -14263,6 +14299,16 @@ export interface components {
         };
         /** @enum {string} */
         SourceEncoding: "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16le-bom" | "utf-16be" | "utf-16be-bom";
+        /**
+         * @description What a retained file state holds. A link state is a symbolic link; its content is the link target.
+         * @enum {string}
+         */
+        SourceVersionState: "content" | "directory" | "link" | "absent" | "unresolved";
+        /**
+         * @description Whether an endpoint's exact content can be shown, and why not when it cannot.
+         * @enum {string}
+         */
+        SourceContentAvailability: "available" | "absent" | "directory" | "unavailable" | "not_captured" | "binary" | "unresolved";
         /**
          * @description What the host knows about the bytes under one screened span. The state is the ledger's standing of those bytes, never the reach of whoever reads the screen. `tracked` is the current value of a live managed capability: the agent never reads it, and chats the capability admits use it by reference. `retired` is a replaced version or a revoked capability; its reference no longer resolves while its bytes remain screening evidence, so the file still holds a live credential nothing can spend. `detected` is a catalog or container-evidence hit with nothing tracking it, screened by shape rather than exact provenance.
          * @enum {string}
@@ -14313,13 +14359,11 @@ export interface components {
             /** Format: uuid */
             root_id?: string;
             path?: string;
-            /** @enum {string} */
-            state: "content" | "directory" | "absent" | "unresolved";
+            state: components["schemas"]["SourceVersionState"];
             sha256?: string;
             /** Format: int64 */
             size_bytes: number;
-            /** @enum {string} */
-            availability: "available" | "absent" | "directory" | "unavailable" | "not_captured" | "binary" | "unresolved";
+            availability: components["schemas"]["SourceContentAvailability"];
             reason?: string;
             /** @description Screening summary for this endpoint. Exact spans arrive with requested rows. Omitted when screening is unavailable or this side has no readable text. */
             secret_screen?: components["schemas"]["SecretScreen"];
@@ -14906,6 +14950,11 @@ export interface components {
             secret_screen_status: components["schemas"]["SecretScreenStatus"];
             secret_screen?: components["schemas"]["SecretScreen"];
         };
+        /**
+         * @description Whether one secret ignore rule takes effect; only an active rule suppresses findings.
+         * @enum {string}
+         */
+        SecretIgnoreStatus: "active" | "expired" | "protected" | "untrusted" | "invalid";
         SecretIgnoreRule: {
             id: string;
             value: string;
@@ -14915,8 +14964,7 @@ export interface components {
             /** Format: uuid */
             root_id: string;
             path: string;
-            /** @enum {string} */
-            status: "active" | "expired" | "protected" | "untrusted" | "invalid";
+            status: components["schemas"]["SecretIgnoreStatus"];
         };
         SecretIgnoreList: {
             rules: components["schemas"]["SecretIgnoreRule"][];
@@ -15935,6 +15983,16 @@ export interface components {
              */
             coverage?: components["schemas"]["SourceWindowFolderCoverage"][];
         };
+        /**
+         * @description What a step briefing's scope covers.
+         * @enum {string}
+         */
+        SourceStepBriefingScopeKind: "file" | "command" | "git" | "outside";
+        /**
+         * @description Settlement of a briefing target's latest attempt; absent when the target was never requested.
+         * @enum {string}
+         */
+        BriefingAttemptStatus: "absent" | "idle" | "pending" | "complete" | "failed" | "canceled";
         SourceWalkResponse: {
             /**
              * @description The baseline this page answered, in the request's grammar. A
@@ -15976,6 +16034,11 @@ export interface components {
             commit_available: boolean;
         };
         /**
+         * @description Whether a source version's bytes were retained; only stored content can be read back or restored.
+         * @enum {string}
+         */
+        SourceCaptureState: "stored" | "metadata_only" | "not_applicable";
+        /**
          * @description One retained state of a logical file. States a recorded effect produced
          *     carry operation_id, effect_id, op, origin, and cause; states the ledger
          *     kept without a causing action — a tracked baseline, a preserved
@@ -16007,13 +16070,11 @@ export interface components {
             /** Format: uuid */
             root_id: string;
             path: string;
-            /** @enum {string} */
-            state: "content" | "directory" | "absent" | "unresolved";
+            state: components["schemas"]["SourceVersionState"];
             content_sha256?: string;
             /** Format: int64 */
             size_bytes: number;
-            /** @enum {string} */
-            capture_state: "stored" | "metadata_only" | "not_applicable";
+            capture_state: components["schemas"]["SourceCaptureState"];
             capture_reason?: string;
             /** @enum {string} */
             capture_quality: "exact" | "observed" | "reconciled";
@@ -16296,6 +16357,11 @@ export interface components {
             completed: number;
             files: number;
         };
+        /**
+         * @description The compact severity scan guidance reports; an error blocks the scan gate.
+         * @enum {string}
+         */
+        ScanGuidanceSeverity: "error" | "warning" | "info";
         SecurityFindingCallTrace: {
             location: components["schemas"]["SecurityFindingLocation"];
             intermediates?: components["schemas"]["SecurityFindingLocation"][];
@@ -16494,6 +16560,11 @@ export interface components {
             head_commit?: string;
             head_ref?: string;
         };
+        /**
+         * @description Selects HEAD vs working tree (working), HEAD vs index (staged), or index vs working tree (unstaged).
+         * @enum {string}
+         */
+        CommitComparisonStage: "working" | "staged" | "unstaged";
         /** @description Character range in UTF-16 code units after CRLF is normalized to LF. The comparison endpoints retain their original text and saved hashes. */
         SourceAttributedText: {
             index: number;
@@ -16523,13 +16594,11 @@ export interface components {
             /** Format: uuid */
             root_id?: string;
             path?: string;
-            /** @enum {string} */
-            state: "content" | "directory" | "absent" | "unresolved";
+            state: components["schemas"]["SourceVersionState"];
             sha256?: string;
             /** Format: int64 */
             size_bytes: number;
-            /** @enum {string} */
-            availability: "available" | "absent" | "directory" | "unavailable" | "not_captured" | "binary" | "unresolved";
+            availability: components["schemas"]["SourceContentAvailability"];
             reason?: string;
             /** @description Exact decoded text when availability is available; otherwise empty. */
             content: string;
@@ -16719,6 +16788,11 @@ export interface components {
             next_cursor?: string;
             workers: components["schemas"]["WorkerTask"][];
         };
+        /**
+         * @description Derived workspace state for this worker.
+         * @enum {string}
+         */
+        WorkerWorkspaceState: "shared" | "retained" | "preparing" | "refreshed" | "reset" | "recovering";
         OverlayMergeSharedPath: {
             path: string;
             /** @description Handles of the pending results that change this path. */
@@ -16947,14 +17021,18 @@ export interface components {
              */
             prompt_cache: "explicit_breakpoints" | "automatic_prefix" | "local_kv" | "none";
         };
+        /**
+         * @description Whether a model declares reasoning controls.
+         * @enum {string}
+         */
+        ThinkingCapabilityState: "unknown" | "unsupported" | "supported";
         ThinkingBudgetRange: {
             min: number;
             max?: number;
         };
         /** @description Native thinking controls resolved by the host from provider configuration, model discovery, and model-family rules, constrained by transport support. */
         ThinkingCapabilities: {
-            /** @enum {string} */
-            state: "unknown" | "unsupported" | "supported";
+            state: components["schemas"]["ThinkingCapabilityState"];
             efforts?: string[];
             can_enable?: boolean;
             can_disable?: boolean;
@@ -17011,6 +17089,16 @@ export interface components {
              */
             overage_nano_usd?: number;
         };
+        /**
+         * @description Current host runtime state, independent of cached model discovery.
+         * @enum {string}
+         */
+        LocalRuntimeState: "idle" | "loading" | "ready" | "repairing" | "unavailable" | "repair_required" | "insufficient_memory" | "downloading" | "opted_out" | "stopped";
+        /**
+         * @description Persisted local model decision when the host can read its store.
+         * @enum {string}
+         */
+        LocalModelSelectionState: "unconfigured" | "selected" | "opted_out";
         LocalModelTier: {
             id: string;
             display_name: string;
@@ -17023,11 +17111,7 @@ export interface components {
             download_available: boolean;
         };
         LocalGenerationStatus: {
-            /**
-             * @description Current host runtime state, independent of cached model discovery.
-             * @enum {string}
-             */
-            state: "idle" | "loading" | "ready" | "repairing" | "unavailable" | "repair_required" | "insufficient_memory" | "downloading" | "opted_out" | "stopped";
+            state: components["schemas"]["LocalRuntimeState"];
             /**
              * @description Available recovery action selected from host facts.
              * @enum {string}
@@ -17044,11 +17128,7 @@ export interface components {
              * @enum {string}
              */
             memory_kind?: "system" | "gpu";
-            /**
-             * @description Persisted local model decision when the host can read its store.
-             * @enum {string}
-             */
-            selection_state?: "unconfigured" | "selected" | "opted_out";
+            selection_state?: components["schemas"]["LocalModelSelectionState"];
             selected_model?: string;
             target_model?: string;
             /**
@@ -17105,6 +17185,11 @@ export interface components {
         };
         /** @enum {string} */
         WebResearchProviderRole: "results" | "seeds";
+        /**
+         * @description Where a web research provider's credential comes from; none when it has no usable credential.
+         * @enum {string}
+         */
+        WebResearchCredentialSource: "none" | "stored" | "environment";
         /** @description The provider rejected the credential currently in this slot. Clears when the credential changes or the provider is tested. */
         WebResearchCredentialRejection: {
             /** @description Machine error code from the provider response, or http_<status>. */
@@ -17163,12 +17248,16 @@ export interface components {
             health: components["schemas"]["WebResearchIndexHealth"];
             activity: components["schemas"]["WebResearchWarmActivity"][];
         };
+        /**
+         * @description Whether the application chooses reasoning per request or one fixed control applies.
+         * @enum {string}
+         */
+        ThinkingMode: "application" | "fixed";
         /** @description Fixed requires exactly one native effort, enabled flag, or token budget. Application carries no controls and explicitly restores application behavior. */
         ThinkingOverride: {
             provider_id: string;
             model: string;
-            /** @enum {string} */
-            mode: "application" | "fixed";
+            mode: components["schemas"]["ThinkingMode"];
             effort?: string;
             enabled?: boolean;
             budget_tokens?: number;
@@ -18017,14 +18106,18 @@ export interface components {
             };
             expected_revision: string;
         };
+        /**
+         * @description How an update changes one installed package.
+         * @enum {string}
+         */
+        ExtensionPackageChangeKind: "added" | "removed" | "upgraded" | "downgraded" | "revised" | "unchanged";
         ExtensionPackageChange: {
             pack_id: string;
             current_version?: string;
             candidate_version?: string;
             current_revision?: string;
             candidate_revision?: string;
-            /** @enum {string} */
-            kind: "added" | "removed" | "upgraded" | "downgraded" | "revised" | "unchanged";
+            kind: components["schemas"]["ExtensionPackageChangeKind"];
         };
         ExtensionPackUpdateStatus: {
             pack_id: string;
@@ -18208,8 +18301,7 @@ export interface components {
             expected_after_sha256?: string;
             /** Format: uuid */
             worktree_id?: string;
-            /** @enum {string} */
-            stage?: "working" | "staged" | "unstaged";
+            stage?: components["schemas"]["CommitComparisonStage"];
         };
         BlobComparisonSource: {
             /**
@@ -18324,6 +18416,11 @@ export interface components {
             intent: components["schemas"]["SourceComparisonIntent"];
         };
         SourceViewCreate: components["schemas"]["SourceTreeViewCreate"] | components["schemas"]["SourceComparisonViewCreate"];
+        /**
+         * @description Preparation state of one source tree or comparison view.
+         * @enum {string}
+         */
+        SourceViewState: "preparing" | "ready" | "failed";
         SourceViewExtent: {
             /** Format: int64 */
             rows: number;
@@ -18345,8 +18442,7 @@ export interface components {
             /** Format: uuid */
             intent_revision: string;
             projection_revision: string;
-            /** @enum {string} */
-            state: "preparing" | "ready" | "failed";
+            state: components["schemas"]["SourceViewState"];
             extent: components["schemas"]["SourceViewExtent"];
             /** Format: date-time */
             expires_at: string;
@@ -18363,7 +18459,7 @@ export interface components {
             path: string;
             sha256: string;
             lines: number;
-            availability: string;
+            availability: components["schemas"]["SourceContentAvailability"];
         };
         SourceReaderChangeArea: {
             /** @description One-based insertion point or first changed line in the after document. */
@@ -18406,8 +18502,7 @@ export interface components {
             /** Format: uuid */
             intent_revision: string;
             projection_revision: string;
-            /** @enum {string} */
-            state: "preparing" | "ready" | "failed";
+            state: components["schemas"]["SourceViewState"];
             extent: components["schemas"]["SourceViewExtent"];
             /** Format: date-time */
             expires_at: string;
@@ -19249,11 +19344,15 @@ export interface components {
              */
             topic: "chat_vault";
         };
+        /**
+         * @description Which kind of source view an event describes.
+         * @enum {string}
+         */
+        SourceViewKind: "tree" | "comparison";
         SourceViewEvent: {
             /** Format: uuid */
             view_id: string;
-            /** @enum {string} */
-            kind: "tree" | "comparison";
+            kind: components["schemas"]["SourceViewKind"];
             /** Format: uuid */
             intent_revision: string;
             projection_revision: string;
@@ -26465,7 +26564,7 @@ export interface operations {
                 /** @description Commit path mode. Explicit registered checkout incarnation to compare instead of the project checkout. */
                 worktree_id?: string;
                 /** @description Commit path mode. Selects HEAD vs working tree (working), HEAD vs index (staged), or index vs working tree (unstaged). */
-                stage?: "working" | "staged" | "unstaged";
+                stage?: components["schemas"]["CommitComparisonStage"];
                 /** @description Recorded scope mode, or commit path mode. Commit comparisons require root_id and path. */
                 baseline?: string;
                 /** @description Presentation scope only. Retains an open view's returned unread boundary even if another view acknowledges changes. */
@@ -33703,7 +33802,14 @@ export type Message = components["schemas"]["Message"];
 export type MessageKind = components["schemas"]["MessageKind"];
 export type MessageRole = components["schemas"]["MessageRole"];
 export type MessageLiveStatus = components["schemas"]["MessageLiveStatus"];
+export type ActionResultOutcome = components["schemas"]["ActionResultOutcome"];
 export type DraftStatus = components["schemas"]["DraftStatus"];
+export type CommandProgramState = components["schemas"]["CommandProgramState"];
+export type CommandProgramProgressState = components["schemas"]["CommandProgramProgressState"];
+export type CommandProgressReceiptState = components["schemas"]["CommandProgressReceiptState"];
+export type CommandExecutionState = components["schemas"]["CommandExecutionState"];
+export type CommandActivityState = components["schemas"]["CommandActivityState"];
+export type CommandActivityPhase = components["schemas"]["CommandActivityPhase"];
 export type DraftVersion = components["schemas"]["DraftVersion"];
 export type DraftVersionsResponse = components["schemas"]["DraftVersionsResponse"];
 export type PromptRequest = components["schemas"]["PromptRequest"];
@@ -34086,6 +34192,7 @@ export type CitationGroundingCitedEvidence = components["schemas"]["CitationGrou
 export type CoverageAssessment = components["schemas"]["CoverageAssessment"];
 export type CoverageReview = components["schemas"]["CoverageReview"];
 export type CitationVerification = components["schemas"]["CitationVerification"];
+export type CompletionLegStatus = components["schemas"]["CompletionLegStatus"];
 export type WorkerCompletionFinding = components["schemas"]["WorkerCompletionFinding"];
 export type WorkerEvidenceObligation = components["schemas"]["WorkerEvidenceObligation"];
 export type WorkerCompletionReport = components["schemas"]["WorkerCompletionReport"];
@@ -34103,6 +34210,7 @@ export type CheckpointDecisionMeta = components["schemas"]["CheckpointDecisionMe
 export type SkillActivation = components["schemas"]["SkillActivation"];
 export type ToolProcessHandle = components["schemas"]["ToolProcessHandle"];
 export type VerdictOutcome = components["schemas"]["VerdictOutcome"];
+export type LoopbackHolderKind = components["schemas"]["LoopbackHolderKind"];
 export type LoopbackListenerHolder = components["schemas"]["LoopbackListenerHolder"];
 export type LoopbackPublishedContainer = components["schemas"]["LoopbackPublishedContainer"];
 export type LoopbackListenerFact = components["schemas"]["LoopbackListenerFact"];
@@ -34118,6 +34226,7 @@ export type TranscriptOrdBounds = components["schemas"]["TranscriptOrdBounds"];
 export type SessionTranscriptPage = components["schemas"]["SessionTranscriptPage"];
 export type WorkflowRequestState = components["schemas"]["WorkflowRequestState"];
 export type CoordinatorBatchPhase = components["schemas"]["CoordinatorBatchPhase"];
+export type WorkerDependencyState = components["schemas"]["WorkerDependencyState"];
 export type WorkerDependency = components["schemas"]["WorkerDependency"];
 export type WorkerContextUsage = components["schemas"]["WorkerContextUsage"];
 export type WorkspaceProvisionStrategy = components["schemas"]["WorkspaceProvisionStrategy"];
@@ -34206,12 +34315,14 @@ export type ExtensionSuggestionStatus = components["schemas"]["ExtensionSuggesti
 export type ExtensionSuggestion = components["schemas"]["ExtensionSuggestion"];
 export type ExtensionSuggestionsResponse = components["schemas"]["ExtensionSuggestionsResponse"];
 export type FolderDetect = components["schemas"]["FolderDetect"];
+export type ProjectRemovalCheckState = components["schemas"]["ProjectRemovalCheckState"];
 export type ProjectRemovalCheck = components["schemas"]["ProjectRemovalCheck"];
 export type ProjectRemovalReason = components["schemas"]["ProjectRemovalReason"];
 export type ProjectRemovalExtension = components["schemas"]["ProjectRemovalExtension"];
 export type ProjectRemovalAssessment = components["schemas"]["ProjectRemovalAssessment"];
 export type ProjectRemovalRequest = components["schemas"]["ProjectRemovalRequest"];
 export type ProjectRemovalProgress = components["schemas"]["ProjectRemovalProgress"];
+export type ManagedFilesState = components["schemas"]["ManagedFilesState"];
 export type ProjectRemovalResult = components["schemas"]["ProjectRemovalResult"];
 export type AgentContextInstruction = components["schemas"]["AgentContextInstruction"];
 export type AgentContextSkill = components["schemas"]["AgentContextSkill"];
@@ -34229,6 +34340,7 @@ export type CompleteManagedSecretRevealRequest = components["schemas"]["Complete
 export type ManagedSecretRevealResponse = components["schemas"]["ManagedSecretRevealResponse"];
 export type PromoteProjectRequest = components["schemas"]["PromoteProjectRequest"];
 export type UpdateProjectRootRequest = components["schemas"]["UpdateProjectRootRequest"];
+export type SourceOperationState = components["schemas"]["SourceOperationState"];
 export type ProjectSourceEntryCreatedResponse = components["schemas"]["ProjectSourceEntryCreatedResponse"];
 export type ProjectSourceLifecycleResponse = components["schemas"]["ProjectSourceLifecycleResponse"];
 export type SourceHistoryMutationResponse = components["schemas"]["SourceHistoryMutationResponse"];
@@ -34236,6 +34348,8 @@ export type SourceOperationResult = components["schemas"]["SourceOperationResult
 export type SourceOperationStatus = components["schemas"]["SourceOperationStatus"];
 export type SourceOperationList = components["schemas"]["SourceOperationList"];
 export type SourceEncoding = components["schemas"]["SourceEncoding"];
+export type SourceVersionState = components["schemas"]["SourceVersionState"];
+export type SourceContentAvailability = components["schemas"]["SourceContentAvailability"];
 export type SecretSpanState = components["schemas"]["SecretSpanState"];
 export type SecretSpan = components["schemas"]["SecretSpan"];
 export type SecretScreen = components["schemas"]["SecretScreen"];
@@ -34276,6 +34390,7 @@ export type EditorPresenceRange = components["schemas"]["EditorPresenceRange"];
 export type EditorParticipant = components["schemas"]["EditorParticipant"];
 export type SecretScreenStatus = components["schemas"]["SecretScreenStatus"];
 export type EditorDocument = components["schemas"]["EditorDocument"];
+export type SecretIgnoreStatus = components["schemas"]["SecretIgnoreStatus"];
 export type SecretIgnoreRule = components["schemas"]["SecretIgnoreRule"];
 export type SecretIgnoreList = components["schemas"]["SecretIgnoreList"];
 export type SecretIgnoreEntry = components["schemas"]["SecretIgnoreEntry"];
@@ -34355,7 +34470,10 @@ export type SourceWalkFile = components["schemas"]["SourceWalkFile"];
 export type SourceCommandWindowState = components["schemas"]["SourceCommandWindowState"];
 export type SourceWindowFolderCoverage = components["schemas"]["SourceWindowFolderCoverage"];
 export type SourceCommandWindow = components["schemas"]["SourceCommandWindow"];
+export type SourceStepBriefingScopeKind = components["schemas"]["SourceStepBriefingScopeKind"];
+export type BriefingAttemptStatus = components["schemas"]["BriefingAttemptStatus"];
 export type SourceWalkResponse = components["schemas"]["SourceWalkResponse"];
+export type SourceCaptureState = components["schemas"]["SourceCaptureState"];
 export type SourceFileVersion = components["schemas"]["SourceFileVersion"];
 export type SourceFileCommit = components["schemas"]["SourceFileCommit"];
 export type SourceGitHistoryState = components["schemas"]["SourceGitHistoryState"];
@@ -34376,6 +34494,7 @@ export type ScanRuntimePolicy = components["schemas"]["ScanRuntimePolicy"];
 export type ScanTargetKind = components["schemas"]["ScanTargetKind"];
 export type ScanExecutionManifest = components["schemas"]["ScanExecutionManifest"];
 export type ScanProgress = components["schemas"]["ScanProgress"];
+export type ScanGuidanceSeverity = components["schemas"]["ScanGuidanceSeverity"];
 export type SecurityFindingCallTrace = components["schemas"]["SecurityFindingCallTrace"];
 export type SecurityFindingDataflow = components["schemas"]["SecurityFindingDataflow"];
 export type ScanWarningSummary = components["schemas"]["ScanWarningSummary"];
@@ -34395,6 +34514,7 @@ export type FindingIgnoreEntry = components["schemas"]["FindingIgnoreEntry"];
 export type FindingExportFormat = components["schemas"]["FindingExportFormat"];
 export type FindingExportRequest = components["schemas"]["FindingExportRequest"];
 export type SourcePinGitHead = components["schemas"]["SourcePinGitHead"];
+export type CommitComparisonStage = components["schemas"]["CommitComparisonStage"];
 export type SourceAttributedText = components["schemas"]["SourceAttributedText"];
 export type SourceComparisonAttribution = components["schemas"]["SourceComparisonAttribution"];
 export type SourceComparisonSide = components["schemas"]["SourceComparisonSide"];
@@ -34417,6 +34537,7 @@ export type WorkflowTopologyLeg = components["schemas"]["WorkflowTopologyLeg"];
 export type WorkflowRunUi = components["schemas"]["WorkflowRunUi"];
 export type WorkflowRunPage = components["schemas"]["WorkflowRunPage"];
 export type WorkerListResponse = components["schemas"]["WorkerListResponse"];
+export type WorkerWorkspaceState = components["schemas"]["WorkerWorkspaceState"];
 export type OverlayMergeSharedPath = components["schemas"]["OverlayMergeSharedPath"];
 export type OverlayMergePlanEntry = components["schemas"]["OverlayMergePlanEntry"];
 export type OverlayMergePlan = components["schemas"]["OverlayMergePlan"];
@@ -34445,6 +34566,7 @@ export type McpToolListResponse = components["schemas"]["McpToolListResponse"];
 export type ProviderEndpointStyle = components["schemas"]["ProviderEndpointStyle"];
 export type ProviderConnectionTest = components["schemas"]["ProviderConnectionTest"];
 export type ProviderFeatures = components["schemas"]["ProviderFeatures"];
+export type ThinkingCapabilityState = components["schemas"]["ThinkingCapabilityState"];
 export type ThinkingBudgetRange = components["schemas"]["ThinkingBudgetRange"];
 export type ThinkingCapabilities = components["schemas"]["ThinkingCapabilities"];
 export type ProviderCapabilityEvidence = components["schemas"]["ProviderCapabilityEvidence"];
@@ -34452,6 +34574,8 @@ export type ProviderModelCapabilities = components["schemas"]["ProviderModelCapa
 export type ModelRoleEligibility = components["schemas"]["ModelRoleEligibility"];
 export type ModelRoleEligibilitySet = components["schemas"]["ModelRoleEligibilitySet"];
 export type ProviderUsageQuota = components["schemas"]["ProviderUsageQuota"];
+export type LocalRuntimeState = components["schemas"]["LocalRuntimeState"];
+export type LocalModelSelectionState = components["schemas"]["LocalModelSelectionState"];
 export type LocalModelTier = components["schemas"]["LocalModelTier"];
 export type LocalGenerationStatus = components["schemas"]["LocalGenerationStatus"];
 export type ProviderListResponse = components["schemas"]["ProviderListResponse"];
@@ -34461,10 +34585,12 @@ export type ProviderKindListResponse = components["schemas"]["ProviderKindListRe
 export type LocalModelSelectionRequest = components["schemas"]["LocalModelSelectionRequest"];
 export type LocalGenerationRepairResult = components["schemas"]["LocalGenerationRepairResult"];
 export type WebResearchProviderRole = components["schemas"]["WebResearchProviderRole"];
+export type WebResearchCredentialSource = components["schemas"]["WebResearchCredentialSource"];
 export type WebResearchCredentialRejection = components["schemas"]["WebResearchCredentialRejection"];
 export type WebResearchIndexHealth = components["schemas"]["WebResearchIndexHealth"];
 export type WebResearchWarmActivity = components["schemas"]["WebResearchWarmActivity"];
 export type WebResearchIndexStatus = components["schemas"]["WebResearchIndexStatus"];
+export type ThinkingMode = components["schemas"]["ThinkingMode"];
 export type ThinkingOverride = components["schemas"]["ThinkingOverride"];
 export type ApprovalRuleScope = components["schemas"]["ApprovalRuleScope"];
 export type ManagedApprovalRule = components["schemas"]["ManagedApprovalRule"];
@@ -34562,6 +34688,7 @@ export type ExtensionInstallRequest = components["schemas"]["ExtensionInstallReq
 export type ExtensionInstallResponse = components["schemas"]["ExtensionInstallResponse"];
 export type UpdateExtensionPackRequest = components["schemas"]["UpdateExtensionPackRequest"];
 export type ExtensionConfigurationRequest = components["schemas"]["ExtensionConfigurationRequest"];
+export type ExtensionPackageChangeKind = components["schemas"]["ExtensionPackageChangeKind"];
 export type ExtensionPackageChange = components["schemas"]["ExtensionPackageChange"];
 export type ExtensionPackUpdateStatus = components["schemas"]["ExtensionPackUpdateStatus"];
 export type ExtensionRevisionRequest = components["schemas"]["ExtensionRevisionRequest"];
@@ -34595,6 +34722,7 @@ export type SourceComparisonFold = components["schemas"]["SourceComparisonFold"]
 export type SourceComparisonIntent = components["schemas"]["SourceComparisonIntent"];
 export type SourceComparisonViewCreate = components["schemas"]["SourceComparisonViewCreate"];
 export type SourceViewCreate = components["schemas"]["SourceViewCreate"];
+export type SourceViewState = components["schemas"]["SourceViewState"];
 export type SourceViewExtent = components["schemas"]["SourceViewExtent"];
 export type SourceViewFailure = components["schemas"]["SourceViewFailure"];
 export type SourceTreeView = components["schemas"]["SourceTreeView"];
@@ -34688,6 +34816,7 @@ export type EventEnvelopePreflight = components["schemas"]["EventEnvelopePreflig
 export type EventEnvelopeTurnClock = components["schemas"]["EventEnvelopeTurnClock"];
 export type EventEnvelopeTurnLoad = components["schemas"]["EventEnvelopeTurnLoad"];
 export type EventEnvelopeChatVault = components["schemas"]["EventEnvelopeChatVault"];
+export type SourceViewKind = components["schemas"]["SourceViewKind"];
 export type SourceViewEvent = components["schemas"]["SourceViewEvent"];
 export type EventEnvelopeSourceView = components["schemas"]["EventEnvelopeSourceView"];
 export type EventEnvelopeWatchUpdated = components["schemas"]["EventEnvelopeWatchUpdated"];

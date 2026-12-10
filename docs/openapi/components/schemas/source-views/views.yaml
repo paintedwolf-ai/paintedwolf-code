@@ -131,10 +131,7 @@ components:
           type: "string"
           format: "uuid"
         kind:
-          type: "string"
-          enum:
-            - "tree"
-            - "comparison"
+          $ref: "../source-view-kind.generated.yaml#/components/schemas/SourceViewKind"
         intent_revision:
           type: "string"
           format: uuid

@@ -1,0 +1,22 @@
+name: CommandActivityState
+go_const_prefix: CommandActivityState
+description: How one command activity, or one of its folded steps, stands.
+groups:
+  active: The activity is still running or waiting on a process it started.
+  settled: The activity has ended with a known result.
+  unsuccessful: The activity ended in failure, refusal or interruption.
+values:
+  - id: running
+    groups: [active]
+  - id: waiting
+    groups: [active]
+  - id: completed
+    groups: [settled]
+  - id: refused
+    groups: [settled, unsuccessful]
+  - id: failed
+    groups: [settled, unsuccessful]
+  - id: interrupted
+    groups: [settled, unsuccessful]
+  - id: unknown
+    comment: "is an activity whose recorded executions do not establish a result."

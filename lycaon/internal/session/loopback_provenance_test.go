@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // provenanceFixture is a host whose socket table, launch lineage, and
@@ -93,15 +94,15 @@ func TestLoopbackOwnershipByLaunchLineage(t *testing.T) {
 	if !owned || evidence.Method != ProvenanceLineage {
 		t.Fatalf("listener launched by this session: owned=%v evidence=%+v", owned, evidence)
 	}
-	if len(evidence.Holders) != 1 || evidence.Holders[0].Kind != HolderThisSession {
-		t.Fatalf("expected HolderThisSession, got %+v", evidence.Holders)
+	if len(evidence.Holders) != 1 || evidence.Holders[0].Kind != api.LoopbackHolderKindThisSession {
+		t.Fatalf("expected api.LoopbackHolderKindThisSession, got %+v", evidence.Holders)
 	}
 	owned, evidence = f.resolver(t.Context()).IsSessionOwned(ctx, "chat-2", "/workspace", 9999)
 	if owned || evidence.Method != ProvenanceOtherSession {
 		t.Fatalf("another session's listener: owned=%v evidence=%+v", owned, evidence)
 	}
-	if len(evidence.Holders) != 1 || evidence.Holders[0].Kind != HolderOtherSession || evidence.Holders[0].SessionID != "chat-1" {
-		t.Fatalf("expected HolderOtherSession for chat-1, got %+v", evidence.Holders)
+	if len(evidence.Holders) != 1 || evidence.Holders[0].Kind != api.LoopbackHolderKindOtherSession || evidence.Holders[0].SessionID != "chat-1" {
+		t.Fatalf("expected api.LoopbackHolderKindOtherSession for chat-1, got %+v", evidence.Holders)
 	}
 }
 
@@ -129,8 +130,8 @@ func TestLoopbackOwnershipIgnoresListenersThatMerelyAppeared(t *testing.T) {
 	if owned {
 		t.Fatalf("a listener outside every chat lineage was owned: %+v", evidence)
 	}
-	if len(evidence.Holders) != 1 || evidence.Holders[0].Kind != HolderExternalProcess || evidence.Holders[0].ProcessName != "node" {
-		t.Fatalf("expected HolderExternalProcess node, got %+v", evidence.Holders)
+	if len(evidence.Holders) != 1 || evidence.Holders[0].Kind != api.LoopbackHolderKindExternalProcess || evidence.Holders[0].ProcessName != "node" {
+		t.Fatalf("expected api.LoopbackHolderKindExternalProcess node, got %+v", evidence.Holders)
 	}
 }
 
@@ -209,8 +210,8 @@ func TestLoopbackOwnershipByWorkspaceContainer(t *testing.T) {
 	if !owned || evidence.Method != ProvenanceContainer || evidence.OwnerID != "app-web-1" {
 		t.Fatalf("loopback workspace container: owned=%v evidence=%+v", owned, evidence)
 	}
-	if len(evidence.Holders) != 1 || evidence.Holders[0].Kind != HolderContainerForwarder {
-		t.Fatalf("expected HolderContainerForwarder, got %+v", evidence.Holders)
+	if len(evidence.Holders) != 1 || evidence.Holders[0].Kind != api.LoopbackHolderKindContainerForwarder {
+		t.Fatalf("expected api.LoopbackHolderKindContainerForwarder, got %+v", evidence.Holders)
 	}
 
 	f = &provenanceFixture{
@@ -257,8 +258,8 @@ func TestContainerPublicationWithUnrelatedHostServerIsNotContainerForwarder(t *t
 	if owned {
 		t.Fatalf("unrelated host server started after baseline was treated as container forwarder: %+v", evidence)
 	}
-	if len(evidence.Holders) != 1 || evidence.Holders[0].Kind != HolderExternalProcess {
-		t.Fatalf("expected HolderExternalProcess, got %+v", evidence.Holders)
+	if len(evidence.Holders) != 1 || evidence.Holders[0].Kind != api.LoopbackHolderKindExternalProcess {
+		t.Fatalf("expected api.LoopbackHolderKindExternalProcess, got %+v", evidence.Holders)
 	}
 	if !evidence.ContainerMismatch {
 		t.Fatalf("expected ContainerMismatch=true, got %+v", evidence)
@@ -298,7 +299,7 @@ func TestContainerPublicationOnIPv4WithOtherHolderOnIPv6IsNotOwned(t *testing.T)
 		if !evidence.ContainerMismatch {
 			t.Fatalf("expected ContainerMismatch=true, got %+v", evidence)
 		}
-		if len(evidence.Holders) != 2 || evidence.Holders[0].Kind != HolderContainerForwarder || evidence.Holders[1].Kind != HolderOtherSession {
+		if len(evidence.Holders) != 2 || evidence.Holders[0].Kind != api.LoopbackHolderKindContainerForwarder || evidence.Holders[1].Kind != api.LoopbackHolderKindOtherSession {
 			t.Fatalf("unexpected holders: %+v", evidence.Holders)
 		}
 		if !strings.Contains(evidence.Description, "Tic Tac Toe Game with AI") || !strings.Contains(evidence.Description, "app-web-1") {
@@ -335,7 +336,7 @@ func TestDualStackWildcardMatchingAndEndpointInspection(t *testing.T) {
 		}
 		res := f.resolver(t.Context())
 		_, ev := res.InspectEndpoint(ctx, "chat-1", "/workspace", netip.MustParseAddrPort("127.0.0.1:8000"))
-		if len(ev.Holders) != 1 || ev.Holders[0].PID != 500 || ev.Holders[0].Kind != HolderOtherSession {
+		if len(ev.Holders) != 1 || ev.Holders[0].PID != 500 || ev.Holders[0].Kind != api.LoopbackHolderKindOtherSession {
 			t.Fatalf("dual-stack [::]:8000 did not match 127.0.0.1:8000: %+v", ev)
 		}
 	})
@@ -379,7 +380,7 @@ func TestDualStackWildcardMatchingAndEndpointInspection(t *testing.T) {
 func TestDescribePortHoldersFormatsOtherChatCopy(t *testing.T) {
 	holders := []LoopbackHolder{
 		{
-			Kind:         HolderOtherSession,
+			Kind:         api.LoopbackHolderKindOtherSession,
 			PID:          1234,
 			Addr:         netip.MustParseAddrPort("127.0.0.1:8000"),
 			SessionID:    "sess-ttt",

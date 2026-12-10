@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/repochange"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -149,19 +150,21 @@ func bindWorkerOutcomeWatches(b *serveBuilder, bridge *worker.SessionOutcomeBrid
 	}
 	bridge.OnWorkerWatchTerminal = func(ctx context.Context, parentSessionID, jobID, status, summary string) bool {
 		_, workerName := resolveWorkerParentAndName(b, ctx, jobID, "")
-		outcome := "satisfied"
-		switch status {
-		case "failed":
-			outcome = "failed"
-		case "needs_decision":
-			outcome = "needs_decision"
+		outcome := awaitstore.OutcomeSatisfied
+		switch api.WorkerSummaryStatus(status) {
+		case api.WorkerSummaryStatusComplete, api.WorkerSummaryStatusPartial, api.WorkerSummaryStatusCanceled, api.WorkerSummaryStatusHeld, api.WorkerSummaryStatusOpen:
+			// These summaries impose no additional wait outcome.
+		case api.WorkerSummaryStatusFailed:
+			outcome = awaitstore.OutcomeFailed
+		case api.WorkerSummaryStatusNeedsDecision:
+			outcome = awaitstore.OutcomeNeedsDecision
 		}
 		idle, overlay := coordinatorLevelFacts(b, ctx, parentSessionID)
 		claimed, _ := watchStore.RecordWorkerEvent(ctx, parentSessionID, watch.WorkerWatchEvent{
 			Kind:                  "terminal",
 			WorkerHandle:          workerName,
 			JobID:                 jobID,
-			Outcome:               outcome,
+			Outcome:               string(outcome),
 			Status:                status,
 			Summary:               summary,
 			OccurrenceID:          "worker_terminal:" + strings.TrimSpace(jobID),
@@ -210,16 +213,11 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 						})
 					}
 				}
-				switch j.status {
-				case "completed", "complete", "failed", "partial":
-					st := j.status
-					if st == "completed" {
-						st = "complete"
-					}
+				if status := api.WorkerStatus(j.status); status == api.WorkerStatusComplete || status == api.WorkerStatusFailed {
 					snap.SettledWorkers = append(snap.SettledWorkers, watch.SettledWorkerFact{
 						WorkerHandle: workerName,
 						JobID:        j.id,
-						Status:       st,
+						Status:       string(status),
 					})
 				}
 			}
@@ -228,7 +226,7 @@ func lookupCoordinatorWatchState(b *serveBuilder, ctx context.Context, sessionID
 	if b.scanning != nil && b.scanning.Store != nil && b.scanning.Store.Reads != nil {
 		if scans, sErr := b.scanning.Store.Reads.ListBySessionID(ctx, sessionID); sErr == nil {
 			for _, sc := range scans {
-				if sc.Status != "" && sc.Status != api.CodeScanStatusPending && sc.Status != api.CodeScanStatusRunning {
+				if sc.Status != "" && !sc.Status.Active() {
 					var cats []string
 					for _, c := range sc.Categories {
 						if s := strings.TrimSpace(string(c)); s != "" {

@@ -203,7 +203,7 @@ func finalizeSearchResult(q string, maxResults int, outcomes []providerOutcome, 
 		for _, o := range primary {
 			detail := o.detail
 			if detail == "" {
-				detail = o.reason
+				detail = string(o.reason)
 			}
 			parts = append(parts, fmt.Sprintf("%s: %s", o.providerID, detail))
 			switch ProviderErrorState(o.reason) {
@@ -227,7 +227,7 @@ func skippedProviders(outcomes []providerOutcome) []SkippedProvider {
 		case !o.ok:
 			skipped = append(skipped, SkippedProvider{Provider: o.providerID, Reason: o.reason})
 		case len(o.hits) == 0:
-			skipped = append(skipped, SkippedProvider{Provider: o.providerID, Reason: "no_results"})
+			skipped = append(skipped, SkippedProvider{Provider: o.providerID, Reason: ReasonNoResults})
 		}
 	}
 	return skipped
@@ -241,7 +241,7 @@ func primaryFailed(primary []providerOutcome) bool {
 		if o.ok {
 			return false
 		}
-		hard = hard || !isSoftSkipReason(o.reason)
+		hard = hard || !o.reason.softSkip()
 	}
 	return hard
 }
@@ -260,15 +260,6 @@ func partitionSoftOutcomes(outcomes []providerOutcome, soft map[string]struct{})
 		primary = append(primary, o)
 	}
 	return primary, softOnly
-}
-
-func isSoftSkipReason(reason string) bool {
-	switch reason {
-	case "auth_missing", "not_configured", "discoverer_unavailable", "no_sources", "no_providers_enabled", "fetch_failed", "no_results", "paced", "down", "cut":
-		return true
-	default:
-		return false
-	}
 }
 
 type fanTask struct {
@@ -296,10 +287,10 @@ func buildExplicitTasks(ctx context.Context, explicit, query string, maxResults 
 	}
 	p := opts.Registry.Get(explicit)
 	if p == nil {
-		return nil, []SkippedProvider{{Provider: explicit, Reason: "not_configured"}}
+		return nil, []SkippedProvider{{Provider: explicit, Reason: ReasonNotConfigured}}
 	}
 	if !p.Configured(opts.Settings) {
-		return nil, []SkippedProvider{{Provider: explicit, Reason: "auth_missing"}}
+		return nil, []SkippedProvider{{Provider: explicit, Reason: ReasonAuthMissing}}
 	}
 	settings := opts.Settings
 	catalogQuery := opts.Period.providerQuery(query)
@@ -331,12 +322,12 @@ func buildFanOut(ctx context.Context, query string, maxResults int, opts SearchO
 
 	appendCatalogTask := func(id string, soft bool) {
 		if opts.Registry == nil || !opts.Registry.Has(id) {
-			skipped = append(skipped, SkippedProvider{Provider: id, Reason: "not_configured"})
+			skipped = append(skipped, SkippedProvider{Provider: id, Reason: ReasonNotConfigured})
 			return
 		}
 		p := opts.Registry.Get(id)
 		if p == nil || !p.Configured(settings) {
-			skipped = append(skipped, SkippedProvider{Provider: id, Reason: "not_configured"})
+			skipped = append(skipped, SkippedProvider{Provider: id, Reason: ReasonNotConfigured})
 			return
 		}
 		provider := p
@@ -360,7 +351,7 @@ func buildFanOut(ctx context.Context, query string, maxResults int, opts SearchO
 		appendCatalogTask(id, true)
 	}
 	if len(tasks) == 0 && len(skipped) == 0 {
-		return nil, []SkippedProvider{{Provider: "search", Reason: "no_providers_enabled"}}
+		return nil, []SkippedProvider{{Provider: "search", Reason: ReasonNoProvidersEnabled}}
 	}
 	// The persistent index joins as its own channel only when direct is off;
 	// direct already probes memory, and index hits would vote twice.

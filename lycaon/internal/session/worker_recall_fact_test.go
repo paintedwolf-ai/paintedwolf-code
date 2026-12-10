@@ -125,6 +125,7 @@ func TestAppendWorkerSummarySQLStoreToolEnvelope(t *testing.T) {
 	testutil.FailErr(t, "create child", err)
 
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        "implemented feature X",
 		DelegationID:   "dep-1",
 		LegID:          "leg-1",

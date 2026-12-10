@@ -59,7 +59,7 @@ func TestProgramActivityObserverSeesCommittedProgramSettlement(t *testing.T) {
 	ctx := invocation.WithActivityObserver(t.Context(), invocation.ActivityObserver{Settled: func(ctx context.Context, program string) {
 		summary, err := f.recorder.ActivitySummary(ctx, f.session, program)
 		testutil.FailErr(t, "read settled program", err)
-		settled = append(settled, summary.State)
+		settled = append(settled, string(summary.State))
 	}})
 	status := 0
 	testutil.FailErr(t, "settle program", f.recorder.SettleProgram(ctx, f.program, toolcontract.ProgramSettlement{State: "completed", Status: &status, DetailReference: "output:program"}))

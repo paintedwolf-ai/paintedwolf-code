@@ -5,16 +5,21 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
+// commandRecoveryCounts are the execution counts a program result states; the
+// recovery view needs every one of them.
+var commandRecoveryCounts = []string{"program_completed_effects", "program_uncertain_effects", "program_executed_children"}
+
 // commandRecoveryView exposes consistent producer-stated execution observations.
 func commandRecoveryView(data map[string]any) map[string]any {
 	tool, _ := data["tool"].(string)
 	if !toolcontract.ProgramResultTool(tool) {
 		return nil
 	}
-	state, _ := data["command_execution"].(string)
+	stated, _ := data["command_execution"].(string)
+	state := toolcontract.CommandExecution(stated)
 	counts := map[string]int64{}
 	present := false
-	for _, key := range []string{"program_completed_effects", "program_uncertain_effects", "program_executed_children"} {
+	for _, key := range commandRecoveryCounts {
 		value, found := data[key]
 		if !found {
 			continue
@@ -27,7 +32,7 @@ func commandRecoveryView(data map[string]any) map[string]any {
 		counts[key] = n
 	}
 	switch state {
-	case "not_started":
+	case toolcontract.CommandExecutionNotStarted:
 		for _, n := range counts {
 			if n != 0 {
 				return nil
@@ -35,17 +40,17 @@ func commandRecoveryView(data map[string]any) map[string]any {
 		}
 		top, _ := data["diagnostic_top_level"].(bool)
 		stage, _ := data["diagnostic_stage"].(string)
-		if (top && stage == "syntax") || (present && len(counts) == 3) {
+		if (top && toolcontract.ProgramDiagnosticStage(stage) == toolcontract.SyntaxDiagnosticStage) || (present && len(counts) == len(commandRecoveryCounts)) {
 			return map[string]any{"not_started": true}
 		}
-	case "observed", "active":
-		if len(counts) == 3 {
+	case toolcontract.CommandExecutionObserved, toolcontract.CommandExecutionActive:
+		if len(counts) == len(commandRecoveryCounts) {
 			hasEffects, present := data["program_has_effect_operations"].(bool)
 			if !present {
 				hasEffects = counts["program_completed_effects"] > 0 || counts["program_uncertain_effects"] > 0
 			}
 			return map[string]any{
-				"observed": state == "observed", "active": state == "active", "has_effects": hasEffects,
+				"observed": state == toolcontract.CommandExecutionObserved, "active": state == toolcontract.CommandExecutionActive, "has_effects": hasEffects,
 				"completed": counts["program_completed_effects"], "uncertain": counts["program_uncertain_effects"],
 				"started": counts["program_executed_children"],
 			}

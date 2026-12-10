@@ -274,7 +274,7 @@ func filterGuidance(in []api.ScanGuidanceSummary, req QueryRequest) []api.ScanGu
 		if req.Code != "" && !strings.EqualFold(g.Code, req.Code) {
 			continue
 		}
-		if levelFilter != "" && !strings.EqualFold(string(scanfindings.NormalizeVendorSeverity(g.Severity)), levelFilter) {
+		if levelFilter != "" && !strings.EqualFold(string(scanfindings.NormalizeVendorSeverity(string(g.Severity))), levelFilter) {
 			continue
 		}
 		if req.RuleID != "" && !strings.Contains(g.RuleID, req.RuleID) {

@@ -34,13 +34,11 @@ components:
         root_id: {type: string, format: uuid}
         path: {type: string}
         state:
-          type: string
-          enum: [content, directory, absent, unresolved]
+          $ref: ../source-version-state.generated.yaml#/components/schemas/SourceVersionState
         content_sha256: { x-go-name: "ContentSha256", type: string}
         size_bytes: {type: integer, format: int64, minimum: 0}
         capture_state:
-          type: string
-          enum: [stored, metadata_only, not_applicable]
+          $ref: ../source-capture-state.generated.yaml#/components/schemas/SourceCaptureState
         capture_reason: {type: string}
         capture_quality:
           type: string

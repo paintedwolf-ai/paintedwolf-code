@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -41,7 +42,7 @@ func (t *VerifyTool) runObjectiveChecker(ctx context.Context, tc tools.ToolConte
 	if run == nil {
 		return raw, nil
 	} // A parked program has not produced a terminal check.
-	if run.Verdict == "unverifiable" || run.SourceRevision != o.Artifact.Version || run.SourceRootDigest != o.Artifact.Identity || !run.IsCheck || run.UserIntentID != o.TurnID {
+	if run.Verdict == api.SourceVerdictUnverifiable || run.SourceRevision != o.Artifact.Version || run.SourceRootDigest != o.Artifact.Identity || !run.IsCheck || run.UserIntentID != o.TurnID {
 		return raw, nil
 	}
 	var outcome command.ProgramOutcome

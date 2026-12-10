@@ -1,12 +1,16 @@
 package commandprogram
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
 
 func TestEntryRefusalsSettleWithoutDispatchOrSuccess(t *testing.T) {
 	for _, tc := range []struct {
 		name, source string
 		remove       func(*EvaluationPorts)
-		state        string
+		state        api.CommandProgramState
 		status       int
 	}{
 		{"publication", "echo before; echo data > output", func(p *EvaluationPorts) { p.Publication = nil }, "rejected", 2},

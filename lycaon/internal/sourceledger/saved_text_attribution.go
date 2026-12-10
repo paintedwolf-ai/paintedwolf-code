@@ -4,6 +4,8 @@ import (
 	"context"
 	"sort"
 	"unicode/utf16"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // contributionEffects names the effect that first published each
@@ -38,7 +40,7 @@ func (s *Comparisons) savedTextAttribution(ctx context.Context, projectID, versi
 		return fallback, err
 	}
 	side, err := s.comparisonSide(ctx, projectID, versionID)
-	if err != nil || side.Availability != ContentAvailable {
+	if err != nil || side.Availability != api.SourceContentAvailabilityAvailable {
 		return fallback, err
 	}
 	contributions, err := s.DocumentContributions(ctx, state.DocumentID, state.Epoch, ContributionSelection{ThroughRevision: state.Revision, Inserted: state.Spans})

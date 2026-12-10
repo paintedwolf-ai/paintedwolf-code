@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ResolveSourceRewind applies retained CRDT inverses to a clone, preserving later edits.
@@ -33,7 +34,7 @@ func (r *RewindService) ResolveSourceRewind(ctx context.Context, p *project.Proj
 	}
 	for i := range plan.Files {
 		file := &plan.Files[i]
-		if file.Expected.State != "content" || file.Target.State != "content" || file.Expected.Path != file.Target.Path {
+		if file.Expected.State != api.SourceVersionStateContent || file.Target.State != api.SourceVersionStateContent || file.Expected.Path != file.Target.Path {
 			continue
 		}
 		needsSemantic := false

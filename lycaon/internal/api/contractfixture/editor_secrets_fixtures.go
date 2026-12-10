@@ -54,7 +54,7 @@ func AssertProjectSecretScreen(t *testing.T, f SecretSpanFixture, state api.Secr
 		}
 	}
 	assert("editor", screen)
-	side := sourceledger.ComparisonSide{Content: FileWithSecret, Availability: sourceledger.ContentAvailable}
+	side := sourceledger.ComparisonSide{Content: FileWithSecret, Availability: api.SourceContentAvailabilityAvailable}
 	comparison := sourceledger.Comparison{InRange: true, Before: side, After: side}
 	got := f.Srv.Sources.Comparisons.MapSourceComparison(t.Context(), f.Project.ID, comparison)
 	assert("history before", got.Before.SecretScreen)

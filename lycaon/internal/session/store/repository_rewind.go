@@ -21,5 +21,5 @@ type RewindRepository interface {
 	ReadCheckpointForRewind(ctx context.Context, session, anchor string) (string, error)
 	RewindOperationsForRecovery(ctx context.Context) ([]RewindOperation, error)
 	RewindOperationsForRecoverySession(ctx context.Context, sessionID string) ([]RewindOperation, error)
-	SetRewindPhase(ctx context.Context, id, status, detail string) error
+	SetRewindPhase(ctx context.Context, id string, status RewindStatus, detail string) error
 }

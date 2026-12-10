@@ -138,7 +138,7 @@ func (s *Review) writeCommitReview(w http.ResponseWriter, r *http.Request, p *pr
 	}
 	for _, path := range paths[start:end] {
 		working := readWorkingCommit(p, path.rootID, path.rootAbs, path.path)
-		history, err := s.SourceLedger.History.ReviewPathHistory(r.Context(), p.ID, p.BranchForRoot(path.rootID), path.rootID, path.path, working.Side.State == "absent")
+		history, err := s.SourceLedger.History.ReviewPathHistory(r.Context(), p.ID, p.BranchForRoot(path.rootID), path.rootID, path.path, working.Side.State == wire.SourceVersionStateAbsent)
 		if err != nil {
 			s.responses.InternalError(w, r, err)
 			return
@@ -171,7 +171,7 @@ func (s *Review) writeCommitReview(w http.ResponseWriter, r *http.Request, p *pr
 func commitReviewFile(path commitReviewPath, before string, working commitWorkingState, history sourceledger.ReviewHistory) wire.SourceWalkFile {
 	after := working.Side
 	op := wire.SourceChangeOpWrite
-	if after.State == "absent" {
+	if after.State == wire.SourceVersionStateAbsent {
 		op = wire.SourceChangeOpDelete
 	} else if before == "" {
 		op = wire.SourceChangeOpCreate
@@ -187,16 +187,16 @@ func commitReviewFile(path commitReviewPath, before string, working commitWorkin
 		HeadMatch: wire.SourceHeadMatchUnknown, Effects: make([]wire.SourceWalkEffect, 0, len(history.Effects)),
 		Commit: &wire.SourceCommitComparison{Head: path.head, Status: path.status, Op: op, Availability: string(after.Availability), HistoryTruncated: history.Truncated},
 	}
-	if after.State == "absent" {
+	if after.State == wire.SourceVersionStateAbsent {
 		file.Tip.State = wire.SourceTipStateAbsent
 	}
 	switch {
 	case path.submodule:
-	case after.State == "absent" && before == "":
+	case after.State == wire.SourceVersionStateAbsent && before == "":
 		file.HeadMatch = wire.SourceHeadMatchSame
 	case before == "":
 		file.HeadMatch = wire.SourceHeadMatchAbsent
-	case after.State == "absent":
+	case after.State == wire.SourceVersionStateAbsent:
 		file.HeadMatch = wire.SourceHeadMatchDiffers
 	case working.OIDs.SHA1 == before || working.OIDs.SHA256 == before:
 		file.HeadMatch = wire.SourceHeadMatchSame

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (r ProgramAdmissionRecorder) BeforeProgressOwner(ctx context.Context, identity toolcontract.ProgramProgressIdentity, modelCallID string, inputs toolcontract.ReviewedOperationInputs) error {
@@ -62,7 +63,7 @@ func (s preparedProgressStart) record(ctx context.Context, tx *sql.Tx, reference
 type ProgressSettlement struct {
 	Identity        toolcontract.ProgramProgressIdentity
 	OwnerInvoked    bool
-	State           string
+	State           api.CommandProgressReceiptState
 	DetailReference string
 }
 
@@ -71,11 +72,11 @@ func (r *SQLRecorder) SettleProgramProgress(ctx context.Context, in ProgressSett
 		return fmt.Errorf("progress settlement requires recorder and owner detail")
 	}
 	switch in.State {
-	case "unchanged", "committed":
+	case api.CommandProgressReceiptStateUnchanged, api.CommandProgressReceiptStateCommitted:
 		if !in.OwnerInvoked {
 			return fmt.Errorf("acknowledged progress requires observed owner invocation")
 		}
-	case "rejected", "unknown":
+	case api.CommandProgressReceiptStateRejected, api.CommandProgressReceiptStateUnknown:
 	default:
 		return fmt.Errorf("invalid progress outcome")
 	}
