@@ -359,20 +359,8 @@ ScanLoop:
 				case <-ctx.Done():
 					break ScanLoop
 				default:
-					gates, gated := d.ruleGates[id]
-					if !gated {
-						// if no keywords are associated with the rule always scan the
-						// fragment using the rule
+					if d.ruleApplies(id, present, meter) {
 						findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
-						continue
-					}
-
-					// check if keywords are in the fragment
-					for _, i := range gates {
-						if present[i] {
-							findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
-							break
-						}
 					}
 				}
 			}

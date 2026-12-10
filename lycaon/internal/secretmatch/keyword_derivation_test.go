@@ -130,8 +130,8 @@ func TestDerivedKingfisherKeywordsAreSound(t *testing.T) {
 
 // Acceptance P2: a keyed rule is evaluated exactly when one of its keywords
 // is present. A detector holding only that rule charges the prefilter's work
-// (one unit per folded byte and per keyword occurrence) and nothing more
-// while the gate is closed; evaluating the rule charges at least one unit more.
+// and the dispatcher's visit and keyword probes. An open gate needs further
+// work to evaluate the rule.
 func TestKingfisherKeywordGatesOpenOnlyOnTheirKeywords(t *testing.T) {
 	profile, err := BuildScannerProfile(Bundled())
 	testutil.FailErr(t, "BuildScannerProfile", err)
@@ -157,18 +157,16 @@ func TestKingfisherKeywordGatesOpenOnlyOnTheirKeywords(t *testing.T) {
 			if text == "" {
 				continue
 			}
-			prefilterWork := int64(len(folded[i]))
-			for _, keyword := range rule.Keywords {
-				prefilterWork += overlappingOccurrences(folded[i], keyword)
-			}
+			dispatch, open := ruleDispatchWork(folded[i], rule.Keywords)
+			gateBudget := prefilterWork(text, folded[i], rule.Keywords) + dispatch
 			//nolint:staticcheck // The detector does not expose a replacement fragment.
-			_, err := d.DetectBounded(ctx, detect.Fragment{Raw: text}, prefilterLimits(prefilterWork))
+			_, err := d.DetectBounded(ctx, detect.Fragment{Raw: text}, prefilterLimits(gateBudget))
 			var refused *budget.Error
 			evaluated := errors.As(err, &refused) && refused.Resource == "work"
 			if !evaluated {
 				testutil.FailErr(t, id+" bounded detection", err)
 			}
-			if open := containsAnyKeyword(folded[i], rule.Keywords); open != evaluated {
+			if open != evaluated {
 				t.Fatalf("%s with keywords %q: gate open=%t but rule evaluated=%t on %q", id, rule.Keywords, open, evaluated, text)
 			}
 			if evaluated {
@@ -208,7 +206,8 @@ func TestKingfisherKeywordsPreserveFindings(t *testing.T) {
 
 	bounded := func(m *Matcher) func(*testing.T, string) []string {
 		return func(t *testing.T, text string) []string {
-			findings, err := m.boundedFindings(context.Background(), text, StreamMemoryBytes, StreamDetectorWork, nil, nil)
+			// Compare findings even when the ungated oracle needs more work than a production request.
+			findings, err := m.boundedFindings(context.Background(), text, StreamMemoryBytes, 1<<40, nil, nil)
 			testutil.FailErr(t, "bounded detection", err)
 			return findingKeys(findings)
 		}

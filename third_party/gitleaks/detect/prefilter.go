@@ -10,9 +10,8 @@ import (
 )
 
 // presentKeywords reports, by prefilter pattern number, which keywords occur
-// in the folded text. It records presence, never occurrences, and its work is
-// one pass over the text plus one unit per trie match whatever the keyword
-// count, so metered and unmetered detection share it.
+// in the folded text. After normalization the walk charges per folded byte
+// and per trie callback, independently of the number of catalog keywords.
 func (d *Detector) presentKeywords(raw string, meter *budget.Meter) []bool {
 	normalized := foldedPrefilterText(raw, meter)
 	meter.Work(int64(len(normalized)))
@@ -29,6 +28,7 @@ func (d *Detector) presentKeywords(raw string, meter *budget.Meter) []bool {
 // The trie only reads its input. Borrow a canonical fragment, or admit one
 // exact-sized buffer, including the replacement rune for each malformed byte.
 func foldedPrefilterText(raw string, meter *budget.Meter) []byte {
+	meter.Work(int64(len(raw)))
 	src := unsafe.Slice(unsafe.StringData(raw), len(raw))
 	first := len(src)
 	size := 0
@@ -44,6 +44,7 @@ func foldedPrefilterText(raw string, meter *budget.Meter) []byte {
 	if first == len(src) {
 		return src
 	}
+	meter.Work(int64(len(raw)))
 	meter.Allocate(int64(size))
 	out := make([]byte, first, size)
 	copy(out, src[:first])
@@ -55,4 +56,18 @@ func addFoldWidth(size, width int, meter *budget.Meter) int {
 		meter.Refuse("allocation_bytes", int64(math.MaxInt-size), int64(width))
 	}
 	return size + width
+}
+
+// ruleApplies stops probing at the first present keyword. Rules without a
+// gate are always evaluated.
+func (d *Detector) ruleApplies(id string, present []bool, meter *budget.Meter) bool {
+	meter.Work(1)
+	gate := d.ruleGates[id]
+	for _, pattern := range gate {
+		meter.Work(1)
+		if present[pattern] {
+			return true
+		}
+	}
+	return len(gate) == 0
 }
