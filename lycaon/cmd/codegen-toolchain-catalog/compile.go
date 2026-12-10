@@ -123,8 +123,11 @@ func checkProbe(e *entry, managers map[string][]string, patterns map[string]stri
 		return fmt.Errorf("probe names unknown version pattern %q", p.Pattern)
 	}
 	re, err := regexp.Compile(pattern)
-	if err != nil || re.NumSubexp() < 1 {
-		return fmt.Errorf("version pattern %s needs a capture group: %v", p.Pattern, err)
+	if err != nil {
+		return fmt.Errorf("version pattern %s: %w", p.Pattern, err)
+	}
+	if re.NumSubexp() < 1 {
+		return fmt.Errorf("version pattern %s needs a capture group", p.Pattern)
 	}
 	return nil
 }

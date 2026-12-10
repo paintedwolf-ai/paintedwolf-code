@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -27,7 +28,8 @@ func main() {
 }
 
 func run(root string, check bool) error {
-	source, err := os.ReadFile(filepath.Join(root, catalogSource))
+	module := os.DirFS(root)
+	source, err := fs.ReadFile(module, catalogSource)
 	if err != nil {
 		return err
 	}
@@ -43,7 +45,7 @@ func run(root string, check bool) error {
 	if !check {
 		return os.WriteFile(out, content, 0o600)
 	}
-	existing, err := os.ReadFile(out)
+	existing, err := fs.ReadFile(module, catalogOutput)
 	if err != nil || !bytes.Equal(existing, content) {
 		return fmt.Errorf("%s is stale: run ./task codegen:toolchain-catalog", catalogOutput)
 	}

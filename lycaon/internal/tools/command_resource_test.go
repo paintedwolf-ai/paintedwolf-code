@@ -33,7 +33,7 @@ func TestResourceRejectionPreservesActualAdmissionAndExistingCause(t *testing.T)
 		}
 	}
 	unnamed := &toolcontract.ProgramMemoryLimitError{Maximum: 1, Observed: 2}
-	if err := CommandResourceRejection(unnamed); err != unnamed {
+	if err := CommandResourceRejection(unnamed); !errors.Is(err, unnamed) {
 		t.Fatal("invented a catalog limit for a refusal naming none")
 	}
 }
