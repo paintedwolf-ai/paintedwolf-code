@@ -120,10 +120,10 @@ func citationRepairOffer(roots evidence.CitationRoots, ev evidence.Ledger, citat
 		return nil
 	}
 	cited, known := evidence.ResolveHandle(ev, citation.Handle)
-	if path == "" && known {
-		path = cited.Path
-	} else {
+	if path != "" {
 		path = evidence.LedgerPathKey(roots, path, ev.ByPath)
+	} else if known {
+		path = cited.Path
 	}
 	end := max(citation.EndLine, citation.Line)
 	var active []evidence.Record
