@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,14 @@ COLUMNS = {
     'sessions': {'id': 'TEXT', 'project_id': 'TEXT', 'status': 'TEXT', 'provider_id': 'TEXT', 'model': 'TEXT'},
     'messages': {'id': 'TEXT', 'session_id': 'TEXT', 'role': 'TEXT', 'tool_result_json': 'TEXT'},
 }
+
+
+@cache
+def observed_wire_states():
+    docs = Path(__file__).resolve().parents[3] / "docs"
+    sessions = json.loads((docs / "schemas/events/session-status.generated.json").read_bytes())
+    results = yaml.safe_load((docs / "openapi/components/schemas/session/tool-results.yaml").read_bytes())
+    return frozenset(sessions["enum"]), frozenset(results["components"]["schemas"]["ToolResultOutcome"]["enum"])
 
 
 def identifier(value):
@@ -151,7 +160,8 @@ def sessions_for_project(app, project_id):
     identifier(project_id)
     with _database(app) as connection:
         found = rows(connection.execute('SELECT id,status,provider_id,model FROM sessions WHERE project_id=? ORDER BY id LIMIT 257', (project_id,)))
-    if any(status not in {'preparing', 'idle', 'busy', 'error'} for _, status, _, _ in found):
+    session_states, _ = observed_wire_states()
+    if any(status not in session_states for _, status, _, _ in found):
         raise ValueError('profile observer encountered an undeclared session state')
     if any(any(value is not None and (not isinstance(value, str) or not 1 <= len(value) <= 128)
                for value in (provider, model)) for _, _, provider, model in found):
@@ -199,7 +209,7 @@ def invocations(app, session_id, tool_names, *, include_result: bool = False):
         if tool not in tool_names:
             continue
         if (not isinstance(call_id, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', call_id)
-                or outcome not in {'completed', 'rejected', 'error'}):
+                or outcome not in observed_wire_states()[1]):
             raise ValueError('profile observer encountered an undeclared tool identity or outcome')
         row = {'message_id': identifier(message_id), 'tool_call_id': call_id, 'tool': tool, 'outcome': outcome}
         if include_result:
