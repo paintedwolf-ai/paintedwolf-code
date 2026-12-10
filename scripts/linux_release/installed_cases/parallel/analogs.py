@@ -144,4 +144,3 @@ def covered(result: dict) -> dict:
         'search_waits': result.get('engine_work') is not None
                         and work_snapshot.waits_read(result['engine_work']['finished']),
     }
-
