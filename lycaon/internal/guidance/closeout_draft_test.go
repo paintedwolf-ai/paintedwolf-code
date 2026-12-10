@@ -467,3 +467,35 @@ func TestDraftSourceLinks(t *testing.T) {
 		t.Fatalf("metadata = %+v", draft.CitedEvidence)
 	}
 }
+
+// An artifact directive is traced only to a non-gate record whose typed
+// artifact ID names it; a body that mentions the ID is not a producer.
+func TestArtifactDirectiveTracesTypedProducerOnly(t *testing.T) {
+	t.Parallel()
+	const artifact = "33333333-3333-3333-3333-333333333333"
+	gates := append([]evidence.GateType{""}, evidence.AllGateTypes()...)
+	for _, typed := range []bool{false, true} {
+		for _, inBody := range []bool{false, true} {
+			for _, gate := range gates {
+				rec := evidence.Record{Handle: "command#1", Kind: "command", Shape: evidence.ShapeCommand, GateType: string(gate)}
+				if typed {
+					rec.ArtifactID = artifact
+				}
+				if inBody {
+					rec.Body = []string{"wrote " + artifact}
+				}
+				ev := evidence.AssembleLedger([]evidence.Record{rec})
+				draft := guidance.ParseCloseoutDraft("Done.\n[artifact: "+artifact+"]\n", citationmd.Options{})
+				got := guidance.ResolveDraftCitations(evidence.CitationRoots{}, "implement_synthesis", draft, guidance.CloseoutEvidence{Ledger: ev}, []string{artifact})
+				if len(got.Occurrences) != 1 || got.Occurrences[0].Outcome != guidance.ArtifactPresentable {
+					t.Fatalf("typed=%v body=%v gate=%q: %+v", typed, inBody, gate, got.Occurrences)
+				}
+				wantTraced := typed && gate == ""
+				resolution := got.Occurrences[0].Resolution
+				if traced := resolution.Handle != ""; traced != wantTraced {
+					t.Fatalf("typed=%v body=%v gate=%q: resolution %+v, want traced %v", typed, inBody, gate, resolution, wantTraced)
+				}
+			}
+		}
+	}
+}

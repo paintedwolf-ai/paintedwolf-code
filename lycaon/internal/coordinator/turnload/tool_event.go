@@ -57,7 +57,7 @@ func ToolEventNeed(request string, tool ToolCard) string {
 func RankToolEvent(ctx context.Context, d decide.Decider, spec ToolEventSpec, request string, tool ToolCard, roster []skills.Skill) ToolEventOutcome {
 	out := ToolEventOutcome{Tool: strings.TrimSpace(tool.Name), Need: ToolEventNeed(request, tool)}
 	if strings.TrimSpace(request) == "" || len(roster) == 0 {
-		out.Abstained, out.Reason = true, "nothing to rank"
+		out.Abstained, out.Reason = true, string(decide.AbstainNothingToRank)
 		return out
 	}
 	ranking := RankSkills(ctx, d, spec.Deadline(), out.Need, roster)

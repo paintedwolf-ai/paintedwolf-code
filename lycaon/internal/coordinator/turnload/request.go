@@ -147,11 +147,11 @@ func ResolveRequest(ctx context.Context, d decide.Decider, spec RequestSpec, nee
 		}
 	}
 	if need == "" || len(rest) == 0 {
-		out.Abstained, out.Reason = true, "nothing to rank"
+		out.Abstained, out.Reason = true, string(decide.AbstainNothingToRank)
 		return out
 	}
 	if d == nil || !d.Available() {
-		out.Abstained, out.Reason, out.Failure = true, "engine unavailable", RankingUnavailable
+		out.Abstained, out.Reason, out.Failure = true, string(decide.AbstainEngineUnavailable), RankingUnavailable
 		return out
 	}
 	callCtx, cancel := context.WithTimeout(ctx, spec.Deadline())

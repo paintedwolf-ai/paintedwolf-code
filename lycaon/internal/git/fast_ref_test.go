@@ -2,6 +2,7 @@ package git_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -234,4 +235,28 @@ func mustRead(t *testing.T, path string) []byte {
 	b, err := os.ReadFile(path)
 	testutil.FailErr(t, "read "+path, err)
 	return b
+}
+
+func TestFastRead_MissingRefIsTyped(t *testing.T) {
+	t.Parallel()
+	for _, ref := range []string{"refs/heads/absent", "refs/bisect/absent"} {
+		t.Run(ref, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			initGitRepo(t, dir)
+			// A packed-refs file makes the shared lookup reach the end of its scan.
+			testutil.FailErr(t, "write packed-refs", os.WriteFile(
+				filepath.Join(dir, ".git", "packed-refs"), []byte("# pack-refs with: peeled\n"), 0o644))
+
+			oid, ok, err := git.ResolveFullRef(dir, ref)
+			if err != nil || ok || oid != "" {
+				t.Fatalf("ResolveFullRef(%s) = %q, %v, %v; want missing", ref, oid, ok, err)
+			}
+			testutil.FailErr(t, "point HEAD at the missing ref", os.WriteFile(
+				filepath.Join(dir, ".git", "HEAD"), []byte("ref: "+ref+"\n"), 0o644))
+			if _, err := git.ReadHeadSHA(dir); !errors.Is(err, git.ErrRefNotFound) {
+				t.Fatalf("ReadHeadSHA with HEAD at %s: %v, want ErrRefNotFound", ref, err)
+			}
+		})
+	}
 }
