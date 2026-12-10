@@ -72,7 +72,7 @@ func TestStateTreeAncestorsExcludedFromDefaultRoots(t *testing.T) {
 			}
 			state := filepath.Join(base, "state")
 			t.Setenv(configdir.EnvConfigDir, state)
-			roots, err := confine.WriteRootsForBoundary("", []string{t.TempDir()}, nil, "")
+			roots, err := confine.WriteRootsForBoundary([]string{t.TempDir()}, nil, "")
 			testutil.FailErr(t, "admit roots without unsafe defaults", err)
 			if confine.PathWithinRoots(state, roots) {
 				t.Fatalf("default root still covers state: %v", roots)
