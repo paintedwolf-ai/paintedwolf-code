@@ -1,6 +1,10 @@
 package hitl
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/identitykey"
+)
 
 // EffectPermitIdentity keeps one-action authority separate from reusable semantic
 // grants. ExecutionID is empty only for retained structured invocations. It never
@@ -16,9 +20,14 @@ func (i EffectPermitIdentity) Valid() bool {
 		!strings.ContainsAny(i.SessionID+i.ToolCallID+i.ExecutionID, "\x00\x01")
 }
 
-// Key is an ephemeral permit key, not the stable semantic GrantKey.
-func (i EffectPermitIdentity) Key() string {
-	return strings.TrimSpace(i.SessionID) + "\x01" + strings.TrimSpace(i.ToolCallID) + "\x01" + i.ExecutionID
+// Key is an ephemeral permit key, not the stable semantic GrantKey. Additional
+// parts, such as the action digest, are principal parts too.
+func (i EffectPermitIdentity) Key(parts ...string) (identitykey.Key, error) {
+	key, err := identitykey.Of(append([]string{i.SessionID, i.ToolCallID}, parts...)...)
+	if err != nil {
+		return "", err
+	}
+	return key.With(i.ExecutionID), nil
 }
 
 func (d ApprovalAuthorityDelta) PermitIdentity() EffectPermitIdentity {

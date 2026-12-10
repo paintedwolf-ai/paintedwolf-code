@@ -8,9 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/policycode"
-
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -108,7 +107,7 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 	}
 	grantKey := strings.TrimSpace(in.CoalesceKey)
 	if grantKey == "" {
-		grantKey = actionKey
+		grantKey = actionKey.String()
 	}
 	chat := in.Action.ChatSession()
 	toolCallID := strings.TrimSpace(in.ToolCallID)

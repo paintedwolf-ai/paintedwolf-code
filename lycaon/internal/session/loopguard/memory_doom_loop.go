@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/scopedstore"
@@ -90,7 +91,8 @@ func (g *MemoryDoomLoopGuard) resolvePageTarget(sessionID, pageID string) string
 	return fn(sessionID, pageID)
 }
 
-func (g *MemoryDoomLoopGuard) doomLoopKey(sessionID, tool string, args map[string]any) (string, error) {
+// doomLoopKey is the repeat identity of one call within one session.
+func (g *MemoryDoomLoopGuard) doomLoopKey(sessionID, tool string, args map[string]any) (identitykey.Key, error) {
 	finger := doomLoopFingerprintArgs(tool, args)
 	if target, ok := doomLoopPageTargetArg(tool, args, func(pageID string) string {
 		return g.resolvePageTarget(sessionID, pageID)
@@ -110,10 +112,15 @@ func (g *MemoryDoomLoopGuard) doomLoopKey(sessionID, tool string, args map[strin
 	if err != nil {
 		return "", err
 	}
-	payload := append([]byte(strings.ToLower(strings.TrimSpace(tool))), 0)
+	tool = strings.ToLower(strings.TrimSpace(tool))
+	key, err := identitykey.Of(sessionID, tool)
+	if err != nil {
+		return "", err
+	}
+	payload := append([]byte(tool), 0)
 	payload = append(payload, b...)
 	sum := sha256.Sum256(payload)
-	return fmt.Sprintf("%x", sum[:8]), nil
+	return key.With(fmt.Sprintf("%x", sum[:8])), nil
 }
 
 // Check blocks repeated identical calls or consecutive rejects sharing a code.
@@ -127,7 +134,8 @@ func (g *MemoryDoomLoopGuard) Check(ctx context.Context, sessionID, responseID, 
 	if err := g.refreshReviewIntent(ctx, sessionID); err != nil {
 		return false, 0, "", err
 	}
-	key, err := g.doomLoopKey(sessionID, tool, args)
+	identity, err := g.doomLoopKey(sessionID, tool, args)
+	key := identity.String()
 	if err != nil {
 		return false, 0, "", err
 	}
@@ -208,7 +216,8 @@ func (g *MemoryDoomLoopGuard) RecordAttempt(
 	if err := g.refreshReviewIntent(ctx, sessionID); err != nil {
 		return err
 	}
-	key, err := g.doomLoopKey(sessionID, tool, args)
+	identity, err := g.doomLoopKey(sessionID, tool, args)
+	key := identity.String()
 	if err != nil {
 		return err
 	}

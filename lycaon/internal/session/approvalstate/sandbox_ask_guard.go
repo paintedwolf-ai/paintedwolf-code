@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
@@ -46,7 +47,7 @@ type sandboxGuardState[T sandboxChatGrant] struct {
 type sandboxAskGuard[T sandboxChatGrant] struct {
 	mu sync.Mutex
 	// bySession is released only when the chat is disposed.
-	bySession map[string]*sandboxGuardState[T]
+	bySession map[identitykey.Key]*sandboxGuardState[T]
 	// overlayCap bounds each chat's unnamed run grants, oldest dropped first.
 	// Human-approved grants are never trimmed.
 	overlayCap int
@@ -65,14 +66,14 @@ func (g *sandboxAskGuard[T]) key(raw string) string {
 // state returns the chat's guard state, creating it. An empty chat session ID
 // has no state.
 func (g *sandboxAskGuard[T]) state(sessionID string) (*sandboxGuardState[T], bool) {
-	chat, ok := chatKey(sessionID)
-	if !ok {
+	chat, err := identitykey.Of(sessionID)
+	if err != nil {
 		return nil, false
 	}
 	st, ok := g.bySession[chat]
 	if !ok {
 		if g.bySession == nil {
-			g.bySession = make(map[string]*sandboxGuardState[T])
+			g.bySession = make(map[identitykey.Key]*sandboxGuardState[T])
 		}
 		st = &sandboxGuardState[T]{
 			pending:      make(map[string]string),
@@ -219,11 +220,11 @@ func (g *sandboxAskGuard[T]) releaseRun(sessionID string) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	sessionID, ok := chatKey(sessionID)
-	if !ok {
+	chat, err := identitykey.Of(sessionID)
+	if err != nil {
 		return
 	}
-	st, ok := g.bySession[sessionID]
+	st, ok := g.bySession[chat]
 	if !ok || st == nil {
 		return
 	}
@@ -234,10 +235,10 @@ func (g *sandboxAskGuard[T]) releaseRun(sessionID string) {
 		}
 	}
 	if len(approved) == 0 {
-		delete(g.bySession, sessionID)
+		delete(g.bySession, chat)
 		return
 	}
-	g.bySession[sessionID] = &sandboxGuardState[T]{pending: make(map[string]string), grants: approved}
+	g.bySession[chat] = &sandboxGuardState[T]{pending: make(map[string]string), grants: approved}
 }
 
 // forgetSession releases every guard and grant for one session.
@@ -247,7 +248,7 @@ func (g *sandboxAskGuard[T]) forgetSession(sessionID string) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if chat, ok := chatKey(sessionID); ok {
+	if chat, err := identitykey.Of(sessionID); err == nil {
 		delete(g.bySession, chat)
 	}
 }
@@ -303,7 +304,7 @@ func (g *sandboxAskGuard[T]) readGrants(sessionID string, read func(grants []T))
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if chat, ok := chatKey(sessionID); ok {
+	if chat, err := identitykey.Of(sessionID); err == nil {
 		if st := g.bySession[chat]; st != nil {
 			read(st.grants)
 			return
@@ -343,7 +344,7 @@ func (g *sandboxAskGuard[T]) listAllGrants() map[string][]T {
 		}
 		for _, grant := range st.grants {
 			if grant.grantID() != "" {
-				out[sessionID] = append(out[sessionID], grant)
+				out[sessionID.String()] = append(out[sessionID.String()], grant)
 			}
 		}
 	}
@@ -368,7 +369,7 @@ func (g *sandboxAskGuard[T]) findByID(id string) (T, string, bool) {
 		}
 		for _, grant := range st.grants {
 			if grant.grantID() == id {
-				return grant, sessionID, true
+				return grant, sessionID.String(), true
 			}
 		}
 	}

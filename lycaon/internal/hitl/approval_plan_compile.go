@@ -303,7 +303,7 @@ func socketApprovalOptions(req CheckpointRequest, action ProposedAction) []Appro
 	}
 	permit := ApprovalAuthorityDelta{
 		Kind: AuthoritySocketPermit, ChatSessionID: action.ChatSession(), SessionID: req.SessionID, ToolCallID: req.ToolCallID,
-		ActionDigest: GrantKey(action), Sockets: targets,
+		ActionDigest: GrantKey(action).String(), Sockets: targets,
 	}
 	once := ApprovalOption{
 		ID: "approve_socket_set_once", Kind: ApprovalOptionCurrentAction, Rung: ApprovalRungOnce,

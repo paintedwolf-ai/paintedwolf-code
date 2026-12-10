@@ -100,7 +100,7 @@ func (b *WriteRootCheckpointBroker) reviewControlPlane(
 		b.recordRuleDeny(ctx, in.identity.SessionID, in.projectDir, capability, action.Invocation.Args, rules)
 		return out, nil
 	}
-	digest := hitl.GrantKey(action)
+	digest := hitl.GrantKey(action).String()
 	if permit := runtime.ControlPlaneAccess(in.identity, binding, digest); permit != nil {
 		out.Authorized, out.permit = true, permit
 		return out, nil

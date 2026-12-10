@@ -86,7 +86,7 @@ type CurrentActionReview struct {
 // matching; ExecutionBoundaryDigest is verified separately against confine.Request.
 func ActionKeyForCurrentReview(action ProposedAction) string {
 	action.Execution.ExecutionBoundaryDigest = ""
-	return GrantKey(action)
+	return GrantKey(action).String()
 }
 
 // CurrentActionReviewCovers reports whether the current invocation's human

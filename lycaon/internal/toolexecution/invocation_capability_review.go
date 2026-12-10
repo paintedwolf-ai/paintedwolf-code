@@ -6,16 +6,15 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
-
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -93,7 +92,7 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 		ConsequenceBand: api.ConsequenceBand(plan.Presentation.ConsequenceBand),
 		ConsequenceCode: api.ConsequenceCode(plan.Presentation.ConsequenceCode),
 		ReviewKeys:      hitl.PreparedReviewKeys(reviews),
-		CoalesceKey:     hitl.CapabilityApprovalKey(action, plan),
+		CoalesceKey:     hitl.CapabilityApprovalKey(action, plan).String(),
 		SecretScreenHit: secretIncluded,
 	})
 	if err != nil {

@@ -190,7 +190,7 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 		return false
 	}
 	if len(grant.ExactActionSet) > 0 {
-		key := hitl.GrantKey(action)
+		key := hitl.GrantKey(action).String()
 		if key == "" {
 			return false
 		}

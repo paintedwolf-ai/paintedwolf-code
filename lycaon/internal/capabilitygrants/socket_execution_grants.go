@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -69,7 +70,7 @@ func socketChatGrantAuthority(
 		Kind:          hitl.AuthoritySocketChat,
 		Grant:         grant,
 		ChatSessionID: action.Scope.ChatSession(),
-		ActionDigest:  hitl.GrantKey(action),
+		ActionDigest:  hitl.GrantKey(action).String(),
 		Sockets:       targets,
 		TTLSeconds:    ttlSeconds,
 	}}
@@ -184,12 +185,8 @@ func socketChatGrantOffer(action hitl.ProposedAction, grants []confine.SocketGra
 	}
 }
 
-func SocketSetCoalesceKey(action hitl.ProposedAction, grants []confine.SocketGrant) string {
-	key := hitl.GrantKey(action)
-	if key == "" {
-		return ""
-	}
-	return key + "\x00" + confine.SocketPathsDigest(grants)
+func SocketSetCoalesceKey(action hitl.ProposedAction, grants []confine.SocketGrant) identitykey.Key {
+	return hitl.GrantKey(action).With(confine.SocketPathsDigest(grants))
 }
 
 func SocketGrantPairKey(g confine.SocketGrant) string {

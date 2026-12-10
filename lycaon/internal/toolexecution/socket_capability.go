@@ -147,7 +147,7 @@ func (e *Capabilities) preflightSocketCapability(
 	}
 	confReq := hitl.ActionConfineRequest(confInputs)
 	action := socketCapabilityProposedAction(tool, args, tc, chatSession, merged, confReq)
-	actionDigest := hitl.GrantKey(action)
+	actionDigest := hitl.GrantKey(action).String()
 	if actionDigest == "" {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, toolrejection.ApprovalPlanInvalid())
 	}

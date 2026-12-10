@@ -253,7 +253,7 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	if decision.RequiresApproval {
-		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)), "")
+		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)).String(), "")
 	}
 	for decision.RequiresApproval {
 		if e.Approvals.checkpointMgr == nil {

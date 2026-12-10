@@ -3,15 +3,14 @@ package toolexecution
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"path/filepath"
-
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/hitl"
-
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -66,7 +65,7 @@ func (e *Capabilities) awaitSocketCapabilities(
 	planAction := action
 	subjectKind := hitl.ApprovalSubjectSocketSet
 	presentationAction := "Connect to local services"
-	coalesceKey := capabilitygrants.SocketSetCoalesceKey(action, grants)
+	coalesceKey := capabilitygrants.SocketSetCoalesceKey(action, grants).String()
 	if direct != nil {
 		planAction = direct.Action
 		title = "Allow command capabilities"

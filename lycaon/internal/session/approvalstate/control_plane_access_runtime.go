@@ -3,9 +3,9 @@ package approvalstate
 import (
 	"errors"
 	"strconv"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/identitykey"
 )
 
 type controlPlaneAccessSlot struct {
@@ -14,8 +14,12 @@ type controlPlaneAccessSlot struct {
 	permit     *confine.ControlPlanePermit
 }
 
-func controlPlaneAccessKey(identity confine.ControlPlaneInvocation, digest string) string {
-	return strings.Join([]string{identity.ProjectID, identity.SessionID, identity.ToolCallID, identity.ExecutionID, strconv.FormatBool(identity.NativeRead), digest}, "\x00")
+func controlPlaneAccessKey(identity confine.ControlPlaneInvocation, digest string) (identitykey.Key, error) {
+	key, err := identitykey.Of(identity.SessionID, identity.ToolCallID, digest)
+	if err != nil {
+		return "", err
+	}
+	return key.With(identity.ProjectID, identity.ExecutionID, strconv.FormatBool(identity.NativeRead)), nil
 }
 
 // InstallControlPlaneAccess records the chosen current-action review once.
@@ -27,10 +31,13 @@ func (r *SandboxPathGrantRuntime) InstallControlPlaneAccess(
 	if r == nil || digest == "" || checkpoint == "" {
 		return false, errors.New("control-plane review is incomplete")
 	}
-	key := controlPlaneAccessKey(identity, digest)
+	key, err := controlPlaneAccessKey(identity, digest)
+	if err != nil {
+		return false, err
+	}
 	r.controlPlaneMu.Lock()
 	defer r.controlPlaneMu.Unlock()
-	if current, ok := r.controlPlaneAccess.Load(key); ok {
+	if current, ok := r.controlPlaneAccess.Load(key.String()); ok {
 		if current.checkpoint == checkpoint && current.binding == binding {
 			return false, nil
 		}
@@ -40,7 +47,7 @@ func (r *SandboxPathGrantRuntime) InstallControlPlaneAccess(
 	if err != nil {
 		return false, err
 	}
-	for _, evicted := range r.controlPlaneAccess.Store(key, controlPlaneAccessSlot{checkpoint: checkpoint, binding: binding, permit: permit}) {
+	for _, evicted := range r.controlPlaneAccess.Store(key.String(), controlPlaneAccessSlot{checkpoint: checkpoint, binding: binding, permit: permit}) {
 		evicted.permit.Revoke()
 	}
 	return true, nil
@@ -53,7 +60,11 @@ func (r *SandboxPathGrantRuntime) ControlPlaneAccess(
 	if r == nil {
 		return nil
 	}
-	slot, ok := r.controlPlaneAccess.Load(controlPlaneAccessKey(identity, digest))
+	key, err := controlPlaneAccessKey(identity, digest)
+	if err != nil {
+		return nil
+	}
+	slot, ok := r.controlPlaneAccess.Load(key.String())
 	if !ok || slot.binding != binding {
 		return nil
 	}
@@ -65,11 +76,14 @@ func (r *SandboxPathGrantRuntime) RevokeControlPlaneAccess(identity confine.Cont
 	if r == nil {
 		return
 	}
-	key := controlPlaneAccessKey(identity, digest)
+	key, err := controlPlaneAccessKey(identity, digest)
+	if err != nil {
+		return
+	}
 	r.controlPlaneMu.Lock()
 	defer r.controlPlaneMu.Unlock()
-	if slot, ok := r.controlPlaneAccess.Load(key); ok && slot.checkpoint == checkpoint {
+	if slot, ok := r.controlPlaneAccess.Load(key.String()); ok && slot.checkpoint == checkpoint {
 		slot.permit.Revoke()
-		r.controlPlaneAccess.Delete(key)
+		r.controlPlaneAccess.Delete(key.String())
 	}
 }

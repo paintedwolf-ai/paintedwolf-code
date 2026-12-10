@@ -2,14 +2,13 @@ package toolexecution
 
 import (
 	"context"
+
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-
-	"github.com/lycaon/lycaon/internal/commandsurface"
-	"github.com/lycaon/lycaon/internal/hitl"
-
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -140,7 +139,7 @@ func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action 
 		Action: action, Plan: plan, Title: title, ToolCallID: tc.Identity.ToolCallID, ProjectID: tc.Identity.ProjectID,
 		Decision: result.Decision, Detection: detectionOf(result), ApprovalMatches: approvalRuleMatches(result),
 		SkipGrantOfferAutofill: true, SecretScreenHit: permission != nil,
-		CoalesceKey: permission.Key(hitl.GrantKey(action)),
+		CoalesceKey: permission.Key(hitl.GrantKey(action).String()),
 		GrantOffers: offers,
 	})
 	if err != nil {

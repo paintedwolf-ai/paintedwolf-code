@@ -295,7 +295,7 @@ type ApprovalPlan struct {
 
 // NewApprovalPlan validates, orders, and selects the recommended option.
 func NewApprovalPlan(action ProposedAction, stage ApprovalStage, subject ApprovalSubject, presentation ApprovalPresentation, reasons []api.ApprovalGate, options []ApprovalOption, face FaceContext) (*ApprovalPlan, error) {
-	digest := GrantKey(action)
+	digest := GrantKey(action).String()
 	if digest == "" {
 		return nil, fmt.Errorf("approval action identity cannot be encoded")
 	}
