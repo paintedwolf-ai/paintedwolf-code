@@ -22,6 +22,8 @@
 # tool_is_handoff and tool_is_task in when);
 # paintedwolf.profile (paintedwolf.tool_profile for the tool profile in force;
 # paintedwolf.session_role for whether the occurrence belongs to a coordinator or a worker).
+# paintedwolf.hunk_count, paintedwolf.pending_count, paintedwolf.tool_loops_used (never
+# produced and read by no rule; no successor).
 
 host: paintedwolf
 
@@ -1358,8 +1360,6 @@ host_facts:
    type: string
  - name: paintedwolf.host
    type: string
- - name: paintedwolf.hunk_count
-   type: string
  - name: paintedwolf.id
    type: string
  - name: paintedwolf.index
@@ -1570,8 +1570,6 @@ host_facts:
    type: string
  - name: paintedwolf.pending
    type: string
- - name: paintedwolf.pending_count
-   type: string
  - name: paintedwolf.period
    type: string
  - name: paintedwolf.progress
@@ -1653,8 +1651,6 @@ host_facts:
  - name: paintedwolf.supplied
    type: string
  - name: paintedwolf.timeout_ms
-   type: string
- - name: paintedwolf.tool_loops_used
    type: string
  - name: paintedwolf.total_lines
    type: string
