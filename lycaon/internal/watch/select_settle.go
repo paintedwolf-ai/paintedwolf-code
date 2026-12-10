@@ -3,7 +3,6 @@ package watch
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -303,11 +302,8 @@ func armLeaseWithSelectionsTx(ctx context.Context, tx *sql.Tx, lease awaitstore.
 		return awaitstore.Lease{}, time.Time{}, err
 	}
 	nowStr := now.UTC().Format(time.RFC3339Nano)
-	if strings.TrimSpace(lease.WorkerJobID) == "" {
-		if _, err := tx.ExecContext(ctx, retireUndeliveredWakesSQL,
-			nowStr, nowStr, lease.SessionID); err != nil {
-			return awaitstore.Lease{}, time.Time{}, err
-		}
+	if err := awaitstore.RetirePriorCoordinatorWakes(ctx, tx, lease, nowStr); err != nil {
+		return awaitstore.Lease{}, time.Time{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE wait_leases SET status = 'canceled', updated_at = ?, resolved_at = ? WHERE session_id = ? AND status = 'armed'`,
@@ -551,6 +547,3 @@ func latestDeliveryForWatchTx(ctx context.Context, tx *sql.Tx, watchID string) (
 	}
 	return id, err
 }
-
-//go:embed retire_undelivered_wakes.sql
-var retireUndeliveredWakesSQL string

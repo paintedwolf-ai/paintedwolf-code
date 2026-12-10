@@ -95,12 +95,8 @@ func (s *Store) Arm(ctx context.Context, lease Lease) (Lease, error) {
 		return Lease{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	// One coordinator lane admits at most one pending wake.
-	if strings.TrimSpace(lease.WorkerJobID) == "" {
-		if _, err := tx.ExecContext(ctx, retireUndeliveredWakesSQL,
-			now, now, lease.SessionID); err != nil {
-			return Lease{}, err
-		}
+	if err := RetirePriorCoordinatorWakes(ctx, tx, lease, now); err != nil {
+		return Lease{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE wait_leases SET status = 'canceled', reason = reason || ' (replaced by new wait)', updated_at = ?, resolved_at = ? WHERE session_id = ? AND status = 'armed'`, now, now, lease.SessionID); err != nil {
 		return Lease{}, err
@@ -331,6 +327,16 @@ func (s *Store) RetireSession(ctx context.Context, sessionID, status, cause stri
 }
 
 // A missing deadline is an explicit completion-only wait.
+// RetirePriorCoordinatorWakes admits at most one pending wake for a coordinator
+// lane. Worker leases keep their own pending wake.
+func RetirePriorCoordinatorWakes(ctx context.Context, tx *sql.Tx, lease Lease, now string) error {
+	if strings.TrimSpace(lease.WorkerJobID) != "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, retireUndeliveredWakesSQL, now, now, lease.SessionID)
+	return err
+}
+
 func waitDeadlineValue(deadline time.Time) any {
 	if deadline.IsZero() {
 		return nil
