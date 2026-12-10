@@ -360,10 +360,11 @@ def child_options():
         candidates.extend([7, 8])
     for fd in candidates:
         try:
-            os.fstat(fd)
+            # A closed lease number can be reused by another scheduler thread.
+            if os.get_inheritable(fd):
+                descriptors.append(fd)
         except OSError:
             continue
-        descriptors.append(fd)
     return {"start_new_session": True, "pass_fds": tuple(descriptors)}
 
 

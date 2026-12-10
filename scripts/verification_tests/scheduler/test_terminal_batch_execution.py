@@ -1,5 +1,6 @@
 """Terminal settlement at real batch and source capture boundaries."""
 
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,17 @@ from verification_tests.scheduler.test_terminal_settlement_execution import Term
 
 
 class CaptureBoundaryTests(TerminalFixture):
+    def test_only_inherited_lease_descriptors_are_forwarded(self):
+        with (self.root / "batch").open("w") as execution, (self.root / "resource").open("w") as resource:
+            descriptors = (execution.fileno(), resource.fileno())
+            with patch.dict(os.environ, PW_TEST_EXECUTION_FD=str(descriptors[0]),
+                            PW_TEST_RESOURCE_FD=str(descriptors[1]), PW_SOURCE_SNAPSHOT_COMMIT=""):
+                for flags in product((True, False), repeat=len(descriptors)):
+                    for fd, inherited in zip(descriptors, flags):
+                        os.set_inheritable(fd, inherited)
+                    expected = tuple(fd for fd, inherited in zip(descriptors, flags) if inherited)
+                    self.assertEqual(batch.child_options()["pass_fds"], expected)
+
     def test_capture_descendant_is_settled_before_the_commit_is_used(self):
         cap = self.capability("lease")
         source = self.root / "source"
