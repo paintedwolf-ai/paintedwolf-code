@@ -2707,7 +2707,7 @@ type Workers struct {
 	Name              string         `json:"name"`
 	AgentType         string         `json:"agent_type"`
 	ScopeMode         string         `json:"scope_mode"`
-	Brief             string         `json:"brief"`
+	CharterJson       string         `json:"charter_json"`
 	ChildSessionID    sql.NullString `json:"child_session_id"`
 	DelegationID      sql.NullString `json:"delegation_id"`
 	LegID             sql.NullString `json:"leg_id"`

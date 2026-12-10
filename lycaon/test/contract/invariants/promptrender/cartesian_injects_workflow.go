@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/internal/worker"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -502,9 +503,11 @@ func renderWorkerAssignmentAndPreamble(
 			"scan_inventory": "2 scanners active", "coverage_assignment": `{"obligations":1}`, "coverage_required": true,
 			"worker_name": "w-alpha", "round_instructions": "Focus on edge cases", "view_kind": "materialized",
 			"scope_has_git": wr.ws.HasGit, "agent_type": wr.ws.AgentID, "worker_job_id": "job-1",
-			"goal": "Complete assigned slice", "shared_context": "Repo uses Go 1.24",
-			"known_facts": []string{"Fact 1"}, "constraints": []string{"Stay in scope"},
-			"done_when": []string{"Verified"}, "context_refs": []string{"AGENTS.md"},
+			"charter": spawn.FormatCharter(api.WorkerTaskCharter{
+				Goal: "Complete assigned slice", SharedContext: "Repo uses Go 1.24",
+				KnownFacts: []string{"Fact 1"}, Constraints: []string{"Stay in scope"},
+				DoneWhen: []string{"Verified"}, ContextRefs: []string{"AGENTS.md"},
+			}),
 			"scope_mode": string(mode), "scope_paths": []string{"internal/a/**"}, "linked_checkout": true,
 			"file_orientations": []map[string]any{
 				{"path": "internal/a/a.go", "total_lines": 80, "size_bytes": 2048, "source": "ast", "symbols": []map[string]any{{"kind": "func", "name": "Run", "line": 10}, {"kind": "type", "name": "Cfg", "line": 4}}, "symbols_elided": 2},
@@ -518,10 +521,10 @@ func renderWorkerAssignmentAndPreamble(
 			"elisions":          []string{"1 symbol omitted"},
 		},
 		{
-			"goal": "Read scope", "done_when": []string{"Summarized"}, "scope_mode": "read", "scope_has_git": true,
+			"charter": spawn.FormatCharter(api.WorkerTaskCharter{Goal: "Read scope", DoneWhen: []string{"Summarized"}}), "scope_mode": "read", "scope_has_git": true,
 		},
 		{
-			"goal": "Minimal", "done_when": []string{"Done"},
+			"charter": spawn.FormatCharter(api.WorkerTaskCharter{Goal: "Minimal", DoneWhen: []string{"Done"}}),
 		},
 	}
 	for aIdx, av := range assignVariants {

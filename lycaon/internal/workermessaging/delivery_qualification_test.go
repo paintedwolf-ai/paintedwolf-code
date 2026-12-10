@@ -54,11 +54,11 @@ func newMultiWorkerMessagingFixture(t *testing.T) *multiWorkerMessagingFixture {
 		beta:    workerrecords.Actor{SessionID: "child-beta", Role: workerrecords.RoleWorker, PrincipalID: "child-beta"},
 	}
 	wa, err := records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-alpha"}, workerrecords.WorkerSpec{
-		Name: "alpha", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-alpha", Brief: "Fix parser alpha",
+		Name: "alpha", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-alpha", Charter: api.WorkerTaskCharter{Goal: "Fix parser alpha"},
 	})
 	testutil.FailErr(t, "create alpha", err)
 	wb, err := records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "create-beta"}, workerrecords.WorkerSpec{
-		Name: "beta", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-beta", Brief: "Fix parser beta",
+		Name: "beta", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child-beta", Charter: api.WorkerTaskCharter{Goal: "Fix parser beta"},
 	})
 	testutil.FailErr(t, "create beta", err)
 	f.alphaID, f.betaID = wa.WorkerID, wb.WorkerID

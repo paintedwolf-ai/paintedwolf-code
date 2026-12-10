@@ -1,5 +1,8 @@
 -- A worker ties a child session's jobs together under one name in its
 -- coordinator's session. Roster states derive from these records and the jobs.
+-- charter_json is the worker's task charter, the one source of its goal and
+-- of every rendering of its assignment; criteria_json holds the typed criteria
+-- the host evaluates at closeout.
 CREATE TABLE workers (
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -7,7 +10,7 @@ CREATE TABLE workers (
     name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64 AND name = trim(name)),
     agent_type TEXT NOT NULL CHECK (agent_type != ''),
     scope_mode TEXT NOT NULL CHECK (scope_mode IN ('read', 'write')),
-    brief TEXT NOT NULL DEFAULT '',
+    charter_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(charter_json)),
     child_session_id TEXT UNIQUE REFERENCES sessions(id) ON DELETE SET NULL,
     delegation_id TEXT,
     leg_id TEXT,
