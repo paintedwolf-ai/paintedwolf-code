@@ -45,12 +45,16 @@ components:
       x-go-generate: true
       type: object
       additionalProperties: false
-      required: [workspace_key, binding_job_id, state, roots]
+      required: [workspace_key, binding_job_id, label, state, roots]
       description: Summary of one worker's own copy of the project in a session family.
       properties:
         workspace_key:
           type: string
           format: uuid
+        label:
+          type: string
+          minLength: 1
+          description: Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
         worker_record_id:
           type: string
           format: uuid

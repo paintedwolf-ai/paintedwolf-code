@@ -1,6 +1,7 @@
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { bufferCheckoutQualifier } from "../source/files-checkout-scope.ts";
 import { outsideHostPath } from "../source/outside-namespace.ts";
+import { workerWorkspaceLabel } from "../source/worker-workspaces.ts";
 
 type FileIdentity = Pick<FileBuffer, "key" | "name" | "path" | "rootId" | "rootLabel" | "jobId"> &
   Partial<Pick<FileBuffer, "branchId" | "worktreeId" | "checkoutLabel" | "checkoutUnavailable" | "workspaceKey" | "workerLabel">>;
@@ -36,19 +37,17 @@ export function filesTabNames(buffers: readonly FileIdentity[], isOutside: (root
           const isWorker = Boolean(buffer.workspaceKey || buffer.jobId);
           const distinctCheckouts = sameRoot.some(peer => !peer.workspaceKey && !peer.jobId && !isWorker && (peer.branchId ?? "") !== (buffer.branchId ?? ""));
           const checkoutLabel = distinctCheckouts ? bufferCheckoutQualifier(buffer) : "";
-          const workerTag = buffer.workerLabel?.trim()
-            ? buffer.workerLabel.trim()
-            : buffer.workspaceKey
-              ? `Worker ${buffer.workspaceKey.slice(0, 8)}`
-              : buffer.jobId?.startsWith("trust:")
-                ? "Trust"
-                : `Worker ${buffer.jobId}`;
+          const workerTag = buffer.workspaceKey
+            ? workerWorkspaceLabel(undefined, buffer.workerLabel)
+            : buffer.jobId?.startsWith("trust:")
+              ? "Trust"
+              : `Worker ${buffer.jobId}`;
           qualifier += sameRoot.length > 1
             ? ` · ${isWorker ? workerTag : checkoutLabel || "Working file"}`
             : ` · ${buffer.rootId}`;
         }
       } else if (buffer.workspaceKey) {
-        qualifier = buffer.workerLabel?.trim() || `Worker ${buffer.workspaceKey.slice(0, 8)}`;
+        qualifier = workerWorkspaceLabel(undefined, buffer.workerLabel);
       } else if (buffer.checkoutUnavailable) {
         qualifier = bufferCheckoutQualifier(buffer);
       }

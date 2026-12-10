@@ -223,6 +223,7 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
       worker_workspaces: [{
         workspace_key: "ws-1",
         binding_job_id: "job-1",
+        label: "Audit imports",
         worker_name: "Audit imports",
         state: "ready",
         incarnation: "inc-1",

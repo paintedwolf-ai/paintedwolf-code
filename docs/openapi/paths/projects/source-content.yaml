@@ -24,7 +24,7 @@ paths:
         never rebuild an evicted tree. Pass expected_incarnation to detect a
         replaced workspace (409 worker_workspace_replaced). Combining
         workspace_key with file_id, worktree_id, or include_deleted, or passing
-        the retired worker_id parameter, is rejected with 400 invalid_request.
+        the removed worker_id parameter, is rejected with 400 invalid_request.
 
         Pass root_id to pin the read to one attached root. Omitted, every root
         is searched primary-first — ambiguous when two roots hold the same
@@ -53,8 +53,8 @@ paths:
         schema:
           type: string
           format: uuid
-      - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorkspaceKeyQuery
-      - $ref: ../../components/parameters.yaml#/components/parameters/SourceExpectedIncarnationQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerWorkspaceKeyQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerExpectedIncarnationQuery
       - name: include_deleted
         in: query
         description: Open retained deletion history when the exact root-addressed path is absent. Existing files always take precedence. Requires root_id or file_id; does not search history for other paths.
@@ -433,8 +433,8 @@ paths:
         schema:
           type: string
           format: uuid
-      - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorkspaceKeyQuery
-      - $ref: ../../components/parameters.yaml#/components/parameters/SourceExpectedIncarnationQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerWorkspaceKeyQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerExpectedIncarnationQuery
       responses:
         '200':
           description: Image bytes
@@ -695,8 +695,8 @@ paths:
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorktreeIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceRootIdQuery
       - $ref: ../../components/parameters.yaml#/components/parameters/SourceDirQuery
-      - $ref: ../../components/parameters.yaml#/components/parameters/SourceWorkspaceKeyQuery
-      - $ref: ../../components/parameters.yaml#/components/parameters/SourceExpectedIncarnationQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerWorkspaceKeyQuery
+      - $ref: ../../components/parameters.yaml#/components/parameters/WorkerExpectedIncarnationQuery
       responses:
         '200':
           description: Immediate children of the directory

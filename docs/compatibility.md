@@ -78,6 +78,8 @@ docs/openapi/** -> bundled OpenAPI -> generated Den/Go types and operation bindi
 
 A deliberate breaking change updates Den in the same release; diffs are retained for release review ([OpenAPI release review](dev-tasks.md#openapi-release-review)). Responses stay additive-friendly because Den ignores unknown properties. Request schemas are closed so an unknown field cannot silently change intent. Do not build multi-version adapters between co-shipped components: they would preserve a mismatch that the shared release already rules out.
 
+Worker file briefings use `workspace_key` and `expected_incarnation`, with `session_id` in the query on both methods. The retired `worker_id` selector returns `400 invalid_request` in a query and `400 invalid_json` in a request body.
+
 Health reports product, store and schema revisions as distinct facts. Product SemVer does not stand in for the schema version, and the Den cache revision stands in for neither.
 
 ## User-repository overlays

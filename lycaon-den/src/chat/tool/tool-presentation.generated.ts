@@ -433,6 +433,11 @@ export const LONG_RUNNING_COORDINATOR_TOOLS: readonly string[] = [
   "wait",
 ] as const;
 
+/** Retired tools in saved transcripts, presented as their successor. */
+export const RETIRED_TOOL_PRESENTED_AS: Readonly<Record<string, string>> = {
+  delegate_dispatch: "task",
+};
+
 export type ToolActivityRole =
   | "command"
   | "investigation"

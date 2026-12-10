@@ -464,7 +464,6 @@ export function taskDispatchCallForWorker(
   const id = workerId.trim();
   if (!id) return null;
   const childId = worker?.child_session_id?.trim() || "";
-  const workerName = worker?.worker_name?.trim() || "";
   let matched: WorkerTaskDispatchCall | null = null;
   let fallback: WorkerTaskDispatchCall | null = null;
   forEachStructuredToolResult(messages, ({ call, result }) => {
@@ -474,15 +473,8 @@ export function taskDispatchCallForWorker(
       matched = { tool: call.name, args: call.args ?? {} };
       return true;
     }
-    if (!fallback) {
-      const dispatchChild = result.tool_result?.dispatch?.child_session_id?.trim();
-      const callName = typeof call.args?.name === "string" ? call.args.name.trim() : "";
-      if (
-        (childId && dispatchChild === childId) ||
-        (workerName && callName === workerName)
-      ) {
-        fallback = { tool: call.name, args: call.args ?? {} };
-      }
+    if (!fallback && childId && result.tool_result?.dispatch?.child_session_id?.trim() === childId) {
+      fallback = { tool: call.name, args: call.args ?? {} };
     }
   });
   return matched ?? fallback;
