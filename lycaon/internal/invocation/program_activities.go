@@ -9,11 +9,11 @@ import (
 )
 
 type activityInput struct {
-	receipt                  api.CommandExecutionReceipt
+	receipt          api.CommandExecutionReceipt
 	operation, scope string
-	arguments                map[string]any
-	span                     api.CommandActivitySpan
-	pipeline                 bool
+	arguments        map[string]any
+	span             api.CommandActivitySpan
+	pipeline         bool
 }
 
 func activityOutcome(state string, status *int) string {
