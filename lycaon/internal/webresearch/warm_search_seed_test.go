@@ -1,6 +1,7 @@
 package webresearch
 
 import (
+	"github.com/lycaon/lycaon/pkg/api"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -21,7 +22,7 @@ func TestWarmQueryUnderfilledSearchSeedSkipsWithoutModel(t *testing.T) {
 
 	w := NewWarmer(discovery, index, nil, nil, warmTestCfg(t))
 	_ = w.warmQuery(context.Background(), warmRequest{
-		trigger:            warmTriggerSearch,
+		trigger:            api.IndexWarmingTriggerSearch,
 		query:              query,
 		taskHint:           query,
 		outcomeQuery:       query,
@@ -35,7 +36,7 @@ func TestWarmQueryUnderfilledSearchSeedSkipsWithoutModel(t *testing.T) {
 	testutil.FailErr(t, "activity", err)
 	found := false
 	for _, a := range acts {
-		if a.Trigger == warmTriggerSearchSeed && a.Tier == warmTierSeed {
+		if a.Trigger == api.IndexWarmingTriggerSearchSeed && a.Tier == api.IndexWarmingTierSeed {
 			found = true
 			if a.SkipReason != warmSkipNoModel {
 				t.Fatalf("skip = %q want %q", a.SkipReason, warmSkipNoModel)
@@ -64,7 +65,7 @@ func TestWarmQueryFilledSearchDoesNotSeed(t *testing.T) {
 	w := NewWarmer(discovery, index, nil, nil, cfg)
 
 	_ = w.warmQuery(context.Background(), warmRequest{
-		trigger:            warmTriggerSearch,
+		trigger:            api.IndexWarmingTriggerSearch,
 		query:              "widget guide",
 		taskHint:           "widget guide",
 		outcomeQuery:       "widget guide",
@@ -77,7 +78,7 @@ func TestWarmQueryFilledSearchDoesNotSeed(t *testing.T) {
 	acts, err := index.RecentActivity(context.Background(), 10)
 	testutil.FailErr(t, "activity", err)
 	for _, a := range acts {
-		if a.Trigger == warmTriggerSearchSeed {
+		if a.Trigger == api.IndexWarmingTriggerSearchSeed {
 			t.Fatalf("activity = %+v want no search_seed when filled", acts)
 		}
 	}

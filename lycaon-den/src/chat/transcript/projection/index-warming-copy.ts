@@ -7,7 +7,7 @@ export function shouldShowIndexWarmingInTranscript(verboseMode?: boolean): boole
 
 export const indexWarmingToolName = "Index prefetch";
 
-export function indexWarmingTriggerPhrase(trigger: string): string {
+export function indexWarmingTriggerPhrase(trigger: IndexWarmingMeta["trigger"]): string {
   switch (trigger) {
     case "declared_url":
       return "prefetch for shared link";
@@ -15,12 +15,19 @@ export function indexWarmingTriggerPhrase(trigger: string): string {
       return "after web_search";
     case "fetch":
       return "after fetch_url";
+    case "search_seed":
+    case "stack_warm":
+    case "history_rewarm":
+    case "starved_rewarm":
+    case "bootstrap":
+      return "background prefetch";
     default:
+      trigger satisfies never;
       return "background prefetch";
   }
 }
 
-export function indexWarmingTriggerDetail(trigger: string): string {
+export function indexWarmingTriggerDetail(trigger: IndexWarmingMeta["trigger"]): string {
   switch (trigger) {
     case "declared_url":
       return "Cached the explicitly shared link and nearby pages on your device.";
@@ -28,12 +35,19 @@ export function indexWarmingTriggerDetail(trigger: string): string {
       return "Cached hosts from that web_search locally for faster follow-ups.";
     case "fetch":
       return "Cached the opened page's site locally.";
+    case "search_seed":
+    case "stack_warm":
+    case "history_rewarm":
+    case "starved_rewarm":
+    case "bootstrap":
+      return "Background work cached pages into your local web index.";
     default:
+      trigger satisfies never;
       return "Background work cached pages into your local web index.";
   }
 }
 
-export function indexWarmingTopicNote(topic: string, trigger: string): string {
+export function indexWarmingTopicNote(topic: string, trigger: IndexWarmingMeta["trigger"]): string {
   const trimmed = topic.trim();
   switch (trigger) {
     case "declared_url":
@@ -42,7 +56,14 @@ export function indexWarmingTopicNote(topic: string, trigger: string): string {
       return `Follow-up cache for web_search: "${trimmed}".`;
     case "fetch":
       return `Site cache around "${trimmed}".`;
+    case "search_seed":
+    case "stack_warm":
+    case "history_rewarm":
+    case "starved_rewarm":
+    case "bootstrap":
+      return trimmed;
     default:
+      trigger satisfies never;
       return trimmed;
   }
 }

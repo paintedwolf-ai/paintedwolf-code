@@ -101,7 +101,7 @@ components:
       additionalProperties: false
       properties:
         trigger:
-          type: string
+          $ref: ../index-warming-trigger.generated.yaml#/components/schemas/IndexWarmingTrigger
         tier:
           $ref: ../index-warming-tier.generated.yaml#/components/schemas/IndexWarmingTier
         topic:

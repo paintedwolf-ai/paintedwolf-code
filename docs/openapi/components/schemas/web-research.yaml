@@ -180,9 +180,9 @@ components:
         at:
           type: string
         trigger:
-          type: string
+          $ref: index-warming-trigger.generated.yaml#/components/schemas/IndexWarmingTrigger
         tier:
-          type: string
+          $ref: index-warming-tier.generated.yaml#/components/schemas/IndexWarmingTier
         topic:
           type: string
         hosts:
