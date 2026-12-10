@@ -17,7 +17,7 @@ func TestSQLSessionUpdatesCarryCurrentTurn(t *testing.T) {
 	database := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	st := NewSQL(database)
-	st.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()))
+	st.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()), &events.Publisher{})
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	for turn := 1; turn <= 2; turn++ {

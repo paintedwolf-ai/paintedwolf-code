@@ -56,7 +56,6 @@ func Build(ctx context.Context, database *db.Store, sessions *store.Repositories
 	}
 	b.Outbox = eventoutbox.New(database, b.Hub)
 	resources.Track("event-outbox", 120, func(context.Context) error { return b.Outbox.Close() })
-	sessions.SetEventOutbox(b.Outbox)
 	projects.SetEventOutbox(b.Outbox)
 	b.Presence = events.NewPresence(b.Hub, events.DefaultUserActionWindow)
 	eventLookup := project.ScopeLookup{Registry: projects}
@@ -111,7 +110,7 @@ func Build(ctx context.Context, database *db.Store, sessions *store.Repositories
 	b.Agents = agentpresence.New(&presenceChats{store: sessions.Sessions, workerJobs: b.latestWorker}, b.Publisher)
 	b.Publisher.SessionObserver = b.Agents
 	// One revision counter across the direct and outbox session-event paths.
-	sessions.SetSessionRevisions(b.Publisher)
+	sessions.SetEventOutbox(b.Outbox, b.Publisher)
 	// Both paths read prompt_pending from the manager.
 	sessions.SetPromptPending(pending)
 	b.Publisher.SessionState = states

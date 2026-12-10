@@ -14,8 +14,5 @@ func (m *Service) SetMode(ctx context.Context, id string, mode wire.SessionMode)
 	if errors.Is(err, store.ErrChildSessionMode) {
 		return nil, ErrWorkerChildLifecycle
 	}
-	if err == nil {
-		m.publishSessionLifecycle(ctx, sess)
-	}
 	return sess, err
 }

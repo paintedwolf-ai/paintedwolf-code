@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/projectview"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
-	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
@@ -82,7 +81,6 @@ func (s *Lifecycle) HandleCreateSession(w http.ResponseWriter, r *http.Request) 
 	sessionID = sess.ID
 	perf.SetDimension("session_id", sessionID)
 	perf.SetDimension("project_id", projectID)
-	s.PublishSessionCreated(r.Context(), sess)
 	outcome = "accepted"
 	httpio.WriteJSON(w, http.StatusAccepted, sess)
 	s.scheduleCreatedSession(r.Context(), req, sess)
@@ -103,7 +101,6 @@ func (s *Lifecycle) CreateReservedSession(ctx context.Context, req wire.CreateSe
 	if err != nil {
 		return nil, err
 	}
-	s.PublishSessionCreated(ctx, sess)
 	s.scheduleCreatedSession(ctx, req, sess)
 	return sess, nil
 }
@@ -222,30 +219,11 @@ func (s *Lifecycle) prepareCreatedSession(parent context.Context, req wire.Creat
 			slog.ErrorContext(ctx, "finish session preparation", "session_id", sess.ID, "err", updateErr)
 			return
 		}
-		s.publishSessionPrepared(ctx, sess, status, err)
 		perf.Mark("persist_publish")
 		if err == nil {
 			outcome = "ok"
 		}
 	})
-}
-
-func (s *Lifecycle) publishSessionPrepared(ctx context.Context, sess *wire.Session, status wire.SessionStatus, prepareErr error) {
-	if s.Events == nil || sess == nil {
-		return
-	}
-	if s.SessionStore.SessionEventsOutboxed() {
-		return
-	}
-	event := wire.SessionEvent{
-		ID: sess.ID, ProjectID: sess.ProjectID, Action: wire.SessionEventActionUpdated, Status: status,
-	}
-	if prepareErr != nil {
-		hostErr := wire.NewSessionHostError(wire.NoticeCodeSessionPreparationFailed)
-		event.HostError = &hostErr
-	}
-	key := events.PublishKey{Project: strings.TrimSpace(sess.ProjectID), Session: sess.ID}
-	_ = s.Events.Publish(ctx, wire.EventTopicSession, key, event)
 }
 
 // materializeSession prepares a session synchronously for blueprint launch,
@@ -336,28 +314,6 @@ func (s *Lifecycle) prepareSessionWorkspace(
 	return s.ProjectRules.WarmOverlays(overlay.Paths)
 }
 
-func (s *Lifecycle) PublishSessionCreated(ctx context.Context, sess *wire.Session) {
-	if s.Events == nil || sess == nil {
-		return
-	}
-	if s.SessionStore.SessionEventsOutboxed() {
-		return
-	}
-	key := events.PublishKey{Project: strings.TrimSpace(sess.ProjectID), Session: sess.ID}
-	_ = s.Events.Publish(ctx, wire.EventTopicSession, key, wire.SessionEvent{
-		ID:               sess.ID,
-		ProjectID:        sess.ProjectID,
-		Action:           wire.SessionEventActionCreated,
-		Title:            sess.Title,
-		Status:           sess.Status,
-		Mode:             sess.Mode,
-		Started:          &sess.Started,
-		UntrustedContent: sess.UntrustedContent,
-		CurrentTurn:      sess.CurrentTurn,
-		UI:               sess.UI,
-		PromptPending:    sess.PromptPending,
-	})
-}
 
 func (s *Lifecycle) WriteSessionCreationError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
