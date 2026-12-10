@@ -236,8 +236,7 @@ func (r *watcherRegistry) Ensure(ctx context.Context, projectDir string) {
 		r.debounce = newDebouncer(DefaultDebounce)
 	}
 	w.debounce = r.debounce
-	// The watcher outlives whoever opened it, so it keeps none of their context.
-	loopCtx, finish, err := r.work.Begin(context.Background())
+	loopCtx, finish, err := r.work.Begin(context.WithoutCancel(ctx))
 	if err != nil {
 		w.close()
 		r.mu.Unlock()
