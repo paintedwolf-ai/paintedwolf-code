@@ -13,7 +13,7 @@ export type ProjectWatchPayload =
   | { kind: "standing"; watch: StandingWatch }
   | { kind: "agent"; watch: AgentWatch };
 
-/** The watch a project row carries for its declared owner kind; undefined for an unknown owner kind or a missing payload. */
+/** Selects the watch by owner kind. An unknown kind or missing payload yields undefined. */
 export function projectWatchPayload(row: ProjectWatch): ProjectWatchPayload | undefined {
   if (!Object.hasOwn(PAYLOAD_KIND_BY_OWNER, row.owner_kind)) return undefined;
   switch (PAYLOAD_KIND_BY_OWNER[row.owner_kind]) {
