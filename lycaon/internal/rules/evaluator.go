@@ -26,32 +26,14 @@ func isImplementerTask(args map[string]any) bool {
 }
 
 func outcomeFromThen(rule RuleEntry) *RuleOutcome {
-	then := rule.Then
-	if then == nil {
-		return &RuleOutcome{Allowed: true}
+	deny := rule.Then.Deny
+	return &RuleOutcome{
+		Code:              deny.Code,
+		RejectCode:        deny.Code,
+		Message:           deny.Message,
+		PhaseRequired:     deny.PhaseRequired,
+		PhaseRequiredName: deny.PhaseRequiredName,
+		MinRequired:       deny.MinRequired,
+		MaxPlaybook:       deny.MaxPlaybook,
 	}
-	if deny, ok := then["deny"].(map[string]any); ok {
-		code, _ := deny["code"].(string)
-		msg, _ := deny["message"].(string)
-		out := &RuleOutcome{
-			Allowed:    false,
-			Code:       code,
-			Message:    msg,
-			RejectCode: code,
-		}
-		if v, _ := deny["phase_required"].(string); v != "" {
-			out.PhaseRequired = v
-		}
-		if v, _ := deny["phase_required_name"].(string); v != "" {
-			out.PhaseRequiredName = v
-		}
-		if v, _ := deny["min_required"].(string); v != "" {
-			out.MinRequired = v
-		}
-		if v, _ := deny["max_playbook"].(string); v != "" {
-			out.MaxPlaybook = v
-		}
-		return out
-	}
-	return &RuleOutcome{Allowed: true}
 }

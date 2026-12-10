@@ -3,6 +3,7 @@ package rules
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/config"
 )
@@ -16,7 +17,30 @@ type RulesConfig struct {
 type RuleEntry struct {
 	ID   string         `yaml:"id"`
 	When map[string]any `yaml:"when"`
-	Then map[string]any `yaml:"then"`
+	Then RuleAction     `yaml:"then"`
+}
+
+// RuleAction is the declared action of a matched posture rule.
+type RuleAction struct {
+	Deny RuleDenial `yaml:"deny"`
+}
+
+// RuleDenial contains the guidance for a denied action.
+type RuleDenial struct {
+	Code              string   `yaml:"code"`
+	Message           string   `yaml:"message"`
+	PhaseRequired     string   `yaml:"phase_required,omitempty"`
+	PhaseRequiredName string   `yaml:"phase_required_name,omitempty"`
+	MinRequired       string   `yaml:"min_required,omitempty"`
+	MaxPlaybook       string   `yaml:"max_playbook,omitempty"`
+	Tools             []string `yaml:"tools,omitempty"`
+}
+
+func (d RuleDenial) validate() error {
+	if strings.TrimSpace(d.Code) == "" || strings.TrimSpace(d.Message) == "" {
+		return fmt.Errorf("then.deny requires code and message")
+	}
+	return nil
 }
 
 // LoadRulesConfig reads one shipped posture-rules file.
@@ -25,18 +49,20 @@ func LoadRulesConfig(rel config.Rel) (*RulesConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseRulesConfig(data)
+	return DecodeRulesConfig(data)
 }
 
-// parseRulesConfig decodes a posture-rules file and refuses a when value of
-// the wrong type, so a malformed rule never reaches evaluation.
-func parseRulesConfig(data []byte) (*RulesConfig, error) {
+// DecodeRulesConfig validates each posture rule before evaluation.
+func DecodeRulesConfig(data []byte) (*RulesConfig, error) {
 	var cfg RulesConfig
 	if err := config.DecodeYAML(data, &cfg); err != nil {
 		return nil, err
 	}
 	for _, rule := range cfg.Rules {
 		if _, err := CanonicalWhenLeaves(rule.When); err != nil {
+			return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
+		}
+		if err := rule.Then.Deny.validate(); err != nil {
 			return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
 		}
 	}

@@ -31,7 +31,7 @@ func reparse(t *testing.T, cfg *RulesConfig) (*RulesConfig, error) {
 	t.Helper()
 	data, err := yaml.Marshal(cfg)
 	testutil.FailErr(t, "marshal rules", err)
-	return parseRulesConfig(data)
+	return DecodeRulesConfig(data)
 }
 
 // For every shipped rule and every when key, the shipped value has the declared
