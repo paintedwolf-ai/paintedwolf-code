@@ -84,7 +84,7 @@ func TestPythonNativeHTTPPortReview(t *testing.T) {
 				s := &commandProgramSession{h: run.h, dir: run.dir, session: run.session}
 				var opts []string
 				if grant == "approve once" {
-					opts = []string{"approve_loopback_connect_once"}
+					opts = []string{"approve_local_port_once"}
 				} else if grant != "exact" {
 					opts = []string{"decline"}
 				}

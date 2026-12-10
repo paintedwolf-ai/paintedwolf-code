@@ -178,13 +178,14 @@ func pathWithinFileAuthority(action hitl.ProposedAction, roots []string, path st
 
 type exactControlPlaneReadsKey struct{}
 
-// WithExactControlPlaneReads carries the host's exact reads into rule evaluation.
-// Explicit deny rules still see the full set of paths.
+// WithExactControlPlaneReads adds the host's exact reads to those ctx carries
+// into rule evaluation. Explicit deny rules still see the full set of paths.
 func WithExactControlPlaneReads(ctx context.Context, paths []string) context.Context {
 	if len(paths) == 0 {
 		return ctx
 	}
-	return context.WithValue(ctx, exactControlPlaneReadsKey{}, slices.Clone(paths))
+	prior, _ := ctx.Value(exactControlPlaneReadsKey{}).([]string)
+	return context.WithValue(ctx, exactControlPlaneReadsKey{}, append(slices.Clone(prior), paths...))
 }
 
 func exactControlPlaneRead(ctx context.Context, path string) bool {
