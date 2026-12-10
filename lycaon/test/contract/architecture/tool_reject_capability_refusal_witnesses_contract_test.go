@@ -113,9 +113,10 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(capabilityrequest.ParseCapabilityRequest), Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "if BoolArg"})
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"write_root": 123}})
-	add("capreq_path_set_invalid", "command",
-		"param github.com/lycaon/lycaon/internal/capabilityrequest.parsePathSet.raw",
-		isolation.CodeCapabilityRequestInvalid, rej)
+	add("capreq_path_element_bad_type", "command",
+		"param github.com/lycaon/lycaon/internal/capabilityrequest.parseCapabilityPath.raw",
+		isolation.CodeCapabilityRequestInvalid, rej,
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/capabilityrequest.parseCapabilityPath", Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments)})
 
 	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"write_root": []any{"relative/path"}}})
 	add("capreq_relative_path", "command",
@@ -169,11 +170,6 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.parseDirectIPObject.obj",
 		isolation.CodeDirectIPRequestInvalid, rej,
 		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/capabilityrequest.parseDirectIPObject", Target: rejectinventory.DecisionIdentity(toolrejection.RejectInvalidArguments), Branch: "if key"})
-
-	_, rej = capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": map[string]any{"direct_ip": map[string]any{"hosts": []any{"not-an-ip"}}}})
-	add("capreq_direct_ip_hosts_invalid", "command",
-		rejectinventory.DecisionIdentity(capabilityrequest.StringList),
-		isolation.CodeDirectIPRequestInvalid, rej)
 
 	_, rej = capabilityrequest.ParseSocksProxyArg(map[string]any{"socks_proxy": "not-bool"})
 	add("capreq_socks_proxy_invalid", "command",

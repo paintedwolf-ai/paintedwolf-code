@@ -170,7 +170,8 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"redirect read preflight did not install authority",
 		err,
 		isolation.CodeApprovalUnavailable,
-		"field github.com/lycaon/lycaon/internal/toolexecution.PathPreflightResult.Authorized",
+		"field github.com/lycaon/lycaon/internal/toolexecution.PathPreflightResult.DenialCause",
+		rejectinventory.Source{Function: executionPackage + ".pathPreflightReject", Target: rejectCarrier},
 	)
 
 	execReadNonHuman := toolexecution.NewExecutor(nil, nil, "implement")

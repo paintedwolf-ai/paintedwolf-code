@@ -69,6 +69,9 @@ func UnwitnessedDecisions(inv Inventory, witnesses []Witness) []Finding {
 		if len(w.Sources) == 0 {
 			if len(candidates) == 1 {
 				covered[candidates[0]] = true
+			} else {
+				out = append(out, Finding{Detail: fmt.Sprintf("%s: %s from %s resolves to %d emissions; declare the executing source",
+					w.State, w.Code, w.Decision, len(candidates))})
 			}
 			continue
 		}
