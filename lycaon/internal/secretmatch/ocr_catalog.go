@@ -3,13 +3,14 @@ package secretmatch
 import (
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/config"
+	gconfig "github.com/zricethezav/gitleaks/v8/config"
 )
 
 const maxOCRKeywordVariants = 64
@@ -25,10 +26,12 @@ type ocrConfusionClass struct {
 }
 
 type ocrConfusionCatalog struct {
-	classes       [][]rune
-	partners      map[rune][]rune
-	canonical     map[rune]rune
-	lowerPartners map[rune][]rune
+	classes           [][]rune
+	partners          map[rune][]rune
+	canonical         map[rune]rune
+	regexFoldPartners map[rune][]rune
+	keywordPartners   map[rune][]rune
+	lowerPartners     map[rune][]rune
 }
 
 var (
@@ -61,10 +64,12 @@ func parseOCRConfusions(raw []byte) (ocrConfusionCatalog, error) {
 		return ocrConfusionCatalog{}, errors.New("secretmatch: ocr confusion catalog has no classes")
 	}
 	cat := ocrConfusionCatalog{
-		classes:       make([][]rune, 0, len(file.Classes)),
-		partners:      map[rune][]rune{},
-		canonical:     map[rune]rune{},
-		lowerPartners: map[rune][]rune{},
+		classes:           make([][]rune, 0, len(file.Classes)),
+		partners:          map[rune][]rune{},
+		canonical:         map[rune]rune{},
+		regexFoldPartners: map[rune][]rune{},
+		keywordPartners:   map[rune][]rune{},
+		lowerPartners:     map[rune][]rune{},
 	}
 	for i, cls := range file.Classes {
 		if strings.TrimSpace(cls.Reason) == "" {
@@ -74,7 +79,7 @@ func parseOCRConfusions(raw []byte) (ocrConfusionCatalog, error) {
 			return ocrConfusionCatalog{}, fmt.Errorf("secretmatch: ocr confusion class %d requires at least two glyphs", i)
 		}
 		runes := make([]rune, 0, len(cls.Glyphs))
-		lowerSet := map[rune]struct{}{}
+		var regexClass, keywordClass, lowerClass []rune
 		for _, g := range cls.Glyphs {
 			if utf8.RuneCountInString(g) != 1 {
 				return ocrConfusionCatalog{}, fmt.Errorf("secretmatch: ocr confusion glyph %q must be a single rune", g)
@@ -87,26 +92,38 @@ func parseOCRConfusions(raw []byte) (ocrConfusionCatalog, error) {
 				return ocrConfusionCatalog{}, fmt.Errorf("secretmatch: ocr confusion glyph %q is listed twice", g)
 			}
 			runes = append(runes, r)
-			lowerSet[unicode.ToLower(r)] = struct{}{}
+			regexClass = append(regexClass, r)
+			for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+				regexClass = append(regexClass, f)
+			}
+			keywordClass = append(keywordClass, gconfig.FoldKeywordRune(r))
+			lowerClass = append(lowerClass, unicode.ToLower(r))
 		}
 		canon := runes[0]
-		sorted := append([]rune(nil), runes...)
-		sort.Slice(sorted, func(a, b int) bool { return sorted[a] < sorted[b] })
-		for _, r := range runes {
+		sorted := slices.Clone(runes)
+		slices.Sort(sorted)
+		for _, r := range sorted {
 			cat.canonical[r] = canon
 			cat.partners[r] = sorted
 		}
-		lowerSlice := make([]rune, 0, len(lowerSet))
-		for lr := range lowerSet {
-			lowerSlice = append(lowerSlice, lr)
-		}
-		sort.Slice(lowerSlice, func(a, b int) bool { return lowerSlice[a] < lowerSlice[b] })
-		for _, lr := range lowerSlice {
-			cat.lowerPartners[lr] = lowerSlice
-		}
+		addProjectedOCRClass(cat.regexFoldPartners, regexClass)
+		addProjectedOCRClass(cat.keywordPartners, keywordClass)
+		addProjectedOCRClass(cat.lowerPartners, lowerClass)
 		cat.classes = append(cat.classes, sorted)
 	}
 	return cat, nil
+}
+
+// Distinct OCR classes can overlap after folding. Keep the direct partners
+// of each glyph from every class it belongs to.
+func addProjectedOCRClass(index map[rune][]rune, members []rune) {
+	slices.Sort(members)
+	members = slices.Compact(members)
+	for _, r := range members {
+		partners := append(index[r], members...)
+		slices.Sort(partners)
+		index[r] = slices.Compact(partners)
+	}
 }
 
 func (c ocrConfusionCatalog) canonicalize(s string) string {
