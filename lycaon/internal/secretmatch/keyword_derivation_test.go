@@ -42,7 +42,6 @@ func TestDerivedKeywordsFollowPatternStructure(t *testing.T) {
 		{"factored alternation", `(?i)(?:\b|_)(?:AWS|AMAZON|AMZN|A3T[A-Z0-9]|AKIA|ASIA)`, []string{"a3t", "akia", "amazon", "amzn", "asia", "aws"}},
 		{"alternation of short branches", `(?:api_org|hf)_[a-z]{34}`, []string{"api_org_", "hf_"}},
 		{"alternation with a short branch", `(?:token|ab)[a-z]{8}`, nil},
-		{"non-ASCII fold orbit", `(?i)σtoken`, []string{"ςtoken", "σtoken"}},
 	} {
 		if got := derivedKeywords(tc.pattern); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: derivedKeywords(%q) = %q, want %q", tc.node, tc.pattern, got, tc.want)
@@ -51,7 +50,7 @@ func TestDerivedKeywordsFollowPatternStructure(t *testing.T) {
 }
 
 // A case-insensitive literal or class matches every member of a rune's fold
-// orbit, so every member's folded spelling contains a derived keyword.
+// orbit. Their complete folded spellings must yield the same exact keyword.
 func TestDerivedKeywordsCoverEveryFoldOrbitMember(t *testing.T) {
 	for r := rune(0); r <= unicode.MaxRune; r++ {
 		if !utf8.ValidRune(r) || unicode.SimpleFold(r) == r {
@@ -59,12 +58,10 @@ func TestDerivedKeywordsCoverEveryFoldOrbitMember(t *testing.T) {
 		}
 		for _, pattern := range []string{`(?i)` + string(r) + `key`, `(?i)[` + string(r) + `]key`} {
 			keywords := derivedKeywords(pattern)
-			if len(keywords) == 0 {
-				t.Fatalf("%q derived no keywords", pattern)
-			}
 			for f := unicode.SimpleFold(r); ; f = unicode.SimpleFold(f) {
-				if !containsAnyKeyword(gconfig.FoldKeyword(string(f)+"KEY"), keywords) {
-					t.Fatalf("%q matches %U but no keyword in %q covers it", pattern, f, keywords)
+				want := gconfig.FoldKeyword(string(f) + "KEY")
+				if !slices.Equal(keywords, []string{want}) {
+					t.Fatalf("%q matches %U: derived %q, want the exact folded literal %q", pattern, f, keywords, want)
 				}
 				if f == r {
 					break

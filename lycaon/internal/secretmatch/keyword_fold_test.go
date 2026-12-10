@@ -36,7 +36,6 @@ func TestKeywordFoldPreservesEveryCaseRelation(t *testing.T) {
 }
 
 func TestFoldedKeywordEncodingsAgree(t *testing.T) {
-	t.Parallel()
 	var input, want strings.Builder
 	for r := rune(0); r <= unicode.MaxRune; r++ {
 		if utf8.ValidRune(r) {
@@ -53,6 +52,10 @@ func TestFoldedKeywordEncodingsAgree(t *testing.T) {
 	}
 	if got := gconfig.FoldKeyword(input.String()); got != want.String() {
 		t.Fatal("string fold differs from folding decoded runes")
+	}
+	canonical := want.String()
+	if allocs := testing.AllocsPerRun(3, func() { _ = gconfig.FoldKeyword(canonical) }); allocs != 0 {
+		t.Fatalf("folding canonical text allocated %g times", allocs)
 	}
 	const prefix = "prefix "
 	if got := gconfig.AppendFoldedKeyword([]byte(prefix), []byte(input.String())); string(got) != prefix+want.String() {
