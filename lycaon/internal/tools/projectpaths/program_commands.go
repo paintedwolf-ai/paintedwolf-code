@@ -24,14 +24,14 @@ func (p *ProgramPaths) Invoke(ctx context.Context, request commandprogram.Operat
 	if errors.As(err, &utility) {
 		// An ordinary utility failure is the utility's own stderr and status.
 		_, writeErr := io.WriteString(nonNilWriter(streams.Error), request.OperationID+": "+utility.Error()+"\n")
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, writeErr
+		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, writeErr
 	}
 	err = WithPathRejection(err, request.Invocation.Span)
 	if err == nil {
 		err = ctx.Err()
 	}
 	if err != nil {
-		result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+		result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 		var reject *toolrejection.ToolReject
 		if errors.As(err, &reject) {
 			result.Status = 2
@@ -43,7 +43,7 @@ func (p *ProgramPaths) Invoke(ctx context.Context, request commandprogram.Operat
 		}
 		return result, err
 	}
-	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.NoEffect}, nil
+	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectNone}, nil
 }
 
 // commandOutput runs one path utility and returns its ordinary status;

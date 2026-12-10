@@ -4,6 +4,7 @@ package fileops
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"sort"
 	"sync"
@@ -209,7 +210,7 @@ func (s *Store) List(ctx context.Context, projectID, personID string) ([]Request
 		}
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM source_file_requests WHERE project_id=? AND person_id=? ORDER BY CASE WHEN state IN ('queued','running') THEN 0 ELSE 1 END,COALESCE(completed_at, created_at) DESC,id LIMIT 100`, projectID, personID)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+personRequestsSQL, projectID, personID)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +261,7 @@ func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, erro
 		sort.Slice(requests, func(i, j int) bool { return requests[i].ID < requests[j].ID })
 		return requests[:min(len(requests), limit)], nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM source_file_requests WHERE state IN ('queued','running','failed','interrupted') AND id>? ORDER BY id LIMIT ?`, after, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+recoveryPageSQL, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -296,3 +297,9 @@ func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile func(co
 	r.UpdatedAt = time.Now().UTC()
 	return s.Update(ctx, r)
 }
+
+//go:embed recovery_page.sql
+var recoveryPageSQL string
+
+//go:embed person_requests.sql
+var personRequestsSQL string

@@ -3,15 +3,13 @@ package sourceledger
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 )
 
 // Active receipts retain captures named by their ID before plan publication.
-const recoveryClaimQuery = `SELECT
- EXISTS(SELECT 1 FROM source_history_entries WHERE project_id=?1 AND json_extract(undo_plan_json,'$.recovery_id')=?2)
- OR EXISTS(SELECT 1 FROM source_history_entries WHERE project_id=?1 AND json_extract(redo_plan_json,'$.recovery_id')=?2)
- OR EXISTS(SELECT 1 FROM source_mutations WHERE project_id=?1 AND status IN ('prepared','file_applied','failed','diverged') AND json_extract(NULLIF(plan_json,''),'$.recovery_id')=?2)
- OR EXISTS(SELECT 1 FROM source_mutations WHERE project_id=?1 AND id=?2 AND status IN ('prepared','file_applied'))`
+//go:embed recovery_claim.sql
+var recoveryClaimQuery string
 
 // HoldRecoveryReferences protects preparation until its references commit.
 func (s *Retention) HoldRecoveryReferences() func() {

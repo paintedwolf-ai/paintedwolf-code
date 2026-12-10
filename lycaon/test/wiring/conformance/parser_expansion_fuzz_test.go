@@ -25,7 +25,7 @@ func (noopSubstitution) Substitute(_ context.Context, _ commandprogram.Expansion
 		Terminal:            toolcontract.ProducerCompleted,
 		Complete:            true,
 		PublicationEligible: true,
-		EffectCertainty:     toolcontract.NoEffect,
+		EffectCertainty:     toolcontract.EffectNone,
 	}, nil
 }
 

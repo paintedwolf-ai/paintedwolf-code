@@ -4,12 +4,14 @@ go_package: lycaon/internal/db
 go_const_prefix: WaitLeaseStatus
 description: The state of a worker's wait lease.
 groups:
+  resume_candidate: The wait ended by a result, a timeout or an interruption, so the latest one tells its caller what to resume.
   woken: The wait ended by a result or a timeout, so the worker resumes.
 values:
   - id: armed
   - id: resolved
-    groups: [woken]
+    groups: [woken, resume_candidate]
   - id: timed_out
-    groups: [woken]
+    groups: [woken, resume_candidate]
   - id: interrupted
+    groups: [resume_candidate]
   - id: canceled

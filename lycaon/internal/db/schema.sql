@@ -2110,8 +2110,9 @@ CREATE TABLE IF NOT EXISTS invocation_program_executions (
     publication_basis INTEGER NOT NULL DEFAULT 0 CHECK (publication_basis IN (0,1)),
     consumer_closed INTEGER NOT NULL DEFAULT 0 CHECK (consumer_closed IN (0,1)),
     effect_certainty TEXT NOT NULL DEFAULT 'none' CHECK (effect_certainty IN (
-        -- values:internal/toolcontract.EffectCertainty
+        -- codegen:InvocationEffectCertainty:start
         'none', 'completed', 'attempted', 'unknown'
+        -- codegen:InvocationEffectCertainty:end
     )),
     evidence_kind TEXT NOT NULL DEFAULT '',
     evidence_ref TEXT NOT NULL DEFAULT '',
@@ -5860,8 +5861,9 @@ CREATE TABLE watch_registrations (
     watch_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     owner_kind TEXT NOT NULL CHECK (owner_kind IN (
-        -- values:internal/watch.OwnerKind
+        -- codegen:WatchOwnerKind:start
         'session', 'job', 'person'
+        -- codegen:WatchOwnerKind:end
     )),
     session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
     worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
@@ -5963,8 +5965,9 @@ CREATE TABLE watch_runs (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     run_key TEXT NOT NULL UNIQUE CHECK (run_key != ''),
     status TEXT NOT NULL CHECK (status IN (
-        -- values:internal/watch.WatchRunStatus
+        -- codegen:WatchRunStatus:start
         'pending', 'queued', 'running', 'waiting_for_owner', 'completed', 'failed', 'fenced', 'canceled', 'skipped_overlap', 'skipped_unchanged', 'skipped_daily_cap', 'skipped_busy', 'missed'
+        -- codegen:WatchRunStatus:end
     )),
     scheduled_for TEXT NOT NULL,
     session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
@@ -6029,8 +6032,9 @@ CREATE TABLE watch_deliveries (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     worker_job_id TEXT REFERENCES worker_jobs(id) ON DELETE CASCADE,
     destination_kind TEXT NOT NULL CHECK (destination_kind IN (
-        -- values:internal/watch.DestinationKind
+        -- codegen:WatchDestinationKind:start
         'request', 'lease', 'final_receipt', 'ambient_wake'
+        -- codegen:WatchDestinationKind:end
     )),
     destination_id TEXT NOT NULL CHECK (destination_id != ''),
     match_ids_json TEXT NOT NULL CHECK (json_valid(match_ids_json)),

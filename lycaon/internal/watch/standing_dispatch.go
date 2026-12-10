@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,11 +20,7 @@ func (e *StandingEngine) DispatchProjectRuns(ctx context.Context, projectID stri
 	}
 	projectID = strings.TrimSpace(projectID)
 	now := e.store.clock.Now()
-	rows, err := e.store.db.QueryContext(ctx, `SELECT r.run_id
-		FROM watch_runs r
-		JOIN watch_registrations wr ON wr.watch_id = r.watch_id
-		WHERE r.project_id = ? AND r.status IN ('queued', 'pending')
-		ORDER BY r.scheduled_for ASC, wr.created_at ASC, r.created_at ASC`, projectID)
+	rows, err := e.store.db.QueryContext(ctx, dispatchableRunsSQL, projectID)
 	if err != nil {
 		return err
 	}
@@ -352,7 +349,7 @@ func (e *StandingEngine) SettleRun(ctx context.Context, sessionID string, status
 	}
 	var runID string
 	err := e.store.db.QueryRowContext(ctx,
-		`SELECT run_id FROM watch_runs WHERE session_id = ? AND status IN ('running', 'waiting_for_owner') ORDER BY created_at DESC LIMIT 1`,
+		sessionRunSQL,
 		strings.TrimSpace(sessionID)).Scan(&runID)
 	if errors.Is(err, sql.ErrNoRows) {
 		var pid string
@@ -391,9 +388,7 @@ func settleStandingRunByID(ctx context.Context, e *StandingEngine, runID, sessio
 	defer func() { _ = tx.Rollback() }()
 
 	res, err := tx.ExecContext(ctx,
-		`UPDATE watch_runs
-		 SET status = ?, session_id = CASE WHEN ? != '' THEN ? ELSE session_id END, ended_at = ?
-		 WHERE run_id = ? AND status IN ('pending', 'queued', 'running', 'waiting_for_owner')`,
+		settleStandingRunSQL,
 		string(status), strings.TrimSpace(sessionID), strings.TrimSpace(sessionID), nowStr, runID)
 	if err != nil {
 		return err
@@ -468,11 +463,7 @@ func (e *StandingEngine) NotifySessionClosedOrDeleted(ctx context.Context, sessi
 	sessionID = strings.TrimSpace(sessionID)
 	_ = e.SettleRun(ctx, sessionID, RunCanceled)
 	rows, err := e.store.db.QueryContext(ctx,
-		`SELECT wr.watch_id, wr.project_id, sws.name, wr.revision
-		 FROM watch_registrations wr JOIN standing_watch_settings sws ON sws.watch_id = wr.watch_id
-		 WHERE wr.owner_kind = 'person' AND wr.state IN ('enabled', 'paused')
-		   AND json_extract(sws.target_json, '$.kind') = 'existing_chat'
-		   AND json_extract(sws.target_json, '$.session_id') = ?`, sessionID)
+		chatStandingWatchesSQL, sessionID)
 	if err != nil {
 		return err
 	}
@@ -655,7 +646,7 @@ func scanWatchRun(row scanner) (WatchRun, error) {
 func activeRunForWatchTx(ctx context.Context, tx *sql.Tx, watchID string) (string, bool) {
 	var runID string
 	err := tx.QueryRowContext(ctx,
-		`SELECT run_id FROM watch_runs WHERE watch_id = ? AND status IN ('queued', 'running', 'waiting_for_owner') ORDER BY created_at DESC LIMIT 1`,
+		activeRunForWatchSQL,
 		watchID).Scan(&runID)
 	return runID, err == nil && runID != ""
 }
@@ -729,7 +720,7 @@ func checkUniqueStandingNameTx(ctx context.Context, tx *sql.Tx, projectID, name,
 }
 
 func cancelPendingAndQueuedRunsTx(ctx context.Context, tx *sql.Tx, watchID, nowStr string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT run_id FROM watch_runs WHERE watch_id = ? AND status IN ('pending', 'queued')`, watchID)
+	rows, err := tx.QueryContext(ctx, notStartedRunsSQL, watchID)
 	if err != nil {
 		return nil, err
 	}
@@ -746,7 +737,7 @@ func cancelPendingAndQueuedRunsTx(ctx context.Context, tx *sql.Tx, watchID, nowS
 	}
 	_ = rows.Close()
 	if len(ids) > 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE watch_runs SET status = 'canceled', ended_at = ? WHERE watch_id = ? AND status IN ('pending', 'queued')`, nowStr, watchID); err != nil {
+		if _, err := tx.ExecContext(ctx, cancelNotStartedRunsSQL, nowStr, watchID); err != nil {
 			return nil, err
 		}
 	}
@@ -889,3 +880,24 @@ func commitStandingTx(e *StandingEngine, tx *sql.Tx) error {
 	}
 	return err
 }
+
+//go:embed cancel_not_started_runs.sql
+var cancelNotStartedRunsSQL string
+
+//go:embed not_started_runs.sql
+var notStartedRunsSQL string
+
+//go:embed active_run_for_watch.sql
+var activeRunForWatchSQL string
+
+//go:embed chat_standing_watches.sql
+var chatStandingWatchesSQL string
+
+//go:embed settle_standing_run.sql
+var settleStandingRunSQL string
+
+//go:embed session_run.sql
+var sessionRunSQL string
+
+//go:embed dispatchable_runs.sql
+var dispatchableRunsSQL string

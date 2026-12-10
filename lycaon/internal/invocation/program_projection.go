@@ -3,6 +3,7 @@ package invocation
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -50,7 +51,7 @@ type ExecutionProjection struct {
 }
 
 // ProjectProgram does not infer effects from a command, stdout or utility status.
-// A completed allowed read excludes whole-program resubmission even with NoEffect.
+// A completed allowed read excludes whole-program resubmission even with EffectNone.
 func (r *SQLRecorder) ProjectProgram(ctx context.Context, sessionID, programID string, maximum int) (ProgramProjection, error) {
 	var out ProgramProjection
 	if r == nil || r.database == nil {
@@ -87,7 +88,7 @@ func projectProgram(ctx context.Context, tx *sql.Tx, sessionID, programID string
 		return out, err
 	}
 	var unsettled int
-	err = tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE effect_certainty='completed'),count(*) FILTER (WHERE effect_certainty IN ('unknown','attempted')),count(*) FILTER (WHERE owner_invoked=1),count(*) FILTER (WHERE owner_invoked=1 AND lifecycle='read_only'),count(*) FILTER (WHERE owner_started=1 OR owner_invoked=1),count(*) FILTER (WHERE state IN ('prepared','waiting','running')),count(*) FILTER (WHERE native_gap_json != ''),count(*) FILTER (WHERE status_code <> 0),COALESCE(MAX(`+admittedProgramExecution+`),0) FROM invocation_program_executions WHERE program_id=?`, programID).Scan(&out.CompletedEffects, &out.UncertainEffects, &out.ExecutedChildren, &out.ExecutedReads, &out.StartedChildren, &unsettled, &out.NativeGaps, &out.NonzeroExecutions, &out.HasAdmittedActivity)
+	err = tx.QueryRowContext(ctx, programCountsSQL+admittedProgramExecution+`),0) FROM invocation_program_executions WHERE program_id=?`, programID).Scan(&out.CompletedEffects, &out.UncertainEffects, &out.ExecutedChildren, &out.ExecutedReads, &out.StartedChildren, &unsettled, &out.NativeGaps, &out.NonzeroExecutions, &out.HasAdmittedActivity)
 	if err != nil {
 		return out, err
 	}
@@ -186,7 +187,8 @@ func selectExecutionProjection(ctx context.Context, tx *sql.Tx, program, kind st
 	return out, nil
 }
 
-const executionProjectionSelection = `((?='completed' AND e.effect_certainty='completed') OR (?='uncertain' AND e.effect_certainty IN ('unknown','attempted')) OR (?='stopped' AND (e.host_stop_code<>'' OR e.stop_code<>'' OR e.state IN ('refused','failed','interrupted'))) OR (?='nonzero' AND e.status_code <> 0))`
+//go:embed execution_projection_selection.sql
+var executionProjectionSelection string
 
 func validateExecutionProjectionKind(kind string) error {
 	switch kind {
@@ -196,3 +198,6 @@ func validateExecutionProjectionKind(kind string) error {
 		return fmt.Errorf("unknown execution projection selector")
 	}
 }
+
+//go:embed program_counts.sql
+var programCountsSQL string

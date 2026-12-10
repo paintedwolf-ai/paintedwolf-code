@@ -4,6 +4,7 @@ go_package: lycaon/internal/db
 go_const_prefix: WorkflowVerdictOperationStatus
 description: How far a workflow verdict operation reached.
 groups:
+  purgeable: Retention may delete the verdict receipt.
   in_flight: The verdict has not committed, so recovery finishes it.
 values:
   - id: prepared
@@ -11,4 +12,6 @@ values:
   - id: evidence_applied
     groups: [in_flight]
   - id: committed
+    groups: [purgeable]
   - id: diverged
+    groups: [purgeable]

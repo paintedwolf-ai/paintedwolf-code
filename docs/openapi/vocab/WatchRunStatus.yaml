@@ -1,0 +1,31 @@
+# WatchRunStatus: the lifecycle of one standing watch run. Stored in
+# watch_runs.status. The watch constants and the SQL lists are generated from
+# this file.
+name: WatchRunStatus
+go_package: lycaon/internal/watch
+go_const_prefix: Run
+description: The lifecycle of one standing watch run.
+groups:
+  unsettled: The run has not ended, so settling it records its outcome.
+  in_session: A chat works on the run, so the chat's spend and provenance belong to it.
+  not_started: The run waits to start, so canceling its watch cancels it directly.
+  active: The run holds its watch's one active slot.
+  busies_project: The run is scheduled or running, so its project counts as busy for standing runs.
+values:
+  - id: pending
+    groups: [unsettled, not_started, busies_project]
+  - id: queued
+    groups: [unsettled, not_started, active, busies_project]
+  - id: running
+    groups: [unsettled, in_session, active, busies_project]
+  - id: waiting_for_owner
+    groups: [unsettled, in_session, active]
+  - id: completed
+  - id: failed
+  - id: fenced
+  - id: canceled
+  - id: skipped_overlap
+  - id: skipped_unchanged
+  - id: skipped_daily_cap
+  - id: skipped_busy
+  - id: missed

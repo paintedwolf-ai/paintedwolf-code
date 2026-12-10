@@ -1,6 +1,7 @@
 name: WorkerStatus
 go_const_prefix: WorkerStatus
 groups:
+  unsettled: The worker has not settled, so its project keeps every root.
   contends: The job runs or waits for a lease, so it contends for its provider route.
   terminal: The worker has settled; nothing more runs for it.
   unsuccessful: The worker ended without a result, so work waiting on it cannot proceed.
@@ -8,11 +9,11 @@ groups:
   executing: The worker has started and not settled, so stopping its workflow asks it to cancel.
 values:
   - id: pending
-    groups: [unleased, contends]
+    groups: [unleased, contends, unsettled]
   - id: running
-    groups: [executing, contends]
+    groups: [executing, contends, unsettled]
   - id: waiting
-    groups: [unleased, executing]
+    groups: [unleased, executing, unsettled]
   - id: complete
     groups: [terminal]
   - id: failed
@@ -20,4 +21,4 @@ values:
   - id: canceled
     groups: [terminal, unsuccessful]
   - id: held
-    groups: [unleased]
+    groups: [unleased, unsettled]

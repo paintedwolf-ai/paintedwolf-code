@@ -204,7 +204,7 @@ func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpec
 				// Only a named job's status is reported; a bare wait is status 0
 				// unless a job's refusal or host failure returned above.
 				if named {
-					last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.NoEffect}
+					last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.EffectNone}
 				}
 			}
 			return last, nil
@@ -241,14 +241,14 @@ func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) Na
 }
 
 func readResult(status int) toolcontract.ProducerResult {
-	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.NoEffect}
+	return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectNone}
 }
 
 // readFailure is a read-only builtin whose output could not be written: it
 // changed nothing, so a reader that finished first settles it as a closed pipe.
 func readFailure(err error) toolcontract.ProducerResult {
 	result := ownerFailure(err)
-	result.EffectCertainty = toolcontract.NoEffect
+	result.EffectCertainty = toolcontract.EffectNone
 	return result
 }
 

@@ -5,6 +5,7 @@ go_package: lycaon/internal/session/checkpoint
 go_const_prefix: Phase
 description: The phase a rewind reached; its journal and its stored operation record the same phase.
 groups:
+  purgeable: Retention may delete the rewind journal.
   holds_project: The rewind has not committed or rolled back, so its project stays busy.
   recoverable: The rewind stopped partway, so startup recovery finishes or rolls it back.
 values:
@@ -15,6 +16,8 @@ values:
   - id: files_applied
     groups: [recoverable, holds_project]
   - id: committed
+    groups: [purgeable]
   - id: rolled_back
+    groups: [purgeable]
   - id: diverged
-    groups: [holds_project]
+    groups: [holds_project, purgeable]

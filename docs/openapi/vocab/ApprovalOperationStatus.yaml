@@ -3,7 +3,11 @@ name: ApprovalOperationStatus
 go_package: lycaon/internal/db
 go_const_prefix: ApprovalOperationStatus
 description: How far an approval operation reached.
+groups:
+  purgeable: Retention may delete the approval journal.
 values:
   - id: prepared
   - id: committed
+    groups: [purgeable]
   - id: rolled_back
+    groups: [purgeable]
