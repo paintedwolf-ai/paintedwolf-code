@@ -4511,13 +4511,14 @@ type HostSecretRedactionMeta struct {
 
 // IndexWarmingMeta
 type IndexWarmingMeta struct {
-	Trigger    string           `json:"trigger"`
-	Tier       IndexWarmingTier `json:"tier,omitempty"`
-	Topic      string           `json:"topic,omitempty"`
-	Hosts      []string         `json:"hosts,omitempty"`
-	Pages      int              `json:"pages,omitempty"`
-	DurationMs int64            `json:"duration_ms,omitempty"`
-	SkipReason string           `json:"skip_reason,omitempty"`
+	Trigger    IndexWarmingTrigger  `json:"trigger"`
+	Tier       IndexWarmingTier     `json:"tier,omitempty"`
+	Topic      string               `json:"topic,omitempty"`
+	Hosts      []string             `json:"hosts,omitempty"`
+	Pages      int                  `json:"pages,omitempty"`
+	DurationMs int64                `json:"duration_ms,omitempty"`
+	SkipKind   IndexWarmingSkipKind `json:"skip_kind,omitempty"`
+	SkipReason string               `json:"skip_reason,omitempty"`
 }
 
 // InvocationEvidence
@@ -10173,15 +10174,15 @@ type WebResearchSettings struct {
 
 // WebResearchWarmActivity
 type WebResearchWarmActivity struct {
-	At         string   `json:"at"`
-	Trigger    string   `json:"trigger"`
-	Tier       string   `json:"tier,omitempty"`
-	Topic      string   `json:"topic,omitempty"`
-	Hosts      []string `json:"hosts,omitempty"`
-	Pages      int      `json:"pages,omitempty"`
-	DurationMs int64    `json:"duration_ms,omitempty"`
-	SkipReason string   `json:"skip_reason,omitempty"`
-	SessionID  string   `json:"session_id,omitempty"`
+	At         string              `json:"at"`
+	Trigger    IndexWarmingTrigger `json:"trigger"`
+	Tier       IndexWarmingTier    `json:"tier,omitempty"`
+	Topic      string              `json:"topic,omitempty"`
+	Hosts      []string            `json:"hosts,omitempty"`
+	Pages      int                 `json:"pages,omitempty"`
+	DurationMs int64               `json:"duration_ms,omitempty"`
+	SkipReason string              `json:"skip_reason,omitempty"`
+	SessionID  string              `json:"session_id,omitempty"`
 }
 
 // WorkerChangeReport
