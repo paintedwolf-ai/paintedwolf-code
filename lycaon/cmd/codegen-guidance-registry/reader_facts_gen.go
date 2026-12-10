@@ -78,17 +78,21 @@ func syncReaderFacts(moduleRoot, readerFactsPath string, check bool) error {
 	if err != nil {
 		return err
 	}
+	return syncGeneratedFile(readerFactsPath, wantReaderFacts, check)
+}
+
+func syncGeneratedFile(target string, want []byte, check bool) error {
 	if check {
-		haveReaderFacts, err := os.ReadFile(readerFactsPath) // #nosec G304 -- path under moduleRoot
-		if err != nil || !bytes.Equal(haveReaderFacts, wantReaderFacts) {
-			return fmt.Errorf("stale %s — run ./task codegen:guidance-registry", readerFactsPath)
+		have, err := os.ReadFile(target) // #nosec G304 -- generated path under moduleRoot
+		if err != nil || !bytes.Equal(have, want) {
+			return fmt.Errorf("stale %s — run ./task codegen:guidance-registry", target)
 		}
 		return nil
 	}
-	if err := os.WriteFile(readerFactsPath, wantReaderFacts, 0o600); err != nil {
+	if err := os.WriteFile(target, want, 0o600); err != nil {
 		return err
 	}
-	fmt.Println("wrote", readerFactsPath)
+	fmt.Println("wrote", target)
 	return nil
 }
 

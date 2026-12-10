@@ -185,11 +185,11 @@ type RefusalsFacts struct {
 	UnsandboxedRefusals        []string
 }
 
-// RefusedCapabilityFamilies counts the capability families the sandbox
+// publishCapabilityFamilies counts the capability families the sandbox
 // refused on this call: read grants, write grants, the credential store,
 // unsandboxed execution, ports, signals, and sockets. Each family has its own
 // capability request.
-func (r RefusalsFacts) RefusedCapabilityFamilies() int64 {
+func (r RefusalsFacts) publishCapabilityFamilies(out map[string]any) {
 	var n int64
 	for _, refused := range []bool{
 		len(r.RefusedReadGrants) > 0,
@@ -204,7 +204,7 @@ func (r RefusalsFacts) RefusedCapabilityFamilies() int64 {
 			n++
 		}
 	}
-	return n
+	out["refused_capability_families"] = n
 }
 
 type SourceFacts struct {

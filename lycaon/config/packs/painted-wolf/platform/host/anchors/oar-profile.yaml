@@ -710,8 +710,6 @@ host_facts:
    type: list<string>
  - name: paintedwolf.condition
    type: string
- - name: paintedwolf.read_empty_file
-   type: bool
  - name: paintedwolf.artifact_id
    type: string
  - name: paintedwolf.limit
@@ -997,28 +995,40 @@ host_facts:
    type: string
  - name: paintedwolf.review_reason
    type: string
+   review_detail: reason
  - name: paintedwolf.review_expected_call
    type: string
+   review_detail: expected_call
  - name: paintedwolf.review_unknown_groups
    type: list<string>
+   review_detail: unknown_groups
  - name: paintedwolf.review_scan_id_groups
    type: list<string>
+   review_detail: scan_id_groups
  - name: paintedwolf.review_empty_set_asides
    type: list<string>
+   review_detail: empty_set_asides
  - name: paintedwolf.review_missing_reviewers
    type: list<string>
+   review_detail: missing_reviewers
  - name: paintedwolf.review_uncited_reviewers
    type: list<string>
+   review_detail: uncited_reviewers
  - name: paintedwolf.review_ungrounded_sample
    type: list<string>
+   review_detail: ungrounded_sample
  - name: paintedwolf.review_observed_handles
    type: list<string>
+   review_detail: observed_handles
  - name: paintedwolf.review_attempt
    type: int
+   review_detail: attempt
  - name: paintedwolf.review_iteration_cap
    type: int
+   review_detail: iteration_cap
  - name: paintedwolf.review_terminal_value
    type: string
+   review_detail: terminal_value
  - name: paintedwolf.summary_source_limited
    type: bool
  - name: paintedwolf.summary_skipped_count
@@ -1418,8 +1428,6 @@ host_facts:
    type: list<string>
  - name: paintedwolf.max_pages
    type: string
- - name: paintedwolf.max_path_bytes
-   type: string
  - name: paintedwolf.max_paths
    type: string
  - name: paintedwolf.max_uncompressed_bytes
@@ -1481,10 +1489,6 @@ host_facts:
  - name: paintedwolf.regressed_group_ids
    type: list<string>
  - name: paintedwolf.cited_handle_ranges
-   type: string
- - name: paintedwolf.files_searched
-   type: int
- - name: paintedwolf.largest_subtree
    type: string
  - name: paintedwolf.offset
    type: string

@@ -87,9 +87,10 @@ type AnchorProfileMap struct {
 // HostFactDecl is one host-tier observation, published under this host's
 // namespace ([OAR-FACT-15]).
 type HostFactDecl struct {
-	Name        string `yaml:"name" json:"name"`
-	Type        string `yaml:"type" json:"type"`
-	Observation string `yaml:"observation,omitempty" json:"observation,omitempty"`
+	ReviewDetail string `yaml:"review_detail,omitempty" json:"-"`
+	Name         string `yaml:"name" json:"name"`
+	Type         string `yaml:"type" json:"type"`
+	Observation  string `yaml:"observation,omitempty" json:"observation,omitempty"`
 }
 
 // ParseEngineDeclaration decodes and validates a declaration, including that

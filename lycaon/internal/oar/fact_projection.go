@@ -187,7 +187,6 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"refused_listen_ports":                strList(gc.Refusals.RefusedListenPorts),
 		"refused_signals":                     strList(gc.Refusals.RefusedSignals),
 		"unsandboxed_refusals":                strList(gc.Refusals.UnsandboxedRefusals),
-		"refused_capability_families":         gc.Refusals.RefusedCapabilityFamilies(),
 		"worktree_stale_paths":                strList(gc.Source.WorktreeStalePaths),
 		"worktree_leftover_paths":             strList(gc.Source.WorktreeLeftoverPaths),
 		"worktree_conflict_paths":             strList(gc.Source.WorktreeConflictPaths),
@@ -254,6 +253,7 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"reproduced_source_start_line":        gc.Source.ReproducedSourceStartLine,
 		"reproduced_source_end_line":          gc.Source.ReproducedSourceEndLine,
 	}
+	gc.Refusals.publishCapabilityFamilies(out)
 	maps.Copy(out, mcpActivation(gc))
 	maps.Copy(out, executionActivation(gc))
 	maps.Copy(out, rejectObservationActivation(gc))

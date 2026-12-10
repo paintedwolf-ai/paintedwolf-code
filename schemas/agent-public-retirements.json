@@ -248,6 +248,34 @@
     "paintedwolf.edit_follow_up_repeat": {
       "version": 1,
       "summary": "Count-only edit follow-up nudges are retired; consecutive turns with edits do not trigger an automatic debugging instruction."
+    },
+    "paintedwolf.diff_file_too_large": {
+      "version": 1,
+      "summary": "The native diff reader refused an input above its per-file limit."
+    },
+    "paintedwolf.grep_deadline_exceeded": {
+      "version": 1,
+      "summary": "The native search reported that its execution deadline expired."
+    },
+    "paintedwolf.read_offset_beyond_eof": {
+      "version": 1,
+      "summary": "The native file reader reported a requested offset beyond the end of the file."
+    },
+    "paintedwolf.read_empty_file": {
+      "version": 1,
+      "summary": "Whether the native read refusal concerned an empty file."
+    },
+    "paintedwolf.max_path_bytes": {
+      "version": 1,
+      "summary": "The native diff input limit, in bytes per path."
+    },
+    "paintedwolf.files_searched": {
+      "version": 1,
+      "summary": "The number of files searched before the native search deadline."
+    },
+    "paintedwolf.largest_subtree": {
+      "version": 1,
+      "summary": "The subtree accounting for the largest share of the interrupted native search."
     }
   },
   "vocabularies": {
@@ -584,7 +612,23 @@
       ],
       "paintedwolf.max_lines": [
         "paintedwolf.max_rows"
-      ]
+      ],
+      "paintedwolf.read_empty_file": {
+        "content_contract": "paintedwolf.read_empty_file",
+        "version": 1
+      },
+      "paintedwolf.max_path_bytes": {
+        "content_contract": "paintedwolf.max_path_bytes",
+        "version": 1
+      },
+      "paintedwolf.files_searched": {
+        "content_contract": "paintedwolf.files_searched",
+        "version": 1
+      },
+      "paintedwolf.largest_subtree": {
+        "content_contract": "paintedwolf.largest_subtree",
+        "version": 1
+      }
     },
     "rejection_codes": {
       "COMMAND_PROGRAMS_DISABLED": [
@@ -789,6 +833,18 @@
       ],
       "SURVEY_INVENTORY_WARMING": {
         "content_contract": "paintedwolf.survey_inventory_warming",
+        "version": 1
+      },
+      "DIFF_FILE_TOO_LARGE": {
+        "content_contract": "paintedwolf.diff_file_too_large",
+        "version": 1
+      },
+      "GREP_DEADLINE_EXCEEDED": {
+        "content_contract": "paintedwolf.grep_deadline_exceeded",
+        "version": 1
+      },
+      "READ_OFFSET_BEYOND_EOF": {
+        "content_contract": "paintedwolf.read_offset_beyond_eof",
         "version": 1
       }
     },

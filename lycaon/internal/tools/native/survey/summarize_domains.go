@@ -8,9 +8,11 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/summarize"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tsparse"
+	"github.com/lycaon/lycaon/pkg/api"
 	"golang.org/x/mod/modfile"
 )
 
@@ -107,4 +109,21 @@ func newSummarizeGatherer(boundary *sandbox.Boundary, reads *projectpaths.ReadSe
 	trees := &summaryTrees{access: access, sources: sources, nested: nested, caps: caps, documentLeads: relations.seedDocLinkTargets}
 	patterns := &summaryPatterns{access: access, sources: sources, trees: trees, caps: caps}
 	return &summarizeGatherer{access: access, caps: caps, rerank: rerank, sources: sources, trees: trees, relations: relations, patterns: patterns, nested: nested}
+}
+
+func reportParseFailures(tctx tools.ToolContext, failures []tsparse.FileFailure, total int) {
+	if tctx.Effects.Out == nil || len(failures) == 0 {
+		return
+	}
+	first := failures[0]
+	data := first.Failure.Facts(first.Phase)
+	data["path"] = first.Path
+	data["parse_failure_count"] = total
+	paths := make([]string, len(failures))
+	for i, f := range failures {
+		paths[i] = f.Path
+	}
+	data["parse_paths"] = paths
+	out := tctx.Effects.Out
+	out.Facts = out.Facts.WithFeedback(toolrejection.SourceAnalysisUnavailableCode, data, &api.FeedbackSubject{Kind: "path", ID: first.Path})
 }
