@@ -1292,6 +1292,9 @@ application derivation for each system. `./task nix:build` builds the host's nat
 normal exclusive admission with one Nix job/core and sandboxing enabled. Its
 report binds the source tree, flake lock, derivations, outputs and recursive
 closure. Missing Nix, missing outputs and incompatible inputs fail the target.
+Nix receives only the environment variables named in
+[`scripts/linux_release/build_environment.py`](../scripts/linux_release/build_environment.py); any other
+variable, including any credential, is dropped.
 For a focused package input build, use `./task nix:build -- --component bun-lock`;
 the declared component list is checked by the build driver. The generated Bun
 dependency expression is a build output to review and commit, never an
@@ -2038,7 +2041,9 @@ verifies prior archives and the exact candidate archive, and signs channel-bound
 candidate pointers. Retained bridge pointers and their signatures are served
 byte for byte from the authenticated source snapshot. Only public keys, signed
 pointers, archives, and corpus data reach the desktop runner; artifact-signing credentials stay in the build job and
-feed-signing credentials stay in preparation.
+feed-signing credentials stay in preparation. Once the runner is admitted, every rehearsal child,
+the candidate executable included, receives only the variables named in
+[`scripts/linux_release/build_environment.py`](../scripts/linux_release/build_environment.py).
 
 After 1.0.2 ships, its immutable release manifest remains a permanent automatic
 updater baseline alongside the active stable and preview sources. This covers

@@ -11,7 +11,9 @@ import subprocess
 import tempfile
 
 from . import adapter, publication, release_authority
-from .admission import public_key, SYSTEMS, validate_scope
+from scripts.linux_release.support_matrix import nix_systems
+
+from .admission import public_key, validate_scope
 from .r2 import R2Transport
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -86,11 +88,11 @@ def publish(outputs: dict[str, list[str]], source_commit: str, version: str, wor
         raise ValueError('production publication cannot replace maintained cache trust')
     policy = maintained
     validate_scope('rehearsal' if rehearsal else 'production', cache_prefix, policy)
-    if sorted(outputs) != sorted(SYSTEMS):
+    if sorted(outputs) != sorted(nix_systems().values()):
         raise ValueError("Nix cache publication requires every native Linux system's closure")
     selection = {"source_commit": source_commit, "version": version}
     receipts = []
-    for system in SYSTEMS:
+    for system in nix_systems().values():
         selected = request(source_commit, version, system, outputs[system], lock, rehearsal=rehearsal, cache_prefix=cache_prefix)
         report = construct(selected, policy, key, work / ("cache-" + system))
 
@@ -136,7 +138,7 @@ def main():
             def admit(source):
                 require_publishable(args.version)
                 release_qualification.require(source)
-            outputs = {system: (args.outputs / (system + ".txt")).read_text().split() for system in SYSTEMS}
+            outputs = {system: (args.outputs / (system + ".txt")).read_text().split() for system in nix_systems().values()}
             with signing_key() as key, tempfile.TemporaryDirectory(prefix="paintedwolf-nix-cache-") as work:
                 result = publish(outputs, args.source_commit, args.version, Path(work), key, admit)
                 args.output.write_text(json.dumps(result, indent=2) + "\n")
