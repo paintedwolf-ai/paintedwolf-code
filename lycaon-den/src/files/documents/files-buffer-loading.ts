@@ -1,4 +1,4 @@
-import { isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
+import { workerFileScope, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { outsideFileId } from "../source/outside-namespace.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { retainFileDocument } from "../documents/files-residency.ts";
@@ -53,6 +53,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     }
     const bufferKey = buf.key;
     const editRevision = buf.editRevision;
+    const scope = workerFileScope(buf);
     const requestKey = bufferRequestIdentity(projectId(), buf);
     let settledKey = bufferKey;
     const loadToken = bufferLoadRequests.begin(requestKey, buf);
@@ -66,8 +67,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         current != null &&
         current.path === buf.path &&
         current.rootId === buf.rootId &&
-        (current.jobId ?? "") === (buf.jobId ?? "") &&
-        (current.workspaceKey ?? "") === (buf.workspaceKey ?? "")
+        workerFileScope(current) === scope
       );
     };
     void (async () => {
