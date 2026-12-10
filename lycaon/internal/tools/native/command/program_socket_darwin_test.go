@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -54,14 +53,10 @@ func TestProgramSocketDatagramsReachTheirRetainedService(t *testing.T) {
 	t.Cleanup(runtime.Close)
 	f.Runtime.Executor.Capabilities.SetSocketCapabilityRuntime(runtime)
 	f.Runtime.Executor.Capabilities.SetApprovalsDisabled(func(string) bool { return true })
-	fifo := filepath.Join(f.Dir, "datagram-completion")
-	testutil.FailErr(t, "create datagram completion gate", syscall.Mkfifo(fifo, 0600))
-	gate, err := os.OpenFile(fifo, os.O_RDWR|syscall.O_NONBLOCK, 0600)
-	testutil.FailErr(t, "hold datagram completion gate", err)
-	defer gate.Close()
+	fifo, release := programReleaseGate(t, f.Dir)
 	finished := make(chan error, 1)
 	go func() {
-		defer func() { _, _ = gate.Write([]byte{1}) }()
+		defer func() { _ = release() }()
 		for _, expected := range []string{"first", "", "last"} {
 			var data [32]byte
 			n, _, _, _, err := service.ReadMsgUnix(data[:], nil)
