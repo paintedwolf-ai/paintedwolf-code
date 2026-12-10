@@ -177,7 +177,7 @@ case "${get_status}" in
       elif [[ -n "${FROM_VERSION}" ]]; then
         [[ "${current_version}" == "${FROM_VERSION}" ]] || {
           echo "error: updater pointer changed to ${current_version}; expected ${FROM_VERSION}" >&2
-          exit 1
+          exit 65
         }
       else
         if ! python3 "$(dirname "$0")/semver-compare.py" gt \
@@ -189,7 +189,7 @@ case "${get_status}" in
             exit 0
           fi
           echo "error: updater pointer may only advance (${current_version} → ${EXPECTED_VERSION})" >&2
-          exit 1
+          exit 65
         fi
       fi
       publish_signature

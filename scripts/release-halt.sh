@@ -169,7 +169,7 @@ fi
 ACTIVE_VERSION="$(jq -r '.version' "${CURRENT_LOCAL}")"
 if [[ "${ACTIVE_VERSION}" != "${BAD_VERSION}" && "${ACTIVE_VERSION}" != "${LAST_GOOD_VERSION}" ]]; then
   echo "error: active updater version is ${ACTIVE_VERSION}; expected bad ${BAD_VERSION} (or last-good ${LAST_GOOD_VERSION} on retry)" >&2
-  exit 1
+  exit 65
 fi
 
 if [[ -n "${LAST_GOOD_VERSION}" && "$(jq -r '.withdrawn // false' "${RELEASE_LOCAL}")" == true ]]; then

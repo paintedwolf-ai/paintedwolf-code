@@ -83,7 +83,7 @@ fetch_prior_engine() {
   local base="${DOWNLOAD_BASE_URL:-}"
   if [[ -z "${base}" ]]; then
     echo "error: DOWNLOAD_BASE_URL unset — cannot fetch ${tag} artifacts" >&2
-    return 1
+    return 78
   fi
   local url="${base%/}/releases/${tag}/painted-wolf-code_${tag}_darwin-aarch64.app.tar.gz"
   local tarball="${dest}/prior.app.tar.gz"
@@ -335,7 +335,7 @@ run_self_test() {
 
   local out err=0
   out="$(DOWNLOAD_BASE_URL= fetch_prior_engine v0.0.0 "${tmp}" 2>&1)" || err=$?
-  if (( err == 0 )) || ! grep -q 'DOWNLOAD_BASE_URL unset' <<<"${out}"; then
+  if (( err != 78 )); then
     echo "error: missing DOWNLOAD_BASE_URL must fail loudly; got ${err}: ${out}" >&2
     return 1
   fi
