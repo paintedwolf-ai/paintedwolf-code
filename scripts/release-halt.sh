@@ -89,10 +89,7 @@ if [[ "${REVIEWED_PLAN}" -eq 0 && -z "${CURRENT_FILE}" && -z "${STORAGE_PREFIX}"
 fi
 [[ -n "${GENERATION}" ]] || GENERATION="$(jq -r .signing_generation "${ROOT}/packaging/update-keys.json")"
 [[ "${GENERATION}" =~ ^[1-9][0-9]*$ ]] || usage
-case "${CHANNEL}" in
-  stable|preview) MANIFEST_KEY="updates/${CHANNEL}/key-${GENERATION}/latest.json" ;;
-  *) echo "error: channel must be stable or preview" >&2; usage ;;
-esac
+MANIFEST_KEY="$(python3 "${ROOT}/scripts/update_keys.py" "${GENERATION}" "${CHANNEL}")" || usage
 if [[ -n "${LAST_GOOD_VERSION}" ]]; then
 python3 "${ROOT}/scripts/semver-compare.py" gt "${BAD_VERSION}" "${LAST_GOOD_VERSION}" >/dev/null || {
   echo "error: bad version ${BAD_VERSION} must be newer than last-good ${LAST_GOOD_VERSION}" >&2
@@ -179,13 +176,13 @@ if [[ -n "${LAST_GOOD_VERSION}" && "$(jq -r '.withdrawn // false' "${RELEASE_LOC
   echo "error: replacement release is withdrawn" >&2
   exit 1
 fi
-if [[ "${CHANNEL}" == stable && -n "${LAST_GOOD_VERSION}" ]]; then
-  python3 - "${ROOT}/scripts" "${LAST_GOOD_VERSION}" <<'PYSTABLE'
+if [[ -n "${LAST_GOOD_VERSION}" ]]; then
+  python3 - "${ROOT}/scripts" "${LAST_GOOD_VERSION}" "${CHANNEL}" <<'PYSTABLE'
 import sys
 sys.path.insert(0, sys.argv[1])
-from release_semver import parse
-if parse(sys.argv[2]).channel != "stable":
-    raise ValueError("Stable cannot restore a prerelease")
+from release_semver import parse, publication_channels
+if sys.argv[3] not in publication_channels(parse(sys.argv[2]).channel):
+    raise ValueError("release channel cannot restore this version")
 PYSTABLE
 fi
 
