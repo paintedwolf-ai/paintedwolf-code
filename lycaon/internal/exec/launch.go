@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
 // LaunchKind identifies process purpose.
@@ -147,14 +148,16 @@ func ScratchEnv(sessionScratch string) []string {
 	return []string{ScratchDirEnv + "=" + sessionScratch, "TMPDIR=" + temp, "TMP=" + temp, "TEMP=" + temp}
 }
 
-// AgentLaunch starts a confined agent process.
+// AgentLaunch starts a confined agent process. An agent command may start any
+// toolchain, so it carries the toolchain catalog's environment.
 func AgentLaunch(kind LaunchKind, subject string, confinement *confine.Confinement) LaunchPlan {
 	plan := LaunchPlan{Kind: kind, Subject: strings.TrimSpace(subject), Confinement: confinement}
 	if kind == LaunchAgentCommand {
 		plan.Environment = EnvironmentReduced
+		plan.ExtraEnv = toolchain.Environment(confine.CacheConventionDir())
 	}
 	if confinement != nil && strings.TrimSpace(confinement.Workspaces.SessionScratch) != "" {
-		plan.ExtraEnv = ScratchEnv(confinement.Workspaces.SessionScratch)
+		plan.ExtraEnv = append(plan.ExtraEnv, ScratchEnv(confinement.Workspaces.SessionScratch)...)
 	}
 	return plan
 }

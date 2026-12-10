@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
 func TestGrantedWriteRootsSourceUnionedIntoWriteRoots(t *testing.T) {
@@ -453,7 +454,8 @@ func TestWriteRootsForBoundaryAliasesOnlyWholeSegments(t *testing.T) {
 	}
 }
 
-// The user config directory is not a default write root.
+// Under the user config directory only the toolchain catalog's residual
+// state is a default write root, never the directories around it.
 func TestStandardCacheDataRootsExcludeConfigHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -463,12 +465,18 @@ func TestStandardCacheDataRootsExcludeConfigHome(t *testing.T) {
 	if err != nil {
 		t.Fatalf("user config dir: %v", err)
 	}
+	residual := toolchain.ResidualRoots()
 	roots := map[string]bool{}
 	for _, r := range standardCacheDataRoots() {
 		roots[r] = true
 	}
+	for _, want := range residual {
+		if !roots[want] {
+			t.Errorf("default roots miss residual toolchain state %s", want)
+		}
+	}
 	for root := range roots {
-		if PathAtOrUnder(root, configDir) {
+		if PathAtOrUnder(root, configDir) && !slices.Contains(residual, root) {
 			t.Errorf("default roots include %s under the config directory %s", root, configDir)
 		}
 	}

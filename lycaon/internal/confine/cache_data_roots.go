@@ -7,12 +7,15 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
-// standardCacheDataRoots composes platform conventions and shared write authority.
+// standardCacheDataRoots composes platform conventions, the toolchain
+// catalog's residual state and shared write authority.
 func standardCacheDataRoots() []string {
 	home, _ := os.UserHomeDir()
 	candidates := platformCacheDataRoots(home)
+	candidates = append(candidates, toolchain.ResidualRoots()...)
 	candidates = append(candidates, environmentWriteRoots()...)
 	roots := []string{}
 	for _, candidate := range candidates {
@@ -21,6 +24,24 @@ func standardCacheDataRoots() []string {
 		}
 	}
 	return roots
+}
+
+// cacheConventionRoots is the OS cache convention: XDG_CACHE_HOME, then
+// ~/.cache. Every platform makes both default write roots.
+func cacheConventionRoots(home string) []string {
+	return []string{os.Getenv("XDG_CACHE_HOME"), homePath(home, ".cache")}
+}
+
+// CacheConventionDir is the cache directory toolchain caches are pointed
+// below: the first absolute cache convention root, or "" when there is none.
+func CacheConventionDir() string {
+	home, _ := os.UserHomeDir()
+	for _, root := range cacheConventionRoots(home) {
+		if filepath.IsAbs(root) {
+			return root
+		}
+	}
+	return ""
 }
 
 func homePath(home, relative string) string {

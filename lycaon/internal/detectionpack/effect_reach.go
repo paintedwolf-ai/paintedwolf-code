@@ -11,6 +11,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/egress"
+	"github.com/lycaon/lycaon/internal/toolchain"
 )
 
 // ResolveEffectReach classifies declared action destinations.
@@ -350,7 +351,7 @@ func lookupCargoRegistryIndex(name string, args map[string]any, projectDir strin
 			return index
 		}
 	}
-	if home := argEnv(args, "CARGO_HOME"); home != "" {
+	if home := argEnv(args, toolchain.Get(toolchain.Cargo).HomeEnvironment); home != "" {
 		if index := readCargoRegistryIndex(filepath.Join(home, "config.toml"), name); index != "" {
 			return index
 		}
@@ -372,7 +373,7 @@ func cargoConfigSearchDirs(args map[string]any, projectDir string) []string {
 	if projectDir != "" && !containsPath(dirs, projectDir) {
 		dirs = append(dirs, projectDir)
 	}
-	if home := argEnv(args, "CARGO_HOME"); home != "" {
+	if home := argEnv(args, toolchain.Get(toolchain.Cargo).HomeEnvironment); home != "" {
 		dirs = append(dirs, filepath.Dir(home))
 	}
 	return dirs

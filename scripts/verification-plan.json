@@ -72,6 +72,7 @@
       "codegen:detection-packs:check",
       "openapi:bundle:check",
       "codegen:tool-command-equivalence:check",
+      "codegen:toolchain-catalog:check",
       "codegen:guidance-registry:check",
       "oar:vendor:check",
       "scan:rules:vendor:check",
@@ -463,6 +464,9 @@
     ],
     "codegen:tool-command-equivalence:check": [
       "codegen:tool-command-equivalence:check"
+    ],
+    "codegen:toolchain-catalog:check": [
+      "codegen:toolchain-catalog:check"
     ],
     "codegen:tool-presentation:check": [
       "codegen:tool-presentation:check"
@@ -896,6 +900,10 @@
       "workers": "shared"
     },
     "codegen:tool-command-equivalence:check": {
+      "locks": [],
+      "workers": "shared"
+    },
+    "codegen:toolchain-catalog:check": {
       "locks": [],
       "workers": "shared"
     },
