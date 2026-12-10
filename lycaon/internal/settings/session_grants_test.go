@@ -55,7 +55,7 @@ func TestExactGrantCannotMatchUnencodableAction(t *testing.T) {
 			Args: map[string]any{"invalid": make(chan int)},
 		},
 	}
-	grant := hitl.ApprovalGrant{ExactActionSet: []string{"", hitl.GrantKey(action)}}
+	grant := hitl.ApprovalGrant{ExactActionSet: []string{"", hitl.GrantKey(action).String()}}
 	if grantMatchesAction(grant, action) {
 		t.Fatal("unencodable action matched an empty exact-action identity")
 	}

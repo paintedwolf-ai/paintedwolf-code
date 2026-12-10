@@ -142,6 +142,7 @@ func (r *SocketCapabilityRuntime) GrantChat(rootSessionID string, g confine.Sock
 	}
 	var resource *socketref.Lease
 	if g.Binding.Mode() == socketref.RetainedObject {
+		var err error
 		resource, err = g.Binding.Acquire()
 		if err != nil {
 			return false
@@ -264,7 +265,6 @@ func (r *SocketCapabilityRuntime) IssuePermit(rootSessionID string, identity hit
 	}
 	var resource *socketref.Lease
 	if g.Binding.Mode() == socketref.RetainedObject {
-		var err error
 		resource, err = g.Binding.Acquire()
 		if err != nil {
 			return
