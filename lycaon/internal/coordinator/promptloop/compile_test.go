@@ -82,8 +82,25 @@ func TestCompiledTurnPlanAdmitsActivatedOpenWorld(t *testing.T) {
 	if !plan.Immediate("mcp_github_create_pr") {
 		t.Fatalf("activated MCP must bypass surface: %v", plan.ImmediateNames())
 	}
-	if plan.Addressable("command_output") {
-		t.Fatal("park without jobs must not admit command_output")
+	for _, name := range []string{"command_output", "command_stop"} {
+		if !plan.Immediate(name) {
+			t.Fatalf("park floor must offer %s without live jobs: %v", name, plan.ImmediateNames())
+		}
+	}
+	if plan.Addressable("request_tools") {
+		t.Fatalf("activated MCP must not open tool requests on park: %v", plan.AddressableNames())
+	}
+
+	closed, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "workflow_compose"}, 1)
+	testutil.FailErr(t, "compile workflow compose plan", err)
+	closed = loop.Context.compileRuntimeToolPlanForSurface(t.Context(), closed, "workflow_compose", api.CoordinatorRunContext{}, nil, active, tools.MCPToolPlan{}, false, sess)
+	if !closed.Immediate("mcp_github_create_pr") {
+		t.Fatalf("activated MCP must bypass workflow compose: %v", closed.ImmediateNames())
+	}
+	for _, name := range []string{"command_output", "command_stop"} {
+		if closed.Addressable(name) {
+			t.Fatalf("workflow compose without jobs admits %s: %v", name, closed.AddressableNames())
+		}
 	}
 }
 
@@ -328,11 +345,11 @@ func TestCoordinatorToolsForTurnIntersectsActiveSurface(t *testing.T) {
 	})
 	sess := &api.Session{ID: "s1", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/tmp/repo", Posture: api.SessionPostureBuild}
 	got, _ := mustCoordinatorToolsForTurn(t, loop, sess, inject.CoordinatorTurnFrame{})
-	if containsMeta(got, "read") || containsMeta(got, "command") {
+	if containsMeta(got, "read") {
 		t.Fatalf("park wire must not leak off-surface profile tools: %v", namesOf(got))
 	}
-	if !containsMeta(got, "wait") || !containsMeta(got, "task") {
-		t.Fatalf("park wire missing coordination tools: %v", namesOf(got))
+	if !containsMeta(got, "wait") || !containsMeta(got, "task") || !containsMeta(got, "command") {
+		t.Fatalf("park wire missing coordination or read-only command tools: %v", namesOf(got))
 	}
 }
 

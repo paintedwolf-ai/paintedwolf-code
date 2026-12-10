@@ -318,6 +318,7 @@ var implementSurfaceUniverse = []string{
 	spawn.SurfaceImplementRouting,
 	surface.SurfaceImplementDispatch,
 	surface.SurfaceImplementOverlayPromote,
+	surface.SurfaceImplementOverlayReview,
 	surface.SurfaceImplementPark,
 	toolcontract.SurfaceImplementInvestigate,
 }

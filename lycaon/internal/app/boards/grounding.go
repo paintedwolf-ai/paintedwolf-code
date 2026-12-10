@@ -274,6 +274,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		r.Snapshot.NamedWorkers = roster.Board
 	}
 	r.deps.Sessions.Manager.SetWorkerResultNotices(roster.ResultNotice)
+	r.deps.Sessions.Manager.SetWorkerResultFacts(roster.ResultFacts)
 	records := r.WorkerRecords
 	baseCtx := context.WithoutCancel(ctx)
 	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
@@ -301,6 +302,9 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	})
 	r.deps.Sessions.Manager.SetDeliveredWorkers(func(ctx context.Context, sessionID string) (int, error) {
 		return roster.Reader.CountState(ctx, coordinator(sessionID), workerstate.Delivered)
+	})
+	r.deps.Sessions.Manager.SetDeliveredWorkerIDs(func(ctx context.Context, sessionID string) ([]string, error) {
+		return roster.Reader.StateResultJobIDs(ctx, coordinator(sessionID), workerstate.Delivered)
 	})
 
 	if err := call.RegisterHandoffTools(r.deps.Execution.Host.Registry, call.HandoffToolDeps{Calls: r.Calls}); err != nil {

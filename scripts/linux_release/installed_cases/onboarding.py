@@ -1,4 +1,4 @@
-"""Use only the installed window's normal accessible vault form; keep its password in memory."""
+"""Handle installed Linux vault startup: unattended identity_service boot, actionable outage fail-closed, and legacy form preservation."""
 from __future__ import annotations
 
 import os
@@ -32,9 +32,35 @@ class _InventoryChanged(Exception):
         self.identity = None
 
 
+_OUTAGE_TITLE = 'vault identity service is unavailable'
+_OUTAGE_PRESERVED = 'your encrypted credentials are preserved'
+
+
+class _VaultServiceOutage(Exception):
+    def __init__(self, retry_visible: bool, preserved_notice: bool):
+        self.retry_visible = retry_visible
+        self.preserved_notice = preserved_notice
+        self.identity = None
+
+
+def _node_text_lower(node) -> str:
+    name = (getattr(node, 'name', '') or '').strip()
+    if name:
+        return name.lower()
+    try:
+        text_iface = node.queryText()
+        count = int(text_iface.characterCount)
+        if count > 0:
+            return str(text_iface.getText(0, min(count, 256))).strip().lower()
+    except Exception:
+        pass
+    return ''
+
+
 def controls(window, api, deadline=None, ready=None):
     deadline = time.monotonic() + 15 if deadline is None else deadline
     pending, visited, fields, buttons = [(window, 0)], 0, {}, {}
+    outage_seen, outage_retry, outage_preserved = False, False, False
     while pending:
         if ready is not None:
             ready()
@@ -51,14 +77,25 @@ def controls(window, api, deadline=None, ready=None):
             # An invalidated accessible cannot establish a complete form inventory.
             raise _InventoryChanged(visited, depth)
         role = node.getRole()
+        state = node.getState()
+        showing = state.contains(api.STATE_SHOWING)
+        if showing:
+            text_lower = _node_text_lower(node)
+            if _OUTAGE_TITLE in text_lower:
+                outage_seen = True
+            if _OUTAGE_PRESERVED in text_lower:
+                outage_preserved = True
+            if role == api.ROLE_PUSH_BUTTON and state.contains(api.STATE_ENABLED) and (getattr(node, 'name', '') or '').strip().lower() == 'try again':
+                outage_retry = True
         if role in {api.ROLE_PASSWORD_TEXT, api.ROLE_PUSH_BUTTON}:
-            state = node.getState()
-            if state.contains(api.STATE_SHOWING) and state.contains(api.STATE_ENABLED):
+            if showing and state.contains(api.STATE_ENABLED):
                 name = node.name
                 destination = fields if role == api.ROLE_PASSWORD_TEXT else buttons
                 if name in {'App password', 'Confirm app password', 'Create vault', 'Unlock vault'}:
                     destination.setdefault(name, []).append(node)
         pending.extend((node[index], depth + 1) for index in range(children))
+    if outage_seen:
+        raise _VaultServiceOutage(outage_retry, outage_preserved)
     if not fields:
         return None
     create = set(fields) == {'App password', 'Confirm app password'} and 'Create vault' in buttons
@@ -106,6 +143,9 @@ def form(api, app, deadline=None, ready=None):
             try:
                 selected = controls(window, api, deadline, ready)
             except _InventoryChanged as error:
+                error.identity = before
+                raise
+            except _VaultServiceOutage as error:
                 error.identity = before
                 raise
             if selected:
@@ -199,6 +239,14 @@ def onboard(app):
                         acted = True
                 except _Ready:
                     return
+                except _VaultServiceOutage as error:
+                    app.observations['vault_service_outage'] = {
+                        'custody_mode': 'unavailable',
+                        'actionable_retry_visible': error.retry_visible,
+                        'credentials_preserved_notice': error.preserved_notice,
+                        'ui_identity': error.identity,
+                    }
+                    raise CaseUnavailable('vault-identity-service-unavailable') from None
                 except _InventoryChanged as error:
                     app.require_running()
                     identity = error.identity

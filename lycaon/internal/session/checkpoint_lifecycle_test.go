@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"strings"
 	"testing"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolsurface"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -389,4 +391,39 @@ func TestCredentialRecognitionReloadFeedsOAR(t *testing.T) {
 	if calls != 3 {
 		t.Fatalf("provider calls = %d; each invocation must select current recognition", calls)
 	}
+}
+
+// WorkspaceAtCheckpointForTest inspects whether task.WorkspaceRoot currently holds
+// checkpointID in this process (test-only export for package session_test).
+func WorkspaceAtCheckpointForTest(task *api.WorkerTask, checkpointID string) bool {
+	if task == nil {
+		return false
+	}
+	workspaceRoot := strings.TrimSpace(task.WorkspaceRoot)
+	checkpointID = strings.TrimSpace(checkpointID)
+	storeDir := CheckpointStoreDirForTask(task)
+	if workspaceRoot == "" || checkpointID == "" || storeDir == "" {
+		return false
+	}
+	roots, _ := workspace.LoadBranchRoots(workspaceRoot)
+	unlock := lockWorkspaceMark(workspaceRoot)
+	defer unlock()
+	return workspaceAtCheckpointLocked(workspaceRoot, storeDir, checkpointID, len(roots) > 1)
+}
+
+// SimulateEngineRestartForTest rotates process-local mark ownership and drops
+// in-memory mark generations without touching on-disk files (test-only).
+func SimulateEngineRestartForTest() {
+	workspaceMarkStateMu.Lock()
+	workspaceMarkProcID = rand.Text()
+	clear(workspaceActiveMarks)
+	workspaceMarkStateMu.Unlock()
+}
+
+// WorkspaceCheckpointMarkPathForTest returns the on-disk mark path for task (test-only).
+func WorkspaceCheckpointMarkPathForTest(task *api.WorkerTask) string {
+	if task == nil {
+		return ""
+	}
+	return workspaceCheckpointMarkPath(CheckpointStoreDirForTask(task), task.WorkspaceRoot)
 }

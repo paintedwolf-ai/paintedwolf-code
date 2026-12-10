@@ -38,6 +38,10 @@ func (r failingEvidenceReader) WorkerLegs(context.Context, string, time.Time) ([
 	return nil, r.err
 }
 
+func (r failingEvidenceReader) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, r.err
+}
+
 // H2, H3, H8: a coordinate needs line facts for that location, on any record.
 func TestDraftCoordinatesAreChecked(t *testing.T) {
 	t.Parallel()
