@@ -508,7 +508,7 @@ while True: time.sleep(.1)
         self.await_state(lambda: len(self.queue.status()["runs"]) == 1 or harness.poll() is not None)
         if harness.poll() is not None:
             _, err = harness.communicate()
-            self.fail(f"harness exited before preparation: {err}")
+            self.fail(f"harness exited before admission: {err}")
         self.assertFalse((self.root / "built").exists())
         self.assertFalse((self.root / "ready").exists())
         self.queue.resume()
