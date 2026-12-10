@@ -65,9 +65,10 @@ func TestUserDecisionRejectPausesRun(t *testing.T) {
 			CompleteWhen: "user_decision:confirm,yes",
 			OnEnter: workflowdef.PhaseOnEnter{
 				RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
-					Prompt:       "Proceed?",
-					ResponseType: api.FeedbackResponseSingleChoice,
-					Options:      []string{"yes", "no"},
+					Prompt:        "Proceed?",
+					ResponseType:  api.FeedbackResponseSingleChoice,
+					Options:       []string{"yes", "no"},
+					RejectOptions: []string{"no"},
 				},
 			},
 		}},
