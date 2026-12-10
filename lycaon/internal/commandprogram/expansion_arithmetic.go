@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -303,7 +304,7 @@ func (r *expansionRun) arithmeticOperand(ctx context.Context, n commandsurface.A
 		text, _ = r.scope.Variable(text)
 		text = strings.TrimSpace(text)
 	}
-	if containsSecretReferenceToken(text) {
+	if secretmatch.ContainsReferenceToken(text) {
 		return 0, opaqueSecretError(n.Span, varName, "arithmetic")
 	}
 	if text == "" {

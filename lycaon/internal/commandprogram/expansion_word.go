@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"mvdan.cc/sh/v3/expand"
 )
@@ -101,7 +102,7 @@ func (r *expansionRun) literal(ctx context.Context, text string, quote expand.Qu
 		quoted := escaped || quote != expand.UnquotedText
 		if !splitLiterals && !quoted {
 			// IFS splits expansion output. Literal text still participates in globbing.
-			err = r.assembly.add(piece, containsSecretReferenceToken(piece))
+			err = r.assembly.add(piece, secretmatch.ContainsReferenceToken(piece))
 			return
 		}
 		err = r.emit(ctx, piece, quoted)
@@ -241,7 +242,7 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 		return err
 	}
 	if part.Slice != nil {
-		if containsSecretReferenceToken(value) {
+		if secretmatch.ContainsReferenceToken(value) {
 			return opaqueSecretError(part.Span, part.Name, "slice")
 		}
 		value, err = r.sliceString(value, part.Slice, part.Span)
@@ -250,7 +251,7 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 		}
 	}
 	if part.Length && part.Name != "@" && part.Name != "*" {
-		if containsSecretReferenceToken(value) {
+		if secretmatch.ContainsReferenceToken(value) {
 			return opaqueSecretError(part.Span, part.Name, "length")
 		}
 		value = strconv.Itoa(utf8.RuneCountInString(value))
@@ -343,7 +344,7 @@ func (r *expansionRun) emit(ctx context.Context, value string, quoted bool) erro
 	if r.document != nil {
 		r.document.lineStart = false
 	}
-	if containsSecretReferenceToken(value) {
+	if secretmatch.ContainsReferenceToken(value) {
 		return r.assembly.add(value, true)
 	}
 	if quoted || r.mode != modeFields {

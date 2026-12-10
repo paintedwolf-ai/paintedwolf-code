@@ -7,6 +7,8 @@ import (
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestMalformedCapabilityRequestsRefuseWithTheirFieldCode(t *testing.T) {
@@ -53,6 +55,43 @@ func TestSocketResolutionFailuresRefuseWithTheirCode(t *testing.T) {
 		reject := capabilityrequest.SocketPathReject("/run/service.sock", tc.err)
 		if reject == nil || reject.Code != tc.want {
 			t.Fatalf("socket failure %v = %+v, want %s", tc.err, reject, tc.want)
+		}
+	}
+}
+
+// Each declared field, for every value shape, either records the capability
+// its table entry names, which the tool contract check then requires, or
+// refuses with a typed code. At least one shape must record it.
+func TestEveryCapabilityRequestFieldRecordsItsCapabilityOrRefuses(t *testing.T) {
+	values := []any{
+		nil, true, false, float64(1), "gpu", "/tmp/sample",
+		map[string]any{}, map[string]any{"ports": []any{float64(8080)}}, map[string]any{"unknown": true},
+		[]any{}, []any{"gpu"}, []any{"/tmp/sample"},
+	}
+	for _, field := range toolcontract.CapabilityRequestFieldTable[*toolrejection.ToolReject]() {
+		recorded := false
+		for _, value := range values {
+			args := map[string]any{"capability_request": map[string]any{field.Field: value}}
+			request, reject := capabilityrequest.ParseCapabilityRequest(args)
+			if reject != nil {
+				if request != nil || reject.Code.IsZero() || !reject.ArgumentValidation {
+					t.Fatalf("%s %#v = (%v, %+v), want a typed argument refusal alone", field.Field, value, request, reject)
+				}
+				continue
+			}
+			if request == nil {
+				t.Fatalf("%s %#v yielded neither a capability nor a refusal", field.Field, value)
+			}
+			recorded = true
+			if capabilityrequest.ValidateCapabilityContract("sample", toolcontract.Contract{Capabilities: ^field.Capability}, args) == nil {
+				t.Fatalf("%s %#v parsed without recording its capability", field.Field, value)
+			}
+			if reject := capabilityrequest.ValidateCapabilityContract("sample", toolcontract.Contract{Capabilities: field.Capability}, args); reject != nil {
+				t.Fatalf("%s %#v refused by a contract declaring its capability: %+v", field.Field, value, reject)
+			}
+		}
+		if !recorded {
+			t.Fatalf("no value shape records %s", field.Field)
 		}
 	}
 }

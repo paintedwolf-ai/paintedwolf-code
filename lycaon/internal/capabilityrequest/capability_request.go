@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hostresources"
-
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -101,79 +100,16 @@ func ParseCapabilityRequest(args map[string]any) (*CapabilityRequest, *toolrejec
 		}
 	}
 	out := &CapabilityRequest{}
-	for name, target := range map[string]*bool{"process_control": &out.ProcessControl, "host_execution": &out.HostExecution} {
-		if raw, present := obj[name]; present {
-			switch value := raw.(type) {
-			case bool:
-				*target = value
-			case map[string]any:
-				*target = len(value) == 0
-			}
-			if !*target {
-				return nil, toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{"capability": name, "reason": name + " must be true or an empty object"})
+	parser := &fieldParser{out: out}
+	for _, field := range toolcontract.CapabilityRequestFieldTable[*toolrejection.ToolReject]() {
+		if raw, present := obj[field.Field]; present {
+			if reject := field.Parse(parser, raw); reject != nil {
+				return nil, reject
 			}
 		}
-	}
-	if raw, present := obj["credential_store"]; present {
-		value, ok := raw.(bool)
-		if !ok || !value {
-			return nil, toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{"capability": "credential_store", "reason": "credential_store must be true"})
-		}
-		out.CredentialStore = true
 	}
 	if out.HostExecution && BoolArg(args, "socks_proxy") {
 		return nil, toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{"reason": "host_execution does not use the mediated proxy"})
-	}
-
-	if resourcesRaw, ok := obj["host_resources"]; ok {
-		ids, reject := parseHostResourceIDs(resourcesRaw)
-		if reject != nil {
-			return nil, reject
-		}
-		out.HostResources = ids
-	}
-	if pathsRaw, ok := obj["socket_paths"]; ok {
-		paths, reject := parseSocketPaths(pathsRaw)
-		if reject != nil {
-			return nil, reject
-		}
-		out.SocketPaths = paths
-	}
-	if directRaw, ok := obj["direct_ip"]; ok {
-		direct, reject := parseDirectIP(directRaw)
-		if reject != nil {
-			return nil, reject
-		}
-		out.DirectIP = direct
-	}
-	if listenRaw, ok := obj["local_listen"]; ok {
-		listen, reject := parseLocalListen(listenRaw)
-		if reject != nil {
-			return nil, reject
-		}
-		out.LocalListen = listen
-	}
-	if connectRaw, ok := obj["loopback_connect"]; ok {
-		connect, reject := parseLoopbackConnect(connectRaw)
-		if reject != nil {
-			return nil, reject
-		}
-		out.LoopbackConnect = connect
-	}
-	if rootRaw, ok := obj["write_root"]; ok {
-		roots, directories, reject := parsePathSet(rootRaw, "write_root", MaxWriteRoots, "write_root must name between one and 32 absolute paths")
-		if reject != nil {
-			return nil, reject
-		}
-		out.WriteRoots = roots
-		out.DirectoryWriteRoots = directories
-	}
-	if pathRaw, ok := obj["read_path"]; ok {
-		paths, _, reject := parsePathSet(pathRaw, "read_path", MaxReadPaths, "read_path must name between one and 32 exact protected paths")
-		if reject != nil {
-			return nil, reject
-		}
-		out.ReadPaths = paths
 	}
 	if out.HostExecution {
 		// Host execution replaces every sandbox capability; the others are checked
@@ -181,6 +117,105 @@ func ParseCapabilityRequest(args map[string]any) (*CapabilityRequest, *toolrejec
 		return &CapabilityRequest{HostExecution: true}, nil
 	}
 	return out, nil
+}
+
+// fieldParser records each parsed capability_request field on out.
+type fieldParser struct {
+	out *CapabilityRequest
+}
+
+func (p *fieldParser) HostResources(raw any) *toolrejection.ToolReject {
+	ids, reject := parseHostResourceIDs(raw)
+	if reject != nil {
+		return reject
+	}
+	p.out.HostResources = ids
+	return nil
+}
+
+func (p *fieldParser) SocketPaths(raw any) *toolrejection.ToolReject {
+	paths, reject := parseSocketPaths(raw)
+	if reject != nil {
+		return reject
+	}
+	p.out.SocketPaths = paths
+	return nil
+}
+
+func (p *fieldParser) ProcessControl(raw any) *toolrejection.ToolReject {
+	return parseTrueOrEmpty(raw, "process_control", &p.out.ProcessControl)
+}
+
+func (p *fieldParser) HostExecution(raw any) *toolrejection.ToolReject {
+	return parseTrueOrEmpty(raw, "host_execution", &p.out.HostExecution)
+}
+
+func (p *fieldParser) CredentialStore(raw any) *toolrejection.ToolReject {
+	if value, ok := raw.(bool); !ok || !value {
+		return toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{"capability": "credential_store", "reason": "credential_store must be true"})
+	}
+	p.out.CredentialStore = true
+	return nil
+}
+
+func (p *fieldParser) DirectIP(raw any) *toolrejection.ToolReject {
+	direct, reject := parseDirectIP(raw)
+	if reject != nil {
+		return reject
+	}
+	p.out.DirectIP = direct
+	return nil
+}
+
+func (p *fieldParser) LocalListen(raw any) *toolrejection.ToolReject {
+	listen, reject := parseLocalListen(raw)
+	if reject != nil {
+		return reject
+	}
+	p.out.LocalListen = listen
+	return nil
+}
+
+func (p *fieldParser) LoopbackConnect(raw any) *toolrejection.ToolReject {
+	connect, reject := parseLoopbackConnect(raw)
+	if reject != nil {
+		return reject
+	}
+	p.out.LoopbackConnect = connect
+	return nil
+}
+
+func (p *fieldParser) WriteRoot(raw any) *toolrejection.ToolReject {
+	roots, directories, reject := parsePathSet(raw, "write_root", MaxWriteRoots, "write_root must name between one and 32 absolute paths")
+	if reject != nil {
+		return reject
+	}
+	p.out.WriteRoots = roots
+	p.out.DirectoryWriteRoots = directories
+	return nil
+}
+
+func (p *fieldParser) ReadPath(raw any) *toolrejection.ToolReject {
+	paths, _, reject := parsePathSet(raw, "read_path", MaxReadPaths, "read_path must name between one and 32 exact protected paths")
+	if reject != nil {
+		return reject
+	}
+	p.out.ReadPaths = paths
+	return nil
+}
+
+// parseTrueOrEmpty accepts true or an empty object.
+func parseTrueOrEmpty(raw any, name string, target *bool) *toolrejection.ToolReject {
+	switch value := raw.(type) {
+	case bool:
+		*target = value
+	case map[string]any:
+		*target = len(value) == 0
+	}
+	if !*target {
+		return toolrejection.RejectInvalidArguments(policycode.SandboxCapabilityRequestInvalid, map[string]any{"capability": name, "reason": name + " must be true or an empty object"})
+	}
+	return nil
 }
 
 // CanonicalArguments reduces a host_execution request to itself, so every

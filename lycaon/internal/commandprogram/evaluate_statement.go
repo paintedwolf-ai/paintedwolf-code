@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -410,7 +411,7 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 	if prevented || err != nil {
 		return signal{}, err
 	}
-	if containsSecretReferenceToken(subject) {
+	if secretmatch.ContainsReferenceToken(subject) {
 		return signal{}, f.expansionRefusal(s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
 	}
 	patterns := f.predicates().Patterns
