@@ -46,7 +46,7 @@ type RoundFrame struct {
 func cloneRoundFrame(f RoundFrame) RoundFrame {
 	f.Instructions = append([]Message(nil), f.Instructions...)
 	f.EarlierResults = append([]string(nil), f.EarlierResults...)
-	f.Charter = decodeCharter(encodeCharter(f.Charter))
+	f.Charter = normalizeCharter(f.Charter)
 	return f
 }
 
@@ -166,10 +166,14 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if err != nil {
 		return RoundFrame{}, false, err
 	}
+	charter, err := encodeCharter(w.Charter)
+	if err != nil {
+		return RoundFrame{}, false, err
+	}
 	rev := roundFrameRevKey{
 		WorkerID:       w.ID,
 		UpdatedAt:      w.UpdatedAt,
-		Charter:        encodeCharter(w.Charter),
+		Charter:        charter,
 		NextRoundOrd:   w.NextRoundOrdinal,
 		NextMessageSeq: w.NextMessageSeq,
 		RoundOrdinal:   current.Ordinal,

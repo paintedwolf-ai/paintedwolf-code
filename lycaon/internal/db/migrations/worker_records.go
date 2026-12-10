@@ -224,12 +224,16 @@ func insertLegacyWorker(ctx context.Context, tx *sql.Tx, sessionID, name string,
 			leg = first.legID
 		}
 	}
+	charter, err := legacyCharterJSON(latest.brief, nil)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO workers (
 			id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id,
 			delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
 			next_round_ordinal, operation_id, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		workerID, first.projectID, sessionID, name, legacyAgentType(latest.agentType), legacyScopeMode(latest.scopeJSON), legacyCharterJSON(latest.brief, nil), child,
+		workerID, first.projectID, sessionID, name, legacyAgentType(latest.agentType), legacyScopeMode(latest.scopeJSON), charter, child,
 		delegation, leg, runID, phase, workID,
 		len(group)+1, "migration:worker:"+first.id, first.createdAt, latest.createdAt); err != nil {
 		return err
@@ -413,12 +417,16 @@ func migrateOneDelegation(ctx context.Context, tx *sql.Tx, d legacyDelegation) e
 			phase = strings.TrimSpace(d.phase)
 		}
 		workerID := uuid.NewSHA1(workerRecordsNamespace, []byte("delegation:"+d.id)).String()
+		charter, err := legacyCharterJSON(d.task, nil)
+		if err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO workers (
 				id, project_id, session_id, name, agent_type, scope_mode, charter_json, delegation_id,
 				workflow_run_id, workflow_phase, blueprint_path, base_sha,
 				closed_at, closed_reason, operation_id, created_at, updated_at
 			) VALUES (?, ?, ?, ?, 'worker', 'read', ?, ?, ?, ?, ?, ?, ?, 'withdrawn', ?, ?, ?)`,
-			workerID, d.projectID, d.sessionID, name, legacyCharterJSON(d.task, nil), d.id, runID, phase, d.blueprintPath, d.baseHeadSHA,
+			workerID, d.projectID, d.sessionID, name, charter, d.id, runID, phase, d.blueprintPath, d.baseHeadSHA,
 			d.createdAt, "migration:delegation:"+d.id, d.createdAt, d.createdAt)
 		return err
 	}
@@ -511,13 +519,17 @@ func migrateDelegationLeg(ctx context.Context, tx *sql.Tx, d legacyDelegation, l
 		}
 	}
 	workerID := uuid.NewSHA1(workerRecordsNamespace, []byte("leg:"+d.id+":"+leg.id)).String()
+	charter, err := legacyCharterJSON(brief, parseLegacyStringList(criteriaJSON))
+	if err != nil {
+		return err
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO workers (
 			id, project_id, session_id, name, agent_type, scope_mode, charter_json,
 			delegation_id, leg_id, workflow_run_id, workflow_phase, workflow_work_id,
 			blueprint_path, base_sha, files_json, criteria_json,
 			closed_at, closed_reason, operation_id, created_at, updated_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		workerID, d.projectID, d.sessionID, name, agentType, scopeMode, legacyCharterJSON(brief, parseLegacyStringList(criteriaJSON)),
+		workerID, d.projectID, d.sessionID, name, agentType, scopeMode, charter,
 		d.id, leg.id, runID, phase, workID,
 		d.blueprintPath, d.baseHeadSHA, filesJSON, criteriaJSON,
 		closedAt, closedReason, "migration:leg:"+d.id+":"+leg.id, leg.createdAt, updatedAt)
@@ -654,8 +666,7 @@ func workerRecordsWrites(ctx context.Context, store DBTX, _ uint64) (uint64, err
 
 // legacyCharterJSON is the charter of a worker migrated from a job or
 // delegation: its recorded brief is the goal.
-func legacyCharterJSON(goal string, doneWhen []string) string {
-	// A charter of strings always encodes.
-	raw, _ := json.Marshal(api.WorkerTaskCharter{Goal: strings.TrimSpace(goal), DoneWhen: append([]string{}, doneWhen...)})
-	return string(raw)
+func legacyCharterJSON(goal string, doneWhen []string) (string, error) {
+	raw, err := json.Marshal(api.WorkerTaskCharter{Goal: strings.TrimSpace(goal), DoneWhen: append([]string{}, doneWhen...)})
+	return string(raw), err
 }

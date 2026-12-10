@@ -208,7 +208,10 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 				agent, mode = start.AgentType, start.ScopeMode
 			}
 			if start.Goal != "" {
-				charterJSON = encodeCharter(api.WorkerTaskCharter{Goal: start.Goal})
+				charterJSON, err = encodeCharter(api.WorkerTaskCharter{Goal: start.Goal})
+				if err != nil {
+					return RoundStartReceipt{}, err
+				}
 			}
 			if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: agent, ScopeMode: mode, CharterJson: charterJSON, UpdatedAt: now, ID: w.ID}); err != nil {
 				return RoundStartReceipt{}, err
