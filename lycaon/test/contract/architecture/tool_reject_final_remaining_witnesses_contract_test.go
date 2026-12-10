@@ -196,12 +196,14 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			t.Fatalf("%s: network lifecycle ended with %s", status, phase)
 		}
 		source := rejectinventory.Source{Function: executionPackage + ".isolationCheckpointReject", Target: rejectCarrier}
+		decision := "field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status"
 		code := isolation.CodeApprovalUnavailable
 		if status == api.CheckpointStatusApproved || status == api.CheckpointStatusRejected {
+			decision = rejectinventory.DecisionIdentity(hitl.CheckpointAuthorizes)
 			code = isolation.CodeDirectIPDenied
 			source = rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "awaitDirectIPCapability"), Target: executionPackage + ".isolationCheckpointReject"}
 		}
-		recordReject(string(status), err, code, "field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status", source)
+		recordReject(string(status), err, code, decision, source)
 	}
 
 	// 4. socket_approval.go:132 — socket checkpoint rejected.
@@ -278,12 +280,14 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 	t.Cleanup(func() { _ = execCombinedNonHuman.Approvals.ReleaseEgressResolver(context.Background()) })
 	_, err = execCombinedNonHuman.Invoke(ctx, "command", combinedCapArgs, baseTC)
-	recordReject(
-		"combined invocation capability non-human refusal",
-		err,
-		isolation.CodeSocketPathDenied,
-		"(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).raiseAndWaitToolApproval",
-	)
+	nonHuman := toolrejection.AsToolReject(err)
+	if nonHuman == nil || nonHuman.Data["approval_refused_automatically"] != true || nonHuman.Data["path"] != sockPath {
+		t.Fatalf("combined policy refusal = %+v", nonHuman)
+	}
+	combined := rejectinventory.MethodIdentity((*toolexecution.Executor)(nil), "reviewInvocationCapabilities")
+	recordReject("combined invocation capability non-human refusal", err, isolation.CodeApprovalUnavailable,
+		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
+		rejectinventory.Source{Function: combined, Target: executionPackage + ".approvalRefusalReject"})
 
 	execCombinedHuman := newBatch7Executor(t)
 	execCombinedHuman.Approvals.SetCheckpointManager(
@@ -296,14 +300,13 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 	t.Cleanup(func() { _ = execCombinedHuman.Approvals.ReleaseEgressResolver(context.Background()) })
 	_, err = execCombinedHuman.Invoke(ctx, "command", combinedCapArgs, baseTC)
-	var combReject *toolrejection.ToolReject
-	if !errors.As(err, &combReject) || combReject == nil {
-		t.Fatalf("combined invocation capability human refusal: got %v", err)
+	human := toolrejection.AsToolReject(err)
+	if human == nil || human.Data["path"] != sockPath {
+		t.Fatalf("combined human refusal = %+v", human)
 	}
-	witnesses = append(witnesses, rejectinventory.Witness{
-		Code:     combReject.Code,
-		Decision: "(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).raiseAndWaitToolApproval",
-	})
+	recordReject("combined invocation capability human refusal", err, isolation.CodeSocketPathDenied,
+		rejectinventory.DecisionIdentity(hitl.CheckpointAuthorizes),
+		rejectinventory.Source{Function: combined, Target: executionPackage + ".isolationCheckpointReject"})
 
 	return witnesses
 }
