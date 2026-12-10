@@ -20,7 +20,7 @@ from .browser_network import LocalServer
 from .desktop_ui import DesktopUI, interactive_window
 from .kernel import namespace_observer
 from .lifecycle import cleanup, state
-from .profile_observer import sessions_for_project
+from . import profile_observer
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable
 from .ui_adapter import GuiToolTurn
@@ -34,21 +34,6 @@ BROWSER_GUI_CASES = frozenset({
 _LOOPBACK_APPROVE_LABELS = ("Allow once", "Approve once")
 _GRANT_MENU_LABELS = ("Other choices", "More durations")
 _GRANT_MENU_ONCE_LABELS = ("1: Allow once", "Allow once", "1: Approve once", "Approve once")
-
-
-def _wait_session_idle(app, project_id: str, session_id: str, timeout: float = 30.0) -> tuple[bool, str | None]:
-    deadline = time.monotonic() + timeout
-    last_status: str | None = None
-    while time.monotonic() < deadline:
-        for row in sessions_for_project(app, project_id):
-            if row.get("id") == session_id:
-                last_status = row.get("status")
-                if last_status == "idle":
-                    return True, last_status
-                if last_status == "error":
-                    return False, last_status
-        time.sleep(0.1)
-    return False, last_status
 
 
 def _parse_gui_page_open(results: list[dict]) -> dict:
@@ -158,7 +143,7 @@ def browser_sandbox_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                             results = turn.wait(timeout=90, include_result=True)
                             facts["turn"] = turn.observations
                             facts["opened"] = _parse_gui_page_open(results)
-                            settled_idle, final_status = _wait_session_idle(
+                            settled_idle, final_status = profile_observer.wait_session_idle(
                                 app, turn.observations["project_id"], turn.session_id
                             )
                             facts["session_settled_idle"] = settled_idle
@@ -252,7 +237,7 @@ def denied_local_services_protected_gui(binding: dict) -> tuple[str, dict, dict]
                         facts["turn"] = turn.observations
                         facts["provider"] = provider.observations
                         facts["refusal"] = _parse_gui_page_refusal(results)
-                        settled_idle, final_status = _wait_session_idle(
+                        settled_idle, final_status = profile_observer.wait_session_idle(
                             app, turn.observations["project_id"], turn.session_id
                         )
                         facts["session_settled_idle"] = settled_idle
@@ -316,7 +301,7 @@ def allowed_local_server_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                             facts["provider"] = provider.observations
                             page = _parse_gui_page_open(results)
                             facts["page"] = page
-                            settled_idle, final_status = _wait_session_idle(
+                            settled_idle, final_status = profile_observer.wait_session_idle(
                                 app, turn.observations["project_id"], turn.session_id
                             )
                             facts["session_settled_idle"] = settled_idle

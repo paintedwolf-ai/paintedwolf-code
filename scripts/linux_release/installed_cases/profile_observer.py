@@ -170,6 +170,23 @@ def sessions_for_project(app, project_id):
             for key, status, provider, model in found]
 
 
+def wait_session_idle(app, project_id: str, session_id: str, timeout: float = 30.0) -> tuple[bool, str | None]:
+    """Poll read-only profile_observer until the given session settles to 'idle'."""
+    deadline = time.monotonic() + timeout
+    last_status: str | None = None
+    while time.monotonic() < deadline:
+        rows = sessions_for_project(app, project_id)
+        for row in rows:
+            if row.get('id') == session_id:
+                last_status = row.get('status')
+                if last_status == 'idle':
+                    return True, last_status
+                if last_status == 'error':
+                    return False, last_status
+        time.sleep(0.1)
+    return False, last_status
+
+
 def _bounded_codes(raw_codes) -> list[str]:
     if raw_codes is None:
         return []

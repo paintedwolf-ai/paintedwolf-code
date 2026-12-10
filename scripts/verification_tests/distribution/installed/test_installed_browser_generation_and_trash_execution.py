@@ -311,7 +311,7 @@ class BrowserGenerationObserverTests(unittest.TestCase):
                 mock.patch.object(desktop_browser_gui, "interactive_window", return_value={"window_id": "0x1"}), \
                 mock.patch.object(desktop_browser_gui, "GuiToolTurn", FakeGuiTurn), \
                 mock.patch.object(desktop_browser_gui, "_parse_gui_page_open", return_value={"page": {"id": "page_gui_1"}}), \
-                mock.patch.object(desktop_browser_gui, "_wait_session_idle", return_value=(True, "idle")), \
+                mock.patch.object(desktop_browser_gui.profile_observer, "wait_session_idle", return_value=(True, "idle")), \
                 mock.patch.object(desktop_browser_gui, "namespace_observer", return_value=HOST), \
                 mock.patch.object(desktop_browser_gui, "observe", side_effect=fake_observe), \
                 mock.patch.object(desktop_browser_gui, "validate", return_value=[{"pid": 12, "start_ticks": "40"}]), \
@@ -327,7 +327,7 @@ class BrowserGenerationObserverTests(unittest.TestCase):
                 mock.patch.object(desktop_browser_gui, "interactive_window", return_value={"window_id": "0x1"}), \
                 mock.patch.object(desktop_browser_gui, "GuiToolTurn", FakeGuiTurn), \
                 mock.patch.object(desktop_browser_gui, "_parse_gui_page_open", return_value={"page": {"id": "page_gui_1"}}), \
-                mock.patch.object(desktop_browser_gui, "_wait_session_idle", return_value=(True, "idle")), \
+                mock.patch.object(desktop_browser_gui.profile_observer, "wait_session_idle", return_value=(True, "idle")), \
                 mock.patch.object(desktop_browser_gui, "namespace_observer", return_value=HOST), \
                 mock.patch.object(desktop_browser_gui, "observe", return_value={"engine": ENGINE, "browsers": []}), \
                 mock.patch.object(desktop_browser_gui, "cleanup"):
@@ -471,7 +471,7 @@ class BrowserGenerationObserverTests(unittest.TestCase):
                 mock.patch.object(desktop_browser_gui, "interactive_window", return_value={"window_id": "0x1"}), \
                 mock.patch.object(desktop_browser_gui, "GuiToolTurn", FakeGuiTurn), \
                 mock.patch.object(desktop_browser_gui, "_parse_gui_page_open", return_value={"page": {"id": "pg2"}}), \
-                mock.patch.object(desktop_browser_gui, "_wait_session_idle", return_value=(True, "idle")), \
+                mock.patch.object(desktop_browser_gui.profile_observer, "wait_session_idle", return_value=(True, "idle")), \
                 mock.patch.object(desktop_browser_gui, "namespace_observer", return_value=HOST), \
                 mock.patch.object(desktop_browser_gui, "observe", side_effect=fake_observe), \
                 mock.patch.object(desktop_browser_gui, "validate", side_effect=fake_validate), \
