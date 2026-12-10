@@ -116,7 +116,11 @@ export function openFilesBuffer(
   },
 ): FileBufferKey {
   const jobId = args.jobId?.trim() || undefined;
-  const scope: FileBufferSource = args.previewSource ?? (jobId ? { source: "worker_job", jobId } : {});
+  const scope: FileBufferSource = args.previewSource?.source === "trust_change"
+    ? { source: "trust_change", reviewId: args.previewSource.reviewId, changeId: args.previewSource.changeId }
+    : args.previewSource?.source === "git_preview"
+      ? { source: "git_preview", changeId: args.previewSource.changeId, beforeCommit: args.previewSource.beforeCommit, afterCommit: args.previewSource.afterCommit }
+      : jobId ? { source: "worker_job", jobId } : {};
   const origin = args.origin ?? "reader";
   ensureProject(projectId);
   const currentState = projectFilesState(projectId);

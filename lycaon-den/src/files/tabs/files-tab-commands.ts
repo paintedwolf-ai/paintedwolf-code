@@ -72,6 +72,9 @@ export function createFilesTabCommands(options: FilesTabCommandsOptions) {
         rootLabel: existing.rootLabel,
         path: existing.path,
         jobId: existing.jobId,
+        ...(existing.source === "trust_change" || existing.source === "git_preview"
+          ? { previewSource: existing, kind: existing.kind, diffPreview: existing.diffPreview }
+          : {}),
         intent: "transient",
         revealLine: entry.line,
       });
