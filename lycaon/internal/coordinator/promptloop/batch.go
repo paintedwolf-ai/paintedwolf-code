@@ -24,6 +24,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// ContractTurn describes the turn facts applied before batch execution.
+type ContractTurn struct {
+	Plan         toolsurface.Plan
+	OfferedTools []string
+	ProseFinish  bool
+}
+
 // ExecuteBatchForContract executes one tool-call batch through the production
 // tool-batch pipeline for contract tests verifying live refusal emission.
 func (l *PromptLoop) ExecuteBatchForContract(
@@ -32,7 +39,7 @@ func (l *PromptLoop) ExecuteBatchForContract(
 	runCtx api.CoordinatorRunContext,
 	history []api.Message,
 	turnSurfaceID string,
-	plan toolsurface.Plan,
+	turn ContractTurn,
 	calls []api.ToolCall,
 ) ([]api.Message, error) {
 	if l == nil || sess == nil {
@@ -40,7 +47,9 @@ func (l *PromptLoop) ExecuteBatchForContract(
 	}
 	st := &promptLoopTurnState{
 		coordinatorFrame: inject.CoordinatorTurnFrame{RunContext: runCtx},
-		turnToolPlan:     plan,
+		turnToolPlan:     turn.Plan,
+		offeredToolNames: turn.OfferedTools,
+		proseFinish:      turn.ProseFinish,
 	}
 	if l.Context != nil && l.Context.Deps.ImplementSessionState != nil {
 		st.turnImplState = l.Context.Deps.ImplementSessionState(ctx, sess)
@@ -50,7 +59,7 @@ func (l *PromptLoop) ExecuteBatchForContract(
 		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: sess.AgentType},
 		Turn: tools.InvocationTurn{
 			TurnSurfaceID: turnSurfaceID,
-			TurnToolPlan:  plan,
+			TurnToolPlan:  turn.Plan,
 		},
 	}
 	out, err := l.Batch.executeToolCallsInTurn(ctx, sess, sess.ID, calls, baseTC, history, "", "", turnSurfaceID, st)

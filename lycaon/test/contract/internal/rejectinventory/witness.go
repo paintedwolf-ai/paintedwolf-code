@@ -10,6 +10,7 @@ import (
 // Witness records one observed refusal: the typed decision that denied the
 // call, the inputs it was decided on, and the receipt the call settled with.
 type Witness struct {
+	Sources   []Source `json:",omitempty"`
 	Tool      string
 	Recipient string
 	State     string
@@ -47,35 +48,70 @@ type Finding struct {
 }
 
 func (f Finding) String() string {
-	return fmt.Sprintf("%s:%d in %s %v: %s", f.Site.Rel, f.Site.Line, f.Site.Func, f.Site.Codes, f.Detail)
+	if f.Site.Func == "" {
+		return f.Detail
+	}
+	return fmt.Sprintf("%s in %s via %s %v: %s", f.Site.Location(), f.Site.Func, f.Site.Target, f.Site.Codes, f.Detail)
 }
 
-// UnwitnessedDecisions returns the authority sites selected by inScope that no
-// witness reaches. A witness covers a site only when its code is one the site
-// emits and its decision is a producer on one of the site's decision routes,
-// so evidence for another emitter of the same code does not count.
-func UnwitnessedDecisions(inv Inventory, inScope func(Site) bool, witnesses []Witness) []Finding {
+// UnwitnessedDecisions attributes each observed refusal to its typed emission.
+// A code and producer suffice only when exactly one source emits that pair.
+func UnwitnessedDecisions(inv Inventory, witnesses []Witness) []Finding {
 	var out []Finding
-	for _, site := range inv.Sites {
-		if !site.Authority || !inScope(site) {
+	covered := make([]bool, len(inv.Sites))
+	for _, w := range witnesses {
+		var candidates []int
+		knownCode := false
+		for i, site := range inv.Sites {
+			if !site.Authority || !slices.Contains(site.Codes, w.Code) {
+				continue
+			}
+			knownCode = true
+			if site.hasDecision(w.Decision) {
+				candidates = append(candidates, i)
+			}
+		}
+		// A later human decline can appear beside admission observations.
+		// It claims no source and its receipt code is outside this inventory.
+		if !knownCode && w.Decision == "" && len(w.Sources) == 0 {
 			continue
 		}
-		if !witnessed(site, witnesses) {
-			out = append(out, Finding{Site: site, Detail: "no witness records this decision: " + describeRoutes(site)})
+		if len(w.Sources) == 0 {
+			if len(candidates) == 1 {
+				covered[candidates[0]] = true
+			} else {
+				out = append(out, Finding{Detail: fmt.Sprintf("%s: %s from %s resolves to %d emissions; declare the executing source",
+					w.State, w.Code, w.Decision, len(candidates))})
+			}
+			continue
+		}
+		for _, source := range w.Sources {
+			var matched []int
+			for _, i := range candidates {
+				if source.identifies(inv.Sites[i]) {
+					matched = append(matched, i)
+				}
+			}
+			if len(matched) == 1 {
+				covered[matched[0]] = true
+				continue
+			}
+			out = append(out, Finding{Detail: fmt.Sprintf("%s via %s (branch %q): %s from %s resolves to %d sites",
+				source.Function, source.Target, source.Branch, w.Code, w.Decision, len(matched))})
+		}
+	}
+	for i, site := range inv.Sites {
+		if site.Authority && !covered[i] {
+			out = append(out, Finding{Site: site, Detail: "no witness uniquely resolves this emission: " + describeRoutes(site)})
 		}
 	}
 	return out
 }
 
-func witnessed(site Site, witnesses []Witness) bool {
-	for _, w := range witnesses {
-		if !slices.Contains(site.Codes, w.Code) {
-			continue
-		}
-		for _, route := range site.Decisions {
-			if slices.Contains(route.Producers(), w.Decision) {
-				return true
-			}
+func (site Site) hasDecision(decision string) bool {
+	for _, route := range site.Decisions {
+		if slices.Contains(route.Producers(), decision) {
+			return true
 		}
 	}
 	return false
@@ -90,4 +126,17 @@ func describeRoutes(site Site) string {
 		out += fmt.Sprintf("route %s:%d inputs %v", route.Rel, route.Line, route.Producers())
 	}
 	return out
+}
+
+// Source identifies an emission by its typed enclosing function and the
+// function called or carrier constructed there. Branch selects a lexical arm
+// when the same function emits the same code through the same target.
+type Source struct {
+	Function string
+	Target   string
+	Branch   string `json:",omitempty"`
+}
+
+func (src Source) identifies(site Site) bool {
+	return site.Func == src.Function && site.Target == src.Target && (src.Branch == "" || slices.Contains(site.Branches, src.Branch))
 }

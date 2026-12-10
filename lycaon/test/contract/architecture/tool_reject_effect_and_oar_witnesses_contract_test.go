@@ -2,15 +2,12 @@ package contract
 
 import (
 	"context"
-	"errors"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
@@ -47,22 +44,6 @@ func (g batch5StubLocalNetworkGate) AwaitCombined(context.Context, tools.LocalNe
 	return g.result, nil
 }
 
-// batch5AuthorityScope identifies the 2 remaining effect-time package-boundary
-// sites plus the 8 local-listen / loopback-connect / combined local-network
-// approval-broker sites (10 sites, strictly disjoint from PRs #3122, #3129,
-// #3130, and #3134).
-func batch5AuthorityScope(site rejectinventory.Site) bool {
-	switch site.Rel {
-	case "internal/toolexecution/package_execution_boundary.go",
-		"internal/toolexecution/local_listen_capability.go",
-		"internal/toolexecution/loopback_connect_capability.go",
-		"internal/toolexecution/local_network_capability.go":
-		return true
-	default:
-		return false
-	}
-}
-
 func newBatch5Executor(t *testing.T) *toolexecution.Executor {
 	t.Helper()
 	reg := tools.NewDefaultRegistry()
@@ -79,21 +60,7 @@ func newBatch5Executor(t *testing.T) *toolexecution.Executor {
 
 func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
-	var witnesses []rejectinventory.Witness
-	recordReject := func(name string, err error, wantCode, decision string) {
-		t.Helper()
-		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject == nil {
-			t.Fatalf("%s: expected *toolrejection.ToolReject, got %v", name, err)
-		}
-		if reject.Code != wantCode {
-			t.Fatalf("%s: reject code = %q, want %q", name, reject.Code, wantCode)
-		}
-		witnesses = append(witnesses, rejectinventory.Witness{
-			Code:     reject.Code,
-			Decision: decision,
-		})
-	}
+	var witnesses refusalWitnesses
 
 	ctx := t.Context()
 	projectRoot := t.TempDir()
@@ -115,28 +82,26 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		},
 	}
 
-	// 1. internal/toolexecution/package_execution_boundary.go:37 — held terminal package execution.
 	execPkgTerm := newBatch5Executor(t)
 	termTC := baseCmdTC
 	termTC.Invocation.Contract = termSendContract
 	_, err := execPkgTerm.Invoke(ctx, "terminal_send", map[string]any{
 		"input": "npx create-vite app{Enter}",
 	}, termTC)
-	recordReject(
+	witnesses.record(t,
 		"terminal_send package execution requires fresh boundary",
 		err,
 		isolation.CodeRemotePackageRequiresFreshBoundary,
 		"(*github.com/lycaon/lycaon/internal/packageexec.Service).ClassifyTerminalInput",
 	)
 
-	// 2. internal/toolexecution/package_execution_boundary.go:93 — package boundary widening via socks_proxy.
 	execPkgWiden := newBatch5Executor(t)
 	pkgWidenTC := baseCmdTC
 	pkgWidenTC.Local.SocksProxyEnv = true
 	_, err = execPkgWiden.Invoke(ctx, "command", map[string]any{
 		"command": "npx create-vite app",
 	}, pkgWidenTC)
-	recordReject(
+	witnesses.record(t,
 		"package execution refuses widening with socks_proxy",
 		err,
 		isolation.CodeRemotePackageCapabilityDenied,
@@ -150,17 +115,16 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		},
 	}
 
-	// 3. internal/toolexecution/local_listen_capability.go:50 — localListenGate == nil.
 	execNoListenGate := newBatch5Executor(t)
 	_, err = execNoListenGate.Invoke(ctx, "command", listenArgs, baseCmdTC)
-	recordReject(
+	witnesses.record(t,
 		"local_listen without approval gate",
 		err,
 		isolation.CodeApprovalUnavailable,
 		"field github.com/lycaon/lycaon/internal/toolexecution.Capabilities.localListenGate",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightLocalListenCapability"), Target: rejectCarrier, Branch: "if =="},
 	)
 
-	// 4. internal/toolexecution/local_listen_capability.go:75 — localListenGate denied.
 	execListenDenied := newBatch5Executor(t)
 	execListenDenied.Capabilities.SetLocalListenGate(batch5StubLocalListenGate{
 		result: tools.LocalListenResult{
@@ -169,20 +133,19 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		},
 	})
 	_, err = execListenDenied.Invoke(ctx, "command", listenArgs, baseCmdTC)
-	recordReject(
+	witnesses.record(t,
 		"local_listen denied by user",
 		err,
 		isolation.CodeLocalListenDenied,
 		"field github.com/lycaon/lycaon/internal/tools.LocalListenResult.Denied",
 	)
 
-	// 5. internal/toolexecution/local_listen_capability.go:78 — localListenGate expired/unauthorized.
 	execListenExpired := newBatch5Executor(t)
 	execListenExpired.Capabilities.SetLocalListenGate(batch5StubLocalListenGate{
 		result: tools.LocalListenResult{Authorized: false},
 	})
 	_, err = execListenExpired.Invoke(ctx, "command", listenArgs, baseCmdTC)
-	recordReject(
+	witnesses.record(t,
 		"local_listen unauthorized/expired",
 		err,
 		isolation.CodeApprovalUnavailable,
@@ -196,17 +159,16 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		},
 	}
 
-	// 6. internal/toolexecution/loopback_connect_capability.go:81 — loopbackConnectGate == nil.
 	execNoConnectGate := newBatch5Executor(t)
 	_, err = execNoConnectGate.Invoke(ctx, "command", connectArgs, baseCmdTC)
-	recordReject(
+	witnesses.record(t,
 		"loopback_connect without approval gate",
 		err,
 		isolation.CodeApprovalUnavailable,
 		"field github.com/lycaon/lycaon/internal/toolexecution.Capabilities.loopbackConnectGate",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "reviewLoopbackPorts"), Target: rejectCarrier, Branch: "if =="},
 	)
 
-	// 7. internal/toolexecution/loopback_connect_capability.go:102 — loopbackConnectGate denied.
 	execConnectDenied := newBatch5Executor(t)
 	execConnectDenied.Capabilities.SetLoopbackConnectGate(batch5StubLoopbackConnectGate{
 		result: tools.LoopbackConnectResult{
@@ -215,20 +177,19 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		},
 	})
 	_, err = execConnectDenied.Invoke(ctx, "command", connectArgs, baseCmdTC)
-	recordReject(
+	witnesses.record(t,
 		"loopback_connect denied by user",
 		err,
 		isolation.CodeLoopbackConnectDenied,
 		"field github.com/lycaon/lycaon/internal/tools.LoopbackConnectResult.Denied",
 	)
 
-	// 8. internal/toolexecution/loopback_connect_capability.go:105 — loopbackConnectGate expired/unauthorized.
 	execConnectExpired := newBatch5Executor(t)
 	execConnectExpired.Capabilities.SetLoopbackConnectGate(batch5StubLoopbackConnectGate{
 		result: tools.LoopbackConnectResult{Authorized: false},
 	})
 	_, err = execConnectExpired.Invoke(ctx, "command", connectArgs, baseCmdTC)
-	recordReject(
+	witnesses.record(t,
 		"loopback_connect unauthorized/expired",
 		err,
 		isolation.CodeApprovalUnavailable,
@@ -243,7 +204,6 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		},
 	}
 
-	// 9. internal/toolexecution/local_network_capability.go:65 — combined localNetworkGate denied.
 	execNetDenied := newBatch5Executor(t)
 	execNetDenied.Capabilities.SetLocalNetworkGate(batch5StubLocalNetworkGate{
 		result: tools.LocalNetworkResult{
@@ -252,20 +212,19 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		},
 	})
 	_, err = execNetDenied.Invoke(ctx, "command", combinedArgs, baseCmdTC)
-	recordReject(
+	witnesses.record(t,
 		"combined local_network denied by user",
 		err,
 		isolation.CodeLocalNetworkDenied,
 		"field github.com/lycaon/lycaon/internal/tools.LocalNetworkResult.Denied",
 	)
 
-	// 10. internal/toolexecution/local_network_capability.go:68 — combined localNetworkGate expired/unauthorized.
 	execNetExpired := newBatch5Executor(t)
 	execNetExpired.Capabilities.SetLocalNetworkGate(batch5StubLocalNetworkGate{
 		result: tools.LocalNetworkResult{Authorized: false},
 	})
 	_, err = execNetExpired.Invoke(ctx, "command", combinedArgs, baseCmdTC)
-	recordReject(
+	witnesses.record(t,
 		"combined local_network unauthorized/expired",
 		err,
 		isolation.CodeApprovalUnavailable,
@@ -273,72 +232,4 @@ func collectBatch5AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 
 	return witnesses
-}
-
-// TestBatch5EffectAndLocalNetworkRefusalSitesHaveExecutableWitnesses enforces
-// real production occurrence witnesses for the 2 effect-time package-boundary
-// sites and 8 local-network approval-broker sites.
-func TestBatch5EffectAndLocalNetworkRefusalSitesHaveExecutableWitnesses(t *testing.T) {
-	t.Parallel()
-	inv := scanToolRejectEmission(t)
-	scoped := 0
-	for _, site := range inv.Sites {
-		if site.Authority && batch5AuthorityScope(site) {
-			scoped++
-		}
-	}
-	if scoped != 10 {
-		t.Fatalf("expected 10 batch-5 authority refusal sites, found %d", scoped)
-	}
-
-	witnesses := collectBatch5AuthorityWitnesses(t)
-	unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch5AuthorityScope, witnesses)
-	if len(unwitnessed) > 0 {
-		for _, finding := range unwitnessed {
-			t.Errorf("unwitnessed batch-5 authority refusal site: %s", finding)
-		}
-	}
-}
-
-// TestBatch5EffectAndLocalNetworkRefusalWitnessGateDetectsUnwitnessedSite is
-// the negative control proving that dropping any required witness fails the
-// gate and names the exact unwitnessed file and refusal code.
-func TestBatch5EffectAndLocalNetworkRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
-	t.Parallel()
-	inv := scanToolRejectEmission(t)
-	witnesses := collectBatch5AuthorityWitnesses(t)
-
-	for _, drop := range []struct {
-		name     string
-		code     string
-		decision string
-		wantFile string
-	}{
-		{
-			name:     "drop package_execution_boundary ClassifyTerminalInput witness",
-			code:     isolation.CodeRemotePackageRequiresFreshBoundary,
-			decision: "(*github.com/lycaon/lycaon/internal/packageexec.Service).ClassifyTerminalInput",
-			wantFile: "internal/toolexecution/package_execution_boundary.go",
-		},
-		{
-			name:     "drop local_network_capability Denied witness",
-			code:     isolation.CodeLocalNetworkDenied,
-			decision: "field github.com/lycaon/lycaon/internal/tools.LocalNetworkResult.Denied",
-			wantFile: "internal/toolexecution/local_network_capability.go",
-		},
-	} {
-		t.Run(drop.name, func(t *testing.T) {
-			t.Parallel()
-			reduced := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-				return w.Code == drop.code && w.Decision == drop.decision
-			})
-			unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch5AuthorityScope, reduced)
-			if len(unwitnessed) != 1 {
-				t.Fatalf("dropping (%s, %s) produced %d findings, want 1: %v", drop.code, drop.decision, len(unwitnessed), unwitnessed)
-			}
-			if unwitnessed[0].Site.Rel != drop.wantFile {
-				t.Fatalf("expected finding for %s, got %s", drop.wantFile, unwitnessed[0])
-			}
-		})
-	}
 }

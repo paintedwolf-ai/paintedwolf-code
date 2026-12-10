@@ -76,7 +76,7 @@ func TestBR09ProductionRefusalProducerMatchesHostStateDirectWorkReturns(t *testi
 			st.RunContext,
 			st.History,
 			st.TurnProfile.SurfaceID,
-			st.Plan,
+			promptloop.ContractTurn{Plan: st.Plan},
 			[]api.ToolCall{{ID: "c-write", Name: "write", Args: map[string]any{"path": "src/main.go", "content": "x"}}},
 		)
 		contractcheck.FailErr(t, "ExecuteBatchForContract "+st.ID, runErr)

@@ -6,8 +6,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -19,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -93,38 +90,9 @@ func (m batch9StubCheckpointManager) SessionApprovalDenied(
 	return false, nil
 }
 
-// batch9AuthorityScope selects the 4 remaining socket-runtime and session
-// sandbox-ask / control-plane refusal sites (strictly disjoint from PRs
-// #3122, #3129, #3130, #3134, #3137, #3138, #3149, and #3157).
-func batch9AuthorityScope(site rejectinventory.Site) bool {
-	switch site.Rel {
-	case "internal/session/sandbox_ask_broker.go",
-		"internal/session/control_plane_review.go":
-		return true
-	case "internal/toolexecution/socket_capability.go":
-		return site.Line == 206
-	default:
-		return false
-	}
-}
-
 func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
-	var witnesses []rejectinventory.Witness
-	recordReject := func(name string, err error, wantCode, decision string) {
-		t.Helper()
-		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject == nil {
-			t.Fatalf("%s: expected *toolrejection.ToolReject, got %v", name, err)
-		}
-		if reject.Code != wantCode {
-			t.Fatalf("%s: reject code = %q, want %q", name, reject.Code, wantCode)
-		}
-		witnesses = append(witnesses, rejectinventory.Witness{
-			Code:     reject.Code,
-			Decision: decision,
-		})
-	}
+	var witnesses refusalWitnesses
 
 	ctx := t.Context()
 	projectRoot := t.TempDir()
@@ -133,7 +101,6 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		t.Fatal("command tool contract missing")
 	}
 
-	// 1. socket_capability.go:206 — socket approved without runtime permit.
 	sockDir, mkErr := os.MkdirTemp("/tmp", "b9-") //nolint:usetesting // Short socket path.
 	if mkErr != nil {
 		t.Fatalf("mktemp socket dir: %v", mkErr)
@@ -190,14 +157,14 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			ActiveRootID: "root",
 		},
 	})
-	recordReject(
+	witnesses.record(t,
 		"socket_capability missing runtime authorization",
 		err,
 		isolation.CodeSocketPathChanged,
 		"github.com/lycaon/lycaon/internal/capabilitygrants.GrantAuthorized",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightSocketCapability"), Target: rejectCarrier},
 	)
 
-	// 2 & 3. session/sandbox_ask_broker.go:88,92 — prepared approval paths.
 	protectedDir := t.TempDir()
 	protectedFile := filepath.Join(protectedDir, "secret.txt")
 	if err := os.WriteFile(protectedFile, []byte("ok"), 0o600); err != nil {
@@ -227,7 +194,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		approvedResp,
 	)
 	_, err = broker.AuthorizeRead(matchedCtx, readAsk)
-	recordReject(
+	witnesses.record(t,
 		"sandbox_ask_broker prepared read_path did not install authority",
 		err,
 		isolation.CodeApprovalUnavailable,
@@ -236,14 +203,14 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 
 	unmatchedCtx := hitl.WithPreparedApprovalAnswer(ctx, nil, nil)
 	_, err = broker.AuthorizeRead(unmatchedCtx, readAsk)
-	recordReject(
+	witnesses.record(t,
 		"sandbox_ask_broker reviewed capabilities changed before execution",
 		err,
 		isolation.CodeApprovalUnavailable,
 		"field github.com/lycaon/lycaon/internal/session.sandboxAskRequest.BuildCard",
+		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/session.awaitSandboxAsk", Target: rejectCarrier, Branch: "if HasPreparedApprovalAnswers"},
 	)
 
-	// 4. session/control_plane_review.go:122 — approved without permit.
 	tempCfg := t.TempDir()
 	t.Setenv(configdir.EnvConfigDir, tempCfg)
 	cpFile := filepath.Join(tempCfg, "vault.db")
@@ -258,7 +225,7 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		ProposedReadPath: cpFile,
 	}
 	_, err = broker.AuthorizeRead(ctx, cpAsk)
-	recordReject(
+	witnesses.record(t,
 		"control_plane_review approved without installed permit",
 		err,
 		isolation.CodeApprovalUnavailable,
@@ -266,72 +233,4 @@ func collectBatch9AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 
 	return witnesses
-}
-
-// TestBatch9SessionAndSocketRefusalSitesHaveExecutableWitnesses enforces real
-// production occurrence witnesses across socket-runtime, sandbox-ask-broker,
-// and control-plane-review refusal sites.
-func TestBatch9SessionAndSocketRefusalSitesHaveExecutableWitnesses(t *testing.T) {
-	inv := scanToolRejectEmission(t)
-	scoped := 0
-	for _, site := range inv.Sites {
-		if site.Authority && batch9AuthorityScope(site) {
-			scoped++
-		}
-	}
-	if scoped != 4 {
-		t.Fatalf("expected 4 batch-9 authority refusal sites, found %d", scoped)
-	}
-
-	witnesses := collectBatch9AuthorityWitnesses(t)
-	unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch9AuthorityScope, witnesses)
-	if len(unwitnessed) > 0 {
-		for _, finding := range unwitnessed {
-			t.Errorf("unwitnessed batch-9 authority refusal site: %s", finding)
-		}
-	}
-}
-
-// TestBatch9SessionAndSocketRefusalWitnessGateDetectsUnwitnessedSite is the
-// negative control proving that dropping a required witness fails the gate
-// and names the exact unwitnessed file and refusal code.
-func TestBatch9SessionAndSocketRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
-	inv := scanToolRejectEmission(t)
-	witnesses := collectBatch9AuthorityWitnesses(t)
-
-	for _, drop := range []struct {
-		name     string
-		code     string
-		decision string
-		wantFile string
-	}{
-		{
-			name:     "drop socket_capability GrantAuthorized witness",
-			code:     isolation.CodeSocketPathChanged,
-			decision: "github.com/lycaon/lycaon/internal/capabilitygrants.GrantAuthorized",
-			wantFile: "internal/toolexecution/socket_capability.go",
-		},
-		{
-			name:     "drop control_plane_review ControlPlaneAccess witness",
-			code:     isolation.CodeApprovalUnavailable,
-			decision: "(*github.com/lycaon/lycaon/internal/session/approvalstate.SandboxPathGrantRuntime).ControlPlaneAccess",
-			wantFile: "internal/session/control_plane_review.go",
-		},
-	} {
-		t.Run(drop.name, func(t *testing.T) {
-			reduced := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-				return w.Code == drop.code && w.Decision == drop.decision
-			})
-			unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch9AuthorityScope, reduced)
-			if len(unwitnessed) != 1 {
-				t.Fatalf(
-					"dropping (%s, %s) produced %d findings, want 1: %v",
-					drop.code, drop.decision, len(unwitnessed), unwitnessed,
-				)
-			}
-			if !strings.Contains(unwitnessed[0].String(), drop.wantFile) {
-				t.Fatalf("expected finding for %s, got %s", drop.wantFile, unwitnessed[0])
-			}
-		})
-	}
 }

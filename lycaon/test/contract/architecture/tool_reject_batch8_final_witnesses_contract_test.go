@@ -3,8 +3,6 @@ package contract
 import (
 	"context"
 	"errors"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -21,26 +19,10 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
 )
 
-// batch8AuthorityScope selects the 5 OAR block-plane, program-policy-block,
-// worker-report-acceptance, and execution-boundary refusal sites (strictly
-// disjoint from PRs #3122, #3129, #3130, #3134, #3137, #3138, and #3149).
-func batch8AuthorityScope(site rejectinventory.Site) bool {
-	switch site.Rel {
-	case "internal/toolfeedback/block_plane.go",
-		"internal/toolfeedback/program_policy_block.go",
-		"internal/session/workercompletion/report_acceptance.go":
-		return true
-	case "internal/toolexecution/execution_capability_review.go":
-		return site.Line == 36
-	default:
-		return false
-	}
-}
-
 func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
 	var witnesses []rejectinventory.Witness
-	recordReject := func(name string, err error, wantCode, decision string) {
+	recordReject := func(name string, err error, wantCode, decision string, sources ...rejectinventory.Source) {
 		t.Helper()
 		var gotCode string
 		if reject := toolrejection.AsToolReject(err); reject != nil {
@@ -61,12 +43,12 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		witnesses = append(witnesses, rejectinventory.Witness{
 			Code:     gotCode,
 			Decision: decision,
+			Sources:  sources,
 		})
 	}
 
 	ctx := t.Context()
 
-	// 1 & 2. toolfeedback/block_plane.go:61,73 — nil and empty renderer paths.
 	preInvokeRule := &oar.Rule{
 		ID:          hitl.CodeApprovalRuleDenied,
 		Kind:        oar.KindPolicy,
@@ -84,6 +66,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		hitl.CodeApprovalRuleDenied,
 		"field github.com/lycaon/lycaon/internal/toolfeedback.BlockPlane.Renderer",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolfeedback.BlockPlane)(nil), "Evaluate"), Target: rejectinventory.DecisionIdentity(toolrejection.FormatDecisionReject), Branch: "outer if Renderer"},
 	)
 
 	postTurnRule := &oar.Rule{
@@ -118,7 +101,6 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"github.com/lycaon/lycaon/internal/oar.FirstBlock",
 	)
 
-	// 3. toolfeedback/program_policy_block.go:74 — EvaluateProgram retains block.
 	err = bpNilRenderer.EvaluateProgram(
 		ctx,
 		oar.AnchorToolPreInvoke,
@@ -135,7 +117,6 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/oar.Decision.Effect",
 	)
 
-	// 4. session/workercompletion/report_acceptance.go:26 — worker report rejected.
 	workerRule := &oar.Rule{
 		ID:          "WORKER_TURN_NO_PROSE",
 		Kind:        oar.KindPolicy,
@@ -161,7 +142,6 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/session/workercompletion.WorkerSummaryEvalResult.HintCode",
 	)
 
-	// 5. execution_capability_review.go:36 — process_control without FS jail.
 	reg := tools.NewDefaultRegistry()
 	if err := reg.Register("command", func(
 		context.Context,
@@ -190,75 +170,8 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		isolation.CodeExecutionBoundaryUnavailable,
 		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.ProcessControl",
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "reviewExecutionCapabilities"), Target: rejectCarrier},
 	)
 
 	return witnesses
-}
-
-// TestBatch8OARAndBoundaryRefusalSitesHaveExecutableWitnesses enforces real
-// production occurrence witnesses across block_plane, program_policy_block,
-// worker report acceptance, and execution boundary availability.
-func TestBatch8OARAndBoundaryRefusalSitesHaveExecutableWitnesses(t *testing.T) {
-	inv := scanToolRejectEmission(t)
-	scoped := 0
-	for _, site := range inv.Sites {
-		if site.Authority && batch8AuthorityScope(site) {
-			scoped++
-		}
-	}
-	if scoped != 5 {
-		t.Fatalf("expected 5 batch-8 authority refusal sites, found %d", scoped)
-	}
-
-	witnesses := collectBatch8AuthorityWitnesses(t)
-	unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch8AuthorityScope, witnesses)
-	if len(unwitnessed) > 0 {
-		for _, finding := range unwitnessed {
-			t.Errorf("unwitnessed batch-8 authority refusal site: %s", finding)
-		}
-	}
-}
-
-// TestBatch8OARAndBoundaryRefusalWitnessGateDetectsUnwitnessedSite is the
-// negative control proving that dropping a required witness fails the gate
-// and names the exact unwitnessed file and refusal code.
-func TestBatch8OARAndBoundaryRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
-	inv := scanToolRejectEmission(t)
-	witnesses := collectBatch8AuthorityWitnesses(t)
-
-	for _, drop := range []struct {
-		name     string
-		code     string
-		decision string
-		wantFile string
-	}{
-		{
-			name:     "drop worker report acceptance witness",
-			code:     "WORKER_TURN_NO_PROSE",
-			decision: "field github.com/lycaon/lycaon/internal/session/workercompletion.WorkerSummaryEvalResult.HintCode",
-			wantFile: "internal/session/workercompletion/report_acceptance.go",
-		},
-		{
-			name:     "drop execution_capability_review process_control witness",
-			code:     isolation.CodeExecutionBoundaryUnavailable,
-			decision: "field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.ProcessControl",
-			wantFile: "internal/toolexecution/execution_capability_review.go",
-		},
-	} {
-		t.Run(drop.name, func(t *testing.T) {
-			reduced := slices.DeleteFunc(slices.Clone(witnesses), func(w rejectinventory.Witness) bool {
-				return w.Code == drop.code && w.Decision == drop.decision
-			})
-			unwitnessed := rejectinventory.UnwitnessedDecisions(inv, batch8AuthorityScope, reduced)
-			if len(unwitnessed) != 1 {
-				t.Fatalf(
-					"dropping (%s, %s) produced %d findings, want 1: %v",
-					drop.code, drop.decision, len(unwitnessed), unwitnessed,
-				)
-			}
-			if !strings.Contains(unwitnessed[0].String(), drop.wantFile) {
-				t.Fatalf("expected finding for %s, got %s", drop.wantFile, unwitnessed[0])
-			}
-		})
-	}
 }

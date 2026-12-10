@@ -14,6 +14,7 @@ import (
 // emission is one recognized code-carrying node.
 type emission struct {
 	kind      Kind
+	target    string
 	code      ast.Expr
 	authority bool
 	forwarder *forwarder
@@ -45,7 +46,7 @@ func (s *scan) emissionOf(p *packages.Package, n ast.Node) (emission, bool) {
 				authority = authorityClass(p, kv.Value)
 			}
 		}
-		return emission{kind: KindCarrierLiteral, code: code, authority: authority}, code != nil
+		return emission{kind: KindCarrierLiteral, target: typeKey(namedOf(tv.Type)), code: code, authority: authority}, code != nil
 	case *ast.AssignStmt:
 		if len(node.Lhs) != 1 || len(node.Rhs) != 1 {
 			return emission{}, false
@@ -55,7 +56,7 @@ func (s *scan) emissionOf(p *packages.Package, n ast.Node) (emission, bool) {
 			return emission{}, false
 		}
 		if tv, ok := p.TypesInfo.Types[sel.X]; ok && s.isCarrier(tv.Type) {
-			return emission{kind: KindCarrierAssign, code: node.Rhs[0]}, true
+			return emission{kind: KindCarrierAssign, target: typeKey(namedOf(tv.Type)) + ".Code", code: node.Rhs[0]}, true
 		}
 	case *ast.CallExpr:
 		fn := calledFunc(p, node)
@@ -63,10 +64,10 @@ func (s *scan) emissionOf(p *packages.Package, n ast.Node) (emission, bool) {
 			return emission{}, false
 		}
 		if fn.Pkg() != nil && fn.Pkg().Path() == safecmdPath && fn.Name() == "Reject" && len(node.Args) > 0 {
-			return emission{kind: KindSafecmdReject, code: node.Args[0]}, true
+			return emission{kind: KindSafecmdReject, target: fn.FullName(), code: node.Args[0]}, true
 		}
 		if fw, ok := s.forwarders[fn.FullName()]; ok && fw.index < len(node.Args) {
-			return emission{kind: KindForwarderCall, code: node.Args[fw.index], authority: fw.authority, forwarder: &fw}, true
+			return emission{kind: KindForwarderCall, target: fn.FullName(), code: node.Args[fw.index], authority: fw.authority, forwarder: &fw}, true
 		}
 	}
 	return emission{}, false
