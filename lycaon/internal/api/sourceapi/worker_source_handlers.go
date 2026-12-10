@@ -24,7 +24,7 @@ func sourceReadSelector(r *http.Request, includeDeleted bool) (workersource.Sele
 	if invalid != nil || !sel.Selected() {
 		return sel, invalid
 	}
-	conflict := ""
+	var conflict string
 	switch {
 	case strings.TrimSpace(q.Get("file_id")) != "":
 		conflict = "file_id"
