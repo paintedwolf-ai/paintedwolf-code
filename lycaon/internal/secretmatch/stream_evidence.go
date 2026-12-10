@@ -2,7 +2,6 @@ package secretmatch
 
 import (
 	"context"
-	"strings"
 )
 
 // streamEvidence snapshots source-owned immutable values and charges only the
@@ -130,13 +129,6 @@ func (m *Matcher) streamCatalog(ctx context.Context, text string, base int64, me
 	if err != nil {
 		return err
 	}
-	// This index is independent of the finding arrays, so admit it before growth.
-	indexBytes := int64(strings.Count(text, "\n")+1)*32 + 128
-	if err := memory.take(indexBytes); err != nil {
-		return err
-	}
-	defer memory.release(indexBytes)
-	lineIdx := buildLineIndex(text)
 	for i := range findings {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -146,14 +138,12 @@ func (m *Matcher) streamCatalog(ctx context.Context, text string, base int64, me
 		if err := memory.take(transient); err != nil {
 			return err
 		}
-		hit, ok := findingToMatch(text, &findings[i], lineIdx, m)
+		hit, ok := findingToMatch(text, &findings[i], m)
 		memory.release(transient)
 		if ok {
-			offsets := MatchByteSpans(text, []Match{hit})
-			if len(offsets) == 1 {
-				if err := hits.add(streamMatch{hit, base + int64(offsets[0].Start), base + int64(offsets[0].End)}); err != nil {
-					return err
-				}
+			f := &findings[i]
+			if err := hits.add(streamMatch{hit, base + int64(f.SecretStart), base + int64(f.SecretEnd)}); err != nil {
+				return err
 			}
 		}
 		findings[i].Secret = ""

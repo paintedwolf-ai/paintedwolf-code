@@ -148,7 +148,8 @@ func filterBudget(findings []report.Finding, redact uint, meter *budget.Meter) [
 			for _, fPrime := range findings {
 				meter.Work(int64(len(fPrime.Secret)+len(f.Secret)) + 1)
 				meter.Allocate(int64(len(fPrime.RuleID)) * 4)
-				if f.StartLine == fPrime.StartLine &&
+				if f.SecretStart < f.SecretEnd &&
+					fPrime.SecretStart <= f.SecretStart && f.SecretEnd <= fPrime.SecretEnd &&
 					f.Commit == fPrime.Commit &&
 					f.RuleID != fPrime.RuleID &&
 					strings.Contains(fPrime.Secret, f.Secret) &&
