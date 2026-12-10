@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"gopkg.in/yaml.v3"
 )
@@ -30,7 +31,7 @@ func mutateDeclaration(t *testing.T, data []byte, kind string, edit func(map[str
 	t.Helper()
 	var doc map[string]any
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		t.Fatal(err)
+		testutil.FailErr(t, "unmarshal YAML document", err)
 	}
 	decls := doc["x-paintedwolf-condition-kinds"].(map[string]any)
 	decl, _ := decls[kind].(map[string]any)
@@ -40,9 +41,7 @@ func mutateDeclaration(t *testing.T, data []byte, kind string, edit func(map[str
 	edit(decl)
 	decls[kind] = decl
 	out, err := yaml.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "yaml.Marshal failed", err)
 	return out
 }
 
@@ -96,9 +95,7 @@ func contains(values []string, want string) bool {
 // added.
 func TestConditionKindDeclarationsLeaveTheProjectedSchemasUnchanged(t *testing.T) {
 	golden, err := os.ReadFile("testdata/wait_watch_projection.golden.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "read file", err)
 	out := map[string]any{}
 	for name, data := range conditionKindUnits(t) {
 		entry, err := toolschema.ParseEntry(name, data)
@@ -108,9 +105,7 @@ func TestConditionKindDeclarationsLeaveTheProjectedSchemasUnchanged(t *testing.T
 		out[name] = toolschema.ProjectArgsSchema(entry.Schema)
 	}
 	got, err := json.MarshalIndent(out, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "json.MarshalIndent failed", err)
 	if string(got)+"\n" != string(golden) {
 		t.Fatalf("projected wait/watch schemas changed:\n%s", got)
 	}

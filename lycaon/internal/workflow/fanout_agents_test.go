@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentdef"
+	"github.com/lycaon/lycaon/internal/testutil"
 	runstate "github.com/lycaon/lycaon/internal/workflow/runstate"
 )
 
@@ -13,9 +14,7 @@ import (
 // shown on refusal leaves coordinator-role agents out.
 func TestFanoutLegsFollowDeclaredCoordinatorRole(t *testing.T) {
 	agents, err := agentdef.LoadEffective()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "agentdef.LoadEffective failed", err)
 	var all, workers []string
 	for _, agent := range agents {
 		coordinator := slices.Contains(agent.TopologyRoles, agentdef.TopologyRoleCoordinator)

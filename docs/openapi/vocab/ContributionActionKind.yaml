@@ -1,4 +1,5 @@
-# ContributionActionKind — the closed command action union. contribution.actionKindSpecs declares each kind's policy, executor, invocation and results.
+# ContributionActionKind — the closed command action union.
+# contribution.actionKindSpecs declares each kind's policy, executor, invocation and results.
 name: ContributionActionKind
 description: What a contributed command does when invoked.
 go_const_prefix: ContributionAction

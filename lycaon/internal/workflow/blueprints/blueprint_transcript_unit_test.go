@@ -1,6 +1,7 @@
 package blueprints
 
 import (
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"testing"
 
@@ -89,9 +90,7 @@ func TestBuildBlueprintTranscriptMetaEndedRunRecordsTheDecision(t *testing.T) {
 // a terminal phase is done, and a phase with no role is unknown.
 func TestBlueprintCardFollowsDeclaredPhase(t *testing.T) {
 	reg, err := workflowdef.RegistryFromDirs("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "workflowdef.RegistryFromDirs failed", err)
 	proposal := &api.Blueprint{Path: settingsoverlay.Rel("blueprints/p1.md"), Status: api.BlueprintStatusDraft}
 	for key, m := range reg.All() {
 		for _, def := range m.PhaseDefs {

@@ -3,6 +3,8 @@ package main
 import (
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 const validDenials = `default_hint: see docs
@@ -48,13 +50,9 @@ func TestParseDenialsRefusesEveryBrokenRule(t *testing.T) {
 
 func TestRenderDenialsJoinsRetiredSuccessorsAndRefusesOverlap(t *testing.T) {
 	catalog, err := parseDenials([]byte(validDenials))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "parseDenials failed", err)
 	body, err := renderDenials(catalog, map[string][]string{"retired_term": {"a", "b"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "renderDenials failed", err)
 	if !strings.Contains(body, `"retired_term": {Hint: "a or b"}`) || !strings.Contains(body, `ArgumentHint: "new_term:{argument}"`) {
 		t.Fatalf("rendered table lacks declared entries:\n%s", body)
 	}

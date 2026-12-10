@@ -3,6 +3,8 @@ package inference
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // For every declared backend × every declared device kind × each memory
@@ -19,9 +21,7 @@ func TestInventoryAdmitsDeclaredBackendDevicePairs(t *testing.T) {
 				raw, err := json.Marshal(Inventory{Protocol: 1, Backend: backend, Devices: []DeviceFacts{{
 					PhysicalDevice: device, Name: "device", UnifiedMemory: unified, TotalBytes: 8 << 30, RecommendedBytes: 6 << 30,
 				}}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				testutil.FailErr(t, "json.Marshal failed", err)
 				_, err = DecodeInventory(raw)
 				want := kind == driven && (!traits.hostMemory || unified)
 				if (err == nil) != want {

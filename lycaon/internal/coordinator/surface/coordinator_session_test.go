@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -15,9 +16,7 @@ import (
 // no agent.
 func TestCoordinatorSessionFollowsDeclaredRole(t *testing.T) {
 	agents, err := agentdef.LoadEffective()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "agentdef.LoadEffective failed", err)
 	declares := map[string]bool{"": false, "agent-the-catalog-does-not-know": false}
 	for _, agent := range agents {
 		declares[agent.ID] = slices.Contains(agent.TopologyRoles, agentdef.TopologyRoleCoordinator)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/credentialname"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -44,9 +45,7 @@ func catalogURLSchemes(t *testing.T) []string {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "walk the secret-pattern catalog", err)
 	if len(seen) < 2 {
 		t.Fatalf("secret-pattern catalog examples write %d URL schemes", len(seen))
 	}

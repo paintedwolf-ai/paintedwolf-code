@@ -3,6 +3,8 @@ package sandbox
 import (
 	"context"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type reconcilePaths map[string]map[string]bool
@@ -15,9 +17,7 @@ func (r reconcilePaths) Allowed(sessionID, relPath string) bool {
 // the profile declares merge_reconcile_writes, whatever the profile's id.
 func TestMergeReconcileWritesFollowProfileDeclaration(t *testing.T) {
 	profiles, err := LoadToolProfiles()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "LoadToolProfiles failed", err)
 	const conflict = "outside/conflict.txt"
 	for _, bundled := range profiles {
 		for _, declared := range []bool{false, true} {

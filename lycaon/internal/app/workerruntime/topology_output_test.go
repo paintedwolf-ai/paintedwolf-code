@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
@@ -13,9 +14,7 @@ import (
 // leads into it, for every shipped manifest phase, and nothing else.
 func TestEnteredTopologyOutputFollowsDeclaredBinding(t *testing.T) {
 	reg, err := workflowdef.RegistryFromDirs("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "workflowdef.RegistryFromDirs failed", err)
 	for key, m := range reg.All() {
 		outputs := map[string]any{}
 		for _, def := range m.PhaseDefs {
@@ -41,9 +40,7 @@ func TestEnteredTopologyOutputFollowsDeclaredBinding(t *testing.T) {
 // Every shipped topology maps to its declared pattern; other ids pass through.
 func TestTopologyPatternFollowsDeclaredPattern(t *testing.T) {
 	catalog, err := extpacks.CatalogForConsumers()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "extpacks.CatalogForConsumers failed", err)
 	seen := 0
 	for _, unit := range catalog.LoadedUnitIDs() {
 		id, ok := strings.CutPrefix(unit, "workflows/_topologies/")
@@ -52,9 +49,7 @@ func TestTopologyPatternFollowsDeclaredPattern(t *testing.T) {
 		}
 		seen++
 		spec, err := orchestration.TopologySpecForID(catalog, id)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "orchestration.TopologySpecForID failed", err)
 		if got := topologyPattern(catalog, id); got != string(spec.Pattern) {
 			t.Fatalf("%s: pattern %q want %q", id, got, spec.Pattern)
 		}
