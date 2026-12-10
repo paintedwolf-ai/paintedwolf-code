@@ -510,11 +510,11 @@ func TestSubstituteWorktreeRoots_hasDeclaredBoundaries(t *testing.T) {
 		return nil
 	})
 	testutil.FailErr(t, "walk", err)
-	if len(callers) != 4 {
-		t.Fatalf("SubstituteWorktreeRoots callers = %v want exactly 4", callers)
+	if len(callers) != 3 {
+		t.Fatalf("SubstituteWorktreeRoots callers = %v want exactly 3", callers)
 	}
 	joined := strings.Join(callers, "\n")
-	if !strings.Contains(joined, filepath.Join("scope", "service.go")) || !strings.Contains(joined, filepath.Join("requestscope", "session.go")) || !strings.Contains(joined, "navigation_refs.go") || !strings.Contains(joined, "workspace.go") {
+	if !strings.Contains(joined, filepath.Join("scope", "service.go")) || !strings.Contains(joined, filepath.Join("requestscope", "session.go")) || !strings.Contains(joined, "navigation_refs.go") {
 		t.Fatalf("unexpected callers: %v", callers)
 	}
 }
