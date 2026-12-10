@@ -44,6 +44,9 @@ paths:
           content:
             application/json:
               schema: {$ref: ../../components/schemas/project/file-briefings.yaml#/components/schemas/FileBriefingResponse}
+        '410':
+          description: The worker workspace was cleared or is no longer available.
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '503':
           description: File briefings are stopping with the engine (file_briefing_unavailable)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
@@ -86,6 +89,9 @@ paths:
           content:
             application/json:
               schema: {$ref: ../../components/schemas/project/file-briefings.yaml#/components/schemas/FileBriefingResponse}
+        '410':
+          description: The worker workspace was cleared or is no longer available.
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '503':
           description: File briefings are stopping with the engine (file_briefing_unavailable)
           content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
