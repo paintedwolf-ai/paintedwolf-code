@@ -2,10 +2,24 @@ package db
 
 import (
 	"errors"
+	"fmt"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
+
+// ErrUniqueConflict reports a unique-index refusal that the typed reads before
+// a write did not anticipate.
+var ErrUniqueConflict = errors.New("write conflicts with a stored record")
+
+// UniqueConflict wraps a unique-index refusal in ErrUniqueConflict and returns
+// any other error unchanged.
+func UniqueConflict(err error) error {
+	if IsUniqueConstraint(err) {
+		return fmt.Errorf("%w: %w", ErrUniqueConflict, err)
+	}
+	return err
+}
 
 // IsUniqueConstraint reports a primary-key or unique-index conflict.
 func IsUniqueConstraint(err error) bool {

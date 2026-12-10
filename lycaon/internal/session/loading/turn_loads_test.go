@@ -23,7 +23,7 @@ func TestTurnReceiptRecordsTheOfferedCandidates(t *testing.T) {
 		state:    turnload.State{Host: "worker", Surface: "implement", User: "fix it"},
 		floor:    []string{"read"},
 		loadable: []string{"jq_edit", "web_search"},
-		decision: turnload.Decision{Abstained: true, Reason: "engine disabled"},
+		decision: turnload.Decision{Abstained: true, Reason: string(decide.AbstainEngineDisabled)},
 	}
 	receipt := d.receipt()
 	var decisions struct {
