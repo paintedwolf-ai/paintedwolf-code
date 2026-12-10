@@ -29,19 +29,6 @@ const (
 	warmMaxPageURLs = 12
 )
 
-// Warm activity vocabulary shared with persisted activity rows.
-const (
-	warmTriggerDeclaredURL = "declared_url"
-	warmTriggerSearch      = "search"
-	warmTriggerSearchSeed  = "search_seed"
-	warmTriggerFetch       = "fetch"
-	warmTriggerStack       = "stack_warm"
-	warmTriggerRewarm      = "history_rewarm"
-	warmTriggerStarved     = "starved_rewarm"
-	warmTriggerBootstrap   = "bootstrap"
-
-)
-
 // Warmer builds and records the web index off the search path.
 type Warmer struct {
 	discovery *Discovery
@@ -170,7 +157,7 @@ func (w *Warmer) wireDiscovererSeed(d *directDiscoverer, projectID, projectDir s
 }
 
 type warmRequest struct {
-	trigger    string
+	trigger    api.IndexWarmingTrigger
 	query      string // Bounded FTS and seed query.
 	taskHint   string // Full seed context.
 	projectDir string
@@ -204,7 +191,7 @@ func (w *Warmer) WarmDeclaredURLsAsync(urlSource, projectID, projectDir, session
 	query := declaredURLTopic(pages)
 	w.warmAsync(sessionID, onDone, func(ctx context.Context) api.IndexWarmingMeta {
 		return w.warmQuery(ctx, warmRequest{
-			trigger:    warmTriggerDeclaredURL,
+			trigger:    api.IndexWarmingTriggerDeclaredURL,
 			query:      query,
 			taskHint:   query,
 			projectDir: projectDir,
@@ -246,7 +233,7 @@ func (w *Warmer) WarmSearchAsync(searchQuery, projectID, projectDir, sessionID, 
 	}
 	w.warmAsync(sessionID, onDone, func(ctx context.Context) api.IndexWarmingMeta {
 		return w.warmQuery(ctx, warmRequest{
-			trigger:            warmTriggerSearch,
+			trigger:            api.IndexWarmingTriggerSearch,
 			query:              capTokens(searchQuery, warmTopicTokens),
 			taskHint:           searchQuery,
 			outcomeQuery:       searchQuery,
@@ -281,7 +268,7 @@ func (w *Warmer) WarmFetchAsync(pageURL, title, projectID, projectDir, sessionID
 	}
 	w.warmAsync(sessionID, onDone, func(ctx context.Context) api.IndexWarmingMeta {
 		return w.warmQuery(ctx, warmRequest{
-			trigger:    warmTriggerFetch,
+			trigger:    api.IndexWarmingTriggerFetch,
 			query:      capTokens(topic, warmTopicTokens),
 			taskHint:   topic,
 			projectDir: projectDir,
@@ -402,11 +389,11 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 	// Underfilled direct searches may seed. Declared URLs stay on the named hosts.
 	underfilled := req.directParticipated && req.maxResults > 0 && req.strongHits*2 < req.maxResults
 	seedEligible := w.mode() == WarmingFull &&
-		req.trigger == warmTriggerSearch && underfilled
+		req.trigger == api.IndexWarmingTriggerSearch && underfilled
 	if seedEligible && w.discovery.interactiveSearchActive() && w.summarizerSharesCoordinator(req.projectDir) {
 		seedTrigger := req.trigger
-		if req.trigger == warmTriggerSearch {
-			seedTrigger = warmTriggerSearchSeed
+		if req.trigger == api.IndexWarmingTriggerSearch {
+			seedTrigger = api.IndexWarmingTriggerSearchSeed
 		}
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
 			Trigger: seedTrigger, Tier: api.IndexWarmingTierSeed, Topic: topic,
@@ -420,8 +407,8 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 		seedHosts, seedResult, skip := w.warmSeed(ctx, d, req.query, req.projectID, req.projectDir, caps, caps.SeedProbes)
 		seedPages := seedResult.pages
 		seedTrigger := req.trigger
-		if req.trigger == warmTriggerSearch {
-			seedTrigger = warmTriggerSearchSeed
+		if req.trigger == api.IndexWarmingTriggerSearch {
+			seedTrigger = api.IndexWarmingTriggerSearchSeed
 		}
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
 			Trigger: seedTrigger, Tier: api.IndexWarmingTierSeed, Topic: topic,
@@ -433,7 +420,7 @@ func (w *Warmer) warmQuery(ctx context.Context, req warmRequest) api.IndexWarmin
 			meta.Tier = api.IndexWarmingTierCrawlSeed
 			meta.Hosts = unionHosts(meta.Hosts, seedHosts)
 			meta.Pages += seedPages
-			if req.trigger == warmTriggerSearch {
+			if req.trigger == api.IndexWarmingTriggerSearch {
 				markQuery := req.outcomeQuery
 				if markQuery == "" {
 					markQuery = req.taskHint
