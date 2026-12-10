@@ -151,7 +151,7 @@ class InventoryAndRepositoryTests(unittest.TestCase):
         self.assertEqual(environment.package_inventory_arguments('deb')[0], 'dpkg-query')
         self.assertEqual(environment.package_inventory_arguments('rpm')[0], 'rpm')
         self.assertEqual(environment.package_inventory_arguments('pacman'), ['pacman', '-Q'])
-        self.assertEqual(environment.package_inventory_arguments('nix')[0], 'nix-store')
+        self.assertEqual(environment.package_inventory_arguments('nixos-system')[0], 'nix-store')
         with patch.object(environment, 'query', return_value={'exit_code': 0}) as query:
             self.assertEqual(environment.package_inventory('pacman'), {'exit_code': 0})
             query.assert_called_once_with(['pacman', '-Q'])
