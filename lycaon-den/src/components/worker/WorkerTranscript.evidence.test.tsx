@@ -14,7 +14,7 @@ const AT = "2026-12-07T10:00:00Z";
 
 function worker(id: string, round: number): WorkerTask {
   return {
-    id, round, worker_record_id: "rec-1", agent_type: "implement", status: "complete", brief: "Implement the change",
+    id, round, label: "implement", worker_record_id: "rec-1", agent_type: "implement", status: "complete", brief: "Implement the change",
     project_id: "proj-1", parent_session_id: "parent-1", child_session_id: "child-1", created_at: AT,
   };
 }
