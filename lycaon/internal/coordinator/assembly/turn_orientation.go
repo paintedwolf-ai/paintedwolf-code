@@ -120,7 +120,7 @@ func (e *turnContextAssembler) prependTransitionInject(
 	if e == nil || !e.deps.PromptConfigured || sess == nil || turn == nil {
 		return "", false
 	}
-	profile, implState := e.surface.resolveCoordinatorProfile(ctx, sess, frame, history, turn)
+	profile, implState := e.surface.coordinatorProfile(ctx, sess, frame, history, turn)
 	previous := e.surface.loadExecutionModeState(sess.ID).LastFamily
 	current := surface.ExecutionModeFamily(profile.SurfaceID)
 	transition := surface.ComputeModeTransition(previous, current, turn.ModeTransitionCauses)
@@ -147,12 +147,15 @@ func (e *turnContextAssembler) prependTransitionInject(
 	if roots, _, activePath, omitted, ok := e.surface.workspaceRootsForTurn(ctx, sess, turn); ok {
 		mergeWorkspaceRootTurnVars(occ, roots, activePath, omitted)
 	}
+	directWorkReturns := surface.DirectWorkReturns(surface.FlowTable{}, frame.RunContext, history, implState, sess)
 	if err := prompts.MergeCoordinatorPromptVars(
 		profile.SurfaceID,
 		prompts.ExecutionModePromptTransition{
 			ExecutionModePrevious: transition.ExecutionModePrevious,
 			ExecutionModeEntered:  transition.ExecutionModeEntered,
 			ExecutionModeLeft:     transition.ExecutionModeLeft,
+			DirectWorkReturns:     directWorkReturns,
+			SiblingsInFlight:      implState.WorkersInFlight,
 		},
 		implState.VerifyCommand,
 		occ,

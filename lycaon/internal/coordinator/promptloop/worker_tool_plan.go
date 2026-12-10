@@ -99,7 +99,12 @@ func (l *promptContext) coordinatorToolsForTurn(
 	}
 	surfaceID := ""
 	if guard.IsCoordinatorProfile(profileID) {
-		surfaceID = l.resolveTurnProfile(ctx, sess, history, frame).SurfaceID
+		turnProfile, implState := l.resolveTurnProfile(ctx, sess, history, frame)
+		if st != nil {
+			st.turnImplState = implState
+			st.turnImplStateLoaded = true
+		}
+		surfaceID = turnProfile.SurfaceID
 	}
 	out := TurnTools{ProfileID: profileID, SurfaceID: surfaceID}
 	if l.Deps.Policy == nil {
@@ -433,9 +438,14 @@ func (l *promptContext) resolveTurnProfile(
 	sess *api.Session,
 	history []api.Message,
 	frame inject.CoordinatorTurnFrame,
-) surface.TurnProfile {
-	implState := l.implementSessionState(ctx, sess)
-	return surface.ResolveTurnProfile(frame.RunContext, sess, history, implState)
+) (surface.TurnProfile, surface.ImplementSessionState) {
+	var implState surface.ImplementSessionState
+	if frame.SessionState != nil {
+		implState = *frame.SessionState
+	} else {
+		implState = l.implementSessionState(ctx, sess)
+	}
+	return surface.ResolveTurnProfile(frame.RunContext, sess, history, implState), implState
 }
 
 func (l *promptContext) implementSessionState(ctx context.Context, sess *api.Session) surface.ImplementSessionState {
@@ -443,6 +453,16 @@ func (l *promptContext) implementSessionState(ctx context.Context, sess *api.Ses
 		return surface.ImplementSessionState{}
 	}
 	return l.Deps.ImplementSessionState(ctx, sess)
+}
+
+func (l *promptContext) orchestrateSessionState(ctx context.Context, sess *api.Session) surface.ImplementSessionState {
+	if l == nil || sess == nil {
+		return surface.ImplementSessionState{}
+	}
+	if l.Deps.OrchestrateCounts != nil {
+		return l.Deps.OrchestrateCounts(ctx, sess)
+	}
+	return l.implementSessionState(ctx, sess)
 }
 
 func projectCoordinatorCommandProgress(meta tools.ToolMeta, plan toolsurface.Plan) tools.ToolMeta {

@@ -101,6 +101,10 @@ func (emptyEvidenceLedger) WorkerLegs(context.Context, string, time.Time) ([]gui
 	return nil, nil
 }
 
+func (emptyEvidenceLedger) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, nil
+}
+
 // NewPromptLoopForTest wires a PromptLoop for unit and integration tests.
 func NewPromptLoopForTest(deps PromptLoopDeps) *PromptLoop {
 	if deps.Context.ResolveEffectiveMode == nil {

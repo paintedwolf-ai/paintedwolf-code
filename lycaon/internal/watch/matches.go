@@ -24,16 +24,17 @@ type MatchInput struct {
 
 // RecordedMatch is a persisted match row.
 type RecordedMatch struct {
-	MatchID      string          `json:"match_id"`
-	WatchID      string          `json:"watch_id"`
-	Handle       string          `json:"handle,omitempty"`
-	Seq          int             `json:"seq"`
-	SourceKind   string          `json:"source_kind"`
-	OccurrenceID string          `json:"occurrence_id"`
-	Outcome      string          `json:"outcome"`
-	Evidence     json.RawMessage `json:"evidence"`
-	RetainedRef  string          `json:"retained_ref,omitempty"`
-	Restricted   bool            `json:"restricted,omitempty"`
+	MatchID       string          `json:"match_id"`
+	WatchID       string          `json:"watch_id"`
+	Handle        string          `json:"handle,omitempty"`
+	Seq           int             `json:"seq"`
+	SourceKind    string          `json:"source_kind"`
+	OccurrenceID  string          `json:"occurrence_id"`
+	Outcome       string          `json:"outcome"`
+	Evidence      json.RawMessage `json:"evidence"`
+	RetainedRef   string          `json:"retained_ref,omitempty"`
+	Restricted    bool            `json:"restricted,omitempty"`
+	ReceiptHandle string          `json:"receipt_handle,omitempty"`
 }
 
 // RecordMatch commits a match, advances optional cursors, compacts overflow and settles selected waits.
@@ -66,7 +67,7 @@ func (s *Store) RecordMatch(ctx context.Context, watchID string, input MatchInpu
 		}
 		return RecordedMatch{}, false, nil
 	}
-	wokeLeases, err := settleSelectedLeasesForWatchTx(ctx, tx, recorded.WatchID, now)
+	wokeLeases, err := settleSelectedLeasesForWatchTx(ctx, s, tx, recorded.WatchID, now)
 	if err != nil {
 		return RecordedMatch{}, false, err
 	}
