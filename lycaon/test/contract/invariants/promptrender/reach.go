@@ -96,14 +96,14 @@ func checkClaimsOnce(
 	if subject.Kind != toolvocabtest.SubjectKindSelfNow {
 		return checkClaimBlock(s, label, text, auth, mode, posture, subject, followup, nextTurn, resolveNamed, checkBackticks)
 	}
-	split := splitRosterClaims(text, stockAgentIDs(s))
-	viols := checkClaimBlock(s, label, split.own, auth, mode, posture, subject, followup, nextTurn, resolveNamed, checkBackticks)
-	for _, row := range split.rows {
-		if row.under == "" {
+	split := toolvocabtest.SplitRosterClaims(text, stockAgentIDs(s))
+	viols := checkClaimBlock(s, label, split.Own, auth, mode, posture, subject, followup, nextTurn, resolveNamed, checkBackticks)
+	for _, row := range split.Rows {
+		if row.Under == "" {
 			continue
 		}
-		viols = append(viols, checkClaimBlock(s, label+" row "+row.agentID, row.under, auth, mode, posture,
-			toolvocabtest.SubjectNamedAgent(row.agentID), followup, nextTurn, resolveNamed, checkBackticks)...)
+		viols = append(viols, checkClaimBlock(s, label+" row "+row.AgentID, row.Under, auth, mode, posture,
+			toolvocabtest.SubjectNamedAgent(row.AgentID), followup, nextTurn, resolveNamed, checkBackticks)...)
 	}
 	return viols
 }
