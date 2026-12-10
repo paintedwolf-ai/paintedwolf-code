@@ -15,10 +15,11 @@ import (
 func TestEveryProviderKindCompilesTheSameToolPlan(t *testing.T) {
 	catalog, err := surfacecatalog.Load()
 	testutil.FailErr(t, "load surface catalog", err)
+	kinds := shippedProviderKinds(t)
 	for _, surfaceID := range catalog.SurfaceIDs() {
 		for _, mode := range api.AllSessionModeValues() {
 			unrouted := compiledSurfaceTools(t, surfaceID, &api.Session{Mode: mode})
-			for _, kind := range shippedProviderKinds(t) {
+			for _, kind := range kinds {
 				routed := compiledSurfaceTools(t, surfaceID, &api.Session{Mode: mode, ProviderID: kind, Model: kind + "-model"})
 				if !slices.Equal(routed.immediate, unrouted.immediate) || !slices.Equal(routed.deferred, unrouted.deferred) {
 					t.Errorf("surface %s, mode %s, provider kind %s: plan %+v, unrouted %+v", surfaceID, mode, kind, routed, unrouted)
