@@ -174,6 +174,7 @@ func TestScreenStreamTerminalControls(t *testing.T) {
 			case "output":
 				options.Bounds.OutputBytes = 2
 			case "work":
+				raw += " " + testSecret
 				options.Bounds.DetectorWork = 1
 			case "memory":
 				options.Bounds.MemoryBytes = 128
@@ -205,6 +206,12 @@ func TestScreenStreamTerminalControls(t *testing.T) {
 			metadata, err := p.ScreenStream(ctx, Scope{}, "", strings.NewReader(raw), dst, options)
 			if err == nil || metadata.Complete {
 				t.Fatalf("terminal work reported complete: %+v %v", metadata, err)
+			}
+			if mode == "work" {
+				var limit *secretmatch.StreamLimitError
+				if !errors.As(err, &limit) || limit.Resource != "screen_work_units" || limit.Observed <= limit.Maximum || out.Len() != 0 {
+					t.Fatalf("work limit failed to stop publication: %v output=%d", err, out.Len())
+				}
 			}
 			if memory.refusal == nil && memory.outstanding != 0 {
 				t.Fatalf("lease leaked: %+v", memory)
