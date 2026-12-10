@@ -58,6 +58,9 @@ paths:
           $ref: ../../components/responses.yaml#/components/responses/NotFound
         '409':
           $ref: ../../components/responses.yaml#/components/responses/Conflict
+        '410':
+          description: Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone)
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '415':
           $ref: ../../components/responses.yaml#/components/responses/UnsupportedMediaType
         '422':
@@ -104,6 +107,9 @@ paths:
           $ref: ../../components/responses.yaml#/components/responses/NotFound
         '409':
           $ref: ../../components/responses.yaml#/components/responses/Conflict
+        '410':
+          description: Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone)
+          content: {application/json: {schema: {$ref: ../../components/schemas/common.yaml#/components/schemas/Error}}}
         '413':
           $ref: ../../components/responses.yaml#/components/responses/ContentTooLarge
         '422':
