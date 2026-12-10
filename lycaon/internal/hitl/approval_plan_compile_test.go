@@ -1,8 +1,10 @@
 package hitl
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -21,7 +23,7 @@ func TestSocketApprovalOptionsContinueTheHeldSocketSet(t *testing.T) {
 	}
 	req := CheckpointRequest{
 		SessionID: "session-1", ToolCallID: "call-1",
-		SocketCapability: &SocketCapability{Targets: []SocketCapabilityTarget{{
+		Payload: &SocketCapability{Targets: []SocketCapabilityTarget{{
 			ApprovedPath: "/var/run/docker.sock", ResolvedPath: "/var/run/docker.sock",
 		}}},
 		GrantOffers: []ApprovalGrantOffer{{
@@ -37,7 +39,7 @@ func TestSocketApprovalOptionsContinueTheHeldSocketSet(t *testing.T) {
 			}}},
 		}},
 	}
-	options := socketApprovalOptions(req, action)
+	options := socketApprovalOptions(req, PayloadAs[*SocketCapability](req.Payload), action)
 	if len(options) != 2 {
 		t.Fatalf("options = %d, want once and task", len(options))
 	}
@@ -56,7 +58,7 @@ func TestDirectIPApprovalOptionsContinueTheHeldAction(t *testing.T) {
 	}
 	req := CheckpointRequest{
 		SessionID: "session-1", ToolCallID: "call-1",
-		DirectIPCapability: &DirectIPCapability{ActionDigest: lease.ActionDigest},
+		Payload: &DirectIPCapability{ActionDigest: lease.ActionDigest},
 		GrantOffers: []ApprovalGrantOffer{{
 			ID: "direct-task", Rung: ApprovalRungChat, Scope: ApprovalGrantScopeChat,
 			Title: TitleAllowForThisChat, Coverage: "direct network",
@@ -70,7 +72,7 @@ func TestDirectIPApprovalOptionsContinueTheHeldAction(t *testing.T) {
 			}}},
 		}},
 	}
-	options, err := directIPApprovalOptions(req)
+	options, err := directIPApprovalOptions(req, PayloadAs[*DirectIPCapability](req.Payload))
 	testutil.FailErr(t, "directIPApprovalOptions", err)
 	if len(options) != 2 {
 		t.Fatalf("options = %d, want once and task", len(options))
@@ -93,5 +95,20 @@ func TestSecretEvidenceLabelKeysOnTheRuleID(t *testing.T) {
 	}
 	if detected == provenanceOnly {
 		t.Fatalf("detector label dropped its rule title: %q", detected)
+	}
+}
+
+type undeclaredPayload struct{}
+
+func (undeclaredPayload) approvalPayload() {}
+
+func TestApprovalPlanRefusesAnUndeclaredPayload(t *testing.T) {
+	action := ProposedAction{Invocation: ActionInvocation{Tool: "command"}, Scope: ActionScope{SessionID: "session-1"}}
+	_, err := CompileCheckpointApprovalPlan(CheckpointRequest{
+		SessionID: "session-1", ToolCallID: "call-1", ProposedAction: &action,
+		Decision: &gate.Decision{}, Payload: undeclaredPayload{},
+	})
+	if !errors.Is(err, errUndeclaredApprovalPayload) {
+		t.Fatal("an undeclared approval payload compiled")
 	}
 }

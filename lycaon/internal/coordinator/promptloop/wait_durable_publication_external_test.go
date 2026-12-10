@@ -406,7 +406,7 @@ func TestPromptLoopSameRequestWatchBlockCloseoutAndNote(t *testing.T) {
 		intentAt := h.clock.Now()
 		h.clock.Advance(2 * time.Second)
 
-		owner := watch.Owner{ProjectID: h.session.ProjectID, SessionID: h.session.ID}
+		owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: h.session.ProjectID, SessionID: h.session.ID}
 		reg, err := h.watches.Register(t.Context(), watch.RegisterRequest{
 			Owner:      owner,
 			Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"srv-1"}}},
@@ -454,7 +454,7 @@ func TestPromptLoopSameRequestWatchBlockCloseoutAndNote(t *testing.T) {
 		intentAt := h.clock.Now()
 		h.clock.Advance(2 * time.Second)
 
-		owner := watch.Owner{ProjectID: h.session.ProjectID, SessionID: h.session.ID}
+		owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: h.session.ProjectID, SessionID: h.session.ID}
 		reg, err := h.watches.Register(t.Context(), watch.RegisterRequest{
 			Owner:      owner,
 			Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"srv-1"}}},
@@ -503,7 +503,7 @@ func TestPromptLoopWakeTurnFirstTextMidTurnNoteRequiresCitation(t *testing.T) {
 		wakeOpenedAt := h.clock.Now()
 		h.clock.Advance(time.Second)
 
-		owner := watch.Owner{ProjectID: h.session.ProjectID, SessionID: h.session.ID}
+		owner := watch.Owner{Kind: watch.OwnerSession, ProjectID: h.session.ProjectID, SessionID: h.session.ID}
 		reg, err := h.watches.Register(t.Context(), watch.RegisterRequest{
 			Owner:      owner,
 			Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"srv-wake"}}},

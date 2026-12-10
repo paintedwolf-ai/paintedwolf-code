@@ -43,7 +43,7 @@ func TestDeclaredIntakeStartAnnouncesChoiceCard(t *testing.T) {
 	if meta == nil || meta.PhaseID != "change_size" {
 		t.Fatalf("card phase_id = %#v want change_size", meta)
 	}
-	if meta.ResponseType != api.FeedbackResponseType(workflowdef.FeedbackResponseSingleChoice) {
+	if meta.ResponseType != api.FeedbackResponseSingleChoice {
 		t.Fatalf("response_type = %q want single_choice", meta.ResponseType)
 	}
 	if len(meta.Options) < 2 {

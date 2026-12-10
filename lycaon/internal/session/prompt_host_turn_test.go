@@ -190,9 +190,9 @@ func TestRecoveryResolvesHostReceiptsWithoutReplay(t *testing.T) {
 	ctx := context.Background()
 	sess := newReceiptTestSession(t, mgr, sessions)
 
-	userRow, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "user work", promptinput.Input{Text: "user work"})
+	userRow, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "user work", promptinput.Input{TurnKind: promptinput.TurnUser, Text: "user work"})
 	testutil.FailErr(t, "admit user prompt", err)
-	hostInput, err := json.Marshal(promptinput.Input{Text: "retry kick"})
+	hostInput, err := json.Marshal(promptinput.Input{TurnKind: promptinput.TurnUser, Text: "retry kick"})
 	testutil.FailErr(t, "encode host receipt fixture", err)
 	hostRow, _, err := sessions.PutPromptSubmission(ctx, store.PromptSubmission{ID: uuid.NewString(), SessionID: sess.ID, ProjectID: sess.ProjectID, Origin: store.PromptSubmissionOriginGroundingRetry, InputJSON: string(hostInput)})
 	testutil.FailErr(t, "admit host prompt", err)

@@ -204,7 +204,7 @@ func TestBeforeFinishPrioritizesOpenProgressAndWaivesAfterRetryCap(t *testing.T)
 		t.Fatalf("after %d retries: got blocked=%v reject=%v, want waiver", synthesisDelayMaxPerPrompt, blocked, reject)
 	}
 
-	closeoutSvc.BeginPrompt(t.Context(), sess, promptinput.Input{Text: "next user prompt"})
+	closeoutSvc.BeginPrompt(t.Context(), sess, promptinput.Input{TurnKind: promptinput.TurnUser, Text: "next user prompt"})
 	reject, blocked = svc.BeforeFinish(
 		t.Context(), sess, history, "Next turn summary.", guidance.CloseoutDraft{}, "implement_routing", true, nil, true,
 	)

@@ -288,7 +288,7 @@ func TestCompileSecretPlanAuthorsFileLocation(t *testing.T) {
 	}, gate.DefaultPosture)
 	plan, err := hitl.CompileCheckpointApprovalPlan(hitl.CheckpointRequest{
 		ProposedAction: &action, Decision: decision,
-		SecretScreen: &hitl.SecretScreen{
+		Payload: &hitl.SecretScreen{
 			Surface: "model_request", SurfaceLabel: "model request", CanRedact: true,
 			DestinationLabel: "Fireworks",
 			RuleID:           "gitleaks:github-pat",
@@ -329,7 +329,7 @@ func TestCompileSecretPlanNamesTheReceiverForACommand(t *testing.T) {
 	}, gate.DefaultPosture)
 	plan, err := hitl.CompileCheckpointApprovalPlan(hitl.CheckpointRequest{
 		ProposedAction: &action, Decision: decision,
-		SecretScreen: &hitl.SecretScreen{
+		Payload: &hitl.SecretScreen{
 			Surface: "command", SurfaceLabel: "command",
 			RedactionNote:    "Redaction is not offered here: no reviewed rewrite exists.",
 			DestinationLabel: "any host this command dials",

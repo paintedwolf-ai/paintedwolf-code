@@ -84,30 +84,53 @@ type Owner struct {
 	OwnerPersonID string    `json:"owner_person_id,omitempty"`
 }
 
+// ScopeOwner is the owner for work running in a session, or in the worker
+// job a non-empty workerJobID names: a worker job's identity is its job ID.
+func ScopeOwner(projectID, sessionID, workerJobID string) Owner {
+	o := Owner{Kind: OwnerSession, ProjectID: projectID, SessionID: sessionID, WorkerJobID: workerJobID}
+	if strings.TrimSpace(workerJobID) != "" {
+		o.Kind = OwnerJob
+	}
+	return o.Normalized()
+}
+
+// Normalized trims the identifiers; the kind is declared by the writer.
 func (o Owner) Normalized() Owner {
 	o.ProjectID = strings.TrimSpace(o.ProjectID)
 	o.SessionID = strings.TrimSpace(o.SessionID)
 	o.WorkerJobID = strings.TrimSpace(o.WorkerJobID)
 	o.OwnerPersonID = strings.TrimSpace(o.OwnerPersonID)
-	switch {
-	case o.Kind == OwnerPerson || (o.OwnerPersonID != "" && o.SessionID == ""):
-		o.Kind = OwnerPerson
-	case o.WorkerJobID != "":
-		o.Kind = OwnerJob
-	default:
-		o.Kind = OwnerSession
-	}
 	return o
 }
 
+// Validate refuses an unknown kind and identifiers that do not belong to it.
+func (o Owner) Validate() error {
+	var ok bool
+	switch o.Kind {
+	case OwnerSession:
+		ok = o.SessionID != "" && o.WorkerJobID == "" && o.OwnerPersonID == ""
+	case OwnerJob:
+		ok = o.SessionID != "" && o.WorkerJobID != "" && o.OwnerPersonID == ""
+	case OwnerPerson:
+		ok = o.SessionID == "" && o.WorkerJobID == ""
+	default:
+		return fmt.Errorf("unknown watch owner kind %q", o.Kind)
+	}
+	if !ok {
+		return fmt.Errorf("watch owner identifiers do not match kind %q", o.Kind)
+	}
+	return nil
+}
+
 func (o Owner) Destination() string {
-	if o.Kind == OwnerPerson {
+	switch o.Kind {
+	case OwnerPerson:
 		return "run"
-	}
-	if strings.TrimSpace(o.WorkerJobID) != "" {
+	case OwnerJob:
 		return "job"
+	default:
+		return "session"
 	}
-	return "session"
 }
 
 // WatchRootGrant captures one authorized root mapping frozen at registration.

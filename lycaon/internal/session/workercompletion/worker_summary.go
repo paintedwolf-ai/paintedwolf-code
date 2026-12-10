@@ -206,7 +206,7 @@ func decideWorkerSummary(
 	}
 	gc := oar.NewGuardContext()
 	gc.Session.SessionID = in.ChildSessionID
-	gc.Session.Role = "worker"
+	gc.Session.Role = oar.SessionRoleWorker
 	gc.Session.WorkerLeg = true
 	tools.RegisterRecoveryFacts(toolreach.WithRequest(ctx, in.Reach), gc)
 	publishWorkerSummaryFacts(gc, in.AgentType, obs)

@@ -59,8 +59,11 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 	if err != nil {
 		return nil
 	}
-	isManual := strings.HasPrefix(run.RunKey, "manual:")
-	if sw.State != StateEnabled && !(isManual && sw.State == StatePaused) {
+	trigger, err := runTriggerOf(run.RunKey)
+	if err != nil {
+		return err
+	}
+	if sw.State != StateEnabled && !(trigger == RunTriggerManual && sw.State == StatePaused) {
 		return nil
 	}
 	if run.Status == RunPending {
@@ -71,13 +74,13 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 				return nil
 			}
 		}
-		if strings.HasPrefix(run.RunKey, "change:") {
+		if trigger == RunTriggerChange {
 			var lastStartedStr string
 			_ = e.store.db.QueryRowContext(ctx, `SELECT COALESCE(last_started_at, '') FROM standing_watch_settings WHERE watch_id = ?`, sw.WatchID).Scan(&lastStartedStr)
 			if lastStartedStr != "" {
 				if lastStarted, pErr := time.Parse(time.RFC3339Nano, lastStartedStr); pErr == nil {
 					if gapEnd := lastStarted.Add(time.Duration(sw.MinGapMinutes) * time.Minute); now.Before(gapEnd) {
-						e.store.heap.Upsert(KindScheduleRun, standingGapPrefix+sw.WatchID, gapEnd)
+						e.store.heap.Upsert(KindStandingGap, sw.WatchID, gapEnd)
 						return nil
 					}
 				}
@@ -147,7 +150,7 @@ func tryDispatchOneStandingRun(ctx context.Context, e *StandingEngine, projectID
 			return bErr
 		}
 		if !okBudget {
-			e.store.heap.Upsert(KindScheduleRun, standingRetryPrefix+projectID, retryAt)
+			e.store.heap.Upsert(KindStandingRetry, projectID, retryAt)
 			return nil
 		}
 	}

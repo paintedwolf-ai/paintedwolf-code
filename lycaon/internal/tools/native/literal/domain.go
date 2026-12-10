@@ -87,7 +87,11 @@ func runOutline(inv *invocation) error {
 		if buildErr != nil {
 			return buildErr
 		}
-		return inv.structured(survey.OutlineResponse(label, outline))
+		resp, respErr := survey.OutlineResponse(label, outline)
+		if respErr != nil {
+			return respErr
+		}
+		return inv.structured(resp)
 	}
 	inv.fail(1, operand, "not a text file")
 	return nil

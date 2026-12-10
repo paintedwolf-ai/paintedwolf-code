@@ -10,9 +10,10 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/hintregistry"
-	"gopkg.in/yaml.v3"
 )
 
 // EnumDef is one docs/openapi/vocab/<Name>.yaml file.
@@ -25,8 +26,11 @@ type EnumDef struct {
 	HTTPStatus    bool          `yaml:"http_status"`
 	TSLabels      *TSLabels     `yaml:"ts_labels"`
 	StateMachine  *StateMachine `yaml:"state_machine"`
-	SQLCheck      *SQLCheck     `yaml:"sql_check"`
-	Values        []EnumValue   `yaml:"values"`
+	// ToolSchemas are repository paths of pack tool schemas whose lines marked
+	// "# codegen:<Name>" carry the complete value list as a flow sequence.
+	ToolSchemas []string    `yaml:"tool_schemas"`
+	SQLCheck    *SQLCheck   `yaml:"sql_check"`
+	Values      []EnumValue `yaml:"values"`
 	// PolicyFamily makes the enum the codes of one policy code family, in
 	// place of listed values.
 	PolicyFamily string `yaml:"policy_family"`
@@ -189,6 +193,13 @@ func (e *EnumDef) validate(fileName string) error {
 	}
 	if err := e.validateSQLCheck(); err != nil {
 		return err
+	}
+	for i, path := range e.ToolSchemas {
+		path = strings.TrimSpace(path)
+		if path == "" || filepath.IsAbs(path) || strings.HasPrefix(filepath.Clean(path), "..") {
+			return fmt.Errorf("tool_schemas[%d]: repository-relative path required", i)
+		}
+		e.ToolSchemas[i] = path
 	}
 	return e.validateStateMachine(seen)
 }

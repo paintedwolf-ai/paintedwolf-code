@@ -22,7 +22,7 @@ func PendingPromptFromVars(vars map[string]any) (phaseID string, fb *workflowdef
 	}
 	return id, &workflowdef.UserFeedbackPrompt{
 		Prompt:       prompt,
-		ResponseType: workflowdef.FeedbackResponseSingleChoice,
+		ResponseType: api.FeedbackResponseSingleChoice,
 		Options:      DecisionOptionsFromVars(vars, id),
 	}, true
 }
@@ -218,7 +218,7 @@ func BuildFeedbackAnnouncement(run *api.WorkflowRun, phaseID string, fb *workflo
 		WorkflowFeedback: &api.WorkflowFeedbackMeta{
 			PhaseID:      phaseID,
 			Prompt:       prompt,
-			ResponseType: api.FeedbackResponseType(fb.ResolvedResponseType()),
+			ResponseType: fb.ResolvedResponseType(),
 			Options:      append([]string(nil), fb.Options...),
 			AllowOther:   fb.AllowOther,
 			ArtifactID:   strings.TrimSpace(fb.ArtifactID),

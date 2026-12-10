@@ -11,10 +11,10 @@ func TestRidesQueueRefusesEveryFieldTheDraftDrops(t *testing.T) {
 	inputType := reflect.TypeFor[Input]()
 	for i := range inputType.NumField() {
 		name := inputType.Field(i).Name
-		in := Input{Text: "draft"}
+		in := Input{TurnKind: TurnUser, Text: "draft"}
 		testutil.FillFields(reflect.ValueOf(&in).Elem().Field(i).Addr().Interface(), "set")
 		located := in.SourceContext != nil && len(in.SourceContext.Locations) > 0
-		if got, want := in.RidesQueue(), draftFields.Has(name) && !located; got != want {
+		if got, want := in.RidesQueue(), draftFields.Has(name) && in.IsUserTurn() && !located; got != want {
 			t.Errorf("setting %s: rides queue = %v, want %v", name, got, want)
 		}
 	}

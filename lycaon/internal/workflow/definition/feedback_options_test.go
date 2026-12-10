@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // A reject option loads exactly when it names a declared option of a choice
@@ -22,7 +23,7 @@ func TestRejectOptionsMustNameDeclaredOptions(t *testing.T) {
 		entries = append(entries, entry{o, o}, entry{" " + strings.ToUpper(o) + " ", o})
 	}
 	entries = append(entries, entry{value: strings.Join(options, "+")})
-	for _, responseType := range []workflowdef.FeedbackResponseType{workflowdef.FeedbackResponseText, workflowdef.FeedbackResponseSingleChoice, workflowdef.FeedbackResponseMultiChoice} {
+	for _, responseType := range []api.FeedbackResponseType{api.FeedbackResponseText, api.FeedbackResponseSingleChoice, api.FeedbackResponseMultiChoice} {
 		for _, e := range entries {
 			block := "    on_enter:\n      request_user_feedback:\n        prompt: Pick one\n        response_type: " + string(responseType) + "\n"
 			if responseType.IsChoice() {

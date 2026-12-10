@@ -10854,6 +10854,8 @@ export interface components {
             status?: string;
             hint_code?: string;
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
+            /** @description The host evaluated the worker report at closeout; delivery evaluates a result that was not. */
+            report_evaluated?: boolean;
         };
         /** @enum {string} */
         ExecutionTarget: "local" | "runner";
@@ -11302,11 +11304,7 @@ export interface components {
             phase_id: string;
             /** @description Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area). */
             prompt: string;
-            /**
-             * @description Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
-             * @enum {string}
-             */
-            response_type?: "text" | "single_choice" | "multi_choice" | "secret";
+            response_type?: components["schemas"]["FeedbackResponseType"];
             /** @description Choice options for single_choice/multi_choice asks. */
             options?: string[];
             /** @description Whether a free-text answer outside options is accepted (choice asks). */
@@ -12402,7 +12400,10 @@ export interface components {
             summary?: components["schemas"]["ProgressUpdateSummary"];
             initial: boolean;
         };
-        /** @enum {string} */
+        /**
+         * @description How a workflow ask collects its answer, and which resolve endpoint takes it: text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
+         * @enum {string}
+         */
         FeedbackResponseType: "text" | "single_choice" | "multi_choice" | "secret";
         WorkflowFeedbackMeta: {
             /** @description The workflow phase that asked; absent for a worker's decision */

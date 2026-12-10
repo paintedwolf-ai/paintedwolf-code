@@ -1,7 +1,6 @@
 package promptinput
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -20,7 +19,9 @@ type HostSignal struct {
 
 // Input is one user-facing or host-authored turn.
 type Input struct {
-	RecoveryContinuationID string `json:"recovery_continuation_id,omitempty"`
+	// TurnKind says who opened the turn; Validate keeps the payloads consistent with it.
+	TurnKind               TurnKind `json:"turn_kind"`
+	RecoveryContinuationID string   `json:"recovery_continuation_id,omitempty"`
 	// ModeIntent applies only when the user submission is admitted.
 	ModeIntent    *api.SessionMode   `json:"-"`
 	SourceContext *api.SourceContext `json:"source_context,omitempty"`
@@ -55,7 +56,7 @@ func (in *Input) ReadJournal(data string) error {
 	if data == store.RecoveryReentryJSON {
 		return store.ErrRecoveryInputUnavailable
 	}
-	return json.Unmarshal([]byte(data), in)
+	return decodeJournal(data, in)
 }
 
 func (in Input) HostSignalID() string {
@@ -94,7 +95,8 @@ func Coalesce(inputs []Input) Input {
 		continuation = continuation || in.Continuation
 	}
 	return Input{
-		Text: strings.Join(texts, "\n\n"), SubmissionIDs: submissionIDs,
+		TurnKind: TurnUser,
+		Text:     strings.Join(texts, "\n\n"), SubmissionIDs: submissionIDs,
 		Continuation: continuation, AuthorPersonID: author,
 	}
 }
@@ -102,6 +104,7 @@ func Coalesce(inputs []Input) Input {
 // draftFields are the Input fields a text-only submission may carry and still
 // ride the next-turn draft; any other field the input sets keeps it off.
 var draftFields = api.DeclareFields[Input](api.FieldSet{
+	"TurnKind":       "only user turns can ride the draft",
 	"Text":           "the draft itself",
 	"SubmissionID":   "the receipt the draft settles",
 	"SubmissionIDs":  "the receipts the draft settles",
@@ -114,7 +117,7 @@ var draftFields = api.DeclareFields[Input](api.FieldSet{
 
 // RidesQueue reports a text-only input that can ride the next-turn draft.
 func (in Input) RidesQueue() bool {
-	if strings.TrimSpace(in.Text) == "" || in.SourceContext != nil && len(in.SourceContext.Locations) > 0 {
+	if !in.IsUserTurn() || strings.TrimSpace(in.Text) == "" || in.SourceContext != nil && len(in.SourceContext.Locations) > 0 {
 		return false
 	}
 	v := reflect.ValueOf(in)

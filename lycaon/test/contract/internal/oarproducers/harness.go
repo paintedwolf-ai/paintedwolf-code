@@ -59,7 +59,7 @@ type AuthCell struct {
 // Context attaches the cell's frozen toolreach.Request and curationctx.Session.
 func (c AuthCell) Context(base context.Context, sessionID string) context.Context {
 	parentID := ""
-	if c.Role == "worker" {
+	if c.Role == oar.SessionRoleWorker {
 		parentID = "coord-parent-" + sessionID
 	}
 	ctx := toolreach.WithRequest(base, c.Reach)
@@ -81,7 +81,7 @@ func (c AuthCell) Session(sessionID string) *api.Session {
 		Mode:      c.Mode,
 		AgentType: c.AgentType,
 	}
-	if c.Role == "worker" {
+	if c.Role == oar.SessionRoleWorker {
 		sess.ParentSessionID = "coord-parent-" + sessionID
 		if sess.AgentType == "" {
 			sess.AgentType = "implementer"
@@ -369,7 +369,7 @@ func (h *Harness) bindSession(sessID string, cell AuthCell) {
 	h.Surfaces.Set(sessID, cell.SurfaceID)
 	prof := cell.ProfileID
 	if prof == "" {
-		if cell.Role == "worker" {
+		if cell.Role == oar.SessionRoleWorker {
 			prof = "implement"
 		} else {
 			prof = "coordinator"
@@ -427,12 +427,12 @@ func selectCellsForRejectedRule(rule *oar.Rule, rIdx int, cells []AuthCell) []Au
 			out = append(out, cell)
 			continue
 		}
-		if cell.Role == "coordinator" && coordKept < 4 {
+		if cell.Role == oar.SessionRoleCoordinator && coordKept < 4 {
 			coordKept++
 			out = append(out, cell)
 			continue
 		}
-		if cell.Role == "worker" && workerKept < 4 {
+		if cell.Role == oar.SessionRoleWorker && workerKept < 4 {
 			workerKept++
 			out = append(out, cell)
 			continue
