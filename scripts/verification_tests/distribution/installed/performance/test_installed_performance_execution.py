@@ -1,4 +1,5 @@
 """Installed performance samples cannot manufacture a qualified baseline."""
+import itertools
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from linux_release.installed_cases import performance, workflow
+from verification_tests.distribution.installed.performance.test_installed_performance_samples_execution import engine_work_read
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 
@@ -34,6 +36,14 @@ class InstalledPerformanceTests(unittest.TestCase):
             with self.subTest(value=value), patch.object(Path, 'read_text', return_value=json.dumps(document)):
                 with self.assertRaises(ValueError):
                     performance.limits()
+        for section, name, reader in [('idle', 'engine_wakeups_per_second', performance.idle_limits)]:
+            document = json.loads(performance.BUDGET_PATH.read_text())
+            self.assertGreater(reader()[name], 0)
+            for value in [None, True, 0, float('inf'), '25000']:
+                document[section][name] = value
+                with self.subTest(section=section, value=value), \
+                        patch.object(Path, 'read_text', return_value=json.dumps(document)), self.assertRaises(ValueError):
+                    reader()
 
     def test_resource_measurement_is_identity_bound_and_never_counts_missing_rss_as_zero(self):
         identity = {'pid': 42, 'parent_pid': 7, 'start_time_ticks': 9}
@@ -76,7 +86,8 @@ class InstalledPerformanceTests(unittest.TestCase):
             self.assertEqual(result[4], 'unverified')
             self.assertIs(result[5]['baseline_qualified'], False)
             self.assertIsNone(result[5]['regression_budget'])
-            self.assertIn('qualified-macos-reference', result[5]['remaining_requirements'])
+            self.assertEqual(result[5]['idle_limits'], performance.idle_limits())
+            self.assertEqual(result[5]['remaining_requirements'], ['complete-installed-measurement-table'])
             retain.assert_called_once()
         with patch.object(performance.platform, 'system', return_value='Linux'), \
                 patch.object(performance.platform, 'machine', return_value='aarch64'):
@@ -517,6 +528,16 @@ class InstalledPerformanceTests(unittest.TestCase):
                 patch.object(performance, '_probe_graphics_renderer', return_value=renderer_rx7900), \
                 patch.object(performance, '_inspect_process_tree_gpu_fds', return_value=fds_blocked), \
                 patch.object(performance, 'tree_resources', side_effect=fake_tree_resources), \
+                patch.object(performance, 'thread_wakeups', side_effect=itertools.count(0, 10)), \
+                patch.object(performance, 'engine_work',
+                             side_effect=lambda _app, reads=itertools.count(1): engine_work_read(next(reads))), \
+                patch.object(performance.work_snapshot, 'enable_snapshot', return_value=None), \
+                patch.object(performance, 'tree_wakeups', return_value=0), \
+                patch.object(performance, 'idle_limits', return_value={'engine_cpu_percent': 2.0, 'engine_wakeups_per_second': 250}), \
+                patch.object(performance, '_mixed_soak', return_value={
+                    'samples': [], 'turns': 3, 'engine_wakeups_per_turn': [1000] * 3,
+                    'engine_cpu_ticks_per_turn': [100] * 3,
+                    'engine_work_per_turn': [{'store_statements': 10, 'process_launches': 0}] * 3}), \
                 patch.object(performance.time, 'sleep', return_value=None):
             obs, _streams = performance.resource_samples({
                 'artifact': {'architecture': 'amd64'},
