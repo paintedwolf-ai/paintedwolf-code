@@ -20,7 +20,7 @@ SEMVER = re.compile(
 @cache
 def release_channels() -> dict:
     """Channel names, eligible versions, secondary feeds and package names come from the release catalog."""
-    catalog = Path(__file__).resolve().parents[1] / "packaging/release-platforms.json"
+    catalog = Path(__file__).resolve().parents[1] / "packaging/linux/support-matrix.json"
     channels = json.loads(catalog.read_bytes())["channels"]
     kinds = []
     for name, row in channels.items():

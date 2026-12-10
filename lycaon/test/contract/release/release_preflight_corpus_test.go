@@ -19,7 +19,7 @@ var preflightInputs = []string{
 	"VERSION", "RELEASE_BUILD", "CHANGELOG.md",
 	"lycaon-den/package.json", "lycaon-den/src-tauri/tauri.conf.json",
 	"lycaon-den/src-tauri/Cargo.toml", "lycaon-den/src-tauri/Cargo.lock",
-	"packaging/update-keys.json", "packaging/release-platforms.json",
+	"packaging/update-keys.json", "packaging/release-platforms.json", "packaging/linux/support-matrix.json",
 	"packaging/homebrew/painted-wolf-code.rb.tmpl",
 	"scripts/release-preflight.sh", "scripts/release-metadata.py",
 	"scripts/release_semver.py", "scripts/update_keys.py",

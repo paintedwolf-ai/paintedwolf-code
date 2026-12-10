@@ -14,6 +14,7 @@ STAGE_INPUTS = (
     'scripts/release-stage-platform-artifacts.sh', 'scripts/sha256.sh', 'scripts/semver-compare.py',
     'scripts/release-metadata.py', 'scripts/release_semver.py', 'scripts/update_keys.py',
     'VERSION', 'RELEASE_BUILD', 'packaging/update-keys.json', 'packaging/release-platforms.json',
+    'packaging/linux/support-matrix.json',
 )
 
 
