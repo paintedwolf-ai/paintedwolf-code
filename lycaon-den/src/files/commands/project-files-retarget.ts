@@ -20,7 +20,7 @@ export function retargetOpenFilesUnderPath(
     const buffer = state.byKey[key];
     if (
       buffer?.rootId === rootId &&
-      !buffer.jobId &&
+      !buffer.source &&
       retargetPathUnderPath(buffer.path, fromPath, toPath) != null
     ) {
       flushFilesDraftSyncFor(projectId, key);

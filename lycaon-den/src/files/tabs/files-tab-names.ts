@@ -6,10 +6,6 @@ type FileIdentity = Pick<FileBuffer, "key" | "name" | "path" | "rootId" | "rootL
   Partial<Pick<FileBuffer, "branchId" | "worktreeId" | "checkoutLabel" | "checkoutUnavailable">>;
 export type FileTabName = { name: string; qualifier: string; label: string; path: string };
 
-/**
- * Duplicate basenames carry the shortest parent suffix that distinguishes them.
- * An outside file is named by its host path rather than a root label.
- */
 function bufferSourceLabel(buffer: FileIdentity, checkoutLabel: string): string {
   switch (buffer.source) {
     case "trust_change": return "Trust";
@@ -19,6 +15,10 @@ function bufferSourceLabel(buffer: FileIdentity, checkoutLabel: string): string 
   }
 }
 
+/**
+ * Duplicate basenames carry the shortest parent suffix that distinguishes them.
+ * An outside file is named by its host path rather than a root label.
+ */
 export function filesTabNames(buffers: readonly FileIdentity[], isOutside: (rootId: string) => boolean = () => false): Map<string, FileTabName> {
   const groups = new Map<string, FileIdentity[]>();
   for (const buffer of buffers) {

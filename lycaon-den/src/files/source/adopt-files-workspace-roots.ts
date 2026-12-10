@@ -12,7 +12,7 @@ export function adoptFilesWorkspaceRoots(projectId: string, workspace: SourceWor
     state.rootBranches = branches;
     for (const key of state.order) {
       const buf = state.byKey[key];
-      if (!buf || buf.jobId) continue;
+      if (!buf || buf.source) continue;
       const rootMeta = meta[buf.rootId];
       if (!rootMeta) continue;
       if (buf.branchId === undefined && !buf.documentId && !buf.fileId) {
