@@ -23,6 +23,6 @@ in (buildGoModule.override { go = tools.go; }) {
   meta = {
     description = "Offline Painted Wolf Code scanner admission and consumer qualification tools";
     license = lib.licenses.asl20;
-    platforms = [ "x86_64-linux" "aarch64-linux" ];
+    platforms = import ./supported-systems.nix;
   };
 }

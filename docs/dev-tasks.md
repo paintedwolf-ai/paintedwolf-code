@@ -1292,6 +1292,9 @@ application derivation for each system. `./task nix:build` builds the host's nat
 normal exclusive admission with one Nix job/core and sandboxing enabled. Its
 report binds the source tree, flake lock, derivations, outputs and recursive
 closure. Missing Nix, missing outputs and incompatible inputs fail the target.
+Nix receives only the environment variables named in
+[`scripts/linux_release/build_environment.py`](../scripts/linux_release/build_environment.py); any other
+variable, including any credential, is dropped.
 For a focused package input build, use `./task nix:build -- --component bun-lock`;
 the declared component list is checked by the build driver. The generated Bun
 dependency expression is a build output to review and commit, never an
@@ -1801,7 +1804,7 @@ Receipts distinguish these format fixtures from a qualified application campaign
 
 To rotate, append the next generation with both of its public keys; set the source row's successor and stable bridge version; set `signing_generation` to the old generation and `embedded_generation` to the successor. The bridge version must exceed **both** source-channel pointers, including the highest Preview release. Publish the bridge with the old private key. Both old feeds now remain at that verifiable bridge; ordinary releases to a closed generation are refused. Then select the successor for both fields and sign later releases with its key. Retain every old key, bridge artifact, and generation-scoped feed indefinitely. A client missing two rotations follows both bridges across restarts. Never point an old feed at bytes signed only by its successor. For a compromised old key, use independent trust recovery/manual reinstallation; ordinary rotation does not repair a compromised trust anchor.
 
-A withdrawn bridge requires a reviewed `./task release:halt -- --plan PATH` plan. It names `source_generation` and a `feeds` array covering both source channels and every existing successor channel. Each entry declares `generation`, `channel`, and either `bad`/`last_good` or an explicit unaffected `keep_version`; a generation-1 feed must name a `last_good`, because the 1.0.x clients that read it ignore the `withdrawn` marker. The tool reads all affected feeds and validates every halt before changing any pointer; changed or omitted offers refuse the plan. The protected workflow accepts that same JSON, withdraws every bad GitHub mirror, and restores only the newest affected channel casks and website offers. A replacement bridge gets a strictly higher version and updates the source's registered bridge; retained immutable artifacts remain untouched. Every subsequent bridge must remain newer than its predecessor. The offline generation rehearsal runs with `./task release:halt -- --self-test` and through the release contract tests; credentialed pointer behavior remains in `release:live-test`.
+A withdrawn bridge requires a reviewed `./task release:halt -- --plan PATH` plan. It names `source_generation` and a `feeds` array covering both source channels and every existing successor channel. Each entry declares `generation`, `channel`, and its `action`. A `withdraw` entry supplies `bad`/`last_good`. A `keep` entry supplies an explicit unaffected `keep_version`; a generation-1 feed must name a `last_good`, because the 1.0.x clients that read it ignore the `withdrawn` marker. The tool reads all affected feeds and validates every halt before changing any pointer; changed or omitted offers refuse the plan. The protected workflow accepts that same JSON, withdraws every bad GitHub mirror, and restores only the newest affected channel casks and website offers. A replacement bridge gets a strictly higher version and updates the source's registered bridge; retained immutable artifacts remain untouched. Every subsequent bridge must remain newer than its predecessor. The offline generation rehearsal runs with `./task release:halt -- --self-test` and through the release contract tests; credentialed pointer behavior remains in `release:live-test`.
 
 ### Release preparation
 
@@ -2038,7 +2041,9 @@ verifies prior archives and the exact candidate archive, and signs channel-bound
 candidate pointers. Retained bridge pointers and their signatures are served
 byte for byte from the authenticated source snapshot. Only public keys, signed
 pointers, archives, and corpus data reach the desktop runner; artifact-signing credentials stay in the build job and
-feed-signing credentials stay in preparation.
+feed-signing credentials stay in preparation. Once the runner is admitted, every rehearsal child,
+the candidate executable included, receives only the variables named in
+[`scripts/linux_release/build_environment.py`](../scripts/linux_release/build_environment.py).
 
 After 1.0.2 ships, its immutable release manifest remains a permanent automatic
 updater baseline alongside the active stable and preview sources. This covers

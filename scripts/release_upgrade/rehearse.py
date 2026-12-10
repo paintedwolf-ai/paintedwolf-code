@@ -1,6 +1,7 @@
 """Run the signed desktop upgrade gate on a disposable native macOS runner."""
 from __future__ import annotations
 
+from release_semver import release_channels
 import argparse
 import json
 import os
@@ -55,6 +56,8 @@ def verify_requests(path: Path, case: dict, start: int):
 def rehearse(root: Path, evidence: Path, case_id: str):
     evidence.mkdir(parents=True, exist_ok=False)
     receipt = {"format_version": 1, "result": "failed", "case_id": case_id, "cases": []}
+    # Read before the runner admission confines the environment.
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
     config = None
     try:
         plan = verify_inventory(root)
@@ -73,7 +76,7 @@ def rehearse(root: Path, evidence: Path, case_id: str):
         from release_semver import parse
         case = selected[0]
         parse(case["source_version"])
-        if case["channel"] not in ("stable", "preview") or case_id != f"{case['source_version']}-{case['channel']}":
+        if case["channel"] not in release_channels() or case_id != f"{case['source_version']}-{case['channel']}":
             raise ValueError("upgrade case identity is invalid")
         config = require_disposable_host()
         with tempfile.TemporaryDirectory(prefix="bundle-upgrade-") as directory:
@@ -103,11 +106,10 @@ def rehearse(root: Path, evidence: Path, case_id: str):
         raise
     finally:
         (evidence / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-        summarize(receipt)
+        summarize(receipt, summary)
 
 
-def summarize(receipt: dict):
-    path = os.environ.get("GITHUB_STEP_SUMMARY")
+def summarize(receipt: dict, path: str | None):
     if not path or receipt.get("candidate_source") != "published":
         return
     case = receipt["case_id"]

@@ -5,6 +5,7 @@ import hashlib
 import json
 
 from scripts.linux_release import pacman_publication, release_repositories
+from scripts.linux_release.support_matrix import machines, package_families, setup_packages
 from scripts.linux_release.openpgp import selection
 from scripts.linux_release.repository_operations import identity
 from scripts.linux_release.repository_setup import package_identity
@@ -13,7 +14,8 @@ from scripts.linux_release.signing import CATALOG
 from scripts.linux_release.r2_objects import prefix as repository_prefix
 from scripts.nix_cache.admission import nar_sha256
 from scripts.nix_cache.publication import validate_availability
-from scripts.nix_cache.release_lane import SYSTEMS, trust_policy
+from scripts.linux_release.support_matrix import nix_systems
+from scripts.nix_cache.release_lane import trust_policy
 
 from .document import snapshot
 from .document_schema import canonical, require
@@ -46,7 +48,8 @@ class DeliveryFacts:
         rows = json.loads(snapshot(self.native, retain=True, limit=2 << 20)[1])
         require(isinstance(rows, list), "native publication receipt must be an explicit list")
         expected = {(channel, family, arch) for channel in self.channels
-                    for family, arch in [("deb", None), ("rpm", None), ("pacman", "x86_64"), ("pacman", "aarch64")]}
+                    for family, rule in package_families().items()
+                    for arch in (machines() if rule["repository_setup"] == "pacman-config" else [None])}
         require(len(rows) == len(expected) and {(r["channel"], r["family"], r.get("architecture")) for r in rows} == expected,
                 "native publication must cover every release family and architecture")
         signer, selected_key = selection(catalog, rehearsal)
@@ -58,7 +61,7 @@ class DeliveryFacts:
             raw = self.observed(key)
             current = json.loads(raw)
             result_fields = {"publication_phase", "public_verified", "storage_prefix"}
-            if completed["family"] == "pacman":
+            if package_families()[completed["family"]]["repository_activation"] == "signed-pair":
                 require(completed.get("pair_consistency") == "required-signature-fail-closed-retry",
                         "pacman publication lacks its admitted pair consistency")
                 result_fields.add("pair_consistency")
@@ -82,7 +85,7 @@ class DeliveryFacts:
             require(public_key == snapshot(selected_key, retain=True, limit=65536)[1]
                     and self.observed("releases/v" + self.version + "/linux-package-key.asc") == public_key,
                     "published package trust differs from the selected setup key")
-            if manifest["family"] in {"deb", "rpm"}:
+            if manifest["family"] in setup_packages():
                 filename = package_identity(self.version, manifest["family"], channel, signer["generation"])["file"]
                 setup = admit_setup(self.artifacts / filename, self.artifacts / (filename + ".SHA256SUMS"),
                     self.artifacts / (filename + ".SHA256SUMS.asc"), catalog,
@@ -114,8 +117,8 @@ class DeliveryFacts:
     def cache(self, lock, *, policy=None, rehearsal=False, prefix="nix-cache"):
         require(type(rehearsal) is bool, "cache trust mode must be explicit")
         receipts = json.loads(snapshot(self.nix, retain=True, limit=2 << 20)[1])
-        require(isinstance(receipts, list) and len(receipts) == len(SYSTEMS)
-                and {r["request"]["system"] for r in receipts} == set(SYSTEMS),
+        require(isinstance(receipts, list) and len(receipts) == len(nix_systems())
+                and {r["request"]["system"] for r in receipts} == set(nix_systems().values()),
                 "cache publication must cover both native systems")
         policy = trust_policy() if policy is None else policy
         closure_rows, identities = [], []

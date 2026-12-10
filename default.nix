@@ -11,7 +11,7 @@ let
   system = if stdenv == null then builtins.currentSystem else stdenv.hostPlatform.system;
   flake = import ./packaging/nix/flake-compat.nix { inherit system; };
   packages = flake.packages.${system}
-    or (throw "Painted Wolf Code supports x86_64-linux and aarch64-linux, not ${system}");
+    or (throw "Painted Wolf Code has no package for ${system}");
 in
 packages.default // {
   inherit packages;

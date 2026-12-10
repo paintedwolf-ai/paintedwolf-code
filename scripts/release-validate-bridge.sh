@@ -9,11 +9,12 @@ GENERATION="$(jq -er .update_keys.signing_generation "${FILE}")"
 : "${DOWNLOAD_BASE_URL:?missing DOWNLOAD_BASE_URL}"
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/release-bridge.XXXXXX")"
 trap 'rm -rf "${WORKDIR}"' EXIT
-for channel in stable preview; do
-  current="${WORKDIR}/${channel}.json"
+feed_keys="$(python3 "${ROOT}/scripts/update_keys.py" "${GENERATION}")"
+while IFS= read -r feed_key; do
+  current="${WORKDIR}/current.json"
   status="$(curl --silent --show-error --output "${current}" --write-out '%{http_code}' \
     -H 'Cache-Control: no-cache, no-store' \
-    "${DOWNLOAD_BASE_URL%/}/updates/${channel}/key-${GENERATION}/latest.json")"
+    "${DOWNLOAD_BASE_URL%/}/${feed_key}")"
   case "${status}" in
     200)
       bash "${ROOT}/scripts/release-validate-updater-manifest.sh" --file "${current}"
@@ -27,6 +28,6 @@ validate_bridge_advance(json.load(open(sys.argv[2])), current)
 PY
       ;;
     404) ;;
-    *) echo "error: cannot validate source-generation ${channel} feed: HTTP ${status}" >&2; exit 1 ;;
+    *) echo "error: cannot validate source-generation ${feed_key} feed: HTTP ${status}" >&2; exit 1 ;;
   esac
-done
+done <<<"${feed_keys}"

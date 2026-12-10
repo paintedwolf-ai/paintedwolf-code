@@ -215,7 +215,7 @@ while (( SECONDS < poll_deadline )); do
   MSGS="$(curl -sf "${AUTH_HDR[@]}" "${BASE}/v1/sessions/${SESSION_ID}/messages")"
   TOOL_RESULT_ID="$(jq -r '.messages[]? | select(.role=="tool") | .id' <<<"${MSGS}" | head -n1)"
   if [[ -n "${TOOL_RESULT_ID}" && "${TOOL_RESULT_ID}" != "null" ]] &&
-     jq -e '.messages | any(.role == "assistant" and .content == "Corpus seed turn complete.")' <<<"${MSGS}" >/dev/null; then
+     jq -e '.messages | map(.role) | index("tool") as $tool | $tool != null and (.[$tool + 1:] | index("assistant") != null)' <<<"${MSGS}" >/dev/null; then
     SESSION_STATE="$(curl -fsS "${AUTH_HDR[@]}" "${BASE}/v1/sessions/${SESSION_ID}")"
     if jq -e '.status == "idle"' <<<"${SESSION_STATE}" >/dev/null; then
       prompt_settled=true

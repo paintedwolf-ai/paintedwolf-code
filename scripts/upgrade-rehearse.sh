@@ -83,7 +83,7 @@ fetch_prior_engine() {
   local base="${DOWNLOAD_BASE_URL:-}"
   if [[ -z "${base}" ]]; then
     echo "error: DOWNLOAD_BASE_URL unset — cannot fetch ${tag} artifacts" >&2
-    return 1
+    return 78
   fi
   local url="${base%/}/releases/${tag}/painted-wolf-code_${tag}_darwin-aarch64.app.tar.gz"
   local tarball="${dest}/prior.app.tar.gz"
@@ -133,7 +133,7 @@ boot_engine() {
   while (( SECONDS < deadline )); do
     if body="$(curl -sf --max-time 2 "${base}/health" 2>/dev/null)"; then
       status="$(jq -r '.status // empty' <<<"${body}")"
-      [[ "${status}" == "ok" || "${status}" == "degraded" || "${status}" == "recovery" ]] && break
+      upgrade_store_answered "${status}" && break
     fi
     if ! kill -0 "${pid}" 2>/dev/null; then
       echo "engine exited during boot; log follows:" >&2
@@ -144,7 +144,7 @@ boot_engine() {
   done
 
   status="$(jq -r '.status // empty' <<<"${body}")"
-  if [[ "${status}" != "ok" && "${status}" != "degraded" ]]; then
+  if ! upgrade_store_serving "${status}"; then
     echo "health status=${status:-empty}" >&2
     # A live engine with no usable answer is otherwise indistinguishable from a slow one.
     curl -s --max-time 10 -w ' http=%{http_code} seconds=%{time_total}\n' "${base}/health" >&2 || echo "health probe exit $?" >&2
@@ -207,7 +207,8 @@ rehearse() {
   local prior_health prior_schema=""
   if BOOT_HOME="${home}" boot_engine "${prior_engine}" "${config_dir}" "${tmp}/prior.log" "${tmp}/prior-health.json" "${fixture}"; then
     prior_health="$(cat "${tmp}/prior-health.json")"
-    if ! jq -e --arg version "${tag#v}" '(.status == "ok" or .status == "degraded") and .version == $version' <<<"${prior_health}" >/dev/null; then
+    if ! upgrade_store_serving "$(jq -r '.status // empty' <<<"${prior_health}")" ||
+       ! jq -e --arg version "${tag#v}" '.version == $version' <<<"${prior_health}" >/dev/null; then
       echo "error: ${tag} did not serve its exact-version fixture: ${prior_health}" >&2
       return 1
     fi
@@ -334,7 +335,7 @@ run_self_test() {
 
   local out err=0
   out="$(DOWNLOAD_BASE_URL= fetch_prior_engine v0.0.0 "${tmp}" 2>&1)" || err=$?
-  if (( err == 0 )) || ! grep -q 'DOWNLOAD_BASE_URL unset' <<<"${out}"; then
+  if (( err != 78 )); then
     echo "error: missing DOWNLOAD_BASE_URL must fail loudly; got ${err}: ${out}" >&2
     return 1
   fi

@@ -41,10 +41,7 @@ done
   echo "error: prepared pointers require the halt path" >&2; exit 1;
 }
 [[ "${GENERATION}" =~ ^[1-9][0-9]*$ ]] || usage
-case "${CHANNEL}" in
-  stable|preview) KEY="updates/${CHANNEL}/key-${GENERATION}/latest.json" ;;
-  *) echo "error: channel must be stable or preview" >&2; usage ;;
-esac
+KEY="$(python3 "$(dirname "$0")/update_keys.py" "${GENERATION}" "${CHANNEL}")" || usage
 [[ -f "${FILE}" ]] || { echo "error: pointer source not found: ${FILE}" >&2; exit 1; }
 [[ "${KEY}" != /* && "${KEY}" != */ && "${KEY}" != *..* && "${KEY}" != *//* ]] || {
   echo "error: updater pointer key must be a normalized relative path" >&2
@@ -94,8 +91,8 @@ fi
 
 # Both source-generation channels constrain the bridge version.
 if [[ -z "${FROM_VERSION}" && "$(jq -r '.update_keys.embedded_generation' "${FILE}")" != "${GENERATION}" ]]; then
-  for bridge_channel in stable preview; do
-    bridge_key="updates/${bridge_channel}/key-${GENERATION}/latest.json"
+  bridge_keys="$(python3 "$(dirname "$0")/update_keys.py" "${GENERATION}")"
+  while IFS= read -r bridge_key; do
     [[ -z "${STORAGE_PREFIX}" ]] || bridge_key="${STORAGE_PREFIX}/${bridge_key}"
     bridge_status="$(python3 "$(dirname "$0")/release_distribution.py" storage-read \
       --key "${bridge_key}" --output "${WORKDIR}/bridge-current.json")"
@@ -109,9 +106,9 @@ validate_bridge_advance(json.load(open(sys.argv[2])), json.load(open(sys.argv[3]
 PYBRIDGE
         ;;
       404) ;;
-      *) echo "error: failed reading source generation ${bridge_channel} feed" >&2; exit 1 ;;
+      *) echo "error: failed reading source generation ${bridge_key} feed" >&2; exit 1 ;;
     esac
-  done
+  done <<<"${bridge_keys}"
 fi
 
 if [[ -z "${FROM_VERSION}" ]]; then
@@ -180,7 +177,7 @@ case "${get_status}" in
       elif [[ -n "${FROM_VERSION}" ]]; then
         [[ "${current_version}" == "${FROM_VERSION}" ]] || {
           echo "error: updater pointer changed to ${current_version}; expected ${FROM_VERSION}" >&2
-          exit 1
+          exit 65
         }
       else
         if ! python3 "$(dirname "$0")/semver-compare.py" gt \
@@ -192,7 +189,7 @@ case "${get_status}" in
             exit 0
           fi
           echo "error: updater pointer may only advance (${current_version} → ${EXPECTED_VERSION})" >&2
-          exit 1
+          exit 65
         fi
       fi
       publish_signature

@@ -14,13 +14,14 @@ import stat
 import subprocess
 import tempfile
 
+from .payload import load as load_payload
+from .support_matrix import machines, support
+
 POLICY = Path('/proc/sys/kernel/apparmor_restrict_unprivileged_userns')
 MARKER = Path('/etc/paintedwolf-qualification.json')
 LEASES = Path('/run')
 ROOT_UID = 0
 INSTALL = 'opt/painted-wolf-code'
-ELF_MACHINES = {'x86_64': 62, 'aarch64': 183}
-DESKTOPS = {'gnome', 'plasma', 'xfce', 'cinnamon', 'mate', 'lxqt'}
 
 
 def physical(path, *, owner, executable=False, limit=None):
@@ -54,7 +55,7 @@ def profile_source(executable):
 
 def native_host():
     uid = os.geteuid()
-    if uid == 0 or platform.system() != 'Linux' or platform.machine() not in {'x86_64', 'aarch64'}:
+    if uid == 0 or platform.system() != 'Linux' or platform.machine() not in machines():
         raise ValueError('package diagnostics require a nonroot native Linux caller')
     return uid, platform.machine()
 
@@ -72,7 +73,7 @@ def selected(tree, host=None):
     if manifest.get('format_version') != 2 or manifest.get('install_root') != '/' + INSTALL:
         raise ValueError('extracted package manifest has an unsupported identity')
     result = {'tree': str(tree), 'manifest': manifest_identity}
-    for name in ('pw', 'pw-document-core'):
+    for name in load_payload()['document_probe'].values():
         path = tree / INSTALL / 'bin' / name
         measured = physical(path, owner=(0, uid), executable=True)
         matches = [row for row in manifest['executables'] if row.get('path') == '/' + INSTALL + '/bin/' + name]
@@ -81,10 +82,10 @@ def selected(tree, host=None):
             raise ValueError('probe executable differs from its selected package manifest')
         with path.open('rb') as stream:
             header = stream.read(20)
-        if len(header) != 20 or header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[18:20], 'little') != ELF_MACHINES[machine]:
+        if len(header) != 20 or header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[18:20], 'little') != machines()[machine]['elf_machine']:
             raise ValueError('package diagnostic executable is not native ELF64')
         result[name] = measured
-    profile_source(result['pw']['path'])
+    profile_source(result[load_payload()['document_probe']['engine']]['path'])
     return result
 
 
@@ -105,7 +106,7 @@ def operation_lease(marker, marker_sha256, lease, binding, uid):
     """Admit only the root-written lease for this caller, package and existing guest marker."""
     if (not isinstance(marker, dict) or set(marker) != {'format_version', 'desktop', 'package'}
             or type(marker['format_version']) is not int or marker['format_version'] != 1
-            or marker['desktop'] not in DESKTOPS or marker['package'] != '/' + INSTALL):
+            or marker['desktop'] not in {name.casefold() for name, row in support()['desktops'].items() if row['extracted_package_probe']} or marker['package'] != '/' + INSTALL):
         raise ValueError('existing disposable guest marker does not authorize this native package')
     expected = {'format_version': 1, 'uid': uid, 'tree': binding['tree'],
                 'engine_path': binding['pw']['path'], 'engine_sha256': binding['pw']['sha256'],
@@ -164,11 +165,12 @@ def diagnostic(arguments, env):
 def fixed_diagnostic(binding):
     with tempfile.TemporaryDirectory(prefix='paintedwolf-package-diagnostic-') as temporary:
         state = Path(temporary)
+        roles = load_payload()['document_probe']
         env = {**os.environ, 'HOME': str(state), 'XDG_CONFIG_HOME': str(state / 'config'),
                'XDG_DATA_HOME': str(state / 'data'), 'XDG_CACHE_HOME': str(state / 'cache'),
-               'LYCAON_DOCUMENT_CORE_BINARY': binding['pw-document-core']['path'],
+               'LYCAON_DOCUMENT_CORE_BINARY': binding[roles['document_core']]['path'],
                'LYCAON_ENGINE_ROOT': str(Path(binding['tree']) / INSTALL / 'engine-root')}
-        result = diagnostic([binding['pw']['path'], 'diagnostics', 'document-core'], env)
+        result = diagnostic([binding[roles['engine']]['path'], 'diagnostics', 'document-core'], env)
         return result
 
 

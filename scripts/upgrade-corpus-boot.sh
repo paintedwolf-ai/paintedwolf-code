@@ -192,7 +192,7 @@ boot_one() {
     if base="$(upgrade_owned_base "${config_dir}" "${pid}")" &&
        body="$(curl -sf --max-time 2 "${base}/health" 2>/dev/null)"; then
       status="$(jq -r '.status // empty' <<<"${body}")"
-      if [[ "${status}" == "ok" || "${status}" == "degraded" || "${status}" == "recovery" ]]; then
+      if upgrade_store_answered "${status}"; then
         break
       fi
     fi
@@ -276,8 +276,8 @@ run_self_test() {
   boot_one "${d1}" >"${self_root}/case-1.log" 2>&1 || err1=$?
   out1="$(cat "${self_root}/case-1.log")"
   rm -rf "${d1}"
-  if [[ ${err1} -eq 0 ]] || ! grep -q 'seeded project missing' <<<"${out1}"; then
-    echo "error: negative missing-project expected exit 1 with 'seeded project missing'; got ${err1}: ${out1}" >&2
+  if (( err1 != 66 )); then
+    echo "error: negative missing-project expected missing-project exit 66; got ${err1}: ${out1}" >&2
     return 1
   fi
   echo "self-test: missing project — ok" >&2
@@ -292,8 +292,8 @@ run_self_test() {
   boot_one "${d2}" >"${self_root}/case-2.log" 2>&1 || err2=$?
   out2="$(cat "${self_root}/case-2.log")"
   rm -rf "${d2}"
-  if [[ ${err2} -eq 0 ]] || ! grep -q 'tool_result missing' <<<"${out2}"; then
-    echo "error: negative missing-tool_result expected exit 1 with 'tool_result missing'; got ${err2}: ${out2}" >&2
+  if (( err2 != 65 )); then
+    echo "error: negative missing-tool_result expected missing-tool-result exit 65; got ${err2}: ${out2}" >&2
     return 1
   fi
   echo "self-test: missing tool_result — ok" >&2

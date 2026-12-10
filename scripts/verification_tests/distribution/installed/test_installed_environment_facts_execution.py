@@ -151,7 +151,7 @@ class InventoryAndRepositoryTests(unittest.TestCase):
         self.assertEqual(environment.package_inventory_arguments('deb')[0], 'dpkg-query')
         self.assertEqual(environment.package_inventory_arguments('rpm')[0], 'rpm')
         self.assertEqual(environment.package_inventory_arguments('pacman'), ['pacman', '-Q'])
-        self.assertEqual(environment.package_inventory_arguments('nix')[0], 'nix-store')
+        self.assertEqual(environment.package_inventory_arguments('nixos-system')[0], 'nix-store')
         with patch.object(environment, 'query', return_value={'exit_code': 0}) as query:
             self.assertEqual(environment.package_inventory('pacman'), {'exit_code': 0})
             query.assert_called_once_with(['pacman', '-Q'])
@@ -192,6 +192,9 @@ class CollectTests(unittest.TestCase):
                 'source_commit': 'a' * 40}
 
     def facts(self, environment_row, guest, protocol, session, inventory=None, release=None):
+        row = next(row for row in environment.support()["environments"]
+                   if row["distribution"] == environment_row["distribution"] and row["desktop"] == environment_row["desktop"])
+        environment_row = {**row, **environment_row}
         inventory = {'exit_code': 0, 'stdout': 'libgtk-4-1\t4.14\nvim\t9\n', 'stderr': ''} if inventory is None else inventory
         release = {'ID': 'ubuntu', 'VERSION_ID': '24.04'} if release is None else release
         queries = {'getconf': {'exit_code': 0, 'stdout': 'glibc 2.39\n'}, 'loginctl': {'exit_code': 0, 'stdout': 'systemd 255\n'}}
@@ -222,7 +225,7 @@ class CollectTests(unittest.TestCase):
         row = {'distribution': 'NixOS', 'desktop': 'Plasma', 'kind': 'nix-closure'}
         session = {'id': '1', 'Type': 'wayland', 'Desktop': 'KDE'}
         (facts, _), packages = self.facts(row, {'desktop': 'plasma'}, 'wayland', session, release={'ID': 'nixos'})
-        packages.assert_called_once_with('nix')
+        packages.assert_called_once_with('nixos-system')
         self.assertEqual(json.loads(facts['nix-version-and-locks-when-applicable']), {'nix_client': 'x'})
 
     def test_mismatched_rows_or_unrecorded_inventories_are_refused(self):

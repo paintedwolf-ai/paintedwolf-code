@@ -8,6 +8,7 @@ Covers:
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -56,9 +57,9 @@ def _clean_proxy_env(base: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
-def _run_pw_system_proxy(pw_bin: str, target_url: str, env: dict[str, str]) -> dict:
+def _run_pw_system_proxy(pw_bin: str, target_url: str, env: dict[str, str], *, structured=False) -> dict:
     proc = subprocess.run(
-        [pw_bin, "diagnostics", "system-proxy", target_url],
+        [pw_bin, "diagnostics", "system-proxy", *(["--json"] if structured else []), target_url],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -240,13 +241,12 @@ def _run_pac_wpad_refusal(pw_bin: str, obs: dict) -> None:
     with _IsolatedGSettingsSession() as gs:
         gs.set("org.gnome.system.proxy", "mode", "'auto'")
         gs.set("org.gnome.system.proxy", "autoconfig-url", "'http://127.0.0.1:8080/proxy.pac'")
-        res = _run_pw_system_proxy(pw_bin, "https://pac-target.example/", gs.env)
+        res = _run_pw_system_proxy(pw_bin, "https://pac-target.example/", gs.env, structured=True)
         obs["pac_probe"] = res
         if res["exit_code"] == 0 or res["stdout"] == "direct":
             raise CaseFailed(f"installed pw failed to refuse PAC/WPAD auto proxy mode: {res!r}")
-        combined = (res["stdout"] + " " + res["stderr"]).lower()
-        if not any(tok in combined for tok in ("pac", "wpad", "auto", "refus", "unsupported")):
-            raise CaseFailed(f"PAC/WPAD refusal lacked structured reason: {res!r}")
+        if json.loads(res["stdout"]) != {"decision": "unsupported", "source": "gsettings", "mode": "auto"}:
+            raise CaseFailed(f"PAC/WPAD refusal lacked its selected desktop policy: {res!r}")
 
 
 def _run_configuration_change(pw_bin: str, obs: dict) -> None:

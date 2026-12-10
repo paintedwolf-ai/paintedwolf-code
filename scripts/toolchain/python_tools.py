@@ -9,8 +9,20 @@ import sysconfig
 from artifact_paths import bin_dir
 
 
+def requirement_inputs(path, ancestors=()):
+    """Hash each included lock as well as its parent's requirement declaration."""
+    path = path.resolve()
+    if path in ancestors:
+        raise ValueError(f"cyclic Python requirement include at {path}")
+    contents = path.read_bytes()
+    yield contents
+    for line in contents.decode().splitlines():
+        if line.startswith("-r "):
+            yield from requirement_inputs(path.parent / line[3:].strip(), (*ancestors, path))
+
+
 def directory(requirements):
-    identity = hashlib.sha256(requirements.read_bytes() + sys.version.encode() + sysconfig.get_platform().encode())
+    identity = hashlib.sha256(b"\0".join(requirement_inputs(requirements)) + sys.version.encode() + sysconfig.get_platform().encode())
     return bin_dir() / f"python-tools-{identity.hexdigest()[:16]}"
 
 

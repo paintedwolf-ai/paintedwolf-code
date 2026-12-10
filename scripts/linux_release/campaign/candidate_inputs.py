@@ -8,18 +8,18 @@ import re
 import shutil
 import tempfile
 
+from ..support_matrix import architectures
 from .artifact_bundle import download
 from .provenance import artifact_for_run
 from .runtime import file_identity
 from ..release_source import facts
 from scripts.release_preparation import verify as verify_preparation
 
-ARCHES = {"amd64":"x86_64", "arm64":"aarch64"}
 EXTENSIONS = {"deb":"deb", "rpm":"rpm", "pacman":"pkg.tar.zst"}
 
 
 def select(api, repository, repository_id, run_id, artifact_id, controller, architecture, partial):
-    if (architecture not in ARCHES or type(repository_id) is not int or repository_id<1
+    if (architecture not in architectures() or type(repository_id) is not int or repository_id<1
             or type(run_id) is not int or run_id<1 or type(artifact_id) is not int or artifact_id<1
             or not isinstance(controller,str) or not re.fullmatch('[a-f0-9]{40}',controller)
             or not isinstance(repository,str) or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',repository)
@@ -45,7 +45,7 @@ def select(api, repository, repository_id, run_id, artifact_id, controller, arch
             or run.get('status')!='completed' or run.get('conclusion')!=('failure' if partial else 'success')
             or type(run.get('run_attempt')) is not int or run['run_attempt']<1):
         raise ValueError('candidate input run differs from its independently pinned native producer')
-    role=('linux-partial-diagnostics-' if partial else 'prepared-')+'linux-'+ARCHES[architecture]
+    role=('linux-partial-diagnostics-' if partial else 'prepared-')+'linux-'+architectures()[architecture]['machine']
     artifact=artifact_for_run(api,repository,repository_id,run_id,head,role)
     if artifact['artifact_id']!=artifact_id:
         raise ValueError('candidate artifact ID differs from its independently selected role')
@@ -60,7 +60,7 @@ def read(path):
 
 
 def package_rows(root, source, controller, architecture, partial):
-    native=ARCHES[architecture]
+    native=architectures()[architecture]['machine']
     if partial:
         report=read(root/'diagnostics.json')
         expected={'format_version','scope','source_commit','source_tree','controller_commit',
@@ -166,7 +166,7 @@ def main(arguments=None):
         parser.add_argument('--'+name,required=True)
     for name in ('repository-id','run-id','artifact-id'):
         parser.add_argument('--'+name,type=int,required=True)
-    parser.add_argument('--architecture',choices=tuple(ARCHES),required=True)
+    parser.add_argument('--architecture',choices=tuple(architectures()),required=True)
     parser.add_argument('--source-repository',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--partial',action='store_true')

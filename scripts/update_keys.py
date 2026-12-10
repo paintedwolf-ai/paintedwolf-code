@@ -11,7 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from release_semver import compare, parse
+from release_semver import release_channels, compare, parse
 
 DEFAULT_REGISTRY = Path(__file__).resolve().parent.parent / "packaging/update-keys.json"
 GENERATION_FIELDS = {"generation", "public_key", "feed_public_key", "successor", "bridge_version"}
@@ -124,7 +124,7 @@ def validate_publication(registry: dict, manifest: dict, number: int, *, halt: b
 
 
 def feed_key(channel: str, number: int) -> str:
-    if channel not in ("stable", "preview") or type(number) is not int or number < 1:
+    if channel not in release_channels() or type(number) is not int or number < 1:
         raise ValueError("invalid update feed")
     return f"updates/{channel}/key-{number}/latest.json"
 
@@ -144,3 +144,12 @@ def bundler_config(registry: dict) -> dict:
 
 if __name__ == "__main__":
     print(json.dumps(bundler_config(load_registry())))
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Print declared release feed keys")
+    parser.add_argument("generation", type=int)
+    parser.add_argument("channel", nargs="?", choices=release_channels())
+    args = parser.parse_args()
+    for name in [args.channel] if args.channel else release_channels():
+        print(feed_key(name, args.generation))

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,31 @@ COLUMNS = {
     'sessions': {'id': 'TEXT', 'project_id': 'TEXT', 'status': 'TEXT', 'provider_id': 'TEXT', 'model': 'TEXT'},
     'messages': {'id': 'TEXT', 'session_id': 'TEXT', 'role': 'TEXT', 'tool_result_json': 'TEXT'},
 }
+
+
+@cache
+def observed_wire_states():
+    docs = Path(__file__).resolve().parents[3] / "docs"
+    sessions = json.loads((docs / "schemas/events/session-status.generated.json").read_bytes())
+    results = yaml.safe_load((docs / "openapi/components/schemas/session/tool-results.yaml").read_bytes())
+    return frozenset(sessions["enum"]), frozenset(results["components"]["schemas"]["ToolResultOutcome"]["enum"])
+
+
+def tool_document(raw, handle_kind):
+    """Decode the tool payload from the published provider/transcript content envelope."""
+    if not isinstance(raw, str) or len(raw.encode()) > 128 << 10:
+        raise ValueError("tool result must be a bounded text document")
+    text = raw.strip().removeprefix("Data from tool:\n").lstrip()
+    first, newline, rest = text.partition("\n")
+    if newline and re.fullmatch(r"\[" + re.escape(handle_kind) + r"#[0-9]+\]", first):
+        text = rest.lstrip()
+    payload, end = json.JSONDecoder().raw_decode(text)
+    tail = text[end:].strip()
+    if tail:
+        header, _, metadata = tail.partition("\n")
+        if header != "Data from host (tool_feedback):" or not isinstance(json.loads(metadata), dict):
+            raise ValueError("unexpected tool feedback envelope")
+    return payload
 
 
 def identifier(value):
@@ -151,13 +177,31 @@ def sessions_for_project(app, project_id):
     identifier(project_id)
     with _database(app) as connection:
         found = rows(connection.execute('SELECT id,status,provider_id,model FROM sessions WHERE project_id=? ORDER BY id LIMIT 257', (project_id,)))
-    if any(status not in {'preparing', 'idle', 'busy', 'error'} for _, status, _, _ in found):
+    session_states, _ = observed_wire_states()
+    if any(status not in session_states for _, status, _, _ in found):
         raise ValueError('profile observer encountered an undeclared session state')
     if any(any(value is not None and (not isinstance(value, str) or not 1 <= len(value) <= 128)
                for value in (provider, model)) for _, _, provider, model in found):
         raise ValueError('profile observer provider identity exceeds its declared bound')
     return [{'id': identifier(key), 'status': status, 'provider_id': provider, 'model': model}
             for key, status, provider, model in found]
+
+
+def wait_session_idle(app, project_id: str, session_id: str, timeout: float = 30.0) -> tuple[bool, str | None]:
+    """Poll read-only profile_observer until the given session settles to 'idle'."""
+    deadline = time.monotonic() + timeout
+    last_status: str | None = None
+    while time.monotonic() < deadline:
+        rows = sessions_for_project(app, project_id)
+        for row in rows:
+            if row.get('id') == session_id:
+                last_status = row.get('status')
+                if last_status == 'idle':
+                    return True, last_status
+                if last_status == 'error':
+                    return False, last_status
+        time.sleep(0.1)
+    return False, last_status
 
 
 def _bounded_codes(raw_codes) -> list[str]:
@@ -199,7 +243,7 @@ def invocations(app, session_id, tool_names, *, include_result: bool = False):
         if tool not in tool_names:
             continue
         if (not isinstance(call_id, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,128}', call_id)
-                or outcome not in {'completed', 'rejected', 'error'}):
+                or outcome not in observed_wire_states()[1]):
             raise ValueError('profile observer encountered an undeclared tool identity or outcome')
         row = {'message_id': identifier(message_id), 'tool_call_id': call_id, 'tool': tool, 'outcome': outcome}
         if include_result:
@@ -221,12 +265,13 @@ def provider_for_endpoint(
     endpoint: str,
     *,
     expected_kind: str = 'openai-compatible',
+    requires_credential: bool = False,
     credential_observed: bool = False,
 ) -> dict | None:
     """Read-only nonsecret witness of a custom provider in providers.local.yaml."""
     if not isinstance(label, str) or not 1 <= len(label) <= 128 or not isinstance(endpoint, str) or not endpoint:
         raise ValueError('provider observer requires bounded label and endpoint')
-    if expected_kind not in {'openai-compatible', 'litellm-proxy'}:
+    if not isinstance(expected_kind, str) or not expected_kind or type(requires_credential) is not bool:
         raise ValueError('provider observer requires an explicit supported provider kind')
     if type(credential_observed) is not bool:
         raise ValueError('provider observer credential_observed flag must be a boolean')
@@ -289,7 +334,7 @@ def provider_for_endpoint(
             or row.get('label') != label or row.get('kind') != expected_kind
             or row.get('base_url') != endpoint):
         raise ValueError('normal provider setup differs from its fixture identity')
-    if expected_kind == 'openai-compatible':
+    if not requires_credential:
         if req_key is True or persisted_credential is True or credential_observed:
             raise ValueError('normal provider setup differs from its keyless fixture identity')
         requires_api_key = False

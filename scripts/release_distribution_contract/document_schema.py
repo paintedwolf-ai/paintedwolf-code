@@ -8,12 +8,11 @@ from pathlib import PurePosixPath
 import re
 from urllib.parse import urlsplit
 
-from release_semver import parse
+from release_semver import publication_channels, release_channels, parse
 
-PLATFORMS = {"darwin-aarch64": ("darwin", "aarch64", {"dmg"}),
-             "linux-x86_64": ("linux", "x86_64", {"deb", "rpm", "pkg.tar.zst"}),
-             "linux-aarch64": ("linux", "aarch64", {"deb", "rpm", "pkg.tar.zst"}),
-             "windows-x86_64": ("windows", "x86_64", {"exe"})}
+from .platforms import supported_platforms
+from linux_release.support_matrix import machines, package_extensions
+
 ARTIFACT = {"file", "url", "sha256", "bytes", "content_type"}
 
 
@@ -73,8 +72,8 @@ def artifact(row, origin):
 def repository(row, origin, channel):
     exact(row, {"family", "architecture", "channel", "generation", "inventory_sha256", "activation_sha256",
                 "base_url", "signing_generation", "key_fingerprint", "setup", "public_key"})
-    require(row["family"] in {"deb", "rpm", "pacman"} and row["architecture"] in {"both", "x86_64", "aarch64"}
-            and row["channel"] in {"stable", "preview"} and (channel == "stable" or row["channel"] == "preview"),
+    require(row["family"] in package_extensions() and row["architecture"] in {"both", *machines()}
+            and channel in release_channels() and row["channel"] in publication_channels(channel),
             "invalid distribution repository selection")
     require(isinstance(row["generation"], str) and re.fullmatch(r"[A-Za-z0-9._-]+", row["generation"]),
             "invalid repository generation")
@@ -117,7 +116,7 @@ def nix(value, origin, commit):
     systems = set()
     for closure in cache["closures"]:
         exact(closure, {"system", "store_path", "nar_sha256"})
-        require(closure["system"] in {"x86_64-linux", "aarch64-linux"} and closure["system"] not in systems
+        require(closure["system"] in {row["nix_system"] for row in machines().values()} and closure["system"] not in systems
                 and isinstance(closure["store_path"], str)
                 and re.fullmatch(r"/nix/store/[0123456789abcdfghijklmnpqrsvwxyz]{32}-[^/\s]+", closure["store_path"]),
                 "invalid Nix cache closure identity")
@@ -153,13 +152,13 @@ def validate(document):
             "invalid distribution signing generation")
     require(isinstance(document["platforms"], dict) and document["platforms"], "distribution omits public platforms")
     for key, row in document["platforms"].items():
-        require(key in PLATFORMS, "unknown canonical distribution platform")
+        require(key in supported_platforms(), "unknown canonical distribution platform")
         exact(row, {"os", "architecture", "update_owner", "packages"})
-        system, architecture, extensions = PLATFORMS[key]
-        require((row["os"], row["architecture"]) == (system, architecture)
-                and row["update_owner"] == ("package_manager" if system == "linux" else "application"),
+        rule = supported_platforms()[key]
+        require((row["os"], row["architecture"]) == (rule["goos"], rule["artifact_arch"])
+                and row["update_owner"] == ("package_manager" if rule["updater_extension"] is None else "application"),
                 "distribution platform ownership differs from its canonical identity")
-        require(isinstance(row["packages"], dict) and row["packages"] and set(row["packages"]) <= extensions,
+        require(isinstance(row["packages"], dict) and row["packages"] and set(row["packages"]) <= set(rule["package_extensions"]),
                 "invalid distribution package family")
         for extension, package in row["packages"].items():
             artifact(package, origin)
@@ -174,6 +173,6 @@ def validate(document):
         require(identity not in identities, "distribution repeats repository authority")
         identities.add(identity)
     nix(document["nix"], origin, source["commit"])
-    if any(key.startswith("linux-") for key in document["platforms"]):
+    if any(supported_platforms()[key]["goos"] == "linux" for key in document["platforms"]):
         require(document["nix"] is not None, "public Linux distribution requires its exact Nix source")
     return document

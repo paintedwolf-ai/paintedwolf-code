@@ -40,11 +40,11 @@ class ProtectedGuiConversationTests(unittest.TestCase):
                 patch.object(conversation_gui, 'ProviderFixture', return_value=provider), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('completed')), \
-                patch.object(conversation_gui, 'sessions_for_project', side_effect=[
+                patch.object(conversation_gui.profile_observer, 'sessions_for_project', side_effect=[
                     [{'id': 'sess-1', 'status': 'busy'}],
                     [{'id': 'sess-1', 'status': 'idle'}],
                 ]), \
-                patch.object(conversation_gui.time, 'sleep'), \
+                patch.object(conversation_gui.profile_observer.time, 'sleep'), \
                 patch.object(conversation, 'retain', side_effect=lambda *args: args) as retained:
             conversation.execute({}, 'conversation', 'chat-and-workflow', None)
         status, obs = retained.call_args.args[4], retained.call_args.args[5]
@@ -61,7 +61,7 @@ class ProtectedGuiConversationTests(unittest.TestCase):
                 patch.object(conversation_gui, 'ProviderFixture', return_value=provider), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('error')), \
-                patch.object(conversation_gui, 'sessions_for_project', return_value=[{'id': 'sess-1', 'status': 'idle'}]):
+                patch.object(conversation_gui.profile_observer, 'sessions_for_project', return_value=[{'id': 'sess-1', 'status': 'idle'}]):
             st_err, obs_err, _ = conversation_gui.chat_and_workflow_protected_gui({})
         self.assertEqual(st_err, 'failed')
         self.assertFalse(obs_err['sub_assertions']['ordinary_command_tool_turn_observed'])
@@ -71,7 +71,7 @@ class ProtectedGuiConversationTests(unittest.TestCase):
                 patch.object(conversation_gui, 'ProviderFixture', return_value=provider), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('completed')), \
-                patch.object(conversation_gui, 'sessions_for_project', return_value=[{'id': 'sess-1', 'status': 'error'}]):
+                patch.object(conversation_gui.profile_observer, 'sessions_for_project', return_value=[{'id': 'sess-1', 'status': 'error'}]):
             st_s, obs_s, _ = conversation_gui.chat_and_workflow_protected_gui({})
         self.assertEqual(st_s, 'failed')
         self.assertFalse(obs_s['sub_assertions']['session_settled_idle_observed'])
@@ -83,10 +83,10 @@ class ProtectedGuiConversationTests(unittest.TestCase):
             self.assertEqual(conversation_gui.chat_and_workflow_protected_gui({})[0], 'failed')
 
         # Timeout polling idle returns (False, 'busy')
-        with patch.object(conversation_gui, 'sessions_for_project', return_value=[{'id': 'sess-1', 'status': 'busy'}]), \
-                patch.object(conversation_gui.time, 'monotonic', side_effect=[0.0, 0.5, 31.0]), \
-                patch.object(conversation_gui.time, 'sleep'):
-            self.assertEqual(conversation_gui._wait_session_idle(_fake_app(), 'proj-1', 'sess-1', timeout=1.0), (False, 'busy'))
+        with patch.object(conversation_gui.profile_observer, 'sessions_for_project', return_value=[{'id': 'sess-1', 'status': 'busy'}]), \
+                patch.object(conversation_gui.profile_observer.time, 'monotonic', side_effect=[0.0, 0.5, 31.0]), \
+                patch.object(conversation_gui.profile_observer.time, 'sleep'):
+            self.assertEqual(conversation_gui.profile_observer.wait_session_idle(_fake_app(), 'proj-1', 'sess-1', timeout=1.0), (False, 'busy'))
 
     def test_restart_and_reconnect_protected_gui_positive_and_negative_controls(self):
         provider = MagicMock()
@@ -99,7 +99,7 @@ class ProtectedGuiConversationTests(unittest.TestCase):
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('completed')), \
                 patch.object(conversation_gui, 'project_for_owned_root', return_value={'project_id': 'proj-1', 'root_id': 'root-1'}), \
-                patch.object(conversation_gui, 'sessions_for_project', return_value=[{'id': 'sess-1', 'status': 'idle'}]), \
+                patch.object(conversation_gui.profile_observer, 'sessions_for_project', return_value=[{'id': 'sess-1', 'status': 'idle'}]), \
                 patch.object(conversation, 'retain', side_effect=lambda *args: args) as retained:
             conversation.execute({}, 'conversation', 'restart-and-reconnect', None)
         status, obs = retained.call_args.args[4], retained.call_args.args[5]
@@ -117,7 +117,7 @@ class ProtectedGuiConversationTests(unittest.TestCase):
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('completed')), \
                 patch.object(conversation_gui, 'project_for_owned_root', return_value={'project_id': 'proj-1', 'root_id': 'root-1'}), \
-                patch.object(conversation_gui, 'sessions_for_project', side_effect=[
+                patch.object(conversation_gui.profile_observer, 'sessions_for_project', side_effect=[
                     [{'id': 'sess-1', 'status': 'idle'}],
                     [],
                 ]):

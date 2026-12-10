@@ -10,6 +10,13 @@ import sys
 from urllib.parse import urlsplit
 
 
+def stage_linux_support(source, destination):
+    for name in ("scripts/linux_release/support_matrix.py", "packaging/linux/support-matrix.json"):
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / name, target)
+
+
 class Providers:
     def __init__(self, root, source, registry, key):
         self.root, self.source = root, source
@@ -26,9 +33,13 @@ class Providers:
         for name in ('release_distribution_contract', 'release_storage'):
             shutil.copytree(source / 'scripts' / name, self.controller / 'scripts' / name,
                             ignore=shutil.ignore_patterns('__pycache__'))
+        (self.controller / 'scripts/linux_release').mkdir()
+        for name in ('__init__.py', 'nix_closure_notices.py'):
+            shutil.copyfile(source / 'scripts/linux_release' / name, self.controller / 'scripts/linux_release' / name)
         for name in ('release-platforms.json', 'distribution-legacy-platforms.json', 'distribution-legacy-releases.json'):
             shutil.copyfile(source / 'packaging' / name, self.controller / 'packaging' / name)
         (self.controller / 'packaging/update-keys.json').write_text(json.dumps(registry))
+        stage_linux_support(source, self.controller)
         self.execute = subprocess.run
         for name in ('aws', 'curl', 'bun'):
             path = self.bin / name

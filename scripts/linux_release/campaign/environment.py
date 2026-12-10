@@ -8,13 +8,7 @@ import platform
 import shlex
 import subprocess
 
-OS_IDS = {"Ubuntu": {"ubuntu"}, "Fedora": {"fedora"}, "Debian": {"debian"}, "RHEL-compatible": {"rhel", "rocky", "almalinux", "centos"},
-          "Arch Linux": {"arch"}, "Arch Linux ARM": {"archarm"}, "Artix": {"artix"},
-          "Debian-compatible": {"debian", "ubuntu", "linuxmint", "pop"},
-          "Arch-family": {"arch", "archarm"}, "NixOS": {"nixos"}}
-DESKTOPS = {"GNOME": {"gnome", "ubuntu", "gnome-xorg"}, "Plasma": {"kde", "plasma", "plasmawayland", "plasma-x11"},
-            "Xfce": {"xfce"}, "Cinnamon": {"cinnamon", "x-cinnamon"}, "MATE": {"mate"},
-            "LXQt": {"lxqt"}, "COSMIC": {"cosmic"}, "Sway": {"sway"}, "Hyprland": {"hyprland"}, "i3": {"i3"}}
+from ..support_matrix import support
 
 
 def query(arguments: list[str]) -> dict:
@@ -118,8 +112,10 @@ def package_inventory_arguments(installation: str) -> list[str]:
         command = ["rpm", "-qa", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}.%{ARCH}\n"]
     elif installation == "pacman":
         command = ["pacman", "-Q"]
-    else:
+    elif installation == "nixos-system":
         command = ["nix-store", "--query", "--requisites", "/run/current-system"]
+    else:
+        raise ValueError(f"unknown distribution inventory {installation!r}")
     return command
 
 
@@ -129,19 +125,21 @@ def package_inventory(installation: str) -> dict:
 
 def collect(environment: dict, binding: dict, guest: dict, display_protocol: str) -> tuple[dict, dict]:
     actual = release()
-    if actual["ID"] not in OS_IDS.get(environment["distribution"], set()):
+    os_ids = {name for row in environment["qualification"]["releases"] for name in row["os_ids"]}
+    if actual["ID"] not in os_ids:
         raise ValueError("installed distribution differs from its selected support row")
     session = graphical_session()
     desktop = environment["desktop"]
     reported = set(session.get("Desktop", "").casefold().split(":"))
-    marker_desktop = {"GNOME": "gnome", "Plasma": "plasma"}.get(desktop, desktop.casefold())
-    if (not reported & DESKTOPS.get(desktop, set()) or guest["desktop"] != marker_desktop
+    marker_desktop = desktop.casefold()
+    if (not reported.intersection(support()["desktops"][desktop]["session_ids"]) or guest["desktop"] != marker_desktop
             or session["Type"] != display_protocol):
         raise ValueError("actual desktop/display differs from its selected support row")
-    family = next((family for family, ids in {"deb": {"debian", "ubuntu", "linuxmint", "pop"},
-                   "rpm": {"fedora", "rhel", "rocky", "almalinux", "centos"},
-                   "pacman": {"arch", "archarm", "artix"}}.items() if actual["ID"] in ids), "nix")
-    inventory = package_inventory(family)
+    owners = [row["id"] for row in support()["installations"] if row["distribution_inventory"]
+              and row["id"] in environment["installations"]]
+    if len(owners) != 1:
+        raise ValueError("support row requires one distribution inventory")
+    inventory = package_inventory(owners[0])
     if inventory["exit_code"] != 0:
         raise ValueError("installed package inventory could not be recorded")
     observations = {"os_release": actual, "kernel": platform.uname()._asdict(), "session": session,

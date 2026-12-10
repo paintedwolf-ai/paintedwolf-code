@@ -9,10 +9,12 @@ import platform
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 import time
 
 from .app import InstalledApp, process_identity
+from ..graphics_device import drm_device, nvidia_devices
 from .desktop_workflow_latency_gui import workflow_samples_gui
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
@@ -21,8 +23,7 @@ from .workflow import ToolTurn, accepted, wait_settled
 
 SAMPLES = 20
 BUDGET_PATH = Path(__file__).resolve().parents[3] / 'lycaon/cmd/lycaon-perf/budgets.json'
-SOFTWARE_RENDERER_TOKENS = ('llvmpipe', 'softpipe', 'swrast', 'swiftshader', 'lavapipe')
-GPU_DEVICE_PREFIXES = ('/dev/dri/renderD', '/dev/dri/card', '/dev/nvidia')
+
 
 
 def distribution(values: list[float]) -> dict:
@@ -207,71 +208,20 @@ def _probe_graphical_session() -> dict:
 
 
 def _probe_graphics_renderer() -> dict:
-    """Query host graphics stack (glxinfo/eglinfo/vulkaninfo/nvidia-smi) and distinguish hardware vs software renderers."""
-    probes: dict[str, str] = {}
-    for name, cmd in [
-        ('glxinfo', ['glxinfo', '-B']),
-        ('eglinfo', ['eglinfo']),
-        ('vulkaninfo', ['vulkaninfo', '--summary']),
-        ('nvidia_smi', ['nvidia-smi', '--query-gpu=name,driver_version', '--format=csv,noheader']),
-    ]:
-        out = _run_probe_command(cmd, timeout=10)
-        if out:
-            probes[name] = out
-
-    active_renderer_lines: list[str] = []
-    hardware_devices: list[str] = []
-    software_devices: list[str] = []
-
-    for name, text in probes.items():
-        if name == 'nvidia_smi':
-            for line in text.splitlines():
-                stripped = line.strip()
-                if stripped:
-                    hardware_devices.append(stripped)
-            continue
-        for line in text.splitlines():
-            stripped = line.strip()
-            low = stripped.lower()
-            if name in {'glxinfo', 'eglinfo'} and any(m in low for m in ('opengl renderer', 'opengl es profile renderer')):
-                active_renderer_lines.append(stripped)
-                if any(tok in low for tok in SOFTWARE_RENDERER_TOKENS):
-                    software_devices.append(stripped)
-                else:
-                    hardware_devices.append(stripped)
-            elif name == 'vulkaninfo' and ('devicename' in low or 'device name' in low):
-                if any(tok in low for tok in SOFTWARE_RENDERER_TOKENS):
-                    software_devices.append(stripped)
-                else:
-                    hardware_devices.append(stripped)
-
-    active_sw = [
-        tok for tok in SOFTWARE_RENDERER_TOKENS
-        if any(tok in line.lower() for line in active_renderer_lines)
-    ]
-    if active_sw:
-        software_matches = active_sw
-    elif software_devices and not hardware_devices:
-        software_matches = [
-            tok for tok in SOFTWARE_RENDERER_TOKENS
-            if any(tok in line.lower() for line in software_devices)
-        ]
-    else:
-        software_matches = []
-
-    return {
-        'probes_present': sorted(probes.keys()),
-        'renderer_lines': (active_renderer_lines + hardware_devices + software_devices)[:16],
-        'hardware_devices': hardware_devices[:8],
-        'software_devices': software_devices[:8],
-        'software_renderer_matches': software_matches,
-        'hardware_renderer_detected': bool(hardware_devices) and not software_matches,
-    }
+    """Bind the host classification to the device of its active EGL display."""
+    raw = _run_probe_command([sys.executable, str(Path(__file__).resolve().parents[1] / "graphics_device.py")])
+    row = json.loads(raw) if raw else {}
+    hardware = [row["device"]] if row.get("kind") == "hardware" else []
+    software = [row["device"]] if row.get("kind") == "software" else []
+    return {"probes_present": ["egl"] if row else [], "renderer_lines": hardware + software,
+            "hardware_devices": hardware, "software_devices": software, "software_renderer_matches": software,
+            "hardware_renderer_detected": bool(hardware)}
 
 
 def _inspect_process_tree_gpu_fds(root_pid: int) -> dict:
     """Inspect /proc/<pid>/fd of the running installed desktop process tree for open hardware GPU device nodes."""
     pids = _descendant_pids(root_pid)
+    proprietary_gpus = nvidia_devices()
     gpu_fds: list[dict] = []
     fd_permission_denied_pids: list[int] = []
     for pid in pids:
@@ -293,12 +243,14 @@ def _inspect_process_tree_gpu_fds(root_pid: int) -> dict:
         for entry in entries:
             try:
                 target = os.readlink(entry)
+                held = entry.stat()
+                gpu = drm_device(held) or held.st_rdev in proprietary_gpus
             except PermissionError:
                 fd_permission_denied_pids.append(pid)
                 continue
             except OSError:
                 continue
-            if target.startswith(GPU_DEVICE_PREFIXES) and target not in seen_devices:
+            if gpu and target not in seen_devices:
                 seen_devices.add(target)
                 gpu_fds.append({'pid': pid, 'comm': comm, 'device': target})
     denied = sorted(set(fd_permission_denied_pids))

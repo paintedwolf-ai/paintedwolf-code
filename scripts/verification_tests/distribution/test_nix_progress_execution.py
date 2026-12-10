@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.linux_release import nix_runner as nix_progress
 
@@ -21,9 +22,9 @@ class NixProgressTests(unittest.TestCase):
             command = [sys.executable, "-c",
                        "import os;os.write(2,b'building fixture\\n');"
                        "os.write(1,b'{\"outputs\":[]}\\n');raise SystemExit(37)"]
-            with contextlib.redirect_stderr(console):
-                result = nix_progress.run(command, cwd=root,
-                    env={**os.environ, "PW_TEST_STAGE_PROGRESS": str(progress)})
+            with contextlib.redirect_stderr(console), \
+                    patch.dict(os.environ, {"PW_TEST_STAGE_PROGRESS": str(progress)}):
+                result = nix_progress.run(command, cwd=root, env={})
             self.assertEqual(result.returncode, 37)
             self.assertEqual(json.loads(result.stdout), {"outputs": []})
             self.assertEqual(progress.read_bytes(), b"earlier\nbuilding fixture\n")
@@ -34,9 +35,9 @@ class NixProgressTests(unittest.TestCase):
             root = Path(temporary)
             marker = root / "started"
             command = [sys.executable, "-c", "from pathlib import Path;Path('started').touch()"]
-            with self.assertRaises(OSError):
-                nix_progress.run(command, cwd=root,
-                    env={**os.environ, "PW_TEST_STAGE_PROGRESS": str(root / "missing/progress")})
+            with self.assertRaises(OSError), \
+                    patch.dict(os.environ, {"PW_TEST_STAGE_PROGRESS": str(root / "missing/progress")}):
+                nix_progress.run(command, cwd=root, env={})
             self.assertFalse(marker.exists())
 
     def test_console_failure_drains_the_child_and_refuses_success(self):
@@ -47,6 +48,6 @@ class NixProgressTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             command = [sys.executable, "-c", "import os;os.write(2,b'x'*(1<<20));print('{}')"]
-            with contextlib.redirect_stderr(BrokenConsole()), self.assertRaisesRegex(OSError, "console unavailable"):
-                nix_progress.run(command, cwd=root,
-                    env={**os.environ, "PW_TEST_STAGE_PROGRESS": str(root / "progress")})
+            with contextlib.redirect_stderr(BrokenConsole()), self.assertRaisesRegex(OSError, "console unavailable"), \
+                    patch.dict(os.environ, {"PW_TEST_STAGE_PROGRESS": str(root / "progress")}):
+                nix_progress.run(command, cwd=root, env={})

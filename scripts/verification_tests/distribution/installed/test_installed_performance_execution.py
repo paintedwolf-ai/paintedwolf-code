@@ -283,7 +283,8 @@ class InstalledPerformanceTests(unittest.TestCase):
                 def fake_readlink(p):
                     return '/dev/dri/renderD128' if str(p).endswith('/3') else '/dev/null'
 
-                with patch.object(performance.os, 'readlink', side_effect=fake_readlink):
+                with patch.object(performance.os, 'readlink', side_effect=fake_readlink), \
+                        patch.object(performance, 'drm_device', side_effect=lambda info: info.st_ino == (proc / '101/fd/3').stat().st_ino):
                     fds = performance._inspect_process_tree_gpu_fds(100)
                 self.assertTrue(fds['hardware_gpu_fd_open'])
                 self.assertEqual(fds['gpu_device_fds'], [{'pid': 101, 'comm': 'proc101', 'device': '/dev/dri/renderD128'}])
@@ -306,29 +307,14 @@ class InstalledPerformanceTests(unittest.TestCase):
             self.assertTrue(sess['graphical_session_active'])
             self.assertEqual(sess['session_type'], 'x11')
 
-        # _probe_graphics_renderer: glxinfo llvmpipe overrides nvidia-smi
-        def fake_probe_sw(cmd, timeout=10):
-            if cmd[0] == 'glxinfo':
-                return 'OpenGL renderer string: llvmpipe (LLVM 19.1.0, 256 bits)'
-            if cmd[0] == 'nvidia-smi':
-                return 'NVIDIA GeForce RTX 4090, 570.00'
-            return None
-
-        with patch.object(performance, '_run_probe_command', side_effect=fake_probe_sw):
-            r_sw = performance._probe_graphics_renderer()
-            self.assertFalse(r_sw['hardware_renderer_detected'])
-            self.assertIn('llvmpipe', r_sw['software_renderer_matches'])
-
-        # _probe_graphics_renderer: vulkaninfo hardware + llvmpipe coexistence without glxinfo
-        def fake_probe_vk(cmd, timeout=10):
-            if cmd[0] == 'vulkaninfo':
-                return 'deviceName = NVIDIA RTX 4090\ndeviceName = llvmpipe (LLVM 19.1.0)'
-            return None
-
-        with patch.object(performance, '_run_probe_command', side_effect=fake_probe_vk):
-            r_vk = performance._probe_graphics_renderer()
-            self.assertTrue(r_vk['hardware_renderer_detected'])
-            self.assertEqual(r_vk['software_renderer_matches'], [])
+        with patch.object(performance, '_run_probe_command', return_value='{"kind":"software","device":"EGL_MESA_device_software"}'):
+            observed = performance._probe_graphics_renderer()
+            self.assertFalse(observed['hardware_renderer_detected'])
+            self.assertEqual(observed['software_renderer_matches'], ['EGL_MESA_device_software'])
+        with patch.object(performance, '_run_probe_command', return_value='{"kind":"hardware","device":"/dev/dri/renderD128"}'):
+            observed = performance._probe_graphics_renderer()
+            self.assertTrue(observed['hardware_renderer_detected'])
+            self.assertEqual(observed['software_renderer_matches'], [])
 
         # _require_hardware_gpu from binding vs env
         self.assertTrue(performance._require_hardware_gpu({'hardware_profile': {'require_hardware_gpu': True}}))
