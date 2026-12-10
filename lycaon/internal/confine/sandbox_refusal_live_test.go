@@ -49,7 +49,8 @@ func TestKernelRefusalOfAWriteReachesItsAction(t *testing.T) {
 	testutil.FailErr(t, "resolve outside dir", err)
 	target := filepath.Join(outside, "escape")
 
-	refusals, out := refusalsOf(t, self, []string{t.TempDir()}, "/usr/bin/touch", target)
+	project := t.TempDir()
+	refusals, out := refusalsOf(t, self, []string{project}, "/usr/bin/touch", target)
 	if refusals.Witness != liveRefusalWitness {
 		t.Fatalf("witness = %s, want %s", refusals.Witness, liveRefusalWitness)
 	}
@@ -60,8 +61,28 @@ func TestKernelRefusalOfAWriteReachesItsAction(t *testing.T) {
 	if !ok {
 		t.Fatalf("the kernel's refusal of %s did not reach the action: %+v\noutput: %s", target, refusals.Refusals, out)
 	}
-	if refused.Recovery != confine.RecoverWriteRoot || refused.Grant != outside || refused.Process != "touch" {
-		t.Fatalf("refusal = %+v, want write_root %s from touch", refused, outside)
+	if refused.Layer != confine.FloorOutsideWriteRoots || refused.Recovery != confine.RecoverWriteRoot || refused.Grant != target || refused.CreatesDirectory || refused.Process != "touch" {
+		t.Fatalf("refusal = %+v, want an exact file grant for %s from touch", refused, target)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("refused file exists or could not be inspected: %v", err)
+	}
+
+	recovered := confine.Confinement{Roots: []string{project}, GrantedWriteRoots: []string{refused.Grant}, Network: confine.NetworkDeny}
+	if code, output := confinedRun(t, self, recovered, "/usr/bin/touch", target); code != 0 {
+		t.Fatalf("touch approved file: exit=%d, output=%s", code, output)
+	}
+	info, err := os.Lstat(target)
+	testutil.FailErr(t, "inspect approved file", err)
+	if !info.Mode().IsRegular() {
+		t.Fatalf("approved path has mode %v", info.Mode())
+	}
+	sibling := filepath.Join(outside, "sibling")
+	if code, output := confinedRun(t, self, recovered, "/usr/bin/touch", sibling); code == 0 {
+		t.Fatalf("touch unapproved sibling succeeded: %s", output)
+	}
+	if _, err := os.Lstat(sibling); !os.IsNotExist(err) {
+		t.Fatalf("unapproved sibling exists or could not be inspected: %v", err)
 	}
 }
 
