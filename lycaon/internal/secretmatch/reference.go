@@ -35,7 +35,7 @@ func (m *Matcher) ProjectLabeledWhere(
 // referenceable reports exact managed evidence for a whole live value. Other
 // hits may carry a propagated reference, but not the value's bounds.
 func referenceable(hit Match) bool {
-	return IsManagedRule(hit.RuleID) && hit.Reference != ""
+	return IsManagedRule(hit.RuleID) && !hit.Retired && hit.Reference != ""
 }
 
 // carveReferences splits iv into references for the managed values inside it
@@ -58,7 +58,7 @@ func carveReferences(iv redactionInterval, hits []Match) []redactionInterval {
 		if managed[i].Start != managed[j].Start {
 			return managed[i].Start < managed[j].Start
 		}
-		return managed[i].Reference < managed[j].Reference
+		return compareBinding(managed[i], managed[j]) < 0
 	})
 	chosen := make([]Match, 0, len(managed))
 	for _, hit := range managed {
