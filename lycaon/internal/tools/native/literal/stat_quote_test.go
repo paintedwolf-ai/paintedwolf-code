@@ -12,6 +12,9 @@ import (
 func TestStatQuotedNames(t *testing.T) {
 	h := formHarness(t)
 	reference, available := testutil.GNUReference(t.Context(), "stat", testutil.GNUCoreutils, "v9.12")
+	if available {
+		t.Logf("checking stat name rendering against %s", reference)
+	}
 	for name, want := range map[string]string{
 		"input": "input", "two words": "'two words'", "can't": `"can't"`, "cost'$5": `'cost'\''$5'`,
 		"line\nbreak": `'line'$'\n''break'`, "{": "'{'", "日本語": "日本語",
