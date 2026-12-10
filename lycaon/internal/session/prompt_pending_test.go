@@ -1,9 +1,11 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -31,10 +33,16 @@ func (escalatedGrounding) AfterPrompt(context.Context, string, []string) error {
 func (escalatedGrounding) Reset(string) {}
 
 // sessionEventsFor drains every delivered session event for one session.
+// sessionEventsFor returns the session's events in revision order, the order
+// clients apply them in.
 func sessionEventsFor(t *testing.T, hub *events.MemoryHub, ch <-chan api.EventEnvelope, sessionID string) []api.SessionEvent {
 	t.Helper()
 	hub.FlushDebounced()
-	var out []api.SessionEvent
+	type revisioned struct {
+		revision uint64
+		event    api.SessionEvent
+	}
+	var delivered []revisioned
 	for {
 		select {
 		case envelope := <-ch:
@@ -44,9 +52,14 @@ func sessionEventsFor(t *testing.T, hub *events.MemoryHub, ch <-chan api.EventEn
 			var event api.SessionEvent
 			testutil.FailErr(t, "decode session event", json.Unmarshal(envelope.Data, &event))
 			if event.ID == sessionID {
-				out = append(out, event)
+				delivered = append(delivered, revisioned{revision: envelope.EntityRevision, event: event})
 			}
 		default:
+			slices.SortStableFunc(delivered, func(a, b revisioned) int { return cmp.Compare(a.revision, b.revision) })
+			out := make([]api.SessionEvent, len(delivered))
+			for i, d := range delivered {
+				out[i] = d.event
+			}
 			return out
 		}
 	}
@@ -304,7 +317,7 @@ func TestQueuedReceiptClaimDoesNotDeadlockSessionSeenPublication(t *testing.T) {
 	database := testdbfixture.Open(t, "queue-seen.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	st := store.NewSQL(database)
-	st.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()))
+	st.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()), &events.Publisher{})
 	manager := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)

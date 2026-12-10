@@ -202,7 +202,7 @@ func TestSessionEventProjectIdentitySurvivesWorkspaceChanges(t *testing.T) {
 	sess := &api.Session{ID: "session", ProjectID: projectID}
 	for _, path := range []string{t.TempDir(), t.TempDir(), ""} {
 		sess.WorkspacePath = path
-		key := events.PublishKey{Project: sessionProjectKey(sess), Session: sess.ID}
+		key := events.PublishKey{Project: sessionProjectKey(sess), Session: sess.ID, EntityRevision: 1}
 		if key.Project != projectID {
 			t.Fatalf("workspace %q changed project identity to %q, want %q", path, key.Project, projectID)
 		}
@@ -212,7 +212,7 @@ func TestSessionEventProjectIdentitySurvivesWorkspaceChanges(t *testing.T) {
 
 func TestSessionEventRequiresPersistedProjectIdentity(t *testing.T) {
 	for _, sess := range []*api.Session{nil, {ID: "session", WorkspacePath: t.TempDir()}, {ID: "session"}} {
-		key := events.PublishKey{Project: sessionProjectKey(sess), Session: "session"}
+		key := events.PublishKey{Project: sessionProjectKey(sess), Session: "session", EntityRevision: 1}
 		if key.Project != "" {
 			t.Fatalf("session without persisted project produced identity %q", key.Project)
 		}
