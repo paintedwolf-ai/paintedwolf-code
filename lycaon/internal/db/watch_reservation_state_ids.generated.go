@@ -24,3 +24,18 @@ var allWatchReservationStateValues = []WatchReservationState{
 func AllWatchReservationStateValues() []WatchReservationState {
 	return append([]WatchReservationState(nil), allWatchReservationStateValues...)
 }
+
+// IsOutstanding reports whether the value is in the outstanding group: The
+// match waits for delivery, so it is still owed to the chat.
+func (v WatchReservationState) IsOutstanding() bool {
+	switch v {
+	case WatchReservationStatePending, WatchReservationStateReserved:
+		return true
+	}
+	return false
+}
+
+// WatchReservationStateOutstandingValues returns the outstanding group in vocab order.
+func WatchReservationStateOutstandingValues() []WatchReservationState {
+	return []WatchReservationState{WatchReservationStatePending, WatchReservationStateReserved}
+}

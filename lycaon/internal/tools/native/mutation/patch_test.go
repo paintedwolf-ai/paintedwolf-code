@@ -136,7 +136,7 @@ func TestPatchDryRunChangesNothingAndReportsTheSameHunks(t *testing.T) {
 	files := map[string]string{"f.txt": "zero\n" + strings.Replace(tenLines, "nine", "nine changed", 1), "fix.diff": twoHunkDiff}
 	h := newHarness(t, files)
 	dry := h.run("", "patch", "--dry-run", "-p1", "-i", "fix.diff")
-	if dry.result.Status != 1 || dry.result.EffectCertainty != toolcontract.NoEffect || h.read("f.txt") != files["f.txt"] {
+	if dry.result.Status != 1 || dry.result.EffectCertainty != toolcontract.EffectNone || h.read("f.txt") != files["f.txt"] {
 		t.Fatalf("dry run = %+v, f.txt=%q", dry.result, h.read("f.txt"))
 	}
 	real := h.run("", "patch", "-p1", "-i", "fix.diff")
@@ -192,7 +192,7 @@ func TestPatchRefusesBinaryAndUnsupportedForms(t *testing.T) {
 	prefix, _, _ := strings.Cut(threeFiles, "diff --git a/new")
 	h := newHarness(t, map[string]string{"a.txt": "one\ntwo\nthree\n", "fix.diff": prefix + binary})
 	r := h.run("", "patch", "-p1", "-i", "fix.diff")
-	if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.CommandNativeFormUnsupported || r.result.EffectCertainty != toolcontract.NoEffect {
+	if reject := toolrejection.AsToolReject(r.err); reject == nil || reject.Code != policycode.CommandNativeFormUnsupported || r.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("binary = %+v %v", r.result, r.err)
 	}
 	if h.read("a.txt") != "one\ntwo\nthree\n" || !h.absent("b.bin") {

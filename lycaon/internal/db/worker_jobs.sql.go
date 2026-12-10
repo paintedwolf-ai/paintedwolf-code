@@ -126,7 +126,11 @@ WHERE worker_jobs.id = ?6 AND status = 'pending' AND cancel_requested_at IS NULL
           -- codegen:WorkerStatus=complete:start
           'complete'
           -- codegen:WorkerStatus=complete:end
-        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
+        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+            -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+            'complete', 'open'
+            -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+          )
         OR (json_extract(upstream.scope_json, '$.mode') =
           -- codegen:TaskScopeMode=write:start
           'write'
@@ -846,7 +850,11 @@ WHERE consumer.status = 'pending' AND (
         -- codegen:WorkerStatus.unsuccessful:end
     ) OR
     (upstream.status = 'complete' AND (
-      COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open') OR
+      COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+        ) OR
       (json_extract(upstream.scope_json, '$.mode') = 'write' AND upstream.merge_status IN (
           -- codegen:WorkerMergeStatus.unlanded:start
           'orphaned', 'rejected', 'aborted'
@@ -2027,7 +2035,11 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
           -- codegen:WorkerStatus=complete:start
           'complete'
           -- codegen:WorkerStatus=complete:end
-        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
+        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+            -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+            'complete', 'open'
+            -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+          )
         OR (json_extract(upstream.scope_json, '$.mode') =
           -- codegen:TaskScopeMode=write:start
           'write'

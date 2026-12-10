@@ -3,9 +3,13 @@ name: InvocationProgramState
 go_package: lycaon/internal/db
 go_const_prefix: InvocationProgramState
 description: The state of a command program.
+groups:
+  active: The program has not settled, so its executions may still change.
 values:
   - id: running
+    groups: [active]
   - id: waiting
+    groups: [active]
   - id: completed
   - id: rejected
   - id: failed

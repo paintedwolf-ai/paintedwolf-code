@@ -26,3 +26,34 @@ var allInvocationOutputStreamValues = []InvocationOutputStream{
 func AllInvocationOutputStreamValues() []InvocationOutputStream {
 	return append([]InvocationOutputStream(nil), allInvocationOutputStreamValues...)
 }
+
+// IsAwaitsPublication reports whether the value is in the awaits_publication
+// group: The stream's output is readable only once its program's publication
+// commits.
+func (v InvocationOutputStream) IsAwaitsPublication() bool {
+	switch v {
+	case InvocationOutputStreamStdout, InvocationOutputStreamStderr, InvocationOutputStreamDetail:
+		return true
+	}
+	return false
+}
+
+// InvocationOutputStreamAwaitsPublicationValues returns the awaits_publication group in vocab order.
+func InvocationOutputStreamAwaitsPublicationValues() []InvocationOutputStream {
+	return []InvocationOutputStream{InvocationOutputStreamStdout, InvocationOutputStreamStderr, InvocationOutputStreamDetail}
+}
+
+// IsProcess reports whether the value is in the process group: The stream
+// carries a process's own output.
+func (v InvocationOutputStream) IsProcess() bool {
+	switch v {
+	case InvocationOutputStreamStdout, InvocationOutputStreamStderr:
+		return true
+	}
+	return false
+}
+
+// InvocationOutputStreamProcessValues returns the process group in vocab order.
+func InvocationOutputStreamProcessValues() []InvocationOutputStream {
+	return []InvocationOutputStream{InvocationOutputStreamStdout, InvocationOutputStreamStderr}
+}

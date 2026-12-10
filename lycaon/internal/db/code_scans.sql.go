@@ -15,7 +15,9 @@ const bindPublishedAssessmentSnapshot = `-- name: BindPublishedAssessmentSnapsho
 UPDATE security_assessments
 SET source_snapshot_id = ?1
 WHERE id IN (SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = ?2)
-  AND source_snapshot_id = 'warming'
+  AND source_snapshot_id =
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
 `
 
 type BindPublishedAssessmentSnapshotParams struct {
@@ -33,7 +35,9 @@ UPDATE code_scans
 SET source_snapshot_id = ?1
 WHERE id = ?2
   AND status = 'pending'
-  AND source_snapshot_id = 'warming'
+  AND source_snapshot_id =
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
 `
 
 type BindPublishedScanSnapshotParams struct {
@@ -222,9 +226,12 @@ func (q *Queries) CodeScanPageWatermark(ctx context.Context) (int64, error) {
 }
 
 const codeScanSourceSnapshotID = `-- name: CodeScanSourceSnapshotID :one
+;
+
 SELECT source_snapshot_id FROM code_scans WHERE id = ?1
 `
 
+// codegen:ScanSourceSnapshot=warming:end
 func (q *Queries) CodeScanSourceSnapshotID(ctx context.Context, id string) (string, error) {
 	row := q.db.QueryRowContext(ctx, codeScanSourceSnapshotID, id)
 	var source_snapshot_id string
@@ -1610,7 +1617,10 @@ func (q *Queries) MarkWorkflowScanTerminalNotified(ctx context.Context, arg Mark
 const nextPendingScanID = `-- name: NextPendingScanID :one
 SELECT id FROM code_scans
 WHERE status = 'pending'
-  AND source_snapshot_id != 'warming'
+  AND source_snapshot_id !=
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
+    -- codegen:ScanSourceSnapshot=warming:end
 ORDER BY CASE WHEN scanner_id = 'lycaon-sast' THEN 1 ELSE 0 END, created_at
 LIMIT 1
 `
@@ -1867,6 +1877,8 @@ func (q *Queries) SetScanRunFailure(ctx context.Context, arg SetScanRunFailurePa
 }
 
 const setScanSourceFacts = `-- name: SetScanSourceFacts :exec
+;
+
 UPDATE scan_run_facts
 SET source_capture_quality = ?1,
     source_admission_mode = ?2
@@ -1879,6 +1891,7 @@ type SetScanSourceFactsParams struct {
 	ScanID               string `json:"scan_id"`
 }
 
+// codegen:ScanSourceSnapshot=warming:end
 func (q *Queries) SetScanSourceFacts(ctx context.Context, arg SetScanSourceFactsParams) error {
 	_, err := q.db.ExecContext(ctx, setScanSourceFacts, arg.SourceCaptureQuality, arg.SourceAdmissionMode, arg.ScanID)
 	return err
@@ -1941,7 +1954,10 @@ func (q *Queries) TransferWorkflowScanBindings(ctx context.Context, arg Transfer
 const warmingObligationIDs = `-- name: WarmingObligationIDs :many
 SELECT cs.id
 FROM code_scans cs
-WHERE cs.status = 'pending' AND cs.source_snapshot_id = 'warming'
+WHERE cs.status = 'pending' AND cs.source_snapshot_id =
+    -- codegen:ScanSourceSnapshot=warming:start
+    'warming'
+    -- codegen:ScanSourceSnapshot=warming:end
 ORDER BY cs.created_at, cs.rowid
 LIMIT ?
 `

@@ -1,6 +1,7 @@
 name: WorkflowRunStatus
 go_const_prefix: WorkflowRunStatus
 groups:
+  purgeable: Retention may purge the run's operation receipts.
   active: The run holds its session's one active-run slot and keeps its project busy.
   terminal: The run has ended and carries completed_at.
 values:
@@ -11,11 +12,11 @@ values:
   - id: paused_on_child
     groups: [active]
   - id: complete
-    groups: [terminal]
+    groups: [terminal, purgeable]
   - id: failed
     groups: [terminal]
   - id: canceled
-    groups: [terminal]
+    groups: [terminal, purgeable]
   - id: interrupted
-    groups: [terminal]
+    groups: [terminal, purgeable]
     comment: "closes orphaned catalog or child runs. Session-ambient roots persist across idle gaps."

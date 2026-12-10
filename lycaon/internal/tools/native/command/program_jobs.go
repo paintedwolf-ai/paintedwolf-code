@@ -232,7 +232,7 @@ func (j *SessionJobs) start(ctx context.Context, commandLine string, run func(co
 			}
 			if ctx.Err() != nil {
 				status := j.signalStatus(handle)
-				result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.NoEffect}
+				result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}
 				j.record(handle, result, ctx.Err())
 				return bgprocess.ProgramJobResult{ExitCode: result.Status, ActivityState: "interrupted"}, ctx.Err()
 			}

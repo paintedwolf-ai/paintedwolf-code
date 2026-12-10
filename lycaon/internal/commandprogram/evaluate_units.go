@@ -101,7 +101,7 @@ func (f *frame) source(ctx context.Context, s commandsurface.Statement, fields F
 	}
 	defer func() { finalErr = errors.Join(finalErr, lease.Close()) }()
 	if err := preflight(lease.Plan.Statements, f.e.ports); err != nil {
-		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandSyntaxUnsupported, EffectCertainty: toolcontract.NoEffect}, err)
+		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandSyntaxUnsupported, EffectCertainty: toolcontract.EffectNone}, err)
 		var refusal *EvaluationRefusal
 		errors.As(err, &refusal)
 		rejected := f.refuse(refusal.Node, refusal.Code, refusal.Expected, nil)
@@ -137,13 +137,13 @@ func (f *frame) sourceRefusal(ctx context.Context, run *childRun, s commandsurfa
 	var integrity *SourceIntegrityError
 	switch {
 	case errors.As(err, &diagnostic):
-		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: diagnostic.Code, EffectCertainty: toolcontract.NoEffect}, err)
+		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: diagnostic.Code, EffectCertainty: toolcontract.EffectNone}, err)
 		if report := f.e.ports.Refusals; report != nil {
 			report(f.io.streams.Error, RefusalReport{Operation: command, Operand: fmt.Sprintf("line %d", diagnostic.Span.Line), Code: diagnostic.Code, Expected: diagnostic.Expected, Span: diagnostic.Span, Cause: err})
 		}
 		return f.refuse(s.SyntaxLocation, diagnostic.Code, diagnostic.Expected, err)
 	case errors.As(err, &integrity):
-		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandOperandInvalid, EffectCertainty: toolcontract.NoEffect}, err)
+		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandOperandInvalid, EffectCertainty: toolcontract.EffectNone}, err)
 		return f.refuse(s.SyntaxLocation, policycode.CommandOperandInvalid, "an exact captured source unit", err)
 	default:
 		return f.settle(ctx, run, ownerResult(err), err)

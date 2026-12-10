@@ -3,6 +3,7 @@ package gitadmin
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"net/http"
@@ -456,11 +457,7 @@ func writeCheckoutEditorBlocker(
 	for _, wid := range checkoutIDs {
 		branchID := "worktree:" + wid
 		var mutDocID, mutRootID, mutPath, mutStatus string
-		err := s.Database.QueryRowContext(ctx, `
-			SELECT document_id, root_id, path, status
-			FROM editor_mutations
-			WHERE project_id = ? AND branch_id = ? AND status IN ('prepared', 'file_applied', 'conflict')
-			ORDER BY created_at ASC LIMIT 1`, projectID, branchID).Scan(&mutDocID, &mutRootID, &mutPath, &mutStatus)
+		err := s.Database.QueryRowContext(ctx, checkoutEditorBlockerSQL, projectID, branchID).Scan(&mutDocID, &mutRootID, &mutPath, &mutStatus)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return false, err
 		}
@@ -503,3 +500,6 @@ func writeCheckoutEditorBlocker(
 	}
 	return false, nil
 }
+
+//go:embed checkout_editor_blocker.sql
+var checkoutEditorBlockerSQL string

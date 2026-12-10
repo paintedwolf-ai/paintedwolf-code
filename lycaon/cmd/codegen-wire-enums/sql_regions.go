@@ -3,21 +3,31 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"strings"
 )
 
-// sqlRegionFiles are the SQL sources whose codegen regions the vocabularies
-// fill: the fresh-install schema and the sqlc queries. Migration steps are
-// frozen by checksum and keep the literal values they shipped with.
+// sqlRegionFiles lists the schema, then every other SQL source under
+// lycaon/internal. Migration step sources are frozen and are left out.
 func sqlRegionFiles(absRoot string) ([]string, error) {
-	db := filepath.Join(absRoot, "lycaon", "internal", "db")
-	queries, err := filepath.Glob(filepath.Join(db, "queries", "*.sql"))
-	if err != nil {
-		return nil, err
-	}
-	return append([]string{filepath.Join(db, "schema.sql")}, queries...), nil
+	internal := filepath.Join(absRoot, "lycaon", "internal")
+	schema := filepath.Join(internal, "db", "schema.sql")
+	migrations := filepath.Join(internal, "db", "migrations")
+	paths := []string{schema}
+	err := filepath.WalkDir(internal, func(path string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case entry.IsDir() && path == migrations:
+			return filepath.SkipDir
+		case !entry.IsDir() && filepath.Ext(path) == ".sql" && path != schema:
+			paths = append(paths, path)
+		}
+		return nil
+	})
+	return paths, err
 }
 
 var (

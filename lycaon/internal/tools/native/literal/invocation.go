@@ -164,7 +164,7 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 	err = tools.CommandResourceRejection(err)
 	err = projectpaths.WithPathRejection(err, inv.request.Invocation.Span)
 	if err != nil {
-		result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+		result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 		if reject := toolrejection.AsToolReject(err); reject != nil {
 			result.Status, result.Terminal, result.StopCode = 2, toolcontract.ProducerRefused, reject.Code
 		}
@@ -173,7 +173,7 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 		}
 		return result, err
 	}
-	result := toolcontract.ProducerResult{Status: inv.status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+	result := toolcontract.ProducerResult{Status: inv.status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 	switch {
 	case inv.status == 0:
 		result.PublicationEligible = true
@@ -188,7 +188,7 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 func (o *Owners) Invoke(ctx context.Context, tc tools.ToolContext, paths *projectpaths.ProgramPaths, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	prepared, err := o.Prepare(paths, request)
 	if err != nil {
-		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 		if reject := toolrejection.AsToolReject(err); reject != nil {
 			result.Terminal, result.StopCode = toolcontract.ProducerRefused, reject.Code
 		}

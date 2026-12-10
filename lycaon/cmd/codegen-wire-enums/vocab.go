@@ -34,6 +34,9 @@ type EnumDef struct {
 	// storage vocabulary. Such a vocabulary is not on the wire: it renders Go
 	// into that package and SQL regions, and no OpenAPI schema.
 	GoPackage string `yaml:"go_package"`
+	// OpenAPI also renders a storage vocabulary's OpenAPI schema, for a wire
+	// field that carries its values while the Go stays in its package.
+	OpenAPI bool `yaml:"openapi"`
 	// GoUntyped renders a storage vocabulary's constants without a named
 	// type, for a package whose fields hold these values as plain strings.
 	GoUntyped bool `yaml:"go_untyped"`

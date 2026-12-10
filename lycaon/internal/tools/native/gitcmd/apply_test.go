@@ -125,7 +125,7 @@ func TestApplyReportsMatchBundledGit(t *testing.T) {
 		args := append(append([]string{}, words...), "change.diff")
 		want, wantErr, wantStatus := h.direct(h.root, append([]string{"apply"}, args...)...)
 		r := h.apply("", args...)
-		if r.err != nil || r.result.Status != wantStatus || r.stdout != want || r.stderr != wantErr || r.result.EffectCertainty != toolcontract.NoEffect {
+		if r.err != nil || r.result.Status != wantStatus || r.stdout != want || r.stderr != wantErr || r.result.EffectCertainty != toolcontract.EffectNone {
 			t.Fatalf("git apply %v:\ngot  %d %q %q %v\nwant %d %q %q", words, r.result.Status, r.stdout, r.stderr, r.err, wantStatus, want, wantErr)
 		}
 	}
@@ -148,7 +148,7 @@ func TestApplyWritesTheWorkTreeOnlyWhenEverySectionApplies(t *testing.T) {
 	h.clean()
 	h.write("a.txt", "changed\n")
 	r = h.apply(sample, "-v")
-	if r.result.Status != 1 || r.result.EffectCertainty != toolcontract.NoEffect {
+	if r.result.Status != 1 || r.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("partial apply = %+v %v", r.result, r.err)
 	}
 	if !h.absent("c.txt") || h.read("sub/b.txt") != "bee\n" {
@@ -167,7 +167,7 @@ func TestApplyCheckAndPatchDryRunReportTheSameHunks(t *testing.T) {
 	prefix, _, _ := strings.Cut(sample, "diff --git a/c.txt")
 	diff := strings.Replace(prefix, "@@ -1,3 +1,4 @@\n one\n two\n three\n+four\n", "@@ -1,2 +1,2 @@\n-one\n+ONE\n two\n@@ -2,2 +2,3 @@\n two\n three\n+four\n", 1)
 	check := h.apply(diff, "--check")
-	if check.result.Status != 1 || check.result.EffectCertainty != toolcontract.NoEffect || h.read("a.txt") != "one\ntwo\nTHREE\n" {
+	if check.result.Status != 1 || check.result.EffectCertainty != toolcontract.EffectNone || h.read("a.txt") != "one\ntwo\nTHREE\n" {
 		t.Fatalf("--check = %+v, a.txt=%q", check.result, h.read("a.txt"))
 	}
 	dry := h.patch(diff, "--dry-run", "-p1", "-F", "0")

@@ -60,10 +60,10 @@ func TestProgramFailureKeepsActualParentAndEffectsOnProviderProjection(t *testin
 	f := newProgramReceiptFixture(t)
 	read := f.child(t)
 	f.start(t, read)
-	testutil.FailErr(t, "settle actual invoked read", f.recorder.SettleChild(t.Context(), read.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, OwnerInvoked: true, OutputPublishable: true, DetailReference: "output:read-detail"}))
+	testutil.FailErr(t, "settle actual invoked read", f.recorder.SettleChild(t.Context(), read.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, OwnerInvoked: true, OutputPublishable: true, DetailReference: "output:read-detail"}))
 	denied := f.childFor(t, "write")
 	code := policycode.CommandEffectNotAllowed
-	testutil.FailErr(t, "settle refused child", f.recorder.SettleChild(t.Context(), denied.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: code, EffectCertainty: toolcontract.NoEffect}, DetailReference: "output:scope-refusal"}))
+	testutil.FailErr(t, "settle refused child", f.recorder.SettleChild(t.Context(), denied.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: code, EffectCertainty: toolcontract.EffectNone}, DetailReference: "output:scope-refusal"}))
 	testutil.FailErr(t, "settle program without erasing read", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{State: "rejected", StopCode: code.String(), DetailReference: "output:program-detail"}))
 	cause := &toolrejection.ToolReject{Code: code, OwnerRef: denied.Definition().Facts().Contract.Owner, Data: map[string]any{"field": "path", "path": "input", "source_unit_id": "owner-input", "source_start_byte": 2, "source_end_byte": 3, "source_line": 9, "source_column": 4, "large": strings.Repeat("x", 40<<10), "owner_detail": "denied for " + feedbackProtected}}
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: f.session, ToolCallID: "actual-model-call"}}
@@ -237,7 +237,7 @@ func TestProgramFeedbackFreezesOwnerDetailsBeforeRetainingThem(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 	read := f.childFor(t, "read")
 	code := policycode.WritePathDenied
-	testutil.FailErr(t, "settle actual refusal", f.recorder.SettleChild(t.Context(), read.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: code, EffectCertainty: toolcontract.NoEffect}, DetailReference: "output:refusal"}))
+	testutil.FailErr(t, "settle actual refusal", f.recorder.SettleChild(t.Context(), read.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: code, EffectCertainty: toolcontract.EffectNone}, DetailReference: "output:refusal"}))
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: f.session, ToolCallID: "actual-model-call"}}
 	nested := map[string]any{"path": "original", "items": []any{map[string]any{"ranges": []string{"original-range"}}}, "raw": string([]byte{0xff})}
 	cause := &toolrejection.ToolReject{Code: code, Data: map[string]any{"details": nested}}

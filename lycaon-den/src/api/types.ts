@@ -12508,6 +12508,26 @@ export interface components {
             skip_reason?: string;
         };
         /**
+         * @description The kind of effect a tool call has, which decides how it recovers.
+         * @enum {string}
+         */
+        InvocationLifecycle: "read_only" | "db_transaction" | "journaled_mutation" | "durable_job" | "effect_attempt" | "ephemeral_control";
+        /**
+         * @description Whether a tool call's effect can be undone.
+         * @enum {string}
+         */
+        InvocationReversibility: "reversible" | "recoverable" | "irreversible";
+        /**
+         * @description The proof a settled tool call keeps.
+         * @enum {string}
+         */
+        InvocationEvidencePolicy: "result" | "commit" | "journal" | "job" | "attempt" | "control";
+        /**
+         * @description How a tool call left unfinished is settled after a restart.
+         * @enum {string}
+         */
+        InvocationRecoveryPolicy: "none" | "owner" | "journal" | "resume" | "abandon";
+        /**
          * @description The durable state of one registered tool call.
          * @enum {string}
          */
@@ -12534,6 +12554,11 @@ export interface components {
             /** @enum {string} */
             disposition: "retry" | "human_decision" | "control_plane";
         };
+        /**
+         * @description The verdict on a tool call's source evidence.
+         * @enum {string}
+         */
+        SourceVerdict: "passed" | "failed" | "unverifiable";
         InvocationReceipt: {
             /** Format: uuid */
             id: string;
@@ -12542,14 +12567,10 @@ export interface components {
             contract_digest: string;
             args_digest: string;
             owner: string;
-            /** @enum {string} */
-            lifecycle: "read_only" | "db_transaction" | "journaled_mutation" | "durable_job" | "effect_attempt" | "ephemeral_control";
-            /** @enum {string} */
-            reversibility: "reversible" | "recoverable" | "irreversible";
-            /** @enum {string} */
-            evidence_policy: "result" | "commit" | "journal" | "job" | "attempt" | "control";
-            /** @enum {string} */
-            recovery_policy: "none" | "owner" | "journal" | "resume" | "abandon";
+            lifecycle: components["schemas"]["InvocationLifecycle"];
+            reversibility: components["schemas"]["InvocationReversibility"];
+            evidence_policy: components["schemas"]["InvocationEvidencePolicy"];
+            recovery_policy: components["schemas"]["InvocationRecoveryPolicy"];
             status: components["schemas"]["InvocationStatus"];
             invoked: boolean;
             evidence: components["schemas"]["InvocationEvidence"];
@@ -12559,11 +12580,8 @@ export interface components {
             source_revision?: string;
             /** @description SHA-256 identity of the workspace root, without exposing its local path. */
             source_root_digest?: string;
-            /**
-             * @description Terminal verdict stated by a command or verify subsystem owner, bound to source_revision. Absent for every other tool and for a launch that had not exited. This is the fact that discharges a source verification obligation; the result body never is.
-             * @enum {string}
-             */
-            source_verdict?: "passed" | "failed" | "unverifiable";
+            /** @description Terminal verdict stated by a command or verify subsystem owner, bound to source_revision. Absent for every other tool and for a launch that had not exited. This is the fact that discharges a source verification obligation; the result body never is. */
+            source_verdict?: components["schemas"]["SourceVerdict"];
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
@@ -34090,10 +34108,15 @@ export type CompletionReportDefectCode = components["schemas"]["CompletionReport
 export type CompletionReportDefect = components["schemas"]["CompletionReportDefect"];
 export type CompletionReportMeta = components["schemas"]["CompletionReportMeta"];
 export type IndexWarmingMeta = components["schemas"]["IndexWarmingMeta"];
+export type InvocationLifecycle = components["schemas"]["InvocationLifecycle"];
+export type InvocationReversibility = components["schemas"]["InvocationReversibility"];
+export type InvocationEvidencePolicy = components["schemas"]["InvocationEvidencePolicy"];
+export type InvocationRecoveryPolicy = components["schemas"]["InvocationRecoveryPolicy"];
 export type InvocationStatus = components["schemas"]["InvocationStatus"];
 export type InvocationEvidence = components["schemas"]["InvocationEvidence"];
 export type InvocationFailure = components["schemas"]["InvocationFailure"];
 export type InvocationIsolation = components["schemas"]["InvocationIsolation"];
+export type SourceVerdict = components["schemas"]["SourceVerdict"];
 export type InvocationReceipt = components["schemas"]["InvocationReceipt"];
 export type ToolResultOutcome = components["schemas"]["ToolResultOutcome"];
 export type FeedbackSubject = components["schemas"]["FeedbackSubject"];

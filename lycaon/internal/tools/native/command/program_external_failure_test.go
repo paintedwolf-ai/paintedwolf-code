@@ -12,10 +12,10 @@ import (
 )
 
 func TestExternalLaunchFailurePreservesTypedRefusal(t *testing.T) {
-	fallback := toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+	fallback := toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 	rejection := errors.Join(errors.New("launch admission"), &toolrejection.ToolReject{Code: policycode.RootNotAttached})
 	got := externalLaunchFailure(rejection, fallback)
-	if got.Status != 2 || got.Terminal != toolcontract.ProducerRefused || got.StopCode != policycode.RootNotAttached || got.EffectCertainty != toolcontract.NoEffect {
+	if got.Status != 2 || got.Terminal != toolcontract.ProducerRefused || got.StopCode != policycode.RootNotAttached || got.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("typed launch refusal = %+v", got)
 	}
 	if ordinary := externalLaunchFailure(errors.New("executable unavailable"), fallback); ordinary != fallback {

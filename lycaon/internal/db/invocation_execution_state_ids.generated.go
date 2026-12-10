@@ -45,3 +45,78 @@ func (v InvocationExecutionState) IsActive() bool {
 func InvocationExecutionStateActiveValues() []InvocationExecutionState {
 	return []InvocationExecutionState{InvocationExecutionStatePrepared, InvocationExecutionStateWaiting, InvocationExecutionStateRunning}
 }
+
+// IsExited reports whether the value is in the exited group: The execution ran
+// to an exit, so its status decides whether it failed.
+func (v InvocationExecutionState) IsExited() bool {
+	switch v {
+	case InvocationExecutionStateCompleted, InvocationExecutionStateFailed:
+		return true
+	}
+	return false
+}
+
+// InvocationExecutionStateExitedValues returns the exited group in vocab order.
+func InvocationExecutionStateExitedValues() []InvocationExecutionState {
+	return []InvocationExecutionState{InvocationExecutionStateCompleted, InvocationExecutionStateFailed}
+}
+
+// IsProceeding reports whether the value is in the proceeding group: The
+// execution has not finished and is not waiting.
+func (v InvocationExecutionState) IsProceeding() bool {
+	switch v {
+	case InvocationExecutionStatePrepared, InvocationExecutionStateRunning:
+		return true
+	}
+	return false
+}
+
+// InvocationExecutionStateProceedingValues returns the proceeding group in vocab order.
+func InvocationExecutionStateProceedingValues() []InvocationExecutionState {
+	return []InvocationExecutionState{InvocationExecutionStatePrepared, InvocationExecutionStateRunning}
+}
+
+// IsStartable reports whether the value is in the startable group: The
+// execution may still start its native command.
+func (v InvocationExecutionState) IsStartable() bool {
+	switch v {
+	case InvocationExecutionStatePrepared, InvocationExecutionStateWaiting:
+		return true
+	}
+	return false
+}
+
+// InvocationExecutionStateStartableValues returns the startable group in vocab order.
+func InvocationExecutionStateStartableValues() []InvocationExecutionState {
+	return []InvocationExecutionState{InvocationExecutionStatePrepared, InvocationExecutionStateWaiting}
+}
+
+// IsStopped reports whether the value is in the stopped group: The execution
+// ended without completing.
+func (v InvocationExecutionState) IsStopped() bool {
+	switch v {
+	case InvocationExecutionStateRefused, InvocationExecutionStateFailed, InvocationExecutionStateInterrupted:
+		return true
+	}
+	return false
+}
+
+// InvocationExecutionStateStoppedValues returns the stopped group in vocab order.
+func InvocationExecutionStateStoppedValues() []InvocationExecutionState {
+	return []InvocationExecutionState{InvocationExecutionStateRefused, InvocationExecutionStateFailed, InvocationExecutionStateInterrupted}
+}
+
+// IsUnadmitted reports whether the value is in the unadmitted group: The
+// execution only records preparation or a refusal, so it admitted no activity.
+func (v InvocationExecutionState) IsUnadmitted() bool {
+	switch v {
+	case InvocationExecutionStatePrepared, InvocationExecutionStateRefused:
+		return true
+	}
+	return false
+}
+
+// InvocationExecutionStateUnadmittedValues returns the unadmitted group in vocab order.
+func InvocationExecutionStateUnadmittedValues() []InvocationExecutionState {
+	return []InvocationExecutionState{InvocationExecutionStatePrepared, InvocationExecutionStateRefused}
+}

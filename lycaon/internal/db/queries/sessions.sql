@@ -802,3 +802,22 @@ SELECT m.ts FROM session_source_turns t
 JOIN messages m ON m.id = t.opening_message_id
 WHERE t.session_id = ? AND m.origin = 'user' AND m.ts <= ?
 ORDER BY m.ord DESC LIMIT 1;
+
+-- name: HasActiveProjectSessions :one
+SELECT EXISTS(
+    SELECT 1 FROM sessions s
+    WHERE s.project_id = sqlc.arg(project_id)
+      AND s.archived_at IS NULL
+      AND (
+        s.status = 'busy'
+        OR s.activity_at > sqlc.arg(active_since)
+        OR EXISTS (
+          SELECT 1 FROM turns t
+          WHERE t.session_id = s.id AND t.status IN (
+              -- codegen:TurnStatus.unpublished:start
+              'running', 'recovering'
+              -- codegen:TurnStatus.unpublished:end
+          )
+        )
+      )
+) AS active;

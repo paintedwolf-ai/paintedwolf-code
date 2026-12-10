@@ -1,6 +1,9 @@
-# InvocationReversibility: stored in invocation_receipts.reversibility.
+# InvocationReversibility: stored in invocation_receipts.reversibility and
+# carried by InvocationReceipt.reversibility. The nativemanifest constants and
+# the OpenAPI schema are generated from this file.
 name: InvocationReversibility
 go_package: lycaon/internal/nativemanifest
+openapi: true
 go_untyped: true
 go_const_prefix: Tier
 description: Whether a tool call's effect can be undone.

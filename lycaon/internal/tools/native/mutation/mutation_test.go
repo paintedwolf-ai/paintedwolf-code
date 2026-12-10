@@ -215,7 +215,7 @@ func TestRedirectOutsideRootsIsRefusedWithoutEffect(t *testing.T) {
 	}
 	r := h.run("", "rm", "-f", "--", outside)
 	reject := toolrejection.AsToolReject(r.err)
-	if r.result.Terminal != toolcontract.ProducerRefused || reject == nil || reject.Code.String() != r.result.StopCode.String() || r.result.EffectCertainty != toolcontract.NoEffect {
+	if r.result.Terminal != toolcontract.ProducerRefused || reject == nil || reject.Code.String() != r.result.StopCode.String() || r.result.EffectCertainty != toolcontract.EffectNone {
 		t.Fatalf("rm outside roots %+v %v %q", r.result, r.err, r.stderr)
 	}
 }

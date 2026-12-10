@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"path"
@@ -247,9 +248,7 @@ func (e *StandingEngine) ActiveRunSpendLimit(ctx context.Context, sessionID stri
 	var limitUSD float64
 	var allowUnpriced int
 	err := e.store.db.QueryRowContext(ctx,
-		`SELECT spend_limit_usd, allow_unpriced FROM watch_runs
-		 WHERE session_id = ? AND status IN ('running', 'waiting_for_owner')
-		 ORDER BY created_at DESC LIMIT 1`, strings.TrimSpace(sessionID)).Scan(&limitUSD, &allowUnpriced)
+		sessionRunSpendLimitSQL, strings.TrimSpace(sessionID)).Scan(&limitUSD, &allowUnpriced)
 	if err != nil || allowUnpriced == 1 || limitUSD <= 0 {
 		return 0, false
 	}
@@ -304,3 +303,6 @@ func (e *StandingEngine) ListRuns(ctx context.Context, projectID, watchID, after
 	}
 	return out, nextCursor, nil
 }
+
+//go:embed session_run_spend_limit.sql
+var sessionRunSpendLimitSQL string

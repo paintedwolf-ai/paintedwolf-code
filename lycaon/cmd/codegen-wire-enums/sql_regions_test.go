@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -184,6 +185,7 @@ func TestRanksRefuseMissingDuplicateAndUndeclaredPositions(t *testing.T) {
 // and refuses values its vocabulary does not declare.
 func TestPredicatesRenderEveryClauseInSQLAndGo(t *testing.T) {
 	e := groupedFixture()
+	e.GoConstPrefix = e.Name
 	p := PredicateDef{Name: "OpenMerge", Description: "A merge still open.", GoType: "Row", All: []PredicateClause{
 		{Column: "state", Field: "State", Vocabulary: e.Name, NotIn: []string{"merged"}},
 		{Column: "held", Field: "Held", Absent: absentFlag},
@@ -245,7 +247,7 @@ func TestUntypedVocabularyRendersPlainConstants(t *testing.T) {
 	for _, value := range e.Values {
 		name, err := e.constName(value)
 		testutil.FailErr(t, "const name", err)
-		if !strings.Contains(string(out), fmt.Sprintf("%s = %q", name, value.ID)) {
+		if !regexp.MustCompile(fmt.Sprintf(`(?m)^\t%s +%s$`, name, regexp.QuoteMeta(fmt.Sprintf("= %q", value.ID)))).Match(out) {
 			t.Fatalf("constant %s missing:\n%s", name, out)
 		}
 	}

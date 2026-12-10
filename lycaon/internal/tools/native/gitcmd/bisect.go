@@ -60,7 +60,7 @@ func runBisect(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitre
 	b := &bisect{ctx: ctx, p: p, tc: tc, root: repo.Root, out: out, stderr: stderr}
 	var err error
 	if b.state, err = git.ReadBisect(ctx, b.root); err != nil {
-		return settleGitError(err, stderr, toolcontract.NoEffect)
+		return settleGitError(err, stderr, toolcontract.EffectNone)
 	}
 	operands := p.Argv.Operands().Values()
 	var status int
@@ -86,7 +86,7 @@ func runBisect(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitre
 }
 
 func (b *bisect) settle(status int, err error) (toolcontract.ProducerResult, error) {
-	certainty := toolcontract.NoEffect
+	certainty := toolcontract.EffectNone
 	if b.effects {
 		certainty = toolcontract.EffectCompleted
 	}

@@ -1,10 +1,15 @@
 package sqlschema
 
 import (
+	"go/ast"
 	"go/constant"
+	"go/token"
 	"go/types"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/test/contract/invariants"
@@ -73,11 +78,36 @@ var (
 	vocabularyID  = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 )
 
-// Every list of identifier values a schema column is compared with comes from
-// a declared vocabulary: a codegen region or a Go-typed values: list. An empty
-// value names an unset column and may stand beside the declared list.
+// Every list of identifier values a SQL statement compares a column with comes
+// from a declared vocabulary: a codegen region, or in the schema a Go-typed
+// values: list. Statements live in the schema, in other .sql files and in Go
+// string literals; migration steps are frozen and keep their literal lists. An
+// empty value names an unset column and may stand beside the declared list.
 func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
-	text := codegenRegion.ReplaceAllString(r.Text(invariants.SchemaPath), "")
+	reportLiteralLists(r, invariants.SchemaPath, r.Text(invariants.SchemaPath))
+	for _, f := range r.Tree("lycaon/internal", ".sql") {
+		rel := path.Join("lycaon/internal", filepath.ToSlash(f.Rel))
+		if rel != invariants.SchemaPath && !strings.Contains(rel, "/migrations/") {
+			reportLiteralLists(r, rel, f.Text())
+		}
+	}
+	statements := func(f *invariants.GoFile) bool {
+		return !f.IsTest && !strings.HasSuffix(f.Rel, ".sql.go") && !strings.Contains(f.Rel, "/migrations/")
+	}
+	for _, f := range r.GoFiles(statements, "internal") {
+		ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if text, err := strconv.Unquote(lit.Value); err == nil {
+					reportLiteralLists(r, f.Site(lit.Pos()), text)
+				}
+			}
+			return true
+		})
+	}
+}
+
+func reportLiteralLists(r *invariants.Run, source, sql string) {
+	text := codegenRegion.ReplaceAllString(sql, "")
 	text = markedList.ReplaceAllString(text, "")
 	for _, m := range columnList.FindAllStringSubmatch(text, -1) {
 		var declared []string
@@ -87,7 +117,7 @@ func vocabularyListsHaveDeclaredSources(r *invariants.Run) {
 			}
 		}
 		if len(declared) > 0 && !slices.ContainsFunc(declared, func(v string) bool { return !vocabularyID.MatchString(v) }) {
-			r.Report("%s compares %s with a literal list (%s); declare it in a vocabulary and render it in a codegen region", invariants.SchemaPath, m[1], strings.Join(declared, ", "))
+			r.Report("%s compares %s with a literal list (%s); declare it in a vocabulary and render it in a codegen region", source, m[1], strings.Join(declared, ", "))
 		}
 	}
 }

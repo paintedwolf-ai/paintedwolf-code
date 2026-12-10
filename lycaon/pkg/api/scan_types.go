@@ -52,9 +52,6 @@ const (
 // schemes.
 const ScanFingerprintScheme = "security-finding-v1"
 
-// SourceSnapshotWarming marks scans awaiting immutable input.
-const SourceSnapshotWarming = "warming"
-
 // ScanTaskID returns the namespaced task identity for a scan.
 func ScanTaskID(scanID string) string {
 	return "scan:" + strings.TrimSpace(scanID)

@@ -39,3 +39,18 @@ func (v WorkflowVerdictOperationStatus) IsInFlight() bool {
 func WorkflowVerdictOperationStatusInFlightValues() []WorkflowVerdictOperationStatus {
 	return []WorkflowVerdictOperationStatus{WorkflowVerdictOperationStatusPrepared, WorkflowVerdictOperationStatusEvidenceApplied}
 }
+
+// IsPurgeable reports whether the value is in the purgeable group: Retention
+// may delete the verdict receipt.
+func (v WorkflowVerdictOperationStatus) IsPurgeable() bool {
+	switch v {
+	case WorkflowVerdictOperationStatusCommitted, WorkflowVerdictOperationStatusDiverged:
+		return true
+	}
+	return false
+}
+
+// WorkflowVerdictOperationStatusPurgeableValues returns the purgeable group in vocab order.
+func WorkflowVerdictOperationStatusPurgeableValues() []WorkflowVerdictOperationStatus {
+	return []WorkflowVerdictOperationStatus{WorkflowVerdictOperationStatusCommitted, WorkflowVerdictOperationStatusDiverged}
+}

@@ -174,7 +174,7 @@ func newCurlRecoveryFixture(t *testing.T, ownedPorts ...uint16) *programFixture 
 						tc.Local.OwnedLoopbackPorts = append([]uint16(nil), ownedPorts...)
 						ex, err := httpaction.Perform(ctx, httpaction.Deps{Boundary: boundary}, map[string]any{"url": targetURL, "redirects": "safe"}, tc, httpaction.ExchangeOptions{})
 						if err != nil {
-							certainty := toolcontract.NoEffect
+							certainty := toolcontract.EffectNone
 							var exchangeErr *outboundhttp.ExchangeError
 							if errors.As(err, &exchangeErr) {
 								switch {

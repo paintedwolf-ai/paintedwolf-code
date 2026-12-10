@@ -72,7 +72,7 @@ func (d *ProgramDispatcher) prepareOutput(ctx context.Context, destination comma
 	settle := func(ctx context.Context, apply func(context.Context, tools.ToolContext) (commandprogram.OutputPublished, error), cause error) {
 		defer child.release()
 		if apply == nil {
-			result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+			result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 			if cause != nil {
 				result = ownerFailure(cause)
 			} else {

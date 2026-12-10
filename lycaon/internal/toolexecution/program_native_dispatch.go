@@ -30,7 +30,7 @@ type ProgramProgressFacts interface {
 }
 
 // NativeInvocationResult preserves reached execution separately from mutations.
-// An invoked read can report NoEffect; it still forbids claiming zero execution.
+// An invoked read can report EffectNone; it still forbids claiming zero execution.
 type NativeInvocationResult struct {
 	OwnerInvoked      bool
 	HostStopCode      string
@@ -99,7 +99,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 			enrichNativeEffectRejection(ctx, surface, effect, tc, err)
 		}
 		if !ownerStarted && result.Producer.Terminal == "" {
-			certainty := toolcontract.NoEffect
+			certainty := toolcontract.EffectNone
 			if boundaryStarted {
 				certainty = toolcontract.EffectUnknown
 			}
@@ -312,7 +312,7 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 			continue
 		}
 		if err := check(ctx); err != nil {
-			result.Producer = nativeAdmissionFailure(err, toolcontract.NoEffect)
+			result.Producer = nativeAdmissionFailure(err, toolcontract.EffectNone)
 			return result, err
 		}
 	}

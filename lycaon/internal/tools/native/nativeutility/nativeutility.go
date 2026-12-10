@@ -21,7 +21,7 @@ import (
 // status-one result (no match, differences) as publishable.
 func Settle(err error, status int, comparison bool) toolcontract.ProducerResult {
 	if err == nil {
-		result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+		result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 		switch {
 		case status == 0:
 			result.PublicationEligible = true
@@ -30,7 +30,7 @@ func Settle(err error, status int, comparison bool) toolcontract.ProducerResult 
 		}
 		return result
 	}
-	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		result.Status, result.Terminal, result.StopCode = 2, toolcontract.ProducerRefused, reject.Code
 	}

@@ -34,18 +34,18 @@ func runNetwork(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitr
 	defer forget()
 	admitted, err := authorizeRepoNetwork(ctx, p, tc, repo.Root, stderr)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	ctx, launch, err := bindNetworkLaunch(ctx, p, tc, admitted)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	failed, exitCode := true, 128
 	var diagnostics []byte
 	defer func() { launch.done(exitCode, failed, out.written > 0) }()
 	if launch.setupErr != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
-		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	var code int
 	diagnostics, code, err = p.owners.Git.NetworkCommand(ctx, repo.Root, p.command.args, out)
@@ -68,8 +68,8 @@ func runNetwork(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitr
 	// A failed fetch or push may already have updated some refs here or on
 	// the remote; only a read-only command fails without effect.
 	effect := toolcontract.EffectUnknown
-	if certainty == toolcontract.NoEffect {
-		effect = toolcontract.NoEffect
+	if certainty == toolcontract.EffectNone {
+		effect = toolcontract.EffectNone
 	}
 	if err != nil {
 		return settleGitError(err, stderr, effect)
@@ -88,18 +88,18 @@ func runPull(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitrepo
 	defer forget()
 	admitted, err := authorizeRepoNetwork(ctx, p, tc, repo.Root, stderr)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	ctx, launch, err := bindNetworkLaunch(ctx, p, tc, admitted)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	failed, exitCode := true, 128
 	var diagnostics []byte
 	defer func() { launch.done(exitCode, failed, out.written > 0) }()
 	if launch.setupErr != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
-		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	fetchArgs := []string{"fetch"}
 	if has(p.Argv, "-q") {
@@ -164,7 +164,7 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	defer forget()
 	admitted := admittedRemotes{urls: []string{rawURL}}
 	if err := authorizeRemote(ctx, p, dir, rawURL, false, &admitted, stderr); err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	var destTarget string
 	if len(ops) == 2 {
@@ -172,7 +172,7 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	} else {
 		destTarget = defaultCloneDirName(rawURL)
 		if destTarget == "" {
-			return settleMutationError(operandInvalid(p.command.spec, rawURL, "a repository URL with a directory name or explicit DIR"), toolcontract.NoEffect)
+			return settleMutationError(operandInvalid(p.command.spec, rawURL, "a repository URL with a directory name or explicit DIR"), toolcontract.EffectNone)
 		}
 	}
 	if !filepath.IsAbs(destTarget) {
@@ -180,19 +180,19 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	}
 	boundDest, err := p.paths.Bind(ctx, destTarget, true)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	admitted.writes = append(admitted.writes, filepath.Dir(boundDest.Resolved.Abs))
 	ctx, launch, err := bindNetworkLaunch(ctx, p, tc, admitted)
 	if err != nil {
-		return settleMutationError(err, toolcontract.NoEffect)
+		return settleMutationError(err, toolcontract.EffectNone)
 	}
 	failed, exitCode := true, 128
 	var diagnostics []byte
 	defer func() { launch.done(exitCode, failed, out.written > 0) }()
 	if launch.setupErr != nil {
 		writeLine(stderr, fmt.Sprintf("fatal: %s: managed SSH transport setup failed", p.command.spec.Name))
-		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	var flags []string
 	if has(p.Argv, "-q") {
@@ -200,7 +200,7 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	}
 	if branch, ok := optionValue(p.Argv, "-b"); ok {
 		if err := gitargv.ValidateRefArg(branch); err != nil {
-			return settleMutationError(operandInvalid(p.command.spec, branch, "a valid branch name"), toolcontract.NoEffect)
+			return settleMutationError(operandInvalid(p.command.spec, branch, "a valid branch name"), toolcontract.EffectNone)
 		}
 		flags = append(flags, "-b", branch)
 	}
@@ -227,15 +227,15 @@ func runClone(ctx context.Context, p Prepared, tc tools.ToolContext, out *metere
 	if err != nil {
 		if errors.Is(err, git.ErrCloneDestinationExists) {
 			_, _ = fmt.Fprintf(stderr, "fatal: destination path '%s' already exists and is not an empty directory.\n", filepath.Base(boundDest.Resolved.Abs))
-			return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+			return toolcontract.ProducerResult{Status: 128, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 		}
-		return settleGitError(err, stderr, toolcontract.NoEffect)
+		return settleGitError(err, stderr, toolcontract.EffectNone)
 	}
 	if code != 0 {
 		if refusal := launch.refusal(p.command.spec.Name); refusal != nil {
-			return settleMutationError(refusal, toolcontract.NoEffect)
+			return settleMutationError(refusal, toolcontract.EffectNone)
 		}
-		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: code, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
 }

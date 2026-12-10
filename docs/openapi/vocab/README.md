@@ -92,8 +92,9 @@ undeclared group, is an error.
 
 ## SQL regions
 
-`lycaon/internal/db/schema.sql` and `lycaon/internal/db/queries/*.sql` read
-vocabularies through generated regions. The generator rewrites the line between
+`lycaon/internal/db/schema.sql`, the sqlc queries and every other `.sql` source
+under `lycaon/internal` read vocabularies through generated regions; frozen
+migration step sources do not. The generator rewrites the line between
 the markers to the quoted values of the enum, or of one group, in vocab order;
 the surrounding SQL supplies the column and `IN` or `NOT IN`:
 
@@ -171,7 +172,8 @@ region reads membership, which is already closed over the declared values.
 
 A vocabulary that is only stored, never on the wire, sets `go_package:` to the
 repository directory of the package that uses its values. It renders no
-OpenAPI schema, and its Go goes into that package. Such a vocabulary may also:
+OpenAPI schema unless it sets `openapi: true`, for a wire field that
+carries its values; its Go goes into that package either way. Such a vocabulary may also:
 
 - set `go_type:` when the package names the Go type differently from the
   vocabulary;

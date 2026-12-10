@@ -55,7 +55,7 @@ func newInvocation(ctx context.Context, p Prepared, tc tools.ToolContext, stream
 		owners.Revisions.Literals = owners.Catalog.Literals
 	}
 	inv := &invocation{ctx: ctx, owners: &owners, tc: tc, paths: p.paths, dispatch: p.dispatch, request: p.request, spec: p.spec, argv: p.Argv,
-		input: streams.Input, stderr: streams.Error, failure: 2, effects: toolcontract.NoEffect}
+		input: streams.Input, stderr: streams.Error, failure: 2, effects: toolcontract.EffectNone}
 	if inv.input == nil {
 		inv.input = commandprogram.NullInput()
 	}
@@ -276,7 +276,7 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, policycode.Code{}
 		}
-		if inv.effects != toolcontract.NoEffect {
+		if inv.effects != toolcontract.EffectNone {
 			result.EffectCertainty = toolcontract.EffectUnknown
 		}
 		return result, err
