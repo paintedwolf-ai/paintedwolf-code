@@ -34,6 +34,8 @@ Confirmed damage writes a quarantine record bound to the physical database file,
 
 ## Schema
 
+The engine embeds [the schema version lock](../lycaon/internal/db/schema_version_lock.json) as its revision. Bundle smoke tests, corpus boots and upgrade rehearsals compare that revision with a running store.
+
 `schema.sql` is the complete fresh target: tables, indexes, triggers, views, foreign keys and full-text hooks. Authored tables are `STRICT`, JSON columns validate at the storage boundary, money is integer nano-dollars, and every foreign-key child used by cascade has a leading index so deleting a parent never becomes repeated table scans.
 
 The schema is organized around lifetime parentage:
