@@ -38,6 +38,8 @@ The main store persists sessions, messages, workflows, evidence, authorization h
 
 `TestSchemaShapeMatchesItsRecordedIdentity` fails when `schema.sql` differs from its recorded identity and says which case applies. Only steps that reach a listed revision are sealed: registration refuses them unless their ID and checksum match the list.
 
+Revision 5 preserves each session entry’s identity, order, creation time and message attachment when it retires the released resource columns. Rewinds follow `model_outputs.message_id` through the session-message index.
+
 Startup refuses an unknown or newer store into recovery without mutation, before opening a writer, because guessing at a shape risks rewriting history the reader does not understand. Users may skip releases; every intermediate step, its ledger record and the revision stamp commit in one transaction, and the final shape, data invariants and foreign keys must pass before commit. A failure leaves the original intact.
 
 Before any live schema transformation, the application holds the installation lease and durably captures a complete recovery snapshot of the database, retained bodies and backed-up device configuration. Restoring one is explicit and says history returns to the capture point.

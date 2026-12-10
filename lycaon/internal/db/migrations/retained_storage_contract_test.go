@@ -1,7 +1,9 @@
 package migrations
 
 import (
+	"database/sql"
 	"math"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -74,6 +76,29 @@ func retainedStorageContractPlan(t *testing.T) Plan {
 	step := Revision5()
 	step.From, step.To = source, target
 	return Plan{Source: source, Target: target, steps: []Step{step}}
+}
+
+func TestSessionEntrySlotsEstimateChargesBothRewrittenTrees(t *testing.T) {
+	store, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "fixture.db"))
+	testutil.FailErr(t, "open write estimate fixture", err)
+	defer func() { _ = store.Close() }()
+	_, err = store.ExecContext(t.Context(), "CREATE TABLE session_entries (payload BLOB); CREATE TABLE model_outputs (payload BLOB)")
+	testutil.FailErr(t, "create affected trees", err)
+	measure := func() uint64 {
+		estimate, err := SessionEntrySlots().Writes(t.Context(), store, 0)
+		testutil.FailErr(t, "measure session slot rebuild", err)
+		return estimate
+	}
+	last := measure()
+	for _, table := range []string{"session_entries", "model_outputs"} {
+		_, err = store.ExecContext(t.Context(), "INSERT INTO "+table+" VALUES(zeroblob(65536))")
+		testutil.FailErr(t, "grow affected tree", err)
+		next := measure()
+		if next <= last {
+			t.Fatalf("growing %s left the write estimate at %d (before %d)", table, next, last)
+		}
+		last = next
+	}
 }
 
 func TestRetainedSorterBudgetCoversMergeFanoutBoundaries(t *testing.T) {

@@ -29,6 +29,10 @@ status everywhere. `ApiErrorCode` values are lowercase snake_case, a 404 code is
 `<resource>_not_found`, and a removed code is deleted rather than marked
 deprecated; contract tests enforce all three.
 
+## SQL check lists
+
+An enum declares the schema path and constrained column in a top-level `sql_check`. The generator fills its marked `IN` list with the enum values.
+
 ## State machines
 
 An enum may declare its legal transitions once, and the generator projects that
@@ -43,8 +47,9 @@ state_machine:
   transitions:
     preparing: [idle, error]
     idle: [busy, error]
-  sql_check:
-    path: lycaon/internal/db/schema.sql
+sql_check:
+  path: lycaon/internal/db/schema.sql
+  column: status
 ```
 
 The Den projection is narrower on purpose. The store validates creation and

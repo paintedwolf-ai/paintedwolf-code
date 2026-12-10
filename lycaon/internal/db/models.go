@@ -1603,12 +1603,10 @@ type SessionDeleteReclamations struct {
 }
 
 type SessionEntries struct {
-	ID           string `json:"id"`
-	SessionID    string `json:"session_id"`
-	Ord          int64  `json:"ord"`
-	ResourceKind string `json:"resource_kind"`
-	ResourceID   string `json:"resource_id"`
-	CreatedAt    string `json:"created_at"`
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+	Ord       int64  `json:"ord"`
+	CreatedAt string `json:"created_at"`
 }
 
 type SessionModeAuthority struct {
