@@ -340,8 +340,9 @@ func TestStructuralCheckpointCompactionPreservesPinnedGeneration(t *testing.T) {
 		testutil.FailErr(t, "seal incremental directory", err)
 		store.mu.Lock()
 		store.initializeStructureLocked()
-		store.installStructureLocked(next)
+		releases := store.installStructureLocked(next)
 		store.mu.Unlock()
+		releases.run()
 	}
 	defer func() {
 		store.mu.Lock()
@@ -444,8 +445,9 @@ func installStructuralIncrement(t *testing.T, store *indexStore, id int64, names
 	testutil.FailErr(t, "seal incremental directory", err)
 	store.mu.Lock()
 	store.initializeStructureLocked()
-	store.installStructureLocked(next)
+	releases := store.installStructureLocked(next)
 	store.mu.Unlock()
+	releases.run()
 }
 
 func rootItemPaths(t *testing.T, generation *structuralGeneration) []string {
