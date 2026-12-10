@@ -46,6 +46,7 @@ type BoardEngine struct {
 	overlayMergePlan   func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
 	activeReservations func(sessionID string) []api.BoardReservationEntry
 	changedSummary     func(jobID string) (*workercompletion.ChangedPathSummary, bool)
+	now                func() time.Time
 }
 
 func NewBoardEngine(builder BoardSnapshotBuilder, formatter BoardPackFormatter, omitDelegation func() bool) *BoardEngine {
@@ -54,6 +55,7 @@ func NewBoardEngine(builder BoardSnapshotBuilder, formatter BoardPackFormatter, 
 		formatter:      formatter,
 		omitDelegation: omitDelegation,
 		state:          scopedstore.New[boardInjectState](scopedstore.DefaultEntries),
+		now:            time.Now,
 	}
 }
 
@@ -173,7 +175,7 @@ func (b *BoardEngine) PrependBoardIfChanged(
 	if b.changedSummary != nil {
 		packboard.EnrichSnapshotChangedSummaries(snap, b.changedSummary)
 	}
-	now := time.Now().UTC()
+	now := b.now().UTC()
 	orientationFP := packboard.OrientationFingerprint(*snap)
 	pulseFP := packboard.PulseFingerprint(*snap, now)
 	phase := strings.TrimSpace(run.CurrentPhase)
@@ -189,9 +191,6 @@ func (b *BoardEngine) PrependBoardIfChanged(
 	includeLegend := true
 	if b.includeScanLegend != nil {
 		includeLegend = b.includeScanLegend()
-	}
-	if reader.CompactNative() && !reader.Held()["pack_board"] {
-		includeLegend = includeLegend && boardHasActionConstraints(*snap)
 	}
 	block, ok := b.renderInjectBlock(ctx, reader, sess.ID, *snap, decision.Scope, omitDelegation, includeLegend, now)
 	if !ok || strings.TrimSpace(block) == "" {
@@ -256,7 +255,7 @@ func (b *BoardEngine) WorkerBoard(
 	if b.changedSummary != nil {
 		packboard.EnrichSnapshotChangedSummaries(snap, b.changedSummary)
 	}
-	now := time.Now().UTC()
+	now := b.now().UTC()
 	orientationFP := packboard.OrientationFingerprint(*snap)
 	pulseFP := packboard.PulseFingerprint(*snap, now)
 	st, _ := b.state.Load(sess.ID)
@@ -270,14 +269,6 @@ func (b *BoardEngine) WorkerBoard(
 	st.lastInjectKey = orientationPulseCacheKey(orientationFP, pulseFP, "", "")
 	b.state.Store(sess.ID, st)
 	return block, true
-}
-
-func boardHasActionConstraints(snap api.BoardSnapshot) bool {
-	plan := packboard.OverlayMergePlanFromSnapshot(snap)
-	return len(packboard.NamedWorkersFromSnapshot(snap)) > 0 ||
-		len(packboard.ReservationsFromSnapshot(snap)) > 0 ||
-		(plan != nil && plan.PendingCount > 0) ||
-		(snap.Scans != nil && (snap.Scans.CurrentAssessment != nil || snap.Scans.LatestAttempt != nil))
 }
 
 func (b *BoardEngine) renderInjectBlock(
@@ -357,7 +348,7 @@ func (b *BoardEngine) BoardWillForceInject(ctx context.Context, sess *api.Sessio
 	if b.changedSummary != nil {
 		packboard.EnrichSnapshotChangedSummaries(snap, b.changedSummary)
 	}
-	now := time.Now().UTC()
+	now := b.now().UTC()
 	st, _ := b.state.Load(sess.ID)
 	decision := decideBoardInject(
 		st,

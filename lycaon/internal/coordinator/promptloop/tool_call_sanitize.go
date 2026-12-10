@@ -3,6 +3,7 @@ package promptloop
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -18,7 +19,13 @@ func sanitizeToolCallsForExecution(calls []api.ToolCall) []api.ToolCall {
 		return calls
 	}
 
-	var orphanedSignatures []string
+	// Provider metadata on a dropped call belongs to the response, so the
+	// first kept call takes every key it lacks; the earliest dropped call wins
+	// a key. The adapter that wrote the metadata decides what it means.
+	var orphanedMetadata map[string]any
+	keepMetadata := func(tc api.ToolCall) {
+		orphanedMetadata = fillMissingMetadata(orphanedMetadata, tc.ExtraContent)
+	}
 	filtered := make([]api.ToolCall, 0, len(calls))
 	for i, tc := range calls {
 		if tc.ArgsTruncated || tc.ArgsMalformed {
@@ -33,9 +40,7 @@ func sanitizeToolCallsForExecution(calls []api.ToolCall) []api.ToolCall {
 			filtered = append(filtered, tc)
 			continue
 		}
-		if sig := toolCallThoughtSignature(tc); sig != "" {
-			orphanedSignatures = append(orphanedSignatures, sig)
-		}
+		keepMetadata(tc)
 	}
 
 	seenIDs := make(map[string]struct{}, len(filtered))
@@ -44,9 +49,7 @@ func sanitizeToolCallsForExecution(calls []api.ToolCall) []api.ToolCall {
 	for _, tc := range filtered {
 		if id := strings.TrimSpace(tc.ID); id != "" {
 			if _, ok := seenIDs[id]; ok {
-				if sig := toolCallThoughtSignature(tc); sig != "" {
-					orphanedSignatures = append(orphanedSignatures, sig)
-				}
+				keepMetadata(tc)
 				continue
 			}
 			seenIDs[id] = struct{}{}
@@ -54,9 +57,7 @@ func sanitizeToolCallsForExecution(calls []api.ToolCall) []api.ToolCall {
 		if !toolCallRepeatableStateful(tc) {
 			key := toolCallDedupeKey(tc.Name, tc.Args)
 			if _, ok := seenArgs[key]; ok {
-				if sig := toolCallThoughtSignature(tc); sig != "" {
-					orphanedSignatures = append(orphanedSignatures, sig)
-				}
+				keepMetadata(tc)
 				continue
 			}
 			seenArgs[key] = struct{}{}
@@ -64,10 +65,37 @@ func sanitizeToolCallsForExecution(calls []api.ToolCall) []api.ToolCall {
 		deduped = append(deduped, tc)
 	}
 
-	if len(orphanedSignatures) > 0 && len(deduped) > 0 && toolCallThoughtSignature(deduped[0]) == "" {
-		attachThoughtSignature(&deduped[0], orphanedSignatures[0])
+	if len(orphanedMetadata) > 0 && len(deduped) > 0 {
+		deduped[0].ExtraContent = fillMissingMetadata(maps.Clone(deduped[0].ExtraContent), orphanedMetadata)
 	}
 	return deduped
+}
+
+// fillMissingMetadata adds to dst every key of src that dst lacks, descending
+// into objects both hold; dst's values win. Nested objects are copied.
+func fillMissingMetadata(dst, src map[string]any) map[string]any {
+	if len(src) == 0 {
+		return dst
+	}
+	if dst == nil {
+		dst = make(map[string]any, len(src))
+	}
+	for key, value := range src {
+		current, held := dst[key]
+		if !held {
+			if nested, ok := value.(map[string]any); ok {
+				value = fillMissingMetadata(nil, nested)
+			}
+			dst[key] = value
+			continue
+		}
+		into, intoObject := current.(map[string]any)
+		from, fromObject := value.(map[string]any)
+		if intoObject && fromObject {
+			dst[key] = fillMissingMetadata(maps.Clone(into), from)
+		}
+	}
+	return dst
 }
 
 func toolCallRepeatableStateful(tc api.ToolCall) bool {
@@ -279,31 +307,4 @@ func canonicalArgsJSON(args map[string]any) string {
 		parts = append(parts, fmt.Sprintf("%q:%s", k, v))
 	}
 	return "{" + strings.Join(parts, ",") + "}"
-}
-
-func toolCallThoughtSignature(tc api.ToolCall) string {
-	if len(tc.ExtraContent) == 0 {
-		return ""
-	}
-	google, _ := tc.ExtraContent["google"].(map[string]any)
-	if google == nil {
-		return ""
-	}
-	sig, _ := google["thought_signature"].(string)
-	return strings.TrimSpace(sig)
-}
-
-func attachThoughtSignature(tc *api.ToolCall, sig string) {
-	if tc == nil || sig == "" || toolCallThoughtSignature(*tc) != "" {
-		return
-	}
-	if tc.ExtraContent == nil {
-		tc.ExtraContent = map[string]any{}
-	}
-	google, _ := tc.ExtraContent["google"].(map[string]any)
-	if google == nil {
-		google = map[string]any{}
-		tc.ExtraContent["google"] = google
-	}
-	google["thought_signature"] = sig
 }

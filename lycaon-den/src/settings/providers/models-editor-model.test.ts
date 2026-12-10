@@ -1,3 +1,4 @@
+import { providerKindProperties } from "../../test/provider-kind-properties.ts";
 import { describe, expect, it } from "vitest";
 import type { ModelPolicy, ProviderMeta } from "../../api/types.ts";
 import {
@@ -20,9 +21,6 @@ import {
   modelAssignmentOptionGroupsForPicker,
   providerEndpointIsLoopback,
   providerPickerGroup,
-  providerPickerGroupForKind,
-  providerKindIsCustom,
-  providerKindIsLocal,
   providerKindTemplateGroups,
   providerPlatformsSupported,
   providerDisplayName,
@@ -53,6 +51,7 @@ import {
 const providers: ProviderMeta[] = [
   {
     id: "openai",
+    ...providerKindProperties["openai"],
     kind: "openai",
     label: "OpenAI",
     base_url: "https://api.openai.com/v1",
@@ -65,6 +64,7 @@ const providers: ProviderMeta[] = [
   },
   {
     id: "fireworks",
+    ...providerKindProperties["fireworks"],
     kind: "fireworks",
     label: "Fireworks",
     base_url: "https://api.fireworks.ai/inference/v1",
@@ -81,6 +81,7 @@ const providersWithLocal: ProviderMeta[] = [
   ...providers,
   {
     id: "ollama",
+    ...providerKindProperties["ollama"],
     kind: "ollama",
     label: "Ollama",
     base_url: "http://localhost:11434/v1",
@@ -134,6 +135,7 @@ describe("models-editor-model", () => {
     const local: ProviderMeta = {
       ...providers[0]!,
       id: "nativegen",
+      ...providerKindProperties["nativegen"],
       kind: "nativegen",
       label: "Included model",
       configured: false,
@@ -169,6 +171,7 @@ describe("models-editor-model", () => {
     const priced: ProviderMeta[] = [
       {
         id: "openai",
+        ...providerKindProperties["openai"],
         kind: "openai",
         label: "OpenAI",
         base_url: "https://api.openai.com/v1",
@@ -203,6 +206,7 @@ describe("models-editor-model", () => {
     expect(
       providerNeedsApiKey({
         id: "fireworks",
+        ...providerKindProperties["fireworks"],
         kind: "fireworks",
         configured: true,
         ready_to_assign: true,
@@ -215,6 +219,7 @@ describe("models-editor-model", () => {
     expect(
       providerNeedsApiKey({
         id: "fireworks",
+        ...providerKindProperties["fireworks"],
         kind: "fireworks",
         configured: true,
         ready_to_assign: true,
@@ -227,6 +232,7 @@ describe("models-editor-model", () => {
     expect(
       providerNeedsApiKey({
         id: "ollama",
+        ...providerKindProperties["ollama"],
         kind: "ollama",
         configured: true,
         ready_to_assign: true,
@@ -238,55 +244,20 @@ describe("models-editor-model", () => {
     ).toBe(false);
   });
 
-  it("providerShowsApiKeyControls skips keyless local kinds", () => {
-    expect(
-      providerShowsApiKeyControls({
-        id: "ollama",
-        kind: "ollama",
-        configured: true,
-        ready_to_assign: true,
-        credential_present: false,
-        requires_api_key: false,
-        features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
-        models: [providerModel("m")],
-      }),
-    ).toBe(false);
-    expect(
-      providerShowsApiKeyControls({
-        id: "lmstudio",
-        kind: "lmstudio",
-        configured: true,
-        ready_to_assign: true,
-        credential_present: false,
-        requires_api_key: false,
-        features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
-        models: [],
-      }),
-    ).toBe(false);
-    expect(
-      providerShowsApiKeyControls({
-        id: "fireworks",
-        kind: "fireworks",
-        configured: false,
-        ready_to_assign: false,
-        credential_present: false,
-        requires_api_key: true,
-        features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
-        models: [],
-      }),
-    ).toBe(true);
-    expect(
-      providerShowsApiKeyControls({
-        id: "my-compat",
-        kind: "openai-compatible",
-        configured: true,
-        ready_to_assign: true,
-        credential_present: false,
-        requires_api_key: false,
-        features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
-        models: [],
-      }),
-    ).toBe(true);
+  it("keeps credential controls reachable for required, stored or optional keys in every picker group", () => {
+    for (const { picker_group } of Object.values(providerKindProperties)) {
+      for (const requires_api_key of [false, true]) {
+        for (const credential_present of [false, true]) {
+          for (const api_key_optional of [undefined, false, true]) {
+            const provider = { ...providers[0]!, picker_group, requires_api_key, credential_present };
+            const kind = api_key_optional === undefined ? undefined : { api_key_optional };
+            expect(providerShowsApiKeyControls(provider, kind)).toBe(
+              requires_api_key || credential_present || api_key_optional === true,
+            );
+          }
+        }
+      }
+    }
   });
 
   it("providerIsReady gates on host ready_to_assign only", () => {
@@ -294,6 +265,7 @@ describe("models-editor-model", () => {
     expect(
       providerIsReady({
         id: "ollama",
+        ...providerKindProperties["ollama"],
         kind: "ollama",
         configured: true,
         credential_present: false,
@@ -307,6 +279,7 @@ describe("models-editor-model", () => {
     expect(
       providerIsReady({
         id: "openai",
+        ...providerKindProperties["openai"],
         kind: "openai",
         configured: true,
         credential_present: true,
@@ -327,6 +300,7 @@ describe("models-editor-model", () => {
       hasReadyProvider([
         {
           id: "ollama",
+          ...providerKindProperties["ollama"],
           kind: "ollama",
           configured: true,
           credential_present: false,
@@ -337,6 +311,7 @@ describe("models-editor-model", () => {
         },
         {
           id: "openai",
+          ...providerKindProperties["openai"],
           kind: "openai",
           configured: false,
           credential_present: false,
@@ -353,6 +328,7 @@ describe("models-editor-model", () => {
     const hostEligible: ProviderMeta[] = [
       {
         id: "openai",
+        ...providerKindProperties["openai"],
         kind: "openai",
         configured: true,
         credential_present: true,
@@ -407,102 +383,22 @@ describe("models-editor-model", () => {
     ]);
   });
 
-  it("providerPickerGroup classifies local, cloud, and custom AI providers", () => {
-    expect(providerPickerGroup(providersWithLocal[0]!)).toBe("cloud");
-    expect(providerPickerGroup(providersWithLocal[2]!)).toBe("local");
-    const compat: ProviderMeta = {
-      id: "openai-compatible",
-      kind: "openai-compatible",
-      label: "OpenAI-compatible",
-      base_url: "https://api.together.xyz/v1",
-      configured: true,
-      ready_to_assign: true,
-      credential_present: false,
-      requires_api_key: false,
-      features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
-      models: [],
-    };
-    expect(providerPickerGroup(compat)).toBe("custom");
-    expect(providerKindIsCustom("openai-compatible")).toBe(true);
-    // Ambient-credential cloud AI providers are keyless but not local.
-    const bedrock: ProviderMeta = {
-      id: "bedrock",
-      kind: "bedrock",
-      label: "Amazon Bedrock",
-      base_url: "us-east-1",
-      configured: true,
-      ready_to_assign: true,
-      credential_present: false,
-      requires_api_key: false,
-      features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
-      models: [],
-    };
-    const vertex: ProviderMeta = {
-      id: "vertex",
-      kind: "vertex",
-      label: "Google Vertex AI",
-      base_url: "",
-      configured: true,
-      ready_to_assign: true,
-      credential_present: false,
-      requires_api_key: false,
-      features: { tool_calls: true, thinking: true, prompt_cache: "automatic_prefix" },
-      models: [],
-    };
-    // Express mode is a keyed https host — cloud by the ordinary path, not the
-    // ambient-provider carve-out above it.
-    const vertexExpress: ProviderMeta = {
-      id: "vertex-express",
-      kind: "vertex-express",
-      label: "Google Vertex AI (express mode)",
-      base_url: "https://aiplatform.googleapis.com/v1",
-      configured: true,
-      ready_to_assign: true,
-      credential_present: true,
-      requires_api_key: true,
-      features: { tool_calls: true, thinking: true, prompt_cache: "none" },
-      models: [],
-    };
-    expect(providerPickerGroup(bedrock)).toBe("cloud");
-    expect(providerPickerGroup(vertex)).toBe("cloud");
-    expect(providerPickerGroup(vertexExpress)).toBe("cloud");
-    // Keyless http(s) on a LAN host still counts as local (Ollama elsewhere).
-    const lanOllama: ProviderMeta = {
-      id: "ollama-lan",
-      kind: "ollama",
-      label: "Ollama (LAN)",
-      base_url: "http://192.168.1.10:11434/v1",
-      configured: true,
-      ready_to_assign: true,
-      credential_present: false,
-      requires_api_key: false,
-      features: { tool_calls: true, thinking: true, prompt_cache: "local_kv" },
-      models: [],
-    };
-    expect(providerPickerGroup(lanOllama)).toBe("local");
-    expect(providerKindIsLocal("litellm-proxy")).toBe(true);
-    expect(providerKindIsLocal("ollama")).toBe(true);
-    expect(providerKindIsLocal("lmstudio")).toBe(true);
-    expect(providerKindIsLocal("omlx")).toBe(true);
-    expect(providerKindIsLocal("openai")).toBe(false);
-    expect(providerKindIsLocal("openai-compatible")).toBe(false);
-    for (const baseUrl of [
-      "http://localhost:4000/v1",
-      "http://[::1]:4000/v1",
-      "http://192.168.1.50:4000/v1",
-      "https://litellm.example.com/v1",
-    ]) {
-      for (const requiresApiKey of [true, false]) {
-        expect(
-          providerPickerGroupForKind("litellm-proxy", requiresApiKey, baseUrl),
-        ).toBe("local");
+  it("places every declared kind independently of its instance ID, endpoint and credentials", () => {
+    for (const [kind, properties] of Object.entries(providerKindProperties)) {
+      for (const base_url of ["http://localhost:4000/v1", "https://remote.example/v1"]) {
+        for (const requires_api_key of [false, true]) {
+          const instance = { ...providers[0]!, ...properties, kind, id: "instance", base_url, requires_api_key };
+          expect(providerPickerGroup(instance)).toBe(properties.picker_group);
+        }
       }
     }
+    expect(providerPickerGroup({})).toBe("other");
   });
 
   it("keeps self-hosted LiteLLM local in model pickers without conflating pricing, inference location, or endpoint trust", () => {
     const remoteLiteLLM: ProviderMeta = {
       id: "litellm-remote",
+      ...providerKindProperties["litellm-proxy"],
       kind: "litellm-proxy",
       label: "LiteLLM (gateway)",
       base_url: "https://litellm.example.com/v1",
@@ -520,7 +416,7 @@ describe("models-editor-model", () => {
       ],
     };
     expect(providerPickerGroup(remoteLiteLLM)).toBe("local");
-    expect(providerShowsApiKeyControls(remoteLiteLLM)).toBe(true);
+    expect(providerShowsApiKeyControls(remoteLiteLLM, providerKindProperties["litellm"])).toBe(true);
     expect(providerEndpointIsLoopback(remoteLiteLLM.base_url)).toBe(false);
     expect(providerEndpointIsLoopback("http://localhost:4000/v1")).toBe(true);
     expect(remoteLiteLLM.secret_screen_trusted).toBeUndefined();
@@ -557,7 +453,7 @@ describe("models-editor-model", () => {
       provider_id: "litellm-proxy",
       model: "claude-sonnet-4-5",
     });
-    expect(orphan.map((g) => g.group)).toEqual(["local"]);
+    expect(orphan.map((g) => g.group)).toEqual(["other"]);
   });
 
   it("modelAssignmentOptionGroups splits options into local, cloud, and custom", () => {
@@ -565,6 +461,7 @@ describe("models-editor-model", () => {
       ...providersWithLocal,
       {
         id: "openai-compatible",
+        ...providerKindProperties["openai-compatible"],
         kind: "openai-compatible",
         label: "OpenAI-compatible",
         base_url: "https://api.together.xyz/v1",
@@ -590,18 +487,21 @@ describe("models-editor-model", () => {
   it("providerKindTemplateGroups puts OpenAI-compatible in Custom", () => {
     const kinds = [
       {
+        ...providerKindProperties["openai-compatible"],
         kind: "openai-compatible",
         label: "OpenAI-compatible",
         base_url: "http://127.0.0.1:8080/v1",
         requires_api_key: false,
       },
       {
+        ...providerKindProperties["openai"],
         kind: "openai",
         label: "OpenAI",
         base_url: "https://api.openai.com/v1",
         requires_api_key: true,
       },
       {
+        ...providerKindProperties["fireworks"],
         kind: "fireworks",
         label: "Fireworks",
         base_url: "https://api.fireworks.ai/inference/v1",
@@ -615,13 +515,13 @@ describe("models-editor-model", () => {
     ]);
   });
 
-  it("modelAssignmentOptionGroupsForPicker keeps orphan assignments in their section", () => {
+  it("modelAssignmentOptionGroupsForPicker preserves an unavailable assignment without inferring its group", () => {
     const value = { provider_id: "openai", model: "gpt-4o-mini" };
     const groups = modelAssignmentOptionGroupsForPicker([], value);
     expect(groups).toEqual([
       {
-        group: "cloud",
-        label: "Cloud / hosted",
+        group: "other",
+        label: MODELS_SETTINGS_COPY.providerGroupOther,
         options: [
           {
             provider_id: "openai",
@@ -638,6 +538,7 @@ describe("models-editor-model", () => {
   it("role filter hides excluded ids but keeps orphan current assignment", () => {
     const gemini: ProviderMeta = {
       id: "gemini",
+      ...providerKindProperties["gemini"],
       kind: "gemini",
       configured: true,
       credential_present: true,
@@ -722,6 +623,7 @@ describe("models-editor-model", () => {
     expect(
       providerDisplayName({
         id: "ollama-gpu",
+        ...providerKindProperties["ollama"],
         kind: "ollama",
         configured: true,
         ready_to_assign: true,
@@ -736,18 +638,21 @@ describe("models-editor-model", () => {
   it("providerKindTemplateGroups splits add-provider kinds into local, cloud, and custom", () => {
     const kinds = [
       {
+        ...providerKindProperties["litellm-proxy"],
         kind: "litellm-proxy",
         label: "LiteLLM",
         base_url: "https://litellm.example.com/v1",
         requires_api_key: true,
       },
       {
+        ...providerKindProperties["ollama"],
         kind: "ollama",
         label: "Ollama",
         base_url: "http://localhost:11434/v1",
         requires_api_key: false,
       },
       {
+        ...providerKindProperties["omlx"],
         kind: "omlx",
         label: "oMLX",
         base_url: "http://localhost:8000/v1",
@@ -755,18 +660,21 @@ describe("models-editor-model", () => {
         platforms: ["macos" as const],
       },
       {
+        ...providerKindProperties["openai-compatible"],
         kind: "openai-compatible",
         label: "OpenAI-compatible",
         base_url: "http://127.0.0.1:8080/v1",
         requires_api_key: false,
       },
       {
+        ...providerKindProperties["fireworks"],
         kind: "fireworks",
         label: "Fireworks",
         base_url: "https://api.fireworks.ai/inference/v1",
         requires_api_key: true,
       },
       {
+        ...providerKindProperties["openai"],
         kind: "openai",
         label: "OpenAI",
         base_url: "https://api.openai.com/v1",
@@ -796,6 +704,7 @@ describe("models-editor-model", () => {
       ...providers,
       {
         id: "fireworks-work",
+        ...providerKindProperties["fireworks"],
         kind: "fireworks",
         label: "Fireworks (work)",
         base_url: "https://api.fireworks.ai/inference/v1",
@@ -809,12 +718,14 @@ describe("models-editor-model", () => {
     ];
     const kinds = [
       {
+        ...providerKindProperties["fireworks"],
         kind: "fireworks",
         label: "Fireworks",
         base_url: "https://api.fireworks.ai/inference/v1",
         requires_api_key: true,
       },
       {
+        ...providerKindProperties["openai"],
         kind: "openai",
         label: "OpenAI",
         base_url: "https://api.openai.com/v1",
@@ -845,6 +756,7 @@ describe("models-editor-model", () => {
   it("nextNumberedProviderLabel counts up from 1, skipping used labels", () => {
     const gemini = (label: string): ProviderMeta => ({
       id: label.toLowerCase().replace(/\s+/g, "-"),
+      ...providerKindProperties["google_gemini"],
       kind: "google_gemini",
       label,
       base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
@@ -920,6 +832,7 @@ describe("models-editor-model", () => {
 describe("providerToolCallSupport", () => {
   const base: ProviderMeta = {
     id: "p",
+    ...providerKindProperties["p"],
     kind: "p",
     configured: true,
     ready_to_assign: true,
@@ -1016,6 +929,7 @@ describe("providerToolCallSupport", () => {
 describe("providerStatusLabel", () => {
   const configuredNotReady: ProviderMeta = {
     id: "compat",
+    ...providerKindProperties["openai-compatible"],
     kind: "openai-compatible",
     base_url: "https://gpu.example.test/v1",
     configured: true,
@@ -1097,6 +1011,7 @@ describe("providerStatusLabel", () => {
   it("distinguishes assignment readiness from connection test status after restart", () => {
     const openrouterAfterRestart: ProviderMeta = {
       id: "openrouter",
+      ...providerKindProperties["openrouter"],
       kind: "openrouter",
       base_url: "https://openrouter.ai/api/v1",
       configured: true,
@@ -1140,6 +1055,7 @@ describe("providerStatusLabel", () => {
 
     const keylessOllama: ProviderMeta = {
       id: "ollama",
+      ...providerKindProperties["ollama"],
       kind: "ollama",
       base_url: "http://localhost:11434/v1",
       configured: true,
@@ -1171,6 +1087,7 @@ describe("providerStatusLabel", () => {
 describe("providerDiscoveryFailure", () => {
   const failing: ProviderMeta = {
     id: "compat",
+    ...providerKindProperties["openai-compatible"],
     kind: "openai-compatible",
     base_url: "https://gpu.example.test/v1",
     configured: true,

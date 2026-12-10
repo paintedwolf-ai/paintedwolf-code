@@ -27008,6 +27008,8 @@ components:
         local_runtime:
           x-go-pointer: true
           $ref: '#/components/schemas/LocalGenerationStatus'
+        picker_group:
+          $ref: '#/components/schemas/ProviderPickerGroup'
         discovery_status:
           type: string
           enum:
@@ -27804,6 +27806,7 @@ components:
       type: object
       required:
         - id
+        - kind
       additionalProperties: false
       properties:
         id:
@@ -27812,7 +27815,7 @@ components:
           description: Instance id the caller chooses; unique among provider instances.
         kind:
           type: string
-          description: Provider type for this instance, immutable afterward. Defaults to the instance id.
+          description: Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward.
         base_url:
           type: string
           description: Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived.
@@ -43076,6 +43079,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LocalModelTier'
+    ProviderPickerGroup:
+      type: string
+      description: Where instances of a provider kind sit in provider and model pickers. Each kind in provider-kinds.yaml declares one.
+      enum:
+        - local
+        - cloud
+        - custom
     ProviderListResponse:
       x-go-generate: true
       type: object
@@ -43151,6 +43161,20 @@ components:
               - macos
               - windows
               - linux
+        picker_group:
+          $ref: '#/components/schemas/ProviderPickerGroup'
+        requires_deployments:
+          type: boolean
+          description: |
+            True when this kind's model ids are the person's deployment names, so a new instance needs at least one. Omitted means false.
+        requires_account_id:
+          type: boolean
+          description: |
+            True when this kind's endpoint names the person's account. Omitted means false.
+        api_key_optional:
+          type: boolean
+          description: |
+            True when the person chooses whether this kind's endpoint needs an API key. Omitted means false.
     ProviderKindListResponse:
       x-go-generate: true
       type: object

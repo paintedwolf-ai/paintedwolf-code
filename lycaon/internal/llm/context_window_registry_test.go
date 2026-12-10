@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 )
 
-func TestContextFactsSurviveObservationMiddlewareWithoutInferringLocalityFromNames(t *testing.T) {
+func TestContextFactsSurviveObservationMiddleware(t *testing.T) {
 	for _, id := range []string{"custom-runtime", "ollama-hosted", "openai-compatible-company"} {
 		for _, local := range []bool{false, true} {
 			for _, logged := range []bool{false, true} {
@@ -33,9 +33,6 @@ func TestContextFactsSurviveObservationMiddlewareWithoutInferringLocalityFromNam
 					Providers: map[string]modelcall.Provider{id: provider},
 					Entries:   map[string]CatalogEntry{id: {ID: id, Kind: "openai", Models: []modelinfo.Entry{model}}},
 				}))
-				if got := isLocalProvider(id, registry); got != local {
-					t.Fatalf("provider ID or middleware changed locality: id=%s logged=%t local=%t got=%t", id, logged, local, got)
-				}
 				adapter.RecordContextWindow("model", 4000, "structured-overflow", true)
 				entry, ok := ContextEntry(registry, id, "model")
 				if !ok || entry.ContextLength != 4000 || entry.ContextLengthSource != "structured-overflow" {
@@ -43,9 +40,6 @@ func TestContextFactsSurviveObservationMiddlewareWithoutInferringLocalityFromNam
 				}
 			}
 		}
-	}
-	if isLocalProvider("ollama-arbitrary-id", nil) {
-		t.Fatal("a name alone established provider locality")
 	}
 }
 

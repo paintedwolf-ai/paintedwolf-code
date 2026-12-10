@@ -67,6 +67,7 @@ type Assembly struct {
 	State         *workeroutcomes.State
 	WebResearch   *webresearch.ConfigStore
 	WorkerContext assembly.WorkerContextBuilder
+	BriefLimit    func(context.Context, *api.Session) (int, error)
 	Workspace     *sessionscope.Service
 	Workspaces    *workerworkspace.Service
 	ToolContext   *toolcontext.Service
@@ -78,6 +79,7 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 		Prompts:               m.Prompts,
 		Injects:               prompts.NewInjectRenderer(m.Prompts),
 		Limits:                m.Limits.Effective,
+		WorkerSummaryMaxChars: m.BriefLimit,
 		Agents:                m.Profiles.Agents,
 		Workflows:             m.Workflow.Manifests,
 		CoordinatorFrame:      m.Frame,
@@ -141,7 +143,6 @@ func (m *Assembly) Build() assembly.AssemblyDeps {
 			return m.Processes.Held.Ledger(sessionID)
 		},
 		TurnSourceBriefs:       m.Briefs.Recorded,
-		CompactNative:          m.Loading.CompactNative,
 		ModelVision:            m.Model.Vision,
 		EffectivePromptSurface: m.PromptSurface,
 	}

@@ -337,14 +337,15 @@ func (r *registryCore) feedSnapshot() (doc *modelfeed.Document, status string, u
 }
 
 func (r *registryCore) entryReadiness(ctx context.Context, entry CatalogEntry, apiKey string) (providerReadiness, bool) {
-	if entry.Kind == "bedrock" {
+	// An ambient chain's probe also covers a stored key for that kind.
+	switch entry.AmbientAuth {
+	case providerauth.ChainAWSSDK:
 		probeCtx, cancel := context.WithTimeout(ctx, discovery.BedrockTimeout)
 		defer cancel()
 		configuration, authentication := providerauth.BedrockReadiness(probeCtx, entry.BaseURL, apiKey)
 		return providerReadiness{Configuration: configuration, Authentication: authentication},
 			configuration == "valid" && authentication != "missing"
-	}
-	if entry.Kind == "vertex" {
+	case providerauth.ChainGoogleADC:
 		probeCtx, cancel := context.WithTimeout(ctx, discovery.VertexTimeout)
 		defer cancel()
 		configuration, authentication := providerauth.VertexReadiness(probeCtx)
@@ -358,7 +359,7 @@ func (r *registryCore) entryReadiness(ctx context.Context, entry CatalogEntry, a
 			state.Authentication = "unverified"
 		}
 	}
-	if entry.Kind == "cloudflare-workers-ai" {
+	if entry.kind().RequiresAccountID {
 		if _, err := openaicompat.CloudflareAccountIDFromBaseURL(entry.BaseURL); err != nil {
 			state.Configuration = "invalid"
 		}

@@ -5,8 +5,6 @@ import (
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
 
 // OverlayLaneWait bounds opportunistic utility admission.
@@ -266,7 +264,6 @@ func (l *utilityLanes) admitWithRevalidate(
 		enqueueWaiterLocked(lane, waiter)
 		ready := waiter.ready
 		l.mu.Unlock()
-		modelcall.ReleaseResidentPreparation(ctx)
 		waited = true
 
 		for {

@@ -122,8 +122,7 @@ func (l *modelTurn) runAssistantStreamTurn(
 		return nil
 	}
 	completion, tokens, err := l.completeStream(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st, func(partial *modelcall.Completion) {
-		r := st.portableRecovery()
-		if partial == nil || (r != nil && r.actionBasis == nil) {
+		if partial == nil {
 			return
 		}
 		// Deltas stay private until model.output resolves.
@@ -135,32 +134,6 @@ func (l *modelTurn) runAssistantStreamTurn(
 		}
 		_ = persistPlaceholder(ctx)
 	})
-	if r := st.portableRecovery(); r != nil {
-		if ctx.Err() != nil {
-			return api.Message{}, nil, withdrawFailedDraft(context.Cause(ctx))
-		}
-		if err != nil {
-			return api.Message{}, nil, withdrawFailedDraft(r.failure)
-		}
-		if r.actionBasis == nil {
-			if !r.acceptPlan(ctx, l, sess, history, completion) {
-				return api.Message{}, nil, withdrawFailedDraft(r.failure)
-			}
-			return api.Message{}, nil, errPortablePlanReady
-		}
-		if !r.acceptsAction(completion) {
-			return api.Message{}, nil, withdrawFailedDraft(r.failure)
-		}
-		link := r.replacement(completion.ToolCalls[0].ID)
-		if err := l.Projection.Deps.LinkPortableReplacement(ctx, st.turnID, st.attemptID, link); err != nil {
-			if errors.Is(err, store.ErrPortableRecoveryChanged) {
-				return api.Message{}, nil, withdrawFailedDraft(r.failure)
-			}
-			return api.Message{}, nil, withdrawFailedDraft(err)
-		}
-		st.output.portableReplacement = link
-		st.output.portable = nil
-	}
 	if err != nil {
 		if state := incompleteReplyState(err); state != "" && completion != nil && completion.Content != "" {
 			writeCtx := context.WithoutCancel(ctx)
@@ -351,15 +324,11 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	defer finishPreparing()
 	llmCallID := uuid.NewString()
-	if service := l.Deps.LLMService; service != nil {
-		ctx = service.WithCoordinatorPreparation(ctx, sess, l.Context.overlayRootPaths(ctx, sess))
-	}
-	defer modelcall.ReleaseResidentPreparation(ctx)
 	preparationStarted := time.Now()
 	turn, err := l.buildTurnRequest(ctx, sess, sessionID, history, profileID, iterIndex, maxIter, hostTurn, st)
 	slog.InfoContext(ctx, "model request preparation", "call_id", llmCallID, "session_id", sessionID, "duration_ms", time.Since(preparationStarted).Milliseconds(), "failed", err != nil)
 	if err != nil {
-		if !overflowRecovered && st.portableRecovery() == nil {
+		if !overflowRecovered {
 			if tooSmall, ok := failure.AsProviderContextTooSmall(err); ok && tooSmall != nil {
 				finishPreparing()
 				history = l.recoverFromContextOverflow(ctx, sess, sessionID, history, st, "", tooSmall.ProviderID, tooSmall.Model, 0, tooSmall)
@@ -400,24 +369,16 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		}
 	}()
 
-	if st.portableRecovery() == nil {
-		req.EmptyResponseRecovery = l.emptyResponseRecovery(sess, req, st)
-	}
+	req.EmptyResponseRecovery = l.emptyResponseRecovery(sess, req, st)
 	req = trainingcapture.Prepare(ctx, req, l.trainingCapturePolicy(ctx, sess, turnReader(st)))
 	req, sourceRequest := modelcall.CaptureSourceRequest(req)
 	if st != nil {
 		st.output.recoveryAdmitted = false
 	}
 	collected, collectErr := l.collectPromptStream(ctx, sess, client, req, onProgress, llmCallID, callProvider, callModel)
-	if st.portableRecovery() != nil {
-		st.portableRecovery().recordTerminal(llmCallID, collected.completion, collectErr)
-	}
 	callProvider, callModel = collected.providerID, collected.model
 	trainingcapture.Observe(ctx, collected.completion, collectErr != nil, callProvider, callModel)
 	if collectErr != nil {
-		if st.portableRecovery() != nil {
-			return collected.completion, nil, collectErr
-		}
 		if !overflowRecovered {
 			if tooSmall, ok := failure.AsProviderContextTooSmall(collectErr); ok && tooSmall != nil {
 				suppressCallFailed = true
@@ -440,10 +401,6 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 		return completion, nil, truncErr
 	}
 
-	if r := st.portableRecovery(); r != nil && !r.acceptsRawBatch(completion) {
-		l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, completion)
-		return nil, nil, r.failure
-	}
 	response, err := llm.ClassifyToolResponse(l.providerProfile(providerID), req, st.deferredToolNames(), completion, providerID, model)
 	if err != nil {
 		l.recordAbandonedTurnUsage(ctx, sess, llmCallID, providerID, model, req, delivered)
@@ -506,9 +463,6 @@ func (l *modelTurn) checkModelOutput(ctx context.Context, sess *api.Session, st 
 		}
 	}
 	if blocked {
-		if st != nil && st.portableRecovery() != nil {
-			return true, st.portableRecovery().failure
-		}
 		if st == nil || len(response.TextAction.Tools) == 0 || reject == nil || reject.Code() != "TOOL_ACTION_IN_TEXT" {
 			return true, reject
 		}
