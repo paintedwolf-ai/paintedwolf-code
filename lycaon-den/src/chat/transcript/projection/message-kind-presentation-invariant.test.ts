@@ -37,7 +37,7 @@ const rowsFor: Record<DrawnPresentation, (kind: MessageKind) => Message[]> = {
 };
 
 function drawn(messages: Message[]): RawTranscriptItem[] {
-  return messagesToTranscriptItems(messages.map((m) => ({ ...m, visibility: "transcript" as const })), { layout: "chat", verboseMode: true })
+  return messagesToTranscriptItems(messages.map((m) => ({ ...m, visibility: "transcript" as const })), { verboseMode: true })
     .filter((item) => item.kind !== "turn_load");
 }
 
