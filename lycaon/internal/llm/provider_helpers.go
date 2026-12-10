@@ -9,9 +9,7 @@ import (
 	ollamaprovider "github.com/lycaon/lycaon/internal/llm/providers/ollama"
 	"github.com/lycaon/lycaon/internal/llm/providers/openaicompat"
 	vertexexpressprovider "github.com/lycaon/lycaon/internal/llm/providers/vertexexpress"
-	"maps"
 	"net/url"
-	"slices"
 
 	"runtime"
 	"strings"
@@ -204,8 +202,6 @@ func azureV1Base(raw string) string {
 	return base + "/openai/v1"
 }
 
-// providerKindSpecs defines the set of provider kinds; ProviderKinds and
-// protocol resolution read it.
 var providerKindSpecs = map[string]ProviderKindSpec{
 	"nativegen":             {Kind: "nativegen", Protocol: ProtocolNativeGeneration, ChatBaseURL: func(string) string { return "" }},
 	"cerebras":              {Kind: "cerebras", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
@@ -229,11 +225,6 @@ var providerKindSpecs = map[string]ProviderKindSpec{
 	"omlx":                  {Kind: "omlx", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
 	"litellm-proxy":         {Kind: "litellm-proxy", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
 	"cloudflare-workers-ai": {Kind: "cloudflare-workers-ai", Protocol: ProtocolOpenAICompat, ChatBaseURL: identityProviderBase},
-}
-
-// ProviderKinds lists every provider kind in providerKindSpecs, sorted.
-func ProviderKinds() []string {
-	return slices.Sorted(maps.Keys(providerKindSpecs))
 }
 
 func ValidateProviderProtocolBase(kind, raw string) error {

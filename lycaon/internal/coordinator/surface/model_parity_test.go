@@ -1,6 +1,7 @@
 package surface
 
 import (
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -14,10 +15,13 @@ import (
 func TestEveryProviderKindCompilesTheSameToolPlan(t *testing.T) {
 	catalog, err := surfacecatalog.Load()
 	testutil.FailErr(t, "load surface catalog", err)
+	providers, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.local.yaml"))
+	testutil.FailErr(t, "load provider catalog", err)
 	for _, surfaceID := range catalog.SurfaceIDs() {
 		for _, mode := range api.AllSessionModeValues() {
 			unrouted := compiledSurfaceTools(t, surfaceID, &api.Session{Mode: mode})
-			for _, kind := range llm.ProviderKinds() {
+			for _, tmpl := range providers.KindTemplates() {
+				kind := tmpl.Kind
 				routed := compiledSurfaceTools(t, surfaceID, &api.Session{Mode: mode, ProviderID: kind, Model: kind + "-model"})
 				if !slices.Equal(routed.immediate, unrouted.immediate) || !slices.Equal(routed.deferred, unrouted.deferred) {
 					t.Errorf("surface %s, mode %s, provider kind %s: plan %+v, unrouted %+v", surfaceID, mode, kind, routed, unrouted)
