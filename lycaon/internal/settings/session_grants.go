@@ -218,7 +218,7 @@ func grantMatchesAction(grant hitl.ApprovalGrant, action hitl.ProposedAction) bo
 	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryEgressCommand {
 		// The command's mediated network: any host, this exact command text.
-		return action.Invocation.Tool == "network" && strings.TrimSpace(action.Presentation.Command) != "" &&
+		return action.Invocation.Tool == hitl.NetworkEgressTool && strings.TrimSpace(action.Presentation.Command) != "" &&
 			strings.TrimSpace(action.Presentation.Command) == strings.TrimSpace(rule.Pattern)
 	}
 	if grant.Predicate.Category == hitl.ApprovalGrantCategoryPackageCoordinate {

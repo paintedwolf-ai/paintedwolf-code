@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -285,7 +286,7 @@ func TestOps8StreamDecisionPrecedesEveryContentDelivery(t *testing.T) {
 						}
 						reviewed = true
 						if blocked {
-							return guidance.NewRefusal("WITHHELD", "withheld"), true
+							return guidance.NewRefusal(policycode.ToolArgsInvalid, "withheld"), true
 						}
 						return nil, false
 					},

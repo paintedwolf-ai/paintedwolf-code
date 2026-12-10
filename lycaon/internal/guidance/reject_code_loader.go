@@ -125,6 +125,7 @@ func hintConfigFromEntries(entries []hintregistry.Entry) (*HintConfig, error) {
 		if err := config.DecodeYAML(ent.Body, &row); err != nil {
 			return nil, fmt.Errorf("%s: %w", ent.Path, err)
 		}
+		row.UIVisibility = ent.Properties.UIVisibility
 		merged.HintCodes[ent.Code] = row
 	}
 	return merged, nil

@@ -8,6 +8,7 @@ when: '!paintedwolf.batch_closed && paintedwolf.last_assistant != "" && paintedw
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-families: [host_block]
 message: Coordinator echoed a worker task envelope instead of synthesizing
 what: Assistant prose repeated the structured <task …> completion block
 cause: Loop-wake turns must synthesize for the user — not paste worker XML/HTML envelopes

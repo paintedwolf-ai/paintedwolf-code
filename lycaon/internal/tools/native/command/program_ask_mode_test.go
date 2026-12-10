@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -46,8 +47,8 @@ func TestAskProgramEntryRejectsPrunedEnvelopeFields(t *testing.T) {
 			args := map[string]any{"command": "pwd", c.field: c.value}
 			_, err := f.Invoke(t, t.Context(), "command", args, cmdTool.Run)
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != tools.AskModeActiveCode {
-				t.Fatalf("reject = %+v, want %s", reject, tools.AskModeActiveCode)
+			if reject == nil || reject.Code != policycode.SessionAskModeActive {
+				t.Fatalf("reject = %+v, want %s", reject, policycode.SessionAskModeActive)
 			}
 			if reject.Data["tool"] != "command" || reject.Data["field"] != c.field || len(reject.Data) != 2 {
 				t.Fatalf("reject.Data = %#v, want tool=command and field=%s only", reject.Data, c.field)
@@ -152,8 +153,8 @@ func TestAskProgramAdmitsReadPipelinesAndRefusesWritesCurlAndExternal(t *testing
 		raw, callErr := f.Call(t, t.Context(), cmd)
 		testutil.FailErr(t, "run refused external "+cmd, callErr)
 		out := decodeOutcome(t, raw)
-		if out.Refusal == nil || out.Refusal.Code != tools.AskModeActiveCode {
-			t.Fatalf("%s: refusal = %+v, want %s (raw=%s)", cmd, out.Refusal, tools.AskModeActiveCode, raw)
+		if out.Refusal == nil || out.Refusal.Code != policycode.SessionAskModeActive.String() {
+			t.Fatalf("%s: refusal = %+v, want %s (raw=%s)", cmd, out.Refusal, policycode.SessionAskModeActive, raw)
 		}
 	}
 }

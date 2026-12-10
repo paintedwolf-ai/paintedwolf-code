@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/httpevidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // ErrStreamSealed is returned by SealedWriter once its StopLatch has tripped
@@ -82,18 +83,6 @@ const (
 	DecisionStop  DecisionKind = "stop"
 )
 
-// StopCode identifies a typed terminal host stop.
-type StopCode string
-
-const (
-	StopEffectNotAllowed    StopCode = "COMMAND_EFFECT_NOT_ALLOWED"
-	StopRevisionConflict    StopCode = "COMMAND_REVISION_CONFLICT"
-	StopWorkLimitExceeded   StopCode = "PYTHON_WORK_LIMIT_EXCEEDED"
-	StopMemoryLimitExceeded StopCode = "PYTHON_MEMORY_LIMIT_EXCEEDED"
-	StopOutputLimitExceeded StopCode = "PYTHON_OUTPUT_LIMIT_EXCEEDED"
-	StopCancelled           StopCode = "PYTHON_CANCELLED"
-)
-
 // ReferencePlace records the number of complete managed references in a finished output or published file.
 type ReferencePlace struct {
 	// PathID distinguishes distinct published files with the same screened label. It stays host-side.
@@ -111,7 +100,7 @@ type TerminalStop struct {
 	Redirects                httpevidence.RedirectHops `json:"redirects,omitempty"`
 	RedirectSecretReferences []string                  `json:"redirect_secret_references,omitempty"`
 	SecretRequestPosition    string                    `json:"secret_request_position,omitempty"`
-	Code                     StopCode                  `json:"code"`
+	Code                     policycode.Code           `json:"code"`
 	Reason                   string                    `json:"reason,omitempty"`
 	OperationID              string                    `json:"operation_id,omitempty"`
 	LatchedAt                time.Time                 `json:"latched_at"`
@@ -169,7 +158,7 @@ func waitGuestSleep(ctx context.Context, latch *StopLatch, duration time.Duratio
 	select {
 	case <-timer.C:
 	case <-ctx.Done():
-		latch.Trigger(TerminalStop{Code: StopCancelled, Reason: ctx.Err().Error()})
+		latch.Trigger(TerminalStop{Code: policycode.PythonCancelled, Reason: ctx.Err().Error()})
 	}
 }
 
@@ -323,7 +312,7 @@ func (w *SealedWriter) Write(p []byte) (int, error) {
 		w.mu.Unlock()
 		if latch != nil {
 			latch.Trigger(TerminalStop{
-				Code:   StopOutputLimitExceeded,
+				Code:   policycode.PythonOutputLimitExceeded,
 				Reason: ErrOutputLimitExceeded.Error(),
 			})
 		}

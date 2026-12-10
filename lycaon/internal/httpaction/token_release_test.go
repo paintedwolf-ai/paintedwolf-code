@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -50,7 +51,7 @@ func TestTokenIssuedElsewhereIsReviewedBeforePlacement(t *testing.T) {
 		wantCode   string
 		wantOnWire string
 	}{
-		"withheld":       {decision: secretmatch.Withhold, wantCode: toolrejection.OutboundSecretDeniedCode},
+		"withheld":       {decision: secretmatch.Withhold, wantCode: policycode.OutboundSecretDenied.String()},
 		"sent unchanged": {decision: secretmatch.SendUnchanged, wantOnWire: "Bearer issued-token-4411"},
 		"sent redacted":  {decision: secretmatch.SendRedacted, wantOnWire: "Bearer " + secretmatch.RedactedMarker},
 	} {
@@ -93,7 +94,7 @@ func TestTokenIssuedElsewhereIsReviewedBeforePlacement(t *testing.T) {
 			}
 			if tc.wantCode != "" {
 				var reject *toolrejection.ToolReject
-				if !errors.As(err, &reject) || reject.Code != tc.wantCode {
+				if !errors.As(err, &reject) || reject.Code.String() != tc.wantCode {
 					t.Fatalf("err = %v, want %s", err, tc.wantCode)
 				}
 				if reject.Data["host"] == "" || reject.Data["tokens"] == nil {
@@ -157,8 +158,8 @@ func TestTokenIssuedElsewhereWithoutAScreenIsAFault(t *testing.T) {
 		"capability_request": loopbackCapability(t, relying.URL),
 	}, sessionContext(root, "relying"), tokenHeaderOptions())
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != toolrejection.OutboundSecretScreenFailedCode {
-		t.Fatalf("err = %v, want %s", err, toolrejection.OutboundSecretScreenFailedCode)
+	if !errors.As(err, &reject) || reject.Code != policycode.OutboundSecretScreenFailed {
+		t.Fatalf("err = %v, want %s", err, policycode.OutboundSecretScreenFailed)
 	}
 	if seen != "" {
 		t.Fatalf("the relying service received %q", seen)

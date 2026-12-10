@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -134,7 +135,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	_, err = reg.Run(t.Context(), "task", map[string]any{
 		"agent_type": "repo-researcher", "name": strings.Repeat("x", 65), "brief": taskBrief("inspect"), "scope": map[string]any{"mode": "read"},
 	}, tctx)
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "TOOL_ARGS_INVALID" {
+	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected invalid name reject, got %v", err)
 	}
 
@@ -142,7 +143,7 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 	_, err = reg.Run(t.Context(), "task", map[string]any{
 		"agent_type": "repo-researcher", "name": "wrong-name", "brief": taskBrief("inspect"), "workflow_work_id": "leg-1", "scope": map[string]any{"mode": "read"},
 	}, tctx)
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "TOOL_ARGS_INVALID" {
+	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("expected planned name mismatch reject, got %v", err)
 	}
 

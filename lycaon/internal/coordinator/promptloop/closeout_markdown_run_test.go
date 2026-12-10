@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -99,13 +100,13 @@ func newMarkdownRun(t *testing.T, completions ...*modelcall.Completion) *markdow
 	}})}
 	deps.Closeout.CitationRoots = func(context.Context, *api.Session) evidence.CitationRoots { return evidence.CitationRoots{} }
 	deps.Closeout.EvaluateCloseoutBlock = func(_ context.Context, _ *api.Session, gc *oar.GuardContext) (*oar.Decision, error) {
-		if gc.Rejection.RejectObservation == guidance.PresentationObservation(guidance.PresentImageUnobservedCode) {
-			return &oar.Decision{Code: guidance.PresentImageUnobservedCode, Effect: oar.EffectBlock, Data: gc.RejectData[guidance.PresentImageUnobservedCode]}, nil
+		if gc.Rejection.RejectObservation == guidance.PresentationObservation(policycode.PresentImageUnobserved.String()) {
+			return &oar.Decision{Code: policycode.PresentImageUnobserved, Effect: oar.EffectBlock, Data: gc.RejectData[policycode.PresentImageUnobserved.String()]}, nil
 		}
 		if len(gc.Grounding.UnobservedCitedHandles) == 0 {
 			return nil, nil
 		}
-		return &oar.Decision{Code: guidance.SynthHandleNotInLegsCode, Effect: oar.EffectBlock, Data: gc.RejectData[guidance.SynthHandleNotInLegsCode]}, nil
+		return &oar.Decision{Code: policycode.SynthHandleNotInLegs, Effect: oar.EffectBlock, Data: gc.RejectData[policycode.SynthHandleNotInLegs.String()]}, nil
 	}
 	deps.Closeout.CloseoutStallState = func(context.Context, string) guidance.RetainedCloseout { return r.retained }
 	deps.Closeout.NoteCloseoutGroundingReject = func(_ context.Context, _, code, key string, draft guidance.CloseoutDraft, unread []jsonshape.Issue) (int, string) {
@@ -316,9 +317,9 @@ func TestFinalTurnRefusalStillDeliversTheAnswer(t *testing.T) {
 		code           string
 		present        string
 	}{
-		{"invalid citation", statement + " [read#99:2].", guidance.SynthHandleNotInLegsCode, statement + "."},
-		{"unverifiable range", statement + " [a.go:2-9].", guidance.SynthCitationUnverifiableCode, statement + "."},
-		{"presentation refusal", statement + " [read#1:2].\n\n![chart](https://example.test/unseen.png)", guidance.PresentImageUnobservedCode, statement},
+		{"invalid citation", statement + " [read#99:2].", policycode.SynthHandleNotInLegs.String(), statement + "."},
+		{"unverifiable range", statement + " [a.go:2-9].", policycode.SynthCitationUnverifiable.String(), statement + "."},
+		{"presentation refusal", statement + " [read#1:2].\n\n![chart](https://example.test/unseen.png)", policycode.PresentImageUnobserved.String(), statement},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newMarkdownRun(t, &modelcall.Completion{Content: tc.response})
@@ -330,7 +331,7 @@ func TestFinalTurnRefusalStillDeliversTheAnswer(t *testing.T) {
 			evaluate := r.deps.Closeout.EvaluateCloseoutBlock
 			r.deps.Closeout.EvaluateCloseoutBlock = func(ctx context.Context, sess *api.Session, gc *oar.GuardContext) (*oar.Decision, error) {
 				if gc.Grounding.CitationUnverifiable {
-					return &oar.Decision{Code: guidance.SynthCitationUnverifiableCode, Effect: oar.EffectBlock, Data: gc.RejectData[guidance.SynthCitationUnverifiableCode]}, nil
+					return &oar.Decision{Code: policycode.SynthCitationUnverifiable, Effect: oar.EffectBlock, Data: gc.RejectData[policycode.SynthCitationUnverifiable.String()]}, nil
 				}
 				return evaluate(ctx, sess, gc)
 			}
@@ -422,7 +423,7 @@ func TestWorkerCoordinateRepairsToTheOfferedBareHandle(t *testing.T) {
 	evaluate := r.deps.Closeout.EvaluateCloseoutBlock
 	r.deps.Closeout.EvaluateCloseoutBlock = func(ctx context.Context, sess *api.Session, gc *oar.GuardContext) (*oar.Decision, error) {
 		if gc.Grounding.CitationUnverifiable {
-			return &oar.Decision{Code: guidance.SynthCitationUnverifiableCode, Effect: oar.EffectBlock, Data: gc.RejectData[guidance.SynthCitationUnverifiableCode]}, nil
+			return &oar.Decision{Code: policycode.SynthCitationUnverifiable, Effect: oar.EffectBlock, Data: gc.RejectData[policycode.SynthCitationUnverifiable.String()]}, nil
 		}
 		return evaluate(ctx, sess, gc)
 	}

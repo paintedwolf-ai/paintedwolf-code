@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
+
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -101,7 +102,7 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 		return final, nil
 	}
 	if hitl.HasPreparedApprovalAnswers(ctx) && (in.SocketCapability != nil || in.DirectIPCapability != nil) {
-		return nil, &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable, Data: map[string]any{"reason": "reviewed capabilities changed before execution"}}
+		return nil, &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "reviewed capabilities changed before execution"}}
 	}
 	actionKey := hitl.GrantKey(in.Action)
 	if actionKey == "" {
@@ -307,7 +308,7 @@ func (e *Approvals) recordToolDenied(
 	}
 	if decision != nil {
 		record.BlockReason = decision.BlockReason
-		record.RejectCode = decision.RejectCode
+		record.RejectCode = decision.RejectCode.String()
 	}
 	if approval != nil {
 		for _, rule := range approval.MatchedRules {

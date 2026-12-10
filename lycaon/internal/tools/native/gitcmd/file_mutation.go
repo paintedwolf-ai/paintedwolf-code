@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -140,7 +141,7 @@ func (r *fileMutation) reviewContext(expected map[string]trackedEntry, check fun
 				for path, entry := range expected {
 					got := byPath[path]
 					if got.mode != entry.mode || got.oid != entry.oid || got.unmerged != entry.unmerged {
-						return &toolrejection.ToolReject{Code: "GIT_OPERATION_PRECONDITION", Data: map[string]any{"reason": "repository_changed_during_review", "path": path}}
+						return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": path}}
 					}
 				}
 			}

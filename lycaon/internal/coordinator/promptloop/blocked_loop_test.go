@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/loopguard"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -98,7 +99,7 @@ func TestBlockedLoopClosesOutInsteadOfSpinning(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return guidance.NewRefusal("DOOM_LOOP_REPEAT", block), nil
+		return guidance.NewRefusal(policycode.DoomLoopRepeat, block), nil
 	}
 	var closeout promptloop.TurnCloseoutCause
 	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ prompts.Reader, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
@@ -178,7 +179,7 @@ func TestBlockedLoopFinalTurnToolCallIsReportedAsTheModelsMiss(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return guidance.NewRefusal("DOOM_LOOP_REPEAT", block), nil
+		return guidance.NewRefusal(policycode.DoomLoopRepeat, block), nil
 	}
 	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ prompts.Reader, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
 		return promptloop.HostNudge{Content: "final turn: " + cause.Text()}
@@ -236,13 +237,13 @@ func TestBlockedLoopEarlyCloseoutAssemblesWhenFinishBlocked(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return guidance.NewRefusal("DOOM_LOOP_REPEAT", block), nil
+		return guidance.NewRefusal(policycode.DoomLoopRepeat, block), nil
 	}
 	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ prompts.Reader, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
 		return promptloop.HostNudge{Content: "final turn: " + cause.Text()}
 	}
 	deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, _ bool) (*guidance.Refusal, bool) {
-		return guidance.NewRefusal("PROGRESS_OPEN_BEFORE_CLOSEOUT", "Rejected: held\n\nCode: PROGRESS_OPEN_BEFORE_CLOSEOUT\n"), true
+		return guidance.NewRefusal(policycode.ProgressOpenBeforeCloseout, "Rejected: held\n\nCode: PROGRESS_OPEN_BEFORE_CLOSEOUT\n"), true
 	}
 	deps.Closeout.AssembleLedgerCloseout = func(_ context.Context, _, _ string, _ []string, drafted guidance.CloseoutDraft, _ int) (guidance.CoordinatorCompletionReport, *api.CitationGrounding) {
 		return guidance.CoordinatorCompletionReport{Synthesis: drafted.Synthesis},
@@ -359,7 +360,7 @@ func TestSchemaRejectsDoNotForceBlockedLoopCloseout(t *testing.T) {
 	testutil.FailErr(t, "register command", reg.Register("command", func(context.Context, map[string]any, tools.ToolContext) (string, error) {
 		return "ok", nil
 	}))
-	reg.SetFail("command", guidance.NewRefusal("TOOL_ARGS_INVALID",
+	reg.SetFail("command", guidance.NewRefusal(policycode.ToolArgsInvalid,
 		"Rejected: missing path\n\nCode: TOOL_ARGS_INVALID\n"))
 
 	client := &schemaRejectThenProseClient{
@@ -471,15 +472,15 @@ func TestPreInvokeRejectAccruesCodeTotalAndEscalates(t *testing.T) {
 		},
 	})
 	deps.Tools.BeforeToolRun = func(context.Context, *api.Session, []api.Message, string, map[string]any) (string, bool, error) {
-		return "", false, guidance.NewRefusal("PROGRESS_RECONCILIATION_REQUIRED", "Rejected: reconcile the checklist first")
+		return "", false, guidance.NewRefusal(policycode.ProgressReconciliationRequired, "Rejected: reconcile the checklist first")
 	}
 	deps.Nudges.EscalateRepeatedCode = func(_ context.Context, sessionID, tool string, original *guidance.Refusal) *guidance.Refusal {
 		code := original.Code()
-		if guard.CodeRejectResponses(sessionID, tool, code) < loopguard.DoomLoopMaxCodeRepeats {
+		if guard.CodeRejectResponses(sessionID, tool, code.String()) < loopguard.DoomLoopMaxCodeRepeats {
 			return nil
 		}
 		escalateCalls++
-		return guidance.NewRefusal("DOOM_LOOP_CODE_REPEAT", "Escalated: this exact guidance keeps failing to land")
+		return guidance.NewRefusal(policycode.DoomLoopCodeRepeat, "Escalated: this exact guidance keeps failing to land")
 	}
 	deps.Closeout.TurnCloseoutNudge = func(_ context.Context, _ *api.Session, _ prompts.Reader, cause promptloop.TurnCloseoutCause) promptloop.HostNudge {
 		client.closeout = true

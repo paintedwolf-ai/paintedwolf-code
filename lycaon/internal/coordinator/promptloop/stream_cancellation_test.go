@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/policytest"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -132,7 +133,7 @@ func TestEmptyRecoveryUsesFrozenRequestEligibility(t *testing.T) {
 			if len(obs.Segments) != 0 || len(obs.TextAction.Tools) != 0 {
 				t.Fatal("provider text entered recovery observation")
 			}
-			return guidance.NewRefusal("MODEL_RESPONSE_EMPTY", "host recovery"), true
+			return guidance.NewRefusal(policycode.ModelResponseEmpty, "host recovery"), true
 		}}}}
 		render := turn.emptyResponseRecovery(sess, req, nil)
 		body, err := render(t.Context())

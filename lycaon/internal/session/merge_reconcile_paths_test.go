@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -66,7 +67,7 @@ func requireCatalogDecision(t *testing.T, anchor string, gc *oar.GuardContext, c
 	testutil.FailErr(t, "evaluate stock catalog", err)
 	got := ""
 	if result != nil && result.Decision != nil && result.Decision.Effect == oar.EffectBlock {
-		got = result.Decision.Code
+		got = result.Decision.Code.String()
 	}
 	if got != code {
 		t.Fatalf("catalog block = %q, want %q", got, code)
@@ -83,9 +84,9 @@ func TestCatalogStackedBaseUsesValidatedState(t *testing.T) {
 	testutil.FailErr(t, "enqueue running base", err)
 	for _, tc := range []struct{ name, base, agent, mode, code string }{
 		{"valid", job, "implementer", "write", ""},
-		{"running", running, "implementer", "write", workeradmission.OverlayBaseNotPendingCode},
-		{"missing", "absent", "implementer", "write", workeradmission.OverlayBaseMissingCode},
-		{"scope rejected before base lookup", "absent", "path-explorer", "write", workeradmission.TaskScopeProfileReadOnlyCode},
+		{"running", running, "implementer", "write", policycode.OverlayBaseNotPending.String()},
+		{"missing", "absent", "implementer", "write", policycode.OverlayBaseMissing.String()},
+		{"scope rejected before base lookup", "absent", "path-explorer", "write", policycode.TaskScopeProfileReadOnly.String()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gc := observeTaskInFlight(t, ctx, workeradmission.WorkerCycleGuardDeps{Workers: finishedBase{q, job}}, sess, map[string]any{"agent_type": tc.agent, "scope": map[string]any{"mode": tc.mode, "base_overlay_id": tc.base}})
@@ -123,7 +124,7 @@ func TestCatalogReadCapacityDoesNotMeanWorkersIdle(t *testing.T) {
 		}
 		code := ""
 		if cap == 1 {
-			code = workeradmission.CoordinatorWorkerInFlightCode
+			code = policycode.CoordinatorWorkerInFlight.String()
 		}
 		requireCatalogDecision(t, oar.AnchorCoordinatorPreInvoke, gc, code)
 	}
@@ -138,7 +139,7 @@ func TestCatalogGroundingVerdictsDoNotOverlap(t *testing.T) {
 		gc.PutRejectData(code, map[string]any{"grounding_verdict": code, "leg_id": "fixture-leg", "worker": worker, gapFact: true})
 		result, err := sessionTestOARPipeline(t).EvaluateBlock(t.Context(), oar.AnchorCoordinatorCloseoutCheck, gc)
 		testutil.FailErr(t, "evaluate grounding refusal", err)
-		if result.Decision == nil || result.Decision.Code != code || result.Decision.Effect != oar.EffectBlock || result.Decision.Copy == nil {
+		if result.Decision == nil || result.Decision.Code.String() != code || result.Decision.Effect != oar.EffectBlock || result.Decision.Copy == nil {
 			t.Fatalf("closeout decision = %+v", result.Decision)
 		}
 		return result.Decision.Copy["cause"]
@@ -151,7 +152,7 @@ func TestCatalogGroundingVerdictsDoNotOverlap(t *testing.T) {
 				grounding.ObserveVerdict(gc, grounding.GroundingVerdict{Code: code, LegID: "fixture-leg"})
 				result, err := sessionTestOARPipeline(t).EvaluateBlock(t.Context(), oar.AnchorCoordinatorPostTurn, gc)
 				testutil.FailErr(t, "evaluate escalation notice", err)
-				if result.Decision == nil || result.Decision.Effect != oar.EffectNudge || result.Decision.Code != code {
+				if result.Decision == nil || result.Decision.Effect != oar.EffectNudge || result.Decision.Code.String() != code {
 					t.Fatalf("post-turn advisory = %+v", result.Decision)
 				}
 			} else {

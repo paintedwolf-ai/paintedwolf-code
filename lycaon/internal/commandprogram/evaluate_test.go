@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -140,10 +141,10 @@ func TestEvaluateOwnerRefusalLatchesAndKeepsOwnerCode(t *testing.T) {
 	f := newEvalFixture(t)
 	out, err := f.run(t, t.Context(), "echo before; rm -- x || echo handled; echo after")
 	var coded *codedError
-	if !errors.As(err, &coded) || coded.code != "TOOL_NOT_OFFERED" {
+	if !errors.As(err, &coded) || coded.code != policycode.ToolNotOffered {
 		t.Fatalf("owner rejection lost: %v", err)
 	}
-	if out.Stop == nil || out.Stop.Kind != StopAuthority || out.Stop.Result.StopCode != "TOOL_NOT_OFFERED" {
+	if out.Stop == nil || out.Stop.Kind != StopAuthority || out.Stop.Result.StopCode != policycode.ToolNotOffered {
 		t.Fatalf("stop %+v", out.Stop)
 	}
 	if got := f.log.argv(); !slices.Equal(got, []string{"echo before", "rm -- x"}) {
@@ -159,7 +160,7 @@ func TestEvaluateUnsupportedNativeOptionRefusesWithoutFallback(t *testing.T) {
 	f := newEvalFixture(t)
 	out, err := f.run(t, t.Context(), "echo before; cat --not-a-version-1-option; echo after")
 	var refusal *EvaluationRefusal
-	if !errors.As(err, &refusal) || refusal.Code != "COMMAND_OPTION_UNSUPPORTED" || out.Stop == nil {
+	if !errors.As(err, &refusal) || refusal.Code != policycode.CommandOptionUnsupported || out.Stop == nil {
 		t.Fatalf("refusal=%v stop=%+v", err, out.Stop)
 	}
 	if got := f.log.argv(); !slices.Equal(got, []string{"echo before"}) {
@@ -186,7 +187,7 @@ func TestEvaluateRefusesExcludedConstructsBeforeAnyEffect(t *testing.T) {
 			c.remove(&f.ports)
 			out, err := f.run(t, t.Context(), c.program)
 			var refusal *EvaluationRefusal
-			if !errors.As(err, &refusal) || refusal.Code != "COMMAND_SYNTAX_UNSUPPORTED" || refusal.MachineErrorCode() != refusal.Code {
+			if !errors.As(err, &refusal) || refusal.Code != policycode.CommandSyntaxUnsupported || refusal.MachineErrorCode() != refusal.Code.String() {
 				t.Fatalf("refusal %v", err)
 			}
 			if len(f.log.calls) != 0 || len(out.Children) != 0 {
@@ -243,13 +244,13 @@ func TestEvaluateSettlementStates(t *testing.T) {
 	}{
 		{nil, "completed"},
 		{&HostStop{Kind: StopInterrupted}, "interrupted"},
-		{&HostStop{Kind: StopOwner, Result: toolcontract.ProducerResult{StopCode: limitExceeded}}, "failed"},
+		{&HostStop{Kind: StopOwner, Result: toolcontract.ProducerResult{StopCode: policycode.CommandLimitExceeded}}, "failed"},
 	} {
 		if got := (ProgramOutcome{Status: 3, Stop: c.stop}).Settlement("d"); got.State != c.state || *got.Status != 3 {
 			t.Fatalf("settlement %+v", got)
 		}
 	}
-	if !strings.Contains((&EvaluationRefusal{Code: "X", Expected: "y", Cause: errors.New("z")}).Error(), "z") {
+	if !strings.Contains((&EvaluationRefusal{Code: policycode.ToolArgsInvalid, Expected: "y", Cause: errors.New("z")}).Error(), "z") {
 		t.Fatal("refusal lost its cause")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // cdpUnavailable maps rod/CDP transport failures to BROWSER_UNAVAILABLE so the
@@ -16,7 +17,7 @@ func cdpUnavailable(reason string, err error) error {
 	if errors.As(err, &rej) {
 		return rej
 	}
-	return browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{
+	return browserengine.Reject(policycode.BrowserUnavailable, map[string]any{
 		"reason": reason,
 		"detail": err.Error(),
 	})

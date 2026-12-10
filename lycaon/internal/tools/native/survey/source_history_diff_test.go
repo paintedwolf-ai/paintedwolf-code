@@ -170,7 +170,7 @@ func TestSourceHistoryDiffACDF05ExplicitVersionIsUnchanged(t *testing.T) {
 func expectReject(t *testing.T, err error, code string) *toolrejection.ToolReject {
 	t.Helper()
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != code {
+	if !errors.As(err, &reject) || reject.Code.String() != code {
 		t.Fatalf("err = %v, want %s", err, code)
 	}
 	return reject

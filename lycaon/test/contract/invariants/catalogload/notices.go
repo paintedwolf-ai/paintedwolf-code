@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/egressclass"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/preflight"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -17,8 +18,8 @@ const noticesDir = "lycaon/config/packs/painted-wolf/platform/host/user-notices"
 // preflightProbeCodes are the codes the readiness probes raise.
 var preflightProbeCodes = []string{
 	preflight.CodeOSBelowFloor, preflight.CodeConfigDirUnwritable, preflight.CodeHostFileLimitReached,
-	preflight.CodeDiskSpaceLow, preflight.CodeCommandPathLimited, preflight.CodeGitEngineUnavailable,
-	preflight.CodeScannerEngineUnavailable, preflight.CodeBrowserEngineUnavailable, preflight.CodeDecisionEngineUnavailable,
+	preflight.CodeDiskSpaceLow, preflight.CodeCommandPathLimited, policycode.GitEngineUnavailable.String(),
+	preflight.CodeScannerEngineUnavailable, policycode.BrowserEngineUnavailable.String(), preflight.CodeDecisionEngineUnavailable,
 	preflight.CodeOCREngineUnavailable, preflight.CodeNoProviderConfigured, preflight.CodeLiteUnavailable,
 }
 

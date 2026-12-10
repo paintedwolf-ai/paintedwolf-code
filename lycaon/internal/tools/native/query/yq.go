@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
@@ -180,7 +181,7 @@ func regularYqFile(ctx context.Context, paths *projectpaths.ProgramPaths, operan
 	bound, err := paths.Bind(ctx, operand, false)
 	if err != nil {
 		reject := toolrejection.AsToolReject(err)
-		return reject != nil && reject.Code == "SURVEY_PATH_ESCAPE"
+		return reject != nil && reject.Code == policycode.SurveyPathEscape
 	}
 	if bound.Null {
 		return false

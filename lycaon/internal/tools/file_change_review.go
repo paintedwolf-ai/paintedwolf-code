@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -46,7 +47,7 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 	}
 	for _, change := range changes {
 		if change.RecoveryLoss {
-			return &toolrejection.ToolReject{Code: "SOURCE_RECOVERY_APPROVAL_UNAVAILABLE", Data: map[string]any{"path": change.Path}}
+			return &toolrejection.ToolReject{Code: policycode.SourceRecoveryApprovalUnavailable, Data: map[string]any{"path": change.Path}}
 		}
 		if change.Preview.Target == "index" {
 			continue
@@ -56,7 +57,7 @@ func (tc ToolContext) ReviewFileChanges(ctx context.Context, changes ...FileChan
 				continue
 			}
 			if _, policy := tc.AgentPolicyTarget(path); policy {
-				return &toolrejection.ToolReject{Code: "FILE_CHANGE_APPROVAL_UNAVAILABLE", Data: map[string]any{"path": path}}
+				return &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": path}}
 			}
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -51,7 +52,7 @@ func TestBoundProgramModePreservesProfileAndSourceInEffectRefusal(t *testing.T) 
 			writeMode := write.Operation.Facts().Commands[0].Effects[0].Mode
 			err = surface.ValidateBound(write.Operation, invocation, "tee", writeMode, nil)
 			var rejected *toolrejection.ToolReject
-			if !errors.As(err, &rejected) || rejected.Code != "COMMAND_EFFECT_NOT_ALLOWED" || rejected.OwnerRef != write.Contract.Owner || rejected.Data["profile"] != profile || rejected.Data["source_start_byte"] != 4 {
+			if !errors.As(err, &rejected) || rejected.Code != policycode.CommandEffectNotAllowed || rejected.OwnerRef != write.Contract.Owner || rejected.Data["profile"] != profile || rejected.Data["source_start_byte"] != 4 {
 				t.Fatalf("lost operation/profile/source refusal: %+v", err)
 			}
 			if err := surface.ValidateBound(write.Operation, invocation, "tee", "invented-mode", nil); err == nil {
@@ -131,7 +132,7 @@ func TestReadOnlyRemedyNeverIncludesMixedMutationArgv(t *testing.T) {
 		}
 	}
 	invocation, _ := frameFixture(t)
-	rejection := surface.profileReject("COMMAND_EFFECT_NOT_ALLOWED", toolcontract.OperationFacts{Identity: "fixture", Contract: toolcontract.Contract{Owner: "filesystem"}, Commands: commands}, invocation)
+	rejection := surface.profileReject(policycode.CommandEffectNotAllowed, toolcontract.OperationFacts{Identity: "fixture", Contract: toolcontract.Contract{Owner: "filesystem"}, Commands: commands}, invocation)
 	forms, _ := rejection.Data["expected_form"].(string)
 	if strings.Contains(forms, "-i") || strings.Contains(forms, "-x") || strings.Contains(forms, "-c") || !strings.Contains(forms, "stream-script") || !strings.Contains(forms, "listing-or-stream-decode") {
 		t.Fatalf("remedy widened allowed native forms: %q", forms)

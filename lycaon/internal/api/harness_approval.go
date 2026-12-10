@@ -3,7 +3,6 @@ package api
 import (
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -186,7 +186,7 @@ func applyHarnessDeclaredEndpoints(cpReq *hitl.CheckpointRequest, req harnessToo
 		cpReq.Title = "Allow network: " + countedNoun
 	}
 	if cpReq.ProposedAction != nil {
-		cpReq.ProposedAction.Invocation.Tool = "network"
+		cpReq.ProposedAction.Invocation.Tool = hitl.NetworkEgressTool
 	}
 	cpReq.Explanation = &hitl.ApprovalExplanation{
 		What: "Connect to the " + countedNoun + " this tool call reaches",

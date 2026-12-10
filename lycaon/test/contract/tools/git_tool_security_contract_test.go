@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
@@ -26,7 +27,7 @@ func TestGitRestoreOutsideScopeSecurity(t *testing.T) {
 		t.Fatal("expected restore path denial")
 	}
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "GIT_INTERNALS_WRITE_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 		t.Fatalf("err = %v want GIT_INTERNALS_WRITE_DENIED", err)
 	}
 }
@@ -43,7 +44,7 @@ func TestGitCommitOutsideScopeSecurity(t *testing.T) {
 		t.Fatal("expected commit path denial")
 	}
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "GIT_INTERNALS_WRITE_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied {
 		t.Fatalf("err = %v want GIT_INTERNALS_WRITE_DENIED", err)
 	}
 }

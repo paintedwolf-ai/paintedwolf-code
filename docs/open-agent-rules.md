@@ -75,7 +75,7 @@ Rule identity is the document's `namespace` and `id`, independent of filenames a
 
 Unknown behavioral fields, facts, values, effects, or parameters fail validation. A rule names every non-core fact it reads, in `when` or copy, in `requires_facts`; a fact this host does not provide fails the load with its name.
 
-Copy members (`what`, `cause`, `why`, `fix`, `instead`, `message`) are top-level fields that bind facts through the Appendix B grammar: `{{ fact }}` and `{% if [not] fact %}…{% else %}…{% endif %}`. Host metadata such as the provenance channel and category lives in `x-paintedwolf-` fields and never affects a decision.
+Copy members (`what`, `cause`, `why`, `fix`, `instead`, `message`) are top-level fields that bind facts through the Appendix B grammar: `{{ fact }}` and `{% if [not] fact %}…{% else %}…{% endif %}`. Host metadata such as the provenance channel and category lives in `x-paintedwolf-` fields and never decides whether a rule fires. The host reads a few of those fields to treat the code's later handling alike, as the table below says.
 
 ### Host extensions
 
@@ -84,11 +84,15 @@ Host behaviour the standard leaves to the implementation is carried in `x-painte
 | Field | Meaning |
 |---|---|
 | `x-paintedwolf-emit` | Provenance channel (`guard:…`, `rule:…`, `banner`) |
-| `x-paintedwolf-category` | Rejection category, part of the code's agent-public meaning |
+| `x-paintedwolf-category` | Rejection category, part of the code's agent-public meaning. Required; loading refuses a category the policy vocabulary does not declare |
 | `x-paintedwolf-scenarios` | Copy renders that authoring checks |
 | `x-paintedwolf-evidence` / `x-paintedwolf-context-schema` | Evidence notes and the template keys a copy-only unit requires |
 | `x-paintedwolf-audience` | Tool profiles that may receive the rule |
 | `x-paintedwolf-status` / `x-paintedwolf-successor` | Deprecation and the code or boundary that replaces it |
+| `x-paintedwolf-prerequisite-tool` | The tool whose completed call clears the refusal, so the refused call can be retried. Loading refuses a tool with no live contract |
+| `x-paintedwolf-families` | Closed host families the code joins, such as `invalid_arguments` or `citation_repair`. Host code that treats several codes alike reads the family, never a list of codes. Loading refuses an unknown family |
+
+The policy vocabulary (`policy-vocabulary.yaml` in the platform pack's host folder) declares every category, `severity` value and emit channel (the part of `x-paintedwolf-emit` before the first colon), each with the `ui_visibility` a tool result carrying the code takes in Den. A result is `benign` when any of the three declares `benign`, and `normal` otherwise. Loading refuses an undeclared value.
 
 ### Hints
 

@@ -14,33 +14,17 @@ import (
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/indexwatch"
-	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
+
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-var sandboxPostInvokeCodes = []string{
-	isolation.CodeBoundaryRefused,
-	isolation.CodeRemotePackageDestinationDenied,
-	toolrejection.VerifyUnverifiableCode,
-	"GIT_SSH_TRANSPORT_SETUP_FAILED",
-	"GIT_SSH_TRANSPORT_DENIED",
-	"GIT_SSH_TRANSPORT_LEASE_ENDED",
-	"GIT_SSH_TRANSPORT_DIAL_FAILED",
-	isolation.CodeSSHHostKeyChanged,
-	isolation.CodeSSHHostKeyUnverified,
-	isolation.CodeSSHAgentUnavailable,
-	isolation.CodeSSHAgentIdentitiesRequested,
-	isolation.CodeSSHRemoteAuthRejected,
-	"COMMAND_SETTLED_PROCESSES",
-}
 
 // ObserveConfine publishes post-invoke boundary facts.
 func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
@@ -75,7 +59,7 @@ func ObserveConfine(gc *oar.GuardContext, obs confine.Observation) {
 	}
 	observeGitTransport(gc, obs.GitTransports, data)
 	observeSSHRecovery(gc, obs.SSHRecoveries, data)
-	for _, code := range sandboxPostInvokeCodes {
+	for _, code := range hintregistry.CodesIn(hintregistry.FamilySandboxPostInvoke) {
 		gc.PutRejectData(code, data)
 	}
 }
@@ -278,18 +262,18 @@ func ObserveSourceParsingFeedback(gc *oar.GuardContext, raised guidance.ToolResu
 	if gc == nil {
 		return
 	}
-	if raised.HasCode(toolrejection.SourceAnalysisUnavailableCode) {
+	if raised.HasCode(policycode.SourceAnalysisUnavailable) {
 		gc.Source.SourceAnalysisUnavailable = true
-		gc.PutRejectData(toolrejection.SourceAnalysisUnavailableCode, raised.FeedbackFor(toolrejection.SourceAnalysisUnavailableCode).Details)
+		gc.PutRejectData(policycode.SourceAnalysisUnavailable.String(), raised.FeedbackFor(policycode.SourceAnalysisUnavailable).Details)
 	}
-	if raised.HasCode(tools.SyntaxCheckOverriddenCode) {
+	if raised.HasCode(policycode.SyntaxCheckOverridden) {
 		gc.Source.SyntaxCheckOverridden = true
-		gc.PutRejectData(tools.SyntaxCheckOverriddenCode, syntaxOverrideDetails(raised))
+		gc.PutRejectData(policycode.SyntaxCheckOverridden.String(), syntaxOverrideDetails(raised))
 	}
 }
 
 func syntaxOverrideDetails(raised guidance.ToolResultFacts) map[string]any {
-	details := maps.Clone(raised.FeedbackFor(tools.SyntaxCheckOverriddenCode).Details)
+	details := maps.Clone(raised.FeedbackFor(policycode.SyntaxCheckOverridden).Details)
 	if details == nil {
 		details = map[string]any{}
 	}
@@ -302,7 +286,7 @@ func syntaxOverrideDetails(raised guidance.ToolResultFacts) map[string]any {
 		}
 	}
 	for _, item := range raised.Feedback {
-		if item.Code != tools.SyntaxCheckOverriddenCode {
+		if item.Code != policycode.SyntaxCheckOverridden.String() {
 			continue
 		}
 		switch values := item.Details["paths"].(type) {
@@ -367,50 +351,50 @@ func (m *Service) ObserveMintedCredential(ctx context.Context, sess *api.Session
 // ObserveEditorConfigMismatch publishes a tool-stated mismatch and its details
 // to post-tool policy.
 func ObserveEditorConfigMismatch(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(toolrejection.EditorConfigMismatchCode) {
+	if gc == nil || !raised.HasCode(policycode.EditorconfigMismatch) {
 		return
 	}
 	gc.Source.EditorConfigMismatch = true
-	gc.PutRejectData(toolrejection.EditorConfigMismatchCode, raised.FeedbackFor(toolrejection.EditorConfigMismatchCode).Details)
+	gc.PutRejectData(policycode.EditorconfigMismatch.String(), raised.FeedbackFor(policycode.EditorconfigMismatch).Details)
 }
 
 // ObserveGitNoRepositoryOnWriteLeg publishes a program's write-leg Git miss and
 // whether the profile holds its answer to post-tool policy.
 func ObserveGitNoRepositoryOnWriteLeg(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(toolrejection.GitNoRepositoryOnWriteLegCode) {
+	if gc == nil || !raised.HasCode(policycode.GitNoRepositoryOnWriteLeg) {
 		return
 	}
 	gc.Source.GitNoRepositoryOnWriteLeg = true
-	gc.PutRejectData(toolrejection.GitNoRepositoryOnWriteLegCode, raised.FeedbackFor(toolrejection.GitNoRepositoryOnWriteLegCode).Details)
+	gc.PutRejectData(policycode.GitNoRepositoryOnWriteLeg.String(), raised.FeedbackFor(policycode.GitNoRepositoryOnWriteLeg).Details)
 }
 
 // ObserveGrepStoppedFiles publishes a program's stopped grep inputs to
 // post-tool policy.
 func ObserveGrepStoppedFiles(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(toolrejection.GrepStoppedFilesCode) {
+	if gc == nil || !raised.HasCode(policycode.GrepStoppedFiles) {
 		return
 	}
-	gc.PutRejectData(toolrejection.GrepStoppedFilesCode, raised.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details)
+	gc.PutRejectData(policycode.GrepStoppedFiles.String(), raised.FeedbackFor(policycode.GrepStoppedFiles).Details)
 }
 
 // ObserveHTTPRequestWebPage publishes a web page http_request delivered and
 // its details to post-tool policy.
 func ObserveHTTPRequestWebPage(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(toolrejection.HTTPRequestWebPageCode) {
+	if gc == nil || !raised.HasCode(policycode.HttpRequestWebPage) {
 		return
 	}
 	gc.Invocation.HTTPRequestWebPage = true
-	gc.PutRejectData(toolrejection.HTTPRequestWebPageCode, raised.FeedbackFor(toolrejection.HTTPRequestWebPageCode).Details)
+	gc.PutRejectData(policycode.HttpRequestWebPage.String(), raised.FeedbackFor(policycode.HttpRequestWebPage).Details)
 }
 
 // ObserveHTTPRequestLoopbackOtherSession publishes loopback listener attribution
 // when http_request reaches a port held by another session or a competing listener.
 func ObserveHTTPRequestLoopbackOtherSession(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(toolrejection.HTTPRequestLoopbackOtherSessionCode) {
+	if gc == nil || !raised.HasCode(policycode.HttpRequestLoopbackOtherSession) {
 		return
 	}
 	gc.Invocation.HTTPRequestLoopbackOtherSession = true
-	gc.PutRejectData(toolrejection.HTTPRequestLoopbackOtherSessionCode, raised.FeedbackFor(toolrejection.HTTPRequestLoopbackOtherSessionCode).Details)
+	gc.PutRejectData(policycode.HttpRequestLoopbackOtherSession.String(), raised.FeedbackFor(policycode.HttpRequestLoopbackOtherSession).Details)
 }
 
 // DeferredUnactivatedCount is how many of surfaceID's deferred tools this

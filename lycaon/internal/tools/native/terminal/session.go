@@ -4,12 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 )
@@ -49,13 +50,13 @@ func parseTerminalObserve(args map[string]any) (terminalObserveMode, error) {
 	}
 	observe, ok := raw.(string)
 	if !ok {
-		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "observe_must_be_string"})
+		return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "observe_must_be_string"})
 	}
 	switch terminalObserveMode(strings.TrimSpace(observe)) {
 	case terminalObserveAck, terminalObserveDelta, terminalObserveScreen:
 		return terminalObserveMode(strings.TrimSpace(observe)), nil
 	default:
-		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "observe_invalid"})
+		return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "observe_invalid"})
 	}
 }
 
@@ -74,16 +75,16 @@ func mapTerminalLifecycleReject(err error, id string) error {
 		return nil
 	}
 	if errors.Is(err, lycexec.ErrPTYUnsupported) {
-		return &toolrejection.ToolReject{Code: "TERMINAL_UNSUPPORTED", Data: map[string]any{"reason": "pty_unsupported"}}
+		return &toolrejection.ToolReject{Code: policycode.TerminalUnsupported, Data: map[string]any{"reason": "pty_unsupported"}}
 	}
-	code, reason := "TERMINAL_NOT_FOUND", "not_found"
+	code, reason := policycode.TerminalNotFound, "not_found"
 	switch {
 	case errors.Is(err, bgprocess.ErrProcessNotRunning):
-		code, reason = "TERMINAL_NOT_RUNNING", "not_running"
+		code, reason = policycode.TerminalNotRunning, "not_running"
 	case errors.Is(err, bgprocess.ErrProcessNotFound):
 		// defaults
 	case errors.Is(err, bgprocess.ErrBackgroundCapReached):
-		code, reason = "TERMINAL_CAP_REACHED", "cap_reached"
+		code, reason = policycode.TerminalCapReached, "cap_reached"
 	case errors.Is(err, bgprocess.ErrNotPTY):
 		reason = "not_pty"
 	default:

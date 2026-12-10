@@ -16,8 +16,9 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -169,12 +170,13 @@ func TestWaitEndedTextRetainsTheProcessReport(t *testing.T) {
 func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T) {
 	mgr := newPostToolGuidanceManager(t)
 	for _, access := range []struct {
-		operation, code           string
+		operation                 string
+		code                      policycode.Code
 		grantLayer, terminalLayer confine.FloorLayer
 		recovery                  confine.RefusalRecovery
 	}{
-		{"file-read-data", "SANDBOX_TRY_READ_PATH", confine.FloorReadKeyMaterial, confine.FloorReadControlPlane, confine.RecoverReadPath},
-		{"file-write-data", "SANDBOX_TRY_WRITE_ROOT", confine.FloorOutsideWriteRoots, confine.FloorControlPlane, confine.RecoverWriteRoot},
+		{"file-read-data", policycode.SandboxTryReadPath, confine.FloorReadKeyMaterial, confine.FloorReadControlPlane, confine.RecoverReadPath},
+		{"file-write-data", policycode.SandboxTryWriteRoot, confine.FloorOutsideWriteRoots, confine.FloorControlPlane, confine.RecoverWriteRoot},
 	} {
 		for _, running := range []bool{false, true} {
 			for offered := 0; offered < 4; offered++ {
@@ -194,7 +196,7 @@ func TestMixedPathRecoveryKeepsTerminalPathsOutsideRequestedGrants(t *testing.T)
 				}
 				ctx := toolreach.WithRequest(t.Context(), toolreach.Offered(names))
 				text, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: t.Name()}, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-				if !facts.HasCode(access.code) || facts.HasCode("SANDBOX_TERMINAL_PATH_REFUSED") {
+				if !facts.HasCode(access.code) || facts.HasCode(policycode.SandboxTerminalPathRefused) {
 					t.Fatalf("the requestable remedy did not decide mixed refusals: %s", text)
 				}
 				for _, want := range []string{"/requestable/file", "/host/control"} {
@@ -380,7 +382,7 @@ func TestSeveralRequestableRefusalsShareOneCapabilityRequest(t *testing.T) {
 		{Operation: "file-write-data", Target: "/requestable/out", Grant: "/requestable/out", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot},
 	}}}
 	text, facts := mgr.ToolPolicy.AfterTool(t.Context(), &api.Session{ID: t.Name()}, "command", map[string]any{"command": "make install"}, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-	if !facts.HasCode("SANDBOX_TRY_CAPABILITIES") || facts.HasCode("SANDBOX_TRY_READ_PATH") || facts.HasCode("SANDBOX_TRY_WRITE_ROOT") {
+	if !facts.HasCode(policycode.SandboxTryCapabilities) || facts.HasCode(policycode.SandboxTryReadPath) || facts.HasCode(policycode.SandboxTryWriteRoot) {
 		t.Fatalf("two requestable refusals did not resolve to one combined request: %s", text)
 	}
 	for _, want := range []string{"`capability_request.read_path`", "/requestable/key", "`capability_request.write_root`", "/requestable/out"} {
@@ -402,7 +404,7 @@ func TestEgressRefusalRidesWithTheCapabilityRemedy(t *testing.T) {
 		{Operation: "file-write-data", Target: "/requestable/out", Grant: "/requestable/out", Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot},
 	}}
 	text, facts := mgr.ToolPolicy.AfterTool(t.Context(), sess, "command", nil, "{}", 1, guidance.ToolResultFacts{Confine: obs})
-	if !facts.HasCode("SANDBOX_TRY_WRITE_ROOT") || facts.HasCode("SANDBOX_BOUNDARY_REFUSED") {
+	if !facts.HasCode(policycode.SandboxTryWriteRoot) || facts.HasCode(policycode.SandboxBoundaryRefused) {
 		t.Fatalf("the remedy did not decide over the egress note: %s", text)
 	}
 	if !strings.Contains(text, "blocked.test") || !strings.Contains(text, "/requestable/out") {
@@ -439,7 +441,7 @@ func TestHeldTerminalBuildRecovery(t *testing.T) {
 				Witness: confine.WitnessKernel, Refusals: tc.refusals,
 			}}
 			result, facts := mgr.ToolPolicy.AfterTool(ctx, &api.Session{ID: "native-build"}, tc.tool, map[string]any{"id": "held"}, output, 1, guidance.ToolResultFacts{Confine: obs})
-			if facts.HasCode(isolation.CodeTerminalOperationRefused) != observed || strings.Contains(result, "only the failed step") != (observed && tc.external) {
+			if facts.HasCode(policycode.SandboxTerminalOperationRefused) != observed || strings.Contains(result, "only the failed step") != (observed && tc.external) {
 				t.Fatalf("unexpected terminal recovery: %s", result)
 			}
 		})

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/project"
+	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/history"
 	"github.com/lycaon/lycaon/internal/session/naming"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
@@ -26,6 +27,7 @@ import (
 
 type Tools struct {
 	Results       *ToolResults
+	Catalog       *sessioncatalog.Service
 	DataDir       string
 	Feedback      *policyfeedback.Service
 	Guards        *turnguards.Service
@@ -100,6 +102,9 @@ func (m *Tools) Build() promptloop.ToolsDeps {
 		return handle, patched, err
 	}
 	deps.RecordSourceRunEvidence = m.Verification.RecordSourceRunEvidence
+	if m.Catalog != nil {
+		deps.PolicyCode = m.Catalog.PolicyCode
+	}
 
 	deps.CompactOversizedToolResults = func(ctx context.Context, sessionID string, sess *api.Session) error {
 		if m == nil {

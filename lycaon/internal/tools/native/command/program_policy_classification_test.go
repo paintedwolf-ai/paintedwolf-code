@@ -15,6 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpolicy"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/httpevidence"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -34,7 +36,7 @@ func TestReadOnlyNativeInvestigationSurvivesPolicyMutationBarriers(t *testing.T)
 				for _, target := range targets {
 					if target.Mutation {
 						mutations++
-						return &toolrejection.ToolReject{Code: code}
+						return &toolrejection.ToolReject{Code: policycodetest.Resolve(t, code)}
 					}
 					reads++
 				}
@@ -129,10 +131,10 @@ func (s *fileStage) Abandon(context.Context) error { return nil }
 
 func TestManagedPytestPortAndHeaderRefusals(t *testing.T) {
 	for _, stop := range []command.PythonExecutionResponse{
-		{StopCode: "SANDBOX_TRY_LOOPBACK_CONNECT", Port: 7413},
-		{StopCode: "HTTP_REQUEST_HEADER_CONTROLLED", ControlledHeader: "Upgrade"},
+		{StopCode: policycode.SandboxTryLoopbackConnect, Port: 7413},
+		{StopCode: policycode.HttpRequestHeaderControlled, ControlledHeader: "Upgrade"},
 	} {
-		t.Run(stop.StopCode, func(t *testing.T) {
+		t.Run(stop.StopCode.String(), func(t *testing.T) {
 			runner := &recordingPythonRunner{fn: func(context.Context, command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
 				return stop, nil
 			}}
@@ -141,7 +143,7 @@ func TestManagedPytestPortAndHeaderRefusals(t *testing.T) {
 			testutil.FailErr(t, "invoke managed pytest", err)
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "decode pytest refusal", json.Unmarshal([]byte(raw), &out))
-			if runner.count() != 1 || out.Refusal == nil || out.Refusal.Code != stop.StopCode {
+			if runner.count() != 1 || out.Refusal == nil || out.Refusal.Code != stop.StopCode.String() {
 				t.Fatal("pytest did not preserve the native stop")
 			}
 			port, hasPort := out.Refusal.Details["port"]
@@ -318,8 +320,8 @@ func TestManagedPytestHTTPStopFacts(t *testing.T) {
 		stop command.PythonExecutionResponse
 		want map[string]any
 	}{
-		{"protected redirect", command.PythonExecutionResponse{StopCode: "HTTP_REQUEST_FAILED", Redirects: hops, RedirectSecretReferences: refs}, map[string]any{"redirects": wantHops, "redirect_secret_references": []any{refs[0]}}},
-		{"outside slot", command.PythonExecutionResponse{StopCode: toolrejection.SecretReferenceOutsideSinkCode, SecretRequestPosition: "json_key"}, map[string]any{"secret_request_position": "json_key"}},
+		{"protected redirect", command.PythonExecutionResponse{StopCode: policycode.HttpRequestFailed, Redirects: hops, RedirectSecretReferences: refs}, map[string]any{"redirects": wantHops, "redirect_secret_references": []any{refs[0]}}},
+		{"outside slot", command.PythonExecutionResponse{StopCode: policycode.SecretReferenceOutsideSink, SecretRequestPosition: "json_key"}, map[string]any{"secret_request_position": "json_key"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := &recordingPythonRunner{fn: func(context.Context, command.PythonExecutionRequest) (command.PythonExecutionResponse, error) {
@@ -330,7 +332,7 @@ func TestManagedPytestHTTPStopFacts(t *testing.T) {
 			testutil.FailErr(t, "run managed pytest refusal", err)
 			var out command.ProgramOutcome
 			testutil.FailErr(t, "decode managed pytest refusal", json.Unmarshal([]byte(raw), &out))
-			if runner.count() != 1 || out.Refusal == nil || out.Refusal.Code != tc.stop.StopCode || out.Refusal.Details["python_guest"] != true {
+			if runner.count() != 1 || out.Refusal == nil || out.Refusal.Code != tc.stop.StopCode.String() || out.Refusal.Details["python_guest"] != true {
 				t.Fatal("command refusal lost its code or Python provenance")
 			}
 			for _, key := range []string{"redirects", "redirect_secret_references", "secret_request_position"} {

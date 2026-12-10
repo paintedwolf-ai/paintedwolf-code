@@ -10,7 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
-	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/policycode"
+
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -70,15 +71,15 @@ func surfaceAllowsTool(plan toolsurface.Plan, surfaceID, toolName string) bool {
 	return plan.Compiled() && plan.Addressable(toolName)
 }
 
-func unofferedToolCode(_, _ string) string {
-	return "TOOL_NOT_OFFERED"
+func unofferedToolCode(_, _ string) policycode.Code {
+	return policycode.ToolNotOffered
 }
 
-func offSurfaceCode(toolName, _ string) string {
+func offSurfaceCode(toolName, _ string) policycode.Code {
 	if toolcontract.MutatesContent(toolName) {
-		return "COORDINATOR_ORCHESTRATE_WRITE_DENIED"
+		return policycode.CoordinatorOrchestrateWriteDenied
 	}
-	return "COORDINATOR_TOOL_DENIED"
+	return policycode.CoordinatorToolDenied
 }
 
 func (l *promptContext) coordinatorToolsForTurn(
@@ -170,7 +171,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 	if ask {
 		plan = clampAskMode(plan, all)
 		if frame.RunContext.RunID == "" {
-			plan = plan.Without("ask_user", progress.AuthoringToolID)
+			plan = plan.Without("ask_user", toolcontract.ToolUpdateProgress)
 		}
 		all = ProjectAskToolMetas(all)
 	}
@@ -191,22 +192,15 @@ func deferredToolSchemas(plan toolsurface.Plan, all []tools.ToolMeta, taskAllowl
 		if !plan.Deferred(meta.Name) {
 			continue
 		}
-		if meta.Name == "submit_verdict" && verdict != nil {
+		if meta.Name == toolcontract.ToolSubmitVerdict && verdict != nil {
 			meta.ArgsSchema = verdict
 		}
 		proj := tools.ProjectProviderToolMeta(meta)
 		if coordinator {
-			switch meta.Name {
-			case "task":
-				if taskAllowlist != nil && len(taskAllowlist) == 0 {
-					continue
-				}
-				proj = guard.ApplySpawnAllowlistSchema(proj, taskAllowlist)
-			case "instruct_worker":
-				proj = guard.ApplySpawnAllowlistSchema(proj, taskAllowlist)
-			case "command":
-				proj = projectCoordinatorCommandProgress(proj, plan)
+			if rosterClosedToDispatch(meta.Name, taskAllowlist) {
+				continue
 			}
+			proj = projectCoordinatorToolMeta(proj, plan, taskAllowlist)
 		}
 		if proj.ArgsSchema != nil {
 			out[meta.Name] = jsonvalue.CloneMap(proj.ArgsSchema)
@@ -227,6 +221,22 @@ func filterToolPlanForRootCount(plan toolsurface.Plan, rootCount int) toolsurfac
 	return plan
 }
 
+// rosterClosedToDispatch withholds a task dispatch when the turn's spawn
+// roster admits no agent.
+func rosterClosedToDispatch(name string, taskAllowlist []string) bool {
+	return toolcontract.IsClass(name, toolcontract.ClassTaskDispatch) && taskAllowlist != nil && len(taskAllowlist) == 0
+}
+
+// projectCoordinatorToolMeta narrows a worker-round call's agent_type to the
+// spawn roster and command's progress arguments to the plan.
+func projectCoordinatorToolMeta(meta tools.ToolMeta, plan toolsurface.Plan, taskAllowlist []string) tools.ToolMeta {
+	meta = guard.ApplySpawnAllowlistSchema(meta, taskAllowlist)
+	if meta.Name == toolcontract.ToolCommand {
+		meta = projectCoordinatorCommandProgress(meta, plan)
+	}
+	return meta
+}
+
 // phaseVerdictSchema is the submit_verdict call the active review phase
 // accepts, or nil outside one.
 func phaseVerdictSchema(frame inject.CoordinatorTurnFrame) map[string]any {
@@ -243,22 +253,13 @@ func trimCoordinatorToolMetasForPlan(plan toolsurface.Plan, all []tools.ToolMeta
 		if !plan.Immediate(meta.Name) {
 			continue
 		}
-		if meta.Name == "submit_verdict" && verdictSchema != nil {
+		if meta.Name == toolcontract.ToolSubmitVerdict && verdictSchema != nil {
 			meta.ArgsSchema = verdictSchema
 		}
-		outMeta := tools.ProjectProviderToolMeta(meta)
-		switch meta.Name {
-		case "task":
-			if taskAllowlist != nil && len(taskAllowlist) == 0 {
-				continue
-			}
-			outMeta = guard.ApplySpawnAllowlistSchema(outMeta, taskAllowlist)
-		case "instruct_worker":
-			outMeta = guard.ApplySpawnAllowlistSchema(outMeta, taskAllowlist)
-		case "command":
-			outMeta = projectCoordinatorCommandProgress(outMeta, plan)
+		if rosterClosedToDispatch(meta.Name, taskAllowlist) {
+			continue
 		}
-		out = append(out, outMeta)
+		out = append(out, projectCoordinatorToolMeta(tools.ProjectProviderToolMeta(meta), plan, taskAllowlist))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -466,7 +467,7 @@ func (l *promptContext) orchestrateSessionState(ctx context.Context, sess *api.S
 }
 
 func projectCoordinatorCommandProgress(meta tools.ToolMeta, plan toolsurface.Plan) tools.ToolMeta {
-	if !plan.Immediate(progress.AuthoringToolID) {
+	if !plan.Immediate(toolcontract.ToolUpdateProgress) {
 		meta.ArgsSchema = toolschema.NarrowToolSchema(meta.Name, meta.ArgsSchema, toolschema.ProjectOptions{
 			CommandHideProgress: true,
 		})

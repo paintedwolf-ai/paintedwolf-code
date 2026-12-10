@@ -8,15 +8,16 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
-	"github.com/lycaon/lycaon/internal/grounding"
+
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -40,12 +41,12 @@ func (h *Harness) recordRefusal(out *[]FiredOutcome, anchor, evLabel string, cel
 	fix := strings.TrimSpace(ref.Copy["fix"])
 	actCopy := joinActionCopy(fix, ref.Copy["instead"])
 	calls := extractRefusalNextCalls(ref)
-	rule := h.ruleByAnchorAndCode(anchor, ref.Code())
+	rule := h.ruleByAnchorAndCode(anchor, ref.Code().String())
 	resolved, hasResolved := h.takeObservedNextSteps(rule)
 	if actCopy != "" || len(calls) > 0 || (rule != nil && rule.NextSteps != nil) {
 		*out = append(*out, FiredOutcome{
 			Anchor:           anchor,
-			RuleID:           ref.Code(),
+			RuleID:           ref.Code().String(),
 			EventLabel:       evLabel,
 			Cell:             cell,
 			FixCopy:          fix,
@@ -69,12 +70,12 @@ func (h *Harness) drainAdvisoriesTo(out *[]FiredOutcome, anchor, evLabel string,
 		fix := strings.TrimSpace(adv.Copy["fix"])
 		actCopy := joinActionCopy(fix, adv.Copy["instead"])
 		calls := extractDecisionNextCalls(adv)
-		rule := h.ruleByAnchorAndCode(anchor, adv.Code)
+		rule := h.ruleByAnchorAndCode(anchor, adv.Code.String())
 		resolved, hasResolved := h.takeObservedNextSteps(rule)
 		if actCopy != "" || len(calls) > 0 || (rule != nil && rule.NextSteps != nil) {
 			*out = append(*out, FiredOutcome{
 				Anchor:           anchor,
-				RuleID:           adv.Code,
+				RuleID:           adv.Code.String(),
 				EventLabel:       evLabel,
 				Cell:             cell,
 				FixCopy:          fix,
@@ -106,7 +107,7 @@ func (h *Harness) runDoomLoopRejectedProducers(ctx context.Context, cells []Auth
 		cctx := cell.Context(ctx, sessID)
 
 		// Negative escalation at total=1.
-		baseRef := guidance.NewRefusal("TOOL_ARGS_INVALID", "invalid args")
+		baseRef := guidance.NewRefusal(policycode.ToolArgsInvalid, "invalid args")
 		_ = h.Policy.EscalateRepeatedCode(cctx, sessID, tool, baseRef, 1)
 		h.EvalCount++
 		// Positive escalation at total=3.
@@ -427,13 +428,13 @@ func (h *Harness) runToolPostHook(ctx context.Context, cells []AuthCell) []Fired
 			}
 		}
 		if hasCmd || cell.IsBoundary {
-			for _, code := range []string{toolrejection.GitNoRepositoryOnWriteLegCode, toolrejection.HTTPRequestWebPageCode, toolrejection.SourceAnalysisUnavailableCode} {
+			for _, code := range []policycode.Code{policycode.GitNoRepositoryOnWriteLeg, policycode.HttpRequestWebPage, policycode.SourceAnalysisUnavailable} {
 				_ = h.takeAdvisories()
 				_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 1, guidance.ToolResultFacts{
-					Codes: []string{code}, Feedback: []api.ToolFeedback{{Code: code, Details: map[string]any{"url": "https://example.com"}}},
+					Codes: []policycode.Code{code}, Feedback: []api.ToolFeedback{{Code: code.String(), Details: map[string]any{"url": "https://example.com"}}},
 				})
 				h.EvalCount++
-				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+code, cell, hasCmd)
+				h.drainAdvisoriesTo(&out, oar.AnchorToolPost, "tool.post_invoke/"+code.String(), cell, hasCmd)
 			}
 			_ = h.takeAdvisories()
 			_, _ = h.Policy.AfterTool(cctx, sess, "command", map[string]any{"command": "ls"}, "ok", 4, guidance.ToolResultFacts{})
@@ -698,7 +699,7 @@ func (h *Harness) runCoordinatorPostTurnHook(ctx context.Context, cells []AuthCe
 			ID:        "a1",
 			Role:      api.MessageRoleAssistant,
 			Content:   "Completed.",
-			Grounding: &api.CitationGrounding{Traced: false, HintCode: grounding.AmbientUngroundedCompletionCode},
+			Grounding: &api.CitationGrounding{Traced: false, HintCode: policycode.AmbientUngroundedCompletion.String()},
 		}})
 		_ = h.takeAdvisories()
 		h.resetExercisedEdges()

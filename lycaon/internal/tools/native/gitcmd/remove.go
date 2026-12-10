@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
@@ -101,7 +102,7 @@ func (r *fileMutation) remove() error {
 					return err
 				}
 				if problem != "" {
-					return &toolrejection.ToolReject{Code: "GIT_OPERATION_PRECONDITION", Data: map[string]any{"reason": "repository_changed_during_review", "path": entry.path}}
+					return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": entry.path}}
 				}
 				return nil
 			}))
@@ -128,7 +129,7 @@ func (r *fileMutation) remove() error {
 				return err
 			}
 			if problem != "" {
-				return &toolrejection.ToolReject{Code: "GIT_OPERATION_PRECONDITION", Data: map[string]any{"reason": "repository_changed_during_review", "path": entry.path}}
+				return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": entry.path}}
 			}
 		}
 		return nil
@@ -348,7 +349,7 @@ func (r *fileMutation) pruneEmptyParents(entries []trackedEntry) error {
 		result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{dir}}, r.reviewContext(nil, nil))
 		r.effects = r.effects || len(result.Deleted) > 0
 		var reject *toolrejection.ToolReject
-		if errors.As(err, &reject) && (reject.Code == "DELETE_NOT_EMPTY" || reject.Code == "DELETE_NOT_FOUND") {
+		if errors.As(err, &reject) && (reject.Code == policycode.DeleteNotEmpty || reject.Code == policycode.DeleteNotFound) {
 			continue
 		}
 		if err != nil {

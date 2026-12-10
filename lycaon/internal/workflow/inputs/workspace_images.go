@@ -18,6 +18,7 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -51,7 +52,7 @@ func workspaceImageFormats() []string {
 }
 
 func workspaceUnsupported(ref, mime, reason string) error {
-	return askUserReject("ASK_USER_ARTIFACT_UNSUPPORTED", map[string]any{
+	return askUserReject(policycode.AskUserArtifactUnsupported, map[string]any{
 		"ref": ref, "reason": reason, "mime": mime,
 		"ask_artifact_mime": mime, "ask_artifact_formats": workspaceImageFormats(),
 	})
@@ -69,7 +70,7 @@ func WorkspaceImageReaderForBoundary(boundary *sandbox.Boundary, tctx tools.Tool
 		f, err := fseffect.OpenRead(resolved.EffectLocation())
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				return WorkspaceImage{}, askUserReject("ASK_USER_ARTIFACT_NOT_FOUND", map[string]any{"ref": ref, "reason": "not_found"})
+				return WorkspaceImage{}, askUserReject(policycode.AskUserArtifactNotFound, map[string]any{"ref": ref, "reason": "not_found"})
 			}
 			return WorkspaceImage{}, fmt.Errorf("open %s: %w", ref, err)
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session"
@@ -104,7 +105,7 @@ func TestWorkerParentDeliveryPreservesFrozenDecision(t *testing.T) {
 	testutil.FailErr(t, "create parent", err)
 	child, err := sessionStore.Sessions.CreateChild(t.Context(), parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create child", err)
-	rule := &oar.Rule{SpecVersion: "1.0", ID: "CHANGED_POLICY", Kind: oar.KindPolicy, Anchor: oar.AnchorWorkerReportCheck, Effect: oar.EffectBlock, Enforcement: "enforce", OnError: "fail_closed", OnFire: []oar.OnFireAction{oar.OnFireIncrementCounter}, Copy: oar.Copy{What: "Changed after queue commit"}}
+	rule := &oar.Rule{SpecVersion: "1.0", ID: "CHANGED_POLICY", Code: policycodetest.Declare(t, "CHANGED_POLICY"), Kind: oar.KindPolicy, Anchor: oar.AnchorWorkerReportCheck, Effect: oar.EffectBlock, Enforcement: "enforce", OnError: "fail_closed", OnFire: []oar.OnFireAction{oar.OnFireIncrementCounter}, Copy: oar.Copy{What: "Changed after queue commit"}}
 	pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, oar.NewCounterStore())
 	pipeline.EnableAnchor(oar.AnchorWorkerReportCheck)
 	mgr.SetOARPipeline(pipeline, oar.NewRenderer(nil, nil))
@@ -147,7 +148,7 @@ func TestAppendWorkerSummaryDoesNotEchoEnvelopeInAssistantProse(t *testing.T) {
 	testutil.FailErr(t, "create child session", err)
 	jobID := "550e8400-e29b-41d4-a716-446655440000"
 	enqueueJSON := `{"agent_type":"implementer","job_id":"` + jobID + `","status":"enqueued"}`
-	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{}, nil)
+	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{})
 	guidance.ApplyTaskDispatchMetadata("task", tr, &api.WorkerDispatch{WorkerID: jobID, AgentType: "implementer"})
 	if err := store.Transcript.AppendMessages(ctx, parent.ID, api.Message{
 		ID:         "tool-1",
@@ -205,7 +206,7 @@ func TestAppendWorkerSummaryProjectsEnvelopeToModel(t *testing.T) {
 	testutil.FailErr(t, "create child session", err)
 	jobID := "6ba7b810-9dad-11d1-80b4-00c04fd430c8"
 	enqueueJSON := `{"agent_type":"security-reviewer","job_id":"` + jobID + `","status":"enqueued"}`
-	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{}, nil)
+	tr := guidance.ComposeToolResult(enqueueJSON, guidance.ToolResultFacts{})
 	guidance.ApplyTaskDispatchMetadata("task", tr, &api.WorkerDispatch{WorkerID: jobID, AgentType: "security-reviewer"})
 	if err := store.Transcript.AppendMessages(ctx, parent.ID, api.Message{
 		ID:         "tool-1",

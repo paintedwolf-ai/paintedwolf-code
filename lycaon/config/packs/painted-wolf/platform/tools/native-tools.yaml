@@ -330,6 +330,99 @@ survey_neutral:
   - request_tools
   - update_progress
 
+# Tool classes. Each list is the only definition of its class: codegen
+# compiles it into the tool contracts, and OAR facts, workflow conditions,
+# guards and prompt facts read it through toolcontract. A tool outside the
+# catalog is in no class. Lists keep their order where a prompt shows them.
+# Codegen: ./task codegen:native-tool-contracts
+tool_classes:
+  # Starts a worker on a named agent (OAR tool_is_task).
+  task_dispatch:
+    - task
+  # Hands planned work to workers (OAR tool_is_delegation).
+  delegation:
+    - plan_from_blueprint
+    - instruct_worker
+  # The call's result is where a worker round it admits completes; its
+  # agent_type argument names the worker's agent.
+  starts_worker_round:
+    - task
+    - instruct_worker
+  # Continues a parked worker without starting a round.
+  resumes_worker:
+    - answer_decision
+  # Runs project code in the bundled Python runtime (OAR tool_is_python).
+  python_execution:
+    - python
+  # Runs project code as a host program (OAR tool_is_program).
+  program_execution:
+    - command
+    - verify
+  # A call the coordinator's execution state lists as an execution row.
+  execution_receipt:
+    - command
+    - verify
+    - terminal_open
+    - command_output
+    - terminal_read
+  # Waits on or reads back work an earlier call started.
+  polls_work:
+    - command_output
+    - terminal_read
+    - terminal_snapshot
+    - held_result
+    - wait
+  # Changes part of a file and keeps the rest, so the file's earlier custody
+  # stays.
+  partial_file_change:
+    - edit
+    - replace_lines
+    - jq_edit
+    - code_rewrite
+  # Settles or inspects worker results, in the order the progress procedure
+  # names them.
+  worker_lifecycle:
+    - preview_overlay
+    - promote_overlay
+    - reject_overlay
+    - shelve_overlay
+    - wait
+    - answer_decision
+    - pack_board
+    - worker_history
+  # A turn that calls one of these hands the workflow phase's exit to the
+  # human or the workflow, so the host does not nudge it to leave.
+  defers_phase_exit:
+    - ask_user
+    - workflow_advance
+    - workflow_transition
+    - submit_verdict
+  # Drills into a stored scan's results.
+  scan_drilldown:
+    - scan_list
+    - scan_summary
+    - scan_query
+  # Shows a rendered page.
+  page_view:
+    - capture_page
+    - page_open
+  # Shows a held terminal's screen.
+  held_terminal_view:
+    - terminal_open
+    - terminal_snapshot
+  # Surveys the lane inline without dispatching a worker, beside the
+  # read-only filesystem and git rows, which survey by their contract.
+  inline_survey:
+    - command
+    - pack_board
+
+# Classes a retired tool held when a published build shipped it. Replayed
+# transcript rows read them; the retirement catalog still refuses new calls,
+# and no class member list or offer includes these tools.
+# Codegen: ./task codegen:native-tool-contracts
+retired_tool_classes:
+  delegate_dispatch: [starts_worker_round]
+
 # In-process tools execute synchronously within the caller's context deadline.
 # Codegen: ./task codegen:native-tool-contracts
 bounded_in_process:

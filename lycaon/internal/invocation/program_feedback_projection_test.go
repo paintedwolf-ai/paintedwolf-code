@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -61,9 +62,9 @@ func TestProgramFailureKeepsActualParentAndEffectsOnProviderProjection(t *testin
 	f.start(t, read)
 	testutil.FailErr(t, "settle actual invoked read", f.recorder.SettleChild(t.Context(), read.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, OwnerInvoked: true, OutputPublishable: true, DetailReference: "output:read-detail"}))
 	denied := f.childFor(t, "write")
-	code := "COMMAND_EFFECT_NOT_ALLOWED"
+	code := policycode.CommandEffectNotAllowed
 	testutil.FailErr(t, "settle refused child", f.recorder.SettleChild(t.Context(), denied.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: code, EffectCertainty: toolcontract.NoEffect}, DetailReference: "output:scope-refusal"}))
-	testutil.FailErr(t, "settle program without erasing read", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{State: "rejected", StopCode: code, DetailReference: "output:program-detail"}))
+	testutil.FailErr(t, "settle program without erasing read", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{State: "rejected", StopCode: code.String(), DetailReference: "output:program-detail"}))
 	cause := &toolrejection.ToolReject{Code: code, OwnerRef: denied.Definition().Facts().Contract.Owner, Data: map[string]any{"field": "path", "path": "input", "source_unit_id": "owner-input", "source_start_byte": 2, "source_end_byte": 3, "source_line": 9, "source_column": 4, "large": strings.Repeat("x", 40<<10), "owner_detail": "denied for " + feedbackProtected}}
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: f.session, ToolCallID: "actual-model-call"}}
 	memory := feedbackMemory(t, 64<<20)
@@ -75,7 +76,7 @@ func TestProgramFailureKeepsActualParentAndEffectsOnProviderProjection(t *testin
 	prepared, err := toolexecution.PrepareProgramFailure(t.Context(), frame, f.recorder, memory, diagnosticScreen(f), tc, denied, cause)
 	testutil.FailErr(t, "prepare actual ledger feedback", err)
 	defer prepared.Close()
-	if memory.InUse().State == 0 || prepared.Rejection.Code != code || prepared.Rejection.OwnerRef != cause.OwnerRef {
+	if memory.InUse().State == 0 || prepared.Rejection.Code.String() != code.String() || prepared.Rejection.OwnerRef != cause.OwnerRef {
 		t.Fatal("preparation changed owner code or lost lease")
 	}
 	data := prepared.Rejection.Data
@@ -108,7 +109,7 @@ func TestProgramFailureKeepsActualParentAndEffectsOnProviderProjection(t *testin
 	// native path operand must never replace the submitted command object.
 	testutil.FailErr(t, "install actual OAR anchors", anchorcatalog.InstallBundled())
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
-	policy := &oar.Rule{ID: code, Kind: oar.KindPolicy, Anchor: oar.AnchorToolRejected, Effect: oar.EffectBlock, Enforcement: "enforce", When: `tool == "command" && paintedwolf.native_operation == "write" && paintedwolf.tool_arg_string("command") == "${op} arg" && paintedwolf.tool_arg_string("path") == ""`, Copy: oar.Copy{What: "Actual command envelope selected", Fix: "Inspect the permitted source before preparing the remaining action."}}
+	policy := &oar.Rule{ID: code.String(), Code: code, Kind: oar.KindPolicy, Anchor: oar.AnchorToolRejected, Effect: oar.EffectBlock, Enforcement: "enforce", When: `tool == "command" && paintedwolf.native_operation == "write" && paintedwolf.tool_arg_string("command") == "${op} arg" && paintedwolf.tool_arg_string("path") == ""`, Copy: oar.Copy{What: "Actual command envelope selected", Fix: "Inspect the permitted source before preparing the remaining action."}}
 	pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{policy}), nil, oar.NewCounterStore())
 	pipeline.EnableAnchor(oar.AnchorToolRejected)
 	executor := toolexecution.NewExecutor(nil, nil, "fixture")
@@ -125,7 +126,7 @@ func TestProgramFailureKeepsActualParentAndEffectsOnProviderProjection(t *testin
 	if !ok || refusal.Code() != code || !strings.Contains(refusal.Body, "Actual command envelope selected") || toolrejection.AsToolReject(rendered) == nil {
 		t.Fatalf("OAR lost actual model identity or typed owner cause: %v", rendered)
 	}
-	message := api.Message{ID: "fixture-result", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "actual-model-call", Outcome: api.ToolResultOutcomeRejected, Feedback: []api.ToolFeedback{{Code: code, Details: data}}}}
+	message := api.Message{ID: "fixture-result", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "actual-model-call", Outcome: api.ToolResultOutcomeRejected, Feedback: []api.ToolFeedback{{Code: code.String(), Details: data}}}}
 	projected := transcript.Project([]api.Message{message})
 	var content string
 	for _, m := range projected {
@@ -181,14 +182,14 @@ func TestProgramFailureCompactProjectionRetainsCompletedAndUnknownEffects(t *tes
 	// The curl frontend owns the conversion: a request the owner started
 	// with no response received settles as an unknown effect, never retried.
 	// The host stop here is the program's, recorded beside that outcome.
-	_, sent := curl.TransportOutcome(&httpaction.TransportFailure{Reject: &toolrejection.ToolReject{Code: toolrejection.ToolOwnerFailedCode},
+	_, sent := curl.TransportOutcome(&httpaction.TransportFailure{Reject: &toolrejection.ToolReject{Code: policycode.ToolOwnerFailed},
 		Cause: &outboundhttp.ExchangeError{Method: "POST", RequestsStarted: 1, Err: io.ErrUnexpectedEOF}})
 	if sent.EffectCertainty != toolcontract.EffectUnknown {
 		t.Fatalf("curl settled a sent request without a response as %+v", sent)
 	}
-	testutil.FailErr(t, "retain unknown HTTP outcome", f.recorder.SettleChild(t.Context(), remote.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: sent, HostStopCode: toolrejection.ToolOwnerFailedCode, OwnerInvoked: true, DetailReference: "output:remote-unknown"}))
-	testutil.FailErr(t, "retain failed aggregate", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{State: "failed", StopCode: toolrejection.ToolOwnerFailedCode, DetailReference: "output:program-partial"}))
-	cause := &toolrejection.ToolReject{Code: toolrejection.ToolOwnerFailedCode, OwnerRef: remote.Definition().Facts().Contract.Owner, Data: map[string]any{"large": strings.Repeat("diagnostic", 10<<10)}}
+	testutil.FailErr(t, "retain unknown HTTP outcome", f.recorder.SettleChild(t.Context(), remote.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: sent, HostStopCode: policycode.ToolOwnerFailed.String(), OwnerInvoked: true, DetailReference: "output:remote-unknown"}))
+	testutil.FailErr(t, "retain failed aggregate", f.recorder.SettleProgram(t.Context(), f.program, toolcontract.ProgramSettlement{State: "failed", StopCode: policycode.ToolOwnerFailed.String(), DetailReference: "output:program-partial"}))
+	cause := &toolrejection.ToolReject{Code: policycode.ToolOwnerFailed, OwnerRef: remote.Definition().Facts().Contract.Owner, Data: map[string]any{"large": strings.Repeat("diagnostic", 10<<10)}}
 	memory := feedbackMemory(t, 64<<20)
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: f.session, ToolCallID: "actual-model-call"}}
 	frame := feedbackFrame(t, f, memory, tc, remote)
@@ -209,7 +210,7 @@ func TestProgramFailureCompactProjectionRetainsCompletedAndUnknownEffects(t *tes
 	if !ok || len(unknown) != 1 || unknown[0].(map[string]any)["execution_id"] != remote.Invocation().Identity.ExecutionID {
 		t.Fatalf("unknown dynamic effect lost: %+v", details)
 	}
-	message := api.Message{ID: "fixture-partial-result", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "actual-model-call", Outcome: api.ToolResultOutcomeError, Feedback: []api.ToolFeedback{{Code: cause.Code, Details: prepared.Rejection.Data}}}}
+	message := api.Message{ID: "fixture-partial-result", Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "actual-model-call", Outcome: api.ToolResultOutcomeError, Feedback: []api.ToolFeedback{{Code: cause.Code.String(), Details: prepared.Rejection.Data}}}}
 	var content string
 	for _, m := range transcript.Project([]api.Message{message}) {
 		if m.ID == message.ID {
@@ -235,7 +236,7 @@ func (unretainedScreen) ProjectOperationDiagnostic(context.Context, toolcontract
 func TestProgramFeedbackFreezesOwnerDetailsBeforeRetainingThem(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 	read := f.childFor(t, "read")
-	const code = "READ_PATH_DENIED"
+	code := policycode.WritePathDenied
 	testutil.FailErr(t, "settle actual refusal", f.recorder.SettleChild(t.Context(), read.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerRefused, StopCode: code, EffectCertainty: toolcontract.NoEffect}, DetailReference: "output:refusal"}))
 	tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: f.session, ToolCallID: "actual-model-call"}}
 	nested := map[string]any{"path": "original", "items": []any{map[string]any{"ranges": []string{"original-range"}}}, "raw": string([]byte{0xff})}

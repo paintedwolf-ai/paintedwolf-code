@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/closeoutevidence"
 	"github.com/lycaon/lycaon/internal/session/promptassembly"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -113,9 +114,9 @@ func TestLoopReloadRetainsPublishedMidTurnNoteForWaitGuard(t *testing.T) {
 		waitVisibility = guard.DeriveWaitVisibility(history)
 		gc := oar.NewGuardContext()
 		guard.ObserveWaitVisibility(sess, history, tool, true, gc)
-		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, guard.WaitHiddenTextCode) {
+		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			waitRefusedByOAR = true
-			return "", false, guidance.NewRefusal(guard.WaitHiddenTextCode, "unpublished draft")
+			return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "unpublished draft")
 		}
 		return "", false, nil
 	}
@@ -258,9 +259,9 @@ func TestLoopReloadRefusesWaitAfterWithheldUpdate(t *testing.T) {
 		waitBeforeToolCalled = true
 		gc := oar.NewGuardContext()
 		guard.ObserveWaitVisibility(sess, history, tool, true, gc)
-		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, guard.WaitHiddenTextCode) {
+		if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
 			waitRefusedByOAR = true
-			return "", false, guidance.NewRefusal(guard.WaitHiddenTextCode, "unpublished draft")
+			return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "unpublished draft")
 		}
 		return "", false, nil
 	}

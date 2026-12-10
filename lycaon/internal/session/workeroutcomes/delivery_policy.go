@@ -85,7 +85,7 @@ func (m *DeliveryPolicy) Evaluate(ctx context.Context, env workercompletion.Work
 	if err != nil {
 		return out, fmt.Errorf("render worker delivery policy: %w", err)
 	}
-	text := res.Decision.Code
+	text := res.Decision.Code.String()
 	if feedback != nil && feedback.Body != "" {
 		text = feedback.Body
 	}
@@ -93,7 +93,7 @@ func (m *DeliveryPolicy) Evaluate(ctx context.Context, env workercompletion.Work
 		out.Blocked = true
 		out.Envelope = env
 		out.Envelope.State = string(api.WorkerSummaryStatusPartial)
-		out.Envelope.HintCode = res.Decision.Code
+		out.Envelope.HintCode = res.Decision.Code.String()
 		out.Envelope.Summary = text
 		out.Envelope.Digest = text
 		out.Envelope.Body = ""

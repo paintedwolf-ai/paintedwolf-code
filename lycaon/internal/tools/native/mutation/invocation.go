@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -91,14 +92,14 @@ func (inv *invocation) fail(operand, reason string) {
 }
 
 func (inv *invocation) usage(word, reason string) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{
 		"command": inv.name(), "word": word, "expected": reason, "reason": reason, "expected_form": inv.spec.Argv}}
 }
 
 // unsupportedForm refuses a catalogued spelling this frontend cannot perform
 // honestly; it never approximates it or falls back to an installed binary.
 func (inv *invocation) unsupportedForm(word, reason string) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{
 		"command": inv.name(), "word": word, "expected": reason, "expected_form": inv.spec.Argv}}
 }
 
@@ -155,16 +156,16 @@ func (inv *invocation) recordPin(pin toolcontract.ExecutionRevision) error {
 
 // ordinaryCodes are owner refusals the utilities report on stderr and survive.
 var ordinaryCodes = map[string]string{
-	"DELETE_NOT_FOUND": "No such file or directory", "MOVE_NOT_FOUND": "No such file or directory", "COPY_NOT_FOUND": "No such file or directory",
-	"READ_PATH_NOT_FOUND": "No such file or directory", "DELETE_NOT_EMPTY": "Directory not empty", "DELETE_IS_DIRECTORY": "Is a directory",
-	"MOVE_IS_DIRECTORY": "Is a directory", "COPY_IS_DIRECTORY": "Is a directory", "MKDIR_FILE_EXISTS": "File exists",
+	policycode.DeleteNotFound.String(): "No such file or directory", policycode.MoveNotFound.String(): "No such file or directory", policycode.CopyNotFound.String(): "No such file or directory",
+	policycode.ReadPathNotFound.String(): "No such file or directory", policycode.DeleteNotEmpty.String(): "Directory not empty", policycode.DeleteIsDirectory.String(): "Is a directory",
+	policycode.MoveIsDirectory.String(): "Is a directory", policycode.CopyIsDirectory.String(): "Is a directory", policycode.MkdirFileExists.String(): "File exists",
 }
 
 // ordinary classifies an operand failure the utility survives. Authority,
 // review, budget and conflict refusals stay typed stops.
 func ordinary(err error) (string, bool) {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
-		reason, ok := ordinaryCodes[reject.Code]
+		reason, ok := ordinaryCodes[reject.Code.String()]
 		return reason, ok
 	}
 	var pathErr *projectpaths.PathError

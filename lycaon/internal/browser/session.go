@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // LaunchOptions configures a headless browser launch.
@@ -53,7 +54,7 @@ func LaunchHeadless(ctx context.Context, opts LaunchOptions) (*rod.Browser, func
 
 	profileDir, err := os.MkdirTemp(profileParent(cacheDir), "profile-*")
 	if err != nil {
-		return nil, nil, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{
+		return nil, nil, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{
 			"reason": "profile_dir_failed",
 		})
 	}
@@ -77,7 +78,7 @@ func LaunchHeadless(ctx context.Context, opts LaunchOptions) (*rod.Browser, func
 		_ = os.RemoveAll(profileDir)
 		reason := "launch_failed"
 		detail := launchErr.Error()
-		return nil, nil, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{
+		return nil, nil, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{
 			"reason":   reason,
 			"source":   resolved.Source,
 			"detail":   detail,
@@ -94,7 +95,7 @@ func LaunchHeadless(ctx context.Context, opts LaunchOptions) (*rod.Browser, func
 		cancelBrowser()
 		kill()
 		_ = os.RemoveAll(profileDir)
-		return nil, nil, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{
+		return nil, nil, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{
 			"reason": "connect_failed",
 			"source": resolved.Source,
 		})
@@ -203,7 +204,7 @@ func NewPool(cacheDir string) *Pool {
 // Browser returns a connected JS-enabled browser, launching if needed.
 func (p *Pool) Browser(ctx context.Context) (*rod.Browser, error) {
 	if p == nil {
-		return nil, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_pool"})
+		return nil, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "nil_pool"})
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

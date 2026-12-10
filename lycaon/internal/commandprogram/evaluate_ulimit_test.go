@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"io"
 	"math"
 	"testing"
@@ -217,7 +218,7 @@ func TestUlimitRefusesWhatTheOwnerDoesNotDeclare(t *testing.T) {
 			f, stderr := ulimitFixtureWith(t, tc.limits)
 			out, err := f.run(t, context.Background(), tc.program+"; burn")
 			var refusal *EvaluationRefusal
-			if !errors.As(err, &refusal) || refusal.Code != tc.code || refusal.Option != tc.option || out.Stop == nil {
+			if !errors.As(err, &refusal) || refusal.Code.String() != tc.code || refusal.Option != tc.option || out.Stop == nil {
 				t.Fatalf("err=%v stop=%+v; want %s at %s", err, out.Stop, tc.code, tc.option)
 			}
 			if len(burnLimits(t, f.log)) != 0 || !bytes.Contains(stderr.Bytes(), []byte("["+tc.code+"]")) || len(tc.limits.reads) != 0 {
@@ -254,7 +255,7 @@ func TestUlimitAllListsDeclaredResources(t *testing.T) {
 	}
 	f, _ = ulimitFixtureWith(t, nil)
 	var refusal *EvaluationRefusal
-	if _, err := f.run(t, context.Background(), "ulimit -n"); !errors.As(err, &refusal) || refusal.Code != "COMMAND_PLATFORM_UNAVAILABLE" {
+	if _, err := f.run(t, context.Background(), "ulimit -n"); !errors.As(err, &refusal) || refusal.Code != policycode.CommandPlatformUnavailable {
 		t.Fatalf("no owner: %v", err)
 	}
 	if _, err := (noResourceLimits{}).Read(context.Background(), "nofile"); err == nil {

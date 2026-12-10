@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -39,7 +40,7 @@ func TestObserveProgressReconcileOnSynthesis_rejectsNewScope(t *testing.T) {
 			gc,
 		)
 	})
-	if !block || !strings.Contains(text, ProgressSynthesisReconcileOnlyCode) {
+	if !block || !strings.Contains(text, policycode.ProgressSynthesisReconcileOnly.String()) {
 		t.Fatalf("block=%v text=%q", block, text)
 	}
 }

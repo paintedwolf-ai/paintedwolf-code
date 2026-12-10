@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -312,7 +313,7 @@ func TestRejectOutputScreenLimitPreservesExitAndAvailableOutput(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%T", cause), func(t *testing.T) {
 			reject := rejectOutputScreenLimit(captureprojection.ScreeningLimit(fmt.Errorf("deliver output: %w", cause)), &exit, paths)
-			if reject == nil || reject.Code != "COMMAND_OUTPUT_SCREEN_LIMIT" {
+			if reject == nil || reject.Code != policycode.CommandOutputScreenLimit {
 				t.Fatalf("limit classified as %+v", reject)
 			}
 			details := reject.Data

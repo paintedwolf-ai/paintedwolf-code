@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/syntaxhealth"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -21,13 +22,13 @@ func rejectIfSyntaxUnhealthy(ctx context.Context, tool, path string, before *str
 	data["mutation_new_path"] = !beforeExists
 	switch change.Transition {
 	case syntaxhealth.TransitionNewFileBroken, syntaxhealth.TransitionBrokeClean:
-		return &toolrejection.ToolReject{Code: "MUTATION_BROKE_PARSE", Data: data}
+		return &toolrejection.ToolReject{Code: policycode.MutationBrokeParse, Data: data}
 	case syntaxhealth.TransitionRepairRegressed:
-		return &toolrejection.ToolReject{Code: "MUTATION_REPAIR_NOT_IMPROVED", Data: data}
+		return &toolrejection.ToolReject{Code: policycode.MutationRepairNotImproved, Data: data}
 	case syntaxhealth.TransitionParseIncomplete:
-		return &toolrejection.ToolReject{Code: "MUTATION_PARSE_INCOMPLETE", Data: data}
+		return &toolrejection.ToolReject{Code: policycode.MutationParseIncomplete, Data: data}
 	default:
-		return &toolrejection.ToolReject{Code: "MUTATION_PARSE_FAILED", Data: data}
+		return &toolrejection.ToolReject{Code: policycode.MutationParseFailed, Data: data}
 	}
 }
 

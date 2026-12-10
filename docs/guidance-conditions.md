@@ -77,7 +77,7 @@ Facts are observations, not verdicts: `paintedwolf.unobserved_cited_paths`, `pai
 | `on_fire` | Declared engine side-effects (counters, breakers, events) |
 | `enforcement`, `mandatory`, `on_error` | Monitor or enforce; whether configuration may disable the rule; `fail_closed`, `fail_open`, or the id of a same-namespace rule whose block substitutes |
 | `what` / `cause` / `why` / `fix` / `instead` / `message` | Copy, top-level; `instead` is the branch instruction |
-Host metadata ships as `x-paintedwolf-*` extensions: `x-paintedwolf-emit` (provenance channel, `guard:…` or `rule:…`), `x-paintedwolf-category`, `x-paintedwolf-scenarios` (copy renders), `x-paintedwolf-evidence`, `x-paintedwolf-context-schema`, `x-paintedwolf-audience`, `x-paintedwolf-status`, and `x-paintedwolf-successor`. See [Open Agent Rules](open-agent-rules.md#host-extensions).
+Host metadata ships as `x-paintedwolf-*` extensions: `x-paintedwolf-emit` (provenance channel, `guard:…` or `rule:…`), `x-paintedwolf-category`, `x-paintedwolf-scenarios` (copy renders), `x-paintedwolf-evidence`, `x-paintedwolf-context-schema`, `x-paintedwolf-audience`, `x-paintedwolf-status`, `x-paintedwolf-successor`, `x-paintedwolf-prerequisite-tool` (the tool that clears the refusal), and `x-paintedwolf-families` (closed code families host code reads in place of code lists). Flat units carry the last two as `prerequisite_tool` and `families`. See [Open Agent Rules](open-agent-rules.md#host-extensions).
 
 Rules and anchor bindings (`platform/host/bindings/*.yaml`, [`anchor-binding.schema.json`](../schemas/anchor-binding.schema.json)) both name a catalog anchor in `on`; write it `'on':` in YAML so it is not read as a boolean. The rule asks *when do I evaluate*, the binding asks *when do I render*.
 

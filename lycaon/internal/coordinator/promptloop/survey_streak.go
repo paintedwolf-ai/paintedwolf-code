@@ -108,7 +108,7 @@ func judgeBatch(reg tools.ToolRegistry, history []api.Message, assistantMessageI
 		}
 		sawRead = true
 		names = append(names, name)
-		if name == "git_status" {
+		if name == toolcontract.ToolGitStatus {
 			statusResult = msg.ToolResult
 		}
 	}
@@ -116,7 +116,7 @@ func judgeBatch(reg tools.ToolRegistry, history []api.Message, assistantMessageI
 		return batchNeutral, nil, statusCursorInfo{}
 	}
 	var cursor statusCursorInfo
-	if len(names) == 1 && names[0] == "git_status" && statusResult != nil {
+	if len(names) == 1 && names[0] == toolcontract.ToolGitStatus && statusResult != nil {
 		cursor = parseStatusCursor(statusResult)
 	}
 	return batchReadOnly, names, cursor
@@ -203,7 +203,7 @@ func (l *turnNudges) checkDoomLoop(ctx context.Context, sessionID, responseID, t
 		return nil
 	}
 	// Repeated terminal keystrokes are valid interactive input.
-	if strings.EqualFold(strings.TrimSpace(tool), "terminal_send") {
+	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolTerminalSend) {
 		return nil
 	}
 	allowed, count, repeatedCode, err := l.Deps.DoomLoop.Check(ctx, sessionID, responseID, tool, args, tools.ToolOffered(ctx, tool), reads)
@@ -231,10 +231,10 @@ func (l *turnNudges) checkDoomLoop(ctx context.Context, sessionID, responseID, t
 
 // escalateRepeatedCode returns escalation for a repeated rejection code.
 func (l *turnNudges) escalateRepeatedCode(ctx context.Context, sessionID, tool string, original *guidance.Refusal) *guidance.Refusal {
-	if l.Deps.EscalateRepeatedCode == nil || original == nil || original.Code() == "" {
+	if l.Deps.EscalateRepeatedCode == nil || original == nil || original.Code().IsZero() {
 		return nil
 	}
-	if strings.EqualFold(strings.TrimSpace(tool), "terminal_send") {
+	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolTerminalSend) {
 		return nil
 	}
 	return l.Deps.EscalateRepeatedCode(ctx, sessionID, tool, original)
@@ -250,7 +250,7 @@ func (l *turnNudges) recordDoomLoopAttempt(
 	if l.Deps.DoomLoop == nil {
 		return nil
 	}
-	if strings.EqualFold(strings.TrimSpace(tool), "terminal_send") {
+	if strings.EqualFold(strings.TrimSpace(tool), toolcontract.ToolTerminalSend) {
 		return nil
 	}
 	return l.Deps.DoomLoop.RecordAttempt(ctx, sessionID, responseID, tool, args, failure, mutated)

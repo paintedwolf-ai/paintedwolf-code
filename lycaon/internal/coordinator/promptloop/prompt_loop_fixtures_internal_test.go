@@ -321,15 +321,3 @@ func firstYAMLID(path string) string {
 	}
 	return ""
 }
-
-// refusalForTest builds structured test refusals.
-func refusalForTest(block string) *guidance.Refusal {
-	code := ""
-	for _, line := range strings.Split(block, "\n") {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "Code:"); ok {
-			code = strings.TrimSpace(rest)
-			break
-		}
-	}
-	return guidance.NewRefusal(code, block)
-}

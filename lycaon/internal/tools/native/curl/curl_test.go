@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -25,8 +24,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -268,7 +269,7 @@ func TestCurlExitStatusesAndUnknownOutcomes(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			hits.Store(0)
 			r := h.curl(t.Context(), append([]string{"-s"}, c.args...)...)
-			if r.result.Status != c.status || r.result.EffectCertainty != c.certainty || r.result.StopCode != "" || r.err == nil {
+			if r.result.Status != c.status || r.result.EffectCertainty != c.certainty || !r.result.StopCode.IsZero() || r.err == nil {
 				t.Fatalf("settled %+v %v", r.result, r.err)
 			}
 			if got := hits.Load(); got != c.hits {
@@ -282,7 +283,7 @@ func TestCurlExitStatusesAndUnknownOutcomes(t *testing.T) {
 	if r := h.curl(t.Context(), "-sS", server.URL+"/drop"); !contains(r.stderr, "curl: (52)") {
 		t.Fatalf("-sS hid the error: %q", r.stderr)
 	}
-	code, result := TransportOutcome(&httpaction.TransportFailure{Reject: &toolrejection.ToolReject{Code: "HTTP_REQUEST_FAILED"},
+	code, result := TransportOutcome(&httpaction.TransportFailure{Reject: &toolrejection.ToolReject{Code: policycode.HttpRequestFailed},
 		Cause: &outboundhttp.ExchangeError{Method: "POST", RequestsStarted: 1, Err: io.ErrUnexpectedEOF}})
 	if code != 52 || result.EffectCertainty != toolcontract.EffectUnknown || result.Validate() != nil {
 		t.Fatalf("transport outcome %d %+v", code, result)
@@ -315,7 +316,7 @@ func TestCurlLoopbackAndEgressAuthority(t *testing.T) {
 	h := newHarness(t)
 	h.tc.Local.LoopbackConnectGranted = false
 	r := h.curl(t.Context(), "-s", origin.URL)
-	if reject := toolrejection.AsToolReject(r.err); r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || r.result.EffectCertainty != toolcontract.NoEffect || !contains(r.stderr, "SANDBOX_TRY_LOOPBACK_CONNECT") || reject == nil || reject.Data["port"] != originPort {
+	if reject := toolrejection.AsToolReject(r.err); r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != policycode.SandboxTryLoopbackConnect || r.result.EffectCertainty != toolcontract.NoEffect || !contains(r.stderr, "SANDBOX_TRY_LOOPBACK_CONNECT") || reject == nil || reject.Data["port"] != originPort {
 		t.Fatalf("loopback without authority %+v %v stderr=%q", r.result, r.err, r.stderr)
 	}
 	// OwnedLoopbackPorts admits only the owned listener port and refuses a redirect to another local port.
@@ -324,7 +325,7 @@ func TestCurlLoopbackAndEgressAuthority(t *testing.T) {
 		t.Fatalf("owned loopback origin failed: %+v %v", r.result, r.err)
 	}
 	r = h.curl(t.Context(), "-s", "-L", origin.URL)
-	if reject := toolrejection.AsToolReject(r.err); r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" || r.result.EffectCertainty != toolcontract.EffectCompleted || targetHits.Load() != 0 || reject == nil || reject.Data["port"] != targetPort {
+	if reject := toolrejection.AsToolReject(r.err); r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != policycode.SandboxTryLoopbackConnect || r.result.EffectCertainty != toolcontract.EffectCompleted || targetHits.Load() != 0 || reject == nil || reject.Data["port"] != targetPort {
 		t.Fatalf("redirect to ungranted loopback port: %+v %v hits=%d", r.result, r.err, targetHits.Load())
 	}
 	h.tc.Local.OwnedLoopbackPorts = nil
@@ -349,7 +350,7 @@ func TestCurlLoopbackAndEgressAuthority(t *testing.T) {
 	targetHost := strings.TrimPrefix(target.URL, "http://")
 	allow[originHost] = true
 	r = h.curl(t.Context(), "-s", "-L", "-H", "Authorization: Bearer origin-only", origin.URL)
-	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != "HTTP_REQUEST_HOST_DENIED" || r.result.EffectCertainty != toolcontract.EffectCompleted || targetHits.Load() != 0 {
+	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != policycode.HttpRequestHostDenied || r.result.EffectCertainty != toolcontract.EffectCompleted || targetHits.Load() != 0 {
 		t.Fatalf("redirect reached a denied host or hid completed initial hop: %+v hits=%d", r.result, targetHits.Load())
 	}
 	mu.Lock()
@@ -472,7 +473,7 @@ func TestCurlRefusesInvalidUsage(t *testing.T) {
 	for _, args := range [][]string{{}, {"http://a.test", "http://b.test"}, {"-I", "-d", "x", "http://a.test"}, {"-F", "a=1", "-d", "b", "http://a.test"}, {"-u", "nocolon", "http://a.test"}, {"--max-time", "-1", "http://a.test"}} {
 		r := h.curl(t.Context(), args...)
 		reject := toolrejection.AsToolReject(r.err)
-		if reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" || r.result.EffectCertainty == toolcontract.EffectCompleted {
+		if reject == nil || reject.Code != policycode.CommandOperandInvalid || r.result.EffectCertainty == toolcontract.EffectCompleted {
 			t.Fatalf("%v accepted: %+v %v", args, r.result, r.err)
 		}
 	}
@@ -504,7 +505,7 @@ func TestCurlDirectIPHonorsDeclaredDestinationPolicy(t *testing.T) {
 	h := newHarness(t)
 	denied := h.curl(t.Context(), "-s", "--connect-timeout", "0.05", "http://192.0.2.1:8080/health")
 	reject := toolrejection.AsToolReject(denied.err)
-	if reject == nil || reject.Code != "HTTP_REQUEST_HOST_DENIED" {
+	if reject == nil || reject.Code != policycode.HttpRequestHostDenied {
 		t.Fatalf("ungranted private destination = %v (reject=%+v), want HTTP_REQUEST_HOST_DENIED", denied.err, reject)
 	}
 
@@ -512,14 +513,14 @@ func TestCurlDirectIPHonorsDeclaredDestinationPolicy(t *testing.T) {
 	h.tc.Direct.DirectIPDeclared = []string{"192.0.2.1:9090"}
 	mismatch := h.curl(t.Context(), "-s", "--connect-timeout", "0.05", "http://192.0.2.1:8080/health")
 	reject = toolrejection.AsToolReject(mismatch.err)
-	if reject == nil || reject.Code != "HTTP_REQUEST_HOST_DENIED" {
+	if reject == nil || reject.Code != policycode.HttpRequestHostDenied {
 		t.Fatalf("mismatched declared port = %v (reject=%+v), want HTTP_REQUEST_HOST_DENIED", mismatch.err, reject)
 	}
 
 	h.tc.Direct.DirectIPDeclared = []string{"192.0.2.1:8080"}
 	metadata := h.curl(t.Context(), "-s", "--connect-timeout", "0.05", "http://169.254.169.254:8080/latest/meta-data")
 	reject = toolrejection.AsToolReject(metadata.err)
-	if reject == nil || reject.Code != "HTTP_REQUEST_HOST_DENIED" {
+	if reject == nil || reject.Code != policycode.HttpRequestHostDenied {
 		t.Fatalf("link-local metadata under direct_ip = %v (reject=%+v), want HTTP_REQUEST_HOST_DENIED", metadata.err, reject)
 	}
 }
@@ -702,7 +703,7 @@ func TestCurlRedirectAdmissionRouteChangeCancellationAndUnknownHop(t *testing.T)
 	connectToArg := fmt.Sprintf("redirected.example.com:80:127.0.0.1:%d", targetPort)
 	r := h.curl(t.Context(), "-s", "-L", "--connect-to", connectToArg, "-d", "payload", f.origin.URL+"/to-mapped")
 	reject := toolrejection.AsToolReject(r.err)
-	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != "SANDBOX_TRY_LOOPBACK_CONNECT" ||
+	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != policycode.SandboxTryLoopbackConnect ||
 		r.result.EffectCertainty != toolcontract.EffectCompleted || reject == nil || reject.Data["port"] != targetPort ||
 		f.originHits.Load() != 1 || f.originBytes.Load() != int32(len("payload")) || f.targetHits.Load() != 0 {
 		t.Fatalf("redirect via --connect-to to ungranted loopback port: result=%+v reject=%+v originHits=%d targetHits=%d",
@@ -763,7 +764,7 @@ func (f *curlRedirectFixture) cancelAndRecoverySameSession(t *testing.T, h *harn
 	state.cancelFn = nil
 	state.mu.Unlock()
 	r = h.curl(t.Context(), "-s", "-L", f.origin.URL)
-	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != "HTTP_REQUEST_HOST_DENIED" || r.result.EffectCertainty != toolcontract.NoEffect || f.originHits.Load() != 0 {
+	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != policycode.HttpRequestHostDenied || r.result.EffectCertainty != toolcontract.NoEffect || f.originHits.Load() != 0 {
 		t.Fatalf("post-cancel Hop 0 denial: result=%+v err=%v originHits=%d", r.result, r.err, f.originHits.Load())
 	}
 
@@ -785,7 +786,7 @@ func (f *curlRedirectFixture) cancelAndRecoverySameSession(t *testing.T, h *harn
 	state.cancelFn = nil
 	state.mu.Unlock()
 	r = h.curl(t.Context(), "-s", "-L", f.origin.URL)
-	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != "HTTP_REQUEST_HOST_DENIED" || r.result.EffectCertainty != toolcontract.EffectCompleted || f.originHits.Load() != 2 || f.targetHits.Load() != 0 {
+	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != policycode.HttpRequestHostDenied || r.result.EffectCertainty != toolcontract.EffectCompleted || f.originHits.Load() != 2 || f.targetHits.Load() != 0 {
 		t.Fatalf("post-cancel Hop 1 denial: result=%+v err=%v originHits=%d targetHits=%d", r.result, r.err, f.originHits.Load(), f.targetHits.Load())
 	}
 
@@ -813,7 +814,7 @@ func (f *curlRedirectFixture) hostOverrideAcrossRedirects(t *testing.T, h *harne
 	state.allow[targetHost] = false
 	state.mu.Unlock()
 	r := h.curl(t.Context(), "-s", "-L", "-H", "Host: vhost.example.com", f.origin.URL+"/same-then-cross")
-	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != "HTTP_REQUEST_HOST_DENIED" || r.result.EffectCertainty != toolcontract.EffectCompleted || f.originHits.Load() != 2 || f.targetHits.Load() != 0 {
+	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != policycode.HttpRequestHostDenied || r.result.EffectCertainty != toolcontract.EffectCompleted || f.originHits.Load() != 2 || f.targetHits.Load() != 0 {
 		t.Fatalf("unapproved cross-origin target with Host override: result=%+v err=%v originHits=%d targetHits=%d", r.result, r.err, f.originHits.Load(), f.targetHits.Load())
 	}
 	f.originHits.Store(0)
@@ -1014,7 +1015,7 @@ func TestCurlCookieJarSelectedSecretAuthorityAndRedirectDenial(t *testing.T) {
 	// 1. Unwired SecretAsk on Hop 0 stops before dialing origin.
 	h.owners.HTTP.SecretAsk = nil
 	r := h.curl(t.Context(), "-s", "-b", "cookies.txt", origin.URL+"/public")
-	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != toolrejection.OutboundSecretScreenFailedCode || r.result.EffectCertainty != toolcontract.NoEffect || originHits.Load() != 0 {
+	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode.String() != policycode.OutboundSecretScreenFailed.String() || r.result.EffectCertainty != toolcontract.NoEffect || originHits.Load() != 0 {
 		t.Fatalf("unwired Hop 0 cookie reached server: result=%+v err=%v hits=%d", r.result, r.err, originHits.Load())
 	}
 	h.owners.HTTP.SecretAsk = askFn
@@ -1075,7 +1076,7 @@ func TestCurlCookieJarSelectedSecretAuthorityAndRedirectDenial(t *testing.T) {
 	originHits.Store(0)
 	targetHits.Store(0)
 	r = h.curl(t.Context(), "-s", "-L", "-b", "cookies.txt", origin.URL+"/redirect")
-	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode != toolrejection.OutboundSecretScreenFailedCode || r.result.EffectCertainty != toolcontract.EffectCompleted || originHits.Load() != 1 || targetHits.Load() != 0 {
+	if r.result.Terminal != toolcontract.ProducerRefused || r.result.StopCode.String() != policycode.OutboundSecretScreenFailed.String() || r.result.EffectCertainty != toolcontract.EffectCompleted || originHits.Load() != 1 || targetHits.Load() != 0 {
 		t.Fatalf("redirect screen fault on Hop 1: result=%+v err=%v originHits=%d targetHits=%d", r.result, r.err, originHits.Load(), targetHits.Load())
 	}
 	mu.Lock()
@@ -1115,7 +1116,7 @@ func TestHostControlledHeaderReportsItsPolicyCode(t *testing.T) {
 	for _, header := range []string{"Connection", "Content-Length", "Proxy-Authorization"} {
 		result := h.curl(t.Context(), "--header", header+": fixture", "http://localhost")
 		reject := toolrejection.AsToolReject(result.err)
-		if reject == nil || reject.Code != "HTTP_REQUEST_HEADER_CONTROLLED" || reject.Data["controlled_header"] != header {
+		if reject == nil || reject.Code != policycode.HttpRequestHeaderControlled || reject.Data["controlled_header"] != header {
 			t.Fatalf("header %s refusal = %+v, error = %v", header, reject, result.err)
 		}
 	}

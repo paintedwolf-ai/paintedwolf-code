@@ -224,7 +224,7 @@ func (v *BacktickVocab) populateCatalogAndEnvelopeIDs(eff *extpacks.EffectiveCat
 		}
 	}
 	for _, outcome := range isolation.Outcomes() {
-		v.codes[outcome.Code] = true
+		v.codes[outcome.Code.String()] = true
 	}
 	if agents, err := agentdef.LoadEffectiveWithCatalog(eff); err == nil {
 		for _, a := range agents {

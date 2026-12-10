@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -168,7 +169,7 @@ func TestCloseoutPendingProgressDoesNotArmWorkerCompletionLatch(t *testing.T) {
 		_, err := exec.Invoke(t.Context(), "update_progress", args, tctx)
 		testutil.FailErr(t, "record pending work", err)
 		refusal, blocked := mgr.Coordinator.Guards.OpenProgress(t.Context(), sess, nil, "implement_investigate", true, surface.ImplementSessionState{}, true)
-		if !blocked || refusal == nil || refusal.Code() != "PROGRESS_OPEN_BEFORE_CLOSEOUT" {
+		if !blocked || refusal == nil || refusal.Code() != policycode.ProgressOpenBeforeCloseout {
 			t.Fatalf("pending closeout = %v, %v", refusal, blocked)
 		}
 		snap, err := mgr.RewindRuntime.Progress.Snapshot(t.Context(), sess.ID)

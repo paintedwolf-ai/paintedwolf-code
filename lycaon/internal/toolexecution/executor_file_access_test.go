@@ -3,9 +3,6 @@ package toolexecution_test
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -15,7 +12,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -169,8 +170,8 @@ func TestControlPlanePathDeniedBeforeAnyCheckpoint(t *testing.T) {
 	sessions := filepath.Join(cfg, "debug", "sessions")
 	_, err = executor.Invoke(t.Context(), "list_dir", map[string]any{"path": sessions}, tc)
 	var reject *toolrejection.ToolReject
-	if err == nil || !errors.As(err, &reject) || reject.Code != isolation.CodeControlPlaneDenied {
-		t.Fatalf("err = %v want %s", err, isolation.CodeControlPlaneDenied)
+	if err == nil || !errors.As(err, &reject) || reject.Code != policycode.SandboxControlPlaneDenied {
+		t.Fatalf("err = %v want %s", err, policycode.SandboxControlPlaneDenied)
 	}
 	if got := reject.Data["path"]; got != sessions {
 		t.Fatalf("reject must cite the path, got %v", got)

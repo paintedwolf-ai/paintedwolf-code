@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -283,7 +284,7 @@ func TestPreviewListenerStoppedByStopLatchAndAdmissionRefusal(t *testing.T) {
 		StopLatch:   latch,
 	})
 	testutil.FailErr(t, "start latched preview", err)
-	latch.Trigger(pythonruntime.TerminalStop{Code: pythonruntime.StopCancelled, Reason: "cancelled"})
+	latch.Trigger(pythonruntime.TerminalStop{Code: policycode.PythonCancelled, Reason: "cancelled"})
 	if pl.Active() {
 		t.Fatal("preview listener remained active after StopLatch triggered")
 	}

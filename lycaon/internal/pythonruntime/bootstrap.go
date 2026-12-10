@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/limits"
-	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 const (
@@ -126,7 +126,7 @@ func TrustedBootstrapSource(cfg BootstrapConfig) (string, error) {
 		return "", fmt.Errorf("encode bootstrap config: %w", err)
 	}
 
-	return fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), secretmatch.ReferenceTokenPattern, strings.Join(removedNames[:], `", "`), strings.Join(scratchNames[:], `", "`), bytecodeName), nil
+	return fmt.Sprintf(trustedBootstrapTemplate, string(rawCfg), toolcontract.SecretReferenceTokenPattern.String(), strings.Join(removedNames[:], `", "`), strings.Join(scratchNames[:], `", "`), bytecodeName), nil
 }
 
 const trustedBootstrapTemplate = `import atexit, base64, builtins, io, json, os, runpy, sys

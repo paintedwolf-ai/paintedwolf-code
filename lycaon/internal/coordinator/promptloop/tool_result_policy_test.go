@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -38,7 +39,7 @@ func TestOps8ToolResultPolicyControlsEveryDeliveredCapture(t *testing.T) {
 							t.Fatalf("[OAR-PROF-2] incomplete result occurrence: anchor=%s tool=%s args=%v segments=%v", anchor, tool, args, observation.Segments)
 						}
 						if block {
-							return guidance.NewRefusal("RESULT_POLICY", "Result withheld"), true
+							return guidance.NewRefusal(policycode.ToolArgsInvalid, "Result withheld"), true
 						}
 						return nil, false
 					},

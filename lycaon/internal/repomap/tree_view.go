@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bundledhint"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // tagsSnapshot fills a "tags" view from already-parsed files: a flat definition
@@ -217,13 +218,13 @@ func nodeCost(a *aggNode) int {
 
 func emptyDiagnostics(ctx context.Context, snap *Snapshot) *Diagnostics {
 	// FilesScanned == 0: the walk saw no in-scope files, hidden included.
-	code := noFilesHintCode
+	code := policycode.RepoMapNoFiles
 	if snap.FilesScanned > 0 {
-		code = emptyRepoMapHintCode
+		code = policycode.RepoMapEmpty
 	}
 	return &Diagnostics{
-		Hint:     bundledhint.Message(ctx, code, nil),
-		HintCode: code,
+		Hint:     bundledhint.Message(ctx, code.String(), nil),
+		HintCode: code.String(),
 	}
 }
 

@@ -1,13 +1,13 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
 	"errors"
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 
@@ -123,27 +123,27 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 	return ctx, nil
 }
 
-func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string) {
+func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (policycode.Code, string) {
 	if plan == nil {
-		return isolation.CodeApprovalUnavailable, ""
+		return policycode.SandboxApprovalUnavailable, ""
 	}
 	for _, target := range plan.Subject.Targets {
 		switch target.Kind {
 		case "write_root", "credential_file", "key_material":
-			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
+			return policycode.SandboxWriteRootDenied, strings.TrimSpace(target.Label)
 		case "read_path":
-			return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
+			return policycode.SandboxReadPathDenied, strings.TrimSpace(target.Label)
 		case "socket":
-			return isolation.CodeSocketPathDenied, strings.TrimSpace(target.Label)
+			return policycode.SandboxSocketPathDenied, strings.TrimSpace(target.Label)
 		case "process_control", "credential_store", "host_execution":
-			return isolation.CodeExecutionCapabilityDenied, ""
+			return policycode.SandboxExecutionCapabilityDenied, ""
 		case "direct_ip":
-			return isolation.CodeDirectIPDenied, ""
+			return policycode.SandboxDirectIpDenied, ""
 		case "local_listen", "loopback_connect":
-			return isolation.CodeLocalNetworkDenied, ""
+			return policycode.SandboxLocalNetworkDenied, ""
 		}
 	}
-	return isolation.CodeApprovalUnavailable, ""
+	return policycode.SandboxApprovalUnavailable, ""
 }
 
 func multipleCapabilityFamilies(request *capabilityrequest.CapabilityRequest) bool {

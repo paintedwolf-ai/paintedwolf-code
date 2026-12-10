@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -92,7 +93,7 @@ func testNativeMetadataPolicies(t *testing.T, operationName string, codes []stri
 				} else {
 					gc.ObserveToolCall(operationName, map[string]any{"paths": []string{"input"}, "mode": "0644"})
 				}
-				gc.ObservedRejectCode = code
+				gc.ObservedRejectCode, _ = policycode.Resolve(code)
 				gc.PutRejectData(code, map[string]any{"path": "input", "mode": "0644", "requested": 9, "max_paths": 8, "bulk_denied": true, "mode_denied": true, "chmod_allowed_modes": []string{"0600", "0644"}, "ownership_uid": 1001, "ownership_gid": 1001, "ownership_target": "1002"})
 				result, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
 				testutil.FailErr(t, "evaluate bundled metadata policy", err)
@@ -102,7 +103,7 @@ func testNativeMetadataPolicies(t *testing.T, operationName string, codes []stri
 					}
 					continue
 				}
-				if result.Decision == nil || result.Decision.Code != code || result.Decision.Copy == nil {
+				if result.Decision == nil || result.Decision.Code.String() != code || result.Decision.Copy == nil {
 					t.Fatalf("native=%v lost bundled rejection: %+v", native, result)
 				}
 				if native && gc.Invocation.Tool != "command" {
@@ -113,7 +114,7 @@ func testNativeMetadataPolicies(t *testing.T, operationName string, codes []stri
 			// operation, and the right operation cannot override another code.
 			gc := NewGuardContext()
 			gc.ObserveToolCall("command", map[string]any{"command": operationName + " 1001 input"})
-			gc.ObservedRejectCode = code
+			gc.ObservedRejectCode, _ = policycode.Resolve(code)
 			gc.PutRejectData(code, map[string]any{"native_operation": operationName})
 			result, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
 			testutil.FailErr(t, "evaluate unbound command", err)
@@ -121,8 +122,8 @@ func testNativeMetadataPolicies(t *testing.T, operationName string, codes []stri
 				t.Fatal("command text or diagnostic data selected chmod policy")
 			}
 			testutil.FailErr(t, "observe actual "+operationName, gc.ObserveNativeOperation(operation))
-			gc.ObservedRejectCode = "OTHER_OWNER_FAILURE"
-			gc.PutRejectData("OTHER_OWNER_FAILURE", nil)
+			gc.ObservedRejectCode = policycode.ToolArgsInvalid
+			gc.PutRejectData(policycode.ToolArgsInvalid.String(), nil)
 			result, err = pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
 			testutil.FailErr(t, "evaluate different owner code", err)
 			if result.Decision != nil {

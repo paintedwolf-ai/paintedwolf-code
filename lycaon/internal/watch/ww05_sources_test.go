@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -496,7 +497,7 @@ func TestWW05_C15_OverlayGlobSymlinkNoUI(t *testing.T) {
 		"glob": longGlob,
 	}, rootsRef)
 	var valErr *ValidationError
-	if !errors.As(globErr, &valErr) || valErr.Code != "WATCH_CONDITION_INVALID" {
+	if !errors.As(globErr, &valErr) || valErr.Code != policycode.WatchConditionInvalid {
 		t.Fatalf("expected WATCH_CONDITION_INVALID for glob overflow (>256 chars), got %v", globErr)
 	}
 
@@ -746,7 +747,7 @@ func TestWW05_C17_TimersInProcess(t *testing.T) {
 		Conditions: []awaitstore.Condition{{Kind: "timer", DelayMS: 5000}},
 	})
 	var valErr *ValidationError
-	if !errors.As(err, &valErr) || valErr.Code != "WATCH_WAKE_NOT_ALLOWED" {
+	if !errors.As(err, &valErr) || valErr.Code != policycode.WatchWakeNotAllowed {
 		t.Fatalf("expected WATCH_WAKE_NOT_ALLOWED for repeating wake timer, got %v", err)
 	}
 

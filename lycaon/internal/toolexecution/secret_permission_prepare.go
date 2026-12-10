@@ -1,9 +1,9 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 
@@ -29,7 +29,7 @@ func (e *Secrets) prepareSecretPermission(ctx context.Context, tool string, args
 		if fault, ok := secretmatch.Faulted(failure); ok {
 			stage = fault.Stage
 		}
-		failure = &toolrejection.ToolReject{Code: toolrejection.OutboundSecretScreenFailedCode, Data: map[string]any{
+		failure = &toolrejection.ToolReject{Code: policycode.OutboundSecretScreenFailed, Data: map[string]any{
 			"surface": string(surface), "rule_id": secretmatch.ManagedRuleID, "shape": "Protected value", "fault_stage": stage,
 		}}
 	}()

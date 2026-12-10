@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
@@ -68,7 +69,7 @@ func TestChownToolRejectsForeignUID(t *testing.T) {
 		"owner": "65534",
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "CHOWN_TARGET_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ChownTargetDenied {
 		t.Fatalf("err = %v want CHOWN_TARGET_DENIED", err)
 	}
 	info, err := os.Stat(filepath.Join(tmpDir, "a.txt"))
@@ -92,7 +93,7 @@ func TestChownToolRejectsRootWhenNotRoot(t *testing.T) {
 		"owner": "0",
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "CHOWN_ROOT_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ChownRootDenied {
 		t.Fatalf("err = %v want CHOWN_ROOT_DENIED", err)
 	}
 }
@@ -106,7 +107,7 @@ func TestChownToolRejectsRecursive(t *testing.T) {
 		"recursive": true,
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "CHOWN_RECURSIVE_DENIED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ChownRecursiveDenied {
 		t.Fatalf("err = %v want CHOWN_RECURSIVE_DENIED", err)
 	}
 }
@@ -125,7 +126,7 @@ func TestChownToolRejectsGitPath(t *testing.T) {
 		"owner": "current",
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "GIT_INTERNALS_WRITE_DENIED" || reject.Data["class"] != "config" {
+	if !errors.As(err, &reject) || reject.Code != policycode.GitInternalsWriteDenied || reject.Data["class"] != "config" {
 		t.Fatalf("err = %v want GIT_INTERNALS_WRITE_DENIED for repository config", err)
 	}
 	data, err := os.ReadFile(filepath.Join(tmpDir, ".git", "config"))
@@ -146,7 +147,7 @@ func TestChownToolRejectsUnknownUser(t *testing.T) {
 		"owner": fmt.Sprintf("lycaon-no-such-user-%d", os.Getpid()),
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "CHOWN_USER_UNKNOWN" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ChownUserUnknown {
 		t.Fatalf("err = %v want CHOWN_USER_UNKNOWN", err)
 	}
 }

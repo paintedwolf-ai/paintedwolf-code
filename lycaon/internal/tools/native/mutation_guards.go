@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -47,7 +48,7 @@ func guardMutationContent(tool, path, content string) error {
 		return sourceview.MutationSizeReject(tool, path, int64(len(content)))
 	}
 	return &toolrejection.ToolReject{
-		Code: "WRITE_BINARY_DENIED",
+		Code: policycode.WriteBinaryDenied,
 		Data: map[string]any{
 			"path":           path,
 			"bytes":          len(content),
@@ -61,7 +62,7 @@ func guardMutationContent(tool, path, content string) error {
 func parseChmodPaths(args map[string]any) ([]string, error) {
 	return parseBoundedPaths(args, hostChmodMaxPaths, func(max, got int) error {
 		return &toolrejection.ToolReject{
-			Code: "CHMOD_BULK_DENIED",
+			Code: policycode.ChmodBulkDenied,
 			Data: map[string]any{"max_paths": max, "requested": got},
 		}
 	})
@@ -70,7 +71,7 @@ func parseChmodPaths(args map[string]any) ([]string, error) {
 func parseChownPaths(args map[string]any) ([]string, error) {
 	return parseBoundedPaths(args, hostChownMaxPaths, func(max, got int) error {
 		return &toolrejection.ToolReject{
-			Code: "CHOWN_BULK_DENIED",
+			Code: policycode.ChownBulkDenied,
 			Data: map[string]any{"max_paths": max, "requested": got},
 		}
 	})
@@ -79,7 +80,7 @@ func parseChownPaths(args map[string]any) ([]string, error) {
 func parseDeletePaths(args map[string]any) ([]string, error) {
 	return parseBoundedPaths(args, hostDeleteMaxPaths, func(max, got int) error {
 		return &toolrejection.ToolReject{
-			Code: "DELETE_BULK_DENIED",
+			Code: policycode.DeleteBulkDenied,
 			Data: map[string]any{"max_paths": max, "requested": got},
 		}
 	})
@@ -100,28 +101,28 @@ func parseCopyPairs(args map[string]any) ([]FilePair, int64, error) {
 			maxBytes = value
 		}
 		if maxBytes <= 0 {
-			return nil, 0, toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": "max_file_bytes must be a positive signed 64-bit integer"})
+			return nil, 0, toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": "max_file_bytes must be a positive signed 64-bit integer"})
 		}
 	}
 
-	pairs, err := parseFilePairs(args, "copies", hostCopyMaxPairs, "COPY_BULK_DENIED")
+	pairs, err := parseFilePairs(args, "copies", hostCopyMaxPairs, policycode.CopyBulkDenied)
 	return pairs, maxBytes, err
 }
 
 func parseMovePairs(args map[string]any) ([]FilePair, error) {
-	return parseFilePairs(args, "moves", hostMoveMaxPairs, "MOVE_BULK_DENIED")
+	return parseFilePairs(args, "moves", hostMoveMaxPairs, policycode.MoveBulkDenied)
 }
 
 func parseMkdirPaths(args map[string]any) ([]string, error) {
 	return parseBoundedPaths(args, hostMkdirMaxPaths, func(max, got int) error {
 		return &toolrejection.ToolReject{
-			Code: "MKDIR_BULK_DENIED",
+			Code: policycode.MkdirBulkDenied,
 			Data: map[string]any{"max_paths": max, "requested": got},
 		}
 	})
 }
 
-func parseFilePairs(args map[string]any, key string, maxItems int, bulkCode string) ([]FilePair, error) {
+func parseFilePairs(args map[string]any, key string, maxItems int, bulkCode policycode.Code) ([]FilePair, error) {
 	raw, ok := args[key].([]any)
 	if !ok || len(raw) == 0 {
 		return nil, toolkit.MissingArg(key)
@@ -184,7 +185,7 @@ func assertChmodTarget(
 	if err != nil {
 		if os.IsNotExist(err) {
 			return mutationTarget{}, projectpaths.Resolved{}, 0, &toolrejection.ToolReject{
-				Code: "CHMOD_NOT_FOUND",
+				Code: policycode.ChmodNotFound,
 				Data: map[string]any{"path": filepath.ToSlash(relPath)},
 			}
 		}
@@ -198,7 +199,7 @@ func assertChmodTarget(
 		resolvedRel := sourceview.SymlinkTarget(resolved.Root.Path, resolved.ScopeRel, target)
 		if resolvedRel == "" {
 			return mutationTarget{}, projectpaths.Resolved{}, 0, &toolrejection.ToolReject{
-				Code: "CHMOD_SYMLINK_ESCAPE",
+				Code: policycode.ChmodSymlinkEscape,
 				Data: map[string]any{"path": filepath.ToSlash(relPath)},
 			}
 		}
@@ -207,7 +208,7 @@ func assertChmodTarget(
 				return mutationTarget{}, projectpaths.Resolved{}, 0, reject
 			}
 			return mutationTarget{}, projectpaths.Resolved{}, 0, &toolrejection.ToolReject{
-				Code: "CHMOD_SYMLINK_ESCAPE",
+				Code: policycode.ChmodSymlinkEscape,
 				Data: map[string]any{"path": filepath.ToSlash(relPath), "symlink_target": resolvedRel},
 			}
 		}
@@ -221,7 +222,7 @@ func assertChmodTarget(
 		if err != nil {
 			if os.IsNotExist(err) {
 				return mutationTarget{}, projectpaths.Resolved{}, 0, &toolrejection.ToolReject{
-					Code: "CHMOD_NOT_FOUND",
+					Code: policycode.ChmodNotFound,
 					Data: map[string]any{"path": filepath.ToSlash(relPath)},
 				}
 			}
@@ -246,7 +247,7 @@ func assertChownTarget(
 	if err != nil {
 		if os.IsNotExist(err) {
 			return mutationTarget{}, 0, 0, &toolrejection.ToolReject{
-				Code: "CHOWN_NOT_FOUND",
+				Code: policycode.ChownNotFound,
 				Data: map[string]any{"path": filepath.ToSlash(relPath)},
 			}
 		}
@@ -260,7 +261,7 @@ func assertChownTarget(
 		resolvedRel := sourceview.SymlinkTarget(resolved.Root.Path, resolved.ScopeRel, target)
 		if resolvedRel == "" {
 			return mutationTarget{}, 0, 0, &toolrejection.ToolReject{
-				Code: "CHOWN_SYMLINK_ESCAPE",
+				Code: policycode.ChownSymlinkEscape,
 				Data: map[string]any{"path": filepath.ToSlash(relPath)},
 			}
 		}
@@ -269,7 +270,7 @@ func assertChownTarget(
 				return mutationTarget{}, 0, 0, reject
 			}
 			return mutationTarget{}, 0, 0, &toolrejection.ToolReject{
-				Code: "CHOWN_SYMLINK_ESCAPE",
+				Code: policycode.ChownSymlinkEscape,
 				Data: map[string]any{"path": filepath.ToSlash(relPath), "symlink_target": resolvedRel},
 			}
 		}
@@ -293,7 +294,7 @@ func assertChownWritePath(
 	relPath, profileID string,
 ) (projectpaths.Resolved, error) {
 	return assertWritePath(ctx, boundary, tctx, relPath, profileID, "chown", func(path string) error {
-		return &toolrejection.ToolReject{Code: "CHOWN_PATH_DENIED", Data: map[string]any{"path": path}}
+		return &toolrejection.ToolReject{Code: policycode.ChownPathDenied, Data: map[string]any{"path": path}}
 	})
 }
 
@@ -304,7 +305,7 @@ func assertChmodWritePath(
 	relPath, profileID string,
 ) (projectpaths.Resolved, error) {
 	return assertWritePath(ctx, boundary, tctx, relPath, profileID, "chmod", func(path string) error {
-		return &toolrejection.ToolReject{Code: "CHMOD_PATH_DENIED", Data: map[string]any{"path": path}}
+		return &toolrejection.ToolReject{Code: policycode.ChmodPathDenied, Data: map[string]any{"path": path}}
 	})
 }
 
@@ -315,7 +316,7 @@ func assertDeleteWritePath(
 	relPath, profileID string,
 ) (projectpaths.Resolved, error) {
 	return assertWritePath(ctx, boundary, tctx, relPath, profileID, "delete", func(path string) error {
-		return &toolrejection.ToolReject{Code: "DELETE_PATH_DENIED", Data: map[string]any{"path": path}}
+		return &toolrejection.ToolReject{Code: policycode.DeletePathDenied, Data: map[string]any{"path": path}}
 	})
 }
 
@@ -326,7 +327,7 @@ func assertCopyWritePath(
 	relPath, profileID string,
 ) (projectpaths.Resolved, error) {
 	return assertWritePath(ctx, boundary, tctx, relPath, profileID, "copy", func(path string) error {
-		return &toolrejection.ToolReject{Code: "COPY_PATH_DENIED", Data: map[string]any{"path": path}}
+		return &toolrejection.ToolReject{Code: policycode.CopyPathDenied, Data: map[string]any{"path": path}}
 	})
 }
 
@@ -337,7 +338,7 @@ func assertMoveWritePath(
 	relPath, profileID string,
 ) (projectpaths.Resolved, error) {
 	return assertWritePath(ctx, boundary, tctx, relPath, profileID, "move", func(path string) error {
-		return &toolrejection.ToolReject{Code: "MOVE_PATH_DENIED", Data: map[string]any{"path": path}}
+		return &toolrejection.ToolReject{Code: policycode.MovePathDenied, Data: map[string]any{"path": path}}
 	})
 }
 
@@ -348,7 +349,7 @@ func assertMkdirWritePath(
 	relPath, profileID string,
 ) (projectpaths.Resolved, error) {
 	return assertWritePath(ctx, boundary, tctx, relPath, profileID, "mkdir", func(path string) error {
-		return &toolrejection.ToolReject{Code: "MKDIR_PATH_DENIED", Data: map[string]any{"path": path}}
+		return &toolrejection.ToolReject{Code: policycode.MkdirPathDenied, Data: map[string]any{"path": path}}
 	})
 }
 
@@ -357,7 +358,7 @@ func assertMutationFileSource(
 	boundary *sandbox.Boundary,
 	tctx tools.ToolContext,
 	relPath, profileID, tool string,
-	notFoundCode, isDirCode, symlinkEscapeCode string,
+	notFoundCode policycode.Code, isDirCode policycode.Code, symlinkEscapeCode policycode.Code,
 	assertPath func(context.Context, *sandbox.Boundary, tools.ToolContext, string, string) (projectpaths.Resolved, error),
 ) (projectpaths.Resolved, error) {
 	resolved, err := assertPath(ctx, boundary, tctx, relPath, profileID)

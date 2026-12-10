@@ -119,7 +119,7 @@ func TestCapabilityDriftStages(t *testing.T) {
 		if disc.Pass {
 			t.Error("discovery passed with an unwitnessed request-time restriction")
 		} else if !slices.ContainsFunc(disc.Findings, func(f string) bool {
-			return strings.Contains(f, "fixture/fixture.go") && strings.Contains(f, "fixture.Handler") && strings.Contains(f, fixture.RefusalCode)
+			return strings.Contains(f, "fixture/fixture.go") && strings.Contains(f, "fixture.Handler") && strings.Contains(f, fixture.RefusalCode.String())
 		}) {
 			t.Errorf("discovery findings do not name the restriction site: %v", disc.Findings)
 		}
@@ -137,7 +137,7 @@ func TestCapabilityDriftStages(t *testing.T) {
 			t.Error("guidance passed while the stale projection recommends a denied action")
 		} else if !slices.ContainsFunc(guide.Findings, func(f string) bool {
 			return strings.Contains(f, "recipient "+recipientProfile) && strings.Contains(f, "state "+restricted.ID) &&
-				strings.Contains(f, fixture.ToolName+"(") && strings.Contains(f, witness.Decision) && strings.Contains(f, fixture.RefusalCode)
+				strings.Contains(f, fixture.ToolName+"(") && strings.Contains(f, witness.Decision) && strings.Contains(f, fixture.RefusalCode.String())
 		}) {
 			t.Errorf("guidance findings do not name instruction, action, recipient and decision: %v", guide.Findings)
 		}

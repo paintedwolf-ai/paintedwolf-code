@@ -6,11 +6,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 )
 
 func TestBlockPlaneCarriesSessionIdentityIntoOccurrence(t *testing.T) {
 	rule := &oar.Rule{
-		ID: "IDENTITY", Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke,
+		ID: "IDENTITY", Code: policycodetest.Declare(t, "IDENTITY"), Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke,
 		Effect: oar.EffectBlock, Enforcement: "enforce", When: `principal == "owner-person"`,
 	}
 	pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, nil)

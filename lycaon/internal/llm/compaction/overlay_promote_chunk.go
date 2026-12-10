@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -118,7 +119,7 @@ func inspectOverlayPromoteToolContent(content string) overlayPromoteInspection {
 		return overlayPromoteInspection{}
 	}
 	inspection := overlayPromoteInspection{
-		protected: strings.Contains(content, "OVERLAY_PROMOTE_SPILL"),
+		protected: strings.Contains(content, policycode.OverlayPromoteSpill.String()),
 	}
 	_, jsonPart, banners, ok := hostmarker.SplitToolJSONBody(content)
 	inspection.banners = banners

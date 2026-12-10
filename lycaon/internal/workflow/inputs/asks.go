@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/visual"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -63,7 +64,7 @@ type UserInputHandle struct {
 
 // AskUserReject carries a structured ask rejection.
 type AskUserReject struct {
-	Code string
+	Code policycode.Code
 	Data map[string]any
 }
 
@@ -71,10 +72,10 @@ func (e *AskUserReject) Error() string {
 	if e == nil {
 		return "ask_user rejected"
 	}
-	return string(e.Code)
+	return e.Code.String()
 }
 
-func askUserReject(code string, data map[string]any) error {
+func askUserReject(code policycode.Code, data map[string]any) error {
 	return &AskUserReject{Code: code, Data: data}
 }
 
@@ -103,7 +104,7 @@ func (m *Asks) RequestUserInput(ctx context.Context, sessionID string, req UserI
 				if holder != "" {
 					data["secret_variable_holder"] = holder
 				}
-				return UserInputHandle{}, askUserReject("SECRET_VARIABLE_INVALID", data)
+				return UserInputHandle{}, askUserReject(policycode.SecretVariableInvalid, data)
 			}
 		}
 	}
@@ -125,10 +126,10 @@ func (m *Asks) RequestUserInput(ctx context.Context, sessionID string, req UserI
 		return UserInputHandle{}, err
 	}
 	if run == nil {
-		return UserInputHandle{}, askUserReject("ASK_USER_NO_ACTIVE_RUN", nil)
+		return UserInputHandle{}, askUserReject(policycode.AskUserNoActiveRun, nil)
 	}
 	if approval := m.Approvals.InheritedApprovalSnapshot(ctx, run); approval != nil {
-		return UserInputHandle{}, askUserReject("ASK_USER_INHERITED_BLUEPRINT_FORBIDDEN", map[string]any{
+		return UserInputHandle{}, askUserReject(policycode.AskUserInheritedBlueprintForbidden, map[string]any{
 			"blueprint_status":           approval.Status,
 			"inherited_blueprint_status": approval.Status, "inherited_blueprint_approved": approval.Status == "approved",
 			"inherited_parent_run": approval.ParentRunID,
@@ -153,7 +154,7 @@ func (m *Asks) RequestUserInput(ctx context.Context, sessionID string, req UserI
 		return handle, replayErr
 	}
 	if scaffoldvars.HasPendingUserInput(vars) {
-		return UserInputHandle{}, askUserReject("ASK_USER_ALREADY_PENDING", pendingAskRejectData(vars))
+		return UserInputHandle{}, askUserReject(policycode.AskUserAlreadyPending, pendingAskRejectData(vars))
 	}
 	attached, err := m.resolveAskArtifacts(ctx, sessionID, norm.artifactRefs, req.WorkspaceImages)
 	if err != nil {
@@ -171,7 +172,7 @@ func (m *Asks) RequestUserInput(ctx context.Context, sessionID string, req UserI
 			return nil, false, replayErr
 		}
 		if scaffoldvars.HasPendingUserInput(vars) {
-			return nil, false, askUserReject("ASK_USER_ALREADY_PENDING", pendingAskRejectData(vars))
+			return nil, false, askUserReject(policycode.AskUserAlreadyPending, pendingAskRejectData(vars))
 		}
 		vars = runstate.CloneAskVars(vars)
 		if norm.rt.IsChoice() {
@@ -198,7 +199,7 @@ func (m *Asks) RequestUserInput(ctx context.Context, sessionID string, req UserI
 		return UserInputHandle{}, err
 	}
 	if stamped == nil {
-		return UserInputHandle{}, askUserReject("ASK_USER_NO_ACTIVE_RUN", nil)
+		return UserInputHandle{}, askUserReject(policycode.AskUserNoActiveRun, nil)
 	}
 	run = stamped
 
@@ -302,7 +303,7 @@ func (m *Asks) resolveAskArtifacts(ctx context.Context, sessionID string, refs [
 		return out, nil
 	}
 	if m == nil || m.Artifacts == nil {
-		return out, askUserReject("ASK_USER_ARTIFACT_NOT_FOUND", map[string]any{"ref": refs[0], "reason": "store_unavailable"})
+		return out, askUserReject(policycode.AskUserArtifactNotFound, map[string]any{"ref": refs[0], "reason": "store_unavailable"})
 	}
 	root := m.treeRoot(ctx, sessionID)
 	for _, ref := range refs {
@@ -321,16 +322,16 @@ func (m *Asks) resolveAskArtifact(ctx context.Context, sessionID, root, ref stri
 	switch {
 	case res.IsPresent():
 		if mime := res.Meta().Mime; !visual.IsInteractivePreviewMime(mime) {
-			return "", askUserReject("ASK_USER_ARTIFACT_UNSUPPORTED", map[string]any{
+			return "", askUserReject(policycode.AskUserArtifactUnsupported, map[string]any{
 				"ref": ref, "mime": mime, "ask_artifact_mime": mime, "ask_artifact_formats": visual.InteractivePreviewMIMEs(),
 			})
 		}
 		return id, nil
 	case res.Reason() == visual.AbsenceForeign:
-		return "", askUserReject("ASK_USER_ARTIFACT_FOREIGN", map[string]any{"ref": ref})
+		return "", askUserReject(policycode.AskUserArtifactForeign, map[string]any{"ref": ref})
 	}
 	if _, err := uuid.Parse(ref); err == nil || evidence.IsEvidenceHandleToken(ref) || workspace == nil {
-		return "", askUserReject("ASK_USER_ARTIFACT_NOT_FOUND", map[string]any{"ref": ref, "reason": string(res.Reason())})
+		return "", askUserReject(policycode.AskUserArtifactNotFound, map[string]any{"ref": ref, "reason": string(res.Reason())})
 	}
 	img, err := workspace(ctx, ref)
 	if err != nil {

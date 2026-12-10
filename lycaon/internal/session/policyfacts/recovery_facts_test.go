@@ -5,9 +5,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolreach"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -95,7 +94,7 @@ func TestObserveConfinePublishesPostInvokeRefusalData(t *testing.T) {
 	gc.Invocation.Tool = "command"
 	ObserveConfine(gc, confine.Observation{Applied: true, Destination: "service.test:8443", Port: 8443})
 	want := map[string]any{"tool": "command", "destination": "service.test:8443", "port": "8443"}
-	for _, code := range []string{isolation.CodeBoundaryRefused, isolation.CodeRemotePackageDestinationDenied, toolrejection.VerifyUnverifiableCode} {
+	for _, code := range []string{policycode.SandboxBoundaryRefused.String(), policycode.RemotePackageExecutionDestinationDenied.String(), policycode.VerifyUnverifiable.String()} {
 		if got := gc.RejectData[code]; !reflect.DeepEqual(got, want) {
 			t.Errorf("reject data for %s = %v want %v", code, got, want)
 		}
@@ -197,7 +196,7 @@ func TestObserveConfinePublishesSSHGitTransportAndGHCredentialStoreFacts(t *test
 	if gc.Execution.SSHFailureCause != string(confine.SSHFailureHostKeyChanged) || !gc.Execution.SSHClientIsNativeGit || gc.Execution.SSHTrustPath != "/Users/person/.ssh/known_hosts" {
 		t.Fatalf("ssh recovery facts = %+v", gc.Execution)
 	}
-	data := gc.RejectData[isolation.CodeSSHHostKeyChanged]
+	data := gc.RejectData[policycode.SshHostKeyChanged.String()]
 	if data["gh_credential_store_refused"] != true || data["ssh_failure_cause"] != string(confine.SSHFailureHostKeyChanged) || data["git_transport_port"] != "2222" {
 		t.Fatalf("reject data = %+v", data)
 	}

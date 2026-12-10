@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
@@ -94,7 +95,7 @@ func TestOversizeDeleteWithoutReviewerLeavesTreeIntact(t *testing.T) {
 	h.tc.Files.FileChangeReview = nil
 	r := h.run("", "rm", "-rf", "tree")
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != "SOURCE_RECOVERY_APPROVAL_UNAVAILABLE" || h.absent("tree/a") {
+	if reject == nil || reject.Code != policycode.SourceRecoveryApprovalUnavailable || h.absent("tree/a") {
 		t.Fatalf("permanent removal escaped review: result=%+v error=%v", r.result, r.err)
 	}
 }
@@ -152,7 +153,7 @@ func TestRecursiveRemoveWithoutPolicyReviewerKeepsNestedInstructions(t *testing.
 	h.tc.Files.FileChangeReview = nil
 	r := h.run("", "rm", "-rf", "tree")
 	var reject *toolrejection.ToolReject
-	if !errors.As(r.err, &reject) || reject.Code != "FILE_CHANGE_APPROVAL_UNAVAILABLE" || r.result.Terminal != toolcontract.ProducerRefused || r.result.EffectCertainty != toolcontract.NoEffect || h.absent("tree") {
+	if !errors.As(r.err, &reject) || reject.Code != policycode.FileChangeApprovalUnavailable || r.result.Terminal != toolcontract.ProducerRefused || r.result.EffectCertainty != toolcontract.NoEffect || h.absent("tree") {
 		t.Fatalf("nested instructions removed without policy review: result=%+v error=%v", r.result, r.err)
 	}
 	if got := h.read("tree/AGENTS.md"); got != "instructions" {
