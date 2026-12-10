@@ -113,7 +113,7 @@ func quietLabel(segment string, secret *SecretScreen) string {
 			return "direct network access"
 		case rest == "unconfined":
 			return "commands that run unconfined"
-		case strings.HasPrefix(rest, "socket:"):
+		case strings.HasPrefix(rest, gate.UnobservedSocketsPrefix):
 			return "this local service"
 		}
 		return rest
