@@ -23,18 +23,31 @@ def architectures():
     return indexed(support()["architectures"], "architectures")
 
 
+@cache
+def release_systems():
+    rules = support()["release_systems"]
+    identifiers(list(rules))
+    for rule in rules.values():
+        if (rule.get("publication") not in {"required", "together", "candidate"}
+                or rule.get("updater") not in {"application", "package_manager"}):
+            raise ValueError("invalid release adapter policy")
+    return rules
+
+
 def validate_release_targets(platforms):
     """Require an artifact entry for every supported OS and CPU pair, exactly once."""
     expected = {}
     for goarch, architecture in architectures().items():
         machine = architecture["machine"]
         for system in identifiers(architecture["release_systems"]):
-            expected[f"{system}-{machine}"] = (system, goarch, machine)
+            key = f"{system}-{machine}"
+            if system not in release_systems() or key in expected:
+                raise ValueError("release platform duplicates an adapter or names an undeclared system")
+            expected[key] = (system, goarch, machine)
     actual = {key: (row.get("goos"), row.get("goarch"), row.get("artifact_arch"))
               for key, row in platforms.items()}
     if actual != expected:
         raise ValueError("release platform execution fields differ from the supported adapters")
-
 
 
 @cache

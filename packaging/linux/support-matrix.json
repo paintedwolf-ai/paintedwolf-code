@@ -28,6 +28,11 @@
     "nix-version-and-locks-when-applicable",
     "source-commit-and-final-package-or-closure-identity"
   ],
+  "release_systems": {
+    "darwin": {"publication": "required", "updater": "application"},
+    "linux": {"publication": "together", "updater": "package_manager"},
+    "windows": {"publication": "candidate", "updater": "application"}
+  },
   "architectures": [
     {
       "id": "amd64",

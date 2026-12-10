@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 
 from release_semver import parse
-from linux_release.support_matrix import package_families, validate_release_targets
+from linux_release.support_matrix import package_families, release_systems, validate_release_targets
 
 ORIGIN = "https://downloads.paintedwolf.dev"
 LEGACY_PLATFORMS = Path(__file__).resolve().parents[2] / "packaging/distribution-legacy-platforms.json"
@@ -69,26 +69,30 @@ def validate_release_catalog(raw: bytes) -> dict[str, dict]:
     supported = supported_platforms()
     if platforms.keys() != supported.keys():
         raise ValueError('release platform set differs from the supported adapters')
-    linux = {key for key, rule in supported.items() if rule['goos'] == 'linux'}
+    publications = {}
     for key, row in platforms.items():
         if (set(row) != fields or not isinstance(row['runner'], str) or not row['runner']
                 or any(row[field] != supported[key][field] for field in ('goos', 'goarch', 'artifact_arch'))):
             raise ValueError('release platform execution fields are invalid')
-        if row['goos'] == 'linux':
-            if row['package_extensions'] != supported[key]['package_extensions'] or row['updater_extension'] is not None:
+        policy = release_systems()[row['goos']]
+        public = row['publication'] == 'public'
+        if policy['publication'] == 'together':
+            publications.setdefault(row['goos'], set()).add(public)
+        elif public != (policy['publication'] == 'required'):
+            raise ValueError('platform publication differs from its declared support')
+        if policy['updater'] == 'package_manager':
+            if set(row['package_extensions']) != {r['package_extension'] for r in package_families().values()} or row['updater_extension'] is not None:
                 raise ValueError('native Linux requires every package form and no automatic updater')
         elif row['publication'] == 'public' and row['updater_extension'] is None:
             raise ValueError('public non-Linux platform requires its automatic updater')
-    public = {key for key, row in platforms.items() if row['publication'] == 'public'}
-    required = {key for key, row in supported.items() if row['goos'] == 'darwin'}
-    if public not in (required, required | linux):
-        raise ValueError('release must retain macOS and publish both Linux architectures together')
+    if any(len(published) != 1 for published in publications.values()):
+        raise ValueError('release must publish each declared platform group together')
     return platforms
 
 
 def detached_signatures(row: dict) -> list[str]:
     """Linux packages other than RPM carry a detached OpenPGP signature; RPM embeds its own."""
-    if row.get("goos") != "linux":
+    if release_systems()[row["goos"]]["updater"] != "package_manager":
         return []
     detached = {rule["package_extension"] for rule in package_families().values() if rule["package_signature"] == "detached"}
     return [extension for extension in row["package_extensions"] if extension in detached]
