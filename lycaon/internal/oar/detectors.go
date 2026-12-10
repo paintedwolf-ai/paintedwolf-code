@@ -119,6 +119,8 @@ func ApplyFindings(gc *GuardContext, findings []Finding) error {
 	for _, f := range findings {
 		value := f.Value
 		switch oarcore.FactType(declaredFactTypes[f.Fact]) {
+		case oarcore.TypeBool, oarcore.TypeInt, oarcore.TypeString, oarcore.TypeListString, oarcore.TypeMap:
+			// The detector already supplies the declared representation.
 		case oarcore.TypeDouble:
 			if value == nil {
 				value = f.Score

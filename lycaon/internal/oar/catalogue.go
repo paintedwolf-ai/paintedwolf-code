@@ -112,6 +112,8 @@ func factTierOf(t oarcore.Tier) FactTier {
 		return FactTierCore
 	case oarcore.TierStandard:
 		return FactTierStandard
+	case oarcore.TierHost:
+		return FactTierHost
 	}
 	return FactTierHost
 }

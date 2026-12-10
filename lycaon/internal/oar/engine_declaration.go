@@ -187,7 +187,14 @@ func (d *EngineDeclaration) Environment() (*oarcore.Environment, error) {
 		return nil, err
 	}
 	facts := make(map[string]string, len(d.HostFacts))
+	details := make(map[string]bool)
 	for _, f := range d.HostFacts {
+		if f.ReviewDetail != "" {
+			if details[f.ReviewDetail] {
+				return nil, fmt.Errorf("duplicate review detail %q", f.ReviewDetail)
+			}
+			details[f.ReviewDetail] = true
+		}
 		if _, dup := facts[f.Name]; dup {
 			return nil, fmt.Errorf("[OAR-FACT-19] host fact %s is declared twice", f.Name)
 		}
