@@ -95,17 +95,19 @@ func TestRetainedStorageCoversCheckpointFamilyScopesRoute(t *testing.T) {
 	reg, err = reg.WithCheckpointFamilyScopes(checkpointFamilyScopesStep.To)
 	testutil.FailErr(t, "register checkpoint family scopes format", err)
 	plan, err := reg.Plan(rev5.From)
-	testutil.FailErr(t, "plan 8-step retained route", err)
-	if len(plan.steps) != 8 {
-		t.Fatalf("plan steps = %d, want 8", len(plan.steps))
+	testutil.FailErr(t, "plan 9-step retained route", err)
+	if len(plan.steps) != 9 {
+		t.Fatalf("plan steps = %d, want 9", len(plan.steps))
 	}
 	if !plan.reviewedRetainedRoute() {
-		t.Fatal("8-step checkpoint family scopes route failed reviewedRetainedRoute")
+		t.Fatal("9-step checkpoint family scopes route failed reviewedRetainedRoute")
 	}
-	tampered := plan
-	tampered.steps = append([]Step(nil), plan.steps...)
-	tampered.steps[7].Checksum = strings.Repeat("0", 64)
-	assertRetainedStorageFallback(t, tampered)
+	for _, index := range []int{7, 8} {
+		tampered := plan
+		tampered.steps = append([]Step(nil), plan.steps...)
+		tampered.steps[index].Checksum = strings.Repeat("0", 64)
+		assertRetainedStorageFallback(t, tampered)
+	}
 }
 
 func TestRetainedSorterBudgetCoversMergeFanoutBoundaries(t *testing.T) {

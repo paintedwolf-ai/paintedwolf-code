@@ -61,6 +61,11 @@ func (b *BranchService) keptCheckpoint(ctx context.Context, task *api.WorkerTask
 		return ""
 	}
 	_, checkpointID, _ := workspace.BranchCheckpoint(task.WorkspaceRoot)
+	if checkpointID != "" {
+		if err := session.MarkWorkspaceAtCheckpoint(task, checkpointID); err != nil {
+			workerWorkspaceLog.Warn("failed to mark workspace at kept checkpoint", "job_id", task.ID, "checkpoint_id", checkpointID, "error", err)
+		}
+	}
 	return checkpointID
 }
 
@@ -84,6 +89,11 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 		}
 		if published {
 			_, checkpointID, _ = workspace.BranchCheckpoint(task.WorkspaceRoot)
+			if checkpointID != "" {
+				if err := session.MarkWorkspaceAtCheckpoint(task, checkpointID); err != nil {
+					workerWorkspaceLog.Warn("failed to mark workspace at published checkpoint", "job_id", task.ID, "checkpoint_id", checkpointID, "error", err)
+				}
+			}
 		}
 		if !published && strings.TrimSpace(task.WorkspaceBaselinePath) != "" {
 			captured, err := b.captureOverlay(ctx, task)
