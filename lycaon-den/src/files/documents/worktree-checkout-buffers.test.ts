@@ -94,11 +94,15 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
     });
     const state = () => projectFilesState(projectId);
     const worker = state().byKey[workerKey]!;
+    const makeProjectSourceEditable = vi.fn();
+    const client = stubClient({ makeProjectSourceEditable });
     const commands = createFileDocumentCommands({
-      projectId: () => projectId, client: () => undefined, sourceSessionId: () => undefined,
+      projectId: () => projectId, client: () => client, sourceSessionId: () => undefined,
       state, versionForBuffer: () => null, refreshScopeMarks: async () => undefined, setSaveError: vi.fn(),
     });
     const prior = { bufferKey: workerKey, rootId: address.rootId, path: address.path, workspaceKey: worker.workspaceKey, jobId, line: 9 };
+    commands.makeBufferEditable({ ...worker, baseSha256: "worker-version" });
+    expect(makeProjectSourceEditable).not.toHaveBeenCalled();
     pushProjectJump(projectId, prior);
     commands.openCurrentProjectFile(worker);
     const projectKey = state().order.find((key) => key !== workerKey);
