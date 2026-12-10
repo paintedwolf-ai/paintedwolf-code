@@ -53,7 +53,6 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		})
 	}
 
-	// 1. toolprofiles.PolicyBlockReject (internal/toolprofiles/policy_block_reject.go:26).
 	policyRej := toolprofiles.PolicyBlockReject(
 		&platform.PolicyDecision{Allowed: false, RejectCode: "TOOL_PROFILE_DENIED"},
 		"write",
@@ -63,7 +62,6 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		"param github.com/lycaon/lycaon/internal/toolprofiles.PolicyBlockReject.decision",
 		"TOOL_PROFILE_DENIED", policyRej)
 
-	// 2. tools.FinalizeDirectIPForSpawn (internal/tools/direct_ip_spawn.go:14, 20, 25).
 	baseDirect := tools.ToolContext{}
 	baseDirect.Direct.DirectIPRequested = true
 	add("direct_ip_missing_runtime", "command",
@@ -88,8 +86,6 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		tools.FinalizeDirectIPForSpawn(deniedDirect),
 		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(tools.FinalizeDirectIPForSpawn), Target: rejectCarrier, Branch: "if !"})
 
-	// 3. capabilityrequest.ParseCapabilityRequest / ParseSocksProxyArg / SocketResolveReject
-	//    (internal/capabilityrequest/capability_request.go — all 28 sites).
 	_, rej := capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": "not-an-object"})
 	add("capreq_non_object", "command",
 		"param github.com/lycaon/lycaon/internal/capabilityrequest.ParseCapabilityRequest.args",

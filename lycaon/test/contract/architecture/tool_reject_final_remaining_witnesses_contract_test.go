@@ -2,7 +2,6 @@ package contract
 
 import (
 	"context"
-	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -106,22 +105,8 @@ func newBatch7Executor(t *testing.T) *toolexecution.Executor {
 
 func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
-	var witnesses []rejectinventory.Witness
-	recordReject := func(name string, err error, wantCode, decision string, sources ...rejectinventory.Source) {
-		t.Helper()
-		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject == nil {
-			t.Fatalf("%s: expected *toolrejection.ToolReject, got %v", name, err)
-		}
-		if reject.Code != wantCode {
-			t.Fatalf("%s: reject code = %q, want %q", name, reject.Code, wantCode)
-		}
-		witnesses = append(witnesses, rejectinventory.Witness{
-			Code:     reject.Code,
-			Decision: decision,
-			Sources:  sources,
-		})
-	}
+	var witnesses refusalWitnesses
+
 
 	ctx := t.Context()
 	projectRoot := t.TempDir()
@@ -158,7 +143,6 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		},
 	}
 
-	// 1. direct_ip_capability.go:240 — approved without runtime permit.
 	execDirectIPNoRuntime := newBatch7Executor(t)
 	execDirectIPNoRuntime.Approvals.SetCheckpointManager(
 		ctx,
@@ -170,7 +154,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 	t.Cleanup(func() { _ = execDirectIPNoRuntime.Approvals.ReleaseEgressResolver(context.Background()) })
 	_, err := execDirectIPNoRuntime.Invoke(ctx, "command", directIPArgs, baseTC)
-	recordReject(
+	witnesses.record(t,
 		"direct_ip missing runtime authorization",
 		err,
 		isolation.CodeDirectIPAuthorizationChanged,
@@ -203,10 +187,9 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			code = isolation.CodeDirectIPDenied
 			source = rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "awaitDirectIPCapability"), Target: executionPackage + ".isolationCheckpointReject"}
 		}
-		recordReject(string(status), err, code, decision, source)
+		witnesses.record(t, string(status), err, code, decision, source)
 	}
 
-	// 4. socket_approval.go:132 — socket checkpoint rejected.
 	sockDir, mkErr := os.MkdirTemp("/tmp", "b7-") //nolint:usetesting // Kernel Unix socket addresses are bounded.
 	if mkErr != nil {
 		t.Fatalf("mktemp socket dir: %v", mkErr)
@@ -232,7 +215,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"command":            "echo sock",
 		"capability_request": map[string]any{"socket_paths": []any{sockPath}},
 	}, baseTC)
-	recordReject(
+	witnesses.record(t,
 		"socket_approval checkpoint rejected",
 		err,
 		isolation.CodeSocketPathDenied,
@@ -240,7 +223,6 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "awaitSocketCapabilities"), Target: executionPackage + ".isolationCheckpointReject"},
 	)
 
-	// 5. executor_tool_approval.go:104 — stale prepared approval answers.
 	execPreparedStale := newBatch7Executor(t)
 	execPreparedStale.Approvals.SetCheckpointManager(
 		ctx,
@@ -252,7 +234,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Cleanup(func() { _ = execPreparedStale.Approvals.ReleaseEgressResolver(context.Background()) })
 	preparedCtx := hitl.WithPreparedApprovalAnswer(ctx, nil, nil)
 	_, err = execPreparedStale.Invoke(preparedCtx, "command", directIPArgs, baseTC)
-	recordReject(
+	witnesses.record(t,
 		"prepared approval answers changed before execution",
 		err,
 		isolation.CodeApprovalUnavailable,
@@ -260,7 +242,6 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Approvals)(nil), "raiseAndWaitToolApproval"), Target: rejectCarrier},
 	)
 
-	// 6. invocation_capability_review.go:107,109 — combined capability review rejected.
 	combinedCapArgs := map[string]any{
 		"command": "echo combined",
 		"capability_request": map[string]any{
@@ -287,7 +268,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		t.Fatalf("combined policy refusal = %+v", nonHuman)
 	}
 	combined := rejectinventory.MethodIdentity((*toolexecution.Executor)(nil), "reviewInvocationCapabilities")
-	recordReject("combined invocation capability non-human refusal", err, isolation.CodeApprovalUnavailable,
+	witnesses.record(t, "combined invocation capability non-human refusal", err, isolation.CodeApprovalUnavailable,
 		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
 		rejectinventory.Source{Function: combined, Target: executionPackage + ".approvalRefusalReject"})
 
@@ -306,7 +287,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	if human == nil || human.Data["path"] != sockPath {
 		t.Fatalf("combined human refusal = %+v", human)
 	}
-	recordReject("combined invocation capability human refusal", err, isolation.CodeSocketPathDenied,
+	witnesses.record(t, "combined invocation capability human refusal", err, isolation.CodeSocketPathDenied,
 		rejectinventory.DecisionIdentity(hitl.CheckpointAuthorizes),
 		rejectinventory.Source{Function: combined, Target: executionPackage + ".isolationCheckpointReject"})
 

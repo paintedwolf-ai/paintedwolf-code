@@ -83,8 +83,8 @@ func UnwitnessedDecisions(inv Inventory, witnesses []Witness) []Finding {
 				covered[matched[0]] = true
 				continue
 			}
-			out = append(out, Finding{Detail: fmt.Sprintf("%s via %s: %s from %s resolves to %d sites",
-				source.Function, source.Target, w.Code, w.Decision, len(matched))})
+			out = append(out, Finding{Detail: fmt.Sprintf("%s via %s (branch %q): %s from %s resolves to %d sites",
+				source.Function, source.Target, source.Branch, w.Code, w.Decision, len(matched))})
 		}
 	}
 	for i, site := range inv.Sites {
@@ -119,7 +119,8 @@ func describeRoutes(site Site) string {
 }
 
 // Source identifies an emission by its typed enclosing function and the
-// function called or carrier constructed there.
+// function called or carrier constructed there. Branch selects a lexical arm
+// when the same function emits the same code through the same target.
 type Source struct {
 	Function string
 	Target   string

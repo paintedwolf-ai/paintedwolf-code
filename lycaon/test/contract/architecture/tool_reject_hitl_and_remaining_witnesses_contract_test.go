@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/contract/internal/rejectinventory"
@@ -81,22 +80,8 @@ func newBatch6Executor(t *testing.T, handler tools.ToolHandler) *toolexecution.E
 
 func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	t.Helper()
-	var witnesses []rejectinventory.Witness
-	recordReject := func(name string, err error, wantCode, decision string, sources ...rejectinventory.Source) {
-		t.Helper()
-		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject == nil {
-			t.Fatalf("%s: expected *toolrejection.ToolReject, got %v", name, err)
-		}
-		if reject.Code != wantCode {
-			t.Fatalf("%s: reject code = %q, want %q", name, reject.Code, wantCode)
-		}
-		witnesses = append(witnesses, rejectinventory.Witness{
-			Code:     reject.Code,
-			Decision: decision,
-			Sources:  sources,
-		})
-	}
+	var witnesses refusalWitnesses
+
 
 	ctx := t.Context()
 	projectRoot := t.TempDir()
@@ -113,13 +98,12 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		},
 	}
 
-	// 1. internal/toolexecution/host_resources.go:52 — hostResourceSource == nil.
 	execNoHostRes := newBatch6Executor(t, nil)
 	_, err := execNoHostRes.Invoke(ctx, "command", map[string]any{
 		"command":            "echo hostres",
 		"capability_request": map[string]any{"host_resources": []any{"db"}},
 	}, baseTC)
-	recordReject(
+	witnesses.record(t,
 		"host_resources without catalog source",
 		err,
 		isolation.CodeCapabilityRequestInvalid,
@@ -127,7 +111,6 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Network)(nil), "expandHostResourceConnections"), Target: rejectCarrier, Branch: "if =="},
 	)
 
-	// 2. internal/toolexecution/host_resources.go:67 — unmet host resources.
 	execUnmetHostRes := newBatch6Executor(t, nil)
 	execUnmetHostRes.Network.SetHostResourceConnectionSource(func(
 		context.Context,
@@ -141,7 +124,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"command":            "echo hostres",
 		"capability_request": map[string]any{"host_resources": []any{"missing-db"}},
 	}, baseTC)
-	recordReject(
+	witnesses.record(t,
 		"host_resources unmet",
 		err,
 		isolation.CodeCapabilityRequestInvalid,
@@ -161,11 +144,10 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	_, err = execHeld.Invoke(ctx, "terminal_open", map[string]any{
 		"command": "echo", "capability_request": map[string]any{"host_resources": []any{"fixture"}},
 	}, heldTC)
-	recordReject("held terminal denies one-action host resource", err, isolation.CodeDirectIPRequestInvalid,
+	witnesses.record(t, "held terminal denies one-action host resource", err, isolation.CodeDirectIPRequestInvalid,
 		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.DirectIP",
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightSocketCapability"), Target: rejectCarrier})
 
-	// 3. internal/toolexecution/host_resources.go:123 — unsupported non-unix transport.
 	execBadTransport := newBatch6Executor(t, nil)
 	execBadTransport.Network.SetHostResourceConnectionSource(func(
 		context.Context,
@@ -185,14 +167,13 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"command":            "echo hostres",
 		"capability_request": map[string]any{"host_resources": []any{"tcp-svc"}},
 	}, baseTC)
-	recordReject(
+	witnesses.record(t,
 		"host_resources unsupported transport",
 		err,
 		isolation.CodeCapabilityRequestInvalid,
 		"field github.com/lycaon/lycaon/internal/hostresources.LocalServiceEndpoint.Transport",
 	)
 
-	// 4. internal/toolexecution/direct_ip_capability.go:146 — socks_proxy incompatible with direct_ip.
 	execDirectIPSocks := newBatch6Executor(t, nil)
 	socksTC := baseTC
 	socksTC.Local.SocksProxyEnv = true
@@ -204,7 +185,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			},
 		},
 	}, socksTC)
-	recordReject(
+	witnesses.record(t,
 		"direct_ip incompatible with socks_proxy",
 		err,
 		isolation.CodeSocksProxyInvalid,
@@ -212,13 +193,12 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightDirectIPCapability"), Target: rejectCarrier},
 	)
 
-	// 5. internal/toolexecution/execution_capability_review.go:65 — evaluatePreSpawn nil (no approvalGate).
 	execHostNoGate := newBatch6Executor(t, nil)
 	_, err = execHostNoGate.Invoke(ctx, "command", map[string]any{
 		"command":            "echo host",
 		"capability_request": map[string]any{"host_execution": true},
 	}, baseTC)
-	recordReject(
+	witnesses.record(t,
 		"host_execution without approval gate",
 		err,
 		isolation.CodeApprovalUnavailable,
@@ -233,8 +213,6 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		Cited:     []gate.Fact{{Gate: api.GateUnobservedChannel, Key: "boundary.execution", Value: "host_execution", Source: "host"}},
 	}
 
-	// 6. internal/toolexecution/execution_capability_review.go:149 —
-	// checkpoint rejected -> SANDBOX_EXECUTION_CAPABILITY_DENIED.
 	execHostRejected := newBatch6Executor(t, nil)
 	execHostRejected.Approvals.SetCheckpointManager(
 		ctx,
@@ -246,7 +224,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"command":            "echo host",
 		"capability_request": map[string]any{"host_execution": true},
 	}, baseTC)
-	recordReject(
+	witnesses.record(t,
 		"host_execution checkpoint rejected",
 		err,
 		isolation.CodeExecutionCapabilityDenied,
@@ -254,7 +232,6 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "awaitExecutionCapability"), Target: executionPackage + ".isolationCheckpointReject"},
 	)
 
-	// 7. internal/toolexecution/approval_plan_reject.go:48 — checkpoint expired -> SANDBOX_APPROVAL_UNAVAILABLE.
 	execHostExpired := newBatch6Executor(t, nil)
 	execHostExpired.Approvals.SetCheckpointManager(
 		ctx,
@@ -266,7 +243,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"command":            "echo host",
 		"capability_request": map[string]any{"host_execution": true},
 	}, baseTC)
-	recordReject(
+	witnesses.record(t,
 		"host_execution checkpoint expired",
 		err,
 		isolation.CodeApprovalUnavailable,
@@ -282,16 +259,15 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 	unanswered := hitl.WithPreparedApprovalAnswer(ctx, []*hitl.PreparedApproval{prepared}, nil)
 	_, err = execHostExpired.Invoke(unanswered, "command", hostArgs, baseTC)
-	recordReject("missing prepared decision", err, isolation.CodeApprovalUnavailable,
+	witnesses.record(t, "missing prepared decision", err, isolation.CodeApprovalUnavailable,
 		"param github.com/lycaon/lycaon/internal/toolexecution.isolationCheckpointReject.final",
 		rejectinventory.Source{Function: executionPackage + ".isolationCheckpointReject", Target: rejectCarrier, Branch: "if =="})
 
-	// 9. internal/toolexecution/process_review.go:33 — ProcessReview with no approval gate.
 	execProcNoGate := newBatch6Executor(t, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		return "", tc.Execution.ProcessReview(ctx, "list", nil)
 	})
 	_, err = execProcNoGate.Invoke(ctx, "command", map[string]any{"command": "ps"}, baseTC)
-	recordReject(
+	witnesses.record(t,
 		"process_review without approval gate",
 		err,
 		isolation.CodeApprovalUnavailable,
@@ -299,7 +275,6 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "processReviewer"), Target: rejectCarrier},
 	)
 
-	// 10. internal/toolexecution/file_change_review_gate.go:97 — FileChangeReview denied by approval gate.
 	outsideFile := filepath.Join(t.TempDir(), "denied.txt")
 	execFileDeny := newBatch6Executor(t, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		return "", tc.Files.FileChangeReview(ctx, []tools.FileChange{{Path: outsideFile}})
@@ -315,7 +290,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	)
 	t.Cleanup(func() { _ = execFileDeny.Approvals.ReleaseEgressResolver(context.Background()) })
 	_, err = execFileDeny.Invoke(ctx, "command", map[string]any{"command": "echo write"}, baseTC)
-	recordReject(
+	witnesses.record(t,
 		"file_change_review denied by approval gate",
 		err,
 		hitl.CodeApprovalRuleDenied,

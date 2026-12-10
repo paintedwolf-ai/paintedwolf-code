@@ -49,7 +49,6 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 
 	ctx := t.Context()
 
-	// 1 & 2. toolfeedback/block_plane.go:61,73 — nil and empty renderer paths.
 	preInvokeRule := &oar.Rule{
 		ID:          hitl.CodeApprovalRuleDenied,
 		Kind:        oar.KindPolicy,
@@ -102,7 +101,6 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"github.com/lycaon/lycaon/internal/oar.FirstBlock",
 	)
 
-	// 3. toolfeedback/program_policy_block.go:74 — EvaluateProgram retains block.
 	err = bpNilRenderer.EvaluateProgram(
 		ctx,
 		oar.AnchorToolPreInvoke,
@@ -119,7 +117,6 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/oar.Decision.Effect",
 	)
 
-	// 4. session/workercompletion/report_acceptance.go:26 — worker report rejected.
 	workerRule := &oar.Rule{
 		ID:          "WORKER_TURN_NO_PROSE",
 		Kind:        oar.KindPolicy,
@@ -145,7 +142,6 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/session/workercompletion.WorkerSummaryEvalResult.HintCode",
 	)
 
-	// 5. execution_capability_review.go:36 — process_control without FS jail.
 	reg := tools.NewDefaultRegistry()
 	if err := reg.Register("command", func(
 		context.Context,

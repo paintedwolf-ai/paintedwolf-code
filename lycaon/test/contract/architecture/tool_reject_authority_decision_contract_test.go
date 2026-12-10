@@ -25,6 +25,17 @@ import (
 const executionPackage = "github.com/lycaon/lycaon/internal/toolexecution"
 const rejectCarrier = "github.com/lycaon/lycaon/internal/toolrejection.ToolReject"
 
+type refusalWitnesses []rejectinventory.Witness
+
+func (w *refusalWitnesses) record(t *testing.T, state string, err error, wantCode, decision string, sources ...rejectinventory.Source) {
+	t.Helper()
+	var reject *toolrejection.ToolReject
+	if !errors.As(err, &reject) || reject == nil || reject.Code != wantCode {
+		t.Fatalf("%s: expected ToolReject(%s), got %v", state, wantCode, err)
+	}
+	*w = append(*w, rejectinventory.Witness{State: state, Code: reject.Code, Decision: decision, Sources: sources})
+}
+
 // collectRequestTimeAuthorityWitnesses executes the owning production admission
 // boundaries and records real rejectinventory.Witness entries from the actual
 // returned *toolrejection.ToolReject values.
@@ -32,7 +43,6 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 	t.Helper()
 	var out []rejectinventory.Witness
 
-	// 1. Control-plane read_path and write_root admission (ValidateCapabilityPathAuthority).
 	stateRoot, err := configdir.Root()
 	contractcheck.FailErr(t, "resolve control-plane configdir root", err)
 	controlPlaneFile := filepath.Join(stateRoot, "secrets", "vault.db")
@@ -62,7 +72,6 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 		Code:     writeRej.Code,
 	})
 
-	// 2. Command-program effect, form, and operation admission (ProgramSurface).
 	t.Cleanup(hoststate.HoldAuthorityMemos())
 	overlays, err := hoststate.DiscoverPackOverlays(t.Context())
 	contractcheck.FailErr(t, "discover stock overlay", err)

@@ -66,13 +66,11 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	controlPlaneFile := filepath.Join(stateRoot, "fixture.txt")
 	contractcheck.FailErr(t, "write isolated control-plane fixture", os.WriteFile(controlPlaneFile, []byte("fixture"), 0o600))
 
-	// 1. internal/tools/confine_roots.go:89 (ValidateAttachedRootsForAction).
 	add("confine_roots_control_plane_path", "command",
 		"param github.com/lycaon/lycaon/internal/tools.writeRootRefusalReject.err",
 		isolation.CodeCapabilityRequestInvalid,
 		tools.ValidateAttachedRootsForAction([]string{controlPlaneFile}))
 
-	// 2. internal/tools/projectpaths/projectpaths.go:58 (ResolveRead).
 	profiles, err := sandbox.LoadToolProfiles()
 	contractcheck.FailErr(t, "load stock profiles", err)
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: false}, profiles)
@@ -88,7 +86,6 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"param github.com/lycaon/lycaon/internal/tools/projectpaths.controlPlaneReject.modelPath",
 		isolation.CodeControlPlaneDenied, resolveRej)
 
-	// 3. internal/tools/socket_spawn.go (all 5 sites: lines 40, 47, 53, 77, 83).
 	sockDir, err := os.MkdirTemp("/tmp", "b3-") //nolint:usetesting // Unix socket paths have a kernel byte limit.
 	contractcheck.FailErr(t, "mktemp fixture socket dir", err)
 	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
@@ -132,13 +129,11 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		isolation.CodeSocketPermitRequired, rej,
 		rejectinventory.Source{Function: rejectinventory.DecisionIdentity(tools.FinalizeSocketGrantsForSpawn), Target: rejectCarrier, Branch: "if !ok"})
 
-	// ClaimDeclaredSocket line 83: no reviewed socket authority for this call.
 	_, rej = tools.ClaimDeclaredSocket(sockCtx, tools.ToolContext{}, sockPath)
 	add("socket_claim_unreviewed", "command",
 		"github.com/lycaon/lycaon/internal/tools.reviewedSocketForPath",
 		isolation.CodeSocketPermitRequired, rej)
 
-	// ClaimDeclaredSocket line 77: durable grant with unretained binding mode.
 	unretainedGrant := grant
 	unretainedGrant.Binding = socketref.Binding{Enforcement: socketref.KernelPathname}
 	var unretainedCtx tools.ToolContext
@@ -149,7 +144,6 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"(github.com/lycaon/lycaon/internal/socketref.Binding).Mode",
 		isolation.CodeSocketPathChanged, rej)
 
-	// 4. internal/tools/execution_capability.go (all 2 sites: lines 74, 79 via ConfineRequestForSpawn).
 	var execNilCtx tools.ToolContext
 	execNilCtx.Execution.HostExecution = true
 	_, rej = tools.ConfineRequestForSpawn(t.Context(), execNilCtx, nil)
@@ -171,7 +165,6 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"(*github.com/lycaon/lycaon/internal/tools.executionPermit).matchesLocked",
 		isolation.CodeExecutionAuthorizationChanged, rej)
 
-	// 5. internal/coordinator/loopwake/wait_authority.go (all 2 sites: lines 47, 62 via RegisterWaitTool).
 	waitReg := tools.NewDefaultRegistry()
 	waitLoop := loopwake.NewLoopEngine()
 	contractcheck.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(
@@ -203,7 +196,6 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		isolation.CodeTryLoopbackConnect, httpWaitRej,
 		rejectinventory.Source{Function: "github.com/lycaon/lycaon/internal/coordinator/loopwake.validateConditionAuthority", Target: rejectCarrier, Branch: "case \"http_ready\""})
 
-	// 6. internal/toolrejection/tool_reject.go:82 (RefuseLoopbackPort).
 	add("toolrejection_refuse_loopback_port", "fetch_url",
 		"github.com/lycaon/lycaon/internal/httpaction.hopLoopbackTarget",
 		isolation.CodeTryLoopbackConnect,
