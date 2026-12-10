@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -34,5 +35,15 @@ paths:
 	}
 	if !streams["subscribe"] || streams["listItems"] {
 		t.Fatalf("streams %v, want only subscribe", streams)
+	}
+	generated, err := renderGo(operations, "1.0")
+	testutil.FailErr(t, "render Go operations", err)
+	for _, literal := range []string{
+		`generatedOperation{ID: "subscribe", Method: "GET", Path: "/v1/events", Streams: true}`,
+		`generatedOperation{ID: "listItems", Method: "GET", Path: "/v1/items"}`,
+	} {
+		if !strings.Contains(string(generated), literal) {
+			t.Errorf("generated Go lost operation stream contract %s", literal)
+		}
 	}
 }
