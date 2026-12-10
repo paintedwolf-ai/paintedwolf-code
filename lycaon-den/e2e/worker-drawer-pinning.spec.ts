@@ -33,6 +33,7 @@ async function installDrawerRoutes(page: Page): Promise<{ useProject: (id: strin
     id: JOB_IDS[1],
     worker_record_id: RECORD_ID,
     worker_name: "audit",
+    label: "audit",
     round: 2,
     project_id: projectId,
     parent_session_id: sessionId,
