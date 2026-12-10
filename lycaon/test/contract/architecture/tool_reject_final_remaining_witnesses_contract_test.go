@@ -260,7 +260,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	combinedCapArgs := map[string]any{
 		"command": "echo combined",
 		"capability_request": map[string]any{
-			"host_execution": true,
+			"process_control": true,
 			"direct_ip": map[string]any{
 				"declared_destinations": []any{"1.2.3.4:443"},
 			},

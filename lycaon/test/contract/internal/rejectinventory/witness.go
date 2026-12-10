@@ -123,8 +123,9 @@ func describeRoutes(site Site) string {
 type Source struct {
 	Function string
 	Target   string
+	Branch string `json:",omitempty"`
 }
 
 func (src Source) identifies(site Site) bool {
-	return site.Func == src.Function && site.Target == src.Target
+	return site.Func == src.Function && site.Target == src.Target && (src.Branch == "" || slices.Contains(site.Branches, src.Branch))
 }

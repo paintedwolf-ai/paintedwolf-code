@@ -399,7 +399,6 @@ func (e *Capabilities) awaitDirectIPCapability(
 			AuthorizationSource:  authzledger.AuthorizationSourceHuman,
 			DeclaredDestinations: declared,
 		})
-		return isolationCheckpointReject(isolation.CodeDirectIPDenied, final)
 	case final.Status == hitl.DecisionStatusExpired:
 		e.emitDirectIPLifecycle(tools.DirectIPLifecycleEvent{
 			Phase:                tools.DirectIPLifecycleDenied,
@@ -409,7 +408,6 @@ func (e *Capabilities) awaitDirectIPCapability(
 			AuthorizationSource:  authzledger.AuthorizationSourceExpiry,
 			DeclaredDestinations: declared,
 		})
-		return isolationCheckpointReject(isolation.CodeDirectIPDenied, final)
 	case final.Status == hitl.DecisionStatusCanceled:
 		source := authzledger.AuthorizationSourceUserStop
 		if final.ResolvedBy == authzledger.ResolvedByHostStop {
@@ -423,10 +421,8 @@ func (e *Capabilities) awaitDirectIPCapability(
 			AuthorizationSource:  source,
 			DeclaredDestinations: declared,
 		})
-		return isolationCheckpointReject(isolation.CodeDirectIPDenied, final)
-	default:
-		return isolationCheckpointReject(isolation.CodeDirectIPDenied, final)
 	}
+	return isolationCheckpointReject(isolation.CodeDirectIPDenied, final)
 }
 
 func DirectIPTargetLabel(command string) string {

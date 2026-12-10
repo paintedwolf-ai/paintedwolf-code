@@ -2,6 +2,8 @@ package contract
 
 import (
 	"errors"
+	"strings"
+	"unicode/utf8"
 	"testing"
 	"time"
 
@@ -181,5 +183,41 @@ func collectExpandedCapabilityAuthorityWitnesses(t *testing.T) []rejectinventory
 		isolation.CodeSocketPathRefused,
 		capabilityrequest.SocketResolveReject(errors.New("permission denied")))
 
+	parse := func(state string, fields map[string]any, code, decision string) {
+		_, reject := capabilityrequest.ParseCapabilityRequest(map[string]any{"capability_request": fields})
+		add(state, "command", decision, code, reject)
+	}
+	const requestArgs = "param github.com/lycaon/lycaon/internal/capabilityrequest.ParseCapabilityRequest.args"
+	parse("empty capability object", map[string]any{}, isolation.CodeCapabilityRequestInvalid, requestArgs)
+	parse("inactive credential request", map[string]any{"credential_store": false}, isolation.CodeCapabilityRequestInvalid, requestArgs)
+	parse("no resource after normalization", map[string]any{"host_resources": []string{" "}}, isolation.CodeCapabilityRequestInvalid,
+		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.HostResources")
+	parse("empty write roots", map[string]any{"write_root": []any{}}, isolation.CodeCapabilityRequestInvalid,
+		"param github.com/lycaon/lycaon/internal/capabilityrequest.parsePathSet.limit")
+	parse("empty socket paths", map[string]any{"socket_paths": []string{}}, isolation.CodeSocketPathInvalid,
+		rejectinventory.DecisionIdentity(capabilityrequest.StringList))
+	parse("empty socket name", map[string]any{"socket_paths": []string{" "}}, isolation.CodeSocketPathInvalid,
+		rejectinventory.DecisionIdentity(strings.TrimSpace))
+	parse("disabled direct network", map[string]any{"direct_ip": false}, isolation.CodeDirectIPRequestInvalid,
+		"param github.com/lycaon/lycaon/internal/capabilityrequest.parseDirectIP.raw")
+	for _, tc := range []struct {
+		state string
+		value any
+		decision string
+	}{
+		{"destinations require strings", 1, rejectinventory.DecisionIdentity(capabilityrequest.StringList)},
+		{"too many destinations", make([]string, capabilityrequest.MaxDirectIPDeclaredDestinations+1), rejectinventory.DecisionIdentity(capabilityrequest.StringList)},
+		{"invalid destination UTF-8", []string{string([]byte{0xff})}, rejectinventory.DecisionIdentity(utf8.ValidString)},
+		{"destination exceeds byte limit", []string{strings.Repeat("a", capabilityrequest.MaxDirectIPDeclaredBytes+1)}, rejectinventory.DecisionIdentity(utf8.RuneCountInString)},
+	} {
+		parse(tc.state, map[string]any{"direct_ip": map[string]any{"declared_destinations": tc.value}}, isolation.CodeDirectIPRequestInvalid, tc.decision)
+	}
+
+	const undeclared = "terminal_capture"
+	rej = capabilityrequest.ValidateCapabilityContract("command", toolcontract.Contract{}, map[string]any{undeclared: true})
+	if rej == nil || rej.CapabilityContract == nil || rej.Data["capability"] != undeclared {
+		t.Fatalf("missing contract refusal for %s: %+v", undeclared, rej)
+	}
+	add("undeclared terminal capture", "command", "github.com/lycaon/lycaon/internal/capabilityrequest.unsupportedCapability", isolation.CodeCapabilityRequestInvalid, rej)
 	return out
 }

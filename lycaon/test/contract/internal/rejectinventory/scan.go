@@ -38,6 +38,7 @@ type Site struct {
 	line      int
 	Func      string
 	Target    string
+	Branches []string `json:",omitempty"`
 	Upstream  string
 	Authority bool
 	Decisions []DecisionContext
@@ -291,6 +292,7 @@ func (s *scan) record(inv *Inventory, d funcDecl, key, rel string, n ast.Node, e
 	}
 	slices.Sort(site.Codes)
 	if site.Authority {
+		site.Branches = enclosingBranches(d, n)
 		site.Decisions = s.decisionContexts(d, n, em, 0)
 	}
 	inv.Sites = append(inv.Sites, site)
