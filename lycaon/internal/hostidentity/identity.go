@@ -2,6 +2,7 @@
 package hostidentity
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -61,12 +62,13 @@ func SlotForDir(configDir string) credentialstore.Slot {
 // configDir, importing and removing a valid legacy host-identity.pem if present,
 // or generating a new key when both supported sources are absent.
 // Unreadable or corrupt keys stop startup.
-func LoadOrCreate(configDir string) (Identity, error) {
+func LoadOrCreate(ctx context.Context, configDir string) (Identity, error) {
 	slot := SlotForDir(configDir)
 	legacyPath := filepath.Join(configDir, FileName)
 	var resolved Identity
 	importedLegacy := false
 	_, err := credentialstore.LoadOrInit(
+		ctx,
 		slot,
 		hostIdentitySlotID,
 		func(raw string) error {

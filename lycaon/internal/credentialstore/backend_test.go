@@ -2,6 +2,7 @@ package credentialstore
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/filelock"
+	"github.com/lycaon/lycaon/internal/workcount"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -145,7 +151,7 @@ func TestPurgeVaultRemovesEveryNamespaceAndIdentity(t *testing.T) {
 	second := newDevelopmentBackend(path, "second")
 	testutil.FailErr(t, "set first", first.Set("a", "secret-a"))
 	testutil.FailErr(t, "set second", second.Set("b", "secret-b"))
-	testutil.FailErr(t, "purge", PurgeVault(path))
+	testutil.FailErr(t, "purge", PurgeVault(t.Context(), path))
 	for _, removed := range []string{path, developmentIdentityPath(path)} {
 		if _, err := os.Stat(removed); !os.IsNotExist(err) {
 			t.Fatalf("%s still exists", removed)
@@ -213,4 +219,39 @@ func TestSharedVaultWithoutProviderIsNeverCached(t *testing.T) {
 
 func newDevelopmentBackend(path, namespace string) Backend {
 	return newNamespaceBackend(path, namespace, newDevelopmentIdentityProvider(path))
+}
+
+func TestVaultLockContentionUsesOperationContext(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vault.age")
+	lock, err := filelock.Open(path + ".lock")
+	testutil.FailErr(t, "open vault lock", err)
+	defer lock.Close()
+	held, err := filelock.TryExclusive(lock)
+	testutil.FailErr(t, "hold vault lock", err)
+	if !held {
+		t.Fatal("expected unused vault lock")
+	}
+	synctest.Test(t, func(t *testing.T) {
+		const operation = "vault_lock_contention_test"
+		ctx, cancel := context.WithCancel(workcount.Operation(t.Context(), operation))
+		defer cancel()
+		counts := workcount.For("poll_iterations")
+		key := operation + ".credentialstore.vaultFile.withExclusiveLock"
+		before := counts.Count(key)
+		done := make(chan error, 1)
+		go func() {
+			v := &vaultFile{path: path}
+			done <- v.withExclusiveLock(ctx, func() error { return errors.New("entered held vault lock") })
+		}()
+		synctest.Wait()
+		time.Sleep(10 * time.Millisecond)
+		synctest.Wait()
+		if got := counts.Count(key) - before; got != 1 {
+			t.Fatalf("poll count = %d, want 1", got)
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("wait error = %v, want context canceled", err)
+		}
+	})
 }

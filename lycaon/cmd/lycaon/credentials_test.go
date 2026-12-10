@@ -51,7 +51,7 @@ func TestCredentialsPurgeRequiresConfirmationAndClearsEveryNamespace(t *testing.
 		testutil.FailErr(t, "seed "+slot.Context, store.Set("fixture", "secret"))
 	}
 
-	if err := runCredentials([]string{"purge"}); err == nil {
+	if err := runCredentials(t.Context(), []string{"purge"}); err == nil {
 		t.Fatal("purge without --yes succeeded")
 	}
 	for _, slot := range slots {
@@ -62,7 +62,7 @@ func TestCredentialsPurgeRequiresConfirmationAndClearsEveryNamespace(t *testing.
 		}
 	}
 
-	testutil.FailErr(t, "confirmed purge", runCredentials([]string{"purge", "--yes"}))
+	testutil.FailErr(t, "confirmed purge", runCredentials(t.Context(), []string{"purge", "--yes"}))
 	for _, slot := range slots {
 		store, openErr := credentialstore.Open(slot, nil)
 		testutil.FailErr(t, "reopen after purge "+slot.Context, openErr)
@@ -96,7 +96,7 @@ func TestTokenPrintReadsVaultAndNeverMutatesMissingOrLegacyState(t *testing.T) {
 	}
 
 	// Persist fresh token in vault; legacy api.token is unlinked and token print returns the vault token.
-	_, err := api.WriteAPIToken("vault-bearer-token-123")
+	_, err := api.WriteAPIToken(t.Context(), "vault-bearer-token-123")
 	testutil.FailErr(t, "WriteAPIToken", err)
 	if _, err := os.Stat(legacyPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("legacy api.token remained after WriteAPIToken: %v", err)
