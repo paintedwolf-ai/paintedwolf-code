@@ -15,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/hostpower"
+	"github.com/lycaon/lycaon/internal/systemproxy"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -106,6 +107,22 @@ func TestDescribeSystemProxyReportsTheHostDecision(t *testing.T) {
 	testutil.FailErr(t, "describe loopback", describeSystemProxy(t.Context(), "http://127.0.0.1:8787/health", &out))
 	if out.String() != "direct\n" {
 		t.Fatalf("loopback = %q", out.String())
+	}
+	out.Reset()
+	testutil.FailErr(t, "describe proxy as JSON", describeProxyDecision(t.Context(), "https://api.example/v1", &out))
+	if got := out.String(); got != "{\"decision\":\"resolved\",\"proxy\":\"http://redacted@proxy.example:3128\"}\n" {
+		t.Fatalf("resolved proxy JSON = %q", got)
+	}
+	out.Reset()
+	unsupported := &systemproxy.Unsupported{Source: systemproxy.SourceGSettings, Reference: "secret"}
+	if err := writeProxyDecision(&out, nil, unsupported); !errors.Is(err, unsupported) {
+		t.Fatalf("unsupported proxy error = %v", err)
+	}
+	if got := out.String(); got != "{\"decision\":\"unsupported\",\"mode\":\"auto\",\"source\":\"gsettings\"}\n" {
+		t.Fatalf("unsupported proxy JSON = %q", got)
+	}
+	if err := writeProxyDecision(failingWriter{}, nil, unsupported); err == nil || errors.Is(err, unsupported) {
+		t.Fatalf("failed JSON output = %v", err)
 	}
 	for _, raw := range []string{"", "api.example", "://x", "https://"} {
 		if err := describeSystemProxy(t.Context(), raw, &out); err == nil {
