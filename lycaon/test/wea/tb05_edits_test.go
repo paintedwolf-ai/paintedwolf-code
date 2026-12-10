@@ -28,7 +28,6 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -817,7 +816,7 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		}
 		if _, err := native.ReplaceLineRange("bin.txt", "ok\n", 1, 1, "bad\x00nul"); err == nil {
 			t.Fatalf("expected WRITE_BINARY_DENIED on NUL byte")
-		} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.WriteBinaryDenied {
+		} else if rej := toolrejection.AsToolReject(err); rej == nil || fmt.Sprint(rej.Code) != "WRITE_BINARY_DENIED" {
 			t.Fatalf("unexpected error code for NUL byte: %v", err)
 		}
 		if h.diskSHA("bin.dat") != sha256Hex(binRaw) || h.diskSHA("bad.txt") != sha256Hex(badUTF8) {
