@@ -11,7 +11,7 @@ import stat
 import subprocess
 import time
 
-from .records import CaseUnavailable
+from ..records import CaseUnavailable
 
 LIMIT = 8 << 20
 

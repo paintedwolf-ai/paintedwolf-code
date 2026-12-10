@@ -6,7 +6,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from linux_release.installed_cases import recovery_provider as fixture
+from linux_release.installed_cases.recovery import provider as fixture
 from linux_release.installed_cases.records import CaseFailed
 
 
@@ -83,7 +83,7 @@ class RecoveryProviderTests(unittest.TestCase):
 
 class RecoveryKeyFieldTests(unittest.TestCase):
     def test_card_scope_checks_instance_and_save_key(self):
-        from linux_release.installed_cases.recovery_key_field import DesktopUI, RecoveryKeyField
+        from linux_release.installed_cases.recovery.key_field import DesktopUI, RecoveryKeyField
 
         app = SimpleNamespace(observations={"session": {}})
         with patch.object(DesktopUI, "__init__", return_value=None):
@@ -114,7 +114,7 @@ class RecoveryKeyFieldTests(unittest.TestCase):
             self.assertFalse(ui.contains(window, other))
 
     def test_key_follows_owned_focused_node_and_refuses_failed_input(self):
-        from linux_release.installed_cases.recovery_key_field import RecoveryKeyField
+        from linux_release.installed_cases.recovery.key_field import RecoveryKeyField
 
         ui = object.__new__(RecoveryKeyField)
         ui.api = SimpleNamespace(ROLE_PASSWORD_TEXT=4)

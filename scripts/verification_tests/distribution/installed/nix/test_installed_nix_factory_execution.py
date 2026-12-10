@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from linux_release.installed_cases import nix_factory as factory
+from linux_release.installed_cases.nix import factory as factory
 
 
 class InstalledNixFactoryTests(unittest.TestCase):

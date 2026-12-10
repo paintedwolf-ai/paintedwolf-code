@@ -4,7 +4,7 @@ import errno
 import json
 import unittest
 
-from scripts.linux_release.installed_cases import nix_remote as remote
+from scripts.linux_release.installed_cases.nix import remote as remote
 
 
 class InstalledNixRemoteTests(unittest.TestCase):

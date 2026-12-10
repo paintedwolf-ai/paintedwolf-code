@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from linux_release.installed_cases import nix_fixture as fixture
+from linux_release.installed_cases.nix import fixture as fixture
 from linux_release.installed_cases.records import CaseUnavailable
 
 STORE = '/nix/store/' + 'a' * 32 + '-fixture-tools'
