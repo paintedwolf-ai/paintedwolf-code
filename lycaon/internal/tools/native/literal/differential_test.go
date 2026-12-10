@@ -73,11 +73,11 @@ var differentialCases = []struct {
 // beside the platform's own; either spelling qualifies when it is the target.
 func referenceBinary(ctx context.Context, name string) (string, bool) {
 	family := referenceFamily[name]
-	switch {
-	case family == testutil.GNUCoreutils:
+	switch family {
+	case testutil.GNUCoreutils:
 		// Version 9 introduced the device major/minor directives.
 		return testutil.GNUReference(ctx, name, testutil.GNUCoreutils, 9)
-	case family == testutil.GNUDiffutils:
+	case testutil.GNUDiffutils:
 		return testutil.GNUReference(ctx, name, testutil.GNUDiffutils, 0)
 	}
 	for _, candidate := range []string{"g" + name, name} {

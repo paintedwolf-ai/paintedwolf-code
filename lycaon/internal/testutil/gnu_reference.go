@@ -25,6 +25,7 @@ func GNUReference(ctx context.Context, name string, family ReferenceFamily, minM
 		if err != nil {
 			continue
 		}
+		// #nosec G204 -- fixture-selected host reference, fixed version query and no shell.
 		out, err := exec.CommandContext(ctx, path, "--version").Output()
 		if err != nil {
 			continue
