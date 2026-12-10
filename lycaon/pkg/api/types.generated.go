@@ -5163,6 +5163,13 @@ type MessageContentPart struct {
 	EndLine int `json:"end_line,omitempty"`
 }
 
+// MessageDiet Host diet strategy override stamped at commit.
+type MessageDiet struct {
+	// The strategy, such as preserve_structure.
+	Stamp  string            `json:"stamp"`
+	Source MessageDietSource `json:"source,omitempty"`
+}
+
 // MessageEvent One transcript row change. message is always the full post-write row: apply it as a whole-row snapshot ordered by seq, never a field merge onto a cached row — an absent field means the row no longer has it.
 type MessageEvent struct {
 	SessionID string          `json:"session_id"`

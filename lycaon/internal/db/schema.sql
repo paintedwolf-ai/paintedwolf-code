@@ -1495,7 +1495,9 @@ CREATE TABLE IF NOT EXISTS messages (
     reasoning_json TEXT CHECK (reasoning_json = '' OR json_valid(reasoning_json)),
     completion_report_json TEXT CHECK (completion_report_json = '' OR json_valid(completion_report_json)),
     -- Secret-screen revision; zero means unscreened.
-    secret_screen_generation INTEGER NOT NULL DEFAULT 0
+    secret_screen_generation INTEGER NOT NULL DEFAULT 0,
+    -- For an agent note, the assistant message whose tool calls it reads above.
+    note_carrier_id TEXT NOT NULL DEFAULT '' CHECK (note_carrier_id = '' OR kind = 'agent_note')
 ) STRICT;
 
 CREATE INDEX idx_messages_user_turn ON messages(session_id, ord, id)

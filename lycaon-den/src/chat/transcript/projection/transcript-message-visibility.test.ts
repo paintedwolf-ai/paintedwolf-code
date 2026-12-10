@@ -341,6 +341,7 @@ describe("transcript-items", () => {
       id: "note-1",
       role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
       kind: "agent_note",
+      note_carrier_id: "carrier",
       content: "Checking the auth path.",
       grounding: { traced: true, evidence_optional: true },
       created_at: "t", ord: 2,
@@ -372,7 +373,7 @@ describe("transcript-items", () => {
     });
 
     it("leaves a stored surface_note row after the call it followed", () => {
-      const stored: Message = { ...note, ord: 4 };
+      const stored: Message = { ...note, note_carrier_id: "", ord: 4 };
       const items = createTranscriptDisplayProjector()([carrier, result, stored], undefined, { verboseMode: true })[0]!;
       const noteAt = items.findIndex((item) => item.kind === "assistant" && item.key === "note-1");
       const spanAt = items.findIndex((item) => item.kind === "activity_group");

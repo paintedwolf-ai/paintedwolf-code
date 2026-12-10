@@ -22782,15 +22782,12 @@ components:
           items:
             type: string
           description: Evidence handles produced when this tool result was committed (diet-retention exempt)
-        diet_stamp:
+        diet:
+          $ref: '#/components/schemas/MessageDiet'
+        note_carrier_id:
           type: string
-          description: Host diet strategy override stamped at commit (e.g. preserve_structure)
-        diet_stamp_source:
-          type: string
-          enum:
-            - overlay_merge
-            - worker_envelope
-          description: Disambiguates preserve_structure diet stamp producers
+          format: uuid
+          description: For an agent note, the assistant message whose tool calls it reads above. Absent on other messages and on notes recorded before the host stamped it.
     MessageKind:
       type: string
       enum:
@@ -34239,6 +34236,25 @@ components:
       enum:
         - standing
         - history
+    MessageDietSource:
+      type: string
+      description: Which producer stamped a structure-preserving diet on a message.
+      enum:
+        - overlay_merge
+        - worker_envelope
+    MessageDiet:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - stamp
+      description: Host diet strategy override stamped at commit.
+      properties:
+        stamp:
+          type: string
+          description: The strategy, such as preserve_structure.
+        source:
+          $ref: '#/components/schemas/MessageDietSource'
     TurnLoadSkill:
       x-go-generate: true
       type: object

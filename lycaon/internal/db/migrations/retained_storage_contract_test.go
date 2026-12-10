@@ -1,6 +1,7 @@
 package migrations
 
 import (
+	"bytes"
 	"math"
 	"strings"
 	"testing"
@@ -74,6 +75,13 @@ func retainedStorageContractPlan(t *testing.T) Plan {
 	step := Revision5()
 	step.From, step.To = source, target
 	return Plan{Source: source, Target: target, steps: []Step{step}}
+}
+
+func TestRetainedStorageCoversNoteCarrierRoute(t *testing.T) {
+	plan := retainedStorageContractPlan(t)
+	if !plan.reviewedRetainedRoute() || !bytes.Contains(plan.steps[0].Source, NoteCarrier().Source) {
+		t.Fatal("released revision 4 must reach note carrier storage through the measured revision 5 step")
+	}
 }
 
 func TestRetainedSorterBudgetCoversMergeFanoutBoundaries(t *testing.T) {

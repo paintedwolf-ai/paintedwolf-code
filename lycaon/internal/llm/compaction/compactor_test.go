@@ -71,7 +71,7 @@ func TestChunkCompactPreservesOverlayPromoteAssessment(t *testing.T) {
 		Kind:         ChunkKindToolResult,
 		ToolName:     "promote_overlay",
 		Tokens:       tokenest.EstimateDefault(payload),
-		Class:        testChunkDiet("promote_overlay", DietStampSourceOverlayMerge),
+		Class:        testChunkDiet("promote_overlay", api.MessageDietSourceOverlayMerge),
 	}
 	out, meta, err := compactor.CompactChunk(context.Background(), chunk, payload)
 	testutil.FailErr(t, "compactor.CompactChunk failed", err)
@@ -540,9 +540,13 @@ func minInt(a, b int) int {
 	return b
 }
 
-func testChunkDiet(tool, source string) MessageDietClass {
+func testChunkDiet(tool string, source api.MessageDietSource) MessageDietClass {
+	var diet *api.MessageDiet
+	if source != "" {
+		diet = &api.MessageDiet{Source: source}
+	}
 	return ClassifyMessageDiet(ClassifyMessageDietInput{
-		Messages:      []ContextMessage{{ToolName: tool, ContextMessageCompaction: ContextMessageCompaction{DietStampSource: source}}},
+		Messages:      []ContextMessage{{ToolName: tool, ContextMessageCompaction: ContextMessageCompaction{Diet: diet}}},
 		ForceEligible: true,
 	})
 }

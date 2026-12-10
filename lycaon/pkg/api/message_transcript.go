@@ -285,6 +285,7 @@ func FilterProviderPromptHistory(messages []Message) []Message {
 // rehydrateCanonical always come from the canonical row.
 var rehydrateCanonical = DeclareFields[Message](FieldSet{
 	"Kind":              "a row's kind classifies it",
+	"NoteCarrierID":     "the stored note names its carrier",
 	"HostSignalID":      "identity of the host signal the row records",
 	"WorkflowRunID":     "identity of the workflow run the row belongs to",
 	"Visibility":        "visibility is a stored decision",
@@ -303,8 +304,7 @@ var rehydrateKeeps = DeclareFields[Message](FieldSet{
 	"EvidenceHandles":       "handles follow the projected content",
 	"CompactedChunk":        "compaction state belongs to the projection",
 	"CompactionCheckpoint":  "compaction state belongs to the projection",
-	"DietStamp":             "compaction state belongs to the projection",
-	"DietStampSource":       "compaction state belongs to the projection",
+	"Diet":                  "compaction state belongs to the projection",
 	"ContextPinned":         "prompt assembly marks the projection",
 	"PromptCacheBreakpoint": "prompt assembly marks the projection",
 	"ModelProjected":        "prompt assembly marks the projection",

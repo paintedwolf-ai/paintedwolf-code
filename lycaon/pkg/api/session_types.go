@@ -512,10 +512,10 @@ type Message struct {
 	ArtifactIDs []string `json:"artifact_ids,omitempty"`
 	// EvidenceHandles lists handles minted with this tool result.
 	EvidenceHandles []string `json:"evidence_handles,omitempty"`
-	// DietStamp is an optional host strategy override (e.g. preserve_structure).
-	DietStamp string `json:"diet_stamp,omitempty"`
-	// DietStampSource disambiguates preserve_structure producers.
-	DietStampSource string `json:"diet_stamp_source,omitempty"`
+	// Diet is an optional host strategy override stamped at commit.
+	Diet *MessageDiet `json:"diet,omitempty"`
+	// NoteCarrierID names the assistant message an agent note reads above.
+	NoteCarrierID string `json:"note_carrier_id,omitempty"`
 	// Ord is the immutable per-session creation ordinal.
 	Ord               int64       `json:"ord,omitempty"`
 	DraftVersionCount int         `json:"draft_version_count,omitempty"`
