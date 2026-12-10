@@ -114,9 +114,10 @@ in `test:contract` as one test binary over one fail-closed corpus that loads
 the Go tree, its type-checked program, `schema.sql` and the catalogs once.
 Each invariant is a row in its family's table, reported as `family/name`: it
 names anchors that must exist, exemptions that must each match, and
-selections that must not be empty. Every family carries a fixture self-test
-that seeds a violation, renames an anchor, adds a stale exemption, empties
-the selection and breaks a source file, and each must fail.
+selections that must not be empty. Exercise each rule against the production
+source or catalog it governs. A violation, missing anchor, stale exemption,
+empty required selection or unreadable input fails the contract. Do not add
+fixture suites that test the invariant tests themselves.
 
 Use the narrow fixture at the boundary being exercised:
 
