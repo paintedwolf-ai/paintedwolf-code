@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/skills"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
@@ -32,7 +33,7 @@ func loadVocabularyFixture(t *testing.T) *vocabularyFixture {
 		"platform", "host", "anchors", "catalog.yaml")
 	contractcheck.FailErr(t, "install anchor catalog", anchorcatalog.InstallFile(catalogPath))
 
-	eff := contractcheck.StockCatalog(t)
+	eff := extpackstest.StockCatalog(t)
 	profiles, err := sandbox.LoadToolProfilesWithCatalog(eff)
 	contractcheck.FailErr(t, "load tool profiles", err)
 

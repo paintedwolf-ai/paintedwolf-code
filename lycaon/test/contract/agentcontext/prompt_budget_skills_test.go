@@ -8,8 +8,9 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/skills"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolvocab"
-	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
+
 )
 
 func promptBudgetSkillRosterVarsForSet(
@@ -17,7 +18,7 @@ func promptBudgetSkillRosterVarsForSet(
 	selector skills.Selector,
 ) map[string]any {
 	t.Helper()
-	loaded, diagnostics := extpacks.LoadEffectiveSkills(contractcheck.StockCatalog(t))
+	loaded, diagnostics := extpacks.LoadEffectiveSkills(extpackstest.StockCatalog(t))
 	if len(diagnostics) != 0 {
 		t.Fatalf("stock skill diagnostics: %v", diagnostics)
 	}
@@ -67,7 +68,7 @@ var (
 
 func cachedStockEffectiveSkills(t *testing.T) []skills.Skill {
 	t.Helper()
-	cat := contractcheck.StockCatalog(t)
+	cat := extpackstest.StockCatalog(t)
 	if v, ok := stockEffectiveSkillsCache.Load(cat.Revision); ok {
 		return v.([]skills.Skill)
 	}
@@ -81,7 +82,7 @@ func cachedStockEffectiveSkills(t *testing.T) []skills.Skill {
 
 func mergeReachableSkillRoster(t *testing.T, vars map[string]any, reader prompts.Reader) {
 	t.Helper()
-	cat := contractcheck.StockCatalog(t)
+	cat := extpackstest.StockCatalog(t)
 	key := cat.Revision + "|" + reader.Fingerprint()
 	if v, ok := reachableSkillRosterMemo.Load(key); ok {
 		roster := v.(map[string]any)

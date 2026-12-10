@@ -3,6 +3,7 @@ package contract
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
@@ -87,10 +88,10 @@ func stubbedContractExecutor(t *testing.T) (*toolexecution.Executor, []tools.Def
 	t.Helper()
 	rt, err := toolhost.NewRuntime(toolhost.RuntimeConfig{
 		ConfigRoot: filepath.Join(contractcheck.RepoRoot(t), "lycaon"),
-		Catalog:    contractcheck.StockCatalog(t),
+		Catalog:    extpackstest.StockCatalog(t),
 	})
 	contractcheck.FailErr(t, "toolhost.NewRuntime", err)
-	schemas, _, err := extpacks.LoadEffectiveToolSchemas(contractcheck.StockCatalog(t))
+	schemas, _, err := extpacks.LoadEffectiveToolSchemas(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "load effective tool schemas", err)
 	rt.Executor.Metadata.SetToolSchemas(schemas)
 	hints, err := guidance.LoadHintConfigStock()
