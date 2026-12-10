@@ -58,7 +58,7 @@ describe("IndexWarmingChicklet", () => {
           topic: "tailwind dark mode",
           hosts: ["tailwindcss.com"],
           pages: 2,
-          skip_reason: "hourly seed cap",
+          skip_reason: "hourly seed cap", skip_kind: "hourly_seed_cap",
         }}
       />
     ));
@@ -69,7 +69,7 @@ describe("IndexWarmingChicklet", () => {
     expect(title).not.toContain("tailwind dark mode");
     flush(() => fireEvent.click(disclosureToggle(card)));
     expect(container.textContent).toContain(
-      indexWarmingSkipNote("hourly seed cap"),
+      indexWarmingSkipNote("hourly seed cap", "hourly_seed_cap"),
     );
   });
 

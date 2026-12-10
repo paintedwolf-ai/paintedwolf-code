@@ -22,7 +22,7 @@ func (s *Reports) blockedRunReport(ctx context.Context, run *wire.WorkflowRun, m
 		return report.ReportInput{}, false, err
 	}
 	repair, err := runstate.CurrentReviewRepair(vars, run.CurrentPhase)
-	if err != nil || repair == nil || repair.State != "blocked" || repair.Snapshot == nil {
+	if err != nil || repair == nil || repair.State != runstate.ReviewRepairBlocked || repair.Snapshot == nil {
 		return report.ReportInput{}, false, err
 	}
 	input := report.ReportInput{

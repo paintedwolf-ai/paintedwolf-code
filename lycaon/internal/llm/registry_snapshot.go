@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerauth"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/nativegen"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -27,8 +28,8 @@ func cloneProviderObservation(in providerObservation) providerObservation {
 }
 
 type providerReadiness struct {
-	Configuration  string
-	Authentication string
+	Configuration  providerauth.ConfigurationState
+	Authentication providerauth.AuthenticationState
 }
 
 // providerRegistrySnapshot is the immutable resolution boundary read by live

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 )
@@ -273,19 +274,19 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 	switch in.Wake {
 	case anchor.ScanFinished:
 		_, ok := set[WaitTriggerScanDone]
-		return awaitstore.Condition{Kind: string(WaitTriggerScanDone)}, ok
+		return awaitstore.Condition{Kind: string(WaitTriggerScanDone), Outcome: awaitstore.OutcomeSatisfied}, ok
 	case anchor.ProcessFinished:
 		_, ok := set[WaitTriggerProcessDone]
 		ok = ok && handleMatches(in.ProcessHandles, in.Subject)
-		return awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: []string{in.Subject}}, ok
+		return awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: []string{in.Subject}, Outcome: awaitstore.OutcomeSatisfied}, ok
 	case anchor.ProcessRefused:
 		// A refusal wakes the waiter while the job continues running.
-		return awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: []string{in.Subject}, Outcome: "refused"}, refusalEndsWait(set, in)
+		return awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: []string{in.Subject}, Outcome: awaitstore.OutcomeRefused}, refusalEndsWait(set, in)
 	case anchor.WorkerRoundNotice, anchor.WorkerMessageReceived, anchor.WorkerPrerequisiteBlocked:
 		// The worker has not finished, so the wait ends with what arrived, not as satisfied.
-		outcome := "notice"
+		outcome := awaitstore.OutcomeNotice
 		if in.Wake == anchor.WorkerMessageReceived {
-			outcome = "message"
+			outcome = awaitstore.OutcomeMessage
 		}
 		handle := in.workerHandle(in.Subject)
 		trigger, ok := runningWorkerCondition(set, in.WorkerHandles, handle)
@@ -296,17 +297,17 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 		}
 		if in.OverlayPromoteDue {
 			if _, ok := set[WaitTriggerOverlayPromote]; ok {
-				return awaitstore.Condition{Kind: string(WaitTriggerOverlayPromote)}, true
+				return awaitstore.Condition{Kind: string(WaitTriggerOverlayPromote), Outcome: awaitstore.OutcomeSatisfied}, true
 			}
 		}
 		if strings.TrimSpace(in.CompletingJobID) != "" && handleMatches(in.WorkerHandles, in.workerHandle(in.CompletingJobID)) {
 			if _, ok := set[WaitTriggerNextWorkerDone]; ok {
-				return awaitstore.Condition{Kind: string(WaitTriggerNextWorkerDone), Handles: []string{in.workerHandle(in.CompletingJobID)}}, true
+				return awaitstore.Condition{Kind: string(WaitTriggerNextWorkerDone), Handles: []string{in.workerHandle(in.CompletingJobID)}, Outcome: awaitstore.OutcomeSatisfied}, true
 			}
 		}
 		if in.CycleIdle {
 			if _, ok := set[WaitTriggerAllWorkersIdle]; ok {
-				return awaitstore.Condition{Kind: string(WaitTriggerAllWorkersIdle)}, true
+				return awaitstore.Condition{Kind: string(WaitTriggerAllWorkersIdle), Outcome: awaitstore.OutcomeSatisfied}, true
 			}
 		}
 	default:
@@ -369,16 +370,11 @@ func shouldDeferForAllWorkersIdle(triggers []WaitTrigger, wake anchor.ID, comple
 }
 
 func isAlwaysWakeInform(inform anchor.ID) bool {
-	switch inform {
-	case anchor.GateBlocked, anchor.FeedbackPending, anchor.FeedbackReceived, anchor.ComposeDone, anchor.PhaseAdvanced:
-		return true
-	default:
-		return false
-	}
+	return anchorcatalog.HasLoopWake(string(inform), anchorcatalog.LoopWakeInform)
 }
 
 func isAlwaysWakeNudge(wake anchor.ID) bool {
-	return wake == anchor.PhaseAdvanced
+	return anchorcatalog.HasLoopWake(string(wake), anchorcatalog.LoopWakeNudge)
 }
 
 // Unarmed slots use host-driven sleep.

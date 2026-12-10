@@ -22,7 +22,7 @@ type ProgramOutcome struct {
 	Outcome                  string                           `json:"outcome,omitempty"`
 	ProgramID                string                           `json:"program_id"`
 	DetailRef                string                           `json:"detail_ref"`
-	State                    string                           `json:"state"`
+	State                    api.CommandProgramState          `json:"state"`
 	Verification             *ProgramVerification             `json:"verification,omitempty"`
 	BackgroundJobs           []ProgramBackgroundJob           `json:"background_jobs,omitempty"`
 	NonzeroExecutions        []ProgramExecutionOutcome        `json:"nonzero_executions,omitempty"`
@@ -82,7 +82,7 @@ type ProgramExecutionOutcome struct {
 	ExecutionID       string                         `json:"execution_id"`
 	SourceUnitID      string                         `json:"source_unit_id"`
 	Span              toolcontract.SourceSpan        `json:"span"`
-	State             string                         `json:"state"`
+	State             api.CommandExecutionState      `json:"state"`
 	StatusCode        *int                           `json:"status_code,omitempty"`
 	EffectCertainty   string                         `json:"effect_certainty,omitempty"`
 	OwnerStarted      bool                           `json:"owner_started"`

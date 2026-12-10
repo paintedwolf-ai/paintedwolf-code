@@ -82,7 +82,7 @@ func TestDeletedSourceKeepsContentAvailabilityAndScreening(t *testing.T) {
 		name   string
 		before []byte
 		sha    string
-		want   string
+		want   wire.SourceContentAvailability
 	}{
 		{name: "text", before: []byte("aws_key = AKIAQYJK5TXV4NZR7SGB\n"), want: "available"},
 		{name: "empty", before: []byte{}, want: "available"},

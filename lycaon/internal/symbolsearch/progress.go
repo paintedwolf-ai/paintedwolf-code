@@ -156,7 +156,7 @@ func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, 
 			state.discoveryDone = !coverage.Limited
 			state.discoveryGaps = nil
 			for _, gap := range coverage.Gaps {
-				if declarationRetryable(gap.Reason) {
+				if gap.Reason.Retryable() {
 					state.discoveryDone = false
 					state.discoveryGaps = append(state.discoveryGaps, gap)
 				} else {
@@ -164,7 +164,7 @@ func (r *symbolSearchRun) advance(ctx context.Context, query string, limit int, 
 				}
 			}
 			if coverage.Limited && !resume {
-				state.gaps = mergeDeclarationGap(state.gaps, projectsource.DeclarationGap{Reason: "symbol_budget", Limit: DiscoveryFileCap})
+				state.gaps = mergeDeclarationGap(state.gaps, projectsource.DeclarationGap{Reason: projectsource.DeclarationSymbolBudget, Limit: DiscoveryFileCap})
 				state.discoveryDone = true
 			}
 		}
@@ -295,18 +295,9 @@ func (r *symbolSearchRun) saveProgress(state *Progress) {
 		state.fileDigests = digests
 	}
 	for _, gap := range r.coverage.Gaps {
-		if !declarationRetryable(gap.Reason) {
+		if !gap.Reason.Retryable() {
 			state.gaps = mergeDeclarationGap(state.gaps, gap)
 		}
-	}
-}
-
-func declarationRetryable(reason projectsource.DeclarationGapReason) bool {
-	switch reason {
-	case "time_budget", "catalog_warming", "catalog_incomplete", "catalog_refreshing", "index_warming":
-		return true
-	default:
-		return false
 	}
 }
 

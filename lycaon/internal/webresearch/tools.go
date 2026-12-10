@@ -149,7 +149,7 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 		if !result.OK && len(result.ProvidersSkipped) > 0 {
 			statuses := make([]string, 0, len(result.ProvidersSkipped))
 			for _, skipped := range result.ProvidersSkipped {
-				statuses = append(statuses, skipped.Provider+": "+skipped.Reason)
+				statuses = append(statuses, skipped.Provider+": "+string(skipped.Reason))
 			}
 			return "", &toolrejection.ToolReject{
 				Code:        webSearchProvidersFailedCode,

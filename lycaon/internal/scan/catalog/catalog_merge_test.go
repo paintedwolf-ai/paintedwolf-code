@@ -175,6 +175,27 @@ func TestMergeScannerCatalogUserExternalOK(t *testing.T) {
 	}
 }
 
+func TestMergeScannerCatalogRejectsUserClaimLast(t *testing.T) {
+	host := &scancatalog.ScannerConfig{Scanners: []scancatalog.ScannerEntry{{
+		ID: "lycaon-sca", Driver: scancatalog.DriverLibrary, Impl: "osv_scalibr", Engine: "osv-scalibr", ScopeKind: string(scancatalog.ScopeDependencies), Categories: []string{"sca"},
+	}}}
+	for _, claimLast := range []bool{false, true} {
+		user := &scancatalog.ScannerConfig{Scanners: []scancatalog.ScannerEntry{{
+			ID: "semgrep", Driver: scancatalog.DriverExternal, Engine: "semgrep", ScopeKind: string(scancatalog.ScopeSourceDriver), Categories: []string{"sast"},
+			Command: []string{"semgrep", scancatalog.ArgTokenScanTarget}, OutputParser: scanoutput.OutputParserSARIF, ClaimLast: claimLast,
+		}}}
+		entries, rejected, err := scancatalog.MergeScannerCatalog(host, user, nil, scancatalog.MergeOptions{})
+		testutil.FailErr(t, "MergeScannerCatalog", err)
+		_, merged := findScanner(entries, "semgrep")
+		if merged == claimLast || (len(rejected) == 1) != claimLast {
+			t.Fatalf("claim_last=%v: merged=%v rejected=%+v", claimLast, merged, rejected)
+		}
+		if got := (&scancatalog.ScannerConfig{Scanners: entries}).ClaimLastScannerIDs(); len(got) != 0 {
+			t.Fatalf("claim_last=%v: merged claim-last ids %v", claimLast, got)
+		}
+	}
+}
+
 func TestMergeScannerCatalogDisablesConflictingSlotOccupant(t *testing.T) {
 	enabled := true
 	host := &scancatalog.ScannerConfig{Scanners: []scancatalog.ScannerEntry{{

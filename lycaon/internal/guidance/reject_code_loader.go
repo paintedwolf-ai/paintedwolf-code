@@ -225,3 +225,13 @@ func renderFieldTemplate(tmpl string, ctx map[string]any) string {
 	}
 	return strings.TrimSpace(oarcore.RenderCopy(tmpl, oarcopy.FactsFromData(ctx)))
 }
+
+// ReviewIdentityFields returns the detail fields the effective policy declares
+// as the review identity of code; an undeclared code has none.
+func ReviewIdentityFields(code string) []string {
+	cfg, err := LoadHintConfigStock()
+	if err != nil || cfg == nil {
+		return nil
+	}
+	return cfg.HintCodes[strings.TrimSpace(code)].ReviewIdentity
+}

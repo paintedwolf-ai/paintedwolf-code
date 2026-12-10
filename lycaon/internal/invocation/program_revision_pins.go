@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Pin storage. The newest pins of an execution are rows; every
@@ -116,11 +118,12 @@ func (r *SQLRecorder) recordRevisionPins(ctx context.Context, executionID string
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var program, state string
+	var program string
+	var state api.CommandExecutionState
 	if err := tx.QueryRowContext(ctx, `SELECT program_id,state FROM invocation_program_executions WHERE id=?`, executionID).Scan(&program, &state); err != nil {
 		return err
 	}
-	if state != "prepared" && state != "waiting" && state != "running" {
+	if state.IsTerminal() || !slices.Contains(api.AllCommandExecutionStateValues(), state) {
 		return fmt.Errorf("settled execution cannot gain revision pins")
 	}
 	sealed, unsealed, err := revisionPinCounts(ctx, tx, executionID)

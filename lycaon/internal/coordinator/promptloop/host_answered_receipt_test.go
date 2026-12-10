@@ -298,7 +298,7 @@ func TestInvocationSettlementMatchesEffectsAndRefusal(t *testing.T) {
 	for _, want := range []struct {
 		name           string
 		beforeEffect   bool
-		programState   string
+		programState   api.CommandProgramState
 		programStarted bool
 		deliveryReject bool
 		status         api.InvocationStatus

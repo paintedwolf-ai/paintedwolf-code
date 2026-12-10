@@ -30,8 +30,9 @@ func TestMergeReconcilePathsAllowCoordinatorWrite(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(src, []byte("package main\n"), 0o644))
 
 	profiles := []sandbox.ToolProfile{{
-		ID:         "coordinator",
-		WriteGlobs: []string{settingsoverlay.Rel("blueprints/**")},
+		ID:                   "coordinator",
+		WriteGlobs:           []string{settingsoverlay.Rel("blueprints/**")},
+		MergeReconcileWrites: true,
 	}}
 	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, profiles)
 

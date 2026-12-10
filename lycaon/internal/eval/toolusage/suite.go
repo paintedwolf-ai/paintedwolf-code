@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/harnessfixture"
@@ -42,11 +43,11 @@ type SuiteCase struct {
 	Prelude         []harnessfixture.PreludeStep `yaml:"prelude,omitempty" json:"prelude,omitempty"`
 	Setup           *harnessfixture.Setup        `yaml:"setup,omitempty" json:"setup,omitempty"`
 	CorpusTask      `yaml:",inline"`
-	Sandbox         string   `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
-	Project         string   `yaml:"project" json:"project"`
-	ReadOnly        bool     `yaml:"read_only,omitempty" json:"read_only"`
-	Outcomes        []string `yaml:"outcomes" json:"outcomes"`
-	Diagnostics     []string `yaml:"diagnostics,omitempty" json:"diagnostics"`
+	Sandbox         SandboxKind `yaml:"sandbox,omitempty" json:"sandbox,omitempty"`
+	Project         string      `yaml:"project" json:"project"`
+	ReadOnly        bool        `yaml:"read_only,omitempty" json:"read_only"`
+	Outcomes        []string    `yaml:"outcomes" json:"outcomes"`
+	Diagnostics     []string    `yaml:"diagnostics,omitempty" json:"diagnostics"`
 }
 
 func LoadSuite(path string) (*Suite, error) {
@@ -100,7 +101,7 @@ func LoadSuite(path string) (*Suite, error) {
 				return nil, fmt.Errorf("case %q sandbox requires a declared preparation step", c.ID)
 			}
 		}
-		if c.Sandbox != "" && (suite.Unattended == nil || !sandboxKinds[c.Sandbox]) {
+		if c.Sandbox != "" && (suite.Unattended == nil || !slices.Contains(allSandboxKinds(), c.Sandbox)) {
 			return nil, fmt.Errorf("case %q has an invalid unattended sandbox fixture", c.ID)
 		}
 		if err := validateApprovalRules(c.Approvals); err != nil {
@@ -152,27 +153,40 @@ func (s *Suite) Select(ids []string) error {
 	return nil
 }
 
+// SandboxKind names the host fixture a case runs against.
+type SandboxKind string
+
 const (
-	sandboxApproveRead  = "approve_read"
-	sandboxDenyRead     = "deny_read"
-	sandboxLoopback     = "loopback"
-	sandboxDenyLoopback = "deny_loopback"
-	sandboxWriteRoot    = "write_root"
+	sandboxApproveRead  SandboxKind = "approve_read"
+	sandboxDenyRead     SandboxKind = "deny_read"
+	sandboxLoopback     SandboxKind = "loopback"
+	sandboxDenyLoopback SandboxKind = "deny_loopback"
+	sandboxWriteRoot    SandboxKind = "write_root"
 )
 
-var sandboxKinds = map[string]bool{sandboxApproveRead: true, sandboxDenyRead: true, sandboxLoopback: true, sandboxDenyLoopback: true, sandboxWriteRoot: true}
+func allSandboxKinds() []SandboxKind {
+	return []SandboxKind{sandboxApproveRead, sandboxDenyRead, sandboxLoopback, sandboxDenyLoopback, sandboxWriteRoot}
+}
 
-var approvalSubjectKinds = map[string]bool{
-	string(wire.ApprovalSubjectKindAction): true, string(wire.ApprovalSubjectKindActionSet): true, string(wire.ApprovalSubjectKindSocketSet): true,
-	string(wire.ApprovalSubjectKindDirectIP): true, string(wire.ApprovalSubjectKindLocalListen): true, string(wire.ApprovalSubjectKindLoopbackConnect): true,
-	string(wire.ApprovalSubjectKindDestinationSet): true, string(wire.ApprovalSubjectKindWriteRootSet): true, string(wire.ApprovalSubjectKindReadPathSet): true,
-	string(wire.ApprovalSubjectKindSecret): true, string(wire.ApprovalSubjectKindPackageSet): true,
+// denied reports a fixture whose approval the case refuses.
+func (k SandboxKind) denied() bool {
+	return k == sandboxDenyRead || k == sandboxDenyLoopback
+}
+
+// loopback reports a fixture served from a loopback listener.
+func (k SandboxKind) loopback() bool {
+	return k == sandboxLoopback || k == sandboxDenyLoopback
+}
+
+// taskGrant reports a fixture approved for the whole task.
+func (k SandboxKind) taskGrant() bool {
+	return k == sandboxLoopback || k == sandboxWriteRoot
 }
 
 func validateApprovalRules(rules []ApprovalRule) error {
 	seen := map[string]bool{}
 	for _, rule := range rules {
-		if !approvalSubjectKinds[rule.Subject] || seen[rule.Subject] {
+		if !slices.Contains(wire.AllApprovalSubjectKinds(), wire.ApprovalSubjectKind(rule.Subject)) || seen[rule.Subject] {
 			return fmt.Errorf("approval rule requires a distinct host subject kind, got %q", rule.Subject)
 		}
 		seen[rule.Subject] = true

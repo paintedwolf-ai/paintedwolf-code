@@ -3,12 +3,14 @@ package discovery
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestOpenRouterThinkingMetadata(t *testing.T) {
 	for _, tc := range []struct {
 		raw     string
-		state   string
+		state   api.ThinkingCapabilityState
 		count   int
 		disable bool
 	}{

@@ -38,7 +38,7 @@ func (p *credentialProxy) forwardCall(request *dbus.Message) error {
 	flags := request.Flags & dbus.FlagNoAutoStart
 	call := p.bus.Object(owner, path).CallWithContext(p.ctx, iface+"."+member, flags, request.Body...)
 	if call.Err == nil {
-		if method.Role == "session_read" {
+		if method.Role == CredentialRoleSessionRead {
 			call.Body, call.Err = credentialSecretReply(member, call.Body)
 		}
 	}
@@ -93,22 +93,22 @@ func (p *credentialProxy) resolveService(destination string, activate bool) (Cre
 	return CredentialService{}, "", errCredentialOperation
 }
 
-func (p *credentialProxy) resourceAdmitted(owner string, path dbus.ObjectPath, role string, body []any, service CredentialService) bool {
+func (p *credentialProxy) resourceAdmitted(owner string, path dbus.ObjectPath, role CredentialRole, body []any, service CredentialService) bool {
 	switch role {
-	case "read", "open_session":
+	case CredentialRoleRead, CredentialRoleOpenSession:
 		return true
-	case "property_read":
+	case CredentialRolePropertyRead:
 		iface, ok := body[0].(string)
 		_, admitted := service.Interfaces[iface]
 		return ok && admitted
-	case "session_read":
+	case CredentialRoleSessionRead:
 		session, ok := body[len(body)-1].(dbus.ObjectPath)
 		return ok && p.objects[credentialObject{owner, session}] == "session"
-	case "session_close":
+	case CredentialRoleSessionClose:
 		return p.objects[credentialObject{owner, path}] == "session"
-	case "prompt":
+	case CredentialRolePrompt:
 		return p.objects[credentialObject{owner, path}] == "prompt"
-	case "unlock":
+	case CredentialRoleUnlock:
 		paths, ok := body[0].([]dbus.ObjectPath)
 		if !ok || len(paths) > 128 {
 			return false
@@ -152,17 +152,17 @@ func credentialSecretReply(member string, body []any) ([]any, error) {
 	}
 }
 
-func (p *credentialProxy) recordResources(owner string, path dbus.ObjectPath, role string, body []any, service CredentialService) error {
+func (p *credentialProxy) recordResources(owner string, path dbus.ObjectPath, role CredentialRole, body []any, service CredentialService) error {
 	var object dbus.ObjectPath
 	kind := ""
 	switch role {
-	case "open_session":
+	case CredentialRoleOpenSession:
 		if len(body) != 2 {
 			return fmt.Errorf("invalid credential session reply")
 		}
 		object, _ = body[1].(dbus.ObjectPath)
 		kind = "session"
-	case "unlock":
+	case CredentialRoleUnlock:
 		if len(body) != 2 {
 			return fmt.Errorf("invalid credential unlock reply")
 		}
@@ -171,8 +171,9 @@ func (p *credentialProxy) recordResources(owner string, path dbus.ObjectPath, ro
 			return nil
 		}
 		kind = "prompt"
-	case "session_close":
+	case CredentialRoleSessionClose:
 		delete(p.objects, credentialObject{owner, path})
+	default:
 	}
 	if kind != "" {
 		if !service.includesPath(object) || len(p.objects) >= 128 {

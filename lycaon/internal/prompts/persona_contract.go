@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"gopkg.in/yaml.v3"
 )
@@ -22,15 +23,51 @@ type PersonaContract struct {
 type ArchetypeDef struct {
 	Shell            string   `yaml:"shell"`
 	RequiredPartials []string `yaml:"required_partials"`
+	// SurveyEvidenceRequired marks read scouts: a leg reported complete must
+	// carry a successful read-only survey observation.
+	SurveyEvidenceRequired bool `yaml:"survey_evidence_required"`
 }
 
 // AgentPersonaDef defines prompt-only persona fields.
 type AgentPersonaDef struct {
-	Archetype              string       `yaml:"archetype"`
-	Advisory               bool         `yaml:"advisory,omitempty"`
-	PlaybookIDs            []string     `yaml:"playbook_ids"`
-	MustSubstringsRendered []string     `yaml:"must_substrings_rendered"`
-	Delta                  PersonaDelta `yaml:"delta"`
+	Archetype              string                 `yaml:"archetype"`
+	Advisory               bool                   `yaml:"advisory,omitempty"`
+	PlaybookIDs            []string               `yaml:"playbook_ids"`
+	MustSubstringsRendered []PersonaMustSubstring `yaml:"must_substrings_rendered"`
+	Delta                  PersonaDelta           `yaml:"delta"`
+}
+
+// PersonaMustSubstring is text a rendered persona must contain. A plain
+// string entry is Text; a mapping may declare the text that replaces it in a
+// render with web search off.
+type PersonaMustSubstring struct {
+	Text             string `yaml:"text"`
+	WithoutWebSearch string `yaml:"without_web_search,omitempty"`
+}
+
+// UnmarshalYAML accepts a plain string or a {text, without_web_search} mapping.
+func (m *PersonaMustSubstring) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode {
+		return node.Decode(&m.Text)
+	}
+	type plain PersonaMustSubstring
+	var raw plain
+	if err := node.Decode(&raw); err != nil {
+		return err
+	}
+	if strings.TrimSpace(raw.Text) == "" {
+		return fmt.Errorf("must_substrings_rendered entry needs text")
+	}
+	*m = PersonaMustSubstring(raw)
+	return nil
+}
+
+// Required returns the text a render with webSearch on or off must contain.
+func (m PersonaMustSubstring) Required(webSearch bool) string {
+	if !webSearch && strings.TrimSpace(m.WithoutWebSearch) != "" {
+		return strings.TrimSpace(m.WithoutWebSearch)
+	}
+	return strings.TrimSpace(m.Text)
 }
 
 // PersonaProcessVariant selects step copy when all declared capability guards hold.
@@ -224,16 +261,28 @@ func AgentPersonaArchetype(agentType string) (archetype string, ok bool) {
 	return arch, true
 }
 
-// AgentIsReadScout reports read-only exploration workers.
+// AgentIsReadScout reports workers whose persona archetype declares
+// survey_evidence_required.
 func AgentIsReadScout(agentType string) bool {
 	arch, ok := AgentPersonaArchetype(agentType)
-	return ok && arch == "explore_readonly"
+	if !ok {
+		return false
+	}
+	eff, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		return false
+	}
+	cfg, err := loadPersonaContractCached(eff)
+	if err != nil {
+		return false
+	}
+	return cfg.Archetypes[arch].SurveyEvidenceRequired
 }
 
-// AgentIsWebResearcher reports workers whose tool profile is web_research.
+// AgentIsWebResearcher reports workers that declare the external-sources
+// capability, whose reports cite URLs.
 func AgentIsWebResearcher(agentType string) bool {
-	profile, err := ToolProfileForAgent(agentType)
-	return err == nil && profile == "web_research"
+	return agentdef.DeclaresAny(strings.TrimSpace(agentType), agentdef.CapabilityExternal)
 }
 
 // ValidatePersonaContractCoverage requires one row per runnable agent.

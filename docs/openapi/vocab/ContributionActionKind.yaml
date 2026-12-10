@@ -1,0 +1,24 @@
+# ContributionActionKind — the closed command action union.
+# contribution.actionKindSpecs declares each kind's policy, executor, invocation and results.
+name: ContributionActionKind
+description: What a contributed command does when invoked.
+go_const_prefix: ContributionAction
+values:
+  - id: editor_action
+    comment: runs an editor action against a file target.
+  - id: workflow_start
+    comment: starts a workflow.
+  - id: mcp_tool
+    go: MCPTool
+    comment: calls an MCP tool.
+  - id: composer_prefill
+    comment: fills the composer.
+  - id: navigate
+    comment: opens a Painted Wolf Code destination.
+  - id: external_link
+    comment: opens an external link.
+  - id: native_ui
+    go: NativeUI
+    comment: runs a stock Den interaction.
+  - id: operation
+    comment: runs a declared host operation.

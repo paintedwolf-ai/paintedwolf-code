@@ -2,7 +2,6 @@ import { type Nav } from "./shell-navigation-state.ts";
 import { type ShellScope } from "./shell-scope.ts";
 import type { createShellPeerWindows } from "./shell-peer-windows.ts";
 import { createEffect, createMemo } from "solid-js";
-import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { isChatActivityLive } from "../../chat/session/session-activity.ts";
 import { contributionFrame } from "../../contributions/contribution-store.ts";
 import { shellCommandPackaged } from "../../platform/desktop/shell-command.ts";
@@ -27,6 +26,7 @@ import { runComposerPrefillEffect } from "../../chat/composer/add-to-chat.ts";
 import { contributionCommand, dispatchContributionCommand, registerUIEffectSink, registerCommandContextProvider, reportDispatchFailure, crossbarCommands, type CrossbarCommandState } from "../../contributions/dispatch.ts";
 import { attachAppMenuCommands, invalidateAppMenuProjection, nativeAppMenuProjection, publishNativeAppMenu } from "../../platform/desktop/app-menu.ts";
 import { shortcutOverrides } from "../../settings/system/shortcut-prefs.ts";
+import { CONTEXT_NAV_CATALOG, NAVIGATE_DESTINATIONS, type ContextNavItemId, type ShellView } from "../../../shared/shell-vocabulary.generated.ts";
 
 export function createShellContributions(options: Pick<ShellScope, "shell" | "appStore" | "activeChat" | "readyChat" | "nav"> & {
   windowNavCollapsed: () => boolean;
@@ -60,7 +60,9 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
       invokeCommand(`settings.section.${destination.slice("settings.".length)}`);
       return;
     }
-    switch (destination) {
+    const fixed = NAVIGATE_DESTINATIONS.find((known) => known === destination);
+    if (fixed == null) return;
+    switch (fixed) {
       case "files":
         openStageWithPlacement("files", "routed");
         return;
@@ -80,11 +82,11 @@ export function createShellContributions(options: Pick<ShellScope, "shell" | "ap
         invokeCommand("go.allChats");
         return;
       default:
-        return;
+        fixed satisfies never;
     }
   };
   // Command availability uses live shell facts; the host revalidates.
-  const contributionShellView = (n: Nav): string => {
+  const contributionShellView = (n: Nav): ShellView => {
     if (n === "projects") return "welcome";
     if (n === "settings") return "settings";
     if (n === "chats") return "chat";

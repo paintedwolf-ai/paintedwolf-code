@@ -1,3 +1,4 @@
+import { isIndexWarmingTier, isIndexWarmingTierSeeded } from "../../../api/vocab-groups.generated.ts";
 import type { IndexWarmingMeta } from "../../../api/types.ts";
 
 /** Index warming is visible only in verbose transcripts. */
@@ -7,7 +8,7 @@ export function shouldShowIndexWarmingInTranscript(verboseMode?: boolean): boole
 
 export const indexWarmingToolName = "Index prefetch";
 
-export function indexWarmingTriggerPhrase(trigger: string): string {
+export function indexWarmingTriggerPhrase(trigger: IndexWarmingMeta["trigger"]): string {
   switch (trigger) {
     case "declared_url":
       return "prefetch for shared link";
@@ -15,12 +16,19 @@ export function indexWarmingTriggerPhrase(trigger: string): string {
       return "after web_search";
     case "fetch":
       return "after fetch_url";
+    case "search_seed":
+    case "stack_warm":
+    case "history_rewarm":
+    case "starved_rewarm":
+    case "bootstrap":
+      return "background prefetch";
     default:
+      trigger satisfies never;
       return "background prefetch";
   }
 }
 
-export function indexWarmingTriggerDetail(trigger: string): string {
+export function indexWarmingTriggerDetail(trigger: IndexWarmingMeta["trigger"]): string {
   switch (trigger) {
     case "declared_url":
       return "Cached the explicitly shared link and nearby pages on your device.";
@@ -28,12 +36,19 @@ export function indexWarmingTriggerDetail(trigger: string): string {
       return "Cached hosts from that web_search locally for faster follow-ups.";
     case "fetch":
       return "Cached the opened page's site locally.";
+    case "search_seed":
+    case "stack_warm":
+    case "history_rewarm":
+    case "starved_rewarm":
+    case "bootstrap":
+      return "Background work cached pages into your local web index.";
     default:
+      trigger satisfies never;
       return "Background work cached pages into your local web index.";
   }
 }
 
-export function indexWarmingTopicNote(topic: string, trigger: string): string {
+export function indexWarmingTopicNote(topic: string, trigger: IndexWarmingMeta["trigger"]): string {
   const trimmed = topic.trim();
   switch (trigger) {
     case "declared_url":
@@ -42,20 +57,23 @@ export function indexWarmingTopicNote(topic: string, trigger: string): string {
       return `Follow-up cache for web_search: "${trimmed}".`;
     case "fetch":
       return `Site cache around "${trimmed}".`;
+    case "search_seed":
+    case "stack_warm":
+    case "history_rewarm":
+    case "starved_rewarm":
+    case "bootstrap":
+      return trimmed;
     default:
+      trigger satisfies never;
       return trimmed;
   }
 }
 
-export function indexWarmingTierDetail(tier?: string): string | null {
-  if (!tier) return null;
-  if (tier.includes("seed")) {
-    return "Also asked Summarizer for new publisher names to cache.";
-  }
-  if (tier === "crawl") {
-    return "Known and linked hosts only — no Summarizer seed.";
-  }
-  return null;
+export function indexWarmingTierDetail(tier?: IndexWarmingMeta["tier"]): string | null {
+  if (!isIndexWarmingTier(tier)) return null;
+  return isIndexWarmingTierSeeded(tier)
+    ? "Also asked Summarizer for new publisher names to cache."
+    : "Known and linked hosts only — no Summarizer seed.";
 }
 
 export function indexWarmingStatsLine(meta: IndexWarmingMeta): string | null {
@@ -74,17 +92,21 @@ export function indexWarmingChickletTitle(meta: IndexWarmingMeta): string {
   return parts.join(" · ");
 }
 
-export function indexWarmingSkipNote(skipReason: string): string {
-  switch (skipReason) {
-    case "hourly seed cap":
+export function indexWarmingSkipNote(skipReason: string, kind: IndexWarmingMeta["skip_kind"]): string {
+  switch (kind) {
+    case "hourly_seed_cap":
       return "Summarizer seed skipped — hourly cap reached.";
-    case "summarizer unavailable":
+    case "summarizer_unavailable":
       return "Summarizer seed skipped — no model configured.";
-    case "interactive search active":
+    case "interactive_search_active":
       return "Summarizer seed skipped — a live search was in progress.";
-    case "discovery busy":
+    case "discovery_busy":
       return "Skipped — another crawl held the discovery slot.";
+    case "seed_failure":
+    case undefined:
+      return `Skipped — ${skipReason}.`;
     default:
+      kind satisfies never;
       return `Skipped — ${skipReason}.`;
   }
 }

@@ -1,5 +1,5 @@
 import { DIVIDER_PX, STAGE_COL_MIN } from "./stage-placement.ts";
-import { type ContextNavItemId } from "../../shared/app-state-types.ts";
+import { type ContextNavItemId } from "../../shared/shell-vocabulary.generated.ts";
 
 /** Inline non-Files stage floor while the application nav is visible. */
 export const APP_NAV_STAGE_MIN_PX = 680;

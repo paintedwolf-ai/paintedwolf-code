@@ -1,8 +1,6 @@
 package gate
 
 import (
-	"slices"
-
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,41 +39,7 @@ func (r Reuse) Offered() bool {
 
 // ReuseFor returns the reusable authority offered by a gate.
 func ReuseFor(g api.ApprovalGate) Reuse {
-	switch g {
-	case api.GateConsentDrift, api.GateIncompleteFacts:
-		return Reuse{Shape: ReuseExactAction, Scope: ScopeProject}
-	case api.GateRemotePackageExecution, api.GateRemotePackageExecutionKnown:
-		return Reuse{Shape: ReusePredicate, Scope: ScopeProject}
-	case api.GateAuthorityMisuse:
-		return Reuse{Shape: ReuseExactAction, Scope: ScopeProject}
-	case api.GateSecretOutbound:
-		// Fingerprints provide stable subjects without retaining values.
-		return Reuse{Shape: ReusePredicate, Scope: ScopeProject}
-	case api.GateUnobservedChannel:
-		// Reuse stays bound to the exact unobserved channel.
-		return Reuse{Shape: ReusePredicate, Scope: ScopeProject}
-	case api.GateAgentChosenOutbound, api.GateFirstHost, api.GateMCPUnleased:
-		return Reuse{Shape: ReusePredicate, Scope: ScopeProject}
-	case api.GateSecretExposedOutbound:
-		// Exposure reuse is keyed to the destination host.
-		return Reuse{Shape: ReusePredicate, Scope: ScopeProject}
-	case api.GateSensitiveLocation, api.GateOutsideRootsWrite, api.GateOutsideRootsRead:
-		// Sensitive locations are machine-level subjects.
-		return Reuse{Shape: ReusePredicate, Scope: ScopeDevice}
-	case api.GateUserRule:
-		return Reuse{Shape: ReusePredicate, Scope: ScopeDevice}
-	case api.GateExplicitApprovalRequest:
-		// Explicit requests reuse only the enumerated action set.
-		return Reuse{Shape: ReuseExactAction, Scope: ScopeProject}
-	case api.GateCapabilityWidening:
-		// Axis subject; day rides the chat because the runtime is chat-scoped.
-		return Reuse{Shape: ReusePredicate, Scope: ScopeChat}
-	case api.GateAgentPolicyChange:
-		// Trust-surface or exact-file subject; standing authority lasts only for the chat.
-		return Reuse{Shape: ReusePredicate, Scope: ScopeChat}
-	default:
-		return Reuse{}
-	}
+	return reuseCatalog.gates[g].reuse
 }
 
 // HostResourceReuse is the authority a host-resource ladder may offer: the
@@ -99,33 +63,33 @@ func (d *Decision) OnlyDirectIPChannel() bool {
 		}
 	}
 	for _, cited := range d.Cited {
-		if cited.Key == "boundary.egress" && cited.Value == EgressDirectIP {
+		if cited.Key == FactBoundaryEgress && cited.Value == EgressDirectIP {
 			return true
 		}
 	}
 	return false
 }
 
-// OffersQuiet reports whether a decision's reasons may be quieted. A change
-// to agent policy is covered only by a lease naming its subject.
+// OffersQuiet reports whether a decision's reasons may be quieted: no active
+// reason or cited fact declares quiet none.
 func (d *Decision) OffersQuiet() bool {
 	if d != nil {
 		for _, cited := range d.Cited {
-			if cited.Key == "secret.issuer_unverified" {
+			if n, ok := reuseCatalog.facts[cited.Key]; ok && n.quiet == QuietNone {
 				return false
 			}
 		}
 	}
-	return !slices.Contains(d.Gates(), api.GateAgentPolicyChange)
+	for _, g := range d.Gates() {
+		if reuseCatalog.gates[g].quiet == QuietNone {
+			return false
+		}
+	}
+	return true
 }
 
 // ExactActionQuiet keys quiet to the byte-identical action rather than the
 // reason class.
 func ExactActionQuiet(g api.ApprovalGate) bool {
-	switch g {
-	case api.GateConsentDrift, api.GateIncompleteFacts, api.GateExplicitApprovalRequest:
-		return true
-	default:
-		return false
-	}
+	return reuseCatalog.gates[g].quiet == QuietExactAction
 }

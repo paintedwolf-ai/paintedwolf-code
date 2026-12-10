@@ -2,6 +2,8 @@ package summarize
 
 import (
 	"context"
+
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
 // Request is a validated summarize call.
@@ -288,7 +290,7 @@ type FitEdges struct {
 
 // Coverage states what the host examined and represented.
 type Coverage struct {
-	CatalogState          string
+	CatalogState          sourcecatalog.State
 	CatalogRefreshing     bool
 	Complete              bool
 	CatalogRevision       uint64
@@ -351,7 +353,7 @@ type Gatherer interface {
 
 // GatherResult is the gather phase output.
 type GatherResult struct {
-	CatalogState          string
+	CatalogState          sourcecatalog.State
 	CatalogRefreshing     bool
 	Mode                  Mode
 	CatalogRevision       uint64

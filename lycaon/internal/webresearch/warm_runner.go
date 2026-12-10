@@ -3,6 +3,7 @@ package webresearch
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/pkg/api"
 	"path/filepath"
 	"time"
 
@@ -64,13 +65,13 @@ func (r *WarmRunner) cycle(ctx context.Context) {
 		return
 	}
 	if r.Live == nil || !r.Live() {
-		wrlog.Debug("scheduled warm cycle skipped", "reason", warmSkipNotLive)
+		wrlog.Debug("scheduled warm cycle skipped", "reason", "no live session")
 		return
 	}
 	release, acquired := w.discovery.tryAcquire()
 	if !acquired {
 		// Interactive discovery holds the slot.
-		wrlog.Debug("scheduled warm cycle skipped", "reason", warmSkipBusy)
+		wrlog.Debug("scheduled warm cycle skipped", "reason", warmSkipBusy.detail)
 		return
 	}
 	defer release()
@@ -121,7 +122,7 @@ func (r *WarmRunner) stackWarm(ctx context.Context, budget int, mode WarmingMode
 			d := &directDiscoverer{discovery: w.discovery, index: w.index, origin: webindex.OriginWarmed, seedOrigin: searchOriginWarm}
 			hosts, result := w.warmDocHosts(ctx, d, docURLs, query, budget-spent)
 			w.index.QueueActivity(ctx, webindex.WarmActivity{
-				Trigger: warmTriggerStack, Tier: warmTierCrawl, Topic: clipTopic(filepath.Base(root)),
+				Trigger: api.IndexWarmingTriggerStack, Tier: api.IndexWarmingTierCrawl, Topic: clipTopic(filepath.Base(root)),
 				Hosts: hosts, Pages: result.pages,
 				DurationMs: time.Since(crawlStart).Milliseconds(),
 			})
@@ -141,11 +142,11 @@ func (r *WarmRunner) stackWarm(ctx context.Context, budget int, mode WarmingMode
 			caps := w.caps()
 			hosts, result, skip := w.warmSeed(ctx, d, capTokens(query, warmTopicTokens), projectID, root, caps, min(caps.SeedProbes, budget-spent))
 			w.index.QueueActivity(ctx, webindex.WarmActivity{
-				Trigger: warmTriggerStack, Tier: warmTierSeed, Topic: clipTopic(query),
+				Trigger: api.IndexWarmingTriggerStack, Tier: api.IndexWarmingTierSeed, Topic: clipTopic(query),
 				Hosts: hosts, Pages: result.pages,
-				DurationMs: time.Since(seedStart).Milliseconds(), SkipReason: skip,
+				DurationMs: time.Since(seedStart).Milliseconds(), SkipReason: skip.detail,
 			})
-			if skip != "" {
+			if skip.kind != "" {
 				return spent
 			}
 			spent += result.probes
@@ -172,12 +173,12 @@ func (r *WarmRunner) starvedRewarm(ctx context.Context, budget int) (spent int) 
 		caps := w.caps()
 		hosts, result, skip := w.warmSeed(ctx, d, capTokens(query.Query, warmTopicTokens), query.ProjectID, query.ProjectDir, caps, min(caps.SeedProbes, budget-spent))
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
-			Trigger: warmTriggerStarved, Tier: warmTierSeed, Topic: clipTopic(query.Query),
+			Trigger: api.IndexWarmingTriggerStarved, Tier: api.IndexWarmingTierSeed, Topic: clipTopic(query.Query),
 			Hosts: hosts, Pages: result.pages,
-			DurationMs: time.Since(start).Milliseconds(), SkipReason: skip,
+			DurationMs: time.Since(start).Milliseconds(), SkipReason: skip.detail,
 		})
-		if skip != "" {
-			if skip == warmSkipHourCap || skip == warmSkipNoModel {
+		if skip.kind != "" {
+			if skip.kind == warmSkipHourCap.kind || skip.kind == warmSkipNoModel.kind {
 				// Admission failures keep the query queued.
 				return spent
 			}
@@ -220,7 +221,7 @@ func (r *WarmRunner) historyRewarm(ctx context.Context, budget int) (spent int) 
 		crawler.wait()
 		w.index.SetWarmState(ctx, stateKey, time.Now().UTC().Format(time.RFC3339))
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
-			Trigger: warmTriggerRewarm, Tier: warmTierCrawl, Topic: host,
+			Trigger: api.IndexWarmingTriggerRewarm, Tier: api.IndexWarmingTierCrawl, Topic: host,
 			Hosts: []string{host}, Pages: len(fr.hits),
 			DurationMs: time.Since(start).Milliseconds(),
 		})
@@ -246,11 +247,11 @@ func (r *WarmRunner) bootstrap(ctx context.Context, budget int) int {
 	caps := w.caps()
 	hosts, result, skip := w.warmSeed(ctx, d, capTokens(query, warmTopicTokens), "", "", caps, min(caps.SeedProbes, budget))
 	w.index.QueueActivity(ctx, webindex.WarmActivity{
-		Trigger: warmTriggerBootstrap, Tier: warmTierSeed, Topic: clipTopic(query),
+		Trigger: api.IndexWarmingTriggerBootstrap, Tier: api.IndexWarmingTierSeed, Topic: clipTopic(query),
 		Hosts: hosts, Pages: result.pages,
-		DurationMs: time.Since(start).Milliseconds(), SkipReason: skip,
+		DurationMs: time.Since(start).Milliseconds(), SkipReason: skip.detail,
 	})
-	if skip == "" {
+	if skip.kind == "" {
 		w.index.SetWarmState(ctx, warmStateBootstrapKey, fmt.Sprintf("pages=%d", result.pages))
 	}
 	return result.probes

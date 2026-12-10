@@ -19,7 +19,7 @@ func TestResumeReconcilesTopologyCompletedWhilePaused(t *testing.T) {
 		stages   []string
 		next     string
 	}{
-		{"options", "1.0.0", []string{"fan_out"}, "judge"},
+		{"options", "1.0.1", []string{"fan_out"}, "judge"},
 		{"bugbash", "1.1.0", []string{"hunt_correctness", "hunt_edges", "hunt_races"}, "triage"},
 	} {
 		for _, restart := range []bool{false, true} {
@@ -81,7 +81,7 @@ func TestResumeRetainsUnfinishedPhaseWithoutReenteringIt(t *testing.T) {
 	mgr, _, _, _ := testManagerWithRegistry(t)
 	ctx := t.Context()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.0", Request: "Inspect the fixture.",
+		WorkflowID: "options", WorkflowVersion: "1.0.1", Request: "Inspect the fixture.",
 	})
 	testutil.FailErr(t, "start run", err)
 	paused, err := mgr.Controls.Pause(ctx, run.ID, "review")

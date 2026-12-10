@@ -141,7 +141,7 @@ func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) 
 	}
 	var bound []workerrecords.Worker
 	for _, w := range workers {
-		if w.WorkflowWorkID != "" && w.ClosedReason != "superseded" {
+		if w.WorkflowWorkID != "" && w.ClosedReason != workerrecords.CloseSuperseded {
 			bound = append(bound, w)
 		}
 	}

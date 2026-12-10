@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ThinkLevel sets reasoning effort independently from wire format.
@@ -170,10 +171,10 @@ func (r *ReasoningWire) Disables() bool {
 // ThinkingOverride is a human-owned policy for every call to one provider/model.
 // Fixed settings carry native values; application explicitly clears inheritance.
 type ThinkingOverride struct {
-	ProviderID   string `yaml:"provider_id" json:"provider_id"`
-	Model        string `yaml:"model" json:"model"`
-	Mode         string `yaml:"mode" json:"mode"`
-	Effort       string `yaml:"effort,omitempty" json:"effort,omitempty"`
-	Enabled      *bool  `yaml:"enabled,omitempty" json:"enabled,omitempty"`
-	BudgetTokens *int   `yaml:"budget_tokens,omitempty" json:"budget_tokens,omitempty"`
+	ProviderID   string           `yaml:"provider_id" json:"provider_id"`
+	Model        string           `yaml:"model" json:"model"`
+	Mode         api.ThinkingMode `yaml:"mode" json:"mode"`
+	Effort       string           `yaml:"effort,omitempty" json:"effort,omitempty"`
+	Enabled      *bool            `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	BudgetTokens *int             `yaml:"budget_tokens,omitempty" json:"budget_tokens,omitempty"`
 }

@@ -4,6 +4,7 @@ paths:
       tags:
       - sessions
       operationId: createSession
+      x-rate-limit: sessions
       x-person-action: record
       summary: Create a coordinator session
       requestBody:

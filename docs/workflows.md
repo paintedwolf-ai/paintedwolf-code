@@ -91,6 +91,9 @@ A phase has no kind enum. It declares structure through explicit keys, one per c
 | `intake:` | The request and context keys the phase collects on entry |
 | `transitions:` | Named choice edges with their actor and gate condition |
 | `explain:` | The note the host writes when it enters a phase it holds |
+| `role:` | The phase's part in the run: `draft` prepares the Blueprint before approval, `build` builds the approved Blueprint. A phase without a role claims none, and its Blueprint card shows it as unknown |
+
+Host behaviour follows these declarations, never a phase's id. The Blueprint card shows the current phase's `activity_label`, drafts during a `role: draft` phase, builds during a `role: build` phase, is done at a `terminal` one, and shows any other phase as unknown; approval readiness follows the phase declaring `human_approval`; and a phase entered from one with `bind_topology_stage` receives that stage's output. Unknown values of an enumerated key, such as `role` or `advance.when_gate_met`, are refused when the manifest loads.
 
 `phaseYAML` in `internal/workflow/definition/manifest_yaml_types.go` is the complete field list. The same declarations are available to bundled, project, extension, and session-composed workflows, subject to project trust, scope, and the gate-leaf split under [Custom workflows](#custom-workflows).
 
@@ -240,6 +243,9 @@ Bug-bash, reconnaissance, and security-survey workflows assemble the same primit
 ### Blueprints
 
 A Blueprint is a governing Markdown file under `.paintedwolf/blueprints/`. It is project content: inspectable, editable, reviewable, and commit-worthy. Each blueprint carries a stable UUID `id` in its YAML frontmatter (written at creation; a hand-authored file without one has a UUID derived from its project and path until the host next writes it) and is addressed on the wire by that UUID. Its path in the project is a field, not an address; `GET /v1/projects/{id}/blueprints?path=` filters to the blueprint at a path. All blueprint HTTP operations are project-scoped under `/v1/projects/{id}/blueprints`.
+
+A workflow may set `blueprint_label` in its manifest. The project blueprint list shows this label when the blueprint has one compatible workflow and that workflow declares a label. All other blueprints use “Blueprint”.
+
 
 A workflow run may bind one `blueprint_path`. Approval binds the reviewed bytes, not merely the path: editing approved content supersedes the approval, and deleting it revokes the grant. A session rewind may restore Blueprint bytes because they are project content, while the authorization record follows its own lifecycle.
 

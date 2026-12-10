@@ -195,7 +195,7 @@ var noticeClosure = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/workflow/definition", "RegistryFromDirs")},
 	Check: func(r *invariants.Run) {
 		all := manifests(r)
-		for _, key := range []string{"plan@1.0.1", "plan@1.0.0", "security-survey@2.0.1", "recon-pack@1.0.1", "recon-pack@1.0.0", "bugbash@1.1.0", "options@1.0.0", "implement@1.0.0"} {
+		for _, key := range []string{"plan@1.0.1", "plan@1.0.0", "security-survey@2.0.1", "recon-pack@1.0.1", "recon-pack@1.0.0", "bugbash@1.1.0", "options@1.0.1", "options@1.0.0", "implement@1.0.0"} {
 			if _, ok := all[key]; !ok {
 				r.Report("the bundled catalog has no %s", key)
 			}

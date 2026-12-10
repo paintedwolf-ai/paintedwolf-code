@@ -112,7 +112,7 @@ func restoreRootGitRefs(ctx context.Context, c *Coordinator, viewID, headRef str
 		return fmt.Errorf("recovery: prepare private git on %s: %w", viewID, err)
 	}
 
-	gitExec := privategit.NewGitExecutor(c.cfg.GitManager, viewID, privategit.RemotePolicy{})
+	gitExec := privategit.NewGitExecutor(c.cfg.GitManager, viewID)
 	refNames := make([]string, 0, len(refs))
 	for ref := range refs {
 		refNames = append(refNames, ref)

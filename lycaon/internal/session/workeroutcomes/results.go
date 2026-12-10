@@ -240,7 +240,7 @@ func (m *Results) ProjectFailure(ctx context.Context, task SummaryInput, failure
 		risk = strings.TrimSpace(failure.Error())
 	}
 	report := task.Report
-	report.LegStatus = "blocked"
+	report.LegStatus = string(api.CompletionLegStatusBlocked)
 	if report.Brief == "" {
 		report.Brief = "Worker coverage is incomplete."
 	}

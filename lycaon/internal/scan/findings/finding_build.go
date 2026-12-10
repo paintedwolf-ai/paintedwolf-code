@@ -118,7 +118,8 @@ func NormalizeSARIFLevel(level string) api.FindingLevel {
 	}
 }
 
-// NormalizeVendorSeverity maps vendor severity strings to FindingLevel.
+// NormalizeVendorSeverity maps vendor and SARIF severity words to FindingLevel.
+// A word it does not know is an unknown level.
 func NormalizeVendorSeverity(severity string) api.FindingLevel {
 	switch strings.ToUpper(strings.TrimSpace(severity)) {
 	case "CRITICAL":
@@ -129,35 +130,29 @@ func NormalizeVendorSeverity(severity string) api.FindingLevel {
 		return api.FindingLevelMedium
 	case "LOW", "NOTE":
 		return api.FindingLevelLow
-	default:
+	case "INFO", "INFORMATIONAL", "NONE":
 		return api.FindingLevelInfo
+	default:
+		return api.FindingLevelUnknown
 	}
 }
 
-// LevelToGuidanceSeverity maps FindingLevel to the compact severity used by scan guidance.
-func LevelToGuidanceSeverity(level api.FindingLevel) string {
+// LevelToGuidanceSeverity maps FindingLevel to the compact guidance severity.
+// An unknown or undeclared level reports as an error.
+func LevelToGuidanceSeverity(level api.FindingLevel) api.ScanGuidanceSeverity {
 	switch level {
 	case api.FindingLevelCritical, api.FindingLevelHigh:
-		return "error"
+		return api.ScanGuidanceSeverityError
 	case api.FindingLevelMedium:
-		return "warning"
+		return api.ScanGuidanceSeverityWarning
+	case api.FindingLevelLow, api.FindingLevelInfo:
+		return api.ScanGuidanceSeverityInfo
 	default:
-		return "info"
+		return api.ScanGuidanceSeverityError
 	}
 }
 
 // MinSeverityRank orders the configured minimum finding severity.
 func MinSeverityRank(min string) int {
-	switch strings.ToLower(strings.TrimSpace(min)) {
-	case "critical":
-		return 0
-	case "error", "high":
-		return 1
-	case "warning", "warn", "medium":
-		return 2
-	case "low":
-		return 3
-	default:
-		return 4
-	}
+	return api.FindingLevelRank(NormalizeVendorSeverity(min))
 }

@@ -1,4 +1,5 @@
 import type { Message } from "../../../api/types.ts";
+import { isDraftStatusDiscarded, isDraftStatusSettled } from "../../../api/vocab-groups.generated.ts";
 import { citationGroundingPresent } from "../../grounding/citation-grounding-model.ts";
 import {
   draftWireFields,
@@ -47,7 +48,7 @@ function acceptedCoordinatorAnswerItem(
       navigationRefs: msg.navigation_refs,
     };
   }
-  if (msg.draft_status === "committed" && text) {
+  if (isDraftStatusSettled(msg.draft_status) && text) {
     return {
       kind: "assistant",
       key: msg.id,
@@ -60,9 +61,7 @@ function acceptedCoordinatorAnswerItem(
 }
 
 function terminalDraftVersionHistoryItem(msg: Message): CoordinatorDraftItem | undefined {
-  if (msg.draft_status !== "withdrawn" && msg.draft_status !== "rejected") {
-    return undefined;
-  }
+  if (!isDraftStatusDiscarded(msg.draft_status)) return undefined;
   if (!msg.content.trim() && !isCoordinatorDraftVariantB(msg)) return undefined;
   return draftTranscriptItem(msg);
 }

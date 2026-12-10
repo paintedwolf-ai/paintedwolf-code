@@ -1,11 +1,5 @@
-import {
-  CONTEXT_NAV_CATALOG,
-  type ContextNavItemId,
-  type DenLayoutPrefs,
-  type SplitPane,
-  type StagePlacement,
-  type WorkspaceOrientation,
-} from "../../shared/app-state-types.ts";
+import { type DenLayoutPrefs, type SplitPane, type StagePlacement, type WorkspaceOrientation } from "../../shared/app-state-types.ts";
+import { CONTEXT_NAV_CATALOG, type ContextNavItemId } from "../../shared/shell-vocabulary.generated.ts";
 
 /** A 240px Files tree and 320px editor set the shared split-width floor. */
 export const STAGE_COL_MIN = 560;

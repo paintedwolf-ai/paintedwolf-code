@@ -6,9 +6,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/rules"
-	sessionposture "github.com/lycaon/lycaon/internal/session/posture"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // BundledEngine builds a posture engine from the shipped rules and a populated registry.
@@ -18,7 +18,7 @@ func BundledEngine(t testing.TB, reg *conditions.ConditionRegistry) *rules.Postu
 	testutil.FailErr(t, "load posture registry", err)
 	packs, err := rules.LoadBundledRules()
 	testutil.FailErr(t, "load bundled rules", err)
-	testutil.FailErr(t, "validate posture rules", rules.ValidatePostureRules(postures, sessionposture.AllSessionPostures(), packs))
+	testutil.FailErr(t, "validate posture rules", rules.ValidatePostureRules(postures, api.AllSessionPostureValues(), packs))
 	engine, err := rules.NewPostureRuleEngine(postures, packs, reg)
 	testutil.FailErr(t, "construct posture rule engine", err)
 	return engine

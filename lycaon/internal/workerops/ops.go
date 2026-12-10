@@ -185,11 +185,11 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		if !ok {
 			return Receipt{}, ErrUnknownAgent
 		}
-		scope = "read"
+		scope = workerrecords.ScopeRead
 		if write {
-			scope = "write"
+			scope = workerrecords.ScopeWrite
 		}
-		if change := workerstate.CheckAgentChange(view, snap.Facts, w.ScopeMode == "write", write); change != workerstate.AgentChangeAdmitted {
+		if change := workerstate.CheckAgentChange(view, snap.Facts, w.ScopeMode == workerrecords.ScopeWrite, write); change != workerstate.AgentChangeAdmitted {
 			r := refusal(snap, workerstate.OpInstruct)
 			r.AgentChange = change
 			return Receipt{}, r

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func location(root, path string) (fseffect.Location, error) {
@@ -34,7 +35,7 @@ func matchState(root string, v sourceledger.RestorableVersion) error {
 	}
 	defer func() { _ = rootHandle.Close() }()
 	info, statErr := rootHandle.Lstat(loc.Rel)
-	if v.State == "link" {
+	if v.State == api.SourceVersionStateLink {
 		if statErr != nil {
 			return statErr
 		}
@@ -53,14 +54,14 @@ func matchState(root string, v sourceledger.RestorableVersion) error {
 	if statErr == nil && info.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("rewind refuses a replaced symlink: %s", v.Path)
 	}
-	if v.State == "absent" && errors.Is(statErr, os.ErrNotExist) {
+	if v.State == api.SourceVersionStateAbsent && errors.Is(statErr, os.ErrNotExist) {
 		return nil
 	}
 	if statErr != nil {
 		return statErr
 	}
 	f, err := fseffect.OpenRead(loc)
-	if v.State == "absent" {
+	if v.State == api.SourceVersionStateAbsent {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
@@ -77,7 +78,7 @@ func matchState(root string, v sourceledger.RestorableVersion) error {
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() || v.State != "content" {
+	if !info.Mode().IsRegular() || v.State != api.SourceVersionStateContent {
 		return fmt.Errorf("rewind requires a retained regular file: %s", v.Path)
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, int64(len(v.Content))+1))
@@ -95,7 +96,7 @@ func removeState(root string, v sourceledger.RestorableVersion) error {
 	if err != nil {
 		return err
 	}
-	if v.State == "link" {
+	if v.State == api.SourceVersionStateLink {
 		return fseffect.Remove(fseffect.RemoveRequest{Location: loc, LinkSHA256: v.SHA256})
 	}
 	return fseffect.Remove(fseffect.RemoveRequest{Location: loc, BeforeCommit: func(target fseffect.Target) error {
@@ -124,14 +125,14 @@ func replaceState(root string, before, after sourceledger.RestorableVersion, mod
 	if textfile.SHA256(after.Content) != after.SHA256 {
 		return fmt.Errorf("rewind retained content failed integrity verification")
 	}
-	if after.State == "link" {
+	if after.State == api.SourceVersionStateLink {
 		if len(allowedRoots) == 0 {
 			allowedRoots = []string{root}
 		}
 		if err := projectpaths.AdmitLinkTargetRoots(filepath.Join(root, filepath.FromSlash(after.Path)), string(after.Content), allowedRoots); err != nil {
 			return err
 		}
-		return fseffect.Link(fseffect.LinkRequest{Location: loc, Target: string(after.Content), Replace: before.State != "absent", BeforeCommit: func(fseffect.Target) error {
+		return fseffect.Link(fseffect.LinkRequest{Location: loc, Target: string(after.Content), Replace: before.State != api.SourceVersionStateAbsent, BeforeCommit: func(fseffect.Target) error {
 			return matchState(root, before)
 		}})
 	}
@@ -152,16 +153,16 @@ func transition(f File, before, after sourceledger.RestorableVersion) error {
 		if err := matchState(f.RootPath, before); err != nil {
 			return err
 		}
-		if after.State == "absent" {
+		if after.State == api.SourceVersionStateAbsent {
 			return removeState(f.RootPath, before)
 		}
 		return replaceState(f.RootPath, before, after, f.Mode, f.AllowedRoots)
 	}
-	if before.State != after.State || (before.State != "content" && before.State != "link") {
+	if before.State != after.State || (before.State != api.SourceVersionStateContent && before.State != api.SourceVersionStateLink) {
 		return fmt.Errorf("rewind location transition requires content at both endpoints")
 	}
 	absent := after
-	absent.State = "absent"
+	absent.State = api.SourceVersionStateAbsent
 	absent.SHA256 = ""
 	absent.Content = nil
 	if err := matchState(f.RootPath, after); err != nil {
@@ -173,7 +174,7 @@ func transition(f File, before, after sourceledger.RestorableVersion) error {
 		}
 	}
 	absentBefore := before
-	absentBefore.State = "absent"
+	absentBefore.State = api.SourceVersionStateAbsent
 	absentBefore.SHA256 = ""
 	absentBefore.Content = nil
 	if err := matchState(f.RootPath, absentBefore); err == nil {

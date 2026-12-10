@@ -1,23 +1,83 @@
 package filekind
 
 import (
+	"fmt"
+	"slices"
 	"strings"
+	"sync"
+
+	"github.com/lycaon/lycaon/config"
+	"github.com/odvcencio/gotreesitter/grammars"
 )
 
-// supportedLanguages contains the grammar identifiers used by editor navigation.
-var supportedLanguages = []string{
-	"apex", "bash", "c", "c_sharp", "cairo", "circom", "clojure", "commonlisp",
-	"cpp", "dart", "dockerfile", "elixir", "go", "groovy", "hack", "hcl", "html", "java",
-	"javascript", "json", "jsonnet", "julia", "kotlin", "lua", "move", "ocaml",
-	"perl", "php", "powershell", "promql", "proto", "python", "ql", "r", "ruby", "rust", "scala",
-	"scheme", "solidity", "swift", "typescript", "vue", "xml", "yaml",
+type grammarSupport struct {
+	Name                 string `yaml:"name"`
+	StructuralNavigation bool   `yaml:"structural_navigation"`
+	EmbeddedScripts      bool   `yaml:"embedded_scripts"`
 }
 
-// SupportedLanguages returns a sorted copy of the supported grammar names.
+var supportCatalog = sync.OnceValue(func() []grammarSupport {
+	entries, err := loadGrammarSupport(config.ReadEmbedded)
+	if err != nil {
+		panic(err)
+	}
+	return entries
+})
+
+// loadGrammarSupport reads the grammar support catalog, refusing a name the
+// grammar registry does not hold, a repeated name, and an entry that declares
+// no support.
+func loadGrammarSupport(read func(config.Rel) ([]byte, error)) ([]grammarSupport, error) {
+	raw, err := read(config.GrammarSupport)
+	if err != nil {
+		return nil, err
+	}
+	var doc struct {
+		Grammars []grammarSupport `yaml:"grammars"`
+	}
+	if err := config.DecodeYAML(raw, &doc); err != nil {
+		return nil, fmt.Errorf("grammar support: %w", err)
+	}
+	for i, entry := range doc.Grammars {
+		registered := grammars.DetectLanguageByName(entry.Name)
+		if registered == nil || registered.Name != entry.Name {
+			return nil, fmt.Errorf("grammar support: %q is not a registered grammar", entry.Name)
+		}
+		if slices.ContainsFunc(doc.Grammars[:i], func(prior grammarSupport) bool { return prior.Name == entry.Name }) {
+			return nil, fmt.Errorf("grammar support: %q is repeated", entry.Name)
+		}
+		if !entry.StructuralNavigation && !entry.EmbeddedScripts {
+			return nil, fmt.Errorf("grammar support: %q declares no support", entry.Name)
+		}
+	}
+	return doc.Grammars, nil
+}
+
+func supportFor(name string) grammarSupport {
+	for _, entry := range supportCatalog() {
+		if entry.Name == name {
+			return entry
+		}
+	}
+	return grammarSupport{}
+}
+
+// SupportedLanguages returns the grammars editor navigation offers, sorted.
 func SupportedLanguages() []string {
-	out := make([]string, len(supportedLanguages))
-	copy(out, supportedLanguages)
+	var out []string
+	for _, entry := range supportCatalog() {
+		if entry.StructuralNavigation {
+			out = append(out, entry.Name)
+		}
+	}
+	slices.Sort(out)
 	return out
+}
+
+// EmbedsScripts reports whether documents in language carry inline scripts
+// that only a regex definition pass reads.
+func EmbedsScripts(language string) bool {
+	return supportFor(language).EmbeddedScripts
 }
 
 // LanguageForPath resolves a path to a supported grammar name, or "" when the
@@ -28,10 +88,8 @@ func LanguageForPath(path string) string {
 		return ""
 	}
 	name := strings.ToLower(entry.Name)
-	for _, supported := range supportedLanguages {
-		if supported == name {
-			return name
-		}
+	if supportFor(name).StructuralNavigation {
+		return name
 	}
 	return ""
 }

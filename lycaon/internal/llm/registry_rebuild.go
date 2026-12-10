@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/providerauth"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -55,7 +56,7 @@ func (r *registryRouting) ensureConfigured(ctx context.Context, providerID strin
 	}
 	provider, buildErr := newProviderForEntry(ctx, entry, key, r.providerRetryPolicy(entry), r.cloudflareUsage, r.discoveryClient, r.localRuntime)
 	if buildErr != nil {
-		state = providerReadiness{Configuration: "invalid", Authentication: "not_applicable"}
+		state = providerReadiness{Configuration: providerauth.ConfigurationInvalid, Authentication: providerauth.AuthenticationNotApplicable}
 		ready = false
 	}
 
@@ -117,8 +118,8 @@ func (r *registryRouting) rebuildLocked(ctx context.Context, invalidateObservati
 		if err != nil {
 			configured[entry.ID] = false
 			readiness[entry.ID] = providerReadiness{
-				Configuration:  "invalid",
-				Authentication: "not_applicable",
+				Configuration:  providerauth.ConfigurationInvalid,
+				Authentication: providerauth.AuthenticationNotApplicable,
 			}
 			continue
 		}
@@ -228,12 +229,12 @@ func (r *registryCatalog) Register(p modelcall.Provider) error {
 	closeProviderIdleConnections(next[p.ID()])
 	next[p.ID()] = wrapProviderIfDebug(p)
 	configured := map[string]bool{p.ID(): true}
-	readiness := map[string]providerReadiness{p.ID(): {Configuration: "valid", Authentication: "not_applicable"}}
+	readiness := map[string]providerReadiness{p.ID(): {Configuration: providerauth.ConfigurationValid, Authentication: providerauth.AuthenticationNotApplicable}}
 	if current != nil {
 		configured = current.cloneConfigured()
 		configured[p.ID()] = true
 		readiness = current.cloneReadiness()
-		readiness[p.ID()] = providerReadiness{Configuration: "valid", Authentication: "not_applicable"}
+		readiness[p.ID()] = providerReadiness{Configuration: providerauth.ConfigurationValid, Authentication: providerauth.AuthenticationNotApplicable}
 	}
 	entries := map[string]CatalogEntry{}
 	credentialValues := map[string]string{}

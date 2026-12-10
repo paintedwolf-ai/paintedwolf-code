@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolscope"
 	"github.com/lycaon/lycaon/internal/toolsurface"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // HostFacts are the session facts every Reader for one session shares.
@@ -107,7 +108,11 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		return Reader{}, err
 	}
 
-	host.SessionMode = normalizeSessionMode(host.SessionMode)
+	sessionMode, err := readerSessionMode(host.SessionMode)
+	if err != nil {
+		return Reader{}, err
+	}
+	host.SessionMode = string(sessionMode)
 	resolved := turn
 	resolved.ProfileID, resolved.SurfaceID, resolved.Plan, resolved.Offered = profileID, surfaceID, plan, offeredNames
 
@@ -233,7 +238,7 @@ func projectReach(plan toolsurface.Plan, names []string, host HostFacts, profile
 		if seen[name] || !profile.ToolAllowed(name) {
 			continue
 		}
-		if host.SessionMode == "ask" {
+		if host.SessionMode == string(api.SessionModeAsk) {
 			if contract, ok := toolcontract.Lookup(name); ok && !contract.AskAllowed {
 				continue
 			}
@@ -262,11 +267,18 @@ func defaultExecutionModeForSurface(surfaceID string) string {
 	}
 }
 
-func normalizeSessionMode(mode string) string {
-	if strings.EqualFold(strings.TrimSpace(mode), "ask") {
-		return "ask"
+// readerSessionMode resolves the session mode a reader renders under. Unset is
+// agent, the mode a session has until it declares the ask ceiling; a value
+// outside the session-mode vocabulary is refused.
+func readerSessionMode(raw string) (api.SessionMode, error) {
+	mode := api.SessionMode(strings.TrimSpace(raw))
+	if mode == "" {
+		return api.SessionModeAgent, nil
 	}
-	return "agent"
+	if !slices.Contains(api.AllSessionModeValues(), mode) {
+		return "", fmt.Errorf("reader: unknown session mode %q", raw)
+	}
+	return mode, nil
 }
 
 func readerProfileHeldSet(

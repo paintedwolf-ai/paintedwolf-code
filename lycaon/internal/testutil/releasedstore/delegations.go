@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SeedDelegations populates retained delegation history in a released store.
@@ -30,13 +31,16 @@ func SeedDelegations(t *testing.T, database *sql.DB) {
 	)
 	testutil.FailErr(t, "seed released delegation", err)
 	for _, leg := range []struct {
-		id, title, status, deps, files, criteria, prompt, workerID string
+		id, title                     string
+		status                        api.LegStatus
+		deps, files, criteria, prompt string
+		workerID                      string
 	}{
-		{"leg-1", "Update README", "complete", "", `["README.md"]`, `[{"type":"file:modified","target":"README.md"}]`, "Update README", jobID},
-		{"leg-2", "Write worker note", "pending", `["leg-1"]`, `["worker-note.txt"]`, `[{"type":"file:modified","target":"worker-note.txt"}]`, "Write worker note", ""},
+		{"leg-1", "Update README", api.LegStatusComplete, "", `["README.md"]`, `[{"type":"file:modified","target":"README.md"}]`, "Update README", jobID},
+		{"leg-2", "Write worker note", api.LegStatusPending, `["leg-1"]`, `["worker-note.txt"]`, `[{"type":"file:modified","target":"worker-note.txt"}]`, "Write worker note", ""},
 	} {
 		var startedAt, completedAt, worker any
-		if leg.status == "complete" {
+		if leg.status == api.LegStatusComplete {
 			startedAt, completedAt = at, at
 		}
 		if leg.workerID != "" {

@@ -40,7 +40,7 @@ function assertFocusKey01(): void {
   const hotExit = readSourceText(join(denSrc, "files/documents/files-hot-exit.ts"));
   expect(hotExit).toMatch(/from "\.\.\/editor\/files-editor-host\.ts"/);
 
-  const focus = readSourceText(join(denSrc, "shortcuts/focus-region.ts"));
+  const focus = readSourceText(join(denSrc, "../shared/shell-vocabulary.generated.ts"));
   expect(focus).toMatch(/"find"/);
   expect(focus).toMatch(/"settings"/);
 

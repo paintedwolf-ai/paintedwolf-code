@@ -158,11 +158,21 @@ WHERE delegation_id = sqlc.arg(delegation_id)
 ORDER BY created_at DESC, rowid DESC
 LIMIT 1;
 
+-- Scanners the catalog declares claim_last wait behind every other pending
+-- scan: the runner asks for the oldest scan outside them first.
+-- name: NextPendingScanIDExcept :one
+SELECT id FROM code_scans
+WHERE status = 'pending'
+  AND source_snapshot_id != 'warming'
+  AND scanner_id NOT IN (sqlc.slice(claim_last_scanner_ids))
+ORDER BY created_at
+LIMIT 1;
+
 -- name: NextPendingScanID :one
 SELECT id FROM code_scans
 WHERE status = 'pending'
   AND source_snapshot_id != 'warming'
-ORDER BY CASE WHEN scanner_id = 'lycaon-sast' THEN 1 ELSE 0 END, created_at
+ORDER BY created_at
 LIMIT 1;
 
 -- name: ClaimPendingScan :execrows
