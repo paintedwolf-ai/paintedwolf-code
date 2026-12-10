@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -167,9 +168,9 @@ func TestWEATB07_A01_ApprovalPlanHashBindingAndRevalidation(t *testing.T) {
 		AfterSHA256:  "sha256:bbbb",
 	}}
 
-	keyA := hitl.GrantKey(fileActionA)
-	keyChangedBytes := hitl.GrantKey(fileActionChangedBytes)
-	keyChangedBase := hitl.GrantKey(fileActionChangedBase)
+	keyA := hitl.GrantKey(fileActionA).String()
+	keyChangedBytes := hitl.GrantKey(fileActionChangedBytes).String()
+	keyChangedBase := hitl.GrantKey(fileActionChangedBase).String()
 	if keyA == "" || keyA == keyChangedBytes || keyA == keyChangedBase {
 		t.Fatalf("file-change GrantKey must bind before/after hashes: A=%q bytes=%q base=%q", keyA, keyChangedBytes, keyChangedBase)
 	}
@@ -217,11 +218,11 @@ func TestWEATB07_A01_ApprovalPlanHashBindingAndRevalidation(t *testing.T) {
 		},
 		Scope: hitl.ActionScope{SessionID: "sess-a01", ProjectID: "proj-a01", ProjectDir: "/tmp/proj-a01"},
 	}
-	if hitl.GrantKey(netOrder1) != hitl.GrantKey(netOrder2) {
-		t.Fatalf("reordering set-valued destinations changed GrantKey: %q vs %q", hitl.GrantKey(netOrder1), hitl.GrantKey(netOrder2))
+	if hitl.GrantKey(netOrder1).String() != hitl.GrantKey(netOrder2).String() {
+		t.Fatalf("reordering set-valued destinations changed GrantKey: %q vs %q", hitl.GrantKey(netOrder1).String(), hitl.GrantKey(netOrder2).String())
 	}
-	if hitl.GrantKey(netOrder1) == hitl.GrantKey(netDifferent) {
-		t.Fatalf("changing destination member did not change GrantKey: %q", hitl.GrantKey(netOrder1))
+	if hitl.GrantKey(netOrder1).String() == hitl.GrantKey(netDifferent).String() {
+		t.Fatalf("changing destination member did not change GrantKey: %q", hitl.GrantKey(netOrder1).String())
 	}
 
 	// 3. Immutable plan digest check + decision sealing.
@@ -587,7 +588,7 @@ rules:
 		if err != nil {
 			t.Fatalf("Evaluate(%q): %v", cmd, err)
 		}
-		if !res.Denied || res.DenyCode != "APPROVAL_RULE_DENIED" {
+		if !res.Denied || res.DenyCode != policycode.ApprovalRuleDenied {
 			t.Fatalf("command %q must be denied even under Advanced Off: res=%+v", cmd, res)
 		}
 	}

@@ -173,7 +173,7 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"refused_read_grants":                 strList(gc.Refusals.RefusedReadGrants),
 		"refused_multiple_read_grants":        len(gc.Refusals.RefusedReadGrants) > 1,
 		"refused_credential_store_paths":      strList(gc.Refusals.RefusedCredentialStorePaths),
-		"receiving_tool_summarize":            gc.Invocation.Tool == "summarize",
+		"receiving_tool_summarize":            gc.Invocation.Tool == toolcontract.ToolSummarize,
 		"refused_terminal_read_paths":         strList(gc.Refusals.RefusedTerminalReadPaths),
 		"refused_terminal_write_paths":        strList(gc.Refusals.RefusedTerminalWritePaths),
 		"refused_socket_paths":                strList(gc.Refusals.RefusedSocketPaths),
@@ -335,7 +335,7 @@ func rejectObservationActivation(gc *GuardContext) map[string]any {
 		"selector_empty":     gc.Rejection.SelectorEmpty,
 		"selector_ambiguous": gc.Rejection.SelectorAmbiguous,
 		"reject_observation": gc.Rejection.RejectObservation,
-		"rejection_code":     gc.ObservedRejectCode,
+		"rejection_code":     gc.ObservedRejectCode.String(),
 	}
 }
 

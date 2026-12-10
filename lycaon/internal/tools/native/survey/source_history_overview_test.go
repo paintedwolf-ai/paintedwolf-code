@@ -5,19 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
@@ -343,7 +344,7 @@ func TestSourceHistoryOverviewACOV06EffectsModeStillNeedsAPath(t *testing.T) {
 	h.beginSession(historySession)
 	_, err := h.tool.Run(t.Context(), map[string]any{"mode": "effects"}, h.tctx)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "TOOL_ARGS_INVALID" || reject.Data["field"] != "path" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ToolArgsInvalid || reject.Data["field"] != "path" {
 		t.Fatalf("effects without path = %v, want the missing path rejection", err)
 	}
 }
@@ -596,7 +597,7 @@ func TestSourceHistoryOverviewReportsLedgerFailures(t *testing.T) {
 	t.Run("no ledger", func(t *testing.T) {
 		_, err := (&SourceHistoryTool{}).Run(t.Context(), nil, tctx)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "SOURCE_HISTORY_UNAVAILABLE" {
+		if !errors.As(err, &reject) || reject.Code != policycode.SourceHistoryUnavailable {
 			t.Fatalf("no ledger = %v", err)
 		}
 	})

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
@@ -79,8 +80,8 @@ func TestWaitVisibilityAtBatchBoundary(t *testing.T) {
 				Tools: ToolsDeps{BeforeToolRun: func(_ context.Context, sess *api.Session, history []api.Message, tool string, _ map[string]any) (string, bool, error) {
 					gc := oar.NewGuardContext()
 					guard.ObserveWaitVisibility(sess, history, tool, true, gc)
-					if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, guard.WaitHiddenTextCode) {
-						return "", false, guidance.NewRefusal(guard.WaitHiddenTextCode, "")
+					if oartest.EvaluateHasCode(t, gc, oar.AnchorCoordinatorPreInvoke, policycode.WaitHiddenText.String()) {
+						return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "")
 					}
 					return "", false, nil
 				}},
@@ -171,7 +172,7 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 	}))
 	testutil.FailErr(t, "register task", reg.Register("task", func(_ context.Context, _ map[string]any, ctx tools.ToolContext) (string, error) {
 		if h.refuseTask {
-			return "", guidance.NewRefusal("TOOL_ARGS_INVALID", "refused")
+			return "", guidance.NewRefusal(policycode.ToolArgsInvalid, "refused")
 		}
 		h.order = append(h.order, "task")
 		ctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: "w1", AgentType: "explore"}
@@ -227,7 +228,7 @@ func newMidTurnHarness(t *testing.T, surfaceID string) *midTurnHarness {
 				gc := oar.NewGuardContext()
 				guard.ObserveWaitVisibility(sess, history, tool, surfaceID == publishingSurface, gc)
 				if gc.Session.UnpublishedToolTextPending {
-					return "", false, guidance.NewRefusal(guard.WaitHiddenTextCode, "unpublished")
+					return "", false, guidance.NewRefusal(policycode.WaitHiddenText, "unpublished")
 				}
 				return "", false, nil
 			},
@@ -328,7 +329,7 @@ func TestWaitAfterDispatchCannotLoop(t *testing.T) {
 			if parked {
 				t.Fatal("uncited update after a dispatch must not pass silently")
 			}
-			if len(h.notices) != 1 || h.notices[0] != strings.ToLower(guidance.MidTurnNoteUngroundedCode) {
+			if len(h.notices) != 1 || h.notices[0] != strings.ToLower(policycode.MidTurnNoteUngrounded.String()) {
 				t.Fatalf("notices = %v", h.notices)
 			}
 			steps := 1
@@ -351,7 +352,7 @@ func TestWaitAfterDispatchCannotLoop(t *testing.T) {
 			if hostNote == nil || !strings.Contains(hostNote.Content, "explore: started") {
 				t.Fatalf("host progress note missing: %+v", hostNote)
 			}
-			if !strings.Contains(strings.Join(h.notices, ","), strings.ToLower(guidance.MidTurnNoteWaitFallbackCode)) {
+			if !strings.Contains(strings.Join(h.notices, ","), strings.ToLower(policycode.MidTurnNoteWaitFallback.String())) {
 				t.Fatalf("fallback not recorded: %v", h.notices)
 			}
 		})
@@ -418,8 +419,8 @@ func TestPublicationPrecedesToolsAndToolsAlwaysRun(t *testing.T) {
 		friction int
 	}{
 		{name: "AC-MID-03 cited update commits before the tool", text: "Found it in [read#3:42].", observed: true, note: true},
-		{name: "AC-MID-04 uncited withholds and the tool runs", text: "Still looking.", observed: true, notice: guidance.MidTurnNoteUngroundedCode},
-		{name: "AC-MID-05 invalid withholds and the tool runs", text: "See [read#9:1].", observed: true, notice: guidance.MidTurnNoteHandleUngroundCode, friction: 1},
+		{name: "AC-MID-04 uncited withholds and the tool runs", text: "Still looking.", observed: true, notice: policycode.MidTurnNoteUngrounded.String()},
+		{name: "AC-MID-05 invalid withholds and the tool runs", text: "See [read#9:1].", observed: true, notice: policycode.MidTurnNoteHandleUnground.String(), friction: 1},
 		{name: "AC-MID-13 parroted header is no text", text: "⟦D:model:internal_step_note⟧\n"},
 		{name: "AC-MID-13 empty step is ordinary", text: " \n"},
 	} {
@@ -502,7 +503,7 @@ func TestPendingDispatchCannotBeCitedBesideItsOwnCall(t *testing.T) {
 	if _, ok := noteFor(out, "c1"); ok {
 		t.Fatal("a predicted handle published")
 	}
-	if len(h.notices) != 1 || h.notices[0] != strings.ToLower(guidance.MidTurnNoteHandleUngroundCode) || h.friction != 1 {
+	if len(h.notices) != 1 || h.notices[0] != strings.ToLower(policycode.MidTurnNoteHandleUnground.String()) || h.friction != 1 {
 		t.Fatalf("notices = %v, friction = %d", h.notices, h.friction)
 	}
 	if !guard.DeriveWaitVisibility(out).Unpublished {
@@ -610,7 +611,7 @@ func TestUnreadableLedgerNeverPublishesAsExempt(t *testing.T) {
 			if !guard.DeriveWaitVisibility(out).Unpublished {
 				t.Fatal("unpublished text must be owed")
 			}
-			if len(h.notices) != 1 || h.notices[0] != guidance.MidTurnObservation(guidance.MidTurnNoteEvidenceUnreadable) {
+			if len(h.notices) != 1 || h.notices[0] != guidance.MidTurnObservation(policycode.MidTurnNoteEvidenceUnreadable.String()) {
 				t.Fatalf("a host read failure must say so: %v", h.notices)
 			}
 		})
@@ -775,7 +776,7 @@ func TestWaitWorkspaceNoticeFiresOncePerDebt(t *testing.T) {
 		if parked != wantParked {
 			t.Fatalf("%s: parked = %v", id, parked)
 		}
-		if got := countNotices(h, guidance.MidTurnNoteWaitFallbackCode); got != wantFallbacks {
+		if got := countNotices(h, policycode.MidTurnNoteWaitFallback.String()); got != wantFallbacks {
 			t.Fatalf("%s: fallback notices = %d, want %d: %v", id, got, wantFallbacks, h.notices)
 		}
 	}

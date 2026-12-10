@@ -854,7 +854,16 @@ ON CONFLICT(project_id, manifest_hash) DO UPDATE SET
     model = excluded.model,
     quality_json = excluded.quality_json,
     upgraded_at = excluded.created_at
-WHERE briefing_results.source = 'fallback' AND excluded.source = 'summarizer'
+WHERE briefing_results.source IN (
+    -- codegen:BriefingSource.replaceable:start
+    'fallback'
+    -- codegen:BriefingSource.replaceable:end
+)
+  AND excluded.source IN (
+    -- codegen:BriefingSource.replaces_placeholder:start
+    'summarizer'
+    -- codegen:BriefingSource.replaces_placeholder:end
+)
 `
 
 type PutBriefingResultParams struct {

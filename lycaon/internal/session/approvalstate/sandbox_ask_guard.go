@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
@@ -17,6 +18,8 @@ const (
 	SandboxAskJoin
 	// SandboxAskSkipToolCall marks an invocation whose ask was already handled.
 	SandboxAskSkipToolCall
+	// SandboxAskNoChat refuses an ask that names no chat session; nothing is minted.
+	SandboxAskNoChat
 )
 
 // sandboxChatGrant identifies revocable authority; each capability checks its coverage.
@@ -44,7 +47,7 @@ type sandboxGuardState[T sandboxChatGrant] struct {
 type sandboxAskGuard[T sandboxChatGrant] struct {
 	mu sync.Mutex
 	// bySession is released only when the chat is disposed.
-	bySession map[string]*sandboxGuardState[T]
+	bySession map[identitykey.Key]*sandboxGuardState[T]
 	// overlayCap bounds each chat's unnamed run grants, oldest dropped first.
 	// Human-approved grants are never trimmed.
 	overlayCap int
@@ -60,23 +63,25 @@ func (g *sandboxAskGuard[T]) key(raw string) string {
 	return g.normalizeKey(raw)
 }
 
-func (g *sandboxAskGuard[T]) state(sessionID string) *sandboxGuardState[T] {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		sessionID = "_"
+// state returns the chat's guard state, creating it. An empty chat session ID
+// has no state.
+func (g *sandboxAskGuard[T]) state(sessionID string) (*sandboxGuardState[T], bool) {
+	chat, err := identitykey.Of(sessionID)
+	if err != nil {
+		return nil, false
 	}
-	st, ok := g.bySession[sessionID]
+	st, ok := g.bySession[chat]
 	if !ok {
 		if g.bySession == nil {
-			g.bySession = make(map[string]*sandboxGuardState[T])
+			g.bySession = make(map[identitykey.Key]*sandboxGuardState[T])
 		}
 		st = &sandboxGuardState[T]{
 			pending:      make(map[string]string),
 			publishLocks: make(map[string]*publishLockEntry),
 		}
-		g.bySession[sessionID] = st
+		g.bySession[chat] = st
 	}
-	return st
+	return st, true
 }
 
 // begin reserves an invocation before checkpoint creation.
@@ -88,7 +93,10 @@ func (g *sandboxAskGuard[T]) begin(sessionID, rawKey, toolCallID string) (Sandbo
 	toolCallID = strings.TrimSpace(toolCallID)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	st := g.state(sessionID)
+	st, ok := g.state(sessionID)
+	if !ok {
+		return SandboxAskNoChat, ""
+	}
 	if key != "" {
 		if id, pending := st.pending[key]; pending && strings.TrimSpace(id) != "" {
 			return SandboxAskJoin, id
@@ -115,7 +123,9 @@ func (g *sandboxAskGuard[T]) registerPending(sessionID, rawKey, checkpointID str
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.state(sessionID).pending[key] = checkpointID
+	if st, ok := g.state(sessionID); ok {
+		st.pending[key] = checkpointID
+	}
 }
 
 // abortMint clears a tool_call reservation when RequestCheckpoint fails after a mint.
@@ -129,7 +139,9 @@ func (g *sandboxAskGuard[T]) abortMint(sessionID, toolCallID string) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.state(sessionID).toolCallSeen.Delete(toolCallID)
+	if st, ok := g.state(sessionID); ok {
+		st.toolCallSeen.Delete(toolCallID)
+	}
 }
 
 // lockPublish serializes checkpoint publication per (sessionID, key) so
@@ -143,7 +155,11 @@ func (g *sandboxAskGuard[T]) lockPublish(sessionID, rawKey string) func() {
 		return func() {}
 	}
 	g.mu.Lock()
-	st := g.state(sessionID)
+	st, ok := g.state(sessionID)
+	if !ok {
+		g.mu.Unlock()
+		return func() {}
+	}
 	entry, ok := st.publishLocks[key]
 	if !ok {
 		entry = &publishLockEntry{}
@@ -175,8 +191,9 @@ func (g *sandboxAskGuard[T]) finish(sessionID, rawKey string) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	st := g.state(sessionID)
-	delete(st.pending, key)
+	if st, ok := g.state(sessionID); ok {
+		delete(st.pending, key)
+	}
 }
 
 // finishCheckpoint clears the pending checkpoint only when it still matches checkpointID.
@@ -191,8 +208,7 @@ func (g *sandboxAskGuard[T]) finishCheckpoint(sessionID, rawKey, checkpointID st
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	st := g.state(sessionID)
-	if st.pending[key] == checkpointID {
+	if st, ok := g.state(sessionID); ok && st.pending[key] == checkpointID {
 		delete(st.pending, key)
 	}
 }
@@ -204,11 +220,11 @@ func (g *sandboxAskGuard[T]) releaseRun(sessionID string) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		sessionID = "_"
+	chat, err := identitykey.Of(sessionID)
+	if err != nil {
+		return
 	}
-	st, ok := g.bySession[sessionID]
+	st, ok := g.bySession[chat]
 	if !ok || st == nil {
 		return
 	}
@@ -219,10 +235,10 @@ func (g *sandboxAskGuard[T]) releaseRun(sessionID string) {
 		}
 	}
 	if len(approved) == 0 {
-		delete(g.bySession, sessionID)
+		delete(g.bySession, chat)
 		return
 	}
-	g.bySession[sessionID] = &sandboxGuardState[T]{pending: make(map[string]string), grants: approved}
+	g.bySession[chat] = &sandboxGuardState[T]{pending: make(map[string]string), grants: approved}
 }
 
 // forgetSession releases every guard and grant for one session.
@@ -232,21 +248,23 @@ func (g *sandboxAskGuard[T]) forgetSession(sessionID string) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		sessionID = "_"
+	if chat, err := identitykey.Of(sessionID); err == nil {
+		delete(g.bySession, chat)
 	}
-	delete(g.bySession, sessionID)
 }
 
-// mergeGrants applies admission and the overlay limit under one lock.
+// mergeGrants applies admission and the overlay limit under one lock. A chat
+// with no session ID admits no grant.
 func (g *sandboxAskGuard[T]) mergeGrants(sessionID string, merge func(existing []T) ([]T, bool)) bool {
 	if g == nil || merge == nil {
 		return false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	st := g.state(sessionID)
+	st, ok := g.state(sessionID)
+	if !ok {
+		return false
+	}
 	next, ok := merge(st.grants)
 	if !ok {
 		return false
@@ -278,14 +296,21 @@ func trimRunGrants[T sandboxChatGrant](grants []T, limit int) []T {
 	return out
 }
 
-// readGrants lends the live overlay to the callback while holding the lock.
+// readGrants lends the live overlay to the callback while holding the lock. A
+// chat with no session ID has no grants.
 func (g *sandboxAskGuard[T]) readGrants(sessionID string, read func(grants []T)) {
 	if g == nil || read == nil {
 		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	read(g.state(sessionID).grants)
+	if chat, err := identitykey.Of(sessionID); err == nil {
+		if st := g.bySession[chat]; st != nil {
+			read(st.grants)
+			return
+		}
+	}
+	read(nil)
 }
 
 // listGrants returns explicit approvals for one session.
@@ -319,7 +344,7 @@ func (g *sandboxAskGuard[T]) listAllGrants() map[string][]T {
 		}
 		for _, grant := range st.grants {
 			if grant.grantID() != "" {
-				out[sessionID] = append(out[sessionID], grant)
+				out[sessionID.String()] = append(out[sessionID.String()], grant)
 			}
 		}
 	}
@@ -344,7 +369,7 @@ func (g *sandboxAskGuard[T]) findByID(id string) (T, string, bool) {
 		}
 		for _, grant := range st.grants {
 			if grant.grantID() == id {
-				return grant, sessionID, true
+				return grant, sessionID.String(), true
 			}
 		}
 	}

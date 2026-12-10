@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -28,9 +29,9 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 			}
 			for _, change := range changes {
 				if change.RecoveryLoss {
-					return &toolrejection.ToolReject{Code: "SOURCE_RECOVERY_APPROVAL_UNAVAILABLE", Data: map[string]any{"path": change.Path}}
+					return &toolrejection.ToolReject{Code: policycode.SourceRecoveryApprovalUnavailable, Data: map[string]any{"path": change.Path}}
 				}
-				if change.Preview.Target == "index" {
+				if change.Preview.Target == tools.FileChangeTargetIndex {
 					continue
 				}
 				for _, path := range []string{change.Path, change.FromPath} {
@@ -38,7 +39,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 						continue
 					}
 					if _, policy := policyTarget(path); policy {
-						return &toolrejection.ToolReject{Code: "FILE_CHANGE_APPROVAL_UNAVAILABLE", Data: map[string]any{"path": path}}
+						return &toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": path}}
 					}
 				}
 			}
@@ -79,7 +80,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: true})
 					action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, fspath.CanonicalPath(path))
 				}
-				if change.Preview.Target == "index" || policies[path] {
+				if change.Preview.Target == tools.FileChangeTargetIndex || policies[path] {
 					continue
 				}
 				if target, policy := policyTarget(path); policy {

@@ -6,8 +6,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -39,13 +41,13 @@ func TestSpecPlanGateRejectCodesSubset(t *testing.T) {
 
 	cases := []specPlanGateCase{
 		{"delegation forbidden", "plan_from_blueprint", nil, stubComplete, nil, "", "SPEC_POSTURE_DELEGATION_FORBIDDEN", "1"},
-		{"state create stub invalid", "state_create", nil, stubInvalid, nil, "", "SPEC_POSTURE_STATE_FORBIDDEN", "1"},
-		{"state create stub valid", "state_create", nil, stubComplete, nil, "", "SPEC_POSTURE_STATE_FORBIDDEN", "2"},
+		{"state create stub invalid", toolcontract.ToolStateStart, nil, stubInvalid, nil, "", "SPEC_POSTURE_STATE_FORBIDDEN", "1"},
+		{"state create stub valid", toolcontract.ToolStateStart, nil, stubComplete, nil, "", "SPEC_POSTURE_STATE_FORBIDDEN", "2"},
 		{"plan writer stub invalid", "task", map[string]any{"agent_type": "plan-writer"}, stubInvalid, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
 		{"task stub invalid", "task", map[string]any{"agent_type": "repo-researcher"}, stubInvalid, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
 		{"implementer forbidden", "task", map[string]any{"agent_type": "implementer"}, expandPlan, nil, "", "SPEC_POSTURE_IMPLEMENT_FORBIDDEN", "6"},
-		{"handoff stub invalid", "handoff_implement", nil, stubInvalid, nil, "", "SPEC_POSTURE_HANDOFF_FORBIDDEN", "1"},
-		{"handoff not ready", "handoff_implement", nil, scopeBreaking, nil, "", "SPEC_POSTURE_HANDOFF_FORBIDDEN", "6"},
+		{"handoff stub invalid", toolcontract.ToolHandoffReserve, nil, stubInvalid, nil, "", "SPEC_POSTURE_HANDOFF_FORBIDDEN", "1"},
+		{"handoff not ready", toolcontract.ToolHandoffReserve, nil, scopeBreaking, nil, "", "SPEC_POSTURE_HANDOFF_FORBIDDEN", "6"},
 		{"scope required research", "task", map[string]any{"agent_type": "repo-researcher"}, stubMissingScope, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
 		{"breaking required research", "task", map[string]any{"agent_type": "repo-researcher"}, stubMissingBreaking, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
 		{"research phase skipped", "task", map[string]any{"agent_type": "repo-researcher"}, scopeBreaking, runstate.SetHostVar(nil, "phase_skipped.research", true), "", "SPEC_POSTURE_PHASE_SKIPPED", "2"},
@@ -53,7 +55,7 @@ func TestSpecPlanGateRejectCodesSubset(t *testing.T) {
 		{"review depth required", "task", map[string]any{"agent_type": "plan-reviewer"}, scopeBreaking, runstate.SetHostVar(nil, "phase_skipped.research", true), "", "SPEC_POSTURE_REVIEW_DEPTH_REQUIRED", "4"},
 		{"research required before critic", "task", map[string]any{"agent_type": "plan-reviewer"}, expandPlan, nil, "expand", "SPEC_POSTURE_RESEARCH_REQUIRED", "2"},
 		{"critic phase skipped", "task", map[string]any{"agent_type": "plan-reviewer"}, expandPlan, runstate.SetHostVar(runstate.SetHostVar(nil, "phase_skipped.review", true), "research_satisfied", true), "", "SPEC_POSTURE_PHASE_SKIPPED", "5"},
-		{"handoff not approved", "handoff_implement", nil, expandApproved, nil, "approve", "SPEC_POSTURE_HANDOFF_FORBIDDEN", "6"},
+		{"handoff not approved", toolcontract.ToolHandoffReserve, nil, expandApproved, nil, "approve", "SPEC_POSTURE_HANDOFF_FORBIDDEN", "6"},
 		{"research stub required", "task", map[string]any{"agent_type": "repo-researcher"}, stubInvalid, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
 		{"critic stub required", "task", map[string]any{"agent_type": "plan-reviewer"}, stubInvalid, nil, "", "SPEC_POSTURE_STUB_REQUIRED", "1"},
 		{"disallowed agent", "task", map[string]any{"agent_type": "outsider"}, stubComplete, nil, "", "DISALLOWED_AGENT", ""},
@@ -66,7 +68,7 @@ func TestSpecPlanGateRejectCodesSubset(t *testing.T) {
 			if out.Allowed {
 				t.Fatal("expected deny")
 			}
-			if out.Code != tc.wantCode && out.RejectCode != tc.wantCode {
+			if out.Code.String() != tc.wantCode && out.RejectCode.String() != tc.wantCode {
 				t.Fatalf("code = %q reject = %q want %q", out.Code, out.RejectCode, tc.wantCode)
 			}
 			if tc.wantPhase != "" && out.PhaseRequired != tc.wantPhase {
@@ -82,7 +84,7 @@ func TestSpecDelegateDenyCarriesPlanProgress(t *testing.T) {
 	progress := guidance.ComputePlanProgress(plan, guidance.PlanEvalFlags{}, guidance.DispatchSnapshot{})
 	out, err := engine.Evaluate(context.Background(), rules.EvalContext{EvalContext: conditions.EvalContext{SessionPosture: api.SessionPostureSpec, ToolName: "plan_from_blueprint", PlanContent: plan}, PlanProgress: progress})
 	contractcheck.FailErr(t, "engine.Evaluate failed", err)
-	if out.Allowed || out.Code != "SPEC_POSTURE_DELEGATION_FORBIDDEN" {
+	if out.Allowed || out.Code != policycode.SpecPostureDelegationForbidden {
 		t.Fatalf("outcome = %+v", out)
 	}
 	if out.PhaseRequired == "" {

@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -72,7 +73,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	})
 
 	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
+	rt, err := execution.Build(&settings.Service{Approvals: approvalStore}, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t), confine.OSCredentialStores{})
 	testutil.FailErr(t, "execution.Build with auto-discovered Portable Python", err)
 
 	if !rt.Host.Commands.PortablePythonAvailable() {
@@ -191,7 +192,7 @@ func TestAppExecutionBuildAutoDiscoversPortablePythonImage(t *testing.T) {
 	testutil.FailErr(t, "execute refused outbound POST from installed session", err)
 	var denyResp portablepython.ToolResponse
 	testutil.FailErr(t, "decode refused POST response", json.Unmarshal([]byte(denyRaw), &denyResp))
-	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != "HTTP_REQUEST_HOST_DENIED" {
+	if denyResp.CleanCompletion || denyResp.Stop == nil || denyResp.Stop.Code != policycode.HttpRequestHostDenied {
 		t.Fatalf("refused outbound POST = %+v, want HTTP_REQUEST_HOST_DENIED", denyResp)
 	}
 	if deniedHits.Load() != 0 {
@@ -249,7 +250,7 @@ func TestMissingPortablePythonReportsStartupCause(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&log, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	rt, err := execution.Build(nil, "", extpackstest.StockCatalog(t), decide.Reranker{}, nil, pythonTestMatcher(t))
+	rt, err := execution.Build(nil, "", extpackstest.StockCatalog(t), decide.Reranker{}, nil, pythonTestMatcher(t), confine.OSCredentialStores{})
 	testutil.FailErr(t, "start host with missing image", err)
 	for range 2 {
 		if rt.Host.Commands.PortablePythonAvailable() {

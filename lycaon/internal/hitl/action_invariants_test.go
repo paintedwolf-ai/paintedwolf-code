@@ -120,7 +120,7 @@ func TestProposedActionGrantKeyDomainInvariants(t *testing.T) {
 		},
 	}
 
-	baseKey := hitl.GrantKey(baseAction)
+	baseKey := hitl.GrantKey(baseAction).String()
 	if baseKey == "" {
 		t.Fatalf("GrantKey for base action is empty")
 	}
@@ -131,7 +131,7 @@ func TestProposedActionGrantKeyDomainInvariants(t *testing.T) {
 		modified.Presentation.PresentationTool = "Custom Test Runner"
 		modified.Presentation.EstimatedImpact = "Different explanatory text"
 
-		key := hitl.GrantKey(modified)
+		key := hitl.GrantKey(modified).String()
 		if key != baseKey {
 			t.Fatalf("GrantKey changed on presentation edit: got %q, want %q", key, baseKey)
 		}
@@ -141,7 +141,7 @@ func TestProposedActionGrantKeyDomainInvariants(t *testing.T) {
 		modified := baseAction
 		modified.Execution.Contained.FSJailed = false
 
-		key := hitl.GrantKey(modified)
+		key := hitl.GrantKey(modified).String()
 		if key == baseKey {
 			t.Fatalf("GrantKey failed to change when FSJailed changed: %q", key)
 		}
@@ -151,7 +151,7 @@ func TestProposedActionGrantKeyDomainInvariants(t *testing.T) {
 		modified := baseAction
 		modified.Execution.Contained.Roots = []string{"/path/to/project", "/extra/root"}
 
-		key := hitl.GrantKey(modified)
+		key := hitl.GrantKey(modified).String()
 		if key == baseKey {
 			t.Fatalf("GrantKey failed to change when confinement roots changed: %q", key)
 		}
@@ -162,7 +162,7 @@ func TestProposedActionGrantKeyDomainInvariants(t *testing.T) {
 		modified.Execution.ProcessAccess = "signal"
 		modified.Execution.ProcessTargets = []hitl.ApprovalTarget{{Kind: "process", Label: "1234"}}
 
-		key := hitl.GrantKey(modified)
+		key := hitl.GrantKey(modified).String()
 		if key == baseKey {
 			t.Fatalf("GrantKey failed to change when process access changed: %q", key)
 		}
@@ -176,7 +176,7 @@ func TestProposedActionGrantKeyDomainInvariants(t *testing.T) {
 			Packages:  []packageexec.Package{{System: "npm", Name: "express", RequestedVersion: "4.18.2", Status: packageexec.IdentityResolved}},
 		}
 
-		key := hitl.GrantKey(modified)
+		key := hitl.GrantKey(modified).String()
 		if key == baseKey {
 			t.Fatalf("GrantKey failed to change when package execution changed: %q", key)
 		}
@@ -189,7 +189,7 @@ func TestProposedActionGrantKeyDomainInvariants(t *testing.T) {
 			Operation: "create",
 		}}
 
-		key := hitl.GrantKey(modified)
+		key := hitl.GrantKey(modified).String()
 		if key == baseKey {
 			t.Fatalf("GrantKey failed to change when file mutations changed: %q", key)
 		}
@@ -201,7 +201,7 @@ func TestProposedActionGrantKeyDomainInvariants(t *testing.T) {
 			Path: "AGENTS.md",
 		}}
 
-		key := hitl.GrantKey(modified)
+		key := hitl.GrantKey(modified).String()
 		if key == baseKey {
 			t.Fatalf("GrantKey failed to change when agent policy mutations changed: %q", key)
 		}
@@ -211,7 +211,7 @@ func TestProposedActionGrantKeyDomainInvariants(t *testing.T) {
 		modified := baseAction
 		modified.Resources.HostResources = []string{"docker"}
 
-		key := hitl.GrantKey(modified)
+		key := hitl.GrantKey(modified).String()
 		if key == baseKey {
 			t.Fatalf("GrantKey failed to change when host resources changed: %q", key)
 		}
@@ -221,7 +221,7 @@ func TestProposedActionGrantKeyDomainInvariants(t *testing.T) {
 		modified := baseAction
 		modified.Resources.HostResourceFamilies = []string{"container_runtime"}
 
-		key := hitl.GrantKey(modified)
+		key := hitl.GrantKey(modified).String()
 		if key == baseKey {
 			t.Fatalf("GrantKey failed to change when host resource families changed: %q", key)
 		}

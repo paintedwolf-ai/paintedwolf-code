@@ -62,6 +62,8 @@ const (
 	UserPath            = PlatformHost + "/user-path.yaml"
 	PromptBudgets       = PlatformHost + "/prompt-budgets.yaml"
 	ReaderFacts         = PlatformHost + "/reader-facts.yaml"
+	PolicyVocabulary    = PlatformHost + "/policy-vocabulary.yaml"
+	RetiredPolicyCodes  = PlatformHost + "/retired-policy-codes.yaml"
 	RenderBudgets       = PlatformHost + "/render-budgets.yaml"
 	SourceParsing       = PlatformHost + "/source-parsing.yaml"
 	SessionLimits       = PlatformHost + "/session.yaml"
@@ -196,6 +198,8 @@ var consumedPackYAMLFiles = map[Rel]struct{}{
 	UserPath:                 {},
 	PromptBudgets:            {},
 	ReaderFacts:              {},
+	PolicyVocabulary:         {},
+	RetiredPolicyCodes:       {},
 	RenderBudgets:            {},
 	SourceParsing:            {},
 	SessionLimits:            {},

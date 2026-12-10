@@ -3,10 +3,12 @@ package invocation
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -70,7 +72,7 @@ func chargeProgramTrace(ctx context.Context, tx *sql.Tx, programID string, event
 		return err
 	}
 	var usedEvents, usedBytes, liveParent, liveProgress, liveChildren, totalChildren int64
-	if err := tx.QueryRowContext(ctx, `SELECT p.trace_events,p.trace_bytes,CASE WHEN p.state IN ('running','waiting') THEN 1 ELSE 0 END,(SELECT count(*) FROM invocation_program_progress WHERE program_id=p.id AND state='running'),(SELECT count(*) FROM invocation_program_executions WHERE program_id=p.id AND state IN ('prepared','waiting','running')),(SELECT COALESCE(MAX(ordinal),0) FROM invocation_program_executions WHERE program_id=p.id) FROM invocation_programs p WHERE p.id=?`, programID).Scan(&usedEvents, &usedBytes, &liveParent, &liveProgress, &liveChildren, &totalChildren); err != nil {
+	if err := tx.QueryRowContext(ctx, traceBudgetSQL, programID).Scan(&usedEvents, &usedBytes, &liveParent, &liveProgress, &liveChildren, &totalChildren); err != nil {
 		return fmt.Errorf("read program trace budget: %w", err)
 	}
 	switch mode {
@@ -78,7 +80,7 @@ func chargeProgramTrace(ctx context.Context, tx *sql.Tx, programID string, event
 		// Non-terminal writes keep every live owner's settlement reserve.
 	case traceChargeChildStart:
 		if totalChildren+1 > limits.children {
-			return toolrejection.RejectInvalidArguments("COMMAND_LIMIT_EXCEEDED", map[string]any{"limit_id": "child_executions", "resource_unit": "children", "maximum": limits.children, "observed": totalChildren + 1})
+			return toolrejection.RejectInvalidArguments(policycode.CommandLimitExceeded, map[string]any{"limit_id": "child_executions", "resource_unit": "children", "maximum": limits.children, "observed": totalChildren + 1})
 		}
 		liveChildren++
 	case traceChargeProgressStart:
@@ -104,11 +106,14 @@ func chargeProgramTrace(ctx context.Context, tx *sql.Tx, programID string, event
 	reservedEvents := liveParent*limits.parentEvents + liveProgress*limits.progressEvents + liveChildren*limits.terminalEvents
 	reservedBytes := liveParent*limits.parentBytes + liveProgress*limits.progressBytes + liveChildren*limits.terminalBytes
 	if usedEvents+events+reservedEvents > limits.events {
-		return toolrejection.RejectInvalidArguments("COMMAND_LIMIT_EXCEEDED", map[string]any{"limit_id": "trace_events", "resource_unit": "events", "maximum": limits.events, "observed": usedEvents + events + reservedEvents})
+		return toolrejection.RejectInvalidArguments(policycode.CommandLimitExceeded, map[string]any{"limit_id": "trace_events", "resource_unit": "events", "maximum": limits.events, "observed": usedEvents + events + reservedEvents})
 	}
 	if usedBytes+bytes+reservedBytes > limits.bytes {
-		return toolrejection.RejectInvalidArguments("COMMAND_LIMIT_EXCEEDED", map[string]any{"limit_id": "trace_bytes", "resource_unit": "bytes", "maximum": limits.bytes, "observed": usedBytes + bytes + reservedBytes})
+		return toolrejection.RejectInvalidArguments(policycode.CommandLimitExceeded, map[string]any{"limit_id": "trace_bytes", "resource_unit": "bytes", "maximum": limits.bytes, "observed": usedBytes + bytes + reservedBytes})
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE invocation_programs SET trace_events=trace_events+?,trace_bytes=trace_bytes+? WHERE id=?`, events, bytes, programID)
 	return err
 }
+
+//go:embed trace_budget.sql
+var traceBudgetSQL string

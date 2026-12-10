@@ -47,3 +47,37 @@ CREATE TABLE notes (id TEXT PRIMARY KEY, author_person_id TEXT NOT NULL REFERENC
 		})
 	}
 }
+
+// A literal list of identifier values fails wherever a statement lives outside
+// a migration step; a codegen region passes.
+func TestVocabularyListsFailInEveryStatementSource(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, sqlschema.Family, "vocabulary-lists-have-declared-sources")
+	const region = "status IN (\n  -- codegen:Status:start\n  'open', 'closed'\n  -- codegen:Status:end\n)"
+	files := func(extra map[string]string) map[string]string {
+		base := map[string]string{
+			invariants.SchemaPath: "CREATE TABLE notes (status TEXT NOT NULL CHECK (" + region + ")) STRICT;\n",
+			"lycaon/internal/db/migrations/step.sql":  "SELECT 1 FROM notes WHERE status IN ('open', 'closed');\n",
+			"lycaon/internal/notes/open.sql":           "SELECT 1 FROM notes WHERE " + region + ";\n",
+			"lycaon/internal/notes/notes.go":           "package notes\n\nconst bound = \"SELECT 1 FROM notes WHERE status IN (?, ?)\"\n",
+		}
+		for rel, body := range extra {
+			base[rel] = body
+		}
+		return base
+	}
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  invariantstest.Outcome
+	}{
+		"declared":       {files: files(nil), want: invariantstest.Passes},
+		"sql file":       {files: files(map[string]string{"lycaon/internal/notes/closed.sql": "SELECT 1 FROM notes WHERE status NOT IN ('open');\n"}), want: invariantstest.Violates},
+		"go string":      {files: files(map[string]string{"lycaon/internal/notes/list.go": "package notes\n\nconst list = `SELECT 1 FROM notes WHERE status IN ('open', 'closed')`\n"}), want: invariantstest.Violates},
+		"schema literal": {files: files(map[string]string{invariants.SchemaPath: "CREATE TABLE notes (status TEXT NOT NULL CHECK (status IN ('open', 'closed'))) STRICT;\n"}), want: invariantstest.Violates},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule), tc.want, 1)
+		})
+	}
+}

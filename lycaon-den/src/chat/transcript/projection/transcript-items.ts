@@ -11,12 +11,13 @@ import { shouldShowIndexWarmingInTranscript } from "./index-warming-copy.ts";
 import type { TranscriptLayout } from "../layout/transcript-layout.ts";
 import { toolPartFromCall, toolPartStableId } from "../../tool/tool-part-model.ts";
 import { isCoordinatorDraftWire } from "./draft-model.ts";
-import { isDenTranscriptMessage, isInternalTranscriptUserMessage, isWorkflowBoundaryMessage } from "./message-transcript.ts";
+import { isDenTranscriptMessage, isInternalTranscriptUserMessage } from "./message-transcript.ts";
 import { workflowBoundaryLabel } from "../../workflow/workflow-boundary-label.ts";
 import { coordinatorSlotItem } from "./coordinator-slot.ts";
 import { turnLoadRows } from "../../turnload/turn-load-rows.ts";
 import { projectUserMessageParts } from "../content/user-message-parts.ts";
 import { type TranscriptItem, type RawTranscriptItem, type DisplayTranscriptItem, type TranscriptBuildOptions } from "./transcript-item-model.ts";
+import { messagePresentation } from "./message-presentation.ts";
 
 function fallbackTranscriptItem(msg: Message): Extract<TranscriptItem, { kind: "fallback" }> {
   return {
@@ -208,8 +209,11 @@ export function messagesToTranscriptItems(
   const toolIndex = indexToolMessages(orderedMessages);
   for (let i = 0; i < orderedMessages.length; i++) {
     const msg = orderedMessages[i]!;
+    // Each row draws what its kind declares in MessageKind.yaml.
+    const presentation = messagePresentation(msg);
+    if (presentation === "hidden") continue;
 
-    if (msg.role === "tool") {
+    if (presentation === "tool") {
       const promotion = msg.tool_result?.promotion_previews;
       if (promotion?.length) {
         items.push({
@@ -238,7 +242,7 @@ export function messagesToTranscriptItems(
     }
 
     // Boundaries precede draft classification and retain transcript visibility.
-    if (isWorkflowBoundaryMessage(msg)) {
+    if (presentation === "workflow_boundary") {
       if (!isDenTranscriptMessage(msg)) continue;
       items.push({
         kind: "workflow_boundary",
@@ -258,7 +262,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "blueprint" || msg.blueprint) {
+    if (presentation === "blueprint_card") {
       const meta = msg.blueprint;
       if (meta) {
         items.push({
@@ -274,7 +278,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "progress_complete" || msg.progress_complete) {
+    if (presentation === "progress_complete") {
       items.push({
         kind: "progress_complete",
         key: msg.id,
@@ -283,7 +287,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "progress_update" || msg.progress_update) {
+    if (presentation === "progress_update") {
       items.push({
         kind: "progress_update",
         key: msg.id,
@@ -295,7 +299,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "workflow_feedback") {
+    if (presentation === "workflow_feedback") {
       const meta = msg.workflow_feedback;
       const prompt = (meta?.prompt ?? msg.content).trim();
       if (prompt) {
@@ -311,7 +315,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.kind === "workflow_explain" || msg.workflow_explain) {
+    if (presentation === "workflow_explain") {
       const meta = msg.workflow_explain;
       if (meta) {
         items.push({ kind: "workflow_explain", key: msg.id, meta, runId: msg.workflow_run_id });
@@ -322,7 +326,7 @@ export function messagesToTranscriptItems(
     }
 
     // Index warming renders only through activity spans.
-    if (msg.kind === "index_warming") {
+    if (presentation === "index_warming") {
       if (!msg.index_warming) continue;
       if (
         !shouldShowIndexWarmingInTranscript(verboseMode)
@@ -338,8 +342,13 @@ export function messagesToTranscriptItems(
       continue;
     }
 
+    if (presentation === "host_notice") {
+      items.push({ kind: "host_notice", key: msg.id, code: msg.host_signal_id?.trim() ?? "", text: msg.content });
+      continue;
+    }
+
     if (
-      msg.role === "user" &&
+      presentation === "user" &&
       (msg.content.trim() || (msg.artifact_ids?.length ?? 0) > 0 ||
         projectUserMessageParts(msg.content, msg.content_parts).copyText.trim())
     ) {
@@ -355,7 +364,7 @@ export function messagesToTranscriptItems(
       continue;
     }
 
-    if (msg.role === "assistant") {
+    if (presentation === "assistant") {
       const slotItem = coordinatorSlotItem(msg, {
         layout,
       });

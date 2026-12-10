@@ -4,17 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strconv"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
-)
-
-const (
-	DecisionNotFoundCode = "DECISION_NOT_FOUND"
 )
 
 // AnswerDecisionService resolves worker decisions.
@@ -28,10 +25,6 @@ type AnswerDecisionService struct {
 		Take(sessionID, jobID string, req api.WorkerDecisionRequest) bool
 	}
 }
-
-// DecisionNotShownCode refuses an answer to a question the coordinator's
-// request did not show, or showed and already had answered.
-const DecisionNotShownCode = "DECISION_NOT_SHOWN"
 
 // AnswerDecisionResult identifies the resolved choice.
 type AnswerDecisionResult struct {
@@ -48,10 +41,10 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 	option = strings.TrimSpace(option)
 	resolvedBy = strings.TrimSpace(resolvedBy)
 	if resolvedBy == "" {
-		resolvedBy = "coordinator"
+		resolvedBy = DecisionResolvedByCoordinator
 	}
 	switch resolvedBy {
-	case "coordinator", "user":
+	case DecisionResolvedByCoordinator, DecisionResolvedByUser:
 	default:
 		return AnswerDecisionResult{}, fmt.Errorf("resolved_by must be coordinator or user")
 	}
@@ -59,14 +52,14 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 		return AnswerDecisionResult{}, fmt.Errorf("answer decision not configured")
 	}
 	if jobID == "" {
-		return AnswerDecisionResult{}, s.reject(DecisionNotFoundCode, map[string]any{"worker": worker})
+		return AnswerDecisionResult{}, s.reject(policycode.DecisionNotFound, map[string]any{"worker": worker})
 	}
 	if option == "" {
 		return AnswerDecisionResult{}, fmt.Errorf("answer is required")
 	}
 	task, ok := s.Queue.Get(jobID)
 	if !ok || task == nil {
-		return AnswerDecisionResult{}, s.reject(DecisionNotFoundCode, map[string]any{"worker": worker})
+		return AnswerDecisionResult{}, s.reject(policycode.DecisionNotFound, map[string]any{"worker": worker})
 	}
 	if strings.TrimSpace(task.ParentSessionID) != sessionID {
 		return AnswerDecisionResult{}, fmt.Errorf("job %q belongs to another session", jobID)
@@ -80,10 +73,10 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 		return AnswerDecisionResult{}, fmt.Errorf("load decision: %w", err)
 	}
 	if !ok || dec.WorkerID != jobID {
-		return AnswerDecisionResult{}, s.reject(DecisionNotFoundCode, map[string]any{"worker": worker})
+		return AnswerDecisionResult{}, s.reject(policycode.DecisionNotFound, map[string]any{"worker": worker})
 	}
 	if !s.Shown.Take(sessionID, jobID, dec) {
-		return AnswerDecisionResult{}, s.reject(DecisionNotShownCode, map[string]any{"worker": worker})
+		return AnswerDecisionResult{}, s.reject(policycode.DecisionNotShown, map[string]any{"worker": worker})
 	}
 	// An offered option is chosen by its text or number; any other answer is
 	// taken as written.
@@ -91,24 +84,24 @@ func (s *AnswerDecisionService) AnswerJob(ctx context.Context, sessionID, worker
 	if picked, ok := resolveDecisionOption(option, dec.Options); ok {
 		chosen = picked
 	}
-	err = s.Resolver.Resolve(ctx, dec, DecisionAnswerMessage(chosen, resolvedBy))
+	err = s.Resolver.Resolve(ctx, dec, DecisionAnswerMessage(dec, chosen, resolvedBy))
 	if err != nil {
 		if errors.Is(err, errDecisionMissing) || errors.Is(err, errDecisionJobMismatch) {
-			return AnswerDecisionResult{}, s.reject(DecisionNotFoundCode, map[string]any{"worker": worker})
+			return AnswerDecisionResult{}, s.reject(policycode.DecisionNotFound, map[string]any{"worker": worker})
 		}
 		if errors.Is(err, errDecisionChanged) {
-			return AnswerDecisionResult{}, s.reject("DECISION_CHANGED", map[string]any{"worker": worker})
+			return AnswerDecisionResult{}, s.reject(policycode.DecisionChanged, map[string]any{"worker": worker})
 		}
 		var stateErr *DecisionStateError
 		if errors.As(err, &stateErr) {
-			return AnswerDecisionResult{}, s.reject("DECISION_NOT_SUSPENDED", map[string]any{"worker": worker, "status": stateErr.Status})
+			return AnswerDecisionResult{}, s.reject(policycode.DecisionNotSuspended, map[string]any{"worker": worker, "status": stateErr.Status})
 		}
 		return AnswerDecisionResult{}, err
 	}
 	return AnswerDecisionResult{JobID: jobID, Option: chosen, ResolvedBy: resolvedBy}, nil
 }
 
-func (s *AnswerDecisionService) reject(code string, data map[string]any) error {
+func (s *AnswerDecisionService) reject(code policycode.Code, data map[string]any) error {
 	var formatter *guidance.StaticRejectFormatter
 	if s != nil {
 		formatter = s.Reject
@@ -131,35 +124,51 @@ func resolveDecisionOption(input string, options []string) (string, bool) {
 	return "", false
 }
 
-// These prefixes identify host-authored decision answers.
+// Who answered a worker's decision, as recorded on its answer row.
 const (
-	DecisionAnswerCoordinator = "Coordinator decision"
-	DecisionAnswerUser        = "User decision (relayed by coordinator)"
+	DecisionResolvedByCoordinator = "coordinator"
+	DecisionResolvedByUser        = "user"
+)
+
+// The worker's model reads the answer as this prose.
+const (
+	decisionAnswerCoordinator = "Coordinator decision"
+	decisionAnswerUser        = "User decision (relayed by coordinator)"
 	decisionAnswerContinue    = "Continue the task with this choice."
 )
 
-// DecisionAnswerMessage renders the resume message for a resolved decision.
-func DecisionAnswerMessage(chosen, resolvedBy string) api.Message {
-	provenance := DecisionAnswerCoordinator
-	if resolvedBy == "user" {
-		provenance = DecisionAnswerUser
+// DecisionAnswerMessage renders the resume message for a resolved decision. Its
+// content is what the worker's model reads; its kind and workflow feedback
+// carry the question and answer for every other reader.
+func DecisionAnswerMessage(decision api.WorkerDecisionRequest, chosen, resolvedBy string) api.Message {
+	provenance := decisionAnswerCoordinator
+	if resolvedBy == DecisionResolvedByUser {
+		provenance = decisionAnswerUser
+	}
+	responseType := api.FeedbackResponseText
+	if len(decision.Options) > 0 {
+		responseType = api.FeedbackResponseSingleChoice
 	}
 	return api.Message{
 		Role:    api.MessageRoleUser,
 		Content: provenance + ": " + chosen + "\n" + decisionAnswerContinue,
+		Kind:    api.MessageKindWorkerDecisionAnswer,
+		WorkflowFeedback: &api.WorkflowFeedbackMeta{
+			Prompt:       decision.Question,
+			ResponseType: responseType,
+			Options:      append([]string(nil), decision.Options...),
+			AllowOther:   len(decision.Options) > 0,
+			Answer:       chosen,
+			ResolvedBy:   resolvedBy,
+		},
 	}
 }
 
-// DecisionAnswerFromMessage parses the host-authored decision prefix.
-func DecisionAnswerFromMessage(message api.Message) (option, resolvedBy string, ok bool) {
-	if message.Role != api.MessageRoleUser {
-		return "", "", false
+// DecisionAnswerFromMessage returns the question and answer a decision answer
+// row carries.
+func DecisionAnswerFromMessage(message api.Message) (api.WorkflowFeedbackMeta, bool) {
+	if message.Kind != api.MessageKindWorkerDecisionAnswer || message.WorkflowFeedback == nil {
+		return api.WorkflowFeedbackMeta{}, false
 	}
-	first, _, _ := strings.Cut(message.Content, "\n")
-	for prefix, by := range map[string]string{DecisionAnswerCoordinator: "coordinator", DecisionAnswerUser: "user"} {
-		if rest, found := strings.CutPrefix(first, prefix+": "); found {
-			return rest, by, true
-		}
-	}
-	return "", "", false
+	return *message.WorkflowFeedback, true
 }

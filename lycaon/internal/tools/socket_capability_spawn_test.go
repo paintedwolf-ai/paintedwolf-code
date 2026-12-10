@@ -1,10 +1,6 @@
 package tools
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilitygrants"
-	"github.com/lycaon/lycaon/internal/isolation"
-	"github.com/lycaon/lycaon/internal/session/approvalstate"
-
 	"net"
 	"os"
 	"path/filepath"
@@ -12,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -165,7 +164,7 @@ func (r *memorySocketRuntime) AppliedGrants(string) []confine.SocketGrant {
 func (r *memorySocketRuntime) AuthorizedGrants(_ string, identity hitl.EffectPermitIdentity, actionDigest string, requested []confine.SocketGrant) []confine.SocketGrant {
 	out := make([]confine.SocketGrant, 0, len(requested))
 	for _, g := range requested {
-		key := identity.Key() + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
+		key := identity.SessionID + "|" + identity.ToolCallID + "|" + identity.ExecutionID + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
 		if r.used[key] {
 			continue
 		}
@@ -190,12 +189,12 @@ func (r *memorySocketRuntime) IssuePermit(_ string, identity hitl.EffectPermitId
 	if r.permits == nil {
 		r.permits = map[string]confine.SocketGrant{}
 	}
-	key := identity.Key() + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
+	key := identity.SessionID + "|" + identity.ToolCallID + "|" + identity.ExecutionID + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
 	r.permits[key] = g
 }
 
 func (r *memorySocketRuntime) ConsumePermit(identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) (bool, error) {
-	key := identity.Key() + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
+	key := identity.SessionID + "|" + identity.ToolCallID + "|" + identity.ExecutionID + "|" + actionDigest + "|" + g.ApprovedPath + "|" + g.ResolvedPath + "|" + g.Binding.Key()
 	if r.used == nil {
 		r.used = map[string]bool{}
 	}
@@ -238,8 +237,8 @@ func TestConfineRequestForSpawnIgnoresForgedRawRequest(t *testing.T) {
 	tctx.Socket = InvocationSocket{
 		SocketGrants: []confine.SocketGrant{g}, SocketActionDigest: "action-digest", SocketCapabilityRuntime: sockets,
 	}
-	if _, reject := ConfineRequestForSpawn(ctx, tctx, []string{dir}); reject == nil || reject.Code != isolation.CodeSocketPermitRequired {
-		t.Fatalf("socket without a permit = %+v, want %s", reject, isolation.CodeSocketPermitRequired)
+	if _, reject := ConfineRequestForSpawn(ctx, tctx, []string{dir}); reject == nil || reject.Code != policycode.SandboxSocketPermitRequired {
+		t.Fatalf("socket without a permit = %+v, want %s", reject, policycode.SandboxSocketPermitRequired)
 	}
 
 	tctx.Socket = InvocationSocket{}
@@ -247,8 +246,8 @@ func TestConfineRequestForSpawnIgnoresForgedRawRequest(t *testing.T) {
 		DirectIPRequested: true, DirectIPActionDigest: "action-digest", DirectIPRequestDigest: "request",
 		DirectIPConfineDigest: "confinement", DirectIPCapabilityRuntime: approvalstate.NewDirectIPCapabilityRuntime(),
 	}
-	if _, reject := ConfineRequestForSpawn(ctx, tctx, []string{dir}); reject == nil || reject.Code != isolation.CodeDirectIPAuthorizationChanged {
-		t.Fatalf("direct IP without a permit = %+v, want %s", reject, isolation.CodeDirectIPAuthorizationChanged)
+	if _, reject := ConfineRequestForSpawn(ctx, tctx, []string{dir}); reject == nil || reject.Code != policycode.SandboxDirectIpAuthorizationChanged {
+		t.Fatalf("direct IP without a permit = %+v, want %s", reject, policycode.SandboxDirectIpAuthorizationChanged)
 	}
 }
 
@@ -286,7 +285,7 @@ func TestConfineRequestForSpawnConsumesPermit(t *testing.T) {
 	if reject == nil {
 		t.Fatal("expected reject after permit consumption")
 	}
-	if reject.Code != "SANDBOX_SOCKET_PERMIT_REQUIRED" {
+	if reject.Code != policycode.SandboxSocketPermitRequired {
 		t.Fatalf("reject code = %q, want SANDBOX_SOCKET_PERMIT_REQUIRED", reject.Code)
 	}
 }

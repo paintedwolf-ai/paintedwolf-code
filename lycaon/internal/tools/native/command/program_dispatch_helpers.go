@@ -10,8 +10,10 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -23,7 +25,7 @@ var _ commandprogram.NestedCommand = (*ProgramDispatcher)(nil)
 // same admission and receipts as any reached command.
 func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram.OperationRequest, argv commandprogram.Fields, environment map[string]string, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	if len(argv) == 0 {
-		return refusedResult("COMMAND_OPERAND_INVALID"), fmt.Errorf("nested command requires a program")
+		return refusedResult(policycode.CommandOperandInvalid), fmt.Errorf("nested command requires a program")
 	}
 	streams.Output = d.syncWriter(streams.Output)
 	streams.Error = d.syncWriter(streams.Error)
@@ -35,15 +37,15 @@ func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram
 	child := commandprogram.NextExecution(parent.Invocation, parent.Invocation.Identity.NodeID, parent.Invocation.Span)
 	child.Scope = parent.Invocation.Scope
 	request := commandprogram.OperationRequest{Wait: parent.Wait, Invocation: child, OperationID: argv[0].Value, Statement: parent.Statement, Argv: argv, Environment: entries, Process: parent.Process}
-	if resolved, ok, err := commandprogram.ResolveCommand(argv); err == nil && ok && resolved.Name != "external" {
+	if resolved, ok, err := commandprogram.ResolveCommand(argv); err == nil && ok && !resolved.LaunchesExternalProgram() {
 		if bound, err := d.binder.Bind(resolved, argv); err == nil && bound.Help {
 			request.OperationID = resolved.Name
 			return d.Invoke(ctx, request, streams)
 		}
 	}
 	spec, native := d.run.commands[argv[0].Value]
-	if !native || spec.Name == "external" {
-		request.OperationID = "external"
+	if !native || spec.LaunchesExternalProgram() {
+		request.OperationID = toolcontract.ExternalLaunchForm()
 		return d.Launch(ctx, request, streams)
 	}
 	request.OperationID = spec.Name
@@ -213,7 +215,7 @@ func (d *ProgramDispatcher) structuralDefinition(construct string) (toolcontract
 	}
 	var commands []toolcontract.CommandSpecification
 	definition, err := toolcontract.NewOperationDefinition(toolcontract.OperationFacts{
-		Identity: "program " + construct, Version: 1, Contract: contract, Arguments: json.RawMessage(`{"type":"object"}`),
+		Identity: toolcontract.ProgramConstructOperation(construct), Version: 1, Contract: contract, Arguments: json.RawMessage(`{"type":"object"}`),
 		Commands: commands, Resources: d.run.catalog.Language.Limits, ProgressGate: toolcontract.ProgressNotRequired, RejectionContract: "command",
 		Streams: toolcontract.StreamContract{Input: "program streams", Output: "program streams", Error: "typed owner rejection; prose is diagnostic", Statuses: map[int]string{0: "aggregate status of the construct"}},
 	})
@@ -253,10 +255,10 @@ func (d *ProgramDispatcher) NativeBound(name string) bool {
 		return true
 	}
 	spec, native := d.run.commands[name]
-	if !native || spec.Name == "external" {
-		return spec.Name == "external"
+	if !native || spec.LaunchesExternalProgram() {
+		return spec.LaunchesExternalProgram()
 	}
-	return d.natives[spec.Name].Prepare != nil || pathCommands[spec.Name] || d.builtins[spec.Name] != nil
+	return d.natives[spec.Name].Prepare != nil || spec.PathFrame != "" || d.builtins[spec.Name] != nil
 }
 
 func (d *ProgramDispatcher) BaseEnvironment() []string {
@@ -299,13 +301,14 @@ func definitionHasCommand(definition toolcontract.OperationDefinition, name stri
 	return false
 }
 
+// selectEffectMode is the declared mode an owner requested, or the command's
+// one mode. A command with several modes and no declared request selects
+// none, so binding refuses it rather than classing it as one of them.
 func selectEffectMode(spec toolcontract.CommandSpecification, requested string) string {
-	for _, effect := range spec.Effects {
-		if effect.Mode == requested && requested != "" {
-			return requested
-		}
+	if _, ok := spec.Effect(requested); ok {
+		return requested
 	}
-	if len(spec.Effects) > 0 {
+	if len(spec.Effects) == 1 {
 		return spec.Effects[0].Mode
 	}
 	return ""
@@ -384,7 +387,7 @@ func (d *ProgramDispatcher) childEffectSet(ctx context.Context, spec toolcontrac
 // counts as every effect.
 func (d *ProgramDispatcher) boundChildEffects(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest) toolcontract.CommandEffects {
 	readonly, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
-	childArgv, dispatches := childArgv(d.binder, spec, request.Argv)
+	childArgv, dispatches := commandmode.ChildArgv(d.binder, spec, request.Argv)
 	if !dispatches {
 		return readonly
 	}
@@ -392,43 +395,6 @@ func (d *ProgramDispatcher) boundChildEffects(ctx context.Context, spec toolcont
 		return readonly
 	}
 	return d.commandEffects(ctx, childArgv, 0)
-}
-
-// childArgv is the command line a dispatching utility runs; dispatches is false
-// for a utility that runs none.
-func childArgv(binder commandprogram.ArgvBinder, spec toolcontract.CommandSpecification, argv commandprogram.Fields) ([]string, bool) {
-	switch spec.Name {
-	case "xargs":
-		if bound, err := binder.Bind(spec, argv); err == nil {
-			return bound.Operands().Values(), true
-		}
-		return nil, true
-	case "env":
-		if bound, err := binder.Bind(spec, argv); err == nil {
-			for i, op := range bound.Operands() {
-				if idx := strings.IndexByte(op.Value, '='); idx <= 0 {
-					return bound.Operands()[i:].Values(), true
-				}
-			}
-		}
-		return nil, true
-	case "git":
-		// Global options end at the subcommand, which resolves as a two-word
-		// command the way dispatch resolves it.
-		if bound, err := binder.Bind(spec, argv); err == nil && len(bound.Operands()) > 0 {
-			return append([]string{"git"}, bound.Operands().Values()...), true
-		}
-		return nil, false
-	case "find":
-		values := argv.Values()
-		for i := 1; i < len(values); i++ {
-			if values[i] == "-exec" && i+1 < len(values) {
-				return values[i+1:], true
-			}
-		}
-		return nil, true
-	}
-	return nil, false
 }
 
 // maxChildDepth bounds dispatchers nested in dispatchers (env FOO=1 xargs ...).
@@ -444,7 +410,7 @@ func (d *ProgramDispatcher) commandEffects(ctx context.Context, argv []string, d
 	if !ok || depth >= maxChildDepth {
 		return every
 	}
-	if spec.Name == "external" {
+	if spec.LaunchesExternalProgram() {
 		external, _ := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
 		return external
 	}
@@ -462,7 +428,7 @@ func (d *ProgramDispatcher) commandEffects(ctx context.Context, argv []string, d
 	for _, effect := range effects {
 		var child *toolcontract.CommandEffects
 		if slices.Contains(effect.Requires, "bound-child-effect-set") {
-			nested, dispatches := childArgv(d.binder, spec, valueFields(argv))
+			nested, dispatches := commandmode.ChildArgv(d.binder, spec, valueFields(argv))
 			switch {
 			case !dispatches:
 				return every
@@ -531,7 +497,7 @@ func (d *ProgramDispatcher) childSpec(argv []string) (toolcontract.CommandSpecif
 // destination path and its expected and observed revisions.
 func revisionConflict(err error) *toolcontract.RevisionConflict {
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "COMMAND_REVISION_CONFLICT" {
+	if reject == nil || reject.Code != policycode.CommandRevisionConflict {
 		return nil
 	}
 	path, _ := reject.Data["path"].(string)
@@ -548,7 +514,7 @@ func programResourceRefusal(reject *toolrejection.ToolReject) bool {
 		return false
 	}
 	switch reject.Code {
-	case "COMMAND_LIMIT_EXCEEDED", "GREP_MATCH_BUDGET", "JQ_INPUT_TOO_LARGE":
+	case policycode.CommandLimitExceeded, policycode.GrepMatchBudget, policycode.JqInputTooLarge:
 		return true
 	default:
 		return false

@@ -6,10 +6,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 )
-
-const surveyByteClampHintCode = "TOOL_SURVEY_BYTE_CLAMPED"
 
 var paginatedPageKeys = []string{"results", "matches", "entries", "tags"}
 
@@ -84,11 +83,11 @@ func markPaginatedTruncated(obj map[string]any, offset, kept, originalLen int) {
 	next := offset + kept
 	obj["next_offset"] = next
 	prev, _ := obj["truncation_banner"].(string)
-	notice := surveyByteClampHintCode
+	notice := policycode.ToolSurveyByteClamped
 	if strings.TrimSpace(prev) == "" {
-		obj["truncation_banner"] = notice
-	} else if !strings.Contains(prev, notice) {
-		obj["truncation_banner"] = prev + "\n" + notice
+		obj["truncation_banner"] = notice.String()
+	} else if !strings.Contains(prev, notice.String()) {
+		obj["truncation_banner"] = prev + "\n" + notice.String()
 	}
 	if receiptRaw, ok := obj["receipt"].(map[string]any); ok {
 		receiptRaw["truncated"] = true
@@ -140,7 +139,7 @@ func clampReadContent(obj map[string]any, maxBytes int) (string, int, bool) {
 	if receiptRaw, ok := obj["receipt"].(map[string]any); ok {
 		receiptRaw["truncated"] = true
 	}
-	banner := surveyByteClampHintCode
+	banner := policycode.ToolSurveyByteClamped.String()
 	if prev, _ := obj["truncation_banner"].(string); strings.TrimSpace(prev) != "" {
 		banner = prev + "\n" + banner
 	}

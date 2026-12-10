@@ -8,6 +8,7 @@ when: paintedwolf.batch_phase == "synthesize" && tool == "pack_board" && !painte
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
+x-paintedwolf-families: [host_block]
 message: Tool not allowed in current coordinator batch phase
 what: 'The board is unavailable while the batch is in {{ paintedwolf.batch_phase }}.'
 cause: "The current batch is ready for synthesis and already carries its board context."

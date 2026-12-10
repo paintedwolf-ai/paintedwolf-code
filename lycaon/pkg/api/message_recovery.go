@@ -51,7 +51,7 @@ func IsActiveRepair(message Message) bool {
 
 func isHostGuidance(message Message) bool {
 	return message.Role == MessageRoleUser && message.Origin == MessageOriginHost &&
-		message.Authority == ContentAuthoritySystem && message.Visibility == MessageVisibilityInternal &&
+		message.Authority.Effective() == ContentAuthoritySystem && message.Visibility == MessageVisibilityInternal &&
 		message.Kind == MessageKindCoordinatorGuidance
 }
 

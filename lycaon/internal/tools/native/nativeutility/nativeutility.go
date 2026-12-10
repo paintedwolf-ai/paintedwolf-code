@@ -9,6 +9,7 @@ import (
 	"io"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -20,7 +21,7 @@ import (
 // status-one result (no match, differences) as publishable.
 func Settle(err error, status int, comparison bool) toolcontract.ProducerResult {
 	if err == nil {
-		result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+		result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 		switch {
 		case status == 0:
 			result.PublicationEligible = true
@@ -29,12 +30,12 @@ func Settle(err error, status int, comparison bool) toolcontract.ProducerResult 
 		}
 		return result
 	}
-	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		result.Status, result.Terminal, result.StopCode = 2, toolcontract.ProducerRefused, reject.Code
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, ""
+		result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, policycode.Code{}
 	}
 	return result
 }
@@ -54,7 +55,7 @@ func ArgvRejection(err error, spec toolcontract.CommandSpecification) error {
 
 // Usage refuses a form the catalog admits syntactically but whose word is invalid.
 func Usage(spec toolcontract.CommandSpecification, word commandprogram.Field, expected string) error {
-	return toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{
+	return toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{
 		"command": spec.Name, "word": word.Value, "expected": expected, "reason": expected, "expected_form": spec.Argv,
 		"source_start_byte": word.Span.StartByte, "source_end_byte": word.Span.EndByte, "source_line": word.Span.Line, "source_column": word.Span.Column,
 	})
@@ -92,7 +93,7 @@ func WriteChunked(ctx context.Context, w io.Writer, limitID string, maximum int6
 
 // Unsupported refuses a catalogued form this host does not run here.
 func Unsupported(spec toolcontract.CommandSpecification, word commandprogram.Field, expected string) error {
-	return toolrejection.RejectInvalidArguments("COMMAND_NATIVE_FORM_UNSUPPORTED", map[string]any{
+	return toolrejection.RejectInvalidArguments(policycode.CommandNativeFormUnsupported, map[string]any{
 		"command": spec.Name, "word": word.Value, "expected": expected, "expected_form": spec.Argv,
 		"source_start_byte": word.Span.StartByte, "source_end_byte": word.Span.EndByte, "source_line": word.Span.Line, "source_column": word.Span.Column,
 	})

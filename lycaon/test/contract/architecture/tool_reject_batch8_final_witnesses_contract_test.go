@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -31,7 +31,7 @@ func batch8AuthorityScope(site rejectinventory.Site) bool {
 		"internal/session/workercompletion/report_acceptance.go":
 		return true
 	case "internal/toolexecution/execution_capability_review.go":
-		return site.Line == 36
+		return site.Line == 35
 	default:
 		return false
 	}
@@ -44,13 +44,13 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		t.Helper()
 		var gotCode string
 		if reject := toolrejection.AsToolReject(err); reject != nil {
-			gotCode = reject.Code
+			gotCode = reject.Code.String()
 		} else if refusal, ok := guidance.RefusalFromError(err); ok {
-			gotCode = refusal.Code()
+			gotCode = refusal.Code().String()
 		} else {
 			var direct *toolrejection.ToolReject
 			if errors.As(err, &direct) && direct != nil {
-				gotCode = direct.Code
+				gotCode = direct.Code.String()
 			} else {
 				t.Fatalf("%s: expected ToolReject or Refusal, got %v", name, err)
 			}
@@ -68,7 +68,8 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 
 	// 1 & 2. toolfeedback/block_plane.go:61,73 — nil and empty renderer paths.
 	preInvokeRule := &oar.Rule{
-		ID:          hitl.CodeApprovalRuleDenied,
+		ID:          policycode.ApprovalRuleDenied.String(),
+		Code:        policycode.ApprovalRuleDenied,
 		Kind:        oar.KindPolicy,
 		Anchor:      oar.AnchorToolPreInvoke,
 		Effect:      oar.EffectBlock,
@@ -82,12 +83,13 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"block_plane nil renderer fallback",
 		err,
-		hitl.CodeApprovalRuleDenied,
+		policycode.ApprovalRuleDenied.String(),
 		"field github.com/lycaon/lycaon/internal/toolfeedback.BlockPlane.Renderer",
 	)
 
 	postTurnRule := &oar.Rule{
-		ID:          hitl.CodeApprovalRuleDenied,
+		ID:          policycode.ApprovalRuleDenied.String(),
+		Code:        policycode.ApprovalRuleDenied,
 		Kind:        oar.KindPolicy,
 		Anchor:      oar.AnchorCoordinatorPostTurn,
 		Effect:      oar.EffectBlock,
@@ -114,7 +116,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"block_plane empty rendered block fallback",
 		err,
-		hitl.CodeApprovalRuleDenied,
+		policycode.ApprovalRuleDenied.String(),
 		"github.com/lycaon/lycaon/internal/oar.FirstBlock",
 	)
 
@@ -131,13 +133,14 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"program_policy_block retained block",
 		err,
-		hitl.CodeApprovalRuleDenied,
+		policycode.ApprovalRuleDenied.String(),
 		"field github.com/lycaon/lycaon/internal/oar.Decision.Effect",
 	)
 
 	// 4. session/workercompletion/report_acceptance.go:26 — worker report rejected.
 	workerRule := &oar.Rule{
-		ID:          "WORKER_TURN_NO_PROSE",
+		ID:          policycode.WorkerTurnNoProse.String(),
+		Code:        policycode.WorkerTurnNoProse,
 		Kind:        oar.KindPolicy,
 		Anchor:      oar.AnchorWorkerReportCheck,
 		Effect:      oar.EffectBlock,
@@ -188,7 +191,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"process_control without fs jail",
 		err,
-		isolation.CodeExecutionBoundaryUnavailable,
+		policycode.SandboxExecutionBoundaryUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.ProcessControl",
 	)
 
@@ -240,7 +243,7 @@ func TestBatch8OARAndBoundaryRefusalWitnessGateDetectsUnwitnessedSite(t *testing
 		},
 		{
 			name:     "drop execution_capability_review process_control witness",
-			code:     isolation.CodeExecutionBoundaryUnavailable,
+			code:     policycode.SandboxExecutionBoundaryUnavailable.String(),
 			decision: "field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.ProcessControl",
 			wantFile: "internal/toolexecution/execution_capability_review.go",
 		},

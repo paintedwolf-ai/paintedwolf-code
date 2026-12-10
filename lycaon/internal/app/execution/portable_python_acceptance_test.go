@@ -18,11 +18,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/app/execution"
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/documentcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -38,7 +39,7 @@ func buildInstalledExecutionRuntime(t *testing.T) (execution.Runtime, string) {
 	t.Setenv(configdir.EnvConfigDir, cfgDir)
 
 	catalog := extpackstest.StockCatalog(t)
-	rt, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
+	rt, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t), confine.OSCredentialStores{})
 	testutil.FailErr(t, "execution.Build with staged engine-root image", err)
 	if rt.Host.Commands.PortablePython() == nil {
 		t.Fatal("expected execution.Build to auto-wire portablepython.Service")
@@ -366,7 +367,7 @@ func checkInstalledAuthorityRefusals(t *testing.T, ctx context.Context, rt execu
 	roResp := runInstalledPython(t, ctx, rt, map[string]any{
 		"code": `open("worker_ro.txt", "w").write("nope")`,
 	}, workspaceTC("sess-worker-ro", "worker_readonly", "implement_investigate", wsDir))
-	if roResp.CleanCompletion || roResp.Stop == nil || roResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if roResp.CleanCompletion || roResp.Stop == nil || roResp.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("worker_readonly on implement_investigate = %+v, want COMMAND_EFFECT_NOT_ALLOWED", roResp)
 	}
 	if _, err := os.Stat(filepath.Join(wsDir, "worker_ro.txt")); !os.IsNotExist(err) {
@@ -377,7 +378,7 @@ func checkInstalledAuthorityRefusals(t *testing.T, ctx context.Context, rt execu
 	unkResp := runInstalledPython(t, ctx, rt, map[string]any{
 		"code": `open("unknown_profile.txt", "w").write("nope")`,
 	}, workspaceTC("sess-unknown-prof", "nonexistent_profile_xyz", "implement_investigate", wsDir))
-	if unkResp.CleanCompletion || unkResp.Stop == nil || unkResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if unkResp.CleanCompletion || unkResp.Stop == nil || unkResp.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("unresolved profile on implement_investigate = %+v, want COMMAND_EFFECT_NOT_ALLOWED", unkResp)
 	}
 	if _, err := os.Stat(filepath.Join(wsDir, "unknown_profile.txt")); !os.IsNotExist(err) {
@@ -390,7 +391,7 @@ func checkInstalledAuthorityRefusals(t *testing.T, ctx context.Context, rt execu
 			"code": `import sys; open(sys.argv[1], "w").write("pwned")`,
 			"args": []any{prot},
 		}, workspaceTC("sess-prot-"+filepath.Base(prot), "implement", "", wsDir))
-		if pResp.CleanCompletion || pResp.Stop == nil || pResp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+		if pResp.CleanCompletion || pResp.Stop == nil || pResp.Stop.Code != policycode.CommandEffectNotAllowed {
 			t.Fatalf("protected path %s = %+v, want COMMAND_EFFECT_NOT_ALLOWED", prot, pResp)
 		}
 	}
@@ -420,7 +421,7 @@ func checkInstalledScratchIsolation(t *testing.T, ctx context.Context, rt execut
 	testutil.FailErr(t, "plant orphan scratch file", os.WriteFile(filepath.Join(orphanDir, "leftover.tmp"), []byte("stale"), 0o600))
 
 	catalog := extpackstest.StockCatalog(t)
-	restarted, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t))
+	restarted, err := execution.Build(nil, "", catalog, decide.Reranker{}, nil, pythonTestMatcher(t), confine.OSCredentialStores{})
 	testutil.FailErr(t, "restart execution.Build for orphan scratch sweep", err)
 	t.Cleanup(func() {
 		if svc := restarted.Host.Commands.PortablePython(); svc != nil {

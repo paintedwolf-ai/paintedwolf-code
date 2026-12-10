@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -45,7 +46,7 @@ type PythonExecutionResponse struct {
 	ExitCode                 int
 	Stdout                   string
 	Stderr                   string
-	StopCode                 string
+	StopCode                 policycode.Code
 	StopMsg                  string
 	RedirectSecretReferences []string
 	SecretRequestPosition    string
@@ -110,7 +111,7 @@ func markdownItNativeOperation(spec toolcontract.CommandSpecification, runner Py
 func selectPythonEffectMode(spec toolcontract.CommandSpecification, run *programRun) (string, error) {
 	mutation, _ := toolcontract.NewCommandEffects(toolcontract.CommandMutation)
 	readOnly := run != nil && (run.tc.Source.ReadOnly || run.tc.Source.AskMode || !run.surface.AllowsEffects(mutation))
-	mode, ok := commandmode.SelectPythonMode(spec, readOnly)
+	mode, ok := commandmode.SelectAuthorityMode(spec, readOnly)
 	if !ok {
 		return "", fmt.Errorf("native %s contract has no mode for the selected authority", spec.Name)
 	}
@@ -129,8 +130,8 @@ func runManagedPython(
 	configure func(*PythonExecutionRequest) error,
 ) (toolcontract.ProducerResult, error) {
 	if runner == nil {
-		writeHostRefusal(streams, cmdName, "", "COMMAND_PLATFORM_UNAVAILABLE")
-		return refusedResult("COMMAND_PLATFORM_UNAVAILABLE"), toolrejection.RejectInvalidArguments("COMMAND_PLATFORM_UNAVAILABLE", map[string]any{
+		writeHostRefusal(streams, cmdName, "", policycode.CommandPlatformUnavailable.String())
+		return refusedResult(policycode.CommandPlatformUnavailable), toolrejection.RejectInvalidArguments(policycode.CommandPlatformUnavailable, map[string]any{
 			"command": cmdName,
 			"reason":  "portable python runtime is not configured",
 		})
@@ -156,7 +157,7 @@ func runManagedPython(
 		ToolCtx:  tc,
 	}
 	if err := configure(&req); err != nil {
-		return refusedResult("COMMAND_OPERAND_INVALID"), err
+		return refusedResult(policycode.CommandOperandInvalid), err
 	}
 	resp, err := runner.ExecuteCommand(ctx, req)
 	if err != nil {
@@ -179,7 +180,7 @@ func runManagedPython(
 			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectUnknown}, werr
 		}
 	}
-	if resp.StopCode != "" {
+	if !resp.StopCode.IsZero() {
 		facts := map[string]any{
 			"python_guest":        true,
 			"python_http_request": resp.HTTPRequest,
@@ -211,6 +212,6 @@ func runManagedPython(
 		Terminal:            toolcontract.ProducerCompleted,
 		Complete:            true,
 		PublicationEligible: resp.ExitCode == 0,
-		EffectCertainty:     toolcontract.NoEffect,
+		EffectCertainty:     toolcontract.EffectNone,
 	}, nil
 }

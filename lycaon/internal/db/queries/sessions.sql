@@ -174,10 +174,18 @@ WHERE s.archived_at IS NULL
     SELECT session_id FROM pending_checkpoint_scopes
     UNION
     SELECT session_id FROM workflow_runs
-    WHERE parent_run_id IS NULL AND status IN ('running', 'paused', 'paused_on_child')
+    WHERE parent_run_id IS NULL AND status IN (
+        -- codegen:WorkflowRunStatus.active:start
+        'running', 'paused', 'paused_on_child'
+        -- codegen:WorkflowRunStatus.active:end
+    )
     UNION
     SELECT session_id FROM workflow_runs
-    WHERE parent_run_id IS NOT NULL AND status IN ('running', 'paused', 'paused_on_child')
+    WHERE parent_run_id IS NOT NULL AND status IN (
+        -- codegen:WorkflowRunStatus.active:start
+        'running', 'paused', 'paused_on_child'
+        -- codegen:WorkflowRunStatus.active:end
+    )
     UNION
     SELECT t.session_id FROM turns t
     JOIN sessions ts ON ts.id = t.session_id
@@ -197,13 +205,24 @@ GROUP BY session_id;
 
 -- name: LastAssistantMessageContent :one
 SELECT content FROM messages
-WHERE session_id = ? AND role = 'assistant' AND visibility = 'transcript'
+WHERE session_id = ? AND role =
+    -- codegen:MessageRole=assistant:start
+    'assistant'
+    -- codegen:MessageRole=assistant:end
+AND visibility =
+    -- codegen:MessageVisibility=transcript:start
+    'transcript'
+    -- codegen:MessageVisibility=transcript:end
 ORDER BY ord DESC
 LIMIT 1;
 
 -- name: LastTurnMessageContent :one
 SELECT content FROM messages
-WHERE session_id = ? AND role IN ('user', 'assistant') AND visibility = 'transcript'
+WHERE session_id = ? AND role IN (
+    -- codegen:MessageRole.conversational:start
+    'user', 'assistant'
+    -- codegen:MessageRole.conversational:end
+) AND visibility = 'transcript'
 ORDER BY ord DESC
 LIMIT 1;
 
@@ -327,8 +346,8 @@ INSERT INTO messages (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: InsertSessionEntry :exec
-INSERT INTO session_entries (id, session_id, ord, resource_kind, resource_id, created_at)
-VALUES (?, ?, ?, ?, ?, ?);
+INSERT INTO session_entries (id, session_id, ord, created_at)
+VALUES (?, ?, ?, ?);
 
 -- ord, ts, and author_person_id are creation-time fields and stay out of
 -- updates; a settled draft displays when it began.
@@ -587,7 +606,11 @@ ORDER BY admission_seq;
 -- name: ListUnsettledUserPromptSubmissionIDs :many
 SELECT id
 FROM prompt_submissions
-WHERE session_id = ? AND status IN ('queued', 'running') AND origin = 'user'
+WHERE session_id = ? AND status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin = 'user'
 ORDER BY admission_seq;
 
 -- The status transition and claim token fence execution and closeout.
@@ -632,7 +655,11 @@ WHERE status = 'running' AND origin = 'user';
 UPDATE prompt_submissions
 SET status = 'interrupted', error = 'host stopped during a host-initiated turn',
     completed_at = ?
-WHERE status IN ('queued', 'running') AND origin != 'user';
+WHERE status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin != 'user';
 
 -- name: ListQueuedUserPromptSubmissionIDs :many
 SELECT id FROM prompt_submissions
@@ -698,14 +725,22 @@ WHERE id = ? AND status = 'files_applied';
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
        COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
 FROM rewind_operations
-WHERE status IN ('prepared', 'applying', 'files_applied')
+WHERE status IN (
+    -- codegen:RewindStatus.recoverable:start
+    'prepared', 'applying', 'files_applied'
+    -- codegen:RewindStatus.recoverable:end
+)
 ORDER BY created_at, id;
 
 -- name: ListRewindOperationsForRecoverySession :many
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
        COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
 FROM rewind_operations
-WHERE status IN ('prepared', 'applying', 'files_applied') AND session_id = ?
+WHERE status IN (
+    -- codegen:RewindStatus.recoverable:start
+    'prepared', 'applying', 'files_applied'
+    -- codegen:RewindStatus.recoverable:end
+) AND session_id = ?
 ORDER BY created_at, id;
 
 -- Bounded GC for committed rewinds: the sweep removes leftover journals and
@@ -767,3 +802,22 @@ SELECT m.ts FROM session_source_turns t
 JOIN messages m ON m.id = t.opening_message_id
 WHERE t.session_id = ? AND m.origin = 'user' AND m.ts <= ?
 ORDER BY m.ord DESC LIMIT 1;
+
+-- name: HasActiveProjectSessions :one
+SELECT EXISTS(
+    SELECT 1 FROM sessions s
+    WHERE s.project_id = sqlc.arg(project_id)
+      AND s.archived_at IS NULL
+      AND (
+        s.status = 'busy'
+        OR s.activity_at > sqlc.arg(active_since)
+        OR EXISTS (
+          SELECT 1 FROM turns t
+          WHERE t.session_id = s.id AND t.status IN (
+              -- codegen:TurnStatus.unpublished:start
+              'running', 'recovering'
+              -- codegen:TurnStatus.unpublished:end
+          )
+        )
+      )
+) AS active;

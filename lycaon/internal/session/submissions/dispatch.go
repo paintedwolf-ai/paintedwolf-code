@@ -33,7 +33,8 @@ func (m *Service) Prompt(ctx context.Context, id string, text string) (*promptre
 func (m *Service) PromptWorker(ctx context.Context, id, jobID, text string) (*promptresult.Result, error) {
 	ctx, unlockDispatch := m.LockDispatch(ctx, id)
 	defer unlockDispatch()
-	resp, err := m.Input(ctx, id, promptinput.Input{Text: text, WorkerJobID: strings.TrimSpace(jobID)})
+	// Text, when present, is the coordinator's instruction for this round.
+	resp, err := m.Input(ctx, id, promptinput.Input{Text: text, WorkerJobID: strings.TrimSpace(jobID), WorkerAssignment: strings.TrimSpace(text) != ""})
 	if drainErr := m.DrainPromptSubmissions(context.WithoutCancel(ctx), id); drainErr != nil {
 		return nil, errors.Join(err, drainErr)
 	}
@@ -107,7 +108,7 @@ func (m *Service) AmbientWakeEligible(ctx context.Context, id string) (eligible 
 		return false, false
 	}
 	if sess.Status != api.SessionStatusIdle {
-		return false, sess.Status == api.SessionStatusBusy || sess.Status == api.SessionStatusPreparing
+		return false, sess.Status.IsWorking()
 	}
 	if m.hostBlocked != nil && m.hostBlocked(ctx, id) {
 		return false, false

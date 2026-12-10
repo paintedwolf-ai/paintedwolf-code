@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -48,7 +49,7 @@ func TestVerifyRejectsSubstituteBeforeProgramStarts(t *testing.T) {
 	tool := &native.VerifyTool{Programs: f.Runtime, DeclaredCommand: func(string) string { return "true" }}
 	_, err := f.Invoke(t, t.Context(), "verify", map[string]any{"command": "false"}, tool.Run)
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "VERIFY_DECLARED_COMMAND_OVERRIDE" || len(f.Programs(t)) != 0 {
+	if reject == nil || reject.Code != policycode.VerifyDeclaredCommandOverride || len(f.Programs(t)) != 0 {
 		t.Fatalf("programs=%v error=%v", f.Programs(t), err)
 	}
 }
@@ -56,7 +57,7 @@ func TestVerifyRejectsSubstituteBeforeProgramStarts(t *testing.T) {
 func TestVerifyWithoutSelectedCheckNeedsSource(t *testing.T) {
 	tool := &native.VerifyTool{}
 	_, err := tool.Run(t.Context(), map[string]any{}, tools.ToolContext{})
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "VERIFY_COMMAND_UNDECLARED" {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.VerifyCommandUndeclared {
 		t.Fatalf("error=%v", err)
 	}
 }
@@ -145,7 +146,7 @@ func TestVerifySchemaRefusesSeparatePipelineBeforeExecution(t *testing.T) {
 	_, err = f.Invoke(t, t.Context(), "verify", map[string]any{"pipeline": []any{"true"}}, func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		return f.Runtime.Executor.Invoke(ctx, "verify", args, tc)
 	})
-	if rejection := toolrejection.AsToolReject(err); rejection == nil || rejection.Code != "TOOL_ARGS_INVALID" || len(f.Programs(t)) != 0 {
+	if rejection := toolrejection.AsToolReject(err); rejection == nil || rejection.Code != policycode.ToolArgsInvalid || len(f.Programs(t)) != 0 {
 		t.Fatalf("schema bypassed: programs=%v error=%v", f.Programs(t), err)
 	}
 }

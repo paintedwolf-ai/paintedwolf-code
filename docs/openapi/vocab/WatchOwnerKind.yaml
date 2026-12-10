@@ -1,0 +1,16 @@
+# WatchOwnerKind: who a watch registration belongs to. Stored in
+# watch_registrations.owner_kind. The watch constants and the SQL lists are
+# generated from this file.
+name: WatchOwnerKind
+go_package: lycaon/internal/watch
+go_type: OwnerKind
+go_const_prefix: Owner
+description: Who a watch registration belongs to.
+groups:
+  agent: An agent in a chat or a worker set the watch, so the chat's watch tools list and read it.
+values:
+  - id: session
+    groups: [agent]
+  - id: job
+    groups: [agent]
+  - id: person

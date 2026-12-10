@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/summarize"
@@ -53,7 +54,7 @@ func TestCanonicalResultPathsReceiptsAndCommandCwd(t *testing.T) {
 	_, summarizeErr := (&survey.SummarizeTool{Boundary: boundary, Caps: summarize.DefaultCaps()}).Run(ctx,
 		map[string]any{"path": "@lycaon/primary-sentinel.txt", "pattern": `func handle[A-Z]`}, tctx)
 	var reject *toolrejection.ToolReject
-	if !errors.As(summarizeErr, &reject) || reject.Code != "SUMMARIZE_NO_MATERIAL" {
+	if !errors.As(summarizeErr, &reject) || reject.Code != policycode.SummarizeNoMaterial {
 		t.Fatalf("summarize err = %v, want SUMMARIZE_NO_MATERIAL", summarizeErr)
 	}
 	if reject.Data["path"] != "@lycaon/primary-sentinel.txt" {

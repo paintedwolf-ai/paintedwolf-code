@@ -4,9 +4,10 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/actionenvelope"
-	"github.com/lycaon/lycaon/internal/oarcopy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ContentObservation combines attributed content with response protocol facts.
@@ -63,8 +64,8 @@ type ContentSegment struct {
 	Content   string
 	Role      string
 	Origin    string
-	Authority string
-	TrustTier string
+	Authority api.ContentAuthority
+	TrustTier api.ContentTrustTier
 	Source    string
 }
 
@@ -90,7 +91,7 @@ type GuardContext struct {
 	Anchor             string
 	RejectData         map[string]map[string]any
 	ObservationData    map[string]any
-	ObservedRejectCode string
+	ObservedRejectCode policycode.Code
 	// Reach is the frozen model request this occurrence's reader acts on.
 	Reach        toolreach.Request
 	Published    map[string]any
@@ -243,11 +244,12 @@ func (gc *GuardContext) SetContentSegments(segments []ContentSegment) {
 		contents = append(contents, segment.Content)
 		gc.Content.ContentRoles = append(gc.Content.ContentRoles, provenanceValue(segment.Role))
 		gc.Content.ContentOrigins = append(gc.Content.ContentOrigins, provenanceValue(segment.Origin))
-		gc.Content.ContentAuthorities = append(gc.Content.ContentAuthorities, provenanceValue(segment.Authority))
-		trust := provenanceValue(segment.TrustTier)
-		gc.Content.ContentTrustTiers = append(gc.Content.ContentTrustTiers, trust)
+		authority := segment.Authority.Effective()
+		trust := segment.TrustTier.Effective()
+		gc.Content.ContentAuthorities = append(gc.Content.ContentAuthorities, string(authority))
+		gc.Content.ContentTrustTiers = append(gc.Content.ContentTrustTiers, string(trust))
 		gc.Content.ContentSources = append(gc.Content.ContentSources, strings.TrimSpace(segment.Source))
-		if trust == "untrusted" {
+		if trust != api.ContentTrustTierTrusted {
 			gc.Content.ContentContainsUntrusted = true
 		}
 	}
@@ -269,19 +271,13 @@ func (gc *GuardContext) DeriveToolClassFacts() {
 	if gc == nil {
 		return
 	}
-	t := gc.Invocation.Tool
-	gc.Invocation.ToolIsTask = t == "task"
-	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = oarcopy.ToolExecutionClasses(t)
-	gc.Invocation.ToolIsDelegation = t == "plan_from_blueprint" || t == "instruct_worker"
-	if contract, ok := toolcontract.Lookup(t); ok {
-		gc.Invocation.ToolIsState = contract.Owner == "workflow_state"
-		gc.Invocation.ToolIsHandoff = contract.Owner == "handoff"
-		gc.Invocation.ToolPayloadChunkable = contract.ChunkablePayload
-	} else {
-		gc.Invocation.ToolIsState = strings.HasPrefix(t, "state_")
-		gc.Invocation.ToolIsHandoff = strings.HasPrefix(t, "handoff_")
-		gc.Invocation.ToolPayloadChunkable = false
-	}
+	classes := toolcontract.InvocationClassesOf(gc.Invocation.Tool)
+	gc.Invocation.ToolIsTask = classes.Task
+	gc.Invocation.ToolIsDelegation = classes.Delegation
+	gc.Invocation.ToolIsPython, gc.Invocation.ToolIsProgram = classes.Python, classes.Program
+	gc.Invocation.ToolIsState = classes.State
+	gc.Invocation.ToolIsHandoff = classes.Handoff
+	gc.Invocation.ToolPayloadChunkable = classes.PayloadChunkable
 	if gc.Session.PermissionProfile == "" {
 		gc.Session.PermissionProfile = gc.Session.Role
 	}

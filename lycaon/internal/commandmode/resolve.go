@@ -75,7 +75,8 @@ func Resolve(ctx context.Context, words []string) (BoundInvocation, bool) {
 				return inv, true
 			}
 		}
-		if words[0] == "git" {
+		// An umbrella's subcommand words select its mode, never the umbrella.
+		if umbrella := idx.specs[words[0]]; umbrella.Child != nil && umbrella.Child.Source == toolcontract.ChildFromSubcommand {
 			return BoundInvocation{}, false
 		}
 	}
@@ -103,14 +104,19 @@ func resolveSpec(ctx context.Context, spec toolcontract.CommandSpecification, fi
 	}
 	var mode string
 	var ok bool
-	if spec.Name == "sed" {
+	if spec.ModeSelector == toolcontract.ModeSelectorSedScript {
 		mode, ok = SelectSedMode(ctx, bound)
 	} else {
-		mode, ok = SelectMultiMode(spec, bound)
+		mode, ok = SelectMode(spec, bound)
 	}
 	if !ok || !KnownMode(spec.Name, mode) {
 		return BoundInvocation{}, false
 	}
-	readOnlyMode, _ := SelectPythonMode(spec, true)
-	return BoundInvocation{Command: spec.Name, Mode: mode, ReadOnlyMode: readOnlyMode}, true
+	inv := BoundInvocation{Command: spec.Name, Mode: mode}
+	facts := Facts(bound)
+	facts.ReadOnlyAuthority = true
+	if readOnly, known := spec.SelectMode(facts); known && readOnly != mode {
+		inv.ReadOnlyMode = readOnly
+	}
+	return inv, true
 }

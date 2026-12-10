@@ -4,31 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/pkg/api"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
-)
-
-// Structured reject codes for recall.
-const (
-	recallHistoryInvalid     = "RECALL_HISTORY_INVALID"
-	recallQueryInvalid       = "RECALL_QUERY_INVALID"
-	recallScopeNotPermitted  = "RECALL_SCOPE_NOT_PERMITTED"
-	recallLiveCodeNotInScope = "RECALL_LIVE_CODE_NOT_IN_SCOPE"
-	recallUnavailable        = "RECALL_UNAVAILABLE"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext, svc *recall.Service) (string, error) {
 	query, _ := args["query"].(string)
 	if strings.TrimSpace(query) == "" && args["history"] == nil {
 		return "", &toolrejection.ToolReject{
-			Code:      recallQueryInvalid,
+			Code:      policycode.RecallQueryInvalid,
 			Retryable: true,
 			Data:      map[string]any{"reason": "empty query", "recall_allowed_fields": search.DSLFieldAllowlist()},
 		}
@@ -36,7 +28,7 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 	widen, err := recall.ParseWiden(stringArgOrEmpty(args, "widen"))
 	if err != nil {
 		return "", &toolrejection.ToolReject{
-			Code:      recallScopeNotPermitted,
+			Code:      policycode.RecallScopeNotPermitted,
 			Retryable: true,
 			Data:      map[string]any{"reason": "unknown widen value", "recall_widen_invalid": true},
 		}
@@ -84,12 +76,12 @@ func runRecall(ctx context.Context, args map[string]any, tctx tools.ToolContext,
 func recallReject(err error) error {
 	var coordinates *recall.ErrHistoryCoordinates
 	if errors.As(err, &coordinates) {
-		return &toolrejection.ToolReject{Code: recallHistoryInvalid, Retryable: true, Data: recallCoordinateRejectFacts(coordinates)}
+		return &toolrejection.ToolReject{Code: policycode.RecallHistoryInvalid, Retryable: true, Data: recallCoordinateRejectFacts(coordinates)}
 	}
 	var denied *recall.ErrScopeDenied
 	if asScopeDenied(err, &denied) {
 		return &toolrejection.ToolReject{
-			Code:      recallScopeNotPermitted,
+			Code:      policycode.RecallScopeNotPermitted,
 			Retryable: true,
 			Data:      map[string]any{"role": string(denied.Role), "widen": string(denied.Widen)},
 		}
@@ -97,7 +89,7 @@ func recallReject(err error) error {
 	var liveCode *recall.ErrLiveCodeRequested
 	if asLiveCode(err, &liveCode) {
 		return &toolrejection.ToolReject{
-			Code:      recallLiveCodeNotInScope,
+			Code:      policycode.RecallLiveCodeNotInScope,
 			Retryable: true,
 			Data:      map[string]any{"kind": liveCode.Kind},
 		}
@@ -105,17 +97,17 @@ func recallReject(err error) error {
 	var parseErr *search.ParseError
 	if asParseError(err, &parseErr) {
 		return &toolrejection.ToolReject{
-			Code:      recallQueryInvalid,
+			Code:      policycode.RecallQueryInvalid,
 			Retryable: true,
 			Data: map[string]any{
 				"field": parseErr.Field, "recall_allowed_fields": search.DSLFieldAllowlist(),
 				"offset": parseErr.Offset, "reason": parseErr.Message,
-				"recall_query_time_invalid": parseErr.Field == "after" || parseErr.Field == "before",
+				"recall_query_time_invalid": parseErr.TimeBound,
 			},
 		}
 	}
 	return &toolrejection.ToolReject{
-		Code:      recallUnavailable,
+		Code:      policycode.RecallUnavailable,
 		Retryable: false,
 		Data:      map[string]any{"reason": err.Error()},
 	}

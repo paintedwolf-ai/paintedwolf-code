@@ -3,27 +3,27 @@ package workercompletion
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/jsonfence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	workertools "github.com/lycaon/lycaon/internal/tools/native/workercontrol"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
-	WorkerCompletionReportMissingCode = "WORKER_COMPLETION_REPORT_MISSING"
-	WorkerSpendLimitReachedCode       = "WORKER_SPEND_LIMIT_REACHED"
-	maxReportListItems                = 12
-	maxReportBriefChars               = 1200
-	maxReportListItemChars            = 200
-	maxFindingExcerptChars            = 320
-	maxFindingNoteChars               = 200
-	maxSuggestedNextTaskChars         = 200
+	maxReportListItems        = 12
+	maxReportBriefChars       = 1200
+	maxReportListItemChars    = 200
+	maxFindingExcerptChars    = 320
+	maxFindingNoteChars       = 200
+	maxSuggestedNextTaskChars = 200
 )
 
 // WorkerCompletionReport is structured worker finish metadata.
@@ -132,12 +132,12 @@ func ReportFromCompleteLegArgs(args map[string]any) (WorkerCompletionReport, boo
 func DecodeCompleteLegArgs(args map[string]any) (WorkerCompletionReport, error) {
 	report, ok := ReportFromCompleteLegArgs(args)
 	if !ok {
-		return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: "COMPLETE_LEG_STATUS_REQUIRED", Data: map[string]any{"tool": workertools.CompleteLegTool}}
+		return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: policycode.CompleteLegStatusRequired, Data: map[string]any{"tool": workertools.CompleteLegTool}}
 	}
 	seen := map[string]bool{}
 	for i, gap := range report.CoverageGaps {
 		if strings.TrimSpace(gap.ID) == "" || strings.TrimSpace(gap.Subject) == "" || strings.TrimSpace(gap.Reason) == "" || seen[gap.ID] {
-			return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": workertools.CompleteLegTool, "field": fmt.Sprintf("coverage_gaps[%d]", i), "reason": "unique_gap_id_subject_and_reason_required"}}
+			return WorkerCompletionReport{}, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": workertools.CompleteLegTool, "field": fmt.Sprintf("coverage_gaps[%d]", i), "reason": "unique_gap_id_subject_and_reason_required"}}
 		}
 		seen[gap.ID] = true
 	}
@@ -390,7 +390,7 @@ func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligatio
 			receipt.SourceRevision != proof.SourceRevision || receipt.SourceRootDigest != proof.SourceRootDigest {
 			continue
 		}
-		if receipt.Tool != "complete_leg" && receipt.Verdict != "passed" {
+		if receipt.Tool != toolcontract.ToolCompleteLeg && receipt.Verdict != "passed" {
 			failed = true
 			continue
 		}
@@ -412,18 +412,13 @@ func sourceRunReceipt(receipt WorkerInvocationReceipt) bool {
 	if receipt.Status != api.InvocationStatusCompleted {
 		return false
 	}
-	switch receipt.Tool {
-	case "verify", "command":
-		return true
-	default:
-		return false
-	}
+	return toolcontract.IsClass(receipt.Tool, toolcontract.ClassProgramExecution)
 }
 
 func validationReceipt(receipt WorkerInvocationReceipt, proof WorkerCompletionProof) bool {
 	assessment := proof.Verification
 	if assessment.Valid() && assessment.Method == verification.Inspection {
-		return receipt.Status == api.InvocationStatusCompleted && receipt.Tool == "complete_leg"
+		return receipt.Status == api.InvocationStatusCompleted && receipt.Tool == toolcontract.ToolCompleteLeg
 	}
 	if !sourceRunReceipt(receipt) || receipt.Verdict == "" {
 		return false
@@ -432,11 +427,11 @@ func validationReceipt(receipt WorkerInvocationReceipt, proof WorkerCompletionPr
 		return receipt.IsCheck
 	}
 	if proof.DeclaredCommand == nil {
-		return receipt.Tool == "verify"
+		return receipt.Tool == toolcontract.ToolVerify
 	}
 	declared := strings.TrimSpace(*proof.DeclaredCommand)
 	if declared == "" {
-		return receipt.Tool == "verify" || receipt.IsCheck
+		return receipt.Tool == toolcontract.ToolVerify || receipt.IsCheck
 	}
 	return commandsurface.SameCommandLine(receipt.Command, declared) && receipt.Cwd == "."
 }

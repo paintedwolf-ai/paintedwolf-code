@@ -2,13 +2,11 @@ package hitl
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 
-	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/internal/identitykey"
 )
 
 type approvalPreparationKey struct{}
@@ -51,7 +49,7 @@ func PrepareApproval(ctx context.Context, req CheckpointRequest) error {
 
 // WithPreparedApprovalAnswer binds a decision to this invocation’s reviewed subjects.
 func WithPreparedApprovalAnswer(ctx context.Context, prepared []*PreparedApproval, final *CheckpointResponse) context.Context {
-	answers := map[string]*CheckpointResponse{}
+	answers := map[identitykey.Key]*CheckpointResponse{}
 	for _, review := range prepared {
 		if key := preparedApprovalKey(review.Request.ProposedAction, review.Request.ApprovalPlan); key != "" {
 			answers[key] = final
@@ -65,12 +63,12 @@ func HasPreparedApprovalAnswers(ctx context.Context) bool {
 }
 
 func PreparedApprovalAnswer(ctx context.Context, action *ProposedAction, plan *ApprovalPlan) (*CheckpointResponse, bool) {
-	answers, _ := ctx.Value(approvalAnswersKey{}).(map[string]*CheckpointResponse)
+	answers, _ := ctx.Value(approvalAnswersKey{}).(map[identitykey.Key]*CheckpointResponse)
 	answer, ok := answers[preparedApprovalKey(action, plan)]
 	return answer, ok
 }
 
-func preparedApprovalKey(action *ProposedAction, plan *ApprovalPlan) string {
+func preparedApprovalKey(action *ProposedAction, plan *ApprovalPlan) identitykey.Key {
 	if action == nil || plan == nil {
 		return ""
 	}
@@ -78,30 +76,25 @@ func preparedApprovalKey(action *ProposedAction, plan *ApprovalPlan) string {
 	if key == "" {
 		return ""
 	}
-	raw, err := json.Marshal(struct {
-		Action, Session, Call string
-		Subject               ApprovalSubject
-		Reasons               []api.ApprovalGate
-	}{key, action.Scope.SessionID, action.Invocation.ActionID, plan.Subject, plan.Reasons})
+	session, err := identitykey.Of(action.Scope.SessionID)
 	if err != nil {
 		return ""
 	}
-	digest := sha256.Sum256(raw)
-	return hex.EncodeToString(digest[:])
+	reasons, err := json.Marshal(plan.Reasons)
+	if err != nil {
+		return ""
+	}
+	return key.With(session.String(), action.Invocation.ActionID, string(reasons)).Digest("")
 }
 
 // CapabilityApprovalKey separates different held subsets of one invocation.
-func CapabilityApprovalKey(action ProposedAction, plan *ApprovalPlan) string {
-	if plan == nil || GrantKey(action) == "" {
+func CapabilityApprovalKey(action ProposedAction, plan *ApprovalPlan) identitykey.Key {
+	if plan == nil {
 		return ""
 	}
-	raw, err := json.Marshal(struct {
-		Action  string
-		Subject ApprovalSubject
-	}{GrantKey(action), plan.Subject})
+	subject, err := json.Marshal(plan.Subject)
 	if err != nil {
 		return ""
 	}
-	digest := sha256.Sum256(raw)
-	return "capabilities_" + hex.EncodeToString(digest[:])
+	return GrantKey(action).With(string(subject)).Digest("capabilities_")
 }

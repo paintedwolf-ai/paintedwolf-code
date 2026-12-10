@@ -12,21 +12,12 @@ import (
 )
 
 const (
-	TierReversible             = "reversible"
-	TierRecoverable            = "recoverable"
-	TierIrreversible           = "irreversible"
-	BatchSerial                = "serial"
-	BatchShared                = "shared"
-	BatchSameTool              = "same_tool"
-	TurnOrderNormal            = "normal"
-	TurnOrderLate              = "late"
-	TurnOrderTerminal          = "terminal"
-	LifecycleReadOnly          = "read_only"
-	LifecycleDBTransaction     = "db_transaction"
-	LifecycleJournaledMutation = "journaled_mutation"
-	LifecycleDurableJob        = "durable_job"
-	LifecycleEffectAttempt     = "effect_attempt"
-	LifecycleEphemeralControl  = "ephemeral_control"
+	BatchSerial       = "serial"
+	BatchShared       = "shared"
+	BatchSameTool     = "same_tool"
+	TurnOrderNormal   = "normal"
+	TurnOrderLate     = "late"
+	TurnOrderTerminal = "terminal"
 )
 
 // Outbound screens a catalog tool may name in secret_reference_surface.
@@ -78,6 +69,11 @@ type Config struct {
 	ChunkablePayload []string `yaml:"chunkable_payload"`
 	// SurveyNeutral names bookkeeping tools that neither observe nor act.
 	SurveyNeutral []string `yaml:"survey_neutral"`
+	// ToolClasses lists each tool class's members; ToolClassNames is the closed set.
+	ToolClasses map[string][]string `yaml:"tool_classes"`
+	// RetiredToolClasses declares the classes a retired tool held when a
+	// published build shipped it, so replayed rows keep their meaning.
+	RetiredToolClasses map[string][]string `yaml:"retired_tool_classes"`
 	// DetachAfterBudget names read-only tools whose call may outlive its foreground wait.
 	DetachAfterBudget []string `yaml:"detach_after_budget"`
 	// MutatesPath names tools that write a path their own arguments declare.
@@ -100,6 +96,11 @@ type Config struct {
 	RetiredToContentContract map[string]string `yaml:"retired_to_content_contract"`
 	// HostProducedTools lists rule-plane tools without model schemas.
 	HostProducedTools []string `yaml:"host_produced_tools"`
+	// CommandActivity presents executions of operations that are not
+	// command language catalog commands in command activity rows.
+	CommandActivity map[string][]ActivityEntry `yaml:"command_activity"`
+	// CommandActivityDefaults presents executions no entry presents.
+	CommandActivityDefaults map[string]ActivityEntry `yaml:"command_activity_defaults"`
 	// RuntimeRegisteredPrefixes identify tools registered after boot.
 	RuntimeRegisteredPrefixes []string `yaml:"runtime_registered_prefixes"`
 }

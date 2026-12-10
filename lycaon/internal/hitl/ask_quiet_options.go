@@ -18,7 +18,7 @@ func QuietOptions(action ProposedAction, decision *gate.Decision, secret *Secret
 		return nil
 	}
 	var subjects []QuietSubject
-	for _, subj := range QuietSubjectsFromDecision(decision, secret, GrantKey(action)) {
+	for _, subj := range QuietSubjectsFromDecision(decision, secret, GrantKey(action).String()) {
 		if alreadyQuiet != nil && alreadyQuiet(subj.Key) {
 			continue
 		}

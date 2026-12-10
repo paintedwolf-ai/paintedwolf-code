@@ -114,6 +114,234 @@ var compiledContracts = map[string]Contract{
 	"write":                          {Owner: "filesystem", Reversibility: ReversibilityReversible, Batch: BatchSerial, Order: TurnOrderNormal, Lifecycle: LifecycleEffectAttempt, Capabilities: CapabilityFileChange, ChunkablePayload: true, BoundedInProcess: true, SecretReferenceSurface: SecretSurfaceFile, SecretReferenceArgs: []string{"content"}},
 }
 
+// Tool names with a compiled contract.
+const (
+	ToolAnswerDecision              = "answer_decision"
+	ToolAskUser                     = "ask_user"
+	ToolCapturePage                 = "capture_page"
+	ToolChmod                       = "chmod"
+	ToolChown                       = "chown"
+	ToolCodeRewrite                 = "code_rewrite"
+	ToolCommand                     = "command"
+	ToolCommandOutput               = "command_output"
+	ToolCommandStop                 = "command_stop"
+	ToolCompleteLeg                 = "complete_leg"
+	ToolCopy                        = "copy"
+	ToolDelete                      = "delete"
+	ToolDiff                        = "diff"
+	ToolEdit                        = "edit"
+	ToolExtractArchive              = "extract_archive"
+	ToolFanoutPlan                  = "fanout_plan"
+	ToolFetchUrl                    = "fetch_url"
+	ToolFind                        = "find"
+	ToolGitBlame                    = "git_blame"
+	ToolGitBranches                 = "git_branches"
+	ToolGitCheckout                 = "git_checkout"
+	ToolGitCommit                   = "git_commit"
+	ToolGitCompare                  = "git_compare"
+	ToolGitDiff                     = "git_diff"
+	ToolGitLog                      = "git_log"
+	ToolGitMerge                    = "git_merge"
+	ToolGitRef                      = "git_ref"
+	ToolGitRestore                  = "git_restore"
+	ToolGitShow                     = "git_show"
+	ToolGitStash                    = "git_stash"
+	ToolGitStashList                = "git_stash_list"
+	ToolGitStatus                   = "git_status"
+	ToolGrep                        = "grep"
+	ToolHandoffRelease              = "handoff_release"
+	ToolHandoffReleaseAll           = "handoff_release_all"
+	ToolHandoffReserve              = "handoff_reserve"
+	ToolHeldResult                  = "held_result"
+	ToolHeldStop                    = "held_stop"
+	ToolHttpRequest                 = "http_request"
+	ToolInstructWorker              = "instruct_worker"
+	ToolJq                          = "jq"
+	ToolJqEdit                      = "jq_edit"
+	ToolListDir                     = "list_dir"
+	ToolMeasurePage                 = "measure_page"
+	ToolMessageCoordinator          = "message_coordinator"
+	ToolMkdir                       = "mkdir"
+	ToolMove                        = "move"
+	ToolPackBoard                   = "pack_board"
+	ToolPageAct                     = "page_act"
+	ToolPageClose                   = "page_close"
+	ToolPageOpen                    = "page_open"
+	ToolPageSnapshot                = "page_snapshot"
+	ToolPlanFromBlueprint           = "plan_from_blueprint"
+	ToolPreviewOverlay              = "preview_overlay"
+	ToolProcessList                 = "process_list"
+	ToolProcessSignal               = "process_signal"
+	ToolPromoteOverlay              = "promote_overlay"
+	ToolPython                      = "python"
+	ToolRead                        = "read"
+	ToolReadFindings                = "read_findings"
+	ToolReadReview                  = "read_review"
+	ToolRecall                      = "recall"
+	ToolRecordFinding               = "record_finding"
+	ToolRejectOverlay               = "reject_overlay"
+	ToolRenderView                  = "render_view"
+	ToolReplaceLines                = "replace_lines"
+	ToolRequestDecision             = "request_decision"
+	ToolRequestTools                = "request_tools"
+	ToolRestoreVersion              = "restore_version"
+	ToolScanCompare                 = "scan_compare"
+	ToolScanList                    = "scan_list"
+	ToolScanPack                    = "scan_pack"
+	ToolScanQuery                   = "scan_query"
+	ToolScanSummary                 = "scan_summary"
+	ToolSecretGenerate              = "secret_generate"
+	ToolSecretList                  = "secret_list"
+	ToolSecretRevoke                = "secret_revoke"
+	ToolShelveOverlay               = "shelve_overlay"
+	ToolSkillsRead                  = "skills_read"
+	ToolSourceHistory               = "source_history"
+	ToolStat                        = "stat"
+	ToolStateStart                  = "state_start"
+	ToolSubmitVerdict               = "submit_verdict"
+	ToolSummarize                   = "summarize"
+	ToolSurveyRepo                  = "survey_repo"
+	ToolTask                        = "task"
+	ToolTerminalClose               = "terminal_close"
+	ToolTerminalOpen                = "terminal_open"
+	ToolTerminalRead                = "terminal_read"
+	ToolTerminalSend                = "terminal_send"
+	ToolTerminalSnapshot            = "terminal_snapshot"
+	ToolUpdateProgress              = "update_progress"
+	ToolVerify                      = "verify"
+	ToolViewImage                   = "view_image"
+	ToolViewVideo                   = "view_video"
+	ToolWait                        = "wait"
+	ToolWatch                       = "watch"
+	ToolWatchControl                = "watch_control"
+	ToolWc                          = "wc"
+	ToolWebSearch                   = "web_search"
+	ToolWorkerCancel                = "worker_cancel"
+	ToolWorkerHistory               = "worker_history"
+	ToolWorkflowAdvance             = "workflow_advance"
+	ToolWorkflowCatalogSummaries    = "workflow_catalog_summaries"
+	ToolWorkflowCompose             = "workflow_compose"
+	ToolWorkflowComposeFromTemplate = "workflow_compose_from_template"
+	ToolWorkflowPersist             = "workflow_persist"
+	ToolWorkflowTransition          = "workflow_transition"
+	ToolWrite                       = "write"
+)
+
+// Contract owners and control families declared in the catalog.
+const (
+	OwnerBlueprints       = "blueprints"
+	OwnerBoard            = "board"
+	OwnerBrowser          = "browser"
+	OwnerCheckpoints      = "checkpoints"
+	OwnerFilesystem       = "filesystem"
+	OwnerFindings         = "findings"
+	OwnerGit              = "git"
+	OwnerHandoff          = "handoff"
+	OwnerHeldCalls        = "held_calls"
+	OwnerLoopWake         = "loop_wake"
+	OwnerOutboundHttp     = "outbound_http"
+	OwnerProcesses        = "processes"
+	OwnerProgress         = "progress"
+	OwnerScans            = "scans"
+	OwnerSecrets          = "secrets"
+	OwnerSessions         = "sessions"
+	OwnerSkills           = "skills"
+	OwnerSourceLedger     = "source_ledger"
+	OwnerSummarization    = "summarization"
+	OwnerSurvey           = "survey"
+	OwnerTerminals        = "terminals"
+	OwnerToolSurface      = "tool_surface"
+	OwnerVisual           = "visual"
+	OwnerWatches          = "watches"
+	OwnerWebResearch      = "web_research"
+	OwnerWorkerDecisions  = "worker_decisions"
+	OwnerWorkerMerge      = "worker_merge"
+	OwnerWorkers          = "workers"
+	OwnerWorkflowState    = "workflow_state"
+	OwnerWorkflowVerdicts = "workflow_verdicts"
+	OwnerWorkflows        = "workflows"
+	FamilyCommandJob      = "command_job"
+	FamilyHeldCall        = "held_call"
+	FamilyPage            = "page"
+	FamilyProcesses       = "processes"
+	FamilyTerminal        = "terminal"
+	FamilyWatch           = "watch"
+	FamilyWebResearch     = "web_research"
+)
+
+// Tool classes declared under tool_classes.
+const (
+	ClassDefersPhaseExit Class = 1 << iota
+	ClassDelegation
+	ClassExecutionReceipt
+	ClassHeldTerminalView
+	ClassInlineSurvey
+	ClassPageView
+	ClassPartialFileChange
+	ClassPollsWork
+	ClassProgramExecution
+	ClassPythonExecution
+	ClassResumesWorker
+	ClassScanDrilldown
+	ClassStartsWorkerRound
+	ClassTaskDispatch
+	ClassWorkerLifecycle
+)
+
+var compiledClasses = map[string]Class{
+	"answer_decision":     ClassResumesWorker | ClassWorkerLifecycle,
+	"ask_user":            ClassDefersPhaseExit,
+	"capture_page":        ClassPageView,
+	"code_rewrite":        ClassPartialFileChange,
+	"command":             ClassExecutionReceipt | ClassInlineSurvey | ClassProgramExecution,
+	"command_output":      ClassExecutionReceipt | ClassPollsWork,
+	"edit":                ClassPartialFileChange,
+	"held_result":         ClassPollsWork,
+	"instruct_worker":     ClassDelegation | ClassStartsWorkerRound,
+	"jq_edit":             ClassPartialFileChange,
+	"pack_board":          ClassInlineSurvey | ClassWorkerLifecycle,
+	"page_open":           ClassPageView,
+	"plan_from_blueprint": ClassDelegation,
+	"preview_overlay":     ClassWorkerLifecycle,
+	"promote_overlay":     ClassWorkerLifecycle,
+	"python":              ClassPythonExecution,
+	"reject_overlay":      ClassWorkerLifecycle,
+	"replace_lines":       ClassPartialFileChange,
+	"scan_list":           ClassScanDrilldown,
+	"scan_query":          ClassScanDrilldown,
+	"scan_summary":        ClassScanDrilldown,
+	"shelve_overlay":      ClassWorkerLifecycle,
+	"submit_verdict":      ClassDefersPhaseExit,
+	"task":                ClassStartsWorkerRound | ClassTaskDispatch,
+	"terminal_open":       ClassExecutionReceipt | ClassHeldTerminalView,
+	"terminal_read":       ClassExecutionReceipt | ClassPollsWork,
+	"terminal_snapshot":   ClassHeldTerminalView | ClassPollsWork,
+	"verify":              ClassExecutionReceipt | ClassProgramExecution,
+	"wait":                ClassPollsWork | ClassWorkerLifecycle,
+	"worker_history":      ClassWorkerLifecycle,
+	"workflow_advance":    ClassDefersPhaseExit,
+	"workflow_transition": ClassDefersPhaseExit,
+	"delegate_dispatch":   ClassStartsWorkerRound, // retired
+}
+
+var compiledClassMembers = map[Class][]string{
+	ClassDefersPhaseExit:   {"ask_user", "workflow_advance", "workflow_transition", "submit_verdict"},
+	ClassDelegation:        {"plan_from_blueprint", "instruct_worker"},
+	ClassExecutionReceipt:  {"command", "verify", "terminal_open", "command_output", "terminal_read"},
+	ClassHeldTerminalView:  {"terminal_open", "terminal_snapshot"},
+	ClassInlineSurvey:      {"command", "pack_board"},
+	ClassPageView:          {"capture_page", "page_open"},
+	ClassPartialFileChange: {"edit", "replace_lines", "jq_edit", "code_rewrite"},
+	ClassPollsWork:         {"command_output", "terminal_read", "terminal_snapshot", "held_result", "wait"},
+	ClassProgramExecution:  {"command", "verify"},
+	ClassPythonExecution:   {"python"},
+	ClassResumesWorker:     {"answer_decision"},
+	ClassScanDrilldown:     {"scan_list", "scan_summary", "scan_query"},
+	ClassStartsWorkerRound: {"task", "instruct_worker"},
+	ClassTaskDispatch:      {"task"},
+	ClassWorkerLifecycle:   {"preview_overlay", "promote_overlay", "reject_overlay", "shelve_overlay", "wait", "answer_decision", "pack_board", "worker_history"},
+}
+
 var compiledFamilies = map[string][]string{
 	"command_job": {
 		"command_output",
@@ -162,6 +390,9 @@ var compiledGrantIdentityNeutralArgs = map[string][]string{
 		"context_lines",
 		"max_matches",
 		"offset",
+	},
+	"python": {
+		"purpose",
 	},
 	"read": {
 		"limit",

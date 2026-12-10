@@ -8,6 +8,7 @@ import (
 	"io/fs"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -79,7 +80,7 @@ func (inv *invocation) valueField(key string) (commandprogram.Field, bool) {
 }
 
 func (inv *invocation) usage(word, reason string) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{
 		"command": inv.name(), "word": word, "expected": reason, "reason": reason, "expected_form": inv.spec.Argv}}
 }
 
@@ -93,9 +94,9 @@ func (inv *invocation) fail(format string, args ...any) {
 func ordinary(err error) (string, bool) {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		switch reject.Code {
-		case "READ_PATH_NOT_FOUND":
+		case policycode.ReadPathNotFound:
 			return "No such file or directory", true
-		case "READ_IS_DIRECTORY":
+		case policycode.ReadIsDirectory:
 			return "Is a directory", true
 		}
 		return "", false
@@ -145,7 +146,7 @@ func (inv *invocation) captureSource(operand commandprogram.Field) (*source, err
 			return nil, err
 		}
 		if int64(len(data)) > maximum {
-			return nil, safecmd.Reject("JQ_INPUT_TOO_LARGE", map[string]any{"path": operand.Value, "max_bytes": maximum})
+			return nil, safecmd.Reject(policycode.JqInputTooLarge, map[string]any{"path": operand.Value, "max_bytes": maximum})
 		}
 		return &source{label: operand.Value, text: string(data)}, nil
 	}
@@ -156,7 +157,7 @@ func (inv *invocation) captureSource(operand commandprogram.Field) (*source, err
 	var captured native.ExecutionSource
 	if err == nil {
 		if tools.IsSensitivePath(bound.Resolved.DisplayPath) {
-			return nil, safecmd.Reject("JQ_PATH_DENIED", map[string]any{"path": bound.Resolved.DisplayPath})
+			return nil, safecmd.Reject(policycode.JqPathDenied, map[string]any{"path": bound.Resolved.DisplayPath})
 		}
 		captured, err = inv.owners.Revisions.CaptureSource(inv.ctx, inv.tc, bound.Resolved.Abs)
 	}
@@ -169,7 +170,7 @@ func (inv *invocation) captureSource(operand commandprogram.Field) (*source, err
 	}
 	inv.releases = append(inv.releases, captured.Close)
 	if maximum := safecmd.JQCaps().InputBytes; int64(len(captured.Content)) > maximum {
-		return nil, safecmd.Reject("JQ_INPUT_TOO_LARGE", map[string]any{"path": captured.Path, "max_bytes": maximum})
+		return nil, safecmd.Reject(policycode.JqInputTooLarge, map[string]any{"path": captured.Path, "max_bytes": maximum})
 	}
 	if err := inv.recordPin(captured.Revision); err != nil {
 		return nil, err
@@ -195,7 +196,7 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 		return domain.ProducerResult(), err
 	}
 	err = tools.CommandResourceRejection(err)
-	certainty := toolcontract.NoEffect
+	certainty := toolcontract.EffectNone
 	if inv.published {
 		certainty = toolcontract.EffectCompleted
 	}
@@ -206,7 +207,7 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 			result.Terminal, result.StopCode = toolcontract.ProducerRefused, reject.Code
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, ""
+			result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, policycode.Code{}
 		}
 		return result, err
 	}

@@ -1,19 +1,19 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // prepareSecretPermission builds the managed-secret release that joins an
@@ -29,7 +29,7 @@ func (e *Secrets) prepareSecretPermission(ctx context.Context, tool string, args
 		if fault, ok := secretmatch.Faulted(failure); ok {
 			stage = fault.Stage
 		}
-		failure = &toolrejection.ToolReject{Code: toolrejection.OutboundSecretScreenFailedCode, Data: map[string]any{
+		failure = &toolrejection.ToolReject{Code: policycode.OutboundSecretScreenFailed, Data: map[string]any{
 			"surface": string(surface), "rule_id": secretmatch.ManagedRuleID, "shape": "Protected value", "fault_stage": stage,
 		}}
 	}()
@@ -179,6 +179,6 @@ func (e *Secrets) composeToolSecretReview(ctx context.Context, review *toolAppro
 	if actionKey == "" {
 		return nil, toolrejection.ApprovalPlanInvalid()
 	}
-	review.CoalesceKey = permission.Key(actionKey)
+	review.CoalesceKey = permission.Key(actionKey.String())
 	return permission, nil
 }

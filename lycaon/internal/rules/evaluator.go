@@ -1,9 +1,8 @@
 package rules
 
 import (
-	"strings"
-
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode/registered"
 )
 
 func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEntry, eval EvalContext) (*RuleOutcome, error) {
@@ -20,20 +19,17 @@ func evaluateOrderedRules(registry *conditions.ConditionRegistry, rules []RuleEn
 	return &RuleOutcome{Allowed: true}, nil
 }
 
-func truthy(v any) bool {
-	switch t := v.(type) {
-	case bool:
-		return t
-	case string:
-		return t != "" && t != "false"
-	default:
-		return v != nil
-	}
+// fileChangingWorkerTask reports a worker-round call whose named agent's
+// tool profile grants a tool that changes files.
+func fileChangingWorkerTask(tool string, args map[string]any) bool {
+	return conditions.NamedAgentChangesFiles(tool, args)
 }
 
-func isImplementerTask(args map[string]any) bool {
-	agent, _ := args["agent_type"].(string)
-	return strings.EqualFold(agent, "implementer")
+// denyCode is the code identifier a deny rule names.
+func denyCode(rule RuleEntry) string {
+	deny, _ := rule.Then["deny"].(map[string]any)
+	id, _ := deny["code"].(string)
+	return id
 }
 
 func outcomeFromThen(rule RuleEntry) *RuleOutcome {
@@ -42,7 +38,8 @@ func outcomeFromThen(rule RuleEntry) *RuleOutcome {
 		return &RuleOutcome{Allowed: true}
 	}
 	if deny, ok := then["deny"].(map[string]any); ok {
-		code, _ := deny["code"].(string)
+		// A rule names its code in YAML; posture loading refuses one with no row.
+		code, _ := registered.Lookup(denyCode(rule))
 		msg, _ := deny["message"].(string)
 		out := &RuleOutcome{
 			Allowed:    false,

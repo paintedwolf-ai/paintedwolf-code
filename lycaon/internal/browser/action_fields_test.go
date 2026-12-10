@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 func TestValidateActionsNamesFieldsAStepDoesNotRead(t *testing.T) {
@@ -23,7 +24,7 @@ func TestValidateActionsNamesFieldsAStepDoesNotRead(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateActions([]CaptureAction{tc.act})
 			var rej *browserengine.RejectError
-			if !errors.As(err, &rej) || rej.Code != "CAPTURE_ACTION_FIELDS_UNUSED" || rej.Data["unused_fields"] != tc.unused {
+			if !errors.As(err, &rej) || rej.Code != policycode.CaptureActionFieldsUnused || rej.Data["unused_fields"] != tc.unused {
 				t.Fatalf("validate = %v", err)
 			}
 		})
@@ -49,7 +50,7 @@ func TestValidateActionsAcceptsEachStepsOwnFields(t *testing.T) {
 func TestValidateActionsKeepsTheStepBound(t *testing.T) {
 	err := validateActions(make([]CaptureAction, MaxCaptureActions+1))
 	var rej *browserengine.RejectError
-	if !errors.As(err, &rej) || rej.Code != "CAPTURE_ACTIONS_BOUNDS" {
+	if !errors.As(err, &rej) || rej.Code != policycode.CaptureActionsBounds {
 		t.Fatalf("validate = %v", err)
 	}
 }

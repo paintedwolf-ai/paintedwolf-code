@@ -9,7 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/ingestion"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -82,7 +83,7 @@ func deniedByRules(matches []ApprovalRule, primary ApprovalRule, command string)
 		matches = []ApprovalRule{primary}
 	}
 	return &hitl.ApprovalResult{
-		Denied: true, DenyCode: hitl.CodeApprovalRuleDenied,
+		Denied: true, DenyCode: policycode.ApprovalRuleDenied,
 		MatchedRules: approvalRuleMatches(matches, command),
 	}
 }
@@ -444,7 +445,7 @@ func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hi
 		if confine.ControlPlanePathDenied(path, pathWrite, action.Scope.SessionScratchRoot, action.Scope.SessionOutputRoot) {
 			return &hitl.ApprovalResult{
 				Denied:      true,
-				DenyCode:    isolation.CodeControlPlaneDenied,
+				DenyCode:    policycode.SandboxControlPlaneDenied,
 				DenySubject: path,
 			}
 		}

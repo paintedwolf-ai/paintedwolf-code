@@ -2,6 +2,7 @@ package runstate
 
 import (
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"testing"
 )
@@ -12,7 +13,7 @@ func TestInventoryIssueDetailsCarryEveryIdAndTheDroppedOnes(t *testing.T) {
 		groups = append(groups, scanfindings.InventoryGroup{ID: "group:" + string(rune('a'+i%26)) + string(rune('0'+i/26)), Scanner: "secrets", RuleID: "token", Paths: []string{"src/a.go"}})
 	}
 	issue := &InventoryIssue{
-		ReportDocumentIssue: guidance.ReportDocumentIssue{Code: guidance.ReportInventoryUnaccountedCode, Reason: "r", Count: len(groups)},
+		ReportDocumentIssue: guidance.ReportDocumentIssue{Code: policycode.ReportInventoryUnaccounted, Reason: "r", Count: len(groups)},
 		Unaccounted:         groups,
 		Regressed:           []string{groups[1].ID},
 	}

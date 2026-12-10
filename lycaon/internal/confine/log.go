@@ -33,7 +33,7 @@ func LogApplied(tool, sessionID string, c *Confinement) {
 	slog.Info("process boundary selected",
 		"host_execution", c.HostExecution,
 		"process_control", c.ProcessControl,
-		"credential_store", c.CredentialStore,
+		"credential_store", c.CredentialStore.Granted,
 		"component", "sandbox",
 		"tool", tool,
 		"session_id", sessionID,

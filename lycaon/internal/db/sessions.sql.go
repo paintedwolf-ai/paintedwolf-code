@@ -787,6 +787,38 @@ func (q *Queries) GetWorkerSummaryByToolCallID(ctx context.Context, arg GetWorke
 	return worker_summary_json, err
 }
 
+const hasActiveProjectSessions = `-- name: HasActiveProjectSessions :one
+SELECT EXISTS(
+    SELECT 1 FROM sessions s
+    WHERE s.project_id = ?1
+      AND s.archived_at IS NULL
+      AND (
+        s.status = 'busy'
+        OR s.activity_at > ?2
+        OR EXISTS (
+          SELECT 1 FROM turns t
+          WHERE t.session_id = s.id AND t.status IN (
+              -- codegen:TurnStatus.unpublished:start
+              'running', 'recovering'
+              -- codegen:TurnStatus.unpublished:end
+          )
+        )
+      )
+) AS active
+`
+
+type HasActiveProjectSessionsParams struct {
+	ProjectID   string `json:"project_id"`
+	ActiveSince string `json:"active_since"`
+}
+
+func (q *Queries) HasActiveProjectSessions(ctx context.Context, arg HasActiveProjectSessionsParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, hasActiveProjectSessions, arg.ProjectID, arg.ActiveSince)
+	var active int64
+	err := row.Scan(&active)
+	return active, err
+}
+
 const insertCompactionSpillRef = `-- name: InsertCompactionSpillRef :exec
 INSERT INTO compaction_spill_refs (session_id, project_id, rel_path)
 VALUES (?, ?, ?)
@@ -1053,17 +1085,15 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (i
 }
 
 const insertSessionEntry = `-- name: InsertSessionEntry :exec
-INSERT INTO session_entries (id, session_id, ord, resource_kind, resource_id, created_at)
-VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO session_entries (id, session_id, ord, created_at)
+VALUES (?, ?, ?, ?)
 `
 
 type InsertSessionEntryParams struct {
-	ID           string `json:"id"`
-	SessionID    string `json:"session_id"`
-	Ord          int64  `json:"ord"`
-	ResourceKind string `json:"resource_kind"`
-	ResourceID   string `json:"resource_id"`
-	CreatedAt    string `json:"created_at"`
+	ID        string `json:"id"`
+	SessionID string `json:"session_id"`
+	Ord       int64  `json:"ord"`
+	CreatedAt string `json:"created_at"`
 }
 
 func (q *Queries) InsertSessionEntry(ctx context.Context, arg InsertSessionEntryParams) error {
@@ -1071,8 +1101,6 @@ func (q *Queries) InsertSessionEntry(ctx context.Context, arg InsertSessionEntry
 		arg.ID,
 		arg.SessionID,
 		arg.Ord,
-		arg.ResourceKind,
-		arg.ResourceID,
 		arg.CreatedAt,
 	)
 	return err
@@ -1082,7 +1110,11 @@ const interruptRecoveringHostPromptSubmissions = `-- name: InterruptRecoveringHo
 UPDATE prompt_submissions
 SET status = 'interrupted', error = 'host stopped during a host-initiated turn',
     completed_at = ?
-WHERE status IN ('queued', 'running') AND origin != 'user'
+WHERE status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin != 'user'
 `
 
 func (q *Queries) InterruptRecoveringHostPromptSubmissions(ctx context.Context, completedAt sql.NullString) error {
@@ -1130,7 +1162,14 @@ func (q *Queries) InvalidateMessageCompactionView(ctx context.Context, arg Inval
 
 const lastAssistantMessageContent = `-- name: LastAssistantMessageContent :one
 SELECT content FROM messages
-WHERE session_id = ? AND role = 'assistant' AND visibility = 'transcript'
+WHERE session_id = ? AND role =
+    -- codegen:MessageRole=assistant:start
+    'assistant'
+    -- codegen:MessageRole=assistant:end
+AND visibility =
+    -- codegen:MessageVisibility=transcript:start
+    'transcript'
+    -- codegen:MessageVisibility=transcript:end
 ORDER BY ord DESC
 LIMIT 1
 `
@@ -1144,7 +1183,11 @@ func (q *Queries) LastAssistantMessageContent(ctx context.Context, sessionID str
 
 const lastTurnMessageContent = `-- name: LastTurnMessageContent :one
 SELECT content FROM messages
-WHERE session_id = ? AND role IN ('user', 'assistant') AND visibility = 'transcript'
+WHERE session_id = ? AND role IN (
+    -- codegen:MessageRole.conversational:start
+    'user', 'assistant'
+    -- codegen:MessageRole.conversational:end
+) AND visibility = 'transcript'
 ORDER BY ord DESC
 LIMIT 1
 `
@@ -1168,10 +1211,18 @@ WHERE s.archived_at IS NULL
     SELECT session_id FROM pending_checkpoint_scopes
     UNION
     SELECT session_id FROM workflow_runs
-    WHERE parent_run_id IS NULL AND status IN ('running', 'paused', 'paused_on_child')
+    WHERE parent_run_id IS NULL AND status IN (
+        -- codegen:WorkflowRunStatus.active:start
+        'running', 'paused', 'paused_on_child'
+        -- codegen:WorkflowRunStatus.active:end
+    )
     UNION
     SELECT session_id FROM workflow_runs
-    WHERE parent_run_id IS NOT NULL AND status IN ('running', 'paused', 'paused_on_child')
+    WHERE parent_run_id IS NOT NULL AND status IN (
+        -- codegen:WorkflowRunStatus.active:start
+        'running', 'paused', 'paused_on_child'
+        -- codegen:WorkflowRunStatus.active:end
+    )
     UNION
     SELECT t.session_id FROM turns t
     JOIN sessions ts ON ts.id = t.session_id
@@ -1667,7 +1718,11 @@ const listRewindOperationsForRecovery = `-- name: ListRewindOperationsForRecover
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
        COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
 FROM rewind_operations
-WHERE status IN ('prepared', 'applying', 'files_applied')
+WHERE status IN (
+    -- codegen:RewindStatus.recoverable:start
+    'prepared', 'applying', 'files_applied'
+    -- codegen:RewindStatus.recoverable:end
+)
 ORDER BY created_at, id
 `
 
@@ -1722,7 +1777,11 @@ const listRewindOperationsForRecoverySession = `-- name: ListRewindOperationsFor
 SELECT id, session_id, anchor_message_id, input_digest, project_dir, status, error,
        COALESCE(response_json, '') AS response_json, checkpoint_anchor_ids_json
 FROM rewind_operations
-WHERE status IN ('prepared', 'applying', 'files_applied') AND session_id = ?
+WHERE status IN (
+    -- codegen:RewindStatus.recoverable:start
+    'prepared', 'applying', 'files_applied'
+    -- codegen:RewindStatus.recoverable:end
+) AND session_id = ?
 ORDER BY created_at, id
 `
 
@@ -2553,7 +2612,11 @@ func (q *Queries) ListSessions(ctx context.Context) ([]ListSessionsRow, error) {
 const listUnsettledUserPromptSubmissionIDs = `-- name: ListUnsettledUserPromptSubmissionIDs :many
 SELECT id
 FROM prompt_submissions
-WHERE session_id = ? AND status IN ('queued', 'running') AND origin = 'user'
+WHERE session_id = ? AND status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND origin = 'user'
 ORDER BY admission_seq
 `
 

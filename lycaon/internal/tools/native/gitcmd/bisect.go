@@ -10,13 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
-
-// bisectReads change neither the work tree nor the session.
-var bisectReads = map[string]bool{"git bisect log": true, "git bisect terms": true, "git bisect visualize": true, "git bisect view": true}
 
 func bisectOperands(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) error {
 	operands := bound.Operands().Values()
@@ -26,7 +24,7 @@ func bisectOperands(spec toolcontract.CommandSpecification, bound commandprogram
 			return operandInvalid(spec, spec.Name, "a TERM such as good or bad")
 		}
 		if operands[0] == "replay" {
-			return &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{"command": "git bisect", "word": "replay", "expected": "git bisect log as the session record; replay from a file is not supported", "expected_form": spec.Argv}}
+			return &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{"command": "git bisect", "word": "replay", "expected": "git bisect log as the session record; replay from a file is not supported", "expected_form": spec.Argv}}
 		}
 	case "git bisect run":
 		if len(operands) == 0 {
@@ -62,7 +60,7 @@ func runBisect(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitre
 	b := &bisect{ctx: ctx, p: p, tc: tc, root: repo.Root, out: out, stderr: stderr}
 	var err error
 	if b.state, err = git.ReadBisect(ctx, b.root); err != nil {
-		return settleGitError(err, stderr, toolcontract.NoEffect)
+		return settleGitError(err, stderr, toolcontract.EffectNone)
 	}
 	operands := p.Argv.Operands().Values()
 	var status int
@@ -88,7 +86,7 @@ func runBisect(ctx context.Context, p Prepared, tc tools.ToolContext, repo gitre
 }
 
 func (b *bisect) settle(status int, err error) (toolcontract.ProducerResult, error) {
-	certainty := toolcontract.NoEffect
+	certainty := toolcontract.EffectNone
 	if b.effects {
 		certainty = toolcontract.EffectCompleted
 	}
@@ -154,7 +152,7 @@ func (b *bisect) start() (int, error) {
 	for _, entry := range status.Files {
 		if entry.Status != "??" {
 			return 0, &toolrejection.ToolReject{
-				Code: "GIT_BISECT_DIRTY_TREE",
+				Code: policycode.GitBisectDirtyTree,
 				Data: map[string]any{
 					"command":           "git bisect start",
 					"path":              entry.Path,
@@ -437,7 +435,7 @@ func (b *bisect) run(argv commandprogram.Fields) (toolcontract.ProducerResult, e
 		return b.settle(b.notBisecting(), nil)
 	}
 	if b.p.nested == nil {
-		return b.settle(0, &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{"command": "git bisect run", "word": "run", "expected": "a program that can dispatch the check command"}})
+		return b.settle(0, &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{"command": "git bisect run", "word": "run", "expected": "a program that can dispatch the check command"}})
 	}
 	if b.state.Bad == "" || len(b.state.Good) == 0 {
 		status, err := b.next()

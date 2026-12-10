@@ -158,13 +158,13 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 			out = append(out, msg)
 			continue
 		}
-		if msg.Origin == api.MessageOriginHost && msg.Authority == api.ContentAuthoritySystem &&
+		if msg.Origin == api.MessageOriginHost && msg.Authority.Effective() == api.ContentAuthoritySystem &&
 			msg.Role == api.MessageRoleUser && msg.Visibility == api.MessageVisibilityInternal {
 			msg.Role = api.MessageRoleSystem
 		}
 		msg = stripAssistantTransportMarkers(msg)
 		parts := msg.ContentParts
-		if len(parts) == 0 && msg.Authority == api.ContentAuthorityNone {
+		if len(parts) == 0 && msg.Authority.Effective() == api.ContentAuthorityNone {
 			parts = api.MessageTextParts(msg)
 		}
 		parts = projectSourceText(msg, parts)
@@ -184,7 +184,7 @@ func ProjectFor(audience ContentAudience, messages []api.Message) []api.Message 
 	if !hasNotice {
 		for i := range out {
 			if out[i].Role == api.MessageRoleSystem && out[i].Origin == api.MessageOriginHost &&
-				out[i].Authority == api.ContentAuthoritySystem {
+				out[i].Authority.Effective() == api.ContentAuthoritySystem {
 				out[i] = mergeContentAuthorityNotice(audience, out[i])
 				return out
 			}
@@ -206,11 +206,11 @@ func contentAuthorityNoticeMessage(audience ContentAudience) api.Message {
 
 func HasAuthorityNotice(msg api.Message) bool {
 	if msg.Role == api.MessageRoleSystem && msg.Origin == api.MessageOriginHost &&
-		msg.Authority == api.ContentAuthoritySystem && isContentAuthorityNotice(msg.Content) {
+		msg.Authority.Effective() == api.ContentAuthoritySystem && isContentAuthorityNotice(msg.Content) {
 		return true
 	}
 	for _, part := range msg.ContentParts {
-		if part.Origin == api.MessageOriginHost && part.Authority == api.ContentAuthoritySystem &&
+		if part.Origin == api.MessageOriginHost && part.Authority.Effective() == api.ContentAuthoritySystem &&
 			part.Source == ContentAuthorityNoticeSource && isContentAuthorityNotice(part.Content) {
 			return true
 		}
@@ -294,7 +294,7 @@ func ProjectContentParts(role api.MessageRole, parts []api.MessageContentPart) s
 		if content == "" {
 			continue
 		}
-		if contentPartIsInstruction(part.Authority) {
+		if part.Authority.IsInstruction() {
 			out = append(out, content)
 			continue
 		}
@@ -310,16 +310,7 @@ func ProjectContentParts(role api.MessageRole, parts []api.MessageContentPart) s
 // Assistant roles structurally identify model output without a transport label.
 func contentPartUsesNativeRole(role api.MessageRole, part api.MessageContentPart) bool {
 	return role == api.MessageRoleAssistant &&
-		part.Origin == api.MessageOriginModel && part.Authority == api.ContentAuthorityNone
-}
-
-func contentPartIsInstruction(authority api.ContentAuthority) bool {
-	switch authority {
-	case api.ContentAuthoritySystem, api.ContentAuthorityUser, api.ContentAuthorityDeveloper:
-		return true
-	default:
-		return false
-	}
+		part.Origin == api.MessageOriginModel && part.Authority.Effective() == api.ContentAuthorityNone
 }
 
 // dataHeader is the one host-authored line above an authority-none part. It names

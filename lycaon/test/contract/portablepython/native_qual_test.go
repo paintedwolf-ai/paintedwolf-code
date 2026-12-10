@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -409,7 +410,7 @@ except OSError as e:
 
 			oneBelow, err := detSvc.ExecuteTool(ctx, baseReq(exact-1))
 			contractcheck.FailErr(t, "execute one unit below fuel boundary "+label, err)
-			if oneBelow.CleanCompletion || oneBelow.Stop == nil || oneBelow.Stop.Code != pythonruntime.StopWorkLimitExceeded {
+			if oneBelow.CleanCompletion || oneBelow.Stop == nil || oneBelow.Stop.Code != policycode.PythonWorkLimitExceeded {
 				t.Fatalf("%s: expected StopWorkLimitExceeded at fuel=%d, got clean=%v stop=%+v", label, exact-1, oneBelow.CleanCompletion, oneBelow.Stop)
 			}
 			t.Logf("%s (%s): exact_fuel=%d (pass at %d, StopWorkLimitExceeded at %d)", label, detSvc.RuntimeInfo().Backend, exact, exact, exact-1)
@@ -437,7 +438,7 @@ func TestNativeQual_LifecycleAndIsolationMatrix(t *testing.T) {
 			Limits: pythonruntime.ResourceLimits{MaxGuestWork: 10_000_000_000, Timeout: 30 * time.Second},
 		})
 		contractcheck.FailErr(t, "cancel pure CPU loop", err)
-		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != pythonruntime.StopCancelled {
+		if resp.CleanCompletion || resp.Stop == nil || resp.Stop.Code != policycode.PythonCancelled {
 			t.Fatalf("expected StopCancelled, got clean=%v stop=%+v", resp.CleanCompletion, resp.Stop)
 		}
 	})

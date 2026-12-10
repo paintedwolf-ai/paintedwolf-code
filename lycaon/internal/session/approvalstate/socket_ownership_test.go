@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -104,10 +104,10 @@ func TestSocketPermitReplacementAndEvictionCloseOwners(t *testing.T) {
 	grant, initial := capture()
 	runtime.IssuePermit("root", hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "one"}, "digest", grant)
 	initial.Close()
-	first := runtime.permits.Snapshot()[socketPermitKey(hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "one"}, "digest", grant)]
+	first := runtime.permits.Snapshot()[permitKeyFor(t, hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "one"}, "digest", grant)]
 	runtime.IssuePermit("root", hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "one"}, "digest", grant)
 	assertClosedSocketLease(t, first.resource)
-	replaced := runtime.permits.Snapshot()[socketPermitKey(hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "one"}, "digest", grant)]
+	replaced := runtime.permits.Snapshot()[permitKeyFor(t, hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: "one"}, "digest", grant)]
 	for i := range 2 {
 		runtime.IssuePermit("root", hitl.EffectPermitIdentity{SessionID: "child", ToolCallID: fmt.Sprintf("next-%d", i)}, "digest", grant)
 	}
@@ -200,4 +200,13 @@ func TestSocketPermitCapacityBoundsDistinctLiveReferencesWithoutGC(t *testing.T)
 	for _, binding := range prior {
 		assertSocketBinding(t, binding, false)
 	}
+}
+
+func permitKeyFor(t *testing.T, identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) string {
+	t.Helper()
+	key, err := socketPermitKey(identity, actionDigest, g)
+	if err != nil {
+		t.Fatalf("socket permit key: %v", err)
+	}
+	return key.String()
 }

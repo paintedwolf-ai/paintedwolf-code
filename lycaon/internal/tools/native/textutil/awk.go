@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/tools"
 	"io"
 	"io/fs"
 	"path"
@@ -14,8 +13,10 @@ import (
 	"github.com/benhoyt/goawk/interp"
 	"github.com/benhoyt/goawk/parser"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
@@ -145,7 +146,7 @@ func awkInspect(inv *invocation, word commandprogram.Field, program *parser.Prog
 			}
 		}
 		if expected != "" {
-			return toolrejection.RejectInvalidArguments("COMMAND_NATIVE_FORM_UNSUPPORTED", map[string]any{
+			return toolrejection.RejectInvalidArguments(policycode.CommandNativeFormUnsupported, map[string]any{
 				"command": "awk", "word": word.Value, "expected": expected, "expected_form": inv.spec.Argv,
 				"program_line": construct.Line, "program_column": construct.Column,
 				"source_start_byte": word.Span.StartByte, "source_end_byte": word.Span.EndByte, "source_line": word.Span.Line, "source_column": word.Span.Column,

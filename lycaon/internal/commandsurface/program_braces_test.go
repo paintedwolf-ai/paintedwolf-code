@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/commandsurface/commandsurfacetest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -125,7 +126,7 @@ func TestBraceAdmissionRefusesBeforeAnyFieldWithSourceRange(t *testing.T) {
 			source := prefix + c.word
 			plan, err := commandsurfacetest.Admit(t, []byte(source), commandsurface.ParseOptions{})
 			var diagnostic *commandsurface.SyntaxDiagnostic
-			if plan != nil || !errors.As(err, &diagnostic) || diagnostic.Code != c.code || diagnostic.Limit != c.limit || diagnostic.Observed != c.observed {
+			if plan != nil || !errors.As(err, &diagnostic) || diagnostic.Code.String() != c.code || diagnostic.Limit != c.limit || diagnostic.Observed != c.observed {
 				t.Fatalf("diagnostic %+v err=%v", diagnostic, err)
 			}
 			if got := source[diagnostic.Span.StartByte:diagnostic.Span.EndByte]; got != c.word || diagnostic.Span.Line != 1 || diagnostic.Span.Column != len(prefix)+1 {
@@ -145,7 +146,7 @@ func TestBraceRefusesOutsideFieldWordsWhereBashWouldNotExpandSafely(t *testing.T
 	for _, source := range []string{"export X={a,b}", "cat > ./out{a,b}", "cat 2>&{1,2}", "trap 'echo' {EXIT,INT}"} {
 		plan, err := commandsurfacetest.Admit(t, []byte(source), commandsurface.ParseOptions{})
 		var diagnostic *commandsurface.SyntaxDiagnostic
-		if plan != nil || !errors.As(err, &diagnostic) || diagnostic.Code != "COMMAND_SYNTAX_UNSUPPORTED" {
+		if plan != nil || !errors.As(err, &diagnostic) || diagnostic.Code != policycode.CommandSyntaxUnsupported {
 			t.Fatalf("%s: plan=%v err=%v", source, plan, err)
 		}
 	}
@@ -196,7 +197,7 @@ func TestUntilHereStringAndAssigningOperatorsLower(t *testing.T) {
 	for _, source := range []string{"echo ${1:=x}", "echo ${@:=x}", "echo ${?:=x}", "echo ${PIPESTATUS:=x}", "echo ${a[@]:=x}"} {
 		plan, err := commandsurfacetest.Admit(t, []byte(source), commandsurface.ParseOptions{})
 		var diagnostic *commandsurface.SyntaxDiagnostic
-		if plan != nil || !errors.As(err, &diagnostic) || diagnostic.Code != "COMMAND_SYNTAX_UNSUPPORTED" || source[diagnostic.Span.StartByte:diagnostic.Span.EndByte] != strings.TrimPrefix(source, "echo ") {
+		if plan != nil || !errors.As(err, &diagnostic) || diagnostic.Code != policycode.CommandSyntaxUnsupported || source[diagnostic.Span.StartByte:diagnostic.Span.EndByte] != strings.TrimPrefix(source, "echo ") {
 			t.Fatalf("%s: diagnostic %+v err=%v", source, diagnostic, err)
 		}
 	}

@@ -3,6 +3,7 @@ package projectsource
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -47,7 +48,7 @@ func (s *SourceMutationJournal) load(ctx context.Context, id string) (*sourceMut
 	if err := json.Unmarshal([]byte(planJSON.String), &row.Plan); err != nil {
 		return nil, false, err
 	}
-	row.Status, row.Response = sourceMutationStatus(status), json.RawMessage(response.String)
+	row.Status, row.Response = SourceMutationStatus(status), json.RawMessage(response.String)
 	row.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
 	row.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedAt)
 	return row, true, nil
@@ -124,7 +125,7 @@ func (s *SourceMutationJournal) pending(ctx context.Context) ([]*sourceMutationR
 		}
 		return rows, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM source_mutations WHERE status IN ('prepared','file_applied') ORDER BY created_at,id`)
+	rows, err := s.db.QueryContext(ctx, inFlightMutationIDsSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -224,3 +225,6 @@ func (s *SourceMutationJournal) CommittedSourceResult(ctx context.Context, id st
 	}
 	return row.Response, row.Status == sourceMutationCommitted, nil
 }
+
+//go:embed in_flight_mutation_i_ds.sql
+var inFlightMutationIDsSQL string

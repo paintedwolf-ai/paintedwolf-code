@@ -1,0 +1,8 @@
+name: ContentTrustTier
+description: Host trust classification for the content channel; independent of authority.
+go_const_prefix: ContentTrustTier
+restrictive: untrusted
+values:
+  - id: trusted
+  - id: untrusted
+  - id: unknown

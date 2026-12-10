@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolcommand"
 	"io"
 	"maps"
 	"strings"
@@ -16,6 +15,8 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -91,7 +92,7 @@ func (r *programRun) controlDefinitions() (map[string]toolcontract.OperationDefi
 func (d *ProgramDispatcher) InvokeEvaluator(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
 	request, err = d.bindReachedDirectory(request)
 	if err != nil {
-		return refusedResult("COMMAND_OPERAND_INVALID"), err
+		return refusedResult(policycode.CommandOperandInvalid), err
 	}
 	return d.invokeHost(ctx, request, streams, false, nil, func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		return body(ctx, streams)
@@ -134,7 +135,7 @@ func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.
 func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, exactReads []any, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
 	spec, ok := d.run.commands[request.OperationID]
 	if !ok {
-		return refusedResult("COMMAND_NATIVE_FORM_UNSUPPORTED"), fmt.Errorf("evaluator operation is not catalogued")
+		return refusedResult(policycode.CommandNativeFormUnsupported), fmt.Errorf("evaluator operation is not catalogued")
 	}
 	definitions, err := d.run.controlDefinitions()
 	if err != nil {
@@ -192,7 +193,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	if err := d.publishAcceptedDocuments(ctx, request.Invocation); err != nil {
 		result := ownerFailure(err)
 		// Preparation has its own child receipt; this producer never ran.
-		result.EffectCertainty, result.Evidence = toolcontract.NoEffect, toolcontract.OperationEvidence{}
+		result.EffectCertainty, result.Evidence = toolcontract.EffectNone, toolcontract.OperationEvidence{}
 		return result, err
 	}
 	ctx, releasePins := tools.WithDraftPins(ctx)
@@ -228,7 +229,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 
 // reportRefusal uses the same typed rejection owner as final command feedback.
 func (d *ProgramDispatcher) reportRefusal(w io.Writer, report commandprogram.RefusalReport) {
-	if w == nil || report.Code == "" {
+	if w == nil || report.Code.IsZero() {
 		return
 	}
 	reject := toolrejection.AsToolReject(report.Cause)
@@ -260,5 +261,5 @@ func (d *ProgramDispatcher) reportRefusal(w io.Writer, report commandprogram.Ref
 	if _, present := facts["expected_form"]; !present {
 		facts["expected_form"] = report.Expected
 	}
-	writeShellRefusal(w, report.Operation, report.Operand, reject.Code, policyCopy, facts)
+	writeShellRefusal(w, report.Operation, report.Operand, reject.Code.String(), policyCopy, facts)
 }

@@ -90,7 +90,7 @@ func (d *ProgramDispatcher) validateCandidateInFrame(ctx context.Context, paths 
 		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
 	}
 	spec, native := d.run.commands[argv[0]]
-	if !native || spec.Name == "external" {
+	if !native || spec.LaunchesExternalProgram() {
 		return toolcontract.BoundOperation{}, commandprogram.ArgvReview{}, false
 	}
 	operation := d.natives[spec.Name]
@@ -106,7 +106,7 @@ func (d *ProgramDispatcher) validateCandidateInFrame(ctx context.Context, paths 
 	candidateReq.EffectMode = ""
 	candidateReq.StreamPreparation = nil
 	candidateReq.Invocation.Scope.Directory = paths.Cwd().Abs
-	if (spec.Name == "git" || spec.Owner == "git") && len(d.run.baseEnv) > 0 && len(candidateReq.Environment) > 0 {
+	if spec.ExplicitEnvironment && len(d.run.baseEnv) > 0 && len(candidateReq.Environment) > 0 {
 		var explicit []string
 		for _, entry := range candidateReq.Environment {
 			if !slices.Contains(d.run.baseEnv, entry) {

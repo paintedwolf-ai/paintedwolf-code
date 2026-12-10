@@ -63,6 +63,7 @@ func TestInvariants(t *testing.T) {
 	typedFamilies := map[string]bool{
 		"closure":         true,
 		"enum-closure":    true,
+		"fail-closed":     true,
 		"forbidden-calls": true,
 		"outbox-closure":  true,
 		"spec-sync":       true,

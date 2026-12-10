@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/githelper"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
@@ -585,7 +586,7 @@ func (b *egressBrokerT) decideVerdictEndpoint(ctx context.Context, token string,
 			if allow {
 				return egressproxy.EndpointDecision{Allowed: true}
 			}
-			return egressproxy.EndpointDecision{Allowed: false, Reason: "approval_denied"}
+			return egressproxy.EndpointDecision{Allowed: false, Reason: policycode.ApprovalDenied.String()}
 		}
 	}
 	if b.askOrCache(ctx, cmd, attributed, token, ep, det) {
@@ -594,7 +595,7 @@ func (b *egressBrokerT) decideVerdictEndpoint(ctx context.Context, token string,
 	if !attributed {
 		return egressproxy.EndpointDecision{Allowed: false, Reason: "unattributed_posture_deny"}
 	}
-	return egressproxy.EndpointDecision{Allowed: false, Reason: "approval_denied"}
+	return egressproxy.EndpointDecision{Allowed: false, Reason: policycode.ApprovalDenied.String()}
 }
 
 // actionVerdict is a decision the host already took for this endpoint on the

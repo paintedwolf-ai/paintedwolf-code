@@ -55,7 +55,7 @@ func isPolicyFeedbackMessage(msg Message) bool {
 	}
 	msg = NormalizeMessageProvenance(msg)
 	return msg.Role == MessageRoleSystem && msg.Visibility == MessageVisibilityInternal &&
-		msg.Origin == MessageOriginHost && msg.Authority == ContentAuthoritySystem
+		msg.Origin == MessageOriginHost && msg.Authority.Effective() == ContentAuthoritySystem
 }
 
 // PolicyFeedbackRetainNextTurn keeps a post-turn policy advisory in prompt

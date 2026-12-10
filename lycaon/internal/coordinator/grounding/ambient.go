@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -56,14 +57,14 @@ func NewSimpleAmbientGroundingGate(cfg grounding.GroundingConfig) *SimpleAmbient
 // CheckTurn evaluates coordinator sessions for post-turn grounding gaps.
 func (g *SimpleAmbientGroundingGate) CheckTurn(_ context.Context, in AmbientGroundingInput) grounding.GroundingVerdict {
 	mode := g.cfg.AmbientPostTurnMode()
-	if mode == "off" || in.LastAuditHostAssembled {
+	if mode == grounding.ModeOff || in.LastAuditHostAssembled {
 		return grounding.GroundingVerdict{OK: true}
 	}
 	if len(in.Jobs) == 0 {
 		if in.LastAuditUngrounded {
 			code := strings.TrimSpace(in.LastAuditCode)
 			if code == "" {
-				code = grounding.AmbientUngroundedCompletionCode
+				code = policycode.AmbientUngroundedCompletion.String()
 			}
 			return grounding.GroundingVerdict{
 				OK:     false,
@@ -83,7 +84,7 @@ func (g *SimpleAmbientGroundingGate) CheckTurn(_ context.Context, in AmbientGrou
 	}
 	return grounding.GroundingVerdict{
 		OK:     false,
-		Code:   grounding.AmbientUngroundedCompletionCode,
+		Code:   policycode.AmbientUngroundedCompletion.String(),
 		Reason: "worker job ledger not satisfied on parent session",
 	}
 }
@@ -175,7 +176,7 @@ func (g *AmbientGroundingCoordinator) IsEscalated(sessionID string) bool {
 	if g == nil || g.State == nil {
 		return false
 	}
-	if g.Config.CircuitBreaker.EscalateMode != "block" {
+	if !g.Config.CircuitBreaker.Blocks() {
 		return false
 	}
 	return g.State.IsEscalated(sessionID) || g.State.IsEscalated(ambientStateKey(sessionID))
@@ -190,9 +191,9 @@ func (g *AmbientGroundingCoordinator) Reset(sessionID string) {
 	g.State.Reset(ambientStateKey(sessionID))
 	if g.Pipeline != nil && g.Pipeline.Counters() != nil {
 		store := g.Pipeline.Counters()
-		store.Reset(sessionID, grounding.CoordinatorUngroundedClaimCode, oar.CounterBreaker)
-		store.Reset(sessionID, grounding.AmbientUngroundedCompletionCode, oar.CounterBreaker)
-		store.Reset(sessionID, grounding.AmbientGroundingEscalatedCode, oar.CounterBreaker)
+		store.Reset(sessionID, policycode.CoordinatorUngroundedClaim.String(), oar.CounterBreaker)
+		store.Reset(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker)
+		store.Reset(sessionID, policycode.AmbientGroundingEscalated.String(), oar.CounterBreaker)
 	}
 }
 
@@ -219,10 +220,10 @@ func (g *AmbientGroundingCoordinator) AfterPrompt(ctx context.Context, sessionID
 }
 
 func (g *AmbientGroundingCoordinator) checkCloseoutEscalation(ctx context.Context, sessionID string, in AmbientGroundingInput) error {
-	if g.Config.PostTurn.Mode == "off" || g.State == nil {
+	if g.Config.PostTurn.Mode == grounding.ModeOff || g.State == nil {
 		return nil
 	}
-	blockMode := g.Config.CircuitBreaker.EscalateMode == "block"
+	blockMode := g.Config.CircuitBreaker.Blocks()
 	state := g.State.Get(sessionID)
 	wasTripped := state.Tripped || state.Escalated
 	if in.LastAuditRepairExhausted {
@@ -236,7 +237,7 @@ func (g *AmbientGroundingCoordinator) checkCloseoutEscalation(ctx context.Contex
 		grounding.ResetUngroundedStreak(&state)
 	}
 	if g.Pipeline != nil && g.Pipeline.Counters() != nil {
-		if n := int(g.Pipeline.Counters().Get(sessionID, grounding.CoordinatorUngroundedClaimCode, oar.CounterBreaker)); n > state.ConsecutiveWarnings {
+		if n := int(g.Pipeline.Counters().Get(sessionID, policycode.CoordinatorUngroundedClaim.String(), oar.CounterBreaker)); n > state.ConsecutiveWarnings {
 			state.ConsecutiveWarnings = n
 			state.TotalWarnings = n
 		}
@@ -257,7 +258,7 @@ func (g *AmbientGroundingCoordinator) checkCloseoutEscalation(ctx context.Contex
 	if !wasTripped {
 		verdict := grounding.GroundingVerdict{
 			OK:     false,
-			Code:   grounding.CoordinatorEscalatedCode,
+			Code:   policycode.CoordinatorGroundingEscalated.String(),
 			Reason: "repeated ungrounded completion claims",
 		}
 		if g.Pipeline != nil && g.Pipeline.AnchorEnforced(oar.AnchorCoordinatorPostTurn) {
@@ -300,13 +301,13 @@ func (g *AmbientGroundingCoordinator) applyOARAmbientGrounding(ctx context.Conte
 			}
 		}
 	}
-	gc.PutRejectData(grounding.AmbientUngroundedCompletionCode, map[string]any{"missing_summary_count": missing, "missing_summary_workers": workers})
+	gc.PutRejectData(policycode.AmbientUngroundedCompletion.String(), map[string]any{"missing_summary_count": missing, "missing_summary_workers": workers})
 	if _, err := g.Pipeline.EvaluateBlock(ctx, oar.AnchorCoordinatorPostTurn, gc); err != nil {
 		return err
 	}
 	state := g.State.Get(key)
 	if store := g.Pipeline.Counters(); store != nil {
-		n := store.Get(sessionID, grounding.AmbientUngroundedCompletionCode, oar.CounterBreaker)
+		n := store.Get(sessionID, policycode.AmbientUngroundedCompletion.String(), oar.CounterBreaker)
 		state.ConsecutiveWarnings = int(n)
 		state.TotalWarnings = int(n)
 		g.State.Set(key, state)
@@ -315,7 +316,7 @@ func (g *AmbientGroundingCoordinator) applyOARAmbientGrounding(ctx context.Conte
 	if g.Events != nil {
 		code := verdict.Code
 		if flagged {
-			code = grounding.AmbientGroundingEscalatedCode
+			code = policycode.AmbientGroundingEscalated.String()
 		}
 		g.Events.PublishGrounding(ctx, in.ProjectID, sessionID, code, "", "", flagged)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 )
 
@@ -51,15 +52,15 @@ func (o RecordOpts) tail() time.Duration {
 // ValidateRecordOpts checks recording options before a drive starts.
 func ValidateRecordOpts(o RecordOpts) error {
 	if len(o.Watch) > MaxRecordWatch {
-		return browserengine.Reject("CAPTURE_RECORD_INVALID", map[string]any{"reason": "too_many_watch_selectors", "count": len(o.Watch), "max": MaxRecordWatch})
+		return browserengine.Reject(policycode.CaptureRecordInvalid, map[string]any{"reason": "too_many_watch_selectors", "count": len(o.Watch), "max": MaxRecordWatch})
 	}
 	for _, sel := range o.Watch {
 		if strings.TrimSpace(sel) == "" {
-			return browserengine.Reject("CAPTURE_RECORD_INVALID", map[string]any{"reason": "empty_watch_selector"})
+			return browserengine.Reject(policycode.CaptureRecordInvalid, map[string]any{"reason": "empty_watch_selector"})
 		}
 	}
 	if o.TailMS != nil && (*o.TailMS < 0 || *o.TailMS > MaxRecordTailMS) {
-		return browserengine.Reject("CAPTURE_RECORD_INVALID", map[string]any{"reason": "bad_tail", "tail_ms": *o.TailMS, "max_tail_ms": MaxRecordTailMS})
+		return browserengine.Reject(policycode.CaptureRecordInvalid, map[string]any{"reason": "bad_tail", "tail_ms": *o.TailMS, "max_tail_ms": MaxRecordTailMS})
 	}
 	return nil
 }

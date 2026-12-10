@@ -42,7 +42,7 @@ func TestProgramActivityObserverSeesCommittedSettlement(t *testing.T) {
 		}
 		observed++
 	}})
-	result := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+	result := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 	testutil.FailErr(t, "settle observed child", f.recorder.SettleChild(ctx, child.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: result, OwnerInvoked: true, DetailReference: "output:done"}))
 	if observed != 1 {
 		t.Fatalf("updates = %d", observed)
@@ -53,7 +53,7 @@ func TestProgramActivityObserverSeesCommittedProgramSettlement(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 	child := f.child(t)
 	f.start(t, child)
-	result := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+	result := toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 	testutil.FailErr(t, "settle child", f.recorder.SettleChild(t.Context(), child.Invocation().Identity.ExecutionID, toolcontract.ProgramChildSettlement{Result: result, OwnerInvoked: true, DetailReference: "output:done"}))
 	var settled []string
 	ctx := invocation.WithActivityObserver(t.Context(), invocation.ActivityObserver{Settled: func(ctx context.Context, program string) {

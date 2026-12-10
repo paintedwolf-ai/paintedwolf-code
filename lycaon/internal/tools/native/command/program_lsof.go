@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -52,18 +53,18 @@ func (o listenerInspection) operation(spec toolcontract.CommandSpecification) Na
 
 func lsofQuery(bound commandprogram.BoundArgv) (lineage.ListenerQuery, error) {
 	if len(bound.Operands()) != 0 {
-		return lineage.ListenerQuery{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "lsof", "reason": "takes no operands"})
+		return lineage.ListenerQuery{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "lsof", "reason": "takes no operands"})
 	}
 	var query lineage.ListenerQuery
 	if option, ok := bound.Last("-i"); ok {
 		value, err := lsofEndpoint(option.Values[0].Value)
 		if err != nil {
-			return lineage.ListenerQuery{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "lsof", "word": option.Values[0].Value, "expected": ":PORT, TCP:PORT or UDP:PORT"})
+			return lineage.ListenerQuery{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "lsof", "word": option.Values[0].Value, "expected": ":PORT, TCP:PORT or UDP:PORT"})
 		}
 		query = value
 	}
 	if option, ok := bound.Last("-s"); ok && !strings.EqualFold(option.Values[0].Value, "TCP:LISTEN") {
-		return lineage.ListenerQuery{}, toolrejection.RejectInvalidArguments("COMMAND_OPERAND_INVALID", map[string]any{"command": "lsof", "word": option.Values[0].Value, "expected": "TCP:LISTEN"})
+		return lineage.ListenerQuery{}, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "lsof", "word": option.Values[0].Value, "expected": "TCP:LISTEN"})
 	}
 	return query, nil
 }
@@ -114,7 +115,7 @@ func (o listenerInspection) inspect(ctx context.Context, query lineage.ListenerQ
 		return ownerFailure(err), err
 	}
 	if out.Len() == 0 {
-		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+		return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil
 	}
 	return readResult(0), nil
 }

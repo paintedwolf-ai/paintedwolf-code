@@ -8,13 +8,6 @@ import (
 	"time"
 )
 
-// Blueprint approval revocation causes.
-const (
-	BlueprintGrantCauseContentChanged   = "content_changed"
-	BlueprintGrantCauseSessionDeleted   = "session_deleted"
-	BlueprintGrantCauseBlueprintDeleted = "blueprint_deleted"
-)
-
 // RevokeBlueprintApprovalsForSession revokes active grants for a deleted session.
 func RevokeBlueprintApprovalsForSession(ctx context.Context, tx *sql.Tx, sessionID string, now time.Time) (int64, error) {
 	res, err := tx.ExecContext(ctx, `

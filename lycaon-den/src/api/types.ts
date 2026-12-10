@@ -7667,7 +7667,10 @@ export interface components {
             long_running_at?: string;
             long_running: boolean;
         };
-        /** @enum {string} */
+        /**
+         * @description Lifecycle of one code scan run.
+         * @enum {string}
+         */
         CodeScanStatus: "pending" | "running" | "complete" | "failed" | "timed_out" | "canceled" | "superseded";
         /** @enum {string} */
         ScanCategory: "security" | "sast" | "sca" | "container" | "secret" | "lint" | "types" | "style" | "license" | "custom";
@@ -8401,7 +8404,7 @@ export interface components {
             diet_stamp_source?: "overlay_merge" | "worker_envelope";
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer" | "closeout_blocked";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**
@@ -8874,7 +8877,7 @@ export interface components {
             action?: components["schemas"]["ActionDescriptor"];
             /** @description Facts the tool's handler stated for its action card, such as what it found or the HTTP status it got. Stored with the result; never part of the model's tool result. */
             card_facts?: components["schemas"]["ActionFact"][];
-            /** @description Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …). */
+            /** @description Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …). */
             ui_visibility?: components["schemas"]["ToolResultUiVisibility"];
             /** @description Producer-stated worker dispatch identity. */
             dispatch?: components["schemas"]["WorkerDispatch"];
@@ -10786,8 +10789,7 @@ export interface components {
          */
         WorkerResultDisposition: "unaccounted" | "accounted" | "open" | "landed" | "rejected" | "shelved";
         /**
-         * @description Lifecycle of a write overlay. Every transition is an explicit event
-         *     the coordinator can observe — there is no silent "skipped" state.
+         * @description Lifecycle of a write overlay. Every transition is an explicit event the coordinator can observe; there is no silent skipped state.
          * @enum {string}
          */
         WorkerMergeStatus: "pending" | "applying" | "merged" | "rebasing" | "orphaned" | "rejected" | "aborted";
@@ -12310,15 +12312,19 @@ export interface components {
         /** @enum {string} */
         FeedbackResponseType: "text" | "single_choice" | "multi_choice" | "secret";
         WorkflowFeedbackMeta: {
-            phase_id: string;
+            /** @description The workflow phase that asked; absent for a worker's decision */
+            phase_id?: string;
             /** @description Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling. */
             prompt: string;
             response_type: components["schemas"]["FeedbackResponseType"];
             options?: string[];
             allow_other?: boolean;
             answer?: string;
-            /** @description user when a person closes the card */
-            resolved_by?: string;
+            /**
+             * @description user when a person closes the card; coordinator when the coordinator answers a worker's decision
+             * @enum {string}
+             */
+            resolved_by?: "user" | "coordinator";
             /**
              * Format: uuid
              * @description The person who closed the card; present when resolved_by is user
@@ -12455,10 +12461,10 @@ export interface components {
             reason: string;
         };
         /**
-         * @description The closeout rejection code of the failed requirement. `REPORT_FENCE_UNREADABLE`: the coordinator's report JSON had members the report does not declare, or of the wrong type; the host stored the members it could read and names the rest. `REPORT_DOCUMENT_INVALID`: a field broke the report schema's rules. `REPORT_CLAIM_UNREPORTED`: a claim the review left open or overturned has no finding. `REPORT_INVENTORY_UNACCOUNTED`: scanner groups have neither an assessment nor a set-aside.
+         * @description The closeout rejection code of a document requirement a stored run report failed. The values are the policy codes that declare the report_document family; each code's policy describes the requirement.
          * @enum {string}
          */
-        CompletionReportDefectCode: "REPORT_FENCE_UNREADABLE" | "REPORT_DOCUMENT_INVALID" | "REPORT_CLAIM_UNREPORTED" | "REPORT_INVENTORY_UNACCOUNTED";
+        CompletionReportDefectCode: "REPORT_CLAIM_UNREPORTED" | "REPORT_DOCUMENT_INVALID" | "REPORT_FENCE_UNREADABLE" | "REPORT_INVENTORY_UNACCOUNTED";
         /** @description One document requirement a stored run report failed. */
         CompletionReportDefect: {
             code: components["schemas"]["CompletionReportDefectCode"];
@@ -12501,7 +12507,30 @@ export interface components {
             duration_ms?: number;
             skip_reason?: string;
         };
-        /** @enum {string} */
+        /**
+         * @description The kind of effect a tool call has, which decides how it recovers.
+         * @enum {string}
+         */
+        InvocationLifecycle: "read_only" | "db_transaction" | "journaled_mutation" | "durable_job" | "effect_attempt" | "ephemeral_control";
+        /**
+         * @description Whether a tool call's effect can be undone.
+         * @enum {string}
+         */
+        InvocationReversibility: "reversible" | "recoverable" | "irreversible";
+        /**
+         * @description The proof a settled tool call keeps.
+         * @enum {string}
+         */
+        InvocationEvidencePolicy: "result" | "commit" | "journal" | "job" | "attempt" | "control";
+        /**
+         * @description How a tool call left unfinished is settled after a restart.
+         * @enum {string}
+         */
+        InvocationRecoveryPolicy: "none" | "owner" | "journal" | "resume" | "abandon";
+        /**
+         * @description The durable state of one registered tool call.
+         * @enum {string}
+         */
         InvocationStatus: "running" | "completed" | "rejected" | "error" | "interrupted";
         InvocationEvidence: {
             kind: string;
@@ -12525,6 +12554,11 @@ export interface components {
             /** @enum {string} */
             disposition: "retry" | "human_decision" | "control_plane";
         };
+        /**
+         * @description The verdict on a tool call's source evidence.
+         * @enum {string}
+         */
+        SourceVerdict: "passed" | "failed" | "unverifiable";
         InvocationReceipt: {
             /** Format: uuid */
             id: string;
@@ -12533,14 +12567,10 @@ export interface components {
             contract_digest: string;
             args_digest: string;
             owner: string;
-            /** @enum {string} */
-            lifecycle: "read_only" | "db_transaction" | "journaled_mutation" | "durable_job" | "effect_attempt" | "ephemeral_control";
-            /** @enum {string} */
-            reversibility: "reversible" | "recoverable" | "irreversible";
-            /** @enum {string} */
-            evidence_policy: "result" | "commit" | "journal" | "job" | "attempt" | "control";
-            /** @enum {string} */
-            recovery_policy: "none" | "owner" | "journal" | "resume" | "abandon";
+            lifecycle: components["schemas"]["InvocationLifecycle"];
+            reversibility: components["schemas"]["InvocationReversibility"];
+            evidence_policy: components["schemas"]["InvocationEvidencePolicy"];
+            recovery_policy: components["schemas"]["InvocationRecoveryPolicy"];
             status: components["schemas"]["InvocationStatus"];
             invoked: boolean;
             evidence: components["schemas"]["InvocationEvidence"];
@@ -12550,11 +12580,8 @@ export interface components {
             source_revision?: string;
             /** @description SHA-256 identity of the workspace root, without exposing its local path. */
             source_root_digest?: string;
-            /**
-             * @description Terminal verdict stated by a command or verify subsystem owner, bound to source_revision. Absent for every other tool and for a launch that had not exited. This is the fact that discharges a source verification obligation; the result body never is.
-             * @enum {string}
-             */
-            source_verdict?: "passed" | "failed" | "unverifiable";
+            /** @description Terminal verdict stated by a command or verify subsystem owner, bound to source_revision. Absent for every other tool and for a launch that had not exited. This is the fact that discharges a source verification obligation; the result body never is. */
+            source_verdict?: components["schemas"]["SourceVerdict"];
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
@@ -13091,7 +13118,10 @@ export interface components {
             unreadable_entries?: number;
             not_clonable_reason?: components["schemas"]["WorkspaceNotClonableReason"];
         };
-        /** @enum {string} */
+        /**
+         * @description Selects read-only or write-overlay worker behavior.
+         * @enum {string}
+         */
         TaskScopeMode: "read" | "write";
         /**
          * @description Job metadata describing one worker dispatch. Paths are optional focus
@@ -13153,8 +13183,13 @@ export interface components {
         ApprovalPlanStage: "pre_spawn" | "pre_dial" | "pre_send";
         /** @enum {string} */
         ApprovalSubjectKind: "action" | "action_set" | "socket_set" | "direct_ip" | "process_control" | "credential_store" | "host_execution" | "local_listen" | "loopback_connect" | "destination_set" | "write_root_set" | "read_path_set" | "secret" | "package_set";
+        /**
+         * @description What one reviewed target of an approval subject is.
+         * @enum {string}
+         */
+        ApprovalTargetKind: "action" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_listen" | "loopback_connect" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write";
         ApprovalTarget: {
-            kind: string;
+            kind: components["schemas"]["ApprovalTargetKind"];
             label: string;
             details?: {
                 [key: string]: unknown;
@@ -13838,10 +13873,10 @@ export interface components {
             checkpoints: components["schemas"]["CheckpointEvent"][];
         };
         /**
-         * @description User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation.
+         * @description User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation. A retired authenticator is refused.
          * @enum {string}
          */
-        PresenceAuthenticator: "macos_user_presence" | "windows_user_presence" | "linux_user_presence";
+        PresenceAuthenticator: "macos_user_presence" | "windows_user_presence" | "linux_user_presence" | "linux_app_password";
         /** @description Challenge-bound native user-presence proof. The signature covers the challenge payload plus the authenticator identifier. */
         PresenceProof: {
             /** Format: uuid */
@@ -15976,6 +16011,11 @@ export interface components {
             commit_available: boolean;
         };
         /**
+         * @description What a retained file state holds. A link state is a symbolic link; its content is the link target.
+         * @enum {string}
+         */
+        SourceVersionState: "content" | "directory" | "link" | "absent" | "unresolved";
+        /**
          * @description One retained state of a logical file. States a recorded effect produced
          *     carry operation_id, effect_id, op, origin, and cause; states the ledger
          *     kept without a causing action — a tracked baseline, a preserved
@@ -16007,8 +16047,7 @@ export interface components {
             /** Format: uuid */
             root_id: string;
             path: string;
-            /** @enum {string} */
-            state: "content" | "directory" | "absent" | "unresolved";
+            state: components["schemas"]["SourceVersionState"];
             content_sha256?: string;
             /** Format: int64 */
             size_bytes: number;
@@ -34069,10 +34108,15 @@ export type CompletionReportDefectCode = components["schemas"]["CompletionReport
 export type CompletionReportDefect = components["schemas"]["CompletionReportDefect"];
 export type CompletionReportMeta = components["schemas"]["CompletionReportMeta"];
 export type IndexWarmingMeta = components["schemas"]["IndexWarmingMeta"];
+export type InvocationLifecycle = components["schemas"]["InvocationLifecycle"];
+export type InvocationReversibility = components["schemas"]["InvocationReversibility"];
+export type InvocationEvidencePolicy = components["schemas"]["InvocationEvidencePolicy"];
+export type InvocationRecoveryPolicy = components["schemas"]["InvocationRecoveryPolicy"];
 export type InvocationStatus = components["schemas"]["InvocationStatus"];
 export type InvocationEvidence = components["schemas"]["InvocationEvidence"];
 export type InvocationFailure = components["schemas"]["InvocationFailure"];
 export type InvocationIsolation = components["schemas"]["InvocationIsolation"];
+export type SourceVerdict = components["schemas"]["SourceVerdict"];
 export type InvocationReceipt = components["schemas"]["InvocationReceipt"];
 export type ToolResultOutcome = components["schemas"]["ToolResultOutcome"];
 export type FeedbackSubject = components["schemas"]["FeedbackSubject"];
@@ -34130,6 +34174,7 @@ export type WorkerChangeReport = components["schemas"]["WorkerChangeReport"];
 export type WorkerFailure = components["schemas"]["WorkerFailure"];
 export type ApprovalPlanStage = components["schemas"]["ApprovalPlanStage"];
 export type ApprovalSubjectKind = components["schemas"]["ApprovalSubjectKind"];
+export type ApprovalTargetKind = components["schemas"]["ApprovalTargetKind"];
 export type ApprovalTarget = components["schemas"]["ApprovalTarget"];
 export type ApprovalSubject = components["schemas"]["ApprovalSubject"];
 export type ApprovalFileChange = components["schemas"]["ApprovalFileChange"];
@@ -34356,6 +34401,7 @@ export type SourceCommandWindowState = components["schemas"]["SourceCommandWindo
 export type SourceWindowFolderCoverage = components["schemas"]["SourceWindowFolderCoverage"];
 export type SourceCommandWindow = components["schemas"]["SourceCommandWindow"];
 export type SourceWalkResponse = components["schemas"]["SourceWalkResponse"];
+export type SourceVersionState = components["schemas"]["SourceVersionState"];
 export type SourceFileVersion = components["schemas"]["SourceFileVersion"];
 export type SourceFileCommit = components["schemas"]["SourceFileCommit"];
 export type SourceGitHistoryState = components["schemas"]["SourceGitHistoryState"];

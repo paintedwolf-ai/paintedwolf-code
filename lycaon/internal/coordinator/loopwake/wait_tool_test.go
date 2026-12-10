@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -128,7 +129,7 @@ func TestWaitRejectsConditionShapeWithStructuredCode(t *testing.T) {
 		"conditions": []any{map[string]any{"kind": "next_worker_done", "url": "https://example.test"}},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1", Agent: orchestration.ProfileCoordinator}})
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+	if reject == nil || reject.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("error = %#v, want TOOL_ARGS_INVALID", err)
 	}
 }
@@ -148,7 +149,7 @@ func TestWaitRefusesAnUnknownWorker(t *testing.T) {
 		"conditions": []any{map[string]any{"kind": "next_worker_done", "handles": []any{"parser-fx"}}},
 	}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1", Agent: orchestration.ProfileCoordinator}})
 	reject := toolrejection.AsToolReject(err)
-	if reject == nil || reject.Code != "WORKER_NAME_UNKNOWN" || reject.Data["worker"] != "parser-fx" {
+	if reject == nil || reject.Code != policycode.WorkerNameUnknown || reject.Data["worker"] != "parser-fx" {
 		t.Fatalf("error = %#v, want WORKER_NAME_UNKNOWN", err)
 	}
 }

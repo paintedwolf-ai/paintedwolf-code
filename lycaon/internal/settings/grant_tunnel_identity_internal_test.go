@@ -104,7 +104,7 @@ func TestTunnelReuseCarriesPortAndTransport(t *testing.T) {
 		Predicate:      hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryActionSet},
 		ProjectID:      approved.Scope.ProjectID,
 		ChatSessionID:  approved.Scope.ChatSession(),
-		ExactActionSet: []string{hitl.GrantKey(approved)},
+		ExactActionSet: []string{hitl.GrantKey(approved).String()},
 	}
 	if !grantMatchesAction(grant, approved) {
 		t.Fatal("the approved tunnel was not covered by its own lease")
@@ -154,7 +154,7 @@ func TestTunnelCardLaddersExactThenFamily(t *testing.T) {
 		if offer.Subject != gate.ReuseExactAction {
 			t.Fatalf("tunnel offer %q has subject %q, want exact-action authority", offer.ID, offer.Subject)
 		}
-		if len(offer.Grant.ExactActionSet) != 1 || offer.Grant.ExactActionSet[0] != hitl.GrantKey(action) {
+		if len(offer.Grant.ExactActionSet) != 1 || offer.Grant.ExactActionSet[0] != hitl.GrantKey(action).String() {
 			t.Fatalf("tunnel offer %q does not enumerate the reviewed call", offer.ID)
 		}
 	}

@@ -20717,6 +20717,7 @@ components:
           type: boolean
     CodeScanStatus:
       type: string
+      description: Lifecycle of one code scan run.
       enum:
         - pending
         - running
@@ -22598,9 +22599,13 @@ components:
         - host_kick
         - coordinator_guidance
         - host_nudge
+        - standing_watch_prompt
         - host_loop_wake
         - host_secret_redaction_notice
         - user_continuation
+        - worker_assignment
+        - worker_decision_answer
+        - closeout_blocked
     MessageRole:
       type: string
       enum:
@@ -23686,7 +23691,7 @@ components:
           x-go-name: UiVisibility
           $ref: '#/components/schemas/ToolResultUiVisibility'
           description: |
-            Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
+            Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
         dispatch:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerDispatch'
@@ -28203,9 +28208,7 @@ components:
         - shelved
     WorkerMergeStatus:
       type: string
-      description: |
-        Lifecycle of a write overlay. Every transition is an explicit event
-        the coordinator can observe — there is no silent "skipped" state.
+      description: Lifecycle of a write overlay. Every transition is an explicit event the coordinator can observe; there is no silent skipped state.
       enum:
         - pending
         - applying
@@ -32179,8 +32182,7 @@ components:
         - unknown
     ContentAuthority:
       type: string
-      description: |
-        Instruction authority assigned by the host. Trust never grants authority.
+      description: Instruction authority assigned by the host. Trust never grants authority.
       enum:
         - system
         - developer
@@ -32399,7 +32401,6 @@ components:
       x-go-generate: true
       type: object
       required:
-        - phase_id
         - prompt
         - response_type
       additionalProperties: false
@@ -32407,6 +32408,7 @@ components:
         phase_id:
           type: string
           pattern: ^[a-z0-9_-]+$
+          description: The workflow phase that asked; absent for a worker's decision
         prompt:
           type: string
           description: 'Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.'
@@ -32422,7 +32424,10 @@ components:
           type: string
         resolved_by:
           type: string
-          description: user when a person closes the card
+          enum:
+            - user
+            - coordinator
+          description: user when a person closes the card; coordinator when the coordinator answers a worker's decision
         resolved_by_person_id:
           type: string
           format: uuid
@@ -32715,12 +32720,11 @@ components:
           description: Why these groups need no assessment of their own.
     CompletionReportDefectCode:
       type: string
-      description: |
-        The closeout rejection code of the failed requirement. `REPORT_FENCE_UNREADABLE`: the coordinator's report JSON had members the report does not declare, or of the wrong type; the host stored the members it could read and names the rest. `REPORT_DOCUMENT_INVALID`: a field broke the report schema's rules. `REPORT_CLAIM_UNREPORTED`: a claim the review left open or overturned has no finding. `REPORT_INVENTORY_UNACCOUNTED`: scanner groups have neither an assessment nor a set-aside.
+      description: The closeout rejection code of a document requirement a stored run report failed. The values are the policy codes that declare the report_document family; each code's policy describes the requirement.
       enum:
-        - REPORT_FENCE_UNREADABLE
-        - REPORT_DOCUMENT_INVALID
         - REPORT_CLAIM_UNREPORTED
+        - REPORT_DOCUMENT_INVALID
+        - REPORT_FENCE_UNREADABLE
         - REPORT_INVENTORY_UNACCOUNTED
     CompletionReportDefect:
       x-go-generate: true
@@ -32824,8 +32828,45 @@ components:
           format: int64
         skip_reason:
           type: string
+    InvocationLifecycle:
+      type: string
+      description: The kind of effect a tool call has, which decides how it recovers.
+      enum:
+        - read_only
+        - db_transaction
+        - journaled_mutation
+        - durable_job
+        - effect_attempt
+        - ephemeral_control
+    InvocationReversibility:
+      type: string
+      description: Whether a tool call's effect can be undone.
+      enum:
+        - reversible
+        - recoverable
+        - irreversible
+    InvocationEvidencePolicy:
+      type: string
+      description: The proof a settled tool call keeps.
+      enum:
+        - result
+        - commit
+        - journal
+        - job
+        - attempt
+        - control
+    InvocationRecoveryPolicy:
+      type: string
+      description: How a tool call left unfinished is settled after a restart.
+      enum:
+        - none
+        - owner
+        - journal
+        - resume
+        - abandon
     InvocationStatus:
       type: string
+      description: The durable state of one registered tool call.
       enum:
         - running
         - completed
@@ -32884,6 +32925,13 @@ components:
             - retry
             - human_decision
             - control_plane
+    SourceVerdict:
+      type: string
+      description: The verdict on a tool call's source evidence.
+      enum:
+        - passed
+        - failed
+        - unverifiable
     InvocationReceipt:
       x-go-generate: true
       type: object
@@ -32919,37 +32967,17 @@ components:
         owner:
           type: string
         lifecycle:
-          type: string
-          enum:
-            - read_only
-            - db_transaction
-            - journaled_mutation
-            - durable_job
-            - effect_attempt
-            - ephemeral_control
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationLifecycle'
         reversibility:
-          type: string
-          enum:
-            - reversible
-            - recoverable
-            - irreversible
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationReversibility'
         evidence_policy:
-          type: string
-          enum:
-            - result
-            - commit
-            - journal
-            - job
-            - attempt
-            - control
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationEvidencePolicy'
         recovery_policy:
-          type: string
-          enum:
-            - none
-            - owner
-            - journal
-            - resume
-            - abandon
+          x-go-type: string
+          $ref: '#/components/schemas/InvocationRecoveryPolicy'
         status:
           $ref: '#/components/schemas/InvocationStatus'
         invoked:
@@ -32969,11 +32997,8 @@ components:
           type: string
           description: SHA-256 identity of the workspace root, without exposing its local path.
         source_verdict:
-          type: string
-          enum:
-            - passed
-            - failed
-            - unverifiable
+          x-go-type: string
+          $ref: '#/components/schemas/SourceVerdict'
           description: Terminal verdict stated by a command or verify subsystem owner, bound to source_revision. Absent for every other tool and for a launch that had not exited. This is the fact that discharges a source verification obligation; the result body never is.
         started_at:
           type: string
@@ -34178,6 +34203,7 @@ components:
           $ref: '#/components/schemas/WorkspaceNotClonableReason'
     TaskScopeMode:
       type: string
+      description: Selects read-only or write-overlay worker behavior.
       enum:
         - read
         - write
@@ -34308,6 +34334,29 @@ components:
         - read_path_set
         - secret
         - package_set
+    ApprovalTargetKind:
+      type: string
+      description: What one reviewed target of an approval subject is.
+      enum:
+        - action
+        - package
+        - socket
+        - destination
+        - direct_ip
+        - secret
+        - process_inventory
+        - process
+        - process_control
+        - credential_store
+        - host_execution
+        - local_listen
+        - loopback_connect
+        - read_path
+        - write_root
+        - credential_file
+        - key_material
+        - control_plane_read
+        - control_plane_write
     ApprovalTarget:
       x-go-generate: true
       type: object
@@ -34317,7 +34366,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
+          $ref: '#/components/schemas/ApprovalTargetKind'
         label:
           type: string
         details:
@@ -35933,11 +35982,12 @@ components:
             $ref: '#/components/schemas/CheckpointEvent'
     PresenceAuthenticator:
       type: string
+      description: User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation. A retired authenticator is refused.
       enum:
         - macos_user_presence
         - windows_user_presence
         - linux_user_presence
-      description: User-presence verifier that confirmed the person before the shell signed after fresh authentication through the operating system's native prompt. Unavailable system authentication refuses the operation.
+        - linux_app_password
     PresenceProof:
       x-go-generate: true
       type: object
@@ -40656,6 +40706,15 @@ components:
         commit_available:
           type: boolean
           description: False when the project root is not a git checkout
+    SourceVersionState:
+      type: string
+      description: What a retained file state holds. A link state is a symbolic link; its content is the link target.
+      enum:
+        - content
+        - directory
+        - link
+        - absent
+        - unresolved
     SourceFileVersion:
       x-go-generate: true
       type: object
@@ -40724,12 +40783,7 @@ components:
         path:
           type: string
         state:
-          type: string
-          enum:
-            - content
-            - directory
-            - absent
-            - unresolved
+          $ref: '#/components/schemas/SourceVersionState'
         content_sha256:
           x-go-name: ContentSha256
           type: string

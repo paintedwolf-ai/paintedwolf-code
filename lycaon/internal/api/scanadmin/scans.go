@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/pagecursor"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
@@ -191,7 +192,7 @@ func (s *Handler) HandleExportCodeScanSARIF(w http.ResponseWriter, r *http.Reque
 
 func isScanNotFound(err error) bool {
 	var reject *scan.DrilldownReject
-	if errors.As(err, &reject) && reject != nil && reject.Code == scan.DrilldownRejectNotFound {
+	if errors.As(err, &reject) && reject != nil && reject.Code.String() == policycode.ScanNotFound.String() {
 		return true
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -202,7 +203,7 @@ func isScanNotFound(err error) bool {
 
 func isScanNotComplete(err error) bool {
 	var reject *scan.DrilldownReject
-	if errors.As(err, &reject) && reject != nil && reject.Code == scan.DrilldownRejectNotComplete {
+	if errors.As(err, &reject) && reject != nil && reject.Code.String() == policycode.ScanNotComplete.String() {
 		return true
 	}
 	return false

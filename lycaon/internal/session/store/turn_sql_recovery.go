@@ -344,7 +344,7 @@ func (t *sqlTurns) SettleMemoryInterruptedTurn(ctx context.Context, turnID, atte
 }
 
 func appendPortableMemoryNotice(ctx context.Context, s *sqlCore, tx *sql.Tx, q *db.Queries, turnID, attemptID string) (string, error) {
-	r, err := q.CompletedPortableFollowupReceipt(ctx, db.CompletedPortableFollowupReceiptParams{TurnID: turnID, AttemptID: db.NullString(attemptID)})
+	r, err := q.CompletedPortableFollowupReceipt(ctx, db.CompletedPortableFollowupReceiptParams{TurnID: turnID, AttemptID: db.NullString(attemptID), PortableTools: promptresult.PortableTools()})
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

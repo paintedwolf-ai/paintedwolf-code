@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	sessiontree "github.com/lycaon/lycaon/internal/session/tree"
@@ -85,11 +86,11 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 		}
 		if final, ok := hitl.PreparedApprovalAnswer(ctx, &card.Action, card.Plan); ok {
 			if card.Plan.Subject.Kind == hitl.ApprovalSubjectReadPathSet || card.Plan.Subject.Kind == hitl.ApprovalSubjectWriteRootSet {
-				return out, &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable, Data: map[string]any{"reason": "approval did not install authority"}}
+				return out, &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "approval did not install authority"}}
 			}
 			return sandboxAskAnswer(final), nil
 		}
-		return out, &toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable, Data: map[string]any{"reason": "reviewed capabilities changed before execution"}}
+		return out, &toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "reviewed capabilities changed before execution"}}
 	}
 
 	card, err := req.BuildCard()
@@ -119,9 +120,13 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	// same-invocation duplicate-tool-call guard via Begin(..., "", reservationID).
 	if planOffersSingleUse(card.Plan) {
 		begin, _ := req.Gate.Begin(req.InvokingSessionID, "", reservationID)
-		if begin == approvalstate.SandboxAskSkipToolCall {
+		switch begin {
+		case approvalstate.SandboxAskSkipToolCall:
 			recordSandboxAskSuppressed(ctx, req, authzledger.AskSuppressedCauseDuplicateToolCall)
 			return out, nil
+		case approvalstate.SandboxAskNoChat:
+			return out, approvalstate.ErrNoChatSession
+		case approvalstate.SandboxAskMint, approvalstate.SandboxAskJoin:
 		}
 		if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {
 			req.Gate.AbortMint(req.InvokingSessionID, reservationID)
@@ -149,10 +154,10 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	case approvalstate.SandboxAskJoin:
 		unlock()
 		return settleSandboxAsk(ctx, req, existing, false)
-	case approvalstate.SandboxAskMint:
-	default:
+	case approvalstate.SandboxAskNoChat:
 		unlock()
-		return out, nil
+		return out, approvalstate.ErrNoChatSession
+	case approvalstate.SandboxAskMint:
 	}
 
 	if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {

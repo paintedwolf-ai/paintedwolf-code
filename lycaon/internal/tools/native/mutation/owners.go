@@ -173,19 +173,14 @@ func (o *Owners) SelectMode(argv commandprogram.Fields) (string, bool) {
 }
 
 func mutationMode(spec toolcontract.CommandSpecification, bound commandprogram.BoundArgv) string {
-	if mode, ok := commandmode.SelectMultiMode(spec, bound); ok {
-		return mode
-	}
-	if len(spec.Effects) == 1 {
-		return spec.Effects[0].Mode
-	}
-	return ""
+	mode, _ := commandmode.SelectMode(spec, bound)
+	return mode
 }
 
 // InvokeOwner runs the bound utility once and settles its producer outcome.
 func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	if p.run == nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, fmt.Errorf("mutation invocation is not prepared")
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("mutation invocation is not prepared")
 	}
 	if p.Argv.Help {
 		if streams.Input != nil {

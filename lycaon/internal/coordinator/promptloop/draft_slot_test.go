@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/policycode/policycodetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -79,7 +82,7 @@ func TestRejectEmitsNoDeleteForCoordinatorDraftSlot(t *testing.T) {
 	}
 	out, err := loop.Tools.rejectBlockedAssistantTurn(
 		context.Background(), "s1", history, "slot-1", "slot-1",
-		refusalForTest("Rejected: test\nCode: SYNTH_HANDLE_NOT_IN_LEGS"),
+		guidance.NewRefusal(policycode.SynthHandleNotInLegs, "Rejected: test\nCode: SYNTH_HANDLE_NOT_IN_LEGS"),
 		st,
 	)
 	testutil.FailErr(t, "rejectBlockedAssistantTurn", err)
@@ -111,7 +114,7 @@ func TestRetryPromptExcludesRejectedProse(t *testing.T) {
 		{ID: "u1", Role: api.MessageRoleUser, Content: "go"},
 		{ID: "slot-1", Role: api.MessageRoleAssistant, Content: "rejected prose", Visibility: api.MessageVisibilityInternal},
 	}
-	out, err := loop.Tools.retractRejectedAssistantTurn(context.Background(), "s1", history, "slot-1", "slot-1", refusalForTest("Code: TEST"))
+	out, err := loop.Tools.retractRejectedAssistantTurn(context.Background(), "s1", history, "slot-1", "slot-1", guidance.NewRefusal(policycodetest.Declare(t, "TEST"), "Code: TEST"))
 	testutil.FailErr(t, "retractRejectedAssistantTurn", err)
 	if len(out) != 1 {
 		t.Fatalf("history len = %d want 1", len(out))
@@ -137,7 +140,7 @@ func TestRejectSnapshotsVersionsWithOutcomeCode(t *testing.T) {
 	history := []api.Message{{ID: "slot-1", Role: api.MessageRoleAssistant, Content: "v1"}}
 	_, err := loop.Tools.retractRejectedAssistantTurn(
 		context.Background(), "s1", history, "slot-1", "slot-1",
-		refusalForTest("Rejected: x\nCode: COORDINATOR_UNGROUNDED_CLAIM"),
+		guidance.NewRefusal(policycode.CoordinatorUngroundedClaim, "Rejected: x\nCode: COORDINATOR_UNGROUNDED_CLAIM"),
 	)
 	testutil.FailErr(t, "retractRejectedAssistantTurn", err)
 	if code != "COORDINATOR_UNGROUNDED_CLAIM" {
@@ -161,7 +164,7 @@ func TestRetractKeepsRejectedBodyOnWireRow(t *testing.T) {
 	history := []api.Message{
 		{ID: "slot-1", Role: api.MessageRoleAssistant, Content: "rejected prose", Visibility: api.MessageVisibilityInternal},
 	}
-	_, err := loop.Tools.retractRejectedAssistantTurn(context.Background(), "s1", history, "slot-1", "slot-1", refusalForTest("Code: TEST"))
+	_, err := loop.Tools.retractRejectedAssistantTurn(context.Background(), "s1", history, "slot-1", "slot-1", guidance.NewRefusal(policycodetest.Declare(t, "TEST"), "Code: TEST"))
 	testutil.FailErr(t, "retractRejectedAssistantTurn", err)
 	if patched.Content != "rejected prose" {
 		t.Fatalf("wire content = %q want rejected body kept (no blank draft rail)", patched.Content)
@@ -357,7 +360,7 @@ func TestNonSlotRejectSupersedesInPlace(t *testing.T) {
 		},
 	})
 	history := []api.Message{{ID: "a1", Role: api.MessageRoleAssistant, Content: "worker bad", Ord: 3}}
-	_, err := loop.Tools.rejectBlockedAssistantTurn(context.Background(), "s1", history, "a1", "", refusalForTest("Code: TEST"), nil)
+	_, err := loop.Tools.rejectBlockedAssistantTurn(context.Background(), "s1", history, "a1", "", guidance.NewRefusal(policycodetest.Declare(t, "TEST"), "Code: TEST"), nil)
 	testutil.FailErr(t, "rejectBlockedAssistantTurn", err)
 	if patched.ID != "a1" {
 		t.Fatalf("patched id = %q want a1", patched.ID)

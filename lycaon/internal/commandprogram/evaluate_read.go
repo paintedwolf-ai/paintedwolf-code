@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -51,8 +53,8 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		names = make([]string, len(operands))
 		for i, op := range operands {
 			if !VariableName(op.Value) {
-				f.hostRefusal("read", op.Value, "a valid variable name", argvOperandInvalid)
-				refusal := f.refuse(s.SyntaxLocation, argvOperandInvalid, "a valid variable name", nil)
+				f.hostRefusal("read", op.Value, "a valid variable name", policycode.CommandOperandInvalid)
+				refusal := f.refuse(s.SyntaxLocation, policycode.CommandOperandInvalid, "a valid variable name", nil)
 				refusal.Command, refusal.Option, refusal.Form = "read", op.Value, spec.Argv
 				return refusal
 			}
@@ -78,7 +80,7 @@ func (f *frame) readBuiltin(ctx context.Context, s commandsurface.Statement, fie
 		if readErr != nil {
 			return ownerResult(readErr), readErr
 		}
-		if containsSecretReferenceToken(string(record)) {
+		if secretmatch.ContainsReferenceToken(string(record)) {
 			opaqueErr := opaqueSecretError(s.Span, "", "read")
 			return ownerResult(opaqueErr), f.expansionRefusal(s.SyntaxLocation, opaqueErr)
 		}

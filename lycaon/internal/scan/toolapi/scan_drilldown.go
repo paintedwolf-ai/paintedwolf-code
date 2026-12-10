@@ -3,16 +3,17 @@ package toolapi
 import (
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -22,9 +23,6 @@ const (
 	toolScanList    = "scan_list"
 	toolScanSummary = "scan_summary"
 	toolScanQuery   = "scan_query"
-
-	// ScanProjectDirHostBoundCode rejects caller-supplied project_dir on host-bound scan tools.
-	ScanProjectDirHostBoundCode = "SCAN_PROJECT_DIR_HOST"
 )
 
 func rejectSuppliedProjectDir(args map[string]any, sessionProjectDir string) error {
@@ -41,7 +39,7 @@ func rejectSuppliedProjectDir(args map[string]any, sessionProjectDir string) err
 		return nil
 	}
 	return &toolrejection.ToolReject{
-		Code: ScanProjectDirHostBoundCode,
+		Code: policycode.ScanProjectDirHost,
 		Data: map[string]any{"supplied": supplied},
 	}
 }
@@ -93,7 +91,7 @@ func (v ResultViews) runScanSummary(ctx context.Context, args map[string]any, tc
 	}
 	if rec == nil {
 		return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
-			Code: scanbase.DrilldownRejectNotFound,
+			Code: policycode.ScanNotFound,
 			Data: map[string]any{"scan_id": scanID},
 		}, rejectFmt)
 	}
@@ -130,7 +128,7 @@ func (v ResultViews) SummarizeFullPass(ctx context.Context, passID, view string,
 	}
 	if pass == nil {
 		return "", scanbase.FormatDrilldownReject(&scanbase.DrilldownReject{
-			Code: scanbase.DrilldownRejectPassNotFound,
+			Code: policycode.ScanPassNotFound,
 			Data: map[string]any{"pass_id": passID},
 		}, rejectFmt)
 	}
@@ -147,10 +145,10 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 		return "", fmt.Errorf("scan_ids is required")
 	}
 	if _, present := args["selector"]; present {
-		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "scan_query", "field": "selector", "reason": "requires_accounting_view"}}
+		return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "scan_query", "field": "selector", "reason": "requires_accounting_view"}}
 	}
 	if _, present := args["inventory_revision"]; present && drilldownStringArg(args, "view") != "groups" {
-		return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "scan_query", "field": "inventory_revision", "reason": "requires_inventory_view"}}
+		return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "scan_query", "field": "inventory_revision", "reason": "requires_inventory_view"}}
 	}
 	if drilldownStringArg(args, "view") == "coverage" {
 		out, err := queryCoverage(ctx, coord, scanIDs, args)
@@ -215,10 +213,10 @@ func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids
 			return "", err
 		}
 		if rec == nil {
-			return "", &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotFound, Data: map[string]any{"scan_id": id}}
+			return "", &scanbase.DrilldownReject{Code: policycode.ScanNotFound, Data: map[string]any{"scan_id": id}}
 		}
 		if rec.Status != api.CodeScanStatusComplete {
-			return "", &scanbase.DrilldownReject{Code: scanbase.DrilldownRejectNotComplete, Data: map[string]any{"scan_id": id, "status": string(rec.Status)}}
+			return "", &scanbase.DrilldownReject{Code: policycode.ScanNotComplete, Data: map[string]any{"scan_id": id, "status": string(rec.Status)}}
 		}
 		scans = append(scans, *rec)
 		findings = append(findings, scanbase.FilterFindings(scanfindings.InventoryFindings([]api.CodeScan{*rec}), req)...)
@@ -228,7 +226,7 @@ func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids
 		return "", err
 	}
 	if expected != "" && expected != revision {
-		return "", &toolrejection.ToolReject{Code: "SCAN_INVENTORY_STALE", Data: map[string]any{"inventory_revision": revision}}
+		return "", &toolrejection.ToolReject{Code: policycode.ScanInventoryStale, Data: map[string]any{"inventory_revision": revision}}
 	}
 	groups := scanfindings.GroupFindings(findings, 10)
 	offset := min(max(req.Offset, 0), len(groups))

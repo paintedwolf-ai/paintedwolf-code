@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -78,7 +79,7 @@ func moveOperands(spec toolcontract.CommandSpecification, bound commandprogram.B
 
 func runFileMutation(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, repo gitrepo.Repo, out *meteredOutput, stderr io.Writer) (toolcontract.ProducerResult, error) {
 	if p.filesystem == nil {
-		return settleMutationError(unsupportedFileForm(p, p.command.spec.Name, "shared filesystem operations"), toolcontract.NoEffect)
+		return settleMutationError(unsupportedFileForm(p, p.command.spec.Name, "shared filesystem operations"), toolcontract.EffectNone)
 	}
 	r := &fileMutation{ctx: ctx, p: p, tc: tc, dir: dir, repo: repo, out: out, stderr: stderr}
 	var err error
@@ -97,7 +98,7 @@ func runFileMutation(ctx context.Context, p Prepared, tc tools.ToolContext, dir 
 			err = r.move()
 		}
 	}
-	certainty := toolcontract.NoEffect
+	certainty := toolcontract.EffectNone
 	if r.effects || r.indexChanged {
 		certainty = toolcontract.EffectCompleted
 	}
@@ -140,7 +141,7 @@ func (r *fileMutation) reviewContext(expected map[string]trackedEntry, check fun
 				for path, entry := range expected {
 					got := byPath[path]
 					if got.mode != entry.mode || got.oid != entry.oid || got.unmerged != entry.unmerged {
-						return &toolrejection.ToolReject{Code: "GIT_OPERATION_PRECONDITION", Data: map[string]any{"reason": "repository_changed_during_review", "path": path}}
+						return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "repository_changed_during_review", "path": path}}
 					}
 				}
 			}

@@ -2,28 +2,6 @@ package store
 
 import "time"
 
-// TurnOrigin identifies the machine boundary that admitted a durable turn.
-type TurnOrigin string
-
-const (
-	TurnOriginUser           TurnOrigin = "user"
-	TurnOriginLoopWake       TurnOrigin = "loop_wake"
-	TurnOriginWorker         TurnOrigin = "worker"
-	TurnOriginWorkerCloseout TurnOrigin = "worker_closeout"
-	TurnOriginGroundingRetry TurnOrigin = "grounding_retry"
-)
-
-// TurnStatus is the durable execution state, independent of session chrome.
-type TurnStatus string
-
-const (
-	TurnStatusRunning     TurnStatus = "running"
-	TurnStatusRecovering  TurnStatus = "recovering"
-	TurnStatusComplete    TurnStatus = "complete"
-	TurnStatusFailed      TurnStatus = "failed"
-	TurnStatusInterrupted TurnStatus = "interrupted"
-)
-
 // TurnPhase is the last durable restart boundary reached by an attempt.
 type TurnPhase string
 

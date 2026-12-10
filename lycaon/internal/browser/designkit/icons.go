@@ -121,8 +121,8 @@ func IconsReferencedInMarkup(markup string) []string {
 	return out
 }
 
-// ValidateIconRefs rejects unknown #kit-* names with suggestions.
-func ValidateIconRefs(markup string) error {
+// ValidateIconRefs reports unknown #kit-* names with suggestions, or nil.
+func ValidateIconRefs(markup string) *IconRefError {
 	var unknown []string
 	suggestions := map[string][]string{}
 	for _, name := range IconsReferencedInMarkup(markup) {

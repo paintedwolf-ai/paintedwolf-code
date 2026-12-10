@@ -3,7 +3,6 @@ package promptloop
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -43,7 +42,7 @@ func (l *PromptLoop) prepareCloseoutRepair(ctx context.Context, setup *promptLoo
 	var appendErr error
 	st.history, appendErr = l.Nudges.appendHostNudge(ctx, setup.sessionID, history, HostNudge{
 		Content:  repair.refusal.Body,
-		Feedback: &api.ToolFeedback{Code: repair.refusal.Code(), Details: refusalDetails(repair.refusal)},
+		Feedback: &api.ToolFeedback{Code: repair.refusal.Code().String(), Details: refusalDetails(repair.refusal)},
 	}, api.MessageKindCoordinatorGuidance, st)
 	if appendErr != nil {
 		return false, appendErr
@@ -60,8 +59,9 @@ func (l *PromptLoop) prepareCloseoutRepair(ctx context.Context, setup *promptLoo
 }
 
 // settleCloseoutBlocked converts a stopped gated closeout into a typed
-// closeout_blocked turn outcome with a host-written notice on the transcript
+// closeout_blocked turn outcome with a notice for the person on the transcript
 // and workflow wire while keeping the workflow resumable at its current phase.
+// The model reads the requirements from the guidance row, not the notice.
 func (l *turnCloseout) settleCloseoutBlocked(
 	ctx context.Context,
 	_ PromptRunInput,
@@ -72,14 +72,14 @@ func (l *turnCloseout) settleCloseoutBlocked(
 		return nil, err
 	}
 	refusal, ok := guidance.RefusalFromError(err)
-	if !ok || refusal == nil || strings.TrimSpace(refusal.Code()) == "" {
+	if !ok || refusal == nil || strings.TrimSpace(refusal.Code().String()) == "" {
 		return nil, err
 	}
 	st := setup.state
 	if l.Nudges != nil && strings.TrimSpace(refusal.Body) != "" && l.Projection != nil && l.Projection.Deps.AppendMessages != nil {
 		if updated, nudgeErr := l.Nudges.appendHostNudge(ctx, setup.sessionID, st.history, HostNudge{
 			Content:  refusal.Body,
-			Feedback: &api.ToolFeedback{Code: refusal.Code(), Details: refusalDetails(refusal)},
+			Feedback: &api.ToolFeedback{Code: refusal.Code().String(), Details: refusalDetails(refusal)},
 		}, api.MessageKindCoordinatorGuidance, st); nudgeErr == nil {
 			st.history = updated
 		}
@@ -92,7 +92,7 @@ func (l *turnCloseout) settleCloseoutBlocked(
 		Origin:        api.MessageOriginHost,
 		Authority:     api.ContentAuthoritySystem,
 		TrustTier:     api.ContentTrustTierTrusted,
-		Kind:          api.MessageKindHostNudge,
+		Kind:          api.MessageKindCloseoutBlocked,
 		HostSignalID:  blocked.Code,
 		WorkflowRunID: strings.TrimSpace(st.coordinatorFrame.RunContext.RunID),
 		Visibility:    api.MessageVisibilityTranscript,
@@ -133,12 +133,21 @@ func (l *turnCloseout) settleCloseoutBlocked(
 	}, nil
 }
 
+// closeoutBlockedNoticeCopy is the person-facing message the refusal's catalog
+// entry rendered for this occurrence; a code without one stands for itself.
+func closeoutBlockedNoticeCopy(refusal *guidance.Refusal) string {
+	if message := strings.TrimSpace(refusal.Copy["message"]); message != "" {
+		return message
+	}
+	return strings.TrimSpace(refusal.Code().String())
+}
+
 func refusalDetails(refusal *guidance.Refusal) map[string]any {
 	return refusal.Facts.FeedbackFor(refusal.Code()).Details
 }
 
 func buildCloseoutBlocked(refusal *guidance.Refusal, frame inject.CoordinatorTurnFrame) *promptresult.CloseoutBlocked {
-	code := strings.TrimSpace(refusal.Code())
+	code := strings.TrimSpace(refusal.Code().String())
 	details := refusalDetails(refusal)
 	phase, _ := details["phase"].(string)
 	if phase = strings.TrimSpace(phase); phase == "" {
@@ -153,7 +162,7 @@ func buildCloseoutBlocked(refusal *guidance.Refusal, frame inject.CoordinatorTur
 		Code:           code,
 		Phase:          phase,
 		OpenGateLeaves: openLeaves,
-		Notice:         formatCloseoutBlockedNotice(code, phase, openLeaves),
+		Notice:         closeoutBlockedNoticeCopy(refusal),
 	}
 }
 
@@ -165,12 +174,4 @@ func parseCloseoutGateLeaves(raw string) []string {
 		}
 	}
 	return out
-}
-
-func formatCloseoutBlockedNotice(code, phase string, openLeaves []string) string {
-	leaves := strings.Join(openLeaves, ", ")
-	if phase != "" && leaves != "" {
-		return fmt.Sprintf("Workflow phase %s is waiting on open gate(s): %s (%s). Send a message or resolve the open gate to continue.", phase, leaves, code)
-	}
-	return fmt.Sprintf("Workflow closeout is waiting on open requirements (%s). Send a message or resolve the open requirement to continue.", code)
 }

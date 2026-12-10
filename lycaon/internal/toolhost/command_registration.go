@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/hostprocess"
 	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
@@ -91,7 +92,7 @@ func (p *portablePythonRunner) Service() *portablepython.Service {
 func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 	validated, err := pythoncatalog.ValidateDirectToolArgs(args)
 	if err != nil {
-		return "", toolrejection.RejectInvalidArguments("TOOL_ARGS_INVALID", map[string]any{"reason": err.Error(), "tool": "python"})
+		return "", toolrejection.RejectInvalidArguments(policycode.ToolArgsInvalid, map[string]any{"reason": err.Error(), "tool": "python"})
 	}
 	svc, boundary, http, secrets := p.snapshot()
 	if svc == nil {
@@ -134,7 +135,7 @@ func (p *portablePythonRunner) Run(ctx context.Context, args map[string]any, tc 
 	stopCode := ""
 	if resp.Stop != nil {
 		terminalReject = pythonTerminalRejectionForTurn(resp, tc)
-		stopCode = terminalReject.Code
+		stopCode = terminalReject.Code.String()
 	}
 	statePythonCardFactsWithCode(tc.Effects.Out, resp, stopCode)
 	encoded, err := json.Marshal(resp)
@@ -152,13 +153,13 @@ func statePythonCardFactsWithCode(out *tools.ToolInvocationOut, resp *portablepy
 		return
 	}
 	switch {
-	case resp.Stop != nil && resp.Stop.Code == pythonruntime.StopCancelled:
+	case resp.Stop != nil && resp.Stop.Code == policycode.PythonCancelled:
 		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "interrupted"})
 	case resp.Stop != nil:
 		out.StateCardFact(api.ActionFact{Kind: api.ActionFactResult, Outcome: "failed"})
 		code := strings.TrimSpace(overrideStopCode)
 		if code == "" {
-			code = strings.TrimSpace(string(resp.Stop.Code))
+			code = resp.Stop.Code.String()
 		}
 		if code != "" {
 			out.StateCardFact(api.ActionFact{Kind: api.ActionFactStoppedBy, By: "host_stop", Code: code})
@@ -248,7 +249,7 @@ func (p *portablePythonRunner) ExecuteCommand(ctx context.Context, cmdReq comman
 		out.Port = resp.Stop.Port
 		out.InvalidPreparedURL = resp.Stop.InvalidPreparedURL
 		out.ControlledHeader = resp.Stop.ControlledHeader
-		out.StopCode = string(resp.Stop.Code)
+		out.StopCode = resp.Stop.Code
 		out.StopMsg = resp.Stop.Reason
 		out.Redirects = resp.Stop.Redirects
 		out.RedirectSecretReferences = resp.Stop.RedirectSecretReferences
@@ -270,7 +271,7 @@ func recordCommandPythonPlaces(out *tools.ToolInvocationOut, resp *portablepytho
 
 	obs := guidance.PythonReferencePlaces{ExecutionID: resp.ExecutionID}
 	for _, p := range resp.UnresolvedPlaces {
-		if p.Kind == "file" {
+		if p.Kind == pythonruntime.ReferencePlaceFile {
 			obs.Places = append(obs.Places, p)
 		}
 	}

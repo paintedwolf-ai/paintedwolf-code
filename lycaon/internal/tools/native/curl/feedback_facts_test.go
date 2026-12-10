@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -42,7 +43,7 @@ func TestCurlLimitFeedbackCarriesByteUnits(t *testing.T) {
 			}
 			result := h.curl(t.Context(), args...)
 			reject := toolrejection.AsToolReject(result.err)
-			if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["resource_unit"] != "bytes" || reject.Data["maximum"] != int64(64) || reject.Data["observed"] != int64(65) || result.stdout != "" {
+			if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["resource_unit"] != "bytes" || reject.Data["maximum"] != int64(64) || reject.Data["observed"] != int64(65) || result.stdout != "" {
 				t.Fatalf("feedback result=%+v reject=%+v", result.result, reject)
 			}
 			if mode == "upload" && requests.Load() != before {
@@ -56,7 +57,7 @@ func TestCurlUsageFeedbackCarriesActualReason(t *testing.T) {
 	h := newHarness(t)
 	result := h.curl(t.Context(), "--max-time", "-1", "https://example.invalid")
 	reject := toolrejection.AsToolReject(result.err)
-	if reject == nil || reject.Code != "COMMAND_OPERAND_INVALID" || reject.Data["reason"] == "" || reject.Data["reason"] != reject.Data["expected"] {
+	if reject == nil || reject.Code != policycode.CommandOperandInvalid || reject.Data["reason"] == "" || reject.Data["reason"] != reject.Data["expected"] {
 		t.Fatalf("feedback %+v error=%v", reject, result.err)
 	}
 }
@@ -69,7 +70,7 @@ func TestCurlStdinUploadLimitRetainsMeasuredBytes(t *testing.T) {
 	h.owners.limits["stream_bytes"] = 64
 	result := h.curlStdin(t.Context(), strings.Repeat("x", 65), "-T", "-", server.URL)
 	reject := toolrejection.AsToolReject(result.err)
-	if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["resource_unit"] != "bytes" || reject.Data["maximum"] != int64(64) || reject.Data["observed"] != int64(65) || requests.Load() != 0 {
+	if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["resource_unit"] != "bytes" || reject.Data["maximum"] != int64(64) || reject.Data["observed"] != int64(65) || requests.Load() != 0 {
 		t.Fatalf("upload limit=%+v requests=%d", reject, requests.Load())
 	}
 }
@@ -82,7 +83,7 @@ func TestCurlTrustBundleLimitRetainsMeasuredBytes(t *testing.T) {
 	h.write("certs/large.pem", strings.Repeat("x", 65))
 	result := h.curl(t.Context(), "--capath", "certs", server.server.URL)
 	reject := toolrejection.AsToolReject(result.err)
-	if reject == nil || reject.Code != "COMMAND_LIMIT_EXCEEDED" || reject.Data["resource_unit"] != "bytes" || reject.Data["maximum"] != int64(64) || reject.Data["observed"] != int64(66) || server.hits.Load() != 0 {
+	if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["resource_unit"] != "bytes" || reject.Data["maximum"] != int64(64) || reject.Data["observed"] != int64(66) || server.hits.Load() != 0 {
 		t.Fatalf("trust bundle limit=%+v requests=%d", reject, server.hits.Load())
 	}
 }

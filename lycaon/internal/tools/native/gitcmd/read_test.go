@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitcredential"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sshproxy"
 	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -280,7 +281,7 @@ func (h *harness) exec(words ...string) run {
 	request := commandprogram.OperationRequest{Invocation: inv, OperationID: "git", Statement: statement, Argv: argv}
 	prepared, err := h.owners.PrepareGit(h.paths, h.filesystem, h.nested, request)
 	if err != nil {
-		return run{err: err, result: toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, EffectCertainty: toolcontract.NoEffect}}
+		return run{err: err, result: toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, EffectCertainty: toolcontract.EffectNone}}
 	}
 	var stdout, stderr bytes.Buffer
 	result, err := prepared.InvokeOwner(h.t.Context(), h.tc, commandprogram.Streams{Input: io.NopCloser(strings.NewReader(h.stdin)), Output: &stdout, Error: &stderr})
@@ -293,7 +294,7 @@ func (h *harness) exec(words ...string) run {
 func (r run) refused(t *testing.T, label, code string) {
 	t.Helper()
 	reject := toolrejection.AsToolReject(r.err)
-	if reject == nil || reject.Code != code || r.stdout != "" {
+	if reject == nil || reject.Code.String() != code || r.stdout != "" {
 		t.Fatalf("%s: want refusal %s, got %+v err %v stdout %q", label, code, r.result, r.err, r.stdout)
 	}
 }
@@ -367,7 +368,7 @@ func TestReadFormsMatchBundledGit(t *testing.T) {
 			if r.stdout != stdout || r.result.Status != status || r.stderr != stderr {
 				t.Fatalf("%s:\nstdout %q\nwant   %q\nstderr %q want %q\nstatus %d want %d", line, r.stdout, stdout, r.stderr, stderr, r.result.Status, status)
 			}
-			if r.result.Terminal != toolcontract.ProducerCompleted || !r.result.Complete || r.result.EffectCertainty != toolcontract.NoEffect {
+			if r.result.Terminal != toolcontract.ProducerCompleted || !r.result.Complete || r.result.EffectCertainty != toolcontract.EffectNone {
 				t.Fatalf("%s: result %+v", line, r.result)
 			}
 		})
@@ -500,7 +501,7 @@ func TestStreamBoundRefuses(t *testing.T) {
 func refusedAsPrecondition(t *testing.T, result run) {
 	t.Helper()
 	reject := toolrejection.AsToolReject(result.err)
-	if reject == nil || reject.Code != "GIT_OPERATION_PRECONDITION" {
+	if reject == nil || reject.Code != policycode.GitOperationPrecondition {
 		t.Fatalf("expected GIT_OPERATION_PRECONDITION, got stdout=%q err=%v", result.stdout, result.err)
 	}
 }

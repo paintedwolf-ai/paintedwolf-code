@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -95,7 +96,7 @@ func allowsEmbeddedToolHandles(message api.Message) bool {
 	if message.ToolResult.CommandProgram != nil {
 		return false
 	}
-	return !strings.EqualFold(strings.TrimSpace(message.ToolResult.Tool), "command")
+	return !strings.EqualFold(strings.TrimSpace(message.ToolResult.Tool), toolcontract.ToolCommand)
 }
 
 func messagePayloadContent(message api.Message) string {
@@ -114,7 +115,7 @@ func sourceResponseIDsForMessages(messages []api.Message) map[string]struct{} {
 	responses := make(map[string]struct{})
 	for _, message := range messages {
 		result := message.ToolResult
-		if message.Role != api.MessageRoleTool || result == nil || (result.Tool != "command" && result.Tool != "command_output") {
+		if message.Role != api.MessageRoleTool || result == nil || (result.Tool != toolcontract.ToolCommand && result.Tool != toolcontract.ToolCommandOutput) {
 			continue
 		}
 		receipt := result.Invocation
@@ -129,7 +130,7 @@ func filterEvidenceLedger(ledger evidence.Ledger, handles, responses map[string]
 	records := make([]evidence.Record, 0, len(handles))
 	for handle, record := range ledger.Handles {
 		_, included := handles[handle]
-		if !included && record.SourceTool == "command" && record.Kind == "read" && record.SourceDelivery != nil {
+		if !included && record.SourceTool == toolcontract.ToolCommand && record.Kind == "read" && record.SourceDelivery != nil {
 			_, included = responses[record.SourceDelivery.ResponseID]
 		}
 		if included {

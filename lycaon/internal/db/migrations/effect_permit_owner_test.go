@@ -18,8 +18,8 @@ func TestEffectPermitMigrationPreservesDeclaredAuthorityVocabulary(t *testing.T)
 	once := hitl.CurrentActionOption()
 	socket := once
 	sockets := []hitl.ApprovalSocketTarget{{ApprovedPath: "/fixture/service.sock", ResolvedPath: "/fixture/service.sock"}}
-	socket.Authority = []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthoritySocketPermit, SessionID: "fixture-session", ToolCallID: "actual-model-call", ActionDigest: hitl.GrantKey(action), Sockets: sockets}}
-	lease := hitl.DirectIPLease{ActionDigest: hitl.GrantKey(action), RequestDigest: "requested", ConfinementDigest: "confined", DeclaredDestinations: []string{"fixture.invalid"}, CommandSummary: "fixture"}
+	socket.Authority = []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthoritySocketPermit, SessionID: "fixture-session", ToolCallID: "actual-model-call", ActionDigest: hitl.GrantKey(action).String(), Sockets: sockets}}
+	lease := hitl.DirectIPLease{ActionDigest: hitl.GrantKey(action).String(), RequestDigest: "requested", ConfinementDigest: "confined", DeclaredDestinations: []string{"fixture.invalid"}, CommandSummary: "fixture"}
 	direct := once
 	direct.Authority = []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityDirectIPPermit, SessionID: "fixture-session", ToolCallID: "actual-model-call", ActionDigest: lease.ActionDigest, DirectIPLease: &lease}}
 	grant := hitl.ApprovalGrant{ID: "fixture-grant", Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "fixture-session", Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryActionSet, Pattern: "fixture"}, Title: hitl.TitleAllowForThisChat, Coverage: "fixture action", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "the action changes"}
@@ -56,7 +56,7 @@ func TestEffectPermitMigrationPreservesDeclaredAuthorityVocabulary(t *testing.T)
 		{"generic grant", hitl.ApprovalSubjectAction, []hitl.ApprovalOption{once, hitl.GrantOption(offer)}, nil},
 		{"generic day grant", hitl.ApprovalSubjectAction, []hitl.ApprovalOption{once, hitl.GrantOption(hitl.DayRung(offer))}, nil},
 		{"socket once", hitl.ApprovalSubjectSocketSet, []hitl.ApprovalOption{socket}, nil},
-		{"socket chat", hitl.ApprovalSubjectSocketSet, []hitl.ApprovalOption{socket, chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthoritySocketChat, ActionDigest: hitl.GrantKey(action), Sockets: sockets}, false)}, nil},
+		{"socket chat", hitl.ApprovalSubjectSocketSet, []hitl.ApprovalOption{socket, chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthoritySocketChat, ActionDigest: hitl.GrantKey(action).String(), Sockets: sockets}, false)}, nil},
 		{"direct IP chat", hitl.ApprovalSubjectDirectIP, []hitl.ApprovalOption{direct, chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityDirectIPChat, DirectIPLease: &lease}, false)}, nil},
 		{"direct IP day chat", hitl.ApprovalSubjectDirectIP, []hitl.ApprovalOption{direct, chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityDirectIPChat, DirectIPLease: &lease}, true)}, nil},
 		{"write root day chat", hitl.ApprovalSubjectWriteRootSet, []hitl.ApprovalOption{chatOption(hitl.ApprovalAuthorityDelta{Kind: hitl.AuthorityWriteRootChat, WriteRoots: []string{"/fixture"}}, true)}, nil},

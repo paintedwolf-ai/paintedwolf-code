@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/blueprint"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -413,7 +414,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 		},
 		"cited_evidence": []any{map[string]any{"path": "svc.go", "line": float64(1), "excerpt": "package svc"}},
 	}, call)
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "SUBMIT_VERDICT_REVIEWER_MISSING" {
+	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.SubmitVerdictReviewerMissing {
 		t.Fatalf("expected SUBMIT_VERDICT_REVIEWER_MISSING after unbound persona, got %v", err)
 	}
 
@@ -425,7 +426,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 
 	call.Identity.ToolCallID = uuid.NewString()
 	_, err = h.ToolRegistry.Run(ctx, "read_review", map[string]any{"view": "subject", "assignment_id": "any"}, call)
-	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "READ_REVIEW_INVALID" {
+	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ReadReviewInvalid {
 		t.Fatalf("expected READ_REVIEW_INVALID on coordinator subject read, got %v", err)
 	}
 

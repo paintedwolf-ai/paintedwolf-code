@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/securityoverlay"
 )
 
 const actionSemanticsFile = "detection-action-semantics.yaml"
@@ -37,6 +38,16 @@ type ActionSemanticsCatalog struct {
 type actionSemanticsDocument struct {
 	Version  int                 `yaml:"version"`
 	Mappings []actionMappingYAML `yaml:"mappings"`
+	// ExplicitEndpoints names where an action declares the endpoint it reaches.
+	ExplicitEndpoints explicitEndpoints `yaml:"explicit_endpoints"`
+}
+
+// explicitEndpoints are the command options, tool argument paths and
+// environment variables whose value names the endpoint an action reaches.
+type explicitEndpoints struct {
+	Options       []string `yaml:"options"`
+	ArgumentPaths []string `yaml:"argument_paths"`
+	Environment   []string `yaml:"environment"`
 }
 
 type actionMappingYAML struct {
@@ -71,14 +82,15 @@ func DeviceActionSemanticsPath(configDir string) string {
 }
 
 // LoadActionSemantics loads the shipped mappings plus an optional additive
-// device overlay. A malformed device file becomes a warning; malformed shipped
-// data is a build/runtime error.
+// device overlay. A malformed device file, or one that reuses a shipped
+// mapping's ID, becomes a warning and leaves the shipped mappings alone;
+// malformed shipped data is a build/runtime error.
 func LoadActionSemantics(configDir string) (*ActionSemanticsCatalog, error) {
 	data, err := config.Read(config.DetectionActionSemantics)
 	if err != nil {
 		return nil, fmt.Errorf("read bundled detection action semantics: %w", err)
 	}
-	bundled, err := parseActionSemantics(data, "bundled")
+	bundled, _, err := parseActionSemantics(data, "bundled")
 	if err != nil {
 		return nil, fmt.Errorf("parse bundled detection action semantics: %w", err)
 	}
@@ -94,48 +106,50 @@ func LoadActionSemantics(configDir string) (*ActionSemanticsCatalog, error) {
 		cat.Warnings = append(cat.Warnings, fmt.Sprintf("read device action semantics: %v", err))
 		return cat, nil
 	}
-	overlay, err := parseActionSemantics(device, "device")
+	overlay, _, err := parseActionSemantics(device, "device")
 	if err != nil {
 		cat.Warnings = append(cat.Warnings, fmt.Sprintf("parse device action semantics: %v", err))
 		return cat, nil
 	}
-	seen := map[string]struct{}{}
-	for _, mapping := range cat.mappings {
-		seen[mapping.ID] = struct{}{}
+	merged, err := securityoverlay.AddNew(config.DetectionActionSemantics.String(), func(m actionMapping) string { return m.ID }, cat.mappings, overlay)
+	if err != nil {
+		cat.Warnings = append(cat.Warnings, err.Error())
+		return cat, nil
 	}
-	for _, mapping := range overlay {
-		if _, exists := seen[mapping.ID]; exists {
-			cat.Warnings = append(cat.Warnings, fmt.Sprintf("device action mapping %q collides with bundled mapping", mapping.ID))
-			continue
-		}
-		seen[mapping.ID] = struct{}{}
-		cat.mappings = append(cat.mappings, mapping)
-	}
+	cat.mappings = merged
 	return cat, nil
 }
 
-func parseActionSemantics(data []byte, source string) ([]actionMapping, error) {
+// parseActionSemantics also returns the explicit endpoint declarations. Only
+// the bundled file declares them, and it must: a device overlay that could add
+// one would make an action's reach local and stand a rule's local filter down.
+func parseActionSemantics(data []byte, source string) ([]actionMapping, explicitEndpoints, error) {
 	var document actionSemanticsDocument
 	if err := config.DecodeYAML(data, &document); err != nil {
-		return nil, err
+		return nil, explicitEndpoints{}, err
 	}
 	if document.Version != 1 {
-		return nil, fmt.Errorf("version=%d, want 1", document.Version)
+		return nil, explicitEndpoints{}, fmt.Errorf("version=%d, want 1", document.Version)
+	}
+	endpoints := document.ExplicitEndpoints
+	declared := len(endpoints.Options)+len(endpoints.ArgumentPaths)+len(endpoints.Environment) > 0
+	if declared != (source == "bundled") {
+		return nil, explicitEndpoints{}, fmt.Errorf("%s action semantics: explicit_endpoints are declared by the bundled file only, and it must declare them", source)
 	}
 	seen := map[string]struct{}{}
 	out := make([]actionMapping, 0, len(document.Mappings))
 	for i, raw := range document.Mappings {
 		mapping, err := compileActionMapping(raw)
 		if err != nil {
-			return nil, fmt.Errorf("%s mapping[%d]: %w", source, i, err)
+			return nil, explicitEndpoints{}, fmt.Errorf("%s mapping[%d]: %w", source, i, err)
 		}
 		if _, duplicate := seen[mapping.ID]; duplicate {
-			return nil, fmt.Errorf("duplicate id %q", mapping.ID)
+			return nil, explicitEndpoints{}, fmt.Errorf("duplicate id %q", mapping.ID)
 		}
 		seen[mapping.ID] = struct{}{}
 		out = append(out, mapping)
 	}
-	return out, nil
+	return out, endpoints, nil
 }
 
 func compileActionMapping(raw actionMappingYAML) (actionMapping, error) {

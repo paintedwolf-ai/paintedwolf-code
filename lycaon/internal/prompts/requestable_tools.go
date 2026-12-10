@@ -67,9 +67,9 @@ func requestableCapabilityIDs(rows []RequestableToolView) map[string]bool {
 		}
 		commandRole = true
 		switch row.Name {
-		case "command":
+		case toolcontract.ToolCommand:
 			command = true
-		case "terminal_open":
+		case toolcontract.ToolTerminalOpen:
 			terminal = true
 		}
 	}

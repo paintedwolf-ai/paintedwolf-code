@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/grounding"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -33,15 +34,15 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 		return nil
 	}
 	mode := s.Config.WriteGroundingMode()
-	if mode == "off" {
+	if mode == grounding.ModeOff {
 		return nil
 	}
 	sessionID := strings.TrimSpace(tctx.Identity.SessionID)
 	if sessionID == "" {
 		return nil
 	}
-	if s.State != nil && s.State.IsEscalated(sessionID) && s.Config.CircuitBreaker.EscalateMode == "block" {
-		return s.formatReject(guidance.FindingUngroundedCode, map[string]any{"reason": "grounding_escalated"})
+	if s.State != nil && s.State.IsEscalated(sessionID) && s.Config.CircuitBreaker.Blocks() {
+		return s.formatReject(policycode.FindingUngrounded, map[string]any{"reason": "grounding_escalated"})
 	}
 	if s.Ledger == nil {
 		return nil
@@ -65,21 +66,21 @@ func (s *GroundingService) AuditFinding(ctx context.Context, summary, ref string
 			&state,
 			s.Config.CircuitBreaker.MaxUngroundedWarnings,
 			s.Config.CircuitBreaker.MaxConsecutiveUngrounded,
-			s.Config.CircuitBreaker.EscalateMode == "block",
+			s.Config.CircuitBreaker.Blocks(),
 		)
 		s.State.Set(sessionID, state)
-		if state.Escalated || mode == "block" {
+		if state.Escalated || mode == grounding.ModeBlock {
 			return s.formatReject(eval.Code, guidance.GroundingHintData(eval.Offenders, ev))
 		}
-	} else if mode == "block" {
+	} else if mode == grounding.ModeBlock {
 		return s.formatReject(eval.Code, guidance.GroundingHintData(eval.Offenders, ev))
 	}
 	if s.Nudger != nil {
-		s.Nudger.QueueNudge(ctx, sessionID, eval.Code, guidance.OffenderHintData(eval.Offenders))
+		s.Nudger.QueueNudge(ctx, sessionID, eval.Code.String(), guidance.OffenderHintData(eval.Offenders))
 	}
 	return nil
 }
 
-func (s *GroundingService) formatReject(code string, data map[string]any) error {
+func (s *GroundingService) formatReject(code policycode.Code, data map[string]any) error {
 	return &toolrejection.ToolReject{Code: code, Data: data}
 }

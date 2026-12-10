@@ -122,7 +122,7 @@ func BoundaryOf(c *Confinement) Boundary {
 	}
 	return Boundary{
 		ProcessControl:  c.ProcessControl,
-		CredentialStore: c.CredentialStore,
+		CredentialStore: c.CredentialStore.Granted,
 		Filesystem:      filesystem,
 		Applied:         true, Network: c.Network, EgressOff: c.EgressOff,
 		SocksProxyEnv:   c.SocksProxyEnv && c.Network == NetworkProxyOnly && c.SocksProxyAddr != "",
@@ -140,8 +140,9 @@ func (b Boundary) DeniesDirectSockets() bool {
 // Confinement describes the box for one command.
 type Confinement struct {
 	actionBinding
-	ProcessControl  bool
-	CredentialStore bool
+	ProcessControl bool
+	// CredentialStore is the credential-store floor input.
+	CredentialStore CredentialStoreAccess
 	HostExecution   bool
 	// ProjectID routes project-scoped grants.
 	ProjectID string
@@ -257,7 +258,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 	}
 	c := &Confinement{
 		ProcessControl:              req.ProcessControl,
-		CredentialStore:             req.CredentialStore,
+		CredentialStore:             CredentialStoreAccess{Granted: req.CredentialStore, Declared: req.OSCredentialStores},
 		ProjectID:                   req.ProjectID,
 		Roots:                       prepared.Roots,
 		GrantedWriteRoots:           append([]string(nil), prepared.GrantedWriteRoots...),
@@ -490,8 +491,8 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		}
 		rules.add(fsRule{op: opRead, allow: true, matches: append(subpathMatches(subtrees, ""), literalMatches(literals, "")...)})
 		allow = append(allow, subtrees...)
-		if c.CredentialStore {
-			storeRoots, keychains := linuxCredentialStoreReadRoots(), darwinLoginKeychainLiterals()
+		if c.CredentialStore.Granted {
+			storeRoots, keychains := credentialStoreReadRoots(c.CredentialStore.Declared), darwinLoginKeychainLiterals()
 			rules.add(fsRule{op: opRead, allow: true, matches: append(subpathMatches(storeRoots, ""), literalMatches(keychains, "")...)})
 			allow = mergeSortedStrings(allow, storeRoots)
 			literals = mergeSortedStrings(literals, keychains)
@@ -499,7 +500,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		// Ancestor metadata permits traversal into allowed descendants.
 		if len(allow) > 0 || len(literals) > 0 {
 			ancestors := traversalAncestors(matchPaths(deny), append(append([]string(nil), allow...), literals...))
-			if c.CredentialStore {
+			if c.CredentialStore.Granted {
 				ancestors = mergeSortedStrings(ancestors, darwinLoginKeychainMetadataDirs())
 			}
 			rules.add(fsRule{op: opReadMetadata, allow: true, matches: literalMatches(ancestors, "")})
@@ -567,7 +568,7 @@ func readDenyMatches(c Confinement) []fsMatch {
 	}
 	for _, p := range KeyMaterialReadDenyPaths() {
 		layer := FloorReadKeyMaterial
-		if !c.CredentialStore && isOSCredentialStoreDenyPath(p) {
+		if !c.CredentialStore.Granted && c.CredentialStore.Declared.denies(p) {
 			layer = FloorReadCredentialStore
 		}
 		out = append(out, subpathMatches([]string{p}, layer)...)

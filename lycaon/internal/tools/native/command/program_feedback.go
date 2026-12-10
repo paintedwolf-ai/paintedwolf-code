@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcommand"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -67,7 +68,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 			}
 			if evaluationRefusal.Command != "" {
 				data["command"], data["word"], data["expected_form"] = evaluationRefusal.Command, evaluationRefusal.Option, evaluationRefusal.Form
-				if evaluationRefusal.Code == "COMMAND_OPTION_UNSUPPORTED" {
+				if evaluationRefusal.Code == policycode.CommandOptionUnsupported {
 					data["diagnostic_stage"] = string(toolcontract.OptionDiagnosticStage)
 				}
 			}
@@ -83,7 +84,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 			}
 			rejection = toolrejection.RejectInvalidArguments(evaluationRefusal.Code, data)
 			original := toolrejection.AsToolReject(tools.CommandResourceRejection(evaluationRefusal.Cause))
-			if original != nil && original.Code == evaluationRefusal.Code {
+			if original != nil && original.Code.String() == evaluationRefusal.Code.String() {
 				copy := *original
 				copy.Data = data
 				for key, value := range original.Data {
@@ -95,7 +96,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 			enrichProgramReject(rejection, evaluationRefusal.Command, span)
 			annotateOtherResolvingReferences(rejection, run.source, span, run.commands)
 			annotateLiveSecretVariables(ctx, rejection, run)
-			if rejection.Code == "COMMAND_LIMIT_EXCEEDED" && dispatcher.claimStopLine() {
+			if rejection.Code == policycode.CommandLimitExceeded && dispatcher.claimStopLine() {
 				writeLimitRefusal(stderr, run.tool, "", rejection)
 			}
 		} else if rejection = toolrejection.AsToolReject(evalErr); rejection != nil {
@@ -147,7 +148,7 @@ func (r *ProgramRuntime) feedback(ctx context.Context, run *programRun, dispatch
 	if rendered == nil {
 		rendered = toolrejection.RenderReject(prepared.Rejection, nil)
 	}
-	return &ProgramRefusal{Code: reject.Code, Feedback: rendered.Error(), Details: prepared.Rejection.Data}, release, nil
+	return &ProgramRefusal{Code: reject.Code.String(), Feedback: rendered.Error(), Details: prepared.Rejection.Data}, release, nil
 }
 
 func annotateAskModeReject(ctx context.Context, run *programRun, reject *toolrejection.ToolReject) {
@@ -178,7 +179,7 @@ func annotateLiveSecretVariables(ctx context.Context, reject *toolrejection.Tool
 		return
 	}
 	switch reject.Code {
-	case "SECRET_VARIABLE_UNSET", "SECRET_REFERENCE_NOT_FOUND", "SECRET_REFERENCE_REVOKED", "SECRET_REFERENCE_OUT_OF_SCOPE", "SECRET_REFERENCE_AGENT_USE_EXPIRED":
+	case policycode.SecretVariableUnset, policycode.SecretReferenceNotFound, policycode.SecretReferenceRevoked, policycode.SecretReferenceOutOfScope, policycode.SecretReferenceAgentUseExpired:
 	default:
 		return
 	}
@@ -199,7 +200,7 @@ func annotateLiveSecretVariables(ctx context.Context, reject *toolrejection.Tool
 // another command in the same program outside the refused span places a secret
 // reference in a statically proven bound sink.
 func annotateOtherResolvingReferences(reject *toolrejection.ToolReject, source string, refusedSpan toolcontract.SourceSpan, catalog map[string]toolcontract.CommandSpecification) {
-	if reject == nil || reject.Code != "SECRET_REFERENCE_OUTSIDE_SINK" || strings.TrimSpace(source) == "" {
+	if reject == nil || reject.Code != policycode.SecretReferenceOutsideSink || strings.TrimSpace(source) == "" {
 		return
 	}
 	if already, _ := reject.Data["secret_other_references_resolve"].(bool); already {
@@ -297,8 +298,7 @@ func callHasResolvingSecretReference(call *syntax.CallExpr, source string, catal
 	}
 	sinkOptions := map[string]bool{}
 	for _, form := range spec.Forms {
-		switch form.ValueRole {
-		case "credentials", "header", "body", "part":
+		if toolcontract.CommandValueRole(form.ValueRole).SecretSink {
 			for _, sp := range form.Spellings {
 				sinkOptions[sp] = true
 			}

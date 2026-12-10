@@ -8,7 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -65,7 +66,7 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, args map[string]any, path string) ([]hitl.GrantedPathDelta, error) {
 	if e.Approvals.approvalGate == nil {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, "command", tc.Identity.Agent, args, &toolrejection.ToolReject{
-			Code: isolation.CodeApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
+			Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
 		})
 	}
 	confReq := e.actionConfineRequest(ctx, tc)
@@ -115,7 +116,7 @@ func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, 
 func (e *Boundary) authorizeReadPath(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext, path string) error {
 	if e.readPathPreflight == nil {
 		return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-			Code: isolation.CodeApprovalUnavailable,
+			Code: policycode.SandboxApprovalUnavailable,
 			Data: map[string]any{"reason": "read-path approval is not configured"},
 		})
 	}
@@ -125,7 +126,7 @@ func (e *Boundary) authorizeReadPath(ctx context.Context, tool string, args map[
 	}
 	if !res.Authorized {
 		return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args,
-			pathPreflightReject(tool, args, *tc, "read_path", path, isolation.CodeReadPathDenied, res))
+			pathPreflightReject(tool, args, *tc, "read_path", path, policycode.SandboxReadPathDenied, res))
 	}
 	if res.ControlPlanePermit != nil {
 		tc.Files.ControlPlanePermits = append(slices.Clone(tc.Files.ControlPlanePermits), res.ControlPlanePermit)

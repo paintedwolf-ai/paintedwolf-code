@@ -2,18 +2,18 @@ package toolexecution
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/destconfig"
-	"github.com/lycaon/lycaon/internal/pkgregistry"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/destconfig"
 	"github.com/lycaon/lycaon/internal/egress"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/egressproxy"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pkgregistry"
 )
 
 // configuredBy names the user configuration that declares a host.
@@ -43,7 +43,7 @@ func (e *Network) resolveEgress(ctx context.Context, cmd confine.EgressCommand, 
 	subject := egressAskFor(cmd, ep, detection)
 	action := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
-			Tool:     networkEgressTool,
+			Tool:     hitl.NetworkEgressTool,
 			Args:     subject.Args,
 			ActionID: cmd.EffectActionID(),
 		},

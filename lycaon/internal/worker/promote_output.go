@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/idset"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -142,14 +143,14 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
 	overlayID = strings.TrimSpace(overlayID)
 	if overlayID == "" {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, OverlayPromoteNotFoundCode, map[string]any{"job_id": overlayID})
+		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
 	}
 	if s == nil || s.Queue == nil {
 		return api.OverlayRejectOutcome{}, fmt.Errorf("merge service not configured")
 	}
 	task, ok := s.Queue.Get(overlayID)
 	if !ok || task == nil {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, OverlayPromoteNotFoundCode, map[string]any{"job_id": overlayID})
+		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
 	}
 	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(task))
 	if err != nil {
@@ -158,13 +159,13 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 	defer lock.release()
 	task, ok = s.Queue.Get(overlayID)
 	if !ok || task == nil {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, OverlayPromoteNotFoundCode, map[string]any{"job_id": overlayID})
+		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
 	}
 	if strings.TrimSpace(task.ParentSessionID) != sessionID {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, OverlayPromoteSessionMismatchCode, map[string]any{"job_id": overlayID})
+		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": overlayID})
 	}
 	if task.MergeStatus != api.WorkerMergeStatusPending && task.MergeStatus != api.WorkerMergeStatusRebasing {
-		return api.OverlayRejectOutcome{}, s.reject(ctx, OverlayPromoteNotPendingCode, map[string]any{
+		return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
 			"job_id": overlayID, "merge_status": string(task.MergeStatus),
 		})
 	}
@@ -175,7 +176,7 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 			return api.OverlayRejectOutcome{}, err
 		}
 		if working {
-			return api.OverlayRejectOutcome{}, s.reject(ctx, OverlayRejectWorkerWorkingCode, map[string]any{"job_id": overlayID})
+			return api.OverlayRejectOutcome{}, s.reject(ctx, policycode.OverlayRejectWorkerWorking, map[string]any{"job_id": overlayID})
 		}
 		later = pending
 	}
@@ -246,7 +247,7 @@ func (s *MergeService) RebaseChildren(ctx context.Context, sessionID, parentOver
 	}
 	parent, ok := s.Queue.Get(parentOverlayID)
 	if !ok || parent == nil {
-		return nil, s.reject(ctx, OverlayPromoteNotFoundCode, map[string]any{"job_id": parentOverlayID})
+		return nil, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": parentOverlayID})
 	}
 	lock, err := acquirePromoteFileLock(ctx, s.hostDataDirFor(parent))
 	if err != nil {
@@ -255,10 +256,10 @@ func (s *MergeService) RebaseChildren(ctx context.Context, sessionID, parentOver
 	defer lock.release()
 	parent, ok = s.Queue.Get(parentOverlayID)
 	if !ok || parent == nil {
-		return nil, s.reject(ctx, OverlayPromoteNotFoundCode, map[string]any{"job_id": parentOverlayID})
+		return nil, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": parentOverlayID})
 	}
 	if strings.TrimSpace(parent.ParentSessionID) != strings.TrimSpace(sessionID) {
-		return nil, s.reject(ctx, OverlayPromoteSessionMismatchCode, map[string]any{"job_id": parentOverlayID})
+		return nil, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": parentOverlayID})
 	}
 	outs, updates, err := s.assessChildRebases(ctx, sessionID, parentOverlayID)
 	if err != nil || len(updates) == 0 || s.Store == nil {

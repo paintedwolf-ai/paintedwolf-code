@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -121,10 +122,10 @@ func TestCloseoutCitationsSubsetOfPriorComparesRanges(t *testing.T) {
 }
 
 func TestCloseoutNoNewEvidenceCode(t *testing.T) {
-	if got := guidance.CloseoutNoNewEvidenceCode("implement_investigate"); got != guidance.InvestNoNewEvidenceCode {
+	if got := guidance.CloseoutNoNewEvidenceCode("implement_investigate"); got != policycode.InvestNoNewEvidence.String() {
 		t.Fatalf("investigate code = %q", got)
 	}
-	if got := guidance.CloseoutNoNewEvidenceCode("implement_synthesis"); got != guidance.SynthNoNewEvidenceCode {
+	if got := guidance.CloseoutNoNewEvidenceCode("implement_synthesis"); got != policycode.SynthNoNewEvidence.String() {
 		t.Fatalf("synthesis code = %q", got)
 	}
 }

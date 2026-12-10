@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
@@ -253,6 +254,10 @@ func (r *SocketCapabilityRuntime) IssuePermit(rootSessionID string, identity hit
 	if !identity.Valid() || actionDigest == "" {
 		return
 	}
+	slotKey, err := socketPermitKey(identity, actionDigest, g)
+	if err != nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
@@ -260,14 +265,12 @@ func (r *SocketCapabilityRuntime) IssuePermit(rootSessionID string, identity hit
 	}
 	var resource *socketref.Lease
 	if g.Binding.Mode() == socketref.RetainedObject {
-		var err error
 		resource, err = g.Binding.Acquire()
 		if err != nil {
 			return
 		}
 	}
-	slotKey := socketPermitKey(identity, actionDigest, g)
-	for _, prior := range r.permits.Store(slotKey, &socketPermitSlot{grant: g, resource: resource, rootSessionID: strings.TrimSpace(rootSessionID), sessionID: identity.SessionID}) {
+	for _, prior := range r.permits.Store(slotKey.String(), &socketPermitSlot{grant: g, resource: resource, rootSessionID: strings.TrimSpace(rootSessionID), sessionID: identity.SessionID}) {
 		prior.resource.Close()
 	}
 }
@@ -278,9 +281,13 @@ func (r *SocketCapabilityRuntime) RevokePermit(identity hitl.EffectPermitIdentit
 	if r == nil || !identity.Valid() {
 		return
 	}
+	slotKey, err := socketPermitKey(identity, actionDigest, g)
+	if err != nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if slot, ok := r.permits.LoadAndDelete(socketPermitKey(identity, strings.TrimSpace(actionDigest), normalizeSocketGrant(g))); ok {
+	if slot, ok := r.permits.LoadAndDelete(slotKey.String()); ok {
 		slot.resource.Close()
 	}
 }
@@ -295,10 +302,13 @@ func (r *SocketCapabilityRuntime) ConsumePermit(identity hitl.EffectPermitIdenti
 	if !identity.Valid() || actionDigest == "" || g.ApprovedPath == "" || g.ResolvedPath == "" {
 		return false, errSocketPermitMismatch
 	}
+	slotKey, err := socketPermitKey(identity, actionDigest, g)
+	if err != nil {
+		return false, errSocketPermitMismatch
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	slotKey := socketPermitKey(identity, actionDigest, g)
-	slot, ok := r.permits.LoadAndDelete(slotKey)
+	slot, ok := r.permits.LoadAndDelete(slotKey.String())
 	if !ok {
 		return false, nil
 	}
@@ -329,8 +339,11 @@ func (r *SocketCapabilityRuntime) AuthorizedGrants(rootSessionID string, identit
 			out = append(out, tg)
 			continue
 		}
-		slotKey := socketPermitKey(identity, strings.TrimSpace(actionDigest), req)
-		if slot, ok := r.permits.Load(slotKey); ok && socketGrantPairKey(slot.grant) == key {
+		slotKey, err := socketPermitKey(identity, actionDigest, req)
+		if err != nil {
+			continue
+		}
+		if slot, ok := r.permits.Load(slotKey.String()); ok && socketGrantPairKey(slot.grant) == key {
 			out = append(out, req)
 		}
 	}
@@ -393,6 +406,11 @@ func socketGrantPairKey(g confine.SocketGrant) string {
 	return g.ApprovedPath + "\x00" + g.ResolvedPath + "\x00" + g.Binding.Key()
 }
 
-func socketPermitKey(identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) string {
-	return identity.Key() + "\x01" + actionDigest + "\x01" + socketGrantPairKey(g)
+func socketPermitKey(identity hitl.EffectPermitIdentity, actionDigest string, g confine.SocketGrant) (identitykey.Key, error) {
+	g = normalizeSocketGrant(g)
+	key, err := identity.Key(actionDigest, g.ApprovedPath, g.ResolvedPath)
+	if err != nil {
+		return "", err
+	}
+	return key.With(g.Binding.Key()), nil
 }

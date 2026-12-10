@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressproxy"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -66,7 +67,7 @@ func TestRedirectReplayRevalidatesTheRelease(t *testing.T) {
 	_, runErr := Perform(secretcap.WithResolution(t.Context(), resolved), deps, resolved.Arguments, tc, ExchangeOptions{})
 	resolved.Finish(t.Context())
 
-	if reject := toolrejection.AsToolReject(runErr); reject == nil || reject.Code != "SECRET_REFERENCE_REVOKED" {
+	if reject := toolrejection.AsToolReject(runErr); reject == nil || reject.Code != policycode.SecretReferenceRevoked {
 		t.Fatalf("replay after revocation = %v (reject=%+v), want SECRET_REFERENCE_REVOKED", runErr, reject)
 	}
 	if replays.Load() != 0 {
@@ -138,8 +139,8 @@ func TestRedirectReplayRechecksTheClassification(t *testing.T) {
 	resolved.Finish(t.Context())
 
 	reject := toolrejection.AsToolReject(runErr)
-	if reject == nil || reject.Code != toolrejection.OutboundSecretScreenFailedCode {
-		t.Fatalf("replay after a withdrawn classification = %v (reject=%+v), want %s", runErr, reject, toolrejection.OutboundSecretScreenFailedCode)
+	if reject == nil || reject.Code != policycode.OutboundSecretScreenFailed {
+		t.Fatalf("replay after a withdrawn classification = %v (reject=%+v), want %s", runErr, reject, policycode.OutboundSecretScreenFailed)
 	}
 	if replays.Load() != 0 {
 		t.Fatalf("the replay left after a withdrawn classification: %d", replays.Load())

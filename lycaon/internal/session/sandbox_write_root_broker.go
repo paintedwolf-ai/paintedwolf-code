@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -258,12 +259,13 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 }
 
 type writeRootCardCopy struct {
-	targetKind, subjectTitle, impactLine, ifWrongLine, allowLine string
+	targetKind                                       api.ApprovalTargetKind
+	subjectTitle, impactLine, ifWrongLine, allowLine string
 }
 
 func writeRootCardCopyFor(subject confine.WriteSubject, proposed string, protectedWithin []string) writeRootCardCopy {
 	out := writeRootCardCopy{
-		targetKind:   "write_root",
+		targetKind:   api.ApprovalTargetKindWriteRoot,
 		subjectTitle: "Allow write access",
 		impactLine:   "Allow future commands in this chat to write within the listed root.",
 		ifWrongLine:  "Programs can create or modify files anywhere under this root.",
@@ -278,13 +280,13 @@ func writeRootCardCopyFor(subject confine.WriteSubject, proposed string, protect
 	case confine.WriteSubjectOrdinary:
 	case confine.WriteSubjectCredentialStore:
 		// Credential asks name the file, not a write-root directory.
-		out.targetKind = "credential_file"
+		out.targetKind = api.ApprovalTargetKindCredentialFile
 		out.subjectTitle = "Allow this credential file to be rewritten"
 		out.impactLine = "Allow this chat to rewrite this one credential file."
 		out.ifWrongLine = "The stored login in this file can be replaced. Nothing else in the directory is granted."
 		out.allowLine = "rewriting " + proposed
 	case confine.WriteSubjectKeyMaterial:
-		out.targetKind = "key_material"
+		out.targetKind = api.ApprovalTargetKindKeyMaterial
 		out.subjectTitle = "Allow writes to key material"
 		out.impactLine = "Allow this chat to write to this key-material path for the rest of the chat."
 		out.ifWrongLine = "Keys here authenticate as you. A program that writes them can replace or add credentials that act as this machine."
@@ -438,7 +440,7 @@ func (b *WriteRootCheckpointBroker) recordRuleDeny(
 	}
 	b.Authz.AppendToolDenied(ctx, authzledger.ToolDeniedRecord{
 		SessionID: sessionID, Tool: tool, ProjectDir: projectDir, Args: args,
-		BlockReason: hitl.CodeApprovalRuleDenied, RejectCode: hitl.CodeApprovalRuleDenied,
+		BlockReason: policycode.ApprovalRuleDenied.String(), RejectCode: policycode.ApprovalRuleDenied.String(),
 		ApprovalRules: citations,
 	})
 }

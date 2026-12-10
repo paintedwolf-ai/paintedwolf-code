@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/jsonshape"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -56,14 +57,7 @@ func (r *RetainedCloseout) Retain(draft CloseoutDraft) {
 // PresentationObservation names each presentation code's reject observation. A
 // presentation refusal asks for the body back, not a citation.
 func PresentationObservation(code string) string {
-	switch code {
-	case PresentMarkdownEmbedCode:
-		return "present_markdown_embed"
-	case PresentImageUnobservedCode:
-		return "present_image_unobserved"
-	default:
-		return ""
-	}
+	return familyObservation(code, hintregistry.FamilyPresentation)
 }
 
 // AssembleRetainedCloseout preserves the answer and its resolvable references
@@ -97,9 +91,5 @@ func AssembleRetainedCloseout(roots evidence.CitationRoots, surface string, ev C
 }
 
 func IsCitationRepairCode(code string) bool {
-	switch code {
-	case SynthURLNotObservedCode, SynthHandleNotInLegsCode, SynthCitationsRequiredCode, SynthCitationUnverifiableCode, InvestHandleNotObservedCode, InvestURLNotObservedCode, InvestCitationsRequiredCode, InvestCitationUnverifiableCode:
-		return true
-	}
-	return false
+	return hintregistry.InFamily(code, hintregistry.FamilyCitationRepair)
 }

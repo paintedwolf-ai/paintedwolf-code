@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -20,7 +21,7 @@ import (
 // permission. The direct InvokeNative below does not reenter this once barrier.
 func (d *ProgramDispatcher) publishAcceptedDocuments(ctx context.Context, parent toolcontract.OperationInvocation) error {
 	d.run.publicationOnce.Do(func() {
-		d.run.publicationErr = preparationFailure(d.publishDocuments(ctx, parent), toolcontract.NoEffect)
+		d.run.publicationErr = preparationFailure(d.publishDocuments(ctx, parent), toolcontract.EffectNone)
 	})
 	return d.run.publicationErr
 }
@@ -111,7 +112,7 @@ func (d *ProgramDispatcher) publishDocument(ctx context.Context, parent toolcont
 		Stage: toolcontract.ExecutionStage{ExecutionID: invocationID.Identity.ExecutionID, OperationID: definition.Facts().Identity, Argv: []string{definition.Facts().Identity, publication.Path}},
 		PrepareReviewed: func(_ context.Context, values map[string]any, _ tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 			if values["path"] != publication.Path || values["content"] != publication.Document.Text {
-				return toolexecution.PreparedNativeEffect{}, &toolrejection.ToolReject{Code: toolrejection.ToolOwnerFailedCode, FailureClass: "owner_error", OwnerRef: definition.Facts().Contract.Owner, Data: map[string]any{"tool": definition.Facts().Identity, "path": publication.Path, "reviewed_inputs_changed": true}}
+				return toolexecution.PreparedNativeEffect{}, &toolrejection.ToolReject{Code: policycode.ToolOwnerFailed, FailureClass: "owner_error", OwnerRef: definition.Facts().Contract.Owner, Data: map[string]any{"tool": definition.Facts().Identity, "path": publication.Path, "reviewed_inputs_changed": true}}
 			}
 			return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 				var err error
@@ -119,7 +120,7 @@ func (d *ProgramDispatcher) publishDocument(ctx context.Context, parent toolcont
 				if err != nil {
 					certainty := toolcontract.EffectUnknown
 					if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) {
-						certainty = toolcontract.NoEffect
+						certainty = toolcontract.EffectNone
 					}
 					err = preparationFailure(err, certainty)
 					return ownerFailure(err), err
@@ -153,10 +154,10 @@ type publicationFailure struct {
 	certainty toolcontract.EffectCertainty
 }
 
-func (e *publicationFailure) Error() string   { return toolrejection.ToolOwnerFailedCode }
+func (e *publicationFailure) Error() string   { return policycode.ToolOwnerFailed.String() }
 func (e *publicationFailure) Unwrap() []error { return []error{e.cause, e.reject} }
 func (e *publicationFailure) ProducerResult() toolcontract.ProducerResult {
-	return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: toolrejection.ToolOwnerFailedCode, EffectCertainty: e.certainty}
+	return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.ToolOwnerFailed, EffectCertainty: e.certainty}
 }
 
 func preparationFailure(err error, certainty toolcontract.EffectCertainty) error {
@@ -167,14 +168,14 @@ func preparationFailure(err error, certainty toolcontract.EffectCertainty) error
 	if errors.As(err, &domain) || toolrejection.AsToolReject(err) != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	return &publicationFailure{cause: err, certainty: certainty, reject: &toolrejection.ToolReject{Code: toolrejection.ToolOwnerFailedCode, FailureClass: "owner_error", Data: map[string]any{"tool": "write", "preparation_kind": "accepted_document_publication"}}}
+	return &publicationFailure{cause: err, certainty: certainty, reject: &toolrejection.ToolReject{Code: policycode.ToolOwnerFailed, FailureClass: "owner_error", Data: map[string]any{"tool": "write", "preparation_kind": "accepted_document_publication"}}}
 }
 
 // commandDocumentBudgetError reports an exhausted program state budget as the command limit it is.
 func commandDocumentBudgetError(err error) error {
 	var limit *toolcontract.ProgramMemoryLimitError
 	if errors.As(err, &limit) {
-		return toolrejection.RejectInvalidArguments("COMMAND_LIMIT_EXCEEDED", map[string]any{"limit_id": "program_state_bytes", "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed})
+		return toolrejection.RejectInvalidArguments(policycode.CommandLimitExceeded, map[string]any{"limit_id": "program_state_bytes", "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed})
 	}
 	return err
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance/ledgertest"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -60,7 +61,7 @@ func TestEvaluateWorkerSummaryWithoutArtifactIsPartial(t *testing.T) {
 		ChildMessages: msgs,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != "WORKER_SUMMARY_NO_ARTIFACT" {
+	if eval.Status != "partial" || eval.HintCode != policycode.WorkerSummaryNoArtifact {
 		t.Fatalf("eval = %+v", eval)
 	}
 	if eval.Grounding.Traced || eval.Grounding.HintCode != "WORKER_SUMMARY_NO_ARTIFACT" {
@@ -123,7 +124,7 @@ func TestEvaluateWorkerSummaryGitDirtyAloneIsPartial(t *testing.T) {
 		WorkspaceCheck: checker,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != "WORKER_SUMMARY_NO_ARTIFACT" {
+	if eval.Status != "partial" || eval.HintCode != policycode.WorkerSummaryNoArtifact {
 		t.Fatalf("eval = %+v want partial when no tool activity (workspace was already dirty)", eval)
 	}
 }
@@ -175,7 +176,7 @@ func TestEvaluateWorkerSummaryCommandWithoutWorkspaceProofIsPartial(t *testing.T
 		ChildMessages: msgs,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != "WORKER_SUMMARY_NO_ARTIFACT" {
+	if eval.Status != "partial" || eval.HintCode != policycode.WorkerSummaryNoArtifact {
 		t.Fatalf("eval = %+v want partial when command ran with no workspace proof", eval)
 	}
 }
@@ -187,7 +188,7 @@ func TestEvaluateWorkerSummaryProseOnlyWithoutLedgerIsPartial(t *testing.T) {
 		ChildMessages: nil,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != "WORKER_SUMMARY_NO_ARTIFACT" {
+	if eval.Status != "partial" || eval.HintCode != policycode.WorkerSummaryNoArtifact {
 		t.Fatalf("eval = %+v want partial for prose-only summary", eval)
 	}
 }
@@ -217,7 +218,7 @@ func TestEvaluateWorkerSummaryScoutUnreadPathIsPartial(t *testing.T) {
 		ProjectDir:    root,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != "WORKER_EVIDENCE_HANDLE_UNKNOWN" {
+	if eval.Status != "partial" || eval.HintCode != policycode.WorkerEvidenceHandleUnknown {
 		t.Fatalf("eval = %+v", eval)
 	}
 }
@@ -305,7 +306,7 @@ func TestEvaluateWorkerSummaryReviewerUnreadFindingIsPartial(t *testing.T) {
 		ProjectDir:    root,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != "WORKER_EVIDENCE_HANDLE_UNKNOWN" {
+	if eval.Status != "partial" || eval.HintCode != policycode.WorkerEvidenceHandleUnknown {
 		t.Fatalf("eval = %+v", eval)
 	}
 }
@@ -346,7 +347,7 @@ func TestEvaluateWorkerSummaryReadRangeLineOutOfRangeIsPartial(t *testing.T) {
 		ProjectDir:    root,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != "WORKER_EVIDENCE_HANDLE_UNKNOWN" {
+	if eval.Status != "partial" || eval.HintCode != policycode.WorkerEvidenceHandleUnknown {
 		t.Fatalf("eval = %+v want partial with WORKER_EVIDENCE_HANDLE_UNKNOWN — out-of-range line with unmatched excerpt is refused", eval)
 	}
 	if !hasFailedCitationCheck(eval.Grounding.Checks) {
@@ -379,7 +380,7 @@ func TestEvaluateWorkerSummaryCheckTokensShowPathNotHandle(t *testing.T) {
 		ProjectDir:    root,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != "WORKER_EVIDENCE_HANDLE_UNKNOWN" {
+	if eval.Status != "partial" || eval.HintCode != policycode.WorkerEvidenceHandleUnknown {
 		t.Fatalf("eval = %+v want partial with WORKER_EVIDENCE_HANDLE_UNKNOWN", eval)
 	}
 	var failed []string
@@ -513,7 +514,7 @@ func TestEvaluateWorkerSummaryWrongExcerptQuoteIsPartial(t *testing.T) {
 		ProjectDir:    root,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != "WORKER_EVIDENCE_HANDLE_UNKNOWN" {
+	if eval.Status != "partial" || eval.HintCode != policycode.WorkerEvidenceHandleUnknown {
 		t.Fatalf("eval = %+v want partial with WORKER_EVIDENCE_HANDLE_UNKNOWN — misquoted excerpt is refused", eval)
 	}
 	if !hasFailedCitationCheck(eval.Grounding.Checks) {
@@ -558,7 +559,7 @@ func TestEvaluateWorkerSummaryScoutCompleteWithoutSurveyIsPartial(t *testing.T) 
 		},
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != "WORKER_SCOUT_NO_SURVEY_EVIDENCE" {
+	if eval.Status != "partial" || eval.HintCode != policycode.WorkerScoutNoSurveyEvidence {
 		t.Fatalf("eval = %+v", eval)
 	}
 }
@@ -584,7 +585,7 @@ func TestEvaluateWorkerSummaryWebResearcherUngroundedURLIsPartial(t *testing.T) 
 		ChildMessages: msgs,
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != "WORKER_URL_NOT_OBSERVED" {
+	if eval.Status != "partial" || eval.HintCode != policycode.WorkerUrlNotObserved {
 		t.Fatalf("eval = %+v", eval)
 	}
 }
@@ -636,7 +637,7 @@ func TestEvaluateWorkerSummaryImplementerExcerptMismatchIsPartial(t *testing.T) 
 		ProjectDir:    t.TempDir(),
 	}))
 	testutil.FailErr(t, "evaluate worker completion", workerEvalErr)
-	if eval.Status != "partial" || eval.HintCode != "WORKER_EVIDENCE_HANDLE_UNKNOWN" {
+	if eval.Status != "partial" || eval.HintCode != policycode.WorkerEvidenceHandleUnknown {
 		t.Fatalf("eval = %+v want partial with WORKER_EVIDENCE_HANDLE_UNKNOWN — implementer misquoted excerpt is refused", eval)
 	}
 	// The mismatch is refused even when the implementer holds a write receipt;
@@ -671,7 +672,7 @@ func TestFormatWorkerSummaryFeedbackUsesRegistry(t *testing.T) {
 func TestWorkerSummaryFeedbackPreservesFrozenCopy(t *testing.T) {
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	for _, effect := range []oar.Effect{oar.EffectBlock, oar.EffectNudge} {
-		result := workercompletion.WorkerSummaryEvalResult{HintCode: "WORKER_SUMMARY_NO_ARTIFACT", HintEffect: effect, HintData: map[string]any{"count": 99}, HintCopy: map[string]string{"what": "Measured 3 changes", "fix": "Retain {{ count }} literally"}}
+		result := workercompletion.WorkerSummaryEvalResult{HintCode: policycode.WorkerSummaryNoArtifact, HintEffect: effect, HintData: map[string]any{"count": 99}, HintCopy: map[string]string{"what": "Measured 3 changes", "fix": "Retain {{ count }} literally"}}
 		text, err := result.FormatFeedback(t.Context(), nil)
 		testutil.FailErr(t, "format frozen completion feedback", err)
 		if !strings.Contains(text, "Measured 3 changes") || !strings.Contains(text, "{{ count }}") {
@@ -744,7 +745,7 @@ func TestEvaluateWorkerSummaryNoBriefStillChecksCitations(t *testing.T) {
 		ChildMessages: nil,
 	}))
 	testutil.FailErr(t, "evaluate worker summary", err)
-	if eval.HintCode != "WORKER_TURN_NO_PROSE" && eval.HintCode != "WORKER_EVIDENCE_HANDLE_UNKNOWN" {
+	if eval.HintCode != policycode.WorkerTurnNoProse && eval.HintCode != policycode.WorkerEvidenceHandleUnknown {
 		t.Fatalf("hint code = %q", eval.HintCode)
 	}
 	var hasCitationCheck bool

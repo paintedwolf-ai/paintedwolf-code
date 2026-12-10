@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	surveyToolDisplayOrder   = []string{"command"}
+	surveyToolDisplayOrder   = []string{toolcontract.ToolCommand}
 	nativeToolFamiliesOnce   sync.Once
 	nativeMutationTools      []string
 	nativeWriteTools         []string
@@ -102,41 +102,6 @@ func currentToolNames() []string {
 	return currentToolNamesList
 }
 
-var (
-	gitReadRequiredForms = []string{
-		"git status",
-		"git diff",
-		"git log",
-		"git show",
-		"git blame",
-		"git rev-parse",
-		"git rev-list",
-		"git branch",
-		"git grep",
-		"git describe",
-		"git reflog",
-		"git ls-tree",
-		"git cat-file",
-	}
-	gitCommitRequiredForms = []string{
-		"git status",
-		"git diff",
-		"git log",
-		"git add",
-		"git commit",
-	}
-	gitBisectRequiredForms = []string{
-		"git status",
-		"git diff",
-		"git bisect",
-		"git bisect start",
-		"git bisect run",
-		"git bisect log",
-		"git bisect reset",
-		"git worktree",
-	}
-)
-
 func holdsAllCommandPrograms(held map[string]bool, programs ...string) bool {
 	if !held["command"] {
 		return false
@@ -157,14 +122,14 @@ func deriveOfferedGitFacts(
 	if in.OnWorkerBranch {
 		return false, false, false, false
 	}
-	readFormsReachable := holdsAllCommandPrograms(held, gitReadRequiredForms...)
+	readFormsReachable := holdsAllCommandPrograms(held, toolcontract.CapabilityGroupCommands(toolcontract.CapabilityGitRead)...)
 	canGitRead = in.HasGit && readFormsReachable
 	canAnyGitRead = hasAnyGit && readFormsReachable
 	if !in.HasGit {
 		return canGitRead, canAnyGitRead, false, false
 	}
-	canGitCommit = holdsAllCommandPrograms(held, gitCommitRequiredForms...)
-	canGitBisect = held[toolcontract.ReachCommandExternalExec] && holdsAllCommandPrograms(held, gitBisectRequiredForms...)
+	canGitCommit = holdsAllCommandPrograms(held, toolcontract.CapabilityGroupCommands(toolcontract.CapabilityGitCommit)...)
+	canGitBisect = held[toolcontract.ReachCommandExternalExec] && holdsAllCommandPrograms(held, toolcontract.CapabilityGroupCommands(toolcontract.CapabilityGitBisect)...)
 	return canGitRead, canAnyGitRead, canGitCommit, canGitBisect
 }
 
@@ -176,11 +141,11 @@ func deriveLoadableGitFacts(
 	if !in.HasGit || in.OnWorkerBranch || !canRequestCommand {
 		return false, false, false
 	}
-	canRequestGitRead = !canGitRead && holdsAllCommandPrograms(loadableHeld, gitReadRequiredForms...)
-	canRequestGitCommit = !canGitCommit && holdsAllCommandPrograms(loadableHeld, gitCommitRequiredForms...)
+	canRequestGitRead = !canGitRead && holdsAllCommandPrograms(loadableHeld, toolcontract.CapabilityGroupCommands(toolcontract.CapabilityGitRead)...)
+	canRequestGitCommit = !canGitCommit && holdsAllCommandPrograms(loadableHeld, toolcontract.CapabilityGroupCommands(toolcontract.CapabilityGitCommit)...)
 	canRequestGitBisect = !canGitBisect &&
 		loadableHeld[toolcontract.ReachCommandExternalExec] &&
-		holdsAllCommandPrograms(loadableHeld, gitBisectRequiredForms...)
+		holdsAllCommandPrograms(loadableHeld, toolcontract.CapabilityGroupCommands(toolcontract.CapabilityGitBisect)...)
 	return canRequestGitRead, canRequestGitCommit, canRequestGitBisect
 }
 
@@ -203,7 +168,7 @@ func resolveProjectedToolSchemas(
 		}
 		return out
 	}
-	canPark := toolschema.CanParkCommand(profile.ID, toolNameSet(offered)["wait"], profile.WaitConditions)
+	canPark := toolschema.CanParkCommand(profile.ID, toolNameSet(offered)[toolcontract.ToolWait], profile.WaitConditions)
 	for _, name := range offered {
 		if schemas == nil {
 			continue
@@ -213,13 +178,13 @@ func resolveProjectedToolSchemas(
 			continue
 		}
 		out[name] = toolschema.ProjectToolArgsSchema(name, meta.ArgsSchema, toolschema.ProjectOptions{
-			CommandReadOnly:     name == "command" && !commandExternalExec,
-			CommandHideProgress: !slices.Contains(offered, "update_progress"),
-			PruneWaitConditions: name == "wait",
+			CommandReadOnly:     name == toolcontract.ToolCommand && !commandExternalExec,
+			CommandHideProgress: !slices.Contains(offered, toolcontract.ToolUpdateProgress),
+			PruneWaitConditions: name == toolcontract.ToolWait,
 			WaitConditions:      profile.WaitConditions,
 			AskMode:             askMode,
 		})
-		if name == "command" && !canPark {
+		if name == toolcontract.ToolCommand && !canPark {
 			out[name] = toolschema.PruneCommandParkSchema(out[name])
 		}
 	}
@@ -236,7 +201,7 @@ func runnerCapabilityTools(
 ) []string {
 	var tools []string
 	for _, offeredTool := range offered {
-		if offeredTool == "command" && !commandAllowed {
+		if offeredTool == toolcontract.ToolCommand && !commandAllowed {
 			continue
 		}
 		if multiRoot, ok := toolcontract.MultiRootOf(offeredTool); !ok || multiRoot != toolcontract.MultiRootCommand {
@@ -313,7 +278,7 @@ func IsCoordinatorSurfaceID(id string) bool {
 func toolSetMutationCapable(enabled map[string]bool, runnerMutates bool) bool {
 	loadNativeToolFamilies()
 	for _, name := range nativeMutationTools {
-		if !runnerMutates && (name == "command" || name == "python") {
+		if !runnerMutates && (name == toolcontract.ToolCommand || name == toolcontract.ToolPython) {
 			continue
 		}
 		if enabled[name] && !strings.HasSuffix(name, "*") {
@@ -434,7 +399,7 @@ func verifyToolsForCheck(enabled map[string]bool, commandRuns bool) []string {
 
 func scanDrilldownToolsForCheck(enabled map[string]bool) []string {
 	var out []string
-	for _, name := range []string{"scan_list", "scan_summary", "scan_query"} {
+	for _, name := range toolcontract.ClassMembers(toolcontract.ClassScanDrilldown) {
 		if enabled[name] {
 			out = append(out, name)
 		}

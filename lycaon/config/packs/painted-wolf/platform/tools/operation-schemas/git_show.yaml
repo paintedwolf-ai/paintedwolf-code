@@ -1,5 +1,6 @@
 tags: [git, inspection]
 description: "Show commit or file at ref JSON (`available`, `show` with kind diff/blob)."
+path_arguments: [path]
 schema:
   type: object
   properties:

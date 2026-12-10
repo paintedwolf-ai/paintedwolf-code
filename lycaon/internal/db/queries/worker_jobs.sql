@@ -61,7 +61,11 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
                                  ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
        FROM worker_jobs probe
-       WHERE probe.status IN ('running', 'pending') AND probe.cancel_requested_at IS NULL
+       WHERE probe.status IN (
+           -- codegen:WorkerStatus.contends:start
+           'pending', 'running'
+           -- codegen:WorkerStatus.contends:end
+       ) AND probe.cancel_requested_at IS NULL
          AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
          AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
     ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
@@ -72,9 +76,24 @@ WHERE status = 'pending' AND cancel_requested_at IS NULL
         JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
         WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
     WHERE dependency.worker_job_id = worker_jobs.id
-      AND (upstream.status != 'complete'
-        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
-        OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') != 'merged'))
+      AND (upstream.status !=
+          -- codegen:WorkerStatus=complete:start
+          'complete'
+          -- codegen:WorkerStatus=complete:end
+        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+            -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+            'complete', 'open'
+            -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+          )
+        OR (json_extract(upstream.scope_json, '$.mode') =
+          -- codegen:TaskScopeMode=write:start
+          'write'
+          -- codegen:TaskScopeMode=write:end
+      AND COALESCE(upstream.merge_status, '') !=
+          -- codegen:WorkerMergeStatus=merged:start
+          'merged'
+          -- codegen:WorkerMergeStatus=merged:end
+      ))
   )
   AND worker_jobs.execution_target = sqlc.arg(execution_target)
   AND (sqlc.arg(project_id) = '' OR worker_jobs.project_id = sqlc.arg(project_id))
@@ -92,7 +111,11 @@ WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
                                  ELSE json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') END)
        FROM worker_jobs probe
-       WHERE probe.status IN ('running', 'pending') AND probe.cancel_requested_at IS NULL
+       WHERE probe.status IN (
+           -- codegen:WorkerStatus.contends:start
+           'pending', 'running'
+           -- codegen:WorkerStatus.contends:end
+       ) AND probe.cancel_requested_at IS NULL
          AND json_extract(NULLIF(probe.failure_json, ''), '$.retry_not_before_ms') > 0
          AND json_extract(NULLIF(probe.failure_json, ''), '$.provider_route') = json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route')
     ), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER))
@@ -103,9 +126,24 @@ WHERE worker_jobs.id = sqlc.arg(id) AND status = 'pending' AND cancel_requested_
         JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
         WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id)
     WHERE dependency.worker_job_id = worker_jobs.id
-      AND (upstream.status != 'complete'
-        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open')
-        OR (json_extract(upstream.scope_json, '$.mode') = 'write' AND COALESCE(upstream.merge_status, '') != 'merged'))
+      AND (upstream.status !=
+          -- codegen:WorkerStatus=complete:start
+          'complete'
+          -- codegen:WorkerStatus=complete:end
+        OR COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+            -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+            'complete', 'open'
+            -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+          )
+        OR (json_extract(upstream.scope_json, '$.mode') =
+          -- codegen:TaskScopeMode=write:start
+          'write'
+          -- codegen:TaskScopeMode=write:end
+      AND COALESCE(upstream.merge_status, '') !=
+          -- codegen:WorkerMergeStatus=merged:start
+          'merged'
+          -- codegen:WorkerMergeStatus=merged:end
+      ))
   )
   AND (CAST(sqlc.arg(max_running) AS INTEGER) <= 0 OR
        (SELECT COUNT(*) FROM worker_jobs active
@@ -115,12 +153,20 @@ RETURNING worker_jobs.id;
 -- Cancellation intent fences execution outcomes before runtime interruption.
 -- name: RequestWorkerCancellation :execrows
 UPDATE worker_jobs SET cancel_requested_at = COALESCE(cancel_requested_at, sqlc.arg(requested_at))
-WHERE id = sqlc.arg(id) AND status IN ('pending', 'running', 'waiting', 'held');
+WHERE id = sqlc.arg(id) AND status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+);
 
 -- name: ListInterruptedWorkerCancellationIDs :many
 SELECT id FROM worker_jobs
 WHERE cancel_requested_at IS NOT NULL
-  AND (status IN ('pending', 'waiting', 'held') OR
+  AND (status IN (
+      -- codegen:WorkerStatus.unleased:start
+      'pending', 'waiting', 'held'
+      -- codegen:WorkerStatus.unleased:end
+  ) OR
        (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at < sqlc.arg(expired_before))))
 ORDER BY created_at, id LIMIT 256;
 
@@ -204,7 +250,11 @@ SET status = 'canceled', result_json = sqlc.arg(result_json), error = NULL, fail
     merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE 'aborted' END,
     workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN workspace_relpath ELSE NULL END,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = sqlc.arg(id) AND status IN ('pending', 'running', 'waiting', 'held');
+WHERE id = sqlc.arg(id) AND status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+);
 
 -- name: HoldWorkerJob :execrows
 UPDATE worker_jobs SET status = 'held' WHERE id = ? AND status = 'pending' AND cancel_requested_at IS NULL;
@@ -317,7 +367,11 @@ WHERE id = ?;
 -- name: SetLiveWorkerJobMergeStatus :execrows
 UPDATE worker_jobs SET merge_status = ?,
     merge_claim_token = NULL, merge_heartbeat_at = NULL, merge_lease_expires_at = NULL
-WHERE id = ? AND merge_status IN ('pending', 'rebasing');
+WHERE id = ? AND merge_status IN (
+    -- codegen:WorkerMergeStatus.unclaimed:start
+    'pending', 'rebasing'
+    -- codegen:WorkerMergeStatus.unclaimed:end
+);
 
 -- BeginWorkerJobMergeApply leases a pending branch with a workspace for apply.
 -- name: BeginWorkerJobMergeApply :execrows
@@ -379,7 +433,11 @@ ORDER BY created_at, id;
 -- name: ListPendingWorkerOutcomeIDs :many
 SELECT id FROM worker_jobs
 WHERE (
-    status IN ('complete', 'failed', 'canceled') OR
+    status IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    ) OR
     (status = 'held' AND json_extract(result_json, '$.status') = 'needs_decision')
 )
   AND NOT EXISTS (
@@ -453,7 +511,11 @@ WHERE status = 'armed' AND worker_job_id IS NOT NULL
 SELECT DISTINCT wl.worker_job_id
 FROM wait_leases wl
 JOIN worker_jobs w ON w.id = wl.worker_job_id
-WHERE wl.status IN ('resolved', 'timed_out')
+WHERE wl.status IN (
+    -- codegen:WaitLeaseStatus.woken:start
+    'resolved', 'timed_out'
+    -- codegen:WaitLeaseStatus.woken:end
+)
   AND wl.resume_delivered_at IS NULL
   AND w.status = 'waiting'
 ORDER BY wl.worker_job_id;
@@ -554,7 +616,11 @@ ORDER BY dependency.worker_job_id;
 SELECT DISTINCT consumer.id AS consumer_id, dependency.prerequisite_id AS producer_job_id,
     CAST(CASE
         WHEN origin.job_id IS NOT NULL AND producer.closed_at IS NOT NULL THEN 'closed'
-        WHEN origin.job_id IS NULL AND upstream.status IN ('failed', 'canceled') THEN 'failed'
+        WHEN origin.job_id IS NULL AND upstream.status IN (
+            -- codegen:WorkerStatus.unsuccessful:start
+            'failed', 'canceled'
+            -- codegen:WorkerStatus.unsuccessful:end
+        ) THEN 'failed'
         ELSE 'rejected'
     END AS TEXT) AS reason
 FROM worker_prerequisites dependency
@@ -564,10 +630,22 @@ LEFT JOIN worker_rounds origin ON origin.job_id = dependency.prerequisite_id
 LEFT JOIN workers producer ON producer.id = origin.worker_id
 WHERE consumer.status = 'pending' AND (
   (origin.job_id IS NULL AND (
-    upstream.status IN ('failed', 'canceled') OR
+    upstream.status IN (
+        -- codegen:WorkerStatus.unsuccessful:start
+        'failed', 'canceled'
+        -- codegen:WorkerStatus.unsuccessful:end
+    ) OR
     (upstream.status = 'complete' AND (
-      COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN ('complete', 'open') OR
-      (json_extract(upstream.scope_json, '$.mode') = 'write' AND upstream.merge_status IN ('rejected', 'aborted', 'orphaned'))
+      COALESCE(json_extract(upstream.result_json, '$.status'), '') NOT IN (
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:start
+          'complete', 'open'
+          -- codegen:WorkerSummaryStatus.satisfies_dependents:end
+        ) OR
+      (json_extract(upstream.scope_json, '$.mode') = 'write' AND upstream.merge_status IN (
+          -- codegen:WorkerMergeStatus.unlanded:start
+          'orphaned', 'rejected', 'aborted'
+          -- codegen:WorkerMergeStatus.unlanded:end
+      ))
     ))
   )) OR
   (origin.job_id IS NOT NULL AND (
@@ -576,7 +654,11 @@ WHERE consumer.status = 'pending' AND (
       SELECT 1 FROM worker_rounds latest JOIN worker_jobs latest_job ON latest_job.id = latest.job_id
       WHERE latest.worker_id = origin.worker_id AND latest.settled_at IS NOT NULL
         AND latest.ordinal = (SELECT MAX(ordinal) FROM worker_rounds WHERE worker_id = origin.worker_id)
-        AND latest_job.merge_status IN ('rejected', 'orphaned')
+        AND latest_job.merge_status IN (
+            -- codegen:WorkerMergeStatus.refused:start
+            'orphaned', 'rejected'
+            -- codegen:WorkerMergeStatus.refused:end
+        )
     )
   ))
 )

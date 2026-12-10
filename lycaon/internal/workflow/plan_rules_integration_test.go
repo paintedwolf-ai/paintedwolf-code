@@ -4,13 +4,14 @@ package workflow
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -43,7 +44,7 @@ func TestSpecPostureBlocksDelegateWithStubInvalid(t *testing.T) {
 	if out.Allowed {
 		t.Fatal("expected deny for plan_from_blueprint with invalid stub")
 	}
-	if out.Code != "SPEC_POSTURE_DELEGATION_FORBIDDEN" {
+	if out.Code != policycode.SpecPostureDelegationForbidden {
 		t.Fatalf("code = %q", out.Code)
 	}
 	if out.PhaseRequired == "" {

@@ -1,15 +1,15 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *ProcessAuthority) preflightExecutionCapability(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {
@@ -33,7 +33,7 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 	fullReq := e.Boundary.actionConfineRequest(ctx, *tc)
 	fullAction := e.executionCapabilityAction(ctx, tool, args, *tc)
 	if (request.ProcessControl || request.CredentialStore) && !fullAction.Execution.Contained.FSJailed {
-		return []error{&toolrejection.ToolReject{Code: isolation.CodeExecutionBoundaryUnavailable}}
+		return []error{&toolrejection.ToolReject{Code: policycode.SandboxExecutionBoundaryUnavailable}}
 	}
 	var errs []error
 	for _, mode := range []string{"host_execution", "process_control", "credential_store"} {
@@ -62,7 +62,7 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 			return []error{err}
 		}
 		if result == nil {
-			return []error{&toolrejection.ToolReject{Code: isolation.CodeApprovalUnavailable}}
+			return []error{&toolrejection.ToolReject{Code: policycode.SandboxApprovalUnavailable}}
 		}
 		if result.Denied {
 			return []error{e.Approvals.rejectBoundaryPolicyDeny(ctx, tool, args, subTC, result)}
@@ -95,8 +95,8 @@ func (e *ProcessAuthority) executionCapabilityAction(ctx context.Context, tool s
 }
 
 func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action hitl.ProposedAction, tc tools.ToolContext, result *hitl.ApprovalResult) error {
-	subject, title, impact, consequence := executionCapabilityCopy(tc.Execution.HostExecution, tc.Execution.CredentialStore && !tc.Execution.ProcessControl)
-	targets := []hitl.ApprovalTarget{{Kind: string(subject), Label: action.Presentation.Command}}
+	subject, targetKind, title, impact, consequence := executionCapabilityCopy(tc.Execution.HostExecution, tc.Execution.CredentialStore && !tc.Execution.ProcessControl)
+	targets := []hitl.ApprovalTarget{{Kind: targetKind, Label: action.Presentation.Command}}
 	who := hitl.WhoAgentCommand
 	if action.Execution.ProcessAccess != "" {
 		subject = hitl.ApprovalSubjectAction
@@ -139,25 +139,25 @@ func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action 
 		Action: action, Plan: plan, Title: title, ToolCallID: tc.Identity.ToolCallID, ProjectID: tc.Identity.ProjectID,
 		Decision: result.Decision, Detection: detectionOf(result), ApprovalMatches: approvalRuleMatches(result),
 		SkipGrantOfferAutofill: true, SecretScreenHit: permission != nil,
-		CoalesceKey: permission.Key(hitl.GrantKey(action)),
+		CoalesceKey: permission.Key(hitl.GrantKey(action).String()),
 		GrantOffers: offers,
 	})
 	if err != nil {
 		return err
 	}
 	if !hitl.CheckpointAuthorizes(final) {
-		return isolationCheckpointReject(isolation.CodeExecutionCapabilityDenied, final)
+		return isolationCheckpointReject(policycode.SandboxExecutionCapabilityDenied, final)
 	}
 	approveCapabilitySecretPermission(ctx, tc, permission)
 	return nil
 }
 
-func executionCapabilityCopy(host, credentialStore bool) (hitl.ApprovalSubjectKind, string, string, string) {
+func executionCapabilityCopy(host, credentialStore bool) (hitl.ApprovalSubjectKind, api.ApprovalTargetKind, string, string, string) {
 	if host {
-		return hitl.ApprovalSubjectHostExecution, hitl.HostExecutionTitle, hitl.HostExecutionWhat, hitl.HostExecutionIfWrong
+		return hitl.ApprovalSubjectHostExecution, api.ApprovalTargetKindHostExecution, hitl.HostExecutionTitle, hitl.HostExecutionWhat, hitl.HostExecutionIfWrong
 	}
 	if credentialStore {
-		return hitl.ApprovalSubjectCredentialStore, hitl.CredentialStoreTitle, hitl.CredentialStoreWhat, hitl.CredentialStoreIfWrong
+		return hitl.ApprovalSubjectCredentialStore, api.ApprovalTargetKindCredentialStore, hitl.CredentialStoreTitle, hitl.CredentialStoreWhat, hitl.CredentialStoreIfWrong
 	}
-	return hitl.ApprovalSubjectProcessControl, hitl.ProcessControlTitle, hitl.ProcessControlWhat, hitl.ProcessControlIfWrong
+	return hitl.ApprovalSubjectProcessControl, api.ApprovalTargetKindProcessControl, hitl.ProcessControlTitle, hitl.ProcessControlWhat, hitl.ProcessControlIfWrong
 }

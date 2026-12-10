@@ -73,6 +73,8 @@ type ParseError struct {
 	Message string
 	Field   string
 	Kind    ParseErrorKind
+	// TimeBound marks a value the field's time bound could not parse.
+	TimeBound bool
 }
 
 func (e *ParseError) Error() string {

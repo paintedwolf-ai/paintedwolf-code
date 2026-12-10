@@ -34,8 +34,8 @@ VALUES ('pass', '/tmp/project', '["lycaon-sast"]', 'manual', ?, ?);
 	_, err = database.ExecContext(ctx, `
 INSERT INTO workflow_runs(id, session_id, project_id, workflow_id, workflow_version, status, current_phase, created_at, updated_at, completed_at)
 VALUES ('run', 'child', ?, 'plan', '1.0.0', 'complete', 'done', ?, ?, ?);
-INSERT INTO session_entries(id, session_id, ord, resource_kind, resource_id, created_at)
-VALUES ('entry', 'child', 1, 'utterance', 'message', ?);
+INSERT INTO session_entries(id, session_id, ord, created_at)
+VALUES ('entry', 'child', 1, ?);
 INSERT INTO messages(id, entry_id, session_id, role, content, origin, authority, trust_tier, workflow_run_id, ts)
 VALUES ('message', 'entry', 'child', 'user', 'retained history', 'user', 'user', 'trusted', 'run', ?);
 `, testdbseed.DefaultProjectID, old, old, old, old, old)

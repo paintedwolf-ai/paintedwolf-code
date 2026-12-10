@@ -726,9 +726,9 @@ type ApprovalSubject struct {
 
 // ApprovalTarget
 type ApprovalTarget struct {
-	Kind    string         `json:"kind"`
-	Label   string         `json:"label"`
-	Details map[string]any `json:"details,omitempty"`
+	Kind    ApprovalTargetKind `json:"kind"`
+	Label   string             `json:"label"`
+	Details map[string]any     `json:"details,omitempty"`
 }
 
 // ArtifactEvent A durable visual artifact was written or deleted. Clients re-read the artifact list for metadata and reference counts; written events carry content_hash so byte caches only invalidate when stored bytes change.
@@ -8122,7 +8122,7 @@ type SourceFileVersion struct {
 	EffectID             *string             `json:"effect_id,omitempty"`
 	RootID               string              `json:"root_id"`
 	Path                 string              `json:"path"`
-	State                string              `json:"state"`
+	State                SourceVersionState  `json:"state"`
 	ContentSha256        string              `json:"content_sha256,omitempty"`
 	SizeBytes            int64               `json:"size_bytes"`
 	CaptureState         string              `json:"capture_state"`
@@ -9429,7 +9429,7 @@ type ToolResult struct {
 	Action *ActionDescriptor `json:"action,omitempty"`
 	// Facts the tool's handler stated for its action card, such as what it found or the HTTP status it got. Stored with the result; never part of the model's tool result.
 	CardFacts []ActionFact `json:"card_facts,omitempty"`
-	// Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
+	// Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …).
 	UiVisibility ToolResultUiVisibility `json:"ui_visibility,omitempty"`
 	// Producer-stated worker dispatch identity.
 	Dispatch *WorkerDispatch `json:"dispatch,omitempty"`
@@ -10579,14 +10579,15 @@ type WorkflowFailure struct {
 
 // WorkflowFeedbackMeta
 type WorkflowFeedbackMeta struct {
-	PhaseID string `json:"phase_id"`
+	// The workflow phase that asked; absent for a worker's decision
+	PhaseID string `json:"phase_id,omitempty"`
 	// Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.
 	Prompt       string               `json:"prompt"`
 	ResponseType FeedbackResponseType `json:"response_type"`
 	Options      []string             `json:"options,omitempty"`
 	AllowOther   bool                 `json:"allow_other,omitempty"`
 	Answer       string               `json:"answer,omitempty"`
-	// user when a person closes the card
+	// user when a person closes the card; coordinator when the coordinator answers a worker's decision
 	ResolvedBy string `json:"resolved_by,omitempty"`
 	// The person who closed the card; present when resolved_by is user
 	ResolvedByPersonID string `json:"resolved_by_person_id,omitempty"`

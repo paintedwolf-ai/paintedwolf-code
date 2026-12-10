@@ -6,11 +6,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// CoordinatorOverlayPathReadForbiddenCode rejects coordinator access under worker sandboxes.
-const CoordinatorOverlayPathReadForbiddenCode = "COORDINATOR_OVERLAY_PATH_READ_FORBIDDEN"
 
 // ObserveCoordinatorWorkerBranchPath stamps path_is_worker_branch when a
 // coordinator tool names a worker-branch path.
@@ -29,7 +27,7 @@ func ObserveCoordinatorWorkerBranchPath(
 	path := coordinatorWorkerBranchPath(args)
 	gc.Workers.PathIsWorkerBranch = path != ""
 	if gc.Workers.PathIsWorkerBranch {
-		gc.PutRejectData(CoordinatorOverlayPathReadForbiddenCode, map[string]any{
+		gc.PutRejectData(policycode.CoordinatorOverlayPathReadForbidden.String(), map[string]any{
 			"tool": toolName,
 			"path": enginepaths.WorkerBranchDisplayRel(path),
 		})

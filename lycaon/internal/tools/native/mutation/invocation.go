@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -91,14 +92,14 @@ func (inv *invocation) fail(operand, reason string) {
 }
 
 func (inv *invocation) usage(word, reason string) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_OPERAND_INVALID", Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.CommandOperandInvalid, Data: map[string]any{
 		"command": inv.name(), "word": word, "expected": reason, "reason": reason, "expected_form": inv.spec.Argv}}
 }
 
 // unsupportedForm refuses a catalogued spelling this frontend cannot perform
 // honestly; it never approximates it or falls back to an installed binary.
 func (inv *invocation) unsupportedForm(word, reason string) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{
+	return &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{
 		"command": inv.name(), "word": word, "expected": reason, "expected_form": inv.spec.Argv}}
 }
 
@@ -155,16 +156,16 @@ func (inv *invocation) recordPin(pin toolcontract.ExecutionRevision) error {
 
 // ordinaryCodes are owner refusals the utilities report on stderr and survive.
 var ordinaryCodes = map[string]string{
-	"DELETE_NOT_FOUND": "No such file or directory", "MOVE_NOT_FOUND": "No such file or directory", "COPY_NOT_FOUND": "No such file or directory",
-	"READ_PATH_NOT_FOUND": "No such file or directory", "DELETE_NOT_EMPTY": "Directory not empty", "DELETE_IS_DIRECTORY": "Is a directory",
-	"MOVE_IS_DIRECTORY": "Is a directory", "COPY_IS_DIRECTORY": "Is a directory", "MKDIR_FILE_EXISTS": "File exists",
+	policycode.DeleteNotFound.String(): "No such file or directory", policycode.MoveNotFound.String(): "No such file or directory", policycode.CopyNotFound.String(): "No such file or directory",
+	policycode.ReadPathNotFound.String(): "No such file or directory", policycode.DeleteNotEmpty.String(): "Directory not empty", policycode.DeleteIsDirectory.String(): "Is a directory",
+	policycode.MoveIsDirectory.String(): "Is a directory", policycode.CopyIsDirectory.String(): "Is a directory", policycode.MkdirFileExists.String(): "File exists",
 }
 
 // ordinary classifies an operand failure the utility survives. Authority,
 // review, budget and conflict refusals stay typed stops.
 func ordinary(err error) (string, bool) {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
-		reason, ok := ordinaryCodes[reject.Code]
+		reason, ok := ordinaryCodes[reject.Code.String()]
 		return reason, ok
 	}
 	var pathErr *projectpaths.PathError
@@ -199,7 +200,7 @@ func (inv *invocation) outcome(err error) (toolcontract.ProducerResult, error) {
 	if inv.owners != nil {
 		err = native.ProgramWriteScopeReject(inv.ctx, inv.owners.Revisions.Boundary, inv.tc, inv.tc.ProfileID(), inv.name(), err)
 	}
-	certainty := toolcontract.NoEffect
+	certainty := toolcontract.EffectNone
 	if inv.effects > 0 {
 		certainty = toolcontract.EffectCompleted
 	} else if inv.uncertain {
@@ -209,7 +210,7 @@ func (inv *invocation) outcome(err error) (toolcontract.ProducerResult, error) {
 	case err == nil:
 		return toolcontract.ProducerResult{Status: inv.status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: inv.status == 0, EffectCertainty: certainty}, nil
 	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
-		if certainty == toolcontract.NoEffect {
+		if certainty == toolcontract.EffectNone {
 			certainty = toolcontract.EffectUnknown
 		}
 		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: certainty}, err
@@ -230,7 +231,7 @@ func (inv *invocation) outcome(err error) (toolcontract.ProducerResult, error) {
 		_, _ = fmt.Fprintf(inv.stderr, "%s: %s [%s]\n", inv.name(), pathErr.Error(), pathErr.Code)
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: pathErr.Code, EffectCertainty: certainty}, err
 	}
-	if certainty == toolcontract.NoEffect && !errors.Is(err, commandprogram.ErrConsumerClosed) {
+	if certainty == toolcontract.EffectNone && !errors.Is(err, commandprogram.ErrConsumerClosed) {
 		certainty = toolcontract.EffectUnknown
 	}
 	_, _ = fmt.Fprintf(inv.stderr, "%s: %s\n", inv.name(), err.Error())

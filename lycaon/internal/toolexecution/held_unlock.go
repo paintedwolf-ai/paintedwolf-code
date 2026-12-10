@@ -1,16 +1,16 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/toolsecrets"
-
 	"context"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/toolsecrets"
 )
 
 // presenceAvailable reports whether this device can verify presence.
@@ -89,11 +89,15 @@ func (e *Secrets) ensureHeldUnlocked(
 	if err != nil {
 		return secretmatch.Resolution{}, secretmatch.NewAskFault(secretmatch.FaultStageRaise, err)
 	}
+	coalesceKey, err := identitykey.Of("vault-unlock", held.ChatSessionID)
+	if err != nil {
+		return secretmatch.Resolution{}, secretmatch.NewAskFault(secretmatch.FaultStageRaise, err)
+	}
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
 		Action: action, Plan: plan, Title: hitl.TitleUnlockForThisChat,
 		ToolCallID: finding.ToolCallID, ProjectID: finding.ProjectID,
 		SecretScreen: screen, SecretScreenHit: true, SkipGrantOfferAutofill: true,
-		CoalesceKey: "vault-unlock:" + held.ChatSessionID,
+		CoalesceKey: coalesceKey.String(),
 	})
 	if err != nil {
 		return secretmatch.Resolution{}, secretmatch.NewAskFault(secretmatch.FaultStageRaise, err)

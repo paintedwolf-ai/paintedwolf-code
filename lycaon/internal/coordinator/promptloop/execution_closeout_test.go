@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
@@ -102,7 +103,7 @@ func TestForcedCloseoutRepairPreservesPersistedIterationIdentity(t *testing.T) {
 		if !gateOpen {
 			return nil, false
 		}
-		return guidance.NewRefusal("WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT", "Required workflow evidence remains open").WithCause(errors.Join(guidance.ErrCloseoutStopped, guidance.ErrCloseoutNeedsRepairTurn)), true
+		return guidance.NewRefusal(policycode.WorkflowGatesOpenBeforeCloseout, "Required workflow evidence remains open").WithCause(errors.Join(guidance.ErrCloseoutStopped, guidance.ErrCloseoutNeedsRepairTurn)), true
 	}
 	loop := NewPromptLoopForTest(deps)
 	in := PromptRunInput{SessionID: sess.ID, Session: sess, TurnID: execution.Turn.ID, AttemptID: execution.Attempt.ID,
@@ -466,7 +467,7 @@ func TestSinglePerAttemptIterationAllocatorAcrossMultiCallPaths(t *testing.T) {
 		})
 		h.deps.Closeout.BeforeFinishNoToolTurn = func(_ context.Context, _ *api.Session, _ []api.Message, _ string, _ guidance.CloseoutDraft, _ string, _ bool, _ []string, _ bool) (*guidance.Refusal, bool) {
 			if client.index == 2 {
-				return guidance.NewRefusal("INCOMPLETE_SUMMARY", "Provide a complete summary"), true
+				return guidance.NewRefusal(policycode.ToolArgsInvalid, "Provide a complete summary"), true
 			}
 			return nil, false
 		}
@@ -493,7 +494,7 @@ func TestSinglePerAttemptIterationAllocatorAcrossMultiCallPaths(t *testing.T) {
 			if readCount >= 2 {
 				return nil, false
 			}
-			return guidance.NewRefusal("WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT", "Required workflow evidence remains open").
+			return guidance.NewRefusal(policycode.WorkflowGatesOpenBeforeCloseout, "Required workflow evidence remains open").
 				WithCause(errors.Join(guidance.ErrCloseoutStopped, guidance.ErrCloseoutNeedsRepairTurn)), true
 		}
 		testutil.FailErr(t, "run closeout gate repair", h.runAttempt(t, "Finish with evidence.", "coordinator", ""))

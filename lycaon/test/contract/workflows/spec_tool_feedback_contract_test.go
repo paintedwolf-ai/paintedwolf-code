@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -36,7 +38,7 @@ type specRejectScenario struct {
 type specCompletionScenario struct {
 	name     string
 	input    guidance.EnrichInput
-	wantCode string
+	wantCode policycode.Code
 }
 
 func loadBundledHintConfig(t *testing.T) *guidance.HintConfig {
@@ -66,7 +68,7 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 			wantCode: "SPEC_POSTURE_DELEGATION_FORBIDDEN", wantPhase: "1",
 		},
 		{
-			name: "state forbidden stub valid", tool: "state_create", plan: stubComplete,
+			name: "state forbidden stub valid", tool: toolcontract.ToolStateStart, plan: stubComplete,
 			wantCode: "SPEC_POSTURE_STATE_FORBIDDEN", wantPhase: "2",
 		},
 		{
@@ -78,7 +80,7 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 			plan: expandPlan, wantCode: "SPEC_POSTURE_IMPLEMENT_FORBIDDEN", wantPhase: "6",
 		},
 		{
-			name: "handoff not ready", tool: "handoff_implement", plan: scopeBreaking,
+			name: "handoff not ready", tool: toolcontract.ToolHandoffReserve, plan: scopeBreaking,
 			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "6",
 		},
 		{
@@ -99,7 +101,7 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 			plan: expandPlan, phase: "expand", wantCode: "SPEC_POSTURE_RESEARCH_REQUIRED", wantPhase: "2",
 		},
 		{
-			name: "not approved handoff", tool: "handoff_implement", plan: expandPlan, phase: "approve",
+			name: "not approved handoff", tool: toolcontract.ToolHandoffReserve, plan: expandPlan, phase: "approve",
 			wantCode: "SPEC_POSTURE_HANDOFF_FORBIDDEN", wantPhase: "6",
 		},
 		{
@@ -122,10 +124,10 @@ func TestSpecToolFeedbackRejectShape(t *testing.T) {
 				t.Fatal("expected deny")
 			}
 			code := out.RejectCode
-			if code == "" {
+			if code.IsZero() {
 				code = out.Code
 			}
-			if code != sc.wantCode {
+			if code.String() != sc.wantCode {
 				t.Fatalf("code = %q want %q", code, sc.wantCode)
 			}
 			if sc.wantPhase != "" && out.PhaseRequired != sc.wantPhase {
@@ -165,7 +167,7 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 				Tool:   "find",
 				Output: `{"view":"digest","selected":0,"total":900,"truncated":true,"distribution":[{"kind":"ext","key":".go","count":500}]}`,
 			},
-			wantCode: "FIND_OVERFLOW_NARROW",
+			wantCode: policycode.FindOverflowNarrow,
 		},
 		{
 			name: "spec progress banner",
@@ -181,7 +183,7 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 					ChecklistHash:     "hash-progress-1",
 				},
 			},
-			wantCode: "SPEC_POSTURE_PROGRESS",
+			wantCode: policycode.SpecPostureProgress,
 		},
 		{
 			name: "board empty skip verify",
@@ -189,7 +191,7 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 				SessionID: "s1", Session: &api.Session{ID: "s1"},
 				Tool: "pack_board", Output: `{"board_chars":0}`,
 			},
-			wantCode: "BOARD_EMPTY_SKIP_TO_VERIFY",
+			wantCode: policycode.BoardEmptySkipToVerify,
 		},
 	}
 	for _, sc := range scenarios {
@@ -199,7 +201,7 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 			if !got.Facts.HasCode(sc.wantCode) {
 				t.Fatalf("raised codes do not include %q: %+v", sc.wantCode, got.Facts)
 			}
-			if parsed := contractcheck.HostRejectCode(got.Output); parsed != sc.wantCode {
+			if parsed := contractcheck.HostRejectCode(got.Output); parsed != sc.wantCode.String() {
 				t.Fatalf("emitted code = %q want %q:\n%s", parsed, sc.wantCode, got.Output)
 			}
 		})
@@ -210,7 +212,7 @@ type specOutcomeView struct {
 	out rules.RuleOutcome
 }
 
-func (v specOutcomeView) GetRejectCode() string    { return strings.TrimSpace(v.out.RejectCode) }
+func (v specOutcomeView) GetRejectCode() string    { return strings.TrimSpace(v.out.RejectCode.String()) }
 func (v specOutcomeView) GetPhaseRequired() string { return strings.TrimSpace(v.out.PhaseRequired) }
 func (v specOutcomeView) GetPhaseRequiredName() string {
 	return strings.TrimSpace(v.out.PhaseRequiredName)

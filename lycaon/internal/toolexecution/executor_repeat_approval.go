@@ -1,10 +1,16 @@
 package toolexecution
 
 import (
+	"context"
+	"errors"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
+	"github.com/lycaon/lycaon/internal/toolapproval"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func approvalRepeatSubject(plan *hitl.ApprovalPlan) string {
@@ -77,7 +83,7 @@ func (e *Approvals) decisionQuieted(chat string, in toolApprovalRaise) bool {
 	if in.SecretScreen != nil && (in.SecretScreen.Contested || len(in.SecretScreen.Recipients) > 1) {
 		return false
 	}
-	return hitl.DecisionFullyQuieted(in.Decision, in.SecretScreen, hitl.GrantKey(in.Action), func(key string) bool {
+	return hitl.DecisionFullyQuieted(in.Decision, in.SecretScreen, hitl.GrantKey(in.Action).String(), func(key string) bool {
 		_, ok := e.approvalGate.AskQuietLive(chat, key)
 		return ok
 	})
@@ -87,7 +93,7 @@ func (e *Approvals) noteQuietSuppressed(chat string, in toolApprovalRaise) {
 	if e == nil || e.approvalGate == nil || in.Decision == nil {
 		return
 	}
-	for _, subj := range hitl.QuietSubjectsFromDecision(in.Decision, in.SecretScreen, hitl.GrantKey(in.Action)) {
+	for _, subj := range hitl.QuietSubjectsFromDecision(in.Decision, in.SecretScreen, hitl.GrantKey(in.Action).String()) {
 		e.approvalGate.NoteAskQuietSuppressed(chat, subj.Key)
 	}
 }
@@ -97,10 +103,71 @@ func (e *Approvals) quietSkipKeys(chat string, in toolApprovalRaise) []string {
 		return nil
 	}
 	var out []string
-	for _, subj := range hitl.QuietSubjectsFromDecision(in.Decision, in.SecretScreen, hitl.GrantKey(in.Action)) {
+	for _, subj := range hitl.QuietSubjectsFromDecision(in.Decision, in.SecretScreen, hitl.GrantKey(in.Action).String()) {
 		if _, ok := e.approvalGate.AskQuietLive(chat, subj.Key); ok {
 			out = append(out, subj.Key)
 		}
 	}
 	return out
+}
+
+func (e *Approvals) SetToolApprovalCoalesce(rt toolapproval.ToolApprovalCoalesce) {
+	if e != nil {
+		e.approvalCoalesce = rt
+	}
+}
+
+// joinCoalescedCard joins the open card for this chat and grant key when one
+// exists. An ask that names no chat session is refused before any card is
+// minted. joined is false when the caller should mint its own card.
+func (e *Approvals) joinCoalescedCard(ctx context.Context, in toolApprovalRaise, chat, grantKey, toolCallID string) (*hitl.CheckpointResponse, bool, error) {
+	if e.approvalCoalesce == nil {
+		return nil, false, nil
+	}
+	// A card that settled between Begin and the join answered only the
+	// actions it held; the joiner drops the stale entry and reviews its own.
+	for attempt := 0; attempt < 2; attempt++ {
+		begin, existingID, err := e.approvalCoalesce.Begin(chat, grantKey)
+		if err != nil {
+			return nil, false, err
+		}
+		switch begin {
+		case approvalstate.ToolApprovalCoalesceJoin:
+			final, err := e.joinOpenCard(ctx, in, chat, grantKey, toolCallID, existingID)
+			if !errors.Is(err, hitl.ErrCheckpointNotPending) {
+				return final, true, err
+			}
+			e.approvalCoalesce.ClearPending(chat, grantKey)
+			continue
+		case approvalstate.ToolApprovalCoalesceMint:
+		}
+		break
+	}
+	return nil, false, nil
+}
+
+// joinOpenCard registers this call on the open card for its subject and waits
+// for the answer; a card that already settled fails with ErrCheckpointNotPending.
+func (e *Approvals) joinOpenCard(ctx context.Context, in toolApprovalRaise, chat, grantKey, toolCallID, checkpointID string) (*hitl.CheckpointResponse, error) {
+	count := e.approvalCoalesce.NoteJoin(chat, grantKey, toolCallID)
+	ids := e.approvalCoalesce.JoinedToolCallIDs(chat, grantKey)
+	band, code := e.consequenceForToolApproval(in)
+	if err := e.checkpointMgr.PatchPendingToolApprovalJoined(ctx, checkpointID, count, ids, string(band), string(code)); err != nil {
+		return nil, err
+	}
+	e.recordAskSuppressed(ctx, in, authzledger.AskSuppressedCauseJoinedOpenCard)
+	defer tools.HoldForApproval(in.Presence, checkpointID)()
+	return hitl.WaitForCheckpoint(ctx, e.checkpointMgr, checkpointID)
+}
+
+func (e *Approvals) abortCoalescedMint(chat, grantKey string) {
+	if e.approvalCoalesce != nil {
+		e.approvalCoalesce.AbortMint(chat, grantKey)
+	}
+}
+
+func (e *Approvals) registerCoalescedPending(chat, grantKey, checkpointID, toolCallID string) {
+	if e.approvalCoalesce != nil {
+		e.approvalCoalesce.RegisterPending(chat, grantKey, checkpointID, toolCallID)
+	}
 }

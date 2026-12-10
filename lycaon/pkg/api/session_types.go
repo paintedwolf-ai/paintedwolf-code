@@ -294,15 +294,6 @@ type RewindMode string
 // RewindModeBeforeTurn restores state before the anchor ask.
 const RewindModeBeforeTurn RewindMode = "before_turn"
 
-type MessageRole string
-
-const (
-	MessageRoleUser      MessageRole = "user"
-	MessageRoleAssistant MessageRole = "assistant"
-	MessageRoleTool      MessageRole = "tool"
-	MessageRoleSystem    MessageRole = "system"
-)
-
 // BlueprintTranscriptStatus is the lifecycle state of a blueprint transcript row.
 type BlueprintTranscriptStatus string
 
@@ -328,17 +319,6 @@ const (
 	// blueprint still a draft. BlueprintTranscriptStatus says whether that was the
 	// human answering no or the run being superseded.
 	BlueprintCardPhaseRejected BlueprintCardPhase = "rejected"
-)
-
-// CompletionReportDefectCode is the rejection code of a document requirement
-// a stored run report failed.
-type CompletionReportDefectCode string
-
-const (
-	CompletionReportDefectCodeFenceUnreadable      CompletionReportDefectCode = "REPORT_FENCE_UNREADABLE"
-	CompletionReportDefectCodeDocumentInvalid      CompletionReportDefectCode = "REPORT_DOCUMENT_INVALID"
-	CompletionReportDefectCodeClaimUnreported      CompletionReportDefectCode = "REPORT_CLAIM_UNREPORTED"
-	CompletionReportDefectCodeInventoryUnaccounted CompletionReportDefectCode = "REPORT_INVENTORY_UNACCOUNTED"
 )
 
 // PromptCacheTier names the stable boundary a prompt-cache breakpoint closes.
@@ -376,43 +356,6 @@ const (
 	NavigationAmbiguous   NavigationStatus = "ambiguous"
 	NavigationMissing     NavigationStatus = "missing"
 	NavigationUnavailable NavigationStatus = "unavailable"
-)
-
-// MessageOrigin identifies the producer of model-visible content.
-type MessageOrigin string
-
-const (
-	MessageOriginHost       MessageOrigin = "host"
-	MessageOriginUser       MessageOrigin = "user"
-	MessageOriginModel      MessageOrigin = "model"
-	MessageOriginTool       MessageOrigin = "tool"
-	MessageOriginPeerAgent  MessageOrigin = "peer_agent"
-	MessageOriginProject    MessageOrigin = "project"
-	MessageOriginAttachment MessageOrigin = "attachment"
-	MessageOriginRetrieval  MessageOrigin = "retrieval"
-	MessageOriginUnknown    MessageOrigin = "unknown"
-)
-
-// ContentAuthority is the instruction authority assigned by the host. It is
-// independent of both provider role and whether the content source is trusted.
-type ContentAuthority string
-
-const (
-	ContentAuthoritySystem    ContentAuthority = "system"
-	ContentAuthorityDeveloper ContentAuthority = "developer"
-	ContentAuthorityUser      ContentAuthority = "user"
-	ContentAuthorityNone      ContentAuthority = "none"
-	ContentAuthorityUnknown   ContentAuthority = "unknown"
-)
-
-// ContentTrustTier records whether the host trusts the content channel. Trust
-// never grants instruction authority.
-type ContentTrustTier string
-
-const (
-	ContentTrustTierTrusted   ContentTrustTier = "trusted"
-	ContentTrustTierUntrusted ContentTrustTier = "untrusted"
-	ContentTrustTierUnknown   ContentTrustTier = "unknown"
 )
 
 // MessageReferenceKind identifies a retrieval target.
@@ -655,17 +598,6 @@ const (
 	ToolResultUiVisibilityBenign ToolResultUiVisibility = "benign"
 )
 
-// InvocationStatus is the durable state of one registered tool call.
-type InvocationStatus string
-
-const (
-	InvocationStatusRunning     InvocationStatus = "running"
-	InvocationStatusCompleted   InvocationStatus = "completed"
-	InvocationStatusRejected    InvocationStatus = "rejected"
-	InvocationStatusError       InvocationStatus = "error"
-	InvocationStatusInterrupted InvocationStatus = "interrupted"
-)
-
 // Failure classes say whose fault an invocation outcome was.
 const (
 	// FailureClassOwnerError reports failure during subsystem execution.
@@ -690,13 +622,6 @@ const (
 func (f *InvocationFailure) CallerFault() bool {
 	return f == nil || (f.Class != FailureClassOwnerError && f.Class != FailureClassHostFault)
 }
-
-// SourceVerdict enumerates the terminal readings of a source run.
-const (
-	SourceVerdictPassed       = "passed"
-	SourceVerdictFailed       = "failed"
-	SourceVerdictUnverifiable = "unverifiable"
-)
 
 // VisualArtifactSource names the producer of a VisualArtifact.
 type VisualArtifactSource string

@@ -1,6 +1,7 @@
 description: >-
   Discard a result's changes without landing them, together with that worker's later changes. Wrong/superseded only — not landable conflicts.
   Example: {"overlay_id":"<result handle>","reason":"Superseded by corrected dispatch"}.
+path_arguments: []
 schema:
   type: object
   properties:

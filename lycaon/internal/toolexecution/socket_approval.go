@@ -1,17 +1,17 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilitygrants"
-
 	"context"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func (e *Capabilities) awaitSocketCapabilities(
@@ -46,7 +46,7 @@ func (e *Capabilities) awaitSocketCapabilities(
 	for _, grant := range grants {
 		_, alreadyChat := chatByPair[capabilitygrants.SocketGrantPairKey(grant)]
 		targets = append(targets, hitl.SocketCapabilityTarget{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding, AlreadyChatGranted: alreadyChat})
-		approvalTargets = append(approvalTargets, hitl.ApprovalTarget{Kind: "socket", Label: grant.ApprovedPath, Details: map[string]any{"approved_path": grant.ApprovedPath, "resolved_path": grant.ResolvedPath}})
+		approvalTargets = append(approvalTargets, hitl.ApprovalTarget{Kind: api.ApprovalTargetKindSocket, Label: grant.ApprovedPath, Details: map[string]any{"approved_path": grant.ApprovedPath, "resolved_path": grant.ResolvedPath}})
 		authorityTargets = append(authorityTargets, hitl.ApprovalSocketTarget{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding})
 	}
 	socketPayload := &hitl.SocketCapability{
@@ -65,14 +65,14 @@ func (e *Capabilities) awaitSocketCapabilities(
 	planAction := action
 	subjectKind := hitl.ApprovalSubjectSocketSet
 	presentationAction := "Connect to local services"
-	coalesceKey := capabilitygrants.SocketSetCoalesceKey(action, grants)
+	coalesceKey := capabilitygrants.SocketSetCoalesceKey(action, grants).String()
 	if direct != nil {
 		planAction = direct.Action
 		title = "Allow command capabilities"
 		subjectKind = hitl.ApprovalSubjectActionSet
 		presentationAction = "Use local services and direct network access"
 		approvalTargets = append(approvalTargets, hitl.ApprovalTarget{
-			Kind: "direct_ip", Label: DirectIPTargetLabel(direct.Action.Presentation.Command),
+			Kind: api.ApprovalTargetKindDirectIP, Label: DirectIPTargetLabel(direct.Action.Presentation.Command),
 			Details: map[string]any{"declared_destinations": direct.Lease.DeclaredDestinations, "visibility": hitl.DirectIPVisibilityUnobserved},
 		})
 		for i := range options {
@@ -129,7 +129,7 @@ func (e *Capabilities) awaitSocketCapabilities(
 		return err
 	}
 	if !hitl.CheckpointAuthorizes(final) {
-		return isolationCheckpointReject(isolation.CodeSocketPathDenied, final)
+		return isolationCheckpointReject(policycode.SandboxSocketPathDenied, final)
 	}
 	approveCapabilitySecretPermission(ctx, tc, permission)
 	return nil

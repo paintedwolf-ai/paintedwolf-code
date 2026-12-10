@@ -1,9 +1,9 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 
 	"context"
 	"fmt"
@@ -92,7 +92,7 @@ func (e *Executor) applyPreInvokeBoundary(
 	ctx = secretcap.WithResolution(ctx, secrets)
 	if tc.Invocation.Contract.SecretReferenceSurface.IsFile() && tool != "jq_edit" && secrets != nil && secrets.HasUnsafeFileBytes() {
 		return nil, tc, false, e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, &toolrejection.ToolReject{
-			Code: "SECRET_REFERENCE_VALUE_UNSAFE",
+			Code: policycode.SecretReferenceValueUnsafe,
 			Data: map[string]any{"tool": tool},
 		})
 	}
@@ -101,6 +101,7 @@ func (e *Executor) applyPreInvokeBoundary(
 		return nil, tc, false, reject
 	}
 	tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = false, false, false
+	tc.Execution.OSCredentialStores = e.Boundary.osCredentialStores
 	if request != nil {
 		tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = request.ProcessControl, request.CredentialStore, request.HostExecution
 	}
@@ -252,7 +253,7 @@ func (e *Executor) applyPreInvokePolicy(
 		return args, nil
 	}
 	if decision.RequiresApproval {
-		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)), "")
+		recordAuthorityRequirement(ctx, tool, hitl.GrantKey(proposedActionFromPolicy(policyEval)).String(), "")
 	}
 	for decision.RequiresApproval {
 		if e.Approvals.checkpointMgr == nil {

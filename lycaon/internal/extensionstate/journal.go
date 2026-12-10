@@ -3,6 +3,7 @@ package extensionstate
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,11 +15,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
-)
-
-const (
-	journalPrepared     = "prepared"
-	journalFilesApplied = "files_applied"
 )
 
 // SQLJournal persists extension operations in extension_operations.
@@ -87,7 +83,7 @@ func (j *SQLJournal) setStatus(ctx context.Context, id, status string) error {
 
 func (j *SQLJournal) pending(ctx context.Context) ([]journalRow, error) {
 	rows, err := j.db.QueryContext(ctx,
-		`SELECT id, status, plan_json FROM extension_operations WHERE status IN ('prepared','files_applied') ORDER BY created_at, id`)
+		pendingOperationsSQL)
 	if err != nil {
 		return nil, err
 	}
@@ -193,3 +189,6 @@ func readCommitted(path string) ([]byte, error) {
 	}
 	return data, nil
 }
+
+//go:embed pending_operations.sql
+var pendingOperationsSQL string

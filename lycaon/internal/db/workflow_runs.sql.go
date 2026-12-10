@@ -17,7 +17,11 @@ SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy,
        created_at, updated_at, paused_at, completed_at, review_revision
 FROM workflow_runs
 WHERE project_id = ? AND blueprint_path = ?
-  AND status IN ('running','paused','paused_on_child')
+  AND status IN (
+      -- codegen:WorkflowRunStatus.active:start
+      'running', 'paused', 'paused_on_child'
+      -- codegen:WorkflowRunStatus.active:end
+  )
 ORDER BY CASE WHEN parent_run_id IS NOT NULL AND TRIM(parent_run_id) != '' THEN 0 ELSE 1 END,
     created_at DESC, rowid DESC
 LIMIT 1
@@ -63,7 +67,11 @@ SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy,
        blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
        created_at, updated_at, paused_at, completed_at, review_revision
 FROM workflow_runs
-WHERE session_id = ? AND status IN ('running','paused','paused_on_child')
+WHERE session_id = ? AND status IN (
+    -- codegen:WorkflowRunStatus.active:start
+    'running', 'paused', 'paused_on_child'
+    -- codegen:WorkflowRunStatus.active:end
+)
 ORDER BY CASE WHEN parent_run_id IS NOT NULL AND TRIM(parent_run_id) != '' THEN 0 ELSE 1 END,
     created_at DESC, id DESC
 LIMIT 1
@@ -104,14 +112,22 @@ UPDATE workflow_runs
 SET status = 'canceled', pause_reason = ?1, completed_at = ?2,
     updated_at = ?3, revision = revision + 1
 WHERE workflow_runs.session_id = ?4
-  AND workflow_runs.status IN ('running', 'paused', 'paused_on_child')
+  AND workflow_runs.status IN (
+      -- codegen:WorkflowRunStatus.active:start
+      'running', 'paused', 'paused_on_child'
+      -- codegen:WorkflowRunStatus.active:end
+  )
   AND EXISTS (
       SELECT 1 FROM workflow_runs expected
       WHERE expected.id = ?5
         AND expected.session_id = ?4
         AND expected.revision = ?6
         AND expected.parent_run_id IS NULL
-        AND expected.status IN ('running', 'paused', 'paused_on_child')
+        AND expected.status IN (
+            -- codegen:WorkflowRunStatus.active:start
+            'running', 'paused', 'paused_on_child'
+            -- codegen:WorkflowRunStatus.active:end
+        )
   )
 `
 
@@ -144,13 +160,21 @@ UPDATE workflow_runs
 SET status = 'canceled', pause_reason = ?1, completed_at = ?2,
     updated_at = ?3, revision = revision + 1
 WHERE workflow_runs.session_id = ?4
-  AND workflow_runs.status IN ('running', 'paused', 'paused_on_child')
+  AND workflow_runs.status IN (
+      -- codegen:WorkflowRunStatus.active:start
+      'running', 'paused', 'paused_on_child'
+      -- codegen:WorkflowRunStatus.active:end
+  )
   AND EXISTS (
       SELECT 1 FROM workflow_runs expected
       WHERE expected.id = ?5
         AND expected.session_id = ?4
         AND expected.revision = ?6
-        AND expected.status IN ('running', 'paused', 'paused_on_child')
+        AND expected.status IN (
+            -- codegen:WorkflowRunStatus.active:start
+            'running', 'paused', 'paused_on_child'
+            -- codegen:WorkflowRunStatus.active:end
+        )
   )
 `
 
@@ -222,7 +246,11 @@ func (q *Queries) CommitWorkflowRunState(ctx context.Context, arg CommitWorkflow
 const commitWorkflowVerdictOperation = `-- name: CommitWorkflowVerdictOperation :execrows
 UPDATE workflow_verdict_operations
 SET status = 'committed', response_json = ?, updated_at = ?
-WHERE tool_call_id = ? AND status IN ('prepared', 'evidence_applied')
+WHERE tool_call_id = ? AND status IN (
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:start
+    'prepared', 'evidence_applied'
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:end
+)
 `
 
 type CommitWorkflowVerdictOperationParams struct {
@@ -784,7 +812,11 @@ const listPendingWorkflowVerdictOperations = `-- name: ListPendingWorkflowVerdic
 SELECT tool_call_id, run_id, source_revision, phase, input_digest, evidence_record_id,
        evidence_json, status, response_json, error, created_at, updated_at, evidence_published
 FROM workflow_verdict_operations
-WHERE status IN ('prepared', 'evidence_applied') OR (status = 'committed' AND evidence_published = 0)
+WHERE status IN (
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:start
+    'prepared', 'evidence_applied'
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:end
+) OR (status = 'committed' AND evidence_published = 0)
 ORDER BY created_at, tool_call_id
 `
 
@@ -1207,7 +1239,11 @@ func (q *Queries) PrepareWorkflowVerdictOperation(ctx context.Context, arg Prepa
 const rebaseWorkflowVerdictOperation = `-- name: RebaseWorkflowVerdictOperation :execrows
 UPDATE workflow_verdict_operations
 SET source_revision = ?, updated_at = ?
-WHERE tool_call_id = ? AND status IN ('prepared', 'evidence_applied')
+WHERE tool_call_id = ? AND status IN (
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:start
+    'prepared', 'evidence_applied'
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:end
+)
 `
 
 type RebaseWorkflowVerdictOperationParams struct {
@@ -1304,7 +1340,11 @@ func (q *Queries) RelocateWorkflowRunBlueprintPaths(ctx context.Context, arg Rel
 const requestRunningWorkflowWorkerCancellation = `-- name: RequestRunningWorkflowWorkerCancellation :exec
 UPDATE worker_jobs
 SET cancel_requested_at = COALESCE(cancel_requested_at, ?1)
-WHERE workflow_run_id = ?2 AND status IN ('running', 'waiting')
+WHERE workflow_run_id = ?2 AND status IN (
+    -- codegen:WorkerStatus.executing:start
+    'running', 'waiting'
+    -- codegen:WorkerStatus.executing:end
+)
 `
 
 type RequestRunningWorkflowWorkerCancellationParams struct {
@@ -1320,7 +1360,11 @@ func (q *Queries) RequestRunningWorkflowWorkerCancellation(ctx context.Context, 
 const requestWorkflowWorkerCancellation = `-- name: RequestWorkflowWorkerCancellation :exec
 UPDATE worker_jobs
 SET cancel_requested_at = COALESCE(cancel_requested_at, ?1)
-WHERE workflow_run_id = ?2 AND status IN ('pending', 'running', 'waiting', 'held')
+WHERE workflow_run_id = ?2 AND status NOT IN (
+    -- codegen:WorkerStatus.terminal:start
+    'complete', 'failed', 'canceled'
+    -- codegen:WorkerStatus.terminal:end
+)
 `
 
 type RequestWorkflowWorkerCancellationParams struct {
@@ -1336,7 +1380,11 @@ func (q *Queries) RequestWorkflowWorkerCancellation(ctx context.Context, arg Req
 const resolveWorkflowVerdictOperationDiverged = `-- name: ResolveWorkflowVerdictOperationDiverged :execrows
 UPDATE workflow_verdict_operations
 SET status = 'diverged', error = ?, updated_at = ?
-WHERE tool_call_id = ? AND status IN ('prepared', 'evidence_applied')
+WHERE tool_call_id = ? AND status IN (
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:start
+    'prepared', 'evidence_applied'
+    -- codegen:WorkflowVerdictOperationStatus.in_flight:end
+)
 `
 
 type ResolveWorkflowVerdictOperationDivergedParams struct {

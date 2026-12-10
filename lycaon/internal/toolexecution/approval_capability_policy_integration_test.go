@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -67,7 +68,7 @@ func TestTaskCapabilityPreservesLivePolicyAndScope(t *testing.T) {
 					if decision == nil || decision.Blocked != phase.blocked || decision.RequiresApproval != phase.ask || decision.Allowed != (!phase.blocked && !phase.ask) {
 						t.Fatalf("wrong policy disposition: %+v", decision)
 					}
-					if phase.blocked && decision.RejectCode != "APPROVAL_RULE_DENIED" {
+					if phase.blocked && decision.RejectCode != policycode.ApprovalRuleDenied {
 						t.Fatalf("deny enforcement identity lost: %+v", decision)
 					}
 					if phase.name == "independent-ask" && (decision.Approval == nil || decision.Approval.Decision == nil || decision.Approval.Decision.Primary != api.GateUserRule) {

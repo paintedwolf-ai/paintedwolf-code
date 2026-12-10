@@ -1,0 +1,14 @@
+# WatchReservationState: stored in watch_matches.reservation_state.
+name: WatchReservationState
+go_package: lycaon/internal/db
+go_const_prefix: WatchReservationState
+description: The state of a watch match's delivery reservation.
+groups:
+  outstanding: The match waits for delivery, so it is still owed to the chat.
+values:
+  - id: pending
+    groups: [outstanding]
+  - id: reserved
+    groups: [outstanding]
+  - id: delivered
+  - id: canceled

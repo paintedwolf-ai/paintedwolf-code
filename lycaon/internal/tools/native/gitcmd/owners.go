@@ -9,8 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"io"
 	"io/fs"
 	"os"
@@ -20,10 +18,13 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/sshproxy"
@@ -172,6 +173,11 @@ func NewOwners(backend Backend) (*Owners, error) {
 			return nil, fmt.Errorf("git read command %s has no catalog specification", name)
 		}
 	}
+	for name, spec := range o.specs {
+		if spec.ReadsWorktree == nil {
+			return nil, fmt.Errorf("git command %s does not declare whether it reads the worktree", name)
+		}
+	}
 	for name := range mutateForms {
 		if _, ok := o.specs[name]; !ok {
 			return nil, fmt.Errorf("git mutation command %s has no catalog specification", name)
@@ -218,12 +224,15 @@ type Prepared struct {
 	// Command is the catalog command the argv bound to.
 	Command   string
 	Operation string
-	Mode      string
-	Argv      commandprogram.BoundArgv
-	Review    commandprogram.ArgvReview
-	command   *command
-	owners    *Owners
-	paths     *projectpaths.ProgramPaths
+	// Mode is the catalog effect mode; operationMode is the declared finer
+	// selection path review and worktree capture read.
+	Mode          string
+	operationMode toolcontract.OperationMode
+	Argv          commandprogram.BoundArgv
+	Review        commandprogram.ArgvReview
+	command       *command
+	owners        *Owners
+	paths         *projectpaths.ProgramPaths
 	// filesystem supplies the program's shared file effects and pinned inputs.
 	filesystem *mutation.Owners
 	// execution records the pinned file inputs.
@@ -259,28 +268,32 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, filesystem *mutation.
 	if reviewID == "" {
 		reviewID = spec.Name
 	}
-	mode := effectMode(spec, parsed, bound)
+	mode, operation, err := selectModes(spec, parsed, bound)
+	if err != nil {
+		return Prepared{}, err
+	}
 	review := bound.Review(reviewID)
-	review.PathTargets = gitPathTargets(bound, parsed, mode, paths.Cwd().Abs)
+	review.PathTargets = gitPathTargets(bound, parsed, operation, paths.Cwd().Abs)
 	return Prepared{
-		Command:    spec.Name,
-		Operation:  o.ops[spec.Name],
-		Mode:       mode,
-		Argv:       bound,
-		Review:     review,
-		command:    parsed,
-		owners:     o,
-		paths:      paths,
-		filesystem: filesystem,
-		execution:  request.Invocation.Identity.ExecutionID,
-		request:    request,
+		Command:       spec.Name,
+		Operation:     o.ops[spec.Name],
+		Mode:          mode,
+		operationMode: operation,
+		Argv:          bound,
+		Review:        review,
+		command:       parsed,
+		owners:        o,
+		paths:         paths,
+		filesystem:    filesystem,
+		execution:     request.Invocation.Identity.ExecutionID,
+		request:       request,
 	}, nil
 }
 
 // InvokeOwner runs the bound command once and settles Git's status.
 func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (result toolcontract.ProducerResult, err error) {
 	if p.command == nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, errors.New("git command is not prepared")
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, errors.New("git command is not prepared")
 	}
 	if streams.Input != nil {
 		defer func() { _ = streams.Input.Close() }()
@@ -291,13 +304,13 @@ func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams
 	}
 	defer func() { _ = finish() }()
 	if p.owners.Launch == nil {
-		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, gitexec.ErrLaunchAuthorityRequired
+		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, gitexec.ErrLaunchAuthorityRequired
 	}
 	// Network forms bind their launch once their remotes are admitted, and
 	// target forms once the path they create is bound, so the confinement
 	// carries exactly those recipients and paths.
 	name := p.command.spec.Name
-	if _, mutates := mutateForms[name]; mutates && !bisectReads[name] && !targetForms[name] && (!networkForms[name] || name == "git pull") {
+	if _, mutates := mutateForms[name]; mutates && !p.command.spec.ReadsOnly() && !targetForms[name] && (!networkForms[name] || name == "git pull") {
 		workspace, err := confine.NewActionWorkspace()
 		if err != nil {
 			return settle(0, err, p.command.spec.Name)
@@ -352,7 +365,7 @@ func (p Prepared) enterWorkerView(ctx context.Context, tc tools.ToolContext) (fu
 			// The branch holds no repository; Git reports that to the form itself.
 			return noop, nil
 		}
-		return noop, &toolrejection.ToolReject{Code: "GIT_OPERATION_PRECONDITION", Data: map[string]any{"reason": "addressed_session_required", "git_addressed_session_required": true}}
+		return noop, &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "addressed_session_required", "git_addressed_session_required": true}}
 	}
 	return finish, nil
 }
@@ -362,16 +375,16 @@ func (p Prepared) enterWorkerView(ctx context.Context, tc tools.ToolContext) (fu
 // as an answer, which still publishes.
 func settle(status int, err error, name string) (toolcontract.ProducerResult, error) {
 	if err != nil {
-		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}
+		result := toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
 		if reject := toolrejection.AsToolReject(err); reject != nil {
 			result.Terminal, result.StopCode = toolcontract.ProducerRefused, reject.Code
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, ""
+			result.Status, result.Terminal, result.StopCode = 130, toolcontract.ProducerInterrupted, policycode.Code{}
 		}
 		return result, err
 	}
-	result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}
+	result := toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}
 	result.PublicationEligible = status == 0
 	if status == 1 && (name == "git diff" || name == "git merge-base") {
 		result.PublicationEligible, result.PublicationBasis = true, toolcontract.NativeComparisonPublication

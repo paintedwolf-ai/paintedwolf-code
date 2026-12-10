@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func bundledCatalog(t *testing.T) *approvaloutcome.Catalog {
@@ -34,8 +36,8 @@ func TestBundledCatalogRendersScenarios(t *testing.T) {
 
 func TestDeniedAndExpiredAreDistinct(t *testing.T) {
 	cat := bundledCatalog(t)
-	denied := cat.Message(approvaloutcome.CodeApprovalDenied, nil)
-	expired := cat.Message(approvaloutcome.CodeApprovalExpired, nil)
+	denied := cat.Message(policycode.ApprovalDenied.String(), nil)
+	expired := cat.Message(policycode.ApprovalExpired.String(), nil)
 	if denied == expired {
 		t.Fatalf("denied and expired copy must differ: %q", denied)
 	}
@@ -58,5 +60,29 @@ func TestRenderFailureFallsBackToStableCodeNotTemplateSource(t *testing.T) {
 	cat := approvaloutcome.NewCatalog(cfg)
 	if got := cat.Message("broken", nil); got != "broken" {
 		t.Fatalf("broken template fallback = %q", got)
+	}
+}
+
+// TestValidateAcceptsOnlyToolResultVisibilities loads the shipped catalog and
+// replaces one outcome's visibility with each declared value and one undeclared.
+func TestValidateAcceptsOnlyToolResultVisibilities(t *testing.T) {
+	for _, tc := range []struct {
+		visibility api.ToolResultUiVisibility
+		valid      bool
+	}{
+		{api.ToolResultUiVisibilityNormal, true},
+		{api.ToolResultUiVisibilityBenign, true},
+		{"", false},
+		{"hidden", false},
+	} {
+		cfg, err := approvaloutcome.Load()
+		testutil.FailErr(t, "load approval-outcome catalog", err)
+		code := policycode.ApprovalDenied.String()
+		entry := cfg.Outcomes[code]
+		entry.UIVisibility = tc.visibility
+		cfg.Outcomes[code] = entry
+		if err := approvaloutcome.Validate(cfg); (err == nil) != tc.valid {
+			t.Fatalf("visibility %q: Validate err = %v, want valid=%v", tc.visibility, err, tc.valid)
+		}
 	}
 }

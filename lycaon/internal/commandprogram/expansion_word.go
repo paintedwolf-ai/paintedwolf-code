@@ -7,6 +7,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"mvdan.cc/sh/v3/expand"
 )
@@ -62,7 +64,7 @@ func (r *expansionRun) word(ctx context.Context, parts []commandsurface.WordNode
 		case commandsurface.SubstitutionPart:
 			err = r.substitution(ctx, part, r.document != nil)
 		default:
-			err = &ExpansionError{Code: codeSyntaxUnsupported, Span: r.span, Expected: "a version 1 word part"}
+			err = &ExpansionError{Code: policycode.CommandSyntaxUnsupported, Span: r.span, Expected: "a version 1 word part"}
 		}
 		if err != nil {
 			return err
@@ -77,7 +79,7 @@ func (r *expansionRun) literalPart(ctx context.Context, text string, first, spli
 	}
 	if first && strings.HasPrefix(text, "~") && len(text) > 1 && text[1] != '/' {
 		// Admission refuses a written ~user; a brace word can still form one.
-		return &ExpansionError{Code: codeSyntaxUnsupported, Span: r.span, Expected: "quoted literal paths or invocation-local variables; no named-user lookup"}
+		return &ExpansionError{Code: policycode.CommandSyntaxUnsupported, Span: r.span, Expected: "quoted literal paths or invocation-local variables; no named-user lookup"}
 	}
 	if first && strings.HasPrefix(text, "~") {
 		if home, set := r.scope.Variable("HOME"); set {
@@ -100,7 +102,7 @@ func (r *expansionRun) literal(ctx context.Context, text string, quote expand.Qu
 		quoted := escaped || quote != expand.UnquotedText
 		if !splitLiterals && !quoted {
 			// IFS splits expansion output. Literal text still participates in globbing.
-			err = r.assembly.add(piece, containsSecretReferenceToken(piece))
+			err = r.assembly.add(piece, secretmatch.ContainsReferenceToken(piece))
 			return
 		}
 		err = r.emit(ctx, piece, quoted)
@@ -147,7 +149,7 @@ func (r *expansionRun) double(ctx context.Context, part commandsurface.DoubleQuo
 		case commandsurface.SubstitutionPart:
 			err = r.substitution(ctx, inner, true)
 		default:
-			err = &ExpansionError{Code: codeSyntaxUnsupported, Span: r.span, Expected: "a version 1 double-quoted part"}
+			err = &ExpansionError{Code: policycode.CommandSyntaxUnsupported, Span: r.span, Expected: "a version 1 double-quoted part"}
 		}
 		if err != nil {
 			return err
@@ -195,7 +197,7 @@ func checkSecretLoadError(scope ExpansionScope, span toolcontract.SourceSpan) er
 		err = s.SecretLoadError()
 	}
 	if err != nil {
-		return &ExpansionError{Code: "SECRET_STORE_UNAVAILABLE", Span: span, Expected: err.Error()}
+		return &ExpansionError{Code: policycode.SecretStoreUnavailable, Span: span, Expected: err.Error()}
 	}
 	return nil
 }
@@ -240,7 +242,7 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 		return err
 	}
 	if part.Slice != nil {
-		if containsSecretReferenceToken(value) {
+		if secretmatch.ContainsReferenceToken(value) {
 			return opaqueSecretError(part.Span, part.Name, "slice")
 		}
 		value, err = r.sliceString(value, part.Slice, part.Span)
@@ -249,7 +251,7 @@ func (r *expansionRun) parameter(ctx context.Context, part commandsurface.Parame
 		}
 	}
 	if part.Length && part.Name != "@" && part.Name != "*" {
-		if containsSecretReferenceToken(value) {
+		if secretmatch.ContainsReferenceToken(value) {
 			return opaqueSecretError(part.Span, part.Name, "length")
 		}
 		value = strconv.Itoa(utf8.RuneCountInString(value))
@@ -306,7 +308,7 @@ func parameterValue(scope ExpansionScope, part commandsurface.ParameterPart) (st
 		value, _ := scope.Variable(name)
 		return value, nil
 	}
-	return "", &ExpansionError{Code: codeSyntaxUnsupported, Span: part.Span, Expected: "invocation variables and supported positional/status parameters"}
+	return "", &ExpansionError{Code: policycode.CommandSyntaxUnsupported, Span: part.Span, Expected: "invocation variables and supported positional/status parameters"}
 }
 
 func positionalName(name string) bool {
@@ -342,7 +344,7 @@ func (r *expansionRun) emit(ctx context.Context, value string, quoted bool) erro
 	if r.document != nil {
 		r.document.lineStart = false
 	}
-	if containsSecretReferenceToken(value) {
+	if secretmatch.ContainsReferenceToken(value) {
 		return r.assembly.add(value, true)
 	}
 	if quoted || r.mode != modeFields {

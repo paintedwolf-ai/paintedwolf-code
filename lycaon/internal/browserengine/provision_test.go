@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -131,7 +132,7 @@ func TestEnsureBinaryRefusesAProvisionThatFailsEveryAttempt(t *testing.T) {
 	}
 	_, err = EnsureBinary(context.Background(), ResolveOptions{CacheDir: cache, AllowDownload: true})
 	var reject *RejectError
-	if !errors.As(err, &reject) || reject.Code != "BROWSER_UNAVAILABLE" || reject.Data["reason"] != "provision_failed" {
+	if !errors.As(err, &reject) || reject.Code != policycode.BrowserUnavailable || reject.Data["reason"] != "provision_failed" {
 		t.Fatalf("EnsureBinary = %v, want BROWSER_UNAVAILABLE provision_failed", err)
 	}
 }

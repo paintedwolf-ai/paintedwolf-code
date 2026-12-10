@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/toolapproval"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -28,9 +29,9 @@ type identityCoalescer struct {
 	called bool
 }
 
-func (c *identityCoalescer) Begin(string, string) (approvalstate.ToolApprovalCoalesceBegin, string) {
+func (c *identityCoalescer) Begin(string, string) (approvalstate.ToolApprovalCoalesceBegin, string, error) {
 	c.called = true
-	return approvalstate.ToolApprovalCoalesceMint, ""
+	return approvalstate.ToolApprovalCoalesceMint, "", nil
 }
 
 func TestApprovalRejectsUnencodableIdentityBeforeCoalescing(t *testing.T) {
@@ -54,16 +55,34 @@ func TestApprovalRejectsUnencodableIdentityBeforeCoalescing(t *testing.T) {
 				t.Fatalf("unencodable action reached coalescing: response=%+v err=%v coalesced=%t", response, err, coalescer.called)
 			}
 			permission := &hitl.SecretPermission{}
-			if key := permission.Key(hitl.GrantKey(action)); key != "" {
+			if key := permission.Key(hitl.GrantKey(action).String()); key != "" {
 				t.Fatalf("secret suffix made an unusable identity usable: %q", key)
 			}
-			if key := directIPCoalesceKey(hitl.GrantKey(action), "request"); key != "" {
+			if key, err := directIPCoalesceKey(hitl.GrantKey(action).String(), "request"); err == nil {
 				t.Fatalf("direct-IP suffix made an unusable identity usable: %q", key)
 			}
 			if key := capabilitygrants.SocketSetCoalesceKey(action, []confine.SocketGrant{{ApprovedPath: "/socket", ResolvedPath: "/socket"}}); key != "" {
 				t.Fatalf("socket suffix made an unusable identity usable: %q", key)
 			}
 		})
+	}
+}
+
+// For each blank chat session, an approval is refused before any card is
+// minted, so no other chatless session can join or answer it.
+func TestApprovalWithoutAChatSessionIsRefusedBeforeMinting(t *testing.T) {
+	for _, chat := range []string{"", " "} {
+		e := NewExecutor(nil, nil, "")
+		e.Approvals.checkpointMgr = identityCheckpointManager{}
+		e.Approvals.approvalCoalesce = approvalstate.NewToolApprovalCoalesce()
+		action := hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: "command", Args: map[string]any{"command": "true"}},
+			Scope:      hitl.ActionScope{SessionID: chat},
+		}
+		response, err := e.Approvals.raiseAndWaitToolApproval(t.Context(), toolApprovalRaise{Action: action})
+		if !errors.Is(err, approvalstate.ErrNoChatSession) || response != nil {
+			t.Fatalf("chat %q: response=%+v err=%v", chat, response, err)
+		}
 	}
 }
 
@@ -132,23 +151,23 @@ func TestApprovalRefusalRejectKeepsDeniedCodesForPeopleOnly(t *testing.T) {
 		code       string
 		fact       string
 	}{
-		{"person declined", isolation.PathDenialUserDeclined, "", isolation.CodeLoopbackConnectDenied, ""},
-		{"person declined earlier", isolation.PathDenialPriorUserDeclined, "", isolation.CodeLoopbackConnectDenied, ""},
-		{"policy", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByPolicy, isolation.CodeApprovalUnavailable, "approval_refused_automatically"},
-		{"system deny", isolation.PathDenialNonHumanRejected, authzledger.ResolvedBySystemDeny, isolation.CodeApprovalUnavailable, "approval_refused_automatically"},
-		{"user stop", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByUserStop, isolation.CodeApprovalUnavailable, "approval_stopped_by_user"},
-		{"host stop", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByHostStop, isolation.CodeApprovalUnavailable, "approval_stopped_by_host"},
-		{"expiry", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByExpiry, isolation.CodeApprovalUnavailable, "approval_expired"},
-		{"unclassified", isolation.PathDenialNone, "", isolation.CodeApprovalUnavailable, ""},
+		{"person declined", isolation.PathDenialUserDeclined, "", policycode.SandboxLoopbackConnectDenied.String(), ""},
+		{"person declined earlier", isolation.PathDenialPriorUserDeclined, "", policycode.SandboxLoopbackConnectDenied.String(), ""},
+		{"policy", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByPolicy, policycode.SandboxApprovalUnavailable.String(), "approval_refused_automatically"},
+		{"system deny", isolation.PathDenialNonHumanRejected, authzledger.ResolvedBySystemDeny, policycode.SandboxApprovalUnavailable.String(), "approval_refused_automatically"},
+		{"user stop", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByUserStop, policycode.SandboxApprovalUnavailable.String(), "approval_stopped_by_user"},
+		{"host stop", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByHostStop, policycode.SandboxApprovalUnavailable.String(), "approval_stopped_by_host"},
+		{"expiry", isolation.PathDenialNonHumanRejected, authzledger.ResolvedByExpiry, policycode.SandboxApprovalUnavailable.String(), "approval_expired"},
+		{"unclassified", isolation.PathDenialNone, "", policycode.SandboxApprovalUnavailable.String(), ""},
 	} {
-		reject := approvalRefusalReject(isolation.CodeLoopbackConnectDenied, tc.cause, tc.resolvedBy, "direction")
-		if reject.Code != tc.code {
+		reject := approvalRefusalReject(policycode.SandboxLoopbackConnectDenied, tc.cause, tc.resolvedBy, "direction")
+		if reject.Code.String() != tc.code {
 			t.Errorf("%s: code = %s, want %s", tc.name, reject.Code, tc.code)
 		}
 		if tc.fact != "" && reject.Data[tc.fact] != true {
 			t.Errorf("%s: data = %v, want %s", tc.name, reject.Data, tc.fact)
 		}
-		if _, guided := reject.Data[toolrejection.UserGuidanceKey]; guided != (tc.code != isolation.CodeApprovalUnavailable) {
+		if _, guided := reject.Data[toolrejection.UserGuidanceKey]; guided != (tc.code != policycode.SandboxApprovalUnavailable.String()) {
 			t.Errorf("%s: user guidance carried = %t", tc.name, guided)
 		}
 	}
@@ -160,8 +179,8 @@ func TestPathRuleDenialCitesEveryMatchedRule(t *testing.T) {
 		{Category: "path", Pattern: "/x/**", Effect: "deny", UnitID: "rules/b"},
 	}
 	reject := pathPreflightReject("command", map[string]any{"command": "cp out /x"}, tools.ToolContext{Identity: tools.InvocationIdentity{Agent: "implement"}},
-		"write_root", "/x", isolation.CodeWriteRootDenied, PathPreflightResult{DenialCause: isolation.PathDenialApprovalRule, DeniedRules: rules})
-	if reject.Code != hitl.CodeApprovalRuleDenied || reject.Data["rule_match_count"] != "2" || reject.Data["rule_unit_id"] != "rules/a" ||
+		"write_root", "/x", policycode.SandboxWriteRootDenied, PathPreflightResult{DenialCause: isolation.PathDenialApprovalRule, DeniedRules: rules})
+	if reject.Code != policycode.ApprovalRuleDenied || reject.Data["rule_match_count"] != "2" || reject.Data["rule_unit_id"] != "rules/a" ||
 		reject.Data["command"] != "cp out /x" || reject.Data["path"] != "/x" {
 		t.Fatalf("reject = %+v", reject)
 	}
@@ -189,14 +208,14 @@ func TestLoopbackDenialCodeFollowsWhoRefused(t *testing.T) {
 		result tools.LoopbackConnectResult
 		code   string
 	}{
-		{tools.LoopbackConnectResult{Denied: true, DenialCause: isolation.PathDenialUserDeclined}, isolation.CodeLoopbackConnectDenied},
-		{tools.LoopbackConnectResult{Denied: true, DenialCause: isolation.PathDenialNonHumanRejected, ApprovalResolvedBy: authzledger.ResolvedByPolicy}, isolation.CodeApprovalUnavailable},
+		{tools.LoopbackConnectResult{Denied: true, DenialCause: isolation.PathDenialUserDeclined}, policycode.SandboxLoopbackConnectDenied.String()},
+		{tools.LoopbackConnectResult{Denied: true, DenialCause: isolation.PathDenialNonHumanRejected, ApprovalResolvedBy: authzledger.ResolvedByPolicy}, policycode.SandboxApprovalUnavailable.String()},
 	} {
 		executor := NewExecutor(nil, nil, "")
 		executor.Capabilities.SetLoopbackConnectGate(answeringLoopbackGate{result: tc2.result})
 		_, err := executor.Capabilities.preflightLoopbackConnectCapability(t.Context(), "command", args, tc)
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != tc2.code {
+		if !errors.As(err, &reject) || reject.Code.String() != tc2.code {
 			t.Errorf("result %+v: err = %v, want %s", tc2.result, err, tc2.code)
 		}
 	}

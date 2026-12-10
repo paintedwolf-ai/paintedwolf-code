@@ -39,24 +39,6 @@ const (
 	NoticeStandingWatchDisabled = "standing_watch_disabled"
 )
 
-type WatchRunStatus string
-
-const (
-	RunPending          WatchRunStatus = "pending"
-	RunQueued           WatchRunStatus = "queued"
-	RunRunning          WatchRunStatus = "running"
-	RunWaitingForOwner  WatchRunStatus = "waiting_for_owner"
-	RunCompleted        WatchRunStatus = "completed"
-	RunFailed           WatchRunStatus = "failed"
-	RunFenced           WatchRunStatus = "fenced"
-	RunCanceled         WatchRunStatus = "canceled"
-	RunSkippedOverlap   WatchRunStatus = "skipped_overlap"
-	RunSkippedUnchanged WatchRunStatus = "skipped_unchanged"
-	RunSkippedDailyCap  WatchRunStatus = "skipped_daily_cap"
-	RunSkippedBusy      WatchRunStatus = "skipped_busy"
-	RunMissed           WatchRunStatus = "missed"
-)
-
 type StandingTarget struct {
 	Kind      string `json:"kind"`
 	SessionID string `json:"session_id,omitempty"`

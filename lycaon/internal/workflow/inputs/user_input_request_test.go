@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
@@ -121,7 +122,7 @@ func TestRequestUserInputOnePendingGuard(t *testing.T) {
 		Prompt: "second"})
 	reject := &workflowinputs.AskUserReject{}
 	ok := errors.As(err, &reject)
-	if !ok || reject.Code != "ASK_USER_ALREADY_PENDING" {
+	if !ok || reject.Code != policycode.AskUserAlreadyPending {
 		t.Fatalf("err = %v want ASK_USER_ALREADY_PENDING", err)
 	}
 	if reject.Data["pending_input_id"] != first.PhaseID {
@@ -187,7 +188,7 @@ func TestRequestUserInputParallelOnePending(t *testing.T) {
 		}
 		reject := &workflowinputs.AskUserReject{}
 		isReject := errors.As(r.err, &reject)
-		if isReject && reject.Code == "ASK_USER_ALREADY_PENDING" {
+		if isReject && reject.Code == policycode.AskUserAlreadyPending {
 			alreadyPending++
 			continue
 		}

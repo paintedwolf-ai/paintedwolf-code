@@ -105,7 +105,7 @@ func (r *SQLRecorder) readProgramPage(ctx context.Context, sessionID, programID,
 		return out, err
 	}
 	const countQuery = `SELECT count(*) FROM invocation_program_executions e WHERE e.program_id=? AND e.ordinal>? ` + activityExecutionFilter
-	if err := tx.QueryRowContext(ctx, countQuery, programID, next.Execution, selection.ids, selection.ids).Scan(&out.ExecutionsOmitted); err != nil {
+	if err := tx.QueryRowContext(ctx, countQuery, programID, next.Execution, selection.ids, selection.ids, backgroundOperation, backgroundOperation).Scan(&out.ExecutionsOmitted); err != nil {
 		return out, err
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM invocation_program_nodes WHERE program_id=? AND node_id>?`, programID, next.Node).Scan(&out.NodesOmitted); err != nil {

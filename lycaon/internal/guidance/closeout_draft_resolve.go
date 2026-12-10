@@ -168,19 +168,28 @@ func resolveDraftCitation(roots evidence.CitationRoots, occurrence DraftOccurren
 	if occurrence.Kind == citationmd.KindWorkspaceLink {
 		classify = classifyDraftExactPath
 	}
-	outcome := classify(roots, finding, ev)
+	return draftCitationResolution(result, classify(roots, finding, ev), occurrence.Token, handleCode, unverifiableCode)
+}
+
+// draftCitationResolution maps a citation class to the draft outcome. Only the
+// grounded and survey classes are accepted. Unverifiable, an empty citation, the
+// unset class and any class without a case here are refused as unverifiable.
+func draftCitationResolution(result OccurrenceResolution, outcome closeoutFindingOutcome, token, handleCode, unverifiableCode string) OccurrenceResolution {
 	result.Resolution, result.Offender = outcome.resolution, outcome.offender
 	switch outcome.class {
+	case closeoutCitationGrounded:
+		result.Outcome = CitationGrounded
+		result.Offender = ""
 	case closeoutCitationSurvey:
 		result.Outcome = CitationSurvey
 		result.Offender = ""
 	case closeoutCitationNotObserved:
 		result.Outcome, result.Code = CitationNotObserved, handleCode
-	case closeoutCitationUnverifiable:
-		result.Outcome, result.Code = CitationUnverifiable, unverifiableCode
 	default:
-		result.Outcome = CitationGrounded
-		result.Offender = ""
+		result.Outcome, result.Code = CitationUnverifiable, unverifiableCode
+		if result.Offender == "" {
+			result.Offender = token
+		}
 	}
 	return result
 }

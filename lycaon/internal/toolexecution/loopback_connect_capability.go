@@ -4,11 +4,11 @@ import (
 	"cmp"
 	"context"
 
-	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/egressgate"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -79,7 +79,7 @@ func (e *Capabilities) reviewLoopbackPorts(ctx context.Context, tool string, arg
 	}
 	if e.loopbackConnectGate == nil {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-			Code: isolation.CodeApprovalUnavailable,
+			Code: policycode.SandboxApprovalUnavailable,
 			Data: map[string]any{"reason": "loopback-connect approval is not configured"},
 		})
 	}
@@ -99,12 +99,12 @@ func (e *Capabilities) reviewLoopbackPorts(ctx context.Context, tool string, arg
 	}
 	if result.Denied {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args,
-			approvalRefusalReject(isolation.CodeLoopbackConnectDenied, result.DenialCause, result.ApprovalResolvedBy, result.UserGuidance))
+			approvalRefusalReject(policycode.SandboxLoopbackConnectDenied, result.DenialCause, result.ApprovalResolvedBy, result.UserGuidance))
 	}
 	if !result.Authorized {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-			Code: isolation.CodeApprovalUnavailable,
-			Data: map[string]any{"reason": string(approvaloutcome.CodeApprovalExpired)},
+			Code: policycode.SandboxApprovalUnavailable,
+			Data: map[string]any{"reason": policycode.ApprovalExpired.String()},
 		})
 	}
 	if result.SecretApproved {

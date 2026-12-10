@@ -1,21 +1,20 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
 	"context"
 	"errors"
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
-
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -84,7 +83,7 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 		}
 		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, args, toolrejection.ApprovalPlanInvalid())
 	}
-	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == "secret" })
+	secretIncluded := slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == api.ApprovalTargetKindSecret })
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
 		Action: action, Plan: plan, Decision: decision, Title: plan.Subject.Title,
 		ToolCallID: tc.Identity.ToolCallID, ProjectID: tc.Identity.ProjectID,
@@ -93,7 +92,7 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 		ConsequenceBand: api.ConsequenceBand(plan.Presentation.ConsequenceBand),
 		ConsequenceCode: api.ConsequenceCode(plan.Presentation.ConsequenceCode),
 		ReviewKeys:      hitl.PreparedReviewKeys(reviews),
-		CoalesceKey:     hitl.CapabilityApprovalKey(action, plan),
+		CoalesceKey:     hitl.CapabilityApprovalKey(action, plan).String(),
 		SecretScreenHit: secretIncluded,
 	})
 	if err != nil {
@@ -123,27 +122,52 @@ func (e *Executor) reviewInvocationCapabilities(ctx context.Context, tool string
 	return ctx, nil
 }
 
-func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (string, string) {
+// capabilityTargetDenial is the refusal a declined capability card reports for
+// a target kind; withPath also names the target's label.
+type capabilityTargetDenial struct {
+	code     policycode.Code
+	withPath bool
+}
+
+// capabilityTargetDenials covers every approval target kind; a kind with no
+// capability refusal of its own maps to the zero value.
+var capabilityTargetDenials = map[api.ApprovalTargetKind]capabilityTargetDenial{
+	api.ApprovalTargetKindWriteRoot:         {policycode.SandboxWriteRootDenied, true},
+	api.ApprovalTargetKindCredentialFile:    {policycode.SandboxWriteRootDenied, true},
+	api.ApprovalTargetKindKeyMaterial:       {policycode.SandboxWriteRootDenied, true},
+	api.ApprovalTargetKindReadPath:          {policycode.SandboxReadPathDenied, true},
+	api.ApprovalTargetKindSocket:            {policycode.SandboxSocketPathDenied, true},
+	api.ApprovalTargetKindProcessControl:    {policycode.SandboxExecutionCapabilityDenied, false},
+	api.ApprovalTargetKindCredentialStore:   {policycode.SandboxExecutionCapabilityDenied, false},
+	api.ApprovalTargetKindHostExecution:     {policycode.SandboxExecutionCapabilityDenied, false},
+	api.ApprovalTargetKindDirectIP:          {policycode.SandboxDirectIpDenied, false},
+	api.ApprovalTargetKindLocalListen:       {policycode.SandboxLocalNetworkDenied, false},
+	api.ApprovalTargetKindLoopbackConnect:   {policycode.SandboxLocalNetworkDenied, false},
+	api.ApprovalTargetKindAction:            {},
+	api.ApprovalTargetKindPackage:           {},
+	api.ApprovalTargetKindDestination:       {},
+	api.ApprovalTargetKindSecret:            {},
+	api.ApprovalTargetKindProcessInventory:  {},
+	api.ApprovalTargetKindProcess:           {},
+	api.ApprovalTargetKindControlPlaneRead:  {},
+	api.ApprovalTargetKindControlPlaneWrite: {},
+}
+
+func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (policycode.Code, string) {
 	if plan == nil {
-		return isolation.CodeApprovalUnavailable, ""
+		return policycode.SandboxApprovalUnavailable, ""
 	}
 	for _, target := range plan.Subject.Targets {
-		switch target.Kind {
-		case "write_root", "credential_file", "key_material":
-			return isolation.CodeWriteRootDenied, strings.TrimSpace(target.Label)
-		case "read_path":
-			return isolation.CodeReadPathDenied, strings.TrimSpace(target.Label)
-		case "socket":
-			return isolation.CodeSocketPathDenied, strings.TrimSpace(target.Label)
-		case "process_control", "credential_store", "host_execution":
-			return isolation.CodeExecutionCapabilityDenied, ""
-		case "direct_ip":
-			return isolation.CodeDirectIPDenied, ""
-		case "local_listen", "loopback_connect":
-			return isolation.CodeLocalNetworkDenied, ""
+		denial := capabilityTargetDenials[target.Kind]
+		if denial.code.IsZero() {
+			continue
 		}
+		if denial.withPath {
+			return denial.code, strings.TrimSpace(target.Label)
+		}
+		return denial.code, ""
 	}
-	return isolation.CodeApprovalUnavailable, ""
+	return policycode.SandboxApprovalUnavailable, ""
 }
 
 func multipleCapabilityFamilies(request *capabilityrequest.CapabilityRequest) bool {
@@ -248,7 +272,7 @@ func (e *Executor) prepareInvocationCapabilities(ctx context.Context, tool strin
 func reviewsCoverDirectIP(reviews []*hitl.PreparedApproval) bool {
 	for _, review := range reviews {
 		for _, target := range review.Request.ApprovalPlan.Subject.Targets {
-			if target.Kind == "direct_ip" {
+			if target.Kind == api.ApprovalTargetKindDirectIP {
 				return true
 			}
 		}

@@ -26,7 +26,7 @@ func TestVerificationChildSelectsOnlyScopedTerminalChild(t *testing.T) {
 	if _, err := receipts.ReadChild(ctx, f.session, "intent", id); err == nil {
 		t.Fatal("accepted a running child")
 	}
-	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: toolcontract.NativeComparisonPublication, EffectCertainty: toolcontract.NoEffect, Evidence: toolcontract.OperationEvidence{Owner: "filesystem", Kind: "result"}}
+	result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, PublicationBasis: toolcontract.NativeComparisonPublication, EffectCertainty: toolcontract.EffectNone, Evidence: toolcontract.OperationEvidence{Owner: "filesystem", Kind: "result"}}
 	testutil.FailErr(t, "settle failed checker", f.recorder.SettleChild(ctx, id, toolcontract.ProgramChildSettlement{Result: result, OwnerInvoked: true, OutputPublishable: true, DetailReference: "output:complete"}))
 	observed, err := receipts.ReadChild(ctx, f.session, "intent", id)
 	testutil.FailErr(t, "resolve child", err)

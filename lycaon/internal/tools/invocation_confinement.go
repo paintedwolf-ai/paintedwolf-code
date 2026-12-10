@@ -47,6 +47,7 @@ func ActionConfineInputsForContext(tctx ToolContext, overlayWriteRoots []string)
 	}
 	return hitl.ActionConfineInputs{
 		ProcessControl: tctx.Execution.ProcessControl, CredentialStore: tctx.Execution.CredentialStore, HostExecution: tctx.Execution.HostExecution,
+		OSCredentialStores:   tctx.Execution.OSCredentialStores,
 		View:                 view,
 		ProjectID:            tctx.Identity.ProjectID,
 		Roots:                ConfineRootsForAction(tctx),

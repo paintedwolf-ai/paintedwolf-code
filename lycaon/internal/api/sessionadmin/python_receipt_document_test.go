@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/httpevidence"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -382,7 +383,7 @@ func TestPythonReceiptDocumentSecretsAbsentFromAPIAndSearch(t *testing.T) {
 			CleanCompletion: false,
 			ExitCode:        1,
 			Stop: &pythonruntime.TerminalStop{
-				Code:             pythonruntime.StopEffectNotAllowed,
+				Code:             policycode.CommandEffectNotAllowed,
 				Reason:           "blocked " + secret,
 				ControlledHeader: "X-Secret: " + secret,
 				Redirects:        httpevidence.RedirectHops{{Status: 307, URL: "https://example.test/start", Location: "https://example.test/next?token=" + secret}},
@@ -425,7 +426,7 @@ func TestPythonReceiptDocumentSecretsAbsentFromAPIAndSearch(t *testing.T) {
 			t.Fatalf("forbidden token %q leaked in receipt document API response: %s", forbidden, docRec.Body.String())
 		}
 	}
-	if indexOf(docRec.Body.String(), string(pythonruntime.StopEffectNotAllowed)) < 0 {
+	if indexOf(docRec.Body.String(), policycode.CommandEffectNotAllowed.String()) < 0 {
 		t.Fatalf("stop code missing from receipt document API response: %s", docRec.Body.String())
 	}
 	var page wire.CommandReceiptDocumentPage

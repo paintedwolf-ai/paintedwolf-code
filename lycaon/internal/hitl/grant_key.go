@@ -1,18 +1,17 @@
 package hitl
 
 import (
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // GrantKey returns an empty, unusable identity when the action cannot be encoded.
 // Arguments stay out of the ledger because they may contain credentials.
-func GrantKey(action ProposedAction) string {
+func GrantKey(action ProposedAction) identitykey.Key {
 	var args []byte
 	var err error
 	if action.Invocation.NativeInputs != nil {
@@ -47,11 +46,13 @@ func GrantKey(action ProposedAction) string {
 	if err != nil {
 		return ""
 	}
-	identity := strings.TrimSpace(action.Invocation.Tool) + "\x00" +
-		strings.TrimSpace(action.Scope.ProjectDir) + "\x00" + string(args) + "\x00" +
-		strings.Join(hostResources, "\x1f") + "\x00" +
-		strings.Join(families, "\x1f") + "\x00" + string(boundary) + "\x00" +
-		packageIdentity
+	tool, err := identitykey.Of(action.Invocation.Tool)
+	if err != nil {
+		return ""
+	}
+	identity := tool.With(strings.TrimSpace(action.Scope.ProjectDir), string(args),
+		strings.Join(hostResources, "\x1f"), strings.Join(families, "\x1f"), string(boundary),
+		packageIdentity)
 	// Bind reviewed socket authority independently of applied profile overlays.
 	if len(action.Sockets.SocketGrants) != 0 {
 		sockets := make([]string, 0, len(action.Sockets.SocketGrants))
@@ -59,45 +60,44 @@ func GrantKey(action ProposedAction) string {
 			sockets = append(sockets, grant.ApprovedPath+"\x00"+grant.ResolvedPath+"\x00"+grant.Binding.Key())
 		}
 		sort.Strings(sockets)
-		identity += "\x00socket_authority:" + strings.Join(sockets, "\x1f")
+		identity = identity.With("socket_authority:" + strings.Join(sockets, "\x1f"))
 	}
 	if action.Execution.ProcessAccess != "" {
 		raw, err := json.Marshal(action.Execution.ProcessTargets)
 		if err != nil {
 			return ""
 		}
-		identity += "\x00process:" + action.Execution.ProcessAccess + string(raw)
+		identity = identity.With("process:" + action.Execution.ProcessAccess + string(raw))
 	}
 	if action.Execution.ExecutionBoundaryDigest != "" {
-		identity += "\x00execution:" + action.Execution.ExecutionBoundaryDigest
+		identity = identity.With("execution:" + action.Execution.ExecutionBoundaryDigest)
 	}
 	if action.Execution.Contained.ProcessControl {
-		identity += "\x00process_control"
+		identity = identity.With("process_control")
 	}
 	if action.Execution.Contained.CredentialStore {
-		identity += "\x00credential_store"
+		identity = identity.With("credential_store")
 	}
 	if action.Execution.Contained.HostExecution {
-		identity += "\x00host_execution"
+		identity = identity.With("host_execution")
 	}
 	if action.Mutations.RecoveryLoss {
 		if strings.TrimSpace(action.Invocation.ActionID) == "" {
 			return ""
 		}
-		identity += "\x00recovery_loss:" + action.Invocation.ActionID
+		identity = identity.With("recovery_loss:" + action.Invocation.ActionID)
 	}
 	if len(action.Mutations.FileChanges) > 0 {
 		changes, err := json.Marshal(action.Mutations.FileChanges)
 		if err != nil {
 			return ""
 		}
-		identity += "\x00" + string(changes)
+		identity = identity.With(string(changes))
 	}
 	if len(action.Mutations.AgentPolicy) > 0 {
-		identity += "\x00" + strings.Join(canonicalIDs(AgentPolicyPaths(action.Mutations.AgentPolicy)), "\x1f")
+		identity = identity.With(strings.Join(canonicalIDs(AgentPolicyPaths(action.Mutations.AgentPolicy)), "\x1f"))
 	}
-	digest := sha256.Sum256([]byte(identity))
-	return "action_" + base64.RawURLEncoding.EncodeToString(digest[:])
+	return identity.Digest("action_")
 }
 
 func packageExecutionIdentity(action ProposedAction) string {

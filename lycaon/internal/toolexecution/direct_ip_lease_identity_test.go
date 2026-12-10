@@ -1,11 +1,12 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/tools"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 func directIPLeaseFor(t *testing.T, args map[string]any, declared []string) hitl.DirectIPLease {
@@ -48,7 +49,7 @@ func TestDirectIPLeaseIdentitySurvivesNeutralArgs(t *testing.T) {
 		},
 		"capability_request": capReq(declared),
 	}, declared)
-	if captured.IdentityKey() != base.IdentityKey() {
+	if leaseKey(t, captured) != leaseKey(t, base) {
 		t.Fatal("a captured-terminal frame minted a second direct-network lease")
 	}
 
@@ -57,7 +58,7 @@ func TestDirectIPLeaseIdentitySurvivesNeutralArgs(t *testing.T) {
 		"command":            ".venv/bin/python3 rate_service.py",
 		"capability_request": capReq(reordered),
 	}, reordered)
-	if shuffled.IdentityKey() != base.IdentityKey() {
+	if leaseKey(t, shuffled) != leaseKey(t, base) {
 		t.Fatal("the order the model listed its destinations in minted a second lease")
 	}
 
@@ -65,14 +66,23 @@ func TestDirectIPLeaseIdentitySurvivesNeutralArgs(t *testing.T) {
 		"command":            ".venv/bin/python3 rate_service.py",
 		"capability_request": map[string]any{"direct_ip": true},
 	}, nil)
-	if widened.IdentityKey() == base.IdentityKey() {
+	if leaseKey(t, widened) == leaseKey(t, base) {
 		t.Fatal("dropping the declaration rode the narrowed lease")
 	}
 	other := directIPLeaseFor(t, map[string]any{
 		"command":            "rm -f rates.db && .venv/bin/python3 rate_service.py",
 		"capability_request": capReq(declared),
 	}, declared)
-	if other.IdentityKey() == base.IdentityKey() {
+	if leaseKey(t, other) == leaseKey(t, base) {
 		t.Fatal("a different command rode the lease")
 	}
+}
+
+func leaseKey(t *testing.T, lease hitl.DirectIPLease) identitykey.Key {
+	t.Helper()
+	key, err := lease.IdentityKey()
+	if err != nil {
+		t.Fatalf("lease identity: %v", err)
+	}
+	return key
 }

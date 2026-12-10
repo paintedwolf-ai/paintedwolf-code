@@ -2,8 +2,8 @@ package toolexecution
 
 import (
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
-
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/policycode"
 
 	"context"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -14,7 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -74,7 +74,7 @@ func (e *Capabilities) preflightSocketCapability(
 	// Held sessions cannot outlive one-action direct-IP review.
 	if capReq.DirectIP != nil && !contract.Supports(toolcontract.CapabilityDirectIP) {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-			Code: isolation.CodeDirectIPRequestInvalid,
+			Code: policycode.SandboxDirectIpRequestInvalid,
 			Data: map[string]any{
 				"reason":                     "a held session cannot hold one-action direct network authority",
 				"successor":                  "command",
@@ -114,7 +114,7 @@ func (e *Capabilities) preflightSocketCapability(
 		}
 		bound, err := confine.CaptureSocketGrant(ctx, grant)
 		if err != nil {
-			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, capabilityrequest.SocketResolveReject(err))
+			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, capabilityrequest.SocketPathReject(grant.ApprovedPath, err))
 		}
 		requested[i] = bound
 	}
@@ -147,7 +147,7 @@ func (e *Capabilities) preflightSocketCapability(
 	}
 	confReq := hitl.ActionConfineRequest(confInputs)
 	action := socketCapabilityProposedAction(tool, args, tc, chatSession, merged, confReq)
-	actionDigest := hitl.GrantKey(action)
+	actionDigest := hitl.GrantKey(action).String()
 	if actionDigest == "" {
 		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, toolrejection.ApprovalPlanInvalid())
 	}
@@ -204,7 +204,7 @@ func (e *Capabilities) preflightSocketCapability(
 	for _, grant := range requested {
 		if !capabilitygrants.GrantAuthorized(grant, authorized) {
 			return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{
-				Code: isolation.CodeSocketPathChanged,
+				Code: policycode.SandboxSocketPathChanged,
 				Data: map[string]any{"reason": "approval did not install current-call socket authority"},
 			})
 		}
@@ -394,5 +394,5 @@ func (e *Capabilities) refuseUnsupportedNativeSocket(ctx context.Context, tool s
 	for _, grant := range denied {
 		e.recordCapabilityDecision(ctx, tc, tool, grant, false, authzledger.AuthorizationSourcePolicy)
 	}
-	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: isolation.CodeSocketPathRefused, Data: map[string]any{"path": socketPaths[0], "state": "socket_realization_unavailable", "enforcement": string(enforcement), "recovery": "use_approved_service_endpoint", "reason": socketref.ErrUnsupported.Error()}})
+	return e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, &toolrejection.ToolReject{Code: policycode.SandboxSocketPathRefused, Data: map[string]any{"path": socketPaths[0], "state": "socket_realization_unavailable", "enforcement": string(enforcement), "recovery": "use_approved_service_endpoint", "reason": socketref.ErrUnsupported.Error()}})
 }

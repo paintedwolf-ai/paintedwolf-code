@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -77,10 +78,7 @@ func WithdrawAmbientWakeIfNoDemand(ctx context.Context, s *Store, sessionID stri
 	defer func() { _ = tx.Rollback() }()
 
 	var demand int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM watch_registrations wr
-		JOIN watch_matches wm ON wm.watch_id = wr.watch_id
-		WHERE wr.session_id = ? AND wr.owner_kind = 'session' AND wr.delivery = 'wake'
-		  AND wm.reservation_state IN ('pending', 'reserved')`, sessionID).Scan(&demand); err != nil {
+	if err := tx.QueryRowContext(ctx, ambientWakeDemandSQL, sessionID).Scan(&demand); err != nil {
 		return err
 	}
 	if demand > 0 {
@@ -448,3 +446,6 @@ func releaseAmbientTx(ctx context.Context, tx *sql.Tx, sessionID, deliveryID str
 		sessionID, deliveryID)
 	return err
 }
+
+//go:embed ambient_wake_demand.sql
+var ambientWakeDemandSQL string

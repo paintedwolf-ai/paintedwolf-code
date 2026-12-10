@@ -385,7 +385,7 @@ func (a *OverlayAdapter) Mkdir(ctx context.Context, rawPath string, perm fs.File
 	} else {
 		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
 		a.overlay[k] = node
-		a.recordOverlayEventLocked(parentOpID, "mkdir", target, nil, 0, nil)
+		a.recordOverlayEventLocked(parentOpID, pythonruntime.WorkspaceMkdir, target, nil, 0, nil)
 	}
 	return pythonruntime.ErrnoSuccess
 }

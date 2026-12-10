@@ -57,9 +57,9 @@ const secretScreeningGapDetail = "screening_gap"
 
 // ApprovalTarget is one canonical member of the reviewed subject.
 type ApprovalTarget struct {
-	Kind    string         `json:"kind"`
-	Label   string         `json:"label"`
-	Details map[string]any `json:"details,omitempty"`
+	Kind    api.ApprovalTargetKind `json:"kind"`
+	Label   string                 `json:"label"`
+	Details map[string]any         `json:"details,omitempty"`
 }
 
 // ApprovalSubject is the single subject shared by card, authority and ledger.
@@ -295,7 +295,7 @@ type ApprovalPlan struct {
 
 // NewApprovalPlan validates, orders, and selects the recommended option.
 func NewApprovalPlan(action ProposedAction, stage ApprovalStage, subject ApprovalSubject, presentation ApprovalPresentation, reasons []api.ApprovalGate, options []ApprovalOption, face FaceContext) (*ApprovalPlan, error) {
-	digest := GrantKey(action)
+	digest := GrantKey(action).String()
 	if digest == "" {
 		return nil, fmt.Errorf("approval action identity cannot be encoded")
 	}

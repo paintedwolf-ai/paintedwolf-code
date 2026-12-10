@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -44,7 +45,7 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 			testutil.FailErr(t, "seed first target", os.WriteFile(filepath.Join(root, "a"), []byte("retained"), 0o644))
 			output, err := tc.tool(nativefixture.Boundary(t)).Run(t.Context(), tc.args, nativefixture.Context(root))
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != tc.code {
+			if reject == nil || reject.Code.String() != tc.code {
 				t.Fatalf("later item refusal = %v", err)
 			}
 			var receipt struct {
@@ -113,7 +114,7 @@ func TestCopyByteBudgetCannotOverflowToEmptySuccess(t *testing.T) {
 	}
 	for _, invalid := range []any{0, -1, 0.5, float64(1 << 63), "100"} {
 		_, _, err := parseCopyPairs(map[string]any{"max_file_bytes": invalid})
-		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("budget %v accepted or misclassified: %v", invalid, err)
 		}
 	}
@@ -144,7 +145,7 @@ func TestSharedTempMutationRefusalsPreserveFile(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := tc.tool.Run(t.Context(), tc.args, nativefixture.Context(project))
 			reject := toolrejection.AsToolReject(err)
-			if reject == nil || reject.Code != "SURVEY_PATH_ESCAPE" {
+			if reject == nil || reject.Code != policycode.SurveyPathEscape {
 				t.Fatalf("unexpected refusal: %v", err)
 			}
 			data, err := os.ReadFile(path)

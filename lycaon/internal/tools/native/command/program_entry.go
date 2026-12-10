@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -167,7 +168,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
 	source, _ := args["command"].(string)
 	if source == "" {
-		return "", toolrejection.RejectInvalidArguments("COMMAND_ARGV_REQUIRED", map[string]any{"field": "command"})
+		return "", toolrejection.RejectInvalidArguments(policycode.CommandArgvRequired, map[string]any{"field": "command"})
 	}
 	if r == nil || r.Executor == nil || r.Recorder == nil || r.Evaluate == nil || r.Supervisor == nil || r.Sessions == nil || r.Projector == nil || r.Provenance == nil || r.SourceObserver == nil {
 		return "", fmt.Errorf("command program runtime is not configured")
@@ -229,7 +230,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		defer preparedProgress.Close()
 	}
 	if strings.TrimSpace(tc.Host.SessionOutputDir) == "" {
-		return "", toolrejection.RejectInvalidArguments(tools.SessionOutputUnavailableCode, map[string]any{"path": "$output"})
+		return "", toolrejection.RejectInvalidArguments(policycode.SessionOutputUnavailable, map[string]any{"path": "$output"})
 	}
 	run.windows = &tools.ProgramWindows{}
 	ctx = tools.WithProgramWindows(ctx, run.windows)
@@ -572,8 +573,10 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	for name := range builtins {
 		run.control.available[name] = true
 	}
-	for name := range pathCommands {
-		run.control.available[name] = true
+	for _, spec := range run.catalog.Commands {
+		if spec.PathFrame != "" {
+			run.control.available[spec.Name] = true
+		}
 	}
 	for name := range natives {
 		run.control.available[name] = true
@@ -583,16 +586,15 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	for _, name := range []string{"cd", "realpath", "readlink", "native_path"} {
-		spec, ok := run.catalogCommand(name)
-		if !ok {
-			return nil, nil, nil, fmt.Errorf("path command %s missing from catalog", name)
+	for _, spec := range run.catalog.Commands {
+		if spec.PathFrame != toolcontract.PathFrameReviewed {
+			continue
 		}
 		definition, err := catalogOperationDefinition(spec, run.catalog.Language.Limits)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		definitions[name] = definition
+		definitions[spec.Name] = definition
 	}
 	hostCommands := make([]string, 0, len(definitions))
 	for name := range definitions {
@@ -677,7 +679,7 @@ func (r *ProgramRuntime) settleProgram(ctx context.Context, run *programRun, res
 	settlement.Status = &result.Status
 	if stopped || result.Terminal == toolcontract.ProducerInterrupted {
 		status := 130
-		settlement.State, settlement.Status, settlement.StopCode = "interrupted", &status, toolrejection.ToolOwnerInterruptedCode
+		settlement.State, settlement.Status, settlement.StopCode = "interrupted", &status, policycode.ToolOwnerInterrupted.String()
 	}
 	return r.Recorder.SettleProgram(context.WithoutCancel(ctx), run.root.Identity.ProgramID, settlement)
 }
@@ -770,7 +772,7 @@ var compiledExternalDefinition = sync.OnceValues(func() (toolcontract.OperationD
 	contract.SecretReferenceArgs = []string{"command", "argument_values", "environment_values"}
 	return toolcontract.NewOperationDefinition(toolcontract.OperationFacts{
 		Identity: "command", Version: 2, Contract: contract, Arguments: json.RawMessage(`{"type":"object"}`),
-		Commands: []toolcontract.CommandSpecification{commands["external"]}, Resources: catalog.Language.Limits,
+		Commands: []toolcontract.CommandSpecification{commands[toolcontract.ExternalLaunchForm()]}, Resources: catalog.Language.Limits,
 		ProgressGate: toolcontract.ProgressExistingAdmission, RejectionContract: "command",
 		Streams: toolcontract.StreamContract{Input: "exact process stdin bytes", Output: "exact process stdout bytes", Error: "process stderr; typed host refusals", Statuses: map[int]string{0: "process exit status"}},
 	})

@@ -88,7 +88,7 @@ func TestSortSpillBoundaries(t *testing.T) {
 	var exhausted *toolcontract.ProgramMemoryLimitError
 	quotaRun := h.run("sort", input)
 	quota := quotaRun.expectRefusal(t, "session spill quota", "COMMAND_LIMIT_EXCEEDED")
-	if !asMemoryLimit(quotaRun.err, &exhausted) || exhausted.Account != "session_spill_bytes" || quota.Data["limit_id"] != exhausted.Account || quota.Data["maximum"] != exhausted.Maximum || quota.Data["observed"] != exhausted.Observed {
+	if !asMemoryLimit(quotaRun.err, &exhausted) || exhausted.LimitID != "session_spill_bytes" || quota.Data["limit_id"] != exhausted.LimitID || quota.Data["maximum"] != exhausted.Maximum || quota.Data["observed"] != exhausted.Observed {
 		t.Fatalf("spill quota facts: %+v %v", quota, quotaRun.err)
 	}
 	h.quota.maximum = 1 << 30
@@ -205,8 +205,8 @@ func TestSortMergePreservesEndpointAndIndependentCloseFailure(t *testing.T) {
 				t.Fatalf("cause=%v closes=%d memory=%+v", err, reader.closes, inv.ports.Memory.InUse())
 			}
 			stages := []commandprogram.PipelineStageOutcome{
-				{ExecutionID: "sort", Result: toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, RequiredInputComplete: true, Closure: commandprogram.NativeConsumerClosure(output, err, "sort", "head")},
-				{ExecutionID: "head", Result: toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, RequiredInputComplete: true},
+				{ExecutionID: "sort", Result: toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, RequiredInputComplete: true, Closure: commandprogram.NativeConsumerClosure(output, err, "sort", "head")},
+				{ExecutionID: "head", Result: toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, RequiredInputComplete: true},
 			}
 			result, err := commandprogram.SettlePipeline("merge", stages, &commandprogram.OutcomeLatch{})
 			testutil.FailErr(t, "settle merged stream", err)

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -16,7 +17,9 @@ type PolicyFeedback struct {
 	Effect string `json:"effect"`
 	Retain string `json:"retain,omitempty"`
 	api.ToolFeedback
-	Copy map[string]string `json:"-"`
+	// PolicyCode is the decision's code; ToolFeedback.Code is its identifier.
+	PolicyCode policycode.Code   `json:"-"`
+	Copy       map[string]string `json:"-"`
 }
 
 func (f PolicyFeedback) Clone() PolicyFeedback {

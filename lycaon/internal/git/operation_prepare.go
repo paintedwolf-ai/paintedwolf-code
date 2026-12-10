@@ -102,7 +102,7 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 	state := p.result.Before
 	r := p.request
 	if r.Kind == "merge" {
-		continuing := r.Action == "continue" || r.Action == "abort"
+		continuing := r.continuing()
 		if continuing && state.MergeHead == "" {
 			return operationRefusal("no_merge_in_progress")
 		}
@@ -111,7 +111,7 @@ func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) e
 		}
 	}
 	_, sequenceKind := sequenceKinds[r.Kind]
-	if len(state.Conflicts) > 0 && !(r.Kind == "merge" && (r.Action == "continue" || r.Action == "abort")) && !(sequenceKind && r.continuing()) && !r.indexOnly() && !(r.Kind == "reset" && r.Mode == "hard") {
+	if len(state.Conflicts) > 0 && !((r.Kind == "merge" || sequenceKind) && r.continuing()) && !r.indexOnly() && !(r.Kind == "reset" && r.Mode == "hard") {
 		return operationRefusal("unresolved_conflicts", state.Conflicts...)
 	}
 	inProgress, err := sequenceInProgress(repo)
@@ -229,7 +229,7 @@ func (p *preparedOperation) prepareScratch(ctx context.Context, repo gitrepo.Rep
 		}
 	}
 	// Preserve merge control state only for the named continuation, abort, or staging.
-	if (p.request.Kind == "merge" && (p.request.Action == "continue" || p.request.Action == "abort")) || p.request.indexOnly() {
+	if (p.request.Kind == "merge" && p.request.continuing()) || p.request.indexOnly() {
 		for _, name := range []string{"MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "ORIG_HEAD", "MERGE_AUTOSTASH", "AUTO_MERGE"} {
 			if err := p.copyFile(filepath.Join(repo.GitDir, name), filepath.Join(scratch, ".git", name)); err != nil {
 				return err

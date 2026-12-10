@@ -17,7 +17,7 @@ func projectSourceText(message api.Message, parts []api.MessageContentPart) []ap
 		return parts
 	}
 	part := parts[0]
-	if part.Origin != api.MessageOriginTool || part.Authority != api.ContentAuthorityNone {
+	if part.Origin != api.MessageOriginTool || part.Authority.Effective() != api.ContentAuthorityNone {
 		return parts
 	}
 	switch message.ToolResult.Tool {

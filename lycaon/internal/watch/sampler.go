@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 const (
@@ -452,7 +454,7 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 func updateWatchCursor(s *Store, ctx context.Context, watchID, key, val string) error {
 	nowStr := s.clock.Now().UTC().Format(time.RFC3339Nano)
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE watch_registrations SET cursors_json = json_set(cursors_json, ?, ?), updated_at = ? WHERE watch_id = ? AND state IN ('live', 'enabled')`,
+		updateWatchCursorSQL,
 		"$."+key, val, nowStr, watchID)
 	return err
 }
@@ -541,7 +543,7 @@ func probeHTTPReady(ctx context.Context, grp *probeGroup) probeOutcome {
 		},
 	})
 	if _, denied := egressgate.Denied(reqCtx); denied {
-		return probeOutcome{Denied: true, Code: "HTTP_REQUEST_HOST_DENIED"}
+		return probeOutcome{Denied: true, Code: policycode.HttpRequestHostDenied.String()}
 	}
 	if err != nil {
 		// On loopback, connection refusal is an observed not-ready state; DNS/context errors stay unknown.
@@ -624,3 +626,6 @@ func samplerPortCovered(auth Authority, port uint16) bool {
 	}
 	return auth.LoopbackGranted
 }
+
+//go:embed update_watch_cursor.sql
+var updateWatchCursorSQL string

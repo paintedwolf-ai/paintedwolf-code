@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/identitykey"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 )
 
@@ -44,7 +45,7 @@ func (tg DirectIPChatGrant) expired(now time.Time) bool {
 func (tg DirectIPChatGrant) grantID() string           { return tg.ID }
 func (tg DirectIPChatGrant) grantCheckpointID() string { return tg.SourceCheckpointID }
 
-func (tg DirectIPChatGrant) identityKey() string {
+func (tg DirectIPChatGrant) identityKey() (identitykey.Key, error) {
 	return hitl.DirectIPLease{
 		ActionDigest:      tg.ActionDigest,
 		RequestDigest:     tg.RequestDigest,
@@ -108,7 +109,7 @@ func (r *DirectIPCapabilityRuntime) LeaseCovers(chatSessionID string, lease hitl
 		return false
 	}
 	chatKey := strings.TrimSpace(lease.ChatConfinementDigest)
-	exactKey := lease.IdentityKey()
+	exactKey, exactErr := lease.IdentityKey()
 	now := time.Now().UTC()
 	covered := false
 	r.guard.readGrants(chatSessionID, func(grants []DirectIPChatGrant) {
@@ -120,7 +121,7 @@ func (r *DirectIPCapabilityRuntime) LeaseCovers(chatSessionID string, lease hitl
 				covered = true
 				return
 			}
-			if exactKey != "" && tg.identityKey() == exactKey {
+			if key, err := tg.identityKey(); exactErr == nil && err == nil && key == exactKey {
 				covered = true
 				return
 			}
@@ -192,8 +193,12 @@ func (r *DirectIPCapabilityRuntime) IssuePermit(identity hitl.EffectPermitIdenti
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	slotKey := directIPPermitKey(identity, actionDigest)
-	r.permits.Store(slotKey, &directIPPermitSlot{
+	slotKey, err := identity.Key(actionDigest)
+	if err != nil {
+		return
+	}
+	r.permits.Store(slotKey.String(), &directIPPermitSlot{
+		sessionID:         strings.TrimSpace(identity.SessionID),
 		requestDigest:     requestDigest,
 		confinementDigest: confinementDigest,
 	})
@@ -205,9 +210,13 @@ func (r *DirectIPCapabilityRuntime) RevokePermit(identity hitl.EffectPermitIdent
 	if r == nil || !identity.Valid() {
 		return
 	}
+	slotKey, err := identity.Key(actionDigest)
+	if err != nil {
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.permits.Delete(directIPPermitKey(identity, strings.TrimSpace(actionDigest)))
+	r.permits.Delete(slotKey.String())
 }
 
 // ConsumePermit atomically consumes a current-call permit once for the invocation.
@@ -221,10 +230,13 @@ func (r *DirectIPCapabilityRuntime) ConsumePermit(identity hitl.EffectPermitIden
 	if !identity.Valid() || actionDigest == "" || requestDigest == "" || confinementDigest == "" {
 		return false, errDirectIPPermitMismatch
 	}
+	slotKey, err := identity.Key(actionDigest)
+	if err != nil {
+		return false, errDirectIPPermitMismatch
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	slotKey := directIPPermitKey(identity, actionDigest)
-	slot, ok := r.permits.LoadAndDelete(slotKey)
+	slot, ok := r.permits.LoadAndDelete(slotKey.String())
 	if !ok {
 		return false, nil
 	}
@@ -243,20 +255,23 @@ func (r *DirectIPCapabilityRuntime) Authorized(identity hitl.EffectPermitIdentit
 	if !identity.Valid() || actionDigest == "" {
 		return false
 	}
+	slotKey, err := identity.Key(actionDigest)
+	if err != nil {
+		return false
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	slot, ok := r.permits.Load(directIPPermitKey(identity, actionDigest))
+	slot, ok := r.permits.Load(slotKey.String())
 	return ok && slot != nil
 }
 
 func (r *DirectIPCapabilityRuntime) forgetPermitsLocked(sessionID string) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		sessionID = "_"
+		return
 	}
-	prefix := sessionID + "\x01"
-	for key := range r.permits.Snapshot() {
-		if strings.HasPrefix(key, prefix) || key == sessionID {
+	for key, slot := range r.permits.Snapshot() {
+		if slot.sessionID == sessionID {
 			r.permits.Delete(key)
 		}
 	}
@@ -285,10 +300,7 @@ func (r *DirectIPCapabilityRuntime) ForgetSession(rootSessionID string) {
 }
 
 type directIPPermitSlot struct {
+	sessionID         string
 	requestDigest     string
 	confinementDigest string
-}
-
-func directIPPermitKey(identity hitl.EffectPermitIdentity, actionDigest string) string {
-	return identity.Key() + "\x01" + actionDigest
 }

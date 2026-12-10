@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -31,7 +32,7 @@ func TestWorkerFinishRequiresCurrentJobAcceptanceWhileToolsRemain(t *testing.T) 
 				}})
 			}
 			reject, blocked := mgr.Coordinator.Guards.BeforeFinish(workercontext.WithJob(t.Context(), task.ID), child, history, "Worker prose", guidance.CloseoutDraft{}, "", true, nil, tc.invoke)
-			if blocked != tc.blocked || (blocked && (reject == nil || reject.Code() != "WORKER_REPORT_REQUIRED")) {
+			if blocked != tc.blocked || (blocked && (reject == nil || reject.Code() != policycode.WorkerReportRequired)) {
 				t.Fatalf("finish blocked=%v refusal=%v; want blocked=%v", blocked, reject, tc.blocked)
 			}
 		})

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/jsonshape"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -43,11 +44,11 @@ func TestUnreadReportFenceIsRefusedByName(t *testing.T) {
 			HintConfig: hints,
 			RejectFmt:  guidance.NewStaticRejectFormatter(hints),
 			EvaluateCloseoutBlock: func(_ context.Context, _ *api.Session, gc *oar.GuardContext) (*oar.Decision, error) {
-				code := guidance.ReportFenceUnreadableCode
-				if gc.Rejection.RejectObservation != guidance.ReportDocumentObservation(code) {
+				code := policycode.ReportFenceUnreadable
+				if gc.Rejection.RejectObservation != guidance.ReportDocumentObservation(code.String()) {
 					t.Fatalf("observation = %q, want the unreadable fence first", gc.Rejection.RejectObservation)
 				}
-				return &oar.Decision{Code: code, Data: gc.RejectData[code]}, nil
+				return &oar.Decision{Code: code, Data: gc.RejectData[code.String()]}, nil
 			},
 			CloseoutTrackingDeps: CloseoutTrackingDeps{
 				NoteCloseoutGroundingReject: func(_ context.Context, _, code, _ string, _ guidance.CloseoutDraft, unread []jsonshape.Issue) (int, string) {
@@ -77,7 +78,7 @@ func TestUnreadReportFenceIsRefusedByName(t *testing.T) {
 	out, err := loop.Closeout.handleAcceptedCloseoutReport(t.Context(), &api.Session{ID: "s1", WorkspacePath: t.TempDir()}, "s1", "coordinator_security_synthesis", st, st.history, assistant, read)
 	testutil.FailErr(t, "refuse the unread fence", err)
 
-	if !out.retry || noted.code != guidance.ReportFenceUnreadableCode || len(noted.unread) != 2 {
+	if !out.retry || noted.code != policycode.ReportFenceUnreadable.String() || len(noted.unread) != 2 {
 		t.Fatalf("outcome = %+v, noted = %+v; want a document retry that keeps both unread members", out, noted)
 	}
 	if kick == nil || kick["run_report"] != true || !strings.Contains(kick["offenders_sample"].(string), "`findings[].ask` (2): `ask` is a top-level report field") {
@@ -110,7 +111,7 @@ func TestUnreadReportFencePrecedesArtifactEmbed(t *testing.T) {
 	}
 	observed, err := loop.Closeout.observeCloseoutReport(t.Context(), &api.Session{ID: "session"}, nil, "coordinator_security_synthesis", read, true)
 	testutil.FailErr(t, "observe unread fence with embed", err)
-	if observed.facts.Rejection.RejectObservation != guidance.ReportDocumentObservation(guidance.ReportFenceUnreadableCode) {
+	if observed.facts.Rejection.RejectObservation != guidance.ReportDocumentObservation(policycode.ReportFenceUnreadable.String()) {
 		t.Fatalf("unread fence was masked by embed: %s", observed.facts.Rejection.RejectObservation)
 	}
 }

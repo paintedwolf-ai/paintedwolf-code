@@ -86,7 +86,7 @@ type CurrentActionReview struct {
 // matching; ExecutionBoundaryDigest is verified separately against confine.Request.
 func ActionKeyForCurrentReview(action ProposedAction) string {
 	action.Execution.ExecutionBoundaryDigest = ""
-	return GrantKey(action)
+	return GrantKey(action).String()
 }
 
 // CurrentActionReviewCovers reports whether the current invocation's human
@@ -114,7 +114,7 @@ func CurrentActionReviewCovers(
 		return false
 	}
 	for _, fact := range decision.Cited {
-		if fact.Key == "boundary.execution" || !slices.Contains(review.Cited, fact) {
+		if fact.Key == gate.ExecutionBoundaryFact || !slices.Contains(review.Cited, fact) {
 			return false
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
 	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/visual"
@@ -108,7 +109,7 @@ func captureFilmstrip(
 		return CaptureResult{}, fmt.Errorf("pack filmstrip: %w", err)
 	}
 	if len(zipBytes) > visual.MaxFrameArchiveBytes {
-		return CaptureResult{}, browserengine.Reject("CAPTURE_OUTPUT_OVERSIZED", map[string]any{
+		return CaptureResult{}, browserengine.Reject(policycode.CaptureOutputOversized, map[string]any{
 			"bytes": len(zipBytes), "max_bytes": visual.MaxFrameArchiveBytes, "capture_output_kind": "filmstrip archive",
 		})
 	}
@@ -117,7 +118,7 @@ func captureFilmstrip(
 	if info, ierr := PageInfo(page); ierr == nil && info != nil {
 		finalURL = info.URL
 		if !SameOrigin(target.Origin, finalURL) && !strings.HasPrefix(finalURL, "about:") && !strings.HasPrefix(finalURL, "data:") {
-			return CaptureResult{}, browserengine.Reject("CAPTURE_NAVIGATION_DENIED", map[string]any{"url": finalURL, "origin": target.Origin, "navigation_url": finalURL, "navigation_origin": target.Origin})
+			return CaptureResult{}, browserengine.Reject(policycode.CaptureNavigationDenied, map[string]any{"url": finalURL, "origin": target.Origin, "navigation_url": finalURL, "navigation_origin": target.Origin})
 		}
 	}
 	textFrames := make([]CaptureFrame, len(frames))
@@ -187,7 +188,7 @@ func captureProjectedRaster(
 	norm, err := providerwire.NormalizeImageBytes(raw, "image/png", visual.MaxRasterBytes())
 	if err != nil {
 		if int64(len(raw)) > visual.MaxRasterBytes().Int64() {
-			return nil, "", captureprojection.Metadata{}, browserengine.Reject("CAPTURE_OUTPUT_OVERSIZED", map[string]any{
+			return nil, "", captureprojection.Metadata{}, browserengine.Reject(policycode.CaptureOutputOversized, map[string]any{
 				"bytes": len(raw), "max_bytes": visual.MaxRasterBytes().Int64(), "capture_output_kind": "screenshot",
 			})
 		}
@@ -216,7 +217,7 @@ func navigateInject(ctx context.Context, page *rod.Page, targetURL, origin strin
 		return fmt.Errorf("install navigation driver: %w", err)
 	}
 	if err := page.Navigate(targetURL); err != nil {
-		return browserengine.Reject("CAPTURE_URL_UNREACHABLE", map[string]any{"url": targetURL, "reason": err.Error(), "navigation_url": targetURL, "navigation_error": err.Error()})
+		return browserengine.Reject(policycode.CaptureUrlUnreachable, map[string]any{"url": targetURL, "reason": err.Error(), "navigation_url": targetURL, "navigation_error": err.Error()})
 	}
 	if err := page.WaitLoad(); err != nil {
 		return fmt.Errorf("wait for page load: %w", err)
@@ -226,7 +227,7 @@ func navigateInject(ctx context.Context, page *rod.Page, targetURL, origin strin
 	}
 	info, _ := PageInfo(page)
 	if info != nil && !SameOrigin(origin, info.URL) && !strings.HasPrefix(info.URL, "about:") {
-		return browserengine.Reject("CAPTURE_NAVIGATION_DENIED", map[string]any{"url": info.URL, "origin": origin, "navigation_url": info.URL, "navigation_origin": origin})
+		return browserengine.Reject(policycode.CaptureNavigationDenied, map[string]any{"url": info.URL, "origin": origin, "navigation_url": info.URL, "navigation_origin": origin})
 	}
 	return nil
 }
@@ -270,7 +271,7 @@ func finalizeCapture(
 	if info, err := PageInfo(page); err == nil && info != nil {
 		finalURL = info.URL
 		if !SameOrigin(origin, finalURL) && !strings.HasPrefix(finalURL, "about:") && !strings.HasPrefix(finalURL, "data:") {
-			return CaptureResult{}, browserengine.Reject("CAPTURE_NAVIGATION_DENIED", map[string]any{"url": finalURL, "origin": origin, "navigation_url": finalURL, "navigation_origin": origin})
+			return CaptureResult{}, browserengine.Reject(policycode.CaptureNavigationDenied, map[string]any{"url": finalURL, "origin": origin, "navigation_url": finalURL, "navigation_origin": origin})
 		}
 	}
 	out := CaptureResult{
@@ -354,13 +355,13 @@ func resolveCaptureTarget(req CaptureRequest) (captureTarget, error) {
 	dir := strings.TrimSpace(req.ProjectDir)
 	entry := strings.TrimSpace(req.Path)
 	if urlStr != "" && dir != "" {
-		return captureTarget{}, browserengine.Reject("CAPTURE_TARGET_INVALID", map[string]any{"reason": "url_and_project_dir"})
+		return captureTarget{}, browserengine.Reject(policycode.CaptureTargetInvalid, map[string]any{"reason": "url_and_project_dir"})
 	}
 	if urlStr == "" && dir == "" {
-		return captureTarget{}, browserengine.Reject("CAPTURE_TARGET_INVALID", map[string]any{"reason": "missing_target"})
+		return captureTarget{}, browserengine.Reject(policycode.CaptureTargetInvalid, map[string]any{"reason": "missing_target"})
 	}
 	if entry != "" && dir == "" {
-		return captureTarget{}, browserengine.Reject("CAPTURE_TARGET_INVALID", map[string]any{"reason": "path_without_project_dir"})
+		return captureTarget{}, browserengine.Reject(policycode.CaptureTargetInvalid, map[string]any{"reason": "path_without_project_dir"})
 	}
 	if dir != "" {
 		abs, err := PrepareStaticRoot(dir)
@@ -379,16 +380,16 @@ func resolveCaptureTarget(req CaptureRequest) (captureTarget, error) {
 	}
 	u, uerr := url.Parse(urlStr)
 	if uerr != nil || u.Scheme == "" {
-		return captureTarget{}, browserengine.Reject("CAPTURE_TARGET_INVALID", map[string]any{"reason": "bad_url", "url": urlStr})
+		return captureTarget{}, browserengine.Reject(policycode.CaptureTargetInvalid, map[string]any{"reason": "bad_url", "url": urlStr})
 	}
 	if strings.EqualFold(u.Scheme, "file") {
-		return captureTarget{}, browserengine.Reject("CAPTURE_NAVIGATION_DENIED", map[string]any{"reason": "file_scheme", "url": urlStr, "navigation_url": urlStr})
+		return captureTarget{}, browserengine.Reject(policycode.CaptureNavigationDenied, map[string]any{"reason": "file_scheme", "url": urlStr, "navigation_url": urlStr})
 	}
 	if u.Host == "" {
-		return captureTarget{}, browserengine.Reject("CAPTURE_TARGET_INVALID", map[string]any{"reason": "bad_url", "url": urlStr})
+		return captureTarget{}, browserengine.Reject(policycode.CaptureTargetInvalid, map[string]any{"reason": "bad_url", "url": urlStr})
 	}
 	if !IsLoopbackURL(urlStr) {
-		return captureTarget{}, browserengine.Reject("CAPTURE_URL_NOT_LOOPBACK", map[string]any{"url": urlStr, "navigation_url": urlStr})
+		return captureTarget{}, browserengine.Reject(policycode.CaptureUrlNotLoopback, map[string]any{"url": urlStr, "navigation_url": urlStr})
 	}
 	return captureTarget{
 		URL:    urlStr,
@@ -440,7 +441,7 @@ func marshalDriverResult(method string, value any) ([]byte, error) {
 		return nil, err
 	}
 	if len(body) > MaxSemanticOutputBytes {
-		return nil, browserengine.Reject("CAPTURE_OUTPUT_OVERSIZED", map[string]any{
+		return nil, browserengine.Reject(policycode.CaptureOutputOversized, map[string]any{
 			"channel": "semantic", "method": method, "capture_output_kind": "semantic snapshot", "capture_semantic_output": true,
 			"bytes": len(body), "max_bytes": MaxSemanticOutputBytes,
 		})
