@@ -479,10 +479,11 @@ while True: time.sleep(.1)
                         'exec bash "$TEST_ROOT/scripts/den-harness.sh" "$@"\n')
         task.chmod(0o700)
         wrapper = self.root / "task"
-        wrapper.write_text('#!/usr/bin/env bash\nexec "$TEST_PYTHON" "$TEST_EXECUTION" task -- '
+        wrapper.write_text('#!/usr/bin/env bash\nexec "$TEST_PYTHON" "$TEST_HARNESS_TASK" task -- '
                            '"$TEST_TASK" "$TEST_ROOT" "$@"\n')
         wrapper.chmod(0o700)
         self.env.update(TEST_PYTHON=sys.executable, TEST_EXECUTION=str(SCRIPT),
+                        TEST_HARNESS_TASK=str(Path(__file__).with_name("harness_task_fixture.py")),
                         TEST_TASK=str(task), TEST_ROOT=str(self.root),
                         LYCAON_E2E_STATE_DIR=str(self.root / "state"),
                         LYCAON_E2E_ADDR="127.0.0.1:1", LYCAON_E2E_VITE_PORT="2",
@@ -504,7 +505,10 @@ while True: time.sleep(.1)
     def test_harness_preparation_waits_then_releases_queue_before_interaction(self):
         self.queue.pause("fixture preparation pause")
         harness = self.harness_fixture()
-        self.await_state(lambda: len(self.queue.status()["runs"]) == 1)
+        self.await_state(lambda: len(self.queue.status()["runs"]) == 1 or harness.poll() is not None)
+        if harness.poll() is not None:
+            _, err = harness.communicate()
+            self.fail(f"harness exited before preparation: {err}")
         self.assertFalse((self.root / "built").exists())
         self.assertFalse((self.root / "ready").exists())
         self.queue.resume()
