@@ -66,19 +66,23 @@ func FinalizeSocketGrantsForSpawn(ctx context.Context, tctx ToolContext) ([]conf
 // the returned grant's retained binding, never either pathname.
 func ClaimDeclaredSocket(ctx context.Context, tctx ToolContext, raw string) (confine.SocketGrant, *toolrejection.ToolReject) {
 	requested := SocketArgPath(tctx, raw)
-	grants, reject := FinalizeSocketGrantsForSpawn(ctx, tctx)
-	if reject != nil {
-		return confine.SocketGrant{}, reject
-	}
 	resolved := fspath.CanonicalPath(requested)
-	for _, g := range grants {
-		if g.ApprovedPath == requested || (resolved != "" && g.ResolvedPath == resolved) {
-			if g.Binding.Mode() != socketref.RetainedObject {
-				return confine.SocketGrant{}, &toolrejection.ToolReject{Code: isolation.CodeSocketPathChanged, Data: map[string]any{"path": requested, "state": "retained_reference_required"}}
-			}
-			recordSocketCapabilityApplied(ctx, tctx, []confine.SocketGrant{g})
-			return g, nil
+	for _, rawGrant := range tctx.Socket.SocketGrants {
+		g := capabilitygrants.NormalizeToolSocketGrant(rawGrant)
+		if g.ApprovedPath != requested && (resolved == "" || g.ResolvedPath != resolved) {
+			continue
 		}
+		if g.Binding.Mode() != socketref.RetainedObject {
+			return confine.SocketGrant{}, &toolrejection.ToolReject{Code: isolation.CodeSocketPathChanged, Data: map[string]any{"path": requested, "state": "retained_reference_required"}}
+		}
+		if _, reject := FinalizeSocketGrantsForSpawn(ctx, tctx); reject != nil {
+			return confine.SocketGrant{}, reject
+		}
+		if g.ApprovedPath != requested && fspath.CanonicalPath(requested) != g.ResolvedPath {
+			break
+		}
+		recordSocketCapabilityApplied(ctx, tctx, []confine.SocketGrant{g})
+		return g, nil
 	}
 	return confine.SocketGrant{}, &toolrejection.ToolReject{Code: isolation.CodeSocketPermitRequired, Data: map[string]any{
 		"path":   requested,

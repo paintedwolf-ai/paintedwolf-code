@@ -39,3 +39,26 @@ func TestSocketPermitRecoveryDoesNotClaimBindingChanged(t *testing.T) {
 		t.Fatalf("undeclared socket rejection = %+v", reject)
 	}
 }
+
+func TestNativeClaimPreservesPermitForPathnameGrant(t *testing.T) {
+	path := filepath.Join(shortTempDir(t), "service.sock")
+	_ = listenUnixSocket(t, path)
+	grant, err := confine.ResolveSocketRequest(path)
+	testutil.FailErr(t, "resolve socket", err)
+	grant.Binding = socketref.Binding{Enforcement: socketref.KernelPathname}
+	rt := &memorySocketRuntime{}
+	tc := ToolContext{
+		Identity: InvocationIdentity{SessionID: "session", ToolCallID: "claim"},
+		Socket: InvocationSocket{SocketGrants: []confine.SocketGrant{grant}, SocketCapabilityRuntime: rt, SocketActionDigest: "reviewed"},
+	}
+	rt.IssuePermit(tc.ChatSessionID(), tc.PermitIdentity(), tc.Socket.SocketActionDigest, grant)
+	_, reject := ClaimDeclaredSocket(t.Context(), tc, path)
+	if reject == nil || reject.Code != isolation.CodeSocketPathChanged || reject.Data["state"] != "retained_reference_required" {
+		t.Fatalf("native claim returned %+v", reject)
+	}
+	available, err := rt.ConsumePermit(tc.PermitIdentity(), tc.Socket.SocketActionDigest, grant)
+	testutil.FailErr(t, "consume preserved permit", err)
+	if !available {
+		t.Fatal("refused native claim consumed the pathname permit")
+	}
+}
