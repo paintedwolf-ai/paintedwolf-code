@@ -75,6 +75,8 @@ func TestSecurityOverlaysFailClosed(t *testing.T) {
 	const header = "package asks\n\nimport (\n\t\"os\"\n\n\t\"github.com/lycaon/lycaon/config\"\n\t\"github.com/lycaon/lycaon/internal/securityoverlay\"\n)\n\n"
 	clean := overlayTree(header + "func load(dir string) []string {\n\tdevice, _ := os.ReadFile(dir)\n\treturn securityoverlay.Union([]string{string(config.AskTriggers)}, []string{string(device)})\n}\n")
 	rule := invariantstest.Rule(t, failclosed.Family, "security-overlays-only-tighten")
+	// The production exemptions name packages the fixture tree does not hold.
+	rule.Exempt = nil
 	failureModes{
 		rule:  rule,
 		clean: clean,
