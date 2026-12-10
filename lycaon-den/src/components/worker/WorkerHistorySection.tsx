@@ -272,7 +272,7 @@ export function WorkerHistorySection(props: {
             <ul class="den-worker-history-list">
               <For each={rounds()}>
                 {(round) => {
-                  const disp = () => workerRoundDisposition(round, props.worker().agent_type);
+                  const disp = () => workerRoundDisposition(round);
                   const canToggleEarlier = () =>
                     Boolean(round.result_handle && round.result_handle !== props.worker().result_handle);
                   const summaryText = () =>

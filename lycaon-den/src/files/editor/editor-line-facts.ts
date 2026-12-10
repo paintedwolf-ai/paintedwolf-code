@@ -157,7 +157,7 @@ export function createEditorLineFacts(options: EditorLineFactsOptions) {
 
   const rememberReturn = (line: number) => rememberSourceReturn({
     projectId: projectId(), bufferKey: buffer().key, rootId: buffer().rootId,
-    path: buffer().path, jobId: buffer().jobId, line,
+    path: buffer().path, jobId: buffer().jobId, workspaceKey: buffer().workspaceKey, line,
   });
   const jumpToAttribution = (mark: AttributionContributor, line = cursorLine()) => {
     const sessionId = mark.sessionId.trim();

@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { registerFocusRegion, releaseFocusRegion } from "../../shortcuts/focus-region.ts";
 import { isOutsideRoot } from "../source/outside-namespace.ts";
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
@@ -13,7 +14,7 @@ import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { promoteFilesBuffer, setFilesActiveBuffer } from "../documents/project-files-buffers.ts";
 import type { createFilesTabCommands } from "./files-tab-commands.ts";
 import type { createFilesTabDrag } from "./files-tab-drag.ts";
-import { fileTabKind, specialTabKind } from "./files-tab-kind.ts";
+import { fileTabKind } from "./files-tab-kind.ts";
 import { filesTabNames } from "./files-tab-names.ts";
 import { trailingTabStateLabels } from "./files-tab-trailing.ts";
 import { FilesOpenList } from "./FilesOpenList.tsx";
@@ -140,7 +141,7 @@ export function FilesTabStrip(props: StripShellProps & {
     const kind = fileTabKind(buffer, props.previousVersionForBuffer(buffer))?.label;
     return [
       ...(kind ? [kind] : []),
-      ...(!specialTabKind(buffer) && buffer.kind !== "diff" && buffer.jobId ? ["Worker"] : []),
+      ...(isWorkerFileBuffer(buffer) ? ["Worker"] : []),
       ...(buffer.preview ? ["Preview"] : []),
       ...(buffer.pinned ? ["Pinned"] : []),
       ...trailingTabStateLabels({

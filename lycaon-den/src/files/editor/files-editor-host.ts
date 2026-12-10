@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { readEditorScrollPosition, setEditorScrollTop } from "../../components/source/editor/editor-scroll-position.ts";
 import { createSignal } from "solid-js";
 import type { EditorView } from "@codemirror/view";
@@ -168,7 +169,7 @@ export function rekeyFilesEditorHostsUnderPath(
     if (
       nextPath != null &&
       parsed?.kind === "file" &&
-      !parsed.jobId &&
+      !isWorkerFileBuffer({ jobId: parsed.jobId }) &&
       (projectFilesState(projectId).byKey[entry.key]?.rootId ?? rootId) === rootId
     ) {
       entry.path = nextPath;
@@ -179,7 +180,7 @@ export function rekeyFilesEditorHostsUnderPath(
       parsed?.kind !== "path" ||
       parsed.rootId !== rootId ||
       parsed.path !== entry.path ||
-      parsed.jobId
+      isWorkerFileBuffer({ jobId: parsed.jobId })
     ) {
       continue;
     }

@@ -81,6 +81,7 @@ describe("session-chat-persist", () => {
       workers: [{
         id: "worker",
         parent_session_id: sample.scope.sessionId,
+        label: "implementer",
         agent_type: "implementer",
         status: "running",
         created_at: "t",
