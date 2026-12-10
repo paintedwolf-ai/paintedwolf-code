@@ -173,15 +173,16 @@ func TestChatBaseIsStableUnderRepeatedResolution(t *testing.T) {
 }
 
 func TestFeedIDRemovesOnlyTheFirstDeclaredPrefix(t *testing.T) {
+	const modelID = "model-x"
 	c := shippedCatalog(t)
 	for _, name := range c.Names() {
 		k, _ := c.Lookup(name)
-		if got := k.FeedID("model-x"); got != "model-x" && !slices.ContainsFunc(k.FeedIDPrefixes, func(p string) bool { return strings.HasPrefix("model-x", p) }) {
+		if got := k.FeedID(modelID); got != modelID && !slices.ContainsFunc(k.FeedIDPrefixes, func(p string) bool { return strings.HasPrefix(modelID, p) }) {
 			t.Errorf("%s: FeedID changed an id with no declared prefix to %q", name, got)
 		}
 		for _, prefix := range k.FeedIDPrefixes {
-			if got := k.FeedID(prefix + prefix + "model-x"); got != prefix+"model-x" {
-				t.Errorf("%s: FeedID(%q) = %q", name, prefix+prefix+"model-x", got)
+			if got := k.FeedID(prefix + prefix + modelID); got != prefix+modelID {
+				t.Errorf("%s: FeedID(%q) = %q", name, prefix+prefix+modelID, got)
 			}
 		}
 	}

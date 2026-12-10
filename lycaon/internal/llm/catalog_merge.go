@@ -186,6 +186,8 @@ func mergeCatalogSources(
 			out.Models = intersectTypedDiscoveryWithCatalog(kind, feedCatalog, local, discovered)
 		}
 		return out
+	case providerkind.ListingFeedFirst:
+		// Resolve the feed and its discovery supplements below.
 	}
 
 	if authoritative {
