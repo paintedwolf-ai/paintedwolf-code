@@ -13,6 +13,7 @@ import struct
 import subprocess
 import tempfile
 
+from ..payload import load as load_payload
 from ..support_matrix import architectures, machines
 from .. import installed_evidence as evidence
 from ..installed_cases.package_payload import (
@@ -22,7 +23,8 @@ from ..installed_cases.package_payload import (
     verify,
 )
 
-ROLES = {"painted-wolf-code", "pw", "pw-logs", "pw-vault-identity", "pw-document-core", "bialy", "nativegen"}
+PAYLOAD = load_payload()
+ROLES = {PAYLOAD["application"], *PAYLOAD["runtime_attestation_helpers"]}
 SETUID_LAUNCHER = Path("/") / RELATIVE_SETUID_LAUNCHER
 MANIFEST_LIMIT = 16 << 20
 

@@ -26,4 +26,11 @@ def load(path=CATALOG):
             or bootstrap["name"] in catalog["helpers"]
             or bootstrap["path"] != "/usr/libexec/painted-wolf-code/" + bootstrap["name"]):
         raise ValueError("payload.setuid_bootstrap must name one program installed outside the payload under /usr/libexec/painted-wolf-code")
+    if not isinstance(catalog.get("application"), str) or not NAME.fullmatch(catalog["application"]) or catalog["application"] in catalog["helpers"]:
+        raise ValueError("Linux application must have a distinct executable identity")
+    for field in ("runtime_attestation_helpers", "native_package_only"):
+        roles = catalog.get(field)
+        if (not isinstance(roles, list) or not roles or any(role not in catalog["helpers"] for role in roles)
+                or len(roles) != len(set(roles))):
+            raise ValueError(f"payload.{field} must select distinct required helpers")
     return catalog

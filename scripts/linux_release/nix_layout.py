@@ -8,11 +8,13 @@ from pathlib import Path
 import struct
 
 from . import nix_apparmor, payload_inventory
+from .payload import load as load_payload
+from .support_matrix import machines
 
 FORMAT_VERSION = payload_inventory.FORMAT_VERSION
-ROLES = ("painted-wolf-code", "pw", "pw-logs", "pw-vault-identity", "pw-document-core", "bialy", "nativegen", "pw-desktop-settings",
-         "pw-launch-entry", "pw-mount-intake-transition")
-MACHINES = {"x86_64": 62, "aarch64": 183}
+PAYLOAD = load_payload()
+ROLES = (PAYLOAD["application"], *(role for role in PAYLOAD["helpers"] if role not in PAYLOAD["native_package_only"]))
+MACHINES = {name: row["elf_machine"] for name, row in machines().items()}
 
 
 def elf_architecture(path: Path, architecture: str, required=False):
