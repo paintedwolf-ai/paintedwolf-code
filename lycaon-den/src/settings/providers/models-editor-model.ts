@@ -233,11 +233,9 @@ export type ModelAssignmentOption = {
 };
 
 /** Local, cloud, or custom placement in provider/model pickers, in picker order. */
-const PROVIDER_PICKER_GROUP_ORDER = ["local", "cloud", "custom"] as const;
+const PROVIDER_PICKER_GROUP_ORDER = ["local", "cloud", "custom", "other"] as const;
 
 export type ProviderPickerGroup = (typeof PROVIDER_PICKER_GROUP_ORDER)[number];
-
-const CUSTOM_PROVIDER_KINDS = new Set(["openai-compatible"]);
 
 export const INCLUDED_PROVIDER_ID = "nativegen";
 
@@ -247,22 +245,6 @@ export function isIncludedProvider(
   const id = provider.id?.trim() ?? "";
   const kind = provider.kind?.trim() || id;
   return id === INCLUDED_PROVIDER_ID || kind === INCLUDED_PROVIDER_ID;
-}
-
-const LOCAL_PROVIDER_KINDS = new Set([
-  INCLUDED_PROVIDER_ID,
-  "ollama",
-  "lmstudio",
-  "omlx",
-  "litellm-proxy",
-]);
-
-export function providerKindIsCustom(kind: string): boolean {
-  return CUSTOM_PROVIDER_KINDS.has(kind);
-}
-
-export function providerKindIsLocal(kind: string): boolean {
-  return LOCAL_PROVIDER_KINDS.has(kind);
 }
 
 /** Empty platforms and unknown hosts allow the provider. */
@@ -275,45 +257,8 @@ export function providerPlatformsSupported(
   return platforms.includes(host);
 }
 
-export function providerPickerGroupForKind(
-  kind: string,
-  requiresApiKey: boolean,
-  baseUrl: string,
-): ProviderPickerGroup {
-  if (kind.trim() === INCLUDED_PROVIDER_ID) {
-    return "local";
-  }
-  if (providerKindIsCustom(kind)) {
-    return "custom";
-  }
-  if (providerKindIsLocal(kind)) {
-    return "local";
-  }
-  return deploymentGroupFromEndpoint(requiresApiKey, baseUrl);
-}
-
-export function providerPickerGroup(
-  provider: ProviderMeta,
-): ProviderPickerGroup {
-  return providerPickerGroupForKind(
-    providerKind(provider),
-    provider.requires_api_key,
-    provider.base_url ?? "",
-  );
-}
-
-function deploymentGroupFromEndpoint(
-  requiresApiKey: boolean,
-  baseUrl: string,
-): ProviderPickerGroup {
-  if (providerEndpointIsLoopback(baseUrl)) {
-    return "local";
-  }
-  // Keyless HTTP endpoints are local; derived endpoints stay hosted.
-  if (!requiresApiKey && /^https?:\/\//i.test(baseUrl.trim())) {
-    return "local";
-  }
-  return "cloud";
+export function providerPickerGroup(provider: Pick<ProviderMeta, "picker_group">): ProviderPickerGroup {
+  return provider.picker_group ?? "other";
 }
 
 function providerPickerGroupLabel(group: ProviderPickerGroup): string {
@@ -324,6 +269,8 @@ function providerPickerGroupLabel(group: ProviderPickerGroup): string {
       return MODELS_SETTINGS_COPY.providerGroupCloud;
     case "custom":
       return MODELS_SETTINGS_COPY.providerGroupCustom;
+    case "other":
+      return MODELS_SETTINGS_COPY.providerGroupOther;
   }
 }
 
@@ -439,7 +386,7 @@ export function modelAssignmentOptionGroups(
   const byGroup = new Map<ProviderPickerGroup, ModelAssignmentOption[]>();
   for (const option of flat) {
     const provider = providers.find((p) => p.id === option.provider_id);
-    const group = provider ? providerPickerGroup(provider) : "cloud";
+    const group = provider ? providerPickerGroup(provider) : "other";
     const bucket = byGroup.get(group) ?? [];
     bucket.push(option);
     byGroup.set(group, bucket);
@@ -477,7 +424,7 @@ export function modelAssignmentOptionGroupsForPicker(
   };
   const group = provider
     ? providerPickerGroup(provider)
-    : providerPickerGroupForKind(value.provider_id, true, "");
+    : "other";
   const label = providerPickerGroupLabel(group);
   const existing = base.find((entry) => entry.group === group);
   if (existing) {
@@ -609,7 +556,7 @@ export function providerShowsApiKeyControls(provider: ProviderMeta): boolean {
   return (
     providerUsesApiKey(provider) ||
     provider.credential_present ||
-    providerKindIsCustom(providerKind(provider))
+    provider.picker_group === "custom"
   );
 }
 
@@ -684,11 +631,7 @@ export function providerKindTemplateGroups(
     .filter((t) => providerPlatformsSupported(t.platforms))
     .sort((a, b) => a.label.localeCompare(b.label));
   for (const template of sorted) {
-    const group = providerPickerGroupForKind(
-      template.kind,
-      template.requires_api_key,
-      template.base_url,
-    );
+    const group = providerPickerGroup(template);
     const bucket = byGroup.get(group) ?? [];
     bucket.push(template);
     byGroup.set(group, bucket);

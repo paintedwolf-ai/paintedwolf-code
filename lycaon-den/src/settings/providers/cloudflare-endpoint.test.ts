@@ -15,7 +15,7 @@ describe("Cloudflare endpoint editing", () => {
     (value) => {
       const url = `https://api.cloudflare.com/client/v4/accounts/${value}/ai/v1`;
       expect(cloudflareAccountEndpoint(url)?.accountId).toBe("");
-      expect(providerEndpointError("cloudflare-workers-ai", url)).toBeTruthy();
+      expect(providerEndpointError(true, url)).toBeTruthy();
     },
   );
 
@@ -23,11 +23,11 @@ describe("Cloudflare endpoint editing", () => {
     "rejects an endpoint the account editor cannot parse: %s",
     (url) => {
       expect(cloudflareAccountEndpoint(url)).toBeNull();
-      expect(providerEndpointError("cloudflare-workers-ai", url)).toBeTruthy();
+      expect(providerEndpointError(true, url)).toBeTruthy();
     },
   );
 
   it("does not apply Cloudflare validation to other provider kinds", () => {
-    expect(providerEndpointError("openai-compatible", "http://localhost:1234/v1")).toBeUndefined();
+    expect(providerEndpointError(false, "http://localhost:1234/v1")).toBeUndefined();
   });
 });

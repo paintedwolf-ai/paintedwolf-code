@@ -198,6 +198,7 @@ export const MODELS_SETTINGS_COPY = {
   providerGroupLocal: "Run locally",
   providerGroupCloud: "Cloud / hosted",
   providerGroupCustom: "Custom",
+  providerGroupOther: "Other providers",
   providerRequireApiKey: "Requires an API key",
 } as const;
 
