@@ -135,7 +135,7 @@ func runSummarize(inv *invocation) error {
 		}
 	}
 	for _, window := range windows {
-		if window.Path != "inline" {
+		if !window.Inline {
 			docID, docRev := captureWindowDocumentIdentity(inv.ctx, inv.tc, window.RootID, window.ScopeRel, window.Path, window.StartLine, window.EndLine, window.Body)
 			tools.RecordProgramWindow(inv.ctx, tools.ProgramWindow{
 				Path:             window.Path,

@@ -29,7 +29,7 @@ func TestEnricher_DoesNotRenderSandboxCodes(t *testing.T) {
 
 func TestEnricher_RendersRaisedBannerFacts(t *testing.T) {
 	hints := &HintConfig{HintCodes: map[string]HintEntry{
-		"BOARD_EMPTY_SKIP_TO_VERIFY": {
+		policycode.WebSearchDuplicateQuery.String(): {
 			Emit: "banner", What: "Worker {{ paintedwolf.job_id }} queued", Fix: "Wait for completion",
 		},
 	}}
@@ -40,50 +40,13 @@ func TestEnricher_RendersRaisedBannerFacts(t *testing.T) {
 		Tool:      "task",
 		Output:    `{"job_id":"job-1","status":"enqueued"}`,
 		Facts: ToolResultFacts{}.WithFeedback(
-			policycode.BoardEmptySkipToVerify, map[string]any{"job_id": "job-1"}, nil,
+			policycode.WebSearchDuplicateQuery, map[string]any{"job_id": "job-1"}, nil,
 		),
 	}).Output
-	for _, want := range []string{"Worker job-1 queued", "Code: BOARD_EMPTY_SKIP_TO_VERIFY"} {
+	for _, want := range []string{"Worker job-1 queued", "Code: WEB_SEARCH_DUPLICATE_QUERY"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("raised banner missing %q:\n%s", want, out)
 		}
-	}
-}
-
-func TestEnricher_FindOverflowNarrowBanner(t *testing.T) {
-	hints := &HintConfig{HintCodes: map[string]HintEntry{
-		"FIND_OVERFLOW_NARROW": {Message: "narrow with name_glob"},
-	}}
-	e := NewToolOutputEnricher(hints, nil, nil)
-	digest := `{"view":"digest","selected":0,"total":1225,"distribution":[{"kind":"ext","key":".md","count":500}],"truncated":true}`
-	out := e.Enrich(t.Context(), EnrichInput{
-		SessionID: "s1",
-		Session:   &api.Session{ID: "s1"},
-		Tool:      "find",
-		Output:    "[find#1]\n" + digest,
-	}).Output
-	if !strings.Contains(out, "Code: FIND_OVERFLOW_NARROW") {
-		t.Fatalf("missing find overflow banner:\n%s", out)
-	}
-	if !strings.Contains(out, "narrow with name_glob") {
-		t.Fatalf("missing hint message:\n%s", out)
-	}
-}
-
-func TestEnricher_FindOverflowNarrowOnWorkerChild(t *testing.T) {
-	hints := &HintConfig{HintCodes: map[string]HintEntry{
-		"FIND_OVERFLOW_NARROW": {Message: "narrow with name_glob"},
-	}}
-	e := NewToolOutputEnricher(hints, nil, nil)
-	parent := "parent-1"
-	out := e.Enrich(t.Context(), EnrichInput{
-		SessionID: "child-1",
-		Session:   &api.Session{ID: "child-1", ParentSessionID: parent},
-		Tool:      "find",
-		Output:    `{"view":"digest","selected":0,"truncated":true,"distribution":[{"kind":"dir","key":".","count":500}]}`,
-	}).Output
-	if !strings.Contains(out, "Code: FIND_OVERFLOW_NARROW") {
-		t.Fatalf("worker child should get find overflow banner:\n%s", out)
 	}
 }
 
@@ -118,34 +81,17 @@ func TestEnricher_ProgressBannerDedupHash(t *testing.T) {
 	}
 }
 
-func TestEnricher_BoardEmptyBanner(t *testing.T) {
-	hints := &HintConfig{HintCodes: map[string]HintEntry{
-		"BOARD_EMPTY_SKIP_TO_VERIFY": {Message: "board empty — skip to verify"},
-	}}
-	e := NewToolOutputEnricher(hints, nil, nil)
-	out := e.Enrich(t.Context(), EnrichInput{
-		SessionID: "s1",
-		Session:   &api.Session{ID: "s1"},
-		Tool:      "pack_board",
-		Output:    `{"board_chars":0,"legs":[]}`,
-	}).Output
-	if !strings.Contains(out, "Code: BOARD_EMPTY_SKIP_TO_VERIFY") {
-		t.Fatalf("missing board empty banner:\n%s", out)
-	}
-}
-
 func TestEnricher_WorkerChildSkipsCoordinatorBanners(t *testing.T) {
 	hints := &HintConfig{HintCodes: map[string]HintEntry{
-		"BOARD_EMPTY_SKIP_TO_VERIFY": {Message: "board empty — skip to verify"},
-		"SPEC_POSTURE_PROGRESS":      {Message: "progress {{ paintedwolf.progress }} next {{ paintedwolf.next_action }}"},
+		"SPEC_POSTURE_PROGRESS": {Message: "progress {{ paintedwolf.progress }} next {{ paintedwolf.next_action }}"},
 	}}
 	e := NewToolOutputEnricher(hints, nil, nil)
 	parent := "parent-1"
 	out := e.Enrich(t.Context(), EnrichInput{
 		SessionID: "child-1",
 		Session:   &api.Session{ID: "child-1", ParentSessionID: parent, Posture: api.SessionPostureSpec},
-		Tool:      "pack_board",
-		Output:    `{"board_chars":0,"legs":[]}`,
+		Tool:      "read",
+		Output:    "ok",
 		PlanProgress: PlanProgress{
 			PhaseInferred:     1,
 			PhaseInferredName: "stub",
@@ -154,9 +100,6 @@ func TestEnricher_WorkerChildSkipsCoordinatorBanners(t *testing.T) {
 			ChecklistHash:     "h1",
 		},
 	}).Output
-	if strings.Contains(out, "Code: BOARD_EMPTY_SKIP_TO_VERIFY") {
-		t.Fatalf("worker child should not get coordinator banners:\n%s", out)
-	}
 	if strings.Contains(out, "Code: SPEC_POSTURE_PROGRESS") {
 		t.Fatalf("worker child should not get spec progress banner:\n%s", out)
 	}
@@ -374,14 +317,6 @@ func TestEnricher_WorkflowPhaseExitRequired(t *testing.T) {
 	if !strings.Contains(out, "Code: WORKFLOW_PHASE_EXIT_REQUIRED") ||
 		!strings.Contains(out, "workflow_advance") {
 		t.Fatalf("missing phase-exit recovery:\n%s", out)
-	}
-}
-
-func TestEnricherBoardRequiresExplicitMeasurement(t *testing.T) {
-	for _, raw := range []string{`{}`, `{"board_chars":null}`, `{"roster":{"running":[{"job_id":"job-1"}]}}`, `{"board_chars":1}`} {
-		if boardIsEmpty(raw) {
-			t.Fatalf("unmeasured/nonempty view treated as empty: %s", raw)
-		}
 	}
 }
 

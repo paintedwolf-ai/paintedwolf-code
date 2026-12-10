@@ -18,6 +18,7 @@ func WorkspaceKey(projectID, workerRecordID, jobID string) string {
 	return uuid.NewSHA1(keyNamespace, []byte(strings.TrimSpace(projectID)+":"+id)).String()
 }
 
+// DisplayLabel prefers the roster name, then the agent type and stable workspace key.
 func DisplayLabel(workerName, agentType, workspaceKey string) string {
 	if name := strings.TrimSpace(workerName); name != "" {
 		return name

@@ -39,7 +39,6 @@ var (
 	BackgroundCapReached                        = Code{"BACKGROUND_CAP_REACHED", api.ToolResultUiVisibilityBenign}
 	BackgroundHandleNotFound                    = Code{"BACKGROUND_HANDLE_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	BackgroundHandleRequired                    = Code{"BACKGROUND_HANDLE_REQUIRED", api.ToolResultUiVisibilityBenign}
-	BoardEmptySkipToVerify                      = Code{"BOARD_EMPTY_SKIP_TO_VERIFY", api.ToolResultUiVisibilityBenign}
 	BrowserEngineUnavailable                    = Code{"BROWSER_ENGINE_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	BrowserUnavailable                          = Code{"BROWSER_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	CaptureActionFailed                         = Code{"CAPTURE_ACTION_FAILED", api.ToolResultUiVisibilityBenign}
@@ -192,7 +191,6 @@ var (
 	FetchUrlTypeUnsupported                     = Code{"FETCH_URL_TYPE_UNSUPPORTED", api.ToolResultUiVisibilityBenign}
 	FileChangeApprovalUnavailable               = Code{"FILE_CHANGE_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	FindInvalidType                             = Code{"FIND_INVALID_TYPE", api.ToolResultUiVisibilityBenign}
-	FindOverflowNarrow                          = Code{"FIND_OVERFLOW_NARROW", api.ToolResultUiVisibilityBenign}
 	FindPathNotFound                            = Code{"FIND_PATH_NOT_FOUND", api.ToolResultUiVisibilityBenign}
 	FindingUngrounded                           = Code{"FINDING_UNGROUNDED", api.ToolResultUiVisibilityBenign}
 	GitBisectDirtyTree                          = Code{"GIT_BISECT_DIRTY_TREE", api.ToolResultUiVisibilityBenign}

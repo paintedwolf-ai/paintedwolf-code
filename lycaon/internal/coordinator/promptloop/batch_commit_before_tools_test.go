@@ -3,15 +3,16 @@ package promptloop
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/tools/toolstest"
-
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -268,4 +269,23 @@ func TestDispatchRejectionsPreserveIndependentPeersAndHistory(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An overlay promote result keeps its structure when its spill code was raised
+// or its payload carries conflicts, never because its text names the code.
+func TestOverlayPromoteDietStampFollowsRaisedCode(t *testing.T) {
+	conflict := `{"job_id":"j","conflict_digest":[{"path":"a.go"}]}`
+	for _, tool := range []string{"preview_overlay", "promote_overlay", "read"} {
+		for _, content := range []string{"spilled preview mentioning " + policycode.OverlayPromoteSpill.String(), conflict} {
+			for _, codes := range [][]string{nil, {policycode.OverlayPromoteSpill.String()}} {
+				msg := &api.Message{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Content: content, Codes: codes}}
+				stampDietFieldsOnCommit(tool, msg)
+				want := tooloutput.IsOverlayPromoteTool(tool) && (content == conflict || slices.Contains(codes, policycode.OverlayPromoteSpill.String()))
+				if got := msg.Diet != nil && msg.Diet.Source == api.MessageDietSourceOverlayMerge; got != want {
+					t.Errorf("%s, codes %v, content %q: stamped %v, want %v", tool, codes, content, got, want)
+				}
+			}
+		}
+	}
+	stampDietFieldsOnCommit("preview_overlay", nil)
 }

@@ -120,7 +120,11 @@ func CloneSubtree(n *SubtreeNode) *SubtreeNode {
 	if n == nil {
 		return nil
 	}
-	out := &SubtreeNode{
+	var children []*SubtreeNode
+	for _, c := range n.Children {
+		children = append(children, CloneSubtree(c))
+	}
+	return &SubtreeNode{
 		CatalogRootID:   n.CatalogRootID,
 		UnknownMaterial: n.UnknownMaterial,
 		Representative:  n.Representative,
@@ -129,15 +133,14 @@ func CloneSubtree(n *SubtreeNode) *SubtreeNode {
 		LoadChildren:    n.LoadChildren,
 		Path:            n.Path,
 		Kind:            n.Kind,
+		Children:        children,
 		RollupOnly:      n.RollupOnly,
 		ScopePaths:      append([]string(nil), n.ScopePaths...),
 		Cursor:          n.Cursor,
 		CursorScope:     n.CursorScope,
 		Revision:        n.Revision,
 		Material:        n.Material,
+		Rollup:          n.Rollup,
+		RollupChildren:  n.RollupChildren,
 	}
-	for _, c := range n.Children {
-		out.Children = append(out.Children, CloneSubtree(c))
-	}
-	return out
 }

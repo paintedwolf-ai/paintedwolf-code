@@ -188,6 +188,9 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 		if tctx.Effects.Out != nil {
 			// The query identifies a search result spanning multiple hosts.
 			tctx.Effects.Out.RetrievedFrom = strings.Join(strings.Fields(query), " ")
+			if result.RepeatSearch {
+				tctx.Effects.Out.Facts = tctx.Effects.Out.Facts.WithFeedback(policycode.WebSearchDuplicateQuery, map[string]any{"tool": SearchToolName}, nil)
+			}
 		}
 		return appendPeriodHint(appendSecretReceipt(ctx, string(out)), query, period), nil
 	}); err != nil {

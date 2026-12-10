@@ -2,6 +2,7 @@ package compaction
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
@@ -18,9 +19,9 @@ const (
 )
 
 // IsOverlayPromoteConflictProtected reports tool output that must not be LLM-summarized
-// (preview_overlay / promote_overlay assessments with conflicts or spill_path).
-func IsOverlayPromoteConflictProtected(content string) bool {
-	return inspectOverlayPromoteToolContent(content).protected
+// (preview_overlay / promote_overlay assessments that spilled, or carry conflicts or spill_path).
+func IsOverlayPromoteConflictProtected(content string, codes []string) bool {
+	return slices.Contains(codes, policycode.OverlayPromoteSpill.String()) || inspectOverlayPromoteToolContent(content).protected
 }
 
 // TrimOverlayPromoteChunk shrinks oversized overlay promote tool output without
@@ -118,12 +119,8 @@ func inspectOverlayPromoteToolContent(content string) overlayPromoteInspection {
 	if content == "" {
 		return overlayPromoteInspection{}
 	}
-	inspection := overlayPromoteInspection{
-		protected: strings.Contains(content, policycode.OverlayPromoteSpill.String()),
-	}
 	_, jsonPart, banners, ok := hostmarker.SplitToolJSONBody(content)
-	inspection.banners = banners
-	inspection.validPayload = ok
+	inspection := overlayPromoteInspection{banners: banners, validPayload: ok}
 	if !inspection.validPayload {
 		return inspection
 	}
@@ -131,8 +128,7 @@ func inspectOverlayPromoteToolContent(content string) overlayPromoteInspection {
 		inspection.validPayload = false
 		return inspection
 	}
-	inspection.protected = inspection.protected ||
-		len(inspection.result.ConflictDigest) > 0 ||
+	inspection.protected = len(inspection.result.ConflictDigest) > 0 ||
 		len(inspection.result.Conflicts) > 0 ||
 		strings.TrimSpace(inspection.result.SpillPath) != "" ||
 		overlayPromoteHasConflictPath(inspection.result)

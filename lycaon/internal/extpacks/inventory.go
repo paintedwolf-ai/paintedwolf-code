@@ -19,13 +19,22 @@ const NextStepsKindRoot = "host/next-steps"
 // NextStepsUnitID returns the catalog unit for a rule code.
 func NextStepsUnitID(code string) string { return NextStepsKindRoot + "/" + code }
 
+// Kind roots that other packages name directly.
+const (
+	WorkflowsKindRoot   = "workflows"
+	AgentsKindRoot      = "agents"
+	CommandsKindRoot    = ContributionRootPrefix + "commands"
+	KeybindingsKindRoot = ContributionRootPrefix + "keybindings"
+	ThemesKindRoot      = ContributionRootPrefix + "themes"
+)
+
 // inventoryKindRoots contains content resolved through pack composition.
 var inventoryKindRoots = []string{
 	"policy",
 	"guidance",
-	"workflows",
+	WorkflowsKindRoot,
 	ArchiveKindRoot,
-	"agents",
+	AgentsKindRoot,
 	"tools",
 	"approvals",
 	"playbooks",
@@ -37,11 +46,11 @@ var inventoryKindRoots = []string{
 	NextStepsKindRoot,
 	"shared",
 	"mcp_bindings",
-	"contributions/commands",
+	CommandsKindRoot,
 	"contributions/menus",
-	"contributions/keybindings",
+	KeybindingsKindRoot,
 	"contributions/editor-actions",
-	"contributions/themes",
+	ThemesKindRoot,
 	"contributions/configuration",
 	"contributions/mcp-requirements",
 	"contributions/search-sources",
@@ -90,23 +99,23 @@ func (c ProjectScopeClass) String() string {
 
 // Every inventory root has one project-scope class.
 var projectScopeByKind = map[string]ProjectScopeClass{
-	"workflows": ScopeShared,
+	WorkflowsKindRoot: ScopeShared,
 	// Sealed copies serve existing runs; projects cannot replace them.
 	ArchiveKindRoot: ScopeDeviceOnly,
-	"agents":        ScopeShared,
+	AgentsKindRoot:  ScopeShared,
 	"guidance":      ScopeShared,
 	"shared":        ScopeShared,
 	"policy":        ScopeAdditive,
 	"approvals":     ScopeAdditive,
 	"playbooks":     ScopeAdditive,
 	// Contributions require device installation.
-	"contributions/commands":         ScopeDeviceOnly,
+	CommandsKindRoot:                 ScopeDeviceOnly,
 	"contributions/menus":            ScopeDeviceOnly,
-	"contributions/keybindings":      ScopeDeviceOnly,
+	KeybindingsKindRoot:              ScopeDeviceOnly,
 	"contributions/editor-actions":   ScopeDeviceOnly,
 	"contributions/configuration":    ScopeDeviceOnly,
 	"contributions/mcp-requirements": ScopeDeviceOnly,
-	"contributions/themes":           ScopeDeviceOnly,
+	ThemesKindRoot:                   ScopeDeviceOnly,
 	"contributions/search-sources":   ScopeDeviceOnly,
 	"contributions/operations":       ScopeDeviceOnly,
 	"tools":                          ScopeDeviceOnly,
@@ -286,7 +295,7 @@ func isYAMLPath(rel string) bool {
 
 func packYAMLConsumed(packID, rel string) bool {
 	rel = filepath.ToSlash(strings.TrimSpace(rel))
-	if rel == config.PackManifestName || rel == filepath.ToSlash(filepath.Join("agents", "prompts", config.PersonaContractFile)) {
+	if rel == config.PackManifestName || rel == filepath.ToSlash(filepath.Join(AgentsKindRoot, "prompts", config.PersonaContractFile)) {
 		return true
 	}
 	if strings.HasPrefix(filepath.Base(rel), "_") {
@@ -346,10 +355,10 @@ func UnitIDFor(packID, rel string) string {
 		return kindRoot + "/" + packID + ProviderSeparator + stem
 	}
 	switch kindRoot {
-	case "workflows":
+	case WorkflowsKindRoot:
 		// workflows/<id>/workflow.yaml → workflows/<id>
 		if len(parts) >= 2 && parts[len(parts)-1] == "workflow.yaml" {
-			return "workflows/" + parts[1]
+			return WorkflowUnitIDPrefix + parts[1]
 		}
 		// workflows/_templates/name.yaml → workflows/_templates/name (same for _topologies)
 		if len(parts) >= 3 && strings.HasPrefix(parts[1], "_") {
@@ -358,7 +367,7 @@ func UnitIDFor(packID, rel string) string {
 			if stem == "" || stem == leaf {
 				return ""
 			}
-			return "workflows/" + parts[1] + "/" + stem
+			return WorkflowUnitIDPrefix + parts[1] + "/" + stem
 		}
 		return ""
 	case ArchiveKindRoot:
@@ -404,7 +413,7 @@ func UnitIDFor(packID, rel string) string {
 			return ""
 		}
 		return kindRoot + "/" + packID + ProviderSeparator + stem
-	case "agents":
+	case AgentsKindRoot:
 		if strings.HasSuffix(rel, ".md") || strings.HasSuffix(rel, ".yaml") {
 			return strings.TrimSuffix(strings.TrimSuffix(rel, ".md"), ".yaml")
 		}
