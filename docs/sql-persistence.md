@@ -159,7 +159,7 @@ A database table is not automatically a fact. Classification depends on whether 
 | Shape | Recovery rule |
 |---|---|
 | Turns, attempts, settled model outputs, tool receipts, worker results, workflow runs, evidence records, authorization events | durable facts; retention or deletion is explicit |
-| Session entries | immutable typed ordering references; rewind deletes an explicit suffix |
+| Session entries | immutable transcript slot order; rewind deletes an explicit suffix, with the turns whose submissions or settled model outputs name a message in it |
 | Human/host message payloads | durable transcript facts ordered by `session_entries` |
 | Model-backed message fields and worker cards | durable read projections; repairable from settled outputs and worker results/checkpoints |
 | Search/FTS rows | rebuildable projection from source facts |

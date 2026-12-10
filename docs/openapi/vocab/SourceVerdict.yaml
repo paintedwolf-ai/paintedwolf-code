@@ -1,0 +1,13 @@
+# SourceVerdict: stored in invocation_receipts.source_verdict and carried by
+# InvocationReceipt.source_verdict. The pkg/api constants and the OpenAPI
+# schema are generated from this file.
+name: SourceVerdict
+go_package: lycaon/pkg/api
+openapi: true
+go_untyped: true
+go_const_prefix: SourceVerdict
+description: The verdict on a tool call's source evidence.
+values:
+  - id: passed
+  - id: failed
+  - id: unverifiable

@@ -192,7 +192,7 @@ The host keeps authoritative facts separate from consumer views:
 | Layer | Role | Examples |
 |-------|------|----------|
 | **Facts** | What happened and what authority exists | Human/host utterance payloads, turn attempts, settled model outputs, tool receipts, worker attempts/results, workflow runs, evidence, approvals, findings |
-| **Ordered references** | Stable session narrative order without copying every resource | Typed `session_entries` pointing at transcript slots, model outputs, tool receipts, worker jobs, workflow facts, and host facts |
+| **Ordered references** | Stable session narrative order without copying every resource | `session_entries` ordering transcript slots; a slot's message row carries its typed links, such as `model_outputs.message_id` |
 | **Projections** | A bounded view for one consumer | Execution-backed message fields, model history, Den DTOs, action card descriptors, worker cards, board state, search results |
 | **Caches** | Rebuildable acceleration | Source catalogs and structural analysis, web index, model and pricing feeds |
 

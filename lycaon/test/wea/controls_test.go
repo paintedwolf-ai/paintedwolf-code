@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // manualClock provides deterministic time control for in-process service expiry checks (D3).
@@ -177,7 +178,7 @@ func TestInProcessLanePresenceServiceExpiryWithManualClockAndBarrier(t *testing.
 	opened := presence.NewUnlock(chatSessionID, presence.Verified{
 		ChallengeID:   unlockID,
 		PersonID:      ownerPersonID,
-		Authenticator: presence.AuthenticatorMacOS,
+		Authenticator: string(api.PresenceAuthenticatorMacOS),
 		WindowLabel:   "wea-inproc-window",
 		VerifiedAt:    t0,
 	})

@@ -172,11 +172,6 @@ func (s *Service) RevokeProject(ctx context.Context, projectID, reference, perso
 	return s.revokeRow(ctx, row, revoker{by: revokedByPerson, personID: personID})
 }
 
-const (
-	revokedByPerson = "person"
-	revokedByAgent  = "agent"
-)
-
 // revoker is who ended a capability: a person, or the agent that authored it.
 // allowed, when set, decides authority under the mutation lock so a concurrent
 // replace or hold cannot change custody between the check and the revoke.

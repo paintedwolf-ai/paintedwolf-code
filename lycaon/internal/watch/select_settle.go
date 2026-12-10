@@ -302,12 +302,8 @@ func armLeaseWithSelectionsTx(ctx context.Context, tx *sql.Tx, lease awaitstore.
 		return awaitstore.Lease{}, time.Time{}, err
 	}
 	nowStr := now.UTC().Format(time.RFC3339Nano)
-	if strings.TrimSpace(lease.WorkerJobID) == "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE wait_leases SET resume_delivered_at = ?, updated_at = ?
-			WHERE session_id = ? AND worker_job_id IS NULL AND status IN ('resolved', 'timed_out') AND resume_delivered_at IS NULL`,
-			nowStr, nowStr, lease.SessionID); err != nil {
-			return awaitstore.Lease{}, time.Time{}, err
-		}
+	if err := awaitstore.RetirePriorCoordinatorWakes(ctx, tx, lease, nowStr); err != nil {
+		return awaitstore.Lease{}, time.Time{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE wait_leases SET status = 'canceled', updated_at = ?, resolved_at = ? WHERE session_id = ? AND status = 'armed'`,

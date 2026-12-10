@@ -24,7 +24,7 @@ func TestTouchCoordinatorWriteScopeRefusal(t *testing.T) {
 			h.tc.Identity.Agent = profile
 			h.tc.Turn.TurnSurfaceID = toolcontract.SurfaceImplementInvestigate
 			words := []string{"touch"}
-			certainty := toolcontract.NoEffect
+			certainty := toolcontract.EffectNone
 			hadEffect := name == "previous operand committed"
 			if hadEffect {
 				words = append(words, "./allowed.txt")

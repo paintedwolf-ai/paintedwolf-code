@@ -24,7 +24,7 @@ func TestWorkerSummariesPreserveEveryUnfinishedStatus(t *testing.T) {
 			snapshot := api.BoardSnapshot{Workers: &api.BoardWorkersSlice{"tasks": tasks}}
 			summary := BuildBoardSummary(snapshot)
 			line := packboard.FormatWorkLine(tasks, time.Now())
-			terminal := status == api.WorkerStatusComplete || status == api.WorkerStatusFailed || status == api.WorkerStatusCanceled
+			terminal := status.IsTerminal()
 			if strings.Contains(summary, "All workers complete") != (status == api.WorkerStatusComplete) {
 				t.Fatalf("status %q misrepresented by summary %q", status, summary)
 			}

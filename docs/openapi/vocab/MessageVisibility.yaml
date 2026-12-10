@@ -1,5 +1,8 @@
 name: MessageVisibility
 go_const_prefix: MessageVisibility
+groups:
+  searchable: People see the message in the chat, so project search indexes it.
 values:
   - id: transcript
+    groups: [searchable]
   - id: internal

@@ -1,0 +1,8 @@
+# SourceHistoryAvailability: stored in source_history_entries.availability.
+name: SourceHistoryAvailability
+go_package: lycaon/internal/db
+go_const_prefix: SourceHistoryAvailability
+description: Whether a source history entry's content can still be restored.
+values:
+  - id: available
+  - id: unavailable

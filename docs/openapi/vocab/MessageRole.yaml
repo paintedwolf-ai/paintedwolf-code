@@ -1,0 +1,11 @@
+name: MessageRole
+go_const_prefix: MessageRole
+groups:
+  conversational: The message is one side of the conversation between the person and the agent.
+values:
+  - id: user
+    groups: [conversational]
+  - id: assistant
+    groups: [conversational]
+  - id: tool
+  - id: system

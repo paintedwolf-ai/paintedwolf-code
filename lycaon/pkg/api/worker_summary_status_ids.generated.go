@@ -30,3 +30,19 @@ var allWorkerSummaryStatusValues = []WorkerSummaryStatus{
 func AllWorkerSummaryStatusValues() []WorkerSummaryStatus {
 	return append([]WorkerSummaryStatus(nil), allWorkerSummaryStatusValues...)
 }
+
+// IsSatisfiesDependents reports whether the value is in the
+// satisfies_dependents group: The round finished with a result its dependents
+// may build on.
+func (v WorkerSummaryStatus) IsSatisfiesDependents() bool {
+	switch v {
+	case WorkerSummaryStatusComplete, WorkerSummaryStatusOpen:
+		return true
+	}
+	return false
+}
+
+// WorkerSummaryStatusSatisfiesDependentsValues returns the satisfies_dependents group in vocab order.
+func WorkerSummaryStatusSatisfiesDependentsValues() []WorkerSummaryStatus {
+	return []WorkerSummaryStatus{WorkerSummaryStatusComplete, WorkerSummaryStatusOpen}
+}

@@ -8,6 +8,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 const claimPortableRecovery = `-- name: ClaimPortableRecovery :execrows
@@ -18,8 +19,16 @@ WHERE id = ?2 AND active_attempt_id = ?3
   AND origin = 'user' AND status = 'running' AND COALESCE(result_json, '') = ''
   AND NOT EXISTS (
       SELECT 1 FROM invocation_receipts AS r WHERE r.session_id = turns.session_id
-        AND (r.status = 'running' OR (r.status IN ('error', 'interrupted') AND r.invoked = 1
-             AND r.lifecycle NOT IN ('read_only', 'ephemeral_control') AND r.settled_at >= turns.created_at))
+        AND (r.status = 'running' OR (r.status IN (
+            -- codegen:InvocationStatus.settled_by_failure:start
+            'error', 'interrupted'
+            -- codegen:InvocationStatus.settled_by_failure:end
+        ) AND r.invoked = 1
+             AND r.lifecycle NOT IN (
+                 -- codegen:InvocationLifecycle.no_effect:start
+                 'read_only', 'ephemeral_control'
+                 -- codegen:InvocationLifecycle.no_effect:end
+             ) AND r.settled_at >= turns.created_at))
   )
 `
 
@@ -135,14 +144,42 @@ JOIN messages result ON result.session_id = turn.session_id AND result.role = 't
     AND json_extract(result.tool_result_json, '$.tool_call_id') = receipt.tool_call_id
 WHERE turn.id = ?1 AND turn.active_attempt_id = ?2
     AND turn.origin = 'user' AND turn.status = 'running'
-    AND receipt.tool_name IN ('command', 'python') AND receipt.status = 'completed'
+    AND receipt.tool_name IN (/*SLICE:portable_tools*/?) AND receipt.status = 'completed'
     AND receipt.invoked = 1 AND receipt.failure_code = ''
     AND NOT EXISTS (
         SELECT 1 FROM messages next WHERE next.session_id = turn.session_id AND next.ord > result.ord
           AND CASE next.role
-            WHEN 'user' THEN NOT (next.origin = 'host' AND next.visibility = 'internal' AND next.kind = 'coordinator_guidance')
-            WHEN 'tool' THEN COALESCE(json_extract(next.tool_result_json, '$.tool'), '') <> 'update_progress'
-            WHEN 'assistant' THEN next.draft_status <> 'withdrawn' AND NOT (
+            WHEN
+              -- codegen:MessageRole=user:start
+              'user'
+              -- codegen:MessageRole=user:end
+          THEN NOT (next.origin =
+              -- codegen:MessageOrigin=host:start
+              'host'
+              -- codegen:MessageOrigin=host:end
+          AND next.visibility =
+              -- codegen:MessageVisibility=internal:start
+              'internal'
+              -- codegen:MessageVisibility=internal:end
+          AND next.kind =
+              -- codegen:MessageKind=coordinator_guidance:start
+              'coordinator_guidance'
+              -- codegen:MessageKind=coordinator_guidance:end
+          )
+            WHEN
+              -- codegen:MessageRole=tool:start
+              'tool'
+              -- codegen:MessageRole=tool:end
+          THEN COALESCE(json_extract(next.tool_result_json, '$.tool'), '') <> 'update_progress'
+            WHEN
+              -- codegen:MessageRole=assistant:start
+              'assistant'
+              -- codegen:MessageRole=assistant:end
+          THEN next.draft_status <>
+              -- codegen:DraftStatus=withdrawn:start
+              'withdrawn'
+              -- codegen:DraftStatus=withdrawn:end
+          AND NOT (
                 next.content = '' AND COALESCE(json_array_length(next.tool_calls_json), 0) > 0 AND NOT EXISTS (
                     SELECT 1 FROM json_each(next.tool_calls_json) calls
                     WHERE COALESCE(json_extract(calls.value, '$.name'), '') <> 'update_progress'
@@ -154,8 +191,9 @@ WHERE turn.id = ?1 AND turn.active_attempt_id = ?2
 `
 
 type CompletedPortableFollowupReceiptParams struct {
-	TurnID    string         `json:"turn_id"`
-	AttemptID sql.NullString `json:"attempt_id"`
+	TurnID        string         `json:"turn_id"`
+	AttemptID     sql.NullString `json:"attempt_id"`
+	PortableTools []string       `json:"portable_tools"`
 }
 
 type CompletedPortableFollowupReceiptRow struct {
@@ -168,7 +206,19 @@ type CompletedPortableFollowupReceiptRow struct {
 // Follow the current turn's action through progress bookkeeping, but never past
 // another human request, substantive reply, or different tool effect.
 func (q *Queries) CompletedPortableFollowupReceipt(ctx context.Context, arg CompletedPortableFollowupReceiptParams) (CompletedPortableFollowupReceiptRow, error) {
-	row := q.db.QueryRowContext(ctx, completedPortableFollowupReceipt, arg.TurnID, arg.AttemptID)
+	query := completedPortableFollowupReceipt
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.TurnID)
+	queryParams = append(queryParams, arg.AttemptID)
+	if len(arg.PortableTools) > 0 {
+		for _, v := range arg.PortableTools {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:portable_tools*/?", strings.Repeat(",?", len(arg.PortableTools))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:portable_tools*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
 	var i CompletedPortableFollowupReceiptRow
 	err := row.Scan(
 		&i.SessionID,
@@ -203,7 +253,11 @@ const interruptUnpublishedAttempt = `-- name: InterruptUnpublishedAttempt :execr
 UPDATE turn_attempts SET status = 'interrupted', error = ?1,
     updated_at = ?2, completed_at = ?2
 WHERE id = ?3 AND turn_id = ?4
-  AND phase != 'finalizing' AND status IN ('running', 'interrupted')
+  AND phase != 'finalizing' AND status IN (
+      -- codegen:TurnStatus.stoppable_attempt:start
+      'running', 'interrupted'
+      -- codegen:TurnStatus.stoppable_attempt:end
+  )
 `
 
 type InterruptUnpublishedAttemptParams struct {
@@ -229,7 +283,11 @@ func (q *Queries) InterruptUnpublishedAttempt(ctx context.Context, arg Interrupt
 const interruptUnpublishedSubmissions = `-- name: InterruptUnpublishedSubmissions :exec
 UPDATE prompt_submissions SET status = 'interrupted', error = ?1,
     completed_at = ?2
-WHERE status IN ('running', 'queued') AND EXISTS (
+WHERE status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND EXISTS (
     SELECT 1 FROM turn_submissions ts JOIN turns t ON t.id = ts.turn_id
     WHERE ts.submission_id = prompt_submissions.id AND t.session_id = prompt_submissions.session_id
       AND t.id = ?3 AND t.active_attempt_id = ?4
@@ -257,7 +315,11 @@ const interruptUnpublishedTurn = `-- name: InterruptUnpublishedTurn :execrows
 UPDATE turns SET status = 'interrupted', error = ?1, revision = revision + 1,
     updated_at = ?2, completed_at = ?2
 WHERE id = ?3 AND active_attempt_id = ?4
-  AND status IN ('running', 'recovering')
+  AND status IN (
+      -- codegen:TurnStatus.unpublished:start
+      'running', 'recovering'
+      -- codegen:TurnStatus.unpublished:end
+  )
 `
 
 type InterruptUnpublishedTurnParams struct {
@@ -423,9 +485,17 @@ func (q *Queries) ListUnpublishedTurnAttempts(ctx context.Context, sessionFilter
 
 const recoverRunningTurnsForSession = `-- name: RecoverRunningTurnsForSession :exec
 UPDATE turns
-SET status = CASE WHEN origin IN ('user', 'worker') THEN 'recovering' ELSE 'interrupted' END,
+SET status = CASE WHEN origin IN (
+    -- codegen:TurnOrigin.resumable:start
+    'user', 'worker'
+    -- codegen:TurnOrigin.resumable:end
+) THEN 'recovering' ELSE 'interrupted' END,
     revision = revision + 1, updated_at = ?,
-    completed_at = CASE WHEN origin IN ('user', 'worker') THEN NULL ELSE ? END,
+    completed_at = CASE WHEN origin IN (
+        -- codegen:TurnOrigin.resumable:start
+        'user', 'worker'
+        -- codegen:TurnOrigin.resumable:end
+    ) THEN NULL ELSE ? END,
     error = 'host stopped during turn execution'
 WHERE turns.session_id = ? AND turns.status = 'running'
 `

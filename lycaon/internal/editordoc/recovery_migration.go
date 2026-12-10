@@ -3,6 +3,7 @@ package editordoc
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
 	"strings"
@@ -32,7 +33,7 @@ func (s *Store) SealLegacyRecovery(ctx context.Context, tx *sql.Tx) (bool, error
 	}
 	// An RC profile may have used both kinds of writer before the schema fence.
 	var priorSealing bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM store_meta WHERE key='recovery-storage/editor-v1' AND value IN ('complete','compact'))").Scan(&priorSealing); err != nil {
+	if err := tx.QueryRowContext(ctx, priorSealingSQL).Scan(&priorSealing); err != nil {
 		return false, err
 	}
 	var touched bool
@@ -145,3 +146,6 @@ func (s *Store) sealLegacyTable(ctx context.Context, tx *sql.Tx, table recoveryT
 		next = query + " WHERE " + after + ordered
 	}
 }
+
+//go:embed prior_sealing.sql
+var priorSealingSQL string

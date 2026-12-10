@@ -1,10 +1,14 @@
 name: WorkerSummaryStatus
 go_const_prefix: WorkerSummaryStatus
+groups:
+  satisfies_dependents: The round finished with a result its dependents may build on.
 values:
   - id: complete
+    groups: [satisfies_dependents]
   - id: partial
   - id: failed
   - id: canceled
   - id: held
   - id: open
+    groups: [satisfies_dependents]
   - id: needs_decision

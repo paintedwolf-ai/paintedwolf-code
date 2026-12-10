@@ -2,6 +2,7 @@ package backup
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"path/filepath"
 
@@ -11,7 +12,7 @@ import (
 )
 
 func validateRewindJournals(ctx context.Context, snapshot db.DBTX, files map[string]archiveSource) error {
-	rows, err := snapshot.QueryContext(ctx, `SELECT id,session_id,anchor_message_id,project_dir FROM rewind_operations WHERE status IN ('prepared','applying','files_applied','diverged')`)
+	rows, err := snapshot.QueryContext(ctx, pendingRewindJournalsSQL)
 	if err != nil {
 		return err
 	}
@@ -39,3 +40,6 @@ func validateRewindJournals(ctx context.Context, snapshot db.DBTX, files map[str
 	}
 	return rows.Err()
 }
+
+//go:embed pending_rewind_journals.sql
+var pendingRewindJournalsSQL string

@@ -66,6 +66,7 @@ type pass struct {
 	reads     map[string]bool // tables a reachable function names in a read
 	keysSet   map[string]bool
 	keysRead  map[string]archlint.Finding
+	embedded  map[types.Object]string // //go:embed variables → their file's text
 	product   productFlow
 	config    configFlow
 }
@@ -212,6 +213,7 @@ func load(cfg Config, goos string) (*pass, error) {
 		reads:     map[string]bool{},
 		keysSet:   map[string]bool{},
 		keysRead:  map[string]archlint.Finding{},
+		embedded:  embeddedStrings(initial),
 	}
 	if len(cfg.Product) > 0 {
 		productRoots, err := productMains(lc, pkgs, cfg.Product)

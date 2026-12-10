@@ -1,0 +1,8 @@
+# ArtifactRetentionClass: stored in artifacts.retention_class.
+name: ArtifactRetentionClass
+go_package: lycaon/internal/db
+go_const_prefix: ArtifactRetentionClass
+description: How an artifact is retained.
+values:
+  - id: artifact
+  - id: recording

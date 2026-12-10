@@ -40,7 +40,7 @@ func TestRetainedEndpointDiagnosticUsesTraceBudget(t *testing.T) {
 	if err != nil {
 		testutil.FailErr(t, "prepare invocation boundary", err)
 	}
-	child.settle(t.Context(), toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.NoEffect}, cause)
+	child.settle(t.Context(), toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, cause)
 	if e.traceBytes != recordBytes+traceDiagnosticBytes || len(e.children) != 1 || !NativeConsumerClosure(pipe, e.children[0].Diagnostic, "producer", "consumer").recognized || e.live != 0 {
 		t.Fatalf("retained trace bytes=%d records=%+v live=%d", e.traceBytes, e.children, e.live)
 	}

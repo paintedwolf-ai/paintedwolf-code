@@ -2,6 +2,7 @@ package historyretention
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -49,18 +50,8 @@ const revisionCandidates = `SELECT v.id, v.project_id, COALESCE(o.session_id,'')
  FROM source_versions v JOIN source_blob_objects b ON b.sha256 = v.content_sha256 LEFT JOIN source_operations o ON o.id = v.operation_id
  WHERE v.capture_state = 'stored' AND NOT EXISTS(SELECT 1 FROM source_branch_heads h WHERE h.version_id = v.id AND h.state != 'absent')`
 
-const scanCandidates = `SELECT scan.id, root.project_id, '' session_id, '' anchor_id, '' sha, scan.completed_at created_at,
- COALESCE(length(scan.result_json),0) + COALESCE(length(scan.ingest_json),0) + COALESCE(length(scan.guidance_json),0) logical_bytes,
- COALESCE(length(scan.result_json),0) + COALESCE(length(scan.ingest_json),0) + COALESCE(length(scan.guidance_json),0) reclaimable_bytes
- FROM code_scans scan JOIN project_roots root ON root.path = scan.canonical_path
- WHERE scan.status IN ('complete','failed','timed_out','canceled','superseded') AND scan.completed_at IS NOT NULL
- AND NOT EXISTS(SELECT 1 FROM project_roots other WHERE other.path = root.path AND other.project_id != root.project_id)
- AND NOT EXISTS(SELECT 1 FROM history_pruned_bodies p WHERE p.class = 'scan_detail' AND p.owner_id = scan.id)
- AND NOT EXISTS(SELECT 1 FROM scan_series series WHERE series.last_successful_scan_id = scan.id OR series.active_scan_id = scan.id)
- AND NOT EXISTS(SELECT 1 FROM session_scan_bindings b WHERE b.scan_id = scan.id)
- AND NOT EXISTS(SELECT 1 FROM workflow_scan_bindings b WHERE b.scan_id = scan.id)
- AND NOT EXISTS(SELECT 1 FROM assessment_scan_bindings b WHERE b.scan_id = scan.id)
- AND NOT EXISTS(SELECT 1 FROM scan_finding_sets child JOIN scan_finding_sets parent ON child.base_set_id = parent.id WHERE parent.scan_id = scan.id)`
+//go:embed scan_candidates.sql
+var scanCandidates string
 
 const receiptCandidates = `SELECT id, project_id, session_id, '' anchor_id, '' sha, COALESCE(completed_at,started_at) created_at,
  length(rate_snapshot) + length(provider_id) + length(model) + length(caller) + 256 logical_bytes,

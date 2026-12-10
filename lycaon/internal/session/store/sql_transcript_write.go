@@ -126,10 +126,8 @@ func appendMessagesTx(ctx context.Context, s *sqlCore, tx *sql.Tx, id string, ms
 			return err
 		}
 		msg.Ord = ord
-		resourceKind, resourceID := sessionEntryResource(*msg)
 		if err := qtx.InsertSessionEntry(ctx, db.InsertSessionEntryParams{
 			ID: msg.ID, SessionID: id, Ord: ord,
-			ResourceKind: resourceKind, ResourceID: resourceID,
 			CreatedAt: timelayout.Format(msg.CreatedAt),
 		}); err != nil {
 			if db.IsUniqueConstraint(err) {

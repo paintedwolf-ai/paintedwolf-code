@@ -1,0 +1,23 @@
+# SourceMutationStatus: how far a source mutation reached. Stored in
+# source_mutations.status.
+name: SourceMutationStatus
+go_package: lycaon/internal/projectsource
+go_const_prefix: sourceMutation
+description: How far an agent source mutation reached.
+groups:
+  holds_retarget: An editor retarget waits on the mutation, so the document keeps its source reserved.
+  in_flight: The mutation may still reach disk, so recovery finishes it.
+  purgeable: Retention may delete the mutation journal.
+  holds_project: The mutation has not settled, so its project stays busy.
+  recovery_claim: Recovery may still claim the mutation's manifest.
+values:
+  - id: prepared
+    groups: [holds_project, recovery_claim, in_flight, holds_retarget]
+  - id: file_applied
+    groups: [holds_project, recovery_claim, in_flight, holds_retarget]
+  - id: committed
+    groups: [purgeable, holds_retarget]
+  - id: failed
+    groups: [recovery_claim, purgeable]
+  - id: diverged
+    groups: [holds_project, recovery_claim, purgeable]

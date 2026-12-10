@@ -121,7 +121,6 @@ components:
       x-go-generate: true
       type: object
       required:
-      - phase_id
       - prompt
       - response_type
       additionalProperties: false
@@ -129,6 +128,7 @@ components:
         phase_id:
           type: string
           pattern: '^[a-z0-9_-]+$'
+          description: The workflow phase that asked; absent for a worker's decision
         prompt:
           type: string
           description: >-
@@ -147,7 +147,8 @@ components:
           type: string
         resolved_by:
           type: string
-          description: user when a person closes the card
+          enum: [user, coordinator]
+          description: user when a person closes the card; coordinator when the coordinator answers a worker's decision
         resolved_by_person_id:
           type: string
           format: uuid

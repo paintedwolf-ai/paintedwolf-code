@@ -271,17 +271,17 @@ components:
         owner:
           type: string
         lifecycle:
-          type: string
-          enum: [read_only, db_transaction, journaled_mutation, durable_job, effect_attempt, ephemeral_control]
+          x-go-type: "string"
+          $ref: "#/components/schemas/InvocationLifecycle"
         reversibility:
-          type: string
-          enum: [reversible, recoverable, irreversible]
+          x-go-type: "string"
+          $ref: "#/components/schemas/InvocationReversibility"
         evidence_policy:
-          type: string
-          enum: [result, commit, journal, job, attempt, control]
+          x-go-type: "string"
+          $ref: "#/components/schemas/InvocationEvidencePolicy"
         recovery_policy:
-          type: string
-          enum: [none, owner, journal, resume, abandon]
+          x-go-type: "string"
+          $ref: "#/components/schemas/InvocationRecoveryPolicy"
         status:
           $ref: "#/components/schemas/InvocationStatus"
         invoked:
@@ -304,8 +304,8 @@ components:
           description: >-
             SHA-256 identity of the workspace root, without exposing its local path.
         source_verdict:
-          type: string
-          enum: [passed, failed, unverifiable]
+          x-go-type: "string"
+          $ref: "#/components/schemas/SourceVerdict"
           description: >-
             Terminal verdict stated by a command or verify subsystem owner, bound to
             source_revision. Absent for every other tool and for a launch that
@@ -441,8 +441,17 @@ components:
             statement a parked command's program waits at (`sleep 30`,
             `wait %1`). Present only with state parked.
     InvocationStatus:
-      type: string
-      enum: [running, completed, rejected, error, interrupted]
+      $ref: ../invocation-status.generated.yaml#/components/schemas/InvocationStatus
+    InvocationLifecycle:
+      $ref: ../invocation-lifecycle.generated.yaml#/components/schemas/InvocationLifecycle
+    InvocationReversibility:
+      $ref: ../invocation-reversibility.generated.yaml#/components/schemas/InvocationReversibility
+    InvocationEvidencePolicy:
+      $ref: ../invocation-evidence-policy.generated.yaml#/components/schemas/InvocationEvidencePolicy
+    InvocationRecoveryPolicy:
+      $ref: ../invocation-recovery-policy.generated.yaml#/components/schemas/InvocationRecoveryPolicy
+    SourceVerdict:
+      $ref: ../source-verdict.generated.yaml#/components/schemas/SourceVerdict
     InvocationReceiptList:
       x-go-generate: true
       type: object

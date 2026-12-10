@@ -21,7 +21,7 @@ type transcriptMarkdownOpts struct {
 	ExportedAt time.Time
 }
 
-// renderTranscriptMarkdown turns messages into a chrome-filtered Markdown conversation.
+// renderTranscriptMarkdown turns the messages shown to a person into a Markdown conversation.
 func renderTranscriptMarkdown(messages []wire.Message, opts transcriptMarkdownOpts) string {
 	exported := opts.ExportedAt
 	if exported.IsZero() {
@@ -78,12 +78,13 @@ func renderTranscriptMarkdown(messages []wire.Message, opts transcriptMarkdownOp
 	return b.String()
 }
 
-// messagesForMarkdownExport removes internal rows and uncommitted draft prose.
+// messagesForMarkdownExport removes rows hidden from people, internal rows and
+// uncommitted draft prose.
 // Visible tool calls and results retain their transcript order.
 func messagesForMarkdownExport(messages []wire.Message) []wire.Message {
 	out := make([]wire.Message, 0, len(messages))
 	for _, msg := range messages {
-		if wire.IsTranscriptChromeMessage(msg) {
+		if msg.Kind.HiddenFromPerson() {
 			continue
 		}
 		if wire.IsInternalTranscriptMessage(msg) {

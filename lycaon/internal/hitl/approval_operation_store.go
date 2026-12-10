@@ -56,6 +56,7 @@ func (s *SQLStore) commitApprovalOperation(
 	qtx := s.queries.WithTx(tx)
 	checkpointRows, err := qtx.CommitApprovalCheckpoint(ctx, db.CommitApprovalCheckpointParams{
 		ResultJson:         resultJSON,
+		CarriesGuidance:    carriesGuidance(result, nil),
 		ResolvedAt:         db.NullString(timelayout.Format(resolvedAt)),
 		ResolvedBy:         db.NullString(resolution.By),
 		ResolvedByPersonID: db.NullString(resolution.PersonID),

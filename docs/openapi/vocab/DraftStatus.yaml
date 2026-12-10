@@ -1,8 +1,14 @@
 name: DraftStatus
 go_const_prefix: DraftStatus
+groups:
+  settled: The draft settled into the transcript, so search indexes it like any other message.
+  discarded: The draft did not become the reply, so its tool calls settle without a result.
 values:
   - id: live
   - id: committed
+    groups: [settled]
   - id: withdrawn
+    groups: [discarded]
   - id: rejected
+    groups: [discarded]
     comment: "retains rejected coordinator attempts with internal visibility."
