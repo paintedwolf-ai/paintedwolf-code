@@ -26,7 +26,7 @@ func TestFSEventsNoSentinelAndMultiPumpReportSettleUnproven(t *testing.T) {
 		r.Seed(ctx, root, []WatchDirectory{{Path: root, EntryCount: 0}})
 		testutil.WaitFor(t, "watcher coverage complete", func() bool { return r.Coverage(root).Complete })
 
-		if got := r.SettleStatus(ctx, root, 50*time.Millisecond, time.Second); got != SettleUnproven {
+		if got := r.SettleStatus(ctx, root, time.Second); got != SettleUnproven {
 			t.Fatalf("SettleStatus without sentinel = %v, want SettleUnproven", got)
 		}
 	})
@@ -52,7 +52,7 @@ func TestFSEventsNoSentinelAndMultiPumpReportSettleUnproven(t *testing.T) {
 		}
 		testutil.FailErr(t, "add secondary stream root", w.watcher.Add(secondary))
 
-		if got := r.SettleStatus(ctx, root, 50*time.Millisecond, time.Second); got != SettleUnproven {
+		if got := r.SettleStatus(ctx, root, time.Second); got != SettleUnproven {
 			t.Fatalf("SettleStatus with secondary pump = %v, want SettleUnproven", got)
 		}
 	})

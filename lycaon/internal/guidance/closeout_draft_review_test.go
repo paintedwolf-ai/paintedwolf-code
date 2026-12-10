@@ -38,6 +38,10 @@ func (r failingEvidenceReader) WorkerLegs(context.Context, string, time.Time) ([
 	return nil, r.err
 }
 
+func (r failingEvidenceReader) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, r.err
+}
+
 // H2, H3, H8: a coordinate needs line facts for that location, on any record.
 func TestDraftCoordinatesAreChecked(t *testing.T) {
 	t.Parallel()
@@ -250,7 +254,7 @@ func TestCitedEvidenceWireVerdicts(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := guidance.ResolveCitedEvidenceForWire(evidence.CitationRoots{}, tc.ev, []guidance.CoordinatorCitedEvidence{tc.cite})
+			got := guidance.ResolveCitedEvidenceForWire(evidence.CitationRoots{}, guidance.CloseoutEvidence{Ledger: tc.ev}, []guidance.CoordinatorCitedEvidence{tc.cite})
 			if tc.handle == "" {
 				if len(got) != 0 {
 					t.Fatalf("wire = %+v, want nothing", got)

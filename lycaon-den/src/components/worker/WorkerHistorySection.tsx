@@ -39,6 +39,9 @@ export function WorkerHistorySection(props: {
   focusTarget?: Accessor<WorkerHistoryFocusTarget | null>;
   onFocusHandled?: () => void;
   onSelect: () => void;
+  onRoundsChange?: (rounds: readonly WorkerHistoryRound[]) => void;
+  selectedRoundOrdinal?: Accessor<number | undefined>;
+  onSelectRound?: (ordinal: number) => void;
 }) {
   const [rounds, setRounds] = createSignal<WorkerHistoryRound[]>([]);
   const [messages, setMessages] = createSignal<WorkerHistoryMessage[]>([]);
@@ -90,6 +93,7 @@ export function WorkerHistorySection(props: {
     previousTarget = `${pid}|${sid}|${target}`;
     if (switchedWorker) {
       setRounds([]);
+      props.onRoundsChange?.([]);
       setMessages([]);
       setBefore(undefined);
       setBeforeRound(undefined);
@@ -105,7 +109,11 @@ export function WorkerHistorySection(props: {
       )
       .then((page) => {
         if (controller.signal.aborted) return;
-        setRounds((prev) => mergeWorkerHistoryRounds(switchedWorker ? [] : prev, page.rounds ?? []));
+        setRounds((prev) => {
+          const next = mergeWorkerHistoryRounds(switchedWorker ? [] : prev, page.rounds ?? []);
+          props.onRoundsChange?.(next);
+          return next;
+        });
         setMessages((prev) =>
           mergeWorkerHistoryMessages(switchedWorker ? [] : prev, page.messages ?? []),
         );
@@ -143,7 +151,11 @@ export function WorkerHistorySection(props: {
         beforeRound: (beforeRound() ?? 0) > 0 ? beforeRound() : undefined,
         limit: WORKER_HISTORY_PAGE_LIMIT,
       });
-      setRounds((prev) => mergeWorkerHistoryRounds(prev, page.rounds ?? []));
+      setRounds((prev) => {
+        const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
+        props.onRoundsChange?.(next);
+        return next;
+      });
       setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));
       setBefore(page.before);
       setBeforeRound(page.before_round);

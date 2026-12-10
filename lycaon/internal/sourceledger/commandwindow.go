@@ -20,9 +20,11 @@ import (
 const (
 	// commandWindowSettle allows trailing watcher events.
 	commandWindowSettle = 2 * time.Second
-	// A window's start waits this long for events already on their way.
-	windowStartQuietGrace = 150 * time.Millisecond
-	windowStartQuietWait  = 750 * time.Millisecond
+	// A window's start settles through the watcher barrier up to
+	// windowStartQuietWait, falling back to windowStartUnprovenGrace when a
+	// root's barrier cannot be proven.
+	windowStartUnprovenGrace = 150 * time.Millisecond
+	windowStartQuietWait     = 750 * time.Millisecond
 )
 
 // CommandWindowInput opens one host-run command's observation window.
@@ -213,11 +215,27 @@ func (s *Commands) anchorStart(ctx context.Context, projectID string, roots []Ro
 	if err != nil {
 		return "", err
 	}
-	// A save that just landed moves the change token only once its event arrives.
+	// A save that just landed moves the change token once the watcher barrier
+	// flushes and the expedited burst delivers; roots without a provable
+	// barrier fall back to a timed quiet wait, and any root whose delivery
+	// could not be proven forces an authoritative start baseline read.
+	deliveryProven := true
 	for _, root := range roots {
-		repochange.WaitQuiet(ctx, root.Path, s.startQuietGrace, s.startQuietWait)
+		switch repochange.SettleRootStatus(ctx, root.Path, s.startQuietWait) {
+		case repochange.SettleQuiet:
+		case repochange.SettleUnproven:
+			deliveryProven = false
+			repochange.WaitQuiet(ctx, root.Path, s.startUnprovenGrace, s.startQuietWait)
+		case repochange.SettleUnsettled, repochange.SettleUnwatched:
+			deliveryProven = false
+		}
 	}
-	req.Force = !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots))
+	if !deliveryProven {
+		req.Force = true
+		req.Verify = sourcesnapshot.VerifyContent
+	} else {
+		req.Force = !sourcesnapshot.ChangeTokenTrusted(snapshotRoots(roots))
+	}
 	req.Wait = true
 	if err := s.inventory.EnsureInventory(ctx, req); err != nil {
 		return "", err
@@ -626,12 +644,12 @@ type Commands struct {
 	queries     *db.Queries
 	recordMu    *sync.Mutex
 	retention   *startRetention
-	// startQuietGrace and startQuietWait bound a window start's wait for
-	// watcher events already on their way.
-	startQuietGrace, startQuietWait time.Duration
-	sqlDB                           db.Handle
-	windowRecoveryMu                sync.Mutex
-	windowsRecovered                bool
+	// startUnprovenGrace is the timed-wait fallback when a root's watcher
+	// barrier cannot be proven; startQuietWait bounds a window start's settle.
+	startUnprovenGrace, startQuietWait time.Duration
+	sqlDB                              db.Handle
+	windowRecoveryMu                   sync.Mutex
+	windowsRecovered                   bool
 	// windowSettle starts one settle period. Guarded by windowsMu.
 	windowSettle func() <-chan time.Time
 	windowsMu    sync.Mutex

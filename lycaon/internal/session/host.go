@@ -67,6 +67,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	sessionverification "github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/viewcontext"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerexecution"
 	"github.com/lycaon/lycaon/internal/session/workerharness"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
@@ -243,9 +244,11 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	workerDigests := workeroutcomes.NewDigests()
 	workerCancellations := workeroutcomes.NewCancellations(workeroutcomes.CancellationPorts{Sessions: store.Sessions, Execution: turnExecution, Stops: m.Stops, Graceful: workerCancel, Cards: workerCards})
 	workerDelivery := workeroutcomes.NewDeliveryPolicy(workeroutcomes.DeliveryPolicyPorts{Sessions: store.Sessions, Profiles: m.Profiles, Facts: m.ToolPolicy, Feedback: m.Coordinator.Feedback})
-	workerResults := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Sessions: store.Sessions, Limits: m.Limits, Cancellations: workerCancellations, Digests: workerDigests})
+	workerResults := workeroutcomes.NewResults(workeroutcomes.ResultPorts{Sessions: store.Sessions, Limits: m.Limits, Cancellations: workerCancellations, Digests: workerDigests, Closure: m.Coordinator.ProgressClosure})
 	workerSummaries := workeroutcomes.NewSummaries(workeroutcomes.SummaryPorts{SessionStore: store.Sessions, TranscriptStore: store.Transcript, EvidenceStore: store.Evidence, Limits: m.Limits, Verification: m.Verification, Resources: m.Chats, Delivery: workerDelivery, Cards: workerCards, Digests: workerDigests, InspectChanges: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
 		return InspectOverlayChanges(ctx, task, roots, "")
+	}, InspectEntries: func(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]workercompletion.ChangedEntry, error) {
+		return InspectOverlayChangedEntries(ctx, task, roots, "")
 	}, OverlayStatus: ResolveWorkerSummaryStatus, OverlayPending: OverlayAwaitingPromote})
 	workerResults.SetSummaries(workerSummaries)
 	m.Coordinator.Guidance = guidancedelivery.New(store.Sessions, store.Transcript, turnTranscript, workerState, workerResults, m.Coordinator.ProgressClosure)
@@ -271,7 +274,7 @@ func NewHost(store *sessionstore.Repositories, modelSources Models, registry too
 	m.Coordinator.Loading.SetHostFacts(m.ReaderFacts.HostFacts)
 	m.Workers.Harness = workerharness.New(store.Transcript, store.Evidence, m.Profiles, m.ToolContext, m.Workers.Workspaces, m.Workspace, registry, m.Verification, OverlaySourceProofForWorkspaces(m.Workers.Workspaces))
 	m.Admission.Bind(m.Runner, turnSettlement, m.Submissions)
-	m.Coordinator.Closeout = closeoutassembly.New(store.Sessions, store.Transcript, store.Evidence, m.Workspace, workerState, m.Verification.Evidence)
+	m.Coordinator.Closeout = closeoutassembly.New(store.Sessions, store.Transcript, store.Evidence, m.Workspace, m.Verification.Evidence)
 	m.Coordinator.Closeout.SetSourceVerification(m.Verification)
 	m.ProjectControl = projectcontrol.New(store.Sessions, store.Transcript, m.Stops, turnStatus, m.Admission, m.Coordinator.Batch, turnInstructions, turnTranscript)
 	m.ProjectControl.SetRootHistory(m.Workspace.RootHistory())

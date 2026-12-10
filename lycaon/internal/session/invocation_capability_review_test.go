@@ -23,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -167,7 +168,12 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 				approvedReads = append(approvedReads, grant.ApprovedPath)
 			}
 			slices.Sort(approvedReads)
-			if !slices.Equal(approvedReads, f.readPaths) {
+			wantReads := make([]string, 0, len(f.readPaths))
+			for _, p := range f.readPaths {
+				wantReads = append(wantReads, pathgrant.Canonical(p))
+			}
+			slices.Sort(wantReads)
+			if !slices.Equal(approvedReads, wantReads) {
 				return "", fmt.Errorf("execution missed reviewed paths: %+v", request)
 			}
 			if !f.onlyRead {
@@ -387,8 +393,13 @@ func TestProtectedReadSetSharesOneReview(t *testing.T) {
 		}
 	}
 	slices.Sort(reviewed)
-	if !slices.Equal(reviewed, f.readPaths) {
-		t.Fatalf("approved paths = %v, want %v", reviewed, f.readPaths)
+	wantReviewed := make([]string, 0, len(f.readPaths))
+	for _, p := range f.readPaths {
+		wantReviewed = append(wantReviewed, pathgrant.Canonical(p))
+	}
+	slices.Sort(wantReviewed)
+	if !slices.Equal(reviewed, wantReviewed) {
+		t.Fatalf("approved paths = %v, want %v", reviewed, wantReviewed)
 	}
 }
 
@@ -436,7 +447,7 @@ func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 	for _, target := range req.ApprovalPlan.Subject.Targets {
 		targets[target.Kind] = target.Label
 	}
-	if len(req.ApprovalPlan.Subject.Targets) != 2 || targets["read_path"] != read || targets["write_root"] != filepath.Dir(write) {
+	if len(req.ApprovalPlan.Subject.Targets) != 2 || targets["read_path"] != pathgrant.Canonical(read) || targets["write_root"] != pathgrant.Canonical(filepath.Dir(write)) {
 		t.Fatalf("review targets = %+v", req.ApprovalPlan.Subject.Targets)
 	}
 	in.ActionID = "detached-job"

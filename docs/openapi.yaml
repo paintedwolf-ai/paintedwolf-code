@@ -2011,7 +2011,7 @@ paths:
             default: pending
         - name: include_children
           in: query
-          description: Include pending checkpoints belonging to worker children of this session.
+          description: Include pending checkpoints across this session's worker family.
           schema:
             type: boolean
             default: false
@@ -9126,6 +9126,16 @@ paths:
           required: false
           schema:
             $ref: '#/components/schemas/WorkerStatus'
+        - name: scope
+          in: query
+          required: false
+          description: Direct returns jobs whose parent_session_id equals session_id; family resolves the session's root coordinator and returns every descendant worker job.
+          schema:
+            type: string
+            enum:
+              - direct
+              - family
+            default: direct
       responses:
         '200':
           description: Worker tasks
@@ -24594,7 +24604,6 @@ components:
         - evidence_records
         - evidence_record_count
         - verification
-        - inspection_basis
       type: object
       additionalProperties: false
       required:
@@ -24664,9 +24673,6 @@ components:
         verification:
           x-go-pointer: true
           $ref: '#/components/schemas/CitationVerification'
-        inspection_basis:
-          x-go-pointer: true
-          $ref: '#/components/schemas/SourceInspectionBasis'
     CitationGroundingCheck:
       x-go-generate: true
       type: object
@@ -25507,6 +25513,9 @@ components:
         staged_only:
           type: boolean
           description: Commit only changes already staged in the checkout index.
+        sign:
+          type: boolean
+          description: Explicitly request a signed commit using the user's configured signing identity. Defaults to false (unsigned).
         expected_head:
           x-go-name: ExpectedHead
           type: string
@@ -28209,11 +28218,12 @@ components:
       type: string
       description: |
         Per-path merge status within one overlay promote. Every declared path
-        ends in one of clean, applied, or conflict — no skipped category.
+        ends in one of clean, applied, conflict, or dropped.
       enum:
         - clean
         - conflict
         - applied
+        - dropped
     WorkerPromoteOrderKind:
       type: string
       description: |
@@ -28576,6 +28586,9 @@ components:
         worker_name:
           type: string
           description: Canonical worker name on the session roster.
+        parent_worker_name:
+          type: string
+          description: Canonical name of the parent worker when another worker started this job.
         round:
           type: integer
           minimum: 1
@@ -28769,6 +28782,9 @@ components:
         failure:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerFailure'
+        worker_summary:
+          x-go-pointer: true
+          $ref: '#/components/schemas/WorkerSummaryMeta'
         created_at:
           x-go-type: string
           type: string
@@ -33125,6 +33141,10 @@ components:
           x-go-pointer: true
           type: boolean
           description: True when the cited path resolves to a regular file under the project jail; false when it is a directory, missing, or outside the jail; absent when the host did not resolve the path. Den links only when openable is not false.
+        tool_call_id:
+          type: string
+          pattern: ^[A-Za-z0-9_.:-]+$
+          description: The tool call in this session whose result minted the cited handle. Absent for a worker leg's handle and when that tool result is no longer in the session's history.
     CoverageAssessment:
       x-go-generate: true
       type: object
@@ -33333,24 +33353,6 @@ components:
           x-go-pointer: true
           type: boolean
           description: True when the cited path resolves to a regular file under the project jail; false when it is a directory, missing, or outside the jail; absent when the host did not resolve the path. Den links only when openable is not false.
-    SourceInspectionBasis:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      description: Source observations delivered since this user request and earlier observations explicitly cited by this report. An empty basis records a sourced conversation with no new or reused source. Older reports may omit this field.
-      properties:
-        inspected:
-          type: array
-          items:
-            $ref: '#/components/schemas/CitationGroundingEvidenceRecord'
-        reused:
-          type: array
-          items:
-            $ref: '#/components/schemas/CitationGroundingEvidenceRecord'
-        omitted:
-          type: integer
-          minimum: 0
-          description: Additional source locations beyond the retained sample.
     WorkerReportAcceptance:
       type: object
       x-go-generate: true
@@ -33472,6 +33474,10 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/FileEditSnapshot'
+        files_omitted:
+          type: integer
+          minimum: 0
+          description: Further promoted text changes that files does not hold because the result reached its bound. Source history holds them.
     VisualArtifactSource:
       type: string
       description: |

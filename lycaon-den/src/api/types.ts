@@ -9307,7 +9307,6 @@ export interface components {
             /** @description How many ledger records the audit drew evidence_records from. Larger than the array when the wire cap held some back, so a reader can say "24 of 61" rather than mistake the sample for the whole ledger. */
             evidence_record_count?: number;
             verification?: components["schemas"]["CitationVerification"];
-            inspection_basis?: components["schemas"]["SourceInspectionBasis"];
         };
         CitationGroundingCheck: {
             id: string;
@@ -9709,6 +9708,8 @@ export interface components {
             paths?: string[];
             /** @description Commit only changes already staged in the checkout index. */
             staged_only?: boolean;
+            /** @description Explicitly request a signed commit using the user's configured signing identity. Defaults to false (unsigned). */
+            sign?: boolean;
             expected_head?: string;
             /** Format: uint64 */
             expected_revision?: number;
@@ -10792,10 +10793,10 @@ export interface components {
         WorkerMergeStatus: "pending" | "applying" | "merged" | "rebasing" | "orphaned" | "rejected" | "aborted";
         /**
          * @description Per-path merge status within one overlay promote. Every declared path
-         *     ends in one of clean, applied, or conflict — no skipped category.
+         *     ends in one of clean, applied, conflict, or dropped.
          * @enum {string}
          */
-        WorkerPromotePathOutcome: "clean" | "conflict" | "applied";
+        WorkerPromotePathOutcome: "clean" | "conflict" | "applied" | "dropped";
         /**
          * @description How a clean overlay path relates to pending sibling overlays on shared
          *     files. independent — 3-way clean; sibling order does not change outcome.
@@ -10945,6 +10946,8 @@ export interface components {
             worker_record_id?: string;
             /** @description Canonical worker name on the session roster. */
             worker_name?: string;
+            /** @description Canonical name of the parent worker when another worker started this job. */
+            parent_worker_name?: string;
             /** @description 1-based round ordinal within the worker record. */
             round?: number;
             /**
@@ -11058,6 +11061,7 @@ export interface components {
             review_of?: string;
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
+            worker_summary?: components["schemas"]["WorkerSummaryMeta"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -12621,6 +12625,8 @@ export interface components {
             verdict?: components["schemas"]["CitationVerdict"];
             /** @description True when the cited path resolves to a regular file under the project jail; false when it is a directory, missing, or outside the jail; absent when the host did not resolve the path. Den links only when openable is not false. */
             openable?: boolean;
+            /** @description The tool call in this session whose result minted the cited handle. Absent for a worker leg's handle and when that tool result is no longer in the session's history. */
+            tool_call_id?: string;
         };
         CoverageAssessment: {
             id: string;
@@ -12701,13 +12707,6 @@ export interface components {
             /** @description True when the cited path resolves to a regular file under the project jail; false when it is a directory, missing, or outside the jail; absent when the host did not resolve the path. Den links only when openable is not false. */
             openable?: boolean;
         };
-        /** @description Source observations delivered since this user request and earlier observations explicitly cited by this report. An empty basis records a sourced conversation with no new or reused source. Older reports may omit this field. */
-        SourceInspectionBasis: {
-            inspected?: components["schemas"]["CitationGroundingEvidenceRecord"][];
-            reused?: components["schemas"]["CitationGroundingEvidenceRecord"][];
-            /** @description Additional source locations beyond the retained sample. */
-            omitted?: number;
-        };
         /** @description Host-accepted worker report retained with its successful submitting invocation. */
         WorkerReportAcceptance: {
             /**
@@ -12761,6 +12760,8 @@ export interface components {
         /** @description Project file snapshots recorded by the host at the merge event. */
         OverlayPromotion: {
             files: components["schemas"]["FileEditSnapshot"][];
+            /** @description Further promoted text changes that files does not hold because the result reached its bound. Source history holds them. */
+            files_omitted?: number;
         };
         /**
          * @description Producer face: render (host-rasterized markup), capture (observed running surface), fetch (image retrieved from the web), user (prompt attachment), or workspace (a project image file read as is).
@@ -21113,7 +21114,7 @@ export interface operations {
             query?: {
                 kind?: components["schemas"]["CheckpointKind"];
                 status?: components["schemas"]["CheckpointStatus"];
-                /** @description Include pending checkpoints belonging to worker children of this session. */
+                /** @description Include pending checkpoints across this session's worker family. */
                 include_children?: boolean;
             };
             header?: never;
@@ -27515,6 +27516,8 @@ export interface operations {
                 /** @description Coordinator session whose worker tasks are returned. */
                 session_id: string;
                 status?: components["schemas"]["WorkerStatus"];
+                /** @description Direct returns jobs whose parent_session_id equals session_id; family resolves the session's root coordinator and returns every descendant worker job. */
+                scope?: "direct" | "family";
             };
             header?: never;
             path?: never;
@@ -34088,7 +34091,6 @@ export type WorkerEvidenceObligation = components["schemas"]["WorkerEvidenceObli
 export type WorkerCompletionReport = components["schemas"]["WorkerCompletionReport"];
 export type CitationGroundingCheckStatus = components["schemas"]["CitationGroundingCheckStatus"];
 export type CitationGroundingFinding = components["schemas"]["CitationGroundingFinding"];
-export type SourceInspectionBasis = components["schemas"]["SourceInspectionBasis"];
 export type WorkerReportAcceptance = components["schemas"]["WorkerReportAcceptance"];
 export type FileEditSource = components["schemas"]["FileEditSource"];
 export type FileEditReference = components["schemas"]["FileEditReference"];

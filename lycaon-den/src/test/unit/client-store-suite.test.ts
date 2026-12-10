@@ -21,6 +21,7 @@ describe("client + store suite", () => {
         topic === "continuation" ||
         topic === "continuation_notice" ||
         topic === "oar" ||
+        topic === "scan" ||
         topic === "cli_open" ||
         topic === "source_changed" ||
         topic === "source_operation" ||

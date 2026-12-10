@@ -55,7 +55,7 @@ function ActivitySpanToolEntryRow(props: {
     }
     return entry.part;
   };
-  return props.renderToolEntry(part);
+  return <>{props.renderToolEntry(part)}</>;
 }
 
 function ActivitySpanWarmingEntryRow(props: {

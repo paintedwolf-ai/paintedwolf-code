@@ -40,6 +40,10 @@ func (markdownRunLedger) WorkerLegs(context.Context, string, time.Time) ([]guida
 	return nil, nil
 }
 
+func (markdownRunLedger) WatchMatches(context.Context, string, time.Time) ([]string, error) {
+	return nil, nil
+}
+
 type markdownRun struct {
 	store    *store.Repositories
 	session  *api.Session
@@ -495,7 +499,7 @@ func (f failingStream) Stream(context.Context, modelcall.CompletionRequest) (<-c
 	return nil, f.err
 }
 
-func TestReviewReportsRecordOnlyTheirInspectionWindow(t *testing.T) {
+func TestCloseoutReferencesScopeToCurrentTurnAndCitations(t *testing.T) {
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	record := func(handle, path string, count int) evidence.Record {
 		body := make([]string, count)
@@ -504,7 +508,7 @@ func TestReviewReportsRecordOnlyTheirInspectionWindow(t *testing.T) {
 		}
 		return evidence.Record{Handle: handle, Kind: "read", SourceTool: "read", Shape: evidence.ShapeFileRegion, Path: path, Body: body, LineRanges: []evidence.LineRange{{Start: 1, End: count}}}
 	}
-	user := api.Message{ID: "ask", Role: api.MessageRoleUser, Content: "Inspect the implementation."}
+	user := api.Message{ID: "ask", Role: api.MessageRoleUser, Content: "Review the implementation."}
 	older := api.Message{ID: "older", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#1"}, ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Tool: "read"}}
 	latest := api.Message{ID: "newer", Role: api.MessageRoleTool, EvidenceHandles: []string{"read#2"}, ToolResult: &api.ToolResult{Outcome: api.ToolResultOutcomeCompleted, Tool: "read"}}
 	for _, tc := range []struct {
@@ -512,7 +516,7 @@ func TestReviewReportsRecordOnlyTheirInspectionWindow(t *testing.T) {
 		lines                            int
 		fresh, reused, conceptual, force bool
 	}{
-		{name: "unsupported reinspection", response: "I re-inspected the implementation."},
+		{name: "no-tool reply after earlier read", response: "I checked the implementation."},
 		{name: "second no-tool report", response: "The original conclusion stands."},
 		{name: "current complete read", response: "The implementation is in [read#2:1].", lines: 151, fresh: true},
 		{name: "walkthrough fallback excludes old lockfile", response: "The walkthrough is here [read#99:1].", lines: 1145, fresh: true, force: true},
@@ -574,34 +578,42 @@ func TestReviewReportsRecordOnlyTheirInspectionWindow(t *testing.T) {
 			if grounded == nil {
 				t.Fatal("reopened answer missing grounding")
 			}
-			basis := grounded.InspectionBasis
-			if tc.conceptual {
-				if basis != nil {
-					t.Fatal("conceptual answer acquired a source basis")
+			if tc.conceptual || (!tc.fresh && !tc.reused) {
+				if !grounded.EvidenceOptional {
+					t.Fatalf("expected evidence_optional grounding, got %+v", grounded)
+				}
+				if len(grounded.EvidenceRecords) != 0 || len(grounded.CitedEvidence) != 0 {
+					t.Fatalf("unexpected references attached: records=%+v cited=%+v", grounded.EvidenceRecords, grounded.CitedEvidence)
 				}
 				return
 			}
-			if basis == nil {
-				t.Fatal("source context lost at reopen")
-			}
 			if tc.fresh {
-				if len(basis.Inspected) != 1 || basis.Inspected[0].Line != 1 || basis.Inspected[0].LineEnd != tc.lines || basis.Inspected[0].Path != "logic.go" {
-					t.Fatalf("fresh basis %+v", basis)
+				if len(grounded.EvidenceRecords) != 1 || grounded.EvidenceRecords[0].Handle != "read#2" || grounded.EvidenceRecords[0].Path != "logic.go" || grounded.EvidenceRecords[0].Line != 1 || grounded.EvidenceRecords[0].LineEnd != tc.lines {
+					t.Fatalf("current-turn evidence_records = %+v, want only read#2 logic.go:1-%d", grounded.EvidenceRecords, tc.lines)
 				}
-			} else if len(basis.Inspected) != 0 {
-				t.Fatalf("invented fresh observation: %+v", basis)
-			}
-			if tc.reused != (len(basis.Reused) == 1) {
-				t.Fatalf("reused basis %+v, citations %+v, checks %+v, text %s", basis, grounded.CitedEvidence, grounded.Checks, msg.Content)
-			}
-			if tc.force {
-				if !grounded.HostAssembled || len(grounded.CitedEvidence) == 0 {
-					t.Fatal("fallback did not deliver scoped references")
+				if len(grounded.CitedEvidence) == 0 {
+					t.Fatalf("expected cited_evidence for logic.go, got none: %+v", grounded)
 				}
 				for _, ref := range grounded.CitedEvidence {
 					if ref.Path != "logic.go" {
-						t.Fatalf("unrelated reference: %+v", ref)
+						t.Fatalf("unrelated cited reference: %+v", ref)
 					}
+				}
+			}
+			if tc.reused {
+				if !grounded.Traced {
+					t.Fatalf("reused citation not traced: %+v", grounded)
+				}
+				if len(grounded.CitedEvidence) != 1 || grounded.CitedEvidence[0].Handle != "read#1" || grounded.CitedEvidence[0].Path != "deps.lock" {
+					t.Fatalf("reused cited_evidence = %+v, want read#1 deps.lock", grounded.CitedEvidence)
+				}
+				if len(grounded.EvidenceRecords) != 1 || grounded.EvidenceRecords[0].Handle != "read#1" || grounded.EvidenceRecords[0].Path != "deps.lock" {
+					t.Fatalf("reused evidence_records = %+v, want read#1 deps.lock", grounded.EvidenceRecords)
+				}
+			}
+			if tc.force {
+				if !grounded.HostAssembled {
+					t.Fatalf("fallback not marked host_assembled: %+v", grounded)
 				}
 			}
 		})

@@ -707,6 +707,14 @@ export function createTranscriptVirtualizer<T extends TranscriptItem>(
       return renderedKey !== null && renderedKey !== key ? null : { key, index };
     },
     read: (element, entry) => measureAndRefreshRange(element, entry, virtualizer, true),
+    virtualSize: (key, index) => {
+      const cached = virtualizer.itemSizeCache.get(key);
+      if (cached !== undefined) return cached;
+      const resolvedIndex = index !== undefined ? index : indexOfKey(virtualizer, key, -1);
+      return resolvedIndex >= 0 && resolvedIndex < virtualizer.options.count
+        ? estimatedSize(resolvedIndex)
+        : undefined;
+    },
     publish: (sizes) => {
       const observations = measuredRows.splice(0);
       virtualizer.resizeItems(sizes);

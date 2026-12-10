@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -492,5 +493,51 @@ func TestLinuxSupervisorLossEndsTheSandbox(t *testing.T) {
 			t.Fatalf("processes outlived the killed supervisor: %v", survivors)
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// Aggressive GC in the outer helper must never finalize and close lineage.ChildFD
+// while its forwarder is dialing the egress broker for a confined process.
+func TestLinuxProxyOnlyRetainsLineageAcrossAggressiveGC(t *testing.T) {
+	self := requireLinuxSandbox(t)
+	liveBroker(t)
+	decideEgress(t, true)
+	c, lease := proxyConfinement(t, t.TempDir())
+	cmd, cleanup, err := confinetest.Command(t.Context(), helperBinary(t, self), self, []string{probeTestFlag}, *c)
+	testutil.FailErr(t, "confine.Command", err)
+	defer cleanup()
+	cmd.Env = append(probeEnv("proxyget"), "GOGC=1", "HTTP_PROXY=http://"+c.ProxyAddr)
+	raw, _ := cmd.CombinedOutput()
+	out := string(raw)
+	if !strings.Contains(out, "proxyget status:") {
+		t.Fatalf("GOGC=1 request did not reach the broker: %s", out)
+	}
+	hosts := lease.ObservedHosts()
+	if len(hosts) != 1 || hosts[0].Host != "pw-confine-probe.invalid" || !hosts[0].Allowed {
+		t.Fatalf("GOGC=1 broker observations = %+v, want allowed pw-confine-probe.invalid\n%s", hosts, out)
+	}
+}
+
+// Unrelated callers with no bound lineage must still be refused fail-closed
+// with 403 LYCAON_SANDBOX_BLOCKED: egress_unattributable.
+func TestLinuxBrokerRefusesUnrelatedCallerWithEgressUnattributable(t *testing.T) {
+	addrs := liveBroker(t)
+	decideEgress(t, true)
+	proxyURL, err := url.Parse("http://" + addrs.HTTP)
+	testutil.FailErr(t, "parse proxy addr", err)
+	client := &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
+	}
+	resp, err := client.Get(probeTarget)
+	testutil.FailErr(t, "unrelated proxy request", err)
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	testutil.FailErr(t, "read refusal body", err)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("unrelated caller status = %d, want 403 (body=%q)", resp.StatusCode, string(body))
+	}
+	if !strings.Contains(string(body), string(egressproxy.RefusedUnattributable)) {
+		t.Fatalf("unrelated caller body = %q, want %q", string(body), egressproxy.RefusedUnattributable)
 	}
 }

@@ -302,7 +302,7 @@ describe("source-events", () => {
     let seed = 0x5eed1206;
     const next = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      return seed;
+      return seed >>> 16;
     };
     const pick = <T,>(items: readonly T[]): T => items[next() % items.length]!;
 
@@ -317,7 +317,25 @@ describe("source-events", () => {
 
     let expectedContent = 0;
     let expectedHistory = 0;
+    let coveredWorkerWithChanges = 0;
+    let coveredProjectHistoryOnly = 0;
+    let coveredProjectChanges = 0;
+    let coveredProjectResync = 0;
+    let coveredProjectGitChanged = 0;
+    let coveredBlankProject = 0;
     try {
+      // Explicit deterministic worker-with-changes control: never notifies content or history.
+      applySourceChangesEvent({
+        project_id: "proj-worker-control",
+        workspace_id: "ws-worker",
+        workspace_kind: "worker",
+        resync: true,
+        git_changed: true,
+        changes: [change("src/worker-only.ts")],
+      });
+      expect(contentA).not.toHaveBeenCalled();
+      expect(historyA).not.toHaveBeenCalled();
+
       for (let i = 0; i < 200; i++) {
         const projectId = pick(["proj-a", "proj-b", "  proj-c  ", "", "   "]);
         const workspaceKind = pick(["project", "worker"] as const);
@@ -339,6 +357,12 @@ describe("source-events", () => {
         const trimmedPid = projectId.trim();
         const isProject = Boolean(trimmedPid) && workspaceKind === "project";
         const hasContentSignal = changeCount > 0 || resync || gitChanged === true;
+        if (!trimmedPid) coveredBlankProject += 1;
+        if (trimmedPid && workspaceKind === "worker" && changeCount > 0) coveredWorkerWithChanges += 1;
+        if (isProject && !hasContentSignal) coveredProjectHistoryOnly += 1;
+        if (isProject && changeCount > 0) coveredProjectChanges += 1;
+        if (isProject && resync) coveredProjectResync += 1;
+        if (isProject && gitChanged === true) coveredProjectGitChanged += 1;
         if (isProject) {
           expectedHistory += 1;
           expect(historyA).toHaveBeenLastCalledWith({ projectId: trimmedPid, workspaceId });
@@ -353,6 +377,13 @@ describe("source-events", () => {
         expect(historyA).toHaveBeenCalledTimes(expectedHistory);
         expect(historyB).toHaveBeenCalledTimes(expectedHistory);
       }
+
+      expect(coveredWorkerWithChanges).toBeGreaterThan(0);
+      expect(coveredProjectHistoryOnly).toBeGreaterThan(0);
+      expect(coveredProjectChanges).toBeGreaterThan(0);
+      expect(coveredProjectResync).toBeGreaterThan(0);
+      expect(coveredProjectGitChanged).toBeGreaterThan(0);
+      expect(coveredBlankProject).toBeGreaterThan(0);
 
       // Projection resync notifies both channels for non-blank project ids only.
       requestSourceProjectionResync("   ");
@@ -410,6 +441,39 @@ describe("source-events", () => {
 
       await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS);
       expect(refresh).toHaveBeenCalledExactlyOnceWith({ watchCoverage: false });
+    } finally {
+      unsubContent();
+      unsubHistory();
+      setSourceRefresh(project, null);
+    }
+  });
+
+  it("invalidates both content and history and requests watch-coverage refresh on a project resync event", async () => {
+    vi.useFakeTimers();
+    const project = "proj-watch-resync";
+    const refresh = vi.fn().mockResolvedValue(undefined);
+    setSourceRefresh(project, refresh);
+
+    const content = vi.fn();
+    const history = vi.fn();
+    const unsubContent = subscribeSourceInvalidation(content);
+    const unsubHistory = subscribeSourceHistoryInvalidation(history);
+
+    try {
+      applySourceChangesEvent({
+        project_id: project,
+        workspace_id: WORKSPACE,
+        workspace_kind: "project",
+        resync: true,
+        git_changed: false,
+        changes: [],
+      });
+
+      expect(content).toHaveBeenCalledExactlyOnceWith({ projectId: project, workspaceId: WORKSPACE });
+      expect(history).toHaveBeenCalledExactlyOnceWith({ projectId: project, workspaceId: WORKSPACE });
+
+      await vi.advanceTimersByTimeAsync(SOURCE_REFRESH_IDLE_MS);
+      expect(refresh).toHaveBeenCalledExactlyOnceWith({ watchCoverage: true });
     } finally {
       unsubContent();
       unsubHistory();
