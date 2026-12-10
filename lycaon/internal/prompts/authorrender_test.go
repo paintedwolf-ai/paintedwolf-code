@@ -367,18 +367,20 @@ func TestCheckSkillRender_UnreachableTool(t *testing.T) {
 		t.Fatalf("skillPreviewReader: %v", err)
 	}
 	calls := skills.Skill{Name: "calls-task", Body: "Start a leg with `task` and read `skills_read`.\n"}
-	violations, err := checkSkillRender(calls, "", calls.Body, calls.Body, true, reader.Held())
+	check, err := checkSkillRender(calls, "", calls.Body, calls.Body, true, reader.Held())
 	if err != nil {
 		t.Fatalf("checkSkillRender: %v", err)
 	}
+	violations := check.Violations
 	if len(violations) != 1 || violations[0] != "unreachable_tool:task" {
 		t.Fatalf("violations = %v, want [unreachable_tool:task]", violations)
 	}
 	held := skills.Skill{Name: "calls-command", Body: "Inspect with `command`, `grep`, and `replace-lines`.\n"}
-	violations, err = checkSkillRender(held, "", held.Body, held.Body, true, reader.Held())
+	check, err = checkSkillRender(held, "", held.Body, held.Body, true, reader.Held())
 	if err != nil {
 		t.Fatalf("checkSkillRender: %v", err)
 	}
+	violations = check.Violations
 	if len(violations) != 0 {
 		t.Fatalf("a held tool and its command forms must not be flagged: %v", violations)
 	}
@@ -391,18 +393,20 @@ func TestCheckSkillRender_UnreachableTool(t *testing.T) {
 		t.Fatalf("skillPreviewReader(path-explorer): %v", err)
 	}
 	mutatingOnScout := skills.Skill{Name: "calls-replace-lines", Body: "Edit with `replace-lines`.\n"}
-	violations, err = checkSkillRender(mutatingOnScout, "", mutatingOnScout.Body, mutatingOnScout.Body, true, readOnlyReader.Held())
+	check, err = checkSkillRender(mutatingOnScout, "", mutatingOnScout.Body, mutatingOnScout.Body, true, readOnlyReader.Held())
 	if err != nil {
 		t.Fatalf("checkSkillRender(path-explorer): %v", err)
 	}
+	violations = check.Violations
 	if len(violations) != 1 || violations[0] != "unreachable_tool:replace-lines" {
 		t.Fatalf("path-explorer violations = %v, want [unreachable_tool:replace-lines]", violations)
 	}
 	user := skills.Skill{Name: "user-calls", Body: "Start a leg with `task`.\n", UserProvided: true}
-	violations, err = checkSkillRender(user, "", user.Body, user.Body, true, reader.Held())
+	check, err = checkSkillRender(user, "", user.Body, user.Body, true, reader.Held())
 	if err != nil {
 		t.Fatalf("checkSkillRender: %v", err)
 	}
+	violations = check.Violations
 	if len(violations) != 0 {
 		t.Fatalf("user-provided skills must not get unreachable checks: %v", violations)
 	}

@@ -42,7 +42,7 @@ func TestRecoveryClassifiesExecutedEffectsAcrossOperationKinds(t *testing.T) {
 				}()
 				row, found, err := service.Journal.load(t.Context(), id)
 				testutil.FailErr(t, "load crash intent", err)
-				if !found || row.Status != sourceMutationPrepared {
+				if !found || row.Status != SourceMutationPrepared {
 					t.Fatalf("missing prepared intent: %+v", row)
 				}
 				if kind == "copy" || kind == "create" {
@@ -54,7 +54,7 @@ func TestRecoveryClassifiesExecutedEffectsAcrossOperationKinds(t *testing.T) {
 				if boundary != "prepared" {
 					testutil.FailErr(t, "execute filesystem effect without settlement", service.Effects.applyMutation(t.Context(), row))
 					if boundary == "file_applied" {
-						row.Status = sourceMutationFileApplied
+						row.Status = SourceMutationFileApplied
 					}
 					testutil.FailErr(t, "persist selected interruption point", service.Journal.update(t.Context(), row))
 				}
@@ -63,9 +63,9 @@ func TestRecoveryClassifiesExecutedEffectsAcrossOperationKinds(t *testing.T) {
 				testutil.FailErr(t, "recover executed effects", restarted.Recover(t.Context()))
 				recovered, found, err := restarted.Journal.load(t.Context(), id)
 				testutil.FailErr(t, "load recovery classification", err)
-				want := sourceMutationCommitted
+				want := SourceMutationCommitted
 				if boundary == "prepared" {
-					want = sourceMutationFailed
+					want = SourceMutationFailed
 				}
 				if !found || recovered.Status != want {
 					t.Fatalf("classification=%+v want=%s", recovered, want)
@@ -164,7 +164,7 @@ func TestRecoveryRefusesUnacknowledgedNativeMoves(t *testing.T) {
 			testutil.FailErr(t, "classify unacknowledged move", restarted.Recover(t.Context()))
 			row, found, err := restarted.Journal.load(t.Context(), id)
 			testutil.FailErr(t, "read native recovery classification", err)
-			if !found || row.Status != sourceMutationFailed || nativeTrashReceiptRecorded(&row.Plan) {
+			if !found || row.Status != SourceMutationFailed || nativeTrashReceiptRecorded(&row.Plan) {
 				t.Fatalf("invented executed native recovery: %+v", row)
 			}
 			history, err := restarted.History.State(t.Context(), p.ID)

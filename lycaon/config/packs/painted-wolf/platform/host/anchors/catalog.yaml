@@ -12,6 +12,7 @@ anchors:
     trigger_class: tool_rejection
     surface: coordinator
     planes: [inform]
+    loop_wake: [inform]
     envelope:
       vars:
         failed_leaves: { type: "string[]", required: true }
@@ -27,6 +28,7 @@ anchors:
     trigger_class: workflow_event
     surface: coordinator
     planes: [inform]
+    loop_wake: [inform]
     envelope:
       vars:
         coordinator_brief: { type: string }
@@ -40,6 +42,7 @@ anchors:
     trigger_class: manifest_on_reenter
     surface: coordinator
     planes: [inform]
+    loop_wake: [breaks_sleep]
     envelope:
       vars:
         completed_ago: { type: string }
@@ -58,6 +61,7 @@ anchors:
     trigger_class: manifest_on_reenter
     surface: coordinator
     planes: [inform]
+    loop_wake: [breaks_sleep]
     envelope:
       vars:
         completed_ago: { type: string }
@@ -78,6 +82,7 @@ anchors:
     trigger_class: workflow_event
     surface: phase
     planes: [inform]
+    loop_wake: [inform, nudge]
     envelope:
       vars:
         gate_obligations: { type: "object[]" }
@@ -128,6 +133,7 @@ anchors:
     trigger_class: phase_on_enter
     surface: coordinator
     planes: [inform]
+    loop_wake: [inform]
     envelope:
       vars:
         pending_feedback: { type: object }
@@ -141,6 +147,7 @@ anchors:
     trigger_class: workflow_event
     surface: coordinator
     planes: [inform]
+    loop_wake: [inform]
     envelope:
       vars: {}
 
@@ -229,6 +236,7 @@ anchors:
     trigger_class: wait_trigger
     surface: coordinator
     planes: [inform]
+    loop_wake: [breaks_sleep, running_worker]
     envelope:
       vars:
         worker: { type: string }
@@ -266,6 +274,7 @@ anchors:
     trigger_class: wait_trigger
     surface: coordinator
     planes: [inform]
+    loop_wake: [breaks_sleep, running_worker]
     envelope:
       vars: {}
 

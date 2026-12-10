@@ -299,24 +299,24 @@ func gitBlobComparisonSide(
 	rootAbs, blobOID string,
 ) sourceledger.ComparisonSide {
 	if blobOID == "" {
-		return sourceledger.ComparisonSide{State: "absent", Availability: sourceledger.ContentAbsent}
+		return sourceledger.ComparisonSide{State: wire.SourceVersionStateAbsent, Availability: wire.SourceContentAvailabilityAbsent}
 	}
 	raw, ok := fetchVerifiedGitBlob(ctx, mgr, rootAbs, blobOID)
 	if !ok {
 		return sourceledger.ComparisonSide{
-			State: "content", Availability: sourceledger.ContentUnavailable,
+			State: wire.SourceVersionStateContent, Availability: wire.SourceContentAvailabilityUnavailable,
 			Reason: "content_unavailable",
 		}
 	}
 	side := sourceledger.ComparisonSide{
-		State: "content", SHA256: textfile.SHA256(raw), SizeBytes: int64(len(raw)),
+		State: wire.SourceVersionStateContent, SHA256: textfile.SHA256(raw), SizeBytes: int64(len(raw)),
 	}
 	doc, _, err := textfile.Open(raw, textfile.LimitsForRaw(projectsource.SourceReadMaxBytes))
 	if err != nil {
-		side.Availability, side.Reason = sourceledger.ContentBinary, "binary_content"
+		side.Availability, side.Reason = wire.SourceContentAvailabilityBinary, "binary_content"
 		return side
 	}
-	side.Availability, side.Content = sourceledger.ContentAvailable, doc.Text()
+	side.Availability, side.Content = wire.SourceContentAvailabilityAvailable, doc.Text()
 	return side
 }
 
@@ -410,7 +410,7 @@ func (s *Mutations) HandleRestoreProjectSourceCommitState(w http.ResponseWriter,
 		Version: sourceledger.RestorableVersion{
 			FileID: strings.TrimSpace(req.FileID), ProjectID: p.ID,
 			RootID: strings.TrimSpace(req.RootID), Path: req.Path,
-			State:  string(wire.SourceTipStateContent),
+			State:  wire.SourceVersionStateContent,
 			SHA256: textfile.SHA256(raw), Content: raw,
 		},
 		Commit: commit,

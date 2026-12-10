@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -179,6 +180,7 @@ func (l *modelTurn) buildTurnRequest(
 	}
 	req.Tools = turnTools
 	req.ToolUse = toolUse
+	req.TurnClass = surface.TurnClass(surfaceID)
 	req.AgentToolAttempt = sess.Mode == api.SessionModeAgent && !sess.IsWorkerChild() && req.ToolsCallable()
 	if st != nil && st.output.portable != nil {
 		st.output.portable.configure(&req)

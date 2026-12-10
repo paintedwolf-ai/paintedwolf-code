@@ -308,7 +308,7 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 	head, err := q.GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{
 		ProjectID: in.ProjectID, BranchID: in.BranchID.String(), RootID: in.RootID, Path: in.Path,
 	})
-	if err == nil && ((head.State == "directory") != (in.EntryKind == EntryKindDirectory) || (head.State == "link") != (in.EntryKind == EntryKindLink)) {
+	if err == nil && ((api.SourceVersionState(head.State) == api.SourceVersionStateDirectory) != (in.EntryKind == EntryKindDirectory) || (api.SourceVersionState(head.State) == api.SourceVersionStateLink) != (in.EntryKind == EntryKindLink)) {
 		err = sql.ErrNoRows
 	}
 	if err == nil {
@@ -346,7 +346,7 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 		if err := upsertSourceHead(ctx, q, db.SourceBranchHeads{
 			ProjectID: in.ProjectID, BranchID: in.BranchID.String(),
 			FileID: head.FileID, VersionID: versionID, RootID: in.RootID, Path: in.Path,
-			State: entryState(in.EntryKind, in.SHA256), ContentSha256: in.SHA256, Ordinal: head.Ordinal,
+			State: string(entryState(in.EntryKind, in.SHA256)), ContentSha256: in.SHA256, Ordinal: head.Ordinal,
 			ObservedTs: in.TS.Format(time.RFC3339Nano),
 		}, nil); err != nil {
 			return TrackedFile{}, err
@@ -362,7 +362,7 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 		trunk, trunkErr := q.GetTrunkSourceHeadByPath(ctx, db.GetTrunkSourceHeadByPathParams{
 			ProjectID: in.ProjectID, RootID: in.RootID, Path: in.Path,
 		})
-		if trunkErr == nil && (trunk.State == "directory") == (in.EntryKind == EntryKindDirectory) && (trunk.State == "link") == (in.EntryKind == EntryKindLink) {
+		if trunkErr == nil && (api.SourceVersionState(trunk.State) == api.SourceVersionStateDirectory) == (in.EntryKind == EntryKindDirectory) && (api.SourceVersionState(trunk.State) == api.SourceVersionStateLink) == (in.EntryKind == EntryKindLink) {
 			fileID, derivedFromVersionID = trunk.FileID, trunk.VersionID
 		} else if trunkErr != nil && !errors.Is(trunkErr, sql.ErrNoRows) {
 			return TrackedFile{}, trunkErr
@@ -377,13 +377,13 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 			return TrackedFile{}, err
 		}
 	}
-	state := "unresolved"
+	state := api.SourceVersionStateUnresolved
 	if in.EntryKind == EntryKindDirectory {
-		state = "directory"
+		state = api.SourceVersionStateDirectory
 	} else if in.EntryKind == EntryKindLink && in.SHA256 != "" {
-		state = "link"
+		state = api.SourceVersionStateLink
 	} else if in.SHA256 != "" {
-		state = "content"
+		state = api.SourceVersionStateContent
 	}
 	versionID, err := s.insertVersion(ctx, q, versionSpec{
 		FileID: fileID, ProjectID: in.ProjectID, BranchID: in.BranchID,
@@ -402,7 +402,7 @@ func (s *Store) trackFileTx(ctx context.Context, q *db.Queries, in preparedTrack
 	if err := upsertSourceHead(ctx, q, db.SourceBranchHeads{
 		ProjectID: in.ProjectID, BranchID: in.BranchID.String(),
 		FileID: fileID, VersionID: versionID, RootID: in.RootID, Path: in.Path,
-		State: state, ContentSha256: in.SHA256, Ordinal: ordinal,
+		State: string(state), ContentSha256: in.SHA256, Ordinal: ordinal,
 		ObservedTs: in.TS.Format(time.RFC3339Nano),
 	}, nil); err != nil {
 		return TrackedFile{}, err

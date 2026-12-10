@@ -39,21 +39,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-          - process_done
-          - process_output
-          - next_worker_done
-          - all_workers_idle
-          - overlay_promote_pending
-          - worker_decision_needed
-          - worker_failed
-          - scan_done
-          - http_ready
-          - port_ready
-          - timer
-          - file_change
-          - git_ref
+          $ref: watch-condition-kind.generated.yaml#/components/schemas/WatchConditionKind
         process_id:
           type: string
           pattern: '^[A-Za-z0-9:._-]+$'
@@ -106,10 +92,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-          - git_ref
-          - file_change
+          $ref: watch-condition-kind.generated.yaml#/components/schemas/WatchGateKind
         root_id:
           type: string
           pattern: '^[A-Za-z0-9:._-]+$'
@@ -128,10 +111,7 @@ components:
       additionalProperties: false
       properties:
         kind:
-          type: string
-          enum:
-          - new_chat
-          - existing_chat
+          $ref: standing-watch-target-kind.generated.yaml#/components/schemas/StandingWatchTargetKind
         session_id:
           type: string
           format: uuid

@@ -406,14 +406,29 @@ func ExclusiveImplied(implied map[string][]string) map[string][]string {
 	return out
 }
 
+// executionCapabilities is the closed execution capability vocabulary. A
+// protected capability changes state outside the sandbox, so a tool declaring
+// it may not be ask_allowed.
+var executionCapabilities = map[string]struct{ protected bool }{
+	"host_resource":       {},
+	"socket":              {},
+	"process_control":     {protected: true},
+	"credential_store":    {protected: true},
+	"host_execution":      {protected: true},
+	"direct_ip":           {},
+	"local_listen":        {},
+	"loopback_connect":    {},
+	"terminal_capture":    {},
+	"write_root":          {protected: true},
+	"read_path":           {},
+	"package_execution":   {},
+	"held_terminal_input": {},
+	"file_change":         {protected: true},
+}
+
 func validExecutionCapability(value string) bool {
-	switch value {
-	case "host_resource", "socket", "process_control", "credential_store", "host_execution", "direct_ip", "local_listen", "loopback_connect", "terminal_capture", "write_root", "read_path",
-		"package_execution", "held_terminal_input", "file_change":
-		return true
-	default:
-		return false
-	}
+	_, ok := executionCapabilities[value]
+	return ok
 }
 
 func validTurnOrder(value string) bool {
@@ -645,8 +660,14 @@ func (c Config) ValidateSecretReferenceArgs(known func(string) bool) error {
 	return nil
 }
 
+// Session shapes a tool may be restricted to.
+const (
+	SessionScopeWorkerChild = "worker_child"
+	SessionScopeAddressed   = "addressed_session"
+)
+
 // sessionScopeValues is the closed vocabulary of session shapes.
-var sessionScopeValues = []string{"worker_child", "addressed_session"}
+var sessionScopeValues = []string{SessionScopeWorkerChild, SessionScopeAddressed}
 
 // ValidateSessionScope checks known tool names and closed scope values.
 func (c Config) ValidateSessionScope(known func(string) bool) error {

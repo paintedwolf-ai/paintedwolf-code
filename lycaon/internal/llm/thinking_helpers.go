@@ -60,11 +60,11 @@ func validateThinkingOverride(o modelcall.ThinkingOverride) error {
 		controls++
 	}
 	switch o.Mode {
-	case "application":
+	case api.ThinkingModeApplication:
 		if controls != 0 {
 			return fmt.Errorf("application thinking cannot specify a fixed control")
 		}
-	case "fixed":
+	case api.ThinkingModeFixed:
 		if controls != 1 {
 			return fmt.Errorf("fixed thinking requires exactly one of effort, enabled, or budget_tokens")
 		}

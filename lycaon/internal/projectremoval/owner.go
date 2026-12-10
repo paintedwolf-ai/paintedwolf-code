@@ -45,7 +45,7 @@ func (f *Failure) Error() string { return f.Message }
 type Owner struct {
 	Managed interface {
 		Prepare(context.Context, string, string) error
-		Remove(context.Context, string, string, bool) (string, error)
+		Remove(context.Context, string, string, bool) (wire.ManagedFilesState, error)
 	}
 	Projects         ProjectReader
 	Extensions       *extensionstate.Owner
@@ -138,7 +138,7 @@ func (o *Owner) accept(ctx context.Context, projectID string, req wire.ProjectRe
 	}
 	result := wire.ProjectRemovalResult{OperationID: req.OperationID, ProjectID: projectID, ProjectState: "unknown", CleanupState: "not_requested", Extensions: append([]string{}, req.RemoveExtensions...)}
 	if o.Managed != nil {
-		result.ManagedFilesState = "pending"
+		result.ManagedFilesState = wire.ManagedFilesStatePending
 	}
 	if len(req.RemoveExtensions) > 0 {
 		result.Assessment = &assessment
@@ -156,7 +156,7 @@ func (o *Owner) execute(ctx context.Context, projectID string, req wire.ProjectR
 	if o.Managed != nil {
 		if err := o.Managed.Prepare(ctx, projectID, req.OperationID); err != nil {
 			result = o.deletionFailure(receiptCtx, result, err)
-			result.ManagedFilesState = "retained"
+			result.ManagedFilesState = wire.ManagedFilesStateRetained
 			return result, o.Store.save(receiptCtx, result, true)
 		}
 	}
@@ -248,7 +248,7 @@ func (o *Owner) cleanup(ctx context.Context, assessment wire.ProjectRemovalAsses
 	}
 	var applied extensionstate.Result
 	if err == nil {
-		applied, err = o.Extensions.Apply(ctx, extensionstate.Intent{Scope: extensionstate.Scope{Kind: "device"}, ExpectedRevision: assessment.ExtensionRevision, Op: extensionstate.RemoveReviewedOp{
+		applied, err = o.Extensions.Apply(ctx, extensionstate.Intent{Scope: extensionstate.Scope{Kind: wire.ExtensionsScopeDevice}, ExpectedRevision: assessment.ExtensionRevision, Op: extensionstate.RemoveReviewedOp{
 			PackIDs: req.RemoveExtensions,
 			Revalidate: func(ctx context.Context) error {
 				current, readErr := o.referenceEvidence(ctx, result.ProjectID)

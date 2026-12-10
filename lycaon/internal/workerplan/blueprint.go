@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -134,7 +135,7 @@ func (s *Service) reconcileBlueprintLegs(
 		roundsByWorker[w.ID] = rounds
 		if _, wanted := wantByWorkID[w.WorkflowWorkID]; !wanted && len(rounds) == 0 {
 			op := workerrecords.Op{ID: fmt.Sprintf("%s:withdraw:%s", req.OperationID, w.ID)}
-			if _, cErr := s.records.Close(ctx, req.Actor, op, w.ID, "withdrawn"); cErr != nil {
+			if _, cErr := s.records.Close(ctx, req.Actor, op, w.ID, workerrecords.CloseWithdrawn); cErr != nil {
 				return SeedResult{}, cErr
 			}
 			withdrawn = append(withdrawn, w.Name)
@@ -264,7 +265,7 @@ func RegisterPlanFromBlueprintTool(reg *tools.DefaultRegistry, svc *Service) err
 		if sessionID == "" {
 			return "", fmt.Errorf("%s requires a session identity", tool)
 		}
-		if agent := tctx.Identity.Agent; tctx.Identity.ParentSessionID != "" || (agent != "" && !strings.EqualFold(agent, "coordinator")) {
+		if tctx.Identity.ParentSessionID != "" || !agentdef.ToolProfileServesRole(tctx.Identity.Agent, agentdef.TopologyRoleCoordinator) {
 			return "", planReject(tool, "coordinator_only", nil)
 		}
 		blueprintPath, _ := args["blueprint_path"].(string)

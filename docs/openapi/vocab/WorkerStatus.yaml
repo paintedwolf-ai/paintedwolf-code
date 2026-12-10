@@ -1,10 +1,18 @@
 name: WorkerStatus
 go_const_prefix: WorkerStatus
+groups:
+  terminal: The worker job has ended.
+  executing: The worker is queued for or running its leg, so the host stays awake for it.
 values:
   - id: pending
+    groups: [executing]
   - id: running
+    groups: [executing]
   - id: waiting
   - id: complete
+    groups: [terminal]
   - id: failed
+    groups: [terminal]
   - id: canceled
+    groups: [terminal]
   - id: held

@@ -1,0 +1,9 @@
+name: AdvanceWhenGateMet
+description: Who advances a workflow phase once its gates are satisfied.
+go_const_prefix: AdvanceWhenGateMet
+go_file: advance_when_gate_met.generated.go
+values:
+  - id: auto
+    comment: the host advances the phase as soon as its gates are satisfied.
+  - id: coordinator
+    comment: the coordinator advances the phase with workflow_advance.

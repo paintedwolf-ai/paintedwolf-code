@@ -135,7 +135,7 @@ func TestTrySatisfyHumanApprovalFromChatBailsWhenNotReady(t *testing.T) {
 	mgr, sessStore, _, projectDir := testManagerWithRegistry(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.0",
+		WorkflowID: "options", WorkflowVersion: "1.0.1",
 	})
 	testutil.FailErr(t, "StartHuman options", err)
 	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
@@ -162,7 +162,7 @@ func TestOptionsTerminalApprovalDoesNotWakeAmbientImplementation(t *testing.T) {
 	mgr, sessStore, blueprintMgr, projectDir := testManagerWithRegistry(t)
 	ctx := workflowCaller(t, sessStore)
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.0",
+		WorkflowID: "options", WorkflowVersion: "1.0.1",
 	})
 	testutil.FailErr(t, "StartHuman options", err)
 	content := "---\nstatus: draft\ncriterion: minimal surface\nwinner: package function\n---\nKeep the package API.\n"

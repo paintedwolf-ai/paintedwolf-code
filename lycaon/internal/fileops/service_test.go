@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func requestFixture() Request {
@@ -56,7 +57,7 @@ func TestFileOperationDurableReceiptAndRestart(t *testing.T) {
 func TestFileOperationObserversSeeEveryPersistedState(t *testing.T) {
 	service := NewService(NewStore(nil))
 	var states []string
-	service.Observe(func(r Request) { states = append(states, r.State+"/"+r.Phase) })
+	service.Observe(func(r Request) { states = append(states, string(r.State)+"/"+r.Phase) })
 	run, _, err := service.Admit(t.Context(), requestFixture(), false)
 	testutil.FailErr(t, "admit", err)
 	run.Execute(t.Context(), func(ctx context.Context) Outcome {
@@ -126,9 +127,9 @@ func TestFileOperationCancellationCommitBoundary(t *testing.T) {
 				<-ctx.Done()
 				return Outcome{Status: 500}
 			})
-			want := "canceled"
+			want := api.SourceOperationStateCanceled
 			if commit {
-				want = "completed"
+				want = api.SourceOperationStateCompleted
 			}
 			if got := run.Snapshot().State; got != want {
 				t.Fatalf("state=%s want=%s", got, want)
@@ -150,7 +151,7 @@ func TestFileOperationRecoveryReconcilesOnlyCommittedEffects(t *testing.T) {
 	testutil.FailErr(t, "recover", restarted.Recover(t.Context(), func(_ context.Context, r Request) (Outcome, bool, error) {
 		return Outcome{Status: 204}, r.ID == "applied", nil
 	}))
-	for id, want := range map[string]string{"applied": "completed", "prepared": "interrupted"} {
+	for id, want := range map[string]api.SourceOperationState{"applied": api.SourceOperationStateCompleted, "prepared": api.SourceOperationStateInterrupted} {
 		got, err := restarted.Get(t.Context(), id)
 		testutil.FailErr(t, "read recovered result", err)
 		if got.State != want {
@@ -201,7 +202,7 @@ func TestFileOperationListOrdersBySubmissionThenCompletion(t *testing.T) {
 	owner := ""
 	testutil.FailErr(t, "read owner", database.QueryRowContext(t.Context(), `SELECT id FROM people WHERE role='owner'`).Scan(&owner))
 	at := func(sec int) time.Time { return time.Date(2026, 9, 18, 12, 0, sec, 0, time.UTC) }
-	insert := func(id, state string, created, updated int, completed *time.Time) {
+	insert := func(id string, state api.SourceOperationState, created, updated int, completed *time.Time) {
 		t.Helper()
 		request := requestFixture()
 		request.ID, request.PersonID, request.State = id, owner, state
@@ -338,4 +339,30 @@ func TestServiceRecordsFirstAnswerAcrossCompletionAndStoreReopen(t *testing.T) {
 			t.Fatalf("reopened replay FirstAnswer = %q, want %q", got, FirstAnswerAccepted)
 		}
 	})
+}
+
+// stateRow scans a stored request whose state column holds state.
+type stateRow struct{ state string }
+
+func (r stateRow) Scan(dest ...any) error {
+	for _, d := range dest {
+		switch v := d.(type) {
+		case *string:
+			*v = "2026-09-18T12:00:00Z"
+		case *api.SourceOperationState:
+			*v = api.SourceOperationState(r.state)
+		}
+	}
+	return nil
+}
+
+func TestStoredRequestWithUndeclaredStateIsRefused(t *testing.T) {
+	for _, state := range api.AllSourceOperationStateValues() {
+		if _, err := scanRequest(stateRow{state: string(state)}); err != nil {
+			t.Fatalf("declared state %q refused: %v", state, err)
+		}
+	}
+	if _, err := scanRequest(stateRow{state: "undeclared"}); err == nil {
+		t.Fatal("a stored request in an undeclared state must be refused")
+	}
 }

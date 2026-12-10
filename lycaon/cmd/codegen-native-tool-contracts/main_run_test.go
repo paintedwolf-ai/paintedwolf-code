@@ -15,11 +15,20 @@ import (
 // shippedRetirements is the retirement catalog at the repository root.
 var shippedRetirements = filepath.Join("..", "..", "..", "schemas", "agent-public-retirements.json")
 
+// conditionKindArgs routes the condition-kind outputs into dir.
+func conditionKindArgs(dir string) []string {
+	return []string{
+		"--out-condition-kinds-go", filepath.Join(dir, "kinds.generated.go"),
+		"--out-condition-kinds-api-go", filepath.Join(dir, "watch_condition_kinds.generated.go"),
+		"--out-condition-kinds-openapi", filepath.Join(dir, "watch-condition-kind.generated.yaml"),
+	}
+}
+
 func TestRunGeneratesAndChecksNativeToolContracts(t *testing.T) {
 	dir := t.TempDir()
 	outGo := filepath.Join(dir, "approval_tiers.generated.go")
 	outContractGo := filepath.Join(dir, "contracts.generated.go")
-	args := []string{"--out-go", outGo, "--out-contract-go", outContractGo, "--retirements", shippedRetirements}
+	args := append([]string{"--out-go", outGo, "--out-contract-go", outContractGo, "--retirements", shippedRetirements}, conditionKindArgs(dir)...)
 	var output bytes.Buffer
 	if err := run(args, &output); err != nil {
 		t.Fatalf("run codegen: %v", err)
@@ -48,7 +57,7 @@ func TestRunGeneratesAndChecksNativeToolContracts(t *testing.T) {
 
 func TestRunRequiresBothOutputPaths(t *testing.T) {
 	err := run(nil, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "--out-go, --out-contract-go and --retirements are required") {
+	if err == nil || !strings.Contains(err.Error(), "--out-go, --out-contract-go, --out-condition-kinds-go, --out-condition-kinds-api-go, --out-condition-kinds-openapi and --retirements are required") {
 		t.Fatalf("missing output paths error = %v", err)
 	}
 }
@@ -58,11 +67,12 @@ func TestRunReportsFlagAndOutputErrors(t *testing.T) {
 		t.Fatal("unknown flag succeeded")
 	}
 
-	err := run([]string{
-		"--out-go", filepath.Join(t.TempDir(), "approval_tiers.generated.go"),
-		"--out-contract-go", filepath.Join(t.TempDir(), "contracts.generated.go"),
+	dir := t.TempDir()
+	err := run(append([]string{
+		"--out-go", filepath.Join(dir, "approval_tiers.generated.go"),
+		"--out-contract-go", filepath.Join(dir, "contracts.generated.go"),
 		"--retirements", shippedRetirements,
-	}, failingWriter{})
+	}, conditionKindArgs(dir)...), failingWriter{})
 	if !errors.Is(err, errWriteFailed) {
 		t.Fatalf("output error = %v", err)
 	}
@@ -188,11 +198,12 @@ func TestRunReturnsManifestValidationErrors(t *testing.T) {
 				t.Fatalf("load native tool manifest: %v", err)
 			}
 			tt.mutate(&cfg)
-			args := []string{
-				"--out-go", filepath.Join(t.TempDir(), "approval_tiers.generated.go"),
-				"--out-contract-go", filepath.Join(t.TempDir(), "contracts.generated.go"),
+			dir := t.TempDir()
+			args := append([]string{
+				"--out-go", filepath.Join(dir, "approval_tiers.generated.go"),
+				"--out-contract-go", filepath.Join(dir, "contracts.generated.go"),
 				"--retirements", shippedRetirements,
-			}
+			}, conditionKindArgs(dir)...)
 			err = runWithManifest(args, &bytes.Buffer{}, func() (nativemanifest.Config, error) {
 				return cfg, nil
 			})

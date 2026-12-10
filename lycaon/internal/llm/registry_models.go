@@ -342,28 +342,28 @@ func (r *registryCore) entryReadiness(ctx context.Context, entry CatalogEntry, a
 		defer cancel()
 		configuration, authentication := providerauth.BedrockReadiness(probeCtx, entry.BaseURL, apiKey)
 		return providerReadiness{Configuration: configuration, Authentication: authentication},
-			configuration == "valid" && authentication != "missing"
+			providerauth.Ready(configuration, authentication)
 	}
 	if entry.Kind == "vertex" {
 		probeCtx, cancel := context.WithTimeout(ctx, discovery.VertexTimeout)
 		defer cancel()
 		configuration, authentication := providerauth.VertexReadiness(probeCtx)
 		return providerReadiness{Configuration: configuration, Authentication: authentication},
-			configuration == "valid" && authentication != "missing"
+			providerauth.Ready(configuration, authentication)
 	}
-	state := providerReadiness{Configuration: "valid", Authentication: "not_applicable"}
+	state := providerReadiness{Configuration: providerauth.ConfigurationValid, Authentication: providerauth.AuthenticationNotApplicable}
 	if entry.RequiresAPIKey {
-		state.Authentication = "missing"
+		state.Authentication = providerauth.AuthenticationMissing
 		if strings.TrimSpace(apiKey) != "" {
-			state.Authentication = "unverified"
+			state.Authentication = providerauth.AuthenticationUnverified
 		}
 	}
 	if entry.Kind == "cloudflare-workers-ai" {
 		if _, err := openaicompat.CloudflareAccountIDFromBaseURL(entry.BaseURL); err != nil {
-			state.Configuration = "invalid"
+			state.Configuration = providerauth.ConfigurationInvalid
 		}
 	}
-	return state, state.Configuration == "valid" && state.Authentication != "missing"
+	return state, providerauth.Ready(state.Configuration, state.Authentication)
 }
 
 // ModelHasVision reports whether providerID/modelID declares the vision modality.

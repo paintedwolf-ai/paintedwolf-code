@@ -23,7 +23,7 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func readComparisonSideText(t *testing.T, srv *hostapi.Server, projectID string, selector wire.SourceComparisonSelector, mode string) (wire.SourceComparisonView, string) {
+func readComparisonSideText(t *testing.T, srv *hostapi.Server, projectID string, selector wire.SourceComparisonSelector, mode wire.SourceComparisonDisplayMode) (wire.SourceComparisonView, string) {
 	t.Helper()
 	view := contractfixture.ComparisonViewForTest(t, srv, projectID, selector, mode)
 	if view.State != "ready" {

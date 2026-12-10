@@ -36,6 +36,11 @@ const (
 	PromptSubmissionCanceled PromptSubmissionStatus = "canceled"
 )
 
+// AllPromptSubmissionStatuses returns every PromptSubmissionStatus.
+func AllPromptSubmissionStatuses() []PromptSubmissionStatus {
+	return []PromptSubmissionStatus{PromptSubmissionQueued, PromptSubmissionRunning, PromptSubmissionComplete, PromptSubmissionFailed, PromptSubmissionInterrupted, PromptSubmissionCanceled}
+}
+
 // Terminal reports whether no further receipt transition is valid.
 func (s PromptSubmissionStatus) Terminal() bool {
 	switch s {

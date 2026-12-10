@@ -30,3 +30,33 @@ var allWorkerStatusValues = []WorkerStatus{
 func AllWorkerStatusValues() []WorkerStatus {
 	return append([]WorkerStatus(nil), allWorkerStatusValues...)
 }
+
+// IsExecuting reports whether the value is in the executing group: The worker
+// is queued for or running its leg, so the host stays awake for it.
+func (v WorkerStatus) IsExecuting() bool {
+	switch v {
+	case WorkerStatusPending, WorkerStatusRunning:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusExecutingValues returns the executing group in vocab order.
+func WorkerStatusExecutingValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusPending, WorkerStatusRunning}
+}
+
+// IsTerminal reports whether the value is in the terminal group: The worker
+// job has ended.
+func (v WorkerStatus) IsTerminal() bool {
+	switch v {
+	case WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled:
+		return true
+	}
+	return false
+}
+
+// WorkerStatusTerminalValues returns the terminal group in vocab order.
+func WorkerStatusTerminalValues() []WorkerStatus {
+	return []WorkerStatus{WorkerStatusComplete, WorkerStatusFailed, WorkerStatusCanceled}
+}

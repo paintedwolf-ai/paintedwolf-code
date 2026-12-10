@@ -81,7 +81,7 @@ func (l *toolBatch) settleToolResult(
 		if run.failure == nil {
 			run.failure = statedOrOwnerFailure(run.facts, run.contract, run.captures)
 		}
-	} else if program := run.captures.commandProgram; program != nil && program.State == "rejected" {
+	} else if program := run.captures.commandProgram; program != nil && program.State == api.CommandProgramStateRejected {
 		status = api.InvocationStatusRejected
 		evidenceKind = "rejection"
 		run.invoked = run.captures.commandStarted

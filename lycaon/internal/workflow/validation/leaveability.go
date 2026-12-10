@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflowdiag"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -100,8 +101,7 @@ func blueprintConsumed(m workflowdef.Manifest) bool {
 			return true
 		}
 		for _, conditionID := range collectPhaseConditionIDs(phase) {
-			switch conditionID {
-			case "blueprint_materialized", "options_selection_valid", "plan_stub_valid":
+			if vocabulary.PropertiesOf(conditionID).ConsumesBlueprint {
 				return true
 			}
 		}
@@ -140,7 +140,7 @@ func RequiredSurfaceToolsForPhase(m workflowdef.Manifest, p workflowdef.PhaseDef
 		seen[tool] = struct{}{}
 		out = append(out, tool)
 	}
-	if workflowdef.EffectiveAdvancePolicy(m, p) == workflowdef.AdvanceWhenGateMetCoordinator {
+	if workflowdef.EffectiveAdvancePolicy(m, p) == api.AdvanceWhenGateMetCoordinator {
 		add(ToolWorkflowAdvance)
 	}
 	if PhaseImpliesHITLTools(p) {
@@ -159,7 +159,7 @@ func TerminalStampValid(p workflowdef.PhaseDef) bool {
 	if !p.Terminal {
 		return true
 	}
-	return strings.TrimSpace(p.CompleteWhen) == "orchestration_complete"
+	return strings.TrimSpace(p.CompleteWhen) == vocabulary.OrchestrationComplete
 }
 
 // ValidateResolvedSurfaceTools checks the tools needed to leave a surface.
@@ -253,7 +253,7 @@ func ValidateReportPhaseSurfaceExit(m workflowdef.Manifest, p workflowdef.PhaseD
 		// Unknown surfaces and catalog load failures have their own diagnostics.
 		return nil
 	}
-	if exit == surface.ExitReport {
+	if exit == surfacecatalog.ExitReport {
 		return nil
 	}
 	return []api.ComposeValidationError{workflowdiag.EmitDefault(

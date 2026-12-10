@@ -4,6 +4,7 @@ paths:
       tags:
       - sessions
       operationId: sendPrompt
+      x-rate-limit: prompts
       x-person-action: record
       summary: Send user prompt to session
       parameters:

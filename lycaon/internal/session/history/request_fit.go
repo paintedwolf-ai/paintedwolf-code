@@ -351,7 +351,7 @@ func (m *Service) fitRequestHistory(ctx context.Context, sess *api.Session, reca
 		}
 		kept := rows[:0:0]
 		for _, row := range rows {
-			if record.Level == "references" && row.CompactionCheckpoint {
+			if record.Level == messageview.ContinuationLevelReferences && row.CompactionCheckpoint {
 				continue
 			}
 			if messageview.IsCompactionSummary(row.ContentParts) {

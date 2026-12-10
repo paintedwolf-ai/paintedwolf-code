@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/scan"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func cliExtensionOwner(ctx context.Context) (*extensionstate.Owner, func(context.Context) error, error) {
@@ -41,7 +42,7 @@ func cliExtensionOwner(ctx context.Context) (*extensionstate.Owner, func(context
 }
 
 func applyDeviceExtensionIntent(ctx context.Context, op extensionstate.Op) (extensionstate.Result, error) {
-	return applyExtensionIntent(ctx, extensionstate.Scope{Kind: "device"}, op)
+	return applyExtensionIntent(ctx, extensionstate.Scope{Kind: api.ExtensionsScopeDevice}, op)
 }
 
 func applyProjectUnitIntent(
@@ -49,7 +50,7 @@ func applyProjectUnitIntent(
 	projectDir string,
 	op extensionstate.SetUnitDisabledOp,
 ) (extensionstate.Result, error) {
-	return applyExtensionIntent(ctx, extensionstate.Scope{Kind: "project", ProjectDir: projectDir}, op)
+	return applyExtensionIntent(ctx, extensionstate.Scope{Kind: api.ExtensionsScopeProject, ProjectDir: projectDir}, op)
 }
 
 func applyExtensionIntent(ctx context.Context, scope extensionstate.Scope, op extensionstate.Op) (result extensionstate.Result, err error) {

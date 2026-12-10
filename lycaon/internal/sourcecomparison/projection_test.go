@@ -97,13 +97,16 @@ func TestDisplayExtentMatchesTheProjectionItMeasures(t *testing.T) {
 	after := "new first\n" + strings.Repeat("context\n", 400) + "new\n" + strings.Repeat("context\n", 400)
 	document, err := New(api.SourceComparisonSide{Content: before}, api.SourceComparisonSide{Content: after}, nil)
 	testutil.FailErr(t, "prepare comparison", err)
-	for _, mode := range []string{"full", "changes", "split", "before", "after"} {
+	for _, mode := range api.AllSourceComparisonDisplayModeValues() {
+		if !ValidDisplayMode(mode) {
+			t.Fatalf("display mode %s has no declared layout", mode)
+		}
 		projection, err := document.Project(t.Context(), mode, nil, nil)
-		testutil.FailErr(t, "project "+mode, err)
+		testutil.FailErr(t, "project "+string(mode), err)
 		total, err := projection.Extent(t.Context())
-		testutil.FailErr(t, "extent "+mode, err)
+		testutil.FailErr(t, "extent "+string(mode), err)
 		extent, err := document.DisplayExtent(t.Context(), mode)
-		testutil.FailErr(t, "measure "+mode, err)
+		testutil.FailErr(t, "measure "+string(mode), err)
 		if int64(extent.Rows) != total {
 			t.Fatalf("%s: measured %d rows, projection holds %d", mode, extent.Rows, total)
 		}
@@ -116,5 +119,8 @@ func TestDisplayExtentMatchesTheProjectionItMeasures(t *testing.T) {
 	}
 	if _, err := document.DisplayExtent(t.Context(), "sideways"); !errors.Is(err, ErrMode) {
 		t.Fatalf("unknown mode err = %v", err)
+	}
+	if _, err := document.Project(t.Context(), "sideways", nil, nil); !errors.Is(err, ErrMode) || ValidDisplayMode("sideways") {
+		t.Fatalf("unknown mode projected: %v", err)
 	}
 }

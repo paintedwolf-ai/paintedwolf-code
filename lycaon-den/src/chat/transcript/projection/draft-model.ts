@@ -1,4 +1,10 @@
 import type { DraftStatus, Message } from "../../../api/types.ts";
+import {
+  isDraftStatus,
+  isDraftStatusDiscarded,
+  isDraftStatusOpen,
+  isDraftStatusSettled,
+} from "../../../api/vocab-groups.generated.ts";
 
 /** The host stamps coordinator draft rows with kind=draft. */
 export function isCoordinatorDraftMessage(msg: { kind?: string }): boolean {
@@ -10,14 +16,10 @@ export function isCoordinatorDraftWire(
   msg: Pick<Message, "role" | "draft_status" | "kind" | "visibility">,
 ): boolean {
   if (msg.role !== "assistant") return false;
-  if (
-    msg.draft_status === "committed" ||
-    msg.draft_status === "withdrawn" ||
-    msg.draft_status === "rejected"
-  ) {
-    return false;
-  }
-  if (msg.draft_status === "live") return true;
+  // A status this build does not know is refused rather than read as a live draft.
+  if (msg.draft_status !== undefined && !isDraftStatus(msg.draft_status)) return false;
+  if (isDraftStatusSettled(msg.draft_status) || isDraftStatusDiscarded(msg.draft_status)) return false;
+  if (isDraftStatusOpen(msg.draft_status)) return true;
   if (isCoordinatorDraftMessage(msg)) return true;
   // Guarded turns stream on internal visibility before commit-after-guard.
   if (msg.visibility === "internal") return true;
@@ -28,7 +30,7 @@ export function isCoordinatorDraftWire(
 export function isCoordinatorIntermediateStep(
   msg: Pick<Message, "kind" | "draft_status" | "tool_calls">,
 ): boolean {
-  if (msg.draft_status !== "committed") return false;
+  if (!isDraftStatusSettled(msg.draft_status)) return false;
   if ((msg.tool_calls?.length ?? 0) === 0) return false;
   return msg.kind === "draft";
 }

@@ -77,7 +77,7 @@ func (t *SourceHistoryTool) runOverview(ctx context.Context, tctx tools.ToolCont
 	}
 	settleBudget := t.settleBudget
 	if settleBudget == 0 {
-		settleBudget = tools.WindowSettleBudget
+		settleBudget = sourceledger.WindowSettleBudget
 	}
 	tools.AwaitClosingWindows(ctx, listWindows(), settleBudget)
 	beforeRead := listWindows()
@@ -231,7 +231,7 @@ func overviewRowPath(ctx context.Context, files tools.SourceFileHistory, project
 	if err != nil {
 		return "", "", err
 	}
-	if head.State == "absent" {
+	if head.State == api.SourceVersionStateAbsent {
 		return effect.RootID, effect.Path, nil
 	}
 	return head.RootID, head.Path, nil

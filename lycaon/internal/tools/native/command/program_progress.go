@@ -25,12 +25,12 @@ type ProgramProgressOwner interface {
 // ProgramProgressOutcome reports the independently settled progress_update
 // result in the same shape as standalone update_progress.
 type ProgramProgressOutcome struct {
-	Status               string                   `json:"status"`
-	DocumentChanged      bool                     `json:"document_changed"`
-	StateChanged         bool                     `json:"state_changed"`
-	ClosedItemIDs        []string                 `json:"closed_item_ids,omitempty"`
-	ReconciliationStatus string                   `json:"reconciliation_status,omitempty"`
-	Snapshot             progress.RequestSnapshot `json:"snapshot"`
+	Status               string                        `json:"status"`
+	DocumentChanged      bool                          `json:"document_changed"`
+	StateChanged         bool                          `json:"state_changed"`
+	ClosedItemIDs        []string                      `json:"closed_item_ids,omitempty"`
+	ReconciliationStatus progress.ReconciliationStatus `json:"reconciliation_status,omitempty"`
+	Snapshot             progress.RequestSnapshot      `json:"snapshot"`
 }
 
 func extractProgramProgressUpdate(tool string, args map[string]any) (*toolexecution.ProgramProgressUpdate, error) {
@@ -96,10 +96,10 @@ func applyProgramProgress(
 		advanced := res.Outcome.AdvancesWorkflow()
 		run.tc.Effects.Out.Facts.WorkflowAdvanced = &advanced
 	}
-	receiptState := "unchanged"
+	receiptState := api.CommandProgressReceiptStateUnchanged
 	status := "unchanged"
 	if res.Outcome.Updated {
-		receiptState = "committed"
+		receiptState = api.CommandProgressReceiptStateCommitted
 		status = "updated"
 	}
 	if settleErr := r.Recorder.SettleProgramProgress(settleCtx, invocation.ProgressSettlement{
@@ -129,13 +129,13 @@ func settleFailedProgramProgress(
 	applyErr error,
 ) error {
 	stopCode := toolrejection.ToolOwnerFailedCode
-	state := "unknown"
+	state := api.CommandProgressReceiptStateUnknown
 	tr := toolrejection.AsToolReject(applyErr)
 	if tr != nil {
 		if tr.Code != "" {
 			stopCode = tr.Code
 		}
-		state = "rejected"
+		state = api.CommandProgressReceiptStateRejected
 	}
 	var settleErrs []error
 	if res.Identity.ExecutionID != "" {
@@ -151,7 +151,7 @@ func settleFailedProgramProgress(
 		settleErrs = append(settleErrs, fmt.Errorf("record progress refusal: %w", rErr))
 	}
 	if pErr := r.Recorder.SettleProgram(ctx, run.root.Identity.ProgramID, toolcontract.ProgramSettlement{
-		State:           "rejected",
+		State:           api.CommandProgramStateRejected,
 		StopCode:        stopCode,
 		DetailReference: detailRef,
 	}); pErr != nil {

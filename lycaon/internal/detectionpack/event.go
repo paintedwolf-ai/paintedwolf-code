@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -591,12 +592,30 @@ func sortedKeys(m map[string]any) []string {
 	return keys
 }
 
+// Socket grant scopes the executor observes, from the narrowest authority.
+const (
+	SocketScopeRequested     = "requested"
+	SocketScopeCurrentAction = "current_action"
+	SocketScopeChat          = "chat"
+	SocketScopeDurable       = "durable"
+)
+
+// socketScopesByAuthority orders the declared scopes by the authority they
+// grant. SocketCapability reports the broadest scope present.
+var socketScopesByAuthority = []string{SocketScopeRequested, SocketScopeCurrentAction, SocketScopeChat, SocketScopeDurable}
+
+// socketCapability is the broadest scope among scopes. A scope outside the
+// declared set reads as the broadest, never as none, so a rule over
+// SocketCapability cannot miss it.
 func socketCapability(scopes []string) string {
-	best, rank := "none", 0
-	ranks := map[string]int{"requested": 1, "current_action": 2, "chat": 3, "durable": 4}
+	best, rank := "none", -1
 	for _, scope := range scopes {
-		if ranks[scope] > rank {
-			best, rank = scope, ranks[scope]
+		r := slices.Index(socketScopesByAuthority, scope)
+		if r < 0 {
+			r = len(socketScopesByAuthority)
+		}
+		if r > rank {
+			best, rank = scope, r
 		}
 	}
 	return best
@@ -694,128 +713,86 @@ func NewEgressEvent(in EgressObservation) EgressEvent {
 }
 
 func (ev Event) lookup(field string) (any, bool) {
-	switch field {
-	case "Tool":
-		return ev.Tool, true
-	case "Image":
-		return ev.Image, true
-	case "CommandLine":
-		return ev.CommandLine, true
-	case "PipelineCommandLine":
-		return ev.PipelineCommandLine, true
-	case "Argv":
-		return ev.Argv, true
-	case "ApiAction":
-		return ev.ApiAction, true
-	case "ActionEffect":
-		return ev.ActionEffect, true
-	case "TargetScope":
-		return ev.TargetScope, true
-	case "PrincipalScope":
-		return ev.PrincipalScope, true
-	case "CredentialPersistence":
-		return ev.CredentialPersistence, true
-	case "BulkAction":
-		return ev.BulkAction, true
-	case "AmountPresent":
-		return ev.AmountPresent, true
-	case "TargetPresent":
-		return ev.TargetPresent, true
-	case "ProjectDir":
-		return ev.ProjectDir, true
-	case "Contained":
-		return ev.Contained, true
-	case "EgressMode":
-		return ev.EgressMode, true
-	case "SessionId":
-		return ev.SessionID, true
-	case "ActionId":
-		return ev.ActionID, true
-	case "FSJailed":
-		return ev.FSJailed, true
-	case "RootsDigest":
-		return ev.RootsDigest, true
-	case "LoopbackAccess":
-		return ev.LoopbackAccess, true
-	case "SocketCount":
-		return ev.SocketCount, true
-	case "SocketCapability":
-		return ev.SocketCapability, true
-	case "SocketApprovedPath":
-		return ev.SocketApprovedPath, true
-	case "SocketResolvedPath":
-		return ev.SocketResolvedPath, true
-	case "SocketScope":
-		return ev.SocketScope, true
-	case "SocketGrantState":
-		return ev.SocketGrantState, true
-	case "EffectiveAuthority":
-		return ev.EffectiveAuthority, true
-	case "DirectIp":
-		return ev.DirectIP, true
-	case "Visibility":
-		return ev.Visibility, true
-	case "DeclaredDestination":
-		return ev.DeclaredDestination, true
-	case "ToolArg":
-		return ev.ToolArg, true
-	case "TargetFile":
-		return ev.TargetFile, true
-	case "EffectReach":
-		return ev.EffectReach, true
-	default:
+	get, ok := toolExecFieldValues[field]
+	if !ok {
 		return nil, false
 	}
+	return get(ev), true
+}
+
+// toolExecFieldValues are the rule-matchable fields of Event and how each is read.
+var toolExecFieldValues = map[string]func(Event) any{
+	"Tool":                  func(ev Event) any { return ev.Tool },
+	"Image":                 func(ev Event) any { return ev.Image },
+	"CommandLine":           func(ev Event) any { return ev.CommandLine },
+	"PipelineCommandLine":   func(ev Event) any { return ev.PipelineCommandLine },
+	"Argv":                  func(ev Event) any { return ev.Argv },
+	"ApiAction":             func(ev Event) any { return ev.ApiAction },
+	"ActionEffect":          func(ev Event) any { return ev.ActionEffect },
+	"TargetScope":           func(ev Event) any { return ev.TargetScope },
+	"PrincipalScope":        func(ev Event) any { return ev.PrincipalScope },
+	"CredentialPersistence": func(ev Event) any { return ev.CredentialPersistence },
+	"BulkAction":            func(ev Event) any { return ev.BulkAction },
+	"AmountPresent":         func(ev Event) any { return ev.AmountPresent },
+	"TargetPresent":         func(ev Event) any { return ev.TargetPresent },
+	"ProjectDir":            func(ev Event) any { return ev.ProjectDir },
+	"Contained":             func(ev Event) any { return ev.Contained },
+	"EgressMode":            func(ev Event) any { return ev.EgressMode },
+	"SessionId":             func(ev Event) any { return ev.SessionID },
+	"ActionId":              func(ev Event) any { return ev.ActionID },
+	"FSJailed":              func(ev Event) any { return ev.FSJailed },
+	"RootsDigest":           func(ev Event) any { return ev.RootsDigest },
+	"LoopbackAccess":        func(ev Event) any { return ev.LoopbackAccess },
+	"SocketCount":           func(ev Event) any { return ev.SocketCount },
+	"SocketCapability":      func(ev Event) any { return ev.SocketCapability },
+	"SocketApprovedPath":    func(ev Event) any { return ev.SocketApprovedPath },
+	"SocketResolvedPath":    func(ev Event) any { return ev.SocketResolvedPath },
+	"SocketScope":           func(ev Event) any { return ev.SocketScope },
+	"SocketGrantState":      func(ev Event) any { return ev.SocketGrantState },
+	"EffectiveAuthority":    func(ev Event) any { return ev.EffectiveAuthority },
+	"DirectIp":              func(ev Event) any { return ev.DirectIP },
+	"Visibility":            func(ev Event) any { return ev.Visibility },
+	"DeclaredDestination":   func(ev Event) any { return ev.DeclaredDestination },
+	"ToolArg":               func(ev Event) any { return ev.ToolArg },
+	"TargetFile":            func(ev Event) any { return ev.TargetFile },
+	"EffectReach":           func(ev Event) any { return ev.EffectReach },
 }
 
 func (ev EgressEvent) lookup(field string) (any, bool) {
-	switch field {
-	case "DestinationHostname":
-		return ev.DestinationHostname, true
-	case "DestinationPort":
-		return ev.DestinationPort, true
-	case "DestinationIp":
-		return ev.DestinationIP, true
-	case "Transport":
-		return ev.Transport, true
-	case "Image":
-		return ev.Image, true
-	case "Initiated":
-		return ev.Initiated, true
-	case "SessionId":
-		return ev.SessionID, true
-	case "ActionId":
-		return ev.ActionID, true
-	case "Origin":
-		return ev.Origin, true
-	case "DecisionStage":
-		return ev.DecisionStage, true
-	case "RequestMethod":
-		return ev.RequestMethod, true
-	case "RequestPath":
-		return ev.RequestPath, true
-	default:
+	get, ok := egressFieldValues[field]
+	if !ok {
 		return nil, false
 	}
+	return get(ev), true
 }
 
-var toolExecFields = map[string]struct{}{
-	"Tool": {}, "Image": {}, "CommandLine": {}, "PipelineCommandLine": {}, "Argv": {}, "ApiAction": {},
-	"ActionEffect": {}, "TargetScope": {}, "PrincipalScope": {}, "CredentialPersistence": {},
-	"BulkAction": {}, "AmountPresent": {}, "TargetPresent": {},
-	"ProjectDir": {}, "Contained": {}, "EgressMode": {}, "SessionId": {},
-	"ActionId": {}, "FSJailed": {}, "RootsDigest": {}, "LoopbackAccess": {},
-	"SocketCount": {}, "SocketCapability": {}, "SocketApprovedPath": {}, "SocketResolvedPath": {},
-	"SocketScope": {}, "SocketGrantState": {}, "EffectiveAuthority": {},
-	"DirectIp": {}, "Visibility": {}, "DeclaredDestination": {},
-	"ToolArg": {}, "TargetFile": {}, "EffectReach": {},
+// egressFieldValues are the rule-matchable fields of EgressEvent and how each is read.
+var egressFieldValues = map[string]func(EgressEvent) any{
+	"DestinationHostname": func(ev EgressEvent) any { return ev.DestinationHostname },
+	"DestinationPort":     func(ev EgressEvent) any { return ev.DestinationPort },
+	"DestinationIp":       func(ev EgressEvent) any { return ev.DestinationIP },
+	"Transport":           func(ev EgressEvent) any { return ev.Transport },
+	"Image":               func(ev EgressEvent) any { return ev.Image },
+	"Initiated":           func(ev EgressEvent) any { return ev.Initiated },
+	"SessionId":           func(ev EgressEvent) any { return ev.SessionID },
+	"ActionId":            func(ev EgressEvent) any { return ev.ActionID },
+	"Origin":              func(ev EgressEvent) any { return ev.Origin },
+	"DecisionStage":       func(ev EgressEvent) any { return ev.DecisionStage },
+	"RequestMethod":       func(ev EgressEvent) any { return ev.RequestMethod },
+	"RequestPath":         func(ev EgressEvent) any { return ev.RequestPath },
 }
 
-var egressFields = map[string]struct{}{
-	"DestinationHostname": {}, "DestinationPort": {}, "DestinationIp": {},
-	"Transport": {}, "Image": {}, "Initiated": {}, "SessionId": {},
-	"ActionId": {}, "Origin": {}, "DecisionStage": {},
-	"RequestMethod": {}, "RequestPath": {},
+var (
+	toolExecFields = fieldSet(toolExecFieldValues)
+	egressFields   = fieldSet(egressFieldValues)
+)
+
+func fieldSet[T any](values map[string]func(T) any) map[string]struct{} {
+	out := make(map[string]struct{}, len(values))
+	for field := range values {
+		out[field] = struct{}{}
+	}
+	return out
 }
 
 func fieldsForSource(src LogSource) map[string]struct{} {

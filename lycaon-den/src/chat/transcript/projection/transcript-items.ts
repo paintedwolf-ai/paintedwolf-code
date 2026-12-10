@@ -1,4 +1,5 @@
 import type { Message } from "../../../api/types.ts";
+import { isDraftStatusDiscarded } from "../../../api/vocab-groups.generated.ts";
 import { enrichCheckpointDecision } from "../../checkpoint/approval-display.ts";
 import { blueprintCardViewFromMeta } from "../../../blueprint/blueprint-card-view.ts";
 import { hasLiveCommandActivities } from "../../tool/command-activity-live.ts";
@@ -64,8 +65,8 @@ function appendRunningToolsForAssistant(
   if (!msg.tool_calls?.length) return;
   // Calls show once the host commits their row, after its note is settled.
   if (msg.visibility === "internal") return;
-  // Withdrawn calls have no result.
-  if (msg.draft_status === "withdrawn") return;
+  // Calls of a discarded draft settle without a result.
+  if (isDraftStatusDiscarded(msg.draft_status)) return;
   for (let callIndex = 0; callIndex < msg.tool_calls.length; callIndex++) {
     const call = msg.tool_calls[callIndex]!;
     const wireId = call.id?.trim();

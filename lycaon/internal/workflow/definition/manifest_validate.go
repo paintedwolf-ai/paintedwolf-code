@@ -2,6 +2,7 @@ package definition
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -22,7 +23,7 @@ func validateManifestSchema(m Manifest) error {
 	if err := validatePhaseTransitions(m); err != nil {
 		return err
 	}
-	if err := validateVerifyLoopManifest(m); err != nil {
+	if err := validateGatesSatisfiedPhases(m); err != nil {
 		return err
 	}
 	surfaces, err := surface.CompileToolPlans(1)
@@ -114,21 +115,6 @@ func validatePhaseTransitions(m Manifest) error {
 	return nil
 }
 
-// validateVerifyLoopManifest validates verify-loop structure.
-func validateVerifyLoopManifest(m Manifest) error {
-	verify, ok := m.PhaseByID("verify")
-	if !ok || verify.Terminal {
-		return validateGatesSatisfiedPhases(m)
-	}
-	next := strings.TrimSpace(verify.Next)
-	if next != "" && !verify.Terminal {
-		if next == "done" || next == verify.ID {
-			return fmt.Errorf("workflow manifest %s: verify.next %q is not a valid verify-loop target", m.ID, next)
-		}
-	}
-	return validateGatesSatisfiedPhases(m)
-}
-
 func validateGatesSatisfiedPhases(m Manifest) error {
 	for _, p := range m.PhaseDefs {
 		if p.CompleteWhen == vocabulary.CompleteWhenGatesSatisfied && len(p.Gates) == 0 {
@@ -174,12 +160,8 @@ func validatePhaseDef(p PhaseDef) error {
 			return fmt.Errorf("phase %q: parallel_task.max_write_workers must be >= 0", p.ID)
 		}
 	}
-	if p.AdvanceWhenGateMet != "" {
-		switch p.AdvanceWhenGateMet {
-		case AdvanceWhenGateMetAuto, AdvanceWhenGateMetCoordinator:
-		default:
-			return fmt.Errorf("phase %q: invalid advance.when_gate_met %q", p.ID, p.AdvanceWhenGateMet)
-		}
+	if p.AdvanceWhenGateMet != "" && !slices.Contains(api.AllAdvanceWhenGateMetValues(), p.AdvanceWhenGateMet) {
+		return fmt.Errorf("phase %q: invalid advance.when_gate_met %q", p.ID, p.AdvanceWhenGateMet)
 	}
 	if p.LoopExit != "" {
 		switch p.LoopExit {

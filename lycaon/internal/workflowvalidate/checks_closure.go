@@ -32,54 +32,50 @@ func checkClosure(
 	overlayRules bool,
 ) []api.ComposeValidationError {
 	var out []api.ComposeValidationError
-	out = append(out, checkInvoke(opts, path, m)...)
-	out = append(out, checkPrompts(path, m)...)
+	out = append(out, checkInvoke(opts, m)...)
+	out = append(out, checkPrompts(m)...)
 	out = append(out, checkKicks(opts, path, m)...)
-	out = append(out, checkEvidenceKeys(path, m)...)
+	out = append(out, checkEvidenceKeys(m)...)
 	// Review-loop fixtures exist only in bundled source trees.
 	if opts.Mode == ModeBundled && !overlayRules {
-		out = append(out, checkReviewLoopBundled(opts, path, m)...)
+		out = append(out, checkReviewLoopBundled(opts, m)...)
 	}
 	return out
 }
 
-func checkOverlayGateKit(path string, m workflowdef.Manifest) []api.ComposeValidationError {
+func checkOverlayGateKit(m workflowdef.Manifest) []api.ComposeValidationError {
 	var out []api.ComposeValidationError
 	for _, phase := range m.PhaseDefs {
-		out = append(out, phase.PredicateDiagnostics(fmt.Sprintf("%s: phases[%s]", path, phase.ID), vocabulary.IsPredicate, true)...)
+		out = append(out, phase.PredicateDiagnostics(fmt.Sprintf("phases[%s]", phase.ID), vocabulary.IsPredicate, true)...)
 	}
 	return out
 }
 
-func checkOverlayExplicitSurfaces(path string, m workflowdef.Manifest) []api.ComposeValidationError {
+func checkOverlayExplicitSurfaces(m workflowdef.Manifest) []api.ComposeValidationError {
 	var out []api.ComposeValidationError
 	for _, p := range m.PhaseDefs {
 		if strings.TrimSpace(p.CoordinatorSurface) == "" ||
 			strings.TrimSpace(p.SurfaceTemplate) == "" ||
 			len(p.ModeRefs) == 0 {
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("overlay_requires_explicit_surface"),
-				fmt.Sprintf("%s: phases[%s]", path, p.ID),
+				fmt.Sprintf("phases[%s]", p.ID),
 				map[string]any{"phase": p.ID}))
 		}
 	}
 	return out
 }
 
-func checkOverlayAttachSessionCreate(path string, m workflowdef.Manifest) []api.ComposeValidationError {
+func checkOverlayAttachSessionCreate(m workflowdef.Manifest) []api.ComposeValidationError {
 	var out []api.ComposeValidationError
 	if m.Attach.Policy == workflowdef.AttachPolicySessionCreate {
-		field := "attach.policy"
-		if path != "" {
-			field = fmt.Sprintf("%s: attach.policy", path)
-		}
 		out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("attach_session_create_on_overlay"),
-			field,
+			"attach.policy",
 			map[string]any{"policy": string(m.Attach.Policy)}))
 	}
 	return out
 }
 
-func checkInvoke(opts CatalogValidateOptions, path string, m workflowdef.Manifest) []api.ComposeValidationError {
+func checkInvoke(opts CatalogValidateOptions, m workflowdef.Manifest) []api.ComposeValidationError {
 	reg, err := workflowdef.RegistryFromDirs(opts.ProjectDir)
 	if err != nil {
 		return nil
@@ -94,20 +90,20 @@ func checkInvoke(opts CatalogValidateOptions, path string, m workflowdef.Manifes
 		child, err := reg.Get(id, ver)
 		if err != nil {
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("invoke_unresolved"),
-				fmt.Sprintf("%s: phases[%s].invoke_workflow", path, p.ID),
+				fmt.Sprintf("phases[%s].invoke_workflow", p.ID),
 				map[string]any{"workflow_id": id, "version": ver}))
 			continue
 		}
 		if workflowdef.ManifestHasInvokeWorkflow(child) {
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("invoke_child_has_invoke"),
-				fmt.Sprintf("%s: phases[%s].invoke_workflow", path, p.ID),
+				fmt.Sprintf("phases[%s].invoke_workflow", p.ID),
 				map[string]any{"workflow_id": id, "version": ver}))
 		}
 	}
 	return out
 }
 
-func checkPrompts(path string, m workflowdef.Manifest) []api.ComposeValidationError {
+func checkPrompts(m workflowdef.Manifest) []api.ComposeValidationError {
 	var out []api.ComposeValidationError
 	for _, p := range m.PhaseDefs {
 		binding, err := workflowdef.ResolveSurfaceBinding(m, p.ID, m.ID)
@@ -117,7 +113,7 @@ func checkPrompts(path string, m workflowdef.Manifest) []api.ComposeValidationEr
 		if tmpl := strings.TrimSpace(binding.SurfaceTemplate); tmpl != "" {
 			if !promptExists(tmpl) {
 				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_surface_template"),
-					fmt.Sprintf("%s: phases[%s].surface_template", path, p.ID),
+					fmt.Sprintf("phases[%s].surface_template", p.ID),
 					map[string]any{"path": tmpl}))
 			}
 		}
@@ -125,7 +121,7 @@ func checkPrompts(path string, m workflowdef.Manifest) []api.ComposeValidationEr
 			modePath := surface.ModeTemplateRef(ref)
 			if !promptExists(modePath) {
 				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_mode_ref"),
-					fmt.Sprintf("%s: phases[%s].mode_refs", path, p.ID),
+					fmt.Sprintf("phases[%s].mode_refs", p.ID),
 					map[string]any{"mode_ref": ref, "path": modePath}))
 			}
 		}
@@ -180,14 +176,14 @@ func checkKicks(opts CatalogValidateOptions, path string, m workflowdef.Manifest
 			loaded, err := kickRegistry()
 			if err != nil {
 				return append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("load_error"),
-					fmt.Sprintf("%s: phases[%s].on_reenter", path, p.ID),
+					fmt.Sprintf("phases[%s].on_reenter", p.ID),
 					map[string]any{"detail": err.Error()}))
 			}
 			registry = loaded
 		}
 		if id, ok := kickAnchor(registry, kick); !ok || !renderTemplateExistsAny(guidanceDirs, registry.InformRender(id)) {
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_kick"),
-				fmt.Sprintf("%s: phases[%s].on_reenter", path, p.ID),
+				fmt.Sprintf("phases[%s].on_reenter", p.ID),
 				map[string]any{"kick": kick}))
 		}
 	}
@@ -198,7 +194,7 @@ func checkKicks(opts CatalogValidateOptions, path string, m workflowdef.Manifest
 		}
 		if !renderTemplateExistsAny(guidanceDirs, render) {
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("missing_kick"),
-				fmt.Sprintf("%s: injects[%d]", path, i),
+				fmt.Sprintf("injects[%d]", i),
 				map[string]any{"kick": render}))
 		}
 	}
@@ -285,7 +281,7 @@ func renderTemplateExistsAny(dirs []extpacks.Source, render string) bool {
 	return false
 }
 
-func checkEvidenceKeys(path string, m workflowdef.Manifest) []api.ComposeValidationError {
+func checkEvidenceKeys(m workflowdef.Manifest) []api.ComposeValidationError {
 	known := knownEvidenceKeys()
 	var out []api.ComposeValidationError
 	for _, p := range m.PhaseDefs {
@@ -296,7 +292,7 @@ func checkEvidenceKeys(path string, m workflowdef.Manifest) []api.ComposeValidat
 			key := strings.TrimPrefix(id, "evidence_passed:")
 			if _, ok := known[key]; !ok {
 				out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("unknown_evidence_key"),
-					fmt.Sprintf("%s: phases[%s]", path, p.ID),
+					fmt.Sprintf("phases[%s]", p.ID),
 					map[string]any{"key": key}))
 			}
 		}
@@ -305,7 +301,7 @@ func checkEvidenceKeys(path string, m workflowdef.Manifest) []api.ComposeValidat
 			if key != "" {
 				if _, ok := known[key]; !ok {
 					out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("unknown_evidence_key"),
-						fmt.Sprintf("%s: phases[%s].review_loop", path, p.ID),
+						fmt.Sprintf("phases[%s].review_loop", p.ID),
 						map[string]any{"key": key}))
 				}
 			}
@@ -322,7 +318,7 @@ func knownEvidenceKeys() map[string]struct{} {
 	return out
 }
 
-func checkReviewLoopBundled(opts CatalogValidateOptions, path string, m workflowdef.Manifest) []api.ComposeValidationError {
+func checkReviewLoopBundled(opts CatalogValidateOptions, m workflowdef.Manifest) []api.ComposeValidationError {
 	var out []api.ComposeValidationError
 	for _, p := range m.PhaseDefs {
 		if p.ReviewLoop == nil {
@@ -332,7 +328,7 @@ func checkReviewLoopBundled(opts CatalogValidateOptions, path string, m workflow
 		fixture := filepath.Join(opts.ConfigRoot, "internal", "workflow", "testdata", "review_loop", key+".json")
 		if _, err := os.Stat(fixture); err != nil {
 			out = append(out, workflowdiag.EmitDefault(workflowdiag.MustCode("review_loop_incomplete"),
-				fmt.Sprintf("%s: phases[%s].review_loop", path, p.ID),
+				fmt.Sprintf("phases[%s].review_loop", p.ID),
 				map[string]any{"key": key}))
 		}
 	}
@@ -403,13 +399,9 @@ func checkGateFeedbackCoverage(reg *workflowdef.Registry) []api.ComposeValidatio
 	if err != nil {
 		return nil
 	}
-	// Feedback closure covers ambient and primary catalog workflows.
-	scoped := map[string]bool{"implement": true, "plan": true, "options": true}
+	// Every bundled workflow's predicate leaves have gate feedback.
 	var out []api.ComposeValidationError
 	for key, m := range reg.All() {
-		if !scoped[m.ID] {
-			continue
-		}
 		for _, p := range m.PhaseDefs {
 			for _, leaf := range collectLeaves(p) {
 				if !vocabulary.IsPredicate(leaf) {
@@ -476,8 +468,7 @@ func checkTemplates(opts CatalogValidateOptions, condReg *conditions.ConditionRe
 			continue
 		}
 		for _, d := range workflowvalidation.ValidateComposeManifest(condReg, shippedObligationSpecs(), m) {
-			d.Field = p + ": " + d.Field
-			out = append(out, d)
+			out = append(out, workflowdiag.InFile(p, d))
 		}
 	}
 	return out

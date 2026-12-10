@@ -1,5 +1,7 @@
 /** Persisted desktop app-state slices (`~/.config/paintedwolf/app-state-v1/`). */
 
+import type { ContextNavItemId } from "./shell-vocabulary.generated.ts";
+
 export const APP_STATE_VERSION = 1 as const;
 export const DEFAULT_SESSION_TITLE = "New session" as const;
 
@@ -102,29 +104,6 @@ export type DenNotificationPrefs = {
   /** HITL checkpoint waiting for approval; default true. */
   needsApproval?: boolean;
 };
-
-/** Context navigation visibility and order are device-wide. */
-export type ContextNavItemId =
-  | "search"
-  | "files"
-  | "security"
-  | "cost"
-  | "artifacts"
-  | "blueprints"
-  | "extensions"
-  | "running";
-
-/** Default order of Context entries. */
-export const CONTEXT_NAV_CATALOG: readonly ContextNavItemId[] = [
-  "files",
-  "search",
-  "security",
-  "cost",
-  "artifacts",
-  "blueprints",
-  "extensions",
-  "running",
-] as const;
 
 /** Default pinned set — Artifacts and Extensions start hidden. */
 export const DEFAULT_CONTEXT_NAV_VISIBLE: readonly ContextNavItemId[] = [

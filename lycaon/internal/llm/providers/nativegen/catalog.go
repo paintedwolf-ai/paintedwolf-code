@@ -6,6 +6,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
+	"github.com/lycaon/lycaon/internal/llm/turnclass"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -25,7 +27,7 @@ var ErrContextCapacityExceeded = errors.New("native generation: request exceeds 
 // DefaultModelEntry returns the catalog descriptor for the Gemma 4 E4B tier.
 func DefaultModelEntry() modelinfo.Entry {
 	return modelinfo.Entry{
-		Thinking:      &modelinfo.ThinkingCapabilities{State: "unsupported", Source: "nativegen"},
+		Thinking:      &modelinfo.ThinkingCapabilities{State: api.ThinkingCapabilityStateUnsupported, Source: "nativegen"},
 		ID:            DefaultModelID,
 		ContextLength: DefaultContextWindowTokens,
 		MaxTokens:     MaxOutputReserveTokens,
@@ -79,7 +81,7 @@ func (p *Provider) requestedOutput(req modelcall.CompletionRequest) int {
 }
 
 func outputLimit(req modelcall.CompletionRequest) int {
-	if req.MaxTokens == 0 && modelcall.ClassifyTurn(req) == modelcall.TurnClassOpen {
+	if req.MaxTokens == 0 && modelcall.ClassifyTurn(req) == turnclass.Open {
 		return DefaultOutputReserveTokens
 	}
 	return modelcall.CompletionTokenLimit(req, MaxOutputReserveTokens, DefaultOutputReserveTokens, modelcall.ThinkOff, false)

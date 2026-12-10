@@ -68,11 +68,11 @@ func (c *SimpleCompactor) compactSession(ctx context.Context, info SessionInfo, 
 	}
 	if !useful {
 		if info.Attempts != nil && (summaryErr == nil || c.summary == nil) {
-			if err := info.Attempts.PutCompactionAttempt(ctx, info.ID, messageview.CompactionAttempt{Revision: revision, Reason: "insufficient_savings"}); err != nil {
+			if err := info.Attempts.PutCompactionAttempt(ctx, info.ID, messageview.CompactionAttempt{Revision: revision, Reason: messageview.CompactionInsufficientSavings}); err != nil {
 				return sessionReduction{reason: "failed"}, err
 			}
 		}
-		rejected := sessionReduction{reason: "insufficient_savings"}
+		rejected := sessionReduction{reason: messageview.CompactionInsufficientSavings}
 		if c.summary != nil {
 			rejected.summaryFailure = summaryErr
 		}
@@ -161,7 +161,7 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 		if source.HasRecordedDetail() && (info.PriorContinuation == nil || source.Ord > info.PriorContinuation.ThroughOrd) {
 			record.RecordedRows++
 		}
-		if source.Disposition != "reference" && source.Ord > record.SummaryThroughOrd {
+		if source.Disposition != messageview.ContinuationSourceReference && source.Ord > record.SummaryThroughOrd {
 			record.SummaryThroughOrd = source.Ord
 		}
 	}

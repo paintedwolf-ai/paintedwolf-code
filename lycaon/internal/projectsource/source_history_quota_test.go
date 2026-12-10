@@ -198,7 +198,7 @@ func TestAppliedRecoveryKeepsUndoWhenRestartQuotaIsLower(t *testing.T) {
 	}
 	row.memory = removal.Memory
 	testutil.FailErr(t, "apply without settlement", service.Effects.applyMutation(t.Context(), row))
-	row.Status = sourceMutationFileApplied
+	row.Status = SourceMutationFileApplied
 	testutil.FailErr(t, "record interrupted settlement", service.Journal.update(t.Context(), row))
 	testutil.FailErr(t, "close initial service", service.Close())
 	restarted := NewSourceMutationService(service.Journal.db, ledger)

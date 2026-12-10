@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 const (
@@ -127,11 +128,11 @@ func (j *SQLJournal) Recover(ctx context.Context, publisher Publisher, events Em
 
 func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publisher, events Emitter) error {
 	op := row.Op
-	contextDir := ""
-	if op.Scope == "project" {
-		contextDir = op.ProjectDir
+	scope, err := Scope{Kind: op.Scope, ProjectID: op.ProjectID, ProjectDir: op.ProjectDir}.normalize()
+	if err != nil {
+		return fmt.Errorf("extension operation %s: %w", row.ID, err)
 	}
-	release, err := extpacks.AcquireIntentLocks([]string{contextDir})
+	release, err := extpacks.AcquireIntentLocks([]string{scope.contextDir()})
 	if err != nil {
 		return err
 	}
@@ -158,7 +159,7 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 	}
 	// A project operation with no registry id — a CLI mutation on a working copy
 	// — has no project for the app to refresh.
-	if publisher != nil && (op.Scope != "project" || op.ProjectID != "") {
+	if publisher != nil && (op.Scope != api.ExtensionsScopeProject || op.ProjectID != "") {
 		publisher.InvalidateProjects(ctx, op.ProjectID)
 	}
 	if events != nil {

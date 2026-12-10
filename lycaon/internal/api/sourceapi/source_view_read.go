@@ -13,7 +13,7 @@ import (
 type sourceViewRead struct {
 	id                 string
 	workspaceID        string
-	state              string
+	state              wire.SourceViewState
 	intentRevision     string
 	projectionRevision string
 	scope              pagedview.Scope
@@ -81,7 +81,7 @@ func (view *sourceView) read() (*sourceViewRead, func()) {
 
 // Tree snapshots validate intent after commands that race the frame read.
 func (read *sourceViewRead) validate() error {
-	if read.state == "ready" && read.comparisonData.current != nil && !read.comparisonData.current.stream.Current() {
+	if read.state == wire.SourceViewStateReady && read.comparisonData.current != nil && !read.comparisonData.current.stream.Current() {
 		return currentSourceChanged()
 	}
 	if read.navigation.tree != nil && read.currentIntent() != read.intentRevision {

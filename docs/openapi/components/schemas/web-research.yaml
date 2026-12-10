@@ -76,8 +76,7 @@ components:
         credential_present:
           type: boolean
         credential_source:
-          type: string
-          enum: [none, stored, environment]
+          $ref: ./web-research-credential-source.generated.yaml#/components/schemas/WebResearchCredentialSource
         credential_slot:
           type: string
         credential_rejected:

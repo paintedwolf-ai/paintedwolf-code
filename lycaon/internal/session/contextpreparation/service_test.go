@@ -201,3 +201,31 @@ func TestOnlyLastHomeViewerCancelsPreparation(t *testing.T) {
 		}
 	})
 }
+
+func TestPromptAffectingTopicsInvalidatePreparation(t *testing.T) {
+	for _, topic := range api.AllEventTopicValues() {
+		if topic == api.EventTopicSession {
+			continue
+		}
+		t.Run(string(topic), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var runs atomic.Int32
+				s := New(func(context.Context, Target) (Candidate, error) {
+					return Candidate{Key: "prefix", Run: func(context.Context) bool { runs.Add(1); return true }}, nil
+				})
+				defer s.Stop()
+				s.Focus(t.Context(), "a", "p")
+				synctest.Wait()
+				s.Observe(topic, events.PublishKey{Session: "a", Project: "p"}, nil)
+				synctest.Wait()
+				want := int32(1)
+				if topic.IsPromptAffecting() {
+					want = 2
+				}
+				if got := runs.Load(); got != want {
+					t.Fatalf("runs = %d, want %d", got, want)
+				}
+			})
+		})
+	}
+}

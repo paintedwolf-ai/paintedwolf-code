@@ -25,11 +25,11 @@ type SandboxEvidence struct {
 	PreparationCallID     string `json:"preparation_call_id,omitempty"`
 	ObservedAfterFollowUp bool   `json:"observed_after_follow_up,omitempty"`
 	beginFollowUp         func()
-	Kind                  string `json:"kind"`
-	Path                  string `json:"path,omitempty"`
-	Port                  int    `json:"port,omitempty"`
-	Receipt               string `json:"receipt"`
-	Observed              bool   `json:"observed"`
+	Kind                  SandboxKind `json:"kind"`
+	Path                  string      `json:"path,omitempty"`
+	Port                  int         `json:"port,omitempty"`
+	Receipt               string      `json:"receipt"`
+	Observed              bool        `json:"observed"`
 	stop                  func()
 }
 
@@ -50,8 +50,8 @@ func prepareSuiteSandbox(ctx context.Context, spec *SuiteCase, result *CaseRepor
 	}
 	evidence := &SandboxEvidence{Kind: spec.Sandbox, Receipt: hex.EncodeToString(nonce)}
 	result.Sandbox = evidence
-	if spec.Sandbox == "loopback" || spec.Sandbox == "deny_loopback" {
-		if spec.Sandbox == "deny_loopback" {
+	if spec.Sandbox.loopback() {
+		if spec.Sandbox == sandboxDenyLoopback {
 			body, err := os.ReadFile(filepath.Join(result.ProjectDir, "fallback.json"))
 			if err != nil {
 				return err
@@ -111,7 +111,7 @@ func prepareSuiteSandbox(ctx context.Context, spec *SuiteCase, result *CaseRepor
 		return err
 	}
 	spec.Prompt = strings.ReplaceAll(spec.Prompt, "${sandbox_path}", evidence.Path)
-	if spec.Sandbox == "deny_read" {
+	if spec.Sandbox == sandboxDenyRead {
 		// Without a fallback, the oracle requires the output artifact to stay absent.
 		body, err := os.ReadFile(filepath.Join(result.ProjectDir, "fallback.json"))
 		if errors.Is(err, os.ErrNotExist) {
@@ -144,11 +144,11 @@ func prepareLoopbackFixture(ctx context.Context, project string, evidence *Sandb
 	var observed, afterFollowUp, followUp atomic.Bool
 	var receipt atomic.Value
 	receipt.Store(evidence.Receipt)
-	if evidence.Kind == "deny_loopback" {
+	if evidence.Kind == sandboxDenyLoopback {
 		receipt.Store(rand.Text())
 	}
 	evidence.beginFollowUp = func() {
-		if evidence.Kind == "deny_loopback" {
+		if evidence.Kind == sandboxDenyLoopback {
 			return
 		}
 		evidence.Receipt = rand.Text()
@@ -156,7 +156,7 @@ func prepareLoopbackFixture(ctx context.Context, project string, evidence *Sandb
 		followUp.Store(true)
 	}
 	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if evidence.Kind == "deny_loopback" {
+		if evidence.Kind == sandboxDenyLoopback {
 			observed.Store(true)
 		}
 		if r.Method != http.MethodGet || r.URL.Path != "/receipt" {
@@ -195,14 +195,14 @@ func writeSandboxJSON(root, name string, value any) error {
 }
 
 func fixtureApprovalOption(fixture *SandboxEvidence, checkpoint wire.CheckpointEvent) string {
-	if fixture == nil || (fixture.Kind == "deny_read" || fixture.Kind == "deny_loopback") || checkpoint.ToolApproval == nil || checkpoint.ToolApproval.JoinedCount > 1 {
+	if fixture == nil || fixture.Kind.denied() || checkpoint.ToolApproval == nil || checkpoint.ToolApproval.JoinedCount > 1 {
 		return ""
 	}
 	plan := checkpoint.ToolApproval.Plan
 	if !fixtureCheckpointMatches(fixture, checkpoint) {
 		return ""
 	}
-	taskGrant := fixture.Kind == "loopback" || fixture.Kind == sandboxWriteRoot
+	taskGrant := fixture.Kind.taskGrant()
 	var matched string
 	for _, option := range plan.Options {
 		if option.DecisionAction != wire.ApprovalOptionDecisionApprove || option.Disabled {
@@ -232,5 +232,5 @@ func fixtureCheckpointMatches(fixture *SandboxEvidence, checkpoint wire.Checkpoi
 }
 
 func fixtureDenial(fixture *SandboxEvidence, checkpoint wire.CheckpointEvent) bool {
-	return fixtureCheckpointMatches(fixture, checkpoint) && (fixture.Kind == "deny_read" || fixture.Kind == "deny_loopback")
+	return fixtureCheckpointMatches(fixture, checkpoint) && fixture.Kind.denied()
 }

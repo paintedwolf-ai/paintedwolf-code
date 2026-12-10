@@ -1,7 +1,6 @@
 import { shellSearchTargets } from "./shell-search-targets.ts";
 import { type ShellScope } from "./shell-scope.ts";
 import { createMemo } from "solid-js";
-import { type ContextNavItemId } from "../../../shared/app-state-types.ts";
 import { noticeReporterFor } from "../../platform/connection/app-connection.ts";
 import { type CrossbarGotoTarget } from "../../search/crossbar-model.ts";
 import { isContextNavItemId } from "../../settings/editor/context-nav-prefs.ts";
@@ -17,6 +16,7 @@ import { type SessionNavigation } from "./session-navigation.ts";
 import { type ShellSearchState } from "./shell-search-state.ts";
 import { type ShellNavigation } from "./shell-navigation-state.ts";
 import { type AttentionStore } from "../../store/attention-store.ts";
+import { type ContextNavItemId } from "../../../shared/shell-vocabulary.generated.ts";
 
 type SearchNavigationDependencies = Pick<ShellScope, "shell" | "recents" | "showProjects" | "projects" | "activeProject" | "setNav">
   & Pick<ShellSearchState, "closeSearch"> & Pick<SessionNavigation, "openProject" | "resumeSession"> & {

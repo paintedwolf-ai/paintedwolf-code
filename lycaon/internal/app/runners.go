@@ -40,28 +40,44 @@ const (
 	backgroundRunnerStableRun = time.Minute
 )
 
-var serveRunnerOrder = []string{
-	"boot-recovery",
-	"store-coupled-reconcile",
-	"wal-checkpointer",
-	"store-maintenance",
-	"store-integrity-audit",
-	"managed-secret-maintenance",
-	"vault-unlock-sweep",
-	"watch-scheduler",
-	"worker-poller",
-	"scan-runner",
-	"scan-cadence",
-	"warm-runner",
-	"decision-engine-warm",
-	"source-blob-gc",
-	"content-blob-gc",
-	"prompt-attachment-maintenance",
-	"content-density",
-	"history-retention",
-	"debug-retention",
-	"worker-branch-retention",
+// serveRunner declares one background runner in start order. afterIntegrity
+// runners make irreversible cleanups and wait for a pending store integrity
+// audit before their first pass.
+type serveRunner struct {
+	name           string
+	afterIntegrity bool
 }
+
+var serveRunners = []serveRunner{
+	{name: "boot-recovery"},
+	{name: "store-coupled-reconcile", afterIntegrity: true},
+	{name: "wal-checkpointer"},
+	{name: "store-maintenance"},
+	{name: "store-integrity-audit"},
+	{name: "managed-secret-maintenance"},
+	{name: "vault-unlock-sweep"},
+	{name: "watch-scheduler"},
+	{name: "worker-poller"},
+	{name: "scan-runner"},
+	{name: "scan-cadence"},
+	{name: "warm-runner"},
+	{name: "decision-engine-warm"},
+	{name: "source-blob-gc", afterIntegrity: true},
+	{name: "content-blob-gc", afterIntegrity: true},
+	{name: "prompt-attachment-maintenance", afterIntegrity: true},
+	{name: "content-density", afterIntegrity: true},
+	{name: "history-retention", afterIntegrity: true},
+	{name: "debug-retention"},
+	{name: "worker-branch-retention", afterIntegrity: true},
+}
+
+var serveRunnerOrder = func() []string {
+	names := make([]string, len(serveRunners))
+	for i, runner := range serveRunners {
+		names[i] = runner.name
+	}
+	return names
+}()
 
 func (a *ServeApp) registerRunner(name string, run func(context.Context) error) {
 	a.runners.runners = append(a.runners.runners, backgroundRunner{name: name, run: run, retryDelay: backgroundRunnerBackoff})

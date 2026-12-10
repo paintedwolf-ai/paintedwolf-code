@@ -253,7 +253,7 @@ func projectCommand(
 		palette := *command.Palette
 		row.Palette = &palette
 	}
-	if resolved.Action.Kind == contribution.ActionNativeUI {
+	if resolved.Action.Kind == api.ContributionActionNativeUI {
 		row.HandlerID = resolved.Action.Handler
 	}
 	if resolved.Action.Ref != "" {
