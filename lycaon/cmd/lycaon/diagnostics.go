@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -41,6 +42,9 @@ func runDiagnostics(ctx context.Context, args []string) error {
 	if len(args) == 1 && args[0] == "document-core" {
 		return verifyDocumentCore(ctx)
 	}
+	if len(args) == 3 && args[0] == "system-proxy" && args[1] == "--json" {
+		return describeProxyDecision(ctx, args[2], os.Stdout)
+	}
 	if len(args) == 2 && args[0] == "system-proxy" {
 		return describeSystemProxy(ctx, args[1], os.Stdout)
 	}
@@ -58,7 +62,7 @@ func runDiagnostics(ctx context.Context, args []string) error {
 		return verifyOCREngine(ctx, os.Stderr)
 	}
 	if len(args) != 1 || args[0] != "startup-diagnostics" {
-		return fmt.Errorf("usage: pw diagnostics startup-diagnostics | document-core | ocr-engine | system-proxy <url> | power-inhibit <duration> | git-remote <url> | schema-baseline | store-baseline <store.db> | upgrade-fixture-verify <config-dir> <manifest.json>")
+		return fmt.Errorf("usage: pw diagnostics startup-diagnostics | document-core | ocr-engine | system-proxy [--json] <url> | power-inhibit <duration> | git-remote <url> | schema-baseline | store-baseline <store.db> | upgrade-fixture-verify <config-dir> <manifest.json>")
 	}
 	dir, err := configdir.UserConfigDir()
 	if err != nil {
@@ -70,16 +74,35 @@ func runDiagnostics(ctx context.Context, args []string) error {
 // describeSystemProxy prints the proxy host clients would use for a URL, with
 // credentials removed, or the reason the configured mechanism is refused.
 func describeSystemProxy(ctx context.Context, raw string, out io.Writer) error {
-	target, err := url.Parse(raw)
-	if err != nil || target.Scheme == "" || target.Host == "" {
-		return fmt.Errorf("system-proxy requires an absolute URL")
-	}
-	proxy, err := hostproxy.ResolveContext(ctx, target)
+	proxy, err := diagnosticProxy(ctx, raw)
 	if err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(out, "%s\n", systemproxy.Redact(proxy))
 	return err
+}
+
+func diagnosticProxy(ctx context.Context, raw string) (*url.URL, error) {
+	target, err := url.Parse(raw)
+	if err != nil || target.Scheme == "" || target.Host == "" {
+		return nil, fmt.Errorf("system-proxy requires an absolute URL")
+	}
+	return hostproxy.ResolveContext(ctx, target)
+}
+
+func describeProxyDecision(ctx context.Context, raw string, out io.Writer) error {
+	proxy, err := diagnosticProxy(ctx, raw)
+	if unsupported, ok := errors.AsType[*systemproxy.Unsupported](err); ok {
+		if writeErr := json.NewEncoder(out).Encode(map[string]string{
+			"decision": "unsupported", "source": string(unsupported.Source), "mode": string(systemproxy.ModeAuto),
+		}); writeErr != nil {
+			return writeErr
+		}
+	}
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(map[string]string{"decision": "resolved", "proxy": systemproxy.Redact(proxy)})
 }
 
 // holdPowerInhibitor acquires the host's sleep inhibitor as active work would,
