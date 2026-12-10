@@ -26,6 +26,7 @@ import type { NewEntryKind } from "../commands/project-files-create.ts";
 import { trashConfirmBody } from "../commands/project-files-lifecycle.ts";
 import { absolutePathForBuffer, fileDisplayName } from "../components/project-files-model.ts";
 import { setFilesStagePaneMode } from "../review/review-pane.ts";
+import { rootWorktreeMenuItems } from "./root-worktree-menu.ts";
 import { type ContextMenuAnchor, type ContextMenuItem } from "../../components/ContextMenu.tsx";
 import { emphasizeSymbolRangeOnly } from "../../components/source/editor/codemirror-theme.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
@@ -117,6 +118,7 @@ export function createFileContextActions(options: FileContextDependencies) {
         .then(() => refreshChatLocations(projectId))
         .catch((error: unknown) => reportSurfaceFailure(HIDE_LOCATION_FAILED, error instanceof Error ? error.message : "The location could not be hidden.", projectId));
     },
+    rootWorktreeItems: (rootId) => rootWorktreeMenuItems(options.projectId(), rootId),
     copyPath: (rootId, path) => options.copyAbsolutePathRef(rootId, path),
     copyRelativePath: (rootId, path) => options.copyRelativePathRef(rootId, path),
     copyWorkerPath: (workspaceKey, rootId, path) => {

@@ -1,9 +1,7 @@
 import { assertNamedControl } from "../../test/controls.ts";
 import { invalidateWorkspace } from "../../files/source/workspace-invalidation.ts";
-import {
-  recordWorkspaceRootCheckouts,
-  resetWorkspaceRootCheckoutsForTests,
-} from "../../files/source/files-checkout-scope.ts";
+import { adoptFilesWorkspaceRoots } from "../../files/source/adopt-files-workspace-roots.ts";
+import { resetProjectFilesForTests } from "../../files/documents/project-files-buffer-lifecycle.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { gitStatusReads } from "../../test/git-status-fixture.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -705,14 +703,20 @@ it("cancels pending summary polling on disposal", async () => {
 it("reads worktree git status when the root is bound to a checkout worktree", async () => {
   try {
     const worktreeRoot: ProjectRoot = { ...ROOT, path: "/work/painted-wolf/.worktrees/wt-1" };
-    recordWorkspaceRootCheckouts("p1", [{
-      id: "r1",
-      path: worktreeRoot.path,
-      branch_id: "wt:wt-1",
-      repo_id: "repo-1",
-      worktree_id: "wt-1",
-      watch: { state: "live", recursive: true, unwatched_directories: 0 },
-    }]);
+    adoptFilesWorkspaceRoots("p1", {
+      workspace_id: "ws-1",
+      session_scoped: true,
+      outside_root_id: "outside",
+      inventory: { status: "ready", complete: true, roots_generation: 1, indexed_files: 1 },
+      roots: [{
+        id: "r1",
+        path: worktreeRoot.path,
+        branch_id: "worktree:wt-1",
+        repo_id: "repo-1",
+        worktree_id: "wt-1",
+        watch: { state: "live", recursive: true, unwatched_directories: 0 },
+      }],
+    });
     const client = summaryClient(worktreeRoot);
     client.getGitStatus = vi.fn(async () => ({
       available: true,
@@ -746,6 +750,6 @@ it("reads worktree git status when the root is bound to a checkout worktree", as
     );
     expect(client.getGitStatus).toHaveBeenCalledWith("p1", "repo-1", undefined, "wt-1");
   } finally {
-    resetWorkspaceRootCheckoutsForTests();
+    resetProjectFilesForTests();
   }
 });

@@ -2,7 +2,7 @@ import { For, Show, createSignal, createEffect, onCleanup } from "solid-js";
 import type { NavigationReference, NavigationTarget } from "../../api/types.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
 import { findInventoryWorktree } from "../git/worktree-inventory.ts";
-import { formatCheckoutBranchLabel } from "../git/git-worktree-inspection.ts";
+import { worktreeEntryLabel } from "../git/git-worktree-inspection.ts";
 import { focusRetainingSelection } from "../../platform/interaction/selection-lease.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
@@ -47,7 +47,7 @@ export function NavigationChooser(props: {
       const entry = findInventoryWorktree(target.project_id, target.worktree_id)?.entry;
       if (!entry) return ` · worktree ${target.worktree_id.slice(0, 8)}`;
       const dirLeaf = entry.path.replace(/\\/g, "/").split("/").filter(Boolean).pop() ?? entry.path;
-      const branch = entry.is_project_checkout ? "Project folder" : formatCheckoutBranchLabel(entry);
+      const branch = worktreeEntryLabel(entry);
       return ` · ${branch} (${dirLeaf})`;
     })();
     // Session-folder display: bare off the session's active root, qualified elsewhere.

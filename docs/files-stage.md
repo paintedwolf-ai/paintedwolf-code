@@ -66,6 +66,8 @@ Restoring makes the selected state current at the file's present path. The host 
 
 Historical versions, Git comparisons, deleted files and transcript diffs open as host comparison views read in bounded frames, with original line numbers. A comparison's two ends decide how it reads: added reads as the file itself, deleted as removed lines, and only a changed file offers context folding and split view. A changed line is marked as a line, and its words are marked only against words that stayed, so a fully rewritten line is not a wall of word marks. Every reader surface follows these rules from the same host summary.
 
+A worktree selected for a repository is sent in `worktree_ids`. Its matching subtrees replace that repository’s roots in Files. With no selection, Files uses the chat’s checkout binding.
+
 ## Editor rules
 
 ### The knowing gutter

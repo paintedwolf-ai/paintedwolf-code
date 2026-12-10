@@ -1,7 +1,6 @@
 import { createRoot, createSignal, flush } from "solid-js";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { LycaonApiError } from "../../api/http.ts";
-import type { GitWorktreesView } from "../../api/types.ts";
 import { bindWorktree, landWorktree, unbindWorktree } from "../../chat/actions/git-actions.ts";
 import { activeProjectWorktreeIds } from "../../files/source/files-checkout-scope.ts";
 import { createAppStore } from "../../store/app-state.ts";
@@ -13,10 +12,9 @@ import {
   CATALOG_PROJECT as P,
   WORKTREE_INVENTORY_SHAPES,
   catalogDefault,
-  catalogPickSurvives,
   catalogSession,
-  type WorktreeInventoryShape,
 } from "../../test/worktree-catalog.ts";
+import { catalogView, catalogWindow, survivingPicks } from "../../test/worktree-catalog-window.ts";
 import {
   clearRepoWorktreePick,
   pickRepoWorktree,
@@ -30,46 +28,6 @@ type CarriedWorktrees = string | readonly string[] | undefined;
 
 afterEach(() => resetWorktreeInventoryForTests());
 
-function viewOf(shape: WorktreeInventoryShape, repoId: string, chatId: string): GitWorktreesView {
-  const v = shape.repos.find((r) => r.repoId === repoId)?.views[chatId];
-  if (!v) throw new Error(`no view for ${repoId} in ${chatId}`);
-  return v;
-}
-
-function inventoryClient(shape: WorktreeInventoryShape) {
-  return stubClient({
-    listGitWorktrees: vi.fn(async (_p: string, repoId: string, chatId?: string) => viewOf(shape, repoId, chatId ?? "")),
-  });
-}
-
-/** A window scope that loads nothing on its own, with the shape's picks made before any inventory loaded. */
-function windowFor(shape: WorktreeInventoryShape, client = inventoryClient(shape)) {
-  const appStore = createAppStore();
-  const scope = createWorktreeChoiceScope({ appStore, client: () => client, activeProjectId: () => null, loadRepos: async () => [] });
-  onTestFinished(scope.dispose);
-  for (const pick of shape.picks) appStore.actions.setGitWorktreeTarget(P, pick.chatId, pick.repoId, pick.worktreeId);
-  const enterChat = (chatId: string) => { appStore.actions.setCurrentSession(catalogSession(chatId)); flush(); };
-  const loadChat = async (chatId: string) => {
-    await Promise.all(shape.repos.map((r) => loadWorktreeInventory(client, P, chatId, r.repoId)));
-    flush();
-  };
-  return { appStore, scope, client, enterChat, loadChat };
-}
-
-function shapePick(shape: WorktreeInventoryShape, chatId: string, repoId: string): string | undefined {
-  return shape.picks.find((p) => p.chatId === chatId && p.repoId === repoId)?.worktreeId;
-}
-
-/** The picks a chat keeps once each repository's inventory has loaded. */
-function survivingPicks(shape: WorktreeInventoryShape, chatId: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const repo of shape.repos) {
-    const pick = shapePick(shape, chatId, repo.repoId);
-    if (pick && catalogPickSurvives(viewOf(shape, repo.repoId, chatId), pick)) out.set(repo.repoId, pick);
-  }
-  return out;
-}
-
 function ids(carried: CarriedWorktrees): string[] {
   return carried === undefined ? [] : typeof carried === "string" ? [carried] : [...carried];
 }
@@ -79,13 +37,13 @@ const refusal = () => new LycaonApiError("The worktree is not available.", 409, 
 describe("worktree choice per chat", () => {
   it("shows each chat's pick or its default and sends only surviving picks", async () => {
     for (const shape of WORKTREE_INVENTORY_SHAPES) {
-      const w = windowFor(shape);
+      const w = catalogWindow(shape);
       for (const chatId of CATALOG_CHATS) {
         await w.loadChat(chatId);
         w.enterChat(chatId);
         const kept = survivingPicks(shape, chatId);
         for (const repo of shape.repos) {
-          const v = viewOf(shape, repo.repoId, chatId);
+          const v = catalogView(shape, repo.repoId, chatId);
           const pick = kept.get(repo.repoId);
           expect(repoWorktreeChoice(w.appStore, P, repo.repoId, chatId), `${shape.name} ${chatId}`).toEqual({
             shownWorktreeId: pick ?? catalogDefault(v),
@@ -97,7 +55,7 @@ describe("worktree choice per chat", () => {
         expect(sent, `${shape.name} ${chatId}`).toEqual([...kept.values()].sort());
         for (const id of sent) {
           const repo = shape.repos.find((r) => r.views[chatId]?.worktrees.some((e) => e.worktree_id === id));
-          const v = viewOf(shape, repo?.repoId ?? "", chatId);
+          const v = catalogView(shape, repo?.repoId ?? "", chatId);
           expect(v.worktrees.find((e) => e.worktree_id === id)?.available).toBe(true);
           expect(id).not.toBe(catalogDefault(v));
         }
@@ -107,11 +65,11 @@ describe("worktree choice per chat", () => {
 
   it("leaves no pick when the default is picked", async () => {
     for (const shape of WORKTREE_INVENTORY_SHAPES) {
-      const w = windowFor(shape);
+      const w = catalogWindow(shape);
       for (const chatId of CATALOG_CHATS) {
         await w.loadChat(chatId);
         for (const repo of shape.repos) {
-          const v = viewOf(shape, repo.repoId, chatId);
+          const v = catalogView(shape, repo.repoId, chatId);
           for (const entry of v.worktrees) {
             pickRepoWorktree(w.appStore, P, chatId, repo.repoId, entry.worktree_id);
             flush();
@@ -165,7 +123,7 @@ describe("worktree choice per chat", () => {
   it("drops refused picks: a read retries once without them and a write runs once", async () => {
     for (const shape of WORKTREE_INVENTORY_SHAPES) {
       for (const kind of ["read", "write"] as const) {
-        const w = windowFor(shape);
+        const w = catalogWindow(shape);
         w.enterChat("chat-a");
         const carried = activeProjectWorktreeIds(P);
         const live = (id: string) => shape.repos.some((r) => r.views["chat-a"]?.worktrees.some((e) => e.worktree_id === id && e.available));
@@ -197,7 +155,7 @@ describe("worktree choice per chat", () => {
 
   it("clears every carried pick when the inventory shows no change, and a read retries once without picks", async () => {
     for (const shape of WORKTREE_INVENTORY_SHAPES) {
-      const w = windowFor(shape);
+      const w = catalogWindow(shape);
       await w.loadChat("chat-a");
       w.enterChat("chat-a");
       const carried = activeProjectWorktreeIds(P);
@@ -216,7 +174,7 @@ describe("worktree choice per chat", () => {
 
   it("publishes a pick made in the Git panel to every request while Files is not mounted", async () => {
     for (const shape of WORKTREE_INVENTORY_SHAPES) {
-      const w = windowFor({ ...shape, picks: [] });
+      const w = catalogWindow({ ...shape, picks: [] });
       w.enterChat("chat-a");
       for (const repo of shape.repos) {
         const panel = createRoot((dispose) => {
@@ -235,7 +193,7 @@ describe("worktree choice per chat", () => {
         });
         await loadWorktreeInventory(w.client, P, "chat-a", repo.repoId);
         flush();
-        const v = viewOf(shape, repo.repoId, "chat-a");
+        const v = catalogView(shape, repo.repoId, "chat-a");
         for (const entry of v.worktrees.filter((e) => e.available)) {
           panel.selectWorktree(entry);
           flush();
@@ -260,7 +218,9 @@ describe("worktree choice per chat", () => {
     };
     for (const shape of WORKTREE_INVENTORY_SHAPES) {
       resetWorktreeInventoryForTests();
-      const client = inventoryClient(shape);
+      const client = stubClient({
+        listGitWorktrees: vi.fn(async (_p: string, repoId: string, chatId?: string) => catalogView(shape, repoId, chatId ?? "")),
+      });
       const appStore = createAppStore();
       appStore.actions.setCurrentSession(catalogSession("chat-a"));
       const entries = shape.repos.map((r) => ({ repo_id: r.repoId, label: r.repoId, root_ids: [], available: true,

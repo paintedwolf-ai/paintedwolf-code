@@ -42,7 +42,7 @@ function pathSegments(rawPath: string): string[] {
   return rawPath.replace(/\\/g, "/").split("/").filter(Boolean);
 }
 
-export function formatCheckoutBranchLabel(entry: {
+function formatCheckoutBranchLabel(entry: {
   branch?: string;
   detached?: boolean;
   head_short?: string;
@@ -52,6 +52,17 @@ export function formatCheckoutBranchLabel(entry: {
     return head ? `Detached HEAD (${head})` : "Detached HEAD";
   }
   return entry.branch.trim();
+}
+
+/** Product names of a repository's two defaults, keyed by `defaultWorktreeKind`. */
+export const WORKTREE_KIND_LABELS = { chatWorktree: "Chat worktree", projectFolder: "Project folder" } as const;
+
+/** How a worktree whose folder is gone is described wherever it is listed. */
+export const WORKTREE_NOT_ON_DISK = "Not on disk";
+
+/** A worktree's name where a choice is shown: the project folder by kind, any other worktree by branch. */
+export function worktreeEntryLabel(entry: GitWorktreeEntry): string {
+  return entry.is_project_checkout ? WORKTREE_KIND_LABELS.projectFolder : formatCheckoutBranchLabel(entry);
 }
 
 /** Shortest distinct trailing directory of each worktree path. */

@@ -46,9 +46,6 @@ import {
   gitDiffSideOpenTarget,
   openVerifiedFileTarget,
 } from "./file-open-target.ts";
-import {
-  resetWorkspaceRootCheckoutsForTests,
-} from "./files-checkout-scope.ts";
 import { adoptFilesWorkspaceRoots } from "./adopt-files-workspace-roots.ts";
 
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
@@ -110,7 +107,6 @@ describe("worktree and revision open targets", () => {
   beforeEach(() => {
     resetWorktreeInventoryForTests();
     resetProjectFilesForTests();
-    resetWorkspaceRootCheckoutsForTests();
     resetOpenSourceForTests();
     resetOpenFilesSurfaceForTests();
   });
@@ -118,7 +114,6 @@ describe("worktree and revision open targets", () => {
   afterEach(() => {
     cleanup();
     resetProjectFilesForTests();
-    resetWorkspaceRootCheckoutsForTests();
     resetOpenSourceForTests();
     resetOpenFilesSurfaceForTests();
   });

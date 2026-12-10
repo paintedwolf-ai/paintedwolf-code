@@ -1,54 +1,23 @@
-import type { SourceWorkspaceRoot } from "../../api/types.ts";
 import { findInventoryWorktree, worktreeChoiceScope } from "../../components/git/worktree-inventory.ts";
-import type { FileBuffer } from "../documents/files-buffer-state.ts";
-
-type WorkspaceRootCheckoutMeta = {
-  rootId: string;
-  path: string;
-  branchId: string;
-  repoId?: string;
-  worktreeId?: string;
-};
-
-const rootCheckoutsByProject = new Map<string, Record<string, WorkspaceRootCheckoutMeta>>();
-const trunkWorktreeByProjectRoot = new Map<string, string>();
-const checkoutRootPaths = new Map<string, string>();
-
-function projectRootKey(projectId: string, rootId: string): string {
-  return `${projectId.trim()}\0${rootId.trim()}`;
-}
-
-function checkoutRootKey(projectId: string, rootId: string, worktreeId: string): string {
-  return `${projectId.trim()}\0${rootId.trim()}\0${worktreeId.trim()}`;
-}
+import { WORKTREE_KIND_LABELS } from "../../components/git/git-worktree-inspection.ts";
+import { projectFilesStateIfPresent, type FileBuffer, type WorkspaceRootCheckout } from "../documents/files-buffer-state.ts";
 
 /** Reactive picked worktree ids of a project for the window's current chat, published by the window scope. */
 export function activeProjectWorktreeIds(projectId: string): readonly string[] | undefined {
   return worktreeChoiceScope()?.pickedWorktreeIds(projectId);
 }
 
-/** Records the checkout identity that resolved each root in the current workspace. */
-export function recordWorkspaceRootCheckouts(
-  projectId: string,
-  roots: readonly SourceWorkspaceRoot[],
-): Record<string, WorkspaceRootCheckoutMeta> {
-  const pid = projectId.trim();
-  const map: Record<string, WorkspaceRootCheckoutMeta> = {};
-  for (const root of roots) {
-    const rootId = root.id.trim();
-    const branchId = root.branch_id?.trim() ?? "";
-    const repoId = root.repo_id?.trim() || undefined;
-    const worktreeId = root.worktree_id?.trim() || undefined;
-    map[rootId] = { rootId, path: root.path, branchId, repoId, worktreeId };
-    if (worktreeId && root.path) {
-      checkoutRootPaths.set(checkoutRootKey(pid, rootId, worktreeId), root.path);
-    }
-    if (branchId === "" && worktreeId) {
-      trunkWorktreeByProjectRoot.set(projectRootKey(pid, rootId), worktreeId);
-    }
-  }
-  rootCheckoutsByProject.set(pid, map);
-  return map;
+/** Reactive checkout a root resolved to in the project's latest published workspace. */
+export function workspaceRootCheckout(projectId: string, rootId: string): WorkspaceRootCheckout | undefined {
+  return projectFilesStateIfPresent(projectId.trim())?.rootCheckouts[rootId.trim()];
+}
+
+/** The project folder's worktree id for a root: the root's own when it shows the project folder, else its repository's. */
+function projectFolderWorktreeId(projectId: string, rootId: string): string | undefined {
+  const root = workspaceRootCheckout(projectId, rootId);
+  if (!root?.worktreeId) return undefined;
+  if (root.branchId === "") return root.worktreeId;
+  return findInventoryWorktree(projectId, root.worktreeId)?.view.project_checkout_id?.trim() || undefined;
 }
 
 /** Resolves the durable host branch_id for a checkout UUID, preserving "" for the trunk checkout. */
@@ -59,7 +28,7 @@ export function branchIdForWorktree(
 ): string | undefined {
   const wid = worktreeId?.trim() ?? "";
   if (!wid) return undefined;
-  if (trunkWorktreeByProjectRoot.get(projectRootKey(projectId, rootId)) === wid) return "";
+  if (projectFolderWorktreeId(projectId, rootId) === wid) return "";
   if (findInventoryWorktree(projectId, wid)?.entry.is_project_checkout) return "";
   return `worktree:${wid}`;
 }
@@ -73,8 +42,8 @@ export function resolveCheckoutRootPath(
 ): string | undefined {
   const wid = worktreeId?.trim() ?? "";
   if (!wid) return fallbackRootPath;
-  const direct = checkoutRootPaths.get(checkoutRootKey(projectId, rootId, wid));
-  if (direct) return direct;
+  const root = workspaceRootCheckout(projectId, rootId);
+  if (root?.worktreeId === wid && root.path) return root.path;
   const found = findInventoryWorktree(projectId, wid);
   const path = found?.entry.path;
   if (!found || !path) return fallbackRootPath;
@@ -89,16 +58,6 @@ export function resolveCheckoutRootPath(
     }
   }
   return path;
-}
-
-export function workspaceRootCheckout(projectId: string, rootId: string): WorkspaceRootCheckoutMeta | undefined {
-  return rootCheckoutsByProject.get(projectId.trim())?.[rootId.trim()];
-}
-
-export function resetWorkspaceRootCheckoutsForTests(): void {
-  rootCheckoutsByProject.clear();
-  trunkWorktreeByProjectRoot.clear();
-  checkoutRootPaths.clear();
 }
 
 /** Extracts a checkout UUID from a durable branch_id ("worktree:<uuid>") when present. */
@@ -116,7 +75,7 @@ export function bufferCheckoutWorktreeId(
   const explicit = buffer.worktreeId?.trim() || worktreeIdFromBranchId(buffer.branchId);
   if (explicit) return explicit;
   if (buffer.branchId === "") {
-    const trunkId = trunkWorktreeByProjectRoot.get(projectRootKey(projectId, buffer.rootId));
+    const trunkId = projectFolderWorktreeId(projectId, buffer.rootId);
     if (trunkId) return trunkId;
   }
   return fallbackWorktreeIds && fallbackWorktreeIds.length > 0 ? fallbackWorktreeIds : undefined;
@@ -128,7 +87,7 @@ export function bufferCheckoutQualifier(buffer: Partial<Pick<FileBuffer, "branch
     || (buffer.branchId?.startsWith("worktree:")
       ? `Worktree ${buffer.branchId.slice("worktree:".length, "worktree:".length + 8)}`
       : buffer.branchId === ""
-        ? "Project folder"
+        ? WORKTREE_KIND_LABELS.projectFolder
         : "");
   if (buffer.checkoutUnavailable) {
     return base ? `${base} (not on disk)` : "Worktree not on disk";

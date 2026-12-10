@@ -2,7 +2,7 @@ import { For, Show, createMemo, createSignal } from "solid-js";
 import type { GitWorktreeEntry } from "../../api/types.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { Scrollport } from "../primitives/Scrollport.tsx";
-import { groupWorktreeEntries, type WorktreeRowView } from "./git-worktree-inspection.ts";
+import { WORKTREE_KIND_LABELS, WORKTREE_NOT_ON_DISK, groupWorktreeEntries, type WorktreeRowView } from "./git-worktree-inspection.ts";
 
 type GitWorktreeSelectorProps = {
   worktrees: readonly GitWorktreeEntry[];
@@ -79,7 +79,7 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
                           class="git-checkout__hint"
                           data-testid="git-worktree-badge-chat"
                         >
-                          Chat worktree
+                          {WORKTREE_KIND_LABELS.chatWorktree}
                         </span>
                       </Show>
                       <Show when={row().changeSummary}>
@@ -97,7 +97,7 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
                           class="git-checkout__hint"
                           data-testid="git-worktree-badge-unavailable"
                         >
-                          Not on disk
+                          {WORKTREE_NOT_ON_DISK}
                         </span>
                       </Show>
                     </span>
@@ -180,7 +180,7 @@ export function GitWorktreeSelector(props: GitWorktreeSelectorProps) {
           class="git-checkout__branches git-worktrees__scroll"
           contentClass="git-checkout__branches-content"
         >
-          {renderGroup("Project folder", "git-worktrees-group-project", () => groups().project)}
+          {renderGroup(WORKTREE_KIND_LABELS.projectFolder, "git-worktrees-group-project", () => groups().project)}
           {renderGroup("Used by this chat", "git-worktrees-group-chat", () => groups().chat)}
           {renderGroup("Other worktrees", "git-worktrees-group-other", () => groups().other)}
         </Scrollport>
