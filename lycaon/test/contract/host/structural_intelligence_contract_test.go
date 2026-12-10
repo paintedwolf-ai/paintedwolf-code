@@ -2,7 +2,6 @@ package contract
 
 import (
 	"errors"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -33,10 +32,9 @@ func TestStructuralIntelligenceStructuralHintsPointAtStructuralTools(t *testing.
 		if view.What == view.ID || (view.Fix == "" && view.Instead == "") {
 			t.Fatalf("reject %q renders bare copy: %+v", reject.Code, view)
 		}
-		selectable := append(append([]string(nil), entry.Tools...), entry.Operations()...)
 		for _, tool := range []string{"grep", "code_rewrite"} {
-			if !slices.Contains(selectable, tool) {
-				t.Errorf("reject %q copy is not selectable for %s (selects %v)", reject.Code, tool, selectable)
+			if err := entry.Selects(reject.Code, tool, ""); err != nil {
+				t.Errorf("reject %q copy is not selectable for %s: %v", reject.Code, tool, err)
 			}
 		}
 	}

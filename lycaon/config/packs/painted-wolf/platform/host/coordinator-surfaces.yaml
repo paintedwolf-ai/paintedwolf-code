@@ -12,8 +12,14 @@
 # publishes_mid_turn_text publishes valid assistant text that accompanies tool
 # calls as a note. Elsewhere that text is private working context.
 # mode_ref selects the base coordinator prompt.
+# execution_mode is the steady execution-mode family of a turn on the surface
+# (investigate, orchestrate or wrapup); host code, prompt facts and OAR rules
+# (paintedwolf.surface_execution_mode) read it instead of surface ids.
+# template replaces the session posture's surface template; a workflow phase's
+# bound template wins over it. ask_template is the template in an ask session.
 
 implement_routing:
+  execution_mode: orchestrate
   command_effects: [read_only]
   activity_label: Planning next steps
   mode_ref: implement-routing
@@ -28,6 +34,7 @@ implement_routing:
   loadable: [command_output, command_stop]
 
 implement_dispatch:
+  execution_mode: orchestrate
   requires_agent: true
   command_effects: [read_only]
   activity_label: Starting workers
@@ -42,6 +49,8 @@ implement_dispatch:
 
 # Report assembly surface.
 implement_synthesis:
+  execution_mode: wrapup
+  template: agents/coordinator-surface-synthesis.md
   command_effects: [read_only]
   activity_label: Putting it together
   mode_ref: implement-synthesis
@@ -72,6 +81,7 @@ recon_reconcile:
 
 # Pending overlays block new overlapping writes.
 implement_overlay_promote:
+  execution_mode: orchestrate
   requires_agent: true
   command_effects: [read_only, mutation, external_exec, network_egress]
   activity_label: Combining results
@@ -92,6 +102,7 @@ implement_overlay_promote:
 
 # Review delivered results while other workers are still running.
 implement_overlay_review:
+  execution_mode: orchestrate
   requires_agent: true
   command_effects: [read_only]
   activity_label: Reviewing results
@@ -107,6 +118,8 @@ implement_overlay_review:
 # The open-intent surface: read the project on the floor, load everything
 # else per turn.
 implement_investigate:
+  execution_mode: investigate
+  template: agents/coordinator-surface-investigate.md
   native_deferred: [source_history, terminal_open, watch]
   command_effects: [read_only, mutation, external_exec, network_egress]
   activity_label: Exploring the project
@@ -180,6 +193,7 @@ implement_investigate:
 # Worker-wait surface. The wait loop re-enters on every worker event, so the
 # floor is closed except for reading: no request_tools, nothing loadable, no eager MCP.
 implement_park:
+  execution_mode: orchestrate
   command_effects: [read_only]
   activity_label: Waiting for workers
   mode_ref: implement-park
@@ -191,6 +205,7 @@ implement_park:
   floor: [recall, command, python, command_output, command_stop, task, pack_board, read_findings, wait, worker_cancel, answer_decision, instruct_worker, worker_history, update_progress, ask_user]
 
 workflow_compose:
+  template: agents/coordinator-surface-compose.md
   requires_agent: true
   command_effects: [read_only]
   activity_label: Setting up the workflow
@@ -313,6 +328,7 @@ plan_execute:
 # compile to load or request.
 # Contract: test/contract/workflows/readonly_surface_contract_test.go
 observe_investigate:
+  ask_template: agents/coordinator-surface-ask.md
   command_effects: [read_only]
   activity_label: Inspecting the project
   mode_ref: observe-investigate

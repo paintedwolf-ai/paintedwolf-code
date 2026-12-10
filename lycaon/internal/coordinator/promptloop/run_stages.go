@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -469,7 +470,7 @@ func (l *turnCloseout) maybeNotifyGroundedSynthesisAccepted(
 	if l == nil || l.Deps.OnGroundedSynthesisAccepted == nil || !workersIdle {
 		return
 	}
-	if strings.TrimSpace(surfaceID) != "implement_synthesis" {
+	if surfacecatalog.ExecutionMode(surfaceID) != surfacecatalog.ExecutionModeWrapup {
 		return
 	}
 	if l.Context.Deps.ImplementSessionState != nil {

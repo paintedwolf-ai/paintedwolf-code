@@ -96,12 +96,6 @@ func factsToContext(facts map[string]any) *GuardContext {
 			}
 		}
 	}
-	if v, ok := facts["prompt_injection_score"].(float64); ok {
-		gc.Content.PromptInjectionScore = v
-	}
-	if v, ok := facts["jailbreak_score"].(float64); ok {
-		gc.Content.JailbreakScore = v
-	}
 	if v, ok := facts["repeat_count"].(float64); ok {
 		gc.Counters.RepeatCount = int64(v)
 	}

@@ -6,7 +6,10 @@
 # profiles this engine provides whole, its host anchors, every host-tier fact
 # with its type, the detectors it resolves, and its limits.
 #
-# host_facts must match internal/oar/catalogue.go and occurrence_facts.go.
+# host_facts is the single definition of the host facts and observation
+# functions this engine provides: internal/oar derives its fact catalogue from
+# this file's environment (with the core and standard profile facts the OAR
+# vocabulary defines), and a declared function needs a host binding there.
 #
 # Retired fact names are never reused:
 # paintedwolf.relocated_field, paintedwolf.nested_under (successors
@@ -19,6 +22,8 @@
 # tool_is_handoff and tool_is_task in when);
 # paintedwolf.profile (paintedwolf.tool_profile for the tool profile in force;
 # paintedwolf.session_role for whether the occurrence belongs to a coordinator or a worker).
+# paintedwolf.hunk_count, paintedwolf.pending_count, paintedwolf.tool_loops_used (never
+# produced and read by no rule; no successor).
 
 host: paintedwolf
 
@@ -49,6 +54,25 @@ host_anchors:
   - content.tool_result
   - credential.assignment
   - tool.rejected
+
+# The lifecycle stage of every local anchor: rules evaluate and render with
+# the stage of their anchor.
+anchor_stages:
+  tool.pre_invoke: pre_invoke
+  coordinator.pre_invoke: pre_invoke
+  session.pre_invoke: pre_invoke
+  tool.handler: tool_handler
+  tool.rejected: tool_handler
+  tool.post_invoke: post_tool
+  coordinator.post_turn: post_turn
+  coordinator.closeout_check: post_turn
+  coordinator.mid_turn_note: post_turn
+  worker.finalize: finalize
+  worker.report_check: finalize
+  content.input: pre_invoke
+  content.output: pre_invoke
+  content.tool_result: pre_invoke
+  credential.assignment: pre_invoke
 
 profiles:
   - filesystem
@@ -138,6 +162,9 @@ host_facts:
    type: list<string>
  - name: paintedwolf.surface
    type: string
+ - name: paintedwolf.surface_execution_mode
+   type: string
+   observation: The execution_mode the current coordinator surface declares in coordinator-surfaces.yaml (investigate, orchestrate or wrapup); empty when it declares none.
  - name: paintedwolf.session_role
    type: string
    observation: coordinator or worker, for the session the occurrence belongs to; empty when unknown.
@@ -306,6 +333,9 @@ host_facts:
  - name: paintedwolf.unsandboxed_refusals
    type: list<string>
    observation: Operations the kernel refused the invocation's processes that no sandbox capability admits, as operation, target, and process; empty when none.
+ - name: paintedwolf.refused_capability_families
+   type: int
+   observation: How many capability families the sandbox refused on this call (read grants, write grants, the credential store, unsandboxed execution, ports, signals, sockets); each family has its own capability request.
  - name: paintedwolf.worktree_stale_paths
    type: list<string>
    observation: Agent-policy files, relative to the write root, whose Git index entry the command changed while the worktree kept the clean content it had before; empty when the index did not change or no Git repository applies.
@@ -504,6 +534,9 @@ host_facts:
  - name: paintedwolf.git_transport_cause
    type: string
    observation: Verified host transport mediation outcome for a failed network Git execution, or empty when none failed.
+ - name: paintedwolf.git_transport_outside_sandbox
+   type: bool
+   observation: Whether host transport mediation, not the sandbox boundary, ended the Git transport (confine.GitTransportCause.OutsideSandbox), so no sandbox capability changes the outcome.
  - name: paintedwolf.git_transport_stage
    type: string
    observation: Transport mediation stage recorded on the failing network Git execution.
@@ -537,6 +570,9 @@ host_facts:
  - name: paintedwolf.ssh_failure_cause
    type: string
    observation: Host-evidenced SSH trust or signing failure cause for the failing SSH stage, or empty when none applies.
+ - name: paintedwolf.ssh_failure_outside_sandbox
+   type: bool
+   observation: Whether the SSH failure cause is a trust or authentication failure that no sandbox capability changes (confine.SSHFailureCause.OutsideSandbox).
  - name: paintedwolf.ssh_stage
    type: string
    observation: Command line of the failing SSH stage.
@@ -674,8 +710,6 @@ host_facts:
    type: list<string>
  - name: paintedwolf.condition
    type: string
- - name: paintedwolf.read_empty_file
-   type: bool
  - name: paintedwolf.artifact_id
    type: string
  - name: paintedwolf.limit
@@ -961,28 +995,40 @@ host_facts:
    type: string
  - name: paintedwolf.review_reason
    type: string
+   review_detail: reason
  - name: paintedwolf.review_expected_call
    type: string
+   review_detail: expected_call
  - name: paintedwolf.review_unknown_groups
    type: list<string>
+   review_detail: unknown_groups
  - name: paintedwolf.review_scan_id_groups
    type: list<string>
+   review_detail: scan_id_groups
  - name: paintedwolf.review_empty_set_asides
    type: list<string>
+   review_detail: empty_set_asides
  - name: paintedwolf.review_missing_reviewers
    type: list<string>
+   review_detail: missing_reviewers
  - name: paintedwolf.review_uncited_reviewers
    type: list<string>
+   review_detail: uncited_reviewers
  - name: paintedwolf.review_ungrounded_sample
    type: list<string>
+   review_detail: ungrounded_sample
  - name: paintedwolf.review_observed_handles
    type: list<string>
+   review_detail: observed_handles
  - name: paintedwolf.review_attempt
    type: int
+   review_detail: attempt
  - name: paintedwolf.review_iteration_cap
    type: int
+   review_detail: iteration_cap
  - name: paintedwolf.review_terminal_value
    type: string
+   review_detail: terminal_value
  - name: paintedwolf.summary_source_limited
    type: bool
  - name: paintedwolf.summary_skipped_count
@@ -1324,8 +1370,6 @@ host_facts:
    type: string
  - name: paintedwolf.host
    type: string
- - name: paintedwolf.hunk_count
-   type: string
  - name: paintedwolf.id
    type: string
  - name: paintedwolf.index
@@ -1383,8 +1427,6 @@ host_facts:
  - name: paintedwolf.unaccounted_handles
    type: list<string>
  - name: paintedwolf.max_pages
-   type: string
- - name: paintedwolf.max_path_bytes
    type: string
  - name: paintedwolf.max_paths
    type: string
@@ -1447,10 +1489,6 @@ host_facts:
  - name: paintedwolf.regressed_group_ids
    type: list<string>
  - name: paintedwolf.cited_handle_ranges
-   type: string
- - name: paintedwolf.files_searched
-   type: int
- - name: paintedwolf.largest_subtree
    type: string
  - name: paintedwolf.offset
    type: string
@@ -1536,8 +1574,6 @@ host_facts:
    type: string
  - name: paintedwolf.pending
    type: string
- - name: paintedwolf.pending_count
-   type: string
  - name: paintedwolf.period
    type: string
  - name: paintedwolf.progress
@@ -1619,8 +1655,6 @@ host_facts:
  - name: paintedwolf.supplied
    type: string
  - name: paintedwolf.timeout_ms
-   type: string
- - name: paintedwolf.tool_loops_used
    type: string
  - name: paintedwolf.total_lines
    type: string

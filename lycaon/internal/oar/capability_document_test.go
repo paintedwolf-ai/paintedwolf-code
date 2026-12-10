@@ -44,57 +44,6 @@ func TestHostCapabilityDocumentCoversEveryCoreAnchor(t *testing.T) {
 	}
 }
 
-// Rule loading relies on the published fact names and types matching the engine.
-func TestCapabilityDocumentMatchesCatalogue(t *testing.T) {
-	ensureCatalog(t)
-	p, err := LoadEngineDeclaration(hostCapabilityDocumentPath(t))
-	testutil.FailErr(t, "load host profile", err)
-
-	// Host facts use their published names ([OAR-FACT-15]).
-	catalogue := map[string]string{}
-	eachDeclaredFact(func(d factDecl) {
-		if d.tier != FactTierHost {
-			return
-		}
-		name := publishedName(d.name, d.tier)
-		if _, duplicate := catalogue[name]; duplicate {
-			t.Errorf("host fact %q has more than one source declaration", name)
-		}
-		catalogue[name] = factTypeString(d.typ)
-	})
-	for _, f := range observationFns {
-		if f.tier != FactTierHost {
-			continue
-		}
-		catalogue[publishedName(f.name, f.tier)] = "(string) -> " + factTypeString(f.ret)
-	}
-
-	declared := map[string]string{}
-	for _, hf := range p.HostFacts {
-		name := strings.TrimSpace(hf.Name)
-		if _, dup := declared[name]; dup {
-			t.Errorf("oar-profile.yaml declares host fact %q twice", name)
-		}
-		declared[name] = strings.TrimSpace(hf.Type)
-	}
-
-	for name, typ := range catalogue {
-		got, ok := declared[name]
-		if !ok {
-			t.Errorf("catalogue.go declares host fact %q, which oar-profile.yaml does not publish", name)
-			continue
-		}
-		if got != typ {
-			t.Errorf("host fact %q is published as %q, catalogue.go declares %q", name, got, typ)
-		}
-	}
-	for name := range declared {
-		if _, ok := catalogue[name]; !ok {
-			t.Errorf("oar-profile.yaml publishes host fact %q, which catalogue.go does not declare", name)
-		}
-	}
-}
-
 // TestCapabilityDocumentRejectsMalformedMaps checks clause and field tokens in load failures.
 func TestCapabilityDocumentRejectsMalformedMaps(t *testing.T) {
 	cases := []struct {

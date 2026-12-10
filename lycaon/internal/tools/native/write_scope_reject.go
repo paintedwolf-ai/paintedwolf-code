@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -52,7 +52,7 @@ func mapWriteScopeDenied(ctx context.Context, boundary *sandbox.Boundary, turn t
 	if !mapCoordinator && errors.Is(err, sandbox.ErrPathEscape) {
 		return &toolrejection.ToolReject{Code: "SURVEY_PATH_ESCAPE", Data: map[string]any{"path": path, "reason": err.Error()}}
 	}
-	isOrchestrateCoord := profileID == coordinatorProfileID && surface.ExecutionModeFamily(turn.TurnSurfaceID) == surface.ExecutionModeFamilyOrchestrate
+	isOrchestrateCoord := profileID == coordinatorProfileID && surfacecatalog.ExecutionMode(turn.TurnSurfaceID) == surfacecatalog.ExecutionModeOrchestrate
 	if !mapCoordinator && profileID == coordinatorProfileID && !isOrchestrateCoord {
 		return err
 	}

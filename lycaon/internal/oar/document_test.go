@@ -12,8 +12,6 @@ import (
 )
 
 func TestCatalogueTiersAreComplete(t *testing.T) {
-	testutil.FailErr(t, "validate catalogue tiers", validateCatalogueTiers())
-
 	byName := map[string]FactInfo{}
 	for _, f := range FactCatalogue() {
 		byName[f.Name] = f
@@ -46,49 +44,6 @@ func TestCatalogueTiersAreComplete(t *testing.T) {
 			}
 		}
 	}
-}
-
-func TestValidateCatalogueTiersCatchesDrift(t *testing.T) {
-	t.Run("untiered", func(t *testing.T) {
-		saved := factDecls
-		factDecls = append(append([]factDecl(nil), saved...), factDecl{name: "ghost_fact"})
-		t.Cleanup(func() { factDecls = saved })
-		err := validateCatalogueTiers()
-		if err == nil || !strings.Contains(err.Error(), `fact "ghost_fact" has no tier`) {
-			t.Fatalf("err = %v", err)
-		}
-	})
-	t.Run("core_fact_removed", func(t *testing.T) {
-		saved := factDecls
-		var kept []factDecl
-		for _, d := range saved {
-			if d.name != "breaker_count" {
-				kept = append(kept, d)
-			}
-		}
-		factDecls = kept
-		t.Cleanup(func() { factDecls = saved })
-		err := validateCatalogueTiers()
-		if err == nil || !strings.Contains(err.Error(), `core fact "breaker_count" is not in FactCatalogue()`) {
-			t.Fatalf("err = %v", err)
-		}
-	})
-	t.Run("profile_member_removed", func(t *testing.T) {
-		// Claimed profiles require every member ([OAR-FACT-13]).
-		saved := factDecls
-		var kept []factDecl
-		for _, d := range saved {
-			if d.name != "jailbreak_score" {
-				kept = append(kept, d)
-			}
-		}
-		factDecls = kept
-		t.Cleanup(func() { factDecls = saved })
-		err := validateCatalogueTiers()
-		if err == nil || !strings.Contains(err.Error(), `standard profile "content-safety" member "jailbreak_score" is not in FactCatalogue()`) {
-			t.Fatalf("err = %v", err)
-		}
-	})
 }
 
 // ruleDoc builds a minimal Open Agent Rules 1.0 document for loader tests.

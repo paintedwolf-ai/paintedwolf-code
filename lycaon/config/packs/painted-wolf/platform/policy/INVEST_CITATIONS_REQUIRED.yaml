@@ -3,8 +3,8 @@ id: INVEST_CITATIONS_REQUIRED
 kind: invariant
 on: coordinator.closeout_check
 selector: {}
-requires_facts: [paintedwolf.observed_handles_sample, paintedwolf.observed_paths_count, paintedwolf.observed_paths_omitted, paintedwolf.observed_paths_sample, paintedwolf.observed_urls_count, paintedwolf.observed_urls_sample, paintedwolf.reject_observation, paintedwolf.surface]
-when: paintedwolf.surface == "implement_investigate" && paintedwolf.reject_observation == "citations_required"
+requires_facts: [paintedwolf.observed_handles_sample, paintedwolf.observed_paths_count, paintedwolf.observed_paths_omitted, paintedwolf.observed_paths_sample, paintedwolf.observed_urls_count, paintedwolf.observed_urls_sample, paintedwolf.reject_observation, paintedwolf.surface_execution_mode]
+when: paintedwolf.surface_execution_mode == "investigate" && paintedwolf.reject_observation == "citations_required"
 effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator_investigate

@@ -5,6 +5,8 @@ import (
 	"maps"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/coordinator/surfacecatalog"
 	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -129,6 +131,7 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"session_mode":                        gc.Session.SessionMode,
 		"ask_worker_writes":                   gc.Workers.AskWorkerWrites,
 		"surface":                             gc.Session.Surface,
+		"surface_execution_mode":              surfaceExecutionMode(gc.Session.Surface),
 		"session_role":                        gc.Session.Role,
 		"scratch_available":                   gc.Session.ScratchAvailable,
 		"workers_idle":                        gc.Workers.WorkersIdle,
@@ -238,10 +241,6 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"repo_known_empty":                    gc.Grounding.RepoKnownEmpty,
 		"last_audit_ungrounded":               gc.Grounding.LastAuditUngrounded,
 		"grounding_escalated":                 gc.Grounding.GroundingEscalated,
-		"prompt_injection_score":              gc.Content.PromptInjectionScore,
-		"jailbreak_score":                     gc.Content.JailbreakScore,
-		"pii_entities":                        mapList(gc.Content.PIIEntities),
-		"secret_matches":                      mapList(gc.Content.SecretMatches),
 		"editorconfig_mismatch":               gc.Source.EditorConfigMismatch,
 		"syntax_check_overridden":             gc.Source.SyntaxCheckOverridden,
 		"source_analysis_unavailable":         gc.Source.SourceAnalysisUnavailable,
@@ -254,6 +253,7 @@ func bareActivation(gc *GuardContext) map[string]any {
 		"reproduced_source_start_line":        gc.Source.ReproducedSourceStartLine,
 		"reproduced_source_end_line":          gc.Source.ReproducedSourceEndLine,
 	}
+	gc.Refusals.publishCapabilityFamilies(out)
 	maps.Copy(out, mcpActivation(gc))
 	maps.Copy(out, executionActivation(gc))
 	maps.Copy(out, rejectObservationActivation(gc))
@@ -288,6 +288,7 @@ func executionActivation(gc *GuardContext) map[string]any {
 		"process_running":                  gc.Execution.ProcessRunning,
 		"settled_processes":                gc.Execution.SettledProcesses,
 		"git_transport_cause":              gc.Execution.GitTransportCause,
+		"git_transport_outside_sandbox":    confine.GitTransportCause(gc.Execution.GitTransportCause).OutsideSandbox(),
 		"git_transport_stage":              gc.Execution.GitTransportStage,
 		"git_transport_destination":        gc.Execution.GitTransportDestination,
 		"git_transport_port":               gc.Execution.GitTransportPort,
@@ -299,6 +300,7 @@ func executionActivation(gc *GuardContext) map[string]any {
 		"completed_stages":                 strList(gc.Execution.CompletedStages),
 		"gh_credential_store_refused":      gc.Execution.GHCredentialStoreRefused,
 		"ssh_failure_cause":                gc.Execution.SSHFailureCause,
+		"ssh_failure_outside_sandbox":      confine.SSHFailureCause(gc.Execution.SSHFailureCause).OutsideSandbox(),
 		"ssh_stage":                        gc.Execution.SSHStage,
 		"ssh_destination":                  gc.Execution.SSHDestination,
 		"ssh_trust_path":                   gc.Execution.SSHTrustPath,
@@ -391,15 +393,14 @@ func strList(s []string) []string {
 	return s
 }
 
-func mapList(v []any) []map[string]any {
-	if len(v) == 0 {
-		return []map[string]any{}
+// surfaceExecutionMode is the execution-mode family a coordinator surface
+// declares. The surface fact also carries anchor-plane surfaces such as the
+// worker surface, which are not coordinator surfaces and have no family.
+// OAR reads an absent declared fact as its typed zero, so leaving the fact
+// unwritten would read the same "": membership is checked explicitly instead.
+func surfaceExecutionMode(surface string) string {
+	if !surfacecatalog.Declares(surface) {
+		return ""
 	}
-	out := make([]map[string]any, 0, len(v))
-	for _, item := range v {
-		if m, ok := item.(map[string]any); ok {
-			out = append(out, m)
-		}
-	}
-	return out
+	return surfacecatalog.ExecutionMode(surface)
 }

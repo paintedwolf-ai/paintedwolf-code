@@ -32,8 +32,11 @@ counters, detectors, and delivery.
 The [engine declaration](../lycaon/config/packs/painted-wolf/platform/host/anchors/oar-profile.yaml)
 carries the published anchor profile map (`profile_map`, validated against
 `oar-profile.schema.json`) together with everything the engine declares before a
-rule compiles: the profiles it claims, its host anchors, every `paintedwolf.*`
-host fact with its type, the detectors it resolves, and its limits.
+rule compiles: the profiles it claims, its host anchors and the lifecycle stage
+of each, every `paintedwolf.*` host fact with its type, the detectors it
+resolves, and its limits. Detectors publish only the content-safety profile's
+facts; a finding naming any other fact is refused. A fact provider is
+registered under the fact's published name, and an undeclared name is refused.
 
 ## Why rules are separate from host code
 
@@ -133,6 +136,8 @@ Intrinsic tool failures publish `paintedwolf.rejection_code` at `tool.rejected`;
 
 ## Fact catalogue
 
+To add a host observation, declare its public signature in the engine environment and bind it to the typed source at each applicable anchor. Use the declared value or function in the rule condition. Include a production-path case that varies the source independently of presentation data and checks what the rule actually observes. The shared reference and qualification requirements also apply to observations exposed through a Reader. [Host fact contract](architecture.md#host-fact-contract)
+
 The release gate checks fact signatures and retirement successors against the
 published stable baseline. The structured retirement catalog is
 [`agent-public-retirements.json`](../schemas/agent-public-retirements.json).
@@ -144,7 +149,7 @@ published stable baseline. The structured retirement catalog is
 
 Internal occurrence facts are grouped into typed domains for invocation, session, progress, workflow, workers, execution, refusals, source, access, content, grounding, MCP, and counters. These Go domains are not standard profiles. The activation projection uses the declared flat fact names and types; lazy provider state and the pre-occurrence counter snapshot keep their own lifetimes ([OAR-FIRE-5]).
 
-The fact environment is closed and declared before any rule compiles ([OAR-FACT-1]), in three tiers ([`catalogue.go`](../lycaon/internal/oar/catalogue.go)):
+The fact environment is closed and declared before any rule compiles ([OAR-FACT-1]), in three tiers. The OAR vocabulary ([`vocab.go`](../lycaon/internal/oarcore/vocab.go)) defines the core and standard profile facts; the engine declaration ([`oar-profile.yaml`](../lycaon/config/packs/painted-wolf/platform/host/anchors/oar-profile.yaml)) defines every host fact and function, and the engine's fact catalogue derives from both:
 
 | Tier | Names | Provided |
 |---|---|---|

@@ -2,12 +2,18 @@ package survey
 
 import (
 	"context"
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
-	"strings"
-	"testing"
+	"github.com/lycaon/lycaon/internal/tsparse"
 )
 
 func TestSummarizeDefaultFileRetainsSourceWithoutReferenceLeads(t *testing.T) {
@@ -71,5 +77,34 @@ func TestSummarizeDefaultDirectoryKeepsDocRankingWithoutFanInScan(t *testing.T) 
 	}
 	if docLinks == 0 {
 		t.Fatalf("documentation ranking lost: %+v", res.Importance)
+	}
+}
+
+func TestSummarizeParseFeedbackCountsEveryFailureAndBoundsItsExamples(t *testing.T) {
+	var sources summarySources
+	var paths []string
+	for count := 0; count <= tsparse.MaxFailureExamples+1; count++ {
+		out := &tools.ToolInvocationOut{}
+		ctx := tools.ToolContext{Effects: tools.InvocationEffects{Out: out}}
+		reportParseFailures(ctx, sources.parseFailures, sources.parseFailureCount)
+		if count == 0 {
+			if len(out.Facts.Feedback) != 0 {
+				t.Fatalf("clean parse emitted feedback: %v", out.Facts)
+			}
+		} else {
+			if len(out.Facts.Feedback) != 1 {
+				t.Fatalf("%d failures emitted %d feedback entries", count, len(out.Facts.Feedback))
+			}
+			f := out.Facts.Feedback[0]
+			if f.Code != toolrejection.SourceAnalysisUnavailableCode || f.Subject == nil || f.Subject.ID != paths[0] ||
+				f.Details["parse_failure_count"] != count || !reflect.DeepEqual(f.Details["parse_paths"], paths) {
+				t.Fatalf("%d parse failures projected as %+v", count, f)
+			}
+		}
+		path := fmt.Sprintf("source-%d.go", count)
+		sources.noteParseFailure(path, "source", &tsparse.Failure{Language: "go", Reason: "timeout"})
+		if len(paths) < tsparse.MaxFailureExamples {
+			paths = append(paths, path)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"github.com/lycaon/lycaon/internal/mcp/bindings"
+	"github.com/lycaon/lycaon/internal/oarcopy"
 )
 
 // MCPSchemaApplyFunc applies loaded bindings to an MCP result.
@@ -81,13 +82,28 @@ func (p *GuardPipeline) maybeApplyMCPSchema(
 	return nil
 }
 
+// readsMCPSchema holds the names whose value comes from the schema step: the
+// two facts it writes (MCPSchemaMatched, MCPFields) and every MCP profile
+// function, each an accessor of mcp_result.
+var readsMCPSchema = buildReadsMCPSchema()
+
+func buildReadsMCPSchema() map[string]bool {
+	out := map[string]bool{"mcp_schema_matched": true, "mcp_result": true}
+	for _, f := range observationFns {
+		if f.profile == oarcopy.ProfileMCP {
+			out[publishedName(f.name, f.tier)] = true
+		}
+	}
+	return out
+}
+
 func rulesNeedMCPSchema(rules []*Rule) bool {
 	for _, r := range rules {
 		if r == nil {
 			continue
 		}
 		for _, name := range RuleFactsReferenced(r) {
-			if name == "mcp_schema_matched" || name == "mcp_has_field" || name == "mcp_field_bool" || name == "mcp_field_string" || name == "mcp_field_int" {
+			if readsMCPSchema[name] {
 				return true
 			}
 		}

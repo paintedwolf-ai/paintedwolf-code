@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/secretharvest"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -101,7 +102,9 @@ var confineFacts = []string{
 	"paintedwolf.refused_write_paths", "paintedwolf.ordinary_write_paths", "paintedwolf.refused_terminal_read_paths",
 	"paintedwolf.refused_read_paths", "paintedwolf.refused_write_grants", "paintedwolf.ordinary_write_grants",
 	"paintedwolf.refused_read_grants", "paintedwolf.refused_multiple_read_grants",
-	"paintedwolf.git_transport_cause", "paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket",
+	"paintedwolf.refused_capability_families",
+	"paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox",
+	"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_failure_outside_sandbox", "paintedwolf.ssh_agent_socket",
 }
 
 // ConfineFacts lists the facts ObserveConfine publishes only for a confined
@@ -180,6 +183,9 @@ type CaseProducer struct {
 	stock    *Harness
 	disabled func(units []string) (*Harness, error)
 	without  map[string]*Harness
+
+	// sshCauses is every declared SSH failure cause other than none.
+	sshCauses []confine.SSHFailureCause
 }
 
 // SetDisabledCatalog supplies harnesses over the catalog with policy units
@@ -215,6 +221,11 @@ func NewCaseProducer(h *Harness, cells []AuthCell, partition func(*oar.GuardCont
 		}
 	}
 	p.cells[RecipientUnscoped] = p.cells[RecipientWorker]
+	sshCauses, err := enumvalues.Of[confine.SSHFailureCause]()
+	if err != nil {
+		return nil, err
+	}
+	p.sshCauses = slices.DeleteFunc(sshCauses, func(c confine.SSHFailureCause) bool { return c == confine.SSHFailureNone })
 	for _, r := range h.Rules.All() {
 		if r != nil {
 			p.rules[r.Qualified()] = r
@@ -378,7 +389,7 @@ func (p *CaseProducer) Knobs(site, recipient string) []casegen.Knob {
 			}
 		}
 	case entryAfterTool:
-		knobs = append(knobs, confineKnobs(sources)...)
+		knobs = append(knobs, confineKnobs(sources, p.sshCauses)...)
 		knobs = append(knobs,
 			casegen.Knob{Name: "count", Facts: []string{"paintedwolf.repeat_count", casegen.AnyFact}, Values: []any{1, 4, 9}},
 			casegen.Knob{
@@ -563,7 +574,7 @@ func (p *CaseProducer) field(fact string) *factField {
 	return out
 }
 
-func confineKnobs(sources []string) []casegen.Knob {
+func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []casegen.Knob {
 	signals := []any{[]string{}}
 	lits := literals("paintedwolf.confine_signals", sources...)
 	for mask := 1; mask < 1<<len(lits) && len(lits) <= 4; mask++ {
@@ -587,23 +598,21 @@ func confineKnobs(sources []string) []casegen.Knob {
 		{Name: "confine.signals", Facts: []string{"paintedwolf.confine_signals"}, Values: signals},
 		{Name: "confine.denial", Facts: []string{"paintedwolf.denial_subject"}, Values: denial},
 	}
-	if cases := literals("paintedwolf.git_transport_cause", sources...); len(cases) > 0 {
-		causes := []any{confine.GitTransportCauseNone}
-		for _, cause := range cases {
-			causes = append(causes, confine.GitTransportCause(cause))
-		}
-		knobs = append(knobs, casegen.Knob{Name: "confine.git_transport", Facts: []string{"paintedwolf.git_transport_cause"}, Values: causes})
+	if reads(sources, "paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox") {
+		causes := causeDomain(confine.GitTransportCauseNone, confine.GitTransportCauses(), literals("paintedwolf.git_transport_cause", sources...),
+			reads(sources, "paintedwolf.git_transport_outside_sandbox"), confine.GitTransportCause.OutsideSandbox)
+		knobs = append(knobs, casegen.Knob{
+			Name: "confine.git_transport", Facts: []string{"paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox"}, Values: causes,
+		})
 	}
-	if cases := literals("paintedwolf.ssh_failure_cause", sources...); len(cases) > 0 {
-		causes := []any{confine.SSHFailureNone}
-		for _, cause := range cases {
-			causes = append(causes, confine.SSHFailureCause(cause))
-		}
-		if slices.Contains(cases, string(confine.SSHFailureIdentitiesRequested)) {
+	if reads(sources, "paintedwolf.ssh_failure_cause", "paintedwolf.ssh_failure_outside_sandbox") {
+		causes := causeDomain(confine.SSHFailureNone, sshCauses, literals("paintedwolf.ssh_failure_cause", sources...),
+			reads(sources, "paintedwolf.ssh_failure_outside_sandbox"), confine.SSHFailureCause.OutsideSandbox)
+		if slices.Contains(causes, any(confine.SSHFailureIdentitiesRequested)) && !slices.Contains(causes, any(confine.SSHFailureAgentRequired)) {
 			causes = append(causes, confine.SSHFailureAgentRequired)
 		}
 		knobs = append(knobs, casegen.Knob{
-			Name: "confine.ssh_failure", Facts: []string{"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket"}, Values: causes,
+			Name: "confine.ssh_failure", Facts: []string{"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket", "paintedwolf.ssh_failure_outside_sandbox"}, Values: causes,
 		})
 	}
 	for i, set := range generatedRefusalSets {
@@ -639,7 +648,38 @@ func refusalFacts(set []confine.SandboxRefusal) []string {
 				"paintedwolf.refused_multiple_read_grants", "paintedwolf.refused_terminal_read_paths", "paintedwolf.refused_terminal_write_paths")
 		}
 	}
+	if len(out) > 0 {
+		out = append(out, "paintedwolf.refused_capability_families")
+	}
 	return out
+}
+
+// causeDomain is the knob domain for a cause enumeration: no cause, each cause
+// the condition names, and, when the condition reads the cause's
+// outside-sandbox property, the first cause with each property value.
+func causeDomain[C ~string](none C, all []C, named []string, readsProperty bool, outside func(C) bool) []any {
+	out := []any{none}
+	seen := map[bool]bool{}
+	for _, cause := range all {
+		if slices.Contains(named, string(cause)) || (readsProperty && !seen[outside(cause)]) {
+			out = append(out, cause)
+			seen[outside(cause)] = true
+		}
+	}
+	return out
+}
+
+// reads reports whether any source condition references one of facts.
+func reads(sources []string, facts ...string) bool {
+	for _, src := range sources {
+		refs, _ := oarcore.ConditionReferences(src)
+		for _, f := range facts {
+			if slices.Contains(refs, f) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // occurrence is one generated case's producer inputs.

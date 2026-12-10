@@ -125,7 +125,7 @@ var cartesianInvariants = []invariants.Invariant{
 		Anchors: []invariants.Anchor{
 			personaRenderer,
 			kickRenderer,
-			invariants.Func("internal/coordinator/surface", "ExecutionModeFamily"),
+			invariants.Func("internal/coordinator/surfacecatalog", "ExecutionMode"),
 		},
 		Check: checkCoordinatingReadOnlyInvariant,
 	},

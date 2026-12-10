@@ -1,58 +1,29 @@
 package oar
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
-// catalogueFacts is the closed set of fact names a rule may reference, keyed by
-// the published name: bare for core and profile facts, paintedwolf.<fact> for host
-// facts ([OAR-FACT-15]). Built from the declaration table.
+// catalogueFacts is the closed set of fact and function names a rule may
+// reference, keyed by the published name: bare for core and profile facts,
+// paintedwolf.<fact> for host facts ([OAR-FACT-15]). declaredFactTypes and
+// declaredFactProfiles key facts the same way. All derive from factDecls.
 var (
-	catalogueFacts       map[string]struct{}
-	publishedFacts       map[string]struct{}
-	selectorFactTypes    map[string]string
-	declaredFactTypes    map[string]string
-	declaredFactTiers    map[string]FactTier
+	catalogueFacts       = buildCatalogueFacts()
+	declaredFactTypes    = buildDeclaredFacts(func(d factDecl) string { return factTypeString(d.typ) })
+	declaredFactProfiles = buildDeclaredFacts(func(d factDecl) string { return d.profile })
 	bareFactTiers        = buildFactTiers()
-	declaredFactProfiles map[string]string
 )
 
-func init() {
-	catalogueFacts = buildCatalogueFacts()
-	publishedFacts = make(map[string]struct{}, len(factDecls)+len(occurrenceFactDecls)+len(observationFns))
-	selectorFactTypes = make(map[string]string, len(factDecls))
-	declaredFactTypes = make(map[string]string, len(factDecls)+len(occurrenceFactDecls))
-	declaredFactTiers = make(map[string]FactTier, len(factDecls)+len(occurrenceFactDecls)+len(observationFns))
-	declaredFactProfiles = make(map[string]string, len(declaredFactTiers))
-	for _, d := range factDecls {
-		selectorFactTypes[publishedName(d.name, d.tier)] = factTypeString(d.typ)
-	}
-	eachDeclaredFact(func(d factDecl) {
-		name := publishedName(d.name, d.tier)
-		publishedFacts[name] = struct{}{}
-		declaredFactTypes[name] = factTypeString(d.typ)
-		declaredFactTiers[name] = d.tier
-		declaredFactProfiles[name] = d.profile
-	})
-	for _, f := range observationFns {
-		name := publishedName(f.name, f.tier)
-		publishedFacts[name] = struct{}{}
-		declaredFactTiers[name] = f.tier
-		declaredFactProfiles[name] = f.profile
-	}
-}
-
-// eachDeclaredFact visits catalogue facts and copy-only occurrence slots
-// ([OAR-FACT-9], [OAR-FACT-2]).
-func eachDeclaredFact(fn func(factDecl)) {
-	for _, d := range factDecls {
-		fn(d)
-	}
-	for _, d := range occurrenceFactDecls {
-		fn(d)
+// requireDeclaredProvider refuses a provider keyed by anything but a declared
+// fact's published name; Ensure looks providers up by that name only.
+func requireDeclaredProvider(name string) {
+	if _, ok := declaredFactTypes[name]; !ok {
+		panic(fmt.Sprintf("[OAR-FACT-15] fact provider names %q, which is not a declared fact", name))
 	}
 }
 
@@ -63,6 +34,14 @@ func buildCatalogueFacts() map[string]struct{} {
 	}
 	for _, f := range observationFns {
 		out[publishedName(f.name, f.tier)] = struct{}{}
+	}
+	return out
+}
+
+func buildDeclaredFacts(value func(factDecl) string) map[string]string {
+	out := make(map[string]string, len(factDecls))
+	for _, d := range factDecls {
+		out[publishedName(d.name, d.tier)] = value(d)
 	}
 	return out
 }

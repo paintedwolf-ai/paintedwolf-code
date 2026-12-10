@@ -70,7 +70,7 @@ Satisfy {% if phase_exit.open_gates|length > 1 %}these gate leaves — none has 
 This phase completes on `{{ phase_exit.complete_when }}`.
 {% else %}
 Every gate for this phase is satisfied.
-{% endif %}{% if phase_exit.kind != "terminal" and phase_exit.kind != "human_approval" %}{% if phase_exit.coordinator_advances %}
+{% endif %}{% if phase_exit.advances_on_gates %}{% if phase_exit.coordinator_advances %}
 Advancing is your call: when the gates pass, call `workflow_advance`.
 {% else %}
 The host advances on its own once the gates pass.

@@ -2,12 +2,11 @@ package contract
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -27,12 +26,6 @@ func TestSecretVariablesFactsDeclared_Card05(t *testing.T) {
 			t.Errorf("reader fact %q is not declared in reader-facts.yaml", fact)
 		}
 	}
-	factsFile := filepath.Join(contractcheck.RepoRoot(t), "lycaon", "internal", "oar", "occurrence_facts.go")
-	factsSource, err := os.ReadFile(factsFile)
-	if err != nil {
-		t.Fatalf("read OAR occurrence_facts.go: %v", err)
-	}
-	factsText := string(factsSource)
 	for _, fact := range []string{
 		"secret_variable_admitted",
 		"secret_variables",
@@ -49,8 +42,8 @@ func TestSecretVariablesFactsDeclared_Card05(t *testing.T) {
 		"opaque_operation",
 		"secret_variable_holder",
 	} {
-		if !strings.Contains(factsText, `"`+fact+`"`) {
-			t.Errorf("host fact %q is not declared in OAR occurrence_facts.go", fact)
+		if !oar.DeclaresCopyFact("paintedwolf." + fact) {
+			t.Errorf("host fact %q is not declared in the OAR engine declaration", fact)
 		}
 	}
 }

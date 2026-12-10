@@ -1,68 +1,8 @@
 package oar
 
 import (
-	"fmt"
 	"sort"
-
-	"github.com/lycaon/lycaon/internal/oarcore"
 )
-
-func validateCatalogueTiers() error {
-	facts := map[string]FactTier{}
-	for _, d := range factDecls {
-		switch d.tier {
-		case FactTierCore, FactTierStandard, FactTierHost:
-		default:
-			return fmt.Errorf("fact %q has no tier", d.name)
-		}
-		if (d.tier == FactTierStandard) != (d.profile != "") {
-			return fmt.Errorf("fact %q tier %q and profile %q disagree", d.name, d.tier, d.profile)
-		}
-		facts[d.name] = d.tier
-	}
-	fns := map[string]FactTier{}
-	for _, f := range observationFns {
-		switch f.tier {
-		case FactTierCore, FactTierStandard, FactTierHost:
-		default:
-			return fmt.Errorf("fact %q has no tier", f.name)
-		}
-		fns[f.name] = f.tier
-	}
-	for name := range oarcore.CoreFacts() {
-		tier, ok := facts[name]
-		if !ok {
-			return fmt.Errorf("core fact %q is not in FactCatalogue()", name)
-		}
-		if tier != FactTierCore {
-			return fmt.Errorf("core fact %q is declared %q", name, tier)
-		}
-	}
-	for name := range oarcore.CoreFunctions() {
-		tier, ok := fns[name]
-		if !ok {
-			return fmt.Errorf("core fact %q is not in FactCatalogue()", name)
-		}
-		if tier != FactTierCore {
-			return fmt.Errorf("core fact %q is declared %q", name, tier)
-		}
-	}
-	for profile, members := range standardProfileFacts {
-		for _, name := range members {
-			tier, ok := facts[name]
-			if !ok {
-				if _, isFn := fns[name]; isFn {
-					continue
-				}
-				return fmt.Errorf("standard profile %q member %q is not in FactCatalogue()", profile, name)
-			}
-			if tier != FactTierStandard {
-				return fmt.Errorf("standard profile %q member %q is declared %q", profile, name, tier)
-			}
-		}
-	}
-	return nil
-}
 
 // portabilityReport lists the non-portable references in a rule.
 type portabilityReport struct {
@@ -86,9 +26,9 @@ func lintPortability(r *Rule) portabilityReport {
 		}
 	}
 	tiers := map[string]FactTier{}
-	eachDeclaredFact(func(d factDecl) {
+	for _, d := range factDecls {
 		tiers[publishedName(d.name, d.tier)] = d.tier
-	})
+	}
 	for _, f := range observationFns {
 		tiers[publishedName(f.name, f.tier)] = f.tier
 	}

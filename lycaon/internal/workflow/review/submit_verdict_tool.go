@@ -334,6 +334,13 @@ func marshalSubmitVerdictResult(res SubmitVerdictToolResult) (string, error) {
 }
 
 func rejectSubmitVerdict(tctx tools.ToolContext, code, phase string, details map[string]any) (string, error) {
+	data := maps.Clone(details)
+	if data == nil {
+		data = map[string]any{}
+	}
+	if err := projectReviewDetails(data, details); err != nil {
+		return "", err
+	}
 	if tctx.Effects.Out != nil {
 		var subject *api.FeedbackSubject
 		if phase = strings.TrimSpace(phase); phase != "" {
@@ -343,14 +350,7 @@ func rejectSubmitVerdict(tctx tools.ToolContext, code, phase string, details map
 			WithOutcome(api.ToolResultOutcomeRejected).
 			WithFeedback(code, details, subject)
 	}
-	data := maps.Clone(details)
-	if data == nil {
-		data = map[string]any{}
-	}
 	data["phase"] = phase
-	for key, value := range details {
-		data["review_"+key] = value
-	}
 	return "", &toolrejection.ToolReject{Code: code, Data: data}
 }
 

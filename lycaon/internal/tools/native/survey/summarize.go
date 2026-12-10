@@ -213,7 +213,9 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 			if !inlineOutlineUsable(outline) {
 				resp := buildSummarizeResponse(inlinePassthroughResult(task, content))
 				if outline.ParseFailure != nil {
-					observability.LogSummarizeCall(observability.SummarizeDebugCapture{Tool: "summarize", Task: task, Mode: "inline", Diagnostics: []tsparse.FileFailure{{Path: "inline", Phase: "source", Failure: outline.ParseFailure}}})
+					failures := []tsparse.FileFailure{{Path: "inline", Phase: "source", Failure: outline.ParseFailure}}
+					reportParseFailures(tctx, failures, len(failures))
+					observability.LogSummarizeCall(observability.SummarizeDebugCapture{Tool: "summarize", Task: task, Mode: "inline", Diagnostics: failures})
 				}
 				return resp, nil, nil
 			}
@@ -280,6 +282,7 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 		Diagnostics: map[string]any{"sources": res.Pack.Identity, "parse_failures": gatherer.sources.parseFailures},
 	})
 
+	reportParseFailures(tctx, gatherer.sources.parseFailures, gatherer.sources.parseFailureCount)
 	resp := buildSummarizeResponse(res)
 	resp.Rerank = rerankLedger.Receipt()
 	return resp, res.Pack.Substance, nil

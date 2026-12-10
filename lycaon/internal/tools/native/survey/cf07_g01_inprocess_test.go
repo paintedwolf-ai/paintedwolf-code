@@ -67,26 +67,24 @@ func (c *cf07BarrierCatalog) ObserveDependencyScope(ctx context.Context, root so
 
 type cf07RouteQualification struct {
 	ReadyExactEqual          bool `json:"ready_exact_equal"`
-	ColdRefusedWarming       bool `json:"cold_refused_warming"`
 	SerializedHasInventory   bool `json:"serialized_has_inventory_fresh"`
 	ColdCoverageWarmingState bool `json:"cold_coverage_warming_state"`
 }
 
 type cf07G01Summary struct {
-	Family                       string                            `json:"family"`
-	Lane                         string                            `json:"lane"`
-	SeedBase                     string                            `json:"seed_base"`
-	TotalInstances               int                               `json:"total_instances"`
-	ByCommand                    map[string]int                    `json:"by_command"`
-	ByMode                       map[string]int                    `json:"by_mode"`
-	ReadyExactMatch              int                               `json:"ready_exact_match"`
-	StaleMarkedCount             int                               `json:"stale_marked_count"`
-	StaleWaitBoundObserved       int                               `json:"stale_wait_bound_observed"`
-	ColdSilentLiveFallbackCount  int                               `json:"cold_silent_live_fallback_count"`
-	ColdSummarizeWarmingSubtree  int                               `json:"cold_summarize_warming_subtree"`
-	SurveyInventoryWarmingIssued int                               `json:"survey_inventory_warming_issued"`
-	FCF0101Confirmed             bool                              `json:"f_cf01_01_confirmed"`
-	RealRouteQualification       map[string]cf07RouteQualification `json:"real_route_qualification"`
+	Family                      string                            `json:"family"`
+	Lane                        string                            `json:"lane"`
+	SeedBase                    string                            `json:"seed_base"`
+	TotalInstances              int                               `json:"total_instances"`
+	ByCommand                   map[string]int                    `json:"by_command"`
+	ByMode                      map[string]int                    `json:"by_mode"`
+	ReadyExactMatch             int                               `json:"ready_exact_match"`
+	StaleMarkedCount            int                               `json:"stale_marked_count"`
+	StaleWaitBoundObserved      int                               `json:"stale_wait_bound_observed"`
+	ColdSilentLiveFallbackCount int                               `json:"cold_silent_live_fallback_count"`
+	ColdSummarizeWarmingSubtree int                               `json:"cold_summarize_warming_subtree"`
+	FCF0101Confirmed            bool                              `json:"f_cf01_01_confirmed"`
+	RealRouteQualification      map[string]cf07RouteQualification `json:"real_route_qualification"`
 }
 
 func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
@@ -199,12 +197,11 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 	// 2. Real-route qualification of all 4 actual discovery routes (FindTool, GrepTool, wc Counter, SummarizeTool).
 	t.Run("real-routes-all-four", func(t *testing.T) { assertCF07G01DiscoveryRoutes(t, ctx, &summary) })
 
-	summary.FCF0101Confirmed = summary.SurveyInventoryWarmingIssued == 0 &&
-		summary.ColdSilentLiveFallbackCount > 0 &&
+	summary.FCF0101Confirmed = summary.ColdSilentLiveFallbackCount > 0 &&
 		summary.ColdSummarizeWarmingSubtree > 0
 
 	if !summary.FCF0101Confirmed {
-		t.Fatalf("expected F-CF01-01 cold warming discrepancy confirmation, got %+v", summary)
+		t.Fatalf("expected cold calls to walk the live tree, got %+v", summary)
 	}
 	if summary.StaleWaitBoundObserved != totalInstances-summary.ColdSummarizeWarmingSubtree {
 		t.Fatalf("manual-clock 2s join bound not observed on all inventory instances: got %d", summary.StaleWaitBoundObserved)
@@ -221,7 +218,7 @@ func TestCF07G01InProcessFreshnessAndColdWarming(t *testing.T) {
 			t.Fatalf("G01-INC-03 unexpected error: %v", err)
 		}
 		if !inv.live {
-			t.Fatalf("G01-INC-03 expected silent live fallback (F-CF01-01), got live=%v stale=%v", inv.live, inv.stale)
+			t.Fatalf("G01-INC-03 expected a live walk, got live=%v stale=%v", inv.live, inv.stale)
 		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("deadline error leaked instead of typed refusal or fallback")
@@ -260,7 +257,6 @@ func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf
 	}
 	summary.RealRouteQualification["find"] = cf07RouteQualification{
 		ReadyExactEqual:        true,
-		ColdRefusedWarming:     false,
 		SerializedHasInventory: strings.Contains(string(findRawBytes), `"inventory"`),
 	}
 
@@ -279,7 +275,6 @@ func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf
 	testutil.FailErr(t, "marshal grepResponse", err)
 	summary.RealRouteQualification["grep"] = cf07RouteQualification{
 		ReadyExactEqual:        true,
-		ColdRefusedWarming:     false,
 		SerializedHasInventory: strings.Contains(string(grepRawBytes), `"inventory"`),
 	}
 
@@ -294,7 +289,6 @@ func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf
 	}
 	summary.RealRouteQualification["wc"] = cf07RouteQualification{
 		ReadyExactEqual:        true,
-		ColdRefusedWarming:     false,
 		SerializedHasInventory: false,
 	}
 
@@ -307,7 +301,6 @@ func assertCF07G01DiscoveryRoutes(t *testing.T, ctx context.Context, summary *cf
 	sResp := decodeSummarizeResponse(t, sumRaw)
 	summary.RealRouteQualification["summarize"] = cf07RouteQualification{
 		ReadyExactEqual:          sResp.Gather.Candidates > 0,
-		ColdRefusedWarming:       false,
 		SerializedHasInventory:   strings.Contains(sumRaw, `"inventory"`),
 		ColdCoverageWarmingState: sResp.Coverage.CatalogState == "warming" || sResp.Coverage.CatalogRefreshing,
 	}

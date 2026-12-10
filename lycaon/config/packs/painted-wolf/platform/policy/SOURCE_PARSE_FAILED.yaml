@@ -3,8 +3,8 @@ id: SOURCE_PARSE_FAILED
 kind: schema
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.admitted_source_read_forms, paintedwolf.admitted_text_search_forms, paintedwolf.command_loader_call, paintedwolf.operation, paintedwolf.parse_canceled, paintedwolf.parse_config, paintedwolf.parse_elapsed_ms, paintedwolf.parse_failure, paintedwolf.parse_language, paintedwolf.parse_phase, paintedwolf.parse_reached_bytes, paintedwolf.parse_reason, paintedwolf.parse_source_bytes, paintedwolf.parse_timed_out, paintedwolf.parse_timeout_ms, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.source_read_forms_loadable_without_schema, paintedwolf.text_search_forms_loadable_without_schema]
-when: paintedwolf.operation in ["read", "grep", "code_rewrite"] && paintedwolf.rejection_code == "SOURCE_PARSE_FAILED"
+requires_facts: [paintedwolf.admitted_source_read_forms, paintedwolf.admitted_text_search_forms, paintedwolf.command_loader_call, paintedwolf.parse_canceled, paintedwolf.parse_config, paintedwolf.parse_elapsed_ms, paintedwolf.parse_failure, paintedwolf.parse_language, paintedwolf.parse_phase, paintedwolf.parse_reached_bytes, paintedwolf.parse_reason, paintedwolf.parse_source_bytes, paintedwolf.parse_timed_out, paintedwolf.parse_timeout_ms, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.source_read_forms_loadable_without_schema, paintedwolf.text_search_forms_loadable_without_schema]
+when: paintedwolf.rejection_code == "SOURCE_PARSE_FAILED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:source_parse
