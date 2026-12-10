@@ -131,7 +131,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	// ClaimDeclaredSocket line 83: no reviewed socket authority for this call.
 	_, rej = tools.ClaimDeclaredSocket(sockCtx, tools.ToolContext{}, sockPath)
 	add("socket_claim_unreviewed", "command",
-		"field github.com/lycaon/lycaon/internal/tools.InvocationSocket.SocketGrants",
+		"github.com/lycaon/lycaon/internal/tools.reviewedSocketForPath",
 		isolation.CodeSocketPermitRequired, rej)
 
 	// ClaimDeclaredSocket line 77: durable grant with unretained binding mode.

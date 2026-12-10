@@ -66,28 +66,35 @@ func FinalizeSocketGrantsForSpawn(ctx context.Context, tctx ToolContext) ([]conf
 // the returned grant's retained binding, never either pathname.
 func ClaimDeclaredSocket(ctx context.Context, tctx ToolContext, raw string) (confine.SocketGrant, *toolrejection.ToolReject) {
 	requested := SocketArgPath(tctx, raw)
-	resolved := fspath.CanonicalPath(requested)
-	for _, rawGrant := range tctx.Socket.SocketGrants {
-		g := capabilitygrants.NormalizeToolSocketGrant(rawGrant)
-		if g.ApprovedPath != requested && (resolved == "" || g.ResolvedPath != resolved) {
-			continue
-		}
-		if g.Binding.Mode() != socketref.RetainedObject {
+	grant, found := reviewedSocketForPath(tctx.Socket.SocketGrants, requested)
+	if found {
+		if grant.Binding.Mode() != socketref.RetainedObject {
 			return confine.SocketGrant{}, &toolrejection.ToolReject{Code: isolation.CodeSocketPathChanged, Data: map[string]any{"path": requested, "state": "retained_reference_required"}}
 		}
 		if _, reject := FinalizeSocketGrantsForSpawn(ctx, tctx); reject != nil {
 			return confine.SocketGrant{}, reject
 		}
-		if g.ApprovedPath != requested && fspath.CanonicalPath(requested) != g.ResolvedPath {
-			break
-		}
-		recordSocketCapabilityApplied(ctx, tctx, []confine.SocketGrant{g})
-		return g, nil
+		// An alias must still select the same reviewed grant after revalidation.
+		found = grant.ApprovedPath == requested || fspath.CanonicalPath(requested) == grant.ResolvedPath
 	}
-	return confine.SocketGrant{}, &toolrejection.ToolReject{Code: isolation.CodeSocketPermitRequired, Data: map[string]any{
-		"path":   requested,
-		"reason": "no reviewed socket authority for this call",
-	}}
+	if !found {
+		return confine.SocketGrant{}, &toolrejection.ToolReject{Code: isolation.CodeSocketPermitRequired, Data: map[string]any{
+			"path": requested, "reason": "no reviewed socket authority for this call",
+		}}
+	}
+	recordSocketCapabilityApplied(ctx, tctx, []confine.SocketGrant{grant})
+	return grant, nil
+}
+
+func reviewedSocketForPath(grants []confine.SocketGrant, requested string) (confine.SocketGrant, bool) {
+	resolved := fspath.CanonicalPath(requested)
+	for _, raw := range grants {
+		grant := capabilitygrants.NormalizeToolSocketGrant(raw)
+		if grant.ApprovedPath == requested || (resolved != "" && grant.ResolvedPath == resolved) {
+			return grant, true
+		}
+	}
+	return confine.SocketGrant{}, false
 }
 
 // ConfineRequestForSpawn finalizes the gate-reviewed confinement.
