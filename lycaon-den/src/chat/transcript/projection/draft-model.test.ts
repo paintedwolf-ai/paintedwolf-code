@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DraftStatus, MessageKind, MessageVisibility } from "../../../api/types.ts";
-import { wireMessageRoles, wireVocabIds } from "../../../test/wire-vocab.ts";
+import type { DraftStatus, MessageKind, MessageRole, MessageVisibility } from "../../../api/types.ts";
+import { wireVocabIds } from "../../../test/wire-vocab.ts";
 import {
   coordinatorDraftPriorCount,
   isCoordinatorDraftMessage,
@@ -21,7 +21,7 @@ describe("draft-model", () => {
   const kinds = [undefined, ...wireVocabIds<MessageKind>("MessageKind")];
   const visibilities = [undefined, ...wireVocabIds<MessageVisibility>("MessageVisibility")];
   const toolCalls = [[], [{ id: "tc1", name: "read", args: {} }]];
-  const rows = wireMessageRoles().flatMap((role) =>
+  const rows = wireVocabIds<MessageRole>("MessageRole").flatMap((role) =>
     statuses.flatMap((draft_status) =>
       kinds.flatMap((kind) =>
         visibilities.flatMap((visibility) =>

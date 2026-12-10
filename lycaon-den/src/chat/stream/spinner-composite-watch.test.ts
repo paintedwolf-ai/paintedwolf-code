@@ -19,18 +19,18 @@ vi.mock("./den-main-thread-perf.ts", () => ({
 }));
 
 import {
-  SPINNER_LOST_SAMPLES,
   SPINNER_SAMPLE_MS,
   SPINNER_WATCH_START,
   judgeSpinnerSample,
-  registerComposerSpinner,
   type HostConditions,
   type PageRect,
   type PreviousRead,
   type SpinnerRotation,
   type SpinnerSample,
-  type SpinnerWatchDeps,
-} from "./spinner-composite-watch.ts";
+} from "./spinner-composite-sample.ts";
+import { registerComposerSpinner, type SpinnerWatchDeps } from "./spinner-composite-watch.ts";
+
+const EXPECTED_LOSS_THRESHOLD = 3;
 
 const RECT: PageRect = { x: 40, y: 600, width: 12, height: 12 };
 
@@ -77,8 +77,8 @@ function generate(seed: number): Generated {
     for (let i = 0; i < length; i++) samples.push(sample);
   };
   const stall = (start: number, length: number) => {
-    if (pending || length < SPINNER_LOST_SAMPLES) return;
-    losses.push(start + SPINNER_LOST_SAMPLES - 1);
+    if (pending || length < EXPECTED_LOSS_THRESHOLD) return;
+    losses.push(start + EXPECTED_LOSS_THRESHOLD - 1);
     pending = true;
   };
   const rotate = (length: number) => {
@@ -133,8 +133,8 @@ function generate(seed: number): Generated {
   if (next(3) === 0) {
     rotate(2);
     const start = samples.length;
-    repeat(turning("frozen", angle ?? 0), SPINNER_LOST_SAMPLES + next(3));
-    stall(start, SPINNER_LOST_SAMPLES);
+    repeat(turning("frozen", angle ?? 0), EXPECTED_LOSS_THRESHOLD + next(3));
+    stall(start, EXPECTED_LOSS_THRESHOLD);
   } else {
     rotate(2);
   }
@@ -286,7 +286,7 @@ describe("registered composer spinner", () => {
           memory_pressure: "normal",
           window_visible: true,
         });
-        expect(detail.lost_samples as number, `seed ${seed}`).toBeGreaterThanOrEqual(SPINNER_LOST_SAMPLES);
+        expect(detail.lost_samples as number, `seed ${seed}`).toBeGreaterThanOrEqual(EXPECTED_LOSS_THRESHOLD);
         expect(detail.mount as number, `seed ${seed}`).toBeGreaterThan(lastMount);
       }
       if (capture.record.mock.calls.length) lastMount = capture.record.mock.calls[0]![1].mount as number;
@@ -309,7 +309,7 @@ describe("registered composer spinner", () => {
 
   it("records the composer context once per stall and samples until unregistered", async () => {
     const unregister = registerComposerSpinner(spinner(), deps);
-    answers = [{ kind: "first", degrees: 0 }, ...Array<SpinnerRotation>(SPINNER_LOST_SAMPLES + 2).fill({ kind: "frozen", degrees: 0 })];
+    answers = [{ kind: "first", degrees: 0 }, ...Array<SpinnerRotation>(EXPECTED_LOSS_THRESHOLD + 2).fill({ kind: "frozen", degrees: 0 })];
     await sampleTicks(answers.length);
     expect(capture.record).toHaveBeenCalledTimes(1);
     expect(capture.record.mock.calls[0]![1]).toMatchObject({
@@ -320,14 +320,14 @@ describe("registered composer spinner", () => {
       recent: "composer-resize@-40",
     });
     unregister();
-    await sampleTicks(SPINNER_LOST_SAMPLES);
+    await sampleTicks(EXPECTED_LOSS_THRESHOLD);
     expect(stops).toBe(1);
     expect(capture.record).toHaveBeenCalledTimes(1);
   });
 
   it("records the host as unreadable when the shell cannot read it", async () => {
     registerComposerSpinner(spinner(), { ...deps, hostConditions: () => Promise.reject(new Error("closed")) });
-    await sampleTicks(SPINNER_LOST_SAMPLES);
+    await sampleTicks(EXPECTED_LOSS_THRESHOLD);
     await settle();
     expect(capture.record.mock.calls[0]![1]).toMatchObject({ host: "unreadable" });
   });
@@ -335,14 +335,14 @@ describe("registered composer spinner", () => {
   it("does not ask the shell while the CSS animation is idle", async () => {
     running = false;
     registerComposerSpinner(spinner(), deps);
-    await sampleTicks(SPINNER_LOST_SAMPLES + 2);
+    await sampleTicks(EXPECTED_LOSS_THRESHOLD + 2);
     expect({ reads: reads.length, records: capture.record.mock.calls.length }).toEqual({ reads: 0, records: 0 });
   });
 
   it("stops at the first unsupported verdict without recording", async () => {
     registerComposerSpinner(spinner(), deps);
     answers = [{ kind: "unsupported" }];
-    await sampleTicks(SPINNER_LOST_SAMPLES + 2);
+    await sampleTicks(EXPECTED_LOSS_THRESHOLD + 2);
     expect({ stops, reads: reads.length, records: capture.record.mock.calls.length }).toEqual({ stops: 1, reads: 1, records: 0 });
   });
 
@@ -354,14 +354,14 @@ describe("registered composer spinner", () => {
         return Promise.reject(new Error("closed"));
       },
     });
-    await sampleTicks(SPINNER_LOST_SAMPLES + 2);
+    await sampleTicks(EXPECTED_LOSS_THRESHOLD + 2);
     expect({ stops, reads: reads.length, records: capture.record.mock.calls.length }).toEqual({ stops: 1, reads: 1, records: 0 });
   });
 
   it("does not sample while perf capture is off", async () => {
     capture.enabled = false;
     registerComposerSpinner(spinner(), deps);
-    await sampleTicks(SPINNER_LOST_SAMPLES + 2);
+    await sampleTicks(EXPECTED_LOSS_THRESHOLD + 2);
     expect({ ticking: ticks !== null, reads: reads.length }).toEqual({ ticking: false, reads: 0 });
   });
 
@@ -391,7 +391,7 @@ describe("registered composer spinner", () => {
       Promise.resolve(command === "host_conditions" ? { kind: "unsupported" } : { kind: "missing", nearest: null, animated_layers: 2 }));
     try {
       registerComposerSpinner(spinner());
-      await vi.advanceTimersByTimeAsync(SPINNER_SAMPLE_MS * SPINNER_LOST_SAMPLES);
+      await vi.advanceTimersByTimeAsync(SPINNER_SAMPLE_MS * EXPECTED_LOSS_THRESHOLD);
       expect(shell.invoke.mock.calls.filter(([command]) => command === "host_conditions")).toHaveLength(1);
       expect(capture.record.mock.calls[0]![1]).toMatchObject({ host: "unsupported", animated_layers: 2 });
     } finally {
