@@ -352,8 +352,7 @@ ScanLoop:
 		case <-ctx.Done():
 			break ScanLoop
 		default:
-			meter.Allocate(int64(len(currentRaw)) * 4)
-			present := d.presentKeywords(config.FoldKeyword(currentRaw), meter)
+			present := d.presentKeywords(currentRaw, meter)
 
 			for id, rule := range d.Config.Rules {
 				select {
