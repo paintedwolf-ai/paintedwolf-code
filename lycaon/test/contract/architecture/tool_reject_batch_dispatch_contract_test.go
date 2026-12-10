@@ -9,7 +9,9 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/heldcall"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolsurface"
@@ -70,6 +72,29 @@ func collectBatchDispatchWitnesses(t *testing.T) []rejectinventory.Witness {
 			t.Fatalf("%s: settled result = %+v", tc.code, msg.ToolResult)
 		}
 		out = append(out, rejectinventory.Witness{Tool: tc.tool, Code: msg.ToolResult.Codes[0], Decision: tc.decision})
+	}
+	return out
+}
+
+type postureRefusal string
+
+func (code postureRefusal) Evaluate(context.Context, rules.EvalContext) (*rules.RuleOutcome, error) {
+	return &rules.RuleOutcome{Allowed: false, RejectCode: string(code)}, nil
+}
+
+func collectPostureRuleWitnesses(t *testing.T) []rejectinventory.Witness {
+	t.Helper()
+	codes, err := postureRuleDenyCodes()
+	contractcheck.FailErr(t, "load bundled posture denials", err)
+	var out []rejectinventory.Witness
+	for _, code := range codes {
+		engine := toolpolicy.NewEngine(toolpolicy.EngineDeps{Rules: postureRefusal(code)})
+		err := engine.EvaluateInvoke(t.Context(), &api.Session{ID: "posture"}, "read", nil)
+		reject := toolrejection.AsToolReject(err)
+		if reject == nil || reject.Code != code {
+			t.Fatalf("posture %s: %v", code, err)
+		}
+		out = append(out, rejectinventory.Witness{Code: reject.Code, Decision: "field github.com/lycaon/lycaon/internal/rules.RuleOutcome.Allowed"})
 	}
 	return out
 }

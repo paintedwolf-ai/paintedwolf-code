@@ -3,6 +3,7 @@ package contract
 import (
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/hoststate"
@@ -165,6 +167,34 @@ func collectRequestTimeAuthorityWitnesses(t *testing.T) []rejectinventory.Witnes
 		surface.ValidateOperation(rewriteBound),
 	)
 
+	t.Run("reviewed credential file", func(t *testing.T) {
+		state := t.TempDir()
+		t.Setenv("LYCAON_CONFIG_DIR", state)
+		path := filepath.Join(state, ".env")
+		contractcheck.FailErr(t, "create empty fixture", os.WriteFile(path, nil, 0o600))
+		binding, err := confine.CaptureControlPlaneAccess(path, confine.AccessRead, confine.ControlPlaneAccessScope{})
+		contractcheck.FailErr(t, "capture synthetic state entry", err)
+		bound, err := toolcontract.BindOperation(readOp, inv, "cat", readOp.Facts().Commands[0].Effects[0].Mode, nil)
+		contractcheck.FailErr(t, "bind native reader", err)
+		tc := tools.ToolContext{
+			Identity:   tools.InvocationIdentity{ProjectID: "fixture", SessionID: "session", ToolCallID: "read"},
+			Invocation: tools.Invocation{NativeOperation: &bound},
+		}
+		permit, err := confine.NewControlPlanePermit(binding, tc.NativeControlPlaneReadIdentity())
+		contractcheck.FailErr(t, "install reviewed read permit", err)
+		tc.Files.ControlPlanePermits = []*confine.ControlPlanePermit{permit}
+		tc.Effects.CredentialFiles = struct{ tools.CredentialFiles }{}
+		_, handled, err := (native.ExecutionRevisions{}).OpenReviewedNativeStream(t.Context(), tc, path, 128)
+		if !handled {
+			t.Fatal("native reader did not handle its reviewed entry")
+		}
+		reject := toolrejection.AsToolReject(err)
+		if reject == nil || reject.Code != isolation.CodeControlPlaneDenied {
+			t.Fatalf("reviewed credential file: %v", err)
+		}
+		out = append(out, rejectinventory.Witness{Code: reject.Code,
+			Decision: "field github.com/lycaon/lycaon/internal/tools.InvocationEffects.CredentialFiles"})
+	})
 	return out
 }
 
@@ -207,6 +237,7 @@ func TestAuthorityRefusalSitesHaveExecutableWitnesses(t *testing.T) {
 	var witnesses []rejectinventory.Witness
 	for _, collect := range []func(*testing.T) []rejectinventory.Witness{
 		collectBatchDispatchWitnesses,
+		collectPostureRuleWitnesses,
 		collectRequestTimeAuthorityWitnesses,
 		collectExpandedCapabilityAuthorityWitnesses,
 		collectBatch3AuthorityWitnesses,

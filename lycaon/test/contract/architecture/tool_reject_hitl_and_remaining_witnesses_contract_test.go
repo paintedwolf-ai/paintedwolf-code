@@ -146,6 +146,21 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/toolexecution.Network.hostResourceSource",
 	)
 
+	heldTC := baseTC
+	heldTC.Invocation.Contract, ok = toolcontract.Lookup("terminal_open")
+	if !ok {
+		t.Fatal("terminal_open tool contract missing")
+	}
+	execHeld := newBatch6Executor(t, nil)
+	execHeld.Network.SetHostResourceConnectionSource(func(context.Context, []string, hostresources.ProjectContext, []hostresources.ExecutionSurface) (hostresources.ActionResolution, []string) {
+		return hostresources.ActionResolution{Connections: hostresources.ConnectionRequest{DirectDestinations: []string{"192.0.2.1:443"}}}, nil
+	})
+	_, err = execHeld.Invoke(ctx, "terminal_open", map[string]any{
+		"command": "echo", "capability_request": map[string]any{"host_resources": []any{"fixture"}},
+	}, heldTC)
+	recordReject("held terminal denies one-action host resource", err, isolation.CodeDirectIPRequestInvalid,
+		"field github.com/lycaon/lycaon/internal/capabilityrequest.CapabilityRequest.DirectIP")
+
 	// 3. internal/toolexecution/host_resources.go:123 — unsupported non-unix transport.
 	execBadTransport := newBatch6Executor(t, nil)
 	execBadTransport.Network.SetHostResourceConnectionSource(func(
@@ -250,6 +265,17 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		isolation.CodeApprovalUnavailable,
 		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
 	)
+
+	hostArgs := map[string]any{"command": "echo host", "capability_request": map[string]any{"host_execution": true}}
+	_, err = execHostExpired.Invoke(hitl.WithApprovalPreparation(ctx), "command", hostArgs, baseTC)
+	var prepared *hitl.PreparedApproval
+	if !errors.As(err, &prepared) {
+		t.Fatalf("prepare host approval: %v", err)
+	}
+	unanswered := hitl.WithPreparedApprovalAnswer(ctx, []*hitl.PreparedApproval{prepared}, nil)
+	_, err = execHostExpired.Invoke(unanswered, "command", hostArgs, baseTC)
+	recordReject("missing prepared decision", err, isolation.CodeApprovalUnavailable,
+		"param github.com/lycaon/lycaon/internal/toolexecution.isolationCheckpointReject.final")
 
 	// 9. internal/toolexecution/process_review.go:33 — ProcessReview with no approval gate.
 	execProcNoGate := newBatch6Executor(t, func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
