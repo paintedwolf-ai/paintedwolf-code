@@ -5,6 +5,7 @@ import math
 import subprocess
 from decimal import Decimal, ROUND_HALF_UP
 from snapshot import file_hash
+from capture_storage import ledger_path, write_ahead_log
 from progress import save
 
 COUNTS = ('calls', 'prompt_tokens', 'completion_tokens', 'cache_read_tokens', 'cache_write_tokens',
@@ -37,11 +38,11 @@ def summarize(buckets, missing_captures=0, capture_attempts=0):
 
 
 def export(capture, source):
-    database = capture / 'store.db'
+    database = ledger_path(capture)
     before = file_hash(database)
-    wal = capture / 'store.db-wal'
+    wal = write_ahead_log(database)
     environment = {**os.environ, 'LYCAON_DEV': '1', 'LYCAON_CONFIG_ROOT': str(source / 'lycaon')}
-    result = subprocess.run([str(source / '.bin/lycaon-debug'), 'eval', 'cost', '--capture', str(capture)],
+    result = subprocess.run([str(source / '.bin/lycaon-debug'), 'eval', 'cost', '--ledger', str(database)],
                             capture_output=True, text=True, check=True, cwd=source, env=environment)
     facts = json.loads(result.stdout)
     if facts['version'] != 1 or file_hash(database) != before or (wal.exists() and wal.stat().st_size):

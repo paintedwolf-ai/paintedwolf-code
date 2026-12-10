@@ -28,7 +28,7 @@ type Snapshot struct {
 type fileIdentity struct{ sha256, git string }
 
 // ReadSources compares every captured generation with the retained delivery.
-func (e *Evidence) ReadSources(ctx context.Context, capture, project string) error {
+func (e *Evidence) ReadSources(ctx context.Context, ledger, project string) error {
 	delivered, err := deliveredFiles(ctx, project)
 	if err != nil {
 		return err
@@ -38,7 +38,7 @@ func (e *Evidence) ReadSources(ctx context.Context, capture, project string) err
 		e.DeliveredPaths = append(e.DeliveredPaths, path)
 	}
 	slices.Sort(e.DeliveredPaths)
-	database, err := openCapture(ctx, capture)
+	database, err := openLedger(ctx, ledger)
 	if err != nil {
 		return err
 	}

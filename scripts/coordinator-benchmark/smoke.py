@@ -26,7 +26,7 @@ sys.path.append(str(ROOT / 'scripts'))
 from artifact_paths import artifact_root
 from built_runtime import engine_path
 from focused_evidence import preparation_checks
-from capture_storage import checkpoint_closed_store, stage_private_config
+from capture_storage import checkpoint_closed_store, config_directory, ledger_path, stage_private_config
 from bootstrap_policy import open_request
 from application_environment import application_environment
 from orchestration_evidence import dependency_check_id
@@ -35,7 +35,7 @@ from orchestration_evidence import dependency_check_id
 class Application:
     def __init__(self, directory, source_config=None, rate_state=None, *, config_root=None):
         self.directory=directory; directory.mkdir(parents=True,exist_ok=False)
-        self.config=directory/'config'; self.config.mkdir()
+        self.config=config_directory(directory); self.config.mkdir()
         self.manual = source_config is None
         if source_config is not None:
             stage_private_config(source_config,self.config)
@@ -57,7 +57,7 @@ class Application:
              'LYCAON_DEV':'1','LYCAON_HARNESS':'1','LYCAON_LOG_LEVEL':'debug',
              'LYCAON_LLM_MOCK':'1' if self.manual else '0','LYCAON_LLM_MANUAL':'1' if self.manual else '0'})
         if rate_state is not None: env['LYCAON_LLM_RATE_STATE_DIR']=str(rate_state)
-        self.process=subprocess.Popen([str(engine_path(ROOT)),'serve','--db',str(directory/'store.db')],
+        self.process=subprocess.Popen([str(engine_path(ROOT)),'serve','--db',str(ledger_path(directory))],
                                       cwd=ROOT,env=env,stdout=self.log,stderr=subprocess.STDOUT)
         save(directory/'ownership.json',{'pid':self.process.pid,'port':self.port})
 
@@ -82,7 +82,7 @@ class Application:
                 raise RuntimeError(f'{phase}: no progress within {timeout}s; pending model request: '
                                    +json.dumps({k:waiting.get(k) for k in ('pending','id','session_id')}))
             if session:
-                with contextlib.closing(sqlite3.connect(self.directory/'store.db')) as db:
+                with contextlib.closing(sqlite3.connect(ledger_path(self.directory))) as db:
                     failed=db.execute("SELECT status, error_code FROM prompt_submissions WHERE session_id=? AND status IN ('failed','interrupted','canceled')",(session,)).fetchone()
                     if failed: raise RuntimeError(f'{phase}: submission {failed[0]} ({failed[1]})')
             result=observe()
@@ -333,7 +333,7 @@ def main():
         flows=smoke_grading.retain_flows(application.directory,application.flows)
         save(application.directory/'flows.json',flows)
         save(application.directory/'ledger-checkpoint.json',
-             checkpoint_closed_store(application.directory/'store.db', application.process))
+             checkpoint_closed_store(ledger_path(application.directory), application.process))
         trajectories=smoke_grading.verify_flows(application.directory,flows,suite)
     finally:
         application.cleanup()

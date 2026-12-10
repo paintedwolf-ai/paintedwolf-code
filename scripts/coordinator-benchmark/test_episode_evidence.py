@@ -7,6 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 import episode_evidence
+from capture_storage import config_directory, ledger_path, outcomes_directory, write_ahead_log
 from episode_evidence import verify_allowance, allowance_checks, verify_execution, final_grounding
 from ledger import scripted_execution_errors, scripted_outcome
 
@@ -41,7 +42,8 @@ class EpisodeExportTests(unittest.TestCase):
     def test_export_uses_selected_driver_and_binds_the_requested_root(self):
         with tempfile.TemporaryDirectory() as temporary:
             capture=pathlib.Path(temporary)
-            (capture/'store.db').write_bytes(b'closed application store')
+            config_directory(capture).mkdir()
+            ledger_path(capture).write_bytes(b'closed application store')
             source=capture/'source';source.mkdir()
             project=capture/'delivery';project.mkdir()
             session='00000000-0000-0000-0000-000000000001'
@@ -50,6 +52,7 @@ class EpisodeExportTests(unittest.TestCase):
                 episode_evidence.export(capture,{'session_id':session,'project_dir':str(project)},source)
             arguments=invoke.call_args.args[0]
             self.assertEqual(arguments[0],str(source/'.bin/lycaon-debug'))
+            self.assertEqual(arguments[1:5],['eval','evidence','--ledger',str(ledger_path(capture))])
             self.assertEqual(arguments[-2:],['--project',str(project)])
             self.assertEqual(invoke.call_args.kwargs['cwd'],source)
             self.assertEqual(episode_evidence.read(capture,session),facts)
@@ -59,14 +62,15 @@ class EpisodeExportTests(unittest.TestCase):
     def test_mismatched_identity_or_concurrent_store_change_never_publishes_facts(self):
         for fault in ['root','version','store','wal']:
             with self.subTest(fault=fault),tempfile.TemporaryDirectory() as temporary:
-                capture=pathlib.Path(temporary);database=capture/'store.db';database.write_bytes(b'closed')
+                capture=pathlib.Path(temporary);config_directory(capture).mkdir()
+                database=ledger_path(capture);database.write_bytes(b'closed')
                 session='00000000-0000-0000-0000-000000000001'
                 facts=empty_facts();facts['root_session_id']=session
                 if fault=='root':facts['root_session_id']='other'
                 if fault=='version':facts['version']=99
                 def invoke(*args,**kwargs):
                     if fault=='store':database.write_bytes(b'changed')
-                    if fault=='wal':(capture/'store.db-wal').write_bytes(b'pending write')
+                    if fault=='wal':write_ahead_log(database).write_bytes(b'pending write')
                     return SimpleNamespace(stdout=json.dumps(facts))
                 with patch.object(episode_evidence.subprocess,'run',side_effect=invoke):
                     with self.assertRaises(ValueError):
@@ -165,7 +169,7 @@ class ExecutionEvidenceTests(EvidenceCase):
 class ReceiptTests(EvidenceCase):
     def setUp(self):
         super().setUp()
-        (self.root/'worker-scripts/outcomes').mkdir(parents=True)
+        outcomes_directory(self.root).mkdir(parents=True)
 
     def job(self,id_,child,mode,paths,status='complete'):
         self.facts['workers'].append({'id':id_,'child_session_id':child,'parent_session_id':'root','status':status,
@@ -178,7 +182,7 @@ class ReceiptTests(EvidenceCase):
         case={'session_id':'root'}
         spec={'setup':{'policy':'scripted'}}
         self.assertEqual(scripted_execution_errors(self.root,case,spec),['job'])
-        path=self.root/'worker-scripts/outcomes/job.json'
+        path=outcomes_directory(self.root)/'job.json'
         path.write_text(json.dumps([{'job_id':'job','kind':'complete'}]))
         self.assertEqual(scripted_execution_errors(self.root,case,spec),[])
         path.write_text(json.dumps([{'job_id':'job','kind':'error','code':'HARNESS_EXECUTION_FAILED'}, {'job_id':'job','kind':'complete'}]))

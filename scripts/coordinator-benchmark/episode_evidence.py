@@ -4,6 +4,7 @@ import os
 import pathlib
 import subprocess
 import uuid
+from capture_storage import ledger_path, write_ahead_log
 from progress import save
 from snapshot import file_hash
 
@@ -17,10 +18,10 @@ def path_for(capture, session):
 
 def export(capture, case, source):
     target = path_for(capture, case['session_id'])
-    database = capture / 'store.db'
+    database = ledger_path(capture)
     before = file_hash(database)
-    wal = capture / 'store.db-wal'
-    command = [str(source / '.bin/lycaon-debug'), 'eval', 'evidence', '--capture', str(capture),
+    wal = write_ahead_log(database)
+    command = [str(source / '.bin/lycaon-debug'), 'eval', 'evidence', '--ledger', str(database),
                '--session', case['session_id']]
     project = pathlib.Path(case.get('project_dir') or '')
     if case.get('project_dir') and not case.get('invalid_artifact') and project.is_dir():
