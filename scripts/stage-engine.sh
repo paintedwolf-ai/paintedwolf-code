@@ -153,6 +153,10 @@ if [[ -z "${PYTHON_ENGINE_IDENTITY}" ]]; then
   echo "error: Portable Python produced no build identity for ${TARGET}" >&2
   exit 1
 fi
+# Verify before building/packaging/signing that the exact ldflags build identity
+# matches the staged portable-python bundle (including per-platform engine_tag
+# and source_commit provenance).
+(cd "${GO_DIR}" && go run ./cmd/portable-python-artifact -mode verify-bundle -root "${ENGINE_ROOT}" -target "${TARGET}" -build-identity "${PYTHON_ENGINE_IDENTITY}" >/dev/null)
 LDFLAGS="-s -w -X ${VERSION_PKG}.Version=${APP_VERSION} -X github.com/lycaon/lycaon/internal/scan/bundled.buildIdentityBase64=${OPENGREP_IDENTITY}"
 LDFLAGS+=" -X github.com/lycaon/lycaon/internal/pythonruntime.engineBuildIdentityBase64=${PYTHON_ENGINE_IDENTITY}"
 

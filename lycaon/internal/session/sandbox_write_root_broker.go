@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -65,7 +66,7 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	if b == nil || b.Checkpoints == nil || b.Runtime == nil {
 		return out, nil
 	}
-	proposed := confine.NormalizeWriteRootKey(in.ProposedWriteRoot)
+	proposed := pathgrant.Canonical(in.ProposedWriteRoot)
 	if proposed == "" {
 		return out, nil
 	}
@@ -115,17 +116,23 @@ func (b *WriteRootCheckpointBroker) authorizeWriteRoot(ctx context.Context, in c
 	inRoots := confine.PathWithinRoots(proposed, writeRoots)
 	if subject.Kind == confine.WriteSubjectOrdinary {
 		// Ordinary paths can use a covering chat grant.
-		if covering := sessionOverlayCovering(b.Runtime, rootSessionID, proposed); covering != "" {
-			return command.SandboxWriteRootResult{
-				Authorized:        true,
-				ProposedWriteRoot: covering,
-			}, nil
+		for _, root := range b.Runtime.SessionWriteRoots(rootSessionID) {
+			if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true}, proposed, pathgrant.AccessWrite) {
+				return command.SandboxWriteRootResult{
+					Authorized:        true,
+					ProposedWriteRoot: root,
+				}, nil
+			}
 		}
 		if inRoots {
 			return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
 		}
-	} else if sessionOverlayHasExact(b.Runtime, rootSessionID, proposed) {
-		return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
+	} else {
+		for _, root := range b.Runtime.SessionWriteRoots(rootSessionID) {
+			if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: false}, proposed, pathgrant.AccessWrite) {
+				return command.SandboxWriteRootResult{Authorized: true, ProposedWriteRoot: proposed}, nil
+			}
+		}
 	}
 	var userRule *gate.UserRule
 	var approvalMatches []hitl.ApprovalRuleMatch
@@ -437,7 +444,7 @@ func (b *WriteRootCheckpointBroker) recordRuleDeny(
 }
 
 func writeRootChatGrant(action hitl.ProposedAction, root string) hitl.ApprovalGrant {
-	root = confine.NormalizeWriteRootKey(root)
+	root = pathgrant.Canonical(root)
 	raw := strings.Join([]string{
 		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryWriteRoot,
 		root, action.Scope.ChatSession(),
@@ -467,32 +474,6 @@ func (b *WriteRootCheckpointBroker) SessionWriteRoots(ctx context.Context, sessi
 	}
 	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
 	return b.Runtime.SessionWriteRoots(rootSessionID)
-}
-
-func sessionOverlayCovering(rt *approvalstate.SandboxPathGrantRuntime, chatSessionID, blocked string) string {
-	if rt == nil {
-		return ""
-	}
-	for _, root := range rt.SessionWriteRoots(chatSessionID) {
-		if confine.PathWithinRoots(blocked, []string{root}) {
-			return root
-		}
-	}
-	return ""
-}
-
-// sessionOverlayHasExact requires an exact grant for protected paths.
-func sessionOverlayHasExact(rt *approvalstate.SandboxPathGrantRuntime, chatSessionID, path string) bool {
-	if rt == nil {
-		return false
-	}
-	key := confine.NormalizeWriteRootKey(path)
-	for _, root := range rt.SessionWriteRoots(chatSessionID) {
-		if confine.NormalizeWriteRootKey(root) == key {
-			return true
-		}
-	}
-	return false
 }
 
 // projectRoots is the write-jail root set a write-root card is reviewed under.

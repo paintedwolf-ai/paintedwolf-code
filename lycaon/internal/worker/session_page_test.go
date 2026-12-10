@@ -92,5 +92,51 @@ func TestSessionWorkerPageLimitContract(t *testing.T) {
 			t.Fatalf("limit %d: page=%+v", limit, page)
 		}
 	}
+}
 
+func TestSessionWorkerPageFamilyScopeIncludesGrandchildrenAndRejectsMismatchedCursor(t *testing.T) {
+	queue := newMatrixQueue(t)
+	ctx := t.Context()
+	base := time.Now().UTC().Add(-time.Minute)
+
+	firstID, err := queue.Enqueue(ctx, api.WorkerTask{
+		ParentSessionID: "parent-1", ChildSessionID: "child-1", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "implementer", Prompt: "child", Brief: "child", ExecutionTarget: api.ExecutionTargetLocal,
+		CreatedAt: base,
+	})
+	testutil.FailErr(t, "enqueue child", err)
+	grandchildID, err := queue.Enqueue(ctx, api.WorkerTask{
+		ParentSessionID: "child-1", ProjectID: testdbseed.DefaultProjectID,
+		AgentType: "reviewer", Prompt: "grandchild", Brief: "grandchild", ExecutionTarget: api.ExecutionTargetLocal,
+		CreatedAt: base.Add(time.Second),
+	})
+	testutil.FailErr(t, "enqueue grandchild", err)
+
+	direct, err := queue.ListSessionPage(ctx, worker.SessionPageQuery{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Limit: 10,
+	})
+	testutil.FailErr(t, "direct page", err)
+	if len(direct.Workers) != 1 || direct.Workers[0].ID != firstID {
+		t.Fatalf("direct page = %+v, want only %s", direct.Workers, firstID)
+	}
+
+	family, err := queue.ListSessionPage(ctx, worker.SessionPageQuery{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Family: true, Limit: 1,
+	})
+	testutil.FailErr(t, "family page 1", err)
+	if len(family.Workers) != 1 || family.Workers[0].ID != firstID || family.NextCursor == "" {
+		t.Fatalf("family page 1 = %+v", family)
+	}
+	if _, err := queue.ListSessionPage(ctx, worker.SessionPageQuery{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Family: false, Limit: 1, Cursor: family.NextCursor,
+	}); !errors.Is(err, pagecursor.ErrInvalid) {
+		t.Fatalf("cross-scope cursor error = %v, want ErrInvalid", err)
+	}
+	family2, err := queue.ListSessionPage(ctx, worker.SessionPageQuery{
+		ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-1", Family: true, Limit: 1, Cursor: family.NextCursor,
+	})
+	testutil.FailErr(t, "family page 2", err)
+	if len(family2.Workers) != 1 || family2.Workers[0].ID != grandchildID || family2.NextCursor != "" {
+		t.Fatalf("family page 2 = %+v, want %s", family2, grandchildID)
+	}
 }

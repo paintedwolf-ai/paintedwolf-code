@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -275,5 +276,63 @@ func TestCommitCommandOutputWithoutCommitter(t *testing.T) {
 	err := commitCommandOutput(t.Context(), tools.ToolContext{}, fseffect.Location{}, strings.NewReader("out"), false)
 	if err == nil || !strings.Contains(err.Error(), "output committer not configured") {
 		t.Fatalf("err = %v, want output committer not configured", err)
+	}
+}
+
+func TestBR09CommandRedirectAndEffectMapping(t *testing.T) {
+	orchestrateSurfaces := []string{
+		"implement_routing",
+		surface.SurfaceImplementDispatch,
+		surface.SurfaceImplementPark,
+		surface.SurfaceImplementOverlayReview,
+		surface.SurfaceImplementOverlayPromote,
+	}
+	scopeErr := &sandbox.ScopeError{
+		Kind:    sandbox.ScopeWrite,
+		Profile: coordinatorProfileID,
+		Path:    "out.txt",
+	}
+
+	for _, surf := range orchestrateSurfaces {
+		for _, dwr := range []bool{false, true} {
+			tctx := tools.ToolContext{
+				Identity: tools.InvocationIdentity{Agent: coordinatorProfileID},
+				Turn: tools.InvocationTurn{
+					TurnSurfaceID:     surf,
+					WorkersInFlight:   1,
+					ResultsPending:    1,
+					DirectWorkReturns: dwr,
+				},
+			}
+
+			err := redirectWriteScopeReject(t.Context(), nil, tctx, "out.txt", coordinatorProfileID, "command", scopeErr)
+			var tr *toolrejection.ToolReject
+			if !errors.As(err, &tr) || tr.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+				t.Fatalf("redirectWriteScopeReject(%s) = %v, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surf, err)
+			}
+			if tr.Data["workers_in_flight"] != 1 || tr.Data["results_pending"] != 1 || tr.Data["direct_work_returns"] != dwr {
+				t.Fatalf("redirectWriteScopeReject(%s) data = %+v", surf, tr.Data)
+			}
+
+			effRej := &toolrejection.ToolReject{
+				Code: "COMMAND_EFFECT_NOT_ALLOWED",
+				Data: map[string]any{"command": "mkdir", "class": "mutation"},
+			}
+			mapped := mapOrchestrateCommandEffectReject(tctx, effRej)
+			if mapped == nil || mapped.Code != "COORDINATOR_ORCHESTRATE_WRITE_DENIED" {
+				t.Fatalf("mapOrchestrateCommandEffectReject(%s) = %+v, want COORDINATOR_ORCHESTRATE_WRITE_DENIED", surf, mapped)
+			}
+			if mapped.Data["workers_in_flight"] != 1 || mapped.Data["results_pending"] != 1 || mapped.Data["direct_work_returns"] != dwr || mapped.Data["turn_surface"] != surf {
+				t.Fatalf("mapOrchestrateCommandEffectReject(%s) data = %+v", surf, mapped.Data)
+			}
+		}
+	}
+
+	obsCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{Agent: coordinatorProfileID},
+		Turn:     tools.InvocationTurn{TurnSurfaceID: "observe_investigate"},
+	}
+	if mapped := mapOrchestrateCommandEffectReject(obsCtx, &toolrejection.ToolReject{Code: "COMMAND_EFFECT_NOT_ALLOWED"}); mapped != nil {
+		t.Fatalf("observe_investigate should not map to COORDINATOR_ORCHESTRATE_WRITE_DENIED, got %+v", mapped)
 	}
 }
