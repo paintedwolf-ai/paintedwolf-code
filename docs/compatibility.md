@@ -33,7 +33,7 @@ The main store persists sessions, messages, workflows, evidence, authorization h
 
 `lycaon/internal/db/released-baselines.json` is the only record of which schema revisions are released. It lists exactly the revisions some released build, preview or stable, holds, with each revision's shape and the ID and checksum of the step that reaches it. `./task upgrade:corpus:prepare` adds the current revision when it prepares a release; nothing else adds to the list, and nothing infers a released revision from versions, tags or fixture names.
 
-- **If `SchemaVersion` is listed,** advance it once and add an adjacent step under `lycaon/internal/db/migrations`.
+- **If `SchemaVersion` is listed,** advance it once in `lycaon/internal/db/schema_version_lock.json` and add an adjacent step under `lycaon/internal/db/migrations`.
 - **If it is not listed,** change `schema.sql` and the current step directly, then re-seed the candidate fixture: remove `lycaon/testdata/upgrade-corpus/candidate/`, run `./task upgrade:corpus:seed`, and verify it with `./task upgrade:corpus:boot -- candidate`. No store outside development holds an intermediate shape, so intermediate shapes get no step, reader or conversion.
 
 `TestSchemaShapeMatchesItsRecordedIdentity` fails when `schema.sql` differs from its recorded identity and says which case applies. Only steps that reach a listed revision are sealed: registration refuses them unless their ID and checksum match the list.

@@ -10,15 +10,19 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestReleaseSchemaLockMatchesHost(t *testing.T) {
-	raw, err := os.ReadFile("schema_version_lock.json")
-	testutil.FailErr(t, "read release schema lock", err)
-	var lock struct {
-		Version int `json:"schema_version"`
+func TestSchemaVersionRecordAdmitsOnlyOnePositiveRevision(t *testing.T) {
+	if got := mustSchemaVersion([]byte(`{"schema_version": 7}`)); got != 7 {
+		t.Fatalf("schema version = %d, want 7", got)
 	}
-	testutil.FailErr(t, "decode release schema lock", json.Unmarshal(raw, &lock))
-	if lock.Version != SchemaVersion {
-		t.Fatalf("release schema lock = %d, host schema = %d", lock.Version, SchemaVersion)
+	for _, raw := range []string{`{"schema_version": 0}`, `{"schema_version": 5, "revision": 5}`, `{}`, `5`} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("schema version record %s accepted", raw)
+				}
+			}()
+			mustSchemaVersion([]byte(raw))
+		}()
 	}
 }
 
