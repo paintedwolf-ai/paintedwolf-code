@@ -3,6 +3,7 @@ package execution
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -23,7 +24,10 @@ func (s storedOutcomeTurns) LatestCompletedTurnOutcome(context.Context, string) 
 
 func TestRetryStoppedAtReadsOnlyStoredFlags(t *testing.T) {
 	completed := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	for _, provider := range llm.ProviderKinds() {
+	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.local.yaml"))
+	testutil.FailErr(t, "load provider catalog", err)
+	for _, tmpl := range catalog.KindTemplates() {
+		provider := tmpl.Kind
 		for _, noRetry := range []bool{false, true} {
 			for _, toolCut := range []bool{false, true} {
 				raw, err := json.Marshal(promptresult.Result{Outcome: promptresult.OutcomeOutputTruncated, OutputTruncated: &promptresult.OutputTruncatedOutcome{

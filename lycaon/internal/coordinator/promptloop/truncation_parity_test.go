@@ -2,6 +2,7 @@ package promptloop_test
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
@@ -152,7 +153,12 @@ func factsMatch(shape truncationShape, got promptresult.OutputTruncatedOutcome) 
 }
 
 func TestTruncationOutcomeDependsOnlyOnTypedFacts(t *testing.T) {
-	kinds := llm.ProviderKinds()
+	catalog, err := llm.NewProviderCatalogAt(filepath.Join(t.TempDir(), "providers.local.yaml"))
+	testutil.FailErr(t, "load provider catalog", err)
+	var kinds []string
+	for _, tmpl := range catalog.KindTemplates() {
+		kinds = append(kinds, tmpl.Kind)
+	}
 	st := storetest.New(t, testdbseed.DefaultProjectID)
 	for _, shape := range truncationShapes {
 		for _, cuts := range []int{1, 2} {
