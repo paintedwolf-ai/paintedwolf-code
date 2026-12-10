@@ -421,18 +421,18 @@ func (e *Executor) collectToolPolicyReviews(
 			prepTC.HasExecutionApproval() ||
 			executionPrepared
 
-		evalPolicy := func(evalTool string, stage preflightStage, evalArgs map[string]any) error {
+		// stage is the reached command a stage evaluation decides; the entry's
+		// own evaluation has none.
+		evalPolicy := func(evalTool string, stage toolcontract.CommandSpecification, evalArgs map[string]any) error {
 			evalTC := prepTC
-			if stage.reached() {
-				// A reached stage carries the entry that reached it, as in the run.
-				evalTC.Invocation.EntryTool = tool
-			}
+			reached := stage.Name != ""
 			unbound := false
-			if stage.dispatched {
-				// A dispatched stage runs bound to its own operation, without the
-				// entry's execution facts.
+			if reached {
+				// A reached stage carries the entry that reached it and runs bound
+				// to its own operation, without the entry's execution facts.
+				evalTC.Invocation.EntryTool = tool
 				evalTC.Execution = tools.InvocationExecution{}
-				boundOp := e.bindPreflightStageOperation(evalTool, stage.command, evalTC)
+				boundOp := e.bindPreflightStageOperation(evalTool, stage, evalTC)
 				unbound = boundOp == nil
 				if def, ok := e.definitionFor(evalTool); ok {
 					evalTC.Invocation.Contract = def.Contract
@@ -460,7 +460,7 @@ func (e *Executor) collectToolPolicyReviews(
 			// refusal may differ from the run's and is left to the stage.
 			// Deny rules depend on identity alone and still refuse now; they
 			// follow the profile, so they are asked apart.
-			if stage.reached() && policyErr != nil && evalTC.Invocation.NativeOperation != nil {
+			if reached && policyErr != nil && evalTC.Invocation.NativeOperation != nil {
 				var reject *toolrejection.ToolReject
 				if errors.As(policyErr, &reject) && reject.Code != hitl.CodeApprovalRuleDenied {
 					return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
@@ -482,29 +482,24 @@ func (e *Executor) collectToolPolicyReviews(
 
 		evaluatedLowered := map[string]bool{}
 		for _, op := range resolvedOps {
-			// A reached stage is decided under the identity the registry's
-			// program stage table gives its command, the table the run's
-			// dispatcher binds. Without that table nothing dispatches stages:
-			// the entry runs the stage under its own execution facts.
-			stageTool, dispatched := e.Metadata.registry.ProgramStage(op.Command)
+			// A reached stage runs as its own native operation: the catalog
+			// stage tool when the registry offers it for the command, and
+			// otherwise the command's own execution. The dispatcher resolves
+			// the same identity, so the stage is decided here under it.
+			stageTool := e.Metadata.registry.ProgramStageTool(op.Tool, op.Command)
 			review := op.Review
-			if dispatched {
-				review.OperationID = stageTool
-			} else {
-				stageTool = tool
-			}
+			review.OperationID = stageTool
 			opKey := stageTool + "\x00" + strings.Join(op.Argv, "\x00")
 			if evaluatedLowered[opKey] {
 				continue
 			}
 			evaluatedLowered[opKey] = true
-			stage := preflightStage{command: op.Spec, dispatched: dispatched}
-			if err := evalPolicy(stageTool, stage, review.Arguments()); err != nil {
+			if err := evalPolicy(stageTool, op.Spec, review.Arguments()); err != nil {
 				return err
 			}
 		}
 		if len(out.reviews) > 0 {
-			if err := evalPolicy(tool, preflightStage{}, inspectArgs); err != nil {
+			if err := evalPolicy(tool, toolcontract.CommandSpecification{}, inspectArgs); err != nil {
 				return err
 			}
 		}
@@ -561,16 +556,6 @@ func (b *Boundary) collectFileAccessReviews(
 	}
 	return ctx, nil
 }
-
-// preflightStage is what the pre-run review knows of one evaluation: the
-// reached command, if any, and whether a command program dispatches it as its
-// own operation rather than running it as the entry.
-type preflightStage struct {
-	command    toolcontract.CommandSpecification
-	dispatched bool
-}
-
-func (s preflightStage) reached() bool { return s.command.Name != "" }
 
 // bindPreflightStageOperation binds the definition the dispatcher binds for a
 // reached stage: the registry's operation for evalTool when it is offered for

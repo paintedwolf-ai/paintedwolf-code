@@ -19,14 +19,6 @@ import (
 // bound, with the HTTP owner registered so curl is among them.
 func boundNatives(t *testing.T) map[string]command.NativeOperation {
 	t.Helper()
-	natives, _ := boundNativesWithRegistry(t)
-	return natives
-}
-
-// boundNativesWithRegistry is boundNatives with the registry the composition
-// published its program stage table to.
-func boundNativesWithRegistry(t *testing.T) (map[string]command.NativeOperation, *tools.DefaultRegistry) {
-	t.Helper()
 	env := newPipeSemanticsEnv(t)
 	ownerTools := pipeSemanticsOwnerTools(env.Fixture)
 	ownerTools.http = httpaction.Deps{Boundary: env.Runtime.Boundary}
@@ -40,30 +32,7 @@ func boundNativesWithRegistry(t *testing.T) (map[string]command.NativeOperation,
 	}
 	_, err = env.Call(t, t.Context(), "true")
 	testutil.FailErr(t, "run a program", err)
-	return natives, ownerTools.registry
-}
-
-// Each bound native runs under the identity the registry gives the pre-run
-// review for its command: the review and the dispatcher read one table.
-func TestBoundNativesRunUnderTheRegistryStageIdentity(t *testing.T) {
-	natives, registry := boundNativesWithRegistry(t)
-	checked := 0
-	for name, native := range natives {
-		if native.Tool == "" {
-			continue
-		}
-		want, ok := registry.ProgramStage(name)
-		if !ok {
-			t.Fatal("composition published no program stage table")
-		}
-		if got := registry.ProgramStageTool(native.Tool, name); got != want {
-			t.Errorf("%s runs as %q, review decides it as %q", name, got, want)
-		}
-		checked++
-	}
-	if checked == 0 {
-		t.Fatal("no bound native names a tool")
-	}
+	return natives
 }
 
 // Every native command with more than one effect mode has a mode selector, so

@@ -25,9 +25,6 @@ type DefaultRegistry struct {
 	definitions map[string]Definition
 	operations  map[string]Definition
 	catalog     map[string]ToolMeta
-	// stageTools is the tool each natively dispatched program command is
-	// admitted under; nil when no command program dispatches through here.
-	stageTools map[string]string
 }
 
 // NewDefaultRegistry creates an empty registry.
@@ -241,35 +238,6 @@ func (r *DefaultRegistry) ProgramStageTool(tool, command string) string {
 		return tool
 	}
 	return command
-}
-
-// SetProgramStageTools records the tool each command a command program
-// dispatches natively is bound to. The program surface that dispatches
-// reached stages sets it once; its dispatcher binds the same table.
-func (r *DefaultRegistry) SetProgramStageTools(stageTools map[string]string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.stageTools = maps.Clone(stageTools)
-	if r.stageTools == nil {
-		r.stageTools = map[string]string{}
-	}
-}
-
-// ProgramStage is the identity a reached program stage for command runs
-// under: its bound tool when the registry offers it for command, and otherwise
-// the command's own native execution. ok is false when no command program
-// dispatches stages through this registry, so the entry runs the stage itself.
-func (r *DefaultRegistry) ProgramStage(command string) (string, bool) {
-	if r == nil {
-		return "", false
-	}
-	r.mu.RLock()
-	stageTools := r.stageTools
-	r.mu.RUnlock()
-	if stageTools == nil {
-		return "", false
-	}
-	return r.ProgramStageTool(stageTools[command], command), true
 }
 
 // Definition returns one immutable registry snapshot.

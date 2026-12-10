@@ -214,20 +214,14 @@ type ua06Harness struct {
 // ua06HandlerTools are the entries the UA06 harness registers as handlers.
 var ua06HandlerTools = []string{"command", "http_request"}
 
-// catalogOperationRegistry offers every cataloged command operation and
-// publishes the catalog's program stage table, as the app does, so a program
-// stage runs under its catalog identity. Tools the caller registers as
-// handlers are left for it.
+// catalogOperationRegistry offers every cataloged command operation, as the
+// app does, so a program stage runs under its catalog identity. Tools the
+// caller registers as handlers are left for it.
 func catalogOperationRegistry(t *testing.T, handlers ...string) *tools.DefaultRegistry {
 	t.Helper()
 	registry := tools.NewDefaultRegistry()
 	programs, err := commandprogramtest.NativePrograms()
 	testutil.FailErr(t, "catalog native programs", err)
-	stageTools := map[string]string{}
-	for _, p := range programs {
-		stageTools[p.Command] = p.Tool
-	}
-	registry.SetProgramStageTools(stageTools)
 	offered := map[string]bool{}
 	for _, p := range programs {
 		if p.Tool == "" || offered[p.Tool] || slices.Contains(handlers, p.Tool) || !toolcontract.IsCommandOperation(p.Tool) {
@@ -530,7 +524,7 @@ func TestI5OneCardPerCallRandomizedProperty(t *testing.T) {
 					args["command"] = fmt.Sprintf("f() { %s; }; f", inner)
 				}
 				// The stage runs as the identity the harness registry admits.
-				loweredTool, _ = catalogOperationRegistry(t, ua06HandlerTools...).ProgramStage(prog.Command)
+				loweredTool = catalogOperationRegistry(t, ua06HandlerTools...).ProgramStageTool(prog.Tool, prog.Command)
 				if loweredTool != "" && loweredTool != toolName {
 					policyIdentities = append(policyIdentities, loweredTool)
 				}
