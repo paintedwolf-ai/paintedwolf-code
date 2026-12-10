@@ -33,13 +33,13 @@ type Presence interface {
 }
 
 type Service struct {
-	sessionStore    Sessions
-	roots           Roots
-	projects        Projects
-	namers          Namers
-	cost            cost.CostTracker
-	publisher       *events.Publisher
-	presence        Presence
+	sessionStore Sessions
+	roots        Roots
+	projects     Projects
+	namers       Namers
+	cost         cost.CostTracker
+	publisher    *events.Publisher
+	presence     Presence
 }
 
 func New(sessionStore Sessions, roots Roots, namers Namers, tracker cost.CostTracker) *Service {
