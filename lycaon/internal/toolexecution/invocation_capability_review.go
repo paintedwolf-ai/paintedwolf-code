@@ -650,6 +650,8 @@ func capabilityReviewDenialCodeAndPath(plan *hitl.ApprovalPlan) (policycode.Code
 			return policycode.SandboxDirectIpDenied, ""
 		case "local_port":
 			return localPortDenialCode(target), ""
+		case "local_listen", "loopback_connect":
+			return policycode.SandboxLocalNetworkDenied, ""
 		}
 	}
 	return policycode.SandboxApprovalUnavailable, ""
