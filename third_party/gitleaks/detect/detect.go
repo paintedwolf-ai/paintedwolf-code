@@ -87,13 +87,12 @@ type Detector struct {
 	// matching given a set of words (keywords from the rules in the config)
 	prefilter ahocorasick.Trie
 
-	// prefilterKeywords holds every keyword folded once, as the prefilter
-	// searches for it.
-	prefilterKeywords []string
+	// prefilterSize is the number of prefilter patterns.
+	prefilterSize int
 
-	// ruleKeywords holds each keyword-gated rule's folded keywords, keyed
-	// like Config.Rules.
-	ruleKeywords map[string][]string
+	// ruleGates holds the prefilter pattern numbers of each keyword-gated
+	// rule, keyed like Config.Rules.
+	ruleGates map[string][]int
 
 	// a list of known findings that should be ignored
 	baseline []report.Finding
@@ -127,36 +126,38 @@ func NewDetector(cfg config.Config) *Detector {
 // NewDetectorContext is the same as NewDetector but supports passing in a
 // context to use for timeouts
 func NewDetectorContext(ctx context.Context, cfg config.Config) *Detector {
-	seen := map[string]bool{}
+	index := map[string]int{}
 	var keywords []string
-	fold := func(keyword string) string {
+	pattern := func(keyword string) int {
 		keyword = config.FoldKeyword(keyword)
-		if !seen[keyword] {
-			seen[keyword] = true
+		i, ok := index[keyword]
+		if !ok {
+			i = len(keywords)
+			index[keyword] = i
 			keywords = append(keywords, keyword)
 		}
-		return keyword
+		return i
 	}
 	for keyword := range cfg.Keywords {
-		fold(keyword)
+		pattern(keyword)
 	}
-	ruleKeywords := make(map[string][]string, len(cfg.Rules))
+	gates := make(map[string][]int, len(cfg.Rules))
 	for id, rule := range cfg.Rules {
 		for _, keyword := range rule.Keywords {
-			ruleKeywords[id] = append(ruleKeywords[id], fold(keyword))
+			gates[id] = append(gates[id], pattern(keyword))
 		}
 	}
 	return &Detector{
-		commitMap:         make(map[string]bool),
-		gitleaksIgnore:    make(map[string]struct{}),
-		findingMutex:      &sync.Mutex{},
-		commitMutex:       &sync.Mutex{},
-		findings:          make([]report.Finding, 0),
-		Config:            cfg,
-		prefilter:         *ahocorasick.NewTrieBuilder().AddStrings(keywords).Build(),
-		prefilterKeywords: keywords,
-		ruleKeywords:      ruleKeywords,
-		Sema:              semgroup.NewGroup(ctx, 40),
+		commitMap:      make(map[string]bool),
+		gitleaksIgnore: make(map[string]struct{}),
+		findingMutex:   &sync.Mutex{},
+		commitMutex:    &sync.Mutex{},
+		findings:       make([]report.Finding, 0),
+		Config:         cfg,
+		prefilter:      *ahocorasick.NewTrieBuilder().AddStrings(keywords).Build(),
+		prefilterSize:  len(keywords),
+		ruleGates:      gates,
+		Sema:           semgroup.NewGroup(ctx, 40),
 	}
 }
 
@@ -351,32 +352,15 @@ ScanLoop:
 		case <-ctx.Done():
 			break ScanLoop
 		default:
-			// build keyword map for prefiltering rules
-			keywords := make(map[string]bool)
 			meter.Allocate(int64(len(currentRaw)) * 4)
-			normalizedRaw := config.FoldKeyword(currentRaw)
-			if meter == nil {
-				matches := d.prefilter.MatchString(normalizedRaw)
-				for _, m := range matches {
-					keywords[normalizedRaw[m.Pos():int(m.Pos())+len(m.Match())]] = true
-				}
-			} else {
-				// Presence, not occurrence enumeration, is the prefilter policy.
-				for _, key := range d.prefilterKeywords {
-					meter.Allocate(int64(len(key)) + 64)
-					meter.Work(int64(len(normalizedRaw)) + int64(len(key)))
-					if strings.Contains(normalizedRaw, key) {
-						keywords[key] = true
-					}
-				}
-			}
+			present := d.presentKeywords(config.FoldKeyword(currentRaw), meter)
 
 			for id, rule := range d.Config.Rules {
 				select {
 				case <-ctx.Done():
 					break ScanLoop
 				default:
-					ruleKeywords, gated := d.ruleKeywords[id]
+					gates, gated := d.ruleGates[id]
 					if !gated {
 						// if no keywords are associated with the rule always scan the
 						// fragment using the rule
@@ -385,8 +369,8 @@ ScanLoop:
 					}
 
 					// check if keywords are in the fragment
-					for _, k := range ruleKeywords {
-						if keywords[k] {
+					for _, i := range gates {
+						if present[i] {
 							findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
 							break
 						}
