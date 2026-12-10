@@ -34,15 +34,6 @@ var turnKindFacts = []struct {
 	{TurnHostSignal, false, true, false},
 }
 
-// AllTurnKinds lists every turn kind in declaration order.
-func AllTurnKinds() []TurnKind {
-	out := make([]TurnKind, 0, len(turnKindFacts))
-	for _, fact := range turnKindFacts {
-		out = append(out, fact.kind)
-	}
-	return out
-}
-
 // Validate refuses an unknown kind and a kind whose own payload is missing or
 // that carries another kind's payload.
 func (in Input) Validate() error {

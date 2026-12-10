@@ -151,7 +151,8 @@ func appendSSEOrdCases() []sseOrdCase {
 			msg.Grounding = &wire.CitationGrounding{Traced: true}
 		case wire.MessageKindCompletionReport, wire.MessageKindIterationCapCloseout, wire.MessageKindHostKick,
 			wire.MessageKindCoordinatorGuidance, wire.MessageKindHostNudge, wire.MessageKindHostLoopWake,
-			wire.MessageKindHostSecretRedactionNotice, wire.MessageKindUserContinuation:
+			wire.MessageKindHostSecretRedactionNotice, wire.MessageKindUserContinuation,
+			wire.MessageKindWorkerDecisionAnswer, wire.MessageKindWorkerAssignment:
 		}
 		cases = append(cases, sseOrdCase{name: "kind_" + string(kind), msg: msg})
 	}

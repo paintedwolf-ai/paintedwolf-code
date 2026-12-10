@@ -99,15 +99,6 @@ var gateVerdictFacts = []struct {
 	{GateVerdictNeedsChangesOverridden, false},
 }
 
-// AllGateVerdicts returns every GateVerdict in declaration order.
-func AllGateVerdicts() []GateVerdict {
-	out := make([]GateVerdict, 0, len(gateVerdictFacts))
-	for _, fact := range gateVerdictFacts {
-		out = append(out, fact.verdict)
-	}
-	return out
-}
-
 // Passes reports whether the verdict can satisfy a gate once its anchors are
 // present; an unknown verdict cannot.
 func (v GateVerdict) Passes() bool {

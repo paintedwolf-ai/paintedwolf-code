@@ -1,9 +1,11 @@
 package inspector
 
 import (
-	"github.com/lycaon/lycaon/internal/evidence"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -232,7 +234,9 @@ func TestEvidenceAnchoredFollowsTheDeclaredGateFacts(t *testing.T) {
 		evidence.CitedEvidenceArtifactKey: []any{map[string]any{"path": "a.go"}},
 	}
 	types := append(evidence.AllGateTypes(), "unknown_gate")
-	verdicts := append(evidence.AllGateVerdicts(), "unknown_verdict")
+	declared, err := enumvalues.Of[evidence.GateVerdict]()
+	testutil.FailErr(t, "enumerate gate verdicts", err)
+	verdicts := append(declared, "unknown_verdict")
 	for _, gate := range types {
 		anchor, known := gate.Anchor()
 		for _, verdict := range verdicts {

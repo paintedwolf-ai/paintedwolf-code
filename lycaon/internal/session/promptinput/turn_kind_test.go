@@ -2,8 +2,11 @@ package promptinput
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/enumvalues"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -31,18 +34,23 @@ func (p turnPayload) input(kind TurnKind) Input {
 	return in
 }
 
+func declaredTurnKinds(t *testing.T) []TurnKind {
+	t.Helper()
+	kinds, err := enumvalues.Of[TurnKind]()
+	testutil.FailErr(t, "enumerate turn kinds", err)
+	return kinds
+}
+
 // ownPayload is the payload set each kind declares it carries.
 func ownPayload(kind TurnKind) (recovery, hostSignal bool) {
 	return kind == TurnRecovery, kind == TurnHostSignal
 }
 
 func TestTurnKindValidatesItsOwnPayload(t *testing.T) {
-	kinds := append(AllTurnKinds(), "", "unknown")
+	declared := declaredTurnKinds(t)
+	kinds := append(slices.Clone(declared), "", "unknown")
 	for _, kind := range kinds {
-		known := false
-		for _, k := range AllTurnKinds() {
-			known = known || k == kind
-		}
+		known := slices.Contains(declared, kind)
 		for _, p := range turnPayloads {
 			in := p.input(kind)
 			wantRecovery, wantHost := ownPayload(kind)
@@ -67,7 +75,7 @@ func TestTurnKindValidatesItsOwnPayload(t *testing.T) {
 }
 
 func TestReceiptIdentityLeavesOutOnlyTheKind(t *testing.T) {
-	for _, kind := range AllTurnKinds() {
+	for _, kind := range declaredTurnKinds(t) {
 		recovery, host := ownPayload(kind)
 		in := turnPayload{recovery: recovery, hostSignal: host}.input(kind)
 		got := in.ReceiptIdentity()
@@ -81,7 +89,7 @@ func TestReceiptIdentityLeavesOutOnlyTheKind(t *testing.T) {
 }
 
 func TestJournalKeepsTheStoredKindAndDerivesReleasedJournals(t *testing.T) {
-	for _, kind := range AllTurnKinds() {
+	for _, kind := range declaredTurnKinds(t) {
 		recovery, host := ownPayload(kind)
 		stored := turnPayload{recovery: recovery, hostSignal: host}.input(kind)
 		raw, err := json.Marshal(stored)
@@ -130,7 +138,7 @@ func TestJournalKeepsTheStoredKindAndDerivesReleasedJournals(t *testing.T) {
 }
 
 func TestWorkerAssignmentOpensOnlyAUserTurnOfAJob(t *testing.T) {
-	for _, kind := range AllTurnKinds() {
+	for _, kind := range declaredTurnKinds(t) {
 		recovery, host := ownPayload(kind)
 		for _, continuation := range []bool{false, true} {
 			for _, jobID := range []string{"", "job-1"} {
