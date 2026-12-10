@@ -112,7 +112,7 @@ export function IndexWarmingChicklet(props: Props) {
         <Show when={props.meta.skip_reason}>
           {(reason) => (
             <p class="den-tool-part-card-note">
-              {indexWarmingSkipNote(reason())}
+              {indexWarmingSkipNote(reason(), props.meta.skip_kind)}
             </p>
           )}
         </Show>

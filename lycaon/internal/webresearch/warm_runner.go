@@ -65,13 +65,13 @@ func (r *WarmRunner) cycle(ctx context.Context) {
 		return
 	}
 	if r.Live == nil || !r.Live() {
-		wrlog.Debug("scheduled warm cycle skipped", "reason", warmSkipNotLive)
+		wrlog.Debug("scheduled warm cycle skipped", "reason", "no live session")
 		return
 	}
 	release, acquired := w.discovery.tryAcquire()
 	if !acquired {
 		// Interactive discovery holds the slot.
-		wrlog.Debug("scheduled warm cycle skipped", "reason", warmSkipBusy)
+		wrlog.Debug("scheduled warm cycle skipped", "reason", warmSkipBusy.detail)
 		return
 	}
 	defer release()
@@ -144,9 +144,9 @@ func (r *WarmRunner) stackWarm(ctx context.Context, budget int, mode WarmingMode
 			w.index.QueueActivity(ctx, webindex.WarmActivity{
 				Trigger: api.IndexWarmingTriggerStack, Tier: api.IndexWarmingTierSeed, Topic: clipTopic(query),
 				Hosts: hosts, Pages: result.pages,
-				DurationMs: time.Since(seedStart).Milliseconds(), SkipReason: skip,
+				DurationMs: time.Since(seedStart).Milliseconds(), SkipReason: skip.detail,
 			})
-			if skip != "" {
+			if skip.kind != "" {
 				return spent
 			}
 			spent += result.probes
@@ -175,10 +175,10 @@ func (r *WarmRunner) starvedRewarm(ctx context.Context, budget int) (spent int) 
 		w.index.QueueActivity(ctx, webindex.WarmActivity{
 			Trigger: api.IndexWarmingTriggerStarved, Tier: api.IndexWarmingTierSeed, Topic: clipTopic(query.Query),
 			Hosts: hosts, Pages: result.pages,
-			DurationMs: time.Since(start).Milliseconds(), SkipReason: skip,
+			DurationMs: time.Since(start).Milliseconds(), SkipReason: skip.detail,
 		})
-		if skip != "" {
-			if skip == warmSkipHourCap || skip == warmSkipNoModel {
+		if skip.kind != "" {
+			if skip.kind == warmSkipHourCap.kind || skip.kind == warmSkipNoModel.kind {
 				// Admission failures keep the query queued.
 				return spent
 			}
@@ -249,9 +249,9 @@ func (r *WarmRunner) bootstrap(ctx context.Context, budget int) int {
 	w.index.QueueActivity(ctx, webindex.WarmActivity{
 		Trigger: api.IndexWarmingTriggerBootstrap, Tier: api.IndexWarmingTierSeed, Topic: clipTopic(query),
 		Hosts: hosts, Pages: result.pages,
-		DurationMs: time.Since(start).Milliseconds(), SkipReason: skip,
+		DurationMs: time.Since(start).Milliseconds(), SkipReason: skip.detail,
 	})
-	if skip == "" {
+	if skip.kind == "" {
 		w.index.SetWarmState(ctx, warmStateBootstrapKey, fmt.Sprintf("pages=%d", result.pages))
 	}
 	return result.probes

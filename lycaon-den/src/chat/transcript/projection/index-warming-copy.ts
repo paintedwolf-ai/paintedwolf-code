@@ -99,17 +99,21 @@ export function indexWarmingChickletTitle(meta: IndexWarmingMeta): string {
   return parts.join(" · ");
 }
 
-export function indexWarmingSkipNote(skipReason: string): string {
-  switch (skipReason) {
-    case "hourly seed cap":
+export function indexWarmingSkipNote(skipReason: string, kind: IndexWarmingMeta["skip_kind"]): string {
+  switch (kind) {
+    case "hourly_seed_cap":
       return "Summarizer seed skipped — hourly cap reached.";
-    case "summarizer unavailable":
+    case "summarizer_unavailable":
       return "Summarizer seed skipped — no model configured.";
-    case "interactive search active":
+    case "interactive_search_active":
       return "Summarizer seed skipped — a live search was in progress.";
-    case "discovery busy":
+    case "discovery_busy":
       return "Skipped — another crawl held the discovery slot.";
+    case "seed_failure":
+    case undefined:
+      return `Skipped — ${skipReason}.`;
     default:
+      kind satisfies never;
       return `Skipped — ${skipReason}.`;
   }
 }

@@ -44,7 +44,7 @@ func TestWarmRunnerStackWarmSkipLeavesStackUnstamped(t *testing.T) {
 	testutil.FailErr(t, "activity", err)
 	var sawStack bool
 	for _, a := range acts {
-		if a.Trigger == "stack_warm" && a.Tier == "seed" && a.SkipReason == warmSkipNoModel {
+		if a.Trigger == "stack_warm" && a.Tier == "seed" && a.SkipReason == warmSkipNoModel.detail {
 			sawStack = true
 		}
 	}
@@ -235,7 +235,7 @@ func TestWarmRunnerBootstrapOnceWhenNearEmpty(t *testing.T) {
 	for _, a := range acts {
 		if a.Trigger == "bootstrap" {
 			boot++
-			if a.SkipReason != warmSkipNoModel {
+			if a.SkipReason != warmSkipNoModel.detail {
 				t.Fatalf("bootstrap activity = %+v want model-unavailable skip", a)
 			}
 		}
@@ -287,7 +287,7 @@ func TestWarmRunnerStarvedRewarmNoModelKeepsQueue(t *testing.T) {
 	for _, a := range acts {
 		if a.Trigger == "starved_rewarm" {
 			sawStarved = true
-			if a.SkipReason != warmSkipNoModel {
+			if a.SkipReason != warmSkipNoModel.detail {
 				t.Fatalf("activity = %+v want model-unavailable skip", a)
 			}
 		}
@@ -322,7 +322,7 @@ func TestWarmSeedTransientErrorSkip(t *testing.T) {
 	}
 	caps := w.caps()
 	_, _, skip := w.warmSeed(context.Background(), d, "rare widget firmware", "", "", caps, caps.SeedProbes)
-	if skip == "" || skip == warmSkipHourCap || skip == warmSkipNoModel {
+	if skip.kind == "" || skip.kind == warmSkipHourCap.kind || skip.kind == warmSkipNoModel.kind {
 		t.Fatalf("skip = %q want transient seed error", skip)
 	}
 }
