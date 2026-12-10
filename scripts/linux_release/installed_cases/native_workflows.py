@@ -9,6 +9,7 @@ import platform
 import re
 import stat
 
+from ..support_matrix import package_extensions
 from ..installed_evidence import artifacts
 from ..campaign.runtime import bind
 from .package_native import command, current_package, operations, owner_commands
@@ -57,7 +58,7 @@ def prepare_install(final, source, artifact_id, file_root, install_root, case_in
     if operation != {"operation": "fresh-install", "expected_absent": True} or type(operation.get("expected_absent")) is not bool:
         raise ValueError("native installation requires its exact fresh absent-package operation")
     selected = artifacts(final, source)
-    if artifact_id not in selected or selected[artifact_id]["installation"] not in {"deb", "rpm", "pacman"}:
+    if artifact_id not in selected or selected[artifact_id]["installation"] not in package_extensions():
         raise ValueError("fresh native installation requires its selected native artifact")
     host_architecture = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
     if platform.system() != "Linux" or host_architecture != selected[artifact_id]["architecture"]:
