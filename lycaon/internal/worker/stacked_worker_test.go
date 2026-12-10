@@ -344,7 +344,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	}
 	testutil.FailErr(t, "finish prepare", finish())
 	testutil.FailErr(t, "write in secondary", os.WriteFile(filepath.Join(worktree, "added.txt"), []byte("added\n"), 0o644))
-	gitExec := privategit.NewGitExecutor(privateGit, privategit.SecondaryViewID(binding.ID, "s"), privategit.RemotePolicy{})
+	gitExec := privategit.NewGitExecutor(privateGit, privategit.SecondaryViewID(binding.ID, "s"))
 	_, err = gitExec.Run(t.Context(), ".", "add", "added.txt")
 	testutil.FailErr(t, "add", err)
 	_, err = gitExec.Run(t.Context(), ".", "commit", "-m", "worker commit")

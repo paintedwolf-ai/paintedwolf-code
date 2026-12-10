@@ -351,13 +351,14 @@ func (f *fakeChatGrantLedger) ForgetChatGrant(_ context.Context, id string) (boo
 func TestRevokeForgetsTheDurableChatGrant(t *testing.T) {
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create approval store", err)
-	ledger := &fakeChatGrantLedger{ids: map[string]bool{"grant_recorded": true, "quiet_recorded": true}}
+	quietID := hitl.QuietRecordID("chat-a", "recorded", 0)
+	ledger := &fakeChatGrantLedger{ids: map[string]bool{"grant_recorded": true, quietID: true}}
 	handler := New(&httpio.Responder{}, withHost(t, Deps{
 		Settings: &settings.Service{Approvals: store}, Gate: settings.NewRuleApprovalGate(store, settingstest.EmptySources()),
 		Authority: Authority{ChatGrants: ledger},
 	}))
 	req := httptest.NewRequest(http.MethodPost, "/v1/approval-grants/revoke",
-		strings.NewReader(`{"ids":["grant_recorded","quiet_recorded","grant_missing"]}`))
+		strings.NewReader(`{"ids":["grant_recorded","`+quietID+`","grant_missing"]}`))
 	req.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	handler.Grants.HandleRevokeApprovalGrants(response, req)

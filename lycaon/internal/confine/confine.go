@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -366,8 +365,8 @@ func validateProfileInputs(c Confinement) (Confinement, error) {
 	return c, nil
 }
 
-func renderSeatbeltProfile(c Confinement) (string, error) {
-	if runtime.GOOS == "darwin" {
+func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter) (string, error) {
+	if sockets.CommandEndpoint {
 		if err := validateSocketRealization(c.SocketGrants, socketref.RetainedObject); err != nil {
 			return "", err
 		}
@@ -549,7 +548,7 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	}
 	rules.add(denySpecRule(specs, FloorBaseline, FloorProtected))
 	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(resolveEach(c.GrantedWriteRoots), "")})
-	rules.add(fsRule{op: opWrite, allow: true, matches: literalMatches(darwinAliasedPaths(resolveEach(c.GrantedPaths.WriteFiles)), "")})
+	rules.add(fsRule{op: opWrite, allow: true, matches: literalMatches(grantedWriteFileSpellings(c.GrantedPaths.WriteFiles), "")})
 	rules.add(fsRule{op: opWrite, allow: true, matches: subpathMatches(workspaceAllowBacks(c), "")})
 	// The view floor precedes the protected floors, so reopening a worker's own roots never lifts them.
 	addViewStorageFloor(&rules, c.View)

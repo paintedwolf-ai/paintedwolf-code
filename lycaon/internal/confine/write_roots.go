@@ -3,7 +3,6 @@ package confine
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -64,16 +63,16 @@ func (c Confinement) writeRoots() ([]string, error) {
 	if c.Workspaces.Action.Path() != "" {
 		granted = append(slices.Clone(granted), c.Workspaces.Action.Path())
 	}
-	return WriteRootsForBoundary(c.ProjectID, c.Roots, granted, c.Workspaces.SessionScratch)
+	return WriteRootsForBoundary(c.Roots, granted, c.Workspaces.SessionScratch)
 }
 
 // WriteRootsForBoundary is the write profile for one confinement: attached
 // roots, session scratch, OS caches, durable grants, and per-action granted overlays.
-func WriteRootsForBoundary(projectID string, projectRoots, granted []string, sessionScratchRoot string) ([]string, error) {
-	return filesystemRoots(projectID, projectRoots, granted, sessionScratchRoot, osDefaultWriteRoots())
+func WriteRootsForBoundary(projectRoots, granted []string, sessionScratchRoot string) ([]string, error) {
+	return filesystemRoots(projectRoots, granted, sessionScratchRoot, osDefaultWriteRoots(), platformRealization.pathAliases)
 }
 
-func filesystemRoots(projectID string, projectRoots, granted []string, sessionScratchRoot string, defaults []string) ([]string, error) {
+func filesystemRoots(projectRoots, granted []string, sessionScratchRoot string, defaults []string, aliases []pathAlias) ([]string, error) {
 	roots := []string{}
 	add := func(p string) {
 		if strings.TrimSpace(p) == "" {
@@ -81,17 +80,13 @@ func filesystemRoots(projectID string, projectRoots, granted []string, sessionSc
 		}
 		cp := fspath.CanonicalPath(p)
 		if cp != "" {
-			roots = append(roots, cp)
+			roots = appendAliasSpellings(roots, cp, aliases)
 		}
-		// Seatbelt checks paths before symlink traversal; register both raw and canonical Darwin aliases.
-		if runtime.GOOS == "darwin" {
-			for _, alias := range []string{"/var", "/tmp"} {
-				if rest, ok := pathUnder(cp, "/private"+alias); ok {
-					roots = append(roots, alias+rest)
-				}
-				if _, ok := pathUnder(filepath.Clean(p), alias); ok {
-					roots = append(roots, filepath.Clean(p))
-				}
+		// The boundary matches a path before resolving its links, so a root
+		// is registered under both spellings of each aliased directory.
+		for _, alias := range aliases {
+			if _, ok := pathUnder(filepath.Clean(p), alias.Link); ok {
+				roots = append(roots, filepath.Clean(p))
 			}
 		}
 	}
@@ -152,29 +147,29 @@ func PathWithinRoots(path string, roots []string) bool {
 	return false
 }
 
-// darwinAliasedPaths adds /tmp and /var aliases for /private/tmp and /private/var
-// paths on macOS, where Seatbelt checks paths before symlink traversal.
-func darwinAliasedPaths(paths []string) []string {
-	if runtime.GOOS != "darwin" || len(paths) == 0 {
-		return paths
-	}
-	out := make([]string, 0, len(paths)*2)
-	for _, p := range paths {
-		if strings.TrimSpace(p) == "" {
-			continue
-		}
-		out = append(out, p)
-		for _, alias := range []string{"/var", "/tmp"} {
-			if rest, ok := pathUnder(p, "/private"+alias); ok {
-				out = append(out, alias+rest)
-			}
+// appendAliasSpellings includes each declared link spelling for a canonical path.
+func appendAliasSpellings(paths []string, canonical string, aliases []pathAlias) []string {
+	paths = append(paths, canonical)
+	for _, alias := range aliases {
+		if rest, ok := pathUnder(canonical, alias.Target); ok {
+			paths = append(paths, alias.Link+rest)
 		}
 	}
-	return out
+	return paths
+}
+
+func grantedWriteFileSpellings(files []string) []string {
+	paths := make([]string, 0, len(files))
+	for _, path := range resolveEach(files) {
+		if strings.TrimSpace(path) != "" {
+			paths = appendAliasSpellings(paths, path, platformRealization.pathAliases)
+		}
+	}
+	return paths
 }
 
 // NativeFilesystemRootForPath preserves default read scope while limiting writes to reviewed and session roots.
-func NativeFilesystemRootForPath(projectID string, roots, granted []string, sessionScratch, path string, write bool) (string, error) {
+func NativeFilesystemRootForPath(roots, granted []string, sessionScratch, path string, write bool) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", nil
 	}
@@ -196,7 +191,7 @@ func NativeFilesystemRootForPath(projectID string, roots, granted []string, sess
 	if !write {
 		defaults = osDefaultWriteRoots()
 	}
-	allowed, err := filesystemRoots(projectID, roots, granted, sessionScratch, defaults)
+	allowed, err := filesystemRoots(roots, granted, sessionScratch, defaults, platformRealization.pathAliases)
 	if err != nil {
 		return "", err
 	}
@@ -220,4 +215,20 @@ func UnrecordedRoots() []string {
 		}
 	}
 	return roots
+}
+
+// realization is how a platform's boundary sees paths and the environment a
+// confined process needs; each platform declares it in its own file.
+type realization struct {
+	// pathAliases are directory links the boundary matches before resolving
+	// them; a root below a target is also registered under its link.
+	pathAliases []pathAlias
+	// xcrunCache is true where developer tool shims keep an xcrun lookup
+	// cache that must move into a writable root.
+	xcrunCache bool
+}
+
+// pathAlias is a directory link and its canonical target.
+type pathAlias struct {
+	Link, Target string
 }

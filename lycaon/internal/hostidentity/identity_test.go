@@ -19,9 +19,9 @@ import (
 
 func TestLoadOrCreateIsStable(t *testing.T) {
 	dir := t.TempDir()
-	first, err := LoadOrCreate(dir)
+	first, err := LoadOrCreate(t.Context(), dir)
 	testutil.FailErr(t, "create identity", err)
-	second, err := LoadOrCreate(dir)
+	second, err := LoadOrCreate(t.Context(), dir)
 	testutil.FailErr(t, "reload identity", err)
 	if first.HostID != second.HostID || !first.PublicKey.Equal(second.PublicKey) {
 		t.Fatalf("identity changed across loads: %+v then %+v", first, second)
@@ -55,7 +55,7 @@ func TestKeyFileIsOwnerOnly(t *testing.T) {
 		t.Skip("profile ACLs govern the config directory on Windows")
 	}
 	dir := t.TempDir()
-	_, err := LoadOrCreate(dir)
+	_, err := LoadOrCreate(t.Context(), dir)
 	testutil.FailErr(t, "create identity", err)
 	vaultPath := credentialstore.DefaultVaultPath(dir)
 	info, err := os.Stat(vaultPath)
@@ -73,7 +73,7 @@ func TestCorruptKeyIsNeverReplaced(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, FileName)
 		testutil.FailErr(t, "write corrupt key", os.WriteFile(path, []byte("not a key"), 0o600))
-		if _, err := LoadOrCreate(dir); err == nil {
+		if _, err := LoadOrCreate(t.Context(), dir); err == nil {
 			t.Fatal("corrupt key loaded")
 		}
 		data, err := os.ReadFile(path)
@@ -92,7 +92,7 @@ func TestCorruptKeyIsNeverReplaced(t *testing.T) {
 		store, err := credentialstore.Open(slot, nil)
 		testutil.FailErr(t, "open vault", err)
 		testutil.FailErr(t, "seed corrupt vault entry", store.Set(hostIdentitySlotID, "not a pem block"))
-		if _, err := LoadOrCreate(dir); err == nil {
+		if _, err := LoadOrCreate(t.Context(), dir); err == nil {
 			t.Fatal("corrupt vault entry loaded")
 		}
 		reloaded, err := credentialstore.Open(slot, nil)
@@ -107,7 +107,7 @@ func TestCorruptKeyIsNeverReplaced(t *testing.T) {
 		dir := t.TempDir()
 		vaultPath := credentialstore.DefaultVaultPath(dir)
 		testutil.FailErr(t, "write corrupt vault", os.WriteFile(vaultPath, []byte("corrupt vault bytes"), 0o600))
-		if _, err := LoadOrCreate(dir); err == nil {
+		if _, err := LoadOrCreate(t.Context(), dir); err == nil {
 			t.Fatal("corrupt vault loaded")
 		}
 	})
@@ -124,7 +124,7 @@ func TestLegacyHostIdentityIsImportedAndRemoved(t *testing.T) {
 	testutil.FailErr(t, "write legacy pem", os.WriteFile(legacyPath, pemBytes, 0o600))
 
 	want := Identity{HostID: DeriveHostID(pub), PublicKey: pub}
-	got, err := LoadOrCreate(dir)
+	got, err := LoadOrCreate(t.Context(), dir)
 	testutil.FailErr(t, "import legacy identity", err)
 	if got.HostID != want.HostID || got.EncodedPublicKey() != want.EncodedPublicKey() {
 		t.Fatalf("imported identity = %+v, want %+v", got, want)
@@ -133,9 +133,9 @@ func TestLegacyHostIdentityIsImportedAndRemoved(t *testing.T) {
 		t.Fatalf("legacy %s still exists after verified import: %v", FileName, err)
 	}
 	testutil.FailErr(t, "verify durable vault record",
-		credentialstore.VerifyDurable(SlotForDir(dir), hostIdentitySlotID, string(pemBytes)))
+		credentialstore.VerifyDurable(t.Context(), SlotForDir(dir), hostIdentitySlotID, string(pemBytes)))
 
-	reloaded, err := LoadOrCreate(dir)
+	reloaded, err := LoadOrCreate(t.Context(), dir)
 	testutil.FailErr(t, "reload imported identity", err)
 	if reloaded.HostID != want.HostID || reloaded.EncodedPublicKey() != want.EncodedPublicKey() {
 		t.Fatalf("reloaded identity = %+v, want %+v", reloaded, want)
@@ -156,7 +156,7 @@ func TestLegacyHostIdentityPreservedWhenVaultFails(t *testing.T) {
 	vaultPath := credentialstore.DefaultVaultPath(dir)
 	testutil.FailErr(t, "block vault path", os.MkdirAll(vaultPath, 0o700))
 
-	if _, err := LoadOrCreate(dir); err == nil {
+	if _, err := LoadOrCreate(t.Context(), dir); err == nil {
 		t.Fatal("expected error when vault write is blocked")
 	}
 	preserved, err := os.ReadFile(legacyPath)
@@ -168,13 +168,13 @@ func TestLegacyHostIdentityPreservedWhenVaultFails(t *testing.T) {
 
 func TestLegacyHostIdentityUnlinkErrorIsSurfaced(t *testing.T) {
 	dir := t.TempDir()
-	_, err := LoadOrCreate(dir)
+	_, err := LoadOrCreate(t.Context(), dir)
 	testutil.FailErr(t, "create vault identity", err)
 
 	// Place a non-empty directory at host-identity.pem so inspecting/removing it fails with non-ErrNotExist.
 	legacyPath := filepath.Join(dir, FileName)
 	testutil.FailErr(t, "mkdir at legacy path", os.MkdirAll(filepath.Join(legacyPath, "child"), 0o700))
-	if _, err := LoadOrCreate(dir); err == nil {
+	if _, err := LoadOrCreate(t.Context(), dir); err == nil {
 		t.Fatal("expected non-ErrNotExist legacy inspection/unlink failure to be surfaced")
 	}
 }
@@ -182,14 +182,14 @@ func TestLegacyHostIdentityUnlinkErrorIsSurfaced(t *testing.T) {
 func TestVaultIdentityPreservesCorruptOrMismatchedCoexistingLegacyFile(t *testing.T) {
 	t.Run("corrupt legacy file alongside valid vault identity", func(t *testing.T) {
 		dir := t.TempDir()
-		vaultID, err := LoadOrCreate(dir)
+		vaultID, err := LoadOrCreate(t.Context(), dir)
 		testutil.FailErr(t, "create vault identity", err)
 
 		legacyPath := filepath.Join(dir, FileName)
 		corruptBytes := []byte("corrupt-coexisting-legacy-artifact")
 		testutil.FailErr(t, "write corrupt legacy file", os.WriteFile(legacyPath, corruptBytes, 0o600))
 
-		if _, err := LoadOrCreate(dir); err == nil {
+		if _, err := LoadOrCreate(t.Context(), dir); err == nil {
 			t.Fatal("expected error when corrupt legacy file coexists with vault identity")
 		}
 		gotLegacy, err := os.ReadFile(legacyPath)
@@ -198,7 +198,7 @@ func TestVaultIdentityPreservesCorruptOrMismatchedCoexistingLegacyFile(t *testin
 			t.Fatal("corrupt legacy file was deleted or modified")
 		}
 		testutil.FailErr(t, "remove corrupt legacy file", os.Remove(legacyPath))
-		reloaded, err := LoadOrCreate(dir)
+		reloaded, err := LoadOrCreate(t.Context(), dir)
 		testutil.FailErr(t, "reload vault identity after cleanup", err)
 		if reloaded.HostID != vaultID.HostID {
 			t.Fatalf("vault identity changed: got %s, want %s", reloaded.HostID, vaultID.HostID)
@@ -207,7 +207,7 @@ func TestVaultIdentityPreservesCorruptOrMismatchedCoexistingLegacyFile(t *testin
 
 	t.Run("mismatched valid legacy key alongside valid vault identity", func(t *testing.T) {
 		dir := t.TempDir()
-		vaultID, err := LoadOrCreate(dir)
+		vaultID, err := LoadOrCreate(t.Context(), dir)
 		testutil.FailErr(t, "create vault identity", err)
 
 		otherPEM, err := generatePEM()
@@ -215,7 +215,7 @@ func TestVaultIdentityPreservesCorruptOrMismatchedCoexistingLegacyFile(t *testin
 		legacyPath := filepath.Join(dir, FileName)
 		testutil.FailErr(t, "write mismatched legacy pem", os.WriteFile(legacyPath, []byte(otherPEM), 0o600))
 
-		if _, err := LoadOrCreate(dir); err == nil {
+		if _, err := LoadOrCreate(t.Context(), dir); err == nil {
 			t.Fatal("expected conflict error when mismatched legacy key coexists with vault identity")
 		}
 		gotLegacy, err := os.ReadFile(legacyPath)
@@ -224,7 +224,7 @@ func TestVaultIdentityPreservesCorruptOrMismatchedCoexistingLegacyFile(t *testin
 			t.Fatal("mismatched legacy file was deleted or modified")
 		}
 		testutil.FailErr(t, "remove mismatched legacy file", os.Remove(legacyPath))
-		reloaded, err := LoadOrCreate(dir)
+		reloaded, err := LoadOrCreate(t.Context(), dir)
 		testutil.FailErr(t, "reload vault identity after cleanup", err)
 		if reloaded.HostID != vaultID.HostID {
 			t.Fatalf("vault identity was overwritten: got %s, want %s", reloaded.HostID, vaultID.HostID)
@@ -238,12 +238,12 @@ func TestVaultIdentityPreservesCorruptOrMismatchedCoexistingLegacyFile(t *testin
 		legacyPath := filepath.Join(dir, FileName)
 		testutil.FailErr(t, "write legacy pem", os.WriteFile(legacyPath, []byte(matchingPEM), 0o600))
 
-		first, err := LoadOrCreate(dir)
+		first, err := LoadOrCreate(t.Context(), dir)
 		testutil.FailErr(t, "initial import", err)
 
 		// Simulate interrupted unlink by writing the identical PEM back to legacyPath.
 		testutil.FailErr(t, "recreate matching legacy pem", os.WriteFile(legacyPath, []byte(matchingPEM), 0o600))
-		second, err := LoadOrCreate(dir)
+		second, err := LoadOrCreate(t.Context(), dir)
 		testutil.FailErr(t, "resume interrupted import cleanup", err)
 		if second.HostID != first.HostID {
 			t.Fatalf("host id = %s, want %s", second.HostID, first.HostID)
@@ -266,7 +266,7 @@ func TestConcurrentLoadOrCreateConverges(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			<-start
-			results[idx], errs[idx] = LoadOrCreate(dir)
+			results[idx], errs[idx] = LoadOrCreate(t.Context(), dir)
 		}(i)
 	}
 	close(start)

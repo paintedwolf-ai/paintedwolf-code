@@ -5,17 +5,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/gitengine"
 )
 
 // buildEnv returns final environment overrides.
 func (e execution) buildEnv(ctx context.Context, bin string, opts Opts, includeSigningAgent bool) ([]string, error) {
 	hooksDir, err := e.emptyHooksDir()
+	if err != nil {
+		return nil, err
+	}
+	layout, err := gitengine.PinnedLayout()
 	if err != nil {
 		return nil, err
 	}
@@ -29,7 +33,6 @@ func (e execution) buildEnv(ctx context.Context, bin string, opts Opts, includeS
 		"GIT_PAGER=cat",
 		"GIT_FLUSH=1",
 		"GIT_OPTIONAL_LOCKS=0",
-		"GIT_EXEC_PATH=" + gitExecPath(bin),
 		// Reuse the empty hooks directory as an empty template source.
 		"GIT_TEMPLATE_DIR=" + hooksDir,
 	}
@@ -39,8 +42,12 @@ func (e execution) buildEnv(ctx context.Context, bin string, opts Opts, includeS
 		}
 		extras = append(extras, "GIT_INDEX_FILE="+opts.IndexFile)
 	}
-	extras = append(extras, bundledRuntimeEnv(bin)...)
-	trust, err := hostTrustEnv(runtime.GOOS, opts.Profile)
+	if opts.Offline {
+		// Git reads a set but empty allow list as "no protocol", ahead of any protocol.*.allow.
+		extras = append(extras, "GIT_ALLOW_PROTOCOL=")
+	}
+	extras = append(extras, toolchainEnvFor(bin, layout, exec.EffectivePathValue())...)
+	trust, err := hostTrustEnv(layout, opts.Profile)
 	if err != nil {
 		return nil, err
 	}
@@ -74,31 +81,37 @@ func (e execution) buildEnv(ctx context.Context, bin string, opts Opts, includeS
 	return extras, nil
 }
 
-func bundledRuntimeEnv(bin string) []string {
-	return bundledRuntimeEnvForOS(bin, runtime.GOOS, exec.EffectivePathValue())
-}
-
-func bundledRuntimeEnvForOS(bin, goos, pathValue string) []string {
-	if goos != "windows" {
-		return nil
+// toolchainEnv points Git at the pinned toolchain's helper programs.
+func toolchainEnv(bin string) ([]string, error) {
+	layout, err := gitengine.PinnedLayout()
+	if err != nil {
+		return nil, err
 	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(bin), ".."))
-	return []string{"PATH=" + strings.Join([]string{
-		filepath.Join(root, "mingw64", "bin"),
-		filepath.Join(root, "usr", "bin"),
-		pathValue,
-	}, ";")}
+	return toolchainEnvFor(bin, layout, exec.EffectivePathValue()), nil
 }
 
-// hostTrustEnv points the Linux toolchain, which carries no trust store and
-// whose TLS library has no usable default, at the host's CA bundle. Only a
-// network invocation fails without one.
-func hostTrustEnv(goos string, profile Profile) ([]string, error) {
-	return hostTrustEnvFrom(goos, profile, hostCABundles)
+func toolchainEnvFor(bin string, layout gitengine.Layout, pathValue string) []string {
+	root := layout.Root(bin)
+	env := []string{"GIT_EXEC_PATH=" + filepath.Join(root, filepath.FromSlash(layout.ExecPath))}
+	if len(layout.RuntimePath) == 0 {
+		return env
+	}
+	dirs := make([]string, 0, len(layout.RuntimePath)+1)
+	for _, dir := range layout.RuntimePath {
+		dirs = append(dirs, filepath.Join(root, filepath.FromSlash(dir)))
+	}
+	return append(env, "PATH="+strings.Join(append(dirs, pathValue), string(filepath.ListSeparator)))
 }
 
-func hostTrustEnvFrom(goos string, profile Profile, candidates []string) ([]string, error) {
-	if goos != "linux" {
+// hostTrustEnv points a toolchain that carries no trust store, and whose TLS
+// library has no usable default, at the host's CA bundle. Only a network
+// invocation fails without one.
+func hostTrustEnv(layout gitengine.Layout, profile Profile) ([]string, error) {
+	return hostTrustEnvFrom(layout.HostCABundle, profile, hostCABundles)
+}
+
+func hostTrustEnvFrom(needed bool, profile Profile, candidates []string) ([]string, error) {
+	if !needed {
 		return nil, nil
 	}
 	if bundle, ok := firstReadableFile(candidates); ok {

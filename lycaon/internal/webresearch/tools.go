@@ -15,9 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/visualscreen"
 	"github.com/lycaon/lycaon/internal/webindex"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // SearchWarmHook starts attributed index expansion after a search.
@@ -181,7 +181,7 @@ func RegisterToolsWithFactory(reg *tools.DefaultRegistry, deps ToolDeps, getFact
 		if deps.SearchWarmHook != nil && shouldWarm {
 			deps.SearchWarmHook(ctx, tctx.Identity.SessionID, tctx.Identity.ToolCallID, strings.TrimSpace(query), projectDirFrom(tctx), hitURLs, result.residualURLs, strongHits, maxR, directPart)
 		}
-		out, err := surveyjson.MarshalIndent(result, "", "  ")
+		out, err := literaljson.MarshalIndent(result, "", "  ")
 		if err != nil {
 			return "", err
 		}

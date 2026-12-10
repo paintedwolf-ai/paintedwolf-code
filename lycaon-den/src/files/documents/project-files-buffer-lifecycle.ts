@@ -55,7 +55,6 @@ import { clearWorkerWorkspacesForTests } from "../source/worker-workspaces.ts";
 import { documentResidency, documentResourceKey } from "./document-residency.ts";
 import {
   branchIdForWorktree,
-  resetWorkspaceRootCheckoutsForTests,
   workspaceRootCheckout,
   worktreeIdFromBranchId,
 } from "../source/files-checkout-scope.ts";
@@ -141,11 +140,10 @@ export function openFilesBuffer(
     : undefined;
   const origin = args.origin ?? "reader";
   ensureProject(projectId);
-  const currentState = projectFilesState(projectId);
   const composed = isComposedBufferKind(args.kind ?? "text");
   const rootMeta = !isWorker && !composed ? workspaceRootCheckout(projectId, args.rootId) : undefined;
   const resolvedBranchId = !isWorker && !composed
-    ? args.branchId ?? (args.worktreeId ? branchIdForWorktree(projectId, args.rootId, args.worktreeId) : args.documentId ? undefined : currentState.rootBranches[args.rootId])
+    ? args.branchId ?? (args.worktreeId ? branchIdForWorktree(projectId, args.rootId, args.worktreeId) : args.documentId ? undefined : rootMeta?.branchId)
     : undefined;
   const resolvedWorktreeId = !isWorker && !composed
     ? args.worktreeId?.trim() || worktreeIdFromBranchId(resolvedBranchId) || (resolvedBranchId !== undefined && resolvedBranchId === rootMeta?.branchId ? rootMeta?.worktreeId : undefined)
@@ -567,7 +565,6 @@ export function dirtyFilesBuffersUnderPath(
 
 export function resetProjectFilesForTests(): void {
   resetFilesDraftSyncForTests();
-  resetWorkspaceRootCheckoutsForTests();
   closingBuffers.clear();
   clearFilesStoresForTests();
   clearWorkerWorkspacesForTests();

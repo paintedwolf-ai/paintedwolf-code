@@ -18,9 +18,9 @@ import (
 	"github.com/lycaon/lycaon/internal/summarize"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/tsparse"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // SummarizeTool assembles a bounded briefing pack.
@@ -143,7 +143,7 @@ func (t *SummarizeTool) Run(ctx context.Context, args map[string]any, tctx tools
 	if err != nil {
 		return "", err
 	}
-	raw, err := surveyjson.Marshal(resp)
+	raw, err := literaljson.Marshal(resp)
 	if err != nil {
 		return "", fmt.Errorf("summarize encode: %w", err)
 	}
@@ -242,7 +242,7 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 	// Reserve room for the complete response envelope.
 	engine.WireFit = func(r summarize.Result) int {
 		gatherer.stampWork(&r)
-		raw, err := surveyjson.Marshal(buildSummarizeResponse(r))
+		raw, err := literaljson.Marshal(buildSummarizeResponse(r))
 		if err != nil {
 			return 0
 		}
@@ -396,7 +396,7 @@ func estimateWireEnvelopeTokens(caps summarize.Caps) int {
 	stub := summarize.Result{
 		Task: "x",
 	}
-	raw, err := surveyjson.Marshal(buildSummarizeResponse(stub))
+	raw, err := literaljson.Marshal(buildSummarizeResponse(stub))
 	if err != nil {
 		return 0
 	}

@@ -241,8 +241,7 @@ func promoteWorkerEnvelopeToBody(msg *api.Message, envelope string) {
 		msg.ToolResult.Content = envelope
 	}
 	// Preserve completion structure during context compaction.
-	msg.DietStamp = compaction.DietStampPreserveStructure
-	msg.DietStampSource = compaction.DietStampSourceWorkerEnvelope
+	msg.Diet = &api.MessageDiet{Stamp: compaction.DietStampPreserveStructure, Source: api.MessageDietSourceWorkerEnvelope}
 }
 
 func validateWorkerSummary(jobID string, ws *api.WorkerSummaryMeta) error {
@@ -266,7 +265,7 @@ func validateWorkerSummary(jobID string, ws *api.WorkerSummaryMeta) error {
 	if !ok {
 		return fmt.Errorf("worker summary envelope invalid")
 	}
-	if env.AgentType != ws.AgentType || workercompletion.NormalizeWorkerCompletionState(env.State) != workercompletion.NormalizeWorkerCompletionState(string(ws.Status)) {
+	if env.AgentType != ws.AgentType || env.State != string(ws.Status) {
 		return fmt.Errorf("worker summary envelope identity mismatch")
 	}
 	return nil

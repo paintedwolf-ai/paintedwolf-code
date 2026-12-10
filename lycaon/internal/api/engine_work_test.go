@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/enginework"
+	"github.com/lycaon/lycaon/internal/workcount"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -42,6 +43,9 @@ func TestEngineWorkCountsWorkBetweenReads(t *testing.T) {
 	if !maps.Equal(before.Gauges["broker_capacity"], backgroundwork.Process().Capacity()) {
 		t.Fatalf("broker capacity gauge %v, want the process broker's %v", before.Gauges["broker_capacity"], backgroundwork.Process().Capacity())
 	}
+	if !maps.Equal(before.Gauges["declared_waits"], workcount.DeclaredWaits()) || before.Gauges["declared_waits"][operationSearch.ID+"."+string(workcount.WaitWatcherSettle)] != 1 {
+		t.Fatalf("declared waits gauge %v, want the declared %v with one watcher settle per search", before.Gauges["declared_waits"], workcount.DeclaredWaits())
+	}
 	if after.Counters["runtime"]["goroutines_created"] <= before.Counters["runtime"]["goroutines_created"] {
 		t.Fatalf("goroutines created %d then %d", before.Counters["runtime"]["goroutines_created"], after.Counters["runtime"]["goroutines_created"])
 	}
@@ -64,11 +68,16 @@ func TestOperationCountsStartAndCompletion(t *testing.T) {
 	request := generatedOperation{ID: "countedRequestTest", Method: http.MethodGet, Path: "/v1/counted"}
 	stream := generatedOperation{ID: "countedStreamTest", Method: http.MethodGet, Path: "/v1/counted/stream", Streams: true}
 	var startedInHandler, completedInHandler int64
-	countOperation(request, func(http.ResponseWriter, *http.Request) {
+	var operationInHandler string
+	countOperation(request, func(_ http.ResponseWriter, r *http.Request) {
 		startedInHandler, completedInHandler = apiRequests.Count(request.ID), apiRequestsCompleted.Count(request.ID)
+		operationInHandler = workcount.OperationOf(r.Context())
 	})(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/counted", nil))
 	if startedInHandler != 1 || completedInHandler != 0 {
 		t.Fatalf("inside its handler the request counted %d started and %d completed", startedInHandler, completedInHandler)
+	}
+	if operationInHandler != request.ID {
+		t.Fatalf("the handler's waits count under %q, want %q", operationInHandler, request.ID)
 	}
 	if apiRequests.Count(request.ID) != 1 || apiRequestsCompleted.Count(request.ID) != 1 {
 		t.Fatalf("an answered request counted %d started and %d completed", apiRequests.Count(request.ID), apiRequestsCompleted.Count(request.ID))

@@ -70,6 +70,8 @@ func (c *Directories) ObserveDirectory(ctx context.Context, projectID string, ro
 func (c *Directories) observeUntil(ctx context.Context, store *indexStore, dir string, limit int, priority backgroundwork.Priority) (DirectoryObservation, error) {
 	releaseInterest := store.observationInterests.join(dir, priority)
 	defer releaseInterest()
+	// A shared flight begun before the caller's invalidations lists what they replaced.
+	required := store.observationMark(dir)
 	for attempt := 0; attempt < 4; attempt++ {
 		observation, err := store.observations.Join(ctx, dir, limit, func(value DirectoryObservation) int { return value.Entries }, func(ctx context.Context, publish func(DirectoryObservation), demand func() int) (DirectoryObservation, error) {
 			observation, err := c.observeDirectory(ctx, store, dir, publish, demand)
@@ -81,7 +83,7 @@ func (c *Directories) observeUntil(ctx context.Context, store *indexStore, dir s
 			}
 			return observation, err
 		})
-		if errors.Is(err, errObservationChanged) || errors.Is(err, backgroundwork.ErrSuperseded) {
+		if errors.Is(err, errObservationChanged) || errors.Is(err, backgroundwork.ErrSuperseded) || err == nil && observation.Invalidation < required {
 			continue
 		}
 		if err != nil || observation.Complete || limit > 0 && observation.Entries >= limit {

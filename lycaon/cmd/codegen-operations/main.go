@@ -103,14 +103,19 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	dtoIndex, err := renderGoDTOIndex(raw)
+	if err != nil {
+		fatal(err)
+	}
 	tsBody, err := renderTS(operations, contractVersion)
 	if err != nil {
 		fatal(err)
 	}
 	outputs := map[string][]byte{
-		filepath.Join(outRoot, "lycaon", "pkg", "api", "types.generated.go"):           dtoBody,
-		filepath.Join(outRoot, "lycaon", "internal", "api", "operations.generated.go"): goBody,
-		filepath.Join(outRoot, "lycaon-den", "src", "api", "operations.generated.ts"):  tsBody,
+		filepath.Join(outRoot, "lycaon", "pkg", "api", "types.generated.go"):            dtoBody,
+		filepath.Join(outRoot, "lycaon", "pkg", "api", "types_index.generated_test.go"): dtoIndex,
+		filepath.Join(outRoot, "lycaon", "internal", "api", "operations.generated.go"):  goBody,
+		filepath.Join(outRoot, "lycaon-den", "src", "api", "operations.generated.ts"):   tsBody,
 	}
 	for path, body := range outputs {
 		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {

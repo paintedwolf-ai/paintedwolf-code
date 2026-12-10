@@ -1,6 +1,7 @@
 import { Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js";
 import { chatLocation } from "../source/chat-locations.ts";
 import { FilesScopeChangeMark } from "../components/FilesScopeChangeMark.tsx";
+import { FilesRootWorktreeTag } from "./FilesRootWorktreeTag.tsx";
 import { type FlatTreeRow } from "./project-files-tree-flat.ts";
 import type { DisplayRow } from "./files-tree-display-model.ts";
 import { type StickySlot } from "./files-tree-sticky.ts";
@@ -573,6 +574,9 @@ function DirEntryRow(props: {
             <span class="den-files-tree__outside-tag" data-tip={accessDetails()}>
               {location()?.available === false ? "Unavailable" : access()?.mode === "write" ? "Agent write" : access()?.mode === "read" ? "Agent read" : "No saved access"}
             </span>
+          </Show>
+          <Show when={isRoot() && !location()}>
+            <FilesRootWorktreeTag projectId={ctx.props.projectId} rootId={row().rootId} />
           </Show>
           <Show when={row().deleted}>
             <FilesScopeChangeMark change={{ kind: "deleted", subject: "view" }} surface="tree" />

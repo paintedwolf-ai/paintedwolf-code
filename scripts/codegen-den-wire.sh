@@ -21,6 +21,7 @@ outputs=(
   lycaon-den/src/api/operations.generated.ts
   lycaon/internal/api/operations.generated.go
   lycaon/pkg/api/types.generated.go
+  lycaon/pkg/api/types_index.generated_test.go
 )
 
 output_digest() {

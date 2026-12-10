@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/promptattach/docext"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"io"
 	"strconv"
 	"strings"
@@ -110,7 +110,7 @@ func (t *VerifyTool) publishVerification(ctx context.Context, actual progress.Ve
 	}
 	for _, r := range applied.Snapshot.Rows {
 		if r.ID == check.Objective.ItemID {
-			raw, err := surveyjson.Marshal(r.Verification)
+			raw, err := literaljson.Marshal(r.Verification)
 			return string(raw), err
 		}
 	}

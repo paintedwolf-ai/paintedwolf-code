@@ -103,7 +103,7 @@ func TestDescriptorsMembershipAndExclusions(t *testing.T) {
 	records := workerrecords.New(database)
 	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 	revRec, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-rev"}, workerrecords.WorkerSpec{
-		Name: "reviewer", AgentType: "reviewer", ScopeMode: workerrecords.ScopeRead, Brief: "review A",
+		Name: "reviewer", AgentType: "reviewer", ScopeMode: workerrecords.ScopeRead, Charter: wire.WorkerTaskCharter{Goal: "review A"},
 	})
 	testutil.FailErr(t, "create reviewer record", err)
 	revJob, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
@@ -472,7 +472,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	records := workerrecords.New(database)
 	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 	wRec, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-1"}, workerrecords.WorkerSpec{
-		Name: "w-lane", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Brief: "lane test",
+		Name: "w-lane", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: wire.WorkerTaskCharter{Goal: "lane test"},
 	})
 	testutil.FailErr(t, "create worker record", err)
 	lanes := workerlane.New(mgr, records)
@@ -629,7 +629,7 @@ func TestStoreFailuresReturnUnavailableNotNotFound(t *testing.T) {
 	records := workerrecords.New(database)
 	actor := workerrecords.Actor{SessionID: sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: sess.ID}
 	wRec, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "cw-store-err"}, workerrecords.WorkerSpec{
-		Name: "w1", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Brief: "store err test",
+		Name: "w1", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: wire.WorkerTaskCharter{Goal: "store err test"},
 	})
 	testutil.FailErr(t, "create worker record", err)
 

@@ -43,7 +43,7 @@ OpenAPI is the source of truth for wire types and operations. Den wire types, or
 
 Do those steps in the **same** change. The `spec-sync` invariants in [`test/contract/invariants/specsync`](test/contract/invariants/specsync), including `routes-match-the-server-both-ways` in [`specsync/routes.go`](test/contract/invariants/specsync/routes.go), and `codegen:den-types:check` enforce generated parity. `internal/api/operations_contract_test.go` checks that each generated operation is registered exactly once.
 
-Never edit `docs/openapi.yaml`, `lycaon-den/src/api/types.ts`, `lycaon-den/src/api/operations.generated.ts`, `lycaon/pkg/api/types.generated.go`, or `lycaon/internal/api/operations.generated.go` directly — all are generated.
+Never edit `docs/openapi.yaml`, `lycaon-den/src/api/types.ts`, `lycaon-den/src/api/operations.generated.ts`, `lycaon/pkg/api/types.generated.go`, `lycaon/pkg/api/types_index.generated_test.go`, or `lycaon/internal/api/operations.generated.go` directly — all are generated.
 
 **Web research provider ids:** author only in `config/packs/painted-wolf/web-research/host/web-research-providers.yaml`, then `./task codegen:web-research-catalog` (writes OpenAPI enum fragment, `pkg/api/webresearch_provider_ids.generated.go`, and Den catalog TS). Do not hand-edit `WebSearchProvider` lists. Still add the Go adapter + `RegisterCatalogProviders` entry.
 

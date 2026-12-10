@@ -6,8 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentdef"
@@ -107,7 +108,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err != nil {
 			return "", err
 		}
-		prompt := formatTaskCharter(brief)
+		prompt := spawn.FormatCharter(brief)
 		files := parseTaskFilesArg(args)
 		normalizedScope := identity.Scope
 		scopePtr := &normalizedScope
@@ -178,7 +179,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 
 		task.SourceArgsDigest = sourceDigest
-		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, formatTaskCharter(brief), plannedWorker)
+		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief, plannedWorker)
 		if err != nil {
 			return "", err
 		}

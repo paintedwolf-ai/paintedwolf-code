@@ -72,6 +72,9 @@ func TestDTOGenerationRejectsAmbiguousSchemas(t *testing.T) {
 		{"field collision", "type: object\nproperties: {id: {type: string}, ID: {type: string}}", "duplicate Go field"},
 		{"missing required", "type: object\nrequired: [missing]", "required property"},
 		{"repeated order", "type: object\nx-go-field-order: [a, a]\nproperties: {a: {type: string}, b: {type: string}}", "repeated Go field"},
+		{"multiple types", "type: object\nproperties: {value: {type: [string, integer]}}", "multiple non-null types"},
+		{"required multiple types", "type: object\nrequired: [value]\nproperties: {value: {type: [array, object], x-go-type: json.RawMessage}}", "multiple non-null types"},
+		{"required array without slice", "type: object\nrequired: [value]\nproperties: {value: {type: array, x-go-type: json.RawMessage}}", "slice or map Go type"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,5 +132,104 @@ func TestDTOSchemaGoNameRenamesTypeAndReferences(t *testing.T) {
 	}
 	if strings.Contains(source, "type Error struct") {
 		t.Fatalf("schema name leaked as the Go type:\n%s", source)
+	}
+}
+
+// A required, non-nullable array or map always encodes as a collection, so its
+// DTO gets a MarshalJSON that fills exactly those fields when nil.
+func TestDTOGenerationFillsRequiredCollections(t *testing.T) {
+	t.Parallel()
+	generated, err := renderGoDTOs([]byte(`components:
+  schemas:
+    Listing:
+      x-go-generate: true
+      type: object
+      required: [entries, labels, cleared, owner]
+      properties:
+        entries: {type: array, items: {type: string}}
+        labels: {type: object, additionalProperties: {type: integer}}
+        cleared: {type: [array, 'null'], items: {type: string}}
+        owner: {$ref: '#/components/schemas/Plain'}
+        notes: {type: array, items: {type: string}}
+    Plain:
+      x-go-generate: true
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+`))
+	testutil.FailErr(t, "generate DTOs", err)
+	file, err := parser.ParseFile(token.NewFileSet(), "types.go", generated, 0)
+	testutil.FailErr(t, "parse generated DTOs", err)
+	filled := make(map[string][]string)
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "MarshalJSON" {
+			continue
+		}
+		receiver := fn.Recv.List[0].Type.(*ast.Ident).Name
+		filled[receiver] = nil
+		ast.Inspect(fn.Body, func(node ast.Node) bool {
+			if guard, ok := node.(*ast.IfStmt); ok {
+				field := guard.Cond.(*ast.BinaryExpr).X.(*ast.SelectorExpr).Sel.Name
+				filled[receiver] = append(filled[receiver], field)
+			}
+			return true
+		})
+	}
+	if len(filled) != 1 || strings.Join(filled["Listing"], ",") != "Entries,Labels" {
+		t.Fatalf("filled collections = %v", filled)
+	}
+}
+
+func TestDTOIndexNamesEachGeneratedType(t *testing.T) {
+	t.Parallel()
+	generated, err := renderGoDTOIndex([]byte(`components:
+  schemas:
+    Error:
+      x-go-generate: true
+      x-go-name: ErrorResponse
+      type: object
+    Plain:
+      x-go-generate: true
+      type: object
+    Handwritten:
+      type: object
+`))
+	testutil.FailErr(t, "generate DTO index", err)
+	file, err := parser.ParseFile(token.NewFileSet(), "index_test.go", generated, 0)
+	testutil.FailErr(t, "parse DTO index", err)
+	entries := make(map[string]string)
+	ast.Inspect(file, func(node ast.Node) bool {
+		entry, ok := node.(*ast.KeyValueExpr)
+		if !ok {
+			return true
+		}
+		name, err := strconv.Unquote(entry.Key.(*ast.BasicLit).Value)
+		testutil.FailErr(t, "read index key", err)
+		entries[name] = entry.Value.(*ast.CompositeLit).Type.(*ast.SelectorExpr).Sel.Name
+		return true
+	})
+	if len(entries) != 2 || entries["Error"] != "ErrorResponse" || entries["Plain"] != "Plain" {
+		t.Fatalf("index = %v", entries)
+	}
+}
+
+func TestDTOGenerationRefusesMalformedDocuments(t *testing.T) {
+	t.Parallel()
+	for name, source := range map[string]string{
+		"unparseable":     "components: [",
+		"empty":           "",
+		"missing schemas": "components: {}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := renderGoDTOs([]byte(source)); err == nil {
+				t.Fatal("generated DTOs from a malformed document")
+			}
+			if _, err := renderGoDTOIndex([]byte(source)); err == nil {
+				t.Fatal("generated a DTO index from a malformed document")
+			}
+		})
 	}
 }

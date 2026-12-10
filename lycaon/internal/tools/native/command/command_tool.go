@@ -17,8 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	terminaltool "github.com/lycaon/lycaon/internal/tools/native/terminal"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // DeclaredVerifyCommand resolves the project's verification command.
@@ -102,7 +102,7 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 			SnapshotCapture *SnapshotCaptureResult `json:"snapshot_capture"`
 		}{Result: res, SnapshotCapture: outcome.SnapshotCapture}
 	}
-	out, err := surveyjson.Marshal(payload)
+	out, err := literaljson.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("command encode: %w", err)
 	}
@@ -216,7 +216,7 @@ func EncodeCommandRunning(tctx tools.ToolContext, outcome RunOutcome, budget tim
 			tctx.Effects.Out.Facts = tools.ApplyRefusalFacts(tctx.Effects.Out.Facts, stamped)
 		}
 	}
-	out, err := surveyjson.Marshal(hostcmd.CommandRunningResult{
+	out, err := literaljson.Marshal(hostcmd.CommandRunningResult{
 		Running:      true,
 		Handle:       outcome.Handle,
 		Stages:       outcome.Snapshot.Stages,

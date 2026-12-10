@@ -10,7 +10,7 @@ import { openRunningStage } from "../../platform/navigation/open-running.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { isRecord } from "../../utils/type-guards.ts";
-import { selectRepoWorktreeById } from "./git-worktree-inspection.ts";
+import { pickNavigatedWorktree } from "./git-worktree-inspection.ts";
 
 type WorktreeBlockerKind =
   | "dirty_worktree"
@@ -102,7 +102,6 @@ export function resolveWorktreeBlockerNavigation(args: {
   projectId?: string;
   appStore?: AppStore;
   blocker: WorktreeRemovalBlocker | undefined;
-  onSelectWorktreeId?: (repoId: string | undefined, worktreeId: string) => void;
   onDismissDialog: () => void;
 }): WorktreeBlockerNavigation | undefined {
   const pid = args.projectId?.trim() ?? "";
@@ -135,11 +134,7 @@ export function resolveWorktreeBlockerNavigation(args: {
       label: "Inspect worktree changes",
       run: () => {
         args.onDismissDialog();
-        if (args.onSelectWorktreeId) {
-          args.onSelectWorktreeId(blocker.repoId, worktreeId);
-        } else if (args.appStore) {
-          selectRepoWorktreeById(args.appStore, pid, blocker.repoId, worktreeId);
-        }
+        if (args.appStore) void pickNavigatedWorktree(args.appStore, pid, worktreeId);
       },
     };
   }

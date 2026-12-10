@@ -109,7 +109,6 @@ export function GitStrip(props: Props) {
   const [scopeOpen, setScopeOpen] = createSignal(false);
   const [drafting, setDrafting] = createSignal(false);
   const [confirmDiscard, setConfirmDiscard] = createSignal(false);
-  const [checkoutUnavailable, setCheckoutUnavailable] = createSignal(false);
   const [inspectedTarget, setInspectedTarget] = createSignal<{
     branchLabel: string;
     shortDir: string;
@@ -175,7 +174,7 @@ export function GitStrip(props: Props) {
   const upstream = () => (status()?.upstream ?? "").trim().length > 0;
   const ahead = () => status()?.ahead ?? 0;
   const behind = () => status()?.behind ?? 0;
-  const canMutateCheckout = () => !busy() && !checkoutUnavailable();
+  const canMutateCheckout = () => !busy();
   const canCommit = () => canMutateCheckout() && dirty() && message().trim().length > 0;
   const linkedCommitTarget = () => {
     const target = inspectedTarget();
@@ -341,11 +340,8 @@ export function GitStrip(props: Props) {
       onBindWorktree={props.onBindWorktree}
       onLandWorktree={props.onLandWorktree}
       onUnbindWorktree={props.onUnbindWorktree}
-      onListWorktrees={props.onListWorktrees}
-      onSelectWorktree={props.onSelectWorktree}
-      onClearWorktreePin={props.onClearWorktreePin}
+      onLoadWorktrees={props.onLoadWorktrees}
       onOpenInFiles={props.onOpenInFiles}
-      onInspectionUnavailableChange={setCheckoutUnavailable}
       onInspectedTargetChange={setInspectedTarget}
     >
       {children}

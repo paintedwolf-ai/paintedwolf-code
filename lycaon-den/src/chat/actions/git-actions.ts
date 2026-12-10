@@ -8,7 +8,6 @@ import type {
   GitStashRequest,
   GitWorktreeLandResult,
   GitWorktreeView,
-  GitWorktreesView,
 } from "../../api/types.ts";
 import { loadGitWorkspaceStatus, type GitWorkspaceStatus } from "./git-workspace-status.ts";
 import {
@@ -21,6 +20,8 @@ import {
 import type { AppStore } from "../../store/app-state-model.ts";
 import { resolveGitWorktreeTarget } from "../../store/git-cache-actions.ts";
 import { invalidateWorkspace } from "../../files/source/workspace-invalidation.ts";
+import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
+import { worktreeChoiceScope } from "../../components/git/worktree-inventory.ts";
 
 export type WorktreeLandOutcome = GitWorktreeLandResult & {
   current?: string;
@@ -99,12 +100,12 @@ function applyGitWrite(
   sessionId: string | undefined,
   worktreeId: string | undefined,
   projection: GitProjection,
-  write: () => Promise<GitMutationResult>,
+  write: (worktreeId: string | undefined) => Promise<GitMutationResult>,
 ): Promise<GitWorkspaceStatus> {
   return publishGitWrite(appStore, client, projectId, sessionId, projection, async () => {
     let result: GitMutationResult;
     try {
-      result = await write();
+      result = await recoverPickRefusal("write", { projectId, worktreeIds: worktreeId?.trim() || undefined }, write);
     } finally {
       // A failed write can still change the working tree.
       invalidateWorkspace(client, projectId);
@@ -112,16 +113,6 @@ function applyGitWrite(
     const resolvedWorktree = worktreeId?.trim() || result.worktree_id?.trim() || undefined;
     return loadGitWorkspaceStatus(client, projectId, result.repo_id || repoId, sessionId, resolvedWorktree);
   });
-}
-
-export async function listWorktrees(
-  client: LycaonClient,
-  projectId: string,
-  repoId: string,
-  sessionId?: string,
-): Promise<GitWorktreesView | undefined> {
-  if (!projectId.trim() || !repoId.trim()) return undefined;
-  return client.listGitWorktrees(projectId, repoId, sessionId);
 }
 
 export async function listBranches(
@@ -132,10 +123,9 @@ export async function listBranches(
   worktreeId?: string,
 ): Promise<GitBranchEntry[]> {
   if (!projectId.trim() || !repoId.trim()) return [];
-  const target = worktreeId?.trim() || undefined;
-  const view = target
-    ? await client.listGitBranches(projectId, repoId, sessionId, target)
-    : await client.listGitBranches(projectId, repoId, sessionId);
+  const view = await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId?.trim() || undefined }, (wt) => wt
+    ? client.listGitBranches(projectId, repoId, sessionId, wt)
+    : client.listGitBranches(projectId, repoId, sessionId));
   return view.branches;
 }
 
@@ -157,8 +147,8 @@ export function checkoutBranch(
     ...(expectedHead ? { expected_head: expectedHead } : {}),
   };
   return runGitWrite(appStore, (projection) => applyGitWrite(appStore, client, projectId, repoId, sessionId, target,
-    projection, () => target
-      ? client.checkoutGit(projectId, repoId, req, sessionId, target)
+    projection, (wt) => wt
+      ? client.checkoutGit(projectId, repoId, req, sessionId, wt)
       : client.checkoutGit(projectId, repoId, req, sessionId)));
 }
 
@@ -173,8 +163,8 @@ export function discardAll(
 ): Promise<GitWorkspaceStatus> {
   const target = worktreeId?.trim() || resolveGitWorktreeTarget(appStore.state, projectId, repoId);
   return runGitWrite(appStore, (projection) => applyGitWrite(appStore, client, projectId, repoId, sessionId, target,
-    projection, () => (target || guard)
-      ? client.discardGit(projectId, repoId, sessionId, target, guard)
+    projection, (wt) => (wt || guard)
+      ? client.discardGit(projectId, repoId, sessionId, wt, guard)
       : client.discardGit(projectId, repoId, sessionId)));
 }
 
@@ -189,8 +179,8 @@ export function pushChanges(
 ): Promise<GitWorkspaceStatus> {
   const target = worktreeId?.trim() || resolveGitWorktreeTarget(appStore.state, projectId, repoId);
   return runGitWrite(appStore, (projection) => applyGitWrite(appStore, client, projectId, repoId, sessionId, target,
-    projection, () => (target || remoteRef)
-      ? client.pushGit(projectId, repoId, sessionId, target, remoteRef)
+    projection, (wt) => (wt || remoteRef)
+      ? client.pushGit(projectId, repoId, sessionId, wt, remoteRef)
       : client.pushGit(projectId, repoId, sessionId)));
 }
 
@@ -205,8 +195,8 @@ export function pullChanges(
 ): Promise<GitWorkspaceStatus> {
   const target = worktreeId?.trim() || resolveGitWorktreeTarget(appStore.state, projectId, repoId);
   return runGitWrite(appStore, (projection) => applyGitWrite(appStore, client, projectId, repoId, sessionId, target,
-    projection, () => (target || remoteRef)
-      ? client.pullGit(projectId, repoId, sessionId, target, remoteRef)
+    projection, (wt) => (wt || remoteRef)
+      ? client.pullGit(projectId, repoId, sessionId, wt, remoteRef)
       : client.pullGit(projectId, repoId, sessionId)));
 }
 
@@ -243,8 +233,8 @@ export function commitChanges(
   const target = worktreeId?.trim() || resolveGitWorktreeTarget(appStore.state, projectId, repoId);
   const req: GitCommitRequest = { message, ...options };
   return runGitWrite(appStore, (projection) => applyGitWrite(appStore, client, projectId, repoId, sessionId, target,
-    projection, () => target
-      ? client.commitGit(projectId, repoId, req, sessionId, target)
+    projection, (wt) => wt
+      ? client.commitGit(projectId, repoId, req, sessionId, wt)
       : client.commitGit(projectId, repoId, req, sessionId)));
 }
 
@@ -259,8 +249,8 @@ export function stashChanges(
 ): Promise<GitWorkspaceStatus> {
   const target = worktreeId?.trim() || resolveGitWorktreeTarget(appStore.state, projectId, repoId);
   return runGitWrite(appStore, (projection) => applyGitWrite(appStore, client, projectId, repoId, sessionId, target,
-    projection, () => target
-      ? client.stashGit(projectId, repoId, req, sessionId, target)
+    projection, (wt) => wt
+      ? client.stashGit(projectId, repoId, req, sessionId, wt)
       : client.stashGit(projectId, repoId, req, sessionId)));
 }
 
@@ -271,10 +261,9 @@ export async function draftCommitMessage(
   sessionId?: string,
   worktreeId?: string,
 ): Promise<string> {
-  const target = worktreeId?.trim() || undefined;
-  const resp = target
-    ? await client.draftGitCommitMessage(projectId, repoId, sessionId, target)
-    : await client.draftGitCommitMessage(projectId, repoId, sessionId);
+  const resp = await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId?.trim() || undefined }, (wt) => wt
+    ? client.draftGitCommitMessage(projectId, repoId, sessionId, wt)
+    : client.draftGitCommitMessage(projectId, repoId, sessionId));
   return resp.message;
 }
 
@@ -295,6 +284,8 @@ export function bindWorktree(
   repoId: string,
   branch?: string,
 ): Promise<GitWorktreeView> {
+  // Binding changes the chat's default, so its picks go before the write's projection begins.
+  appStore.actions.clearGitWorktreeTargets(projectId, sessionId);
   return runGitWrite(appStore, async (projection) => {
     let view: GitWorktreeView;
     try {
@@ -308,6 +299,7 @@ export function bindWorktree(
     } finally {
       // A failed create can retain a recoverable binding on the host.
       invalidateWorkspace(client, projectId, sessionId);
+      void worktreeChoiceScope()?.refresh(projectId);
     }
     await refreshGitStatus(appStore, client, projectId, sessionId, { projection });
     return view;
@@ -330,6 +322,7 @@ export function landWorktree(
       throw err;
     } finally {
       invalidateWorkspace(client, projectId);
+      void worktreeChoiceScope()?.refresh(projectId);
       await refreshGitStatus(appStore, client, projectId, sessionId, { projection }).catch(
         () => undefined,
       );
@@ -343,6 +336,7 @@ export function unbindWorktree(
   projectId: string,
   sessionId: string,
 ): Promise<void> {
+  appStore.actions.clearGitWorktreeTargets(projectId, sessionId);
   return runGitWrite(appStore, async (projection) => {
     try {
       await client.deleteGitWorktree(sessionId);
@@ -350,8 +344,8 @@ export function unbindWorktree(
       rereadAfterFailedWrite(appStore, client, projectId, sessionId, projection);
       throw err;
     } finally {
-      appStore.actions.clearGitWorktreeTargets(projectId);
       invalidateWorkspace(client, projectId, sessionId);
+      void worktreeChoiceScope()?.refresh(projectId);
     }
     await refreshGitStatus(appStore, client, projectId, sessionId, { projection });
   });

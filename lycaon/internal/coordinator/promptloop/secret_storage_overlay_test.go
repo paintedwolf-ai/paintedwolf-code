@@ -292,12 +292,12 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	}
 
 	canonical := append([]api.Message(nil), appended...)
-	canonical[0].DietStamp = "compacted-after-commit"
+	canonical[0].Diet = &api.MessageDiet{Stamp: "compacted-after-commit"}
 	reloaded := st.applySecretStorageOverlays(canonical)
 	if !strings.Contains(reloaded[0].Content, storageBoundarySecret) {
 		t.Fatalf("reload did not restore one-turn overlay: %+v", reloaded)
 	}
-	if reloaded[0].DietStamp != "compacted-after-commit" {
+	if reloaded[0].Diet == nil || reloaded[0].Diet.Stamp != "compacted-after-commit" {
 		t.Fatalf("reload restored stale transient metadata: %+v", reloaded[0])
 	}
 	st.clearSecretStorageOverlays()
@@ -308,7 +308,7 @@ func TestToolResultSecretIsRedactedBeforeEveryDurableConsumer(t *testing.T) {
 	if st.history[0].HostSecretRedaction == nil || st.history[1].HostSecretRedaction == nil {
 		t.Fatalf("canonical redaction provenance was not restored: %+v", st.history)
 	}
-	if st.history[0].DietStamp != "compacted-after-commit" {
+	if st.history[0].Diet == nil || st.history[0].Diet.Stamp != "compacted-after-commit" {
 		t.Fatalf("clear restored stale pre-compaction metadata: %+v", st.history[0])
 	}
 }

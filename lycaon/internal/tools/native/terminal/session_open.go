@@ -15,9 +15,9 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 type terminalOpenArgs struct {
@@ -171,7 +171,7 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		switch in.Observe {
 		case terminalObserveAck:
 		case terminalObserveDelta:
-			delta, err := readTerminal(bg, tctx, OpenToolName, handle, 0, 0, defaultTerminalReadBytes, true)
+			delta, err := readTerminal(ctx, bg, tctx, OpenToolName, handle, 0, 0, defaultTerminalReadBytes, true)
 			if err != nil {
 				return "", err
 			}
@@ -188,7 +188,7 @@ func OpenHandler(bg *bgprocess.Registry) tools.ToolHandler {
 		if tctx.Effects.Out != nil {
 			tctx.Effects.Out.Process = &api.ToolProcessHandle{Handle: handle, Running: outPayload.Running}
 		}
-		out, _ := surveyjson.Marshal(outPayload)
+		out, _ := literaljson.Marshal(outPayload)
 		return string(out), nil
 	}
 }

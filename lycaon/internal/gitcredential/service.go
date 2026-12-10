@@ -234,3 +234,7 @@ func protectForwarding(conn *net.UnixConn, protect func() error) error {
 	}
 	return nil
 }
+
+// ServesUnconfigured reports whether the host's vault helper serves Git when
+// a person configured no credential helper or the plaintext store.
+func ServesUnconfigured() bool { return servesUnconfigured }

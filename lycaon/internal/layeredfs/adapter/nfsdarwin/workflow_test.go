@@ -123,7 +123,7 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 		t.Fatalf("expected .git/HEAD readable through live /sbin/mount_nfs mount, got %q err=%v", string(mountedHeadRaw), err)
 	}
 
-	gitExec := privategit.NewGitExecutor(gitMgr, viewID, privategit.RemotePolicy{})
+	gitExec := privategit.NewGitExecutor(gitMgr, viewID)
 	statusOut, err := gitExec.Run(t.Context(), ".", "status", "--porcelain=v1")
 	if err != nil || !strings.Contains(statusOut, "README.md") || !strings.Contains(statusOut, "pkg/") {
 		t.Fatalf("unexpected git status over mounted view: err=%v\n%s", err, statusOut)

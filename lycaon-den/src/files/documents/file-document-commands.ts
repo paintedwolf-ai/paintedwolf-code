@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { dropRefusedPicks, isPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import { canEditLoadedSource, sourceSaveErrorMessage } from "../../components/source/editor/source-editor-model.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { SourceEncoding } from "../../api/types.ts";
@@ -219,12 +220,14 @@ export function createFileDocumentCommands({ projectId, client, sourceSessionId,
         rootLabel: buf.rootLabel,
         path: written.path || targetPath,
         intent: "permanent",
-        ...(targetWorktreeId ? { worktreeId: targetWorktreeId } : { branchId: state().rootBranches[targetRootId] }),
+        ...(targetWorktreeId ? { worktreeId: targetWorktreeId } : { branchId: state().rootCheckouts[targetRootId]?.branchId }),
       });
       void closeFilesBuffer(projectId(), key, { discardDraft: true });
       return nextKey;
     } catch (error) {
       setSaveError(sourceSaveErrorMessage(error));
+      // A save is a write: refused picks are dropped and the person saves again.
+      if (isPickRefusal(error)) void dropRefusedPicks({ projectId: projectId(), worktreeIds: targetWorktreeId });
       return null;
     } finally {
       setSaving(false);

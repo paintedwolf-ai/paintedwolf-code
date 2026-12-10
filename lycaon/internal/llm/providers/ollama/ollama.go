@@ -21,8 +21,8 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
 	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/tokenest"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const ollamaProbeTimeout = 3 * time.Second
@@ -224,7 +224,7 @@ func (p *Provider) RenderRequest(ctx context.Context, req modelcall.CompletionRe
 	if err != nil {
 		return nil, err
 	}
-	return surveyjson.Marshal(body)
+	return literaljson.Marshal(body)
 }
 
 // assemble builds the native payload and validates context fit. It contacts
@@ -285,7 +285,7 @@ func (p *Provider) assemble(ctx context.Context, req modelcall.CompletionRequest
 }
 
 func (p *Provider) post(ctx context.Context, client *http.Client, payload Request) (*http.Response, error) {
-	body, err := surveyjson.Marshal(payload)
+	body, err := literaljson.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +326,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		return nil, err
 	}
 	if req.ControlCapture != nil {
-		body, err := surveyjson.Marshal(payload)
+		body, err := literaljson.Marshal(payload)
 		if err != nil {
 			return nil, err
 		}
@@ -358,7 +358,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		Usage:     modelcall.TokenUsage{PromptTokens: decoded.PromptEvalCount, CompletionTokens: decoded.EvalCount},
 	}
 	if decoded.DoneReason == "length" {
-		return out, p.outputTruncatedError(payload, decoded.DoneReason, out.Usage)
+		return out, p.outputTruncatedError(payload, decoded.DoneReason, out.Usage, out.ToolCalls)
 	}
 	if out.Content == "" && len(out.ToolCalls) == 0 {
 		return out, &failure.ProviderEmptyCompletionError{ProviderID: p.id, Model: payload.Model, Retryable: true, Terminal: decoded.Done, Reason: decoded.DoneReason}
@@ -372,7 +372,7 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 		return nil, err
 	}
 	if req.ControlCapture != nil {
-		body, err := surveyjson.Marshal(payload)
+		body, err := literaljson.Marshal(payload)
 		if err != nil {
 			return nil, err
 		}
@@ -409,8 +409,8 @@ func (p *Provider) Stream(ctx context.Context, req modelcall.CompletionRequest) 
 	return out, nil
 }
 
-func (p *Provider) outputTruncatedError(payload Request, reason string, usage modelcall.TokenUsage) error {
-	return &failure.ProviderOutputTruncatedError{
+func (p *Provider) outputTruncatedError(payload Request, reason string, usage modelcall.TokenUsage, calls []api.ToolCall) error {
+	truncated := &failure.ProviderOutputTruncatedError{
 		ProviderID:       p.id,
 		Model:            payload.Model,
 		FinishReason:     reason,
@@ -419,6 +419,8 @@ func (p *Provider) outputTruncatedError(payload Request, reason string, usage mo
 		ContextTokens:    payload.Options.NumCtx,
 		MaxTokens:        payload.Options.NumPredict,
 	}
+	modelcall.RecordToolCalls(truncated, calls)
+	return truncated
 }
 
 // projectPromptTokens learns a conservative context reservation.

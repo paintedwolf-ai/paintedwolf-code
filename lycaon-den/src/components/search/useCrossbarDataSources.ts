@@ -22,6 +22,7 @@ import {
 import { projectFilesState } from "../../files/documents/files-buffer-state.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../../files/source/files-checkout-scope.ts";
 import { fetchCachedSourceSymbols } from "../../files/source/source-symbols-cache.ts";
+import { recoverPickRefusal } from "../git/git-worktree-inspection.ts";
 import { searchCoverageNote } from "../../search/search-status.ts";
 import { createSourceSearchRefresh } from "../../search/source-search-refresh.ts";
 import { type SearchMatchPrefs } from "../../search/search-match-prefs.ts";
@@ -266,7 +267,7 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     setIndexing(false);
     const timer = setTimeout(() => {
       if (!inventoryHasResponse) setIndexing(true);
-      void watchIndexedFiles(
+      void recoverPickRefusal("read", { projectId: pid, worktreeIds: worktrees }, (wt) => watchIndexedFiles(
         client,
         pid,
         sourceQuery,
@@ -283,8 +284,8 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
           setIndexError(page.state === "failed" ? "The file index could not be loaded. Try again." : "");
           setIndexing(false);
         },
-        { sessionId: sid, ...(worktrees ? { worktreeId: worktrees } : {}), signal: controller.signal },
-      )
+        { sessionId: sid, ...(wt ? { worktreeId: wt } : {}), signal: controller.signal },
+      ))
         .catch(() => {
           if (!controller.signal.aborted) {
             setIndexError("File results could not refresh. Type to search again.");
@@ -321,15 +322,15 @@ export function useCrossbarDataSources(options: UseCrossbarDataSourcesOptions) {
     const { client, pid, sessionId, worktreeId, rootId, path, sha256, bufferKey } = request;
     let cancelled = false;
     const timer = setTimeout(() => {
-      void fetchCachedSourceSymbols({
+      void recoverPickRefusal("read", { projectId: pid, worktreeIds: worktreeId }, (wt) => fetchCachedSourceSymbols({
         client,
         projectId: pid,
         sessionId,
-        ...(worktreeId ? { worktreeId } : {}),
+        ...(wt ? { worktreeId: wt } : {}),
         rootId,
         path,
         sha256,
-      }).then((symbols) => {
+      })).then((symbols) => {
         if (cancelled) return;
         setSymbolRows(
           symbols.map((s) => ({

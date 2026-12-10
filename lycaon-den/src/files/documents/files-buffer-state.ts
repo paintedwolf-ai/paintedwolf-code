@@ -161,8 +161,18 @@ export type FileBuffer = {
 /** Explicit navigation takes precedence over background presentation changes. */
 export type AimOrigin = "reader" | "presentation";
 
+/** The checkout a workspace root resolved to in the latest published workspace. */
+export type WorkspaceRootCheckout = {
+  path: string;
+  /** "" for the project folder, "worktree:<id>" for a worktree. */
+  branchId: string;
+  repoId?: string;
+  worktreeId?: string;
+};
+
 export type ProjectFilesState = {
-  rootBranches: Record<string, string>;
+  /** Root checkout facts by root id; written only by `adoptFilesWorkspaceRoots`. */
+  rootCheckouts: Record<string, WorkspaceRootCheckout>;
   order: FileBufferKey[];
   byKey: Record<FileBufferKey, FileBuffer>;
   /** The buffer the editor is presenting; moves only to one that has content. */
@@ -177,7 +187,7 @@ export type ProjectFilesState = {
 
 /** Fresh containers per project namespace. */
 export function emptyFilesState(): ProjectFilesState {
-  return { rootBranches: {}, order: [], byKey: {}, activeKey: null, pendingKey: null, aimOrigin: null, aimRevision: 0 };
+  return { rootCheckouts: {}, order: [], byKey: {}, activeKey: null, pendingKey: null, aimOrigin: null, aimRevision: 0 };
 }
 
 /** Read-only stand-in for a project with no buffers yet. */
@@ -362,7 +372,7 @@ export function bufferKeyAtAddress(
 ): FileBufferKey | null {
   const wantedWs = workspaceKey?.trim() ?? "";
   const wantedJob = wantedWs ? "" : (jobId?.trim() ?? "");
-  const wantedBranch = wantedWs || wantedJob ? undefined : (branchId ?? state.rootBranches[rootId]);
+  const wantedBranch = wantedWs || wantedJob ? undefined : (branchId ?? state.rootCheckouts[rootId]?.branchId);
   const matches = (candidate: FileBufferKey) => {
     const buffer = state.byKey[candidate];
     if (!buffer || buffer.rootId !== rootId || buffer.path !== path) return false;

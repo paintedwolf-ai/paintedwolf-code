@@ -177,7 +177,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		Name:           "scout",
 		AgentType:      "implementer",
 		ScopeMode:      "write",
-		Brief:          "Fix retry backoff",
+		Charter:        wire.WorkerTaskCharter{Goal: "Fix retry backoff"},
 		ChildSessionID: env.childID,
 	})
 	testutil.FailErr(t, "create worker", err)
@@ -255,7 +255,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		JobID:           job3,
 		ExecutionTarget: "local",
 		Instruction:     "Verify zero-duration floor",
-		Brief:           "Fix retry backoff and its zero-duration floor",
+		Goal:            "Fix retry backoff and its zero-duration floor",
 	})
 	testutil.FailErr(t, "start round 3", err)
 	queued, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "msg-queued"}, created.WorkerID, workerrecords.MessageSpec{
@@ -345,7 +345,7 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 		Name:           "audit",
 		AgentType:      "implementer",
 		ScopeMode:      "write",
-		Brief:          "Audit imports",
+		Charter:        wire.WorkerTaskCharter{Goal: "Audit imports"},
 		ChildSessionID: env.childID,
 	})
 	testutil.FailErr(t, "create parent worker record", err)

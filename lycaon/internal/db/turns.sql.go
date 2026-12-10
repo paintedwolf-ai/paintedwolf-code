@@ -120,11 +120,11 @@ WHERE turns.session_id = ?1 AND turns.id IN (
     WHERE message.session_id = ?1 AND message.ord >= ?2
     UNION
     SELECT attempt.turn_id
-    FROM session_entries entry
-    JOIN model_outputs output
-      ON entry.resource_kind = 'model_output' AND output.id = entry.resource_id
+    FROM model_outputs output
+    JOIN messages message ON message.id = output.message_id
     JOIN turn_attempts attempt ON attempt.id = output.turn_attempt_id
-    WHERE entry.session_id = ?1 AND entry.ord >= ?2
+    WHERE output.session_id = ?1
+      AND message.session_id = ?1 AND message.ord >= ?2
 )
 `
 
@@ -213,11 +213,7 @@ const finishTurnHead = `-- name: FinishTurnHead :execrows
 UPDATE turns
 SET status = ?1, revision = revision + 1,
     final_output_id = NULLIF(?2, ''),
-    result_json = CASE
-      WHEN NULLIF(?3, '') IS NULL AND json_valid(result_json)
-        AND json_type(result_json, '$.portable_replacement') = 'object'
-      THEN json_remove(result_json, '$.portable_recovery_call')
-      ELSE NULLIF(?3, '') END, error = ?4,
+    result_json = NULLIF(?3, ''), error = ?4,
     updated_at = ?5, completed_at = ?6,
     progressed_at = ?5
 WHERE id = ?7 AND active_attempt_id = ?8 AND status = 'running'

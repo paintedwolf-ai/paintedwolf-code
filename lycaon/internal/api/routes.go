@@ -219,7 +219,8 @@ func (s *Server) registerV1Operation(r chi.Router, operation generatedOperation,
 // Requests each non-streaming v1 operation's route matched and answered, and
 // event streams each streaming operation opened and closed. A request is
 // answered when its handler returns; a stream stays open until its client
-// leaves, so it is counted apart.
+// leaves, so it is counted apart. Waits and polls under a request count toward
+// its operation ID.
 var (
 	apiRequests          = workcount.For("api_requests")
 	apiRequestsCompleted = workcount.For("api_requests_completed")
@@ -235,7 +236,7 @@ func countOperation(operation generatedOperation, served http.HandlerFunc) http.
 	return func(w http.ResponseWriter, req *http.Request) {
 		started.Inc(operation.ID)
 		defer finished.Inc(operation.ID)
-		served(w, req)
+		served(w, req.WithContext(workcount.Operation(req.Context(), operation.ID)))
 	}
 }
 

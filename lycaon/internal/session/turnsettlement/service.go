@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
+	"github.com/lycaon/lycaon/internal/session/turnclock"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -55,6 +56,7 @@ type Service struct {
 	deferredTurnSettlement      deferredTurnSettlementStore
 	deferredWorkflowCompletions sync.Map
 	engineStopping              atomic.Bool
+	Clocks                      *turnclock.Service
 }
 
 func New(store Sessions, gate Gate, prompt *promptstate.MutexRegistry, status *execution.Status, workspace Workspace, batch *batchcontrol.Service) *Service {

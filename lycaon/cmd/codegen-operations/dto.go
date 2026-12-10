@@ -13,6 +13,8 @@ import (
 	"unicode"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/lycaon/lycaon/internal/wireschema"
 )
 
 func mappingValue(node *yaml.Node, key string) *yaml.Node {
@@ -46,37 +48,50 @@ func stringList(node *yaml.Node) []string {
 	return result
 }
 
-func renderGoDTOs(raw []byte) ([]byte, error) {
+// goDTOSchemas is the set of schemas marked x-go-generate, in name order.
+type goDTOSchemas struct {
+	names     []string
+	selected  map[string]*yaml.Node
+	typeNames dtoTypeNames
+}
+
+func loadGoDTOSchemas(raw []byte) (goDTOSchemas, error) {
 	var document yaml.Node
 	if err := yaml.Unmarshal(raw, &document); err != nil {
-		return nil, err
+		return goDTOSchemas{}, err
 	}
 	if len(document.Content) != 1 {
-		return nil, fmt.Errorf("expected one OpenAPI document")
+		return goDTOSchemas{}, fmt.Errorf("expected one OpenAPI document")
 	}
 	schemas := mappingValue(mappingValue(document.Content[0], "components"), "schemas")
 	if schemas == nil {
-		return nil, fmt.Errorf("OpenAPI schemas are missing")
+		return goDTOSchemas{}, fmt.Errorf("OpenAPI schemas are missing")
 	}
-	selected := make(map[string]*yaml.Node)
-	typeNames := make(dtoTypeNames)
-	var names []string
+	out := goDTOSchemas{selected: make(map[string]*yaml.Node), typeNames: make(dtoTypeNames)}
 	for i := 0; i+1 < len(schemas.Content); i += 2 {
 		schema := schemas.Content[i+1]
 		name := schemas.Content[i].Value
 		if goName := scalarValue(schema, "x-go-name"); goName != "" {
-			typeNames[name] = goName
+			out.typeNames[name] = goName
 		}
 		if scalarValue(schema, "x-go-generate") != "true" {
 			continue
 		}
-		selected[name] = schema
-		names = append(names, name)
+		out.selected[name] = schema
+		out.names = append(out.names, name)
 	}
-	sort.Strings(names)
+	sort.Strings(out.names)
+	return out, nil
+}
+
+func renderGoDTOs(raw []byte) ([]byte, error) {
+	dtos, err := loadGoDTOSchemas(raw)
+	if err != nil {
+		return nil, err
+	}
 	var body bytes.Buffer
-	for _, name := range names {
-		if err := typeNames.renderGoDTO(&body, name, selected[name]); err != nil {
+	for _, name := range dtos.names {
+		if err := dtos.typeNames.renderGoDTO(&body, name, dtos.selected[name]); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
 	}
@@ -90,6 +105,26 @@ func renderGoDTOs(raw []byte) ([]byte, error) {
 		fmt.Fprintf(&out, "import %q\n", dependency)
 	}
 	out.Write(body.Bytes())
+	return format.Source(out.Bytes())
+}
+
+// renderGoDTOIndex writes the test-only index from each generated schema's
+// name to a zero value of its Go type, so wire tests can enumerate the
+// generated DTOs from the bundle.
+func renderGoDTOIndex(raw []byte) ([]byte, error) {
+	dtos, err := loadGoDTOSchemas(raw)
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	out.WriteString("// Code generated from docs/openapi.yaml. DO NOT EDIT.\n\npackage api_test\n\n")
+	out.WriteString("import \"github.com/lycaon/lycaon/pkg/api\"\n\n")
+	out.WriteString("// generatedDTOs holds a zero value of each generated wire DTO by schema name.\n")
+	out.WriteString("var generatedDTOs = map[string]any{\n")
+	for _, name := range dtos.names {
+		fmt.Fprintf(&out, "%q: api.%s{},\n", name, dtos.typeNames.goTypeName(name))
+	}
+	out.WriteString("}\n")
 	return format.Source(out.Bytes())
 }
 
@@ -111,7 +146,11 @@ func dtoImports(body []byte) ([]string, error) {
 		return true
 	})
 	var imports []string
-	for _, dependency := range []struct{ name, path string }{{"json", "encoding/json"}, {"time", "time"}} {
+	for _, dependency := range []struct{ name, path string }{
+		{"json", "encoding/json"},
+		{"time", "time"},
+		{"literaljson", "github.com/lycaon/lycaon/pkg/literaljson"},
+	} {
 		if needed[dependency.name] {
 			imports = append(imports, dependency.path)
 		}
@@ -160,6 +199,7 @@ func (n dtoTypeNames) renderGoDTO(out *bytes.Buffer, schemaName string, schema *
 		}
 		required[key] = true
 	}
+	var collections []dtoCollection
 	writeGoDescription(out, name, scalarValue(schema, "description"))
 	fmt.Fprintf(out, "type %s struct {\n", name)
 	seen := make(map[string]bool)
@@ -188,12 +228,52 @@ func (n dtoTypeNames) renderGoDTO(out *bytes.Buffer, schemaName string, schema *
 		tag := key
 		if !required[key] {
 			tag += ",omitempty"
+		} else if collection, err := requiredCollection(field, fieldName, fieldType); err != nil {
+			return fmt.Errorf("property %s: %w", key, err)
+		} else if collection != nil {
+			collections = append(collections, *collection)
 		}
 		writeGoDescription(out, "", scalarValue(field, "description"))
 		fmt.Fprintf(out, "%s %s `json:%s`\n", fieldName, fieldType, strconv.Quote(tag))
 	}
 	out.WriteString("}\n\n")
+	writeRequiredCollectionsMarshal(out, name, collections)
 	return nil
+}
+
+// dtoCollection is a required, non-nullable array or map property: its wire
+// value is always a JSON array or object, so a nil Go value encodes empty.
+type dtoCollection struct {
+	field, goType string
+}
+
+func requiredCollection(schema *yaml.Node, fieldName, goType string) (*dtoCollection, error) {
+	kind, err := wireschema.Collection(schema)
+	if err != nil || kind == "" {
+		return nil, err
+	}
+	if !strings.HasPrefix(goType, "[]") && !strings.HasPrefix(goType, "map[") {
+		return nil, fmt.Errorf("required %s needs a slice or map Go type, got %s", kind, goType)
+	}
+	return &dtoCollection{field: fieldName, goType: goType}, nil
+}
+
+// writeRequiredCollectionsMarshal gives a DTO with required collections a
+// MarshalJSON that encodes each nil one as empty, so no producer has to. It
+// encodes with HTML characters literal: encoding/json escapes a marshaler's
+// output by the calling encoder's own setting.
+func writeRequiredCollectionsMarshal(out *bytes.Buffer, name string, collections []dtoCollection) {
+	if len(collections) == 0 {
+		return
+	}
+	fmt.Fprintf(out, "// MarshalJSON encodes each required array or map that is nil as empty.\n")
+	fmt.Fprintf(out, "func (v %s) MarshalJSON() ([]byte, error) {\n", name)
+	fmt.Fprintf(out, "type wire %s\n", name)
+	out.WriteString("value := wire(v)\n")
+	for _, collection := range collections {
+		fmt.Fprintf(out, "if value.%s == nil {\nvalue.%s = %s{}\n}\n", collection.field, collection.field, collection.goType)
+	}
+	out.WriteString("return literaljson.Marshal(value)\n}\n\n")
 }
 
 func writeGoDescription(out *bytes.Buffer, name, description string) {
@@ -238,16 +318,13 @@ func (n dtoTypeNames) goSchemaType(schema *yaml.Node) (string, error) {
 		}
 		return override, nil
 	}
-	value, err := n.goSchemaValueType(schema)
+	kind, nullable, err := wireschema.Kind(schema)
 	if err != nil {
 		return "", err
 	}
-	nullable := false
-	typ := mappingValue(schema, "type")
-	if typ != nil && typ.Kind == yaml.SequenceNode {
-		for _, t := range typ.Content {
-			nullable = nullable || t.Value == "null"
-		}
+	value, err := n.goSchemaValueType(schema, kind)
+	if err != nil {
+		return "", err
 	}
 	if scalarValue(schema, "x-go-pointer") == "true" || (nullable && !strings.HasPrefix(value, "[]") && !strings.HasPrefix(value, "map[") && value != "any") {
 		value = "*" + value
@@ -255,7 +332,7 @@ func (n dtoTypeNames) goSchemaType(schema *yaml.Node) (string, error) {
 	return value, nil
 }
 
-func (n dtoTypeNames) goSchemaValueType(schema *yaml.Node) (string, error) {
+func (n dtoTypeNames) goSchemaValueType(schema *yaml.Node, kind string) (string, error) {
 	if ref := scalarValue(schema, "$ref"); ref != "" {
 		const prefix = "#/components/schemas/"
 		if !strings.HasPrefix(ref, prefix) {
@@ -266,17 +343,6 @@ func (n dtoTypeNames) goSchemaValueType(schema *yaml.Node) (string, error) {
 	for _, union := range []string{"oneOf", "anyOf", "allOf"} {
 		if mappingValue(schema, union) != nil {
 			return "", fmt.Errorf("%s needs an explicit Go representation", union)
-		}
-	}
-	kind := scalarValue(schema, "type")
-	if node := mappingValue(schema, "type"); node != nil && node.Kind == yaml.SequenceNode {
-		for _, t := range node.Content {
-			if t.Value != "null" {
-				if kind != "" {
-					return "", fmt.Errorf("multiple non-null types need an explicit Go representation")
-				}
-				kind = t.Value
-			}
 		}
 	}
 	switch kind {

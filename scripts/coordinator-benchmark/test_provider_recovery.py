@@ -1,5 +1,6 @@
 import pathlib
 import json
+import secrets
 import threading
 import tempfile
 import unittest
@@ -8,8 +9,11 @@ import episode
 from progress import save
 from recovery import infrastructure_recovery
 from episode_runtime import RetainedProcessingExhausted
+from capture_storage import PRIVATE_INPUTS, RETAINED_CONFIG_PATHS, verify_retained_config
 from progress import Progress
 from scheduler import dispatch, execution_policy
+
+UNLISTED = secrets.token_hex(8)
 
 
 class ProviderRecoveryTests(unittest.TestCase):
@@ -23,8 +27,9 @@ class ProviderRecoveryTests(unittest.TestCase):
 
                 def execute(attempt, *unused):
                     config.mkdir(parents=True)
-                    (config / 'credential-vault.age').write_text('copied vault')
-                    (config / 'retained-settings.json').write_text('evidence')
+                    for name in (*PRIVATE_INPUTS, UNLISTED, *RETAINED_CONFIG_PATHS):
+                        (config / name).parent.mkdir(parents=True, exist_ok=True)
+                        (config / name).write_text('copied value')
                     return {'kind': state, 'returncode': -9}
 
                 with patch.object(episode, 'execute', side_effect=execute), \
@@ -33,8 +38,10 @@ class ProviderRecoveryTests(unittest.TestCase):
                     result = episode.episode(run, plan, run, item, Mock(is_set=Mock(return_value=False)))
                 self.assertIn('blocked', result)
                 finalize.assert_not_called()
-                self.assertEqual((config / 'credential-vault.age').exists(), state == 'execution_unknown')
-                self.assertEqual((config / 'retained-settings.json').read_text(), 'evidence')
+                kept = {entry.name for entry in config.iterdir()}
+                retained = {pathlib.PurePath(path).parts[0] for path in RETAINED_CONFIG_PATHS}
+                self.assertEqual(kept, {*PRIVATE_INPUTS, UNLISTED, *retained} if state == 'execution_unknown' else retained)
+                verify_retained_config(config)
 
     def test_finalization_exhaustion_blocks_one_slot_without_replaying_candidates(self):
         with tempfile.TemporaryDirectory() as temporary:

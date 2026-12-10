@@ -5,11 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -137,7 +137,8 @@ func TestDriveSendsTrustedPointerAndKeyboardInput(t *testing.T) {
 			chord = append(chord, e)
 		}
 	}
-	if len(chord) != 1 || (runtime.GOOS == "darwin" && !chord[0].Meta) || (runtime.GOOS != "darwin" && !chord[0].Ctrl) {
+	meta := hostKeyboard.ShortcutModifier == hostos.ModifierMeta
+	if len(chord) != 1 || chord[0].Meta != meta || chord[0].Ctrl == meta {
 		t.Fatalf("Mod+K = %+v", chord)
 	}
 	if len(eventsOf(events, "dblclick")) != 1 {

@@ -28,7 +28,7 @@ and updates are in [Release](operations/release.md) and
 
 `./task setup-dev` checks each of these. Native Python engine selection and
 qualification are in [`scripts/portable-python/README.md`](../scripts/portable-python/README.md).
-The Nix flake also provides Linux development shells (`nix develop`).
+The Nix flake also provides Linux development shells (`nix develop`). Nix builds and admitted release rehearsal children, including the candidate executable, receive only variables in the [release build allowlist](../scripts/linux_release/build_environment.py).
 
 ## First-time setup
 
@@ -284,6 +284,8 @@ and Vitest and Playwright filters must match real files. Anything else, includin
 arguments a recipe does not use and would run the whole target instead. Use
 `test:digest` for packages no declared target owns. A scoped Go digest should
 include the `./test/contract/...` packages the change can affect.
+
+Both Go lint modes accept repeatable `--scope <package-pattern>` arguments. Fast lint runs the golangci-lint vet analyzer before its other linters so both modes honor the same `nolint` directives.
 
 ### Receipts, retention, and background jobs
 

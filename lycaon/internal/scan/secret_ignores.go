@@ -11,8 +11,8 @@ import (
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanignore "github.com/lycaon/lycaon/internal/scan/ignores"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // SecretIgnoreSource supplies active exact-value declarations for an attributed scan root.
@@ -98,7 +98,7 @@ func partitionSecretIgnores(result *scanoutput.Result, findings []api.SecurityFi
 
 func secretDecisionDigest(decisions map[string]projectignore.SecretEntry) string {
 	// Scan results retain a digest without the declared values.
-	data, err := surveyjson.Marshal(decisions)
+	data, err := literaljson.Marshal(decisions)
 	if err != nil {
 		panic("secret decision digest: " + err.Error())
 	}

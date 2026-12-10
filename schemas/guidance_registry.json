@@ -1956,18 +1956,6 @@
       "emit": "guard:policy_write_request",
       "summary": "A persistent terminal cannot carry instruction-file write approval."
     },
-    "PORTABLE_RECOVERY_ACT": {
-      "branch_instruction": "Use the current project state and the existing authorization.",
-      "category": "recoverable",
-      "emit": "guard:coordinator",
-      "summary": "The incomplete batch was withheld."
-    },
-    "PORTABLE_RECOVERY_PLAN": {
-      "branch_instruction": "Use the current project state and the existing authorization.",
-      "category": "recoverable",
-      "emit": "guard:coordinator",
-      "summary": "The incomplete batch was withheld."
-    },
     "POSTURE_UNKNOWN": {
       "branch_instruction": "Continue after the session has a registered posture.",
       "category": "recoverable",
@@ -3777,6 +3765,11 @@
       "category": "recoverable",
       "emit": "guard:worker_summary",
       "summary": "This worker job has no accepted completion report."
+    },
+    "WORKER_RESULT_STATUS_MISSING": {
+      "branch_instruction": "State that the round settled without a status. Do not present it as complete or rerun completed work merely to obtain a report.",
+      "category": "recoverable",
+      "summary": "The worker round ended with a result that declared no status the host recognizes."
     },
     "WORKER_SCOUT_NO_SURVEY_EVIDENCE": {
       "branch_instruction": "Do not mark the leg complete without its required survey evidence; preserve any existing work and report the unresolved scope.",

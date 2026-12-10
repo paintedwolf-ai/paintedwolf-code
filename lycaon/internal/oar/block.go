@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // Catalog anchors used as the Emit/Binding block plane.
@@ -105,7 +107,7 @@ func (p *GuardPipeline) EvaluateBlock(ctx context.Context, anchor string, gc *Gu
 	if err := p.deliverAdvisories(ctx, anchor, gc, res); err != nil {
 		return res, err
 	}
-	if gc.Anchor == CoreAnchorToolPreInvoke && gc.Invocation.Tool != "" && (res.Decision == nil || res.Decision.Effect != EffectBlock) {
+	if gc.Anchor == CoreAnchorToolPreInvoke && gc.Invocation.Tool != "" && (res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock) {
 		p.AdmitTool(gc.Session.SessionID, gc.Invocation.Tool)
 	}
 	return res, nil

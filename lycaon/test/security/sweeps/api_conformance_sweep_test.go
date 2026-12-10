@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/mcp/mcptest"
 	"github.com/lycaon/lycaon/internal/presence"
+	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -97,9 +98,12 @@ func TestAPIConformance(t *testing.T) {
 	sweep.runTerminal(t)
 
 	sweep.hold = newConformanceHold()
+	// Editor presence is held still: a participant's expiry is host work on a
+	// timer, and on wall time it would land in whichever read is measured then.
 	h := wiring.BuildForTest(t, wiring.WithChangeDebounce(conformanceDebounce), wiring.WithFileOperationHold(sweep.hold.wait),
 		wiring.WithInstalledPack(filepath.Join("testdata", "conformance-pack")),
-		wiring.WithMCPConnector(conformanceMCP()), wiring.WithModelFeedFixture())
+		wiring.WithMCPConnector(conformanceMCP()), wiring.WithModelFeedFixture(),
+		wiring.WithPresenceClock(programtest.NewManualClock()))
 	hub := h.MemoryHub()
 	if hub == nil {
 		t.Fatal("conformance sweep needs the in-memory event hub")

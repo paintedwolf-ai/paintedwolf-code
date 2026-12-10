@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Workspace preparations a later round's frame names.
@@ -26,11 +27,11 @@ const (
 )
 
 // RoundFrame is what every request of a worker's running round carries: its
-// standing brief, the instructions the round received, and on a later round
+// task charter, the instructions the round received, and on a later round
 // how its workspace was prepared and what became of its last changes.
 type RoundFrame struct {
 	Ordinal      int64
-	Brief        string
+	Charter      api.WorkerTaskCharter
 	Instructions []Message
 	// Workspace is retained, refreshed or reset; empty on a first round.
 	Workspace string
@@ -45,13 +46,14 @@ type RoundFrame struct {
 func cloneRoundFrame(f RoundFrame) RoundFrame {
 	f.Instructions = append([]Message(nil), f.Instructions...)
 	f.EarlierResults = append([]string(nil), f.EarlierResults...)
+	f.Charter = normalizeCharter(f.Charter)
 	return f
 }
 
 type roundFrameRevKey struct {
 	WorkerID       string
 	UpdatedAt      string
-	Brief          string
+	Charter        string
 	NextRoundOrd   int64
 	NextMessageSeq int64
 	RoundOrdinal   int64
@@ -164,10 +166,14 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if err != nil {
 		return RoundFrame{}, false, err
 	}
+	charter, err := encodeCharter(w.Charter)
+	if err != nil {
+		return RoundFrame{}, false, err
+	}
 	rev := roundFrameRevKey{
 		WorkerID:       w.ID,
 		UpdatedAt:      w.UpdatedAt,
-		Brief:          w.Brief,
+		Charter:        charter,
 		NextRoundOrd:   w.NextRoundOrdinal,
 		NextMessageSeq: w.NextMessageSeq,
 		RoundOrdinal:   current.Ordinal,
@@ -196,7 +202,7 @@ func (s *Store) RoundFrame(ctx context.Context, actor Actor) (RoundFrame, bool, 
 	if cached, ok := s.frameCache.get(rev); ok {
 		return cached, true, nil
 	}
-	frame := RoundFrame{Ordinal: current.Ordinal, Brief: w.Brief}
+	frame := RoundFrame{Ordinal: current.Ordinal, Charter: w.Charter}
 	rows, err := s.q.ListRoundInstructionsAfter(ctx, db.ListRoundInstructionsAfterParams{
 		WorkerID: w.ID, RoundOrdinal: nullInt(current.Ordinal), AfterSeq: 0,
 	})

@@ -18,12 +18,12 @@ func TestGrantedWriteRootsUnionedIntoWriteRoots(t *testing.T) {
 	// A synthetic path outside temp/cache so the explicit grant is what puts it in-root.
 	granted := "/opt/lycaon-test-durable-cache"
 
-	roots, err := WriteRootsForBoundary("", nil, nil, "")
+	roots, err := WriteRootsForBoundary(nil, nil, "")
 	testutil.FailErr(t, "admit initial roots", err)
 	if PathWithinRoots(granted, roots) {
 		t.Fatal("grant must not be present before it is passed")
 	}
-	roots, err = WriteRootsForBoundary("", nil, []string{granted}, "")
+	roots, err = WriteRootsForBoundary(nil, []string{granted}, "")
 	testutil.FailErr(t, "admit write roots", err)
 	if !PathWithinRoots(granted, roots) {
 		t.Fatalf("granted write root %q not unioned into write roots: %v", granted, roots)
@@ -382,7 +382,7 @@ func TestControlPlanePathDeniedLeavesOnlyTheInvocationsScratch(t *testing.T) {
 
 func TestWriteRootsForBoundarySymmetricAliases(t *testing.T) {
 	t.Setenv(configdir.EnvConfigDir, "/opt/paintedwolf-fixture-state")
-	roots, err := WriteRootsForBoundary("", nil, []string{"/tmp"}, "")
+	roots, err := WriteRootsForBoundary(nil, []string{"/tmp"}, "")
 	testutil.FailErr(t, "admit write roots", err)
 	if runtime.GOOS == "darwin" {
 		// Both /tmp and /private/tmp must be present.
@@ -423,7 +423,7 @@ func TestWriteRootsForBoundaryAliasesOnlyWholeSegments(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		return
 	}
-	roots, err := WriteRootsForBoundary("", []string{"/private/tmpX/project", "/private/variant/project"}, nil, "")
+	roots, err := WriteRootsForBoundary([]string{"/private/tmpX/project", "/private/variant/project"}, nil, "")
 	testutil.FailErr(t, "admit write roots", err)
 	for _, r := range roots {
 		if strings.HasPrefix(r, "/tmpX") || strings.HasPrefix(r, "/variant") {
@@ -469,7 +469,7 @@ func TestStandardCacheDataRootsNameStoresNotToolHomes(t *testing.T) {
 
 func TestWriteRootsForBoundaryIncludesSessionScratch(t *testing.T) {
 	scratchDir := filepath.Join(t.TempDir(), "scratch", "sess-123")
-	roots, err := WriteRootsForBoundary("", nil, nil, scratchDir)
+	roots, err := WriteRootsForBoundary(nil, nil, scratchDir)
 	testutil.FailErr(t, "admit write roots", err)
 	if !PathWithinRoots(scratchDir, roots) {
 		t.Fatalf("session scratch root %q not unioned into write roots: %v", scratchDir, roots)
@@ -481,7 +481,7 @@ func TestDarwinTempAndCacheWithOverriddenTMPDIR(t *testing.T) {
 		t.Skip("Darwin confstr directories")
 	}
 	t.Setenv("TMPDIR", t.TempDir())
-	roots, err := WriteRootsForBoundary("", nil, nil, "")
+	roots, err := WriteRootsForBoundary(nil, nil, "")
 	testutil.FailErr(t, "admit write roots", err)
 	if temp := platformUserTemp(); temp == "" || !slices.Contains(HostTemporaryLocations(), fspath.CanonicalPath(temp)) || PathWithinRoots(temp, roots) {
 		t.Fatalf("shared temp %q in boundary %v", temp, roots)

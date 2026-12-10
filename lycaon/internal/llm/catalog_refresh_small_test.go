@@ -62,7 +62,7 @@ func TestKnownModelMetadataDoesNotWaitForCatalogRefresh(t *testing.T) {
 	}
 	testutil.FailErr(t, "close initial discovery", reg.discovery.Close(t.Context()))
 	now := time.Now()
-	reg.discovery = discovery.NewCache(func() time.Time { return now })
+	reg.discovery = discovery.NewCache(func() time.Time { return now }, nil)
 	reg.discovery.Put(key, cached, nil)
 	reg.discovery.Put(key, nil, errors.New("catalog unavailable"))
 	now = now.Add(discovery.ErrorRetryDelay)
@@ -312,7 +312,7 @@ func TestModelMetadataReadDoesNotRefetchValidCatalog(t *testing.T) {
 	testutil.FailErr(t, "build registry", err)
 	testutil.FailErr(t, "close initial discovery", reg.discovery.Close(t.Context()))
 	now := time.Unix(1_700_000_000, 0)
-	reg.discovery = discovery.NewCache(func() time.Time { return now })
+	reg.discovery = discovery.NewCache(func() time.Time { return now }, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close discovery", reg.discovery.Close(context.Background())) })
 
 	base := calls.Load()

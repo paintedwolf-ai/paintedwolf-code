@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-host-conditions"
+description = "Read whether the window is on screen and the machine's thermal, power, memory and lock state, which perf capture records beside a lost or recovered spinner rotation."
+commands.allow = ["host_conditions"]

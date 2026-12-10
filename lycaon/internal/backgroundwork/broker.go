@@ -209,6 +209,9 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 	b.dispatchLocked()
 	immediate := w.granted
 	b.mu.Unlock()
+	if !immediate {
+		workcount.Waited(ctx, workcount.WaitLease)
+	}
 
 	select {
 	case <-ctx.Done():

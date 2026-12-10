@@ -169,6 +169,8 @@ type DefaultLoopbackProvenance struct {
 	processName func(pid int) (string, bool)
 	// containers lists running containers from every reachable engine.
 	containers func(ctx context.Context) []dockerContainerInfo
+	// podmanMachine records how the Podman machine source fared at start.
+	podmanMachine podmanMachineDiscovery
 
 	mu           sync.RWMutex
 	sessions     sessiontree.Reader
@@ -179,10 +181,11 @@ type DefaultLoopbackProvenance struct {
 
 // NewLoopbackProvenance snapshots the listening ports present at engine start.
 func NewLoopbackProvenance(ctx context.Context) *DefaultLoopbackProvenance {
-	sockets := discoverDockerSockets()
+	engines := discoverContainerEngines(ctx)
 	p := newLoopbackProvenance(ctx, hostListeners, lineageSessionOf, func(ctx context.Context) []dockerContainerInfo {
-		return queryDockerContainers(ctx, sockets)
+		return queryDockerContainers(ctx, engines.sockets)
 	}, lineage.ObserveSessionListener)
+	p.podmanMachine = engines.podmanMachine
 	p.lineageInfo = hostLineageInfoOf
 	p.processName = osprocess.CommandName
 	return p

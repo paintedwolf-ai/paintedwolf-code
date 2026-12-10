@@ -6112,13 +6112,13 @@ export interface components {
              * @description Increments counted since the engine started: one per count added to a family other than `periodic_wakes` and `store_statements_by_loop`, and one per store statement and committed store transaction. A document with a higher sequence reflects more counted work; periodic loop wakes and runtime values are read with the document and do not advance it.
              */
             sequence: number;
-            /** @description Monotonic counts by family, then by counter name or label value. A counter never falls while the engine runs, and a family appears once it has counted something. Families keyed by counter name: `runtime` (goroutines_created, gc_cycles), `store` (statements, transactions, rows and pages), `process` (launches), `source_feed` (change_flushes, changes_flushed), `scan` (root_dispatches, claims_deferred), `search` (queries, pages) and `catalog_write_admissions` (acquired, waited). Families keyed by label value: `periodic_wakes` by loop name, counting each wake of a loop that runs on a fixed period; `search_queries_by_budget` by budget (interactive, complete), counting fresh queries; `search_answer_issues` by `<budget>.<reason>`, counting each issue reason a fresh query's answer reports, once per query; `scheduled_wakes` by loop name, counting wakes such a loop armed sooner for due work; `process_launches_by_program` by the executable base name a launch runs; `process_launches_by_kind` by the launch kind of a prepared launch; `api_requests` and `api_requests_completed` by operation ID, counting requests to non-streaming operations as their route matches and as their handler returns; `api_streams_opened` and `api_streams_closed` by operation ID for event streams, which stay open until the client leaves; `catalog_walks_started`, `catalog_walks_full` and `catalog_walks_completed` by source root ID; `broker_acquired`, `broker_waited` and `broker_delayed_with_free_slot` (a grant that waited although its request fit when made) by background resource; `broker_released` by background resource, counting each granted request's release once; `broker_peak_requesters` by background resource, the most requests ever holding or awaiting it at once, which never falls; `startup_tasks`, `background_runner_starts` and `background_runner_attempts` by task name; and `model_discovery_fetches`, `model_discovery_cache_hits`, `model_discovery_joins` and `model_discovery_errors` by provider ID; and `store_statements_by_loop` by periodic loop name, counting store statements run under that loop. */
+            /** @description Monotonic counts by family, then by counter name or label value. A counter never falls while the engine runs, and a family appears once it has counted something. Families keyed by counter name: `runtime` (goroutines_created, gc_cycles), `store` (statements, transactions, rows and pages), `process` (launches), `source_feed` (change_flushes, changes_flushed), `scan` (root_dispatches, claims_deferred), `search` (queries, pages) and `catalog_write_admissions` (acquired, waited). Families keyed by label value: `periodic_wakes` by loop name, counting each wake of a loop that runs on a fixed period; `search_queries_by_budget` by budget (interactive, complete), counting fresh queries; `search_answer_issues` by `<budget>.<reason>`, counting each issue reason a fresh query's answer reports, once per query; `scheduled_wakes` by loop name, counting wakes such a loop armed sooner for due work; `process_launches_by_program` by the executable base name a launch runs; `process_launches_by_kind` by the launch kind of a prepared launch; `api_requests` and `api_requests_completed` by operation ID, counting requests to non-streaming operations as their route matches and as their handler returns; `api_streams_opened` and `api_streams_closed` by operation ID for event streams, which stay open until the client leaves; `catalog_walks_started`, `catalog_walks_full` and `catalog_walks_completed` by source root ID; `broker_acquired`, `broker_waited` and `broker_delayed_with_free_slot` (a grant that waited although its request fit when made) by background resource; `broker_released` by background resource, counting each granted request's release once; `broker_peak_requesters` by background resource, the most requests ever holding or awaiting it at once, which never falls; `startup_tasks`, `background_runner_starts` and `background_runner_attempts` by task name; and `model_discovery_fetches`, `model_discovery_cache_hits`, `model_discovery_joins` and `model_discovery_errors` by provider ID; `store_statements_by_loop` by periodic loop name, counting store statements run under that loop; `blocking_waits` by `<operation>.<kind>`, counting each time a caller found a resource or condition unavailable and blocked, with kinds `lease`, `lock`, `catalog_readiness`, `watcher_settle` and `discovery_fetch`; and `poll_iterations` by `<operation>.<loop>`, counting each recheck after a sleep in a loop waiting on a condition. The operation is the API operation ID of the request that waited, `startup` for recovery work while the engine starts, `prompt_run` for a session turn, or `background` for work outside any operation. */
             counters: {
                 [key: string]: {
                     [key: string]: number;
                 };
             };
-            /** @description Current amounts by family, then by name: `runtime` (goroutines), `periodic_period_ms` (each periodic loop's shortest declared period), `periodic_peak_instances` (each periodic loop's peak number of concurrent instances) and `periodic_statements_per_wake` (the fixed store statements each periodic loop declares one wake runs when it finds no work, zero when it declares none) and `broker_capacity` (the host admission broker's configured capacity: each resource's total under its name, the share background requests compete for under `<resource>.background` where an interactive reserve holds some back, and each lane's bound under `<resource>.per_lane` where lanes are bounded). */
+            /** @description Current amounts by family, then by name: `runtime` (goroutines), `periodic_period_ms` (each periodic loop's shortest declared period), `periodic_peak_instances` (each periodic loop's peak number of concurrent instances), `periodic_statements_per_wake` (the fixed store statements each periodic loop declares one wake runs when it finds no work, zero when it declares none), `broker_capacity` (the host admission broker's configured capacity: each resource's total under its name, the share background requests compete for under `<resource>.background` where an interactive reserve holds some back, and each lane's bound under `<resource>.per_lane` where lanes are bounded) and `declared_waits` (by `<operation>.<kind>`, the most blocking waits of that kind one run of the operation makes by design). */
             gauges: {
                 [key: string]: {
                     [key: string]: number;
@@ -8486,13 +8486,12 @@ export interface components {
             artifact_ids?: string[];
             /** @description Evidence handles produced when this tool result was committed (diet-retention exempt) */
             evidence_handles?: string[];
-            /** @description Host diet strategy override stamped at commit (e.g. preserve_structure) */
-            diet_stamp?: string;
+            diet?: components["schemas"]["MessageDiet"];
             /**
-             * @description Disambiguates preserve_structure diet stamp producers
-             * @enum {string}
+             * Format: uuid
+             * @description For an agent note, the assistant message whose tool calls it reads above. Absent on other messages and on notes recorded before the host stamped it.
              */
-            diet_stamp_source?: "overlay_merge" | "worker_envelope";
+            note_carrier_id?: string;
         };
         /** @enum {string} */
         MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer";
@@ -13127,6 +13126,17 @@ export interface components {
          * @enum {string}
          */
         PromptCacheTier: "standing" | "history";
+        /**
+         * @description Which producer stamped a structure-preserving diet on a message.
+         * @enum {string}
+         */
+        MessageDietSource: "overlay_merge" | "worker_envelope";
+        /** @description Host diet strategy override stamped at commit. */
+        MessageDiet: {
+            /** @description The strategy, such as preserve_structure. */
+            stamp: string;
+            source?: components["schemas"]["MessageDietSource"];
+        };
         /** @description The skill automatically read for this turn. */
         TurnLoadSkill: {
             name: string;
@@ -34592,6 +34602,8 @@ export type NavigationUnavailableReason = components["schemas"]["NavigationUnava
 export type NavigationReference = components["schemas"]["NavigationReference"];
 export type MessageVisibility = components["schemas"]["MessageVisibility"];
 export type PromptCacheTier = components["schemas"]["PromptCacheTier"];
+export type MessageDietSource = components["schemas"]["MessageDietSource"];
+export type MessageDiet = components["schemas"]["MessageDiet"];
 export type TurnLoadSkill = components["schemas"]["TurnLoadSkill"];
 export type TranscriptOrdBounds = components["schemas"]["TranscriptOrdBounds"];
 export type SessionTranscriptPage = components["schemas"]["SessionTranscriptPage"];

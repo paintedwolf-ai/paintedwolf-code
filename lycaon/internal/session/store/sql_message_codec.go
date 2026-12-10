@@ -32,6 +32,7 @@ func messageFromRow(r db.ListSessionMessagesRow) (api.Message, error) {
 		WorkerID:             db.StringFromNull(r.WorkerJobID),
 		WorkflowRunID:        db.StringFromNull(r.WorkflowRunID),
 		CompactionCheckpoint: r.CompactionCheckpoint != 0,
+		NoteCarrierID:        r.NoteCarrierID,
 	}
 	_ = db.UnmarshalJSON(r.HostSecretRedactionJson, &msg.HostSecretRedaction)
 	_ = db.UnmarshalJSON(r.ContentPartsJson, &msg.ContentParts)
@@ -136,6 +137,7 @@ func insertMessage(ctx context.Context, q *db.Queries, sessionID string, msg api
 		IndexWarmingJson:        encoded.indexWarming,
 		BlueprintJson:           encoded.blueprint,
 		CompletionReportJson:    encoded.completionReport,
+		NoteCarrierID:           msg.NoteCarrierID,
 		ArtifactIdsJson:         encoded.artifactIDs,
 		EvidenceHandlesJson:     encoded.evidenceHandles,
 		ToolCallsJson:           encoded.toolCalls,
@@ -216,33 +218,6 @@ func encodeMessageJSONFields(msg api.Message) (messageJSONFields, error) {
 	}
 	encoded.navigationRefs = refs
 	return encoded, nil
-}
-
-func sessionEntryResource(msg api.Message) (kind, id string) {
-	id = msg.ID
-	if msg.WorkflowBoundary != nil || msg.WorkflowRunID != "" || msg.Kind == api.MessageKindWorkflowBoundary {
-		return "workflow_event", id
-	}
-	if msg.WorkerSummary != nil {
-		if jobID := strings.TrimSpace(msg.WorkerSummary.WorkerID); jobID != "" {
-			return "worker_job", jobID
-		}
-	}
-	if msg.ToolResult != nil {
-		if msg.ToolResult.Dispatch != nil {
-			if jobID := strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID); jobID != "" {
-				return "worker_job", jobID
-			}
-		}
-		return "tool_receipt", id
-	}
-	if msg.Role == api.MessageRoleAssistant && msg.Origin == api.MessageOriginModel {
-		return "model_output", id
-	}
-	if msg.Role == api.MessageRoleUser && msg.Origin == api.MessageOriginUser {
-		return "utterance", id
-	}
-	return "host_event", id
 }
 
 // nextTranscriptSeq advances the transcript mutation clock.

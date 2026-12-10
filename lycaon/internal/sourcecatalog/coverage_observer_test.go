@@ -5,7 +5,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -63,7 +62,7 @@ func TestCoverageObserverHearsCoverageChangesNotBatches(t *testing.T) {
 	}
 
 	writeIndexFile(t, root.Path, "added.txt", "")
-	catalog.Trees.invalidateTrees(root.Path, []string{"added.txt"}, repochange.Epoch{})
+	catalog.InvalidateRoot(root.Path, "added.txt")
 	testutil.WaitFor(t, "refresh settles", func() bool { return recorder.settledAfter(5) })
 	testutil.FailErr(t, "drain discovery", catalog.Drain(t.Context()))
 

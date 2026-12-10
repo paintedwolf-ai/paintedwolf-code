@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -35,7 +35,7 @@ func (m *Service) QueueAdvisories(ctx context.Context, sessionID string, items [
 			m.Queue(ctx, sessionID, item.Code, item.Data, item.Subject)
 			continue
 		}
-		text, err := guidance.RenderPolicyCopy(ctx, item.Code, string(oar.EffectNudge), item.Copy, item.Data)
+		text, err := guidance.RenderPolicyCopy(ctx, item.Code, string(oarcore.EffectNudge), item.Copy, item.Data)
 		if err != nil || strings.TrimSpace(text) == "" || m == nil || strings.TrimSpace(sessionID) == "" {
 			continue
 		}

@@ -12,8 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Compare reject codes returned by scan_compare validation.
@@ -183,11 +183,11 @@ func comparisonProjection(ctx context.Context, q *db.Queries, oldScan, newScan *
 		return nil, err
 	}
 	response := buildComparison(oldScan.ID, newScan.ID, oldFindings, newFindings)
-	encoded, err := surveyjson.Marshal(response)
+	encoded, err := literaljson.Marshal(response)
 	if err != nil {
 		return nil, err
 	}
-	boardJSON, err := surveyjson.Marshal(compactBoardComparison(response))
+	boardJSON, err := literaljson.Marshal(compactBoardComparison(response))
 	if err != nil {
 		return nil, err
 	}

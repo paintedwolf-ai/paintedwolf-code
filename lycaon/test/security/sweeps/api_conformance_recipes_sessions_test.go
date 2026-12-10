@@ -1164,7 +1164,7 @@ func sessionRosterWorker(ctx context.Context, s *conformanceSweep, chat string) 
 	coordinator := workerrecords.Actor{SessionID: chat, Role: workerrecords.RoleCoordinator, PrincipalID: chat}
 	const name = "conformance-scout"
 	created, err := s.host.Workers.Records.CreateWorker(ctx, coordinator, workerrecords.Op{ID: uuid.NewString()}, workerrecords.WorkerSpec{
-		Name: name, AgentType: "implementer", ScopeMode: "read", Brief: "conformance", ChildSessionID: child.ID,
+		Name: name, AgentType: "implementer", ScopeMode: "read", Charter: wire.WorkerTaskCharter{Goal: "conformance"}, ChildSessionID: child.ID,
 	})
 	if err != nil {
 		return "", err

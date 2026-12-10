@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/go-rod/rod"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -187,5 +187,5 @@ func settleAction(page *rod.Page, act CaptureAction, res json.RawMessage) (json.
 	if state, ok := settled["state"]; ok {
 		result["state"] = state
 	}
-	return surveyjson.Marshal(result)
+	return literaljson.Marshal(result)
 }

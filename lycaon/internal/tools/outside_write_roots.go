@@ -27,7 +27,7 @@ func (tc ToolContext) OutsideWriteRoots() (roots []OutsideWriteRoot, unobserved 
 	for _, root := range tc.Source.Roots {
 		attached = append(attached, root.Path)
 	}
-	profile, err := confine.WriteRootsForBoundary(tc.Identity.ProjectID, attached, tc.Files.GrantedWriteRoots, tc.Host.SessionScratchDir)
+	profile, err := confine.WriteRootsForBoundary(attached, tc.Files.GrantedWriteRoots, tc.Host.SessionScratchDir)
 	if err != nil {
 		return nil, nil
 	}

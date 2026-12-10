@@ -1,6 +1,7 @@
 package credentialstore
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -10,12 +11,12 @@ import (
 
 // RecoveryCipher loads the device-vault key for one recovery namespace.
 // Callers bind each encrypted payload to its storage owner as associated data.
-func RecoveryCipher(dataDir, namespace string) (cipher.AEAD, error) {
+func RecoveryCipher(ctx context.Context, dataDir, namespace string) (cipher.AEAD, error) {
 	if dataDir == "" {
 		return nil, errors.New("recovery storage has no device vault")
 	}
 	slot := Slot{Path: DefaultVaultPath(dataDir), Namespace: namespace, Context: namespace}
-	key, err := LoadOrInit(slot, "key-v1", func(value string) error {
+	key, err := LoadOrInit(ctx, slot, "key-v1", func(value string) error {
 		bytes, err := base64.StdEncoding.DecodeString(value)
 		if err != nil || len(bytes) != 32 {
 			return errors.New("invalid recovery key")

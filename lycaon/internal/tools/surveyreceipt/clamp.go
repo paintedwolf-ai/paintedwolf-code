@@ -6,7 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const surveyByteClampHintCode = "TOOL_SURVEY_BYTE_CLAMPED"
@@ -200,7 +200,7 @@ func hintVarsFromObject(obj map[string]any) map[string]any {
 }
 
 func mustMarshal(v any) []byte {
-	out, err := surveyjson.Marshal(v)
+	out, err := literaljson.Marshal(v)
 	if err != nil {
 		return []byte("{}")
 	}

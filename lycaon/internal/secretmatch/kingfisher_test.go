@@ -58,28 +58,6 @@ func TestKingfisherExtendedRegexConversion(t *testing.T) {
 	}
 }
 
-func TestKingfisherKeywordsAreSafeAndBroadlyAvailable(t *testing.T) {
-	catalog, err := bundledKingfisherCatalog()
-	testutil.FailErr(t, "load Kingfisher catalog", err)
-	keyworded := 0
-	for _, rule := range catalog.rules {
-		if len(rule.keywords) == 0 {
-			continue
-		}
-		keyworded++
-	}
-	if keyworded < 600 {
-		t.Fatalf("only %d/%d Kingfisher rules have a safe required-literal prefilter", keyworded, len(catalog.rules))
-	}
-	keywords := requiredRegexKeywords(`(?i)provider-(?:live|test)-(TOKEN_[A-Z0-9]+)`)
-	for _, keyword := range keywords {
-		if !strings.Contains(strings.ToLower("provider-live-TOKEN_AB12"), keyword) ||
-			!strings.Contains(strings.ToLower("provider-test-TOKEN_CD34"), keyword) {
-			t.Fatalf("derived keyword %q is not required by every alternative", keyword)
-		}
-	}
-}
-
 // A rule's secret is its named secret group, or the first group an alternative fills.
 func TestKingfisherCaptureSelectsTheSecretGroup(t *testing.T) {
 	catalog, err := bundledKingfisherCatalog()

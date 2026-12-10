@@ -1,5 +1,6 @@
 import { outsideFileId } from "./outside-namespace.ts";
 import { workerWorkspaceUnavailableError } from "./worker-workspace-unavailable.ts";
+import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "./files-checkout-scope.ts";
 import { documentResidency, documentResourceKey, documentOpeningReservation, documentAdmissionBytes, type DocumentReservation, type ResidencyPriority } from "../documents/document-residency.ts";
 import { clientIdentity, prepareClientIdentity } from "../../platform/connection/client-identity.ts";
@@ -33,15 +34,15 @@ export async function readFileBufferSource(
   const isWorker = Boolean(workspaceKey);
   const worktreeId = isWorker ? undefined : bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
   const read = (encoding?: "utf-16le" | "utf-16be") =>
-    client.getProjectSource(projectId, path, {
+    recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) => client.getProjectSource(projectId, path, {
       ...(workspaceKey ? { workspaceKey, ...(incarnation ? { expectedIncarnation: incarnation } : {}) } : {}),
       rootId: rootId || undefined,
       fileId: isWorker ? undefined : outsideFileId(projectId, buffer),
       sessionId,
-      ...(worktreeId ? { worktreeId } : {}),
+      ...(ids ? { worktreeId: ids } : {}),
       decodeAs: encoding,
       includeDeleted: isWorker ? false : Boolean(rootId),
-    });
+    }));
   try {
     const source = await read();
     if (
@@ -132,10 +133,14 @@ async function readOpenedFileBuffer(client: LycaonClient, projectId: string,
     try {
       let opened: Awaited<ReturnType<typeof openSourceDocument>>;
       try {
-        opened = await openSourceDocument(client, projectId, openReq(true), sessionId, buffer.documentId ? undefined : worktreeId);
+        opened = buffer.documentId
+          ? await openSourceDocument(client, projectId, openReq(true), sessionId, undefined)
+          : await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
+            openSourceDocument(client, projectId, openReq(true), sessionId, ids));
       } catch (inner) {
         if (buffer.documentId && inner instanceof LycaonApiError && inner.code === "editor_document_not_found") {
-          opened = await openSourceDocument(client, projectId, openReq(false), sessionId, worktreeId);
+          opened = await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
+            openSourceDocument(client, projectId, openReq(false), sessionId, ids));
         } else {
           throw inner;
         }

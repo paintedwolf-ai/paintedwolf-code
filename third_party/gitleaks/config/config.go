@@ -130,7 +130,7 @@ func (vc *ViperConfig) Translate() (Config, error) {
 			vr.Keywords = []string{}
 		} else {
 			for i, k := range vr.Keywords {
-				keyword := strings.ToLower(k)
+				keyword := FoldKeyword(k)
 				keywords[keyword] = struct{}{}
 				vr.Keywords[i] = keyword
 			}

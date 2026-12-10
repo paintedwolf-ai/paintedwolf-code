@@ -117,7 +117,7 @@ func run(ctx context.Context, args []string) error {
 	case "diagnostics":
 		return runDiagnostics(ctx, rest)
 	case "credentials":
-		return runCredentials(rest)
+		return runCredentials(ctx, rest)
 	case "token":
 		return runToken(rest, os.Stdout)
 	case "placements":

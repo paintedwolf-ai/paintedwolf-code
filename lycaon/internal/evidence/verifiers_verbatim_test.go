@@ -5,8 +5,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Command, opaque and structured-event records verify by verbatim substring of
@@ -33,7 +33,7 @@ func TestCommandProgramExcerptsUseDeliveredStreams(t *testing.T) {
 	const stderr = "first stderr phrase\n"
 	status := 0
 	receipt := &api.CommandProgramReceipt{ID: "program-1", ParentReceiptID: "invocation-1", State: "completed", StatusCode: &status}
-	envelope, err := surveyjson.Marshal(map[string]any{
+	envelope, err := literaljson.Marshal(map[string]any{
 		"program_id": receipt.ID,
 		"detail_ref": "output:program-source:" + receipt.ID,
 		"state":      receipt.State,

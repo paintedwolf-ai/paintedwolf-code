@@ -4,11 +4,11 @@ package browserengine
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 // EnvBrowserBin selects an executable with the required sibling resources.
@@ -87,21 +87,12 @@ func bundleRoots() []string {
 }
 
 func headlessShellName() string {
-	if runtime.GOOS == "windows" {
-		return "chrome-headless-shell.exe"
-	}
-	return "chrome-headless-shell"
+	return hostos.Host{}.Conventions().ExecutableName("chrome-headless-shell")
 }
 
 func isExecutable(path string) bool {
 	st, err := os.Stat(path) //nolint:gosec // G703 — candidates are fixed env/bundle/managed locations
-	if err != nil || st.IsDir() {
-		return false
-	}
-	if runtime.GOOS == "windows" {
-		return true
-	}
-	return st.Mode()&0o111 != 0
+	return err == nil && !st.IsDir() && hostos.Host{}.Conventions().Executable(st.Mode())
 }
 
 // installReady requires the executable and its sibling resources.

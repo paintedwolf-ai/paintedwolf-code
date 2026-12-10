@@ -8,8 +8,8 @@ import (
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // MessageCoordinatorTool is the worker-to-coordinator message tool name.
@@ -74,7 +74,7 @@ func MessageCoordinatorHandler(deps MessageCoordinatorDeps) tools.ToolHandler {
 				deps.NeedsReply(ctx, parent, job)
 			}
 		}
-		raw, err := surveyjson.Marshal(map[string]any{"sent": true, "seq": receipt.Seq, "needs_reply": needsReply})
+		raw, err := literaljson.Marshal(map[string]any{"sent": true, "seq": receipt.Seq, "needs_reply": needsReply})
 		if err != nil {
 			return "", fmt.Errorf("encode message_coordinator ack: %w", err)
 		}

@@ -3,6 +3,7 @@ package sourcecatalog
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,20 +28,42 @@ func collectDirectoryObservation(ctx context.Context, store *indexStore, dir str
 	if store.root.Only != "" {
 		return observeExactEntry(ctx, store, root, dir, directory, observation, consume)
 	}
-	// Unwatched membership is reusable only after its directory has been re-statted.
-	if cached.Complete && cached.Failure == "" && cached.Stamp.known() && cached.Stamp == observation.Stamp && cached.Invalidation >= observation.Invalidation && cached.Epoch == observation.Epoch {
+	candidate := cached.Complete && cached.Failure == "" && cached.Stamp.known() && cached.Stamp == observation.Stamp && cached.Invalidation >= observation.Invalidation && cached.Epoch == observation.Epoch
+	if candidate && store.observationFresh(cached) {
 		return cached, true, nil
 	}
 	if policy, ok := held.(interface{ AllowDirectoryCollection() bool }); ok && !policy.AllowDirectoryCollection() {
 		return observation, false, ErrDirectoryNamespace
 	}
+	scan := func(visit func(directoryDiscovery) error) (DirectoryObservation, error) {
+		return scanDirectoryObservation(ctx, store, root, directory, observation, held, demand, visit)
+	}
+	if limit := demand(); candidate && (limit <= 0 || cached.Entries <= limit) {
+		// Several membership changes can share the same directory timestamps.
+		match, err := matchDirectoryMembership(ctx, store, cached, scan)
+		if err != nil {
+			return observation, false, err
+		}
+		if match {
+			return cached, true, nil
+		}
+		if _, err := directory.entries.file.Seek(0, io.SeekStart); err != nil {
+			return observation, false, err
+		}
+	}
+	observation, err = scan(consume)
+	return observation, false, err
+}
+
+func scanDirectoryObservation(ctx context.Context, store *indexStore, root *os.Root, directory *observationDirectory, observation DirectoryObservation, held DirectoryReadAdmission, demand func() int, consume func(directoryDiscovery) error) (DirectoryObservation, error) {
+	dir := observation.Path
 	store.recordPhysicalDirectoryRead(dir)
 	reader := directoryBatch{file: directory.entries}
 	store.work.dirReads.Add(1)
 	for {
 		finish, err := store.stores.broker.Acquire(ctx, store.observationRequest(dir))
 		if err != nil {
-			return observation, false, err
+			return observation, err
 		}
 		quantum := indexBatchSize
 		if maximum := demand(); maximum > 0 {
@@ -53,7 +76,7 @@ func collectDirectoryObservation(ctx context.Context, store *indexStore, dir str
 		if held != nil {
 			if err := held.AdmitDirectoryRead(); err != nil {
 				finish()
-				return observation, false, err
+				return observation, err
 			}
 		}
 		batch, complete, readErr := reader.read(quantum)
@@ -67,18 +90,18 @@ func collectDirectoryObservation(ctx context.Context, store *indexStore, dir str
 		}
 		finish()
 		if readErr != nil {
-			return observation, false, readErr
+			return observation, readErr
 		}
 		observation.Entries += len(batch) - hidden
 		observation.Complete = complete
 		if err := consume(directoryDiscovery{nodes: nodes, observation: observation}); err != nil {
-			return observation, false, err
+			return observation, err
 		}
 		if complete {
 			break
 		}
 	}
-	return observation, false, nil
+	return observation, nil
 }
 
 func observeExactEntry(ctx context.Context, store *indexStore, root *os.Root, dir string, directory *observationDirectory, observation DirectoryObservation, consume func(directoryDiscovery) error) (DirectoryObservation, bool, error) {
@@ -133,6 +156,7 @@ func acquireObservationRoot(ctx context.Context, store *indexStore) (*os.Root, f
 	if err != nil {
 		return nil, nil, err
 	}
+	holds.filesystemCall()
 	current, err := os.Stat(store.root.Path)
 	if err == nil {
 		var held os.FileInfo

@@ -242,7 +242,7 @@ func executeMacOSDevelopmentWorkflowPhase(phase, dir string) (string, error) {
 
 	switch phase {
 	case "migrate_and_persist":
-		id, err := hostidentity.LoadOrCreate(dir)
+		id, err := hostidentity.LoadOrCreate(context.Background(), dir)
 		if err != nil {
 			return "", fmt.Errorf("hostidentity.LoadOrCreate: %w", err)
 		}
@@ -277,7 +277,7 @@ func executeMacOSDevelopmentWorkflowPhase(phase, dir string) (string, error) {
 		}, ""); err != nil {
 			return "", fmt.Errorf("mcp.UpdateProvider: %w", err)
 		}
-		if _, err := internalapi.WriteAPIToken("macos-dev-daemon-token-987"); err != nil {
+		if _, err := internalapi.WriteAPIToken(context.Background(), "macos-dev-daemon-token-987"); err != nil {
 			return "", fmt.Errorf("WriteAPIToken: %w", err)
 		}
 		if _, err := os.Stat(filepath.Join(dir, internalapi.LegacyTokenFileName)); err == nil {
@@ -298,7 +298,7 @@ func executeMacOSDevelopmentWorkflowPhase(phase, dir string) (string, error) {
 		return id.HostID + "|" + id.EncodedPublicKey(), nil
 
 	case "verify_reopen_and_token_print":
-		id, err := hostidentity.LoadOrCreate(dir)
+		id, err := hostidentity.LoadOrCreate(context.Background(), dir)
 		if err != nil {
 			return "", fmt.Errorf("reopen hostidentity.LoadOrCreate: %w", err)
 		}
