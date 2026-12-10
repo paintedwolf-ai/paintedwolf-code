@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/packageexec"
@@ -90,6 +91,7 @@ type ToolInvocationOut struct {
 	FileEdits []api.FileEditSnapshot
 	// FileEditsOmitted counts text changes past the bounds of FileEdits.
 	FileEditsOmitted int
+	omittedFileEdits fileedit.Omitted
 	Visual           *VisualCapture
 	// ExternalAccess is Den UI metadata for exceptional external-access on this result.
 	ExternalAccess *api.ExternalAccess
@@ -279,6 +281,11 @@ type InvocationTurn struct {
 	// TurnWritePinRootID and Globs constrain writes to one root.
 	TurnWritePinRootID string
 	TurnWritePinGlobs  []string
+	// WorkersInFlight, ResultsPending, and DirectWorkReturns snapshot live
+	// orchestration state for coordinator write-denial facts.
+	WorkersInFlight   int
+	ResultsPending    int
+	DirectWorkReturns bool
 }
 
 // InvocationFiles carries reviewed file authority.

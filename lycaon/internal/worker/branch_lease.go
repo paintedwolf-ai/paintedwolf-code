@@ -88,6 +88,9 @@ func (b *BranchService) EvictBranch(ctx context.Context, branchRoot string) erro
 	if evictor, ok := ws.(interface {
 		EvictWorkerBranch(context.Context, string) error
 	}); ok {
+		if err := session.ClearWorkspaceCheckpointMarkForRoot(branchRoot); err != nil {
+			return err
+		}
 		return evictor.EvictWorkerBranch(ctx, branchRoot)
 	}
 	return fmt.Errorf("worker workspace eviction unavailable")
@@ -121,6 +124,10 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 		return &BranchLease{Root: root, release: release}, BranchEnsureReport{Rebuilt: false}, nil
 	}
 	if rebuilder, ok := ws.(CheckpointBranchRebuilder); ok {
+		if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
+			release()
+			return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
+		}
 		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root, task.ID)
 		if err != nil {
 			release()
@@ -136,6 +143,10 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 			return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnavailable, task.ID, ErrWorkerBranchCleared)
 		}
 		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnavailable, task.ID, ErrWorkerBranchGone)
+	}
+	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
+		release()
+		return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
 	}
 	var materialized workspacebaseline.MaterializeReport
 	var didRebuild bool
@@ -377,6 +388,9 @@ func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask)
 	}
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()
+	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
+		slog.WarnContext(cleanupCtx, "failed to clear workspace checkpoint mark before teardown", "job_id", task.ID, "error", err)
+	}
 	return s.Workspace.DestroyWorkerWorkspace(cleanupCtx, &workspace.Binding{
 		ID:   task.ID,
 		Root: task.WorkspaceRoot,

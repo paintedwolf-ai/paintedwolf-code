@@ -60,7 +60,7 @@ func TestReviewEvidenceUnitsRenderOnTheReviewSurface(t *testing.T) {
 	_, err := surface.renderCoordinatorStablePrompt(t.Context(), pe, "", sess, frame, nil, nil,
 		map[string]any{"project_dir": sess.WorkspacePath})
 	testutil.FailErr(t, "render review evidence units", err)
-	if profile, _ := surface.resolveCoordinatorProfile(t.Context(), sess, frame, nil, nil); profile.SurfaceID != "review_adjudicate" {
+	if profile, _ := surface.coordinatorProfile(t.Context(), sess, frame, nil, nil); profile.SurfaceID != "review_adjudicate" {
 		t.Fatalf("surface = %q, want review_adjudicate", profile.SurfaceID)
 	}
 }

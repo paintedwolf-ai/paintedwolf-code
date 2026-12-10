@@ -102,7 +102,7 @@ var (
 			SurfaceMap:        surfMap,
 			Folderless:        folderless,
 			SessionModes:      sessionModes,
-			WorkflowStates:    []WorkflowState{WorkflowActivePhase, WorkflowAmbientIdle, WorkflowPendingOverlays, WorkflowWorkersInFlight},
+			WorkflowStates:    []WorkflowState{WorkflowActivePhase, WorkflowAmbientIdle, WorkflowInFlightAndDelivered, WorkflowPendingOverlays, WorkflowWorkersInFlight},
 			RootTopologies:    []RootTopology{RootsDualGitFirst, RootsDualNeitherGit, RootsDualNonGitFirst, RootsNone, RootsSingleGit, RootsSingleNonGit},
 			LoadingModes:      []LoadingMode{LoadingAllLoaded, LoadingFloorOnly, LoadingPartlyLoaded},
 			ApprovalPostures:  gate.AllPostures(),

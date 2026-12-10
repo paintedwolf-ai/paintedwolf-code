@@ -40,11 +40,6 @@ func PathObservationRestricted(path string) bool {
 	return attachedWriteRootForbidden(fspath.CanonicalPath(path))
 }
 
-// NormalizeWriteRootKey returns a stable deny-set / pending-map key for a write root.
-func NormalizeWriteRootKey(root string) string {
-	return filepath.Clean(strings.TrimSpace(root))
-}
-
 // defaultRootContainsStateFolder drops an OS default root above the state folder.
 // Placement folders have their own write floor.
 func defaultRootContainsStateFolder(path string) bool {

@@ -1,4 +1,4 @@
-import type { WorkerFailure, WorkerTask } from "../../api/types.ts";
+import type { WorkerTask } from "../../api/types.ts";
 
 export type WorkerFailureDisplay = {
   headline: string;
@@ -11,23 +11,6 @@ const GENERIC_FAILED: WorkerFailureDisplay = {
   headline: "Worker failed",
   message: "Worker did not complete.",
 };
-
-const DISPATCH_REJECTED: WorkerFailureDisplay = {
-  headline: "Worker dispatch rejected",
-  message: "The coordinator called a worker with arguments the host rejected.",
-};
-
-/** Structured failure for a worker dispatch reject that never enqueued a job. */
-export function workerFailureFromDispatchReject(
-  code: string | undefined,
-): WorkerFailure {
-  const trimmedCode = code?.trim() || undefined;
-  return {
-    code: trimmedCode,
-    title: DISPATCH_REJECTED.headline,
-    message: DISPATCH_REJECTED.message,
-  };
-}
 
 /** User-facing copy for terminal worker execute failures (wire failure from sidecar). */
 export function workerFailureDisplay(worker?: WorkerTask): WorkerFailureDisplay | undefined {
