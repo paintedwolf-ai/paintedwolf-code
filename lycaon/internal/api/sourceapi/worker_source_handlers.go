@@ -117,21 +117,16 @@ func (s *Workspace) handleGetWorkerSourceRaw(
 	_, _ = w.Write(result.Bytes)
 }
 
-func (s *Workspace) handleBrowseWorkerSource(
-	w http.ResponseWriter,
-	r *http.Request,
-	p *project.Project,
-	sel workersource.Selector,
-) {
+func (s *Workspace) handleBrowseWorkerSource(w http.ResponseWriter, r *http.Request, p *project.Project, sel workersource.Selector) {
 	q := r.URL.Query()
 	rootID := strings.TrimSpace(q.Get("root_id"))
-	scope, err := workersource.Open(r.Context(), s.WorkerWorkspaces, requestscope.Caller(r), p, q.Get("session_id"), sel, rootID)
+	scope, err := workersource.Open(r.Context(), s.WorkerWorkspaces, requestscope.Caller(r), p,
+		q.Get("session_id"), sel, rootID)
 	if err != nil {
 		s.writeWorkerSourceError(w, r, err)
 		return
 	}
 	defer scope.Release()
-
 	listing, err := projectsource.BrowseProjectSource(scope.Project, rootID, q.Get("dir"))
 	if err != nil {
 		s.writeSourceReadError(w, r, err)
