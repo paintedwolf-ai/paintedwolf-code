@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
@@ -45,7 +46,7 @@ func (in *inputs) openStream(operand commandprogram.Field) {
 			reader = bytes.NewReader(nil)
 		} else {
 			if tools.IsSensitivePath(bound.Resolved.DisplayPath) {
-				in.stop = safecmd.Reject("JQ_PATH_DENIED", map[string]any{"path": bound.Resolved.DisplayPath})
+				in.stop = safecmd.Reject(policycode.JqPathDenied, map[string]any{"path": bound.Resolved.DisplayPath})
 				return
 			}
 			stream, err := in.inv.owners.Revisions.OpenTextStream(in.inv.ctx, in.inv.tc, bound.Resolved.Abs)

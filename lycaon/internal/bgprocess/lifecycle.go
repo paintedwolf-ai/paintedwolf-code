@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/indexwatch"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -421,7 +422,7 @@ func (r *Output) publishTerminal(ctx context.Context, proc *Process) confine.Obs
 	})
 	stamped.Observation = confinement.MergedObservation(stamped.Observation)
 	completion.BoundaryRefusal = string(stamped.Attribution)
-	completion.GuidanceCodes = append([]string(nil), stamped.GuidanceCodes...)
+	completion.GuidanceCodes = append([]policycode.Code(nil), stamped.GuidanceCodes...)
 	completion.Observation = stamped.Observation
 	completion.UnshownRefusals = max(0, len(stamped.Observation.Refusals.Refusals)-shown)
 	r.jobs.mu.Lock()

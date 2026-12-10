@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
@@ -104,7 +105,7 @@ func TestPageApprovalRetainsEntryDenials(t *testing.T) {
 					action := proposedActionFromPolicy(platform.PolicyContext{ToolName: tool, ToolArgs: map[string]any{"project_dir": ".", "path": entry}})
 					result, err := gate.Evaluate(t.Context(), action)
 					testutil.FailErr(t, "evaluate static entry policy", err)
-					if !result.Denied || result.DenyCode != "APPROVAL_RULE_DENIED" {
+					if !result.Denied || result.DenyCode != policycode.ApprovalRuleDenied {
 						t.Fatalf("%s entry %q bypassed path deny: %+v", tool, entry, result)
 					}
 				}

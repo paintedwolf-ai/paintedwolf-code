@@ -22,7 +22,7 @@ function boardOf(workers: NonNullable<BoardView["workers"]>): BoardView {
   } as unknown as BoardView;
 }
 
-describe("worker-badge-model (D6)", () => {
+describe("worker-badge-model", () => {
   it("counts a grandchild worker's pending human checkpoint as '1 need you'", () => {
     const child = task({
       id: "job-child",

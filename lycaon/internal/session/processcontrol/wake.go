@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/observability/watchdiag"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -286,7 +287,7 @@ func CommandCompletionDigest(completion bgprocess.Completion) string {
 		digest += "\nboundary_refusal=" + completion.BoundaryRefusal
 	}
 	if len(completion.GuidanceCodes) > 0 {
-		digest += "\ncodes=" + strings.Join(completion.GuidanceCodes, ",")
+		digest += "\ncodes=" + strings.Join(policycode.Strings(completion.GuidanceCodes), ",")
 	}
 	digest += sandboxRefusalLines(completion.Observation)
 	digest += gitTransportLines(completion.Observation)

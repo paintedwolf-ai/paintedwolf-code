@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/secretharvest"
 	"github.com/lycaon/lycaon/internal/secretmatch"
@@ -509,9 +510,8 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 	slices.Sort(sortedNeg)
 	for _, t := range sortedNeg {
 		cctx := negCell.Context(ctx, "neg-rej-"+t)
-		_ = h.BlockPlane.RejectObservation(cctx, t, "coordinator", nil, &toolrejection.ToolReject{
-			Code: "UNMATCHED_NEGATIVE_WITNESS_CODE",
-		})
+		// A reject that carries no code matches no code-selected rule.
+		_ = h.BlockPlane.RejectObservation(cctx, t, "coordinator", nil, &toolrejection.ToolReject{})
 		h.EvalCount++
 	}
 
@@ -559,8 +559,10 @@ func (h *Harness) RunToolRejectedProducers(ctx context.Context, cells []AuthCell
 				}
 				_ = h.takeAdvisories()
 				h.resetExercisedEdges()
+				// The harness compiles the stock catalog, so the code a rule keys on is a stock code.
+				code, _ := policycode.Resolve(codes[0])
 				rErr := RejectObservation(cctx, h.BlockPlane, invokedTool, cell.ProfileID, sessID, args, &toolrejection.ToolReject{
-					Code: codes[0],
+					Code: code,
 					Data: data,
 				})
 				h.EvalCount++

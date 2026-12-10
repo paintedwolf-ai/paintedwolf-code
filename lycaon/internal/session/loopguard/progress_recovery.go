@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hintregistry"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,9 +23,7 @@ func progressRecoveryFromFailure(failure *api.InvocationFailure) progressRecover
 	if failure == nil || failure.Details == nil {
 		return progressRecovery{}
 	}
-	switch failure.Code {
-	case "PROGRESS_ITEM_NOT_FOUND", "PROGRESS_STALE_BASIS", "PROGRESS_RESULT_HANDLE_UNKNOWN":
-	default:
+	if !hintregistry.InFamily(failure.Code, hintregistry.FamilyProgressSnapshot) {
 		return progressRecovery{}
 	}
 	rawSnap, present := failure.Details["snapshot"]
@@ -82,7 +82,7 @@ func (r progressRecovery) matches(args map[string]any) bool {
 		return false
 	}
 	switch r.code {
-	case "PROGRESS_ITEM_NOT_FOUND", "PROGRESS_STALE_BASIS":
+	case policycode.ProgressItemNotFound.String(), policycode.ProgressStaleBasis.String():
 		if !m.HasRowEdits() {
 			return false
 		}
@@ -107,7 +107,7 @@ func (r progressRecovery) matches(args map[string]any) bool {
 			}
 		}
 		return true
-	case "PROGRESS_RESULT_HANDLE_UNKNOWN":
+	case policycode.ProgressResultHandleUnknown.String():
 		if len(r.validHandles) == 0 {
 			return len(m.AcknowledgeResults) == 0
 		}
@@ -141,7 +141,7 @@ func (g *MemoryDoomLoopGuard) resolvedProgressPrerequisite(ctx context.Context, 
 		code = state.lastCode
 	}
 	g.mu.RUnlock()
-	if resolve == nil || code != "PROGRESS_MISSING" && code != "PROGRESS_RECONCILIATION_REQUIRED" {
+	if resolve == nil || code != policycode.ProgressMissing.String() && code != policycode.ProgressReconciliationRequired.String() {
 		return "", nil
 	}
 	state, err := resolve(ctx, sessionID)
@@ -153,9 +153,9 @@ func (g *MemoryDoomLoopGuard) resolvedProgressPrerequisite(ctx context.Context, 
 	}
 	resolved := false
 	switch code {
-	case "PROGRESS_MISSING":
+	case policycode.ProgressMissing.String():
 		resolved = !progress.PrerequisiteMissing(state.Missing, state.WorkerChild, state.ReviewLoopActive)
-	case "PROGRESS_RECONCILIATION_REQUIRED":
+	case policycode.ProgressReconciliationRequired.String():
 		resolved = state.WorkerChild || state.Reconciliation == nil
 	}
 	if resolved {

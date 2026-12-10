@@ -14,7 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/isolation"
+
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -59,7 +60,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	var out []rejectinventory.Witness
 	add := func(state, tool, decision, wantCode string, rej *toolrejection.ToolReject) {
 		t.Helper()
-		if rej == nil || rej.Code != wantCode {
+		if rej == nil || rej.Code.String() != wantCode {
 			t.Fatalf("%s: got %+v, want *ToolReject(%s)", state, rej, wantCode)
 		}
 		out = append(out, rejectinventory.Witness{
@@ -67,7 +68,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			Recipient: "coordinator",
 			State:     state,
 			Decision:  decision,
-			Code:      rej.Code,
+			Code:      rej.Code.String(),
 		})
 	}
 
@@ -79,7 +80,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	// 1. internal/tools/confine_roots.go:89 (ValidateAttachedRootsForAction).
 	add("confine_roots_control_plane_path", "command",
 		"param github.com/lycaon/lycaon/internal/tools.writeRootRefusalReject.err",
-		isolation.CodeCapabilityRequestInvalid,
+		policycode.SandboxCapabilityRequestInvalid.String(),
 		tools.ValidateAttachedRootsForAction([]string{controlPlaneFile}))
 
 	// 2. internal/tools/projectpaths/projectpaths.go:58 (ResolveRead).
@@ -96,7 +97,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 	add("projectpaths_control_plane", "read",
 		"param github.com/lycaon/lycaon/internal/tools/projectpaths.controlPlaneReject.modelPath",
-		isolation.CodeControlPlaneDenied, resolveRej)
+		policycode.SandboxControlPlaneDenied.String(), resolveRej)
 
 	// 3. internal/tools/socket_spawn.go (all 5 sites: lines 40, 47, 53, 77, 83).
 	sockDir, err := os.MkdirTemp("/tmp", "b3-") //nolint:usetesting // Unix socket paths have a kernel byte limit.
@@ -123,27 +124,27 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	_, rej := tools.FinalizeSocketGrantsForSpawn(sockCtx, sockNilCtx)
 	add("socket_spawn_missing_runtime", "command",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationSocket.SocketCapabilityRuntime",
-		isolation.CodeSocketPermitRequired, rej)
+		policycode.SandboxSocketPermitRequired.String(), rej)
 
 	sockErrCtx := sockNilCtx
 	sockErrCtx.Socket.SocketCapabilityRuntime = stubSocketRuntime{err: errors.New("socket permit error")}
 	_, rej = tools.FinalizeSocketGrantsForSpawn(sockCtx, sockErrCtx)
 	add("socket_spawn_consume_error", "command",
 		"(github.com/lycaon/lycaon/internal/tools.SocketCapabilityRuntime).ConsumePermit",
-		isolation.CodeSocketPermitRequired, rej)
+		policycode.SandboxSocketPermitRequired.String(), rej)
 
 	sockFalseCtx := sockNilCtx
 	sockFalseCtx.Socket.SocketCapabilityRuntime = stubSocketRuntime{allow: false}
 	_, rej = tools.FinalizeSocketGrantsForSpawn(sockCtx, sockFalseCtx)
 	add("socket_spawn_consume_false", "command",
 		"(github.com/lycaon/lycaon/internal/tools.SocketCapabilityRuntime).ConsumePermit",
-		isolation.CodeSocketPermitRequired, rej)
+		policycode.SandboxSocketPermitRequired.String(), rej)
 
 	// ClaimDeclaredSocket line 83: no reviewed socket authority for this call.
 	_, rej = tools.ClaimDeclaredSocket(sockCtx, tools.ToolContext{}, sockPath)
 	add("socket_claim_unreviewed", "command",
 		rejectinventory.DecisionIdentity(tools.FinalizeSocketGrantsForSpawn),
-		isolation.CodeSocketPermitRequired, rej)
+		policycode.SandboxSocketPermitRequired.String(), rej)
 
 	// ClaimDeclaredSocket line 77: durable grant with unretained binding mode.
 	unretainedGrant := grant
@@ -154,7 +155,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	_, rej = tools.ClaimDeclaredSocket(sockCtx, unretainedCtx, sockPath)
 	add("socket_claim_unretained_binding", "command",
 		"(github.com/lycaon/lycaon/internal/socketref.Binding).Mode",
-		isolation.CodeSocketPathChanged, rej)
+		policycode.SandboxSocketPathChanged.String(), rej)
 
 	// 4. internal/tools/execution_capability.go (all 2 sites: lines 74, 79 via ConfineRequestForSpawn).
 	var execNilCtx tools.ToolContext
@@ -162,7 +163,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	_, rej = tools.ConfineRequestForSpawn(t.Context(), execNilCtx, nil)
 	add("exec_capability_missing_permit", "command",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationExecution.executionPermit",
-		isolation.CodeExecutionAuthorizationChanged, rej)
+		policycode.SandboxExecutionAuthorizationChanged.String(), rej)
 
 	execMismatchCtx := execNilCtx
 	execMismatchCtx.Identity.SessionID = "sess-1"
@@ -175,7 +176,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	_, rej = tools.ConfineRequestForSpawn(t.Context(), execMismatchCtx, nil)
 	add("exec_capability_permit_mismatch", "command",
 		"(*github.com/lycaon/lycaon/internal/tools.executionPermit).matchesLocked",
-		isolation.CodeExecutionAuthorizationChanged, rej)
+		policycode.SandboxExecutionAuthorizationChanged.String(), rej)
 
 	// 5. internal/coordinator/loopwake/wait_authority.go (all 2 sites: lines 47, 62 via RegisterWaitTool).
 	waitReg := tools.NewDefaultRegistry()
@@ -194,7 +195,7 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 	add("wait_port_ready_loopback_denied", "wait",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
-		isolation.CodeTryLoopbackConnect, portWaitRej)
+		policycode.SandboxTryLoopbackConnect.String(), portWaitRej)
 
 	_, httpWaitErr := waitReg.Run(t.Context(), "wait", map[string]any{
 		"conditions": []any{map[string]any{"kind": "http_ready", "url": "http://127.0.0.1:8080/health"}},
@@ -205,12 +206,12 @@ func collectBatch3AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 	add("wait_http_ready_loopback_denied", "wait",
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
-		isolation.CodeTryLoopbackConnect, httpWaitRej)
+		policycode.SandboxTryLoopbackConnect.String(), httpWaitRej)
 
 	// 6. internal/toolrejection/tool_reject.go:82 (RefuseLoopbackPort).
 	add("toolrejection_refuse_loopback_port", "fetch_url",
 		"github.com/lycaon/lycaon/internal/httpaction.hopLoopbackTarget",
-		isolation.CodeTryLoopbackConnect,
+		policycode.SandboxTryLoopbackConnect.String(),
 		toolrejection.RefuseLoopbackPort(8080, "http://127.0.0.1:8080"))
 
 	return out

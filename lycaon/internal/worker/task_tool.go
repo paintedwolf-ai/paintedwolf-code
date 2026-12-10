@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
@@ -96,7 +97,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		agentType := identity.AgentType
 		if _, err := deps.Agents.Get(agentType); err != nil {
 			return "", &toolrejection.ToolReject{
-				Code: "WORKER_TYPE_UNAVAILABLE",
+				Code: policycode.WorkerTypeUnavailable,
 				Data: map[string]any{"agent_type": agentType, "reason": "unknown_agent_type"},
 			}
 		}
@@ -131,13 +132,13 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		jobID := uuid.NewString()
 		if !projScope.HasRoots && !prompts.AgentRunsWithoutWorkspace(agentType) {
 			return "", &toolrejection.ToolReject{
-				Code: "WORKER_WORKSPACE_REQUIRED",
+				Code: policycode.WorkerWorkspaceRequired,
 				Data: map[string]any{"agent_type": agentType, "reason": "project_roots_required"},
 			}
 		}
 		if agentdef.DeclaresAny(agentType, agentdef.CapabilityExternal) && deps.WebSearchEnabled != nil && !deps.WebSearchEnabled() {
 			return "", &toolrejection.ToolReject{
-				Code: "WEB_SEARCH_DISABLED",
+				Code: policycode.WebSearchDisabled,
 				Data: map[string]any{"agent_type": agentType},
 			}
 		}
@@ -192,7 +193,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			}
 			var active *ReviewAssignmentActiveError
 			if errors.As(err, &active) {
-				return "", &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "task", "field": "workflow_work_id", "reason": "review_assignment_already_active", "action": "wait_for_work", "job_ids": []string{active.JobID}, "workflow_work_id": task.WorkflowWorkID}}
+				return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "task", "field": "workflow_work_id", "reason": "review_assignment_already_active", "action": "wait_for_work", "job_ids": []string{active.JobID}, "workflow_work_id": task.WorkflowWorkID}}
 			}
 			return "", err
 		}

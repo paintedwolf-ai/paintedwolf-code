@@ -8969,7 +8969,7 @@ export interface components {
             action?: components["schemas"]["ActionDescriptor"];
             /** @description Facts the tool's handler stated for its action card, such as what it found or the HTTP status it got. Stored with the result; never part of the model's tool result. */
             card_facts?: components["schemas"]["ActionFact"][];
-            /** @description Quiet-chrome for Den verbose prefs. Host stamps from the policy registry (`guard:` emit, advisory/informational/expected_behavior categories, info|warning severity) or a structured reject `code` with no registry row. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …). */
+            /** @description Quiet-chrome for Den verbose prefs. The host stamps the visibility the raised code's category, severity and emit channel declare in the policy vocabulary, or its approval outcome declares; a result with no code is `normal`. `benign` hides unless verbose; `normal` stays visible (worker_dispatch, SPEC_POSTURE, …). */
             ui_visibility?: components["schemas"]["ToolResultUiVisibility"];
             /** @description Producer-stated worker dispatch identity. */
             dispatch?: components["schemas"]["WorkerDispatch"];
@@ -12544,10 +12544,10 @@ export interface components {
             reason: string;
         };
         /**
-         * @description The closeout rejection code of the failed requirement. `REPORT_FENCE_UNREADABLE`: the coordinator's report JSON had members the report does not declare, or of the wrong type; the host stored the members it could read and names the rest. `REPORT_DOCUMENT_INVALID`: a field broke the report schema's rules. `REPORT_CLAIM_UNREPORTED`: a claim the review left open or overturned has no finding. `REPORT_INVENTORY_UNACCOUNTED`: scanner groups have neither an assessment nor a set-aside.
+         * @description The closeout rejection code of a document requirement a stored run report failed. The values are the policy codes that declare the report_document family; each code's policy describes the requirement.
          * @enum {string}
          */
-        CompletionReportDefectCode: "REPORT_FENCE_UNREADABLE" | "REPORT_DOCUMENT_INVALID" | "REPORT_CLAIM_UNREPORTED" | "REPORT_INVENTORY_UNACCOUNTED";
+        CompletionReportDefectCode: "REPORT_CLAIM_UNREPORTED" | "REPORT_DOCUMENT_INVALID" | "REPORT_FENCE_UNREADABLE" | "REPORT_INVENTORY_UNACCOUNTED";
         /** @description One document requirement a stored run report failed. */
         CompletionReportDefect: {
             code: components["schemas"]["CompletionReportDefectCode"];

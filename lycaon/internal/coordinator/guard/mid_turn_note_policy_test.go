@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 )
@@ -20,8 +21,8 @@ func TestMidTurnNotePoliciesWarnOnce(t *testing.T) {
 		t.Fatal("stock OAR pipeline unavailable")
 	}
 	for _, code := range []string{
-		guidance.MidTurnNoteUngroundedCode, guidance.MidTurnNoteHandleUngroundCode, guidance.MidTurnNoteURLOnlyCode,
-		guidance.MidTurnNoteArtifactCode, guidance.MidTurnNoteSyntaxCode, guidance.MidTurnNoteEmbedCode, guidance.MidTurnNoteWaitFallbackCode, guidance.MidTurnNoteEvidenceUnreadable, guidance.MidTurnNoteImageCode,
+		policycode.MidTurnNoteUngrounded.String(), policycode.MidTurnNoteHandleUnground.String(), policycode.MidTurnNoteUrlOnlyUnground.String(),
+		policycode.MidTurnNoteArtifactUnknown.String(), policycode.MidTurnNoteInvalidSyntax.String(), policycode.MidTurnNoteMarkdownEmbed.String(), policycode.MidTurnNoteWaitFallback.String(), policycode.MidTurnNoteEvidenceUnreadable.String(), policycode.MidTurnNoteImageUnobserved.String(),
 	} {
 		t.Run(code, func(t *testing.T) {
 			gc := oar.NewGuardContext()
@@ -34,7 +35,7 @@ func TestMidTurnNotePoliciesWarnOnce(t *testing.T) {
 			if res.Decision == nil || res.Decision.Effect != oarcore.EffectWarn {
 				t.Fatalf("decision = %+v", res.Decision)
 			}
-			if res.Decision.Code != code {
+			if res.Decision.Code.String() != code {
 				t.Fatalf("decision code = %q, want %q", res.Decision.Code, code)
 			}
 		})
@@ -54,7 +55,7 @@ func TestUnreadableEvidenceCopyNamesNoCitationDefect(t *testing.T) {
 	cfg, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load stock policy", err)
 	facts := map[string]any{"paintedwolf.mid_turn_evidence_unreadable": true, "paintedwolf.mid_turn_citation_attempted": true, "paintedwolf.mid_turn_citations_required": true}
-	for _, code := range []string{WaitHiddenTextCode, guidance.MidTurnNoteEvidenceUnreadable} {
+	for _, code := range []string{policycode.WaitHiddenText.String(), policycode.MidTurnNoteEvidenceUnreadable.String()} {
 		entry, ok := cfg.HintCodes[code]
 		if !ok {
 			t.Fatalf("%s missing from stock policy", code)
@@ -85,14 +86,14 @@ func TestWithheldMidTurnNoteCopyStatesToolsAlreadyRan(t *testing.T) {
 		"paintedwolf.offender_sample":             "bad#1",
 	}
 	for _, code := range []string{
-		guidance.MidTurnNoteUngroundedCode,
-		guidance.MidTurnNoteHandleUngroundCode,
-		guidance.MidTurnNoteURLOnlyCode,
-		guidance.MidTurnNoteArtifactCode,
-		guidance.MidTurnNoteSyntaxCode,
-		guidance.MidTurnNoteEmbedCode,
-		guidance.MidTurnNoteImageCode,
-		guidance.MidTurnNoteEvidenceUnreadable,
+		policycode.MidTurnNoteUngrounded.String(),
+		policycode.MidTurnNoteHandleUnground.String(),
+		policycode.MidTurnNoteUrlOnlyUnground.String(),
+		policycode.MidTurnNoteArtifactUnknown.String(),
+		policycode.MidTurnNoteInvalidSyntax.String(),
+		policycode.MidTurnNoteMarkdownEmbed.String(),
+		policycode.MidTurnNoteImageUnobserved.String(),
+		policycode.MidTurnNoteEvidenceUnreadable.String(),
 	} {
 		entry, ok := cfg.HintCodes[code]
 		if !ok {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -345,7 +346,7 @@ func TestCommandSchemaProjectsUntilCompleteByProfileParking(t *testing.T) {
 				ran = 0
 				_, err := newExec(blockedPolicy, asEntry).Invoke(t.Context(), "command", map[string]any{"command": "echo hi", "until_complete": flagVal}, tc)
 				tr := toolrejection.AsToolReject(err)
-				if tr == nil || tr.Code != "TOOL_ARGS_INVALID" {
+				if tr == nil || tr.Code != policycode.ToolArgsInvalid {
 					t.Fatalf("expected TOOL_ARGS_INVALID when profile cannot park (entry=%v, val=%v), got err=%v", asEntry, flagVal, err)
 				}
 				if ran != 0 {

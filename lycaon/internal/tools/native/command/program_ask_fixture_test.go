@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -384,7 +385,7 @@ func (f *askComposedFixture) gitOperation() command.NativeOperation {
 	return command.NativeOperation{Tools: gitTools, Prepare: func(_ context.Context, paths *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
 		spec, ok, err := commandprogram.ResolveCommand(req.Argv)
 		if err != nil || !ok || !strings.HasPrefix(spec.Name, "git ") {
-			return command.NativePrepared{}, &toolrejection.ToolReject{Code: "COMMAND_NATIVE_FORM_UNSUPPORTED", Data: map[string]any{"command": "git"}}
+			return command.NativePrepared{}, &toolrejection.ToolReject{Code: policycode.CommandNativeFormUnsupported, Data: map[string]any{"command": "git"}}
 		}
 		bound, err := commandprogram.CatalogBinder{}.Bind(spec, req.Argv)
 		if err != nil {

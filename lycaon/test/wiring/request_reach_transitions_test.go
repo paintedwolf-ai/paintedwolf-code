@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
@@ -94,8 +95,8 @@ func runAskFirstAndResumedScenario(t *testing.T, oracle *reachOracle) {
 			t.Fatalf("Ask request %d failed reach check:\n%s", i, strings.Join(viols, "\n"))
 		}
 	}
-	if !slices.Contains(codes, "DISALLOWED_AGENT") && !slices.Contains(codes, tools.AskModeActiveCode) {
-		t.Fatalf("expected DISALLOWED_AGENT or %s among Ask refusal codes, got %v", tools.AskModeActiveCode, codes)
+	if !slices.Contains(codes, "DISALLOWED_AGENT") && !slices.Contains(codes, policycode.SessionAskModeActive.String()) {
+		t.Fatalf("expected DISALLOWED_AGENT or %s among Ask refusal codes, got %v", policycode.SessionAskModeActive, codes)
 	}
 }
 

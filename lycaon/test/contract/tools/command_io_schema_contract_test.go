@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -55,7 +56,7 @@ func TestCommandToolSchemaRejectsRetiredIOArguments(t *testing.T) {
 			args[key] = v
 		}
 		reject := tools.ValidateCallArguments("command", args, meta.ArgsSchema, tools.ToolContext{})
-		if reject == nil || reject.Code != "TOOL_ARGS_INVALID" || reject.Data["tool"] != "command" {
+		if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["tool"] != "command" {
 			t.Fatalf("retired argument %q: reject = %#v, want TOOL_ARGS_INVALID for command", name, reject)
 		}
 	}

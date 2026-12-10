@@ -8,8 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolprofiles"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,9 +15,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
@@ -87,7 +88,7 @@ func TestExtractArchiveToolRejectsZipSlip(t *testing.T) {
 		"dest": "out",
 	}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "EXTRACT_ZIP_SLIP" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ExtractZipSlip {
 		t.Fatalf("err = %v want EXTRACT_ZIP_SLIP", err)
 	}
 }
@@ -125,7 +126,7 @@ func TestExtractArchiveToolRoutesGovernedEntries(t *testing.T) {
 				assertReviewDeclined(t, err, tc.entry)
 			} else {
 				var reject *toolrejection.ToolReject
-				if !errors.As(err, &reject) || reject.Code != tc.code {
+				if !errors.As(err, &reject) || reject.Code.String() != tc.code {
 					t.Fatalf("err = %v, want %s", err, tc.code)
 				}
 			}
@@ -180,7 +181,7 @@ func TestExtractArchiveToolRejectsUnsupportedFormat(t *testing.T) {
 		"dest": "out-7z",
 	}, tctx)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "EXTRACT_FORMAT_UNSUPPORTED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ExtractFormatUnsupported {
 		t.Fatalf("sdk.7z err = %v", err)
 	}
 	if reject.Data["extract_format_cause"] != "unsupported_suffix" ||
@@ -215,7 +216,7 @@ func TestExtractArchiveToolRejectsUnsupportedFormat(t *testing.T) {
 		Dest:    "out-bad-format",
 		Format:  "7z",
 	}, tctx)
-	if !errors.As(err, &reject) || reject.Code != "EXTRACT_FORMAT_UNSUPPORTED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ExtractFormatUnsupported {
 		t.Fatalf("explicit format err = %v", err)
 	}
 	if reject.Data["extract_format_cause"] != "invalid_format" ||
@@ -335,7 +336,7 @@ func TestExtractEntryLimitPrecedesCommit(t *testing.T) {
 			budget := &extractBudget{entries: int(archiveLimit("archive_extract_entries")) - 1}
 			err = tc.extract(sink, archive.EffectLocation(), budget, protectedEntryGuard)
 			var reject *toolrejection.ToolReject
-			if !errors.As(err, &reject) || reject.Code != "EXTRACT_ENTRY_LIMIT" {
+			if !errors.As(err, &reject) || reject.Code != policycode.ExtractEntryLimit {
 				t.Fatalf("over-limit extraction: %v", err)
 			}
 			files, err := os.ReadDir(filepath.Join(tmpDir, "out"))
@@ -364,7 +365,7 @@ func TestExtractSizeLimitPrecedesCommit(t *testing.T) {
 	budget := &extractBudget{bytes: archiveLimit("archive_extract_bytes") - 1}
 	_, err = writeExtractFile(sink, sink.target("existing.txt"), strings.NewReader("xx"), budget)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "EXTRACT_SIZE_EXCEEDED" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ExtractSizeExceeded {
 		t.Fatalf("oversized entry: %v", err)
 	}
 	got, err := os.ReadFile(existing)
@@ -408,7 +409,7 @@ func TestExtractArchiveCatalogCeilingsAtBoundaryAndOnePast(t *testing.T) {
 	testutil.FailErr(t, "at expansion ratio", err)
 	ratioBudget.addEntry("at-ratio.txt", n)
 	var reject *toolrejection.ToolReject
-	if _, err := writeExtractFile(sink, sink.target("past-ratio.txt"), strings.NewReader("a"), ratioBudget); !errors.As(err, &reject) || reject.Code != "EXTRACT_SIZE_EXCEEDED" {
+	if _, err := writeExtractFile(sink, sink.target("past-ratio.txt"), strings.NewReader("a"), ratioBudget); !errors.As(err, &reject) || reject.Code != policycode.ExtractSizeExceeded {
 		t.Fatalf("one byte past expansion ratio: %v", err)
 	}
 
@@ -419,7 +420,7 @@ func TestExtractArchiveCatalogCeilingsAtBoundaryAndOnePast(t *testing.T) {
 	testutil.FailErr(t, "at entry 25,000", entryBudget.checkEntry())
 	entryBudget.addEntry("e25000.txt", 1)
 	reject = nil
-	if err := entryBudget.checkEntry(); !errors.As(err, &reject) || reject.Code != "EXTRACT_ENTRY_LIMIT" {
+	if err := entryBudget.checkEntry(); !errors.As(err, &reject) || reject.Code != policycode.ExtractEntryLimit {
 		t.Fatalf("entry 25,001: %v", err)
 	}
 
@@ -434,7 +435,33 @@ func TestExtractArchiveCatalogCeilingsAtBoundaryAndOnePast(t *testing.T) {
 	testutil.FailErr(t, "at 128 MiB", err)
 	byteBudget.addEntry("at-bytes.txt", n)
 	reject = nil
-	if _, err := writeExtractFile(sink, sink.target("past-bytes.txt"), strings.NewReader("x"), byteBudget); !errors.As(err, &reject) || reject.Code != "EXTRACT_SIZE_EXCEEDED" {
+	if _, err := writeExtractFile(sink, sink.target("past-bytes.txt"), strings.NewReader("x"), byteBudget); !errors.As(err, &reject) || reject.Code != policycode.ExtractSizeExceeded {
 		t.Fatalf("one byte past 128 MiB: %v", err)
+	}
+}
+
+// An archive or destination of the wrong kind refuses with its code before
+// anything is extracted.
+func TestExtractArchiveToolRefusesMissingAndMisshapenPaths(t *testing.T) {
+	tmpDir := t.TempDir()
+	writeTestZip(t, filepath.Join(tmpDir, "sdk.zip"), map[string]string{"a.txt": "a"})
+	testutil.FailErr(t, "mkdir dir.zip", os.MkdirAll(filepath.Join(tmpDir, "dir.zip"), 0o755))
+	testutil.FailErr(t, "write file dest", os.WriteFile(filepath.Join(tmpDir, "file"), []byte("x"), 0o644))
+	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
+	for _, tc := range []struct {
+		path, dest string
+		code       policycode.Code
+	}{
+		{"missing.zip", "out", policycode.ExtractNotFound},
+		{"dir.zip", "out", policycode.ExtractIsDirectory},
+		{"sdk.zip", "file", policycode.ExtractDestNotDir},
+	} {
+		_, err := tool.Run(context.Background(), map[string]any{"path": tc.path, "dest": tc.dest}, nativefixture.Context(tmpDir))
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tc.code {
+			t.Errorf("%s -> %s: err = %v, want %v", tc.path, tc.dest, err, tc.code)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(tmpDir, "out")); !os.IsNotExist(err) {
+		t.Fatalf("a refused extraction created its destination: %v", err)
 	}
 }

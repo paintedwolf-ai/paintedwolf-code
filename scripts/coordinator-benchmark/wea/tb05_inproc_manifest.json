@@ -6,6 +6,7 @@
   "pinned_product_owner_source": {
     "git_head": "bbeb46e72ce3d1cfc052259cadcce29185bb40bd",
     "git_tree": "1830e4d60ed640d4ecf386653377498788fa9320",
+    "overlay_manifest_git_head": "834893ba496e5d1c4e1de220d8545c5e1bb3ca91",
     "go_owner_packages": [
       "lycaon/internal/editordoc",
       "lycaon/internal/sourceledger",
@@ -20,7 +21,7 @@
   "test_only_overlay_files": [
     {
       "path": "lycaon/test/wea/tb05_edits_test.go",
-      "sha256": "749d7c9013aae5f2386595bf070db3935df35ae5bf8696aba2d7e445dcc4482c",
+      "sha256": "ee31e2a8b4399090e4633d485f6b5d730572b1893a848289eaf24e356ca7ff68",
       "test_only": true
     }
   ],

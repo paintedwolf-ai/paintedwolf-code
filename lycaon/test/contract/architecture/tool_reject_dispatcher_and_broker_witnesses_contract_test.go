@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -43,7 +44,7 @@ func batch4AuthorityScope(site rejectinventory.Site) bool {
 		"internal/toolexecution/approval_refusal.go":
 		return true
 	case "internal/toolexecution/write_root_capability.go":
-		return site.Line == 106 || site.Line == 117 || site.Line == 163
+		return site.Line == 107 || site.Line == 118 || site.Line == 164
 	default:
 		return false
 	}
@@ -58,11 +59,11 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		if !errors.As(err, &reject) || reject == nil {
 			t.Fatalf("%s: expected *toolrejection.ToolReject, got %v", name, err)
 		}
-		if reject.Code != wantCode {
+		if reject.Code.String() != wantCode {
 			t.Fatalf("%s: reject code = %q, want %q", name, reject.Code, wantCode)
 		}
 		witnesses = append(witnesses, rejectinventory.Witness{
-			Code:     reject.Code,
+			Code:     reject.Code.String(),
 			Decision: decision,
 		})
 	}
@@ -80,7 +81,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"watch port_ready loopback denied",
 		err,
-		isolation.CodeTryLoopbackConnect,
+		policycode.SandboxTryLoopbackConnect.String(),
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
 	)
 
@@ -90,7 +91,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"watch http_ready loopback denied",
 		err,
-		isolation.CodeTryLoopbackConnect,
+		policycode.SandboxTryLoopbackConnect.String(),
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.LoopbackConnectGranted",
 	)
 
@@ -108,7 +109,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"httpaction socks_proxy incompatible with direct_ip",
 		err,
-		isolation.CodeSocksProxyInvalid,
+		policycode.SandboxSocksProxyInvalid.String(),
 		"field github.com/lycaon/lycaon/internal/tools.InvocationLocal.SocksProxyEnv",
 	)
 
@@ -118,7 +119,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"page capture loopback denied",
 		err,
-		isolation.CodeTryLoopbackConnect,
+		policycode.SandboxTryLoopbackConnect.String(),
 		"param github.com/lycaon/lycaon/internal/tools/native/page.requireLoopbackAuthority.rawURL",
 	)
 
@@ -146,7 +147,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"redirect read without approval gate",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.Approvals.approvalGate",
 	)
 
@@ -155,7 +156,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execGateDeny.Approvals.SetCheckpointManager(ctx, nil, batch4StubApprovalGate{
 		result: &hitl.ApprovalResult{
 			Denied:      true,
-			DenyCode:    hitl.CodeApprovalRuleDenied,
+			DenyCode:    policycode.ApprovalRuleDenied,
 			DenySubject: outsideRead,
 		},
 	})
@@ -164,7 +165,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"redirect read denied by approval gate",
 		err,
-		hitl.CodeApprovalRuleDenied,
+		policycode.ApprovalRuleDenied.String(),
 		"field github.com/lycaon/lycaon/internal/hitl.ApprovalResult.Denied",
 	)
 
@@ -176,7 +177,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"redirect read without readPathPreflight",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.Boundary.readPathPreflight",
 	)
 
@@ -194,7 +195,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"redirect read preflight declined by user",
 		err,
-		isolation.CodeReadPathDenied,
+		policycode.SandboxReadPathDenied.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.PathPreflightResult.Authorized",
 	)
 
@@ -209,7 +210,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"redirect read preflight did not install authority",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.PathPreflightResult.Authorized",
 	)
 
@@ -228,7 +229,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"redirect read non-human policy refusal",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"param github.com/lycaon/lycaon/internal/toolexecution.approvalRefusalReject.cause",
 	)
 
@@ -239,7 +240,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"redirect write root without writeRootPreflight",
 		err,
-		isolation.CodeApprovalUnavailable,
+		policycode.SandboxApprovalUnavailable.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.Boundary.writeRootPreflight",
 	)
 
@@ -255,7 +256,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"redirect write root preflight declined by user",
 		err,
-		isolation.CodeWriteRootDenied,
+		policycode.SandboxWriteRootDenied.String(),
 		"field github.com/lycaon/lycaon/internal/toolexecution.PathPreflightResult.Authorized",
 	)
 
@@ -301,13 +302,13 @@ func TestBatch4AuthorityRefusalWitnessGateDetectsUnwitnessedSite(t *testing.T) {
 	}{
 		{
 			name:     "drop httpaction socks_proxy witness",
-			code:     isolation.CodeSocksProxyInvalid,
+			code:     policycode.SandboxSocksProxyInvalid.String(),
 			decision: "field github.com/lycaon/lycaon/internal/tools.InvocationLocal.SocksProxyEnv",
 			wantFile: "internal/httpaction/tool.go",
 		},
 		{
 			name:     "drop write_root_capability writeRootPreflight witness",
-			code:     isolation.CodeApprovalUnavailable,
+			code:     policycode.SandboxApprovalUnavailable.String(),
 			decision: "field github.com/lycaon/lycaon/internal/toolexecution.Boundary.writeRootPreflight",
 			wantFile: "internal/toolexecution/write_root_capability.go",
 		},

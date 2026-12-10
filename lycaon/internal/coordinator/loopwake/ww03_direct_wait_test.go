@@ -19,8 +19,9 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/await/awaittest"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/isolation"
+
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -438,7 +439,7 @@ func TestWW03C02EligibilityAlternatives(t *testing.T) {
 			"until_complete": true,
 			"conditions":     []any{map[string]any{"kind": "process_done", "handles": []any{"ghost-handle"}}},
 		}, tctx)
-		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "TOOL_ARGS_INVALID" {
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.ToolArgsInvalid {
 			t.Fatalf("unavailable until_complete err = %v, want TOOL_ARGS_INVALID", err)
 		}
 	})
@@ -457,7 +458,7 @@ func TestWW03C02EligibilityAlternatives(t *testing.T) {
 			"conditions": []any{map[string]any{"kind": "process_done"}},
 		}, tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID, Agent: "worker_readonly"}})
 		var reject *toolrejection.ToolReject
-		if !errors.As(err, &reject) || reject.Code != "WAIT_CONDITION_NOT_ALLOWED" {
+		if !errors.As(err, &reject) || reject.Code != policycode.WaitConditionNotAllowed {
 			t.Fatalf("restricted profile err = %v, want WAIT_CONDITION_NOT_ALLOWED", err)
 		}
 
@@ -466,7 +467,7 @@ func TestWW03C02EligibilityAlternatives(t *testing.T) {
 			"conditions": []any{map[string]any{"kind": "next_worker_done", "handles": []any{"worker-typo"}}},
 		}, tctx)
 		reject = toolrejection.AsToolReject(err)
-		if reject == nil || reject.Code != "WORKER_NAME_UNKNOWN" || reject.Data["worker"] != "worker-typo" {
+		if reject == nil || reject.Code != policycode.WorkerNameUnknown || reject.Data["worker"] != "worker-typo" {
 			t.Fatalf("unknown worker err = %v, want WORKER_NAME_UNKNOWN", err)
 		}
 	})
@@ -724,8 +725,8 @@ func TestWW03C05HTTPPortReadiness(t *testing.T) {
 			Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID},
 			Local:    tools.InvocationLocal{LoopbackConnectGranted: false},
 		})
-		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != isolation.CodeTryLoopbackConnect {
-			t.Fatalf("missing grant port_ready err = %v, want %s", err, isolation.CodeTryLoopbackConnect)
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SandboxTryLoopbackConnect {
+			t.Fatalf("missing grant port_ready err = %v, want %s", err, policycode.SandboxTryLoopbackConnect)
 		}
 
 		// Exact authorized port parks and persists LoopbackPorts.
@@ -802,8 +803,8 @@ func TestWW03C05HTTPPortReadiness(t *testing.T) {
 			Identity: tools.InvocationIdentity{SessionID: "s1", ProjectID: testdbseed.DefaultProjectID},
 			Local:    tools.InvocationLocal{LoopbackConnectGranted: true, LoopbackConnectPorts: []uint16{port + 1}},
 		})
-		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != isolation.CodeTryLoopbackConnect {
-			t.Fatalf("wrong-port http_ready err = %v, want %s", err, isolation.CodeTryLoopbackConnect)
+		if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SandboxTryLoopbackConnect {
+			t.Fatalf("wrong-port http_ready err = %v, want %s", err, policycode.SandboxTryLoopbackConnect)
 		}
 
 		methodsMu.Lock()

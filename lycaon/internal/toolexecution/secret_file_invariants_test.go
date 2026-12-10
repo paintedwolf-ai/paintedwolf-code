@@ -7,19 +7,19 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/testutil/exposure"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
-
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
 	"github.com/lycaon/lycaon/internal/testsecret"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -457,7 +457,7 @@ func TestInvariant4_UnsafeRawValueRejection(t *testing.T) {
 			if !errors.As(err, &reject) {
 				t.Fatalf("%s err = %v, want *ToolReject", tool, err)
 			}
-			if reject.Code != "SECRET_REFERENCE_VALUE_UNSAFE" {
+			if reject.Code != policycode.SecretReferenceValueUnsafe {
 				t.Fatalf("%s reject code = %q, want SECRET_REFERENCE_VALUE_UNSAFE", tool, reject.Code)
 			}
 		}

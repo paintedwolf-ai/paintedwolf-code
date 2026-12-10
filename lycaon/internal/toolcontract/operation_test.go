@@ -2,6 +2,7 @@ package toolcontract
 
 import (
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"testing"
 )
 
@@ -49,7 +50,7 @@ func TestProducerPublicationRequiresCompleteEligibleOutcome(t *testing.T) {
 	for _, result := range []ProducerResult{
 		{Status: 0, Terminal: ProducerCompleted, PublicationEligible: true},
 		{Status: 0, Terminal: ProducerInterrupted, Complete: true, PublicationEligible: true},
-		{Status: 0, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, StopCode: "COMMAND_LIMIT_EXCEEDED"},
+		{Status: 0, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true, StopCode: policycode.CommandLimitExceeded},
 		{Status: 1, Terminal: ProducerCompleted, Complete: true, PublicationEligible: true},
 		{Status: -1, Terminal: ProducerCompleted}, {Terminal: "invented"},
 	} {

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testsetup/dns"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -90,7 +91,7 @@ func TestPythonStrictFirstContactNamesTheInvokingTool(t *testing.T) {
 		t.Fatalf("first contact presentation: tool=%q command=%q", plan.Presentation.Tool, plan.Presentation.Command)
 	}
 	response := lastPythonResponse(t, run)
-	if response.Stop == nil || response.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || response.Stdout != "" || requests.Load() != 0 {
+	if response.Stop == nil || response.Stop.Code != policycode.HttpRequestHostDenied || response.Stdout != "" || requests.Load() != 0 {
 		t.Fatal("first contact decline did not terminate the Python call once")
 	}
 }
@@ -148,7 +149,7 @@ func TestPythonAndCurlHostOverrideOnDeclinedFirstContact(t *testing.T) {
 	cards := promptReviewingCards(t, session, "decline the route for Python and curl", func(_ int, _ wire.CheckpointEvent) string { return "decline" })
 	res := lastPythonResponse(t, run)
 	curl := session.outcome(t, "call-c")
-	if res.Stop == nil || res.Stop.Code != "HTTP_REQUEST_HOST_DENIED" || len(cards) == 0 || curl.Status != 7 || curl.StopCode != "HTTP_REQUEST_HOST_DENIED" || hits.Load() != 0 {
+	if res.Stop == nil || res.Stop.Code != policycode.HttpRequestHostDenied || len(cards) == 0 || curl.Status != 7 || curl.StopCode != "HTTP_REQUEST_HOST_DENIED" || hits.Load() != 0 {
 		t.Fatalf("declined route: Python stop=%v curl exit=%d stop=%s receiver requests=%d", res.Stop, curl.Status, curl.StopCode, hits.Load())
 	}
 	// A rejected route persists for this chat. Use a fresh chat to observe a

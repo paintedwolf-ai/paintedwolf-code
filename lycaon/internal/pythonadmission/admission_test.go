@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -32,15 +33,15 @@ func TestErrnoOutcomeTableDistinguishesRecoverableAndTerminal(t *testing.T) {
 		}
 	}
 
-	terminal := map[AdmissionCondition]pythonruntime.StopCode{
-		ConditionReadOnlyWrite:         pythonruntime.StopEffectNotAllowed,
-		ConditionOutOfScopePath:        pythonruntime.StopEffectNotAllowed,
-		ConditionProtectedSink:         pythonruntime.StopEffectNotAllowed,
-		ConditionEffectDenied:          pythonruntime.StopEffectNotAllowed,
-		ConditionCancelled:             pythonruntime.StopCancelled,
-		ConditionRevisionConflict:      pythonruntime.StopRevisionConflict,
-		ConditionWorkLimitExceeded:     pythonruntime.StopWorkLimitExceeded,
-		ConditionUnsupportedSharedView: pythonruntime.StopEffectNotAllowed,
+	terminal := map[AdmissionCondition]policycode.Code{
+		ConditionReadOnlyWrite:         policycode.CommandEffectNotAllowed,
+		ConditionOutOfScopePath:        policycode.CommandEffectNotAllowed,
+		ConditionProtectedSink:         policycode.CommandEffectNotAllowed,
+		ConditionEffectDenied:          policycode.CommandEffectNotAllowed,
+		ConditionCancelled:             policycode.PythonCancelled,
+		ConditionRevisionConflict:      policycode.CommandRevisionConflict,
+		ConditionWorkLimitExceeded:     policycode.PythonWorkLimitExceeded,
+		ConditionUnsupportedSharedView: policycode.CommandEffectNotAllowed,
 	}
 	for cond, wantStop := range terminal {
 		entry, ok := LookupOutcome(cond)
@@ -114,7 +115,7 @@ func TestReadOnlyRefusalLatchesStopAndSealsStreamsAndPipe(t *testing.T) {
 	if dec.Kind != pythonruntime.DecisionStop {
 		t.Fatalf("decision kind = %s, want stop", dec.Kind)
 	}
-	if dec.Stop == nil || dec.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if dec.Stop == nil || dec.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("stop = %+v, want COMMAND_EFFECT_NOT_ALLOWED", dec.Stop)
 	}
 	if !latch.Stopped() {
@@ -148,7 +149,7 @@ func TestReadOnlyRefusalLatchesStopAndSealsStreamsAndPipe(t *testing.T) {
 	if rec.CallID != "call-abc" || rec.Actor != "agent:coder" || rec.View != "workspace:main" || rec.Surface != "direct_python" {
 		t.Fatalf("pinned identity mismatch: %+v", rec)
 	}
-	if rec.StopCode != pythonruntime.StopEffectNotAllowed || rec.DeclaredFrame == nil || rec.DeclaredFrame.Line != 14 {
+	if rec.StopCode != policycode.CommandEffectNotAllowed || rec.DeclaredFrame == nil || rec.DeclaredFrame.Line != 14 {
 		t.Fatalf("unexpected admission record: %+v", rec)
 	}
 }
@@ -246,7 +247,7 @@ func TestWorkspaceScopeProtectedSinkAndHostWorkLimit(t *testing.T) {
 			},
 		})
 		testutil.FailErr(t, "admit traversal", err)
-		if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != pythonruntime.StopEffectNotAllowed {
+		if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != policycode.CommandEffectNotAllowed {
 			t.Fatalf("traversal decision = %+v, want COMMAND_EFFECT_NOT_ALLOWED", dec)
 		}
 	})
@@ -269,7 +270,7 @@ func TestWorkspaceScopeProtectedSinkAndHostWorkLimit(t *testing.T) {
 			},
 		})
 		testutil.FailErr(t, "admit protected sink", err)
-		if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != pythonruntime.StopEffectNotAllowed {
+		if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != policycode.CommandEffectNotAllowed {
 			t.Fatalf("protected sink decision = %+v, want COMMAND_EFFECT_NOT_ALLOWED", dec)
 		}
 	})
@@ -300,7 +301,7 @@ func TestWorkspaceScopeProtectedSinkAndHostWorkLimit(t *testing.T) {
 			HostWorkCost: 50,
 		})
 		testutil.FailErr(t, "admit work 2", err)
-		if dec2.Kind != pythonruntime.DecisionStop || dec2.Stop == nil || dec2.Stop.Code != pythonruntime.StopWorkLimitExceeded {
+		if dec2.Kind != pythonruntime.DecisionStop || dec2.Stop == nil || dec2.Stop.Code != policycode.PythonWorkLimitExceeded {
 			t.Fatalf("work 2 = %+v, want PYTHON_WORK_LIMIT_EXCEEDED", dec2)
 		}
 	})
@@ -395,7 +396,7 @@ func TestObserverFailsClosedWithoutPolicyAndEnforcesAllowedEffects(t *testing.T)
 			})
 			cancel()
 			testutil.FailErr(t, "admit "+string(fam), err)
-			if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != pythonruntime.StopEffectNotAllowed {
+			if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != policycode.CommandEffectNotAllowed {
 				t.Fatalf("family %s with nil policy = %+v, want COMMAND_EFFECT_NOT_ALLOWED", fam, dec)
 			}
 			if !latch.Stopped() {
@@ -428,7 +429,7 @@ func TestObserverFailsClosedWithoutPolicyAndEnforcesAllowedEffects(t *testing.T)
 			})
 			cancel()
 			testutil.FailErr(t, "admit empty policy "+string(fam), err)
-			if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != pythonruntime.StopEffectNotAllowed {
+			if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != policycode.CommandEffectNotAllowed {
 				t.Fatalf("family %s with empty policy decision = %+v, want COMMAND_EFFECT_NOT_ALLOWED", fam, dec)
 			}
 			if !latch.Stopped() {
@@ -484,7 +485,7 @@ func TestObserverFailsClosedWithoutPolicyAndEnforcesAllowedEffects(t *testing.T)
 					Target:    tc.target,
 				})
 				testutil.FailErr(t, "admit "+tc.name, err)
-				if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != pythonruntime.StopEffectNotAllowed {
+				if dec.Kind != pythonruntime.DecisionStop || dec.Stop == nil || dec.Stop.Code != policycode.CommandEffectNotAllowed {
 					t.Fatalf("%s decision = %+v, want COMMAND_EFFECT_NOT_ALLOWED", tc.name, dec)
 				}
 			})

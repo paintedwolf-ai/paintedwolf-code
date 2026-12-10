@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 // IsNullOperand identifies native device operands only. Substrings in external
@@ -89,7 +90,7 @@ func validateWindowsOperand(operand string, names fspath.OperandNames) error {
 }
 
 func invalidOperand(operand, reason string) error {
-	return &PathError{Code: "COMMAND_OPERAND_INVALID", Operand: operand, Cause: errors.New(reason)}
+	return &PathError{Code: policycode.CommandOperandInvalid, Operand: operand, Cause: errors.New(reason)}
 }
 func validateOutputPath(path string, nul bool) error {
 	if !nul && !utf8.ValidString(path) {

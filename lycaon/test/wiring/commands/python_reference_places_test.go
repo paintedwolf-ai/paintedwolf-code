@@ -14,12 +14,13 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
+
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -29,7 +30,7 @@ func recordPlaces(t *testing.T, result *wire.ToolResult, want ...pythonruntime.R
 	var observed []pythonruntime.ReferencePlace
 	advisories := 0
 	for _, feedback := range result.Feedback {
-		if feedback.Code != toolrejection.SecretReferenceNotResolvedCode {
+		if feedback.Code != policycode.SecretReferenceNotResolved.String() {
 			continue
 		}
 		advisories++
@@ -190,7 +191,7 @@ func TestPythonUnresolvedPlaceListBound(t *testing.T) {
 			}
 			recordPlaces(t, result, want...)
 			for _, f := range result.Feedback {
-				if f.Code == toolrejection.SecretReferenceNotResolvedCode {
+				if f.Code == policycode.SecretReferenceNotResolved.String() {
 					if fmt.Sprint(f.Details["secret_unresolved_places_total"]) != strconv.Itoa(n) || fmt.Sprint(f.Details["secret_unresolved_places_omitted"]) != strconv.Itoa(n-16) {
 						t.Fatal("feedback lost the true place count")
 					}
@@ -237,7 +238,7 @@ func TestPythonScreensManagedTextInHostStop(t *testing.T) {
 	code := fmt.Sprintf("import requests\nv=%q\nrequests.get(%q+v,data='plain')", sinkSentinel, server.URL+"/catalog/")
 	runRecordSteps(t, run, recordScript(code))
 	out := lastPythonResponse(t, run)
-	if hits.Load() != 0 || out.Stop == nil || out.Stop.Code != "TOOL_ARGS_INVALID" {
+	if hits.Load() != 0 || out.Stop == nil || out.Stop.Code != policycode.ToolArgsInvalid {
 		t.Fatal("expected a host validation stop before transport")
 	}
 	dest, cause, found := strings.Cut(out.Stop.Reason, ": ")
@@ -293,7 +294,7 @@ requests.Session().send(r)`
 	results := runRecordSteps(t, run, recordScript(write), recordScript(invalid))
 	var filePlace bool
 	for _, f := range results[0].Feedback {
-		if f.Code != toolrejection.SecretReferenceNotResolvedCode {
+		if f.Code != policycode.SecretReferenceNotResolved.String() {
 			continue
 		}
 		raw, err := json.Marshal(f.Details["secret_unresolved_places"])

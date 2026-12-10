@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 )
 
 const procSubstPrefix = "/dev/fd/"
@@ -377,7 +378,7 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 			index, err := f.e.expander.EvaluateArithmeticNode(ctx, f, item.Index, item.Span)
 			if err != nil {
 				var expErr *ExpansionError
-				if errors.As(err, &expErr) && expErr.Code == codeSecretValueOpaque {
+				if errors.As(err, &expErr) && expErr.Code.String() == policycode.SecretValueOpaque.String() {
 					expErr.OpaqueOperation = "subscript"
 				}
 				return nil, err

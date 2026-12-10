@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -100,7 +101,7 @@ func (f *frame) source(ctx context.Context, s commandsurface.Statement, fields F
 	}
 	defer func() { finalErr = errors.Join(finalErr, lease.Close()) }()
 	if err := preflight(lease.Plan.Statements, f.e.ports); err != nil {
-		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: "COMMAND_SYNTAX_UNSUPPORTED", EffectCertainty: toolcontract.NoEffect}, err)
+		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandSyntaxUnsupported, EffectCertainty: toolcontract.NoEffect}, err)
 		var refusal *EvaluationRefusal
 		errors.As(err, &refusal)
 		rejected := f.refuse(refusal.Node, refusal.Code, refusal.Expected, nil)
@@ -142,8 +143,8 @@ func (f *frame) sourceRefusal(ctx context.Context, run *childRun, s commandsurfa
 		}
 		return f.refuse(s.SyntaxLocation, diagnostic.Code, diagnostic.Expected, err)
 	case errors.As(err, &integrity):
-		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: "COMMAND_OPERAND_INVALID", EffectCertainty: toolcontract.NoEffect}, err)
-		return f.refuse(s.SyntaxLocation, "COMMAND_OPERAND_INVALID", "an exact captured source unit", err)
+		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandOperandInvalid, EffectCertainty: toolcontract.NoEffect}, err)
+		return f.refuse(s.SyntaxLocation, policycode.CommandOperandInvalid, "an exact captured source unit", err)
 	default:
 		return f.settle(ctx, run, ownerResult(err), err)
 	}

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	experimentalsys "github.com/tetratelabs/wazero/experimental/sys"
 	"github.com/tetratelabs/wazero/sys"
 )
@@ -263,7 +264,7 @@ func (w *WorkspaceSysFS) admit(family EffectFamily, operation, relPath string, a
 	if err != nil {
 		if w.ctx.Err() != nil && w.latch != nil {
 			w.latch.Trigger(TerminalStop{
-				Code:        StopCancelled,
+				Code:        policycode.PythonCancelled,
 				Reason:      err.Error(),
 				OperationID: opID,
 			})
@@ -281,7 +282,7 @@ func (w *WorkspaceSysFS) admit(family EffectFamily, operation, relPath string, a
 		return opID, ErrnoToSys(dec.Errno)
 	case DecisionStop:
 		stop := TerminalStop{
-			Code:        StopEffectNotAllowed,
+			Code:        policycode.CommandEffectNotAllowed,
 			Reason:      dec.Reason,
 			OperationID: opID,
 		}

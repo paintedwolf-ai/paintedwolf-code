@@ -2,7 +2,7 @@ package toolexecution
 
 import (
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
-
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools"
 	"strings"
 	"testing"
@@ -140,7 +140,7 @@ func TestParseSocksProxyArg(t *testing.T) {
 		t.Fatalf("false = (%v, %v)", ok, reject)
 	}
 	_, reject = capabilityrequest.ParseSocksProxyArg(map[string]any{"socks_proxy": "yes"})
-	if reject == nil || reject.Code != "SANDBOX_SOCKS_PROXY_INVALID" {
+	if reject == nil || reject.Code != policycode.SandboxSocksProxyInvalid {
 		t.Fatalf("non-bool reject = %+v", reject)
 	}
 }
@@ -161,7 +161,7 @@ func TestFinalizeDirectIPForSpawnMismatch(t *testing.T) {
 	if reject == nil {
 		t.Fatal("expected mismatch reject")
 	}
-	if reject.Code != "SANDBOX_DIRECT_IP_AUTHORIZATION_CHANGED" {
+	if reject.Code != policycode.SandboxDirectIpAuthorizationChanged {
 		t.Fatalf("reject code = %q", reject.Code)
 	}
 }

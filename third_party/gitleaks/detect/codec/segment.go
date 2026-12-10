@@ -143,40 +143,32 @@ func toOriginal(predecessors []*EncodedSegment, decoded startEnd) startEnd {
 	return toOriginalBudget(predecessors, decoded, nil)
 }
 func toOriginalBudget(predecessors []*EncodedSegment, decoded startEnd, meter *budget.Meter) startEnd {
-	meter.Work(1)
-	if len(predecessors) == 0 {
-		return decoded
+	for len(predecessors) > 0 {
+		decoded = startEnd{
+			start: encodedBoundary(predecessors, decoded.start, false, meter),
+			end:   encodedBoundary(predecessors, decoded.end, true, meter),
+		}
+		predecessors = predecessors[0].predecessors
 	}
+	return decoded
+}
 
-	// Map the decoded value one level up where it was encoded
-	encoded := startEnd{}
-
-	for _, p := range predecessors {
+// Between replacements the last segment supplies the cumulative displacement.
+// Inside a replacement the encoded bytes are indivisible evidence.
+func encodedBoundary(segments []*EncodedSegment, at int, end bool, meter *budget.Meter) int {
+	shift := 0
+	for _, segment := range segments {
 		meter.Work(1)
-		if !p.decoded.overlaps(decoded) {
-			continue // Not in scope
+		if at <= segment.decoded.start {
+			break
 		}
-
-		// If fully contained, return the segments original start/end
-		if p.decoded.contains(decoded) {
-			return p.original
+		if at < segment.decoded.end {
+			if end {
+				return segment.encoded.end
+			}
+			return segment.encoded.start
 		}
-
-		// Map the value to be relative to the predecessors's decoded values
-		if encoded.end == 0 {
-			encoded = p.encoded.add(p.decoded.overflow(decoded))
-		} else {
-			encoded = encoded.merge(p.encoded.add(p.decoded.overflow(decoded)))
-		}
+		shift = segment.encoded.end - segment.decoded.end
 	}
-
-	// Should only get here if the thing passed in wasn't in a decoded
-	// value. This shouldn't be the case
-	if encoded.end == 0 {
-		return decoded
-	}
-
-	// Climb up another level
-	// (NOTE: each segment references all the predecessors)
-	return toOriginalBudget(predecessors[0].predecessors, encoded, meter)
+	return at + shift
 }

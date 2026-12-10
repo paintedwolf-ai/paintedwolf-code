@@ -12,6 +12,7 @@ import (
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
 	"gopkg.in/op/go-logging.v1"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
@@ -29,7 +30,7 @@ func parseFormat(explicit string) (string, error) {
 	case "json", "yaml", "toml":
 		return strings.ToLower(strings.TrimSpace(explicit)), nil
 	default:
-		return "", safecmd.Reject("JQ_FORMAT_INVALID", map[string]any{
+		return "", safecmd.Reject(policycode.JqFormatInvalid, map[string]any{
 			"format":  explicit,
 			"allowed": []string{"auto", "json", "yaml", "toml"},
 		})

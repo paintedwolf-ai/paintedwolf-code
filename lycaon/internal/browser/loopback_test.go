@@ -3,6 +3,7 @@ package browser
 import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"os"
 	"path/filepath"
@@ -39,7 +40,7 @@ func TestResolveCaptureTarget_rejectsNonLoopback(t *testing.T) {
 	_, err := resolveCaptureTarget(CaptureRequest{URL: "http://example.com/"})
 	rej := &browserengine.RejectError{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "CAPTURE_URL_NOT_LOOPBACK" {
+	if !ok || rej.Code != policycode.CaptureUrlNotLoopback {
 		t.Fatalf("got %#v want CAPTURE_URL_NOT_LOOPBACK", err)
 	}
 }
@@ -92,7 +93,7 @@ func TestResolveCaptureTarget_rejectsMissingStaticEntry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := resolveCaptureTarget(tc.req)
 			rej := &browserengine.RejectError{}
-			if !errors.As(err, &rej) || rej.Code != "CAPTURE_STATIC_ENTRY_MISSING" || rej.Data["entry"] != tc.wantEntry {
+			if !errors.As(err, &rej) || rej.Code != policycode.CaptureStaticEntryMissing || rej.Data["entry"] != tc.wantEntry {
 				t.Fatalf("got %#v want CAPTURE_STATIC_ENTRY_MISSING entry=%q", err, tc.wantEntry)
 			}
 		})
@@ -111,7 +112,7 @@ func TestResolveCaptureTarget_pathWithoutProjectDir(t *testing.T) {
 	_, err := resolveCaptureTarget(CaptureRequest{Path: "/talks/"})
 	rej := &browserengine.RejectError{}
 	ok := errors.As(err, &rej)
-	if !ok || rej.Code != "CAPTURE_TARGET_INVALID" {
+	if !ok || rej.Code != policycode.CaptureTargetInvalid {
 		t.Fatalf("got %#v", err)
 	}
 }

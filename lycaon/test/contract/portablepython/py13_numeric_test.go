@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -392,7 +393,7 @@ while True:
 		if respCancel.CleanCompletion {
 			t.Fatalf("expected non-clean stop on kernel cancel, got CleanCompletion=true")
 		}
-		if respCancel.Stop == nil || respCancel.Stop.Code != "PYTHON_CANCELLED" {
+		if respCancel.Stop == nil || respCancel.Stop.Code != policycode.PythonCancelled {
 			t.Fatalf("expected stop code=PYTHON_CANCELLED, got %+v", respCancel.Stop)
 		}
 		summary.KernelCancelMS = float64(elapsedCancel.Milliseconds())
@@ -416,7 +417,7 @@ while True:
 		if respFuel.CleanCompletion {
 			t.Fatalf("expected fuel exhaustion stop, got CleanCompletion=true")
 		}
-		if respFuel.Stop == nil || respFuel.Stop.Code != "PYTHON_WORK_LIMIT_EXCEEDED" {
+		if respFuel.Stop == nil || respFuel.Stop.Code != policycode.PythonWorkLimitExceeded {
 			t.Fatalf("expected stop code=PYTHON_WORK_LIMIT_EXCEEDED, got %+v", respFuel.Stop)
 		}
 		summary.KernelFuelExhausted = true

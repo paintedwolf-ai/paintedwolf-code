@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -66,7 +67,7 @@ func projectToolBody(ctx context.Context, recallAvailable bool, row api.Message)
 	content, fitted, isHistory := raw, len(raw) <= 2048, false
 	if !fitted {
 		content, fitted, isHistory = projectRecallHistoryPage(ctx, recallAvailable, raw, 2048, row.ToolResult.ToolArgs)
-		if !fitted && !isHistory && row.ToolResult.Tool == "recall" {
+		if !fitted && !isHistory && row.ToolResult.Tool == toolcontract.ToolRecall {
 			content, fitted = projectRecallSearch(raw, 2048)
 		}
 	}

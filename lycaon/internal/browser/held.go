@@ -10,6 +10,7 @@ import (
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
 )
 
@@ -65,7 +66,7 @@ func NormalizeViewport(width, height int) (int, int, error) {
 	}
 	if width < MinViewportDim || height < MinViewportDim ||
 		width > MaxViewportDim || height > MaxViewportDim {
-		return 0, 0, browserengine.Reject("CAPTURE_VIEWPORT_BOUNDS", map[string]any{
+		return 0, 0, browserengine.Reject(policycode.CaptureViewportBounds, map[string]any{
 			"width":          width,
 			"height":         height,
 			"min_edge":       MinViewportDim,
@@ -80,7 +81,7 @@ func NormalizeViewport(width, height int) (int, int, error) {
 // OpenHeld resolves the target, creates a page, mounts fetch, navigates, and waits idle.
 func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error) {
 	if pool == nil {
-		return nil, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_pool"})
+		return nil, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "nil_pool"})
 	}
 	width, height, err := NormalizeViewport(opts.Width, opts.Height)
 	if err != nil {
@@ -101,7 +102,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 		var perr error
 		proxy, perr = startLoopbackProxy(ctx, opts.Loopback)
 		if perr != nil {
-			return nil, browserengine.Reject("CAPTURE_SERVE_FAILED", map[string]any{"reason": "loopback_proxy", "detail": perr.Error()})
+			return nil, browserengine.Reject(policycode.CaptureServeFailed, map[string]any{"reason": "loopback_proxy", "detail": perr.Error()})
 		}
 		proxyAddr = proxy.Addr()
 	}
@@ -173,7 +174,7 @@ func (h *HeldPage) LoopbackPolicy() LoopbackPolicy {
 // Reload re-navigates the held page with a new route table, re-injecting its driver.
 func (h *HeldPage) Reload(ctx context.Context, width, height int, wait string, routes []RouteRule) error {
 	if h == nil || h.Page == nil || h.Page.GetContext() == nil {
-		return browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_page"})
+		return browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "nil_page"})
 	}
 	if err := ValidateRoutes(routes); err != nil {
 		return err
@@ -218,7 +219,7 @@ type ActReport struct {
 // Act runs a bounded action script on the held page, settling after each step.
 func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction func(CaptureAction, json.RawMessage)) (ActReport, error) {
 	if h == nil || h.Page == nil || h.Page.GetContext() == nil {
-		return ActReport{}, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_page"})
+		return ActReport{}, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "nil_page"})
 	}
 	if err := validateActions(actions); err != nil {
 		return ActReport{}, err
@@ -246,7 +247,7 @@ func (h *HeldPage) Act(ctx context.Context, actions []CaptureAction, onAction fu
 // Snapshot returns the universal {state, snapshot, log, artifact} without closing the page.
 func (h *HeldPage) Snapshot(ctx context.Context, opts SnapshotOpts) (CaptureResult, error) {
 	if h == nil || h.Page == nil || h.Page.GetContext() == nil {
-		return CaptureResult{}, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_page"})
+		return CaptureResult{}, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "nil_page"})
 	}
 	ctx, cancel := pageOperationContext(ctx, h.Page, RasterizeTimeout)
 	defer cancel()
@@ -270,7 +271,7 @@ func (h *HeldPage) Snapshot(ctx context.Context, opts SnapshotOpts) (CaptureResu
 // Filmstrip runs actions while collecting per-settle frames (keeps page open).
 func (h *HeldPage) Filmstrip(ctx context.Context, actions []CaptureAction, selector, caption string) (CaptureResult, error) {
 	if h == nil || h.Page == nil {
-		return CaptureResult{}, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_page"})
+		return CaptureResult{}, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "nil_page"})
 	}
 	ctx, cancel := pageOperationContext(ctx, h.Page, RasterizeTimeout)
 	defer cancel()
@@ -325,7 +326,7 @@ func (h *HeldPage) Close(ctx context.Context) error {
 // Capture opens, drives, snapshots, and closes one page.
 func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureResult, error) {
 	if c == nil || c.Pool == nil {
-		return CaptureResult{}, browserengine.Reject("BROWSER_UNAVAILABLE", map[string]any{"reason": "nil_pool"})
+		return CaptureResult{}, browserengine.Reject(policycode.BrowserUnavailable, map[string]any{"reason": "nil_pool"})
 	}
 	mode, err := NormalizeCaptureMode(req.Mode)
 	if err != nil {

@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/policyfacts"
@@ -235,8 +236,8 @@ func TestEvidenceLedgerCompactionIndependence(t *testing.T) {
 	if afterAudits.WorkerSummaryStatus != "complete" {
 		t.Fatalf("worker summary status = %q want complete", afterAudits.WorkerSummaryStatus)
 	}
-	if afterAudits.UnverifiableCode != guidance.WorkerEvidenceHandleUnknownCode {
-		t.Fatalf("unverifiable code = %q want %q", afterAudits.UnverifiableCode, guidance.WorkerEvidenceHandleUnknownCode)
+	if afterAudits.UnverifiableCode != policycode.WorkerEvidenceHandleUnknown.String() {
+		t.Fatalf("unverifiable code = %q want %q", afterAudits.UnverifiableCode, policycode.WorkerEvidenceHandleUnknown)
 	}
 }
 
@@ -282,7 +283,7 @@ func TestRenderOARResultDeliversTheWarnDecision(t *testing.T) {
 	mgr := advisoryTestManager(t)
 	res := &oar.PipelineResult{
 		Enforced: true,
-		Decision: &oar.Decision{Effect: oarcore.EffectWarn, Code: "DOOM_LOOP_REPEAT_WARN"},
+		Decision: &oar.Decision{Effect: oarcore.EffectWarn, Code: policycode.DoomLoopRepeatWarn},
 	}
 	refuse, blocked, err := mgr.Coordinator.Feedback.RenderResult(context.Background(), oar.AnchorToolPost, res)
 	testutil.FailErr(t, "renderOARResult", err)
@@ -296,7 +297,7 @@ func TestRenderOARResultDeliversTheWarnDecision(t *testing.T) {
 
 func TestErrGroundingNudgeSingleCodeQueues(t *testing.T) {
 	mgr := advisoryTestManager(t)
-	nudge := &guidance.ErrGroundingNudge{Code: "COORDINATOR_UNGROUNDED_CLAIM"}
+	nudge := &guidance.ErrGroundingNudge{Code: policycode.CoordinatorUngroundedClaim}
 	mgr.Coordinator.Guidance.QueueAdvisories(t.Context(), "sess-one", nudge.Nudges())
 	if id := mgr.Coordinator.Runtime.Kicks().TakePendingKickIDUnless("sess-one", nil); id != "guidance:COORDINATOR_UNGROUNDED_CLAIM:session:sess-one" {
 		t.Fatalf("kick id = %q", id)
@@ -306,7 +307,7 @@ func TestErrGroundingNudgeSingleCodeQueues(t *testing.T) {
 // [OAR-COPY-1] A queued grounding warning must keep the evaluated branch.
 func TestGroundingNudgeQueuesFrozenCopy(t *testing.T) {
 	mgr := advisoryTestManager(t)
-	nudge := &guidance.ErrGroundingNudge{Code: "COORDINATOR_UNGROUNDED_CLAIM", Data: map[string]any{"count": 99}, Copy: map[string]string{"what": "Measured 3 claims", "fix": "Keep literal {{ count }}"}}
+	nudge := &guidance.ErrGroundingNudge{Code: policycode.CoordinatorUngroundedClaim, Data: map[string]any{"count": 99}, Copy: map[string]string{"what": "Measured 3 claims", "fix": "Keep literal {{ count }}"}}
 	mgr.Coordinator.Guidance.QueueAdvisories(t.Context(), "frozen", nudge.Nudges())
 	if mgr.Coordinator.Runtime.Kicks().TakePendingKickIDUnless("frozen", nil) == "" {
 		t.Fatal("frozen nudge was not queued")
@@ -321,7 +322,7 @@ func TestGroundingNudgeQueuesFrozenCopy(t *testing.T) {
 // [OAR-COPY-1] A guard conversion must keep both the evaluated display and facts.
 func TestGuardRefusalPreservesFrozenCopy(t *testing.T) {
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
-	nudge := &guidance.ErrGroundingNudge{Code: "COORDINATOR_UNGROUNDED_CLAIM", Data: map[string]any{"count": 99}, Copy: map[string]string{"what": "Measured 3 claims", "fix": "Retain {{ count }} literally"}}
+	nudge := &guidance.ErrGroundingNudge{Code: policycode.CoordinatorUngroundedClaim, Data: map[string]any{"count": 99}, Copy: map[string]string{"what": "Measured 3 claims", "fix": "Retain {{ count }} literally"}}
 	reject := policyfacts.RejectFromGuardErr(t.Context(), nudge)
 	if reject == nil || !strings.Contains(reject.Body, "Measured 3 claims") || !strings.Contains(reject.Body, "{{ count }}") || !errors.Is(reject, nudge) {
 		t.Fatalf("guard conversion lost frozen delivery or cause: %#v", reject)

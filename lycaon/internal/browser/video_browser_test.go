@@ -14,6 +14,7 @@ import (
 	"github.com/ysmood/gson"
 
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -89,7 +90,7 @@ func TestDecodeVideoCropsToARegion(t *testing.T) {
 	_, _, err = pool.DecodeVideo(t.Context(), videoFixture(t, "rgb.mp4", "video/mp4"),
 		VideoFrameRequest{TimesMS: []float64{0}, Crop: &VideoCrop{X: 400, Y: 0, Width: 10, Height: 10}})
 	var rej *browserengine.RejectError
-	if !errors.As(err, &rej) || rej.Code != "VIDEO_WINDOW_INVALID" || rej.Data["reason"] != "crop_outside_video" || rej.Data["width"] != 320 {
+	if !errors.As(err, &rej) || rej.Code != policycode.VideoWindowInvalid || rej.Data["reason"] != "crop_outside_video" || rej.Data["width"] != 320 {
 		t.Fatalf("crop outside the video = %v", err)
 	}
 }
@@ -109,7 +110,7 @@ func TestDecodeVideoSpreadsFramesAcrossAWindow(t *testing.T) {
 	}
 	_, _, err = pool.DecodeVideo(t.Context(), media, VideoFrameRequest{Spread: 2, StartMS: 5000})
 	var rej *browserengine.RejectError
-	if !errors.As(err, &rej) || rej.Code != "VIDEO_WINDOW_INVALID" || rej.Data["reason"] != "window_outside_video" {
+	if !errors.As(err, &rej) || rej.Code != policycode.VideoWindowInvalid || rej.Data["reason"] != "window_outside_video" {
 		t.Fatalf("window past the end = %v", err)
 	}
 }
@@ -145,13 +146,13 @@ func TestDecodeVideoRejectsWhatTheBrowserCannotPlay(t *testing.T) {
 	} {
 		_, _, err := pool.DecodeVideo(t.Context(), media, VideoFrameRequest{Spread: 2})
 		var rej *browserengine.RejectError
-		if !errors.As(err, &rej) || rej.Code != "VIDEO_UNDECODABLE" {
+		if !errors.As(err, &rej) || rej.Code != policycode.VideoUndecodable {
 			t.Fatalf("undecodable video = %v", err)
 		}
 	}
 	_, _, err := pool.DecodeVideo(t.Context(), videoFixture(t, "rgb.mp4", "video/mp4"), VideoFrameRequest{Spread: MaxVideoFrames + 1})
 	var rej *browserengine.RejectError
-	if !errors.As(err, &rej) || rej.Code != "VIDEO_FRAMES_BOUNDS" {
+	if !errors.As(err, &rej) || rej.Code != policycode.VideoFramesBounds {
 		t.Fatalf("too many frames = %v", err)
 	}
 }

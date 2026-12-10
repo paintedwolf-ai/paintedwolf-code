@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -208,7 +209,7 @@ func TestFindExecWithoutDispatcherRefuses(t *testing.T) {
 	h := newHarness(t, findTree)
 	request := requestFor(h, "find", "tree", "-exec", "printf", "{}", ";")
 	result, err := invokeSearch(h.owners, t.Context(), h.tc, mustPaths(t, h), nil, request, streamsFor())
-	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "COMMAND_NATIVE_FORM_UNSUPPORTED" || result.Terminal != toolcontract.ProducerRefused {
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.CommandNativeFormUnsupported || result.Terminal != toolcontract.ProducerRefused {
 		t.Fatalf("no dispatcher: %+v %v", result, err)
 	}
 }
@@ -236,7 +237,7 @@ func TestFindDeleteRoutesThroughRecoverableRemoval(t *testing.T) {
 	r = h.exec("", "find", "tree", "-maxdepth", "0", "-delete")
 	r.expect(t, "non-empty directory", "", "find: cannot delete 'tree': Directory not empty\n", 1)
 
-	h.removals.refuse = map[string]error{"tree/b.txt": &toolrejection.ToolReject{Code: "DELETE_PATH_DENIED"}}
+	h.removals.refuse = map[string]error{"tree/b.txt": &toolrejection.ToolReject{Code: policycode.DeletePathDenied}}
 	h.exec("", "find", "tree", "-name", "b.txt", "-delete").refused(t, "owner refusal stops", "DELETE_PATH_DENIED")
 	h.removals.refuse = nil
 

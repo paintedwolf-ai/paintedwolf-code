@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/textsearch"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -205,7 +206,7 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, dispatch commandprogr
 	bound, err := bindSearchArgv(spec, request.Argv)
 	var bindErr *commandprogram.ArgvError
 	if err != nil {
-		if !errors.As(err, &bindErr) || bindErr.Code != "COMMAND_OPERAND_INVALID" {
+		if !errors.As(err, &bindErr) || bindErr.Code != policycode.CommandOperandInvalid {
 			return Prepared{}, argvRejection(err, spec)
 		}
 	}

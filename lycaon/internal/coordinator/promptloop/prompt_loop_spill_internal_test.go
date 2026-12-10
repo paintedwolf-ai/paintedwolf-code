@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
@@ -40,7 +41,7 @@ func TestTruncateToolResultForSessionClampAppendsRegisteredCode(t *testing.T) {
 	if !strings.Contains(got.content, "Code: TOOL_SURVEY_BYTE_CLAMPED") {
 		t.Fatalf("expected registered clamp banner, got %q", got.content)
 	}
-	if !got.facts.HasCode("TOOL_SURVEY_BYTE_CLAMPED") {
+	if !got.facts.HasCode(policycode.ToolSurveyByteClamped) {
 		t.Fatalf("clamp must raise its code as a fact, got %v", got.facts.Codes)
 	}
 	if strings.Contains(got.content, "from offset ;") {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/rootfacts"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -72,7 +73,7 @@ func TestDetachThenReadDenied(t *testing.T) {
 		Source: tools.InvocationSource{Roots: nil},
 	})
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "PROJECT_HAS_NO_ROOTS" {
+	if !errors.As(err, &reject) || reject.Code != policycode.ProjectHasNoRoots {
 		t.Fatalf("read err = %v want PROJECT_HAS_NO_ROOTS", err)
 	}
 }

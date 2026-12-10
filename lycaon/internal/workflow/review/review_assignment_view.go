@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strconv"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -12,10 +13,9 @@ import (
 )
 
 const ReadReviewTool = "read_review"
-const ReadReviewInvalidCode = "READ_REVIEW_INVALID"
 
 func rejectReviewView(reason, field string) error {
-	return &toolrejection.ToolReject{Code: ReadReviewInvalidCode, Data: map[string]any{"reason": reason, "field": field}}
+	return &toolrejection.ToolReject{Code: policycode.ReadReviewInvalid, Data: map[string]any{"reason": reason, "field": field}}
 }
 
 // RegisterReadReviewTool registers read_review on reg.

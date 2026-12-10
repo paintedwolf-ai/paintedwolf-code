@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"image"
 	"image/color"
 	"image/png"
@@ -16,8 +15,10 @@ import (
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/browser/renderhandle"
 	"github.com/lycaon/lycaon/internal/browserengine/browsertest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	nativefixture "github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
@@ -83,7 +84,7 @@ func TestViewImageTool(t *testing.T) {
 			t.Fatal("expected reject")
 		}
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != "IMAGE_FORMAT_UNSUPPORTED" {
+		if !errors.As(err, &rej) || rej.Code != policycode.ImageFormatUnsupported {
 			t.Fatalf("got %#v want IMAGE_FORMAT_UNSUPPORTED", err)
 		}
 	})
@@ -96,7 +97,7 @@ func TestViewImageTool(t *testing.T) {
 			t.Fatal("expected reject")
 		}
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != "IMAGE_NOT_FOUND" {
+		if !errors.As(err, &rej) || rej.Code != policycode.ImageNotFound {
 			t.Fatalf("got %#v want IMAGE_NOT_FOUND", err)
 		}
 	})
@@ -112,7 +113,7 @@ func TestViewImageTool(t *testing.T) {
 			t.Fatal("expected reject")
 		}
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != "IMAGE_IS_DIRECTORY" {
+		if !errors.As(err, &rej) || rej.Code != policycode.ImageIsDirectory {
 			t.Fatalf("got %#v want IMAGE_IS_DIRECTORY", err)
 		}
 	})
@@ -128,7 +129,7 @@ func TestViewImageTool(t *testing.T) {
 			t.Fatal("expected reject")
 		}
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != "IMAGE_CORRUPTED" {
+		if !errors.As(err, &rej) || rej.Code != policycode.ImageCorrupted {
 			t.Fatalf("got %#v want IMAGE_CORRUPTED", err)
 		}
 	})
@@ -164,7 +165,7 @@ func TestViewImageTool(t *testing.T) {
 			t.Fatal("expected reject")
 		}
 		var rej *toolrejection.ToolReject
-		if !errors.As(err, &rej) || rej.Code != "RENDER_HANDLE_NOT_FOUND" {
+		if !errors.As(err, &rej) || rej.Code != policycode.RenderHandleNotFound {
 			t.Fatalf("got %#v want RENDER_HANDLE_NOT_FOUND", err)
 		}
 	})
@@ -211,7 +212,7 @@ func TestViewImageToolSecretScreening(t *testing.T) {
 		t.Fatal("expected secret withheld reject")
 	}
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "IMAGE_SECRET_WITHHELD" {
+	if !errors.As(err, &rej) || rej.Code != policycode.ImageSecretWithheld {
 		t.Fatalf("expected IMAGE_SECRET_WITHHELD, got: %#v", err)
 	}
 }
@@ -228,7 +229,7 @@ func TestViewImageToolRejectsURLSource(t *testing.T) {
 	tctx := nativefixture.Context(t.TempDir())
 	_, err := reg.Run(context.Background(), page.ViewImageToolName, map[string]any{"url": "https://example.com/mockup.png"}, tctx)
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "TOOL_ARGS_INVALID" {
+	if !errors.As(err, &rej) || rej.Code != policycode.ToolArgsInvalid {
 		t.Fatalf("err = %#v, want TOOL_ARGS_INVALID", err)
 	}
 }
@@ -285,7 +286,7 @@ func TestViewImageRejectsOversizedRasterBeforeOCR(t *testing.T) {
 	}))
 	_, err := reg.Run(context.Background(), page.ViewImageToolName, map[string]any{"path": "wide.png"}, nativefixture.Context(dir))
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "IMAGE_DIMENSIONS_EXCEEDED" {
+	if !errors.As(err, &rej) || rej.Code != policycode.ImageDimensionsExceeded {
 		t.Fatalf("err = %#v, want IMAGE_DIMENSIONS_EXCEEDED", err)
 	}
 	if ocr.calls != 0 {
@@ -307,7 +308,7 @@ func TestViewImageRefusesOversizedFileBeforeReading(t *testing.T) {
 	}))
 	_, err := reg.Run(context.Background(), page.ViewImageToolName, map[string]any{"path": "huge.png"}, nativefixture.Context(dir))
 	var rej *toolrejection.ToolReject
-	if !errors.As(err, &rej) || rej.Code != "IMAGE_BYTES_EXCEEDED" {
+	if !errors.As(err, &rej) || rej.Code != policycode.ImageBytesExceeded {
 		t.Fatalf("err = %#v, want IMAGE_BYTES_EXCEEDED", err)
 	}
 	if rej.Data["max_bytes"] != limit || rej.Data["bytes"] != int64(limit)+1 {

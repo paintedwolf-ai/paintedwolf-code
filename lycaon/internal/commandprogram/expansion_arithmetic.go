@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -47,13 +48,13 @@ func (r *expansionRun) arithmeticValue(ctx context.Context, node commandsurface.
 	case commandsurface.ArithmeticBinary:
 		return r.arithmeticBinary(ctx, n)
 	}
-	return 0, &ExpansionError{Code: codeSyntaxUnsupported, Span: r.span, Expected: "a version 1 arithmetic expression"}
+	return 0, &ExpansionError{Code: policycode.CommandSyntaxUnsupported, Span: r.span, Expected: "a version 1 arithmetic expression"}
 }
 
 func (r *expansionRun) arithmeticBinary(ctx context.Context, n commandsurface.ArithmeticBinary) (int64, error) {
 	if n.Operator == "," {
 		if !r.allowArithmeticMutation {
-			return 0, &ExpansionError{Code: codeSyntaxUnsupported, Span: n.Span, Expected: "a version 1 arithmetic operator"}
+			return 0, &ExpansionError{Code: policycode.CommandSyntaxUnsupported, Span: n.Span, Expected: "a version 1 arithmetic operator"}
 		}
 		if _, err := r.arithmeticValue(ctx, n.Left); err != nil {
 			return 0, err
@@ -148,7 +149,7 @@ func evalArithmeticBinaryOp(op string, left, right int64, span toolcontract.Sour
 	case ">=":
 		return boolInt(left >= right), nil
 	}
-	return 0, &ExpansionError{Code: codeSyntaxUnsupported, Span: span, Expected: "a version 1 arithmetic operator"}
+	return 0, &ExpansionError{Code: policycode.CommandSyntaxUnsupported, Span: span, Expected: "a version 1 arithmetic operator"}
 }
 
 func arithmeticAssignBase(op string) (string, bool) {
@@ -164,7 +165,7 @@ func arithmeticAssignBase(op string) (string, bool) {
 
 func (r *expansionRun) arithmeticIncDec(ctx context.Context, n commandsurface.ArithmeticUnary) (int64, error) {
 	if !r.allowArithmeticMutation {
-		return 0, &ExpansionError{Code: codeSyntaxUnsupported, Span: n.Span, Expected: "a version 1 arithmetic expression"}
+		return 0, &ExpansionError{Code: policycode.CommandSyntaxUnsupported, Span: n.Span, Expected: "a version 1 arithmetic expression"}
 	}
 	name, index, current, err := r.arithmeticTarget(ctx, n.Operand, n.Span, true)
 	if err != nil {
@@ -185,7 +186,7 @@ func (r *expansionRun) arithmeticIncDec(ctx context.Context, n commandsurface.Ar
 
 func (r *expansionRun) arithmeticAssign(ctx context.Context, n commandsurface.ArithmeticBinary, baseOp string) (int64, error) {
 	if !r.allowArithmeticMutation {
-		return 0, &ExpansionError{Code: codeSyntaxUnsupported, Span: n.Span, Expected: "a version 1 arithmetic operator"}
+		return 0, &ExpansionError{Code: policycode.CommandSyntaxUnsupported, Span: n.Span, Expected: "a version 1 arithmetic operator"}
 	}
 	var name string
 	var index *int64
@@ -302,7 +303,7 @@ func (r *expansionRun) arithmeticOperand(ctx context.Context, n commandsurface.A
 		text, _ = r.scope.Variable(text)
 		text = strings.TrimSpace(text)
 	}
-	if containsSecretReferenceToken(text) {
+	if toolcontract.SecretReferenceTokenPattern.MatchString(text) {
 		return 0, opaqueSecretError(n.Span, varName, "arithmetic")
 	}
 	if text == "" {

@@ -3,6 +3,7 @@ package page
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,7 +34,7 @@ func downloadDirContext(root string, recorder tools.PrimaryMutationRecorder) too
 func requireDownloadDirReject(t *testing.T, err error, reason string) {
 	t.Helper()
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != "CAPTURE_DOWNLOAD_DIR_DENIED" || reject.Data["reason"] != reason {
+	if !errors.As(err, &reject) || reject.Code != policycode.CaptureDownloadDirDenied || reject.Data["reason"] != reason {
 		t.Fatalf("err = %v, want CAPTURE_DOWNLOAD_DIR_DENIED %s", err, reason)
 	}
 }

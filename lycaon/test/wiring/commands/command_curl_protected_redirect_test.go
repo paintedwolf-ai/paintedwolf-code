@@ -135,7 +135,7 @@ func TestPythonManagedRedirectOnAdmittedRoute(t *testing.T) {
 				if tool == "python" {
 					response := lastPythonResponse(t, run)
 					if protected {
-						if response.Stop == nil || string(response.Stop.Code) != wantStop || !slices.Equal(response.Stop.RedirectSecretReferences, []string{value}) {
+						if response.Stop == nil || response.Stop.Code.String() != wantStop || !slices.Equal(response.Stop.RedirectSecretReferences, []string{value}) {
 							t.Fatal("the admitted route lost the protected Python stop")
 						}
 						assertPythonContainment(t, run, sinkSentinel, wantStop)
@@ -177,7 +177,7 @@ func TestPythonManagedRedirectTwoPortControls(t *testing.T) {
 			curl := session.outcome(t, "call-c")
 			var pythonStop string
 			if python.Stop != nil {
-				pythonStop = string(python.Stop.Code)
+				pythonStop = python.Stop.Code.String()
 			}
 			if accepted.Load() != 0 || curl.StopCode != tc.stop || pythonStop != tc.stop {
 				t.Fatalf("second connections=%d, curl stop=%q status=%d, Python stop=%q", accepted.Load(), curl.StopCode, curl.Status, pythonStop)

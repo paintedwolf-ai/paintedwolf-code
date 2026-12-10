@@ -7,14 +7,13 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolvocab"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
-
-const workflowAdvanceTool = "workflow_advance"
 
 // Gate feedback renders under both advance policies, and every tool it names
 // is one the phase's coordinator surface offers under that policy: the host
@@ -93,10 +92,10 @@ func offeredCoordinatorTools(t *testing.T, runCtx api.CoordinatorRunContext) fun
 	contractcheck.FailErr(t, "CompileToolPlan "+profile.SurfaceID, err)
 	coordinator := runCtx.AdvanceWhenGateMet == string(workflowdef.AdvanceWhenGateMetCoordinator)
 	if coordinator {
-		plan = plan.Promote(workflowAdvanceTool)
+		plan = plan.Promote(toolcontract.ToolWorkflowAdvance)
 	}
 	return func(name string) bool {
-		if name == workflowAdvanceTool && !coordinator {
+		if name == toolcontract.ToolWorkflowAdvance && !coordinator {
 			return false
 		}
 		return plan.Addressable(name)

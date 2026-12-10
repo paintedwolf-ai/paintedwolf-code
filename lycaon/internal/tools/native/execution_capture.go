@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -66,7 +67,7 @@ func (e ExecutionRevisions) readCapturedBytes(ctx context.Context, tc tools.Tool
 		return nil, nil, err
 	}
 	if info.IsDir() {
-		return nil, nil, &toolrejection.ToolReject{Code: "READ_IS_DIRECTORY", Data: map[string]any{"path": resolved.DisplayPath}}
+		return nil, nil, &toolrejection.ToolReject{Code: policycode.ReadIsDirectory, Data: map[string]any{"path": resolved.DisplayPath}}
 	}
 	if !resolved.Compressed && info.Size() > maximum {
 		return nil, nil, sourceview.AccessCommand.SizeReject("read", resolved.DisplayPath, info.Size(), maximum)
@@ -178,7 +179,7 @@ func (e ExecutionRevisions) readBufferedBytes(ctx context.Context, reader io.Rea
 func (e ExecutionRevisions) readWholeInput(ctx context.Context, reader io.Reader, maximum int64, displayPath string) ([]byte, func(), error) {
 	buffer, err := e.readBufferedBytes(ctx, reader, maximum)
 	if err != nil {
-		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == "COMMAND_LIMIT_EXCEEDED" {
+		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.CommandLimitExceeded {
 			reject.Data["path"] = displayPath
 		}
 		return nil, nil, err

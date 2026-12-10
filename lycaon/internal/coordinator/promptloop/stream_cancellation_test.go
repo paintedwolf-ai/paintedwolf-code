@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/policytest"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -132,7 +133,7 @@ func TestEmptyRecoveryUsesFrozenRequestEligibility(t *testing.T) {
 			if len(obs.Segments) != 0 || len(obs.TextAction.Tools) != 0 {
 				t.Fatal("provider text entered recovery observation")
 			}
-			return guidance.NewRefusal("MODEL_RESPONSE_EMPTY", "host recovery"), true
+			return guidance.NewRefusal(policycode.ModelResponseEmpty, "host recovery"), true
 		}}}}
 		render := turn.emptyResponseRecovery(sess, req, nil)
 		body, err := render(t.Context())
@@ -201,7 +202,7 @@ func TestSessionEventProjectIdentitySurvivesWorkspaceChanges(t *testing.T) {
 	sess := &api.Session{ID: "session", ProjectID: projectID}
 	for _, path := range []string{t.TempDir(), t.TempDir(), ""} {
 		sess.WorkspacePath = path
-		key := events.PublishKey{Project: sessionProjectKey(sess), Session: sess.ID}
+		key := events.PublishKey{Project: sessionProjectKey(sess), Session: sess.ID, EntityRevision: 1}
 		if key.Project != projectID {
 			t.Fatalf("workspace %q changed project identity to %q, want %q", path, key.Project, projectID)
 		}
@@ -211,7 +212,7 @@ func TestSessionEventProjectIdentitySurvivesWorkspaceChanges(t *testing.T) {
 
 func TestSessionEventRequiresPersistedProjectIdentity(t *testing.T) {
 	for _, sess := range []*api.Session{nil, {ID: "session", WorkspacePath: t.TempDir()}, {ID: "session"}} {
-		key := events.PublishKey{Project: sessionProjectKey(sess), Session: "session"}
+		key := events.PublishKey{Project: sessionProjectKey(sess), Session: "session", EntityRevision: 1}
 		if key.Project != "" {
 			t.Fatalf("session without persisted project produced identity %q", key.Project)
 		}

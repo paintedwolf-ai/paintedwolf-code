@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/decide"
@@ -189,13 +190,13 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 
 	if pattern != "" && pathArg == "" && len(paths) == 0 {
 		return SummarizeResponse{}, nil, &toolrejection.ToolReject{
-			Code: "SUMMARIZE_PATTERN_NEEDS_PATH",
+			Code: policycode.SummarizePatternNeedsPath,
 			Data: map[string]any{},
 		}
 	}
 	if content == "" && !hasRepo {
 		return SummarizeResponse{}, nil, &toolrejection.ToolReject{
-			Code: "SUMMARIZE_NO_INPUT",
+			Code: policycode.SummarizeNoInput,
 			Data: map[string]any{
 				"need_one_of": []string{"path", "paths", "content"},
 				"hint":        `call summarize with a path, e.g. {"path":"README.md"} — task is optional`,
@@ -205,7 +206,7 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 	if content != "" {
 		n := len(content)
 		if n > t.Caps.Gather.InlineMaxBytes {
-			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: "SUMMARIZE_CONTENT_TOO_LARGE", Data: map[string]any{"bytes": n, "cap": t.Caps.Gather.InlineMaxBytes}}
+			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: policycode.SummarizeContentTooLarge, Data: map[string]any{"bytes": n, "cap": t.Caps.Gather.InlineMaxBytes}}
 		}
 		// Preserve short unstructured content verbatim.
 		if n < t.Caps.Gather.InlineMinBytes && !hasRepo {
@@ -259,10 +260,10 @@ func (t *SummarizeTool) Summarize(ctx context.Context, in SummarizeRequest, tctx
 	}
 	if err != nil {
 		if errors.Is(err, summarize.ErrNoMaterial) {
-			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: "SUMMARIZE_NO_MATERIAL", Data: gatherer.sources.noMaterialData(req)}
+			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: policycode.SummarizeNoMaterial, Data: gatherer.sources.noMaterialData(req)}
 		}
 		if errors.Is(err, summarize.ErrInvalidCursor) || errors.Is(err, sourcecatalog.ErrTreeCursor) {
-			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: "SUMMARIZE_CURSOR_STALE", Data: map[string]any{"cursor": cursor}}
+			return SummarizeResponse{}, nil, &toolrejection.ToolReject{Code: policycode.SummarizeCursorStale, Data: map[string]any{"cursor": cursor}}
 		}
 		return SummarizeResponse{}, nil, err
 	}

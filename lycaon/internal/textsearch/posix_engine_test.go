@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -106,10 +107,10 @@ func TestPOSIXEngineRefusesAndMeters(t *testing.T) {
 	engine, err := NewPOSIXEngine()
 	testutil.FailErr(t, "create POSIX regex engine", err)
 	var pattern *PatternError
-	if _, err := engine.Compile(t.Context(), `\(`, false); !errors.As(err, &pattern) || pattern.Code != CodeRegexInvalid {
+	if _, err := engine.Compile(t.Context(), `\(`, false); !errors.As(err, &pattern) || pattern.Code.String() != policycode.GrepRegexInvalid.String() {
 		t.Fatalf("invalid: %v", err)
 	}
-	if _, err := engine.Compile(t.Context(), `\d`, false); !errors.As(err, &pattern) || pattern.Code != CodeRegexUnsupported {
+	if _, err := engine.Compile(t.Context(), `\d`, false); !errors.As(err, &pattern) || pattern.Code.String() != policycode.GrepRegexUnsupported.String() {
 		t.Fatalf("unsupported: %v", err)
 	}
 	if _, err := engine.Compile(t.Context(), strings.Repeat("a", int(engine.Limits.PatternBytes)+1), true); budgetResource(t, err) != "regex_pattern_bytes" {

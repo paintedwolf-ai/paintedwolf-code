@@ -66,7 +66,7 @@ func TestSSEEndToEnd(t *testing.T) {
 		t.Fatalf("content-type=%q want text/event-stream", ct)
 	}
 
-	_ = hub.Publish(ctx, api.EventTopicSession, events.PublishKey{Project: p.ID}, api.SessionEvent{
+	_ = hub.Publish(ctx, api.EventTopicSession, events.PublishKey{Project: p.ID, EntityRevision: 1}, api.SessionEvent{
 		ID:        "session-1",
 		ProjectID: p.ID,
 		Action:    api.SessionEventActionUpdated,

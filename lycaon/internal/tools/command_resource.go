@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -26,7 +27,7 @@ func commandResourceUnit(id string) string {
 
 // CommandLimitExceeded reports the reached catalog limit and actual counters.
 func CommandLimitExceeded(id string, maximum, observed int64) error {
-	return &toolrejection.ToolReject{Code: "COMMAND_LIMIT_EXCEEDED", Data: map[string]any{"limit_id": id, "resource_unit": commandResourceUnit(id), "maximum": maximum, "observed": observed}}
+	return &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": id, "resource_unit": commandResourceUnit(id), "maximum": maximum, "observed": observed}}
 }
 
 // CommandResourceRejection projects actual evaluator and aggregate limits without

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -111,7 +112,7 @@ func TestLazySecretLoadErrorRefusesBeforeEffects(t *testing.T) {
 		_, expandErr := expander.ExpandFields(ctx, vars, word)
 		vars.Close()
 		var expErr *ExpansionError
-		if !errors.As(expandErr, &expErr) || expErr.Code != "SECRET_STORE_UNAVAILABLE" {
+		if !errors.As(expandErr, &expErr) || expErr.Code != policycode.SecretStoreUnavailable {
 			t.Fatalf("%s: got err=%v, want ExpansionError SECRET_STORE_UNAVAILABLE", script, expandErr)
 		}
 	}

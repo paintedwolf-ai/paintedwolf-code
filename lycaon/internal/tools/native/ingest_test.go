@@ -2,6 +2,7 @@ package native
 
 import (
 	"errors"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 	"testing"
@@ -12,7 +13,7 @@ func TestExtractionFailureKeepsCompletePathsOutsideBoundedCopy(t *testing.T) {
 	for i := 0; i < 500; i++ {
 		budget.out = append(budget.out, extractEntryResult{Path: strings.Repeat("p", 80) + string(rune('a'+i))})
 	}
-	cause := &toolrejection.ToolReject{Code: "EXTRACT_ENTRY_LIMIT", Data: map[string]any{"max_entries": 500}}
+	cause := &toolrejection.ToolReject{Code: policycode.ExtractEntryLimit, Data: map[string]any{"max_entries": 500}}
 	err := extractionFailure(cause, "archive.zip", "output", budget)
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || !errors.Is(err, cause) {

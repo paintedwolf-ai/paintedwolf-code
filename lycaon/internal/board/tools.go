@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/packboard"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -117,7 +118,7 @@ func parseBoardWorkerCursor(raw any) (int, error) {
 	}
 	s, ok := raw.(string)
 	if !ok {
-		return 0, &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "pack_board", "field": "cursor", "reason": "invalid_cursor"}}
+		return 0, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "pack_board", "field": "cursor", "reason": "invalid_cursor"}}
 	}
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -125,7 +126,7 @@ func parseBoardWorkerCursor(raw any) (int, error) {
 	}
 	n, err := strconv.Atoi(s)
 	if err != nil || n < 0 {
-		return 0, &toolrejection.ToolReject{Code: "TOOL_ARGS_INVALID", Data: map[string]any{"tool": "pack_board", "field": "cursor", "reason": "invalid_cursor"}}
+		return 0, &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "pack_board", "field": "cursor", "reason": "invalid_cursor"}}
 	}
 	return n, nil
 }

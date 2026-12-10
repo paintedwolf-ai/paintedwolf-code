@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -33,7 +34,7 @@ func TestMixedAddRemoveAnchorAndMultiAddOrder(t *testing.T) {
 		"add":    []any{map[string]any{"label": "After removed", "after_id": "p2"}},
 	})
 	var conflict *MutationRejection
-	if !errors.As(err, &conflict) || conflict.Code != "PROGRESS_CONFLICTING_OPERATIONS" {
+	if !errors.As(err, &conflict) || conflict.Code != policycode.ProgressConflictingOperations {
 		t.Fatalf("removed anchor outcome = %v, want PROGRESS_CONFLICTING_OPERATIONS", err)
 	}
 

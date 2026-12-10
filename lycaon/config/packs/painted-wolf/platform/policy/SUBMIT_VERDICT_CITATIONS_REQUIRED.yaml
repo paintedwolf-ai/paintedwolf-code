@@ -8,6 +8,7 @@ when: paintedwolf.rejection_code == "SUBMIT_VERDICT_CITATIONS_REQUIRED"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:workflow
+x-paintedwolf-families: [verdict_repairable]
 message: Terminal verdict requires top-level cited_evidence or cited_urls from observed tool results.
 what: "The terminal verdict carried no usable top-level citations."
 cause: "cited_evidence and cited_urls were empty or absent."

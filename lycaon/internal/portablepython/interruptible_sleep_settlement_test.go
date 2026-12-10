@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -50,7 +51,7 @@ func TestCPythonWASISleepDeadlineDiscardsStagedWrite(t *testing.T) {
 				Limits: pythonruntime.ResourceLimits{Timeout: 3 * time.Second},
 			})
 			testutil.FailErr(t, "execute write and sleep", err)
-			if result.Backend != backend || result.CleanCompletion || result.Stop == nil || result.Stop.Code != pythonruntime.StopCancelled {
+			if result.Backend != backend || result.CleanCompletion || result.Stop == nil || result.Stop.Code != policycode.PythonCancelled {
 				t.Fatalf("backend %s failed to record an interrupted execution", result.Backend)
 			}
 			settled := result.Settlement
@@ -62,7 +63,7 @@ func TestCPythonWASISleepDeadlineDiscardsStagedWrite(t *testing.T) {
 			}
 			rows, err := receipts.LoadExecutions()
 			testutil.FailErr(t, "read execution receipt", err)
-			if len(rows) != 2 || rows[1].ExecutionID != result.ExecutionID || rows[1].CleanCompletion || rows[1].Stop == nil || rows[1].Stop.Code != pythonruntime.StopCancelled {
+			if len(rows) != 2 || rows[1].ExecutionID != result.ExecutionID || rows[1].CleanCompletion || rows[1].Stop == nil || rows[1].Stop.Code != policycode.PythonCancelled {
 				t.Fatal("durable execution omitted interrupted settlement")
 			}
 			publications, err := receipts.LoadPublications(result.ExecutionID)

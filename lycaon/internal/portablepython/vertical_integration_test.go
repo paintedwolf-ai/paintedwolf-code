@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
+	"github.com/lycaon/lycaon/internal/testutil/pyhttpfixture"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
@@ -880,7 +881,7 @@ print("SHOULD_NOT_PRINT")
 	if resp.CleanCompletion {
 		t.Fatal("expected CleanCompletion=false when redirect is refused")
 	}
-	if resp.Stop == nil || resp.Stop.Code != "SANDBOX_TRY_LOOPBACK_CONNECT" {
+	if resp.Stop == nil || resp.Stop.Code != policycode.SandboxTryLoopbackConnect {
 		t.Fatalf("expected StopEffectNotAllowed, got %+v (stderr=%q)", resp.Stop, resp.Stderr)
 	}
 	if strings.Contains(resp.Stdout, "SHOULD_NOT_PRINT") {
@@ -915,7 +916,7 @@ requests.get(sys.argv[1])
 	if resp.CleanCompletion {
 		t.Fatal("expected CleanCompletion=false on refused destination")
 	}
-	if resp.Stop == nil || resp.Stop.Code != pythonruntime.StopEffectNotAllowed {
+	if resp.Stop == nil || resp.Stop.Code != policycode.CommandEffectNotAllowed {
 		t.Fatalf("expected StopEffectNotAllowed, got %+v", resp.Stop)
 	}
 }

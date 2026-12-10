@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browserengine"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -91,7 +92,7 @@ func TestValidateRoutesNamesTheBrokenRule(t *testing.T) {
 	for reason, rules := range cases {
 		err := ValidateRoutes(rules)
 		var rej *browserengine.RejectError
-		if !errors.As(err, &rej) || rej.Code != "CAPTURE_ROUTE_INVALID" || rej.Data["reason"] != reason {
+		if !errors.As(err, &rej) || rej.Code != policycode.CaptureRouteInvalid || rej.Data["reason"] != reason {
 			t.Fatalf("%s: got %v", reason, err)
 		}
 	}

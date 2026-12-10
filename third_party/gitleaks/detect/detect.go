@@ -480,7 +480,7 @@ func (d *Detector) detectRuleBudget(fragment Fragment, currentRaw string, r conf
 		}
 	}
 
-	matches := meter.StringIndices(r.Regex, currentRaw)
+	matches := meter.StringSubmatchIndices(r.Regex, currentRaw)
 	meter.Count(len(matches))
 	if len(matches) == 0 {
 		return findings
@@ -494,12 +494,29 @@ func (d *Detector) detectRuleBudget(fragment Fragment, currentRaw string, r conf
 
 	// use currentRaw instead of fragment.Raw since this represents the current
 	// decoding pass on the text
-	for _, matchIndex := range matches {
+	for _, groups := range matches {
+		matchIndex := groups[:2]
 		meter.Check()
 		meter.Allocate(4096 + int64(len(r.Tags))*64 + int64(len(encodedSegments))*256 + int64(len(currentRaw))*4)
 		meter.Work(int64(len(fragment.Raw)) + int64(len(currentRaw)))
-		// Extract secret from match
-		secret := strings.Trim(currentRaw[matchIndex[0]:matchIndex[1]], "\n")
+		rawMatch := currentRaw[matchIndex[0]:matchIndex[1]]
+		leftTrimmed := strings.TrimLeft(rawMatch, "\n")
+		fullMatch := strings.TrimRight(leftTrimmed, "\n")
+		matchStart := matchIndex[0] + len(rawMatch) - len(leftTrimmed)
+		trimmedIndex := []int{matchStart, matchStart + len(fullMatch)}
+		capture, value := trimmedIndex, fullMatch
+		if len(groups) > 2 {
+			if r.SecretGroup >= len(groups)/2 {
+				continue
+			}
+			if selected := captureGroup(groups, r.SecretGroup); selected != nil {
+				value = ""
+				if selected[0] < selected[1] {
+					capture = selected
+					value = currentRaw[selected[0]:selected[1]]
+				}
+			}
+		}
 
 		// For any meta data from decoding
 		var metaTags []string
@@ -514,13 +531,14 @@ func (d *Detector) detectRuleBudget(fragment Fragment, currentRaw string, r conf
 				continue
 			}
 
-			matchIndex = codec.AdjustMatchIndexBudget(segments, matchIndex, meter)
+			matchIndex = codec.AdjustMatchIndexBudget(encodedSegments, matchIndex, meter)
+			capture = codec.AdjustMatchIndexBudget(encodedSegments, capture, meter)
 			metaTags = append(metaTags, codec.Tags(segments)...)
 			currentLine = codec.CurrentLine(segments, currentRaw)
 		} else {
 			// Fixes: https://github.com/gitleaks/gitleaks/issues/1352
 			// removes the incorrectly following line that was detected by regex expression '\n'
-			matchIndex[1] = matchIndex[0] + len(secret)
+			matchIndex = trimmedIndex
 		}
 
 		// determine location of match. Note that the location
@@ -547,8 +565,10 @@ func (d *Detector) detectRuleBudget(fragment Fragment, currentRaw string, r conf
 			StartColumn: loc.startColumn,
 			EndColumn:   loc.endColumn,
 			Line:        fragment.Raw[loc.startLineIndex:loc.endLineIndex],
-			Match:       secret,
-			Secret:      secret,
+			Match:       fullMatch,
+			Secret:      value,
+			SecretStart: capture[0],
+			SecretEnd:   capture[1],
 			File:        fragment.FilePath,
 			SymlinkFile: fragment.SymlinkFile,
 			Tags:        append(r.Tags, metaTags...),
@@ -569,28 +589,6 @@ func (d *Detector) detectRuleBudget(fragment Fragment, currentRaw string, r conf
 
 		if currentLine == "" {
 			currentLine = finding.Line
-		}
-
-		// Set the value of |secret|, if the pattern contains at least one capture group.
-		// (The first element is the full match, hence we check >= 2.)
-		meter.Allocate(int64(r.Regex.NumSubexp()+1) * 64)
-		groups := r.Regex.FindStringSubmatch(finding.Secret)
-		if len(groups) >= 2 {
-			if r.SecretGroup > 0 {
-				if len(groups) <= r.SecretGroup {
-					// Config validation should prevent this
-					continue
-				}
-				finding.Secret = groups[r.SecretGroup]
-			} else {
-				// If |secretGroup| is not set, we will use the first suitable capture group.
-				for _, s := range groups[1:] {
-					if len(s) > 0 {
-						finding.Secret = s
-						break
-					}
-				}
-			}
 		}
 
 		// check entropy
