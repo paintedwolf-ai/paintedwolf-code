@@ -22,7 +22,7 @@ import verification_history as history  # importable once test-execution.py exte
 import verification_resources as resources
 from ci_policy import resources as package_resources
 if os.name != "nt":
-    from verification_lifecycle import run_lease
+    from artifact_paths import run_root
 
 
 class HostSettingIsolationTests(unittest.TestCase):
@@ -631,11 +631,11 @@ while True: time.sleep(.1)
         self.assertEqual(process.returncode, 0, err)
         seen = json.loads(out)
         run = Path(seen["TMPDIR"]).parent
-        self.assertEqual(run.parent.resolve(), run_lease.RUN_ROOT.resolve())
+        self.assertEqual(run.parent.resolve(), run_root(self.env))
         self.assertEqual(seen["GOTMPDIR"], seen["TMPDIR"])
         self.assertEqual(seen["PW_HOST_TMPDIR"], str(self.host_temp))
         self.assertFalse(run.exists())
-        self.assertEqual(list(self.host_temp.iterdir()), [])
+        self.assertEqual(list(run.parent.iterdir()), [run.parent / ".collection.lock"])
 
     def test_child_failure_releases_admission_and_preserves_exit_code(self):
         process = self.start("failure", "raise SystemExit(7)")

@@ -59,6 +59,15 @@ def compiler_cache_dir(repo_root):
     return artifact_root(repo_root) / "compiler-cache"
 
 
+def host_temp(environment):
+    """The original temp volume survives nested stage and digest isolation."""
+    return Path(environment.get("PW_HOST_TMPDIR") or environment.get("TMPDIR") or tempfile.gettempdir()).resolve()
+
+
+def run_root(environment):
+    return host_temp(environment) / f"paintedwolf-test-runs-{os.getuid()}"
+
+
 def lock_root(repo_root):
     """Ephemeral lock directory in system temp storage."""
     override = os.environ.get("PW_LOCK_ROOT")
@@ -73,7 +82,7 @@ def lock_root(repo_root):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: artifact_paths.py {artifacts|bin|build|compiler-cache|locks|cache} [repo_root]", file=sys.stderr)
+        print("usage: artifact_paths.py {artifacts|bin|build|compiler-cache|locks|cache|run-root} [repo_root]", file=sys.stderr)
         return 1
     kind = sys.argv[1]
     repo_root = Path(sys.argv[2] if len(sys.argv) > 2 else ".").resolve()
@@ -86,6 +95,8 @@ def main():
         target = build_dir(repo_root)
     elif kind == "compiler-cache":
         target = compiler_cache_dir(repo_root)
+    elif kind == "run-root":
+        target = run_root(os.environ)
     elif kind == "locks":
         target = lock_root(repo_root)
     elif kind == "cache":

@@ -2,25 +2,27 @@ package literal
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // referenceFamily names the compatibility target a host binary must be
 // before it can judge a form: GNU coreutils and diffutils for their
 // utilities, vim's xxd, and any canonical hexdump -C.
-var referenceFamily = map[string]string{
-	"cat": "GNU coreutils", "head": "GNU coreutils", "tail": "GNU coreutils", "nl": "GNU coreutils",
-	"wc": "GNU coreutils", "ls": "GNU coreutils", "stat": "GNU coreutils", "base64": "GNU coreutils",
-	"sha1sum": "GNU coreutils", "sha256sum": "GNU coreutils", "sha512sum": "GNU coreutils", "md5sum": "GNU coreutils",
-	"diff": "GNU diffutils", "xxd": "xxd", "hexdump": "hexdump",
-	"od": "GNU coreutils", "du": "GNU coreutils", "cmp": "GNU diffutils", "strings": "GNU Binutils",
+var referenceFamily = map[string]testutil.ReferenceFamily{
+	"cat": testutil.GNUCoreutils, "head": testutil.GNUCoreutils, "tail": testutil.GNUCoreutils, "nl": testutil.GNUCoreutils,
+	"wc": testutil.GNUCoreutils, "ls": testutil.GNUCoreutils, "stat": testutil.GNUCoreutils, "base64": testutil.GNUCoreutils,
+	"sha1sum": testutil.GNUCoreutils, "sha256sum": testutil.GNUCoreutils, "sha512sum": testutil.GNUCoreutils, "md5sum": testutil.GNUCoreutils,
+	"diff": testutil.GNUDiffutils, "xxd": "xxd", "hexdump": "hexdump",
+	"od": testutil.GNUCoreutils, "du": testutil.GNUCoreutils, "cmp": testutil.GNUDiffutils, "strings": "GNU Binutils",
 }
 
 // differentialCases are forms whose catalog contract is the reference's own
@@ -44,7 +46,10 @@ var differentialCases = []struct {
 	{argv: "ls -p tree-a"}, {argv: "ls --group-directories-first tree-a"}, {argv: "ls -L dir"}, {argv: "ls -LF dir"},
 	{argv: "ls --color=never dir"}, {argv: "ls --color=auto dir"}, {argv: "ls -i dir"}, {argv: "ls -s dir"}, {argv: "ls -is tree-a"},
 	{argv: "ls -m dir"}, {argv: "ls -sm dir"}, {argv: "ls -im dir"}, {argv: "ls -ism dir"}, {argv: "ls -k dir"}, {argv: "ls -ks dir"}, {argv: "ls -H -F link"},
-	{argv: "stat input"}, {argv: "stat dir"}, {argv: "stat link"},
+	{argv: "stat input"}, {argv: "stat dir"},
+	// Rendering the link target can update its atime between the reference and native reads.
+	// The default stat fixture checks the access time against its own metadata snapshot.
+	{argv: "stat -c %n|%F|%A|%s|%i|%h|%u|%g|%y|%z link"},
 	{argv: "stat -c %n|%s|%a|%A|%F|%Y input"}, {argv: "stat -c %Hd,%Ld input"}, {argv: "stat -c %F empty"}, {argv: "stat -c %F link"}, {argv: "stat -L -c %F link"}, {argv: "stat -c %%%s input"},
 	{argv: "diff same-a same-b"}, {argv: "diff -u old new"}, {argv: "diff -U 1 old new"}, {argv: "diff -q old new"}, {argv: "diff -u noeol-a noeol-b"},
 	{argv: "diff -u -w ws-a ws-b"}, {argv: "diff -u -b ws-a ws-b"}, {argv: "diff -u -B blank-a blank-b"}, {argv: "diff -u blank-a blank-b"},
@@ -66,8 +71,15 @@ var differentialCases = []struct {
 // referenceBinary finds a host utility of the selected compatibility target.
 // Homebrew and other ports install GNU tools with a g prefix (gls, gstat)
 // beside the platform's own; either spelling qualifies when it is the target.
-func referenceBinary(name string) (string, bool) {
+func referenceBinary(ctx context.Context, name string) (string, bool) {
 	family := referenceFamily[name]
+	switch family {
+	case testutil.GNUCoreutils:
+		// Version 9 introduced the device major/minor directives.
+		return testutil.GNUReference(ctx, name, testutil.GNUCoreutils, "v9")
+	case testutil.GNUDiffutils, testutil.GNUFindutils, testutil.GNUSed:
+		return testutil.GNUReference(ctx, name, family, "v0")
+	}
 	for _, candidate := range []string{"g" + name, name} {
 		path, err := exec.LookPath(candidate)
 		if err != nil {
@@ -78,24 +90,12 @@ func referenceBinary(name string) (string, bool) {
 		}
 		for _, flag := range []string{"--version", "-v"} {
 			out, _ := exec.Command(path, flag).CombinedOutput()
-			if strings.Contains(string(out), family) && !coreutilsBeforeTarget(string(out)) {
+			if strings.Contains(string(out), string(family)) {
 				return path, true
 			}
 		}
 	}
 	return "", false
-}
-
-// coreutilsBeforeTarget reports GNU coreutils older than 9, which formats stat's device differently
-// and lacks its %Hd and %Ld directives.
-func coreutilsBeforeTarget(version string) bool {
-	_, after, found := strings.Cut(version, "(GNU coreutils) ")
-	if !found {
-		return false
-	}
-	major, _, _ := strings.Cut(after, ".")
-	n, err := strconv.Atoi(major)
-	return err == nil && n < 9
 }
 
 // TestDifferentialAgainstReferenceUtilities compares each form with the
@@ -111,7 +111,7 @@ func TestDifferentialAgainstReferenceUtilities(t *testing.T) {
 		argv := strings.Fields(c.argv)
 		binary, cached := binaries[argv[0]]
 		if !cached {
-			found, ok := referenceBinary(argv[0])
+			found, ok := referenceBinary(t.Context(), argv[0])
 			if ok {
 				// On Darwin getprogname() reads the exec path rather than
 				// argv[0]; a link under the canonical name keeps diagnostics
