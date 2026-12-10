@@ -34,6 +34,8 @@ Confirmed damage writes a quarantine record bound to the physical database file,
 
 ## Schema
 
+The engine embeds [the schema version lock](../lycaon/internal/db/schema_version_lock.json) as its revision. Bundle smoke tests, corpus boots and upgrade rehearsals compare that revision with a running store.
+
 `schema.sql` is the complete fresh target: tables, indexes, triggers, views, foreign keys and full-text hooks. Authored tables are `STRICT`, JSON columns validate at the storage boundary, money is integer nano-dollars, and every foreign-key child used by cascade has a leading index so deleting a parent never becomes repeated table scans.
 
 The schema is organized around lifetime parentage:
@@ -82,6 +84,8 @@ Long external work (provider calls, commands, scanning, filesystem copies) never
 ### Command and query paths
 
 Domain stores expose separate command and query ports. A command encloses its precondition read, compare-and-set, fact writes, projection marker and outbox append in one writer transaction, and returns the committed result assembled inside it. A command is never declared successful by reading the read pool after commit: a WAL reader may legally hold an older snapshot, and a delayed projection cannot turn a committed command into a failed one. Outcomes are explicit: committed with result and revision, rejected or conflicted before commit, commit outcome unknown, or committed with a projection pending. Only operations with an idempotent identity reconcile an unknown outcome; retrying an unkeyed mutation is not recovery.
+
+Session entries order immutable transcript slots. Rewind removes an explicit suffix and the turns linked to its messages by submissions or settled model outputs.
 
 Revisioned rows use compare-and-set: a zero-row update is a conflict, not success. Queries live with their domain repository, order lists deterministically and cap SQL candidates before any in-process filtering. Values are always parameters; dynamic SQL choices come from typed code, never user text.
 

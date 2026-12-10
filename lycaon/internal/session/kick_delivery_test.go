@@ -159,6 +159,7 @@ func TestAppendWorkerSummaryDoesNotEchoEnvelopeInAssistantProse(t *testing.T) {
 		testutil.FailErr(t, "AppendMessages", err)
 	}
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        "done",
 		JobID:          jobID,
 		ChildSessionID: child.ID,
@@ -218,6 +219,7 @@ func TestAppendWorkerSummaryProjectsEnvelopeToModel(t *testing.T) {
 	}
 	const finding = "urlscan API key is a test fixture, not a live secret"
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        finding,
 		JobID:          jobID,
 		ChildSessionID: child.ID,

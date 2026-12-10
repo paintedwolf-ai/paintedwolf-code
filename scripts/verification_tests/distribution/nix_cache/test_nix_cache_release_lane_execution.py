@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts.linux_release.nix_closure_notices import SYSTEMS
 from scripts.nix_cache import release_lane, withdrawal
 from scripts.verification_tests.distribution.repository_fixture_support import halt_distribution
 from scripts.verification_tests.distribution.distribution_document_fixtures import cache_receipt
@@ -67,7 +68,7 @@ class NixCacheReleaseLaneTests(unittest.TestCase):
     def test_publication_covers_both_systems_with_fresh_admission(self):
         lock = self.work / "flake.lock"
         lock.write_text("{}")
-        outputs = {system: ["/nix/store/" + "a" * 32 + "-painted-wolf-code"] for system in release_lane.SYSTEMS}
+        outputs = {system: ["/nix/store/" + "a" * 32 + "-painted-wolf-code"] for system in SYSTEMS.values()}
         qualified, delivered = [], []
 
         def construct(request, trust, key, cache):
@@ -84,7 +85,7 @@ class NixCacheReleaseLaneTests(unittest.TestCase):
         receipts = release_lane.publish(outputs, SOURCE, "1.2.3", self.work, self.work / "key", qualified.append,
                                         lock=lock, policy=trust, construct=construct, deliver=deliver,
                                         backend_factory=object)
-        self.assertEqual(delivered, list(release_lane.SYSTEMS))
+        self.assertEqual(delivered, list(SYSTEMS.values()))
         self.assertEqual((len(receipts), qualified), (2, [SOURCE, SOURCE]))
         with self.assertRaisesRegex(ValueError, "every native Linux system"):
             release_lane.publish({"x86_64-linux": []}, SOURCE, "1.2.3", self.work, self.work / "key", qualified.append,
@@ -97,7 +98,7 @@ class NixCacheReleaseLaneTests(unittest.TestCase):
         from scripts.nix_cache import release_authority
         lock = self.work / 'flake.lock'
         lock.write_text('{}')
-        outputs = {system: ['/nix/store/' + 'a' * 32 + '-painted-wolf-code'] for system in release_lane.SYSTEMS}
+        outputs = {system: ['/nix/store/' + 'a' * 32 + '-painted-wolf-code'] for system in SYSTEMS.values()}
         trust = {'schema_version': 1, 'mode': 'rehearsal', 'public_keys': [
             'paintedwolf-rehearsal-fixture:' + base64.b64encode(SECRET[32:]).decode()]}
         observed, selected = [], []
@@ -182,7 +183,7 @@ class NixCacheReleaseLaneTests(unittest.TestCase):
         self.assertEqual({row['action'] for row in halted['rows']}, {'keep'})
         outputs = self.work / 'rerun-outputs'
         outputs.mkdir()
-        for system in release_lane.SYSTEMS:
+        for system in SYSTEMS.values():
             (outputs / (system + '.txt')).write_text('/nix/store/' + 'a' * 32 + '-painted-wolf-code')
         actual, writes = release_lane.publish, []
         def construct(request, policy, key, cache):
@@ -220,13 +221,13 @@ class NixCacheReleaseLaneTests(unittest.TestCase):
         self.assertIsInstance(release_lane.linux_public(), bool)
         outputs = self.work / "outputs"
         outputs.mkdir()
-        for system in release_lane.SYSTEMS:
+        for system in SYSTEMS.values():
             (outputs / (system + ".txt")).write_text("/nix/store/" + "a" * 32 + "-x\n")
         with patch.object(release_lane, "publish", return_value=[]) as published:
             code = self.run_main(["publish", "--outputs", str(outputs), "--source-commit", SOURCE, "--version", "1.2.3", "--output", str(self.work / "publication.json")],
                                  {"NIX_CACHE_SIGNING_KEY": "x"})
         self.assertEqual(code, 0)
-        self.assertEqual(sorted(published.call_args.args[0]), sorted(release_lane.SYSTEMS))
+        self.assertEqual(sorted(published.call_args.args[0]), sorted(SYSTEMS.values()))
         source = self.work / "prepared.json"
         source.write_text("{}")
         with patch.object(withdrawal, "apply", return_value=[]) as withdrawn:

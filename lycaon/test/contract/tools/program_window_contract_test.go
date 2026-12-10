@@ -127,11 +127,13 @@ func TestSourceHistoryOverviewACCW02ProgramEffectsListSettled(t *testing.T) {
 		t.Fatalf("generator outcome = %+v", out)
 	}
 	windows := ledger.Commands.OpenSessionWindows(tc.Identity.ProjectID, tc.Identity.SessionID)
-	close(settlePeriod)
 	for _, window := range windows {
 		if !window.Closing {
 			t.Fatalf("window %s still running after the program returned", window.ID)
 		}
+	}
+	close(settlePeriod)
+	for _, window := range windows {
 		testutil.AwaitClosed(t, "program window "+window.ID+" settles", window.Settled)
 	}
 	tool := &survey.SourceHistoryTool{Boundary: f.Seed.Boundary}

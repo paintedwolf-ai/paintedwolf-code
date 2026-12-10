@@ -105,7 +105,7 @@ The tool runtime freezes a callable definition and opens its receipt, runs the g
 | Layer | Role | Examples |
 |-------|------|----------|
 | **Facts** | What happened and what authority exists | Utterances, attempts, settled outputs, receipts, worker results, evidence, approvals |
-| **Ordered references** | Stable session order | Typed `session_entries` |
+| **Ordered references** | Stable session order | Transcript slots ordered by `session_entries`, with typed links on the message |
 | **Projections** | A bounded view for one consumer | Model history, Den DTOs, worker round result projections, search results |
 | **Caches** | Rebuildable acceleration | Source catalogs and structural analysis, web index, model and pricing feeds |
 

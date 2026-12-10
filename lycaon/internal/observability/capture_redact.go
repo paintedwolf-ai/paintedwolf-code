@@ -52,7 +52,7 @@ func RedactCaptureValue(value any) any {
 // captureText applies the capture floor and catalog to every string.
 type captureText struct{}
 
-func (captureText) Text(_ api.TextField, value string) string { return RedactCaptureText(value) }
+func (captureText) Text(_, _, value string) string { return RedactCaptureText(value) }
 
 // Whole drops a byte-exact value when any of its text would be rewritten.
 func (captureText) Whole(_ string, values []string) bool {

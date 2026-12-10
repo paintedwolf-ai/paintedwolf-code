@@ -401,18 +401,7 @@ components:
           format: uuid
           description: For an agent note, the assistant message whose tool calls it reads above. Absent on other messages and on notes recorded before the host stamped it.
     MessageOrigin:
-      type: string
-      description: Structured source of model-visible content; independent of provider role.
-      enum:
-      - host
-      - user
-      - model
-      - tool
-      - peer_agent
-      - project
-      - attachment
-      - retrieval
-      - unknown
+      $ref: ../message-origin.generated.yaml#/components/schemas/MessageOrigin
     ContentAuthority:
       type: string
       description: >
@@ -785,9 +774,4 @@ components:
           items:
             $ref: "#/components/schemas/RedactedSpan"
     MessageRole:
-      type: string
-      enum:
-      - user
-      - assistant
-      - tool
-      - system
+      $ref: ../message-role.generated.yaml#/components/schemas/MessageRole
