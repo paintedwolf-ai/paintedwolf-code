@@ -1,9 +1,12 @@
 package privategit
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // CopySharedIndexes copies a split index's shared index files, which Git keeps beside the index as
@@ -21,7 +24,12 @@ func CopySharedIndexes(gitDir, dstDir string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dstDir, e.Name()), raw, 0o644); err != nil {
+		if _, err := fseffect.Replace(fseffect.ReplaceRequest{
+			Location: fseffect.PathLocation(filepath.Join(dstDir, e.Name())),
+			Source:   bytes.NewReader(raw),
+			Mode:     0o644,
+			DirMode:  0o755,
+		}); err != nil {
 			return err
 		}
 	}
