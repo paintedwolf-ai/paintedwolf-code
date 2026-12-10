@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -28,7 +29,7 @@ func TestServeBootRegistryToolsHaveProviderArgsSchema(t *testing.T) {
 
 // TestServeBootToolMetadataMatchesCatalog checks the published generation.
 func TestServeBootToolMetadataMatchesCatalog(t *testing.T) {
-	cfg, _, err := extpacks.LoadEffectiveToolSchemas(contractcheck.StockCatalog(t))
+	cfg, _, err := extpacks.LoadEffectiveToolSchemas(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "LoadEffectiveToolSchemas", err)
 	reg := toolfixture.ContractServeBootRegistry(t)
 	if err := toolstest.ValidateCatalogSchemaParity(reg, cfg); err != nil {
@@ -117,7 +118,7 @@ func nestedSchema(t *testing.T, schema map[string]any, keys ...string) map[strin
 }
 
 func TestCapabilityRequestAcceptsExactlyTheContractFields(t *testing.T) {
-	cfg, _, err := extpacks.LoadEffectiveToolSchemas(contractcheck.StockCatalog(t))
+	cfg, _, err := extpacks.LoadEffectiveToolSchemas(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "load effective schemas", err)
 	samples := map[string]any{
 		"host_resources":   []any{"docker"},
@@ -177,7 +178,7 @@ func TestCapabilityRequestAcceptsExactlyTheContractFields(t *testing.T) {
 }
 
 func TestCapabilityRequestNarrowingsHold(t *testing.T) {
-	cfg, _, err := extpacks.LoadEffectiveToolSchemas(contractcheck.StockCatalog(t))
+	cfg, _, err := extpacks.LoadEffectiveToolSchemas(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "load effective schemas", err)
 	request := func(tool string) map[string]any {
 		meta, ok := cfg.ToolMeta(tool)
