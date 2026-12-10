@@ -7,7 +7,7 @@ import re
 import stat
 import subprocess
 
-from .records import CaseUnavailable
+from ..records import CaseUnavailable
 
 MARKER = Path('/etc/paintedwolf-factory.json')
 VERSION = Path('/run/current-system/sw/bin/nixos-version')

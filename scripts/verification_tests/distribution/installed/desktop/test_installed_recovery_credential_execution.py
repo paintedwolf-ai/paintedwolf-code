@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from linux_release.installed_cases import recovery_credential as case
+from linux_release.installed_cases.recovery import credential as case
 from linux_release.installed_cases.records import CaseFailed, CaseUnavailable
 
 
