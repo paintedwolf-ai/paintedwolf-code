@@ -241,8 +241,7 @@ func promoteWorkerEnvelopeToBody(msg *api.Message, envelope string) {
 		msg.ToolResult.Content = envelope
 	}
 	// Preserve completion structure during context compaction.
-	msg.DietStamp = compaction.DietStampPreserveStructure
-	msg.DietStampSource = compaction.DietStampSourceWorkerEnvelope
+	msg.Diet = &api.MessageDiet{Stamp: compaction.DietStampPreserveStructure, Source: api.MessageDietSourceWorkerEnvelope}
 }
 
 func validateWorkerSummary(jobID string, ws *api.WorkerSummaryMeta) error {

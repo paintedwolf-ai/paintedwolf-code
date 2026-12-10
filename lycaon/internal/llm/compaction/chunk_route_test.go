@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Echoed host markers do not select the overlay trimmer.
@@ -28,7 +30,7 @@ func TestCompactChunkRoutesOverlayPromoteByToolIdentity(t *testing.T) {
 	_, meta2, err := cc.CompactChunk(context.Background(), ContentChunk{
 		Kind:     ChunkKindToolResult,
 		ToolName: "promote_overlay",
-		Class:    testChunkDiet("promote_overlay", DietStampSourceOverlayMerge),
+		Class:    testChunkDiet("promote_overlay", api.MessageDietSourceOverlayMerge),
 	}, promote)
 	if err != nil {
 		t.Fatalf("compact promote: %v", err)

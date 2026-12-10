@@ -348,7 +348,7 @@ func TestWaitAfterDispatchCannotLoop(t *testing.T) {
 					hostNote = &history[i]
 				}
 			}
-			if hostNote == nil || !strings.Contains(hostNote.Content, "explore: started") {
+			if hostNote == nil || !strings.Contains(hostNote.Content, "explore: started") || hostNote.NoteCarrierID == "" {
 				t.Fatalf("host progress note missing: %+v", hostNote)
 			}
 			if !strings.Contains(strings.Join(h.notices, ","), strings.ToLower(guidance.MidTurnNoteWaitFallbackCode)) {
@@ -367,7 +367,7 @@ func TestNoteRightAfterDispatchPublishes(t *testing.T) {
 		t.Fatalf("parked=%v refused=%d", parked, refusedWaits(history))
 	}
 	note, ok := noteFor(history, "c1")
-	if !ok || note.Content != "Worker started, waiting on it." || note.Grounding == nil || !note.Grounding.Traced {
+	if !ok || note.Content != "Worker started, waiting on it." || note.NoteCarrierID != "c1" || note.Grounding == nil || !note.Grounding.Traced {
 		t.Fatalf("note = %+v", note)
 	}
 	cited := note.Grounding.CitedEvidence

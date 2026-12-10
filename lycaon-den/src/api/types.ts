@@ -8486,13 +8486,12 @@ export interface components {
             artifact_ids?: string[];
             /** @description Evidence handles produced when this tool result was committed (diet-retention exempt) */
             evidence_handles?: string[];
-            /** @description Host diet strategy override stamped at commit (e.g. preserve_structure) */
-            diet_stamp?: string;
+            diet?: components["schemas"]["MessageDiet"];
             /**
-             * @description Disambiguates preserve_structure diet stamp producers
-             * @enum {string}
+             * Format: uuid
+             * @description For an agent note, the assistant message whose tool calls it reads above. Absent on other messages and on notes recorded before the host stamped it.
              */
-            diet_stamp_source?: "overlay_merge" | "worker_envelope";
+            note_carrier_id?: string;
         };
         /** @enum {string} */
         MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer";
@@ -13127,6 +13126,17 @@ export interface components {
          * @enum {string}
          */
         PromptCacheTier: "standing" | "history";
+        /**
+         * @description Which producer stamped a structure-preserving diet on a message.
+         * @enum {string}
+         */
+        MessageDietSource: "overlay_merge" | "worker_envelope";
+        /** @description Host diet strategy override stamped at commit. */
+        MessageDiet: {
+            /** @description The strategy, such as preserve_structure. */
+            stamp: string;
+            source?: components["schemas"]["MessageDietSource"];
+        };
         /** @description The skill automatically read for this turn. */
         TurnLoadSkill: {
             name: string;
@@ -34592,6 +34602,8 @@ export type NavigationUnavailableReason = components["schemas"]["NavigationUnava
 export type NavigationReference = components["schemas"]["NavigationReference"];
 export type MessageVisibility = components["schemas"]["MessageVisibility"];
 export type PromptCacheTier = components["schemas"]["PromptCacheTier"];
+export type MessageDietSource = components["schemas"]["MessageDietSource"];
+export type MessageDiet = components["schemas"]["MessageDiet"];
 export type TurnLoadSkill = components["schemas"]["TurnLoadSkill"];
 export type TranscriptOrdBounds = components["schemas"]["TranscriptOrdBounds"];
 export type SessionTranscriptPage = components["schemas"]["SessionTranscriptPage"];
