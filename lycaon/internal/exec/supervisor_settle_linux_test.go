@@ -238,7 +238,8 @@ func TestSupervisorLaunchReportReachesTheParent(t *testing.T) {
 				t.Fatal("a report to a closed status pipe claimed delivery")
 			}
 		}
-		return supervisorStartupError(cmd)
+		_, err = supervisorLaunch(cmd)
+		return err
 	}
 	notFound := startSupervisorTarget(&exec.Cmd{Path: missing, Args: []string{"target"}}, ProcessPriorityNormal)
 	var pathErr *os.PathError
