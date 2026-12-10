@@ -32,7 +32,7 @@ function snapshotProject(projectId: string): DenFilesHotExitProject | null {
   const state = projectFilesState(projectId);
   const buffers = state.order.flatMap((key): DenFilesHotExitBuffer[] => {
     const buf = state.byKey[key];
-    if (!buf || buf.jobId || isComposedBufferKind(buf.kind)) return [];
+    if (!buf || buf.source || isComposedBufferKind(buf.kind)) return [];
     return [{ ...(buf.documentId ? { documentId: buf.documentId, clientId: clientIdentity() } : {}), rootId: buf.rootId, path: buf.path, kind: buf.kind, rootLabel: buf.rootLabel,
       ...(buf.branchId ? { branchId: buf.branchId } : {}),
       ...(buf.worktreeId ? { checkoutId: buf.worktreeId } : {}),
@@ -44,7 +44,7 @@ function snapshotProject(projectId: string): DenFilesHotExitProject | null {
   if (!buffers.length) return null;
   const aimedKey = state.pendingKey ?? state.activeKey;
   const active = aimedKey == null ? undefined : state.byKey[aimedKey];
-  const activeIndex = active?.jobId || (active && isComposedBufferKind(active.kind))
+  const activeIndex = active?.source || (active && isComposedBufferKind(active.kind))
     ? -1
     : buffers.findIndex(
       (row) => active?.documentId
@@ -72,7 +72,7 @@ export async function flushFilesHotExitToDisk(): Promise<void> {
   flushFilesDraftSync();
   for (const projectId of openFilesProjectIds()) {
     for (const buffer of Object.values(projectFilesState(projectId).byKey)) {
-      if (!buffer.dirty || buffer.jobId || buffer.kind !== "text") continue;
+      if (!buffer.dirty || buffer.source || buffer.kind !== "text") continue;
       if (!(await preserveEditorDocumentDraft(buffer))) {
         throw new Error(`Couldn't preserve the unsaved draft for ${buffer.path}.`);
       }
@@ -85,7 +85,7 @@ export async function flushFilesHotExitToDisk(): Promise<void> {
     const state = projectFilesState(projectId);
     for (const key of state.order) {
       const buf = state.byKey[key];
-      if (buf?.kind === "text" && !buf.jobId) captureBufferViewState(buf, getFilesEditorView(projectId, key));
+      if (buf?.kind === "text" && !buf.source) captureBufferViewState(buf, getFilesEditorView(projectId, key));
     }
   }
   const byProject = { ...(getAppStateSnapshot().filesHotExit?.byProject ?? {}) };

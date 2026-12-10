@@ -1,3 +1,4 @@
+import type { FileBufferSource } from "./file-buffer-source.ts";
 import { type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { beginSourceNavigation } from "../../platform/navigation/source-navigation-intent.ts";
 import { $PROXY, createSignal, createStore, getObserver, runWithOwner, type StoreSetter } from "solid-js";
@@ -36,7 +37,7 @@ export type FileDiffPreview = {
   walkSelection?: GitReviewSelection;
 };
 
-export type FileBuffer = {
+export type FileBuffer = FileBufferSource & {
   key: FileBufferKey;
   rootId: string;
   rootLabel: string;
@@ -65,8 +66,6 @@ export type FileBuffer = {
   /** Host document identity for editable text. */
   documentId: string | null;
   documentRevision: number | null;
-  /** Worker whose live overlay serves this read-only view. */
-  jobId?: string;
   /** Scroll and emphasis target, cleared after presentation. */
   revealLine?: number | null;
   /** 1-based column paired with revealLine (quick-open `:line:col`). */
@@ -346,7 +345,7 @@ export function bufferKeyAtAddress(
   const wantedBranch = wantedJob ? undefined : (branchId ?? state.rootBranches[rootId]);
   const matches = (candidate: FileBufferKey) => {
     const buffer = state.byKey[candidate];
-    if (!buffer || buffer.rootId !== rootId || buffer.path !== path || (buffer.jobId ?? "") !== wantedJob) return false;
+    if (!buffer || (buffer.source && buffer.source !== "worker_job") || buffer.rootId !== rootId || buffer.path !== path || (buffer.jobId ?? "") !== wantedJob) return false;
     if (wantedBranch !== undefined && buffer.branchId !== undefined && buffer.branchId !== wantedBranch) return false;
     return true;
   };

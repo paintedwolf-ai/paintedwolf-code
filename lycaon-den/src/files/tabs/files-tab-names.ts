@@ -2,9 +2,18 @@ import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { bufferCheckoutQualifier } from "../source/files-checkout-scope.ts";
 import { outsideHostPath } from "../source/outside-namespace.ts";
 
-type FileIdentity = Pick<FileBuffer, "key" | "name" | "path" | "rootId" | "rootLabel" | "jobId"> &
+type FileIdentity = Pick<FileBuffer, "key" | "name" | "path" | "rootId" | "rootLabel" | "source" | "jobId"> &
   Partial<Pick<FileBuffer, "branchId" | "worktreeId" | "checkoutLabel" | "checkoutUnavailable">>;
 export type FileTabName = { name: string; qualifier: string; label: string; path: string };
+
+function bufferSourceLabel(buffer: FileIdentity, checkoutLabel: string): string {
+  switch (buffer.source) {
+    case "trust_change": return "Trust";
+    case "git_preview": return "Git preview";
+    case "worker_job": return `Worker ${buffer.jobId}`;
+    case undefined: return checkoutLabel || "Working file";
+  }
+}
 
 /**
  * Duplicate basenames carry the shortest parent suffix that distinguishes them.
@@ -33,10 +42,10 @@ export function filesTabNames(buffers: readonly FileIdentity[], isOutside: (root
         }
         if (parents.some((peer, at) => at !== index && peer.join("/") === parent.join("/"))) {
           const sameRoot = group.filter(peer => peer.rootId === buffer.rootId);
-          const distinctCheckouts = sameRoot.some(peer => !peer.jobId && !buffer.jobId && (peer.branchId ?? "") !== (buffer.branchId ?? ""));
+          const distinctCheckouts = sameRoot.some(peer => !peer.source && !buffer.source && (peer.branchId ?? "") !== (buffer.branchId ?? ""));
           const checkoutLabel = distinctCheckouts ? bufferCheckoutQualifier(buffer) : "";
           qualifier += sameRoot.length > 1
-            ? ` · ${buffer.jobId ? buffer.jobId.startsWith("trust:") ? "Trust" : `Worker ${buffer.jobId}` : checkoutLabel || "Working file"}`
+            ? ` · ${bufferSourceLabel(buffer, checkoutLabel)}`
             : ` · ${buffer.rootId}`;
         }
       } else if (buffer.checkoutUnavailable) {

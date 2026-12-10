@@ -21,6 +21,22 @@ function source(overrides: Partial<ProjectSourceReadResponse> = {}): ProjectSour
 }
 
 describe("Source reads with remembered encoding", () => {
+  it("never opens live bytes for comparison sources", async () => {
+    const getProjectSource = vi.fn();
+    const openEditorDocument = vi.fn();
+    const client = stubClient({ getProjectSource, openEditorDocument });
+    for (const snapshot of [
+      { source: "trust_change", reviewId: "review", changeId: "change" },
+      { source: "git_preview", changeId: "change", beforeCommit: "before", afterCommit: "after" },
+    ] as const) {
+      const target = { ...buffer, ...snapshot };
+      await expect(readFileBufferSource(client, "project", target)).rejects.toThrow();
+      await expect(openFileBufferSource(client, "project", target)).rejects.toThrow();
+    }
+    expect(getProjectSource).not.toHaveBeenCalled();
+    expect(openEditorDocument).not.toHaveBeenCalled();
+  });
+
   it("uses ordinary resolution until a root is known", async () => {
     const getProjectSource = vi.fn().mockResolvedValue(source());
     await readFileBufferSource(stubClient({ getProjectSource }), "p1", { ...buffer, rootId: "" });
@@ -158,7 +174,7 @@ describe("file acquisition", () => {
   });
   it("keeps worker files on the read-only source path", async () => {
     const getProjectSource = vi.fn().mockResolvedValue(source());
-    (await openFileBufferSource(stubClient({ getProjectSource }), "p1", { ...buffer, jobId: "job1" })).reservation?.release();
+    (await openFileBufferSource(stubClient({ getProjectSource }), "p1", { ...buffer, source: "worker_job", jobId: "job1" })).reservation?.release();
     expect(getProjectSource).toHaveBeenCalledOnce();
   });
   it("retries unsupported bytes with the remembered explicit encoding", async () => {

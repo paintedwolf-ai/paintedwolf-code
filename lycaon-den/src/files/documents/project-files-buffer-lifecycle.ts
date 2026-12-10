@@ -1,3 +1,4 @@
+import { isSnapshotBuffer, previewBufferKey, type FileBufferSource, type PreviewBufferSource } from "./file-buffer-source.ts";
 import { snapshot } from "solid-js";
 import { chatContentDocumentKey, type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { defaultEol } from "../../components/source/editor/eol.ts";
@@ -85,6 +86,7 @@ export function openFilesBuffer(
     path: string;
     intent: BufferOpenIntent;
     jobId?: string;
+    previewSource?: PreviewBufferSource;
     revealLine?: number;
     revealColumn?: number;
     revealEndLine?: number;
@@ -114,15 +116,20 @@ export function openFilesBuffer(
   },
 ): FileBufferKey {
   const jobId = args.jobId?.trim() || undefined;
+  const scope: FileBufferSource = args.previewSource?.source === "trust_change"
+    ? { source: "trust_change", reviewId: args.previewSource.reviewId, changeId: args.previewSource.changeId }
+    : args.previewSource?.source === "git_preview"
+      ? { source: "git_preview", changeId: args.previewSource.changeId, beforeCommit: args.previewSource.beforeCommit, afterCommit: args.previewSource.afterCommit }
+      : jobId ? { source: "worker_job", jobId } : {};
   const origin = args.origin ?? "reader";
   ensureProject(projectId);
   const currentState = projectFilesState(projectId);
   const composed = isComposedBufferKind(args.kind ?? "text");
-  const rootMeta = !jobId && !composed ? workspaceRootCheckout(projectId, args.rootId) : undefined;
-  const resolvedBranchId = !jobId && !composed
+  const rootMeta = !scope.source && !composed ? workspaceRootCheckout(projectId, args.rootId) : undefined;
+  const resolvedBranchId = !scope.source && !composed
     ? args.branchId ?? (args.worktreeId ? branchIdForWorktree(projectId, args.rootId, args.worktreeId) : args.documentId ? undefined : currentState.rootBranches[args.rootId])
     : undefined;
-  const resolvedWorktreeId = !jobId && !composed
+  const resolvedWorktreeId = !scope.source && !composed
     ? args.worktreeId?.trim() || worktreeIdFromBranchId(resolvedBranchId) || (resolvedBranchId !== undefined && resolvedBranchId === rootMeta?.branchId ? rootMeta?.worktreeId : undefined)
     : undefined;
   const keyBranchTag = resolvedBranchId;
@@ -131,9 +138,10 @@ export function openFilesBuffer(
     : args.kind === "briefing" && args.briefingRecordId ? `briefing:${args.briefingRecordId}`
     : args.kind === "walk" && args.walkStep ? walkPageBufferKey(args.walkStep.key)
     : args.kind === "diffs" && args.diffs ? diffsBufferKey(diffsAddressKey(args.diffs))
+    : args.previewSource ? previewBufferKey(args.rootId, args.path, args.previewSource)
     : fileBufferKey(args.rootId, args.path, jobId, args.fileId, keyBranchTag);
   setFilesStore(projectId, (state) => {
-    if (!composed && !args.fileId && !args.documentId && !state.byKey[key]) {
+    if (!args.previewSource && !composed && !args.fileId && !args.documentId && !state.byKey[key]) {
       const addressed = bufferKeyAtAddress(state, args.rootId, args.path, jobId, resolvedBranchId);
       if (addressed) key = addressed;
     }
@@ -204,7 +212,7 @@ export function openFilesBuffer(
       ...(resolvedBranchId !== undefined ? { branchId: resolvedBranchId } : {}),
       ...(resolvedWorktreeId ? { worktreeId: resolvedWorktreeId } : {}),
       ...(args.checkoutLabel ? { checkoutLabel: args.checkoutLabel } : {}),
-      ...(jobId ? { jobId } : {}), loading: true, sourcePresent: false, loadError: null,
+      ...scope, loading: true, sourcePresent: false, loadError: null,
       content: { state: "unloaded" }, payloadGeneration: nextBufferPayloadGeneration(),
       eol: defaultEol(), baseEol: defaultEol(), mixedEol: false, baseMixedEol: false,
       detectedIndent: undefined, indentOverride: undefined, editorConfig: undefined, formatSources: undefined,
@@ -293,7 +301,7 @@ function restoreClosedBuffer(
     projectId,
     (state) => {
       if (state.byKey[buffer.key]) return;
-      if (bufferKeyAtAddress(state, buffer.rootId, buffer.path, buffer.jobId, buffer.branchId)) return;
+      if (!isSnapshotBuffer(buffer.source) && bufferKeyAtAddress(state, buffer.rootId, buffer.path, buffer.jobId, buffer.branchId)) return;
       const suspended = buffer.content.state === "document" && !editorReplica(buffer.documentId);
       state.byKey[buffer.key] = {
         ...buffer,
@@ -389,7 +397,7 @@ export function retargetFilesBufferStoreUnderPath(
       for (const key of state.order) {
         const buf = state.byKey[key];
         if (!buf || buf.rootId !== rootId) continue;
-        if (buf.jobId) continue; // Worker views retain their address.
+        if (buf.source) continue; // Scoped views retain their address.
         const nextPath = retargetPathUnderPath(buf.path, fromPath, toPath);
         if (nextPath == null) continue;
         updates.push({ oldKey: key, buf: { ...buf, rootId: toRootId, path: nextPath } });

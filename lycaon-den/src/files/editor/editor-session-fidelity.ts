@@ -166,7 +166,7 @@ export function rememberClosedBufferForProject(
   buf: FileBuffer,
   view: EditorView | undefined | null,
 ): void {
-  if (buf.jobId || isComposedBufferKind(buf.kind)) return;
+  if (buf.source || isComposedBufferKind(buf.kind)) return;
   let viewState: DenEditorViewStateEntry | null = null;
   if (view && !isEditorViewStateRestoring(buf.key)) {
     viewState = captureEditorViewState(view, (buf.baseSha256 ?? "").trim());
