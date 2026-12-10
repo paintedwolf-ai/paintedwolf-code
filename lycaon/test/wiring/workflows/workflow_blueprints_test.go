@@ -172,7 +172,7 @@ func TestBlueprintFlow11CriteriaReconcileAndBoardPlanFilter(t *testing.T) {
 	}
 
 	_, err = h.Workers.Records.CreateWorker(ctx, actor, workerrecords.Op{ID: "unrelated-op"}, workerrecords.WorkerSpec{
-		Name: "side-note", AgentType: "path-explorer", ScopeMode: workerrecords.ScopeRead, Brief: "Unrelated read",
+		Name: "side-note", AgentType: "path-explorer", ScopeMode: workerrecords.ScopeRead, Charter: api.WorkerTaskCharter{Goal: "Unrelated read"},
 	})
 	testutil.FailErr(t, "create unrelated worker", err)
 

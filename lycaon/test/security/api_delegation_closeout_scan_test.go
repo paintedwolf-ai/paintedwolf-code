@@ -42,7 +42,7 @@ func TestDelegationCloseoutWithoutSecurityEvidenceGatePending(t *testing.T) {
 		Name:           "leg-1",
 		AgentType:      "implementer",
 		ScopeMode:      workerrecords.ScopeWrite,
-		Brief:          "implement landed change",
+		Charter:        api.WorkerTaskCharter{Goal: "implement landed change"},
 		ChildSessionID: "child-closeout",
 		BlueprintPath:  "plans/test.md",
 		WorkflowWorkID: "leg-1",

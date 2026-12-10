@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Each round keeps the standing brief it was admitted with, after any change
@@ -13,7 +14,7 @@ import (
 func TestEachRoundKeepsTheBriefItWasAdmittedWith(t *testing.T) {
 	f := newFixture(t)
 	f.childActor(t, "child-1")
-	w := f.createWorker(t, "create-fixer", workerrecords.WorkerSpec{Name: "fixer", ChildSessionID: "child-1", Brief: "Charter A"})
+	w := f.createWorker(t, "create-fixer", workerrecords.WorkerSpec{Name: "fixer", ChildSessionID: "child-1", Charter: api.WorkerTaskCharter{Goal: "Charter A"}})
 	admit := func(jobID string) {
 		t.Helper()
 		f.insertJob(t, jobID, coordSession, "child-1", "pending")
@@ -24,12 +25,12 @@ func TestEachRoundKeepsTheBriefItWasAdmittedWith(t *testing.T) {
 		t.Helper()
 		f.insertJob(t, jobID, coordSession, "child-1", "pending")
 		_, err := f.store.StartRound(t.Context(), f.coord, op("start-"+jobID), w.WorkerID,
-			workerrecords.RoundStart{JobID: jobID, ExecutionTarget: "local", Instruction: "continue", Brief: brief})
+			workerrecords.RoundStart{JobID: jobID, ExecutionTarget: "local", Instruction: "continue", Goal: brief})
 		testutil.FailErr(t, "start "+jobID, err)
 	}
 	setBrief := func(id, brief string) {
 		t.Helper()
-		_, err := f.store.SetBrief(t.Context(), f.coord, op(id), w.WorkerID, brief)
+		_, err := f.store.SetCharter(t.Context(), f.coord, op(id), w.WorkerID, api.WorkerTaskCharter{Goal: brief})
 		testutil.FailErr(t, "set brief "+id, err)
 	}
 
