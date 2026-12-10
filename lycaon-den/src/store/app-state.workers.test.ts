@@ -267,7 +267,7 @@ describe("createAppStore", () => {
     const store = createAppStore();
     const round = (id: string, status: "complete" | "running") => ({
       id, parent_session_id: "sess-1", child_session_id: "child-1", worker_record_id: "rec-1",
-      agent_type: "implementer", status, created_at: id,
+      agent_type: "implementer", label: "implementer", status, created_at: id,
     });
     store.actions.setWorkers([round("job-r1", "complete")]);
     store.actions.applyWorkerTranscriptRows("child-1", [
