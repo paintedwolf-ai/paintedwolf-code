@@ -4,9 +4,9 @@
 package workersource
 
 import (
-	"net/http"
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 
