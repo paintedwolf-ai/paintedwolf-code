@@ -1,0 +1,15 @@
+# BriefingSource: storage vocabulary of internal/briefing.
+name: BriefingSource
+go_package: lycaon/internal/briefing
+go_type: Source
+go_const_prefix: Source
+description: Records how a section's text was produced.
+groups:
+  replaceable: Placeholder text that summarizer text for the same manifest replaces.
+  replaces_placeholder: Text that replaces a stored placeholder for the same manifest.
+values:
+  - id: summarizer
+    groups: [replaces_placeholder]
+  - id: fallback
+    groups: [replaceable]
+  - id: deterministic

@@ -15,11 +15,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const (
-	findingEventIntroduced = "introduced"
-	findingEventFixed      = "fixed"
-)
-
 func FindingIdentity(f api.SecurityFinding) string {
 	return strings.TrimSpace(f.Fingerprints.Primary)
 }

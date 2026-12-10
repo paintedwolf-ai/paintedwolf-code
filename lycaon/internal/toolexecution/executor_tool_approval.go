@@ -2,9 +2,7 @@ package toolexecution
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
@@ -137,23 +135,8 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 			return &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected}, nil
 		}
 	}
-	if e.approvalCoalesce != nil {
-		// A card that settled between Begin and the join answered only the
-		// actions it held; the joiner drops the stale entry and reviews its own.
-		for attempt := 0; attempt < 2; attempt++ {
-			begin, existingID := e.approvalCoalesce.Begin(chat, grantKey)
-			switch begin {
-			case approvalstate.ToolApprovalCoalesceJoin:
-				final, err := e.joinOpenCard(ctx, in, chat, grantKey, toolCallID, existingID)
-				if !errors.Is(err, hitl.ErrCheckpointNotPending) {
-					return final, err
-				}
-				e.approvalCoalesce.ClearPending(chat, grantKey)
-				continue
-			case approvalstate.ToolApprovalCoalesceMint:
-			}
-			break
-		}
+	if final, joined, err := e.joinCoalescedCard(ctx, in, chat, grantKey, toolCallID); joined || err != nil {
+		return final, err
 	}
 
 	band, code := e.consequenceForToolApproval(in)
@@ -201,21 +184,15 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 		QuietSkipKeys:      e.quietSkipKeys(chat, in),
 	}
 	if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {
-		if e.approvalCoalesce != nil {
-			e.approvalCoalesce.AbortMint(chat, grantKey)
-		}
+		e.abortCoalescedMint(chat, grantKey)
 		return nil, err
 	}
 	resp, err := e.checkpointMgr.RequestCheckpoint(ctx, checkpoint)
 	if err != nil {
-		if e.approvalCoalesce != nil {
-			e.approvalCoalesce.AbortMint(chat, grantKey)
-		}
+		e.abortCoalescedMint(chat, grantKey)
 		return nil, err
 	}
-	if e.approvalCoalesce != nil {
-		e.approvalCoalesce.RegisterPending(chat, grantKey, resp.CheckpointID, toolCallID)
-	}
+	e.registerCoalescedPending(chat, grantKey, resp.CheckpointID, toolCallID)
 	if in.AttachRationale && e.aiRationale != nil {
 		e.aiRationale.AttachAsync(ctx, toolapproval.AIRationaleAttachRequest{
 			CheckpointID: resp.CheckpointID,
@@ -236,20 +213,6 @@ func (e *Approvals) raiseAndWaitToolApproval(ctx context.Context, in toolApprova
 		return final, err
 	}
 	return hitl.WaitForCheckpoint(ctx, e.checkpointMgr, resp.CheckpointID)
-}
-
-// joinOpenCard registers this call on the open card for its subject and waits
-// for the answer; a card that already settled fails with ErrCheckpointNotPending.
-func (e *Approvals) joinOpenCard(ctx context.Context, in toolApprovalRaise, chat, grantKey, toolCallID, checkpointID string) (*hitl.CheckpointResponse, error) {
-	count := e.approvalCoalesce.NoteJoin(chat, grantKey, toolCallID)
-	ids := e.approvalCoalesce.JoinedToolCallIDs(chat, grantKey)
-	band, code := e.consequenceForToolApproval(in)
-	if err := e.checkpointMgr.PatchPendingToolApprovalJoined(ctx, checkpointID, count, ids, string(band), string(code)); err != nil {
-		return nil, err
-	}
-	e.recordAskSuppressed(ctx, in, authzledger.AskSuppressedCauseJoinedOpenCard)
-	defer tools.HoldForApproval(in.Presence, checkpointID)()
-	return hitl.WaitForCheckpoint(ctx, e.checkpointMgr, checkpointID)
 }
 
 func (e *Approvals) recordAskSuppressed(ctx context.Context, in toolApprovalRaise, cause string) {
@@ -318,12 +281,6 @@ func (e *Approvals) recordToolDenied(
 		}
 	}
 	e.authzRecorder.AppendToolDenied(ctx, record)
-}
-
-func (e *Approvals) SetToolApprovalCoalesce(rt toolapproval.ToolApprovalCoalesce) {
-	if e != nil {
-		e.approvalCoalesce = rt
-	}
 }
 
 func (e *Approvals) SetGateRepeatLedger(rt toolapproval.GateRepeatLedger) {

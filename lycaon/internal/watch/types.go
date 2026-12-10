@@ -27,31 +27,12 @@ const (
 	DefaultHourlyWakeBudget = 12
 )
 
-type OwnerKind string
-
-const (
-	OwnerSession OwnerKind = "session"
-	OwnerJob     OwnerKind = "job"
-	OwnerPerson  OwnerKind = "person"
-)
-
 type DeliveryMode string
 
 const (
 	DeliveryCollect DeliveryMode = "collect"
 	DeliveryWake    DeliveryMode = "wake"
 	DeliveryRun     DeliveryMode = "run"
-)
-
-type State string
-
-const (
-	StateLive      State = "live"
-	StateTerminal  State = "terminal"
-	StateEnabled   State = "enabled"
-	StatePaused    State = "paused"
-	StateDisabled  State = "disabled"
-	StateCompleted State = "completed"
 )
 
 type TerminalOutcome string
@@ -63,15 +44,6 @@ const (
 	OutcomeSourceLost TerminalOutcome = "source_lost"
 	OutcomeKept       TerminalOutcome = "kept"
 	OutcomeDismissed  TerminalOutcome = "dismissed"
-)
-
-type DestinationKind string
-
-const (
-	DestinationRequest      DestinationKind = "request"
-	DestinationLease        DestinationKind = "lease"
-	DestinationFinalReceipt DestinationKind = "final_receipt"
-	DestinationAmbientWake  DestinationKind = "ambient_wake"
 )
 
 // Owner identifies who owns a watch registration.

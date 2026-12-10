@@ -195,7 +195,7 @@ func (inv *invocation) settle(err error) (toolcontract.ProducerResult, error) {
 		return domain.ProducerResult(), err
 	}
 	err = tools.CommandResourceRejection(err)
-	certainty := toolcontract.NoEffect
+	certainty := toolcontract.EffectNone
 	if inv.published {
 		certainty = toolcontract.EffectCompleted
 	}

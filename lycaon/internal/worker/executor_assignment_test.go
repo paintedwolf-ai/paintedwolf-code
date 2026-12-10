@@ -29,7 +29,7 @@ func (r *assignmentHistoryRunner) GetWorkerJobMessages(ctx context.Context, chil
 func TestExecuteRetryKeepsExistingAssignment(t *testing.T) {
 	for _, attempt := range []int{1, 2} {
 		runner := &assignmentHistoryRunner{messages: []api.Message{
-			{ID: "assignment", Role: api.MessageRoleUser, WorkerID: "job-1", Content: "original rendered assignment"},
+			{ID: "assignment", Role: api.MessageRoleUser, WorkerID: "job-1", Content: "original rendered assignment", Kind: api.MessageKindWorkerAssignment},
 			{ID: "tool-result", Role: api.MessageRoleTool, WorkerID: "job-1", Content: "done"},
 		}}
 		exec := newTestWorkerExecutor(t, runner)

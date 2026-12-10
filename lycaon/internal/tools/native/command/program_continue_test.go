@@ -236,7 +236,7 @@ func TestProgramContinuationRunsRemainingStatementsOnce(t *testing.T) {
 				case <-ctx.Done():
 					return toolcontract.ProducerResult{Status: 130}, ctx.Err()
 				}
-				return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.NoEffect}, nil
+				return toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 			}
 			return prepared, err
 		}

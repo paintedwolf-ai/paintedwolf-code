@@ -485,7 +485,7 @@ func TestCopyAndMoveRequireSourceCustodyBeforeChangingDestination(t *testing.T) 
 				t.Fatal("file operation started without source custody")
 				return toolcontract.ProducerResult{}, nil
 			})
-			if result.EffectCertainty != toolcontract.NoEffect || !errors.Is(err, fault) || run.provenance.clearedFiles["destination"] || len(run.provenance.custodyFiles["destination"]) != 1 {
+			if result.EffectCertainty != toolcontract.EffectNone || !errors.Is(err, fault) || run.provenance.clearedFiles["destination"] || len(run.provenance.custodyFiles["destination"]) != 1 {
 				t.Fatalf("failed custody lookup altered destination: %v", err)
 			}
 		})

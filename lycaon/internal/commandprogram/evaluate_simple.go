@@ -378,7 +378,7 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 		gap = f.nativeGap(ctx, spec, argv, fields, assigns)
 		if gap == nil {
 			f.hostRefusal(spec.Name, argv.Word, argv.Expected, argv.Code)
-			child.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: argv.Code, EffectCertainty: toolcontract.NoEffect}, bindErr)
+			child.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: argv.Code, EffectCertainty: toolcontract.EffectNone}, bindErr)
 			refusal := f.refuse(s.SyntaxLocation, argv.Code, argv.Expected, bindErr)
 			refusal.Command, refusal.Option, refusal.Form = spec.Name, argv.Word, spec.Argv
 			return refusal

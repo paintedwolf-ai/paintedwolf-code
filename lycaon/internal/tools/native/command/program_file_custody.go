@@ -117,7 +117,7 @@ func (r *programRun) invokeWithFileCustody(ctx context.Context, action string, t
 	plan, err := r.prepareNativeFileCustody(ctx, action, targets)
 	if err != nil {
 		result := ownerFailure(err)
-		result.EffectCertainty = toolcontract.NoEffect
+		result.EffectCertainty = toolcontract.EffectNone
 		return result, err
 	}
 	result, err := invoke()

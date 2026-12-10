@@ -37,8 +37,8 @@ is an error. `ApiErrorCode` values are lowercase snake_case, a 404 code is
 
 ## State machines (`state_machine`)
 
-An enum may declare its legal transitions, which the generator projects three
-ways from one table. It requires `json_schema`, `sql_check.path`, and `ts_file`:
+An enum may declare its legal transitions, which the generator projects two
+ways from one table. It requires `json_schema` and `ts_file`:
 
 ```yaml
 json_schema: docs/schemas/events/session-status.generated.json
@@ -48,14 +48,11 @@ state_machine:
   transitions:
     preparing: [idle, error]
     idle: [busy, error]
-  sql_check:
-    path: lycaon/internal/db/schema.sql
 ```
 
 | Output | Surface |
 |--------|---------|
 | `pkg/api` | `IsValid…`, `IsInitial…`, `CanTransition…`, for the store that writes the state |
-| `sql_check.path` | the `status IN (…)` CHECK, rewritten between `-- codegen:<Enum>:start` / `:end` markers |
 | `ts_file` | the transition table and `isEnterable…` |
 
 The Den projection is narrower on purpose. The store validates creation and
@@ -64,6 +61,99 @@ get wrong is **order**: a snapshot fetched before an update can land after it.
 A state nothing transitions into proves that happened. A step check would also
 reject the legal case of a skipped intermediate state, so the client does not
 get one.
+
+## Groups (`groups`)
+
+An enum may name subsets of its values that share a property the host decides
+by, such as which merge states keep a project busy. Each group is declared
+once with that property, and each value lists the groups it belongs to:
+
+```yaml
+groups:
+  in_flight: A merge is waiting to run or under way, so the project is busy.
+values:
+  - id: pending
+    groups: [in_flight]
+  - id: merged
+```
+
+The generator emits `func (v <Enum>) Is<Group>() bool` for Go callers and fills
+the group's SQL regions (below). With `ts_groups: {path, type_import}`, it also
+writes a Den module exporting each group as `<ENUM>_<GROUP>`, a set of the
+group's values checked against the wire type. A group with no values, or a value naming an
+undeclared group, is an error.
+
+## SQL regions
+
+`lycaon/internal/db/schema.sql`, the sqlc queries and every other `.sql` source
+under `lycaon/internal` read vocabularies through generated regions; frozen
+migration step sources do not. The generator rewrites the line between
+the markers to the quoted values of the enum, or of one group, in vocab order;
+the surrounding SQL supplies the column and `IN` or `NOT IN`:
+
+```sql
+status TEXT NOT NULL CHECK (status IN (
+    -- codegen:SessionStatus:start
+    'preparing', 'idle', 'busy', 'error'
+    -- codegen:SessionStatus:end
+)),
+...
+WHERE merge_status IN (
+    -- codegen:WorkerMergeStatus.in_flight:start
+    'pending', 'applying', 'rebasing'
+    -- codegen:WorkerMergeStatus.in_flight:end
+)
+```
+
+After regenerating, run `./task db:sqlc` so the query code carries the new
+lists. A changed list in `schema.sql` changes the store shape, so it needs a
+migration step like any other schema change. Migration SQL is frozen and keeps
+literal lists. A schema list whose vocabulary is a Go string type with no YAML
+definition names that type on the line before its values, and the `sqlschema`
+contract invariant `enum-columns-match-go` compares the two:
+
+```sql
+kind TEXT NOT NULL CHECK (kind IN (
+    -- values:internal/project.RootKind
+    'attached', 'draft', 'outside'
+)),
+```
+
+Other region forms:
+
+- `-- codegen:<Enum>=<value>` holds one current value, for a comparison with a
+  single value such as `role = 'assistant'`.
+- `-- codegen:<Enum>#<rank>` holds one `WHEN '<value>' THEN <position>` arm per
+  value for the surrounding `CASE`. A rank is declared under `ranks:` with what
+  it orders, and every value gives its position with `rank: {<rank>: <n>}`.
+- `-- codegen:<Predicate>[@<alias>]` holds a predicate from `predicates/`,
+  written over that row alias. A predicate is a conjunction of clauses: a
+  column `in` or `not_in` values of a vocabulary, or a flag or payload column
+  that is `absent`. The generator also emits `Is<Predicate>` over the Go row
+  type, so SQL and Go classify rows by the same definition.
+
+The `sqlschema` invariant `vocabulary-lists-have-declared-sources` refuses a
+schema list of identifier values that is neither a region nor a `values:` list.
+An empty value, which names an unset column, may stand beside a region.
+
+## Storage vocabularies (`go_package`)
+
+A vocabulary that is only stored, never on the wire, sets `go_package:` to the
+repository directory of the package that uses its values. It renders no
+OpenAPI schema unless it sets `openapi: true`, for a wire field that
+carries its values; its Go goes into that package either way. Such a vocabulary may also:
+
+- set `go_type:` when the package names the Go type differently from the
+  vocabulary;
+- set `go_untyped: true` when the package keeps the values as plain string
+  constants, so the generator emits only the constants;
+- store the empty string as a value with an explicit `go:` name.
+
+A value that a published build wrote but no current build writes is marked
+`retired: true`. It stays in OpenAPI, `All<Enum>Values` and full SQL lists, so
+stored rows remain readable and valid. Groups and `=value` regions, which
+writers use, refuse it; a request field that must refuse it checks a group of
+the current values.
 
 ## Den label tables (`ts_labels`)
 

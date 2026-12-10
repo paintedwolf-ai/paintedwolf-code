@@ -3,6 +3,7 @@ package invocation
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -88,4 +89,5 @@ func readExecutionOutputs(ctx context.Context, tx *sql.Tx, program string, execu
 	return readExecutionTransports(ctx, tx, program, executions)
 }
 
-const latestExecutionOutput = `o.stream IN ('stdout','stderr') AND NOT EXISTS (SELECT 1 FROM invocation_program_outputs later WHERE later.program_id=o.program_id AND later.execution_id=o.execution_id AND later.stream=o.stream AND (later.created_at>o.created_at OR (later.created_at=o.created_at AND later.id>o.id)))`
+//go:embed latest_execution_output.sql
+var latestExecutionOutput string

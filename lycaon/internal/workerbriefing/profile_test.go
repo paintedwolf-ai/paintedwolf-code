@@ -116,7 +116,7 @@ func TestStoppedRoundsCarryTheirLastReasoning(t *testing.T) {
 		{"parent", "job"}:  {Found: true, OutputID: "parent-row", Reasoning: briefing.ReasoningRead{Present: true, TextChars: 5, Tail: "WRONG"}},
 		{"child", "other"}: {Found: true, OutputID: "other-row", Reasoning: briefing.ReasoningRead{Present: true, TextChars: 5, Tail: "WRONG"}},
 	}
-	for _, status := range []wire.WorkerStatus{wire.WorkerStatusComplete, wire.WorkerStatusFailed, wire.WorkerStatusCanceled} {
+	for _, status := range wire.WorkerStatusTerminalValues() {
 		task := job()
 		task.Status, task.ChildSessionID, task.ParentSessionID = status, "child", "parent"
 		request, err := New(workers{resultHandle1: task}, reads).Resolve(t.Context(), target(resultHandle1))

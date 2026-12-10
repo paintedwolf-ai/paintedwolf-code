@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
@@ -99,12 +98,14 @@ func TestGatedCloseoutGetsOneActingRepairRound(t *testing.T) {
 				deps.Context.Policy = &recordingToolPolicy{}
 				deps.Context.Limits = loopTestLimits(1)
 				deps.Context.CoordinatorFrame = investigateCoordinatorContext()
+				const noticeCopy = "rendered catalog message"
 				refusal := func(needsRepair bool) *guidance.Refusal {
 					cause := guidance.ErrCloseoutStopped
 					if needsRepair {
 						cause = errors.Join(cause, guidance.ErrCloseoutNeedsRepairTurn)
 					}
 					return guidance.NewRefusal("WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT", "Required workflow evidence remains open").
+						WithPolicyCopy(map[string]string{"message": noticeCopy}).
 						WithDetails(map[string]any{"phase": "implement", "closeout_gate_open_leaves": "test, build"}, nil).
 						WithCause(cause)
 				}
@@ -147,14 +148,14 @@ func TestGatedCloseoutGetsOneActingRepairRound(t *testing.T) {
 						result.CloseoutBlocked.Code != "WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT" ||
 						result.CloseoutBlocked.Phase != "implement" ||
 						!slices.Equal(result.CloseoutBlocked.OpenGateLeaves, []string{"test", "build"}) ||
-						!strings.Contains(result.CloseoutBlocked.Notice, "Workflow phase implement is waiting on open gate(s): test, build (WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT)") {
+						result.CloseoutBlocked.Notice != noticeCopy {
 						t.Fatalf("closeout_blocked=%+v", result.CloseoutBlocked)
 					}
 					stored, err := messages.Transcript.GetMessages(t.Context(), sess.ID)
 					testutil.FailErr(t, "read transcript messages", err)
 					var foundNotice bool
 					for _, msg := range stored {
-						if msg.Kind == api.MessageKindHostNudge && msg.Visibility == api.MessageVisibilityTranscript && msg.HostSignalID == "WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT" && msg.Content == result.CloseoutBlocked.Notice {
+						if msg.Kind == api.MessageKindCloseoutBlocked && msg.Visibility == api.MessageVisibilityTranscript && msg.HostSignalID == "WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT" && msg.Content == noticeCopy {
 							foundNotice = true
 						}
 					}

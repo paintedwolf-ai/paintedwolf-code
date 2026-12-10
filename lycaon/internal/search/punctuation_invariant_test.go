@@ -84,7 +84,7 @@ func TestBarePunctuationParsesAndMatchesBothLegs(t *testing.T) {
 		ts := time.Now().UTC()
 		tx, err := sqlDB.BeginTx(t.Context(), nil)
 		testutil.FailErr(t, "begin", err)
-		testdbseed.InsertSessionEntry(t, tx, "ent-"+id, sessID, "utterance", id, seq)
+		testdbseed.InsertSessionEntry(t, tx, "ent-"+id, sessID, seq)
 		_, err = tx.ExecContext(t.Context(), `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, kind, ts)
 			VALUES (?, ?, ?, 'user', ?, 'user', 'user', 'trusted', '', ?)`,
 			id, "ent-"+id, sessID, content, timelayout.Format(ts))

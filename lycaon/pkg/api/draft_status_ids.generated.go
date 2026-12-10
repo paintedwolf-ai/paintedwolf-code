@@ -26,3 +26,33 @@ var allDraftStatusValues = []DraftStatus{
 func AllDraftStatusValues() []DraftStatus {
 	return append([]DraftStatus(nil), allDraftStatusValues...)
 }
+
+// IsDiscarded reports whether the value is in the discarded group: The draft
+// did not become the reply, so its tool calls settle without a result.
+func (v DraftStatus) IsDiscarded() bool {
+	switch v {
+	case DraftStatusWithdrawn, DraftStatusRejected:
+		return true
+	}
+	return false
+}
+
+// DraftStatusDiscardedValues returns the discarded group in vocab order.
+func DraftStatusDiscardedValues() []DraftStatus {
+	return []DraftStatus{DraftStatusWithdrawn, DraftStatusRejected}
+}
+
+// IsSettled reports whether the value is in the settled group: The draft
+// settled into the transcript, so search indexes it like any other message.
+func (v DraftStatus) IsSettled() bool {
+	switch v {
+	case DraftStatusCommitted:
+		return true
+	}
+	return false
+}
+
+// DraftStatusSettledValues returns the settled group in vocab order.
+func DraftStatusSettledValues() []DraftStatus {
+	return []DraftStatus{DraftStatusCommitted}
+}

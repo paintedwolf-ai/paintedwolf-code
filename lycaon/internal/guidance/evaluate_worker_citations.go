@@ -282,11 +282,23 @@ func resolveCloseoutFindingCitations(
 	findings []WorkerFindingInput,
 	ev evidence.Ledger,
 ) (resolved []evidence.Resolution, notObserved, unverifiable, surveyAdvisories []string) {
+	return sortCloseoutFindingOutcomes(findings, func(finding WorkerFindingInput) closeoutFindingOutcome {
+		return classifyCloseoutFinding(roots, finding, ev)
+	})
+}
+
+// sortCloseoutFindingOutcomes files each finding's offender under its class.
+// Grounded and empty citations add nothing; every other class, including one
+// nothing set, is an offender.
+func sortCloseoutFindingOutcomes(
+	findings []WorkerFindingInput,
+	classify func(WorkerFindingInput) closeoutFindingOutcome,
+) (resolved []evidence.Resolution, notObserved, unverifiable, surveyAdvisories []string) {
 	seenNotObserved := map[string]struct{}{}
 	seenUnverifiable := map[string]struct{}{}
 	surveySeen := map[string]struct{}{}
 	for _, finding := range findings {
-		outcome := classifyCloseoutFinding(roots, finding, ev)
+		outcome := classify(finding)
 		if outcome.resolved {
 			resolved = append(resolved, outcome.resolution)
 		}
@@ -295,9 +307,13 @@ func resolveCloseoutFindingCitations(
 			addOffender(&surveyAdvisories, surveySeen, outcome.offender)
 		case closeoutCitationNotObserved:
 			addOffender(&notObserved, seenNotObserved, outcome.offender)
-		case closeoutCitationUnverifiable:
-			addOffender(&unverifiable, seenUnverifiable, outcome.offender)
 		case closeoutCitationGrounded, closeoutCitationEmpty:
+		default:
+			offender := outcome.offender
+			if offender == "" {
+				offender = formatFindingOffender(finding)
+			}
+			addOffender(&unverifiable, seenUnverifiable, offender)
 		}
 	}
 	return resolved, notObserved, unverifiable, surveyAdvisories

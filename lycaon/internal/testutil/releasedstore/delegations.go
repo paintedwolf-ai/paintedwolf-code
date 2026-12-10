@@ -12,7 +12,7 @@ func SeedDelegations(t *testing.T, database *sql.DB) {
 	t.Helper()
 	ctx := t.Context()
 	var tableCount int
-	testutil.FailErr(t, "check delegations table", database.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name IN ('delegations','delegation_legs')`).Scan(&tableCount))
+	testutil.FailErr(t, "check delegations table", database.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name IN (?, ?)`, "delegations", "delegation_legs").Scan(&tableCount))
 	if tableCount != 2 {
 		return
 	}
