@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from functools import cache
 import json
 from pathlib import Path
 import re
@@ -11,6 +12,29 @@ import sys
 CATALOG = Path(__file__).resolve().parents[2] / "packaging/linux/support-matrix.json"
 IDENTIFIER = re.compile(r"[a-z][a-z0-9-]*\Z")
 TIERS = {"installed-functional", "native-desktop", "native-security", "native-performance"}
+
+
+@cache
+def support():
+    return json.loads(CATALOG.read_bytes())
+
+
+@cache
+def architectures():
+    """Join the release artifact identity to Linux qualification by Go architecture."""
+    platforms = json.loads((CATALOG.parents[1] / "release-platforms.json").read_bytes())["platforms"]
+    targets = {row["goarch"]: row["artifact_arch"] for row in platforms if row["goos"] == "linux"}
+    return {row["id"]: {**row, "machine": targets[row["id"]]} for row in support()["architectures"]}
+
+
+@cache
+def machines():
+    return {row["machine"]: row for row in architectures().values()}
+
+
+@cache
+def package_extensions():
+    return {row["id"]: row["package_extension"] for row in support()["installations"] if "package_extension" in row}
 
 
 def fields(value: object, names: set[str]) -> dict:
@@ -130,10 +154,21 @@ def expand(catalog: dict) -> list[dict]:
     installations = indexed(catalog.get("installations"), "installations")
     capabilities = indexed(catalog.get("capabilities"), "capabilities")
     environments = indexed(catalog.get("environments"), "environments")
+    desktops = catalog.get("desktops")
+    if not isinstance(desktops, dict) or not desktops:
+        raise ValueError("qualification requires declared desktop observations")
+    for desktop in desktops.values():
+        identifiers(desktop["session_ids"])
+        if type(desktop.get("extracted_package_probe")) is not bool:
+            raise ValueError("desktop must declare extracted package probe eligibility")
     for architecture in architectures.values():
         text_fields(architecture, ("nix_system",))
+        if type(architecture.get("elf_machine")) is not int or not 0 < architecture["elf_machine"] <= 65535:
+            raise ValueError("qualification architecture needs an ELF machine identity")
     for installation in installations.values():
         text_fields(installation, ("package_owner", "vault_mode"))
+        if type(installation.get("distribution_inventory")) is not bool:
+            raise ValueError("installation must declare whether it owns distribution inventory")
         issues(installation)
     for capability in capabilities.values():
         text_fields(capability, ("outcome",))
@@ -154,6 +189,8 @@ def expand(catalog: dict) -> list[dict]:
         qualification(environment, set(capabilities))
         arches = references(environment, "architectures", architectures)
         modes = references(environment, "installations", installations)
+        if environment["desktop"] not in desktops or sum(installations[mode]["distribution_inventory"] for mode in modes) != 1:
+            raise ValueError("qualification environment requires a declared desktop and one distribution inventory")
         used_architectures.update(arches)
         used_installations.update(modes)
         for arch in arches:

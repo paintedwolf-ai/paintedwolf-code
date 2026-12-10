@@ -14,13 +14,13 @@ import stat
 import subprocess
 import tempfile
 
+from .support_matrix import machines, support
+
 POLICY = Path('/proc/sys/kernel/apparmor_restrict_unprivileged_userns')
 MARKER = Path('/etc/paintedwolf-qualification.json')
 LEASES = Path('/run')
 ROOT_UID = 0
 INSTALL = 'opt/painted-wolf-code'
-ELF_MACHINES = {'x86_64': 62, 'aarch64': 183}
-DESKTOPS = {'gnome', 'plasma', 'xfce', 'cinnamon', 'mate', 'lxqt'}
 
 
 def physical(path, *, owner, executable=False, limit=None):
@@ -54,7 +54,7 @@ def profile_source(executable):
 
 def native_host():
     uid = os.geteuid()
-    if uid == 0 or platform.system() != 'Linux' or platform.machine() not in {'x86_64', 'aarch64'}:
+    if uid == 0 or platform.system() != 'Linux' or platform.machine() not in machines():
         raise ValueError('package diagnostics require a nonroot native Linux caller')
     return uid, platform.machine()
 
@@ -81,7 +81,7 @@ def selected(tree, host=None):
             raise ValueError('probe executable differs from its selected package manifest')
         with path.open('rb') as stream:
             header = stream.read(20)
-        if len(header) != 20 or header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[18:20], 'little') != ELF_MACHINES[machine]:
+        if len(header) != 20 or header[:6] != b'\x7fELF\x02\x01' or int.from_bytes(header[18:20], 'little') != machines()[machine]['elf_machine']:
             raise ValueError('package diagnostic executable is not native ELF64')
         result[name] = measured
     profile_source(result['pw']['path'])
@@ -105,7 +105,7 @@ def operation_lease(marker, marker_sha256, lease, binding, uid):
     """Admit only the root-written lease for this caller, package and existing guest marker."""
     if (not isinstance(marker, dict) or set(marker) != {'format_version', 'desktop', 'package'}
             or type(marker['format_version']) is not int or marker['format_version'] != 1
-            or marker['desktop'] not in DESKTOPS or marker['package'] != '/' + INSTALL):
+            or marker['desktop'] not in {name.casefold() for name, row in support()['desktops'].items() if row['extracted_package_probe']} or marker['package'] != '/' + INSTALL):
         raise ValueError('existing disposable guest marker does not authorize this native package')
     expected = {'format_version': 1, 'uid': uid, 'tree': binding['tree'],
                 'engine_path': binding['pw']['path'], 'engine_sha256': binding['pw']['sha256'],

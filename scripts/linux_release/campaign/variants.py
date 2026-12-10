@@ -5,7 +5,8 @@ import hashlib
 import json
 import re
 
-from .environment import DESKTOPS, query
+from .environment import query
+from ..support_matrix import support
 from ..installed_cases.records import CaseUnavailable
 from ..support_matrix import variants
 
@@ -64,7 +65,7 @@ def observe(variant: dict, selected_snapshot: dict, observations: dict, binding:
     if variant['display']['xwayland'] == 'disabled' or variant['display']['clipboard_manager'] == 'absent':
         raise CaseUnavailable('actual-xwayland-and-clipboard-absence-observer-required')
     session = observations['session']
-    if session.get('Desktop', '').casefold() in DESKTOPS['Plasma']:
+    if session.get('Desktop', '').casefold() in support()['desktops']['Plasma']['session_ids']:
         from .plasma import observe as plasma_monitors
         monitors = plasma_monitors(session)
     else:

@@ -13,11 +13,11 @@ import subprocess
 import tarfile
 import tempfile
 
+from .support_matrix import machines
 from .openpgp import keyring, run, selection
 from .signing import CATALOG, digest, sign, verify
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._~-]*\Z")
-ARCHITECTURES = {"x86_64", "aarch64"}
 
 
 def package_info(path: Path) -> dict[str, str]:
@@ -54,7 +54,7 @@ def assemble(manifest: dict, inputs: Path, destination: Path, channel: str,
         raise ValueError("unsupported pacman generation or channel")
     source = manifest.get("source_commit", "")
     architecture = manifest.get("architecture")
-    if not re.fullmatch(r"[0-9a-f]{40}", source) or architecture not in ARCHITECTURES:
+    if not re.fullmatch(r"[0-9a-f]{40}", source) or architecture not in machines():
         raise ValueError("pacman generation requires an exact source and architecture")
     version = manifest.get("version", "")
     if not NAME.fullmatch(version):

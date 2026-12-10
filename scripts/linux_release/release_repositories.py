@@ -18,6 +18,7 @@ from .r2_objects import current, public_bytes, put, prefix as checked_prefix
 from .repository_objects import encoded
 from .repository_operations import identity, version_marker
 from .release_signing import private_key
+from .support_matrix import package_extensions
 from .signing import CATALOG, digest
 from .openpgp import selection
 
@@ -25,7 +26,6 @@ ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = ROOT / "packaging/release-platforms.json"
 STORAGE_PREFIX = "linux"
 PACKAGE = "painted-wolf-code"
-FAMILIES = {"deb": "deb", "rpm": "rpm", "pacman": "pkg.tar.zst"}
 
 
 def publication_configuration(catalog, storage_prefix, base_url, rehearsal):
@@ -52,7 +52,7 @@ def public_packages(artifacts: Path, version: str, family: str, catalog: Path | 
     """Every catalog-public Linux package of one family, bound to its published checksum."""
     result = {}
     for row in public_linux(catalog):
-        name = f"painted-wolf-code_v{version}_{row['updater_key']}.{FAMILIES[family]}"
+        name = f"painted-wolf-code_v{version}_{row['updater_key']}.{package_extensions()[family]}"
         path = artifacts / name
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"public Linux package missing: {name}")
@@ -74,9 +74,10 @@ def native_version(family: str, path: Path) -> str:
 
 
 def plan(artifacts: Path, version: str, source_commit: str, catalog: Path | None = None, *, read_version=None,
-         families=frozenset(FAMILIES)) -> list[dict]:
+         families=None) -> list[dict]:
     """One apt and one dnf generation for every architecture, one pacman generation per architecture."""
     read_version = read_version or native_version
+    families = package_extensions().keys() if families is None else families
     generations = []
     if not public_linux(catalog):
         return generations

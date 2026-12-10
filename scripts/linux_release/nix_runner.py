@@ -16,8 +16,9 @@ import tempfile
 import threading
 import urllib.request
 
+from .support_matrix import machines
+
 ROOT = Path(__file__).resolve().parents[2]
-SYSTEMS = {"x86_64": "x86_64-linux", "aarch64": "aarch64-linux"}
 NIX = ["nix", "--extra-experimental-features", "nix-command flakes"]
 CREDENTIALS = ("GH_TOKEN", "GITHUB_TOKEN", "LINUX_PACKAGE_SIGNING_KEY", "FEED_SIGNING_KEYS_JSON",
                "TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD")
@@ -105,9 +106,9 @@ def environment_from(fixture: dict) -> dict:
 
 def build(root: Path = ROOT, run=subprocess.run) -> dict:
     """Realize the fixture from this checkout's lock and return the suites' environment."""
-    if platform.system() != "Linux" or platform.machine() not in SYSTEMS:
+    if platform.system() != "Linux" or platform.machine() not in machines():
         raise ValueError("the Nix workflow fixture builds on native Linux amd64 or arm64")
-    target = f"git+file://{root}#packages.{SYSTEMS[platform.machine()]}.nix-workflow-fixture"
+    target = f"git+file://{root}#packages.{machines()[platform.machine()]['nix_system']}.nix-workflow-fixture"
     environment = {name: value for name, value in os.environ.items() if name not in CREDENTIALS}
     result = run(NIX + ["build", "--json", "--no-link", "--no-write-lock-file", target],
                  cwd=root, env=environment, text=True, stdout=subprocess.PIPE)

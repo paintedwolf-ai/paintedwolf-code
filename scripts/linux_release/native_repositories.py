@@ -14,11 +14,11 @@ import re
 import shutil
 import subprocess
 
+from .support_matrix import architectures as supported_architectures
 from .signing import CATALOG, digest, sign, verify
 from .openpgp import selection
 
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._~-]*\Z")
-ARCHITECTURES = {"amd64": "x86_64", "arm64": "aarch64"}
 
 
 def checked_input(row: dict, directory: Path, family: str, package: str) -> Path:
@@ -28,14 +28,14 @@ def checked_input(row: dict, directory: Path, family: str, package: str) -> Path
     path = directory / name
     if path.is_symlink() or not path.is_file() or digest(path) != row["sha256"]:
         raise ValueError("repository package differs from the selected immutable input")
-    if row["architecture"] not in ARCHITECTURES:
+    if row["architecture"] not in supported_architectures():
         raise ValueError("repository package architecture is unsupported")
     if family == "deb":
         arguments = ["dpkg-deb", "--show", "--showformat=${Package}\\t${Version}\\t${Architecture}", str(path)]
         expected_arch = row["architecture"]
     else:
         arguments = ["rpm", "-qp", "--nomanifest", "--qf", "%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}", str(path)]
-        expected_arch = ARCHITECTURES[row["architecture"]]
+        expected_arch = supported_architectures()[row["architecture"]]["machine"]
     actual = subprocess.check_output(arguments, text=True, timeout=60).strip().split("\t")
     if actual != [package, row["native_version"], expected_arch]:
         raise ValueError("native package identity disagrees with its selected input receipt")
@@ -153,7 +153,7 @@ def assemble(family: str, manifest: dict, inputs: Path, destination: Path, chann
     if (not isinstance(rows, list) or len({row["file"] for row in rows}) != len(rows)
             or bool(rows) == (architectures is not None)):
         raise ValueError("repository input receipt requires distinct packages or explicit withdrawal architectures")
-    if architectures is not None and (not architectures or set(architectures) - set(ARCHITECTURES)):
+    if architectures is not None and (not architectures or set(architectures) - set(supported_architectures())):
         raise ValueError("withdrawal generation requires supported architectures")
     signer, _ = selection(catalog, rehearsal)
     sources = [(row, checked_input(row, inputs, family, package)) for row in rows]

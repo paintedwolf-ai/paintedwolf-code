@@ -15,11 +15,13 @@
   "architectures": [
     {
       "id": "amd64",
-      "nix_system": "x86_64-linux"
+      "nix_system": "x86_64-linux",
+      "elf_machine": 62
     },
     {
       "id": "arm64",
-      "nix_system": "aarch64-linux"
+      "nix_system": "aarch64-linux",
+      "elf_machine": 183
     }
   ],
   "installations": [
@@ -33,7 +35,9 @@
         736,
         450,
         456
-      ]
+      ],
+      "distribution_inventory": true,
+      "package_extension": "deb"
     },
     {
       "id": "rpm",
@@ -45,7 +49,9 @@
         736,
         450,
         456
-      ]
+      ],
+      "distribution_inventory": true,
+      "package_extension": "rpm"
     },
     {
       "id": "pacman",
@@ -56,7 +62,9 @@
         941,
         942,
         943
-      ]
+      ],
+      "distribution_inventory": true,
+      "package_extension": "pkg.tar.zst"
     },
     {
       "id": "nixos-system",
@@ -68,7 +76,8 @@
         929,
         931,
         932
-      ]
+      ],
+      "distribution_inventory": true
     },
     {
       "id": "nix-package",
@@ -79,7 +88,8 @@
         928,
         931,
         932
-      ]
+      ],
+      "distribution_inventory": false
     },
     {
       "id": "nix-profile",
@@ -90,7 +100,8 @@
         928,
         931,
         932
-      ]
+      ],
+      "distribution_inventory": false
     },
     {
       "id": "home-manager",
@@ -101,7 +112,8 @@
         928,
         931,
         932
-      ]
+      ],
+      "distribution_inventory": false
     },
     {
       "id": "nix-run",
@@ -112,7 +124,8 @@
         928,
         931,
         932
-      ]
+      ],
+      "distribution_inventory": false
     }
   ],
   "capabilities": [
@@ -2564,5 +2577,73 @@
       "https://www.debian.org/releases/index.en.html",
       "https://nixos.org/blog/announcements/2026/nixos-2605/"
     ]
+  },
+  "desktops": {
+    "GNOME": {
+      "session_ids": [
+        "gnome",
+        "gnome-xorg",
+        "ubuntu"
+      ],
+      "extracted_package_probe": true
+    },
+    "Plasma": {
+      "session_ids": [
+        "kde",
+        "plasma",
+        "plasma-x11",
+        "plasmawayland"
+      ],
+      "extracted_package_probe": true
+    },
+    "Xfce": {
+      "session_ids": [
+        "xfce"
+      ],
+      "extracted_package_probe": true
+    },
+    "Cinnamon": {
+      "session_ids": [
+        "cinnamon",
+        "x-cinnamon"
+      ],
+      "extracted_package_probe": true
+    },
+    "MATE": {
+      "session_ids": [
+        "mate"
+      ],
+      "extracted_package_probe": true
+    },
+    "LXQt": {
+      "session_ids": [
+        "lxqt"
+      ],
+      "extracted_package_probe": true
+    },
+    "COSMIC": {
+      "session_ids": [
+        "cosmic"
+      ],
+      "extracted_package_probe": false
+    },
+    "Sway": {
+      "session_ids": [
+        "sway"
+      ],
+      "extracted_package_probe": false
+    },
+    "Hyprland": {
+      "session_ids": [
+        "hyprland"
+      ],
+      "extracted_package_probe": false
+    },
+    "i3": {
+      "session_ids": [
+        "i3"
+      ],
+      "extracted_package_probe": false
+    }
   }
 }

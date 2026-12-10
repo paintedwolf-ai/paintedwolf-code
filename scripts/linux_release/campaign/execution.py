@@ -83,7 +83,7 @@ def current_tree(root: Path) -> str:
     result = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD^{tree}"],
                             capture_output=True, text=True, timeout=15, check=True)
     status = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=normal", "--",
-                             "scripts/linux_release", "packaging/linux/support-matrix.json", "Taskfile.yml",
+                             "scripts/linux_release", "packaging/linux/support-matrix.json", "packaging/release-platforms.json", "Taskfile.yml",
                              "scripts/verification-plan.json"], capture_output=True, text=True, timeout=15, check=True)
     if status.stdout.strip():
         raise ValueError("installed driver source contains uncommitted changes")
