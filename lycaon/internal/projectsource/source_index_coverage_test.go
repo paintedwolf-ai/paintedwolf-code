@@ -4,10 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -22,9 +22,9 @@ func TestSourceIndexRetainsReadyRootsAlongsideUnavailableRoots(t *testing.T) {
 			other := Root{ID: "other", Path: t.TempDir()}
 			if failed {
 				other.Path = filepath.Join(other.Path, "absent")
-				reader, _, _ := catalog.Trees.OpenIndex(t.Context(), project.ID, sourcecatalog.Root{ID: other.ID, Path: other.Path}, time.Second)
-				if reader != nil {
-					_ = reader.Close()
+				root := sourcecatalog.Root{ID: other.ID, Path: other.Path}
+				if err := catalogtest.AwaitIndex(t.Context(), catalog, project.ID, root); err == nil {
+					t.Fatal("discovery succeeded for an absent root")
 				}
 			} else {
 				release, err := backgroundwork.Process().Acquire(t.Context(), backgroundwork.Request{Lane: other.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceMetadata}})
