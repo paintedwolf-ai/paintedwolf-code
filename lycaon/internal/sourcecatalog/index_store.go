@@ -151,7 +151,7 @@ func (s *indexStore) scopeChanges(changed []string) ([]string, bool) {
 
 // Search enrichment does not traverse VCS metadata.
 func skippedIndexPath(rel string) bool {
-	for _, segment := range strings.Split(rel, "/") {
+	for segment := range strings.SplitSeq(rel, "/") {
 		if sandbox.IsVCSDirBaseName(segment) {
 			return true
 		}
@@ -170,7 +170,7 @@ func agentMetadataPath(rel string) bool {
 
 // hiddenIndexPath reports whether any segment of rel is a hidden name.
 func hiddenIndexPath(rel string) bool {
-	for _, segment := range strings.Split(rel, "/") {
+	for segment := range strings.SplitSeq(rel, "/") {
 		if sandbox.IsHiddenName(segment) {
 			return true
 		}
