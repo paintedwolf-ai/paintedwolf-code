@@ -225,11 +225,19 @@ runs:
       with:
         lookup-only: ${{ inputs.lookup-only }}
 
+    # The pinned PyYAML has macOS wheels for CPython 3.13.
+    - name: Select Python for macOS verification
+      if: runner.os == 'macOS' && inputs.lookup-only != 'true' && inputs.setup != 'frontend'
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: '3.13'
+
     - name: Provision pinned Go modules
       if: inputs.lookup-only != 'true' && (inputs.setup != 'frontend')
       shell: bash
       env:
         CI_INPUT_PROFILE: ${{ inputs.ci-input-profile }}
+        PIP_ONLY_BINARY: ${{ runner.os == 'macOS' && 'PyYAML' || env.PIP_ONLY_BINARY }}
       run: ./task setup-dev -- --ci-inputs "$CI_INPUT_PROFILE"
 
     - name: Set up maintained OpenGrep
