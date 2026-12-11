@@ -1,6 +1,6 @@
 //! The composited rotation at a box in the calling window's page, for Den's perf capture.
 
-use composite_layers::{PageRect, SpinnerRotation};
+use composite_layers::{PageRect, Previous, SpinnerRotation};
 
 /// Reads the web view of the window that asks, so `rect` is in the page
 /// coordinates of the Den instance that measured it.
@@ -8,7 +8,7 @@ use composite_layers::{PageRect, SpinnerRotation};
 pub async fn spinner_rotation(
     window: tauri::WebviewWindow,
     rect: PageRect,
-    previous: Option<f64>,
+    previous: Option<Previous>,
 ) -> Result<SpinnerRotation, String> {
     #[cfg(target_os = "macos")]
     {
