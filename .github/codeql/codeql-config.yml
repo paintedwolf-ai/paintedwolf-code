@@ -1,0 +1,6 @@
+name: Painted Wolf Code
+# These source files are examples paired with vendored OpenGrep detection rules.
+paths-ignore:
+  - lycaon/config/runtime/scanners/rules/vendor/0xdea/rules/c/*.c
+  - lycaon/config/runtime/scanners/rules/vendor/0xdea/rules/c/*.cpp
+  - lycaon/config/runtime/scanners/rules/vendor/patched-codes/python/**/*.py
