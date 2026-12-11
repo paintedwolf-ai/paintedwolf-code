@@ -16,6 +16,7 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-set-fullscreen",
     "dialog:default",
+    "allow-record-files-transport-failure",
     "allow-read-app-state",
     "allow-patch-app-state",
     "allow-document-outbox",

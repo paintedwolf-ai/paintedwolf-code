@@ -100,6 +100,7 @@ pub fn run() {
             launch,
         ))
         .invoke_handler(tauri::generate_handler![
+            diagnostic_log::record_files_transport_failure,
             app_exit::pending_app_exit,
             app_exit::acknowledge_app_exit,
             app_state::document_outbox::list_document_outbox,
