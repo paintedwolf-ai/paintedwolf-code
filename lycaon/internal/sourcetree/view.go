@@ -14,7 +14,8 @@ import (
 
 type Root struct {
 	sourcecatalog.Root
-	Label string
+	Label       string
+	Unavailable bool
 }
 
 type View struct {
@@ -22,7 +23,7 @@ type View struct {
 	mu             sync.Mutex
 	instanceID     string
 	scope          pagedview.Scope
-	roots          map[string]sourcecatalog.Root
+	roots          map[string]Root
 	rootOrder      []Root
 	demandReleases map[string]func()
 	workerOrder    []WorkerWorkspace
@@ -51,7 +52,7 @@ func New(ctx context.Context, scope pagedview.Scope, roots []Root, catalog *sour
 	view := &View{
 		instanceID:     uuid.NewString(),
 		scope:          scope,
-		roots:          make(map[string]sourcecatalog.Root),
+		roots:          make(map[string]Root),
 		catalog:        catalog,
 		ctx:            lifetime,
 		cancel:         cancel,
@@ -64,7 +65,7 @@ func New(ctx context.Context, scope pagedview.Scope, roots []Root, catalog *sour
 		workerMounts:   make(map[string]*workerMount),
 	}
 	for _, root := range roots {
-		view.roots[root.ID] = root.Root
+		view.roots[root.ID] = root
 		if root.OnDemand {
 			continue
 		}
@@ -211,7 +212,7 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 				continue
 			}
 			if v.rules.At(change.Address).Open {
-				v.loadLocked(v.roots[change.Address.Root], change.Address.Path)
+				v.loadLocked(v.roots[change.Address.Root].Root, change.Address.Path)
 			}
 		}
 		v.mu.Unlock()
@@ -268,7 +269,7 @@ func (v *View) changeDisclosures(ctx context.Context, change func(*Rules) []Inte
 
 // deriveBoundaries closes the collapse boundaries beneath recursively open paths.
 // It never waits; false means the opened directories are not yet listed.
-func (v *View) deriveBoundaries(ctx context.Context, rules *Rules, roots map[string]sourcecatalog.Root) (bool, error) {
+func (v *View) deriveBoundaries(ctx context.Context, rules *Rules, roots map[string]Root) (bool, error) {
 	anchors := rules.recursiveAnchors()
 	if len(anchors) == 0 {
 		rules.reconcileDerived(nil)
@@ -280,7 +281,7 @@ func (v *View) deriveBoundaries(ctx context.Context, rules *Rules, roots map[str
 		if !ok {
 			continue
 		}
-		boundaries, ready, err := v.catalog.Directories.CollapseBoundaries(ctx, v.scope.Project, root, anchor.Path)
+		boundaries, ready, err := v.catalog.Directories.CollapseBoundaries(ctx, v.scope.Project, root.Root, anchor.Path)
 		if err != nil {
 			return false, err
 		}

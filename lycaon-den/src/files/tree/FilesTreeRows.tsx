@@ -94,7 +94,7 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
         </p>
       )}</Match>
       <Match when={rowOfKind("error")}>{(row) => (
-        <p class="den-files-tree__hint--error den-files-tree__hint" role="alert">
+        <p class="den-files-tree__hint--error den-files-tree__hint truncate" role="alert" data-tip={row().message}>
           {row().message}
         </p>
       )}</Match>
@@ -421,6 +421,7 @@ function DirEntryRow(props: {
   const isRoot = () => row().isRoot;
   const isWorker = () => Boolean(row().workspaceKey);
   const location = () => isWorker() ? undefined : chatLocation(ctx.props.projectId, row().rootId);
+  const unavailable = () => isRoot() && location()?.available === false;
   const access = () => location()?.access;
   const accessDetails = () => {
     const grant = access();
@@ -525,6 +526,7 @@ function DirEntryRow(props: {
           aria-label={expanded() ? `Collapse ${row().name}` : `Expand ${row().name}`}
           aria-expanded={expanded() ? "true" : "false"}
           tabindex={-1}
+          disabled={unavailable()}
           data-testid="files-tree-dir-toggle"
           data-root={row().rootId}
           data-dir={row().path}
@@ -539,6 +541,7 @@ function DirEntryRow(props: {
           aria-label={row().containsChanges ? `${row().name}, ${workerChangeAccessibleLabel(undefined, undefined, true)}` : undefined}
           aria-expanded={expanded() ? "true" : "false"}
           aria-current={isSelected() ? "true" : undefined}
+          aria-disabled={unavailable() ? "true" : undefined}
           aria-keyshortcuts="Shift+F10"
           tabindex={sticky() || !ctx.isTreeTabStop(row()) ? -1 : 0}
           data-root={row().rootId}
@@ -548,6 +551,7 @@ function DirEntryRow(props: {
             if (!sticky()) ctx.rememberTreeFocus(row());
           }}
           onClick={() => {
+            if (unavailable()) return;
             if (sticky()) {
               const idx = props.displayIndex;
               if (idx != null) ctx.activateStickyFolder(idx, row().rootId, row().path, row().workspaceKey);

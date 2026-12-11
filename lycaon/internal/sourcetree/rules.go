@@ -4,8 +4,6 @@ package sourcetree
 import (
 	"path"
 	"strings"
-
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
 type Address struct {
@@ -20,7 +18,7 @@ type Disclosure struct {
 // Rules share immutable ordered exceptions across presentations.
 type Rules struct {
 	root  *ruleNode
-	roots map[string]sourcecatalog.Root
+	roots map[string]Root
 }
 
 func addressRootPrefix(address Address) string {
@@ -33,6 +31,9 @@ func addressRootPrefix(address Address) string {
 func ruleKey(address Address) string { return addressRootPrefix(address) + address.Path }
 
 func (r *Rules) Set(address Address, disclosure Disclosure) {
+	if address.WorkspaceKey == "" && r.roots[address.Root].Unavailable {
+		return
+	}
 	key := ruleKey(address)
 	previous := findRule(r.root, key)
 	entry := ruleValue{address: address, open: disclosure.Open}
@@ -65,14 +66,14 @@ func (r *Rules) At(address Address) Disclosure {
 
 // limitToRoots drops disclosure rules for project/outside roots leaving the view
 // while preserving worker workspace rules.
-func (r *Rules) limitToRoots(roots map[string]sourcecatalog.Root) {
+func (r *Rules) limitToRoots(roots map[string]Root) {
 	var removed []string
 	visitRules(r.root, func(value ruleValue) {
 		if value.address.WorkspaceKey != "" {
 			return
 		}
 		root, exists := roots[value.address.Root]
-		if !exists || root.OnDemand && value.recursive && value.hasRecursive {
+		if !exists || root.Unavailable || root.OnDemand && value.recursive && value.hasRecursive {
 			removed = append(removed, ruleKey(value.address))
 		}
 	})
@@ -86,7 +87,7 @@ func (r *Rules) limitToRoots(roots map[string]sourcecatalog.Root) {
 
 // limitToRootsAndWorkspaces drops disclosure rules for roots and worker
 // workspaces leaving the view.
-func (r *Rules) limitToRootsAndWorkspaces(roots map[string]sourcecatalog.Root, workspaces map[string]WorkerWorkspace) {
+func (r *Rules) limitToRootsAndWorkspaces(roots map[string]Root, workspaces map[string]WorkerWorkspace) {
 	var removed []string
 	visitRules(r.root, func(value ruleValue) {
 		if value.address.WorkspaceKey != "" {
@@ -96,7 +97,7 @@ func (r *Rules) limitToRootsAndWorkspaces(roots map[string]sourcecatalog.Root, w
 			return
 		}
 		root, exists := roots[value.address.Root]
-		if !exists || root.OnDemand && value.recursive && value.hasRecursive {
+		if !exists || root.Unavailable || root.OnDemand && value.recursive && value.hasRecursive {
 			removed = append(removed, ruleKey(value.address))
 		}
 	})
@@ -108,6 +109,9 @@ func (r *Rules) limitToRootsAndWorkspaces(roots map[string]sourcecatalog.Root, w
 	r.roots = roots
 }
 func (r *Rules) atDefault(address Address, open bool) Disclosure {
+	if address.WorkspaceKey == "" && r.roots[address.Root].Unavailable {
+		return Disclosure{}
+	}
 	exact := findRule(r.root, ruleKey(address))
 	result := Disclosure{Open: open}
 	for current := address.Path; ; current = path.Dir(current) {

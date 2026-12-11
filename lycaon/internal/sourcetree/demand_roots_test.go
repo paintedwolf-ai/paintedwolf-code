@@ -42,6 +42,16 @@ func TestSelectingOutsideRootsKeepsProjectDisclosures(t *testing.T) {
 	if frame.Rows[2].Address != (Address{Root: outside.ID, Path: "readme.txt"}) {
 		t.Fatalf("the outside file was not listed: %+v", frame.Rows)
 	}
+	testutil.FailErr(t, "remove outside directory", os.RemoveAll(outside.Path))
+	outside.Unavailable = true
+	_, err = view.ReplaceOnDemandRoots(t.Context(), []Root{outside})
+	testutil.FailErr(t, "mark open location unavailable", err)
+	testutil.FailErr(t, "apply a stale expansion", view.Toggle(t.Context(), nil, location, false))
+	frame, err = frameForTest(t, view, t.Context(), FrameRequest{Limit: 10})
+	testutil.FailErr(t, "read tree with unavailable location", err)
+	if len(frame.Rows) != 2 || frame.Rows[1].Address != location || frame.Rows[1].Expanded || !frame.Extent.Complete {
+		t.Fatalf("unavailable root should remain a single closed row: %+v", frame)
+	}
 	_, err = view.ReplaceOnDemandRoots(t.Context(), nil)
 	testutil.FailErr(t, "remove the outside location", err)
 	frame, err = frameForTest(t, view, t.Context(), FrameRequest{Limit: 10})
