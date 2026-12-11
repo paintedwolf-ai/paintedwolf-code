@@ -8,6 +8,20 @@ const ELEVATED_EFFECT_LABELS: Record<ElevatedAccessEffect, string> = {
   local_service: "local service access",
 };
 
+/** Shared path-reach phrasing for both approval cards and Saved approvals rows. */
+export function pathScopeLabel(canonicalPath: string, tree: boolean): string {
+  const trimmed = canonicalPath.trim();
+  if (!trimmed || trimmed === "/") {
+    return tree ? "everything in /" : "/";
+  }
+  const segments = trimmed.replace(/^\/+/, "").split("/").filter(Boolean);
+  const base = segments[segments.length - 1];
+  if (!base) {
+    return tree ? "everything in /" : "/";
+  }
+  return tree ? `everything in ${base}/` : `${base} only`;
+}
+
 /** Static approval UI copy. */
 
 export const APPROVALS_COPY = {
@@ -60,7 +74,15 @@ export const APPROVALS_COPY = {
      * when the verb is the meaning. */
     allow: "Allow",
     otherOptions: "Other choices",
-    directoryScope: "Directory scope",
+    pathAccess: {
+      allowLabel: "Allow",
+      wider: "Wider",
+      narrower: "Narrower",
+      requestedAs: "Requested as",
+      exactNote: "Key and credential files are granted one at a time.",
+      exactFolderNote: "This folder holds key or credential files and is granted only as named.",
+      sharedGrantNote: "Commands and file tools share this grant. Asks again outside it.",
+    },
     apply: "Apply",
     /** Decline uses the full danger-button style. */
     no: "No",
@@ -142,10 +164,12 @@ export const APPROVALS_COPY = {
               ? "actions"
               : kind === "socket_set"
                 ? "local services"
-                : kind === "write_root_set"
-                  ? "write locations"
+                : kind === "path_access"
+                  ? "paths"
                   : kind === "package_set"
                     ? "packages"
+                    : kind === "local_port"
+                      ? "local ports"
                   : "items";
         return `Show all ${count} ${noun}`;
       },

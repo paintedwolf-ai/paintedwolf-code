@@ -11,7 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.linux_release.installed_cases import package_distribution, packages
+from scripts.linux_release.installed_cases.native_package import distribution as package_distribution
+from scripts.linux_release.installed_cases import packages
 
 
 class InstalledPackagesDistributionTests(unittest.TestCase):
@@ -73,7 +74,7 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
             doc = json.loads(
                 (root / "evidence/distribution/installation-owner-source-build-fallback/execution.json").read_text(),
             )
-            self.assertIn("source-build fallback exercise is not yet implemented", doc["observations"]["reason"])
+            self.assertIn("no admitted Nix source-build producer receipt", doc["observations"]["reason"])
 
     def test_negative_control_wrong_installation_owner_fails_not_unverified(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -329,7 +330,7 @@ class InstalledPackagesDistributionTests(unittest.TestCase):
                 res = packages.execute(self._binding(pkg, family="pacman"), "updates", "source-and-channel-identity", root / "ev-ok")
             self.assertEqual(res["status"], "unverified")
             doc = json.loads((root / "ev-ok/updates/source-and-channel-identity/execution.json").read_text())
-            self.assertIn("installed-app-source-channel-identity-observation-not-yet-wired", doc["observations"]["reason"])
+            self.assertIn("installed source panel needs a verified native repository candidate", doc["observations"]["reason"])
 
             # Negative control: admitting wrong channel MUST fail, not unverified.
             with patch.object(package_distribution, "require_owned_guest"), \

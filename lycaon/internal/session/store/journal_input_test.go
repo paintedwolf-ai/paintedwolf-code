@@ -93,12 +93,12 @@ func TestRecoveryJournalsPreserveDeviceReplay(t *testing.T) {
 			t.Fatal("expected protected recovery input")
 		}
 	}
-	opened, err := st.core.openJournal("turn", turn.Turn.ID, sess.ProjectID, sess.ID, record.InputJson)
+	opened, err := st.core.openJournal(t.Context(), "turn", turn.Turn.ID, sess.ProjectID, sess.ID, record.InputJson)
 	testutil.FailErr(t, "reopen turn", err)
 	if opened != private {
 		t.Fatal("same-device turn changed")
 	}
-	swapped, err := st.core.openJournal("turn", turn.Turn.ID, sess.ProjectID, sess.ID, receipt.InputJson)
+	swapped, err := st.core.openJournal(t.Context(), "turn", turn.Turn.ID, sess.ProjectID, sess.ID, receipt.InputJson)
 	testutil.FailErr(t, "inspect mismatched envelope", err)
 	if swapped != RecoveryReentryJSON {
 		t.Fatal("journal accepted a different row's envelope")
@@ -109,7 +109,7 @@ func TestRecoveryJournalsPreserveDeviceReplay(t *testing.T) {
 	if restored.InputJSON != RecoveryReentryJSON || restored.ID != sub.ID {
 		t.Fatal("missing device credential must require re-entry and preserve receipt identity")
 	}
-	unchanged, err := st.core.openJournal("submission", sub.ID, sess.ProjectID, sess.ID, public)
+	unchanged, err := st.core.openJournal(t.Context(), "submission", sub.ID, sess.ProjectID, sess.ID, public)
 	testutil.FailErr(t, "read public input", err)
 	if unchanged != public {
 		t.Fatal("ordinary restored input changed")

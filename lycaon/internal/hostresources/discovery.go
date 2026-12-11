@@ -137,7 +137,7 @@ func evaluate(ctx context.Context, expr Expression, env discoveryEnvironment) ve
 }
 
 func evaluateNamedPipe(probe NamedPipeProbe, env discoveryEnvironment) verdict {
-	if env.platform != "windows" || env.namedPipeAvailable == nil {
+	if env.platform != string(hostos.CatalogWindows) || env.namedPipeAvailable == nil {
 		return verdict{status: StatusUnavailable, reason: "platform_not_applicable"}
 	}
 	for _, name := range probe.Names {

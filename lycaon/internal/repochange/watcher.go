@@ -38,6 +38,7 @@ type worktreeWatcher struct {
 	faulted         bool
 	closed          bool
 	starting        bool
+	opened          Epoch
 	// overflowed holds between a dropped event window and the resync that
 	// closes it; overflows counts the windows for diagnostics.
 	overflowed bool
@@ -411,7 +412,7 @@ func (w *worktreeWatcher) coverageLocked() WatchCoverage {
 	return WatchCoverage{
 		Root: w.root, Watching: true, Watched: len(w.watched),
 		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched, Complete: w.truncated == 0 && !w.starting && !w.faulted && !w.overflowed,
-		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit,
+		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflows, WatchLimit: w.watchLimit, Opened: w.opened,
 	}
 }
 

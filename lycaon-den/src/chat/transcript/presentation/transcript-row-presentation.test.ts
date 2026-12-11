@@ -29,7 +29,7 @@ function tool(id: string): Extract<TranscriptItem, { kind: "tool" }> {
 
 describe("transcript row presentation", () => {
   it("separates closed groups, open groups, and their expanded comparisons", () => {
-    const item = { kind: "file_edit", key: "edit", folds: [{ key: "a" }, { key: "b" }] } as TranscriptItem;
+    const item = { kind: "worker_file_edit", key: "edit", folds: [{ key: "a" }, { key: "b" }] } as TranscriptItem;
     const open = new Set<TranscriptDisclosureKey>();
     const read = (key: TranscriptDisclosureKey) => open.has(key);
     open.add(disclosure.diffFile("b"));
@@ -56,36 +56,6 @@ describe("transcript row presentation", () => {
     open.add(disclosure.tool("tool-1"));
     expect(transcriptRowPresentation(item, isOpen)).toBe(JSON.stringify([disclosure.tool("tool-1")]));
     expect(transcriptRowPresentationEstimate(item, isOpen)).toBe(420);
-
-    const group: Extract<TranscriptItem, { kind: "worker_group" }> = {
-      kind: "worker_group",
-      key: "wg-1",
-      parts: [item.part],
-    };
-    expect(transcriptRowPresentationEstimate(group, () => false)).toBe(83);
-    expect(transcriptRowPresentationEstimate(group, isOpen)).toBe(443);
-  });
-
-  it("ignores a remembered child while its activity span is collapsed", () => {
-    const child = tool("tool-1");
-    const group: Extract<TranscriptItem, { kind: "activity_span" }> = {
-      kind: "activity_span",
-      key: "tool-1",
-      label: "investigating",
-      entries: [{ kind: "tool", part: child.part }],
-    };
-    const open = new Set([disclosure.tool("tool-1")]);
-    const isOpen = (key: TranscriptDisclosureKey) => open.has(key);
-    expect(transcriptRowPresentation(group, isOpen)).toBe(
-      TRANSCRIPT_ROW_COLLAPSED_PRESENTATION,
-    );
-    expect(transcriptRowPresentationEstimate(group, isOpen)).toBe(64);
-
-    open.add(disclosure.activitySpan("tool-1"));
-    expect(transcriptRowPresentation(group, isOpen)).toBe(
-      JSON.stringify([disclosure.activitySpan("tool-1"), disclosure.tool("tool-1")]),
-    );
-    expect(transcriptRowPresentationEstimate(group, isOpen)).toBe(466);
   });
 
   it("estimates every file-edit run as one collapsed group", () => {
@@ -103,12 +73,13 @@ describe("transcript row presentation", () => {
     });
     const diffRow = (paths: readonly string[]): Extract<
       TranscriptItem,
-      { kind: "file_edit" }
+      { kind: "worker_file_edit" }
     > => ({
-      kind: "file_edit",
+      kind: "worker_file_edit",
       key: "file-edit:write-0",
       folds: paths.map((path, index) => fold(index, path)),
       anchorMessageId: "result-write-0",
+      ts: "t",
     });
     const isOpen = () => false;
 

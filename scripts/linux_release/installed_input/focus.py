@@ -1,13 +1,11 @@
 """Bind native input to the selected focused entry and its actual owned active frame."""
 from __future__ import annotations
-import os
 import shutil
 import time
 
-from ..installed_cases.app import process_identity, session_environment
+from ..installed_cases.app import process_identity
 from ..installed_cases.desktop_ui import owned_process
 from ..installed_cases.records import CaseFailed, CaseUnavailable
-from ..installed_cases.x11.ownership import activate_x11_window_with_reason
 from .protocol import focus, process_identity as validate_process_identity
 
 
@@ -29,55 +27,39 @@ class EntryFocus:
         self.launch = dict(validate_process_identity(shell)) if shell is not None else self.root_launch
         guardian = app.observations.get('guardian_identity')
         self.guardian = dict(validate_process_identity(guardian)) if guardian is not None else None
-        self._ensure_window_active()
+        self.x11_frame = self._activate_x11_frame()
         if self.node.queryComponent().grabFocus() is not True:
             raise CaseUnavailable('normal-owned-editor-focus-refused')
         self.observe()
 
-    def _x11_session_env(self) -> dict[str, str] | None:
+    def _activate_x11_frame(self) -> tuple[dict[str, str], str, str] | None:
         session = self.app.observations.get('session')
-        if not isinstance(session, dict):
+        if not isinstance(session, dict) or session.get('Type') != 'x11':
             return None
-        if str(session.get('Type', '')).strip().lower() != 'x11':
-            return None
-        if session.get('WAYLAND_DISPLAY'):
-            return None
-        if 'id' in session:
-            try:
-                env = dict(session_environment(session))
-            except (CaseUnavailable, KeyError, OSError, ValueError):
-                return None
-            if (
-                str(env.get('XDG_SESSION_TYPE', '')).strip().lower() == 'wayland'
-                or env.get('WAYLAND_DISPLAY')
-                or not env.get('DISPLAY')
-            ):
-                return None
-            env['LC_ALL'] = 'C'
-            return env
-        disp = session.get('Display') or session.get('display')
-        if not isinstance(disp, str) or not disp.strip():
-            return None
-        env = dict(os.environ)
-        if (
-            str(env.get('XDG_SESSION_TYPE', '')).strip().lower() == 'wayland'
-            or env.get('WAYLAND_DISPLAY')
-        ):
-            return None
-        env['DISPLAY'] = disp.strip()
-        env['LC_ALL'] = 'C'
-        return env
-
-    def _ensure_window_active(self) -> None:
-        env = self._x11_session_env()
-        if env is None:
-            return
-        xdotool_bin = shutil.which('xdotool')
-        if not xdotool_bin:
-            return
+        env = self.ui._x11_session_env()
+        tool = shutil.which('xdotool')
+        if env is None or tool is None:
+            raise CaseUnavailable('normal-owned-editor-x11-activation-unavailable')
+        self.app.require_running()
+        self._stable(self.launch)
         if not owned_process(self.launch['pid'], self.app):
-            return
-        activate_x11_window_with_reason(env, xdotool_bin, pids=[self.launch['pid']])
+            raise CaseUnavailable('normal-owned-editor-x11-launch-unowned')
+        window = self.ui._activate_x11_window(env, tool, pids=[self.launch['pid']])
+        if not window or not self.ui._x11_window_is_owned_active(env, tool, window, self.launch):
+            raise CaseUnavailable('normal-owned-editor-x11-activation-refused')
+        return env, tool, window
+
+    def _native_frame_active(self, node, frame, identity: dict) -> bool:
+        if self.x11_frame is None:
+            return bool(frame.getState().contains(self.ui.api.STATE_ACTIVE))
+        # WebKit's accessible frame can omit ACTIVE while the X window actually has focus.
+        env, tool, window = self.x11_frame
+        ext = node.queryComponent().getExtents(getattr(self.ui.api, 'DESKTOP_COORDS', 0))
+        return (ext.width > 0 and ext.height > 0
+                and self.ui._x11_window_local_client_pid(env, window) == identity['pid']
+                and self.ui._x11_point_in_window(
+                    env, tool, window, ext.x + ext.width // 2, ext.y + ext.height // 2)
+                and self.ui._x11_window_is_owned_active(env, tool, window, identity))
 
     def _stable(self, expected: dict):
         try:
@@ -150,9 +132,10 @@ class EntryFocus:
         if frame is None:
             raise _FocusUnavailable('normal-owned-editor-container-unavailable')
         frame_identity = process_identity(frame.get_process_id())
-        active, visible = frame.getState().contains(ui.api.STATE_ACTIVE), bool(ui.visible(frame))
-        if (frame_identity != self.launch or not owned_process(frame_identity['pid'], self.app)
-                or not active or not visible):
+        visible = bool(ui.visible(frame))
+        active = (frame_identity == self.launch and owned_process(frame_identity['pid'], self.app)
+                  and visible and self._native_frame_active(node, frame, frame_identity))
+        if not active:
             refusal = _FocusUnavailable('normal-owned-editor-active-frame-unavailable')
             refusal.observations = {'editor_focus': {'entry_identity': self.entry,
                 'entry_focused': True, 'container_identity': frame_identity, 'container_active': bool(active)}}

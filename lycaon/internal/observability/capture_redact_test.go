@@ -283,3 +283,59 @@ func TestCaptureRedactorReleasePreservesReplacementAndFieldFloor(t *testing.T) {
 		t.Fatal("released catalog disabled the capture field floor")
 	}
 }
+
+func TestCaptureRedactsWorkerViewContextFields(t *testing.T) {
+	secret := "ghp_000000000000000000000000000000000000"
+	release := SetCaptureRedactor(func(value string) string {
+		return strings.ReplaceAll(value, secret, "[REDACTED]")
+	})
+	defer release()
+
+	msg := api.Message{
+		Role:    api.MessageRoleUser,
+		Content: "check the worker file",
+		SourceContext: &api.SourceContext{
+			Locations: []api.NavigationTarget{},
+			View: &api.ViewContext{
+				Editors: []api.ViewEditor{},
+				WorkerFiles: []api.ViewWorkerFile{{
+					WorkspaceKey: "11111111-1111-1111-1111-111111111111",
+					WorkerName:   "worker-" + secret,
+					RootID:       "22222222-2222-2222-2222-222222222222",
+					Path:         "src/" + secret + ".ts",
+					DisplayPath:  "@R2/src/" + secret + ".ts",
+				}},
+				Diffs: []api.ViewPath{},
+				Folder: &api.ViewPath{
+					RootID:       "22222222-2222-2222-2222-222222222222",
+					Path:         "dir/" + secret,
+					DisplayPath:  "@R2/dir/" + secret,
+					WorkspaceKey: "11111111-1111-1111-1111-111111111111",
+					WorkerName:   "worker-" + secret,
+				},
+				Findings: []api.ViewFinding{},
+			},
+		},
+	}
+
+	redacted := RedactMessagesForCapture([]api.Message{msg})
+	view := redacted[0].SourceContext.View
+	exposure.Absent(t, view.WorkerFiles[0].WorkerName, secret)
+	exposure.Absent(t, view.WorkerFiles[0].Path, secret)
+	exposure.Absent(t, view.WorkerFiles[0].DisplayPath, secret)
+	exposure.Absent(t, view.Folder.WorkerName, secret)
+	exposure.Absent(t, view.Folder.Path, secret)
+	exposure.Absent(t, view.Folder.DisplayPath, secret)
+
+	// Also verify the JSONL capture file itself exposes no secret from worker view context.
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "requests.jsonl")
+	t.Setenv("LYCAON_LLM_DEBUG", "1")
+	t.Setenv("LYCAON_LLM_DEBUG_FILE", logPath)
+	CloseLLMDebug()
+	LogLLMRequest("mock", "mock", "stream", []api.Message{msg}, nil, LLMRequestTiming{}, LLMUsageCapture{PromptTokens: 1},
+		LLMRequestDebug{SessionID: "sess-worker-view"}, nil, "")
+	data, err := os.ReadFile(logPath)
+	testutil.FailErr(t, "read requests.jsonl", err)
+	exposure.Absent(t, string(data), secret)
+}

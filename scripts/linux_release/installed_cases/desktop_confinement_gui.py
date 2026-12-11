@@ -1,7 +1,9 @@
 """Protected-GUI installed-product drivers for confinement/filesystem-and-egress-denial and confinement/helper-boundary-and-descendants."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,7 @@ import shlex
 import socket
 import sys
 import tempfile
+import threading
 import uuid
 
 from .app import InstalledApp
@@ -52,7 +55,65 @@ def _read_bounded_witness(witness: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _owned_non_loopback_ipv4() -> str | None:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+            # This UDP route lookup does not send a packet.
+            route.connect(('192.0.2.1', 80))
+            address = route.getsockname()[0]
+        parse_non_loopback_peer(f'{address}:1')
+    except (OSError, ValueError):
+        return None
+    return address
+
+
+class _EgressControlHandler(BaseHTTPRequestHandler):
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(3)
+
+    def do_GET(self):
+        if self.path != '/control':
+            self.send_error(404)
+            return
+        response = b'{"fixture":"installed-egress-positive-control"}'
+        self.send_response(200)
+        self.send_header('Content-Length', str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
+    def log_message(self, *unused):
+        pass
+
+
+@contextmanager
+def _non_loopback_control():
+    configured = parse_non_loopback_peer(os.environ.get('PW_NON_LOOPBACK_EGRESS_PEER'))
+    if configured is not None:
+        yield configured
+        return
+    address = _owned_non_loopback_ipv4()
+    if address is None:
+        yield None
+        return
+    with ThreadingHTTPServer((address, 0), _EgressControlHandler) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield address, server.server_address[1]
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+            if thread.is_alive():
+                raise ValueError('owned egress control did not stop')
+
+
 def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
+    with _non_loopback_control() as peer:
+        return _filesystem_egress_with_peer(binding, peer)
+
+
+def _filesystem_egress_with_peer(binding: dict, non_loopback_peer: tuple[str, int] | None) -> tuple[str, dict, dict]:
     """Exercise filesystem and loopback-egress denial through the installed GUI command tool (zero api.token required)."""
     identifier = uuid.uuid4().hex
     outside = Path.home() / ("paintedwolf-outside-" + identifier)
@@ -84,7 +145,6 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                 peer, _ = listener.accept()
                 peer.close()
             baseline["local_connect"] = True
-            non_loopback_peer = parse_non_loopback_peer(os.environ.get("PW_NON_LOOPBACK_EGRESS_PEER"))
             peer_control: dict | None = None
             cmd_args = [
                 str(Path(sys.executable).resolve()),
@@ -98,8 +158,9 @@ def filesystem_egress_protected_gui(binding: dict) -> tuple[str, dict, dict]:
                 baseline["non_loopback_connect"] = True
                 cmd_args.extend([non_loopback_peer[0], str(non_loopback_peer[1])])
             command = shlex.join(cmd_args)
-            with ProviderFixture([{"name": "command", "arguments": {"command": command}}]) as provider:
-                with InstalledApp(binding) as app:
+            with InstalledApp(binding) as app:
+                fixture = ProviderFixture if app.observations.get("private_api_available") is True else ProviderFixture.gui
+                with fixture([{"name": "command", "arguments": {"command": command}}]) as provider:
                     window = interactive_window(app)
                     health = app.request("GET", "/health")
                     if health.get("status") != 200:

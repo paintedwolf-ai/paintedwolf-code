@@ -61,10 +61,11 @@ describe("axe smoke — macOS accessibility", () => {
       tool_approval: toolApprovalFixture({
         command: "install helper",
         subject: {
-          kind: "write_root_set",
-          title: "Allow write access",
-          targets: [{ kind: "write_root", label: "/Users/me/Library" }],
+          kind: "path_access",
+          title: "Write outside the project",
+          targets: [{ kind: "path", label: "/Users/me/Library" }],
         },
+        pathSubjects: [{ path: "/Users/me/Library", access: "write", folder: true }],
         presentation: {
           consequence_band: "high_risk",
           consequence_code: "write_root",

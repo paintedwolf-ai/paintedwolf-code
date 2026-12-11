@@ -80,27 +80,38 @@ var policyIdentitiesByCommand = sync.OnceValues(func() (map[string][]string, err
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[string][]string, len(catalog.Commands))
+	links := make(map[string][]string, len(catalog.Commands))
 	for _, disposition := range catalog.Tools {
 		for _, form := range disposition.CommandForms {
-			if out[form] == nil {
-				out[form] = []string{form}
-			}
-			out[form] = append(out[form], disposition.Tool)
+			links[form] = append(links[form], disposition.Tool)
 		}
 	}
-	return out, nil
+	return links, nil
 })
 
-// CommandPolicyIdentities preserves explicit existing operation denies after
-// standalone schema retirement. These are catalog links, not program-name floors.
-func CommandPolicyIdentities(command string) ([]string, error) {
+// CommandIdentities contains the command name and its immutable catalog links.
+type CommandIdentities struct {
+	command string
+	linked  []string
+}
+
+// All visits the command first, followed by its existing operation identities.
+func (ids CommandIdentities) All(yield func(string) bool) {
+	if !yield(ids.command) {
+		return
+	}
+	for _, identity := range ids.linked {
+		if !yield(identity) {
+			return
+		}
+	}
+}
+
+// CommandPolicyIdentities resolves the operation identities used for policy decisions.
+func CommandPolicyIdentities(command string) (CommandIdentities, error) {
 	index, err := policyIdentitiesByCommand()
 	if err != nil {
-		return nil, err
+		return CommandIdentities{}, err
 	}
-	if ids, ok := index[command]; ok {
-		return append([]string(nil), ids...), nil
-	}
-	return []string{command}, nil
+	return CommandIdentities{command: command, linked: index[command]}, nil
 }

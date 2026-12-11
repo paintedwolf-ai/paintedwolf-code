@@ -28,6 +28,7 @@ type structuralSegment struct {
 func (s *structuralSegment) retain() { s.refs.Add(1) }
 func (s *structuralSegment) release() {
 	if s.refs.Add(-1) == 0 {
+		holds.filesystemCall()
 		_ = s.bytes.Close()
 	}
 }

@@ -121,6 +121,8 @@ export const TOPIC_STORE_INVALIDATION: Readonly<
   source_changed: [],
   // The handler applies the request's state to the file operation store.
   source_operation: [],
+  // Summaries subscribed to the root re-read its index.
+  source_index: [],
   source_view: [],
   file_briefing: [],
   briefing: [],

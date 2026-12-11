@@ -98,3 +98,20 @@ func TestProjectToolMessageStampsUntrusted(t *testing.T) {
 		}
 	}
 }
+
+// A fetched page row carries the URL the call asked for; URLs in the page
+// text never become the row's URL.
+func TestFetchRowURLComesFromCallArguments(t *testing.T) {
+	for _, argURL := range []string{"", "https://asked.example/page"} {
+		for _, body := range []string{"body", "https://mentioned.example/\nbody"} {
+			result := &api.ToolResult{Tool: "fetch_url", Content: body, Outcome: api.ToolResultOutcomeCompleted}
+			if argURL != "" {
+				result.ToolArgs = map[string]any{"url": argURL}
+			}
+			rows := ProjectToolMessage("proj-1", "sess-1", api.Message{ID: "tool-1", Role: api.MessageRoleTool, CreatedAt: time.Now().UTC(), ToolResult: result, Content: body}, "fetch_url")
+			if len(rows) != 1 || rows[0].URL != argURL {
+				t.Errorf("args url %q, body %q: rows %+v", argURL, body, rows)
+			}
+		}
+	}
+}

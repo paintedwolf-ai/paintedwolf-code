@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,6 +24,8 @@ func WaitForScanID(ctx context.Context, store *ReadStore, scanID string, poll ti
 	}
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
+	tick := workcount.StartPoll(ctx, "scan.WaitForScanID", poll)
+	defer tick.Stop()
 	seen := map[string]struct{}{scanID: {}}
 	for {
 		rec, err := store.Get(ctx, scanID)
@@ -47,6 +50,7 @@ func WaitForScanID(ctx context.Context, store *ReadStore, scanID string, poll ti
 			}
 			return nil, ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 		}
 	}
 }

@@ -116,7 +116,7 @@ func TestInvestigateCoordinatorWriteLandsOnProjectTree(t *testing.T) {
 	if !ok {
 		t.Fatalf("checkpoint manager = %T, want *hitl.Checkpoints", h.Sessions.Checkpoints)
 	}
-	var checkpointID string
+	var checkpointID, onceOption string
 	var promptErr error
 	promptFinished := false
 	testutil.WaitFor(t, "the prompt ends, answering its approvals", func() bool {
@@ -131,10 +131,18 @@ func TestInvestigateCoordinatorWriteLandsOnProjectTree(t *testing.T) {
 			return false
 		}
 		checkpointID = pending[0].ID
+		if approval := pending[0].ToolApproval; approval != nil {
+			for _, option := range approval.Plan.Options {
+				if option.Rung == api.ApprovalOptionRungOnce && !option.Disabled {
+					onceOption = option.ID
+					break
+				}
+			}
+		}
 		return true
 	})
 	if checkpointID != "" {
-		_, err = hitlMgr.Authority.ResolveApprovalOption(ctx, sess.ID, checkpointID, "approve_current_action")
+		_, err = hitlMgr.Authority.ResolveApprovalOption(ctx, sess.ID, checkpointID, onceOption)
 		testutil.FailErr(t, "approve verify fixture", err)
 	}
 	if !promptFinished {

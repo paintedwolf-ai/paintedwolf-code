@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../../../files/documents/project-files-buffer-kind.ts";
 import { LycaonApiError } from "../../../api/http.ts";
 import type { SourceEncoding } from "../../../api/types.ts";
 
@@ -11,12 +12,13 @@ export function canEditLoadedSource(args: {
   encoding: SourceEncoding | null;
   /** Worker overlays are read-only; saves target project roots. */
   jobId?: string | null;
+  workspaceKey?: string;
   /** Host-reported owner-write bits; false opens as a viewer. */
   writable?: boolean | null;
 }): boolean {
   if (args.kind && args.kind !== "text") return false;
   if (args.overLimit) return false;
-  if ((args.jobId ?? "").trim()) return false;
+  if (isWorkerFileBuffer(args)) return false;
   if (args.writable === false) return false;
   return Boolean((args.sha256 ?? "").trim() && args.encoding);
 }

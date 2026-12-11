@@ -1,5 +1,0 @@
-scope: app
-title: Startup stopped
-message: >-
-  Startup was stopped before the app was ready. Nothing is running yet.
-suggested_action: Start again whenever you are ready.

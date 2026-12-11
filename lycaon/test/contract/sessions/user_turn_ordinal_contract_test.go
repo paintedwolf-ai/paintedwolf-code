@@ -45,10 +45,11 @@ func turnOrdinalTranscript() []wire.Message {
 			Authority:  wire.ContentAuthoritySystem,
 			Visibility: wire.MessageVisibilityInternal,
 		}),
-		// Does not count: workflow span bookkeeping, by kind and by typed meta.
+		// Does not count: workflow span bookkeeping, by kind with and without its payload.
 		msg(wire.Message{Role: wire.MessageRoleUser, Kind: wire.MessageKindWorkflowBoundary}),
 		msg(wire.Message{
 			Role:             wire.MessageRoleUser,
+			Kind:             wire.MessageKindWorkflowBoundary,
 			WorkflowBoundary: &wire.WorkflowBoundaryMeta{},
 		}),
 	}

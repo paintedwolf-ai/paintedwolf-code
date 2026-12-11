@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
-	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -19,60 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// Superseding preserves the report identity, order, and content.
-func TestSupersedeWorkerReportPreservesRowInPlace(t *testing.T) {
-	ctx := context.Background()
-	store := storetest.New(t, testdbseed.DefaultProjectID)
-	mgr := session.NewHost(store, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
-	testutil.FailErr(t, "create session", err)
-
-	reportID := "rejected-report"
-	if err := store.Transcript.AppendMessages(ctx, sess.ID, api.Message{
-		ID:      reportID,
-		Role:    api.MessageRoleAssistant,
-		Content: `{"leg_status":"complete","brief":"ungrounded survey"}`,
-	}); err != nil {
-		testutil.FailErr(t, "AppendMessages", err)
-	}
-	before, err := store.Transcript.GetMessages(ctx, sess.ID)
-	testutil.FailErr(t, "GetMessages before", err)
-	var beforeOrd int64
-	for _, m := range before {
-		if m.ID == reportID {
-			beforeOrd = m.Ord
-		}
-	}
-
-	if err := mgr.Runner.Transcript.SupersedeWorkerReport(ctx, sess.ID, reportID); err != nil {
-		testutil.FailErr(t, "SupersedeWorkerReport", err)
-	}
-
-	after, err := store.Transcript.GetMessages(ctx, sess.ID)
-	testutil.FailErr(t, "GetMessages after", err)
-	if len(after) != len(before) {
-		t.Fatalf("message count = %d want %d (no physical delete on retract)", len(after), len(before))
-	}
-	var superseded *api.Message
-	for i := range after {
-		if after[i].ID == reportID {
-			superseded = &after[i]
-		}
-	}
-	if superseded == nil {
-		t.Fatal("rejected report must remain in transcript (superseded, not deleted)")
-	}
-	if superseded.Kind != api.MessageKindSuperseded {
-		t.Fatalf("kind = %q want superseded", superseded.Kind)
-	}
-	if superseded.Ord != beforeOrd {
-		t.Fatalf("ord = %d want %d (ord preserved on supersede)", superseded.Ord, beforeOrd)
-	}
-	if superseded.Content == "" {
-		t.Fatal("content must be preserved on supersede (row kept in search)")
-	}
-}
 
 func TestCanceledWorkerProjectionPreservesProofOnRetry(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "worker-cancellation.db")
@@ -125,6 +70,7 @@ func TestAppendWorkerSummarySQLStoreToolEnvelope(t *testing.T) {
 	testutil.FailErr(t, "create child", err)
 
 	if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+		Status:         string(api.WorkerSummaryStatusComplete),
 		Summary:        "implemented feature X",
 		DelegationID:   "dep-1",
 		LegID:          "leg-1",

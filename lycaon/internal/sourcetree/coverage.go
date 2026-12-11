@@ -33,7 +33,7 @@ func (p *Projection) unresolved(ctx context.Context, dir string) (int64, error) 
 			return 0, err
 		}
 	}
-	for _, child := range p.Rules.Branches(Address{Root: p.Root, Path: dir}) {
+	for _, child := range p.Rules.Branches(p.addr(dir)) {
 		entry, err := p.Navigation.Entry(ctx, child)
 		if errors.Is(err, pagedview.ErrMissing) {
 			continue

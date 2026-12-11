@@ -72,6 +72,7 @@ func TestProgramFailureLoopBlocksFourthIdenticalFailureAndResetsOnSuccess(t *tes
 func TestProgramFailureLoopChangedApproachStartsFreshStreak(t *testing.T) {
 	f := newProgramFixture(t)
 	f.Runtime.FailureTracker = command.NewCommandFailureTracker()
+	f.Runtime.Executor.Capabilities.SetApprovalsDisabled(func(string) bool { return true })
 	testutil.FailErr(t, "create subdir", os.MkdirAll(filepath.Join(f.Dir, "sub"), 0o755))
 
 	for range 3 {

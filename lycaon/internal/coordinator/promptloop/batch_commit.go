@@ -270,9 +270,12 @@ func stampDietFieldsOnCommit(toolName string, msg *api.Message) {
 	if !tooloutput.IsOverlayPromoteTool(toolName) {
 		return
 	}
-	if compaction.IsOverlayPromoteConflictProtected(content) {
-		msg.DietStamp = compaction.DietStampPreserveStructure
-		msg.DietStampSource = compaction.DietStampSourceOverlayMerge
+	var codes []string
+	if msg.ToolResult != nil {
+		codes = msg.ToolResult.Codes
+	}
+	if compaction.IsOverlayPromoteConflictProtected(content, codes) {
+		msg.Diet = &api.MessageDiet{Stamp: compaction.DietStampPreserveStructure, Source: api.MessageDietSourceOverlayMerge}
 	}
 }
 
@@ -287,8 +290,7 @@ func (l *toolBatch) compactToolWireOnCommit(ctx context.Context, sess *api.Sessi
 		content = msg.ToolResult.Content
 	}
 	out, meta := l.Tools.Deps.CompactToolWire(ctx, sess, toolName, content, compaction.CompactToolWireOpts{
-		DietStamp:       msg.DietStamp,
-		DietStampSource: msg.DietStampSource,
+		Diet:            msg.Diet,
 		EvidenceHandles: append([]string(nil), msg.EvidenceHandles...),
 	})
 	msg.Content = out

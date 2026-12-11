@@ -17,7 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // CommandOutputTool returns buffered stdout/stderr for a background process handle.
@@ -58,7 +58,7 @@ func (t *CommandOutputTool) Run(ctx context.Context, args map[string]any, tctx t
 	payload.ExecFailure = snapshot.Failure
 	payload.ProgramStopCode = snapshot.ProgramStopCode
 	t.Registry.Output.NoteRefusalsShown(tctx.Identity.SessionID, handle, len(payload.SandboxRefusals))
-	encoded, err := surveyjson.Marshal(payload)
+	encoded, err := literaljson.Marshal(payload)
 	if err != nil {
 		return "", fmt.Errorf("command_output encode: %w", err)
 	}
@@ -232,7 +232,7 @@ func (t *CommandStopTool) Run(ctx context.Context, args map[string]any, tctx too
 		}
 		return "", err
 	}
-	encoded, err := surveyjson.Marshal(toolkit.ProcessStopResult{
+	encoded, err := literaljson.Marshal(toolkit.ProcessStopResult{
 		Handle: handle, StopRequested: out.StopRequested, Running: out.Running, ExitCode: out.ExitCode,
 		TerminationReason: string(out.TerminationReason),
 	})

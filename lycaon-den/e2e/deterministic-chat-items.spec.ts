@@ -142,11 +142,13 @@ webE2e("deterministic chat items", async ({ page, request }) => {
   await expect(blueprint).toHaveAttribute("data-blueprint-phase", "ready");
   await expect(blueprint).toHaveAttribute("data-blueprint-revision", "rev-1");
 
-  const task = stage.getByTestId("task-card");
+  const activityGroup = stage.getByTestId("activity-group-card");
+  await expect(activityGroup).toHaveCount(1);
+  await activityGroup.locator('[data-activity-group-section="activities"] button').first().click();
+  const task = activityGroup.locator('[data-tool-call-id="tc-task"]');
   await expect(task).toHaveCount(1);
-  await expect(task).toHaveAttribute("data-tool-call-id", "tc-task");
-  await expect(task).toHaveAttribute("data-task-status", "canceled");
-  await expect(task).toHaveAttribute("data-job-id", "job-1");
+  await expect(task).toContainText("Start worker");
+  await expect(task).toContainText("Canceled");
 
   const decision = stage.getByTestId("checkpoint-decision-chicklet");
   await expect(decision).toHaveCount(1);

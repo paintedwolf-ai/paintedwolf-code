@@ -29,9 +29,9 @@ func TestPythonClosedPromptControls(t *testing.T) {
 		mode                          api.SessionMode
 		digest                        string
 	}{
-		{"coordinator_stock", "coordinator", "coordinator", "", api.SessionModeAgent, "2891ac4e2c02142aa2ca7a22c1b81a247b3386d0f87b11929ffdc93ba4b2aeed"},
-		{"coordinator_project", "coordinator", "coordinator", "project", api.SessionModeAgent, "2891ac4e2c02142aa2ca7a22c1b81a247b3386d0f87b11929ffdc93ba4b2aeed"},
-		{"coordinator_python", "coordinator", "coordinator", "", api.SessionModeAgent, "1095e35dfaa21be00b790c856eacb439db19269f20a0e7ca67b2214bc0fd2646"},
+		{"coordinator_stock", "coordinator", "coordinator", "", api.SessionModeAgent, "3a34ba0f54dbafbdddb7c5d51349f96e6db653ac3a4f38c8c626448268ce18a5"},
+		{"coordinator_project", "coordinator", "coordinator", "project", api.SessionModeAgent, "3a34ba0f54dbafbdddb7c5d51349f96e6db653ac3a4f38c8c626448268ce18a5"},
+		{"coordinator_python", "coordinator", "coordinator", "", api.SessionModeAgent, "75dc379e0836194f813fd1f9d00c9511120719dec7da1220d178d1c4402beac2"},
 		{"implementer_project", "implementer", "implement", "project", api.SessionModeAgent, "b968add83cba3af111b76b67d6776803206ddd897649d3c254ed45bd3d4d91c5"},
 		{"implementer_ask", "implementer", "implement", "project", api.SessionModeAsk, "b968add83cba3af111b76b67d6776803206ddd897649d3c254ed45bd3d4d91c5"},
 	} {

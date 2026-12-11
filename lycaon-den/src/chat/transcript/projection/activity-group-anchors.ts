@@ -114,7 +114,7 @@ export function transcriptToolTarget(
   let fallback: HTMLElement | null = null;
   for (const element of root.querySelectorAll<HTMLElement>("[data-tool-call-id]")) {
     if (element.dataset.toolCallId !== toolCallId) continue;
-    const card = element.closest<HTMLElement>('.den-tool-part, [data-testid="task-card"]') ?? element;
+    const card = element.closest<HTMLElement>(".den-tool-part") ?? element;
     if (!targetPath || normalizeRepoRelativePath(card.dataset.activityMutatePath ?? "") === targetPath) {
       return card;
     }
@@ -150,10 +150,6 @@ export function visibleTranscriptToolTarget(
 /** Tool calls whose primary activity or approval row lives in this transcript item. */
 export function transcriptItemActionToolCallIds(item: TranscriptItem): string | undefined {
   if (item.kind === "tool") return item.part.toolCallId;
-  if (item.kind === "worker_group") return item.parts.map((part) => part.toolCallId).join(" ");
-  if (item.kind === "activity_span") {
-    return activitySpanToolParts(item.entries).map((part) => part.toolCallId).join(" ");
-  }
   if (item.kind === "activity_group") {
     const ids = new Set<string>();
     for (const part of activitySpanToolParts(item.entries)) {

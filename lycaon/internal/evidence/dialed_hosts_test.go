@@ -1,41 +1,63 @@
 package evidence
 
-import "testing"
+import (
+	"maps"
+	"slices"
+	"testing"
+)
 
-func TestDialedHostJoinsTheContactedSet(t *testing.T) {
-	rec, ok := DialedHostRecord("Registry.Example.com")
-	if !ok {
-		t.Fatal("a plain host must produce a record")
-	}
-	ledger := Ledger{Handles: map[string]Record{rec.Handle: rec}}
-	if ContactsFromLedger(ledger)["registry.example.com"] != ContactOwn {
-		t.Fatal("a dialed host must be contacted")
-	}
-	if ContactsFromLedger(ledger)["other.example"] != ContactNone {
-		t.Fatal("an undialed host must not be contacted")
+// contactDomain is every declared contact plus none and one undeclared value.
+func contactDomain() []Contact {
+	declared := slices.Sorted(maps.Keys(contactHandlePrefixes))
+	return append([]Contact{ContactNone}, append(declared, declared[len(declared)-1]+1)...)
+}
+
+// For every contact × host form: a declared contact of a plain host records a
+// handle that reads back as that contact for the normalized host; anything
+// else records nothing.
+func TestContactRecordRoundTrip(t *testing.T) {
+	hosts := map[string]string{"Example.COM": "example.com", " example.com ": "example.com", "": "", "a b": "", "example.com/path": ""}
+	for _, contact := range contactDomain() {
+		_, declared := contactHandlePrefixes[contact]
+		for raw, host := range hosts {
+			rec, ok := ContactRecord(contact, raw)
+			if ok != (declared && host != "") {
+				t.Fatalf("ContactRecord(%d, %q) ok = %v", contact, raw, ok)
+			}
+			if !ok {
+				continue
+			}
+			if RecordMarksUntrustedContent(rec) {
+				t.Fatalf("contact %d record marks the session untrusted", contact)
+			}
+			again, _ := ContactRecord(contact, host)
+			if rec.Handle != again.Handle {
+				t.Fatalf("handles differ for one host: %q vs %q", rec.Handle, again.Handle)
+			}
+			got := ContactsFromLedger(Ledger{Handles: map[string]Record{rec.Handle: rec}})
+			if len(got) != 1 || got[host] != contact {
+				t.Fatalf("ContactsFromLedger(%q) = %v, want %s: %d", rec.Handle, got, host, contact)
+			}
+		}
 	}
 }
 
-func TestContactRecordsDoNotMarkUntrusted(t *testing.T) {
-	dialed, _ := DialedHostRecord("registry.example.com")
-	retrieved, _ := RetrievedHostRecord("registry.example.com")
-	if RecordMarksUntrustedContent(dialed) || RecordMarksUntrustedContent(retrieved) {
-		t.Fatal("a contact record must not mark the session untrusted")
-	}
-}
-
-func TestDialedHostRecordIsStablePerHost(t *testing.T) {
-	a, _ := DialedHostRecord("example.com")
-	b, _ := DialedHostRecord("EXAMPLE.com")
-	if a.Handle != b.Handle {
-		t.Fatalf("handles differ: %q vs %q", a.Handle, b.Handle)
-	}
-}
-
-func TestDialedHostRejectsNonHosts(t *testing.T) {
-	for _, raw := range []string{"", "   ", "example.com/path", "a b"} {
-		if _, ok := DialedHostRecord(raw); ok {
-			t.Errorf("DialedHostRecord(%q) should not produce a record", raw)
+// For every pair of declared contacts with one host: the stronger contact
+// wins, and ingested content alone is never a contact.
+func TestContactsTakeTheStrongestDeclaredContact(t *testing.T) {
+	declared := slices.Sorted(maps.Keys(contactHandlePrefixes))
+	for _, a := range declared {
+		for _, b := range declared {
+			first, _ := ContactRecord(a, "host.example")
+			second, _ := ContactRecord(b, "host.example")
+			ev := AssembleLedger([]Record{
+				{Handle: "web#1", URL: "https://ingested.example/x", SourceTool: "fetch_url"},
+				first, second,
+			})
+			got := ContactsFromLedger(ev)
+			if len(got) != 1 || got["host.example"] != max(a, b) {
+				t.Fatalf("contacts for %d and %d = %v, want %d", a, b, got, max(a, b))
+			}
 		}
 	}
 }

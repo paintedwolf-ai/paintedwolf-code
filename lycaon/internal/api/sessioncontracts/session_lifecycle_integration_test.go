@@ -13,6 +13,7 @@ import (
 
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/project/projecttest"
@@ -279,10 +280,13 @@ func TestSessionCreateDeletePublishLifecycleActions(t *testing.T) {
 	hub := events.NewMemoryHub()
 	mgr := session.NewHost(sessionStore, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	mgr.SetProjectRegistry(reg)
-	mgr.SetEventPublisher(&events.Publisher{
+	publisher := &events.Publisher{
 		Hub:    hub,
 		Lookup: project.ScopeLookup{Registry: reg},
-	})
+	}
+	mgr.SetEventPublisher(publisher)
+	outbox := eventoutbox.New(sessionFixture.DB(), hub)
+	sessionStore.SetEventOutbox(outbox, publisher)
 	srv := hostapi.NewServer(contractfixture.RequiredTestDeps(t, hostapi.Dependencies{Core: hostapi.CoreDependencies{Store: sessionStore, Projects: reg, Sessions: mgr}, Host: hostapi.HostDependencies{Events: hub}}), nil, hostapi.TestAPIToken)
 	eventsCh, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Project: p.ID, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe events", err)
@@ -298,9 +302,11 @@ func TestSessionCreateDeletePublishLifecycleActions(t *testing.T) {
 	}
 	var created wire.Session
 	testutil.FailErr(t, "decode created session", json.Unmarshal(createRec.Body.Bytes(), &created))
+	testutil.FailErr(t, "deliver session events", outbox.Wait(ctx))
 	hub.FlushDebounced()
 	contractfixture.AssertSessionLifecycleEvent(t, eventsCh, created.ID, p.ID, wire.SessionEventActionCreated)
 	contractfixture.DrainBackground(t, srv)
+	testutil.FailErr(t, "deliver session events", outbox.Wait(ctx))
 	hub.FlushDebounced()
 	contractfixture.AssertSessionLifecycleEvent(t, eventsCh, created.ID, p.ID, wire.SessionEventActionUpdated)
 
@@ -310,6 +316,7 @@ func TestSessionCreateDeletePublishLifecycleActions(t *testing.T) {
 	if deleteRec.Code != http.StatusNoContent {
 		t.Fatalf("delete session status = %d body = %s", deleteRec.Code, deleteRec.Body.String())
 	}
+	testutil.FailErr(t, "deliver session events", outbox.Wait(ctx))
 	hub.FlushDebounced()
 	contractfixture.AssertSessionLifecycleEvent(t, eventsCh, created.ID, p.ID, wire.SessionEventActionDeleted)
 }

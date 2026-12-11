@@ -47,7 +47,6 @@ function renderGroup() {
   return render(() => (
     <TranscriptDiffGroup
       folds={folds}
-      layout="chat"
       sessionId="s1"
       entryKey="group-1"
       projectId="project"
@@ -84,7 +83,7 @@ describe("TranscriptDiffGroup", () => {
     const store = createTranscriptDisclosureStore();
     const folds = foldFileEdits(RUN).slice(0, count);
     const mount = () => render(() => <TranscriptDisclosureProvider value={store}>
-      <TranscriptDiffGroup folds={folds} layout="chat" entryKey="held-group" />
+      <TranscriptDiffGroup folds={folds} entryKey="held-group" />
     </TranscriptDisclosureProvider>);
     let view = mount();
     flush(() => disclosureToggle(screen.getByTestId("diff-group")).click());
@@ -106,7 +105,7 @@ describe("TranscriptDiffGroup", () => {
     const store = createTranscriptDisclosureStore();
     const folds = foldFileEdits(RUN);
     render(() => <TranscriptDisclosureProvider value={store}>
-      <TranscriptDiffGroup folds={folds} layout="chat" entryKey="shared-group" />
+      <TranscriptDiffGroup folds={folds} entryKey="shared-group" />
     </TranscriptDisclosureProvider>);
     flush(() => disclosureToggle(screen.getByTestId("diff-group")).click());
     // A fold is keyed by the first write to its file, which is also that write's tool row.
@@ -120,7 +119,6 @@ describe("TranscriptDiffGroup", () => {
     render(() => (
       <TranscriptDiffGroup
         folds={foldFileEdits([RUN[0]!])}
-        layout="chat"
         sessionId="s1"
         entryKey="single-diff"
       />
@@ -231,7 +229,6 @@ describe("TranscriptDiffGroup", () => {
     render(() => (
       <TranscriptDiffGroup
         folds={folds}
-        layout="chat"
         sessionId="s1"
         projectId="p1"
         entryKey="group-2"
@@ -275,7 +272,6 @@ describe("TranscriptDiffGroup", () => {
     render(() => (
       <TranscriptDiffGroup
         folds={foldFileEdits([RUN[0]!])}
-        layout="chat"
         sessionId="s1"
         entryKey="single-diff-reopen"
       />

@@ -18,6 +18,27 @@ components:
         bounded_directories: {type: integer, minimum: 0}
         failed_directories: {type: integer, minimum: 0}
         error: {type: string}
+    SourceIndexCoverageEvent:
+      x-go-generate: true
+      type: object
+      required: [project_id, root_id, state, discovery_complete, refreshing, revision]
+      additionalProperties: false
+      description: >-
+        One root's file index coverage after a pass starts, its first readable
+        generation, its final generation, or a failure. Batches within a pass
+        publish nothing. Counts and resources come from the source index summary.
+      properties:
+        project_id: {type: string, format: uuid}
+        root_id: {type: string, format: uuid}
+        state: {$ref: '#/components/schemas/SourceIndexState'}
+        discovery_complete: {type: boolean}
+        refreshing: {type: boolean}
+        revision:
+          x-go-type: "uint64"
+          type: integer
+          format: uint64
+          description: The root's published generation; zero before its first.
+        error: {type: string}
     SourceIndexResource:
       x-go-generate: true
       type: object

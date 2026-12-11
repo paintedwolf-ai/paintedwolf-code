@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { filesPaneChrome } from "../components/files-pane-chrome.ts";
 import { createEffect, createSignal, flush, onCleanup, untrack, type Accessor } from "solid-js";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
@@ -13,7 +14,7 @@ type TreeBuffer = Pick<FileBuffer, "kind" | "rootId" | "path" | "jobId" | "sourc
 /** Reveal eligibility uses the toolbar's address capability. */
 export function hasFilesTreeAddress(buffer: TreeBuffer): boolean {
   return filesPaneChrome(buffer.kind).address &&
-    !buffer.jobId && Boolean(buffer.rootId && buffer.path);
+    !isWorkerFileBuffer(buffer) && Boolean(buffer.rootId && buffer.path);
 }
 
 function parentDirectory(path: string): string {

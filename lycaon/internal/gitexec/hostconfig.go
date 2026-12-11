@@ -131,6 +131,10 @@ func runHostConfigQuery(ctx context.Context, cfgPath string, argv func(cfgPath s
 	if err != nil {
 		return nil, false
 	}
+	toolchain, err := toolchainEnv(bin)
+	if err != nil {
+		return nil, false
+	}
 
 	queryCtx, cancel := context.WithTimeout(ctx, hostConfigQueryTimeout)
 	defer cancel()
@@ -155,8 +159,7 @@ func runHostConfigQuery(ctx context.Context, cfgPath string, argv func(cfgPath s
 			"GIT_ASKPASS=",
 			"SSH_ASKPASS=",
 			"GIT_PAGER=cat",
-			"GIT_EXEC_PATH=" + gitExecPath(bin),
-		}, bundledRuntimeEnv(bin)...),
+		}, toolchain...),
 	})
 	if err != nil || code != 0 {
 		return nil, false

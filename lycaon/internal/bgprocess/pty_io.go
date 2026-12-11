@@ -1,10 +1,13 @@
 package bgprocess
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // WritePTY writes bytes to the pty main of a live handle.
@@ -39,7 +42,7 @@ func (r *Terminal) WritePTYCount(sessionID, handle string, data []byte) (int, er
 
 // ReadPTY returns incremental main output since the handle's last read cursor,
 // waiting until idle quiescence, timeout, or process exit.
-func (r *Terminal) ReadPTY(sessionID, handle string, opts PTYReadOpts) (PTYReadResult, error) {
+func (r *Terminal) ReadPTY(ctx context.Context, sessionID, handle string, opts PTYReadOpts) (PTYReadResult, error) {
 	proc, err := r.jobs.lookup(sessionID, handle)
 	if err != nil {
 		return PTYReadResult{}, err
@@ -67,6 +70,8 @@ func (r *Terminal) ReadPTY(sessionID, handle string, opts PTYReadOpts) (PTYReadR
 	deadline := time.Now().Add(timeout)
 	ticker := time.NewTicker(ptyReadPoll)
 	defer ticker.Stop()
+	tick := workcount.StartPoll(ctx, "bgprocess.Terminal.ReadPTY", ptyReadPoll)
+	defer tick.Stop()
 
 	r.jobs.mu.Lock()
 	startCursor := proc.readCursor
@@ -139,6 +144,7 @@ func (r *Terminal) ReadPTY(sessionID, handle string, opts PTYReadOpts) (PTYReadR
 			drain()
 			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough), nil
 		case <-ticker.C:
+			tick.Wake()
 		case <-time.After(remain):
 			return r.ptyReadResult(proc, text.String(), truncated, pageContinuation, evictedBytes, startCursor, availableThrough), nil
 		}

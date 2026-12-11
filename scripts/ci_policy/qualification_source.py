@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from ci_policy.github import api
+from verification_plan import catalog
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -17,16 +18,15 @@ def commit(value):
     return subprocess.check_output(["git", "rev-parse", "--verify", value + "^{commit}"], cwd=ROOT, text=True).strip()
 
 
-# Reusable workflow interfaces and checked-out execution tooling must agree.
-EXECUTION_PATHS = (".github", "scripts", "task", "Taskfile.yml")
-
-
 def require_compatible_tooling(source, controller):
+    """Reusable workflow interfaces and checked-out execution tooling, as the plan declares them, must agree."""
     if source == controller:
         return
-    result = subprocess.run(["git", "diff", "--quiet", source, controller, "--", *EXECUTION_PATHS], cwd=ROOT)
+    paths = catalog()["impact"]["controller"]
+    result = subprocess.run(["git", "diff", "--quiet", source, controller, "--", *paths], cwd=ROOT)
     if result.returncode == 1:
-        raise ValueError("qualification source has different CI tooling; select a main commit with the controller's .github, scripts, task, and Taskfile.yml")
+        raise ValueError("qualification source has different CI tooling; select a main commit with the "
+                         f"controller's {', '.join(paths)}")
     result.check_returncode()
 
 

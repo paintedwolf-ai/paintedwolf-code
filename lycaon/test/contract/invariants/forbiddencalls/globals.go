@@ -113,7 +113,7 @@ var retention = []invariants.Invariant{{
 	Exempt:  retentionAnswers,
 	Check: func(r *invariants.Run) {
 		dirs := []string{"internal/session", "internal/llm", "internal/coordinator/assembly", "internal/tools/native",
-			"internal/settings", "internal/secretharvest", "internal/grantedpath"}
+			"internal/settings", "internal/secretharvest"}
 		for _, f := range r.GoFiles(invariants.Production, dirs...) {
 			check := func(name string, typ ast.Expr, pos token.Pos) {
 				if !retentionStoreType(typ) || !retentionIdentityKeyed(name, typ) && !r.Exempt(f.Rel+"#"+name) {
@@ -225,5 +225,4 @@ var retentionAnswers = []invariants.Exemption{
 	{Key: "internal/session/projectcontrol/service.go#lastSessionExternalHidden", Reason: "process lifetime, justified"},
 	{Key: "internal/settings/session_grants.go#bySession", Reason: "released when its identity is disposed"},
 	{Key: "internal/settings/ask_quiet.go#byChat", Reason: "released when its identity is disposed"},
-	{Key: "internal/grantedpath/grantedpath.go#byRoot", Reason: "released when its identity is disposed"},
 }

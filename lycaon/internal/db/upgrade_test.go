@@ -57,8 +57,7 @@ func upgradeFixture(t *testing.T) (string, *migrations.Registry, migrations.Plan
 		testutil.FailErr(t, "derive next schema", err)
 		next, inspectErr := inspectSchema(t.Context(), w)
 		testutil.FailErr(t, "inspect next schema", inspectErr)
-		sum := sha256.Sum256([]byte(statement))
-		steps = append(steps, migrations.Step{ID: "step-" + string(rune('a'+i)), Checksum: hex.EncodeToString(sum[:]), Source: []byte(statement), From: baselines[i], To: next,
+		steps = append(steps, migrations.Step{ID: "step-" + string(rune('a'+i)), Source: []byte(statement), Revision: next.Revision,
 			Apply: func(ctx context.Context, tx *sql.Tx) error {
 				_, applyErr := tx.ExecContext(ctx, statement)
 				return applyErr
@@ -73,7 +72,12 @@ func upgradeFixture(t *testing.T) (string, *migrations.Registry, migrations.Plan
 	_, err = w.ExecContext(t.Context(), upgradeTestSchema)
 	testutil.FailErr(t, "seed upgrade source", err)
 	testutil.FailErr(t, "close source fixture", w.Close())
-	registry, err := migrations.New(baselines[2], baselines, steps)
+	released := []migrations.Released{{Baseline: first}}
+	for i, step := range steps {
+		sum := sha256.Sum256(step.Source)
+		released = append(released, migrations.Released{Baseline: baselines[i+1], Step: step.ID, Checksum: hex.EncodeToString(sum[:])})
+	}
+	registry, err := migrations.New(baselines[2], released, steps)
 	testutil.FailErr(t, "register skipped-release route", err)
 	plan, err := registry.Plan(first)
 	testutil.FailErr(t, "plan skipped-release route", err)
@@ -313,10 +317,9 @@ func TestUpgradeClassifiesSQLiteDamageDuringMigration(t *testing.T) {
 	damagedPath := filepath.Join(t.TempDir(), "damaged.db")
 	testutil.FailErr(t, "seed invalid SQLite header", os.WriteFile(damagedPath, []byte("this is not a SQLite database and cannot be read"), 0600))
 	source := []byte("attach damaged database")
-	sum := sha256.Sum256(source)
 	target := migrations.Baseline{Revision: plan.Source.Revision + 1, Shape: plan.Source.Shape}
-	registry, err := migrations.New(target, []migrations.Baseline{plan.Source}, []migrations.Step{{
-		ID: "damaged-source", Source: source, Checksum: hex.EncodeToString(sum[:]), From: plan.Source, To: target,
+	registry, err := migrations.New(target, []migrations.Released{{Baseline: plan.Source}}, []migrations.Step{{
+		ID: "damaged-source", Source: source, Revision: target.Revision,
 		Apply: func(ctx context.Context, tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `ATTACH DATABASE ? AS damaged`, damagedPath)
 			return err

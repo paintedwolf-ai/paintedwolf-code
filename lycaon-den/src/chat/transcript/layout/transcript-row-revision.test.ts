@@ -18,10 +18,14 @@ const part = (id: string, overrides: Partial<ToolPartView> = {}): ToolPartView =
   ...overrides,
 });
 const span = (parts: ToolPartView[]): TranscriptItem => ({
-  kind: "activity_span",
-  key: parts[0]!.id,
-  label: "reading",
+  kind: "activity_group",
+  key: `activity-group:${parts[0]!.id}`,
+  sectionOrder: ["activities"],
+  approvals: [],
+  folds: [],
+  headline: "reading",
   entries: parts.map((p) => ({ kind: "tool" as const, part: p })),
+  anchorMessageId: parts[0]!.id,
 });
 
 describe("transcript row content revision", () => {
@@ -32,7 +36,7 @@ describe("transcript row content revision", () => {
       .toBe(transcriptRowContentRevision({ kind: "assistant", key: "a", text: "Done." }));
   });
 
-  it("changes when an activity span gains an entry under the same key", () => {
+  it("changes when an activity group gains an entry under the same key", () => {
     const short = transcriptRowContentRevision(span([part("b"), part("c")]));
     expect(transcriptRowContentRevision(span([part("b"), part("c"), part("d")]))).not.toBe(short);
   });
@@ -66,19 +70,23 @@ describe("transcript row content revision", () => {
         entries: [{ kind: "tool", part: part("b") }],
       },
       {
-        kind: "activity_span",
-        key: "as",
-        label: "work",
+        kind: "activity_group",
+        key: "activity-group:as",
+        sectionOrder: ["activities"],
+        headline: "work",
+        anchorMessageId: "m1",
+        approvals: [],
+        folds: [],
         entries: [
           { kind: "turn_load", key: "tl", row: { load: { tokens: 10 } } as never },
           { kind: "index_warming", key: "iw", meta: { status: "ready" } as never },
         ],
       },
-      { kind: "worker_group", key: "wg", parts: [part("w1")] },
       {
-        kind: "file_edit",
+        kind: "worker_file_edit",
         key: "fe",
         anchorMessageId: "m1",
+        ts: "t",
         folds: [{ key: "f1", path: "a.ts", steps: [], net: { added: 2, removed: 1 } as never }],
       },
       { kind: "progress_complete", key: "pc", steps: [{ label: "step 1", state: "done" }] },

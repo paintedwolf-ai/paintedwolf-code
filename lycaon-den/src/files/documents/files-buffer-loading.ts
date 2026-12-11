@@ -1,4 +1,6 @@
+import { workerFileScope, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { outsideFileId } from "../source/outside-namespace.ts";
+import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { retainFileDocument } from "../documents/files-residency.ts";
 import { DocumentCapacityError, type DocumentReservation } from "../documents/document-residency.ts";
@@ -12,14 +14,20 @@ import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
 import { scheduleFilesHotExitPersist } from "../documents/files-hot-exit.ts";
 import { presentOpenedDocument, receiveOpenedEditorDocument, releaseUnclaimedEditorDocument } from "../documents/editor-document.ts";
 import { openFileBufferSource } from "../source/files-source-read.ts";
+import { WORKER_WORKSPACE_UNAVAILABLE } from "../source/worker-workspace-unavailable.ts";
 import { setSelectedFileVersion } from "../history/files-version-selection.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { fileBufferKey } from "../components/project-files-model.ts";
 import { applyFilesBufferEditorDocument, applyFilesBufferLoad, applyFilesBufferLoadError, setFilesBufferCapacityError, finishFilesBufferLoad, markFilesBufferLoading } from "../documents/project-files-buffer-io.ts";
 import { closeFilesBuffer } from "../documents/project-files-buffer-lifecycle.ts";
 import { filesBufferNeedsBody, projectFilesState, type FileBuffer } from "../documents/files-buffer-state.ts";
 import { applyProjectSourceLoadFailure } from "../components/project-files-load-error.ts";
 import { setProjectFilesRevealRequest } from "../tree/project-files-reveal.ts";
-import { bufferRequestIdentity, sharedBufferLoadRequests as bufferLoadRequests } from "./files-buffer-request-tracking.ts";
+import {
+  bufferRequestIdentity,
+  sharedBufferLoadRequests as bufferLoadRequests,
+  sharedBufferReadGenerations,
+} from "./files-buffer-request-tracking.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 
 /** Transport failures reopen a file this many times before its read reports the failure. */
@@ -48,18 +56,21 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     }
     const bufferKey = buf.key;
     const editRevision = buf.editRevision;
+    const scope = workerFileScope(buf);
     const requestKey = bufferRequestIdentity(projectId(), buf);
     let settledKey = bufferKey;
     const loadToken = bufferLoadRequests.begin(requestKey, buf);
     if (loadToken == null) return;
+    const readGeneration = sharedBufferReadGenerations.begin(requestKey);
     const isCurrent = () => {
       const current = projectFilesState(projectId()).byKey[settledKey];
       return (
         bufferLoadRequests.isCurrent(requestKey, loadToken) &&
+        sharedBufferReadGenerations.isCurrent(requestKey, readGeneration) &&
         current != null &&
         current.path === buf.path &&
         current.rootId === buf.rootId &&
-        (current.jobId ?? "") === (buf.jobId ?? "")
+        workerFileScope(current) === scope
       );
     };
     void (async () => {
@@ -81,13 +92,14 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         const res = opened.source;
         const releaseOpened = () => { if (opened.document) void releaseUnclaimedEditorDocument(projectId(), opened.document).catch(() => undefined); };
         if (!isCurrent()) { releaseOpened(); return; }
-        const expectedKind = buf.jobId ? "worker" : "project";
+        const isWorker = isWorkerFileBuffer(buf);
+        const expectedKind = isWorker ? "worker" : "project";
         if (res.workspace_kind !== expectedKind) {
           releaseOpened();
           throw new Error("Source read returned the wrong workspace kind.");
         }
         const linkedCheckout = Boolean(buf.worktreeId || (buf.branchId && buf.branchId !== ""));
-        if (!buf.jobId && !linkedCheckout && res.workspace_id !== filesWorkspaceId()) {
+        if (!isWorker && !linkedCheckout && res.workspace_id !== filesWorkspaceId()) {
           refreshProjectWorkspace(res.workspace_id);
           releaseOpened();
           return;
@@ -103,8 +115,14 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         const presented = presentOpenedDocument(opened.document, opened.retained);
         adoption = opened.document ? receiveOpenedEditorDocument(projectId(), c, opened.document, presented?.confirmed, reservation, opened.offline) : undefined;
         const previousDocumentId = beforeLoad.documentId;
+        const stableFileId = res.file_id?.trim() ?? "";
+        const targetKey = stableFileId
+          ? fileBufferKey(beforeLoad.rootId, res.path, beforeLoad.jobId, stableFileId)
+          : bufferKey;
+        const mergedIntoExisting = targetKey !== bufferKey && Boolean(projectFilesState(projectId()).byKey[targetKey]);
         settledKey = applyFilesBufferLoad(projectId(), bufferKey, res, presented?.loaded);
-        if (settledKey !== bufferKey) setSelectedFileVersion(projectId(), settledKey, null);
+        // Merging a duplicate provisional load must not wipe a historical version already selected on the existing tab.
+        if (settledKey !== bufferKey && !mergedIntoExisting) setSelectedFileVersion(projectId(), settledKey, null);
         sourceLoaded = true;
         const painted = projectFilesState(projectId()).byKey[settledKey];
         if (reservation && painted) retainFileDocument(projectId(), painted, reservation);
@@ -155,11 +173,11 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           !sourceLoaded &&
           err instanceof LycaonApiError &&
           err.code === "source_not_found" &&
-          !buf.jobId
+          !isWorkerFileBuffer(buf)
         ) {
           const wt = bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
-          const listing = await (wt
-            ? c.browseProjectSource(projectId(), { rootId: buf.rootId, dir: buf.path }, sourceSessionId(), wt)
+          const listing = await recoverPickRefusal("read", { projectId: projectId(), worktreeIds: wt }, (ids) => ids
+            ? c.browseProjectSource(projectId(), { rootId: buf.rootId, dir: buf.path }, sourceSessionId(), ids)
             : c.browseProjectSource(projectId(), { rootId: buf.rootId, dir: buf.path }, sourceSessionId())
           ).catch(() => null);
           if (!isCurrent()) return;
@@ -200,6 +218,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         await adoption?.catch(() => undefined);
         reservation?.release();
         bufferLoadRequests.finish(requestKey, loadToken);
+        sharedBufferReadGenerations.finish(requestKey, readGeneration);
       }
     })();
   };
@@ -211,28 +230,36 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     const bufferKey = buf.key;
     const requestKey = bufferRequestIdentity(projectId(), buf);
     let settledKey = bufferKey;
-    const reopenToken = bufferLoadRequests.begin(requestKey, buf);
+    // An explicit reopen is always a new opening that supersedes any in-flight load.
+    const reopenToken = bufferLoadRequests.begin(requestKey, {});
     if (reopenToken == null) return;
+    const readGeneration = sharedBufferReadGenerations.begin(requestKey);
     markFilesBufferLoading(projectId(), bufferKey);
     const isCurrent = () =>
-      bufferLoadRequests.isCurrent(requestKey, reopenToken) && projectFilesState(projectId()).byKey[settledKey] != null;
+      bufferLoadRequests.isCurrent(requestKey, reopenToken) &&
+      sharedBufferReadGenerations.isCurrent(requestKey, readGeneration) &&
+      projectFilesState(projectId()).byKey[settledKey] != null;
     void (async () => {
       try {
-        const wt = buf.jobId ? undefined : bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
-        const res = await c.getProjectSource(projectId(), buf.path, {
-          workerId: buf.jobId,
+        if (buf.jobId && !buf.workspaceKey) {
+          throw new Error(WORKER_WORKSPACE_UNAVAILABLE);
+        }
+        const isWorker = isWorkerFileBuffer(buf);
+        const wt = isWorker ? undefined : bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
+        const res = await recoverPickRefusal("read", { projectId: projectId(), worktreeIds: wt }, (ids) => c.getProjectSource(projectId(), buf.path, {
+          ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),
           rootId: buf.rootId || undefined,
-          fileId: outsideFileId(projectId(), buf),
+          fileId: isWorker ? undefined : outsideFileId(projectId(), buf),
           sessionId: sourceSessionId(),
-          ...(wt ? { worktreeId: wt } : {}),
+          ...(ids ? { worktreeId: ids } : {}),
           decodeAs,
-        });
+        }));
         if (!isCurrent()) return;
-        if (res.workspace_kind !== (buf.jobId ? "worker" : "project")) {
+        if (res.workspace_kind !== (isWorker ? "worker" : "project")) {
           throw new Error("Source read returned the wrong workspace kind.");
         }
         const linkedCheckout = Boolean(buf.worktreeId || (buf.branchId && buf.branchId !== ""));
-        if (!buf.jobId && !linkedCheckout && res.workspace_id !== filesWorkspaceId()) {
+        if (!isWorker && !linkedCheckout && res.workspace_id !== filesWorkspaceId()) {
           refreshProjectWorkspace(res.workspace_id);
           return;
         }
@@ -248,6 +275,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         applyProjectSourceLoadFailure(projectId(), settledKey, err);
       } finally {
         bufferLoadRequests.finish(requestKey, reopenToken);
+        sharedBufferReadGenerations.finish(requestKey, readGeneration);
       }
     })();
   };

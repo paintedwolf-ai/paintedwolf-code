@@ -5,8 +5,8 @@ import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.t
 import {
   canCancelWorker,
   findSessionWorker,
+  workerJobRef,
   sessionWorkerRows,
-  workerAgentLabel,
   workerDependencyLabel,
   workerRowAgentHeading,
   workerRowTitleDisambiguated,
@@ -42,7 +42,7 @@ export function WorkersTab(props: Props) {
     pendingWorkerApprovalByJob(props.workers, props.pendingCheckpoints ?? []);
   const busyWorkerId = () => props.busyWorkerId?.() ?? null;
   const resolvedSelectedId = () =>
-    findSessionWorker(props.workers, props.selectedId)?.id ?? props.selectedId;
+    findSessionWorker(props.workers, workerJobRef(props.selectedId))?.id ?? props.selectedId;
   const [ackId, setAckId] = createSignal<string | null>(null);
   let ackTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -169,7 +169,7 @@ export function WorkersTab(props: Props) {
                         "den-workers-tab-cancel--busy": busyWorkerId() === worker.id,
                       }]}
                       disabled={busyWorkerId() === worker.id}
-                      aria-label={`Cancel ${workerAgentLabel(worker)} worker`}
+                      aria-label={`Cancel ${worker.label} worker`}
                       data-testid={`workers-tab-cancel-${worker.id}`}
                       onClick={() => props.onCancel(worker.id)}
                     >

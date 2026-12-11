@@ -258,7 +258,7 @@ func (c *Confinement) bindControlPlaneAccess(command EgressCommand) error {
 
 func (c Confinement) controlPlaneAccessScope() ControlPlaneAccessScope {
 	return ControlPlaneAccessScope{
-		Roots: c.Roots, View: c.View, SessionScratch: c.Workspaces.SessionScratch, SessionOutput: c.sessionOutputRoot,
+		Roots: c.Roots, View: c.View, SessionScratch: c.Workspaces.SessionScratch, SessionOutput: c.Workspaces.SessionOutput,
 	}
 }
 
@@ -281,7 +281,7 @@ func (c *Confinement) prepareControlPlaneEntries() error {
 		}
 		path := binding.ResolvedPath
 		loc := fseffect.Location{Root: filepath.Dir(path), Rel: filepath.Base(path)}
-		identity, err := fseffect.CreateApprovedFile(loc, binding.ParentIdentity)
+		identity, _, err := fseffect.CreateApprovedFile(loc, binding.ParentIdentity, 0o600)
 		if err != nil {
 			return err
 		}

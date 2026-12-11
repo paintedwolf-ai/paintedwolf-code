@@ -20,6 +20,7 @@ manifest:
           prompt: "Skip the research phase and go straight to implementation?"
           response_type: single_choice
           options: [yes, no]
+          reject_options: [no]
       complete_when: user_decision:confirm_skip,yes
       next: build
     - id: build

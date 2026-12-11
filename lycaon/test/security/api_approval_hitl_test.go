@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,13 +15,11 @@ import (
 	"github.com/lycaon/lycaon/internal/approvaloutcome"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools/native/command"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -118,6 +117,34 @@ func (h *approvalHITLHarness) waitPending(t *testing.T, done <-chan error) strin
 	return checkpointID
 }
 
+// approveOnceBody approves the pending card with its own one-shot option,
+// granting any path it names at that exact path.
+func (h *approvalHITLHarness) approveOnceBody(t *testing.T, checkpointID string) string {
+	t.Helper()
+	kind := wire.CheckpointKindToolApproval
+	pending, err := h.checkpointMgr.ListPending(h.ctx, h.sess.ID, &kind)
+	testutil.FailErr(t, "list pending approvals", err)
+	for _, checkpoint := range pending {
+		if checkpoint.ID != checkpointID || checkpoint.ToolApproval == nil {
+			continue
+		}
+		plan := checkpoint.ToolApproval.Plan
+		for _, option := range plan.Options {
+			if option.Rung != wire.ApprovalOptionRungOnce || option.Disabled {
+				continue
+			}
+			body, err := json.Marshal(wire.ResolveCheckpointRequest{
+				Kind: wire.CheckpointKindToolApproval, Action: wire.ApprovalActionApprove,
+				OptionID: option.ID, PathRungs: make([]int, len(plan.PathSubjects)),
+			})
+			testutil.FailErr(t, "encode approval", err)
+			return string(body)
+		}
+	}
+	t.Fatalf("approval %s offers no one-shot option", checkpointID)
+	return ""
+}
+
 func (h *approvalHITLHarness) runPrompt(t *testing.T) chan error {
 	t.Helper()
 	done := make(chan error, 1)
@@ -134,7 +161,7 @@ func TestApprovalHITLApproveCompletesTool(t *testing.T) {
 	done := h.runPrompt(t)
 	decisionID := h.waitPending(t, done)
 
-	req := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+h.sess.ID+"/checkpoints/"+decisionID, strings.NewReader(`{"kind":"tool_approval","action":"approve","option_id":"approve_current_action"}`))
+	req := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+h.sess.ID+"/checkpoints/"+decisionID, strings.NewReader(h.approveOnceBody(t, decisionID)))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	h.srv.ServeHTTP(w, req)
@@ -216,7 +243,7 @@ func TestApprovalHITLRejectsClientAuthoredEdit(t *testing.T) {
 		t.Fatalf("edit status = %d body = %s, want 400", w.Code, w.Body.String())
 	}
 
-	approve := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+h.sess.ID+"/checkpoints/"+decisionID, strings.NewReader(`{"kind":"tool_approval","action":"approve","option_id":"approve_current_action"}`))
+	approve := AuthedRequest(t, http.MethodPost, "/v1/sessions/"+h.sess.ID+"/checkpoints/"+decisionID, strings.NewReader(h.approveOnceBody(t, decisionID)))
 	approve.Header.Set("Content-Type", "application/json")
 	approved := httptest.NewRecorder()
 	h.srv.ServeHTTP(approved, approve)
@@ -240,14 +267,10 @@ func (h *approvalHITLHarness) assertDeniedCommand(t *testing.T, messages []wire.
 		if message.ToolResult == nil || message.ToolResult.ToolCallID != "call_write" {
 			continue
 		}
-		_, body, _, ok := hostmarker.SplitToolJSONBody(message.Content)
-		if !ok {
-			t.Fatalf("command denial has no outcome: %q", message.Content)
-		}
-		var outcome command.ProgramOutcome
-		testutil.FailErr(t, "decode denied command", json.Unmarshal([]byte(body), &outcome))
-		if outcome.Refusal == nil || outcome.Refusal.Code != approvaloutcome.CodeApprovalDenied || outcome.CompletedEffects != 0 || outcome.Status == 0 {
-			t.Fatalf("denied command outcome = %+v", outcome)
+		// The card is raised before the program starts, so a decline refuses
+		// the whole command.
+		if !slices.Contains(message.ToolResult.Codes, approvaloutcome.CodeApprovalDenied) {
+			t.Fatalf("denied command codes = %v, want %s: %q", message.ToolResult.Codes, approvaloutcome.CodeApprovalDenied, message.Content)
 		}
 		if _, err := os.Stat(filepath.Join(h.projectDir, "a.txt")); !os.IsNotExist(err) {
 			t.Fatalf("denied command changed file: %v", err)

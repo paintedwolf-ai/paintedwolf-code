@@ -53,6 +53,16 @@ func (g batch7StubApprovalGate) AskQuietLive(string, string) (hitl.AskQuiet, boo
 	return hitl.AskQuiet{}, false
 }
 
+func (g batch7StubApprovalGate) GrantCovers(hitl.ProposedAction) bool { return false }
+
+func (g batch7StubApprovalGate) NoteAskQuietSuppressed(string, string) {}
+
+func (g batch7StubApprovalGate) SecretFingerprintsCovered(string, string, string, string, []string) bool {
+	return false
+}
+
+func (g batch7StubApprovalGate) SecretRedactionStanding(string, []string) bool { return false }
+
 type batch7StubCheckpointManager struct {
 	hitl.CheckpointManager
 	final *hitl.CheckpointResponse
@@ -101,10 +111,10 @@ func batch7AuthorityScope(site rejectinventory.Site) bool {
 		return true
 	case "internal/toolexecution/direct_ip_capability.go":
 		return site.Line == 240 ||
-			site.Line == 402 ||
-			site.Line == 412 ||
-			site.Line == 426 ||
-			site.Line == 428
+			site.Line == 409 ||
+			site.Line == 419 ||
+			site.Line == 433 ||
+			site.Line == 435
 	default:
 		return false
 	}
@@ -198,12 +208,13 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/toolexecution.Capabilities.directIPRuntime",
 	)
 
-	// 2. direct_ip_capability.go:402,412,426 — checkpoint rejected.
+	// 2. direct_ip_capability.go:409,419,433 — checkpoint rejected.
 	execDirectIPRejected := newBatch7Executor(t)
 	execDirectIPRejected.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusRejected,
+			Status:     hitl.DecisionStatusRejected,
+			ResolvedBy: authzledger.ResolvedByHuman,
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
 	)
@@ -216,7 +227,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
 	)
 
-	// 3. direct_ip_capability.go:428 — default branch (approved without Result.Approved).
+	// 3. direct_ip_capability.go:435 — default branch (approved without Result.Approved).
 	execDirectIPDefault := newBatch7Executor(t)
 	execDirectIPDefault.Approvals.SetCheckpointManager(
 		ctx,
@@ -252,7 +263,8 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execSockRejected.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusRejected,
+			Status:     hitl.DecisionStatusRejected,
+			ResolvedBy: authzledger.ResolvedByHuman,
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
 	)
@@ -312,7 +324,7 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	recordReject(
 		"combined invocation capability non-human refusal",
 		err,
-		isolation.CodeExecutionCapabilityDenied,
+		isolation.CodeApprovalUnavailable,
 		"(*github.com/lycaon/lycaon/internal/toolexecution.Approvals).raiseAndWaitToolApproval",
 	)
 

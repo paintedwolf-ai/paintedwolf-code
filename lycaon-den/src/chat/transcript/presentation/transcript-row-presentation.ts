@@ -43,11 +43,6 @@ export function transcriptRowPresentation(
     case "tool":
       keys = toolPresentationKeys(isOpen, item.part.id);
       break;
-    case "worker_group":
-      for (const part of item.parts) {
-        keys.push(...toolPresentationKeys(isOpen, part.id));
-      }
-      break;
     case "activity_group": {
       if (item.approvals.length === 1) {
         const cpKey = transcriptDisclosureKey.checkpoint(item.approvals[0]!.key);
@@ -86,23 +81,6 @@ export function transcriptRowPresentation(
       }
       break;
     }
-    case "activity_span": {
-      const spanKey = transcriptDisclosureKey.activitySpan(item.key);
-      if (!isOpen(spanKey)) break;
-      keys.push(spanKey);
-      for (const entry of item.entries) {
-        if (entry.kind === "tool") {
-          keys.push(...toolPresentationKeys(isOpen, entry.part.id));
-        } else if (entry.kind === "turn_load") {
-          // A decision row is a tool card keyed by the row.
-          keys.push(...toolPresentationKeys(isOpen, entry.key));
-        } else {
-          const warmingKey = transcriptDisclosureKey.indexWarming(entry.key);
-          if (isOpen(warmingKey)) keys.push(warmingKey);
-        }
-      }
-      break;
-    }
     case "index_warming":
     case "workflow_feedback":
     case "workflow_explain":
@@ -112,8 +90,7 @@ export function transcriptRowPresentation(
       if (isOpen(key)) keys = [key];
       break;
     }
-    case "worker_file_edit":
-    case "file_edit": {
+    case "worker_file_edit": {
       const groupKey = transcriptDisclosureKey.diffGroup(item.key);
       if (isOpen(groupKey)) {
         keys = [groupKey, ...item.folds.map(fold => transcriptDisclosureKey.diffFile(fold.key)).filter(isOpen)];
@@ -126,6 +103,7 @@ export function transcriptRowPresentation(
     case "progress_complete":
     case "progress_update":
     case "workflow_boundary":
+    case "host_notice":
     case "fallback":
     case "time_marker":
     case "unread_marker":
@@ -142,7 +120,6 @@ export function transcriptRowPresentation(
     : TRANSCRIPT_ROW_COLLAPSED_PRESENTATION;
 }
 
-const ACTIVITY_SPAN_BASE_ESTIMATE_PX = 64;
 export const ACTIVITY_SPAN_ENTRY_ESTIMATE_PX = 42;
 const COLLAPSED_DIFF_ESTIMATE_PX = 38;
 const ACTIVITY_GROUP_SECTION_HEADER_ESTIMATE_PX = 36;
@@ -196,31 +173,11 @@ export function transcriptRowPresentationEstimate(
     return total;
   }
 
-  if (item.kind === "activity_span") {
-    if (presentation === TRANSCRIPT_ROW_COLLAPSED_PRESENTATION) {
-      return ACTIVITY_SPAN_BASE_ESTIMATE_PX;
-    }
-    const openChild = item.entries.some((entry) =>
-      entry.kind === "tool" ? isOpen(transcriptDisclosureKey.tool(entry.part.id))
-        : entry.kind === "turn_load" && isOpen(transcriptDisclosureKey.tool(entry.key)),
-    );
-    return (
-      ACTIVITY_SPAN_BASE_ESTIMATE_PX +
-      item.entries.length * ACTIVITY_SPAN_ENTRY_ESTIMATE_PX +
-      (openChild ? 360 : 0)
-    );
-  }
-  if (item.kind === "worker_file_edit" || item.kind === "file_edit") {
+  if (item.kind === "worker_file_edit") {
     const estimate = diffRowEstimate(item.folds.length);
     if (estimate <= 0) return undefined;
     return presentation === TRANSCRIPT_ROW_COLLAPSED_PRESENTATION ? estimate
       : estimate + item.folds.length * 38 + (item.folds.some(fold => isOpen(transcriptDisclosureKey.diffFile(fold.key))) ? 360 : 0);
-  }
-  if (item.kind === "worker_group") {
-    const openChildren = item.parts.filter((part) =>
-      isOpen(transcriptDisclosureKey.tool(part.id)),
-    ).length;
-    return 30 + item.parts.length * 53 + openChildren * 360;
   }
   if (presentation === TRANSCRIPT_ROW_COLLAPSED_PRESENTATION) return undefined;
   return 420;

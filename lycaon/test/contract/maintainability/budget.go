@@ -5,6 +5,8 @@ package maintainability
 import (
 	"bytes"
 	"context"
+	_ "embed"
+	"encoding/json"
 	"fmt"
 
 	"gopkg.in/yaml.v3"
@@ -12,22 +14,35 @@ import (
 	"github.com/lycaon/lycaon/test/contract/internal/sizebudget"
 )
 
-const policyPath = "lycaon/test/contract/maintainability-budgets.yaml"
+//go:embed categories.json
+var categoriesJSON []byte
 
-var suite = sizebudget.Suite{
-	Name:       "maintainability",
-	PolicyPath: policyPath,
-	Categories: map[string]sizebudget.Category{
-		"source_files":          {Unit: "lines", Measures: "Code-bearing physical lines of maintained production source", Remedy: "Separate cohesive responsibilities; moving comments or squeezing statements does not improve structure."},
-		"test_files":            {Unit: "lines", Measures: "Code-bearing physical lines of tests and test support", Remedy: "Group scenarios by the behavior they prove and keep reusable fixtures explicit."},
-		"source_directories":    {Unit: "files", Measures: "Immediate handwritten production source files", Remedy: "Group cohesive features with clear dependencies; moving files alone does not reduce receiver coupling."},
-		"test_directories":      {Unit: "files", Measures: "Immediate handwritten test and test-support source files", Remedy: "Group tests by their contracts while preserving discovery and tier membership."},
-		"go_struct_fields":      {Unit: "fields", Measures: "Named production struct fields; each name and embedded field counts", Remedy: "Distinguish runtime dependencies, construction bundles, and data records; choose a cohesive design and preserve explicit dependencies."},
-		"go_receiver_methods":   {Unit: "methods", Measures: "Distinct production receiver methods across package files", Remedy: "Review API cohesion and consumer needs; a focused adapter may retain several methods, while unrelated behavior should have a clear boundary."},
-		"go_receiver_lines":     {Unit: "lines", Measures: "Code-bearing physical lines of production receiver methods across package files and build variants", Remedy: "Review behavior and lifecycle together; simplify, consolidate, or separate real responsibilities while preserving synchronization."},
-		"ts_local_dependencies": {Unit: "modules", Measures: "Distinct resolved local imports and re-exports, including type-only and literal dynamic imports", Remedy: "Clarify feature boundaries and dependencies; avoid a barrel that conceals the same coupling."},
-	},
-}
+// suite is the maintainability suite as categories.json declares it; the budget scripts read the same file.
+var suite, policyPath = func() (sizebudget.Suite, string) {
+	var declared struct {
+		Suites map[string]struct {
+			Policy []string `json:"policy"`
+		} `json:"suites"`
+		Categories map[string]struct {
+			Suite string `json:"suite"`
+			sizebudget.Category
+		} `json:"categories"`
+	}
+	if err := json.Unmarshal(categoriesJSON, &declared); err != nil {
+		panic(fmt.Sprintf("maintainability categories: %v", err))
+	}
+	policy := declared.Suites["maintainability"].Policy
+	if len(policy) != 1 {
+		panic("maintainability categories declare one maintainability policy file")
+	}
+	out := sizebudget.Suite{Name: "maintainability", PolicyPath: policy[0], Categories: map[string]sizebudget.Category{}}
+	for name, category := range declared.Categories {
+		if category.Suite == "maintainability" {
+			out.Categories[name] = category.Category
+		}
+	}
+	return out, policy[0]
+}()
 
 func newMeasurements() sizebudget.Measurements {
 	out := sizebudget.Measurements{}

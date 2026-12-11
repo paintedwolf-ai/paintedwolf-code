@@ -43,14 +43,15 @@ func (r *servicePermissionReview) RequestCheckpoint(_ context.Context, req hitl.
 	}
 	for _, delta := range option.Authority {
 		switch delta.Kind {
-		case hitl.AuthorityGenericGrant:
+		case hitl.AuthorityGrant:
 			_, err := r.authority.ApplyGrant(*delta.Grant)
 			testutil.FailErr(r.t, "install reviewed grant", err)
 			if delta.Grant.Predicate.Category == hitl.ApprovalGrantCategorySecret {
 				r.secretGrantID = delta.Grant.ID
 			}
-		case hitl.AuthorityLoopbackConnectChat:
-			r.ports = append(r.ports, delta.ConnectPorts...)
+			if lp := delta.Grant.Predicate.LocalPort; lp != nil && lp.Connect && lp.Port > 0 {
+				r.ports = append(r.ports, uint16(lp.Port))
+			}
 		default:
 			r.t.Fatalf("unexpected service authority %s", delta.Kind)
 		}

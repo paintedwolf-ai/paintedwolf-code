@@ -1,6 +1,7 @@
 package actioncard
 
 // nouns names what each tool's Ran text is; tools not listed name a target.
+// Worker tools state theirs in workerArgParts.
 var nouns = map[string]string{
 	"command": "command", "verify": "command", "command_output": "command", "command_stop": "command",
 	"terminal_open": "command", "terminal_send": "command", "terminal_read": "command", "terminal_snapshot": "command", "terminal_close": "command",

@@ -28,7 +28,6 @@ describe("worker-history-model", () => {
           shelve_reason: "hold for release",
           created_at: "2026-11-15T01:00:00Z",
         },
-        "implementer",
       ),
     ).toEqual({
       disposition: "shelved",

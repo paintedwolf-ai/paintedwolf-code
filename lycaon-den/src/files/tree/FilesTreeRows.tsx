@@ -1,11 +1,24 @@
 import { Match, Show, Switch, createEffect, createMemo, createSignal } from "solid-js";
 import { chatLocation } from "../source/chat-locations.ts";
 import { FilesScopeChangeMark } from "../components/FilesScopeChangeMark.tsx";
+import { FilesRootWorktreeTag } from "./FilesRootWorktreeTag.tsx";
 import { type FlatTreeRow } from "./project-files-tree-flat.ts";
 import type { DisplayRow } from "./files-tree-display-model.ts";
 import { type StickySlot } from "./files-tree-sticky.ts";
 import { useTree } from "./files-tree-context.ts";
 import { isImeComposition } from "../../platform/interaction/ime-composition.ts";
+import {
+  restoreSubstitutedCountCopy,
+  restoreSubstitutedShortCountCopy,
+  restoreUnavailableCountCopy,
+  restoreUnavailableShortCountCopy,
+  workerChangeAccessibleLabel,
+  workerRestoreState,
+  workerWorkspaceChangeSummaryCopy,
+  workerWorkspaceLabel,
+  workerWorkspaceShortStateCopy,
+  workerWorkspaceStateCopy,
+} from "../source/worker-workspaces.ts";
 import {
   FileEntryRow,
   FileIcon,
@@ -25,12 +38,17 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
     const row = props.row;
     return row.kind === kind ? row as Extract<DisplayRow, { kind: Kind }> : undefined;
   };
+  const workspaceEntry = () => {
+    const row = rowOfKind("entry")?.entry;
+    return row?.isWorkspace ? row : undefined;
+  };
   const entry = (isDirectory: boolean) => {
     const row = rowOfKind("entry")?.entry;
-    return row?.isDir === isDirectory ? row : undefined;
+    return !row?.isWorkspace && row?.isDir === isDirectory ? row : undefined;
   };
   return (
     <Switch>
+      <Match when={workspaceEntry()}>{(row) => <WorkspaceEntryRow row={row()} />}</Match>
       <Match when={entry(true)}>{(row) => <DirEntryRow row={row()} />}</Match>
       <Match when={entry(false)}>{(row) => (
         <FileEntryRow
@@ -76,7 +94,7 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
         </p>
       )}</Match>
       <Match when={rowOfKind("error")}>{(row) => (
-        <p class="den-files-tree__hint--error den-files-tree__hint" role="alert">
+        <p class="den-files-tree__hint--error den-files-tree__hint truncate" role="alert" data-tip={row().message}>
           {row().message}
         </p>
       )}</Match>
@@ -84,6 +102,40 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
         <h3 class="den-files-tree__section" data-testid="files-tree-outside-section">
           <span class="truncate">Outside project</span>
         </h3>
+      </Match>
+      <Match when={props.row.kind === "workers-section"}>
+        <h3 class="den-files-tree__section" data-testid="files-tree-workers-section">
+          <span class="truncate">Workers</span>
+        </h3>
+      </Match>
+      <Match when={props.row.kind === "workers-unavailable"}>
+        <div
+          class="den-files-tree__workers-unavailable"
+          data-testid="files-tree-workers-unavailable-row"
+        >
+          <span
+            class="den-files-tree__worker-meta--full"
+            data-testid="files-tree-workers-unavailable"
+            data-tip="Workers couldn't be loaded"
+          >
+            Workers couldn't be loaded
+          </span>
+        </div>
+      </Match>
+      <Match when={props.row.kind === "workers-unavailable-action"}>
+        <div
+          class="den-files-tree__workers-unavailable"
+          data-testid="files-tree-workers-unavailable-action-row"
+        >
+          <button
+            type="button"
+            class="den-files-tree__worker-action den-files-tree__worker-action--flush"
+            data-testid="files-tree-workers-retry"
+            onClick={() => ctx.retryWorkers()}
+          >
+            Try again
+          </button>
+        </div>
       </Match>
     </Switch>
   );
@@ -117,13 +169,244 @@ export function StickySlotBox(props: {
 function StickySlotRow(props: { slot: StickySlot }) {
   return (
     <Switch>
-      <Match when={props.slot.kind === "folder" ? props.slot.ancestor : undefined}>
+      <Match when={props.slot.kind === "folder" && props.slot.ancestor.entry.isWorkspace ? props.slot.ancestor : undefined}>
+        {ancestor => <WorkspaceEntryRow row={ancestor().entry} surface="sticky" displayIndex={ancestor().displayIndex} />}
+      </Match>
+      <Match when={props.slot.kind === "folder" && !props.slot.ancestor.entry.isWorkspace ? props.slot.ancestor : undefined}>
         {ancestor => <DirEntryRow row={ancestor().entry} surface="sticky" displayIndex={ancestor().displayIndex} />}
       </Match>
       <Match when={props.slot.kind === "elision" ? props.slot.hidden : undefined}>
         {hidden => <StickyElisionRow hidden={hidden()} />}
       </Match>
     </Switch>
+  );
+}
+
+function WorkspaceEntryRow(props: {
+  row: FlatTreeRow;
+  surface?: "tree" | "sticky";
+  displayIndex?: number;
+}) {
+  const ctx = useTree();
+  const row = () => props.row;
+  const sticky = () => props.surface === "sticky";
+  const wsKey = () => row().workspaceKey ?? row().rootId;
+  const descriptor = () => ctx.workerWorkspace(wsKey());
+  const state = () => descriptor()?.state ?? row().workspaceState ?? "ready";
+  const restore = () => workerRestoreState(ctx.props.projectId, wsKey());
+  const label = () => workerWorkspaceLabel(descriptor(), row().name);
+  const expandable = () => state() === "ready";
+  const expanded = () => expandable() && row().expanded === true;
+  const isSelected = createMemo(
+    () =>
+      ctx.props.selectedEntry?.kind === "folder" &&
+      ctx.props.selectedEntry.rootId === row().rootId &&
+      ctx.props.selectedEntry.path === row().path &&
+      (ctx.props.selectedEntry.workspaceKey ?? "") === wsKey(),
+  );
+  const changeSummary = () => row().changeSummary ?? descriptor()?.change_summary;
+  const changesUnavailable = () => Boolean(row().changesUnavailable ?? descriptor()?.changes_unavailable);
+  const statusSummary = () => {
+    const restoreState = restore();
+    if (restoreState.restoring) return "Restoring…";
+    if (restoreState.error) return restoreState.error;
+    if (state() !== "ready") return workerWorkspaceStateCopy(state());
+    return workerWorkspaceChangeSummaryCopy(changeSummary(), changesUnavailable());
+  };
+  const accessibleName = () => {
+    const summary = statusSummary();
+    return summary ? `${label()}, ${summary}` : label();
+  };
+  const bindingJobId = () => descriptor()?.binding_job_id ?? "";
+  const unavailableCount = () => restore().report?.unavailableFiles.length ?? 0;
+  const substitutedCount = () => restore().report?.substitutedFiles.length ?? 0;
+  const hasRestoreReport = () => unavailableCount() > 0 || substitutedCount() > 0;
+  const readyIdle = () => !restore().restoring && !restore().error && state() === "ready";
+  const hasActionButton = () =>
+    !sticky() && ((state() === "cleared" && !restore().restoring) || state() === "volume_unavailable");
+
+  return (
+    <div
+      class={["den-files-tree__row den-files-tree__row--workspace", {
+        "den-files-tree__row--active": isSelected(),
+        "den-files-tree__row--sticky": sticky(),
+      }]}
+      style={{ "padding-left": treeIndent(row().depth, ctx.fold()) }}
+      data-files-ctx="no-menu"
+      data-testid={sticky() ? "files-tree-sticky-workspace" : "files-tree-workspace"}
+      data-root={row().rootId}
+      data-path={row().path}
+      data-workspace-key={wsKey()}
+      data-workspace-state={state()}
+      data-name={label()}
+      data-isdir={expandable() ? "true" : "false"}
+    >
+      <Show when={expandable()} fallback={<span class="den-files-tree__twisty-spacer" aria-hidden="true" />}>
+        <button
+          type="button"
+          class={["den-files-tree__twisty", { "den-files-tree__twisty--open": expanded() }]}
+          aria-label={expanded() ? `Collapse ${label()}` : `Expand ${label()}`}
+          aria-expanded={expanded() ? "true" : "false"}
+          tabindex={-1}
+          data-testid="files-tree-workspace-toggle"
+          data-workspace-key={wsKey()}
+          onClick={(e) => void ctx.toggleDir(row().rootId, row().path, { recursiveCollapse: e.altKey, workspaceKey: wsKey() })}
+        >
+          <span class="den-files-tree__twisty-mark" aria-hidden="true" />
+        </button>
+      </Show>
+      <button
+        type="button"
+        class={["den-files-tree__label den-files-tree__label--workspace", {
+          "den-files-tree__label--dir": expandable(),
+        }]}
+        aria-label={accessibleName()}
+        aria-expanded={expandable() ? (expanded() ? "true" : "false") : undefined}
+        aria-current={isSelected() ? "true" : undefined}
+        tabindex={sticky() || !ctx.isTreeTabStop(row()) ? -1 : 0}
+        data-testid="files-tree-workspace-label"
+        data-root={row().rootId}
+        data-path={row().path}
+        data-workspace-key={wsKey()}
+        data-workspace-state={state()}
+        onFocus={() => {
+          if (!sticky()) ctx.rememberTreeFocus(row());
+        }}
+        onClick={() => {
+          if (sticky()) {
+            const idx = props.displayIndex;
+            if (idx != null) ctx.activateStickyFolder(idx, row().rootId, row().path, wsKey());
+            return;
+          }
+          if (expandable()) {
+            void ctx.selectFolder(row().rootId, row().path, false, wsKey());
+          } else if (state() === "cleared" && !restore().restoring) {
+            void ctx.restoreWorkspace(wsKey());
+          }
+        }}
+      >
+        <span
+          class="den-files-tree__name--workspace"
+          data-tip={hasActionButton() ? `${label()} · ${workerWorkspaceStateCopy(state())}` : label()}
+        >
+          {label()}
+        </span>
+        <Show when={restore().restoring}>
+          <span class="den-files-tree__worker-meta" data-testid="files-tree-workspace-restoring" data-tip="Restoring…">
+            Restoring…
+          </span>
+        </Show>
+        <Show when={!restore().restoring && state() !== "ready" && !restore().error && !hasActionButton()}>
+          <span
+            class="den-files-tree__worker-meta"
+            data-testid="files-tree-workspace-state"
+            data-tip={workerWorkspaceStateCopy(state())}
+          >
+            {workerWorkspaceShortStateCopy(state())}
+          </span>
+        </Show>
+        <Show when={readyIdle() && !hasRestoreReport() && changesUnavailable()}>
+          <span
+            class="den-files-tree__worker-meta"
+            data-testid="files-tree-workspace-changes-unavailable"
+            data-tip="Changes not shown"
+          >
+            Changes not shown
+          </span>
+        </Show>
+        <Show when={readyIdle() && !hasRestoreReport() && !changesUnavailable() && (changeSummary()?.changed ?? 0) > 0}>
+          <span
+            class="den-files-tree__worker-meta"
+            data-testid="files-tree-workspace-changed-count"
+            data-tip={workerWorkspaceChangeSummaryCopy(changeSummary(), false)}
+          >
+            {changeSummary()?.changed ?? 0} changed
+          </span>
+        </Show>
+      </button>
+      <Show when={!sticky() && readyIdle() && !hasRestoreReport() && !changesUnavailable() && (changeSummary()?.changed ?? 0) === 0 && (changeSummary()?.deleted ?? 0) > 0}>
+        <button
+          type="button"
+          class="den-files-tree__worker-link"
+          tabindex={-1}
+          data-testid="files-tree-workspace-deleted-count"
+          data-tip={`${changeSummary()?.deleted ?? 0} deleted`}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "changed-paths");
+          }}
+        >
+          {changeSummary()?.deleted ?? 0} deleted
+        </button>
+      </Show>
+      <Show when={!sticky() && readyIdle() && unavailableCount() > 0}>
+        <button
+          type="button"
+          class="den-files-tree__worker-link"
+          tabindex={-1}
+          data-testid="files-tree-workspace-restore-unavailable"
+          aria-label={restoreUnavailableCountCopy(unavailableCount())}
+          data-tip={restoreUnavailableCountCopy(unavailableCount())}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "restore-report");
+          }}
+        >
+          {restoreUnavailableShortCountCopy(unavailableCount())}
+        </button>
+      </Show>
+      <Show when={!sticky() && readyIdle() && unavailableCount() === 0 && substitutedCount() > 0}>
+        <button
+          type="button"
+          class="den-files-tree__worker-link"
+          tabindex={-1}
+          data-testid="files-tree-workspace-restore-substituted"
+          aria-label={restoreSubstitutedCountCopy(substitutedCount())}
+          data-tip={restoreSubstitutedCountCopy(substitutedCount())}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (bindingJobId()) ctx.openWorkerDetail(bindingJobId(), "restore-report");
+          }}
+        >
+          {restoreSubstitutedShortCountCopy(substitutedCount())}
+        </button>
+      </Show>
+      <Show when={!sticky() && restore().error}>
+        <span class="den-files-tree__worker-error" role="alert" data-testid="files-tree-workspace-restore-error">
+          {restore().error}
+        </span>
+      </Show>
+      <Show when={!sticky() && state() === "cleared" && !restore().restoring}>
+        <button
+          type="button"
+          class="den-files-tree__worker-action"
+          tabindex={-1}
+          data-testid="files-tree-workspace-restore"
+          data-tip={workerWorkspaceStateCopy(state())}
+          onClick={(e) => {
+            e.stopPropagation();
+            void ctx.restoreWorkspace(wsKey());
+          }}
+        >
+          {restore().error ? "Try again" : "Restore"}
+        </button>
+      </Show>
+      <Show when={!sticky() && state() === "volume_unavailable"}>
+        <button
+          type="button"
+          class="den-files-tree__worker-action"
+          tabindex={-1}
+          data-testid="files-tree-workspace-retry"
+          data-tip={workerWorkspaceStateCopy(state())}
+          onClick={(e) => {
+            e.stopPropagation();
+            void ctx.retryWorkspace(wsKey());
+          }}
+        >
+          Try again
+        </button>
+      </Show>
+    </div>
   );
 }
 
@@ -136,7 +419,9 @@ function DirEntryRow(props: {
   const row = () => props.row;
   const sticky = () => props.surface === "sticky";
   const isRoot = () => row().isRoot;
-  const location = () => chatLocation(ctx.props.projectId, row().rootId);
+  const isWorker = () => Boolean(row().workspaceKey);
+  const location = () => isWorker() ? undefined : chatLocation(ctx.props.projectId, row().rootId);
+  const unavailable = () => isRoot() && location()?.available === false;
   const access = () => location()?.access;
   const accessDetails = () => {
     const grant = access();
@@ -162,7 +447,8 @@ function DirEntryRow(props: {
     () =>
       ctx.props.selectedEntry?.kind === "folder" &&
       ctx.props.selectedEntry.rootId === row().rootId &&
-      ctx.props.selectedEntry.path === row().path,
+      ctx.props.selectedEntry.path === row().path &&
+      (ctx.props.selectedEntry.workspaceKey ?? "") === (row().workspaceKey ?? ""),
   );
   const expanded = () => row().expanded === true;
   const rowPaddingLeft = () => treeIndent(row().depth, ctx.fold());
@@ -209,6 +495,7 @@ function DirEntryRow(props: {
         data-testid={sticky() ? "files-tree-sticky-dir" : "files-tree-dir"}
         data-root={row().rootId}
         data-path={row().path}
+        data-workspace-key={row().workspaceKey}
         data-name={row().name}
         data-isdir="true"
         data-isroot={isRoot() ? "true" : "false"}
@@ -217,7 +504,7 @@ function DirEntryRow(props: {
         onFocusIn={engage}
         onFocusOut={disengage}
         onPointerDown={(event) => {
-          if (!sticky() && !location()) ctx.onRowPointerDown(row().rootId, row().path, row().name, true, event);
+          if (!sticky() && !location() && !isWorker()) ctx.onRowPointerDown(row().rootId, row().path, row().name, true, event);
         }}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -229,6 +516,7 @@ function DirEntryRow(props: {
             name: row().name,
             isDir: true,
             isRoot: isRoot(),
+            ...(row().workspaceKey ? { workspaceKey: row().workspaceKey } : {}),
           });
         }}
       >
@@ -238,32 +526,38 @@ function DirEntryRow(props: {
           aria-label={expanded() ? `Collapse ${row().name}` : `Expand ${row().name}`}
           aria-expanded={expanded() ? "true" : "false"}
           tabindex={-1}
+          disabled={unavailable()}
           data-testid="files-tree-dir-toggle"
           data-root={row().rootId}
           data-dir={row().path}
-          onClick={(e) => void ctx.toggleDir(row().rootId, row().path, { recursiveCollapse: e.altKey })}
+          data-workspace-key={row().workspaceKey}
+          onClick={(e) => void ctx.toggleDir(row().rootId, row().path, { recursiveCollapse: e.altKey, workspaceKey: row().workspaceKey })}
         >
           <span class="den-files-tree__twisty-mark" aria-hidden="true" />
         </button>
         <button
           type="button"
           class="den-files-tree__label den-files-tree__label--dir"
+          aria-label={row().containsChanges ? `${row().name}, ${workerChangeAccessibleLabel(undefined, undefined, true)}` : undefined}
           aria-expanded={expanded() ? "true" : "false"}
           aria-current={isSelected() ? "true" : undefined}
+          aria-disabled={unavailable() ? "true" : undefined}
           aria-keyshortcuts="Shift+F10"
           tabindex={sticky() || !ctx.isTreeTabStop(row()) ? -1 : 0}
           data-root={row().rootId}
           data-path={row().path}
+          data-workspace-key={row().workspaceKey}
           onFocus={() => {
             if (!sticky()) ctx.rememberTreeFocus(row());
           }}
           onClick={() => {
+            if (unavailable()) return;
             if (sticky()) {
               const idx = props.displayIndex;
-              if (idx != null) ctx.activateStickyFolder(idx, row().rootId, row().path);
+              if (idx != null) ctx.activateStickyFolder(idx, row().rootId, row().path, row().workspaceKey);
               return;
             }
-            void ctx.selectFolder(row().rootId, row().path);
+            void ctx.selectFolder(row().rootId, row().path, false, row().workspaceKey);
           }}
         >
           <Show when={!isRoot()}>
@@ -271,12 +565,22 @@ function DirEntryRow(props: {
           </Show>
           <span class="den-files-tree__name" data-file-change={row().deleted ? "deleted" : undefined}
             data-tip={isRoot() ? location()?.path : undefined}>
-            {isRoot() && !location() ? `@${row().name}` : row().name}
+            {isRoot() && !location() && !isWorker() ? `@${row().name}` : row().name}
           </span>
+          <Show when={row().containsChanges}>
+            <span
+              class="den-files-tree__worker-dot"
+              data-testid="files-tree-worker-contains-changes"
+              aria-hidden="true"
+            />
+          </Show>
           <Show when={isRoot() && location()}>
             <span class="den-files-tree__outside-tag" data-tip={accessDetails()}>
               {location()?.available === false ? "Unavailable" : access()?.mode === "write" ? "Agent write" : access()?.mode === "read" ? "Agent read" : "No saved access"}
             </span>
+          </Show>
+          <Show when={isRoot() && !location()}>
+            <FilesRootWorktreeTag projectId={ctx.props.projectId} rootId={row().rootId} />
           </Show>
           <Show when={row().deleted}>
             <FilesScopeChangeMark change={{ kind: "deleted", subject: "view" }} surface="tree" />
@@ -287,7 +591,7 @@ function DirEntryRow(props: {
             {isPendingTarget() ? "Moving…" : isInvalidDropTarget() ? "Not available" : "Move here"}
           </span>
         </Show>
-        <Show when={!sticky() && engaged() && !location()}>
+        <Show when={!sticky() && engaged() && !location() && !isWorker()}>
           <button
             type="button"
             class="den-files-tree__add"

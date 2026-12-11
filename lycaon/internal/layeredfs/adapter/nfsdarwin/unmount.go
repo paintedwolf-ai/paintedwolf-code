@@ -78,7 +78,7 @@ func (a *Adapter) unmountOwnedRoot(ctx context.Context, m *rootMount, serverAliv
 			return nil
 		}
 	}
-	fCtx, fCancel := context.WithTimeout(context.Background(), unmountWaitBound)
+	fCtx, fCancel := context.WithTimeout(context.Background(), forcedUnmountWaitBound)
 	out, fErr := runBoundedHelper(fCtx, "nfs_unmount", umountBin, "-f", m.mountPath)
 	fCancel()
 	if !isMountOwnedAndActive(m, false) {

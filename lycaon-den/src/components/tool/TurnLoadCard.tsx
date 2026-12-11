@@ -1,6 +1,5 @@
 import { For, Show } from "solid-js";
 import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
-import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
 import {
   LOCAL_AI_LABEL,
   formatProbability,
@@ -127,10 +126,10 @@ function EngineFact(props: { row: TurnLoadRow }) {
   );
 }
 
-export function TurnLoadCard(props: { row: TurnLoadRow; layout: TranscriptLayout; sessionId?: string }) {
+export function TurnLoadCard(props: { row: TurnLoadRow; sessionId?: string }) {
   const part = () => turnLoadToolPart(props.row);
   return (
-    <ToolPartShell part={part()} layout={props.layout} sessionId={props.sessionId} name={LOCAL_AI_LABEL} testId="turn-load-card">
+    <ToolPartShell part={part()} sessionId={props.sessionId} name={LOCAL_AI_LABEL} testId="turn-load-card">
       <ToolsBody row={props.row} />
     </ToolPartShell>
   );

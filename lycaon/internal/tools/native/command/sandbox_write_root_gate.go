@@ -4,9 +4,9 @@ import (
 	"context"
 
 	"github.com/lycaon/lycaon/internal/confine"
-
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 )
 
 // SandboxWriteRootAsk is the structured pre-spawn input for write authority.
@@ -25,6 +25,10 @@ type SandboxWriteRootAsk struct {
 	ToolName          string
 	Command           string
 	ProposedWriteRoot string
+	// Subject is the pre-built pathgrant.Subject when already constructed from a
+	// structured input (output redirect or boundary refusal). When nil, the broker
+	// constructs it via pathgrant.CapabilityRequestSubject or BoundaryRefusalSubject.
+	Subject *pathgrant.Subject
 	// CreateDirectory asks to create the exact missing directory on approval.
 	CreateDirectory bool
 	// SessionScratchRoot is the invoking session's scratch folder, the same
@@ -50,6 +54,9 @@ type SandboxWriteRootResult struct {
 	DeniedRules []hitl.ApprovalRuleMatch
 	// ProposedWriteRoot is the approved root.
 	ProposedWriteRoot string
+	// Access is the exact authority an answered card approved for this call;
+	// a single-use answer installs no grant, so the call carries it.
+	Access *pathgrant.Path
 	// UserGuidance is explicit composer direction attached to a denial.
 	UserGuidance       string
 	ControlPlanePermit *confine.ControlPlanePermit
@@ -70,6 +77,7 @@ type SandboxReadPathAsk struct {
 	ToolName           string
 	Command            string
 	ProposedReadPath   string
+	Subject            *pathgrant.Subject
 	SessionScratchRoot string
 	SessionOutputRoot  string
 	// ReadDenyPaths are additional host-resolved exclusions for this action.

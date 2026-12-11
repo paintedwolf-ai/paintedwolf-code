@@ -5,6 +5,7 @@ import copy
 import hashlib
 from pathlib import Path
 
+from .admission import UNCACHED
 from .publication import availability, encoded, record_name, verified_report
 from .release_authority import authorize
 
@@ -39,7 +40,7 @@ def observe(cache: Path, report: dict, *, selection: dict, trust_policy: dict, b
     backend.verify_public(name, {'name': name, 'phase': 'release-record', 'bytes': len(raw),
                                 'sha256': hashlib.sha256(raw).hexdigest(),
                                 'content_type': 'application/json',
-                                'cache_control': 'no-cache, no-store, must-revalidate'})
+                                'cache_control': UNCACHED['cache_control']})
     if backend.read(withdrawn) is not None or backend.read(name) != raw:
         raise ValueError('cache release changed or was withdrawn during public observation')
     if authorize(selection, request, checked, trust_policy=trust_policy) is not True:

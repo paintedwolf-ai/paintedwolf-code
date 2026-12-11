@@ -1,13 +1,12 @@
 import { Show, createMemo, onCleanup, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { ResolveProjectRoot } from "../../api/project-path.ts";
-import type { Message, WorkerTask } from "../../api/types.ts";
+import type { Message } from "../../api/types.ts";
 import { TOOL_CONTENT_REVEAL_EVENT } from "../../chat/tool/tool-part-find.ts";
 import type { TranscriptSeam } from "../../chat/transcript/layout/transcript-spacing.ts";
 import {
   createTranscriptDisclosureStore,
   TranscriptDisclosureProvider,
-  type TranscriptDisclosureStore,
 } from "../../chat/transcript/presentation/disclosure-state.tsx";
 import type { reviewTurnsByAssistant } from "../../chat/transcript/presentation/review-turns.ts";
 import type { DisplayTranscriptItem } from "../../chat/transcript/projection/transcript-item-model.ts";
@@ -17,13 +16,12 @@ import {
   searchWorkerItem,
   workerItemHasExternalFind,
 } from "../../chat/worker/worker-item-find.ts";
-import type { WorkerTranscriptCache } from "../../chat/worker/worker-transcript.ts";
-import type { OpenWorkerOptions } from "../../chat/worker/workers-model.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { CitationExploreContext } from "../citation/CitationGroundingPanel.tsx";
 import { VirtualCardList } from "../primitives/VirtualCardList.tsx";
 import { TranscriptItemRow } from "./TranscriptItemRow.tsx";
 import type { MessageRecoveryHandlers } from "./UserBubble.tsx";
+import type { WorkerRoundJoin } from "../../chat/worker/worker-round-join.ts";
 
 export type WorkerTranscriptListProps = {
   items: DisplayTranscriptItem[];
@@ -32,13 +30,9 @@ export type WorkerTranscriptListProps = {
   sessionId?: string | null;
   branchJobId?: string;
   seamForItem: (key: string) => TranscriptSeam | undefined;
-  taskMatches: Accessor<ReadonlyMap<string, WorkerTask>>;
-  workers: WorkerTask[];
   messages: Message[];
   messageById: Accessor<Map<string, Message>>;
   reviewTurns: Accessor<ReturnType<typeof reviewTurnsByAssistant>>;
-  workerTranscripts?: WorkerTranscriptCache;
-  onOpenWorker?: (workerId: string, opts?: OpenWorkerOptions) => void;
   checkpointClient?: LycaonClient | null;
   checkpointAppStore?: AppStore;
   projectId?: string;
@@ -51,26 +45,29 @@ export type WorkerTranscriptListProps = {
   activePendingPhaseId?: string | null;
   visibleTurnActive: boolean;
   recovery?: MessageRecoveryHandlers;
+  workerRounds?: WorkerRoundJoin;
 };
 
 export function WorkerTranscriptList(props: WorkerTranscriptListProps) {
-  const workerDisclosures = createMemo(() => {
-    void props.sessionId;
-    void props.branchJobId;
-    return createTranscriptDisclosureStore();
-  });
+  // Disclosure state belongs to the worker's child session (its transcript key), so a
+  // round's job or a refreshed row keeps it; another session gets its own.
+  const workerSession = createMemo(
+    () => ({ id: props.sessionId?.trim() ?? "" }),
+    { equals: (a, b) => a.id === b.id },
+  );
 
   return (
-    <Show when={workerDisclosures()} keyed>
-      {(disclosures) => <WorkerTranscriptListScope {...props} disclosures={disclosures} />}
+    <Show when={workerSession()} keyed>
+      {(_session) => <WorkerTranscriptListScope {...props} />}
     </Show>
   );
 }
 
-function WorkerTranscriptListScope(props: WorkerTranscriptListProps & { disclosures: TranscriptDisclosureStore }) {
+function WorkerTranscriptListScope(props: WorkerTranscriptListProps) {
+  const disclosures = createTranscriptDisclosureStore();
   onCleanup(() => props.workerListRef?.(undefined));
   return (
-    <TranscriptDisclosureProvider value={props.disclosures}>
+    <TranscriptDisclosureProvider value={disclosures}>
       <ArtifactDedupProvider placements={props.artifactPlacements}>
         <div
           role="list"
@@ -101,7 +98,7 @@ function WorkerTranscriptListScope(props: WorkerTranscriptListProps & { disclosu
                 `[data-worker-item-key="${CSS.escape(item.key)}"]`,
               );
               const tool =
-                item.kind === "activity_span"
+                item.kind === "activity_group"
                   ? row?.querySelector<HTMLElement>(".den-activity-span")
                   : row?.querySelector<HTMLElement>(
                       `[data-tool-call-id="${CSS.escape(match.toolCallId)}"]`,
@@ -119,11 +116,7 @@ function WorkerTranscriptListScope(props: WorkerTranscriptListProps & { disclosu
                 data-worker-item-key={item().key}
                 data-seam={props.seamForItem(item().key)}
               >
-                <TranscriptItemRow
-                  {...props}
-                  item={item}
-                  layout="worker"
-                />
+                <TranscriptItemRow {...props} item={item} />
               </div>
             )}
           </VirtualCardList>

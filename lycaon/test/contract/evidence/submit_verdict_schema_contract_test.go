@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/tools"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
@@ -11,7 +12,7 @@ import (
 )
 
 func TestSubmitVerdictSchemaRequiresEveryPhaseDiscriminant(t *testing.T) {
-	cfg, _, err := extpacks.LoadEffectiveToolSchemas(contractcheck.StockCatalog(t))
+	cfg, _, err := extpacks.LoadEffectiveToolSchemas(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "load verdict schema", err)
 	meta, ok := cfg.ToolMeta("submit_verdict")
 	if !ok {

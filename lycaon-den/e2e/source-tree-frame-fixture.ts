@@ -78,7 +78,8 @@ export async function installLargeTreeFrames(page: Page, beforeFrame?: () => Pro
       if (start > parent) ancestors.push({ index: parent, end: parent + 10_000, row: row(parent) });
     }
     const frame: SourceTreeFrame = { kind: "tree", view_id: view.id, intent_revision: view.intent_revision,
-      projection_revision: view.projection_revision, extent: view.extent, anchor: row(start).address,
+      projection_revision: view.projection_revision, sections: [{ kind: "project", start: 0 }],
+      extent: view.extent, anchor: row(start).address,
       target, span: { start, end }, ancestors, rows: Array.from({ length: end - start }, (_, index) => row(start + index)) };
     await beforeFrame?.();
     await route.fulfill({ json: frame });

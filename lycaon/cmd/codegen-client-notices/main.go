@@ -117,11 +117,7 @@ export type ClientNoticeAction = "retry_contribution_frame";
 `)
 	b.WriteString("export type ClientNoticeKind =\n")
 	for index, n := range cat.Notices {
-		suffix := ""
-		if index == len(cat.Notices)-1 {
-			suffix = ";"
-		}
-		b.WriteString("  | " + tsString(n.Kind) + suffix + "\n")
+		b.WriteString("  | " + tsString(n.Kind) + unionEnd(index, len(cat.Notices)) + "\n")
 	}
 	b.WriteString("\nexport const CLIENT_NOTICES: Readonly<Record<ClientNoticeKind, ClientNoticeCopy>> = {\n")
 	for _, n := range cat.Notices {
@@ -138,7 +134,57 @@ export type ClientNoticeAction = "retry_contribution_frame";
 		b.WriteString("  },\n")
 	}
 	b.WriteString("};\n")
+	renderStartFailures(&b, cat)
 	return b.String()
+}
+
+// renderStartFailures emits the start-failure codes and their stop facts; a
+// start failure's code is the kind of the notice that carries its copy.
+func renderStartFailures(b *strings.Builder, cat *clientnotice.Catalog) {
+	b.WriteString("\nexport type StartFailureRecovery =\n")
+	recoveries := clientnotice.StartFailureRecoveries()
+	for index, recovery := range recoveries {
+		b.WriteString("  | " + tsString(string(recovery)) + unionEnd(index, len(recoveries)) + "\n")
+	}
+	b.WriteString(`
+export type StartFailureFacts = {
+  readonly recovery: StartFailureRecovery;
+  /** Offers destructive vault reset beside the recovery. */
+  readonly resettable: boolean;
+  /** Shows the shell's start detail under the catalog copy. */
+  readonly showDiagnostic: boolean;
+};
+
+`)
+	var failures []clientnotice.Notice
+	for _, n := range cat.Notices {
+		if n.StartFailure != nil {
+			failures = append(failures, n)
+		}
+	}
+	b.WriteString("/** Managed engine start failures that Den names; each is a ClientNoticeKind. */\n")
+	b.WriteString("export type SidecarStartFailure =")
+	if len(failures) == 0 {
+		b.WriteString(" never;\n")
+	} else {
+		b.WriteString("\n")
+	}
+	for index, n := range failures {
+		b.WriteString("  | " + tsString(n.Kind) + unionEnd(index, len(failures)) + "\n")
+	}
+	b.WriteString("\nexport const START_FAILURES: Readonly<Record<SidecarStartFailure, StartFailureFacts>> = {\n")
+	for _, n := range failures {
+		fmt.Fprintf(b, "  %s: { recovery: %s, resettable: %t, showDiagnostic: %t },\n",
+			n.Kind, tsString(string(n.StartFailure.Recovery)), n.StartFailure.Resettable, n.StartFailure.ShowDiagnostic)
+	}
+	b.WriteString("};\n")
+}
+
+func unionEnd(index, length int) string {
+	if index == length-1 {
+		return ";"
+	}
+	return ""
 }
 
 func tsString(s string) string {

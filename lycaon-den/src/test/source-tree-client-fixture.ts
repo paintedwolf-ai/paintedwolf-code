@@ -82,6 +82,7 @@ export function sourceTreeClientFixture(client: () => LycaonClient, workspaceRea
       const start = target === undefined ? query.offset ?? 0 : Math.max(0, target - (query.context_before ?? 0));
       const end = Math.min(rows.length, start + (query.limit ?? 200));
       const frame: SourceTreeFrame = { kind: "tree", view_id: id, intent_revision: view.intent_revision, projection_revision: view.projection_revision,
+        sections: [{ kind: "project", start: 0 }],
         target, extent: view.extent, span: { start, end }, anchor: rows[start]?.address ?? { root_id: view.roots[0]?.id ?? "", path: "." }, rows: rows.slice(start, end), ancestors: [] };
       return frame;
     },
@@ -103,7 +104,6 @@ export function sourceTreeClientFixture(client: () => LycaonClient, workspaceRea
           .map(path => ({ address: { root_id: command.address.root_id, path }, open: true, recursive: false }));
         held.view.intent = { ...held.view.intent, disclosures: [...(held.view.intent.disclosures ?? []), ...disclosures] };
       }
-      if (command.kind === "filter") held.view.intent = { ...held.view.intent, filter: command.query };
       if (command.kind === "review") held.view.intent = { ...held.view.intent, review: command.scope };
       if (command.kind === "select_chat") held.view.intent = { ...held.view.intent, chat_id: command.chat_id };
       held.view = { ...held.view, intent_revision: String(Number(held.view.intent_revision) + 1), projection_revision: String(Number(held.view.projection_revision) + 1) };

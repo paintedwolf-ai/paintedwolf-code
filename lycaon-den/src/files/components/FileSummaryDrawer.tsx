@@ -184,6 +184,7 @@ export function FileSummaryDrawer(props: Props) {
     }
     const target = selection.target;
     const identity = briefingTargetIdentity(target);
+    const { session_id: sessionId, ...briefing } = target;
     if (!client) {
       showView(
         id,
@@ -256,20 +257,20 @@ export function FileSummaryDrawer(props: Props) {
         let result;
         if (trigger === "manual") {
           result = await client.requestFileBriefing(id, {
-            ...target,
+            ...briefing,
             trigger,
-          });
+          }, sessionId);
         } else {
           try {
-            result = await client.getFileBriefing(id, target);
+            result = await client.getFileBriefing(id, briefing, sessionId);
           } catch (requestError) {
             if (!isApiErrorCode(requestError, ["file_briefing_not_found"])) {
               throw requestError;
             }
             result = await client.requestFileBriefing(id, {
-              ...target,
+              ...briefing,
               trigger,
-            });
+            }, sessionId);
           }
         }
         if (cancelled) return;
@@ -295,7 +296,7 @@ export function FileSummaryDrawer(props: Props) {
 
     const resync = subscribeFileBriefingResync(() => {
       void client
-        .getFileBriefing(id, target)
+        .getFileBriefing(id, briefing, sessionId)
         .then((result) => {
           if (cancelled) return;
           expectedTargetKey = result.target_key;

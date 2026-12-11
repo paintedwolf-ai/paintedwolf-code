@@ -131,7 +131,7 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 	if op.Scope == "project" {
 		contextDir = op.ProjectDir
 	}
-	release, err := extpacks.AcquireIntentLocks([]string{contextDir})
+	release, err := extpacks.AcquireIntentLocks(ctx, []string{contextDir})
 	if err != nil {
 		return err
 	}

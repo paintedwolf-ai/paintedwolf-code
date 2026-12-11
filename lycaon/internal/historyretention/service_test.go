@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/upgradefixture"
+	"github.com/lycaon/lycaon/internal/workcount/workcounttest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -199,4 +201,11 @@ func TestActiveProjectIsExcludedWithoutHydratingHistory(t *testing.T) {
 	if p.EligibleCount != 0 {
 		t.Fatalf("busy project selected: %+v", p)
 	}
+}
+
+func TestRetentionLoopCountsHourlyWakes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newTestService(t)
+		workcounttest.CheckPeriodic(t, "historyretention.Service.Run", time.Hour, s.Run)
+	})
 }

@@ -9,7 +9,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -39,9 +41,16 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	if err != nil {
 		return nil, err
 	}
+	if subjects := filesystemPathSubjects(action, req); len(subjects) > 0 {
+		return compiledPathAccessPlan(subjects, action, displayAction, req, text.rules)
+	}
+
 	title := text.title
 	stage := ApprovalStagePreSpawn
-	subject := genericApprovalSubject(displayAction, title)
+	subject, err := genericApprovalSubject(displayAction, title)
+	if err != nil {
+		return nil, err
+	}
 	primaryGate, cited, reasons := PresentDecision(req.Decision)
 	presentation := ApprovalPresentation{
 		FileChanges: fileChanges,
@@ -63,7 +72,9 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	options := approvalOptionsFromOffers(req.GrantOffers, true)
 	switch {
 	case action.Execution.PackageExecution != nil:
-		subject = packageExecutionSubject(displayAction, title)
+		if subject, err = packageExecutionSubject(displayAction, title); err != nil {
+			return nil, err
+		}
 	case req.SocketCapability != nil:
 		subject = socketApprovalSubject(title, req.SocketCapability.Targets)
 		options = socketApprovalOptions(req, action)
@@ -167,6 +178,44 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	return plan.WithHeld(req.SecretScreen.Held)
 }
 
+// filesystemPathSubjects returns the path subjects of a checkpoint that asks
+// only about files, so it is presented as one path access card.
+func filesystemPathSubjects(action ProposedAction, req CheckpointRequest) []pathgrant.Subject {
+	if req.SecretScreen != nil || req.SocketCapability != nil || req.DirectIPCapability != nil ||
+		req.DeclaredEndpoints != nil || action.Execution.PackageExecution != nil ||
+		action.Execution.Contained.HostExecution || action.Execution.Contained.ProcessControl ||
+		action.Execution.Contained.CredentialStore || !gate.IsFilesystem(req.Decision.Primary) {
+		return nil
+	}
+	return compilePathSubjects(action, req)
+}
+
+func compiledPathAccessPlan(subjects []pathgrant.Subject, action, displayAction ProposedAction, req CheckpointRequest, rules []ApprovalRuleMatch) (*ApprovalPlan, error) {
+	skipQuiet := map[string]struct{}{}
+	for _, key := range req.QuietSkipKeys {
+		if key = strings.TrimSpace(key); key != "" {
+			skipQuiet[key] = struct{}{}
+		}
+	}
+	quietOpts := QuietOptions(action, req.Decision, nil, func(key string) bool {
+		_, ok := skipQuiet[key]
+		return ok
+	})
+	return PathAccessPlan(
+		subjects,
+		action,
+		WithPathDecision(req.Decision),
+		WithPathPresentation(
+			firstNonEmpty(displayAction.Presentation.PresentationTool, displayAction.Invocation.Tool),
+			displayAction.Presentation.Command,
+			req.ConsequenceBand,
+			req.ConsequenceCode,
+			rules,
+		),
+		WithPathQuietOptions(quietOpts),
+	)
+}
+
 // leadFactKeys orders the facts shown on the approval card. A missing target
 // leads: the human must see the path is not there before weighing a grant.
 var leadFactKeys = []string{"file.exists", "destination.state", "session.state", "effect.class"}
@@ -232,7 +281,7 @@ func redactedFileChanges(changes []api.ApprovalFileChange) []api.ApprovalFileCha
 	return out
 }
 
-func packageExecutionSubject(action ProposedAction, title string) ApprovalSubject {
+func packageExecutionSubject(action ProposedAction, title string) (ApprovalSubject, error) {
 	execution := action.Execution.PackageExecution
 	if execution == nil {
 		return genericApprovalSubject(action, title)
@@ -290,7 +339,7 @@ func packageExecutionSubject(action ProposedAction, title string) ApprovalSubjec
 		Title:   firstNonEmpty(title, "Run downloaded package code"),
 		Summary: "The exact package identity and the downloaded-code boundary are shown before this action runs.",
 		Targets: targets,
-	}
+	}, nil
 }
 
 func socketApprovalOptions(req CheckpointRequest, action ProposedAction) []ApprovalOption {
@@ -301,10 +350,7 @@ func socketApprovalOptions(req CheckpointRequest, action ProposedAction) []Appro
 			ResolvedPath: target.ResolvedPath, Binding: target.Binding,
 		})
 	}
-	permit := ApprovalAuthorityDelta{
-		Kind: AuthoritySocketPermit, ChatSessionID: action.ChatSession(), SessionID: req.SessionID, ToolCallID: req.ToolCallID,
-		ActionDigest: GrantKey(action), Sockets: targets,
-	}
+	permit := SocketOnceGrantDelta(action.ChatSession(), EffectPermitIdentity{SessionID: req.SessionID, ToolCallID: req.ToolCallID}, GrantKey(action), targets)
 	once := ApprovalOption{
 		ID: "approve_socket_set_once", Kind: ApprovalOptionCurrentAction, Rung: ApprovalRungOnce,
 		Title: TitleAllowOnce, Coverage: "only these local services for this action",
@@ -322,9 +368,9 @@ func directIPApprovalOptions(req CheckpointRequest) ([]ApprovalOption, error) {
 	var lease *DirectIPLease
 	for _, offer := range req.GrantOffers {
 		for _, authority := range offer.Authority {
-			if authority.DirectIPLease != nil && authority.DirectIPLease.Complete() {
-				copy := *authority.DirectIPLease
-				lease = &copy
+			if authority.Grant != nil && authority.Grant.Predicate.DirectIP != nil && authority.Grant.Predicate.DirectIP.Lease.Complete() {
+				cp := authority.Grant.Predicate.DirectIP.Lease
+				lease = &cp
 				break
 			}
 		}
@@ -335,10 +381,10 @@ func directIPApprovalOptions(req CheckpointRequest) ([]ApprovalOption, error) {
 	if lease == nil {
 		return nil, fmt.Errorf("direct-IP approval requires a complete host lease")
 	}
-	permit := ApprovalAuthorityDelta{
-		Kind: AuthorityDirectIPPermit, SessionID: req.SessionID, ToolCallID: req.ToolCallID,
-		ActionDigest: req.DirectIPCapability.ActionDigest, DirectIPLease: lease,
+	if req.DirectIPCapability != nil && req.DirectIPCapability.ActionDigest != "" {
+		lease.ActionDigest = req.DirectIPCapability.ActionDigest
 	}
+	permit := DirectIPOnceGrantDelta(EffectPermitIdentity{SessionID: req.SessionID, ToolCallID: req.ToolCallID}, *lease)
 	once := ApprovalOption{
 		ID: "approve_direct_ip_once", Kind: ApprovalOptionCurrentAction, Rung: ApprovalRungOnce,
 		Title: TitleAllowOnce, Coverage: "only this exact direct-network action",
@@ -389,7 +435,19 @@ func secretApprovalOptions(secret *SecretScreen, offers []ApprovalGrantOffer) []
 	return options
 }
 
-func genericApprovalSubject(action ProposedAction, title string) ApprovalSubject {
+func genericApprovalSubject(action ProposedAction, title string) (ApprovalSubject, error) {
+	if action.Invocation.Tool == "network" {
+		host, _ := action.Invocation.Args["host"].(string)
+		host = strings.TrimSpace(host)
+		if host == "" {
+			return ApprovalSubject{}, fmt.Errorf("network approval plan requires destination host")
+		}
+		return ApprovalSubject{
+			Kind:    ApprovalSubjectAction,
+			Title:   firstNonEmpty(title, "Allow network: "+host),
+			Targets: []ApprovalTarget{{Kind: "destination", Label: host, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
+		}, nil
+	}
 	label := strings.TrimSpace(action.Presentation.Command)
 	if label == "" {
 		if len(action.Invocation.Files) > 0 {
@@ -404,7 +462,7 @@ func genericApprovalSubject(action ProposedAction, title string) ApprovalSubject
 	return ApprovalSubject{
 		Kind: ApprovalSubjectAction, Title: firstNonEmpty(title, "Approve "+action.Invocation.Tool),
 		Targets: []ApprovalTarget{{Kind: "action", Label: label, Details: map[string]any{"tool": action.Invocation.Tool, "args": action.Invocation.Args}}},
-	}
+	}, nil
 }
 
 func socketApprovalSubject(title string, sockets []SocketCapabilityTarget) ApprovalSubject {

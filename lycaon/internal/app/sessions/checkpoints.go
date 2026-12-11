@@ -17,8 +17,8 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
@@ -29,7 +29,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -82,18 +81,38 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	r.Manager.SetSandboxPathGrantRuntime(writeRootRT)
 	readPathRT := approvalstate.NewSandboxPathGrantRuntime()
 	r.SandboxReadPath = readPathRT
+	pathSource, ok := deps.Execution.Host.Authority.ApprovalGate().(hitl.PathGrantReader)
+	if !ok {
+		return fmt.Errorf("authz: approval gate %T does not implement PathGrantReader", deps.Execution.Host.Authority.ApprovalGate())
+	}
+	r.ApprovalGate = deps.Execution.Host.Authority.ApprovalGate()
+	writeRootRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessWrite)
+	readPathRT.SetPathGrantsSource(pathSource.PathGrants, pathgrant.AccessRead)
+	deps.Execution.Host.Executor.Boundary.SetPathGrantsSource(pathSource.PathGrants)
+	grantStore, ok := deps.Execution.Host.Authority.ApprovalGate().(hitl.CapabilityGrantStore)
+	if !ok {
+		return fmt.Errorf("authz: approval gate %T does not implement CapabilityGrantStore", deps.Execution.Host.Authority.ApprovalGate())
+	}
+	writeRootRT.SetGrantStore(grantStore)
+	readPathRT.SetGrantStore(grantStore)
 	listenRT := approvalstate.NewSandboxPortGrantRuntime()
 	r.SandboxListen = listenRT
 	r.Manager.SetSandboxListenRuntime(listenRT)
 	loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
 	r.SandboxLoopback = loopbackRT
 	r.Manager.SetSandboxLoopbackRuntime(loopbackRT)
+	portSource, ok := deps.Execution.Host.Authority.ApprovalGate().(hitl.PortGrantReader)
+	if !ok {
+		return fmt.Errorf("authz: approval gate %T does not implement PortGrantReader", deps.Execution.Host.Authority.ApprovalGate())
+	}
+	listenRT.SetPortGrantsSource(portSource.PortGrants, approvalstate.PortDirectionListen)
+	loopbackRT.SetPortGrantsSource(portSource.PortGrants, approvalstate.PortDirectionConnect)
 	loopbackProv := session.NewLoopbackProvenance(ctx)
 	r.Manager.SetLoopbackProvenance(loopbackProv)
 	releaseOwnedLoopback := confine.SetOwnedLoopbackResolver(ownedLoopbackResolver(loopbackProv, deps.Execution.Host.Authority.ApprovalPosture))
 	deps.Resources.Track("owned-loopback-observation", 22, releaseOwnedLoopback)
 
-	if err := wireGrantedAccess(r, deps); err != nil {
+	if err := registerSessionGrantLifecycle(r, deps); err != nil {
 		return err
 	}
 	if err := r.wireCredentialFiles(ctx, deps); err != nil {
@@ -136,27 +155,7 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 	}
 	deps.Execution.Host.Commands.SetSandboxWriteRootGate(writeBroker)
 	r.Manager.Profiles.SessionWriteRoots = writeBroker.SessionWriteRoots
-	deps.Execution.Host.Authority.SetSandboxListenGate(&session.ListenCheckpointBroker{
-		Checkpoints:       r.Checkpoints,
-		Store:             deps.Sessions.Sessions,
-		Runtime:           listenRT,
-		Provenance:        loopbackProv,
-		Authority:         deps.Execution.Host.Authority.ApprovalGate(),
-		ApprovalsDisabled: deps.Execution.Host.Authority.ApprovalsDisabled,
-		Posture:           deps.Execution.Host.Authority.ApprovalPosture,
-		Authz:             authzRec,
-	})
-	deps.Execution.Host.Authority.SetSandboxLoopbackGate(&session.LoopbackCheckpointBroker{
-		Checkpoints:       r.Checkpoints,
-		Store:             deps.Sessions.Sessions,
-		Runtime:           loopbackRT,
-		Provenance:        loopbackProv,
-		Authority:         deps.Execution.Host.Authority.ApprovalGate(),
-		ApprovalsDisabled: deps.Execution.Host.Authority.ApprovalsDisabled,
-		Posture:           deps.Execution.Host.Authority.ApprovalPosture,
-		Authz:             authzRec,
-	})
-	deps.Execution.Host.Authority.SetLocalNetworkGate(&session.LocalNetworkCheckpointBroker{
+	localNetBroker := &session.LocalNetworkCheckpointBroker{
 		Checkpoints:       r.Checkpoints,
 		Store:             deps.Sessions.Sessions,
 		Listen:            listenRT,
@@ -166,10 +165,13 @@ func (r *Runtime) WireCheckpoints(ctx context.Context, deps CheckpointDependenci
 		ApprovalsDisabled: deps.Execution.Host.Authority.ApprovalsDisabled,
 		Posture:           deps.Execution.Host.Authority.ApprovalPosture,
 		Authz:             authzRec,
-	})
+	}
+	deps.Execution.Host.Authority.SetSandboxListenGate(localNetBroker.ListenGate())
+	deps.Execution.Host.Authority.SetSandboxLoopbackGate(localNetBroker.LoopbackGate())
+	deps.Execution.Host.Authority.SetLocalNetworkGate(localNetBroker)
 	toolApprovalRT := wireAskSpamGuards(r, deps.Execution.Host.Authority)
 	if deps.SettingsService != nil {
-		if err := deps.Security.BuildExceptional(ctx, deps.Execution.Host.Executor.Capabilities, deps.SettingsService.Approvals, deps.Execution.Host.Authority.ApprovalsDisabled, r.Manager.Resources, deps.Security.Authority.Recorder, r.Manager.Chats.Protection.SetDirectIPReconstructHook); err != nil {
+		if err := deps.Security.BuildExceptional(ctx, deps.Execution.Host.Executor.Capabilities, deps.SettingsService.Approvals, grantStore, deps.Execution.Host.Authority.ApprovalsDisabled, r.Manager.Resources, deps.Security.Authority.Recorder, r.Manager.Chats.Protection.SetDirectIPReconstructHook); err != nil {
 			return err
 		}
 		sockets := deps.Security.Sockets
@@ -258,28 +260,7 @@ func wireToolApprovalCheckpointHooks(ctx context.Context, mgr *hitl.Checkpoints,
 	return nil
 }
 
-func wireGrantedAccess(r *Runtime, deps CheckpointDependencies) error {
-	grantedRT := grantedpath.NewRuntime()
-	r.GrantedPath = grantedRT
-	approvalGate := deps.Execution.Host.Authority.ApprovalGate()
-	grantedRT.SetDurableSource(func(projectID string) []grantedpath.Grant {
-		if approvalGate == nil {
-			return nil
-		}
-		return durableGrantedPaths(approvalGate.ListGrants(""), projectID)
-	})
-	releaseGrantedAccess := projectpaths.SetGrantedAccessSource(func(rootSession, projectID, abs string, write bool) (projectpaths.Access, bool) {
-		mode := grantedpath.ModeRead
-		if write {
-			mode = grantedpath.ModeWrite
-		}
-		g, ok := grantedRT.Covers(rootSession, projectID, abs, mode)
-		if !ok {
-			return projectpaths.Access{}, false
-		}
-		return projectpaths.Access{Path: g.Path, Tree: g.Tree}, true
-	})
-	deps.Resources.Track("granted-access-source", 22, func(context.Context) error { releaseGrantedAccess(); return nil })
+func registerSessionGrantLifecycle(r *Runtime, deps CheckpointDependencies) error {
 	if err := r.Manager.Resources.RegisterCleanup("approval-run", 50, func(_ context.Context, sessionID string) error {
 		deps.Execution.Host.Authority.ReleaseSessionRun(sessionID)
 		r.SandboxReadPath.ReleaseRun(sessionID)
@@ -289,7 +270,6 @@ func wireGrantedAccess(r *Runtime, deps CheckpointDependencies) error {
 	}
 	if err := r.Manager.Resources.RegisterDisposal("approvals", 50, func(_ context.Context, sessionID string) error {
 		deps.Execution.Host.Authority.ForgetSessionAuthorization(sessionID)
-		grantedRT.Forget(sessionID)
 		r.SandboxReadPath.ForgetSession(sessionID)
 		return nil
 	}); err != nil {
@@ -301,33 +281,6 @@ func wireGrantedAccess(r *Runtime, deps CheckpointDependencies) error {
 		}
 		return nil
 	})
-}
-
-func durableGrantedPaths(leases []hitl.ApprovalGrant, projectID string) []grantedpath.Grant {
-	var out []grantedpath.Grant
-	for _, lease := range leases {
-		if lease.GrantedPath == nil || strings.TrimSpace(lease.GrantedPath.Path) == "" {
-			continue
-		}
-		switch lease.Scope {
-		case hitl.ApprovalGrantScopeProject:
-			if strings.TrimSpace(lease.ProjectID) == "" || strings.TrimSpace(lease.ProjectID) != strings.TrimSpace(projectID) {
-				continue
-			}
-		case hitl.ApprovalGrantScopeDevice:
-		default:
-			continue
-		}
-		mode := grantedpath.ModeRead
-		if lease.GrantedPath.Write {
-			mode = grantedpath.ModeWrite
-		}
-		out = append(out, grantedpath.Grant{
-			ID: lease.ID, Path: lease.GrantedPath.Path, Mode: mode,
-			Tree: lease.GrantedPath.Tree, ExpiresAt: lease.ExpiresAt,
-		})
-	}
-	return out
 }
 
 type checkpointConsequenceDeriver struct {

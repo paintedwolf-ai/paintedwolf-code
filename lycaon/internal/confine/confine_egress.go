@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -308,6 +307,47 @@ func currentEgressDetection(cmd EgressCommand) (EgressDetectionSource, gate.Post
 	return egressDetectionSrc, posture
 }
 
+// Egress decision origins matching what in-run transports pass to ruleOrPosture.
+const (
+	EgressOriginAttributedHost = "attributed_host"
+	EgressOriginConfinedProxy  = "confined_proxy"
+)
+
+// EgressPreDialDecision is the outcome of ruleOrPosture before any human ask.
+type EgressPreDialDecision struct {
+	Allowed   bool
+	Decided   bool
+	Reason    string
+	Rule      *EgressUserRule
+	Detection *EgressDetectionCitation
+}
+
+// DecidePreRunEgress runs the exact same ruleOrPosture decision that in-run
+// hops run, with the origin that transport uses in-run.
+func DecidePreRunEgress(ctx context.Context, cmd EgressCommand, ep egressproxy.Endpoint, origin string) EgressPreDialDecision {
+	allow, decided, reason, rule, det := egressBroker.ruleOrPosture(ctx, cmd, ep, origin)
+	return EgressPreDialDecision{
+		Allowed:   allow,
+		Decided:   decided,
+		Reason:    reason,
+		Rule:      rule,
+		Detection: det,
+	}
+}
+
+// RecordApprovedEgressAction records an approved pre-run egress decision in the
+// action's verdict cache under every transport egressproxy admits, so in-run
+// dials for that (host, port) raise no card regardless of transport.
+func RecordApprovedEgressAction(cmd EgressCommand, ep egressproxy.Endpoint, detection *EgressDetectionCitation) {
+	for _, transport := range egressproxy.AllTransports() {
+		tEP := ep
+		tEP.Transport = transport
+		if key := egressVerdictKey(cmd, cmd.EffectActionID(), tEP, detection); key != "" {
+			egressBroker.verdict.Store(key, true)
+		}
+	}
+}
+
 // loopbackConnectAuthority projects the boundary's local port grant.
 func loopbackConnectAuthority(c *Confinement) func(uint16) bool {
 	if c == nil || !c.LoopbackConnect {
@@ -563,7 +603,7 @@ func DecideAttributedEndpoint(ctx context.Context, cmd EgressCommand, ep egressp
 }
 
 func (b *egressBrokerT) decideAttributedEndpoint(ctx context.Context, cmd EgressCommand, ep egressproxy.Endpoint) bool {
-	allow, decided, _, rule, det := b.ruleOrPosture(ctx, cmd, ep, "attributed_host")
+	allow, decided, _, rule, det := b.ruleOrPosture(ctx, cmd, ep, EgressOriginAttributedHost)
 	if decided {
 		return allow
 	}
@@ -575,7 +615,7 @@ func (b *egressBrokerT) decideVerdictEndpoint(ctx context.Context, token string,
 	b.mu.Lock()
 	cmd, attributed := b.tokens[token]
 	b.mu.Unlock()
-	allow, decided, reason, rule, det := b.ruleOrPosture(ctx, cmd, ep, "confined_proxy")
+	allow, decided, reason, rule, det := b.ruleOrPosture(ctx, cmd, ep, EgressOriginConfinedProxy)
 	if decided {
 		return egressproxy.EndpointDecision{Allowed: allow, Reason: reason}
 	}
@@ -615,14 +655,15 @@ func (b *egressBrokerT) ruleOrPosture(ctx context.Context, cmd EgressCommand, ep
 	// Authored denials take precedence over reusable approvals.
 	if eval := currentRuleEval(); eval != nil {
 		matched := eval(ctx, cmd, ep.Host)
+		matchedRule := &EgressUserRule{
+			Category: "host", Pattern: matched.Pattern, Subject: ep.Host,
+			UnitID: matched.UnitID, PackID: matched.PackID, Scope: matched.Scope,
+		}
 		switch matched.Effect {
 		case EgressRuleDeny:
-			return false, true, "egress_rule_deny", nil, nil
+			return false, true, "egress_rule_deny", matchedRule, nil
 		case EgressRuleAsk:
-			rule = &EgressUserRule{
-				Category: "host", Pattern: matched.Pattern, Subject: ep.Host,
-				UnitID: matched.UnitID, PackID: matched.PackID, Scope: matched.Scope,
-			}
+			rule = matchedRule
 		}
 	}
 	// Package execution denies undeclared destinations.
@@ -852,14 +893,14 @@ func ProcessEnvironment(base []string, c Confinement) []string {
 	if c.Network == NetworkProxyOnly {
 		clean = OverlayEnv(clean, ProxyEnv(c))
 	}
-	return withDarwinXcrunCacheEnv(clean, c)
+	return withXcrunCacheEnv(clean, c, platformRealization)
 }
 
-// withDarwinXcrunCacheEnv redirects Apple's xcrun lookup cache out of
+// withXcrunCacheEnv redirects Apple's xcrun lookup cache out of
 // DARWIN_USER_TEMP_DIR into a confined writable root so cold developer shims
 // do not attempt shared-temp cache writes under Seatbelt.
-func withDarwinXcrunCacheEnv(env []string, c Confinement) []string {
-	if runtime.GOOS != "darwin" {
+func withXcrunCacheEnv(env []string, c Confinement, platform realization) []string {
+	if !platform.xcrunCache {
 		return env
 	}
 	return applyDarwinXcrunCacheEnv(env, c, platformUserCache())

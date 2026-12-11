@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/attention"
 	"github.com/lycaon/lycaon/internal/bootrecovery"
 	"github.com/lycaon/lycaon/internal/commandinvoke"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/destconfig"
@@ -89,12 +90,10 @@ func (b *serveBuilder) wireServer() error {
 		SecretIgnores: b.security.Ignores, ManagedSecrets: b.security.Capabilities, SecretSpans: b.security.Spans,
 		Checkpoints: b.sessions.Checkpoints, ApprovalGate: b.execution.Host.Authority.ApprovalGate(),
 		Authority: capabilityadmin.Authority{
-			DirectIP: b.security.DirectIP, GrantedPaths: b.sessions.GrantedPath, Listen: b.sessions.SandboxListen,
-			Loopback: b.sessions.SandboxLoopback, ReadPaths: b.sessions.SandboxReadPath, WriteRoots: b.sessions.SandboxWriteRoot,
-			Sockets: b.security.Sockets, ChatGrants: chatGrantLedger(b.sessions.Checkpoints), Vault: b.security.Unlocks,
+			ChatGrants: chatGrantLedger(b.sessions.Checkpoints), Vault: b.security.Unlocks,
 		}}, Scans: api.ScansDependencies{
 		ScanCoordinator: b.scanning.Coordinator, ScannerRegistry: b.scanning.Registry, ScanCadence: b.scanning.Cadence,
-		GateRepeatLedger: b.sessions.GateRepeat, PublishDetections: b.security.Detections.Publish}, Workflow: api.WorkflowDependencies{Branches: b.workerRuntime.Queue.Branches,
+		GateRepeatLedger: b.sessions.GateRepeat, PublishDetections: b.security.Detections.Publish}, Workflow: api.WorkflowDependencies{Branches: b.workerRuntime.Queue.Branches, BranchIncarnations: b.workerRuntime.Incarnations,
 		Workflows: b.workflows.Manager, WorkflowCatalog: b.workflows.Resolver,
 		WorkflowRuns: b.workflows.Store, WorkflowComposer: b.workflows.Composer, WorkflowPersister: b.workflows.Persister,
 		Blueprints: b.workflows.Blueprints, Orchestrator: b.server.Orchestrator, Workers: b.workerRuntime.Queue,
@@ -267,7 +266,7 @@ func registerServerHooks(b *serveBuilder, extensionJournal *extensionstate.SQLJo
 	if err := b.registerRecovery(bootrecovery.Entry{
 		Name: "extension-operations", Kind: bootrecovery.KindJournal, Phase: bootrecovery.PhaseBuild,
 		Run: func(ctx context.Context) error {
-			if err := extpacks.RecoverMetaPackTransactions(); err != nil {
+			if err := extpacks.RecoverMetaPackTransactions(ctx); err != nil {
 				return err
 			}
 			return extensionJournal.Recover(ctx, owner.Publisher, owner.Events)
@@ -348,8 +347,13 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		return err
 	}
 	deps.Source.EditorDocuments = editorDocuments
+	presenceClock := commandprogram.SystemClock()
+	if b.startup.cfg.TestPresenceClock != nil {
+		presenceClock = b.startup.cfg.TestPresenceClock
+	}
+	editorDocuments.SetPresenceClock(presenceClock)
 	// Disconnected windows leave presence after a bounded reconnect grace.
-	deps.Source.EditorClients = editordoc.NewClientLiveness(editordoc.PresenceGrace, func(clientID string) {
+	deps.Source.EditorClients = editordoc.NewClientLiveness(editordoc.PresenceGrace, presenceClock, func(clientID string) {
 		editorDocuments.DisconnectClient(context.Background(), clientID)
 	})
 	// A file the person has open is the document, for reads and writes alike.

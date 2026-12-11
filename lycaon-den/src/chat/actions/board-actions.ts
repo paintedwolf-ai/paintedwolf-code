@@ -6,6 +6,7 @@ import { loadPendingCheckpointsForSessionView } from "../checkpoint/checkpoint-s
 import { projectIdForPath } from "../../store/app-state.ts";
 import { gitWriteInFlight, refreshGitStatus, settleGitWrites } from "./git-status-reads.ts";
 import { resolveScope } from "../../components/git-repo-scope.ts";
+import { resolveGitWorktreeTarget } from "../../store/git-cache-actions.ts";
 import { createCoalescedAsyncScheduler } from "../../store/coalesced-async.ts";
 import {
   boardHasGitPulse,
@@ -192,6 +193,8 @@ export async function maybeRefreshGitAfterBoard(
   const board = followsWrite ? undefined : appStore.state.board;
   const prev = valueOf(appStore.state.gitStatus);
   const repos = appStore.state.gitRepos ?? [];
+  const pulseRepo = boardHasGitPulse(board) ? (board.git.repo_id ?? "").trim() : "";
+  let repoId = pulseRepo;
   if (repos.length > 0) {
     const scope = resolveScope(
       repos,
@@ -202,36 +205,24 @@ export async function maybeRefreshGitAfterBoard(
     if (scope.kind === "all" || scope.kind === "root") {
       return "none";
     }
-    if (boardHasGitPulse(board)) {
-      const pulseRepo = (board.git.repo_id ?? "").trim();
-      if (pulseRepo && pulseRepo !== scope.repoId) {
-        return "none";
-      }
+    if (pulseRepo && pulseRepo !== scope.repoId) {
+      return "none";
     }
-    if (boardHasGitPulse(board)) {
-      if (shouldSkipGitStatusFetch(board.git, prev)) {
-        return "skipped";
-      }
-      appStore.actions.setGitStatus(gitStatusFromBoardPulse(board.git, prev));
-    }
-    await refreshGitStatus(appStore, client, projectId, appStore.state.currentSession?.id, {
-      refreshSet: false,
-      repoId: scope.repoId,
-    });
-    return "fetched";
+    repoId = scope.repoId;
   }
-  if (boardHasGitPulse(board)) {
-    if (shouldSkipGitStatusFetch(board.git, prev)) {
+  // The pulse describes the chat's own checkout; a picked worktree's status comes only from its read.
+  const pulse = boardHasGitPulse(board) && !resolveGitWorktreeTarget(appStore.state, projectId, repoId)
+    ? board.git
+    : undefined;
+  if (pulse) {
+    if (shouldSkipGitStatusFetch(pulse, prev)) {
       return "skipped";
     }
-    appStore.actions.setGitStatus(gitStatusFromBoardPulse(board.git, prev));
+    appStore.actions.setGitStatus(gitStatusFromBoardPulse(pulse, prev));
   }
-  const pulseRepo = boardHasGitPulse(board)
-    ? (board.git.repo_id ?? "").trim()
-    : "";
   await refreshGitStatus(appStore, client, projectId, appStore.state.currentSession?.id, {
     refreshSet: false,
-    repoId: pulseRepo || undefined,
+    repoId: repoId || undefined,
   });
   return "fetched";
 }

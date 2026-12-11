@@ -19,6 +19,7 @@ const (
 	// MessageKindIndexWarming tags a host-initiated warming row.
 	MessageKindIndexWarming MessageKind = "index_warming"
 	// MessageKindSuperseded tags a replaced worker completion report.
+	// Retired: nothing writes it; stored values stay readable.
 	MessageKindSuperseded MessageKind = "superseded"
 	// MessageKindBlueprint tags a blueprint proposal card.
 	MessageKindBlueprint MessageKind = "blueprint"
@@ -36,6 +37,10 @@ const (
 	MessageKindCoordinatorGuidance MessageKind = "coordinator_guidance"
 	// MessageKindHostNudge tags host-authored steering without a catalog anchor.
 	MessageKindHostNudge MessageKind = "host_nudge"
+	// MessageKindStandingWatchPrompt tags the stored task a standing watch run
+	// submits, drawn as a turn from the person who set up the watch. HostSignalID
+	// identifies the run.
+	MessageKindStandingWatchPrompt MessageKind = "standing_watch_prompt"
 	// MessageKindHostLoopWake tags the exact host loop re-entry row.
 	MessageKindHostLoopWake MessageKind = "host_loop_wake"
 	// MessageKindHostSecretRedactionNotice tags the transient model instruction
@@ -43,6 +48,17 @@ const (
 	MessageKindHostSecretRedactionNotice MessageKind = "host_secret_redaction_notice"
 	// MessageKindUserContinuation keeps mid-turn direction in the visible turn.
 	MessageKindUserContinuation MessageKind = "user_continuation"
+	// MessageKindWorkerAssignment tags a coordinator's brief or instruction
+	// applied to a worker round.
+	MessageKindWorkerAssignment MessageKind = "worker_assignment"
+	// MessageKindWorkerDecisionAnswer tags the answer to a worker's
+	// request_decision; workflow_feedback carries the question, the answer and who
+	// gave it.
+	MessageKindWorkerDecisionAnswer MessageKind = "worker_decision_answer"
+	// MessageKindCloseoutBlocked tags the host's notice that closeout waits on
+	// open requirements. HostSignalID carries the closeout code; content is that
+	// code's catalog message.
+	MessageKindCloseoutBlocked MessageKind = "closeout_blocked"
 )
 
 var allMessageKindValues = []MessageKind{
@@ -61,12 +77,80 @@ var allMessageKindValues = []MessageKind{
 	MessageKindHostKick,
 	MessageKindCoordinatorGuidance,
 	MessageKindHostNudge,
+	MessageKindStandingWatchPrompt,
 	MessageKindHostLoopWake,
 	MessageKindHostSecretRedactionNotice,
 	MessageKindUserContinuation,
+	MessageKindWorkerAssignment,
+	MessageKindWorkerDecisionAnswer,
+	MessageKindCloseoutBlocked,
 }
 
 // AllMessageKindValues returns every MessageKind in vocab order.
 func AllMessageKindValues() []MessageKind {
 	return append([]MessageKind(nil), allMessageKindValues...)
+}
+
+// messageKindExcludedFromModelHistory holds each kind's declared model_history.
+var messageKindExcludedFromModelHistory = map[MessageKind]bool{
+	MessageKindWorkflowBoundary:          true,
+	MessageKindProgressComplete:          true,
+	MessageKindProgressUpdate:            true,
+	MessageKindWorkflowFeedback:          true,
+	MessageKindWorkflowExplain:           true,
+	MessageKindDraft:                     false,
+	MessageKindIndexWarming:              true,
+	MessageKindSuperseded:                true,
+	MessageKindBlueprint:                 true,
+	MessageKindAgentNote:                 false,
+	MessageKindCompletionReport:          false,
+	MessageKindIterationCapCloseout:      false,
+	MessageKindHostKick:                  false,
+	MessageKindCoordinatorGuidance:       false,
+	MessageKindHostNudge:                 false,
+	MessageKindStandingWatchPrompt:       false,
+	MessageKindHostLoopWake:              false,
+	MessageKindHostSecretRedactionNotice: false,
+	MessageKindUserContinuation:          false,
+	MessageKindWorkerAssignment:          false,
+	MessageKindWorkerDecisionAnswer:      false,
+	MessageKindCloseoutBlocked:           true,
+}
+
+// ExcludedFromModelHistory reports whether rows of kind k stay out of model
+// history. A row without a kind enters it.
+func (k MessageKind) ExcludedFromModelHistory() bool {
+	return messageKindExcludedFromModelHistory[k]
+}
+
+// messageKindHiddenFromPerson holds each kind's declared den_presentation.
+var messageKindHiddenFromPerson = map[MessageKind]bool{
+	MessageKindWorkflowBoundary:          false,
+	MessageKindProgressComplete:          false,
+	MessageKindProgressUpdate:            false,
+	MessageKindWorkflowFeedback:          false,
+	MessageKindWorkflowExplain:           false,
+	MessageKindDraft:                     false,
+	MessageKindIndexWarming:              false,
+	MessageKindSuperseded:                false,
+	MessageKindBlueprint:                 false,
+	MessageKindAgentNote:                 false,
+	MessageKindCompletionReport:          false,
+	MessageKindIterationCapCloseout:      false,
+	MessageKindHostKick:                  true,
+	MessageKindCoordinatorGuidance:       true,
+	MessageKindHostNudge:                 true,
+	MessageKindStandingWatchPrompt:       false,
+	MessageKindHostLoopWake:              true,
+	MessageKindHostSecretRedactionNotice: true,
+	MessageKindUserContinuation:          false,
+	MessageKindWorkerAssignment:          false,
+	MessageKindWorkerDecisionAnswer:      false,
+	MessageKindCloseoutBlocked:           false,
+}
+
+// HiddenFromPerson reports whether rows of kind k are kept from people: Den
+// draws nothing for them and exports omit them. A row without a kind is shown.
+func (k MessageKind) HiddenFromPerson() bool {
+	return messageKindHiddenFromPerson[k]
 }

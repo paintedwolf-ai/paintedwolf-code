@@ -40,7 +40,7 @@ type RuntimeOptions struct {
 	OAuthStore                  *OAuthTokenStore
 	OAuthClient                 *OAuthClient
 	OAuthRedirectURI            string
-	VerifyStaticCredentialWrite func(slot credentialstore.Slot, key, want string) error
+	VerifyStaticCredentialWrite func(ctx context.Context, slot credentialstore.Slot, key, want string) error
 }
 
 // Runtime composes provider catalogs, connections, credentials and tools.
@@ -251,6 +251,7 @@ func (r *ProviderCatalog) loadLocked(ctx context.Context, reconcilePending bool)
 		user = &UserMCPConfig{}
 	} else {
 		hydrated, migErr := migrateAndHydrateUserOverlay(
+			ctx,
 			r.statePath, r.globalPath, user,
 			reconcilePending, overlayRollbackActive(ctx, r.globalPath), r.recoveryHook,
 		)

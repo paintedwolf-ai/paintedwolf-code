@@ -10,7 +10,6 @@
       "github.com/lycaon/lycaon/internal/hitl",
       "github.com/lycaon/lycaon/internal/settings",
       "github.com/lycaon/lycaon/internal/gate",
-      "github.com/lycaon/lycaon/internal/grantedpath",
       "github.com/lycaon/lycaon/internal/authzcontext",
       "github.com/lycaon/lycaon/internal/authzledger",
       "github.com/lycaon/lycaon/internal/toolcontract"

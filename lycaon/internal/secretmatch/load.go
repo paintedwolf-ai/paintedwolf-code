@@ -103,6 +103,10 @@ func buildMatcherTemplate(layers ...Layer) (*Matcher, gconfig.Config, ocrConfusi
 	if err != nil {
 		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
 	}
+	// RedactURLCredentials reads this catalog; a matcher is not built without it.
+	if _, err := bundledURLCredentialParameters(); err != nil {
+		return nil, gconfig.Config{}, ocrConfusionCatalog{}, err
+	}
 	m := matcherFromUnits(units)
 	m.addKingfisher(vendor)
 	m.placeholders = placeholders
@@ -319,10 +323,18 @@ func appendStopwordAllowlist(rule *gconfig.Rule, u catalogUnit) error {
 
 func rebuildConfigIndexes(cfg *gconfig.Config) {
 	cfg.Keywords = map[string]struct{}{}
-	for _, rule := range cfg.Rules {
-		for _, keyword := range rule.Keywords {
-			cfg.Keywords[strings.ToLower(keyword)] = struct{}{}
+	for id, rule := range cfg.Rules {
+		if len(rule.Keywords) == 0 {
+			continue
 		}
+		// A fresh slice: rule keywords may share backing storage with the catalog.
+		folded := make([]string, len(rule.Keywords))
+		for i, keyword := range rule.Keywords {
+			folded[i] = gconfig.FoldKeyword(keyword)
+			cfg.Keywords[folded[i]] = struct{}{}
+		}
+		rule.Keywords = folded
+		cfg.Rules[id] = rule
 	}
 	ordered := cfg.OrderedRules[:0]
 	seen := make(map[string]struct{}, len(cfg.OrderedRules))

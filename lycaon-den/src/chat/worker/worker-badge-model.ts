@@ -12,7 +12,7 @@ export type WorkersTabBadge = {
 };
 
 /**
- * Distinct family workers that count as running for the Workers tab badge (D6):
+ * Distinct family workers that count as running for the Workers tab badge:
  * board states `working` and `asking` only. Held/paused jobs, waiting jobs, and
  * completed jobs with open overlays never count as running.
  */
@@ -37,7 +37,7 @@ function runningWorkerCount(
 }
 
 /**
- * Workers tab badge (D6):
+ * Workers tab badge:
  * - "N need you" (active) for distinct family workers with a pending human checkpoint approval.
  * - "N running" (neutral) otherwise, counting board states `working` and `asking`.
  * - undefined when neither applies.

@@ -2,11 +2,10 @@ package composition_test
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -21,9 +20,8 @@ func testComposePolicy(t *testing.T) *workflowcomposition.ComposePolicy {
 
 func testTemplates(t *testing.T) workflowcomposition.TemplateCatalog {
 	t.Helper()
-	dir := filepath.Join(bundledWorkflowsDir(t), "_templates")
-	catalog, err := workflowcomposition.LoadTemplatesFromDir(extpacks.OnDisk(dir))
-	testutil.FailErr(t, "workflowcomposition.LoadTemplatesFromDir failed", err)
+	catalog, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
+	testutil.FailErr(t, "load workflow templates", err)
 	return catalog
 }
 

@@ -58,7 +58,7 @@ function sessionStates(seed: number, nextTool: () => string): Message[][] {
       }));
       append(row({ id: carrier, role: "assistant", visibility: "internal", draft_status: "live" }));
       patch(carrier, { tool_calls: calls });
-      if (rand(2) === 0) append(row({ id: `${carrier}.note`, role: "assistant", kind: "agent_note", content: "Looking." }));
+      if (rand(2) === 0) append(row({ id: `${carrier}.note`, role: "assistant", kind: "agent_note", note_carrier_id: carrier, content: "Looking." }));
       patch(carrier, { visibility: "transcript", draft_status: "committed" });
 
       const finishing = [...calls];
@@ -105,22 +105,16 @@ type Leaf = { key: string; kind: "call" | "diff" | "row"; step: string };
 
 /** Every drawn row, with the assistant step it belongs to. */
 function leaves(items: readonly DisplayTranscriptItem[], messages: readonly Message[]): Leaf[] {
-  const ordered = [...messages].sort((a, b) => (a.ord ?? 0) - (b.ord ?? 0));
-  const stepOf = (id: string) => {
-    const at = ordered.findIndex((message) => message.id === id);
-    return ordered[at]?.kind === "agent_note" ? ordered[at - 1]!.id : id;
-  };
+  const stepOf = (id: string) => messages.find((message) => message.id === id)?.note_carrier_id ?? id;
   const out: Leaf[] = [];
   for (const item of items) {
-    if (item.kind === "activity_span" || item.kind === "activity_group") {
+    if (item.kind === "activity_group") {
       for (const entry of item.entries) {
         if (entry.kind === "tool") out.push({ key: entry.part.id, kind: "call", step: entry.part.assistantMessageId });
       }
-    } else if (item.kind === "worker_group") {
-      for (const part of item.parts) out.push({ key: part.id, kind: "call", step: part.assistantMessageId });
     } else if (item.kind === "tool") {
       out.push({ key: item.part.id, kind: "call", step: item.part.assistantMessageId });
-    } else if (item.kind === "file_edit" || item.kind === "worker_file_edit") {
+    } else if (item.kind === "worker_file_edit") {
       out.push({ key: item.key, kind: "diff", step: item.key });
     } else {
       out.push({ key: item.key, kind: "row", step: stepOf(item.key) });
@@ -135,7 +129,7 @@ function disturbances(states: readonly Message[][], verboseMode: boolean): strin
   const found: string[] = [];
   let drawn: Leaf[] = [];
   states.forEach((messages, event) => {
-    const now = leaves(project(messages, undefined, { verboseMode, layout: "chat" })[0]!, messages);
+    const now = leaves(project(messages, undefined, { verboseMode })[0]!, messages);
     const position = new Map(now.map((leaf, index) => [leaf.key, index]));
     const before = new Set(drawn.map((leaf) => leaf.key));
     const surviving = drawn.filter((leaf) => position.has(leaf.key));
@@ -185,7 +179,7 @@ describe("transcript row stability", () => {
         createTranscriptDisplayProjector()(
           [row({ id: "a1", role: "assistant", ord: 1, visibility, tool_calls: [call] })],
           undefined,
-          { layout: "chat" },
+          {},
         )[0]!,
         [],
       ).filter((leaf) => leaf.kind === "call").length;

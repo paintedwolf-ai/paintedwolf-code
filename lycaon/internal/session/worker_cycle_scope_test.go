@@ -2,6 +2,7 @@ package session_test
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"strings"
 	"testing"
 
@@ -17,8 +18,8 @@ import (
 
 func observeTaskInFlight(t *testing.T, ctx context.Context, deps workeradmission.WorkerCycleGuardDeps, sess *api.Session, args map[string]any) *oar.GuardContext {
 	t.Helper()
-	gc := oar.NewGuardContext()
-	testutil.FailErr(t, "workeradmission.ObserveCoordinatorTaskInFlight", workeradmission.ObserveCoordinatorTaskInFlight(ctx, deps, sess, "task", resolveObservedTask(t, args), gc))
+	gc := oartest.ToolCallContext("task", nil)
+	testutil.FailErr(t, "workeradmission.ObserveTaskDispatch", workeradmission.ObserveTaskDispatch(ctx, deps, sess, resolveObservedTask(t, args), gc))
 	return gc
 }
 

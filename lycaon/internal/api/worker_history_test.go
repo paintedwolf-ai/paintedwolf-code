@@ -177,7 +177,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		Name:           "scout",
 		AgentType:      "implementer",
 		ScopeMode:      "write",
-		Brief:          "Fix retry backoff",
+		Charter:        wire.WorkerTaskCharter{Goal: "Fix retry backoff"},
 		ChildSessionID: env.childID,
 	})
 	testutil.FailErr(t, "create worker", err)
@@ -255,6 +255,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		JobID:           job3,
 		ExecutionTarget: "local",
 		Instruction:     "Verify zero-duration floor",
+		Goal:            "Fix retry backoff and its zero-duration floor",
 	})
 	testutil.FailErr(t, "start round 3", err)
 	queued, err := env.records.AppendMessage(ctx, coord, workerrecords.Op{ID: "msg-queued"}, created.WorkerID, workerrecords.MessageSpec{
@@ -278,6 +279,12 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		}
 		if page.WorkerID != created.WorkerID || page.Name != "scout" || len(page.Rounds) != 3 || len(page.Messages) != 5 {
 			t.Fatalf("target %s history = %+v", target, page)
+		}
+		// Each round carries the brief it was admitted with; the record carries the standing one.
+		if page.Brief != "Fix retry backoff and its zero-duration floor" ||
+			page.Rounds[0].Brief != "Fix retry backoff" || page.Rounds[1].Brief != "Fix retry backoff" ||
+			page.Rounds[2].Brief != "Fix retry backoff and its zero-duration floor" {
+			t.Fatalf("target %s briefs: standing %q, rounds %q %q %q", target, page.Brief, page.Rounds[0].Brief, page.Rounds[1].Brief, page.Rounds[2].Brief)
 		}
 		if page.Rounds[0].ResultDisposition != wire.WorkerResultShelved || page.Rounds[0].ShelveReason != "defer until API freeze" {
 			t.Fatalf("round 1 disposition = %+v", page.Rounds[0])
@@ -338,7 +345,7 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 		Name:           "audit",
 		AgentType:      "implementer",
 		ScopeMode:      "write",
-		Brief:          "Audit imports",
+		Charter:        wire.WorkerTaskCharter{Goal: "Audit imports"},
 		ChildSessionID: env.childID,
 	})
 	testutil.FailErr(t, "create parent worker record", err)

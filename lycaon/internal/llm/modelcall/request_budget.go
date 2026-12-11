@@ -17,8 +17,6 @@ type RequestBudget struct {
 	Output        int
 	Headroom      int
 	MinimumOutput int
-	// AttemptCeiling is a hard maximum selected by the measured artifact.
-	AttemptCeiling int
 }
 
 func MinimumCompletionOutput(req CompletionRequest) int {

@@ -15,7 +15,6 @@ import type { ToolPartView } from "../../chat/tool/tool-part-model.ts";
 import { createActivitySpanAccordion, ActivitySpanAccordionProvider } from "../../chat/tool/activity-span-accordion.ts";
 import { activitySpanSummary } from "../../chat/tool/activity-span-summary.ts";
 import { activitySpanEntryKey, type ActivitySpanEntry } from "../../chat/transcript/projection/transcript-item-model.ts";
-import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
 import { bindFindRevealHost } from "../../find/use-findable-view.ts";
 import { formatSentenceCase } from "../../format/format-sentence-case.ts";
 import { verboseModePref } from "../../settings/system/debug-prefs.ts";
@@ -32,7 +31,6 @@ export type ActivitySpanCardProps = {
   activeHeadline?: string;
   sequence?: string;
   entries: readonly ActivitySpanEntry[];
-  layout: TranscriptLayout;
   sessionId?: string;
   client?: LycaonClient | null;
   entryKey?: string;
@@ -60,7 +58,6 @@ function ActivitySpanToolEntryRow(props: {
 
 function ActivitySpanWarmingEntryRow(props: {
   entry: () => ActivitySpanEntry;
-  layout: TranscriptLayout;
   sessionId?: string;
 }) {
   const warming = () => {
@@ -74,7 +71,6 @@ function ActivitySpanWarmingEntryRow(props: {
   return (
     <IndexWarmingChicklet
       meta={warming().meta}
-      layout={props.layout}
       sessionId={props.sessionId}
       entryKey={entryKey}
     />
@@ -83,7 +79,6 @@ function ActivitySpanWarmingEntryRow(props: {
 
 function ActivitySpanTurnLoadEntryRow(props: {
   entry: () => ActivitySpanEntry;
-  layout: TranscriptLayout;
   sessionId?: string;
 }) {
   const row = () => {
@@ -93,12 +88,11 @@ function ActivitySpanTurnLoadEntryRow(props: {
     }
     return entry.row;
   };
-  return <TurnLoadCard row={row()} layout={props.layout} sessionId={props.sessionId} />;
+  return <TurnLoadCard row={row()} sessionId={props.sessionId} />;
 }
 
 function ActivitySpanEntryRow(props: {
   entry: () => ActivitySpanEntry;
-  layout: TranscriptLayout;
   sessionId?: string;
   renderToolEntry: (part: () => ToolPartView) => JSX.Element;
 }) {
@@ -108,7 +102,6 @@ function ActivitySpanEntryRow(props: {
       fallback={
         <ActivitySpanWarmingEntryRow
           entry={props.entry}
-          layout={props.layout}
           sessionId={props.sessionId}
         />
       }
@@ -122,7 +115,6 @@ function ActivitySpanEntryRow(props: {
       <Match when={props.entry().kind === "turn_load"}>
         <ActivitySpanTurnLoadEntryRow
           entry={props.entry}
-          layout={props.layout}
           sessionId={props.sessionId}
         />
       </Match>
@@ -270,7 +262,6 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
       data-chrome={asSection() ? "section" : "card"}
       data-tool={props.label}
       data-count={count()}
-      data-layout={props.layout}
       data-status={summary().status}
       data-tool-call-ids={props.toolCallIds || undefined}
     >
@@ -335,7 +326,6 @@ export function ActivitySpanCard(props: ActivitySpanCardProps) {
               <div class="den-activity-span-item" data-activity-entry-key={activitySpanEntryKey(entry())}>
                 <ActivitySpanEntryRow
                   entry={entry}
-                  layout={props.layout}
                   sessionId={props.sessionId}
                   renderToolEntry={props.renderToolEntry}
                 />

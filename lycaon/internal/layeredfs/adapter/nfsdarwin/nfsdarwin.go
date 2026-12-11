@@ -51,9 +51,10 @@ const (
 	// trunk adds, removes or replaces is seen at once.
 	DefaultCachePolicy = "acregmin=30,acregmax=30,acdirmin=0,acdirmax=0,nonegnamecache,rdirplus"
 
-	// unmountWaitBound limits how long one unmount attempt may hold Release. A helper stuck in the
-	// kernel cannot be killed, so the wait has to end on its own.
+	// Bound ordinary helper work and the wait for a canceled helper to exit.
 	unmountWaitBound = 5 * time.Second
+	// Darwin umount -f waits up to ten seconds for a sync before calling unmount(2).
+	forcedUnmountWaitBound = 10*time.Second + unmountWaitBound
 )
 
 // Config configures the macOS NFSv3 loopback adapter.

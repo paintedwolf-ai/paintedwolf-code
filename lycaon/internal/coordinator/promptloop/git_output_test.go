@@ -21,7 +21,7 @@ import (
 func TestGitDiffRetainsOriginalHunksBeforeClipping(t *testing.T) {
 	dir := t.TempDir()
 	diff := strings.Repeat("+observed before mutation\n", 1000)
-	raw, err := git.MarshalDiffToolResponse(git.DiffToolResponse{MaxBytes: 100, Files: []git.DiffToolEntry{{Path: "a.go", Diff: diff}, {Path: "b.go", Diff: "+later\n"}}, FilesTotal: 2}, nil)
+	raw, err := git.MarshalDiffToolResponse(git.DiffToolResponse{MaxBytes: 100, Files: []git.DiffToolEntry{{Path: "a.go", Diff: diff}, {Path: "b.go", Diff: "+later\n"}}, FilesTotal: 2})
 	testutil.FailErr(t, "marshal diff", err)
 	out, reject := projectGitDiff(t.Context(), dir, tooloutput.Screened(raw), 0)
 	if reject != nil {
@@ -63,7 +63,7 @@ func TestGitDiffLargeHunksRetainExactObservation(t *testing.T) {
 }
 
 func TestGitDiffDoesNotDiscardWithoutRecovery(t *testing.T) {
-	raw, err := git.MarshalDiffToolResponse(git.DiffToolResponse{MaxBytes: 10, Files: []git.DiffToolEntry{{Path: "a", Diff: strings.Repeat("x", 100)}}}, nil)
+	raw, err := git.MarshalDiffToolResponse(git.DiffToolResponse{MaxBytes: 10, Files: []git.DiffToolEntry{{Path: "a", Diff: strings.Repeat("x", 100)}}})
 	testutil.FailErr(t, "marshal diff", err)
 	if _, reject := projectGitDiff(t.Context(), "", tooloutput.Screened(raw), 0); reject == nil {
 		t.Fatal("clipped without recovery storage")
@@ -84,7 +84,7 @@ func TestGitDiffSpillsOnlyScreenedHunks(t *testing.T) {
 		},
 	})
 	diff := strings.Repeat("+unchanged\n", 100) + "+" + storageBoundarySecret + "\n"
-	raw, err := git.MarshalDiffToolResponse(git.DiffToolResponse{MaxBytes: 100, Files: []git.DiffToolEntry{{Path: "secret.env", Diff: diff}}, FilesTotal: 1}, nil)
+	raw, err := git.MarshalDiffToolResponse(git.DiffToolResponse{MaxBytes: 100, Files: []git.DiffToolEntry{{Path: "secret.env", Diff: diff}}, FilesTotal: 1})
 	testutil.FailErr(t, "marshal sensitive diff", err)
 	projection := loop.Projection.projectToolResultForStorage(t.Context(), raw, nil)
 	sess := &api.Session{ID: "screened-git", ProjectID: testdbseed.DefaultProjectID}

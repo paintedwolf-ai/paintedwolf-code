@@ -41,7 +41,7 @@ func ResolveFullRef(projectDir, ref string) (string, bool, error) {
 	}
 	oid, err := resolveRef(repo, ref)
 	if err != nil {
-		if strings.Contains(err.Error(), "ref not found") || errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, ErrRefNotFound) || errors.Is(err, os.ErrNotExist) {
 			return "", false, nil
 		}
 		return "", false, err
@@ -196,7 +196,7 @@ func resolveRef(repo gitrepo.Repo, ref string) (string, error) {
 		}
 	}
 	if perWorktree {
-		return "", fmt.Errorf("ref not found: %s", ref)
+		return "", fmt.Errorf("%w: %s", ErrRefNotFound, ref)
 	}
 	return resolvePackedRef(repo.CommonDir, ref)
 }
@@ -239,7 +239,7 @@ func resolvePackedRef(commonDir, ref string) (string, error) {
 	if err := sc.Err(); err != nil {
 		return "", err
 	}
-	return "", fmt.Errorf("ref not found: %s", ref)
+	return "", fmt.Errorf("%w: %s", ErrRefNotFound, ref)
 }
 
 // branchUpstream is the upstream one branch names in config.

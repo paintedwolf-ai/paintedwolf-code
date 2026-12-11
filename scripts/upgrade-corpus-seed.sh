@@ -12,8 +12,7 @@ source "${ROOT}/scripts/upgrade-store-contract.sh"
 SEED_LYCAON_DEV=1
 OVERLAY_DIR="$(lycaon_overlay_dir)"
 GO_DIR="${ROOT}/lycaon"
-FIXTURE_VERSION="$(tr -d '[:space:]' < "${ROOT}/VERSION")"
-DEFAULT_OUT="${ROOT}/lycaon/testdata/upgrade-corpus/${FIXTURE_VERSION}"
+DEFAULT_OUT="${ROOT}/lycaon/testdata/upgrade-corpus/candidate"
 # shellcheck source=scripts/artifact-paths.sh
 source "${ROOT}/scripts/artifact-paths.sh"
 DEFAULT_SIDECAR="${PW_BUILD_DIR}/lycaon-dev"
@@ -26,7 +25,7 @@ usage() {
 Usage: upgrade-corpus-seed.sh [--out DIR] [--sidecar PATH]
 
   --out DIR       Destination fixture directory (must not exist).
-                  Default: lycaon/testdata/upgrade-corpus/<VERSION>
+                  Default: lycaon/testdata/upgrade-corpus/candidate
   --sidecar PATH  Sidecar binary. Default: lycaon-dev in the checkout build directory
 EOF
   exit 2

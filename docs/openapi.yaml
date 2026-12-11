@@ -289,6 +289,24 @@ paths:
           description: Diagnostics export assembly failed (diagnostics_export_failed)
         default:
           $ref: '#/components/responses/Error'
+  /v1/diagnostics/work:
+    get:
+      tags:
+        - health
+      operationId: getEngineWork
+      summary: Counts of work the engine started
+      description: Monotonic counters and current gauges of engine work, keyed by subsystem and name. Compare two reads to count the work between them.
+      responses:
+        '200':
+          description: Engine work counts
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngineWork'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        default:
+          $ref: '#/components/responses/Error'
   /v1/home-starts/preparation:
     post:
       tags:
@@ -672,6 +690,64 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/Error'
+  /v1/sessions/{id}/worker-workspaces/{workspace_key}/restore:
+    post:
+      tags:
+        - sessions
+      operationId: restoreWorkerWorkspace
+      x-person-action: record
+      summary: Restore a retention-cleared worker workspace tree
+      description: |
+        Explicit person action to materialize an evicted copy of a worker's
+        project workspace back onto disk. Concurrent calls for the same
+        workspace share a single rebuild. If the tree is already present,
+        returns restored: false with an unchanged incarnation.
+      parameters:
+        - $ref: '#/components/parameters/SessionId'
+        - name: workspace_key
+          in: path
+          required: true
+          description: Worker workspace key (UUIDv5) for a worker's own copy of the project in the session family.
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Workspace restored or already present
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RestoreWorkerWorkspaceResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Session or worker workspace not found in this session family
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Worker workspace was replaced by a newer incarnation (worker_workspace_replaced)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Worker workspace tree is gone and cannot be restored (worker_workspace_gone)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Worker workspace volume unavailable or transient acquisition failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/sessions/{id}/messages:
@@ -3686,13 +3762,13 @@ paths:
         unsupported_encoding (never source_binary).
         Successful text reads carry encoding and writable.
 
-        Pass worker_id to read a write worker's file as the worker left it. A write
-        worker mutates an isolated overlay copy, not the project roots, so until
-        promote lands the change the path exists only on that overlay. With
-        worker_id an available overlay is the exclusive source, including when
-        a file is absent there; it never falls through to a primary copy.
-        Without an available overlay, only the project roots are searched. A worker_id that is unknown or belongs to another project
-        contributes no overlay — the read falls back to the project roots.
+        Pass workspace_key (with session_id) to read a session family's private
+        worker working lane strictly without fallback to project roots. Worker
+        reads always return writable: false, never renew retention last-use, and
+        never rebuild an evicted tree. Pass expected_incarnation to detect a
+        replaced workspace (409 worker_workspace_replaced). Combining
+        workspace_key with file_id, worktree_id, or include_deleted, or passing
+        the removed worker_id parameter, is rejected with 400 invalid_request.
 
         Pass root_id to pin the read to one attached root. Omitted, every root
         is searched primary-first — ambiguous when two roots hold the same
@@ -3703,7 +3779,7 @@ paths:
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: file_id
           in: query
-          description: Recorded file ID. Required for outside files. Use without path, root_id or worker_id.
+          description: Recorded file ID. Required for outside files. Use without path, root_id or workspace_key.
           schema:
             type: string
             format: uuid
@@ -3721,15 +3797,8 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: worker_id
-          in: query
-          required: false
-          description: |
-            Worker job whose live overlay contains this path. Reads stay within
-            that overlay while it is available, including absent files.
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
+        - $ref: '#/components/parameters/WorkerExpectedIncarnationQuery'
         - name: include_deleted
           in: query
           description: Open retained deletion history when the exact root-addressed path is absent. Existing files always take precedence. Requires root_id or file_id; does not search history for other paths.
@@ -3776,7 +3845,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Physical workspace changed while the file was being read
+          description: Physical workspace or worker workspace incarnation changed while the file was being read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone)
           content:
             application/json:
               schema:
@@ -3787,6 +3862,12 @@ paths:
           description: |
             Unsupported codepage text (unsupported_encoding). details.detected is
             unknown. Distinct from binary metadata on 200.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Worker workspace volume unavailable or transient acquisition failure
           content:
             application/json:
               schema:
@@ -3895,6 +3976,7 @@ paths:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
+        - $ref: '#/components/parameters/SourceReadOnlyWorkspaceKeyQuery'
       requestBody:
         required: true
         content:
@@ -4005,6 +4087,7 @@ paths:
           description: Required true when deleting a non-empty folder
           schema:
             type: boolean
+        - $ref: '#/components/parameters/SourceReadOnlyWorkspaceKeyQuery'
       responses:
         '202':
           description: Accepted durable file operation. Read status using operation_id; disconnecting does not cancel it.
@@ -5481,7 +5564,7 @@ paths:
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - name: file_id
           in: query
-          description: Recorded file ID. Required for outside files. Use without path, root_id or worker_id.
+          description: Recorded file ID. Required for outside files. Use without path, root_id or workspace_key.
           schema:
             type: string
             format: uuid
@@ -5499,13 +5582,8 @@ paths:
           schema:
             type: string
             format: uuid
-        - name: worker_id
-          in: query
-          required: false
-          description: Worker job whose live overlay contains this path
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
+        - $ref: '#/components/parameters/WorkerExpectedIncarnationQuery'
       responses:
         '200':
           description: Image bytes
@@ -5563,7 +5641,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Physical workspace changed after the image metadata read
+          description: Physical workspace or worker workspace incarnation changed after the image metadata read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone)
           content:
             application/json:
               schema:
@@ -5576,6 +5660,12 @@ paths:
                 $ref: '#/components/schemas/Error'
         '415':
           description: Not a sniffed image type
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Worker workspace volume unavailable or transient acquisition failure
           content:
             application/json:
               schema:
@@ -5742,12 +5832,20 @@ paths:
         back folders first, then case-insensitive by name. The browse follows
         the same root jail as the source read: a dir that resolves outside the
         selected root — including through a symlink — is denied.
+
+        Pass workspace_key (with session_id) to list a directory of a worker's
+        own copy of the project, resolved exactly as the source read resolves
+        it: strictly, with no fallback to the project roots. Combining
+        workspace_key with worktree_id, or passing the retired worker_id
+        parameter, is rejected with 400 invalid_request.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/SourceSessionIdQuery'
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - $ref: '#/components/parameters/SourceRootIdQuery'
         - $ref: '#/components/parameters/SourceDirQuery'
+        - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
+        - $ref: '#/components/parameters/WorkerExpectedIncarnationQuery'
       responses:
         '200':
           description: Immediate children of the directory
@@ -5770,13 +5868,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '404':
-          description: Project, root, or directory not found
+          description: Project, root, directory, or worker workspace not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Physical workspace changed while the directory was being read
+          description: Physical workspace or worker workspace incarnation changed while the directory was being read
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '410':
+          description: Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone)
           content:
             application/json:
               schema:
@@ -5785,6 +5889,12 @@ paths:
           $ref: '#/components/responses/ContentTooLarge'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          description: Worker workspace volume unavailable or transient acquisition failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         default:
           $ref: '#/components/responses/Error'
   /v1/projects/{id}/source/history:
@@ -6986,7 +7096,7 @@ paths:
       operationId: getFileBriefing
       x-read-starts-work: file_briefing
       summary: Get the AI briefing for one exact source presentation
-      description: current accepts worker_id; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
+      description: current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - name: root_id
@@ -7009,11 +7119,9 @@ paths:
               - current
               - document
               - version
-        - name: worker_id
-          in: query
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
+        - $ref: '#/components/parameters/WorkerExpectedIncarnationQuery'
         - name: document_id
           in: query
           schema:
@@ -7046,6 +7154,12 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '410':
+          description: Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
@@ -7066,6 +7180,7 @@ paths:
       summary: Request an AI briefing for one exact source presentation
       parameters:
         - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/SourceSessionIdQuery'
       requestBody:
         required: true
         content:
@@ -7095,6 +7210,12 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '410':
+          description: Worker workspace was cleared by retention (worker_workspace_cleared) or is gone (worker_workspace_gone)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -16168,6 +16289,36 @@ components:
           type: string
           format: uuid
       description: Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations
+    WorkerWorkspaceKeyQuery:
+      name: workspace_key
+      in: query
+      required: false
+      description: |
+        Worker workspace key (UUIDv5) for a worker's own copy of the project in
+        the session family of session_id. Resolution is strict: the read never
+        falls back to the project's copy. The removed worker_id selector is
+        refused with 400 invalid_request.
+      schema:
+        type: string
+        format: uuid
+    WorkerExpectedIncarnationQuery:
+      name: expected_incarnation
+      in: query
+      required: false
+      description: |
+        Expected opaque incarnation token for workspace_key. Returns 409
+        worker_workspace_replaced if the workspace was replaced.
+      schema:
+        type: string
+        minLength: 1
+    SourceReadOnlyWorkspaceKeyQuery:
+      name: workspace_key
+      in: query
+      required: false
+      schema:
+        type: string
+        format: uuid
+      description: Worker workspace selector; always refused with 403 source_read_only.
     SourceRootIdQuery:
       name: root_id
       in: query
@@ -16545,6 +16696,45 @@ components:
           type: string
           format: date-time
           description: RFC 3339 UTC creation time of the recovery snapshot when available. Omitted when recovery_snapshot_available is false.
+    EngineWork:
+      x-go-generate: true
+      description: 'Named counts of work the engine started since it began, grouped by family. The engine serves it over the API and, when the profile''s `settings.yaml` sets `diagnostics.work_snapshot: true`, keeps the same document in the owner-only runtime file `engine-work.json` in the profile directory, rewritten once per batch of counted changes. A caller compares two reads to count the work between them; the counts do not depend on how long that took. New names may appear in any subsystem without a format change; `format` advances only when an existing name changes meaning or a name is removed.'
+      type: object
+      additionalProperties: false
+      required:
+        - format
+        - sequence
+        - counters
+        - gauges
+      properties:
+        format:
+          description: Meaning version of the counter and gauge names.
+          type: integer
+          format: int64
+          minimum: 1
+        sequence:
+          description: 'Increments counted since the engine started: one per count added to a family other than `periodic_wakes` and `store_statements_by_loop`, and one per store statement and committed store transaction. A document with a higher sequence reflects more counted work; periodic loop wakes and runtime values are read with the document and do not advance it.'
+          type: integer
+          format: int64
+          minimum: 0
+        counters:
+          description: 'Monotonic counts by family, then by counter name or label value. A counter never falls while the engine runs, and a family appears once it has counted something. Families keyed by counter name: `runtime` (goroutines_created, gc_cycles), `store` (statements, transactions, rows and pages), `process` (launches), `source_feed` (change_flushes, changes_flushed), `scan` (root_dispatches, claims_deferred), `search` (queries, pages) and `catalog_write_admissions` (acquired, waited). Families keyed by label value: `periodic_wakes` by loop name, counting each wake of a loop that runs on a fixed period; `search_queries_by_budget` by budget (interactive, complete), counting fresh queries; `search_answer_issues` by `<budget>.<reason>`, counting each issue reason a fresh query''s answer reports, once per query; `scheduled_wakes` by loop name, counting wakes such a loop armed sooner for due work; `process_launches_by_program` by the executable base name a launch runs; `process_launches_by_kind` by the launch kind of a prepared launch; `api_requests` and `api_requests_completed` by operation ID, counting requests to non-streaming operations as their route matches and as their handler returns; `api_streams_opened` and `api_streams_closed` by operation ID for event streams, which stay open until the client leaves; `catalog_walks_started`, `catalog_walks_full` and `catalog_walks_completed` by source root ID; `broker_acquired`, `broker_waited` and `broker_delayed_with_free_slot` (a grant that waited although its request fit when made) by background resource; `broker_released` by background resource, counting each granted request''s release once; `broker_peak_requesters` by background resource, the most requests ever holding or awaiting it at once, which never falls; `startup_tasks`, `background_runner_starts` and `background_runner_attempts` by task name; and `model_discovery_fetches`, `model_discovery_cache_hits`, `model_discovery_joins` and `model_discovery_errors` by provider ID; `store_statements_by_loop` by periodic loop name, counting store statements run under that loop; `blocking_waits` by `<operation>.<kind>`, counting each time a caller found a resource or condition unavailable and blocked, with kinds `lease`, `lock`, `catalog_readiness`, `watcher_settle` and `discovery_fetch`; and `poll_iterations` by `<operation>.<loop>`, counting each recheck after a sleep in a loop waiting on a condition. The operation is the API operation ID of the request that waited, `startup` for recovery work while the engine starts, `prompt_run` for a session turn, or `background` for work outside any operation.'
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties:
+              type: integer
+              format: int64
+              minimum: 0
+        gauges:
+          description: 'Current amounts by family, then by name: `runtime` (goroutines), `periodic_period_ms` (each periodic loop''s shortest declared period), `periodic_peak_instances` (each periodic loop''s peak number of concurrent instances), `periodic_statements_per_wake` (the fixed store statements each periodic loop declares one wake runs when it finds no work, zero when it declares none), `broker_capacity` (the host admission broker''s configured capacity: each resource''s total under its name, the share background requests compete for under `<resource>.background` where an interactive reserve holds some back, and each lane''s bound under `<resource>.per_lane` where lanes are bounded) and `declared_waits` (by `<operation>.<kind>`, the most blocking waits of that kind one run of the operation makes by design).'
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties:
+              type: integer
+              format: int64
+              minimum: 0
     HostResourceStatus:
       type: string
       enum:
@@ -17481,6 +17671,7 @@ components:
         - cli_open
         - source_changed
         - source_operation
+        - source_index
         - file_briefing
         - briefing
         - artifact
@@ -17524,6 +17715,7 @@ components:
         - $ref: '#/components/schemas/EventEnvelopeCliOpen'
         - $ref: '#/components/schemas/EventEnvelopeSourceChanged'
         - $ref: '#/components/schemas/EventEnvelopeSourceOperation'
+        - $ref: '#/components/schemas/EventEnvelopeSourceIndex'
         - $ref: '#/components/schemas/EventEnvelopeFileBriefing'
         - $ref: '#/components/schemas/EventEnvelopeBriefing'
         - $ref: '#/components/schemas/EventEnvelopeArtifact'
@@ -17567,6 +17759,7 @@ components:
           cli_open: '#/components/schemas/EventEnvelopeCliOpen'
           source_changed: '#/components/schemas/EventEnvelopeSourceChanged'
           source_operation: '#/components/schemas/EventEnvelopeSourceOperation'
+          source_index: '#/components/schemas/EventEnvelopeSourceIndex'
           file_briefing: '#/components/schemas/EventEnvelopeFileBriefing'
           briefing: '#/components/schemas/EventEnvelopeBriefing'
           artifact: '#/components/schemas/EventEnvelopeArtifact'
@@ -17604,6 +17797,7 @@ components:
       type: object
       required:
         - worker_id
+        - label
         - status
       additionalProperties: false
       properties:
@@ -17614,6 +17808,9 @@ components:
         worker_id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Human-facing display label for this worker.
         worker_record_id:
           type: string
           format: uuid
@@ -19520,9 +19717,14 @@ components:
           enum:
             - automatic
             - manual
-        worker_id:
+        workspace_key:
           type: string
           format: uuid
+          description: A worker's own copy of the project, for the current presentation.
+        expected_incarnation:
+          type: string
+          minLength: 1
+          description: Expected incarnation token for workspace_key.
         document_id:
           type: string
           format: uuid
@@ -21535,8 +21737,10 @@ components:
           items:
             $ref: '#/components/schemas/SourceSearchHighlight'
         created_at:
+          x-go-pointer: true
           type: string
           format: date-time
+          description: When the hit's source was recorded; omitted when the source has no timestamp.
     SearchFacet:
       x-go-generate: true
       type: object
@@ -22133,6 +22337,12 @@ components:
           description: Files shown in a visible editor, with that editor's selection.
           items:
             $ref: '#/components/schemas/ViewEditor'
+        worker_files:
+          type: array
+          maxItems: 8
+          description: Read-only files from private worker workspaces shown in a visible viewer, most recently focused first.
+          items:
+            $ref: '#/components/schemas/ViewWorkerFile'
         diffs:
           type: array
           maxItems: 8
@@ -22171,6 +22381,14 @@ components:
           type: string
           minLength: 1
           description: The path as the agent was shown it, @label-qualified off the primary root.
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when the path belongs to a worker workspace.
+        worker_name:
+          type: string
+          minLength: 1
+          description: Worker session name when the path belongs to a worker workspace.
     ViewLocation:
       x-go-generate: true
       type: object
@@ -22284,6 +22502,7 @@ components:
         - client_id
         - focused
         - editor
+        - preview
         - diff
         - folder
         - search
@@ -22302,6 +22521,11 @@ components:
           x-go-type: '*ViewReportEditor'
           oneOf:
             - $ref: '#/components/schemas/ViewReportEditor'
+            - type: 'null'
+        preview:
+          x-go-type: '*ViewReportPreview'
+          oneOf:
+            - $ref: '#/components/schemas/ViewReportPreview'
             - type: 'null'
         diff:
           x-go-type: '*ViewReportPath'
@@ -22338,6 +22562,15 @@ components:
           type: string
           minLength: 1
           maxLength: 4096
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when the path belongs to a worker workspace.
+        incarnation:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Opaque incarnation token of the worker workspace when the report was produced.
     ViewReportLocation:
       x-go-generate: true
       type: object
@@ -22571,15 +22804,12 @@ components:
           items:
             type: string
           description: Evidence handles produced when this tool result was committed (diet-retention exempt)
-        diet_stamp:
+        diet:
+          $ref: '#/components/schemas/MessageDiet'
+        note_carrier_id:
           type: string
-          description: Host diet strategy override stamped at commit (e.g. preserve_structure)
-        diet_stamp_source:
-          type: string
-          enum:
-            - overlay_merge
-            - worker_envelope
-          description: Disambiguates preserve_structure diet stamp producers
+          format: uuid
+          description: For an agent note, the assistant message whose tool calls it reads above. Absent on other messages and on notes recorded before the host stamped it.
     MessageKind:
       type: string
       enum:
@@ -22598,9 +22828,13 @@ components:
         - host_kick
         - coordinator_guidance
         - host_nudge
+        - standing_watch_prompt
         - host_loop_wake
         - host_secret_redaction_notice
         - user_continuation
+        - worker_assignment
+        - worker_decision_answer
+        - closeout_blocked
     MessageRole:
       type: string
       enum:
@@ -23582,6 +23816,13 @@ components:
           pattern: ^[A-Za-z0-9_.:-]+$
           description: |
             Selects one exact opaque option from tool_approval.plan; authority is installed atomically before resolution.
+        path_rungs:
+          type: array
+          description: |
+            Required when tool_approval.plan carries path_subjects: one integer per subject naming how many folder levels above path to grant (0 for the requested path itself, 1 for its parent folder, up to the filesystem root).
+          items:
+            type: integer
+            minimum: 0
         presence:
           x-go-pointer: true
           $ref: '#/components/schemas/PresenceProof'
@@ -23900,6 +24141,7 @@ components:
             - fail
             - captured
             - loaded
+            - cancellation_requested
             - canceled
         exit_code:
           type: integer
@@ -24026,7 +24268,7 @@ components:
           description: 'worker: the worker''s role.'
         state:
           type: string
-          description: 'worker: the worker''s state. process: the process state.'
+          description: 'worker: the worker''s state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.'
         used:
           type: integer
           format: int64
@@ -26327,7 +26569,6 @@ components:
         - mcp
         - path
         - host
-        - write_root
         - host_resource
     ApprovalConfigResponse:
       x-go-generate: true
@@ -26681,7 +26922,7 @@ components:
         - id
         - scope
         - category
-        - pattern
+        - subject
         - title
         - coverage
         - granted_at
@@ -26689,23 +26930,13 @@ components:
         - reask_when
       additionalProperties: false
       description: |
-        One revocable host-minted approval lease. Listed by GET /v1/approval-grants and removed by POST /v1/approval-grants/revoke. Unix socket leases use category socket_path with approved_path and resolved_path. Managed-secret leases name their secrets and recipients; local connection leases remain separately revocable.
+        One revocable host-minted approval lease. Listed by GET /v1/approval-grants and removed by POST /v1/approval-grants/revoke. Each grant carries its typed subject (the same ApprovalSubject union as checkpoint plans) in place of per-kind fields.
       properties:
         elevated_effects:
           description: Host-classified elevated authority; empty for ordinary approvals.
           type: array
           items:
             $ref: '#/components/schemas/ElevatedAccessEffect'
-        secret_names:
-          type: array
-          description: Display names of the protected values covered by this lease.
-          items:
-            type: string
-        secret_recipients:
-          type: array
-          description: Reviewed receivers, without secret values or fingerprints.
-          items:
-            $ref: '#/components/schemas/ApprovalSecretRecipient'
         id:
           type: string
           pattern: ^[A-Za-z0-9_-]+$
@@ -26714,10 +26945,10 @@ components:
           $ref: '#/components/schemas/ApprovalGrantScope'
         category:
           $ref: '#/components/schemas/ApprovalGrantCategory'
-        pattern:
-          type: string
+        subject:
+          $ref: '#/components/schemas/ApprovalSubject'
           description: |
-            Searchable host label. For socket_path this mirrors approved_path; authority matching also checks the host-owned enforcement mode and live socket binding. Secret releases expose only a count label; their fingerprints stay host-only.
+            Canonical grant subject rendered by kind (same ApprovalSubject shape as checkpoint plans). Secret fingerprints and exact-action digests stay host-only and never cross the wire.
         title:
           type: string
           description: Host-rendered bounded-lease label.
@@ -26748,25 +26979,7 @@ components:
         unavailable:
           type: boolean
           description: |
-            True when the granted target no longer exists on this host — a write_root whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked.
-        action_count:
-          type: integer
-          minimum: 1
-          description: |
-            Number of exact actions an action_set lease covers. Exact action identities are host-only opaque digests and never cross the wire.
-        resource_ids:
-          x-go-name: ResourceIDs
-          type: array
-          items:
-            type: string
-          description: |
-            Host resource ids for host_resource leases. Coverage composes per id.
-        approved_path:
-          type: string
-          description: Exact AF_UNIX path the human approved (socket_path grants).
-        resolved_path:
-          type: string
-          description: Current host-resolved target for the approved path.
+            True when the granted target no longer exists on this host — a path grant whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked.
         repointed:
           type: boolean
           description: |
@@ -26782,7 +26995,7 @@ components:
             Host copy stating the service runs outside the sandbox and may act on files, processes, devices, and network.
         source:
           type: string
-          description: Origin of the lease (settings, checkpoint, recovery).
+          description: Origin of the lease (settings, checkpoint, recovery, attachment).
         chat_session_id:
           type: string
           format: uuid
@@ -26808,15 +27021,13 @@ components:
         - mcp
         - path
         - host
-        - write_root
         - action_set
         - socket_path
         - host_resource
         - secret
         - secret_redact
         - direct_ip
-        - local_listen
-        - loopback_connect
+        - local_port
         - egress_command
         - execution_capability
         - agent_policy
@@ -28562,6 +28773,7 @@ components:
       type: object
       required:
         - id
+        - label
         - status
         - agent_type
         - created_at
@@ -28579,6 +28791,9 @@ components:
         id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Human-facing display label for this worker.
         worker_record_id:
           type: string
           format: uuid
@@ -28776,6 +28991,9 @@ components:
         review_of:
           type: string
           format: uuid
+        brief:
+          type: string
+          description: The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
         result:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerResult'
@@ -30783,6 +31001,11 @@ components:
         - source_inventory_pending
         - source_trash_failed
         - source_unavailable
+        - worker_workspace_not_found
+        - worker_workspace_replaced
+        - worker_workspace_cleared
+        - worker_workspace_gone
+        - worker_workspace_volume_unavailable
         - provider_not_found
         - provider_in_use
         - provider_not_configured
@@ -32399,7 +32622,6 @@ components:
       x-go-generate: true
       type: object
       required:
-        - phase_id
         - prompt
         - response_type
       additionalProperties: false
@@ -32407,6 +32629,7 @@ components:
         phase_id:
           type: string
           pattern: ^[a-z0-9_-]+$
+          description: The workflow phase that asked; absent for a worker's decision
         prompt:
           type: string
           description: 'Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.'
@@ -32422,7 +32645,10 @@ components:
           type: string
         resolved_by:
           type: string
-          description: user when a person closes the card
+          enum:
+            - user
+            - coordinator
+          description: user when a person closes the card; coordinator when the coordinator answers a worker's decision
         resolved_by_person_id:
           type: string
           format: uuid
@@ -33033,6 +33259,9 @@ components:
         worker_id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Roster display label at dispatch. Older stored dispatches may omit it.
         child_session_id:
           type: string
           format: uuid
@@ -33852,6 +34081,17 @@ components:
         worker_id:
           type: string
           format: uuid
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when this target belongs to a worker's own copy of the project.
+        incarnation:
+          type: string
+          description: Opaque incarnation token of the worker workspace at resolution time.
+        checkpoint_id:
+          type: string
+          pattern: ^\S*$
+          description: Subject checkpoint identifier when a reviewer link resolves to a checkpoint.
         repo_id:
           type: string
           pattern: ^[a-zA-Z0-9_-]+$
@@ -33864,6 +34104,40 @@ components:
           type: string
           maxLength: 128
           description: Captured revision or immutable Git object identifier for historical navigation.
+    ViewWorkerFile:
+      x-go-generate: true
+      type: object
+      required:
+        - workspace_key
+        - worker_name
+        - root_id
+        - path
+        - display_path
+      additionalProperties: false
+      description: A read-only file from a worker workspace shown in a visible viewer.
+      properties:
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key addressing the worker workspace.
+        worker_name:
+          type: string
+          minLength: 1
+          description: Worker session name (the board name, matching instruct_worker).
+        root_id:
+          type: string
+          format: uuid
+        path:
+          type: string
+          minLength: 1
+          description: Root-relative slash path.
+        display_path:
+          type: string
+          minLength: 1
+          description: The path as the agent was shown it, @label-qualified off the primary captured root.
+        selection:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ViewSelection'
     SourceContext:
       x-go-generate: true
       type: object
@@ -33891,6 +34165,13 @@ components:
         - ambiguous
         - missing
         - unavailable
+    NavigationUnavailableReason:
+      type: string
+      enum:
+        - workspace_cleared
+        - workspace_gone
+        - volume_unavailable
+      description: Typed reason a worker-scoped navigation reference is unavailable.
     NavigationReference:
       x-go-generate: true
       type: object
@@ -33935,6 +34216,8 @@ components:
           $ref: '#/components/schemas/NavigationEntryKind'
         status:
           $ref: '#/components/schemas/NavigationStatus'
+        unavailable_reason:
+          $ref: '#/components/schemas/NavigationUnavailableReason'
         explicit:
           type: boolean
           description: True only for an authored Markdown destination, rather than an inferred prose path.
@@ -33953,6 +34236,17 @@ components:
         worker_id:
           type: string
           format: uuid
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when this target belongs to a worker's own copy of the project.
+        incarnation:
+          type: string
+          description: Opaque incarnation token of the worker workspace at resolution time.
+        checkpoint_id:
+          type: string
+          pattern: ^\S*$
+          description: Subject checkpoint identifier when a reviewer link resolves to a checkpoint.
         line:
           type: integer
         end_line:
@@ -33973,6 +34267,25 @@ components:
       enum:
         - standing
         - history
+    MessageDietSource:
+      type: string
+      description: Which producer stamped a structure-preserving diet on a message.
+      enum:
+        - overlay_merge
+        - worker_envelope
+    MessageDiet:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - stamp
+      description: Host diet strategy override stamped at commit.
+      properties:
+        stamp:
+          type: string
+          description: The strategy, such as preserve_structure.
+        source:
+          $ref: '#/components/schemas/MessageDietSource'
     TurnLoadSkill:
       x-go-generate: true
       type: object
@@ -34285,6 +34598,39 @@ components:
         resolution:
           type: string
           description: Which declared resolution produced `tier`/`scope`.
+    ApprovalPathAccess:
+      type: string
+      enum:
+        - read
+        - write
+    ApprovalPathSubject:
+      x-go-generate: true
+      type: object
+      required:
+        - path
+        - access
+      additionalProperties: false
+      properties:
+        requested:
+          type: string
+          description: The agent's spelling when it differs from the canonical path.
+        path:
+          type: string
+          maxLength: 1023
+          description: Canonical requested path.
+        access:
+          $ref: '#/components/schemas/ApprovalPathAccess'
+        folder:
+          type: boolean
+          description: True when the request names a folder; false or omitted for a file.
+        exact:
+          type: boolean
+          description: True for key material or credential store paths that cannot widen beyond rung 0.
+        create:
+          type: array
+          description: Missing canonical paths that approving creates, shallowest first.
+          items:
+            type: string
     ApprovalPlanStage:
       type: string
       enum:
@@ -34301,11 +34647,9 @@ components:
         - process_control
         - credential_store
         - host_execution
-        - local_listen
-        - loopback_connect
+        - local_port
         - destination_set
-        - write_root_set
-        - read_path_set
+        - path_access
         - secret
         - package_set
     ApprovalTarget:
@@ -34665,9 +35009,6 @@ components:
         group:
           type: string
           description: Optional ladder heading when a card carries a second subject (absorbed predicate or host resources). Absent means the primary ladder.
-        directory_scope:
-          type: string
-          description: Host-minted directory candidate covered by this option; absent for unscoped options.
         title:
           type: string
         coverage:
@@ -34744,11 +35085,11 @@ components:
         - recommended_option_id
       additionalProperties: false
       properties:
-        directory_scopes:
+        path_subjects:
           type: array
-          description: Host-approved directory candidates, from the containing folder outward; the first is the default.
+          description: Canonical filesystem subjects for a path_access card; the approval selects one rung per subject.
           items:
-            type: string
+            $ref: '#/components/schemas/ApprovalPathSubject'
         id:
           type: string
           pattern: ^[A-Za-z0-9_.:-]+$
@@ -34888,6 +35229,128 @@ components:
           maxItems: 128
           items:
             $ref: '#/components/schemas/NavigationReference'
+    WorkerWorkspaceState:
+      type: string
+      enum:
+        - preparing
+        - recovering
+        - volume_unavailable
+        - ready
+        - cleared
+        - gone
+      description: Lifecycle state of a worker's own copy of the project in a session family.
+    WorkerWorkspaceRoot:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - captured_root_id
+        - label
+        - is_primary
+      properties:
+        captured_root_id:
+          type: string
+          format: uuid
+        label:
+          type: string
+        is_primary:
+          type: boolean
+        display_prefix:
+          type: string
+          description: Display prefix for Copy path ("", or "@label/" for non-primary roots), matching projectroot.DisplayPath.
+    WorkerWorkspaceChangeSummary:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - changed
+        - deleted
+      description: Summary of changed and deleted files in a disclosed worker workspace.
+      properties:
+        changed:
+          type: integer
+          minimum: 0
+        deleted:
+          type: integer
+          minimum: 0
+        unmapped_changes:
+          type: integer
+          minimum: 0
+          description: Changed paths that could not be mapped to any captured root.
+    WorkerWorkspaceDescriptor:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - workspace_key
+        - binding_job_id
+        - label
+        - state
+        - roots
+      description: Summary of one worker's own copy of the project in a session family.
+      properties:
+        workspace_key:
+          type: string
+          format: uuid
+        label:
+          type: string
+          minLength: 1
+          description: Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
+        worker_record_id:
+          type: string
+          format: uuid
+        binding_job_id:
+          type: string
+          format: uuid
+        worker_name:
+          type: string
+        agent_type:
+          type: string
+        brief:
+          type: string
+        state:
+          $ref: '#/components/schemas/WorkerWorkspaceState'
+        incarnation:
+          type: string
+        roots:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkerWorkspaceRoot'
+        change_summary:
+          $ref: '#/components/schemas/WorkerWorkspaceChangeSummary'
+          x-go-pointer: true
+        changes_unavailable:
+          type: boolean
+    RestoreWorkerWorkspaceResponse:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - descriptor
+        - restored
+        - incarnation
+        - unavailable_files
+        - substituted_files
+      description: Outcome of an explicit person-initiated worker workspace restore.
+      properties:
+        descriptor:
+          $ref: '#/components/schemas/WorkerWorkspaceDescriptor'
+        restored:
+          type: boolean
+          description: True when an evicted tree was rebuilt; false when the tree was already present.
+        incarnation:
+          type: string
+          description: Current opaque incarnation token for the workspace.
+        unavailable_files:
+          type: array
+          items:
+            type: string
+          description: Opaque baseline paths with no stand-in on disk that could not be restored.
+        substituted_files:
+          type: array
+          items:
+            type: string
+          description: Opaque baseline paths where the project's current copy stood in.
     ChatContentPage:
       x-go-generate: true
       type: object
@@ -37148,6 +37611,13 @@ components:
           description: Physical project or worker workspace that served this read.
         workspace_kind:
           $ref: '#/components/schemas/SourceWorkspaceKind'
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key when this read was served from a worker's own copy of the project.
+        incarnation:
+          type: string
+          description: Opaque incarnation token of the worker workspace at read time.
         path:
           type: string
           description: Normalized repo-relative path (slash-separated)
@@ -37305,6 +37775,10 @@ components:
           type: string
           format: uuid
           description: Attached root the new entry lands on; omitted uses the primary root
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
     SourceWatchState:
       type: string
       description: |
@@ -37983,6 +38457,10 @@ components:
           type: string
           format: uuid
           description: Attached root that contains the file.
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         client_id:
           type: string
           minLength: 1
@@ -38340,6 +38818,36 @@ components:
           items:
             type: string
             format: uuid
+    ViewReportPreview:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - workspace_key
+        - incarnation
+        - root_id
+        - path
+      description: A read-only worker workspace document shown in a visible viewer, which has no editor document identity.
+      properties:
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key addressing the worker workspace.
+        incarnation:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Opaque incarnation token of the worker workspace when the report was produced.
+        root_id:
+          type: string
+          format: uuid
+        path:
+          type: string
+          minLength: 1
+          maxLength: 4096
+        selection:
+          x-go-pointer: true
+          $ref: '#/components/schemas/ViewSelection'
     EditorDocumentStatusesRequest:
       x-go-generate: true
       type: object
@@ -39232,6 +39740,10 @@ components:
           minLength: 1
           format: uuid
           description: Attached root that contains the file.
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         base_sha256:
           type: string
           minLength: 1
@@ -39413,6 +39925,10 @@ components:
           type: string
           format: uuid
           description: Attached root both paths must stay under; omitted uses the primary root
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         from:
           type: string
           minLength: 1
@@ -39441,6 +39957,10 @@ components:
           type: string
           format: uuid
           description: Attached root both paths must stay under; omitted uses the primary root
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace selector; always refused with 403 source_read_only.
         from:
           type: string
           minLength: 1
@@ -45733,6 +46253,10 @@ components:
         - root_id
         - path
       properties:
+        workspace_key:
+          type: string
+          format: uuid
+          description: Worker workspace key for addresses inside a private worker workspace. Omit for project and outside locations.
         root_id:
           type: string
           format: uuid
@@ -45778,9 +46302,6 @@ components:
           items:
             $ref: '#/components/schemas/SourceTreeDisclosure'
           maxItems: 2048
-        filter:
-          type: string
-          maxLength: 4096
         review:
           $ref: '#/components/schemas/SourceTreeReviewScope'
           x-go-pointer: true
@@ -45788,6 +46309,9 @@ components:
           type: string
           format: uuid
           description: Chat whose outside locations are shown. Omit for project folders only.
+        include_workers:
+          type: boolean
+          description: Include the selected chat family's private worker workspaces in the tree.
     SourceTreeViewCreate:
       x-go-generate: true
       type: object
@@ -46370,6 +46894,15 @@ components:
             The view's chat's visible locations outside the project, in tree order after the roots. Each is also a tree root whose id is the location id.
           items:
             $ref: '#/components/schemas/SourceChatLocation'
+        worker_workspaces:
+          type: array
+          description: |
+            The view's chat family's visible worker workspaces, in tree order after outside locations. Populated when include_workers is enabled on the tree intent.
+          items:
+            $ref: '#/components/schemas/WorkerWorkspaceDescriptor'
+        workers_unavailable:
+          type: boolean
+          description: True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh.
         loading_directories:
           type: integer
           minimum: 0
@@ -46658,21 +47191,6 @@ components:
             - reveal
         address:
           $ref: '#/components/schemas/SourceTreeAddress'
-    SourceTreeFilter:
-      x-go-generate: true
-      type: object
-      additionalProperties: false
-      required:
-        - kind
-        - query
-      properties:
-        kind:
-          type: string
-          enum:
-            - filter
-        query:
-          type: string
-          maxLength: 4096
     SourceTreeReview:
       x-go-generate: true
       type: object
@@ -46692,7 +47210,6 @@ components:
         - $ref: '#/components/schemas/SourceTreeToggle'
         - $ref: '#/components/schemas/SourceTreeDisclose'
         - $ref: '#/components/schemas/SourceTreeReveal'
-        - $ref: '#/components/schemas/SourceTreeFilter'
         - $ref: '#/components/schemas/SourceTreeReview'
         - $ref: '#/components/schemas/SourceTreeSelectChat'
       discriminator:
@@ -46702,7 +47219,6 @@ components:
           toggle: '#/components/schemas/SourceTreeToggle'
           disclose: '#/components/schemas/SourceTreeDisclose'
           reveal: '#/components/schemas/SourceTreeReveal'
-          filter: '#/components/schemas/SourceTreeFilter'
           review: '#/components/schemas/SourceTreeReview'
     SourceTreeViewUpdate:
       x-go-generate: true
@@ -46794,6 +47310,27 @@ components:
           minimum: -1
           maximum: 1
       description: Replaceable viewport demand in one immutable presentation. Visible rows precede symmetric nearby preparation; direction breaks ties. This resource is ephemeral and does not change disclosure intent or extent.
+    SourceTreeSectionKind:
+      type: string
+      enum:
+        - project
+        - outside
+        - workers
+    SourceTreeSection:
+      x-go-generate: true
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - start
+      properties:
+        kind:
+          $ref: '#/components/schemas/SourceTreeSectionKind'
+        start:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Host row index where this section begins.
     SourceViewSpan:
       x-go-generate: true
       type: object
@@ -46827,6 +47364,13 @@ components:
           type: string
           pattern: ^[a-f0-9]{64}$
           description: Opaque fingerprint of the intent, root order, and preceding tree rows.
+    WorkerWorkspaceChangeKind:
+      type: string
+      enum:
+        - added
+        - changed
+        - renamed
+      description: Structured change kind for a file in a worker workspace.
     SourceTreeRow:
       x-go-generate: true
       type: object
@@ -46847,6 +47391,7 @@ components:
           enum:
             - file
             - directory
+            - workspace
             - loading
             - empty
             - error
@@ -46865,6 +47410,30 @@ components:
         error:
           type: string
           maxLength: 4096
+        workspace_key:
+          type: string
+          format: uuid
+          description: 'Worker workspace key for kind: workspace rows.'
+        workspace_state:
+          $ref: '#/components/schemas/WorkerWorkspaceState'
+        incarnation:
+          type: string
+          description: Current opaque incarnation token for a ready workspace row.
+        change_summary:
+          $ref: '#/components/schemas/WorkerWorkspaceChangeSummary'
+          x-go-pointer: true
+        changes_unavailable:
+          type: boolean
+          description: True when structured change marks could not be computed for a disclosed workspace.
+        worker_change:
+          $ref: '#/components/schemas/WorkerWorkspaceChangeKind'
+        renamed_from:
+          type: string
+          maxLength: 65536
+          description: Previous root-relative path when worker_change is renamed and known.
+        contains_changes:
+          type: boolean
+          description: True on ancestor directories inside a worker workspace that contain changed files.
     SourceTreeAncestor:
       x-go-generate: true
       type: object
@@ -46893,6 +47462,7 @@ components:
         - view_id
         - intent_revision
         - projection_revision
+        - sections
         - extent
         - span
         - anchor
@@ -46913,12 +47483,14 @@ components:
           type: string
           minLength: 1
           maxLength: 128
-        outside_start:
-          type: integer
-          format: int64
-          minimum: 0
-          x-go-pointer: true
-          description: Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
+        sections:
+          type: array
+          description: Ordered section boundaries for this frame's revision, in host row coordinates.
+          items:
+            $ref: '#/components/schemas/SourceTreeSection'
+        workers_unavailable:
+          type: boolean
+          description: True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh.
         extent:
           $ref: '#/components/schemas/SourceViewExtent'
         span:
@@ -46932,7 +47504,7 @@ components:
         prefix:
           $ref: '#/components/schemas/SourceTreeFramePrefix'
           x-go-pointer: true
-          description: Reusable prefix proof for this frame. May be absent for filtered or review projections.
+          description: Reusable prefix proof for this frame. May be absent for review projections.
         retained_prefix:
           $ref: '#/components/schemas/SourceTreeFramePrefix'
           x-go-pointer: true
@@ -47868,6 +48440,50 @@ components:
               const: source_operation
             data:
               $ref: '#/components/schemas/SourceOperationEvent'
+    SourceIndexCoverageEvent:
+      x-go-generate: true
+      type: object
+      required:
+        - project_id
+        - root_id
+        - state
+        - discovery_complete
+        - refreshing
+        - revision
+      additionalProperties: false
+      description: One root's file index coverage after a pass starts, its first readable generation, its final generation, or a failure. Batches within a pass publish nothing. Counts and resources come from the source index summary.
+      properties:
+        project_id:
+          type: string
+          format: uuid
+        root_id:
+          type: string
+          format: uuid
+        state:
+          $ref: '#/components/schemas/SourceIndexState'
+        discovery_complete:
+          type: boolean
+        refreshing:
+          type: boolean
+        revision:
+          x-go-type: uint64
+          type: integer
+          format: uint64
+          description: The root's published generation; zero before its first.
+        error:
+          type: string
+    EventEnvelopeSourceIndex:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelopeBase'
+        - type: object
+          required:
+            - topic
+            - data
+          properties:
+            topic:
+              const: source_index
+            data:
+              $ref: '#/components/schemas/SourceIndexCoverageEvent'
     EventEnvelopeFileBriefing:
       allOf:
         - $ref: '#/components/schemas/EventEnvelopeBase'

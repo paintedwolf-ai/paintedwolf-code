@@ -1,6 +1,6 @@
 import { snapshot } from "solid-js";
 import { mergeSessionMode, sessionReceivesMode, type SessionModeProjection } from "./session-mode-projection.ts";
-import type { WorkerTranscript } from "../worker/worker-transcript.ts";
+import { workerTranscriptKey, type WorkerTranscript } from "../worker/worker-transcript.ts";
 import type { AppState, AppStore } from "../../store/app-state-model.ts";
 import type {
   SessionChatScope,
@@ -120,10 +120,10 @@ export function captureSessionChatFromStore(
   const workers = state.workers.filter(
     (w) => w.parent_session_id?.trim() === sessionId,
   );
-  const workerIds = new Set(workers.map((w) => w.id));
+  const childSessionIds = new Set(workers.map(workerTranscriptKey));
   const workerTranscripts: Record<string, WorkerTranscript> = {};
   for (const [id, entry] of Object.entries(state.workerTranscripts)) {
-    if (workerIds.has(id)) {
+    if (childSessionIds.has(id)) {
       workerTranscripts[id] = cloneStoreValue(entry);
     }
   }

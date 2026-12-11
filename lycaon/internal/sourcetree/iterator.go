@@ -14,7 +14,8 @@ type treeCursorLevel struct {
 
 // frameRows seeks once, then retains its ancestor stack while advancing siblings.
 func (p *Projection) frameRows(ctx context.Context, offset int64, limit int, total int64) ([]Row, error) {
-	root := Row{Address: Address{Root: p.Root, Path: "."}, Kind: "directory", Expanded: p.Rules.At(Address{Root: p.Root, Path: "."}).Open}
+	root := Row{Address: p.addr("."), Kind: "directory", Expanded: p.rootOpen()}
+	decorateWorkerRow(&root, p.ChangeMarks)
 	stack := []treeCursorLevel{{row: root, next: offset, end: total}}
 	rows := make([]Row, 0, limit)
 	for len(stack) > 0 && len(rows) < limit {
@@ -67,7 +68,7 @@ func (p *Projection) frameRows(ctx context.Context, offset int64, limit int, tot
 	return rows, nil
 }
 func (p *Projection) cursorRow(ctx context.Context, entry sourcecatalog.Entry, depth int) (Row, int64, error) {
-	row := Row{Address: Address{Root: p.Root, Path: entry.Path}, Name: entry.Name, Kind: "file", Depth: depth, Symlink: entry.IsSymlink}
+	row := Row{Address: p.addr(entry.Path), Name: entry.Name, Kind: "file", Depth: depth, Symlink: entry.IsSymlink}
 	node, err := p.reviewNode(ctx, entry.Path)
 	if err != nil {
 		return row, 0, err
@@ -88,5 +89,6 @@ func (p *Projection) cursorRow(ctx context.Context, entry sourcecatalog.Entry, d
 			weight += nested
 		}
 	}
+	decorateWorkerRow(&row, p.ChangeMarks)
 	return row, weight, nil
 }

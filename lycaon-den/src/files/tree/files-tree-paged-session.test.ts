@@ -10,7 +10,10 @@ import { heldLeaseExpiry } from "../../test/source-view-lease.ts";
 
 const LEASE_EXPIRY = heldLeaseExpiry();
 
-vi.mock("./files-tree-intent-state.ts", () => ({ saveFilesTreeIntent: vi.fn(async () => {}) }));
+vi.mock("./files-tree-intent-state.ts", () => ({
+  saveFilesTreeIntent: vi.fn(async () => {}),
+  saveWorkerTreeDisclosures: vi.fn(async () => {}),
+}));
 
 it.each([200, 399])("prepares fold context across a cold page boundary at row %i", async start => {
   const host = treeViewFixture();
@@ -65,7 +68,7 @@ it.each(["expand", "folder"])("recovers an expired view for %s commands", async 
     if (init?.method === "POST" && path.endsWith("/apply")) expansions.push({ path, body: JSON.parse(String(init.body)) });
     return current as T;
   });
-  const intent = { filter: "src" };
+  const intent = { chat_id: "00000000-0000-4000-8000-000000000001" };
   const session = new FilesTreeSession(client, "project", "workspace", undefined, intent);
   await session.open();
   expired = true;
@@ -230,7 +233,7 @@ it("keeps a strict read in its declared coordinates while the head publishes beh
 });
 
 it.each([false, true])("recovers failed preparation and preserves recursive disclosure (explicit expansion=%s)", async explicit => {
-  const intent = { disclosures: [{ address: { root_id: "root", path: "." }, open: true, recursive: true }], filter: "test" };
+  const intent = { disclosures: [{ address: { root_id: "root", path: "." }, open: true, recursive: true }] };
   const creates: SourceTreeViewCreate[] = [];
   const released: string[] = [];
   const expanded: unknown[] = [];
@@ -560,10 +563,10 @@ it("discards a superseded reveal before dispatch and lets collapse proceed", asy
   const host = treeViewFixture();
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
-  host.update(async command => { if (command.kind === "filter") await held; });
+  host.update(async command => { if (command.kind === "review") await held; });
   const session = new FilesTreeSession(host.client, "project", "ws1", undefined, {});
   try {
-    const first = session.command({ kind: "filter", query: "src" });
+    const first = session.command({ kind: "review", scope: { baseline: "session:chat" } });
     await expect.poll(() => host.commands.length).toBe(1);
     const abort = new AbortController();
     const reveal = session.command({ kind: "reveal", address: { root_id: "r1", path: "old.ts" } }, undefined, abort.signal);
@@ -571,7 +574,7 @@ it("discards a superseded reveal before dispatch and lets collapse proceed", asy
     abort.abort(); await cancelled;
     const collapse = session.command({ kind: "disclose", disclosures: [{ address: { root_id: "r1", path: "." }, open: false, recursive: true }] });
     release(); await first; await collapse;
-    expect(host.commands.map(command => command.kind)).toEqual(["filter", "disclose"]);
+    expect(host.commands.map(command => command.kind)).toEqual(["review", "disclose"]);
   } finally { release(); await session.close(); }
 });
 
@@ -633,4 +636,44 @@ it("refuses incomplete host frames without replacing its complete presentation",
     await expect(session.frameAt({ root_id: "r1", path: "." })).rejects.toThrow("incomplete viewport");
     expect(session.presentation()).toEqual(previous);
   } finally { detach(); await session.close(); }
+});
+
+it("ignores stale frames arriving after reconnect to a fresh view", async () => {
+  const host = treeViewFixture([treeRow(".", "directory", true), treeRow("before.ts")]);
+  let releaseStale!: () => void;
+  const staleGate = new Promise<void>(resolve => { releaseStale = resolve; });
+  let markStaleStarted!: () => void;
+  const staleStarted = new Promise<void>(resolve => { markStaleStarted = resolve; });
+  let blockNext = false;
+  host.read(async () => {
+    if (blockNext) {
+      blockNext = false;
+      markStaleStarted();
+      await staleGate;
+    }
+  });
+  const session = new FilesTreeSession(host.client, "project", "ws1", undefined, {});
+  const detach = session.attach();
+  try {
+    const initialState = await session.ready();
+    // Start an uncached frame read on the old view and hold it in flight.
+    blockNext = true;
+    const inflight = session.frame(0).catch(() => undefined);
+    await staleStarted;
+    // Simulate disconnect/expire and reconnect with updated host rows.
+    host.expire();
+    host.rows([treeRow(".", "directory", true), treeRow("after-reconnect.ts")]);
+    await session.refresh();
+    const fresh = await session.frame(0);
+    expect(fresh.view_id).not.toBe(initialState.id);
+    // Now release the superseded pre-reconnect frame read.
+    releaseStale();
+    await inflight;
+    // Retained frames must reflect only the fresh post-reconnect view.
+    const retained = session.frames.frames();
+    expect(retained.length).toBeGreaterThan(0);
+    expect(retained.every(f => f.view_id === fresh.view_id)).toBe(true);
+    expect(retained[0]?.rows.some(r => r.address.path === "after-reconnect.ts")).toBe(true);
+    expect(retained[0]?.rows.some(r => r.address.path === "before.ts")).toBe(false);
+  } finally { releaseStale(); detach(); await session.close(); }
 });

@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -64,12 +65,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("capture", "verify"))
     parser.add_argument("--base", required=True)
-    parser.add_argument("--token-file", required=True, type=Path)
+    credentials = parser.add_mutually_exclusive_group(required=True)
+    credentials.add_argument("--token-file", type=Path)
+    credentials.add_argument("--token-stdin", action="store_true")
     parser.add_argument("--fixture", required=True, type=Path)
     parser.add_argument("--config-dir", required=True, type=Path)
     args = parser.parse_args()
     manifest = read_json(args.fixture / "MANIFEST.json")
-    observed = facts(args.base, args.token_file.read_text().strip(), manifest)
+    token = (sys.stdin.read(1024) if args.token_stdin else args.token_file.read_text()).strip()
+    if not token:
+        raise ValueError("semantic verifier credential is empty")
+    observed = facts(args.base, token, manifest)
     expected_path = args.fixture / "SEMANTICS.json"
     if args.mode == "capture":
         expected_path.write_text(json.dumps(observed, indent=2, sort_keys=True) + "\n")
@@ -78,7 +84,8 @@ def main():
     if read_json(args.config_dir / preference_path) != read_json(args.fixture / preference_path):
         raise ValueError("retained application preference changed")
     subprocess.run(["node", str(Path(__file__).with_name("upgrade-editor-fixture.mjs")), "verify",
-                    args.base, str(args.config_dir), str(args.fixture / "MANIFEST.json")], check=True)
+                    args.base, str(args.config_dir), str(args.fixture / "MANIFEST.json"), "--token-stdin"],
+                   input=token, text=True, check=True)
     expected = read_json(expected_path)
     if observed["project_id"] != expected["project_id"]:
         raise ValueError("retained project identity changed")

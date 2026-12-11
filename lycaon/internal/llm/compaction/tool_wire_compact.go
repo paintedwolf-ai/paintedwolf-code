@@ -12,8 +12,7 @@ import (
 
 // CompactToolWireOpts carries commit-time diet stamps for wire compact.
 type CompactToolWireOpts struct {
-	DietStamp       string
-	DietStampSource string
+	Diet            *api.MessageDiet
 	EvidenceHandles []string
 }
 
@@ -37,8 +36,7 @@ func (c *SimpleCompactor) CompactToolWireIfOversized(ctx context.Context, info S
 		ToolName:        toolName,
 		EvidenceHandles: append([]string(nil), opts.EvidenceHandles...),
 		ContextMessageCompaction: ContextMessageCompaction{
-			DietStamp:       opts.DietStamp,
-			DietStampSource: opts.DietStampSource,
+			Diet: opts.Diet,
 		},
 	}
 	class := ClassifyMessageDiet(ClassifyMessageDietInput{

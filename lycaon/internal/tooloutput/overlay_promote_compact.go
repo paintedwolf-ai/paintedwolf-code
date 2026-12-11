@@ -5,8 +5,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // InlineOverlayPromoteJSON strips full conflict bodies when a digest is present or buildable,
@@ -39,7 +39,7 @@ func InlineOverlayPromoteJSON(raw string) (string, bool) {
 		return raw, false
 	}
 	out.Conflicts = nil
-	compact, err := surveyjson.Marshal(out)
+	compact, err := literaljson.Marshal(out)
 	if err != nil {
 		return raw, false
 	}

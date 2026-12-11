@@ -3,6 +3,7 @@
 
 import argparse
 import contextlib
+import fnmatch
 import json
 import os
 import re
@@ -51,9 +52,6 @@ def lock_file(file, blocking=True):
 
 
 CONTROL_TASKS = {"test:pause", "test:resume", "test:status", "test:cancel"}
-SCHEDULED_NAMESPACES = {"build", "check", "check-fast", "test", "lint", "perf", "comments", "upgrade", "bundle"}
-SCHEDULED_TASKS = {"default", "oar:conformance", "eval:tool-usage",
-                   "den:bundle", "den:stage-engine", "den:harness:canary", "release:preflight"}
 INFO_FLAGS = {"--help", "-h", "--list", "-l", "--list-all", "-a", "--version", "--summary", "--status", "--dry", "-n", "--completion", "--experiments"}
 VALUE_FLAGS = {"-d", "--dir", "-t", "--taskfile", "-o", "--output", "--sort", "-I", "--interval", "-C", "--concurrency", "--output-group-begin", "--output-group-end", "--completion"}
 TASK_BOOL_FLAGS = (INFO_FLAGS - {"--completion"}) | {
@@ -128,24 +126,30 @@ def scheduled_task(arguments):
     if any(parsed["options"].get(flag) for flag in INFO_FLAGS):
         return False
     names = parsed["names"]
-    if "den:harness" in names:
+    from verification_plan import catalog, declared_names
+    data = catalog()
+    scheduling = data["scheduling"]
+    interactive = [name for name in names if name in scheduling["interactive"]]
+    if interactive:
         if len(names) != 1:
-            raise ValueError("run the interactive den:harness separately from other targets")
+            raise ValueError(f"run the interactive {interactive[0]} separately from other targets")
         cli = arguments[arguments.index("--") + 1:] if "--" in arguments else []
-        if cli == ["--prepare"]:
+        if cli == scheduling["interactive"][interactive[0]]:
             return True
-    variables = parsed["variables"]
-    benchmark = variables.get("BENCHMARK", os.environ.get("BENCHMARK", ""))
     if any(name in CONTROL_TASKS for name in names):
         if len(names) != 1:
             raise ValueError("run test pause, resume, and status controls separately")
         return False
-    from verification_plan import catalog, declared_names
-    declared = declared_names(catalog())
+
+    def admitted(name):
+        """A variable value outside a target's declared set runs it outside the queue."""
+        return all(parsed["variables"].get(variable, os.environ.get(variable, "")) in values
+                   for variable, values in scheduling["variables"].get(name, {}).items())
+
+    declared = declared_names(data)
     return not names or any(
-        name in declared or name in SCHEDULED_TASKS or name.split(":", 1)[0] in SCHEDULED_NAMESPACES
-        or name.startswith(("den:test", "den:lint", "den:typecheck", "den:coverage", "den:harness:test", "e2e:"))
-        for name in names if not (name == "eval:tool-usage" and benchmark not in {"", "test", "prepare", "smoke"})
+        name in declared or any(fnmatch.fnmatchcase(name, pattern) for pattern in scheduling["scheduled"])
+        for name in names if admitted(name)
     )
 
 
@@ -498,6 +502,9 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False):
 
 
 def main():
+    from verification_batch import inherited_custody
+    # Read before this process opens files of its own.
+    custody = inherited_custody(os.environ)
     # Native command fixtures need the interpreter behind the launcher, before test PATH isolation.
     os.environ["PW_TEST_HOST_PYTHON"] = str(Path(sys.executable).resolve())
     parser = argparse.ArgumentParser(description=__doc__)
@@ -583,7 +590,7 @@ def main():
         from verification_execute import Executor
         if not queue.inherited():
             raise ValueError("batch execution requires active admission")
-        return Executor(queue, command[0]).run()
+        return Executor(queue, command[0], custody).run()
     if args.action == "plan":
         separator = command.index("--") if "--" in command else len(command)
         if not queue.inherited():
@@ -591,7 +598,7 @@ def main():
             return run(queue, "verification plan", [sys.executable, __file__, "plan", "--", *command],
                        invocation_profile(command[:separator], command[separator + 1:]))
         from verification_execute import direct
-        return direct(command[:separator], command[separator + 1:])
+        return direct(command[:separator], command[separator + 1:], custody)
     from verification_plan import catalog
     # A script that admits itself by name holds what the catalog declares for that name.
     spec = catalog()["resources"].get(args.name, EXCLUSIVE) if args.action == "run" else EXCLUSIVE

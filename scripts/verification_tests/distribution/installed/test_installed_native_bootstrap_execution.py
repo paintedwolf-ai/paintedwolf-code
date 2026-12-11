@@ -140,8 +140,13 @@ class NativeBootstrapTests(unittest.TestCase):
 
                 signals.clear()
                 with self.assertRaisesRegex(ValueError, 'output exceeded fixed bound'):
-                    command = [sys.executable, '-c', 'import sys;sys.stdout.write("x"*100000)']
+                    # Keep the child live after writing so the overflow test
+                    # exercises shutdown of a live group deterministically.
+                    command = [sys.executable, '-c',
+                               'import signal,sys;sys.stdout.write("x"*100000);sys.stdout.flush();signal.pause()']
                     supervisor.captured_child(command, bounded, bounded)
+                self.assertEqual([number for _, number, _ in signals], [signal.SIGINT, signal.SIGKILL])
+                self.assertFalse(signals[0][2])
                 with self.assertRaises(ChildProcessError):
                     waitid(os.P_PID, signals[-1][0], options)
                 self.assertEqual((bounded / 'bootstrap-supervision.stdout').stat().st_size, 65536)

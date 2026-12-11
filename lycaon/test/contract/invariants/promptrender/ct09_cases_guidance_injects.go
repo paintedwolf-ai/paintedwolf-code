@@ -30,8 +30,9 @@ import (
 func viewContextCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) {
 	knobs := []casegen.Knob{
 		indexKnob("editors", []string{"editors"}, []string{"", "one"}),
+		indexKnob("worker_files", []string{"worker_files"}, []string{"", "one"}),
 		indexKnob("diffs", []string{"diffs"}, []string{"", "one"}),
-		indexKnob("folder", []string{"folder"}, []string{"", "set"}),
+		indexKnob("folder", []string{"folder", "folder_worker"}, []string{"", "project", "worker"}),
 		indexKnob("search", []string{"search_query", "search_hit"}, []string{"", "query", "hit"}),
 		indexKnob("findings", []string{"findings"}, []string{"", "one"}),
 	}
@@ -42,11 +43,17 @@ func viewContextCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 			if knobValue[int](knobs, set, "editors") == 1 {
 				view.Editors = []api.ViewEditor{{DisplayPath: "a.go", Selection: &api.ViewSelection{StartLine: 2, EndLine: 4}}}
 			}
+			if knobValue[int](knobs, set, "worker_files") == 1 {
+				view.WorkerFiles = []api.ViewWorkerFile{{WorkerName: "worker-1", DisplayPath: "a.go", Selection: &api.ViewSelection{StartLine: 2, EndLine: 4}}}
+			}
 			if knobValue[int](knobs, set, "diffs") == 1 {
 				view.Diffs = []api.ViewPath{{DisplayPath: "a.go"}}
 			}
-			if knobValue[int](knobs, set, "folder") == 1 {
+			switch knobValue[int](knobs, set, "folder") {
+			case 1:
 				view.Folder = &api.ViewPath{DisplayPath: "src/"}
+			case 2:
+				view.Folder = &api.ViewPath{DisplayPath: "src/", WorkerName: "worker-1"}
 			}
 			switch knobValue[int](knobs, set, "search") {
 			case 1:
@@ -95,7 +102,7 @@ func workerRoundCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 				frame.Ordinal, frame.EarlierResults = 2, []string{"res-1"}
 			}
 			if knobValue[int](knobs, set, "brief") == 0 {
-				frame.Brief = "Fix the parser."
+				frame.Charter = api.WorkerTaskCharter{Goal: "Fix the parser."}
 			}
 			if knobValue[int](knobs, set, "instructions") == 0 {
 				frame.Instructions = []inject.WorkerMessageLine{{Worker: "coordinator", Seq: 1, Body: "Start with tests."}, {Worker: "coordinator", Seq: 2, Body: "Keep the API."}}
@@ -524,14 +531,15 @@ func workerRepsBy(reps []workerRep, keep func(workerRep) bool, key func(workerRe
 	return out
 }
 
-// workerTaskAssignmentCases render inject.RenderWorkerTaskAssignment for read
-// and write scopes over each overlay view kind, a review-coverage binding
-// that does or does not require coverage, and a scope path the outline reads
-// from this package's sources.
+// workerTaskAssignmentCases render inject.RenderWorkerTaskAssignment, once per
+// distinct set of tools that reach the coordinator, for read and write scopes
+// over each overlay view kind, a review-coverage binding that does or does not
+// require coverage, and a scope path the outline reads from this package's
+// sources.
 func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
 		func(wr workerRep) string {
-			return fmt.Sprintf("%t|%s", wr.auth.Reader.Held()["command_mutation"], offers(wr.auth, "read_review", "scan_query", "record_finding", "read_findings", "request_decision"))
+			return fmt.Sprintf("%t|%s|%v", wr.auth.Reader.Held()["command_mutation"], offers(wr.auth, "read_review", "scan_query", "record_finding", "read_findings"), wr.auth.Reader.Facts()["worker_check_ins"])
 		})
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),

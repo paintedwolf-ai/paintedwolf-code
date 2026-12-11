@@ -85,7 +85,7 @@ jobs:
             --run-id "$CANDIDATE_RUN" --artifact-id "$CANDIDATE_ARTIFACT" --controller-commit "$CANDIDATE_CONTROLLER" \
             --source-repository "$GITHUB_WORKSPACE/application-source" --source-commit "$APPLICATION_COMMIT" \
             --source-tree "$APPLICATION_TREE" --architecture "$ARCHITECTURE" \
-            --output "$RUNNER_TEMP/installed-candidate" "${arguments[@]}"
+            --output "$RUNNER_TEMP/installed-candidate" --with-nix-source-build "${arguments[@]}"
       - name: Prepare the measured graphical account
         working-directory: controller
         run: |

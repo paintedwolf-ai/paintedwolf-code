@@ -45,8 +45,8 @@ class BatchLifecycleTests(support.BatchFixture):
                     self.assertIn("No verification was queued", output)
                     self.assertEqual(self.queue.status()["runs"], [])
                     self.assertFalse((self.artifacts / "jobs").exists())
-        self.start("test:forwards", "--", "--anything")
-        self.await_condition(lambda: len(self.queue.status()["runs"]) == 1)
+        forwarded = self.start("test:forwards", "--", "--anything")
+        self.await_condition(lambda: len(self.queue.status()["runs"]) == 1, forwarded)
 
     def test_background_job_waits_through_admission_and_replays_completion(self):
         submitted = json.loads(self.collect(self.start("--background", "build")))
@@ -207,7 +207,7 @@ class BatchLifecycleTests(support.BatchFixture):
         self.hold.touch()
         self.catalog["tasks"].update({name: [name] for name in ("den:harness:test", "den:typecheck")})
         self.catalog["resources"].update({
-            "den:harness:test": {"locks": ["harness", "frontend"], "workers": 1},
+            "den:harness:test": {"locks": ["harness", "frontend"], "workers": 1, "browser_artifacts": True},
             "den:typecheck": {"locks": ["frontend"], "workers": 1},
             "go": {"locks": ["go"], "shared_locks": ["go"], "workers": 1}})
         self.save_catalog()

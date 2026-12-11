@@ -1,0 +1,1 @@
+"""Installed provider fixtures."""

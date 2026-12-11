@@ -35,7 +35,7 @@ describe("briefingSelectionForBuffer", () => {
     const selection = briefingSelectionForBuffer(buffer({ deleted: deletedSourceFixture({
       deleted_at: "2026-09-12T10:00:00Z",
       previous: { version_id: "before-delete", state: "content", content: "retained", size_bytes: 8, availability },
-    }) }), null);
+    }) }), null, undefined);
     if (availability === "available") {
       expect(selection.target).toEqual({
         root_id: "root-1", path: "src/main.ts", presentation: "version", version_id: "before-delete",
@@ -51,6 +51,7 @@ describe("briefingSelectionForBuffer", () => {
       briefingSelectionForBuffer(
         buffer({ dirty: true, documentId: "doc-1", documentRevision: 7 }),
         null,
+        undefined,
       ),
     ).toEqual({
       availability: "ready",
@@ -79,6 +80,7 @@ describe("briefingSelectionForBuffer", () => {
           },
         }),
         null,
+        undefined,
       ),
     ).toEqual({
       availability: "unavailable",
@@ -90,24 +92,39 @@ describe("briefingSelectionForBuffer", () => {
   });
 
   it("uses the current revision for a clean source tab", () => {
-    expect(briefingSelectionForBuffer(buffer({}), null)).toMatchObject({
+    expect(briefingSelectionForBuffer(buffer({}), null, undefined)).toMatchObject({
       availability: "ready",
       target: { root_id: "root-1", path: "src/main.ts", presentation: "current" },
     });
   });
 
-  it("keeps worker overlays on their worker checkout", () => {
+  it("addresses a worker's copy by its workspace in the reading session", () => {
     expect(
-      briefingSelectionForBuffer(buffer({ jobId: "job-1" }), null),
-    ).toMatchObject({
-      availability: "ready",
-      target: {
-        root_id: "root-1",
-        path: "src/main.ts",
-        presentation: "current",
-        worker_id: "job-1",
-      },
+      briefingSelectionForBuffer(
+        buffer({ jobId: "job-1", workspaceKey: "workspace-1", incarnation: "incarnation-1" }),
+        null,
+        "session-1",
+      ).target,
+    ).toEqual({
+      session_id: "session-1",
+      root_id: "root-1",
+      path: "src/main.ts",
+      presentation: "current",
+      workspace_key: "workspace-1",
+      expected_incarnation: "incarnation-1",
     });
+  });
+
+  it("scopes every presentation to the session that reads the source", () => {
+    const targets = [
+      briefingSelectionForBuffer(buffer({}), null, "session-1").target,
+      briefingSelectionForBuffer(buffer({ dirty: true, documentId: "doc-1", documentRevision: 2 }), null, "session-1").target,
+      briefingSelectionForBuffer(buffer({}), version(), "session-1").target,
+    ];
+    expect(targets.map(target => target?.session_id)).toEqual(["session-1", "session-1", "session-1"]);
+    expect(briefingTargetIdentity(targets[0]!)).not.toBe(
+      briefingTargetIdentity(briefingSelectionForBuffer(buffer({}), null, "session-2").target!),
+    );
   });
 
   it("pins the selected historical version and labels its context", () => {
@@ -115,6 +132,7 @@ describe("briefingSelectionForBuffer", () => {
       briefingSelectionForBuffer(
         buffer({ dirty: true, documentId: "doc-1", documentRevision: 9 }),
         version(),
+        undefined,
         Date.parse("2026-08-24T12:00:00Z"),
       ),
     ).toEqual({
@@ -136,6 +154,7 @@ describe("briefingSelectionForBuffer", () => {
       briefingSelectionForBuffer(
         buffer({}),
         version({ versionId: "" }),
+        undefined,
         0,
       ),
     ).toMatchObject({
@@ -150,6 +169,7 @@ describe("briefingSelectionForBuffer", () => {
       briefingSelectionForBuffer(
         buffer({}),
         version({ availability: "absent", sha256: null }),
+        undefined,
         0,
       ),
     ).toMatchObject({
@@ -163,6 +183,7 @@ describe("briefingSelectionForBuffer", () => {
         version({
           availability: "unavailable",
         }),
+        undefined,
         0,
       ),
     ).toMatchObject({
@@ -173,12 +194,12 @@ describe("briefingSelectionForBuffer", () => {
   });
 
   it("distinguishes an opening file from an empty selection", () => {
-    expect(briefingSelectionForBuffer(null, null)).toMatchObject({
+    expect(briefingSelectionForBuffer(null, null, undefined)).toMatchObject({
       availability: "empty",
       target: null,
     });
     expect(
-      briefingSelectionForBuffer(buffer({ loading: true }), null),
+      briefingSelectionForBuffer(buffer({ loading: true }), null, undefined),
     ).toMatchObject({
       availability: "loading",
       target: null,

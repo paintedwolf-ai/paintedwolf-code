@@ -1,3 +1,4 @@
+import { workerFileScope } from "./project-files-buffer-kind.ts";
 import type { FileBufferKey } from "../components/project-files-model.ts";
 import type { FileBuffer } from "./files-buffer-state.ts";
 
@@ -58,7 +59,7 @@ export class FilesBufferExclusiveRequests {
 export const sharedBufferLoadRequests = new FilesBufferExclusiveRequests();
 
 /** Versions refreshes so only the latest request for each buffer may settle. */
-export class FilesBufferLatestRequests {
+class FilesBufferLatestRequests {
   readonly #generations = new Map<FileBufferKey, number>();
   #nextGeneration = 0;
 
@@ -75,17 +76,24 @@ export class FilesBufferLatestRequests {
   finish(key: FileBufferKey, generation: number): void {
     if (this.isCurrent(key, generation)) this.#generations.delete(key);
   }
+
+  clear(): void {
+    this.#generations.clear();
+  }
 }
+
+/** Monotonic read generations shared across loads, reopens, and event-driven refreshes. */
+export const sharedBufferReadGenerations = new FilesBufferLatestRequests();
 
 export function bufferRequestIdentity(
   projectId: string,
-  buffer: Pick<FileBuffer, "rootId" | "path" | "jobId"> & Partial<Pick<FileBuffer, "branchId" | "documentId">>,
+  buffer: Pick<FileBuffer, "rootId" | "path" | "jobId"> & Partial<Pick<FileBuffer, "branchId" | "documentId" | "workspaceKey">>,
 ): string {
   return [
     projectId,
+    workerFileScope(buffer) ?? "",
     buffer.rootId,
     buffer.path,
-    buffer.jobId ?? "",
     buffer.branchId ?? (buffer.documentId ? `doc:${buffer.documentId}` : ""),
   ].join("\u0000");
 }

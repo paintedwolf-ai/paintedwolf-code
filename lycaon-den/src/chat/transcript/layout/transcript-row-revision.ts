@@ -52,6 +52,8 @@ function rowFacts(item: TranscriptItem): string {
     case "assistant":
     case "fallback":
       return item.text;
+    case "host_notice":
+      return `${item.code}\u0001${item.text}`;
     case "draft":
       return `${item.text}\u0001${item.draftStatus ?? ""}\u0001${item.draftVersionCount ?? 0}`;
     case "tool":
@@ -65,16 +67,8 @@ function rowFacts(item: TranscriptItem): string {
         String(item.filesOmitted ?? 0),
         ...item.entries.map(entryFacts),
       ].join("\u0002");
-    case "activity_span":
-      return `${item.label}\u0002${item.entries.map(entryFacts).join("\u0002")}`;
-    case "worker_group":
-      return item.parts.map(toolPartFacts).join("\u0002");
-    case "file_edit":
     case "worker_file_edit":
-      return [
-        ...item.folds.map((fold) => `${fold.key}\u0001${fold.path}\u0001${fold.steps.length}\u0001${fold.net.added ?? ""}/${fold.net.removed ?? ""}`),
-        item.kind === "file_edit" ? String(item.omitted ?? 0) : "",
-      ].join("\u0002");
+      return item.folds.map((fold) => `${fold.key}\u0001${fold.path}\u0001${fold.steps.length}\u0001${fold.net.added ?? ""}/${fold.net.removed ?? ""}`).join("\u0002");
     case "progress_complete":
       return item.steps.map((step) => step.label).join("\u0002");
     case "progress_update":

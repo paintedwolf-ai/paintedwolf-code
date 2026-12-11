@@ -22,7 +22,6 @@ import (
 	"github.com/fatih/semgroup"
 	"github.com/rs/zerolog"
 	"github.com/spf13/viper"
-	"golang.org/x/exp/maps"
 )
 
 const (
@@ -88,6 +87,13 @@ type Detector struct {
 	// matching given a set of words (keywords from the rules in the config)
 	prefilter ahocorasick.Trie
 
+	// prefilterSize is the number of prefilter patterns.
+	prefilterSize int
+
+	// ruleGates holds the prefilter pattern numbers of each keyword-gated
+	// rule, keyed like Config.Rules.
+	ruleGates map[string][]int
+
 	// a list of known findings that should be ignored
 	baseline []report.Finding
 
@@ -120,6 +126,27 @@ func NewDetector(cfg config.Config) *Detector {
 // NewDetectorContext is the same as NewDetector but supports passing in a
 // context to use for timeouts
 func NewDetectorContext(ctx context.Context, cfg config.Config) *Detector {
+	index := map[string]int{}
+	var keywords []string
+	pattern := func(keyword string) int {
+		keyword = config.FoldKeyword(keyword)
+		i, ok := index[keyword]
+		if !ok {
+			i = len(keywords)
+			index[keyword] = i
+			keywords = append(keywords, keyword)
+		}
+		return i
+	}
+	for keyword := range cfg.Keywords {
+		pattern(keyword)
+	}
+	gates := make(map[string][]int, len(cfg.Rules))
+	for id, rule := range cfg.Rules {
+		for _, keyword := range rule.Keywords {
+			gates[id] = append(gates[id], pattern(keyword))
+		}
+	}
 	return &Detector{
 		commitMap:      make(map[string]bool),
 		gitleaksIgnore: make(map[string]struct{}),
@@ -127,7 +154,9 @@ func NewDetectorContext(ctx context.Context, cfg config.Config) *Detector {
 		commitMutex:    &sync.Mutex{},
 		findings:       make([]report.Finding, 0),
 		Config:         cfg,
-		prefilter:      *ahocorasick.NewTrieBuilder().AddStrings(maps.Keys(cfg.Keywords)).Build(),
+		prefilter:      *ahocorasick.NewTrieBuilder().AddStrings(keywords).Build(),
+		prefilterSize:  len(keywords),
+		ruleGates:      gates,
 		Sema:           semgroup.NewGroup(ctx, 40),
 	}
 }
@@ -323,44 +352,15 @@ ScanLoop:
 		case <-ctx.Done():
 			break ScanLoop
 		default:
-			// build keyword map for prefiltering rules
-			keywords := make(map[string]bool)
-			meter.Allocate(int64(len(currentRaw)) * 4)
-			normalizedRaw := strings.ToLower(currentRaw)
-			if meter == nil {
-				matches := d.prefilter.MatchString(normalizedRaw)
-				for _, m := range matches {
-					keywords[normalizedRaw[m.Pos():int(m.Pos())+len(m.Match())]] = true
-				}
-			} else {
-				// Presence, not occurrence enumeration, is the prefilter policy.
-				for key := range d.Config.Keywords {
-					meter.Allocate(int64(len(key)) + 64)
-					meter.Work(int64(len(normalizedRaw)) + int64(len(key)))
-					if strings.Contains(normalizedRaw, key) {
-						keywords[key] = true
-					}
-				}
-			}
+			present := d.presentKeywords(currentRaw, meter)
 
-			for _, rule := range d.Config.Rules {
+			for id, rule := range d.Config.Rules {
 				select {
 				case <-ctx.Done():
 					break ScanLoop
 				default:
-					if len(rule.Keywords) == 0 {
-						// if no keywords are associated with the rule always scan the
-						// fragment using the rule
+					if d.ruleApplies(id, present, meter) {
 						findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
-						continue
-					}
-
-					// check if keywords are in the fragment
-					for _, k := range rule.Keywords {
-						if _, ok := keywords[strings.ToLower(k)]; ok {
-							findings = append(findings, d.detectRuleBudget(fragment, currentRaw, rule, encodedSegments, meter)...)
-							break
-						}
 					}
 				}
 			}
@@ -467,7 +467,7 @@ func (d *Detector) detectRuleBudget(fragment Fragment, currentRaw string, r conf
 		}
 	}
 
-	matches := meter.StringIndices(r.Regex, currentRaw)
+	matches := meter.StringSubmatchIndices(r.Regex, currentRaw)
 	meter.Count(len(matches))
 	if len(matches) == 0 {
 		return findings
@@ -481,12 +481,29 @@ func (d *Detector) detectRuleBudget(fragment Fragment, currentRaw string, r conf
 
 	// use currentRaw instead of fragment.Raw since this represents the current
 	// decoding pass on the text
-	for _, matchIndex := range matches {
+	for _, groups := range matches {
+		matchIndex := groups[:2]
 		meter.Check()
 		meter.Allocate(4096 + int64(len(r.Tags))*64 + int64(len(encodedSegments))*256 + int64(len(currentRaw))*4)
 		meter.Work(int64(len(fragment.Raw)) + int64(len(currentRaw)))
-		// Extract secret from match
-		secret := strings.Trim(currentRaw[matchIndex[0]:matchIndex[1]], "\n")
+		rawMatch := currentRaw[matchIndex[0]:matchIndex[1]]
+		leftTrimmed := strings.TrimLeft(rawMatch, "\n")
+		fullMatch := strings.TrimRight(leftTrimmed, "\n")
+		matchStart := matchIndex[0] + len(rawMatch) - len(leftTrimmed)
+		trimmedIndex := []int{matchStart, matchStart + len(fullMatch)}
+		capture, value := trimmedIndex, fullMatch
+		if len(groups) > 2 {
+			if r.SecretGroup >= len(groups)/2 {
+				continue
+			}
+			if selected := captureGroup(groups, r.SecretGroup); selected != nil {
+				value = ""
+				if selected[0] < selected[1] {
+					capture = selected
+					value = currentRaw[selected[0]:selected[1]]
+				}
+			}
+		}
 
 		// For any meta data from decoding
 		var metaTags []string
@@ -501,13 +518,14 @@ func (d *Detector) detectRuleBudget(fragment Fragment, currentRaw string, r conf
 				continue
 			}
 
-			matchIndex = codec.AdjustMatchIndexBudget(segments, matchIndex, meter)
+			matchIndex = codec.AdjustMatchIndexBudget(encodedSegments, matchIndex, meter)
+			capture = codec.AdjustMatchIndexBudget(encodedSegments, capture, meter)
 			metaTags = append(metaTags, codec.Tags(segments)...)
 			currentLine = codec.CurrentLine(segments, currentRaw)
 		} else {
 			// Fixes: https://github.com/gitleaks/gitleaks/issues/1352
 			// removes the incorrectly following line that was detected by regex expression '\n'
-			matchIndex[1] = matchIndex[0] + len(secret)
+			matchIndex = trimmedIndex
 		}
 
 		// determine location of match. Note that the location
@@ -534,8 +552,10 @@ func (d *Detector) detectRuleBudget(fragment Fragment, currentRaw string, r conf
 			StartColumn: loc.startColumn,
 			EndColumn:   loc.endColumn,
 			Line:        fragment.Raw[loc.startLineIndex:loc.endLineIndex],
-			Match:       secret,
-			Secret:      secret,
+			Match:       fullMatch,
+			Secret:      value,
+			SecretStart: capture[0],
+			SecretEnd:   capture[1],
 			File:        fragment.FilePath,
 			SymlinkFile: fragment.SymlinkFile,
 			Tags:        append(r.Tags, metaTags...),
@@ -556,28 +576,6 @@ func (d *Detector) detectRuleBudget(fragment Fragment, currentRaw string, r conf
 
 		if currentLine == "" {
 			currentLine = finding.Line
-		}
-
-		// Set the value of |secret|, if the pattern contains at least one capture group.
-		// (The first element is the full match, hence we check >= 2.)
-		meter.Allocate(int64(r.Regex.NumSubexp()+1) * 64)
-		groups := r.Regex.FindStringSubmatch(finding.Secret)
-		if len(groups) >= 2 {
-			if r.SecretGroup > 0 {
-				if len(groups) <= r.SecretGroup {
-					// Config validation should prevent this
-					continue
-				}
-				finding.Secret = groups[r.SecretGroup]
-			} else {
-				// If |secretGroup| is not set, we will use the first suitable capture group.
-				for _, s := range groups[1:] {
-					if len(s) > 0 {
-						finding.Secret = s
-						break
-					}
-				}
-			}
 		}
 
 		// check entropy

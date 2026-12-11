@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
 import type { ProjectSourceReadResponse } from "../../api/types.ts";
 import { prefersReducedMotion } from "../../platform/interaction/reduced-motion.ts";
@@ -6,7 +7,7 @@ import { sourceSaveErrorMessage } from "../../components/source/editor/source-ed
 import { noteReviewChangeStats } from "../review/review-live.ts";
 import { burstRemainingMs, consumeBurstMs, lastBufferTypedAt } from "../documents/buffer-typing.ts";
 import { evictEditorDocument, observeEditorDocument, editorReplica } from "../documents/editor-document.ts";
-import { FilesBufferLatestRequests } from "../documents/files-buffer-request-tracking.ts";
+import { bufferRequestIdentity, sharedBufferReadGenerations } from "./files-buffer-request-tracking.ts";
 import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
 import { dropFilesEditorHandlers, getFilesEditorView } from "../editor/files-editor-host.ts";
 import { readFileBufferSource } from "../source/files-source-read.ts";
@@ -16,7 +17,6 @@ import { applyFilesBufferLoad } from "../documents/project-files-buffer-io.ts";
 import { filesBufferNeedsBody, projectFilesState, type FileBuffer } from "../documents/files-buffer-state.ts";
 import { applyProjectSourceLoadFailure } from "../components/project-files-load-error.ts";
 import { type FileBufferKey } from "../components/project-files-model.ts";
-import { bufferRequestIdentity } from "./files-buffer-request-tracking.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 
 type BufferRefreshDependencies = Pick<FilesScope, "projectId" | "client" | "sourceSessionId" | "state" |
@@ -29,7 +29,7 @@ type BufferRefreshDependencies = Pick<FilesScope, "projectId" | "client" | "sour
 export function createBufferRefresh({ projectId, client, sourceSessionId, state, dropFileVersionState,
   loadVersionHistory, setSaveError, versionForBuffer,
   reloadFormatSettings, flashUpdatedNote, shouldApply }: BufferRefreshDependencies) {
-  const cleanRefreshRequests = new FilesBufferLatestRequests();
+  const cleanRefreshRequests = sharedBufferReadGenerations;
   type CleanBufferRefresh = {
     requestKey: string;
     generation: number;
@@ -133,7 +133,7 @@ export function createBufferRefresh({ projectId, client, sourceSessionId, state,
       if (h.kind === "insert") added += h.afterEnd - h.afterStart;
       if (h.kind === "delete") removed += h.beforeEnd - h.beforeStart;
     }
-    if (added > 0 || removed > 0) {
+    if (!isWorkerFileBuffer(buf) && (added > 0 || removed > 0)) {
       noteReviewChangeStats(projectId(), buf.rootId, buf.path, { added, removed });
     }
     const finishStore = () => {
@@ -192,7 +192,7 @@ export function createBufferRefresh({ projectId, client, sourceSessionId, state,
     void readFileBufferSource(c, projectId(), buf, sourceSessionId()).then(
       (res) => {
         if (!shouldApply() || !cleanRefreshRequests.isCurrent(requestKey, generation)) return;
-        const expectedKind = buf.jobId ? "worker" : "project";
+        const expectedKind = isWorkerFileBuffer(buf) ? "worker" : "project";
         if (res.workspace_kind !== expectedKind) {
           cleanRefreshRequests.finish(requestKey, generation);
           return;

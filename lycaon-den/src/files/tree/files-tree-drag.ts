@@ -22,11 +22,14 @@ export function parentDir(path: string): string {
 }
 
 export function assessFilesTreeDrop(
-  source: { rootId: string; path: string } | null,
-  target: DropTarget | null,
+  source: { rootId: string; path: string; workspaceKey?: string } | null,
+  target: (DropTarget & { workspaceKey?: string }) | null,
   destination: string,
 ): DropAssessment | null {
   if (!source || !target) return null;
+  if (source.workspaceKey || target.workspaceKey) {
+    return { valid: false, destination, reason: "Worker files are read-only." };
+  }
   if (source.rootId !== target.rootId) {
     return { valid: false, destination, reason: "Choose a folder in the same root." };
   }
@@ -93,6 +96,8 @@ export function createFilesTreeDrag(options: TreeDragOptions) {
   const dropTargetFromPoint = (x: number, y: number): DropTarget | null => {
     const el = document.elementFromPoint(x, y);
     if (!el || !navEl()?.contains(el)) return null;
+    // Dropping into the Workers section is never permitted.
+    if (el.closest("[data-workspace-key]")) return null;
     const row = el.closest<HTMLElement>("[data-files-ctx='tree-row']");
     if (!row) {
       const root = roots()[0];
@@ -116,7 +121,7 @@ export function createFilesTreeDrag(options: TreeDragOptions) {
     if (
       e.target instanceof HTMLElement &&
       e.target.closest(
-        ".den-files-tree__more, .den-files-tree__add, .den-files-tree__twisty, input",
+        "[data-workspace-key], .den-files-tree__more, .den-files-tree__add, .den-files-tree__twisty, input",
       )
     ) {
       return;

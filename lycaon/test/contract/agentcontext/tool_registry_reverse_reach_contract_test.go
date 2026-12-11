@@ -67,7 +67,7 @@ func operationForms(t *testing.T) map[string][]commandForm {
 		for _, effect := range spec.Effects {
 			form.modes = append(form.modes, effect.Mode)
 		}
-		for _, identity := range identities {
+		for identity := range identities.All {
 			if toolcontract.IsCommandOperation(identity) {
 				out[identity] = append(out[identity], form)
 			}

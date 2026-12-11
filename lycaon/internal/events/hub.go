@@ -81,9 +81,21 @@ func (k PublishKey) Scope() api.EventScope {
 	}
 }
 
+// PublishRefusal is the typed reason a hub or outbox refuses an event.
+type PublishRefusal string
+
+// PublishRefusalSessionRevisionMissing refuses a session event without an
+// entity revision: clients apply session snapshots newest revision first.
+const PublishRefusalSessionRevisionMissing PublishRefusal = "session_revision_missing"
+
+func (r PublishRefusal) Error() string { return "event publish refused: " + string(r) }
+
 // ValidatePublishScope rejects a key that lacks the scope its topic requires.
 // The durable outbox applies it at insert time as well as publish time.
 func ValidatePublishScope(topic api.EventTopic, key PublishKey) error {
+	if topic == api.EventTopicSession && key.EntityRevision == 0 {
+		return PublishRefusalSessionRevisionMissing
+	}
 	if key.Project != "" {
 		if err := uuid.Validate(key.Project); err != nil {
 			return fmt.Errorf("event topic %q requires a project UUID: %w", topic, err)

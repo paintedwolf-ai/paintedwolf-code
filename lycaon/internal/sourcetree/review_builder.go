@@ -15,7 +15,7 @@ type ReviewBuilder struct {
 	ctx         context.Context
 	project     string
 	catalog     *sourcecatalog.Catalog
-	roots       map[string]sourcecatalog.Root
+	roots       map[string]Root
 	facts       map[string]*sourcecatalog.TreeOverlay
 	pendingRoot string
 	pending     []sourcecatalog.OverlayNode
@@ -46,7 +46,7 @@ func (b *ReviewBuilder) Add(address Address) error {
 		b.pendingRoot = address.Root
 	}
 	if b.facts[address.Root] == nil {
-		overlay, err := b.catalog.Directories.NewTreeOverlay(b.ctx, b.project, root)
+		overlay, err := b.catalog.Directories.NewTreeOverlay(b.ctx, b.project, root.Root)
 		if err != nil {
 			return err
 		}

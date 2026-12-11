@@ -19,7 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func resolveOutputMappings(ctx context.Context, recorder *invocation.SQLRecorder, run *programRun, mappings []toolcontract.StreamSourceMapping, streamLen int64) *sourceMappingBuffer {
@@ -229,7 +229,7 @@ func commitProgramWindows(ctx context.Context, observer invocation.ProgramSource
 		responseID = programID
 	}
 	for i, window := range windows {
-		encoded, err := surveyjson.Marshal(window.Body)
+		encoded, err := literaljson.Marshal(window.Body)
 		if err != nil || !outputRangesContain(parts, encoded) {
 			continue
 		}

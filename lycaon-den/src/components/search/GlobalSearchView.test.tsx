@@ -5,6 +5,7 @@ import {
   reportSearchErrorMock,
 } from "./global-search-test-harness.ts";
 import { applySourceChangesEvent } from "../../files/source/source-events.ts";
+import { applySourceIndexCoverageEvent } from "../../files/source/source-index-events.ts";
 import {
   afterEach,
   beforeEach,
@@ -87,7 +88,7 @@ describe("GlobalSearchView", () => {
     expect(view.getAttribute("aria-label")).toBe("Search");
   });
 
-  it("re-runs the unchanged query while a project root is still being indexed", async () => {
+  it("re-runs the unchanged query when a still-indexing root publishes its first generation", async () => {
     vi.useFakeTimers();
     const warming = {
       hits: [],
@@ -113,8 +114,9 @@ describe("GlobalSearchView", () => {
       resolveSettled = resolve;
     });
     searchMock.mockReset();
-    searchMock.mockResolvedValueOnce(warming).mockResolvedValueOnce(warming)
-      .mockReturnValueOnce(settledRequest);
+    searchMock.mockResolvedValueOnce(warming).mockReturnValueOnce(settledRequest);
+    applySourceIndexCoverageEvent({ project_id: "proj-a", root_id: "cold-root", state: "warming",
+      discovery_complete: false, refreshing: true, revision: 0 });
     render(() => (
       <GlobalSearchView
         projects={[]}
@@ -124,15 +126,15 @@ describe("GlobalSearchView", () => {
         onNavigate={vi.fn()}
       />
     ));
-    await vi.advanceTimersByTimeAsync(280);
-    expect(searchMock).toHaveBeenCalledTimes(2);
-    await vi.advanceTimersByTimeAsync(750);
-    expect(searchMock).toHaveBeenCalledTimes(3);
-    expect(searchMock.mock.calls[1]?.[0]).toBe(searchMock.mock.calls[0]?.[0]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(searchMock).toHaveBeenCalledTimes(1);
     expect(searchMock.mock.calls[0]?.[2]).toMatchObject({ budget: "interactive" });
+    applySourceIndexCoverageEvent({ project_id: "proj-a", root_id: "cold-root", state: "ready",
+      discovery_complete: false, refreshing: true, revision: 1 });
+    await vi.advanceTimersByTimeAsync(450);
+    expect(searchMock).toHaveBeenCalledTimes(2);
+    expect(searchMock.mock.calls[1]?.[0]).toBe(searchMock.mock.calls[0]?.[0]);
     expect(searchMock.mock.calls[1]?.[2]).toMatchObject({ budget: "complete" });
-    expect(searchMock.mock.calls[2]?.[0]).toBe(searchMock.mock.calls[0]?.[0]);
-    expect(searchMock.mock.calls[2]?.[2]).toMatchObject({ budget: "complete" });
     expect(screen.queryByTestId("search-no-results")).toBeNull();
     expect(screen.getByTestId("search-stage-boundary").dataset.retained).toBe(
       "false",
@@ -141,7 +143,7 @@ describe("GlobalSearchView", () => {
     resolveSettled(settled);
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(searchMock).toHaveBeenCalledTimes(3);
+    expect(searchMock).toHaveBeenCalledTimes(2);
   });
 
   it("summarizes overlapping coverage gaps while keeping partial matches visible", async () => {

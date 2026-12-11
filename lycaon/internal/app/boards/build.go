@@ -55,6 +55,7 @@ type Dependencies struct {
 	Resources                ResourceTracker
 	GitMgr                   *git.Manager
 	GitStatusCache           *git.StatusCache
+	GitRepoSets              *git.RepoSetCache
 	WorkersCfg               worker.WorkersConfig
 	TestSecretMatcher        *secretmatch.Matcher
 	DecodeCompleteLeg        workertools.CompleteLegDecoder
@@ -90,7 +91,7 @@ func (r *Runtime) WireBoardAndResearch(ctx context.Context) error {
 		Repo:                   r.RepoProvider,
 		Git:                    r.deps.GitMgr,
 		StatusCache:            r.deps.GitStatusCache,
-		RepoSets:               git.NewRepoSetCache(git.DefaultStatusCacheTTL),
+		RepoSets:               r.deps.GitRepoSets,
 		Projects:               r.deps.Storage.Projects,
 		Scans:                  r.deps.Scanning.Coordinator,
 		ScanCompare:            r.deps.Scanning.Coordinator,

@@ -72,8 +72,8 @@ describe("verbose visibility is monotone", () => {
     ).toEqual([]);
     // Verify the catalog includes both visibility modes.
     expect(inFlight).toContain("instruct_worker");
+    expect(inFlight).toContain("task");
     expect(inFlight).not.toContain("command");
-    expect(inFlight).not.toContain("task");
   });
 
   // Replay covers rows that only appear between terminal states.
@@ -160,7 +160,7 @@ describe.each([...PROGRAM_ACTIVITY_TOOLS])("%s command program", (tool) => {
         const keys = items.flatMap((item) =>
           item.kind === "tool"
             ? [item.part.id]
-            : item.kind === "activity_span" || item.kind === "activity_group"
+            : item.kind === "activity_group"
               ? activitySpanToolParts(item.entries).map((part) => part.id)
               : [],
         );
@@ -175,7 +175,7 @@ describe.each([...PROGRAM_ACTIVITY_TOOLS])("%s command program", (tool) => {
         const privateRows = project([internal], undefined, options)[0]!;
         expect(
           privateRows.some(
-            (item) => item.kind === "tool" || item.kind === "activity_span" || item.kind === "activity_group",
+            (item) => item.kind === "tool" || item.kind === "activity_group",
           ),
         ).toBe(false);
         frame([assistant]);

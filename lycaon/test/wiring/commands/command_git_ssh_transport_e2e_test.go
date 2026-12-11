@@ -300,7 +300,7 @@ func startAuthenticatedGitHTTPServer(t *testing.T, repo string) (*httptest.Serve
 func grantSSHAuthority(t *testing.T, s *commandProgramSession, agentSock string, ports ...uint16) {
 	t.Helper()
 	if len(ports) > 0 {
-		if !s.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(s.session, ports, "ssh-git-fixture", "test-ssh", nil) {
+		if !grantLoopbackConnect(s.h, s.session, ports, "ssh-git-fixture") {
 			t.Fatal("loopback grant failed")
 		}
 	}
@@ -308,8 +308,18 @@ func grantSSHAuthority(t *testing.T, s *commandProgramSession, agentSock string,
 	testutil.FailErr(t, "capture agent socket", err)
 	t.Cleanup(lease.Close)
 	grant := confine.SocketGrant{ApprovedPath: agentSock, ResolvedPath: fspath.CanonicalPath(agentSock), Binding: lease.Binding()}
-	if !s.h.Server.Admin.Capabilities.Installation.Sockets.GrantChat(s.session, grant, "ssh-agent", "test-agent", "", nil) {
-		t.Fatal("socket grant failed")
+	target := hitl.ApprovalSocketTarget{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding}
+	if created, err := s.h.Server.Admin.Capabilities.Installation.Gate.ApplyGrant(hitl.ApprovalGrant{
+		ID:               "ssh-agent",
+		Scope:            hitl.ApprovalGrantScopeChat,
+		ChatSessionID:    s.session,
+		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: grant.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
+		ApprovedPath:     grant.ApprovedPath,
+		ResolvedPath:     grant.ResolvedPath,
+		Binding:          grant.Binding,
+		OwnerOperationID: "test-agent",
+	}); err != nil || !created {
+		t.Fatalf("socket grant failed: created=%v err=%v", created, err)
 	}
 }
 
@@ -585,7 +595,7 @@ func TestMediatedGitExpiredLeaseDirectIPLocalRetainedJobAndHandleCounts(t *testi
 	for _, q := range direct.h.Server.Admin.Capabilities.Access.Gate.ListAskQuiets(direct.session) {
 		direct.h.Server.Admin.Capabilities.Access.Gate.RevokeAskQuiet(q.ID)
 	}
-	if !direct.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(direct.session, []uint16{uint16(directHTTPPort)}, "direct-http", "test-http", nil) {
+	if !grantLoopbackConnect(direct.h, direct.session, []uint16{uint16(directHTTPPort)}, "direct-http") {
 		t.Fatal("direct http loopback grant failed")
 	}
 	runCommandWithApprovals(t, direct, "recommended", "recommended")

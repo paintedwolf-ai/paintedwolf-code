@@ -32,6 +32,9 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if os.Getenv(gitHelperPeerFixture) != "" {
+		runGitHelperPeerFixture()
+	}
 	if mode := os.Getenv(guardianSlotFixture); mode != "" {
 		if runGuardianSlotFixture(mode) != nil {
 			os.Exit(1)

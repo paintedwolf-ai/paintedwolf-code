@@ -2,10 +2,7 @@ package session
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -31,10 +28,11 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 	if b == nil || b.Checkpoints == nil || b.ReadRuntime == nil {
 		return out, nil
 	}
-	proposed := pathgrant.Canonical(in.ProposedReadPath)
-	if proposed == "" {
-		return out, nil
+	pathSubject, unusable, ok := readPathAskSubject(in)
+	if !ok {
+		return unusable, nil
 	}
+	proposed := pathSubject.Path
 	if confine.ControlPlanePathDenied(proposed, false, in.SessionScratchRoot, in.SessionOutputRoot) {
 		if !in.AfterRefusal && in.ToolCallID != "" {
 			binding, err := confine.CaptureControlPlaneAccess(proposed, confine.AccessRead, in.ControlPlaneScope)
@@ -77,7 +75,21 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		// No protection covers this read; the declaration needs no grant.
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	for _, root := range b.ReadRuntime.SessionWriteRoots(rootSessionID) {
+	if provider, ok := b.Authority.(interface {
+		PathGrants(session, project string) []pathgrant.Path
+	}); ok {
+		protectedTarget := confine.ClassifyBlockedWrite(proposed).Kind == confine.WriteSubjectKeyMaterial
+		for _, g := range provider.PathGrants(rootSessionID, in.ProjectID) {
+			if !pathgrant.CoversCanonicalTarget(g, proposed, pathgrant.AccessRead) {
+				continue
+			}
+			if protectedTarget && confine.ClassifyBlockedWrite(pathgrant.Canonical(g.Path)).Kind == confine.WriteSubjectOrdinary {
+				continue
+			}
+			return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
+		}
+	}
+	for _, root := range b.ReadRuntime.SessionWriteRoots(rootSessionID, in.ProjectID) {
 		if pathgrant.CoversCanonicalTarget(pathgrant.Path{Path: root, Access: pathgrant.AccessRead, Tree: false}, proposed, pathgrant.AccessRead) {
 			return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 		}
@@ -113,10 +125,50 @@ func (b *WriteRootCheckpointBroker) authorizeReadPath(ctx context.Context, in co
 		autoGrant = true
 	}
 	if autoGrant {
-		b.ReadRuntime.GrantSessionWriteRoot(rootSessionID, proposed)
+		if b.Authority != nil {
+			grant := autoPathChatGrant(hitl.ProposedAction{
+				Scope: hitl.ActionScope{
+					ProjectID:     in.ProjectID,
+					ProjectDir:    projectDir,
+					SessionID:     invokingSessionID,
+					RootSessionID: rootSessionID,
+				},
+			}, proposed, pathgrant.AccessRead, false)
+			if _, err := b.Authority.ApplyGrant(grant); err != nil {
+				return out, err
+			}
+			b.persistAutoChatGrant(ctx, in.ToolCallID, grant)
+		}
 		return command.SandboxReadPathResult{Authorized: true, ProposedReadPath: proposed}, nil
 	}
-	return b.raiseReadPathCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, proposed, decision)
+	return b.raiseReadPathCard(ctx, review, in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision)
+}
+
+// readPathAskSubject builds the reviewed subject. ok is false when the
+// request names no usable path; the result then refuses a path past the
+// length limit and otherwise leaves the request unauthorized.
+func readPathAskSubject(in command.SandboxReadPathAsk) (pathgrant.Subject, command.SandboxReadPathResult, bool) {
+	if in.Subject != nil {
+		return *in.Subject, command.SandboxReadPathResult{}, true
+	}
+	var subject pathgrant.Subject
+	var err error
+	if in.AfterRefusal {
+		subject, err = pathgrant.BoundaryRefusalSubject(in.ProposedReadPath, pathgrant.AccessRead, false)
+	} else {
+		subject, err = pathgrant.CapabilityRequestSubject(in.ProposedReadPath, pathgrant.AccessRead)
+	}
+	switch {
+	case pathgrant.IsPathTooLong(err):
+		return pathgrant.Subject{}, command.SandboxReadPathResult{
+			Denied:           true,
+			DenialCause:      isolation.PathDenialPathTooLong,
+			ProposedReadPath: in.ProposedReadPath,
+		}, false
+	case err != nil:
+		return pathgrant.Subject{}, command.SandboxReadPathResult{}, false
+	}
+	return subject, command.SandboxReadPathResult{}, true
 }
 
 func (b *WriteRootCheckpointBroker) readPathNeedsApproval(path string, deniedPaths []string) bool {
@@ -140,29 +192,46 @@ func (b *WriteRootCheckpointBroker) readPathNeedsApproval(path string, deniedPat
 	return false
 }
 
-// SessionReadPaths returns chat-scoped read grants.
+// SessionReadPaths returns live read grants for the chat session and its project.
 func (b *WriteRootCheckpointBroker) SessionReadPaths(ctx context.Context, sessionID, parentSessionID string) []string {
 	if b == nil || b.ReadRuntime == nil {
 		return nil
 	}
 	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
-	return b.ReadRuntime.SessionWriteRoots(rootSessionID)
+	return b.ReadRuntime.SessionWriteRoots(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
+}
+
+// SessionReadPathsForProject returns live read grants for the chat session and explicit project.
+func (b *WriteRootCheckpointBroker) SessionReadPathsForProject(ctx context.Context, sessionID, parentSessionID, projectID string) []string {
+	if b == nil || b.ReadRuntime == nil {
+		return nil
+	}
+	_, rootSessionID := askSessionIDs(ctx, b.Store, sessionID, parentSessionID)
+	if strings.TrimSpace(projectID) == "" {
+		projectID = b.sessionProjectID(ctx, rootSessionID)
+	}
+	return b.ReadRuntime.SessionWriteRoots(rootSessionID, projectID)
 }
 
 // raiseReadPathCard builds and awaits a read-path checkpoint.
 func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 	ctx context.Context, review sandboxPathReview,
 	in command.SandboxReadPathAsk,
-	invokingSessionID, rootSessionID, projectDir, proposed string,
+	invokingSessionID, rootSessionID, projectDir string,
+	pathSubject pathgrant.Subject,
 	decision *gate.Decision,
 ) (command.SandboxReadPathResult, error) {
+	proposed := pathSubject.Path
+	if !in.AfterRefusal {
+		defer b.trackActiveAsk(invokingSessionID, proposed)()
+	}
 	resolved, err := review(ctx, sandboxAskRequest{
 		Gate: b.ReadRuntime, Checkpoints: b.Checkpoints, Authz: b.Authz,
 		InvokingSessionID: invokingSessionID, Key: proposed, ToolCallID: in.ToolCallID,
 		ProjectID: in.ProjectID, Tool: "read_path",
 		AskFamily: authzledger.AskFamilyReadPath, CheckpointLabel: "read-path",
 		BuildCard: func() (sandboxAskCard, error) {
-			return b.buildReadPathCard(in, invokingSessionID, rootSessionID, projectDir, proposed, decision)
+			return b.buildReadPathCard(in, invokingSessionID, rootSessionID, projectDir, pathSubject, decision)
 		},
 	})
 	if err != nil || !resolved.Answered {
@@ -185,9 +254,11 @@ func (b *WriteRootCheckpointBroker) raiseReadPathCard(
 
 func (b *WriteRootCheckpointBroker) buildReadPathCard(
 	in command.SandboxReadPathAsk,
-	invokingSessionID, rootSessionID, projectDir, proposed string,
+	invokingSessionID, rootSessionID, projectDir string,
+	pathSubject pathgrant.Subject,
 	decision *gate.Decision,
 ) (sandboxAskCard, error) {
+	proposed := pathSubject.Path
 	summary := sandboxAskCommandSummary(in.Command)
 	grantAction := hitl.ProposedAction{
 		Invocation: hitl.ActionInvocation{
@@ -207,56 +278,20 @@ func (b *WriteRootCheckpointBroker) buildReadPathCard(
 			}),
 		},
 	}
-	chatGrant := readPathChatGrant(grantAction, proposed)
-	chatDelta := hitl.ApprovalAuthorityDelta{
-		Kind: hitl.AuthorityReadPathChat, Grant: &chatGrant,
-		ChatSessionID: rootSessionID, ReadPaths: []string{proposed},
-	}
-	options := []hitl.ApprovalOption{hitl.GrantOption(hitl.ApprovalGrantOffer{
-		ID: chatGrant.ID, Rung: hitl.ApprovalRungChat, Scope: hitl.ApprovalGrantScopeChat,
-		Title: chatGrant.Title, Coverage: chatGrant.Coverage, ExpiresWhen: chatGrant.ExpiresWhen,
-		ReaskWhen: chatGrant.ReaskWhen, Subject: gate.ReusePredicate, Grant: chatGrant,
-		Authority: []hitl.ApprovalAuthorityDelta{chatDelta},
-	})}
-	subjectTitle := "Allow reading a protected path"
-	target := hitl.ApprovalTarget{Kind: "read_path", Label: proposed}
 	var band api.ConsequenceBand
 	var code api.ConsequenceCode
 	if b.Consequence != nil {
 		band, code = b.Consequence.WriteRoot(proposed)
 	}
-	primaryGate, cited, reasons := hitl.PresentDecision(decision)
-	plan, err := hitl.NewApprovalPlan(grantAction, hitl.ApprovalStagePreSpawn, hitl.ApprovalSubject{
-		Kind: hitl.ApprovalSubjectReadPathSet, Title: subjectTitle, Targets: []hitl.ApprovalTarget{target},
-	}, hitl.ApprovalPresentation{
-		Action: "Sandbox read access", Tool: strings.TrimSpace(in.ToolName), Command: summary,
-		Impact:          "Allow this chat to read this protected path.",
-		Who:             "this chat and its workers",
-		IfWrong:         "Anything that reads this path can copy its contents.",
-		AllowLine:       "reading " + proposed,
-		Gate:            primaryGate,
-		Cited:           cited,
-		ConsequenceBand: string(band), ConsequenceCode: string(code),
-	}, reasons, options, hitl.FaceContext{})
+	plan, err := hitl.PathAccessPlan(
+		[]pathgrant.Subject{pathSubject},
+		grantAction,
+		hitl.WithPathDecision(decision),
+		hitl.WithPathPresentation(strings.TrimSpace(in.ToolName), summary, band, code, nil),
+		hitl.WithPathAfterRefusal(in.AfterRefusal),
+	)
 	if err != nil {
 		return sandboxAskCard{}, toolrejection.ApprovalPlanInvalid()
 	}
-	return sandboxAskCard{Action: grantAction, Title: subjectTitle, Plan: plan, Decision: decision}, nil
-}
-
-func readPathChatGrant(action hitl.ProposedAction, path string) hitl.ApprovalGrant {
-	path = pathgrant.Canonical(path)
-	raw := strings.Join([]string{
-		string(hitl.ApprovalGrantScopeChat), hitl.ApprovalGrantCategoryReadPath,
-		path, action.Scope.ChatSession(),
-	}, "\x00")
-	sum := sha256.Sum256([]byte(raw))
-	return hitl.ApprovalGrant{
-		ID: "grant_" + hex.EncodeToString(sum[:8]), Scope: hitl.ApprovalGrantScopeChat,
-		Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryReadPath, Pattern: path},
-		ChatSessionID: action.Scope.ChatSession(), ProjectID: action.Scope.ProjectID, ProjectDir: action.Scope.ProjectDir,
-		Title: hitl.TitleAllowForThisChat, Coverage: "reading `" + path + "`",
-		GrantedAt: time.Now().UTC(), ExpiresWhen: hitl.ExpiresWhenChatDeleted,
-		ReaskWhen: "a different protected path is needed", Source: "checkpoint",
-	}
+	return sandboxAskCard{Action: grantAction, Title: plan.Subject.Title, Plan: plan, Decision: decision}, nil
 }

@@ -155,8 +155,47 @@ class InstalledProviderTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as bad_err:
                 opener.open(bad_req, timeout=5)
             self.assertEqual(bad_err.exception.code, 400)
-            self.assertEqual(fixture.errors, ['ValueError'])
+            self.assertEqual(fixture.errors, ['fixture received a foreign model request'])
+            self.assertEqual(fixture.refusals, [{'model_matches': False, 'stream': False, 'roles': None, 'tools': None}])
         self.assertFalse(fixture.thread.is_alive())
+
+    def test_http_refusal_records_only_the_known_reason(self):
+        with ProviderFixture([{'name': 'command', 'arguments': {}}]) as fixture:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            for raw in [json.dumps(dict(self.request(), model="private-fixture-text")).encode(), b"invalid JSON"]:
+                request = urllib.request.Request(fixture.base_url + '/chat/completions', data=raw,
+                                                 headers={'Content-Type':'application/json'})
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    opener.open(request, timeout=5)
+                self.assertEqual(error.exception.code, 400)
+                error.exception.close()
+            self.assertEqual(fixture.errors, ['fixture received a foreign model request', 'JSONDecodeError'])
+
+    def test_gui_text_only_naming_request_never_settles_a_tool_action(self):
+        fixture = ProviderFixture.gui([{'name':'command','arguments':{}}])
+        request = {'model':MODEL, 'messages':[{'role':'system','content':'Name the project.'},
+                                               {'role':'user','content':'A public test.'}]}
+        choice = fixture.completion(request)['choices'][0]
+        self.assertEqual(choice['finish_reason'], 'stop')
+        self.assertNotIn('tool_calls', choice['message'])
+        self.assertEqual(fixture.observations[-1]['matched_tool_call_ids'], [])
+        self.assertTrue(fixture.observations[-1]['text_only'])
+        self.assertFalse(fixture.observations[-1]['completed'])
+        with self.assertRaises(ValueError):
+            fixture.completion(dict(request, tools=[{'type':'function','function':{'name':'other'}}]))
+
+    def test_a_request_without_tools_is_answered_only_when_utility_answers_are_enabled(self):
+        fixture = ProviderFixture([{'name': 'command', 'arguments': {}}])
+        utility = dict(self.request(), tools=[])
+        with self.assertRaises(ValueError):
+            fixture.completion(utility)
+        fixture.answers_utility = True
+        answer = fixture.completion(utility)
+        self.assertEqual(answer['choices'][0]['finish_reason'], 'stop')
+        self.assertNotIn('tool_calls', answer['choices'][0]['message'])
+        self.assertEqual([row.get('utility') for row in fixture.observations], [True])
+        fixture.completion(self.request())
+        self.assertEqual([row.get('utility') for row in fixture.observations], [True, None])
 
     def test_foreign_model_shapes_and_request_flood_are_refused(self):
         fixture = ProviderFixture([{'name': 'command', 'arguments': {}}])
@@ -167,6 +206,21 @@ class InstalledProviderTests(unittest.TestCase):
             fixture.completion(self.request())
         with self.assertRaises(ValueError):
             fixture.completion(self.request())
+
+    def test_http_rejection_retains_only_bounded_safe_reasons(self):
+        with ProviderFixture([{'name': 'command', 'arguments': {}}]) as fixture:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            requests = [
+                json.dumps(dict(self.request(), model='private foreign model')).encode(),
+                b'private malformed JSON',
+            ]
+            for payload in requests:
+                request = urllib.request.Request(fixture.base_url + '/chat/completions',
+                    data=payload, headers={'Content-Type': 'application/json'})
+                with self.assertRaises(urllib.error.HTTPError) as refused:
+                    opener.open(request, timeout=5)
+                self.assertEqual(refused.exception.code, 400)
+            self.assertEqual(fixture.errors, ['fixture received a foreign model request', 'JSONDecodeError'])
 
     def test_gui_discovery_uses_existing_typed_litellm_model_info_protocol_only(self):
         with ProviderFixture([{'name': 'command', 'arguments': {}}]) as fixture:

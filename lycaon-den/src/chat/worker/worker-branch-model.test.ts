@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { WorkerTask } from "../../api/types.ts";
 import {
-  workerBranchActivityLine,
   workerOverlayOpen,
   workerShowsAcceptedBranchEdits,
 } from "./worker-branch-model.ts";
 
 const base: WorkerTask = {
+  label: "implementer",
   id: "job-1",
   agent_type: "implementer",
   status: "complete",
@@ -91,33 +91,5 @@ describe("worker-branch-model", () => {
       merge_status: "rebasing",
     };
     expect(workerOverlayOpen(rebasing)).toBe(true);
-  });
-
-  it("formats open branch activity with changed paths", () => {
-    const pending: WorkerTask = {
-      ...base,
-      merge_status: "pending",
-      result: {
-        change_report: { changed_paths: ["a.ts", "b.ts"] },
-      },
-    };
-    expect(workerBranchActivityLine(pending)).toBe(
-      "Open on branch · a.ts (+1 more)",
-    );
-  });
-
-  it("formats terminal branch activity lines", () => {
-    expect(
-      workerBranchActivityLine({ ...base, merge_status: "rejected" }),
-    ).toBe("Branch closed — changes not applied");
-    expect(
-      workerBranchActivityLine({ ...base, merge_status: "orphaned" }),
-    ).toBe("Branch disconnected — parent was closed");
-    expect(
-      workerBranchActivityLine({ ...base, merge_status: "rebasing" }),
-    ).toBe("Updating branch after parent landed");
-    expect(
-      workerBranchActivityLine({ ...base, merge_status: "applying" }),
-    ).toBe("Landing changes on primary…");
   });
 });

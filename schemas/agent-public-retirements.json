@@ -244,6 +244,14 @@
     "paintedwolf.edit_follow_up_repeat": {
       "version": 1,
       "summary": "Count-only edit follow-up nudges are retired; consecutive turns with edits do not trigger an automatic debugging instruction."
+    },
+    "paintedwolf.find_overflow_narrow": {
+      "version": 1,
+      "summary": "A wide find returned a distribution digest instead of results; find now always returns a results[] page with offset and next_offset for paging."
+    },
+    "paintedwolf.board_empty_skip_to_verify": {
+      "version": 1,
+      "summary": "A pack_board view reported no entries; the board text always states its current state, so no separate notice is raised."
     }
   },
   "vocabularies": {
@@ -782,7 +790,15 @@
       ],
       "PROGRESS_TOO_MANY_LINES": [
         "PROGRESS_TOO_MANY_ROWS"
-      ]
+      ],
+      "FIND_OVERFLOW_NARROW": {
+        "content_contract": "paintedwolf.find_overflow_narrow",
+        "version": 1
+      },
+      "BOARD_EMPTY_SKIP_TO_VERIFY": {
+        "content_contract": "paintedwolf.board_empty_skip_to_verify",
+        "version": 1
+      }
     },
     "tools": {
       "chmod": [

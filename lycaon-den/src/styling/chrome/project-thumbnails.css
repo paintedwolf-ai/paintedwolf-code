@@ -30,12 +30,6 @@
 .project-thumb--live-ready {
   opacity: 1;
 }
-@media (prefers-reduced-motion: reduce) {
-  .project-thumb,
-  .project-thumb--live {
-    transition: none;
-  }
-}
 .project-thumb__dots {
   display: flex;
   gap: 4px;

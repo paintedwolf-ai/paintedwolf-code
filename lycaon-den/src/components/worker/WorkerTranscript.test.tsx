@@ -1,9 +1,10 @@
 import { disclosureToggle, isDisclosureOpen } from "../../test/transcript-disclosure-fixture.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@solidjs/testing-library";
+import { fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { createSignal, flush } from "solid-js";
 import type { WorkerTask } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
+import { setLycaonClientForTest } from "../../platform/connection/app-connection.ts";
 import { WorkerTranscript } from "./WorkerTranscript.tsx";
 import { assertNamedControl } from "../../test/controls.ts";
 import { startElapsableClock, stopElapsableClock } from "../../test/elapse.ts";
@@ -16,7 +17,9 @@ vi.mock("../../platform/navigation/open-files-surface.ts", () => ({ openFilesSur
 
 function runningWorker(id = "job-1"): WorkerTask {
   return {
+    label: "implement",
     id,
+    child_session_id: id.replace(/^job/, "child"),
     agent_type: "implement",
     status: "running",
     brief: "Fix the handler",
@@ -26,7 +29,9 @@ function runningWorker(id = "job-1"): WorkerTask {
 
 function completeWorker(id = "job-1"): WorkerTask {
   return {
+    label: "implement",
     id,
+    child_session_id: id.replace(/^job/, "child"),
     agent_type: "implement",
     status: "complete",
     brief: "Fix the handler",
@@ -34,14 +39,25 @@ function completeWorker(id = "job-1"): WorkerTask {
   };
 }
 
+/** The worker in a session whose history reports `charter` as the coordinator's brief. */
+function withCharter(worker: WorkerTask, charter: string): WorkerTask {
+  setLycaonClientForTest({
+    getWorkerHistory: vi.fn().mockResolvedValue({
+      worker_id: "rec-1", name: "implement", agent_type: worker.agent_type, state: "idle", brief: charter, rounds: [], messages: [],
+    }),
+  } as never);
+  onTestFinished(() => setLycaonClientForTest(null));
+  return { ...worker, worker_record_id: "rec-1", project_id: "proj-1", parent_session_id: "sess-1" };
+}
+
 function dragWorkerToolOutput(worker: WorkerTask): unknown {
   const appStore = createAppStore();
-  appStore.actions.applyWorkerTranscriptRows(worker.id, [{
+  appStore.actions.applyWorkerTranscriptRows(worker.child_session_id!, [{
     id: "worker-result-chat", ord: 2, role: "tool", origin: "tool",
     authority: "none", trust_tier: "untrusted", worker_id: worker.id,
     content: "worker output", created_at: "2026-01-01T00:00:01Z",
     tool_result: { content: "worker output", tool: "command", tool_call_id: "worker-command-chat",
-      assistant_message_id: "worker-assistant-chat", ui_visibility: "benign" },
+      assistant_message_id: "worker-assistant-chat" },
   }]);
   const view = render(() => <WorkerTranscript workerId={worker.id} workers={[worker]}
     appStore={appStore} projectDir="/tmp/p" />);
@@ -64,12 +80,12 @@ describe("WorkerTranscript", () => {
 
   it("opens worker tool output in Files with the child session identity", () => {
     const appStore = createAppStore();
-    appStore.actions.applyWorkerTranscriptRows("job-output", [{
+    appStore.actions.applyWorkerTranscriptRows("child-output", [{
       id: "worker-result-output", ord: 2, role: "tool", origin: "tool",
       authority: "none", trust_tier: "untrusted", worker_id: "job-output",
       content: "worker output", created_at: "2026-01-01T00:00:01Z",
       tool_result: { content: "worker output", tool: "command", tool_call_id: "worker-command-output",
-        assistant_message_id: "worker-assistant-output", ui_visibility: "benign" },
+        assistant_message_id: "worker-assistant-output" },
     }]);
     const view = render(() => <WorkerTranscript workerId="job-output"
       workers={[{ ...completeWorker("job-output"), child_session_id: "child-output", project_id: "project-output" }]}
@@ -88,29 +104,24 @@ describe("WorkerTranscript", () => {
     expect(card.querySelector("pre")).toBeNull();
   });
 
-  it("shows authored HTML literally in the task brief", () => {
-    const appStore = createAppStore();
+  it("shows authored HTML literally in the task brief", async () => {
+    const worker = withCharter(runningWorker(), "Goal:\nUse snippet() with <mark> tags.");
     const { container } = render(() => (
       <WorkerTranscript
         workerId="job-1"
-        workers={[
-          {
-            ...runningWorker(),
-            brief: "Use snippet() with <mark> tags.",
-          },
-        ]}
-        appStore={appStore}
+        workers={[worker]}
+        appStore={createAppStore()}
         projectDir="/tmp/p"
       />
     ));
 
+    await waitFor(() => expect(container.textContent).toContain("Use snippet() with <mark> tags."));
     expect(container.querySelector("mark")).toBeNull();
-    expect(container.textContent).toContain("Use snippet() with <mark> tags.");
   });
 
   it("shows a settled approval chicklet only in its owning worker", () => {
     const appStore = createAppStore();
-    appStore.actions.applyWorkerTranscriptRows("job-1", [
+    appStore.actions.applyWorkerTranscriptRows("child-1", [
       {
         id: "worker-assistant",
         ord: 1,
@@ -173,7 +184,7 @@ describe("WorkerTranscript", () => {
 
   it("renders Activity section with transcript messages and evidence separately", () => {
     const appStore = createAppStore();
-    appStore.actions.applyWorkerTranscriptRows("job-1", [
+    appStore.actions.applyWorkerTranscriptRows("child-1", [
       {
         id: "a1",
         role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
@@ -199,12 +210,11 @@ describe("WorkerTranscript", () => {
 
   it("shows a spinner at the bottom while the worker is still running", () => {
     const appStore = createAppStore();
-    appStore.actions.applyWorkerTranscriptRows("job-1", [
+    appStore.actions.applyWorkerTranscriptRows("child-1", [
       {
-        id: "a1",
-        role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-        content: "",
-        tool_calls: [{ id: "tc1", name: "read", args: { path: "main.go" } }],
+        id: "u1",
+        role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const,
+        kind: "worker_assignment", content: "Read main.go",
         created_at: "2026-01-01T00:00:00Z",
       },
     ]);
@@ -245,11 +255,10 @@ describe("WorkerTranscript", () => {
     const { queueWorkerTranscriptPatch } = await import(
       "../../chat/worker/worker-transcript-coalesce.ts"
     );
-    queueWorkerTranscriptPatch(appStore, "job-1", {
-      id: "a1",
-      role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-      content: "",
-      tool_calls: [{ id: "tc1", name: "command", args: { command: "echo hi" } }],
+    queueWorkerTranscriptPatch(appStore, "child-1", {
+      id: "u1",
+      role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const,
+      kind: "worker_assignment", content: "Say hi",
       created_at: "2026-01-01T00:00:00Z",
     });
 
@@ -329,19 +338,20 @@ describe("WorkerTranscript", () => {
     ).toBe("working");
   });
 
-  it("settles the Task and Activity section cues when the worker is complete", () => {
+  it("settles the Task and Activity section cues when the worker is complete", async () => {
     const appStore = createAppStore();
+    const worker = withCharter(completeWorker(), "Goal:\nFix the handler");
 
     render(() => (
       <WorkerTranscript
         workerId="job-1"
-        workers={[completeWorker()]}
+        workers={[worker]}
         appStore={appStore}
         projectDir="/tmp/p"
       />
     ));
 
-    const task = screen.getByTestId("worker-dispatch");
+    const task = await screen.findByTestId("worker-dispatch");
     const activity = screen.getByTestId("worker-activity");
     expect(
       within(task).getByTestId("worker-section-status").dataset.status,
@@ -464,7 +474,7 @@ describe("WorkerTranscript", () => {
   it("keeps scroll position when live worker and transcript rows update", async () => {
     const appStore = createAppStore();
     const [workers, setWorkers] = createSignal<WorkerTask[]>([runningWorker()]);
-    appStore.actions.applyWorkerTranscriptRows("job-1", [
+    appStore.actions.applyWorkerTranscriptRows("child-1", [
       {
         id: "a1",
         role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
@@ -485,7 +495,7 @@ describe("WorkerTranscript", () => {
     await Promise.resolve();
     pane()!.scrollTop = 480;
 
-    appStore.actions.applyWorkerTranscriptRows("job-1", [
+    appStore.actions.applyWorkerTranscriptRows("child-1", [
       {
         id: "a1",
         role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,

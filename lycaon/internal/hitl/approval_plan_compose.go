@@ -6,15 +6,25 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrNoCommonApprovalDuration keeps incompatible reviews separate.
 var ErrNoCommonApprovalDuration = errors.New("capabilities have no common approval duration")
 
-// ComposeCapabilityApprovals intersects durations and preserves each plan’s authority.
+// ComposedApprovalAction is the action a composed plan is bound to: a single
+// review keeps its own plan, so it keeps its own action too.
+func ComposedApprovalAction(action ProposedAction, reviews []*PreparedApproval) ProposedAction {
+	if len(reviews) == 1 && reviews[0].Request.ProposedAction != nil {
+		return *reviews[0].Request.ProposedAction
+	}
+	return action
+}
+
+// ComposeCapabilityApprovals intersects durations and preserves each plan’s
+// authority. Publish the plan with ComposedApprovalAction.
 func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApproval) (*ApprovalPlan, *gate.Decision, error) {
 	if len(reviews) == 0 {
 		return nil, nil, fmt.Errorf("capability review has no plans")
@@ -26,28 +36,31 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 	var reasonKeys []string
 	var held *HeldRelease
 	expectedCallID := action.Invocation.ToolCallID
-	if expectedCallID == "" {
-		expectedCallID = action.Invocation.ActionID
-	}
 	plans := make([]*ApprovalPlan, 0, len(reviews))
+	var pathSubjects []ApprovalPathSubject
 	for _, review := range reviews {
 		req := review.Request
+		callMatch := req.ToolCallID == expectedCallID
+		if expectedCallID == "" {
+			callMatch = req.ToolCallID == "" || (action.Invocation.ActionID != "" && req.ToolCallID == action.Invocation.ActionID)
+		}
 		if req.ApprovalPlan == nil || req.Decision == nil || req.ProposedAction == nil || req.ProjectID != action.Scope.ProjectID ||
-			req.SessionID != action.Scope.SessionID || req.ToolCallID != expectedCallID {
+			req.SessionID != action.Scope.SessionID || !callMatch {
 			return nil, nil, fmt.Errorf("capability review has incomplete or foreign contributions")
 		}
 		partActionID := req.ProposedAction.Invocation.ActionID
-		if partActionID != "" && action.Invocation.ActionID != "" && partActionID != action.Invocation.ActionID && partActionID != expectedCallID {
+		if partActionID != "" && action.Invocation.ActionID != "" && partActionID != action.Invocation.ActionID && (expectedCallID == "" || partActionID != expectedCallID) {
 			return nil, nil, fmt.Errorf("capability review has incomplete or foreign contributions")
 		}
 		plan := req.ApprovalPlan
 		if err := plan.Validate(); err != nil {
 			return nil, nil, err
 		}
-		if plan.Stage != ApprovalStagePreSpawn {
+		if plan.Stage != ApprovalStagePreSpawn && plan.Stage != ApprovalStagePreDial {
 			return nil, nil, fmt.Errorf("capability review crosses approval stages")
 		}
 		plans = append(plans, plan)
+		pathSubjects = append(pathSubjects, plan.PathSubjects...)
 		held = held.merged(plan.Held)
 		subject.Targets = append(subject.Targets, plan.Subject.Targets...)
 		reasons = append(reasons, plan.Reasons...)
@@ -58,6 +71,9 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 		band, code := MaxConsequence(api.ConsequenceBand(part.ConsequenceBand), api.ConsequenceCode(part.ConsequenceCode), req.ConsequenceBand, req.ConsequenceCode)
 		part.ConsequenceBand, part.ConsequenceCode = string(band), string(code)
 		mergeCapabilityPresentation(&presentation, part)
+	}
+	if len(reviews) == 1 {
+		return reviews[0].Request.ApprovalPlan, reviews[0].Request.Decision, nil
 	}
 	reasons = compactGates(reasons)
 	if len(reasons) == 0 {
@@ -71,7 +87,19 @@ func ComposeCapabilityApprovals(action ProposedAction, reviews []*PreparedApprov
 		return nil, nil, ErrNoCommonApprovalDuration
 	}
 	options = append(options, combinedCapabilityQuiet(plans, options)...)
-	plan, err := NewApprovalPlan(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, FaceContext{})
+	allPathAccess := len(plans) > 0 && len(pathSubjects) > 0
+	for _, p := range plans {
+		if p.Subject.Kind != ApprovalSubjectPathAccess {
+			allPathAccess = false
+			break
+		}
+	}
+	if allPathAccess {
+		subject.Kind = ApprovalSubjectPathAccess
+		subject.Title = pathAccessTitle(pathSubjects)
+		presentation.Action = subject.Title
+	}
+	plan, err := NewApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, pathSubjects, FaceContext{})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -147,10 +175,15 @@ func uniqueCopy(values []string) []string {
 
 func combinedCapabilityOptions(plans []*ApprovalPlan) []ApprovalOption {
 	var out []ApprovalOption
+	seenRung := map[ApprovalOptionRung]bool{}
 	for _, candidate := range plans[0].Options {
 		if candidate.Group != "" || candidate.Kind == ApprovalOptionQuiet || candidate.DecisionAction != ApprovalOptionApprove {
 			continue
 		}
+		if seenRung[candidate.Rung] {
+			continue
+		}
+		seenRung[candidate.Rung] = true
 		option := candidate
 		option.ID = "capabilities_" + string(option.Rung)
 		option.Authority = append([]ApprovalAuthorityDelta(nil), candidate.Authority...)
@@ -188,42 +221,61 @@ func (p ApprovalPlan) OptionContinues(option ApprovalOption) bool {
 	if p.Subject.Kind == ApprovalSubjectActionSet {
 		return actionSetOptionContinues(p.Subject.Targets, option.Authority)
 	}
+	if p.Subject.Kind == ApprovalSubjectPathAccess {
+		return pathAccessOptionContinues(p.PathSubjects, option.Authority)
+	}
 	for _, delta := range option.Authority {
 		switch p.Subject.Kind {
 		case ApprovalSubjectAction, ApprovalSubjectDestinationSet, ApprovalSubjectSecret, ApprovalSubjectPackageSet, ApprovalSubjectProcessControl, ApprovalSubjectCredentialStore, ApprovalSubjectHostExecution:
-			if delta.Kind == AuthorityCurrentAction || delta.Kind == AuthorityGenericGrant {
+			if delta.Kind == AuthorityCurrentAction || delta.Kind == AuthorityGrant {
 				return true
 			}
 		case ApprovalSubjectSocketSet:
-			if delta.Kind == AuthoritySocketPermit || delta.Kind == AuthoritySocketChat {
+			if delta.Kind == AuthorityGrant && delta.Grant != nil &&
+				(delta.Grant.Scope == ApprovalGrantScopeOnce || delta.Grant.Scope == ApprovalGrantScopeChat) &&
+				delta.Grant.Predicate.Socket != nil && delta.Grant.Predicate.Socket.Valid() {
 				return true
 			}
 		case ApprovalSubjectDirectIP:
-			if delta.Kind == AuthorityDirectIPPermit || delta.Kind == AuthorityDirectIPChat {
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.DirectIP != nil && delta.Grant.Predicate.DirectIP.Valid() {
 				return true
 			}
-		case ApprovalSubjectLocalListen:
-			if delta.Kind == AuthorityLocalListenChat || delta.Kind == AuthorityCurrentAction {
+		case ApprovalSubjectLocalPort:
+			if delta.Kind == AuthorityCurrentAction ||
+				(delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Category == ApprovalGrantCategoryLocalPort && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Valid()) {
 				return true
 			}
-		case ApprovalSubjectLoopbackConnect:
-			if delta.Kind == AuthorityLoopbackConnectChat || delta.Kind == AuthorityCurrentAction {
-				return true
-			}
-		case ApprovalSubjectWriteRootSet:
-			if delta.Kind == AuthorityWriteRootChat || delta.Kind == AuthorityGrantedPath ||
-				(delta.Kind == AuthorityControlPlanePermit && delta.ControlPlaneAccess.Binding.Access == confine.AccessWrite) {
-				return true
-			}
-		case ApprovalSubjectReadPathSet:
-			if delta.Kind == AuthorityReadPathChat ||
-				(delta.Kind == AuthorityControlPlanePermit && delta.ControlPlaneAccess.Binding.Access == confine.AccessRead) {
-				return true
-			}
-		case ApprovalSubjectActionSet:
+		case ApprovalSubjectPathAccess, ApprovalSubjectActionSet:
 		}
 	}
 	return false
+}
+
+func pathAccessOptionContinues(subjects []ApprovalPathSubject, authority []ApprovalAuthorityDelta) bool {
+	if len(subjects) == 0 {
+		return false
+	}
+	for _, delta := range authority {
+		if delta.Kind == AuthorityCurrentAction ||
+			(delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.ControlPlane != nil) {
+			return true
+		}
+	}
+	pathDeltas := make([]*pathgrant.Path, 0, len(authority))
+	for _, delta := range authority {
+		if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
+			pathDeltas = append(pathDeltas, delta.Grant.Predicate.Path)
+		}
+	}
+	if len(pathDeltas) < len(subjects) {
+		return false
+	}
+	for i, subj := range subjects {
+		if !pathDeltas[i].Access.Permits(subj.Access) {
+			return false
+		}
+	}
+	return true
 }
 
 func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuthorityDelta) bool {
@@ -234,6 +286,8 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 			required["socket"] = true
 		case "direct_ip":
 			required["direct_ip"] = true
+		case "local_port":
+			required["local_port"] = true
 		case "local_listen":
 			required["local_listen"] = true
 		case "loopback_connect":
@@ -244,6 +298,12 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 			required["write_path"] = true
 		case "read_path":
 			required["read_path"] = true
+		case "path":
+			if access, _ := target.Details["access"].(string); access == string(pathgrant.AccessRead) {
+				required["read_path"] = true
+			} else {
+				required["write_path"] = true
+			}
 		case "control_plane_read", "control_plane_write":
 			required[target.Kind] = true
 		default:
@@ -253,32 +313,47 @@ func actionSetOptionContinues(targets []ApprovalTarget, authority []ApprovalAuth
 	covered := map[string]bool{}
 	for _, delta := range authority {
 		switch delta.Kind {
-		case AuthorityCurrentAction, AuthorityGenericGrant:
-			if delta.Kind == AuthorityGenericGrant && delta.Grant != nil && delta.Grant.Predicate.Category == ApprovalGrantCategorySecret {
+		case AuthorityCurrentAction, AuthorityGrant:
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Category == ApprovalGrantCategorySecret {
 				covered["secret"] = true
 				continue
 			}
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Path != nil {
+				switch delta.Grant.Predicate.Path.Access {
+				case pathgrant.AccessWrite:
+					covered["write_path"] = true
+				case pathgrant.AccessRead:
+					covered["read_path"] = true
+				}
+			}
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.LocalPort != nil && delta.Grant.Predicate.LocalPort.Valid() {
+				covered["local_port"] = true
+				if delta.Grant.Predicate.LocalPort.Listen {
+					covered["local_listen"] = true
+				}
+				if delta.Grant.Predicate.LocalPort.Connect {
+					covered["loopback_connect"] = true
+				}
+			}
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.Socket != nil && delta.Grant.Predicate.Socket.Valid() {
+				covered["socket"] = true
+			}
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.DirectIP != nil && delta.Grant.Predicate.DirectIP.Valid() {
+				covered["direct_ip"] = true
+			}
+			if delta.Kind == AuthorityGrant && delta.Grant != nil && delta.Grant.Predicate.ControlPlane != nil && delta.Grant.Predicate.ControlPlane.Valid() {
+				covered["control_plane_"+string(delta.Grant.Predicate.ControlPlane.Binding.Access)] = true
+			}
 			if delta.Kind == AuthorityCurrentAction {
 				covered["secret"] = true
+				covered["local_port"] = true
+				// Current-action covers the local-network and path axes on this spawn.
+				covered["local_listen"] = true
+				covered["loopback_connect"] = true
+				covered["write_path"] = true
+				covered["read_path"] = true
 			}
 			covered["action"] = true
-			// Current-action covers both local-network axes on this spawn.
-			covered["local_listen"] = true
-			covered["loopback_connect"] = true
-		case AuthoritySocketPermit, AuthoritySocketChat:
-			covered["socket"] = true
-		case AuthorityDirectIPPermit, AuthorityDirectIPChat:
-			covered["direct_ip"] = true
-		case AuthorityLocalListenChat:
-			covered["local_listen"] = true
-		case AuthorityLoopbackConnectChat:
-			covered["loopback_connect"] = true
-		case AuthorityWriteRootChat, AuthorityGrantedPath:
-			covered["write_path"] = true
-		case AuthorityReadPathChat:
-			covered["read_path"] = true
-		case AuthorityControlPlanePermit:
-			covered["control_plane_"+string(delta.ControlPlaneAccess.Binding.Access)] = true
 		case AuthorityAskQuiet, AuthorityTrustDestination:
 		}
 	}

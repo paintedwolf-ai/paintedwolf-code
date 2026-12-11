@@ -5,13 +5,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestConfiguredRuleSetDisablesAndDowngrades(t *testing.T) {
 	rs := NewRuleSet([]*Rule{
-		{ID: "WARN_ME", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: EffectWarn, Enforcement: "enforce"},
-		{ID: "BLOCK_ME", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: EffectBlock, Enforcement: "enforce"},
+		{ID: "WARN_ME", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectWarn, Enforcement: "enforce"},
+		{ID: "BLOCK_ME", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectBlock, Enforcement: "enforce"},
 	})
 	configured, err := ConfiguredRuleSet([]any{map[string]any{
 		"oar_config": "1.0",
@@ -33,7 +34,7 @@ func TestConfiguredRuleSetDisablesAndDowngrades(t *testing.T) {
 
 func TestConfiguredRuleSetRejectsMandatoryDowngrade(t *testing.T) {
 	rs := NewRuleSet([]*Rule{
-		{ID: "MUST", Kind: KindInvariant, Anchor: AnchorToolPreInvoke, Effect: EffectBlock, Enforcement: "enforce", Mandatory: true},
+		{ID: "MUST", Kind: KindInvariant, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectBlock, Enforcement: "enforce", Mandatory: true},
 	})
 	_, err := ConfiguredRuleSet([]any{map[string]any{
 		"oar_config":  "1.0",
@@ -46,7 +47,7 @@ func TestConfiguredRuleSetRejectsMandatoryDowngrade(t *testing.T) {
 
 func TestConfiguredRuleSetDoesNotMutateSharedCatalog(t *testing.T) {
 	shared := NewRuleSet([]*Rule{
-		{ID: "RULE", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: EffectWarn, Enforcement: "enforce"},
+		{ID: "RULE", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectWarn, Enforcement: "enforce"},
 	})
 	configured, err := ConfiguredRuleSet([]any{map[string]any{
 		"oar_config": "1.0",
@@ -62,7 +63,7 @@ func TestConfiguredRuleSetDoesNotMutateSharedCatalog(t *testing.T) {
 
 func TestConfiguredProjectRuleSetMissingReturnsSharedCatalog(t *testing.T) {
 	rs := NewRuleSet([]*Rule{
-		{ID: "KEEP", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: EffectWarn, Enforcement: "enforce"},
+		{ID: "KEEP", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectWarn, Enforcement: "enforce"},
 	})
 	configured, err := ConfiguredProjectRuleSet(rs, t.TempDir())
 	testutil.FailErr(t, "missing overlay", err)
@@ -81,7 +82,7 @@ func TestConfiguredProjectRuleSetReadsOverlayWithoutMutation(t *testing.T) {
 	testutil.FailErr(t, "mkdir", os.MkdirAll(path, 0o700))
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(path, "oar-config.yaml"), []byte("oar_config: \"1.0\"\ndisable: [KEEP]\n"), 0o600))
 	rs := NewRuleSet([]*Rule{
-		{ID: "KEEP", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: EffectWarn, Enforcement: "enforce"},
+		{ID: "KEEP", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectWarn, Enforcement: "enforce"},
 	})
 	configured, err := ConfiguredProjectRuleSet(rs, dir)
 	testutil.FailErr(t, "apply overlay", err)

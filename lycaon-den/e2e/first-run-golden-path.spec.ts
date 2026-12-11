@@ -10,7 +10,7 @@ import {
 
 /**
  * App-level half of the clean-Mac release gate; the install half is the manual
- * procedure in docs/dev-tasks.md § Clean-Mac validation.
+ * procedure in docs/operations/release.md § Clean-Mac validation.
  */
 webE2e.describe("first-run golden path", () => {
   webE2e("onboarding gates until a provider is configured", async ({ page, request }) => {

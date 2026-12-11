@@ -26,6 +26,9 @@ func (v *View) Intent() []IntentEntry {
 	})
 
 	sort.Slice(out, func(i, j int) bool {
+		if out[i].Address.WorkspaceKey != out[j].Address.WorkspaceKey {
+			return out[i].Address.WorkspaceKey < out[j].Address.WorkspaceKey
+		}
 		if out[i].Address.Root != out[j].Address.Root {
 			return out[i].Address.Root < out[j].Address.Root
 		}

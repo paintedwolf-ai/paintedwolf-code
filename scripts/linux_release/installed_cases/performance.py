@@ -1,4 +1,4 @@
-"""Measure the selected installed app: latency is reported, never judged; resource budgets are judged."""
+"""Measure the selected installed app against the declared launch, idle and resource ceilings."""
 from __future__ import annotations
 
 import json
@@ -12,14 +12,17 @@ import subprocess
 import tempfile
 import time
 
-from .app import InstalledApp, process_identity
-from .desktop_workflow_latency_gui import workflow_samples_gui
+from .app import InstalledApp, process_identity, session_environment
+from . import engine_work as work_snapshot
+from .desktop_workflow_latency_gui import _invocation_succeeded, _open_turn, workflow_samples_gui
+from .parallel import analogs as parallel_analogs
+from .parallel.gui import parallel_samples_gui
 from .provider import ProviderFixture
 from .records import CaseFailed, CaseUnavailable, retain
-from .security_boundary import successful_invocation
-from .workflow import ToolTurn, accepted, wait_settled
+from .workflow import wait_settled
 
 SAMPLES = 20
+TIME_BUDGET_SECONDS = 1500  # ten-minute soak plus two idle windows and launch
 BUDGET_PATH = Path(__file__).resolve().parents[3] / 'lycaon/cmd/lycaon-perf/budgets.json'
 SOFTWARE_RENDERER_TOKENS = ('llvmpipe', 'softpipe', 'swrast', 'swiftshader', 'lavapipe')
 GPU_DEVICE_PREFIXES = ('/dev/dri/renderD', '/dev/dri/card', '/dev/nvidia')
@@ -36,12 +39,16 @@ def distribution(values: list[float]) -> dict:
     return result
 
 
-def limits() -> dict:
-    resources = json.loads(BUDGET_PATH.read_text())['resources']
-    selected = {name: resources[name] for name in ('peak_rss_bytes', 'rss_growth_bytes')}
+def _declared(section: str, names: tuple[str, ...]) -> dict:
+    declared = json.loads(BUDGET_PATH.read_text()).get(section, {})
+    selected = {name: declared.get(name) for name in names}
     if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in selected.values()):
-        raise ValueError('existing absolute resource budget is invalid')
+        raise ValueError(f'declared {section} budget is missing or invalid')
     return selected
+
+
+def limits() -> dict:
+    return _declared('resources', ('peak_rss_bytes', 'rss_growth_bytes'))
 
 
 def resources(identity: dict) -> dict:
@@ -149,8 +156,8 @@ def tree_resources(root_pid: int, engine_identity: dict) -> dict:
     }
 
 
-def _run_probe_command(command: list[str], *, timeout: int = 10) -> str | None:
-    if not shutil.which(command[0]):
+def _run_probe_command(command: list[str], *, timeout: int = 10, env: dict | None = None) -> str | None:
+    if not shutil.which(command[0], path=None if env is None else env.get('PATH')):
         return None
     try:
         completed = subprocess.run(
@@ -161,24 +168,26 @@ def _run_probe_command(command: list[str], *, timeout: int = 10) -> str | None:
             text=True,
             timeout=timeout,
             check=False,
+            env=env,
         )
     except (OSError, subprocess.SubprocessError):
         return None
     return completed.stdout.strip() if completed.returncode == 0 and completed.stdout else None
 
 
-def _probe_graphical_session() -> dict:
+def _probe_graphical_session(env: dict | None = None) -> dict:
     """Verify an active graphical systemd-logind session (X11 or Wayland)."""
-    display = os.environ.get('DISPLAY', '')
-    wayland = os.environ.get('WAYLAND_DISPLAY', '')
-    session_id = os.environ.get('XDG_SESSION_ID', '')
-    session_type = os.environ.get('XDG_SESSION_TYPE', '').strip().lower()
+    environment = os.environ if env is None else env
+    display = environment.get('DISPLAY', '')
+    wayland = environment.get('WAYLAND_DISPLAY', '')
+    session_id = environment.get('XDG_SESSION_ID', '')
+    session_type = environment.get('XDG_SESSION_TYPE', '').strip().lower()
     session_state = None
     remote = None
-    if session_id and shutil.which('loginctl'):
+    if session_id:
         output = _run_probe_command(
             ['loginctl', 'show-session', session_id, '-p', 'Type', '-p', 'State', '-p', 'Remote'],
-            timeout=5,
+            timeout=5, env=env,
         )
         if output:
             props: dict[str, str] = {}
@@ -192,8 +201,8 @@ def _probe_graphical_session() -> dict:
     active = (
         session_type in {'x11', 'wayland'}
         and bool(display or wayland)
-        and (session_state in {None, 'active', 'online'})
-        and (remote != 'yes')
+        and session_state == 'active'
+        and remote == 'no'
     )
     return {
         'graphical_session_active': active,
@@ -206,7 +215,7 @@ def _probe_graphical_session() -> dict:
     }
 
 
-def _probe_graphics_renderer() -> dict:
+def _probe_graphics_renderer(env: dict | None = None) -> dict:
     """Query host graphics stack (glxinfo/eglinfo/vulkaninfo/nvidia-smi) and distinguish hardware vs software renderers."""
     probes: dict[str, str] = {}
     for name, cmd in [
@@ -215,7 +224,7 @@ def _probe_graphics_renderer() -> dict:
         ('vulkaninfo', ['vulkaninfo', '--summary']),
         ('nvidia_smi', ['nvidia-smi', '--query-gpu=name,driver_version', '--format=csv,noheader']),
     ]:
-        out = _run_probe_command(cmd, timeout=10)
+        out = _run_probe_command(cmd, timeout=10, env=env)
         if out:
             probes[name] = out
 
@@ -343,13 +352,15 @@ def probe_gpu_and_session(
     require_hardware_gpu: bool = False,
     app_software_rendering: bool = False,
     app_gpu_evidence: dict | None = None,
+    app_session: dict | None = None,
 ) -> dict:
     """Measure host GPU availability and app-specific GPU usage as distinct facts (Decision 098)."""
-    session = _probe_graphical_session()
-    renderer = _probe_graphics_renderer()
+    environment = session_environment(app_session) if app_session is not None else None
+    session = _probe_graphical_session(environment)
+    renderer = _probe_graphics_renderer(environment)
     fds = _inspect_process_tree_gpu_fds(root_pid)
     fd_blocked = bool(fds.get('gpu_fd_inspection_blocked_by_non_dumpable'))
-    app_sw_env = _detect_app_software_env()
+    app_sw_env = _detect_app_software_env(environment)
     app_sw_detected = bool(app_software_rendering or app_sw_env)
 
     if renderer['software_renderer_matches']:
@@ -437,116 +448,447 @@ def _evaluate_status(observations: dict) -> str:
 
 
 def start_samples(binding: dict) -> tuple[dict, dict]:
+    """Restarts to an interactive window. Each is judged on counted work since its engine started, read at the
+    window: one engine, every startup task once, no polls and only the waits the engine declares, the same on
+    every restart. Elapsed times are evidence (decision 271)."""
     from .desktop_ui import interactive_window
-    timings, windows, engine_ids = [], [], []
+    timings, windows, engine_ids, respawned, started_work = [], [], [], [], []
     streams = {'app-stdout': bytearray(), 'app-stderr': bytearray()}
-    for _ in range(SAMPLES):
-        app = InstalledApp(binding, timeout=60)
-        started = time.monotonic()
-        try:
-            with app:
-                window = interactive_window(app)
-                timings.append((time.monotonic() - started) * 1000)
-                windows.append(window)
-                engine_ids.append(app.observations['engine_identity'])
-        finally:
-            app.stop()
-            if not app.observations.get('capture_complete') or app.observations.get('output_limit'):
-                raise ValueError('performance launch lost its bounded process capture')
-            for name, raw in app.streams().items():
-                if len(streams[name]) + len(raw) > 8 << 20:
-                    raise ValueError('performance launch evidence exceeds its aggregate bound')
-                streams[name].extend(raw)
+    snapshot_settings = work_snapshot.enable_snapshot()
+    try:
+        for _ in range(SAMPLES):
+            app = InstalledApp(binding, timeout=60)
+            started = time.monotonic()
+            try:
+                with app:
+                    window = interactive_window(app)
+                    timings.append((time.monotonic() - started) * 1000)
+                    windows.append(window)
+                    engine = app.observations['engine_identity']
+                    engine_ids.append(engine)
+                    # One engine per launch: the ready engine still serves once the window is interactive.
+                    try:
+                        serving = process_identity(engine['pid']) == engine
+                    except (OSError, ValueError):
+                        serving = False
+                    if not serving:
+                        respawned.append(len(timings) - 1)
+                    try:
+                        started_work.append(work_snapshot.started_read())
+                    except CaseUnavailable:
+                        started_work.append(None)
+            finally:
+                app.stop()
+                work_snapshot.forget_snapshot()
+                if not app.observations.get('capture_complete') or app.observations.get('output_limit'):
+                    raise ValueError('performance launch lost its bounded process capture')
+                for name, raw in app.streams().items():
+                    if len(streams[name]) + len(raw) > 8 << 20:
+                        raise ValueError('performance launch evidence exceeds its aggregate bound')
+                    streams[name].extend(raw)
+    finally:
+        work_snapshot.disable_snapshot(snapshot_settings)
+    failures = [{'analog': 'restart.engine-respawned', 'sample_index': index} for index in respawned]
+    remaining = ['boot-bound-cold-launch']
+    read = [work for work in started_work if work is not None and work_snapshot.waits_read(work)]
+    if len(read) != len(started_work):
+        remaining.append('restart-analogs-unread')
+    else:
+        declared = read[0]['gauges']['declared_waits']
+        for index, work in enumerate(read):
+            failures.extend({**failure, 'sample_index': index} for failure in work_snapshot.judge_startup(work['counters']))
+            failures.extend(work_snapshot.judge_waits(work['counters'], declared, 'restart', sample_index=index))
+        failures.extend(work_snapshot.judge_fixed_waits([work['counters'] for work in read], declared, 'restart'))
+    # A hosted runner cannot reboot; the boot-bound cold launch is judged on a disposable guest.
     return {'measurements_ms': {'restart.ready': distribution(timings)}, 'samples_ms': timings, 'windows': windows,
-            'engine_identities': engine_ids, 'cache_state': 'uncontrolled',
-            'remaining_requirements': ['boot-bound-cold-launch', 'qualified-macos-reference', 'GUI-responsiveness']}, \
+            'engine_identities': engine_ids, 'cache_state': 'uncontrolled', 'failures': failures,
+            'engine_work_since_start': [None if work is None else work_snapshot.wait_evidence(work['counters'])
+                                        for work in started_work],
+            'remaining_requirements': remaining}, \
            {key: bytes(value) for key, value in streams.items()}
 
 
-def workflow_samples(binding: dict) -> tuple[dict, dict]:
-    app = InstalledApp(binding)
-    samples = {'session.prepare': [], 'prompt.settle': []}
-    witnesses = []
-    with tempfile.TemporaryDirectory(prefix='paintedwolf-installed-perf-') as directory:
-        project = Path(directory)
-        (project / 'fixture.txt').write_text('Installed performance fixture.\n')
+IDLE_SAMPLES = 31
+SOAK_SECONDS = 600
+SOAK_COMMANDS = ('printf installed-performance-soak', 'ls -la', 'grep -rc fixture .', 'wc -c fixture.txt')
+SOAK_CHURN_FILES = 64
+
+
+def idle_limits() -> dict:
+    """Declared idle rates, recorded as evidence; the soak gates idle work by counts."""
+    return _declared('idle', ('engine_cpu_percent', 'engine_wakeups_per_second'))
+
+
+# Work is judged in counts, never in time. Each limit is either structural or
+# a stated design choice.
+# Structural:
+#   - Idle work is zero. Counted work advances the engine's sequence, and
+#     periodic loop wakes do not, so an idle window advances it by nothing.
+#     Store statements and commits advance the sequence too, so counted work
+#     excludes them and they are judged against declared heartbeats: a loop
+#     that reads the store when it finds no work declares its fixed statements
+#     per wake. Idle and the recovery's second half run no store statement
+#     outside declared loops, and each declared loop stays within its
+#     statements per wake for its wakes plus one edge wake per instance, so the
+#     work per wake does not grow across the soak.
+#   - One burst of deletions is one batch.
+#   - A structural bound, not a rate limit: each periodic loop wakes at most its peak instances times (the reference
+#     loop's wakes plus one, scaled by the two declared periods, plus one). The
+#     reference is the WAL checkpointer, which runs for the engine's lifetime.
+#     Both counts are read in the same snapshot.
+# Design choices:
+#   - The soak repeats identical turns. Per-turn work that grows with the turn
+#     count exceeds twice the first turns' work well before the seventh turn,
+#     while repeated identical turns stay within it.
+# CPU percent and wakeup rates are evidence only.
+SOAK_WORK_LIMITS = {
+    'idle.counted_work': 0, 'idle.undeclared_store_statements': 0,
+    'idle.declared_store_statements_over_allowed': 1.0,
+    'recovery.second_half.counted_work': 0, 'recovery.second_half.undeclared_store_statements': 0,
+    'recovery.second_half.declared_store_statements_over_allowed': 1.0,
+    'run.periodic_wakes_over_declared': 1.0,
+    'soak.process_launches_turn_growth': 2.0, 'soak.store_statements_turn_growth': 2.0,
+    'soak.engine_wakeups_turn_growth': 2.0, 'soak.engine_cpu_ticks_turn_growth': 2.0,
+    'recovery.process_launches': 0, 'recovery.source_change_flushes': 1,
+    'recovery.engine_wakeups_excess_over_turn': 0.25, 'recovery.engine_wakeups_second_half_over_idle': 2.0,
+    'recovery.engine_cpu_ticks_over_turn': 1.0,
+}
+PERIODIC_REFERENCE = 'db.RunWALCheckpointer'
+
+
+def periodic_wakes_over_declared(first: dict, last: dict) -> tuple[float, dict]:
+    """Largest ratio of a periodic loop's wakes to the wakes its declared period allows."""
+    periods, peaks = last['periodic_period_ms'], last['periodic_peak_instances']
+    wakes = {name: last['periodic_wakes'].get(name, 0) - first['periodic_wakes'].get(name, 0) for name in last['periodic_wakes']}
+    if PERIODIC_REFERENCE not in wakes or periods.get(PERIODIC_REFERENCE, 0) <= 0:
+        raise ValueError('engine snapshot lacks its reference periodic loop')
+    reference = wakes[PERIODIC_REFERENCE]
+    ratios = {}
+    for name, count in wakes.items():
+        period, peak = periods.get(name, 0), peaks.get(name, 0)
+        if period <= 0 or peak <= 0:
+            raise ValueError(f'periodic loop {name} has no declared period')
+        allowed = peak * ((reference + 1) * periods[PERIODIC_REFERENCE] / period + 1)
+        ratios[name] = {'wakes': count, 'allowed': allowed, 'ratio': count / allowed}
+    return max(entry['ratio'] for entry in ratios.values()), ratios
+
+
+def soak_work_analogs(idle: dict, soak: dict, recovery: dict) -> dict:
+    wakeups, ticks = soak['engine_wakeups_per_turn'], soak['engine_cpu_ticks_per_turn']
+    statements = [turn['store_statements'] for turn in soak['engine_work_per_turn']]
+    launches = [turn['process_launches'] for turn in soak['engine_work_per_turn']]
+    if len(wakeups) < 3:
+        raise ValueError('performance soak needs three turns to judge per-turn work growth')
+    if min(wakeups[:2]) <= 0 or min(ticks[:2]) <= 0 or min(statements[:2]) <= 0 or idle['engine_wakeups'] <= 0:
+        raise ValueError('performance soak observed no engine work to compare')
+    recovery_ticks = recovery['samples'][-1]['cpu_ticks'] - recovery['samples'][0]['cpu_ticks']
+
+    def second_half(window: dict) -> int:
+        rows = window['samples']
+        return rows[-1]['engine_thread_wakeups'] - rows[len(rows) // 2]['engine_thread_wakeups']
+
+    periodic, _ = periodic_wakes_over_declared(idle['engine_work_reads'][0], recovery['engine_work_reads'][-1])
+    analogs = {'idle.counted_work': idle['engine_work']['counted_work'],
+               'idle.undeclared_store_statements': idle['engine_work']['undeclared_store_statements'],
+               'idle.declared_store_statements_over_allowed':
+                   idle['engine_work']['declared_store_statements_over_allowed'],
+               'recovery.second_half.undeclared_store_statements':
+                   recovery['engine_work_second_half']['undeclared_store_statements'],
+               'recovery.second_half.declared_store_statements_over_allowed':
+                   recovery['engine_work_second_half']['declared_store_statements_over_allowed'],
+               'recovery.second_half.counted_work': recovery['engine_work_second_half']['counted_work'],
+               'run.periodic_wakes_over_declared': periodic}
+    analogs.update({
+        'soak.process_launches_turn_growth': launches[-1] / max(1, min(launches[:2])),
+        'soak.store_statements_turn_growth': statements[-1] / min(statements[:2]),
+        'soak.engine_wakeups_turn_growth': wakeups[-1] / min(wakeups[:2]),
+        'soak.engine_cpu_ticks_turn_growth': ticks[-1] / min(ticks[:2]),
+        'recovery.process_launches': recovery['engine_work']['process_launches'],
+        'recovery.source_change_flushes': recovery['engine_work']['source_change_flushes'],
+        'recovery.engine_wakeups_excess_over_turn':
+            max(0, recovery['engine_wakeups'] - idle['engine_wakeups']) / statistics.median(wakeups),
+        'recovery.engine_wakeups_second_half_over_idle': second_half(recovery) / max(1, second_half(idle)),
+        'recovery.engine_cpu_ticks_over_turn': recovery_ticks / statistics.median(ticks),
+    })
+    return analogs
+
+
+# Flat soak names for the engine's counter families; a family the engine has
+# not yet counted in reads as zero.
+ENGINE_WORK_COUNTERS = {
+    'goroutines_created': ('runtime', 'goroutines_created'),
+    'gc_cycles': ('runtime', 'gc_cycles'),
+    'process_launches': ('process', 'launches'),
+    'store_statements': ('store', 'statements'),
+    'store_transactions': ('store', 'transactions'),
+    'source_change_flushes': ('source_feed', 'change_flushes'),
+    'source_changes_flushed': ('source_feed', 'changes_flushed'),
+    'scan_dispatches': ('scan', 'root_dispatches'),
+}
+ENGINE_WORK_COUNTS = tuple(ENGINE_WORK_COUNTERS)
+
+
+def engine_work(app) -> dict:
+    """The soak's flat names for the engine's work counts and loop gauges in its profile snapshot."""
+    snapshot = work_snapshot.read()
+    counters, gauges = snapshot['counters'], snapshot['gauges']
+    work = {'sequence': snapshot['sequence'], 'goroutines': snapshot['goroutines'], 'counters': counters}
+    periodic = {'periodic_wakes': counters.get('periodic_wakes') or {},
+                'periodic_period_ms': gauges.get('periodic_period_ms') or {},
+                'periodic_peak_instances': gauges.get('periodic_peak_instances') or {},
+                'periodic_statements_per_wake': gauges.get('periodic_statements_per_wake') or {}}
+    work.update(periodic)
+    work.update({key: counters.get(family, {}).get(name, 0) for key, (family, name) in ENGINE_WORK_COUNTERS.items()})
+    return work
+
+
+def work_between(before: dict, after: dict) -> dict:
+    counts = {key: after[key] - before[key] for key in ENGINE_WORK_COUNTS}
+    if any(value < 0 for value in counts.values()):
+        raise ValueError('engine work count fell within its captured lifetime')
+    counts['goroutines_added'] = after['goroutines'] - before['goroutines']
+    # The sequence advances once per store statement and commit; counted work
+    # is everything else, and store work is judged against declarations.
+    counts['counted_work'] = (after['sequence'] - before['sequence']
+                              - counts['store_statements'] - counts['store_transactions'])
+    counts.update(declared_store_work(before, after, counts['store_statements']))
+    # Every changed counter is evidence naming the work; the periodic wakes are
+    # judged separately and the runtime and store families are counted above.
+    changed = {}
+    for family, values in after['counters'].items():
+        if family in ('periodic_wakes', 'runtime', 'store'):
+            continue
+        earlier = before['counters'].get(family) or {}
+        deltas = {name: value - earlier.get(name, 0) for name, value in values.items() if value != earlier.get(name, 0)}
+        if deltas:
+            changed[family] = deltas
+    counts['changed'] = changed
+    if counts['counted_work'] < 0:
+        raise ValueError('engine work sequence fell within its captured lifetime')
+    return counts
+
+
+def declared_store_work(before: dict, after: dict, statements: int) -> dict:
+    """Store statements outside declared idle loops, and the declared loops' largest share of their allowance.
+
+    A loop declares the fixed statements one wake runs when it finds no work.
+    Its allowance is that count times its wakes in the window plus one wake per
+    instance that straddles a window edge.
+    """
+    declared = after['periodic_statements_per_wake']
+    peaks = after['periodic_peak_instances']
+    by_loop_before = before['counters'].get('store_statements_by_loop') or {}
+    by_loop = {name: value - by_loop_before.get(name, 0)
+               for name, value in (after['counters'].get('store_statements_by_loop') or {}).items()}
+    loops = {}
+    for name, per_wake in declared.items():
+        if per_wake <= 0:
+            continue
+        wakes = after['periodic_wakes'].get(name, 0) - before['periodic_wakes'].get(name, 0)
+        allowed = per_wake * (wakes + max(1, peaks.get(name, 1)))
+        loops[name] = {'statements': by_loop.get(name, 0), 'wakes': wakes, 'per_wake': per_wake,
+                       'ratio': by_loop.get(name, 0) / allowed}
+    return {'undeclared_store_statements': statements - sum(loop['statements'] for loop in loops.values()),
+            'declared_store_statements_over_allowed': max((loop['ratio'] for loop in loops.values()), default=0.0),
+            'declared_store_loops': loops}
+
+
+def thread_wakeups(pid: int) -> int:
+    """Sum voluntary and involuntary context switches over every thread of one process."""
+    total = 0
+    for status in Path(f'/proc/{pid}/task').glob('*/status'):
         try:
-            with app:
-                for index in range(SAMPLES):
-                    turn_project = project / str(index)
-                    turn_project.mkdir()
-                    (turn_project / 'fixture.txt').write_text('Installed performance fixture.\n')
-                    with ProviderFixture([{'name': 'command', 'arguments': {'command': 'printf installed-performance-fixture'}}]) as provider:
-                        started = time.monotonic()
-                        with ToolTurn(app, provider, turn_project) as turn:
-                            samples['session.prepare'].append((time.monotonic() - started) * 1000)
-                            started = time.monotonic()
-                            turn.submit()
-                            results = turn.wait(timeout=60)
-                            wait_settled(app, turn.session_id)
-                            samples['prompt.settle'].append((time.monotonic() - started) * 1000)
-                            if not successful_invocation(results):
-                                raise ValueError('performance fixture command did not actually complete')
-                            witnesses.append(turn.observations)
-        finally:
-            app.stop()
-    if not app.observations.get('capture_complete') or app.observations.get('output_limit'):
-        raise ValueError('performance workflow lost its bounded process capture')
-    return {'measurements_ms': {key: distribution(value) for key, value in samples.items()},
-            'samples_ms': samples, 'workload': 'deterministic-local-provider-command', 'witnesses': witnesses,
-            'remaining_requirements': ['Bialy-load-reference-and-turn-latency', 'Bialy-quality-parity',
-                                       'parallel-index-search-scan', 'qualified-macos-reference']}, app.streams()
+            text = status.read_text()
+        except OSError:
+            continue
+        for line in text.splitlines():
+            key, separator, value = line.partition(':')
+            if separator and key in {'voluntary_ctxt_switches', 'nonvoluntary_ctxt_switches'} and value.strip().isdecimal():
+                total += int(value.strip())
+    return total
+
+
+def tree_wakeups(root_pid: int, engine_pid: int) -> int:
+    pids = _descendant_pids(root_pid)
+    if engine_pid not in pids:
+        pids.append(engine_pid)
+    return sum(thread_wakeups(pid) for pid in pids)
+
+
+def _quiescent_work(app) -> dict:
+    """The soak's work read once every started request is answered, so a window never opens on one in flight."""
+    return work_snapshot.quiescent(lambda: engine_work(app))
+
+
+def _idle_window(app, root_pid: int, identity: dict) -> dict:
+    """One identity-bound idle window: RSS/CPU rows, thread-summed wakeups and engine work counts.
+
+    The window opens once every started request has completed.
+    """
+    rows = []
+    work = [_quiescent_work(app)]
+    wakeups = [(thread_wakeups(identity['pid']), tree_wakeups(root_pid, identity['pid']))]
+    for index in range(IDLE_SAMPLES):
+        rows.append(tree_resources(root_pid, identity))
+        rows[-1]['engine_thread_wakeups'] = thread_wakeups(identity['pid'])
+        if index == IDLE_SAMPLES // 2:
+            work.append(engine_work(app))
+        if index < IDLE_SAMPLES - 1:
+            time.sleep(1)
+    wakeups.append((thread_wakeups(identity['pid']), tree_wakeups(root_pid, identity['pid'])))
+    work.append(engine_work(app))
+    if any(after[key] < before[key] for before, after in zip(rows, rows[1:])
+           for key in ('at_monotonic', 'cpu_ticks', 'context_switches')):
+        raise ValueError('engine resource counter regressed within its captured lifetime')
+    elapsed = rows[-1]['at_monotonic'] - rows[0]['at_monotonic']
+    if elapsed <= 0:
+        raise ValueError('performance resource sample interval is empty')
+    ticks = os.sysconf('SC_CLK_TCK')
+    return {'samples': rows, 'elapsed_seconds': elapsed,
+            'engine_work': work_between(work[0], work[2]), 'engine_work_second_half': work_between(work[1], work[2]),
+            'engine_work_reads': [work[0], work[2]],
+            'engine_cpu_percent': 100 * (rows[-1]['cpu_ticks'] - rows[0]['cpu_ticks']) / ticks / elapsed,
+            'desktop_tree_cpu_percent': 100 * (rows[-1]['desktop_tree_cpu_ticks'] - rows[0]['desktop_tree_cpu_ticks']) / ticks / elapsed
+            if 'desktop_tree_cpu_ticks' in rows[0] else None,
+            'engine_wakeups': max(0, wakeups[1][0] - wakeups[0][0]),
+            'engine_wakeups_per_second': max(0, wakeups[1][0] - wakeups[0][0]) / elapsed,
+            'desktop_tree_wakeups_per_second': max(0, wakeups[1][1] - wakeups[0][1]) / elapsed,
+            'main_thread_context_switches_per_second': (rows[-1]['context_switches'] - rows[0]['context_switches']) / elapsed}
+
+
+def _mixed_soak(app, root_pid: int, identity: dict, project: Path) -> dict:
+    """Run deterministic tool turns with project file churn for SOAK_SECONDS, sampling between turns."""
+    rows, settle_ms, witnesses = [tree_resources(root_pid, identity)], [], []
+    turn_wakeups, turn_ticks, turn_work = [], [], []
+    started = time.monotonic()
+    index = 0
+    while time.monotonic() - started < SOAK_SECONDS:
+        before_wakeups, before_ticks, before_work = thread_wakeups(identity['pid']), rows[-1]['cpu_ticks'], engine_work(app)
+        turn_project = project / f'soak-{index}'
+        turn_project.mkdir()
+        (turn_project / 'fixture.txt').write_text('Installed performance soak fixture.\n')
+        for churn in range(SOAK_CHURN_FILES):
+            (turn_project / f'churn-{churn}.txt').write_text(f'fixture {index} {churn}\n' * 32)
+        command = SOAK_COMMANDS[index % len(SOAK_COMMANDS)]
+        with ProviderFixture([{'name': 'command', 'arguments': {'command': command}}]) as provider:
+            turn, via_gui = _open_turn(app, provider, turn_project)
+            with turn:
+                turn_started = time.monotonic()
+                turn.submit()
+                results = turn.wait(timeout=60)
+                if not via_gui:
+                    wait_settled(app, turn.session_id)
+                settle_ms.append((time.monotonic() - turn_started) * 1000)
+                if not _invocation_succeeded(results, via_gui=via_gui):
+                    raise ValueError('performance soak command did not actually complete')
+                witnesses.append({'index': index, 'command': command, 'via_gui': via_gui,
+                                  'session': getattr(turn, 'session_id', None)})
+        for churn in range(0, SOAK_CHURN_FILES, 2):
+            (turn_project / f'churn-{churn}.txt').unlink()
+        rows.append(tree_resources(root_pid, identity))
+        turn_wakeups.append(thread_wakeups(identity['pid']) - before_wakeups)
+        turn_work.append(work_between(before_work, engine_work(app)))
+        turn_ticks.append(rows[-1]['cpu_ticks'] - before_ticks)
+        index += 1
+    if index == 0:
+        raise ValueError('performance soak completed no turns')
+    return {'samples': rows, 'turns': index, 'elapsed_seconds': time.monotonic() - started,
+            'workload': 'deterministic-local-provider-commands-with-project-file-churn',
+            'measurements_ms': {'prompt.settle': distribution(settle_ms)}, 'samples_ms': settle_ms,
+            'engine_wakeups_per_turn': turn_wakeups, 'engine_cpu_ticks_per_turn': turn_ticks,
+            'engine_work_per_turn': turn_work,
+            'witnesses': witnesses[:8] + witnesses[-8:] if len(witnesses) > 16 else witnesses}
 
 
 def resource_samples(binding: dict) -> tuple[dict, dict]:
     app = InstalledApp(binding)
-    samples = []
     gpu_probe = None
-    try:
-        with app:
-            identity = app.observations['engine_identity']
-            root_pid = (app.observations.get('launch_identity') or {}).get('pid', identity['pid'])
-            gpu_probe = probe_gpu_and_session(root_pid, require_hardware_gpu=_require_hardware_gpu(binding))
-            for index in range(31):
-                samples.append(tree_resources(root_pid, identity))
-                if index < 30:
-                    time.sleep(1)
-    except CaseFailed as error:
-        app.stop()
-        error.streams = app.streams()
-        raise
-    finally:
-        app.stop()
+    snapshot_settings = work_snapshot.enable_snapshot()
+    with tempfile.TemporaryDirectory(prefix='paintedwolf-installed-soak-') as directory:
+        try:
+            with app:
+                identity = app.observations['engine_identity']
+                root_pid = (app.observations.get('launch_identity') or {}).get('pid', identity['pid'])
+                gpu_probe = probe_gpu_and_session(root_pid, require_hardware_gpu=_require_hardware_gpu(binding),
+                                                 app_session=app.observations['session'])
+                idle = _idle_window(app, root_pid, identity)
+                soak = _mixed_soak(app, root_pid, identity, Path(directory))
+                recovery = _idle_window(app, root_pid, identity)
+        except CaseFailed as error:
+            app.stop()
+            error.streams = app.streams()
+            raise
+        finally:
+            app.stop()
+            work_snapshot.disable_snapshot(snapshot_settings)
     if not app.observations.get('capture_complete') or app.observations.get('output_limit'):
         raise ValueError('performance resource probe lost its bounded process capture')
-    if any(after[key] < before[key] for before, after in zip(samples, samples[1:])
-           for key in ('at_monotonic', 'cpu_ticks', 'context_switches')):
-        raise ValueError('engine resource counter regressed within its captured lifetime')
-    peak = max(row['rss_bytes'] for row in samples)
-    growth = statistics.median(row['rss_bytes'] for row in samples[-10:]) - statistics.median(row['rss_bytes'] for row in samples[:10])
-    tree_peak = max(row['desktop_tree_rss_bytes'] for row in samples)
+    samples = idle['samples']
+    every = samples + soak['samples'] + recovery['samples']
+    peak = max(row['rss_bytes'] for row in every)
+    idle_growth = statistics.median(row['rss_bytes'] for row in samples[-10:]) - statistics.median(row['rss_bytes'] for row in samples[:10])
+    sustained_growth = (statistics.median(row['rss_bytes'] for row in recovery['samples'][-10:])
+                        - statistics.median(row['rss_bytes'] for row in samples[:10]))
+    tree_peak = max(row['desktop_tree_rss_bytes'] for row in every)
     tree_growth = (
-        statistics.median(row['desktop_tree_rss_bytes'] for row in samples[-10:])
+        statistics.median(row['desktop_tree_rss_bytes'] for row in recovery['samples'][-10:])
         - statistics.median(row['desktop_tree_rss_bytes'] for row in samples[:10])
     )
     absolute = limits()
     failures = [{'metric': key, 'measured': value, 'absolute_limit': absolute[key]}
-                for key, value in [('peak_rss_bytes', peak), ('rss_growth_bytes', max(0, growth))]
+                for key, value in [('peak_rss_bytes', peak), ('rss_growth_bytes', max(0, idle_growth, sustained_growth))]
                 if value > absolute[key]]
-    elapsed = samples[-1]['at_monotonic'] - samples[0]['at_monotonic']
-    if elapsed <= 0:
-        raise ValueError('performance resource sample interval is empty')
-    remaining_reqs = ['sustained-mixed-load-soak', 'wakeups', 'declared-idle-CPU-budget', 'qualified-macos-reference']
+    analogs = soak_work_analogs(idle, soak, recovery)
+    _, periodic_loops = periodic_wakes_over_declared(idle['engine_work_reads'][0], recovery['engine_work_reads'][-1])
+    failures.extend({'metric': key, 'measured': analogs[key], 'absolute_limit': limit}
+                    for key, limit in SOAK_WORK_LIMITS.items() if analogs[key] > limit)
+    remaining_reqs = []
     if isinstance(gpu_probe, dict) and gpu_probe.get('hardware_gpu_required') and gpu_probe.get('app_hardware_gpu_usage') != 'observed':
         remaining_reqs.append('app-hardware-gpu-usage-unverified')
     return {'samples': samples, 'scope': 'captured-installed-engine', 'desktop_tree_scope': 'captured-installed-desktop-tree',
-            'peak_rss_bytes': peak,
-            'rss_growth_bytes': growth, 'desktop_tree_peak_rss_bytes': tree_peak,
-            'desktop_tree_rss_growth_bytes': tree_growth, 'elapsed_seconds': elapsed, 'failures': failures,
-            'gpu_probe': gpu_probe,
-            'idle_cpu_percent': 100 * (samples[-1]['cpu_ticks'] - samples[0]['cpu_ticks']) / os.sysconf('SC_CLK_TCK') / elapsed,
-            'main_thread_context_switches_per_second': (samples[-1]['context_switches'] - samples[0]['context_switches']) / elapsed,
-            'absolute_limits': absolute, 'remaining_requirements': remaining_reqs}, app.streams()
+            'peak_rss_bytes': peak, 'rss_growth_bytes': idle_growth, 'sustained_rss_growth_bytes': sustained_growth,
+            'desktop_tree_peak_rss_bytes': tree_peak, 'desktop_tree_rss_growth_bytes': tree_growth,
+            'elapsed_seconds': idle['elapsed_seconds'], 'failures': failures, 'gpu_probe': gpu_probe,
+            'idle_cpu_percent': idle['engine_cpu_percent'],
+            'main_thread_context_switches_per_second': idle['main_thread_context_switches_per_second'],
+            'idle': {key: value for key, value in idle.items() if key != 'samples'},
+            'soak': soak, 'recovery': recovery,
+            'absolute_limits': absolute, 'work_analogs': analogs, 'periodic_loops': periodic_loops,
+            'work_analog_limits': SOAK_WORK_LIMITS,
+            'reference_comparison': 'recorded in release evidence; Linux absolute budgets judge this case (Decision 090)',
+            'remaining_requirements': remaining_reqs}, app.streams()
+
+
+def workflow_and_parallel_samples(binding: dict) -> tuple[dict, dict]:
+    """Workflow turn latency, then the parallel index, search and scan workload in a fresh app. Elapsed times
+    are evidence; the counted analogs judge the run (decision 271)."""
+    observations, streams = workflow_samples_gui(binding)
+    try:
+        parallel = parallel_samples_gui(binding)
+    except CaseUnavailable as error:
+        observations['parallel_index_search_scan'] = {
+            'unavailable': str(error), 'observations': getattr(error, 'observations', None)}
+        return observations, streams
+    coverage = parallel_analogs.covered(parallel)
+    failures = []
+    if parallel['errors']:
+        failures.append({'metric': 'parallel.completion', 'errors': parallel['errors']})
+    failures.extend(parallel_analogs.judge(parallel))
+    observations['parallel_index_search_scan'] = {**parallel, 'analog_coverage': coverage, 'failures': failures}
+    observations['failures'] = [*(observations.get('failures') or []), *failures]
+    remaining = [item for item in observations['remaining_requirements'] if item != 'parallel-index-search-scan']
+    remaining.extend(f'parallel-analog-unread:{name}' for name, read in coverage.items() if not read)
+    observations['remaining_requirements'] = remaining
+    return observations, streams
+
+
+def architecture_thresholds(native: str) -> dict:
+    """The declared ceilings that judge this architecture; no regression budget before a qualified baseline."""
+    return {'architecture': native, 'absolute_limits': limits(),
+            'idle_limits': idle_limits(), 'architecture_specific_differences': [],
+            'baseline_qualified': False, 'regression_budget': None, 'failures': [],
+            'hardware': {'logical_cpus': os.cpu_count(), 'machine': platform.machine(), 'kernel': platform.release()},
+            'remaining_requirements': ['complete-installed-measurement-table']}
 
 
 def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
@@ -555,14 +897,11 @@ def execute(binding: dict, capability: str, case: str, root: Path) -> dict:
     native = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(platform.machine())
     if platform.system() != 'Linux' or native != binding['artifact']['architecture']:
         raise CaseUnavailable('installed performance requires the selected native Linux architecture')
-    drivers = {'cold-and-warm-start': start_samples, 'workflow-and-bialy-latency': workflow_samples_gui,
+    drivers = {'cold-and-warm-start': start_samples, 'workflow-and-bialy-latency': workflow_and_parallel_samples,
                'memory-and-sustained-load': resource_samples}
     try:
         if case == 'architecture-specific-thresholds':
-            observations, streams = {'absolute_limits': limits(), 'architecture': native,
-                'baseline_qualified': False, 'regression_budget': None,
-                'remaining_requirements': ['qualified-hardware-and-driver-baseline', 'qualified-macos-reference',
-                                           'complete-installed-measurement-table']}, {}
+            observations, streams = architecture_thresholds(native), {}
         elif case in drivers:
             observations, streams = drivers[case](binding)
         else:

@@ -1,0 +1,636 @@
+package command_test
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/commandprogram/commandprogramtest"
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/approvalstate"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+type pipelineCheckpointMgr struct {
+	hitl.CheckpointManager
+	mu          sync.Mutex
+	plans       []*hitl.ApprovalPlan
+	requests    []hitl.CheckpointRequest
+	gate        *settings.RuleApprovalGate
+	directIP    *approvalstate.DirectIPCapabilityRuntime
+	writeRootRT *approvalstate.SandboxPathGrantRuntime
+	readPathRT  *approvalstate.SandboxPathGrantRuntime
+	decline     bool
+}
+
+func (m *pipelineCheckpointMgr) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
+	plan := req.ApprovalPlan
+	if plan == nil {
+		compiled, err := hitl.CompileCheckpointApprovalPlan(req)
+		if err != nil {
+			return nil, err
+		}
+		plan = compiled
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := fmt.Sprintf("pcp-%d", len(m.plans)+1)
+	m.plans = append(m.plans, plan)
+	m.requests = append(m.requests, req)
+	return &hitl.CheckpointResponse{CheckpointID: id, Status: hitl.DecisionStatusPending}, nil
+}
+
+func (m *pipelineCheckpointMgr) PollCheckpoint(_ context.Context, checkpointID string) (*hitl.CheckpointResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.decline {
+		return &hitl.CheckpointResponse{
+			CheckpointID: checkpointID,
+			Status:       hitl.DecisionStatusRejected,
+			ResolvedBy:   "human",
+			Result:       &hitl.DecisionResult{Approved: false, OptionID: "deny"},
+		}, nil
+	}
+	idx := len(m.plans) - 1
+	plan := m.plans[idx]
+	req := m.requests[idx]
+	var chosen hitl.ApprovalOption
+	found := false
+	for _, opt := range plan.Options {
+		if !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove && opt.Rung == hitl.ApprovalRungChat {
+			chosen, found = opt, true
+			break
+		}
+	}
+	if !found {
+		for _, opt := range plan.Options {
+			if !opt.Disabled && opt.DecisionAction == hitl.ApprovalOptionApprove {
+				chosen, found = opt, true
+				break
+			}
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("no affirmative option in plan %s", plan.ID)
+	}
+	for _, delta := range chosen.Authority {
+		if delta.Kind == hitl.AuthorityGrant && m.gate != nil && delta.Grant != nil {
+			_, _ = m.gate.ApplyGrant(*delta.Grant)
+		}
+	}
+	_ = req
+	return &hitl.CheckpointResponse{
+		CheckpointID: checkpointID,
+		Status:       hitl.DecisionStatusApproved,
+		ResolvedBy:   "human",
+		Result:       &hitl.DecisionResult{Approved: true, OptionID: chosen.ID},
+	}, nil
+}
+
+func (m *pipelineCheckpointMgr) ApprovalReviewSuppressed(context.Context, string, string) (bool, error) {
+	return false, nil
+}
+func (m *pipelineCheckpointMgr) PatchPendingToolApprovalJoined(context.Context, string, int, []string, string, string) error {
+	return nil
+}
+
+func (m *pipelineCheckpointMgr) cardCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.plans)
+}
+
+func newPipelineApprovalFixture(t *testing.T) (*askComposedFixture, *pipelineCheckpointMgr) {
+	t.Helper()
+	return newPipelineApprovalFixtureWith(t, nil, nil)
+}
+
+// newPipelineApprovalFixtureWith adds device approval rules and extra profile
+// tools to the pipeline fixture.
+func newPipelineApprovalFixtureWith(t *testing.T, rules []settings.ApprovalRule, extraTools []string) (*askComposedFixture, *pipelineCheckpointMgr) {
+	t.Helper()
+	admissiontest.Enable(t)
+	af := newAskComposedFixture(t)
+	af.askMode = false
+	af.sessionMode = api.SessionModeAgent
+
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "create approval store", err)
+	if len(rules) > 0 {
+		testutil.FailErr(t, "save approval rules", store.PutGlobal(settings.ApprovalConfig{Posture: store.Posture(), Rules: rules}))
+	}
+	approvalGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+
+	allowedTools := map[string]bool{
+		"command": true, "verify": true, "read": true, "write": true, "http_request": true,
+	}
+	for _, tool := range extraTools {
+		allowedTools[tool] = true
+	}
+	boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true, RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
+		ID: "fixture", Tools: allowedTools, CommandEffects: toolcontract.AllCommandEffects(),
+	}})
+	af.Boundary, af.Runtime.Boundary = boundary, boundary
+	testutil.FailErr(t, "register command entry", af.Runtime.Registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
+		return af.Runtime.Run(ctx, "command", args, tc)
+	}))
+	exec := toolexecution.NewExecutor(
+		toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(boundary), approvalGate),
+		af.Runtime.Registry,
+		"fixture",
+	)
+	exec.SetProgramEntry("command", nil)
+
+	directIPRT := approvalstate.NewDirectIPCapabilityRuntime(approvalGate)
+	writeRootRT := approvalstate.NewSandboxPathGrantRuntime()
+	writeRootRT.SetPathGrantsSource(approvalGate.PathGrants, pathgrant.AccessWrite)
+	readPathRT := approvalstate.NewSandboxPathGrantRuntime()
+	readPathRT.SetPathGrantsSource(approvalGate.PathGrants, pathgrant.AccessRead)
+	mgr := &pipelineCheckpointMgr{
+		gate:        approvalGate,
+		directIP:    directIPRT,
+		writeRootRT: writeRootRT,
+		readPathRT:  readPathRT,
+	}
+	exec.Approvals.SetCheckpointManager(t.Context(), mgr, approvalGate)
+	exec.Capabilities.SetDirectIPCapabilityRuntime(directIPRT)
+	exec.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureStrict })
+	exec.Secrets.SetSecretExposureSource(func(context.Context, string) (bool, error) { return false, nil })
+
+	writeBroker := &session.WriteRootCheckpointBroker{
+		Checkpoints: mgr,
+		Runtime:     writeRootRT,
+		ReadRuntime: readPathRT,
+		Authority:   approvalGate,
+		Posture:     func(string) gate.Posture { return gate.PostureStrict },
+	}
+	exec.Boundary.SetSessionWriteRootOverlay(func(_ context.Context, sessID, parentID string) []string {
+		chat := sessID
+		if parentID != "" {
+			chat = parentID
+		}
+		return writeRootRT.SessionWriteRoots(chat, testdbseed.DefaultProjectID)
+	})
+	exec.Boundary.SetSessionReadPathOverlay(func(_ context.Context, sessID, parentID string) []string {
+		chat := sessID
+		if parentID != "" {
+			chat = parentID
+		}
+		return readPathRT.SessionWriteRoots(chat, testdbseed.DefaultProjectID)
+	})
+	exec.Boundary.SetWriteRootPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, proposed string) (toolexecution.PathPreflightResult, error) {
+		res, err := writeBroker.Authorize(ctx, command.SandboxWriteRootAsk{
+			SessionID:         tc.Identity.SessionID,
+			ParentSessionID:   tc.Identity.ParentSessionID,
+			ProjectID:         tc.Identity.ProjectID,
+			ToolCallID:        tc.Identity.ToolCallID,
+			ProjectDir:        tc.ActiveRootPath(),
+			ToolName:          tool,
+			Command:           fmt.Sprintf("%v", args["command"]),
+			ProposedWriteRoot: proposed,
+		})
+		if err != nil {
+			return toolexecution.PathPreflightResult{}, err
+		}
+		return toolexecution.PathPreflightResult{Authorized: res.Authorized, DenialCause: res.DenialCause}, nil
+	})
+	exec.Boundary.SetReadPathPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, proposed string) (toolexecution.PathPreflightResult, error) {
+		res, err := writeBroker.AuthorizeRead(ctx, command.SandboxReadPathAsk{
+			SessionID:        tc.Identity.SessionID,
+			ParentSessionID:  tc.Identity.ParentSessionID,
+			ProjectID:        tc.Identity.ProjectID,
+			ToolCallID:       tc.Identity.ToolCallID,
+			ProjectDir:       tc.ActiveRootPath(),
+			ToolName:         tool,
+			Command:          fmt.Sprintf("%v", args["command"]),
+			ProposedReadPath: proposed,
+		})
+		if err != nil {
+			return toolexecution.PathPreflightResult{}, err
+		}
+		return toolexecution.PathPreflightResult{Authorized: res.Authorized, DenialCause: res.DenialCause}, nil
+	})
+	af.Runtime.Executor = exec
+
+	origOwners := af.Runtime.Owners
+	af.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := origOwners(tc, paths, mem, spill)
+		if err != nil {
+			return owners, err
+		}
+		owners.Natives["tail"] = tailPipeOperation()
+		return owners, nil
+	}
+
+	return af, mgr
+}
+
+func tailPipeOperation() command.NativeOperation {
+	spec := catalogSpec("tail")
+	return command.NativeOperation{
+		Tool: "read",
+		Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+			bound, err := commandprogram.CatalogBinder{}.Bind(spec, req.Argv)
+			if err != nil {
+				return command.NativePrepared{}, err
+			}
+			return command.NativePrepared{
+				Mode:   "read",
+				Review: bound.Review("read"),
+				Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+					var buf bytes.Buffer
+					if streams.Input != nil {
+						_, _ = io.Copy(&buf, streams.Input)
+					}
+					if streams.Output != nil {
+						_, _ = streams.Output.Write(buf.Bytes())
+					}
+					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+				},
+			}, nil
+		},
+	}
+}
+
+// TestI5PipelineDeclarationsOncePerCallProperty verifies one card per call across the fixed
+// dev-store `swift build 2>&1 | tail -n 30` call (iter == 0)
+// and generated pipelines of 2–5 steps combining declared write roots, read
+// paths, direct network, known hosts, and host execution — checking both
+// approval (at most one card) and decline (refused once, zero grants installed).
+func TestI5PipelineDeclarationsOncePerCallProperty(t *testing.T) {
+	seed := int64(20261207)
+	if raw := strings.TrimSpace(os.Getenv("I5_SEED")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		testutil.FailErr(t, "parse I5_SEED", err)
+		seed = parsed
+	}
+	rng := rand.New(rand.NewSource(seed))
+	binDir := t.TempDir()
+	swiftBin := filepath.Join(binDir, "swift")
+	testutil.FailErr(t, "write fake swift", os.WriteFile(swiftBin, []byte("#!/bin/sh\necho \"Build complete!\"\n"), 0755))
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	for iter := 0; iter < 16; iter++ {
+		af, mgr := newPipelineApprovalFixture(t)
+		var (
+			steps         int
+			pipelineCmd   string
+			numWriteRoots int
+			numReadPaths  int
+			withDirectIP  bool
+			withKnownHost bool
+			withHostExec  bool
+			args          map[string]any
+		)
+
+		if iter == 0 {
+			// Fixed first draw: dev-store `swift build 2>&1 | tail -n 30` with two write_root dirs.
+			steps = 2
+			pipelineCmd = "swift build 2>&1 | tail -n 30"
+			numWriteRoots = 2
+			t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+			swiftpmDir := filepath.Join(t.TempDir(), "swiftpm")
+			tempItemsDir := filepath.Join(t.TempDir(), "TemporaryItems")
+			testutil.FailErr(t, "mkdir swiftpm", os.MkdirAll(swiftpmDir, 0700))
+			testutil.FailErr(t, "mkdir TemporaryItems", os.MkdirAll(tempItemsDir, 0700))
+			args = map[string]any{
+				"command": pipelineCmd,
+				"capability_request": map[string]any{
+					"write_root": []any{swiftpmDir, tempItemsDir},
+				},
+			}
+		} else {
+			steps = 2 + rng.Intn(4) // 2 to 5 steps
+			parts := make([]string, 0, steps)
+			parts = append(parts, fmt.Sprintf("swift build --step-%d", iter))
+			for s := 1; s < steps; s++ {
+				if rng.Intn(2) == 0 {
+					parts = append(parts, "tail -n 10")
+				} else {
+					parts = append(parts, "cat")
+				}
+			}
+			pipelineCmd = strings.Join(parts, " | ")
+
+			numWriteRoots = rng.Intn(3)
+			numReadPaths = rng.Intn(3)
+			withDirectIP = rng.Intn(2) == 1
+			withKnownHost = withDirectIP && rng.Intn(2) == 1
+			withHostExec = rng.Intn(2) == 1
+
+			capReq := map[string]any{}
+			if numWriteRoots > 0 {
+				roots := make([]any, 0, numWriteRoots)
+				for i := 0; i < numWriteRoots; i++ {
+					dir := filepath.Join(t.TempDir(), fmt.Sprintf("pw-%d-%d", iter, i))
+					testutil.FailErr(t, "mkdir write root", os.MkdirAll(dir, 0700))
+					roots = append(roots, dir)
+				}
+				capReq["write_root"] = roots
+			}
+			if numReadPaths > 0 {
+				paths := make([]any, 0, numReadPaths)
+				for i := 0; i < numReadPaths; i++ {
+					file := filepath.Join(t.TempDir(), fmt.Sprintf("pr-%d-%d.txt", iter, i))
+					testutil.FailErr(t, "write read file", os.WriteFile(file, []byte("data"), 0600))
+					paths = append(paths, file)
+				}
+				capReq["read_path"] = paths
+			}
+			if withDirectIP {
+				t.Setenv("LYCAON_SANDBOX_NETWORK", "")
+				dip := map[string]any{}
+				if withKnownHost {
+					dip["declared_destinations"] = []any{fmt.Sprintf("pipe-%d.example.test", iter)}
+				}
+				capReq["direct_ip"] = dip
+			} else {
+				t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+			}
+			if withHostExec {
+				capReq["host_execution"] = true
+			}
+
+			args = map[string]any{"command": pipelineCmd}
+			if len(capReq) > 0 {
+				args["capability_request"] = capReq
+			}
+		}
+
+		out, err := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+			return af.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
+		})
+		if err != nil {
+			var detail any
+			if tr := toolrejection.AsToolReject(err); tr != nil {
+				detail = tr.Data
+			}
+			t.Fatalf("seed=%d iter=%d steps=%d (write=%d read=%d directIP=%v host=%v hostExec=%v): invoke error: %v (data=%+v)",
+				seed, iter, steps, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, err, detail)
+		}
+		cards := mgr.cardCount()
+		if cards > 1 {
+			t.Fatalf("I5 VIOLATION seed=%d iter=%d steps=%d (write=%d read=%d directIP=%v host=%v hostExec=%v): raised %d cards before run, want <= 1",
+				seed, iter, steps, numWriteRoots, numReadPaths, withDirectIP, withKnownHost, withHostExec, cards)
+		}
+		if iter == 0 {
+			if !strings.Contains(out, "Build complete!") {
+				t.Fatalf("unexpected dev-store pipeline output: %q", out)
+			}
+			if cards != 1 || len(mgr.plans[0].PathSubjects) != 2 {
+				t.Fatalf("dev-store swift build | tail draw raised %d cards with %d path subjects, want 1 card with 2 path subjects",
+					cards, len(mgr.plans[0].PathSubjects))
+			}
+		}
+
+		// Decline path: whenever a card was raised, declining refuses once and installs zero grants.
+		if cards == 1 {
+			afDecline, mgrDecline := newPipelineApprovalFixture(t)
+			if withDirectIP {
+				t.Setenv("LYCAON_SANDBOX_NETWORK", "")
+			} else {
+				t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+			}
+			mgrDecline.decline = true
+			var declineSessionID string
+			if _, declineErr := afDecline.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+				declineSessionID = tc.ChatSessionID()
+				return afDecline.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
+			}); declineErr == nil {
+				t.Fatalf("seed=%d iter=%d: declined pipeline call succeeded", seed, iter)
+			}
+			if got := mgrDecline.cardCount(); got != 1 {
+				t.Fatalf("seed=%d iter=%d: declined pipeline call raised %d cards, want 1", seed, iter, got)
+			}
+			if len(mgrDecline.writeRootRT.SessionWriteRoots(declineSessionID, testdbseed.DefaultProjectID)) != 0 {
+				t.Fatalf("seed=%d iter=%d: declined pipeline call installed write_root grant", seed, iter)
+			}
+			if len(mgrDecline.readPathRT.SessionWriteRoots(declineSessionID, testdbseed.DefaultProjectID)) != 0 {
+				t.Fatalf("seed=%d iter=%d: declined pipeline call installed read_path grant", seed, iter)
+			}
+		}
+	}
+}
+
+// loweredPolicyForms place one program in each grammar position the
+// dispatcher reaches: simple, pipeline, list, subshell, command substitution,
+// conditional, loop and function body.
+var loweredPolicyForms = []string{
+	"%s",
+	"echo ok | %s",
+	"true && %s",
+	"( %s )",
+	`echo "$(%s)"`,
+	"if true; then %s; fi",
+	"for _ in 1; do %s; done",
+	"f() { %s; }; f",
+}
+
+// TestI5LoweredToolPolicyOneCardProperty drives real command calls through the
+// dispatcher for every cataloged native program. Tool policy on the identity a
+// program runs as, on the command entry, or on both, with or without a declared
+// capability, raises at most one card for the call; a deny on a reached
+// identity refuses before any card and before that operation runs.
+func TestI5LoweredToolPolicyOneCardProperty(t *testing.T) {
+	seed := int64(20261207)
+	if raw := strings.TrimSpace(os.Getenv("I5_SEED")); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		testutil.FailErr(t, "parse I5_SEED", err)
+		seed = parsed
+	}
+	rng := rand.New(rand.NewSource(seed))
+	programs, err := commandprogramtest.NativePrograms()
+	testutil.FailErr(t, "catalog native programs", err)
+	var identities []string
+	seen := map[string]bool{}
+	for _, p := range programs {
+		if !seen[p.Tool] {
+			seen[p.Tool] = true
+			identities = append(identities, p.Tool)
+		}
+	}
+
+	for i, prog := range programs {
+		if prog.Tool == "command" {
+			continue
+		}
+		form := loweredPolicyForms[rng.Intn(len(loweredPolicyForms))]
+		effect := settings.ApprovalEffectAsk
+		if rng.Intn(3) == 0 {
+			effect = settings.ApprovalEffectDeny
+		}
+		var patterns []string
+		switch rng.Intn(4) {
+		case 0:
+			patterns = []string{"command"}
+		case 1:
+			patterns = []string{"command", prog.Tool}
+		default:
+			patterns = []string{prog.Tool}
+		}
+		rules := make([]settings.ApprovalRule, 0, len(patterns))
+		for _, p := range patterns {
+			rules = append(rules, settings.ApprovalRule{Category: settings.ApprovalCategoryTool, Pattern: p, Effect: effect})
+		}
+		d := loweredPolicyDraw{index: i, seed: seed, prog: prog, form: form, effect: effect,
+			patterns: patterns, rules: rules, identities: identities, directIP: rng.Intn(2) == 0}
+		// Each draw is a subtest so its fixture and database close with it.
+		t.Run(fmt.Sprintf("%d-%s", i, prog.Command), d.run)
+	}
+}
+
+type loweredPolicyDraw struct {
+	index      int
+	seed       int64
+	prog       commandprogramtest.NativeProgram
+	form       string
+	effect     settings.ApprovalEffect
+	patterns   []string
+	rules      []settings.ApprovalRule
+	identities []string
+	directIP   bool
+}
+
+func (d loweredPolicyDraw) run(t *testing.T) {
+	if d.directIP {
+		t.Setenv("LYCAON_SANDBOX_NETWORK", "")
+	} else {
+		t.Setenv("LYCAON_SANDBOX_NETWORK", "deny")
+	}
+	af, mgr := newPipelineApprovalFixtureWith(t, d.rules, d.identities)
+	reached := stubNativeOwners(af)
+	// Operands stay inside the project: a path reached only when a stage
+	// runs is decided by the frame that resolves it, on its own path card.
+	operand := filepath.Join(af.Dir, fmt.Sprintf("operand-%d", d.index))
+	line := fmt.Sprintf(d.form, d.prog.Command+" "+operand)
+	args := map[string]any{"command": line}
+	if d.directIP {
+		args["capability_request"] = map[string]any{"direct_ip": map[string]any{}}
+	}
+	_, invokeErr := af.Invoke(t, t.Context(), "command", args, func(ctx context.Context, callArgs map[string]any, tc tools.ToolContext) (string, error) {
+		return af.Runtime.Executor.Invoke(ctx, "command", callArgs, tc)
+	})
+
+	draw := fmt.Sprintf("seed=%d program=%q tool=%s line=%q rules=%v effect=%s directIP=%v", d.seed, d.prog.Command, d.prog.Tool, line, d.patterns, d.effect, d.directIP)
+	cards := mgr.cardCount()
+	if cards > 1 {
+		t.Errorf("I5 VIOLATION %s: %d cards for one call (%s), err=%v", draw, cards, cardTitles(mgr), invokeErr)
+	}
+	if d.effect == settings.ApprovalEffectDeny && reached.count(d.prog.Tool) > 0 && containsPattern(d.patterns, d.prog.Tool) {
+		t.Fatalf("%s: denied identity %s ran", draw, d.prog.Tool)
+	}
+	if d.effect == settings.ApprovalEffectDeny && containsPattern(d.patterns, "command") {
+		if invokeErr == nil || cards != 0 {
+			t.Fatalf("%s: denied entry: err=%v cards=%d, want refusal with no card", draw, invokeErr, cards)
+		}
+	}
+}
+
+func containsPattern(patterns []string, want string) bool {
+	for _, p := range patterns {
+		if p == want {
+			return true
+		}
+	}
+	return false
+}
+
+func cardTitles(mgr *pipelineCheckpointMgr) string {
+	mgr.mu.Lock()
+	defer mgr.mu.Unlock()
+	titles := make([]string, 0, len(mgr.plans))
+	for i, plan := range mgr.plans {
+		items := make([]string, 0, len(plan.Subject.Targets))
+		for _, target := range plan.Subject.Targets {
+			items = append(items, fmt.Sprintf("%s:%v", target.Kind, target.Details["tool"]))
+		}
+		tool := ""
+		if action := mgr.requests[i].ProposedAction; action != nil {
+			tool = action.Invocation.Tool
+		}
+		var cited []string
+		if decision := mgr.requests[i].Decision; decision != nil {
+			for _, fact := range decision.Cited {
+				cited = append(cited, fact.Key+"="+fact.Value)
+			}
+		}
+		titles = append(titles, fmt.Sprintf("%q tool=%s items=%v cited=%v", plan.Subject.Title, tool, items, cited))
+	}
+	return strings.Join(titles, " | ")
+}
+
+type reachedNatives struct {
+	mu    sync.Mutex
+	tools map[string]int
+}
+
+func (r *reachedNatives) count(tool string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.tools[tool]
+}
+
+// stubNativeOwners keeps every native owner's real binding and review and
+// replaces only its effect, so admission is exercised without side effects.
+func stubNativeOwners(af *askComposedFixture) *reachedNatives {
+	reached := &reachedNatives{tools: map[string]int{}}
+	inner := af.Runtime.Owners
+	af.Runtime.Owners = func(tc tools.ToolContext, paths *projectpaths.ProgramPaths, mem *toolcontract.ProgramMemory, spill tooloutput.SpillAdmission) (command.ProgramOwners, error) {
+		owners, err := inner(tc, paths, mem, spill)
+		if err != nil {
+			return owners, err
+		}
+		for name, op := range owners.Natives {
+			prepare := op.Prepare
+			if prepare == nil {
+				continue
+			}
+			op.Prepare = func(ctx context.Context, p *projectpaths.ProgramPaths, d commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, err := prepare(ctx, p, d, req)
+				if err != nil || prepared.Invoke == nil {
+					return prepared, err
+				}
+				tool := prepared.Tool
+				if tool == "" {
+					tool = op.Tool
+				}
+				prepared.Invoke = func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error) {
+					reached.mu.Lock()
+					reached.tools[tool]++
+					reached.mu.Unlock()
+					return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.NoEffect}, nil
+				}
+				return prepared, nil
+			}
+			owners.Natives[name] = op
+		}
+		return owners, nil
+	}
+	return reached
+}

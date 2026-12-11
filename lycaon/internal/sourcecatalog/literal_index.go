@@ -168,6 +168,14 @@ func (c *literalIndexCache) cachedBloom(rootPath string, entry Entry) (literalBl
 }
 
 func (c *literalIndexCache) probeBloom(rootPath string, entry Entry) (literalBloom, bool, bool, bool) {
+	// A missing proof always leaves the file eligible for content search.
+	c.fileMu.Lock()
+	node := c.files.find(rootPath, entry.Path)
+	hasProof := node != nil && node.cached
+	c.fileMu.Unlock()
+	if !hasProof {
+		return nil, false, false, false
+	}
 	version := c.versionOf(rootPath, entry)
 	c.fileMu.Lock()
 	cached, found := c.files.lookup(rootPath, entry.Path)

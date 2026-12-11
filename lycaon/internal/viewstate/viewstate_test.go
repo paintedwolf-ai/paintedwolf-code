@@ -61,6 +61,29 @@ func TestEmptyReportWithdrawsTheWindow(t *testing.T) {
 	}
 }
 
+func TestWorkerPreviewOnlyReportIsStoredNotWithdrawn(t *testing.T) {
+	s := New(nil)
+	req := api.ReplaceProjectViewRequest{
+		ClientID: "w:preview",
+		Focused:  true,
+		Preview: &api.ViewReportPreview{
+			WorkspaceKey: "11111111-1111-1111-1111-111111111111",
+			Incarnation:  "inc-1",
+			RootID:       "22222222-2222-2222-2222-222222222222",
+			Path:         "src/config.ts",
+		},
+	}
+	testutil.FailErr(t, "report preview", s.Replace("p", "alex", req))
+	got := s.Visible("p", "alex")
+	if len(got) != 1 || got[0].View.Preview == nil || got[0].View.Preview.Path != "src/config.ts" {
+		t.Fatalf("preview-only window dropped: %+v", got)
+	}
+	testutil.FailErr(t, "withdraw preview", s.Replace("p", "alex", api.ReplaceProjectViewRequest{ClientID: "w:preview", Focused: true}))
+	if got := s.Visible("p", "alex"); len(got) != 0 {
+		t.Fatalf("withdrawn preview window still reported: %+v", got)
+	}
+}
+
 func TestReportsStayWithTheirPersonAndProject(t *testing.T) {
 	s := New(nil)
 	testutil.FailErr(t, "report", s.Replace("p", "alex", folder("a", true)))

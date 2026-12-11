@@ -13,7 +13,6 @@ import {
   discardAll,
   draftCommitMessage,
   listBranches,
-  listWorktrees,
   pullChanges,
   pushChanges,
   stashChanges,
@@ -25,7 +24,7 @@ import { GitStrip } from "../../components/GitStrip.tsx";
 describe("git checkout targets", () => {
   it("scopes status and changes reads to the selected checkout and drops late responses from superseded checkouts", async () => {
     const store = createAppStore();
-    store.actions.setGitWorktreeTarget("proj-1", "repo-1", "wt-a");
+    store.actions.setGitWorktreeTarget("proj-1", "", "repo-1", "wt-a");
 
     let finishOldStatus!: (summary: GitStatusSummary) => void;
     const oldStatusPromise = new Promise<GitStatusSummary>((resolve) => {
@@ -70,7 +69,7 @@ describe("git checkout targets", () => {
     const flightA = refreshGitStatus(store, client, "proj-1", "sess-1", { repoId: "repo-1", refreshSet: false });
 
     // Switch checkout target to wt-b before wt-a settles.
-    store.actions.setGitWorktreeTarget("proj-1", "repo-1", "wt-b");
+    store.actions.setGitWorktreeTarget("proj-1", "", "repo-1", "wt-b");
     const statusB = await refreshGitStatus(store, client, "proj-1", "sess-1", { repoId: "repo-1", refreshSet: false });
     expect(statusB?.worktree_id).toBe("wt-b");
     expect(statusB?.files[0]?.path).toBe("b.txt");
@@ -101,11 +100,10 @@ describe("git checkout targets", () => {
 
   it("threads worktree_id, preview guards, and remote/ref options across git reads and mutations", async () => {
     const store = createAppStore();
-    store.actions.setGitWorktreeTarget("proj-1", "repo-1", "wt-selected");
+    store.actions.setGitWorktreeTarget("proj-1", "", "repo-1", "wt-selected");
 
     const client = stubClient({
       listGitRepos: vi.fn(async () => ({ repos: [], active_repo_id: "repo-1" })),
-      listGitWorktrees: vi.fn(async () => ({ repo_id: "repo-1", project_checkout_id: "wt-prim", worktrees: [] })),
       getGitDiff: vi.fn(async () => ({ repo_id: "repo-1", worktree_id: "wt-selected", mode: "staged" as const, patch: "+ok", files: [] })),
       listGitStashes: vi.fn(async () => ({ repo_id: "repo-1", worktree_id: "wt-selected", stashes: [{ ref: "stash@{0}", oid: "1234", subject: "wip" }] })),
       listGitBranches: vi.fn(async () => ({ worktree_id: "wt-selected", branches: [{ name: "feat/sel", current: true }] })),
@@ -138,9 +136,6 @@ describe("git checkout targets", () => {
         files: [],
       })),
     });
-
-    await listWorktrees(client, "proj-1", "repo-1", "sess-1");
-    expect(client.listGitWorktrees).toHaveBeenCalledWith("proj-1", "repo-1", "sess-1");
 
     await client.getGitDiff("proj-1", "repo-1", { worktree_id: "wt-selected", mode: "staged" });
     expect(client.getGitDiff).toHaveBeenCalledWith("proj-1", "repo-1", expect.objectContaining({ worktree_id: "wt-selected", mode: "staged" }));
@@ -299,30 +294,31 @@ describe("git checkout targets", () => {
     expect(status.files[0]?.path).toBe("cold.ts");
   });
 
-  it("updates, deduplicates, deletes, and clears per-project worktree targets", () => {
+  it("keys worktree picks by project, chat and repository and clears one chat's picks", () => {
     const store = createAppStore();
     expect(resolveGitWorktreeTarget(store.state, "", "repo-1")).toBeUndefined();
 
-    store.actions.setGitWorktreeTarget("proj-1", "repo-1", "wt-1");
+    store.actions.setGitWorktreeTarget("proj-1", "chat-a", "repo-1", "wt-1");
     const epochAfterFirst = store.state.gitWorktreeEpoch;
-    expect(resolveGitWorktreeTarget(store.state, "proj-1", "repo-1")).toBe("wt-1");
+    flush();
+    expect(resolveGitWorktreeTarget(store.state, "proj-1", "repo-1", "chat-a")).toBe("wt-1");
+    expect(resolveGitWorktreeTarget(store.state, "proj-1", "repo-1", "chat-b")).toBeUndefined();
 
-    // Duplicate assignment is a no-op.
-    store.actions.setGitWorktreeTarget("proj-1", "repo-1", "wt-1");
+    store.actions.setGitWorktreeTarget("proj-1", "chat-a", "repo-1", "wt-1");
+    flush();
     expect(store.state.gitWorktreeEpoch).toBe(epochAfterFirst);
 
-    // Clearing a single repo target deletes its key.
-    store.actions.setGitWorktreeTarget("proj-1", "repo-1", null);
-    expect(resolveGitWorktreeTarget(store.state, "proj-1", "repo-1")).toBeUndefined();
+    store.actions.setGitWorktreeTarget("proj-1", "chat-a", "repo-1", null);
+    flush();
+    expect(resolveGitWorktreeTarget(store.state, "proj-1", "repo-1", "chat-a")).toBeUndefined();
 
-    // Scoped and unscoped clearGitWorktreeTargets only clear matching project keys.
-    store.actions.setGitWorktreeTarget("proj-1", "repo-1", "wt-1");
-    store.actions.setGitWorktreeTarget("proj-2", "repo-2", "wt-2");
-    store.actions.clearGitWorktreeTargets("proj-1");
-    expect(resolveGitWorktreeTarget(store.state, "proj-1", "repo-1")).toBeUndefined();
-    expect(resolveGitWorktreeTarget(store.state, "proj-2", "repo-2")).toBe("wt-2");
-
-    store.actions.clearGitWorktreeTargets();
-    expect(resolveGitWorktreeTarget(store.state, "proj-2", "repo-2")).toBeUndefined();
+    store.actions.setGitWorktreeTarget("proj-1", "chat-a", "repo-1", "wt-1");
+    store.actions.setGitWorktreeTarget("proj-1", "chat-b", "repo-1", "wt-2");
+    store.actions.setGitWorktreeTarget("proj-2", "chat-a", "repo-2", "wt-3");
+    store.actions.clearGitWorktreeTargets("proj-1", "chat-a");
+    flush();
+    expect(resolveGitWorktreeTarget(store.state, "proj-1", "repo-1", "chat-a")).toBeUndefined();
+    expect(resolveGitWorktreeTarget(store.state, "proj-1", "repo-1", "chat-b")).toBe("wt-2");
+    expect(resolveGitWorktreeTarget(store.state, "proj-2", "repo-2", "chat-a")).toBe("wt-3");
   });
 });

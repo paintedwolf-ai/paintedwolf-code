@@ -172,8 +172,12 @@ webE2e("managed service setup approval covers live requests until revoked", asyn
     const grantsResponse = await request.get(`${apiUrl}/v1/approval-grants`, { headers });
     expect(grantsResponse.ok(), await grantsResponse.text()).toBeTruthy();
     const { grants } = await grantsResponse.json() as ApprovalGrantsResponse;
-    expect(grants.filter((item) => item.chat_session_id === sessionId && item.category === "loopback_connect")).toHaveLength(1);
-    const grant = grants.find((item) => item.chat_session_id === sessionId && item.secret_names?.includes(name));
+    expect(grants.filter((item) => item.chat_session_id === sessionId && item.category === "local_port")).toHaveLength(1);
+    const grant = grants.find(
+      (item) =>
+        item.chat_session_id === sessionId &&
+        item.subject.targets.some((target) => target.kind === "secret" && target.label === name),
+    );
     expect(grant).toBeTruthy();
     await page.getByRole("button", { name: "Settings", exact: true }).click({ timeout: 15_000 });
     await expect(page.getByTestId("settings-view")).toBeVisible();

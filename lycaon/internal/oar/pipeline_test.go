@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -32,14 +33,14 @@ func TestPipelineBlockShortCircuitAndOnFire(t *testing.T) {
 	nudge := &Rule{
 		SpecVersion: "1.0", ID: "COORDINATOR_UNGROUNDED_CLAIM", Kind: KindInvariant,
 		Anchor: AnchorCoordinatorPostTurn, When: when,
-		Effect: EffectNudge, OnFire: []OnFireAction{OnFireIncrementBreaker},
+		Effect: oarcore.EffectNudge, OnFire: []OnFireAction{OnFireIncrementBreaker},
 		Enforcement: "enforce", OnError: "fail_closed",
 	}
 	when2 := `paintedwolf.claims_completion && !paintedwolf.has_matching_ledger_job && breaker_count >= 3`
 	block := &Rule{
 		SpecVersion: "1.0", ID: "COORDINATOR_GROUNDING_ESCALATED", Kind: KindInvariant,
 		Anchor: AnchorCoordinatorPostTurn, When: when2,
-		Effect: EffectBlock, Enforcement: "enforce", OnError: "fail_closed",
+		Effect: oarcore.EffectBlock, Enforcement: "enforce", OnError: "fail_closed",
 	}
 	rs := NewRuleSet([]*Rule{nudge, block})
 	store := NewCounterStore()
@@ -69,7 +70,7 @@ func TestPipelineBlockShortCircuitAndOnFire(t *testing.T) {
 	gc2.Counters.BreakerCount = 3
 	res2, err := p.Evaluate(context.Background(), StagePostTurn, gc2)
 	testutil.FailErr(t, "eval block2", err)
-	if res2.Decision == nil || res2.Decision.Effect != EffectBlock {
+	if res2.Decision == nil || res2.Decision.Effect != oarcore.EffectBlock {
 		// The nudge fires first while its own breaker_count is below 3; check the block rule alone.
 		p2 := NewGuardPipeline(NewRuleSet([]*Rule{block}), nil, store)
 		gc3 := NewGuardContext()
@@ -88,7 +89,7 @@ func TestPipelineMonitorSuppressesActions(t *testing.T) {
 	r := &Rule{
 		SpecVersion: "1.0", ID: "MONITOR_DEMO", Kind: KindPolicy,
 		Anchor: AnchorToolPreInvoke, When: "paintedwolf.tool_is_state",
-		Effect: EffectBlock, Enforcement: "monitor", OnError: "fail_closed",
+		Effect: oarcore.EffectBlock, Enforcement: "monitor", OnError: "fail_closed",
 		OnFire: []OnFireAction{OnFireIncrementCounter},
 	}
 	store := NewCounterStore()
@@ -160,21 +161,21 @@ func TestFactsReferencedDoesNotTreatStringLiteralsAsFacts(t *testing.T) {
 func TestRendererMapsEffects(t *testing.T) {
 	r := NewRenderer(stubFmt{}, stubFmt{})
 	rendered, err := r.Render(context.Background(), StagePreInvoke, &Decision{
-		Effect: EffectBlock, Code: "TOOL_ARGS_INVALID",
+		Effect: oarcore.EffectBlock, Code: "TOOL_ARGS_INVALID",
 	})
 	testutil.FailErr(t, "render", err)
 	if len(rendered) != 1 || rendered[0].Channel != ChannelToolReject || rendered[0].Text == "" {
 		t.Fatalf("got %#v", rendered)
 	}
 	rendered, err = r.Render(context.Background(), StagePostTurn, &Decision{
-		Effect: EffectBlock, Code: "TOOL_ARGS_INVALID",
+		Effect: oarcore.EffectBlock, Code: "TOOL_ARGS_INVALID",
 	})
 	testutil.FailErr(t, "render post", err)
 	if rendered[0].Channel != ChannelGroundingNudge {
 		t.Fatalf("got %s", rendered[0].Channel)
 	}
 	rendered, err = r.Render(context.Background(), StagePostTool, &Decision{
-		Effect: EffectWarn,
+		Effect: oarcore.EffectWarn,
 		Code:   "DOOM_LOOP_REPEAT_WARN",
 	})
 	testutil.FailErr(t, "render warn", err)
@@ -214,7 +215,7 @@ func TestFire7RefusedEventChangesNothingElse(t *testing.T) {
 		rule := &Rule{
 			SpecVersion: "1.0", ID: "COORDINATOR_UNGROUNDED_CLAIM", Kind: KindInvariant,
 			Anchor: AnchorCoordinatorPostTurn, When: `paintedwolf.claims_completion`,
-			Effect: EffectNudge, OnFire: []OnFireAction{OnFirePublishEvent, OnFireIncrementCounter},
+			Effect: oarcore.EffectNudge, OnFire: []OnFireAction{OnFirePublishEvent, OnFireIncrementCounter},
 			Enforcement: "enforce", OnError: "fail_closed",
 		}
 		store := NewCounterStore()

@@ -2,7 +2,9 @@ package hitl
 
 import (
 	"context"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -53,7 +55,7 @@ type ApprovalResult struct {
 	GrantDelta string
 	// FileAccess freezes exact canonical paths before review. It becomes
 	// invocation-local authority only after this action is approved.
-	FileAccess []GrantedPathDelta
+	FileAccess []pathgrant.Path
 }
 
 // Required reports whether a human must answer before this action proceeds.
@@ -108,4 +110,33 @@ type ApprovalGate interface {
 	RevokeAskQuietInstalledBy(id, operationID string) bool
 	// ForgetSession drops all remembered approvals for a chat session (on session close).
 	ForgetSession(chatSessionID string)
+}
+
+// CapabilityGrantStore is the unified grant and one-use permit store owned by the approval gate.
+type CapabilityGrantStore interface {
+	ApplyGrant(grant ApprovalGrant) (created bool, err error)
+	RevokeGrant(id string) (found bool, err error)
+	RevokeGrantInstalledBy(id, operationID string) (found bool, err error)
+	ListGrants(chatSessionID string) []ApprovalGrant
+	FindGrantByID(id string) (ApprovalGrant, bool)
+	RestoreUnavailableSocketGrant(grant ApprovalGrant) bool
+	RetireSocketGrant(chatSessionID, grantID, bindingKey string)
+	HasOnceGrant(key string) bool
+	ConsumeOnceGrant(key string, check func(ApprovalGrant) error) (ApprovalGrant, bool, error)
+	RevokeOnceGrantByKey(key string) bool
+	ControlPlanePermit(identity confine.ControlPlaneInvocation, binding confine.ControlPlaneAccessBinding, actionDigest string) *confine.ControlPlanePermit
+	ReleaseRun(chatSessionID string)
+	ReleaseOnceCategory(chatSessionID, category string)
+	ForgetSession(chatSessionID string)
+	Close()
+}
+
+// PathGrantReader lists active path grants visible to a chat session and project.
+type PathGrantReader interface {
+	PathGrants(session, project string) []pathgrant.Path
+}
+
+// PortGrantReader lists active local-port grants visible to a chat session and project.
+type PortGrantReader interface {
+	PortGrants(session, project string) []LocalPort
 }

@@ -314,10 +314,13 @@ func (e *Capabilities) awaitDirectIPCapability(
 		grantOffers = append(append(grantOffers, ladder...), e.Approvals.absorbedGrantOffers(action, approval)...)
 		title = "Run with direct network access"
 	}
-	permit := hitl.ApprovalAuthorityDelta{
-		Kind: hitl.AuthorityDirectIPPermit, SessionID: action.Scope.SessionID, ToolCallID: tc.Identity.ToolCallID, ExecutionID: tc.PermitIdentity().ExecutionID,
-		ActionDigest: actionDigest, DirectIPLease: &lease,
-	}
+	leaseForPermit := lease
+	leaseForPermit.ActionDigest = actionDigest
+	permit := hitl.DirectIPOnceGrantDelta(hitl.EffectPermitIdentity{
+		SessionID:   action.Scope.SessionID,
+		ToolCallID:  tc.Identity.ToolCallID,
+		ExecutionID: tc.PermitIdentity().ExecutionID,
+	}, leaseForPermit)
 	options := []hitl.ApprovalOption{{
 		ID: "approve_direct_ip_once", Kind: hitl.ApprovalOptionCurrentAction, Rung: hitl.ApprovalRungOnce,
 		Title: hitl.TitleAllowOnce, Coverage: "only this exact direct-network action",
@@ -343,7 +346,9 @@ func (e *Capabilities) awaitDirectIPCapability(
 		Detection: detectionOf(approval),
 	}, reasons, options, hitl.FaceContext{})
 	if err != nil {
-		return toolrejection.ApprovalPlanInvalid()
+		reject := toolrejection.ApprovalPlanInvalid()
+		reject.Data = map[string]any{"reason": err.Error()}
+		return reject
 	}
 	permission, err := e.Secrets.prepareSecretPermission(ctx, action.Invocation.Tool, action.Invocation.Args, tc)
 	if err != nil {
@@ -351,7 +356,9 @@ func (e *Capabilities) awaitDirectIPCapability(
 	}
 	plan, err = hitl.ComposeSecretPermission(plan, action, permission, hitl.FaceContext{})
 	if err != nil {
-		return toolrejection.ApprovalPlanInvalid()
+		reject := toolrejection.ApprovalPlanInvalid()
+		reject.Data = map[string]any{"reason": err.Error()}
+		return reject
 	}
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, toolApprovalRaise{
 		Action:                 action,

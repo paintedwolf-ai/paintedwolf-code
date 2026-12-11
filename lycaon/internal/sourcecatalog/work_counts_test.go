@@ -1,0 +1,147 @@
+package sourcecatalog
+
+import (
+	"context"
+	"maps"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/backgroundwork"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount"
+)
+
+// A first index pass covers the whole tree; a named change is one more pass
+// that covers only that change. Each started pass completes.
+func TestIndexWalksCountPassesPerRoot(t *testing.T) {
+	c, root := indexFixture(t)
+	root.ID = "work-count-root"
+	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
+	waitIndex(t, c, root)
+	walks := func() (started, full, completed int64) {
+		return catalogWalksStarted.Count(root.ID), catalogWalksFull.Count(root.ID), catalogWalksCompleted.Count(root.ID)
+	}
+	if started, full, completed := walks(); started != 1 || full != 1 || completed != 1 {
+		t.Fatalf("first pass counted started %d, full %d, completed %d; want 1 each", started, full, completed)
+	}
+
+	writeIndexFile(t, root.Path, "src/b.go", "package src\n")
+	c.InvalidateRoot(root.Path, "src")
+	waitIndex(t, c, root)
+	if started, full, completed := walks(); started != 2 || full != 1 || completed != 2 {
+		t.Fatalf("incremental pass counted started %d, full %d, completed %d; want 2, 1, 2", started, full, completed)
+	}
+}
+
+// Only an admission that found another writer holding the gate counts as waited.
+func TestWriteAdmissionCountsWaitedAdmissions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var gate writeAdmission
+		acquired, waited := writeAdmissions.Count("acquired"), writeAdmissions.Count("waited")
+		release, err := gate.Lock(t.Context())
+		testutil.FailErr(t, "first admission", err)
+		if writeAdmissions.Count("acquired")-acquired != 1 || writeAdmissions.Count("waited") != waited {
+			t.Fatal("an uncontended admission was not counted as acquired without waiting")
+		}
+		admitted := make(chan func(), 1)
+		go func() {
+			next, err := gate.Lock(context.Background())
+			testutil.FailErr(t, "second admission", err)
+			admitted <- next
+		}()
+		synctest.Wait()
+		release()
+		(<-admitted)()
+		if got := writeAdmissions.Count("acquired") - acquired; got != 2 {
+			t.Fatalf("two admissions counted %d acquired", got)
+		}
+		if got := writeAdmissions.Count("waited") - waited; got != 1 {
+			t.Fatalf("one contended admission counted %d waited", got)
+		}
+	})
+}
+
+// A read that joins a build still running counts one catalog-readiness wait
+// for its operation, while the build it started waits for its lease outside
+// that operation. A read of the ready index makes no blocking wait.
+func TestIndexReadsCountReadinessWaitsPerOperation(t *testing.T) {
+	c, root := indexFixture(t)
+	writeIndexFile(t, root.Path, "src/a.go", "package src\n")
+	// Index builds observe directories through directory leases; holding
+	// every one keeps the build from finishing. Every other resource the
+	// build uses needs capacity of its own.
+	c.Trees.broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
+		backgroundwork.ResourceDirectory: {Total: 2, PerLane: 2},
+		backgroundwork.ResourceMetadata:  {Total: 4, PerLane: 1},
+		backgroundwork.ResourceIO:        {Total: 1},
+		backgroundwork.ResourceCPU:       {Total: 2},
+	})
+	var holds []func()
+	for _, key := range []string{"hold-a", "hold-b"} {
+		hold, err := c.Trees.broker.Acquire(t.Context(), backgroundwork.Request{Key: key, Lane: root.Path, Resources: []backgroundwork.Resource{backgroundwork.ResourceDirectory}})
+		testutil.FailErr(t, "hold the directory workers", err)
+		holds = append(holds, hold)
+	}
+	release := func() {
+		for _, hold := range holds {
+			hold()
+		}
+	}
+	const operation = "readiness-wait-test"
+	ctx := workcount.Operation(t.Context(), operation)
+	waits := workcount.For("blocking_waits")
+	operationWaits := func() map[string]int64 {
+		out := map[string]int64{}
+		for key, n := range workcount.Snapshot()["blocking_waits"] {
+			if strings.HasPrefix(key, operation+".") {
+				out[key] = n
+			}
+		}
+		return out
+	}
+
+	reader, _, err := c.Trees.OpenIndex(ctx, "p", root, 10*time.Millisecond)
+	testutil.FailErr(t, "read the cold index", err)
+	if reader != nil {
+		t.Fatal("a cold index was readable while its build was held")
+	}
+	if got := waits.Count(operation + "." + string(workcount.WaitCatalogReadiness)); got != 1 {
+		t.Fatalf("joining a running build counted %d readiness waits, want 1", got)
+	}
+	release()
+	ready := waitIndex(t, c, root)
+	testutil.FailErr(t, "close settled reader", ready.Close())
+	if got := waits.Count(operation + "." + string(workcount.WaitLease)); got != 0 {
+		t.Fatalf("the build's lease wait counted %d times under the reading operation", got)
+	}
+
+	before := operationWaits()
+	reader, _, err = c.Trees.OpenIndex(ctx, "p", root, time.Second)
+	testutil.FailErr(t, "read the ready index", err)
+	if reader == nil {
+		t.Fatal("the ready index was not readable")
+	}
+	testutil.FailErr(t, "close ready reader", reader.Close())
+	if after := operationWaits(); !maps.Equal(before, after) {
+		t.Fatalf("reading a ready index changed the operation's waits from %v to %v", before, after)
+	}
+}
+
+func TestSettledIndexIsReadableBeforeWorkerReturns(t *testing.T) {
+	root := Root{ID: "r", Path: t.TempDir()}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		store := &indexStore{storeCore: storeCore{
+			root: root, building: true, done: make(chan struct{}), touched: start,
+		}}
+		store.publishFinalLocked(TreeStatus{State: StateReady, Complete: true, ValidatedAt: start}, repochange.CurrentEpoch(root.Path))
+		status, err := openStore(t.Context(), store, time.Hour, nil)
+		testutil.FailErr(t, "open settled generation", err)
+		if !status.Complete || status.Refreshing || !time.Now().Equal(start) {
+			t.Fatalf("opening a settled generation took %v and returned %+v", time.Since(start), status)
+		}
+	})
+}

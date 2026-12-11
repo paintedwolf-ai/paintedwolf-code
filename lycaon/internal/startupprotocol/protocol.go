@@ -9,6 +9,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const (
@@ -217,11 +219,14 @@ func (r *Reporter) heartbeatLoop() {
 	defer r.wg.Done()
 	ticker := time.NewTicker(r.interval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("startupprotocol.Reporter.heartbeatLoop", r.interval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-r.done:
 			return
 		case <-ticker.C:
+			tick.Wake()
 			r.mu.Lock()
 			if !r.terminal {
 				_ = r.emitLocked(kindHeartbeat, r.phase, 0, "")

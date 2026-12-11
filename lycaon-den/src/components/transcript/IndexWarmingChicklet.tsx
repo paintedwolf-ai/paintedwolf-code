@@ -1,6 +1,5 @@
 import { Show, createSignal, onCleanup } from "solid-js";
 import type { JSX } from "@solidjs/web";
-import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
 import { useTranscriptEntry } from "../../chat/transcript/presentation/transcript-entry.ts";
 import {
   TranscriptDisclosurePanel,
@@ -24,7 +23,6 @@ import { TranscriptChickletSummary } from "./TranscriptChickletSummary.tsx";
 
 type Props = {
   meta: IndexWarmingMeta;
-  layout: TranscriptLayout;
   sessionId?: string | null;
   entryKey?: string;
 };
@@ -66,7 +64,6 @@ export function IndexWarmingChicklet(props: Props) {
       }}
       class="den-tool-part-card den-transcript-card den-transcript-disclosure-card den-tool-part"
       data-testid="index-warming-chicklet"
-      data-layout={props.layout}
       data-status="done"
       data-accordion-row={accordion ? "" : undefined}
     >

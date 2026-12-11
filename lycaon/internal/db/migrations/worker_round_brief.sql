@@ -1,0 +1,1 @@
+ALTER TABLE worker_rounds ADD COLUMN brief TEXT NOT NULL DEFAULT '';

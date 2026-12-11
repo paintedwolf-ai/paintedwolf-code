@@ -23,7 +23,10 @@ function grant(
     id,
     scope: "project",
     category,
-    pattern: category === "action_set" ? "exact-action-digest" : "read",
+    subject:
+      category === "action_set"
+        ? { kind: "action_set", title: "1 approved command", targets: [{ kind: "action_set", label: "1 approved command", details: { action_count: 1 } }] }
+        : { kind: "action", title: "read", targets: [{ kind: "tool", label: "read" }] },
     title: "Allow bounded actions",
     coverage: "only the reviewed action",
     granted_at: "2026-01-01T00:00:00Z",

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gate"
@@ -59,13 +60,19 @@ func runCommandWithApprovals(t *testing.T, s *commandProgramSession, options ...
 				testutil.FailErr(t, "decline approval", err)
 				continue
 			}
-			if option == "recommended" {
-				option = checkpoint.ToolApproval.Plan.RecommendedOptionID
+			plan := checkpoint.ToolApproval.Plan
+			option, folder := strings.CutSuffix(option, "/folder")
+			switch option {
+			case "recommended":
+				option = plan.RecommendedOptionID
+			case "once":
+				option = onceOptionID(plan)
 			}
-			if !slices.ContainsFunc(checkpoint.ToolApproval.Plan.Options, func(candidate wire.ApprovalOption) bool { return candidate.ID == option }) {
-				t.Fatalf("approval option %q missing from plan: %+v", option, checkpoint.ToolApproval.Plan)
+			if !slices.ContainsFunc(plan.Options, func(candidate wire.ApprovalOption) bool { return candidate.ID == option }) {
+				t.Fatalf("approval option %q missing from plan: %+v", option, plan)
 			}
-			_, err := s.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOption(s.h.OwnerCtx(t, t.Context()), s.session, checkpoint.ID, option)
+			_, err := s.h.Sessions.Checkpoints.(*hitl.Checkpoints).Authority.ResolveApprovalOptionBy(s.h.OwnerCtx(t, t.Context()), s.session, checkpoint.ID, option,
+				hitl.HumanApproval().WithPathRungs(chosenPathRungs(plan, folder)))
 			testutil.FailErr(t, "answer approval", err)
 		}
 		return false
@@ -128,9 +135,11 @@ func TestDeclaredAbsentWriteRootCreatesOnlyAfterApproval(t *testing.T) {
 				"capability_request": map[string]any{"write_root": root + "/"},
 			}, wire.CreateSessionRequest{}, "")
 			cards := runCommandWithApprovals(t, s, answer)
-			targets := cards[0].ToolApproval.Plan.Subject.Targets
-			if len(targets) != 1 || targets[0].Label != root || targets[0].Details["creates_folder"] != true {
-				t.Fatalf("approval did not disclose the exact folder creation: %+v", targets)
+			plan := cards[0].ToolApproval.Plan
+			targets, subjects := plan.Subject.Targets, plan.PathSubjects
+			if len(targets) != 1 || targets[0].Label != root || len(subjects) != 1 || !subjects[0].Folder ||
+				!slices.Contains(subjects[0].Create, root) {
+				t.Fatalf("approval did not disclose the exact folder creation: %+v %+v", targets, subjects)
 			}
 			if answer == "decline" {
 				if _, err := os.Lstat(root); !os.IsNotExist(err) {
@@ -166,8 +175,8 @@ func TestNativeChildrenReceiveCommandPathCapabilityRequests(t *testing.T) {
 		subject                     wire.ApprovalSubjectKind
 		answers                     []string
 	}{
-		{name: "read_path", command: "cat '" + file + "'", field: "read_path", grant: file, want: "capability bytes\n", subject: wire.ApprovalSubjectKindReadPathSet, answers: []string{"recommended", "recommended"}},
-		{name: "write_root", command: "cp notes.txt '" + filepath.Join(outside, "output.txt") + "'", field: "write_root", grant: outside, subject: wire.ApprovalSubjectKindWriteRootSet, answers: []string{"recommended"}},
+		{name: "read_path", command: "cat '" + file + "'", field: "read_path", grant: file, want: "capability bytes\n", subject: wire.ApprovalSubjectKindPathAccess, answers: []string{"recommended"}},
+		{name: "write_root", command: "cp notes.txt '" + filepath.Join(outside, "output.txt") + "'", field: "write_root", grant: outside, subject: wire.ApprovalSubjectKindPathAccess, answers: []string{"recommended"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := p.programWithArgs(t, map[string]any{
@@ -223,7 +232,7 @@ func TestNativeCommandApprovalCardCounts(t *testing.T) {
 			testutil.FailErr(t, "parse local port", err)
 
 			granted := p.program(t, "curl -s '"+server.URL+"'", "")
-			if !granted.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(granted.session, []uint16{uint16(port)}, "granted-listener", "test-listener", nil) {
+			if !grantLoopbackConnect(granted.h, granted.session, []uint16{uint16(port)}, "granted-listener") {
 				t.Fatal("listener grant failed")
 			}
 			runCommandWithApprovals(t, granted)
@@ -254,8 +263,8 @@ func TestNativeOutsideReadUsesFolderApprovalAndAdmittedPathFrame(t *testing.T) {
 			name    string
 			options []string
 		}{
-			{name: "once", options: []string{"approve_current_action", "approve_current_action"}},
-			{name: "chat", options: []string{"recommended"}},
+			{name: "once", options: []string{"once", "once"}},
+			{name: "chat", options: []string{"recommended/folder"}},
 		} {
 			t.Run(string(posture)+"/"+choice.name, func(t *testing.T) {
 				p.usePosture(t, posture)
@@ -270,8 +279,8 @@ func TestNativeOutsideReadUsesFolderApprovalAndAdmittedPathFrame(t *testing.T) {
 				if face < 0 || plan.Options[face].Rung != "chat" || !slices.Contains(plan.Reasons, wire.GateOutsideRootsRead) {
 					t.Fatalf("outside read did not face the chat grant: %+v", cards[0].ToolApproval.Plan)
 				}
-				if len(cards[0].ToolApproval.Plan.DirectoryScopes) == 0 || cards[0].ToolApproval.Plan.DirectoryScopes[0] != outside {
-					t.Fatalf("outside read was not scoped to its containing folder: %+v", cards[0].ToolApproval.Plan)
+				if len(plan.PathSubjects) == 0 || plan.PathSubjects[0].Path != first {
+					t.Fatalf("outside read card does not name the requested file: %+v", plan)
 				}
 				outcome := s.outcome(t, "program-1")
 				if outcome.State != "completed" || outcome.Status != 0 || outcome.Stdout != "first outside\nsecond outside\n" {
@@ -287,15 +296,15 @@ func TestNativePathBuiltinsUseAdmittedFolder(t *testing.T) {
 	outside := outsideCommandFolder(t)
 	file := filepath.Join(outside, "input.txt")
 	testutil.FailErr(t, "seed path input", os.WriteFile(file, []byte("path input\n"), 0o600))
-	for _, tc := range []struct{ name, command, want string }{
-		{name: "realpath", command: "realpath '" + file + "'", want: file + "\n"},
-		{name: "cd", command: "cd '" + outside + "'; cat input.txt", want: "path input\n"},
+	for _, tc := range []struct{ name, command, subject, want string }{
+		{name: "realpath", command: "realpath '" + file + "'", subject: file, want: file + "\n"},
+		{name: "cd", command: "cd '" + outside + "'; cat input.txt", subject: outside, want: "path input\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := p.program(t, tc.command, "")
-			cards := runCommandWithApprovals(t, s, "recommended")
+			cards := runCommandWithApprovals(t, s, "recommended/folder")
 			plan := cards[0].ToolApproval.Plan
-			if !slices.Contains(plan.Reasons, wire.GateOutsideRootsRead) || len(plan.DirectoryScopes) == 0 || plan.DirectoryScopes[0] != outside {
+			if !slices.Contains(plan.Reasons, wire.GateOutsideRootsRead) || len(plan.PathSubjects) == 0 || plan.PathSubjects[0].Path != tc.subject {
 				t.Fatalf("path builtin approved wrong scope: %+v", plan)
 			}
 			if got := s.outcome(t, "program-1"); got.Status != 0 || got.Stdout != tc.want {
@@ -466,12 +475,35 @@ func TestYqExpressionAndFileApprovalCounts(t *testing.T) {
 			fileCards := runCommandWithApprovals(t, fileOnly, "recommended")
 			plan := fileCards[0].ToolApproval.Plan
 			face := slices.IndexFunc(plan.Options, func(option wire.ApprovalOption) bool { return option.ID == plan.RecommendedOptionID })
-			if face < 0 || plan.Options[face].Rung != "chat" || !slices.Contains(plan.Reasons, wire.GateOutsideRootsRead) || len(plan.DirectoryScopes) == 0 || plan.DirectoryScopes[0] != outside {
-				t.Fatalf("file-only yq did not face a containing-folder Chat grant: %+v", plan)
+			if face < 0 || plan.Options[face].Rung != "chat" || !slices.Contains(plan.Reasons, wire.GateOutsideRootsRead) || len(plan.PathSubjects) == 0 || plan.PathSubjects[0].Path != file {
+				t.Fatalf("file-only yq did not face a Chat grant for its file: %+v", plan)
 			}
 			if got := fileOnly.outcome(t, "program-1"); got.Status != 0 || got.Stdout != "x: 2\n" {
 				t.Fatalf("file-only result = %+v", got)
 			}
 		})
 	}
+}
+
+// onceOptionID is the card's own one-shot option: the current action on an
+// ordinary card, or this exact access on a path card.
+func onceOptionID(plan wire.ApprovalPlan) string {
+	for _, option := range plan.Options {
+		if option.Rung == wire.ApprovalOptionRungOnce && !option.Disabled {
+			return option.ID
+		}
+	}
+	return ""
+}
+
+// chosenPathRungs answers each path subject at its exact path, or a file at
+// its containing folder when folder is set.
+func chosenPathRungs(plan wire.ApprovalPlan, folder bool) []int {
+	rungs := make([]int, len(plan.PathSubjects))
+	for i, subject := range plan.PathSubjects {
+		if folder && !subject.Folder && !subject.Exact {
+			rungs[i] = 1
+		}
+	}
+	return rungs
 }

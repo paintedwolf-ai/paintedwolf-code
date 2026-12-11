@@ -97,6 +97,9 @@ def newest_first(left, right):
     order = compare(versions[right], versions[left])
     return order or (left > right) - (left < right)
 
+# The unpublished candidate boots first, then every retained release.
+if (root / "candidate").is_dir():
+    print("candidate")
 for name in sorted(versions, key=functools.cmp_to_key(newest_first)):
     print(name)
 PYCODE
@@ -322,10 +325,10 @@ run_self_test() {
   fi
   echo "self-test: immutable corpus — ok" >&2
 
-  # Select every retained release, including skipped-release sources.
+  # Select the candidate and every retained release, including skipped-release sources.
   local sel_root
   sel_root="$(mktemp -d "${TMPDIR:-/tmp}/upgrade-corpus-select.XXXXXX")"
-  mkdir -p "${sel_root}/scratch" "${sel_root}/0.1.0" "${sel_root}/0.3.0-rc.2" \
+  mkdir -p "${sel_root}/scratch" "${sel_root}/candidate" "${sel_root}/0.1.0" "${sel_root}/0.3.0-rc.2" \
     "${sel_root}/0.4.0-rc.1" "${sel_root}/0.4.0-rc.10" "${sel_root}/0.4.0-rc.01" "${sel_root}/0.4.0"
   # Point CORPUS_ROOT at the temp tree for selection only.
   local old_corpus="${CORPUS_ROOT}"
@@ -334,7 +337,7 @@ run_self_test() {
   selected="$(select_fixtures)"
   CORPUS_ROOT="${old_corpus}"
   rm -rf "${sel_root}"
-  expected=$'0.4.0\n0.4.0-rc.10\n0.4.0-rc.1\n0.3.0-rc.2\n0.1.0'
+  expected=$'candidate\n0.4.0\n0.4.0-rc.10\n0.4.0-rc.1\n0.3.0-rc.2\n0.1.0'
   if [[ "${selected}" != "${expected}" ]]; then
     echo "error: release fixture selection or order differs: ${selected}" >&2
     return 1

@@ -7,11 +7,13 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/session/batchcontrol"
 	"github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/turnclock"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -71,5 +73,28 @@ func TestFinishAndSettlePendingPreservesCloseoutBlockedWithoutFailingTurn(t *tes
 	testutil.FailErr(t, "read settled session", err)
 	if updated.Status != api.SessionStatusIdle {
 		t.Fatalf("session status = %s, want idle", updated.Status)
+	}
+}
+
+// Settling a session idle ends every wait it held on the turn clock, whether or
+// not the wait published its done edge.
+func TestSettlingIdleReleasesTheSessionsWaitsFromTheTurnClock(t *testing.T) {
+	for _, doneEdge := range []bool{true, false} {
+		sessionStore := storetest.New(t, "proj-1")
+		sess, err := sessionStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "proj-1")
+		testutil.FailErr(t, "create session", err)
+		t.Cleanup(func() { progress.ForgetClock(sess.ID) })
+		status := execution.NewStatus(sessionStore.Sessions, sessionStore.Transcript)
+		svc := New(sessionStore.Sessions, stubGate{}, &promptstate.MutexRegistry{}, status, nil, &batchcontrol.Service{})
+		svc.Clocks = turnclock.New(sessionStore.Sessions, sessionStore.Turns)
+
+		svc.Clocks.Lease(t.Context(), sess.ID, "parked", true)
+		if doneEdge {
+			svc.Clocks.Lease(t.Context(), sess.ID, "parked", false)
+		}
+		testutil.FailErr(t, "settle", svc.Settle(t.Context(), sess.ID, api.SessionIdleDispositionCompleted))
+		if progress.Clock(sess.ID).Running() {
+			t.Fatalf("done edge %v: the clock outlived the settled turn", doneEdge)
+		}
 	}
 }

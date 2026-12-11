@@ -70,10 +70,10 @@ func TestEvaluateHostAndWriteRootLayersAreAdditive(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "cache")
 	rootLayers := settings.ApprovalRuleLayers{
 		Device: []settings.ApprovalRule{{
-			Category: settings.ApprovalCategoryWriteRoot, Pattern: root, Effect: settings.ApprovalEffectDeny,
+			Category: settings.ApprovalCategoryPath, Pattern: root, Effect: settings.ApprovalEffectDeny,
 		}},
 		Project: []settings.ApprovalRule{{
-			Category: settings.ApprovalCategoryWriteRoot, Pattern: root, Effect: settings.ApprovalEffectAsk,
+			Category: settings.ApprovalCategoryPath, Pattern: root, Effect: settings.ApprovalEffectAsk,
 		}},
 	}
 	if rule, ok := settings.EvaluateWriteRootRuleLayers(rootLayers, root); !ok || rule.Effect != settings.ApprovalEffectDeny {
@@ -92,8 +92,8 @@ func TestEvaluateHostRulePreservesAuthoredPattern(t *testing.T) {
 
 func TestEvaluateWriteRootRuleReturnsAskAndDeny(t *testing.T) {
 	rules := []settings.ApprovalRule{
-		{Category: settings.ApprovalCategoryWriteRoot, Pattern: "/opt/cache", Effect: settings.ApprovalEffectAsk},
-		{Category: settings.ApprovalCategoryWriteRoot, Pattern: "/srv/data", Effect: settings.ApprovalEffectDeny},
+		{Category: settings.ApprovalCategoryPath, Pattern: "/opt/cache", Effect: settings.ApprovalEffectAsk},
+		{Category: settings.ApprovalCategoryPath, Pattern: "/srv/data", Effect: settings.ApprovalEffectDeny},
 	}
 	for root, effect := range map[string]settings.ApprovalEffect{
 		"/opt/cache/": settings.ApprovalEffectAsk,

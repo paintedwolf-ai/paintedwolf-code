@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
 	"github.com/lycaon/lycaon/internal/session/protection"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -21,8 +22,8 @@ type DirectIPRecorder interface {
 	AppendDirectIPLifecycle(context.Context, authzledger.DirectIPLifecycleRecord)
 }
 
-func (b *Runtime) BuildExceptional(ctx context.Context, control *toolexecution.Capabilities, approvals *settings.ApprovalStore, disabled func(string) bool, lifetime SessionLifetime, recorder DirectIPRecorder, reconstruct func(protection.DirectIPReconstructHook)) error {
-	socketCapabilityRT := approvalstate.NewSocketCapabilityRuntime()
+func (b *Runtime) BuildExceptional(ctx context.Context, control *toolexecution.Capabilities, approvals *settings.ApprovalStore, grantStore hitl.CapabilityGrantStore, disabled func(string) bool, lifetime SessionLifetime, recorder DirectIPRecorder, reconstruct func(protection.DirectIPReconstructHook)) error {
+	socketCapabilityRT := approvalstate.NewSocketCapabilityRuntime(grantStore)
 	completed := false
 	defer func() {
 		if !completed {
@@ -48,7 +49,7 @@ func (b *Runtime) BuildExceptional(ctx context.Context, control *toolexecution.C
 		return err
 	}
 
-	directIPCapabilityRT := approvalstate.NewDirectIPCapabilityRuntime()
+	directIPCapabilityRT := approvalstate.NewDirectIPCapabilityRuntime(grantStore)
 	b.DirectIP = directIPCapabilityRT
 	control.SetDirectIPCapabilityRuntime(directIPCapabilityRT)
 	if err := lifetime.RegisterCleanup("direct-ip-capabilities", 52, func(_ context.Context, sessionID string) error {

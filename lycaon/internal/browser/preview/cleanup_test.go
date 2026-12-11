@@ -4,11 +4,15 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/cdp"
+
 	"github.com/lycaon/lycaon/internal/browser"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workcount/workcounttest"
 )
 
 type cleanupProtocol struct {
@@ -85,4 +89,25 @@ func TestPreviewCleanupStopsItsCastAfterTheRequestEnds(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPreviewCountsIdleCastWakes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		protocol := &cleanupProtocol{events: make(chan *cdp.Event)}
+		defer close(protocol.events)
+		controller := NewController(DefaultConfig(), nil)
+		workcounttest.CheckPeriodic(t, "browser/preview.Controller.castLoop", time.Second, func(ctx context.Context) error {
+			client := rod.New().Context(ctx).NoDefaultDevice().Client(protocol)
+			if err := client.Connect(); err != nil {
+				return err
+			}
+			page, err := client.PageFromTarget("page")
+			if err != nil {
+				return err
+			}
+			handle := &castHandle{done: make(chan struct{})}
+			controller.castLoop(ctx, &stream{minInterval: time.Second, cast: handle}, page.Context(ctx), handle)
+			return ctx.Err()
+		})
+	})
 }

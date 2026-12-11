@@ -140,7 +140,7 @@ func TestFitRequestRewordedOmissionNoticeNarrowsRecipientWithoutEnglishParsing(t
 			break
 		}
 	}
-	wantSignal := fmt.Sprintf("history-omission:41:%d", wantThrough)
+	wantSignal := formatOmissionSignal(41, wantThrough)
 	if loaded[noticeIdx].HostSignalID != wantSignal {
 		t.Fatalf("HostSignalID = %q, want %q", loaded[noticeIdx].HostSignalID, wantSignal)
 	}
@@ -235,7 +235,7 @@ func assertCoordinateOmissionRecovery(t *testing.T, budgets RequestBudgets) {
 		ContextPinned:  true,
 		ModelProjected: true,
 		ContentParts: []api.MessageContentPart{{
-			Source:    "content_authority_notice",
+			Source:    api.ContentSourceAuthorityNotice,
 			Content:   "Authority header",
 			Origin:    api.MessageOriginHost,
 			Authority: api.ContentAuthoritySystem,

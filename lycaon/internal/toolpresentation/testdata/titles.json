@@ -200,12 +200,23 @@
   {
     "tool": "task",
     "args": {
+      "name": "fixer",
       "agent_type": "implementer",
       "brief": {
         "goal": "Fix login"
       }
     },
-    "title": "implementer · Fix login"
+    "title": "fixer"
+  },
+  {
+    "tool": "task",
+    "args": {
+      "agent_type": "implementer",
+      "brief": {
+        "goal": "Fix login"
+      }
+    },
+    "title": "Worker"
   },
   {
     "tool": "view_image",

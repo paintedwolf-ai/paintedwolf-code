@@ -5,6 +5,7 @@ import { TREE_ROOTS, treeRow } from "../../test/source-tree-view-fixture.ts";
 
 it("anchors before a known row to fill a viewport that straddles a missing page", () => {
   const model = buildPagedTreeModel(TREE_ROOTS, 1_000, [{ kind: "tree", view_id: "view", intent_revision: "intent", projection_revision: "projection",
+    sections: [{ kind: "project", start: 0 }],
     span: { start: 80, end: 200 }, extent: { rows: 1_000, complete: false }, anchor: { root_id: "r1", path: "file-80" }, ancestors: [],
     rows: Array.from({ length: 120 }, (_, i) => treeRow(`file-${80 + i}`)) }]);
   expect(treeViewportAnchor(model, 50)).toEqual({ address: { root_id: "r1", path: "file-80" }, before: 30, offset: 0 });
@@ -48,6 +49,7 @@ it("prioritizes a distant seek, bounds speculation, and fences replaced projecti
 
 it("uses the deepest confirmed ancestor for a large scroll and falls back to its root outside that subtree", () => {
   const model = buildPagedTreeModel(TREE_ROOTS, 10_000, [{ kind: "tree", view_id: "view", intent_revision: "intent", projection_revision: "projection",
+    sections: [{ kind: "project", start: 0 }],
     span: { start: 101, end: 102 }, extent: { rows: 10_000, complete: false }, anchor: { root_id: "r1", path: "src/a" },
     ancestors: [ { index: 0, end: 10_000, row: treeRow(".", "directory", true) },
       { index: 100, end: 5_000, row: treeRow("src", "directory", true) } ], rows: [treeRow("src/a")] }]);

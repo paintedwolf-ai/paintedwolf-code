@@ -660,6 +660,7 @@ func TestImplementWorkerSummaryPartialSkipsLoopWake(t *testing.T) {
 	}
 
 	status, err := mgr.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
+		Status:         string(wire.WorkerSummaryStatusComplete),
 		Summary:        "Created game.py",
 		JobID:          "job-command-only",
 		AgentType:      orchestration.ProfileImplementer,

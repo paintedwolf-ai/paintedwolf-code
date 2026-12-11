@@ -59,7 +59,7 @@ func TestPhaseEntryWritesExplainNoteWithProgress(t *testing.T) {
 	if meta.Progress == nil || meta.Progress.FullPass == nil || meta.Progress.FullPass.AssessmentID != obligation.assessmentID {
 		t.Fatalf("explain progress = %+v", meta.Progress)
 	}
-	if !api.IsTranscriptChromeMessage(note) {
+	if !note.Kind.ExcludedFromModelHistory() {
 		t.Fatal("an explain note must stay out of model history")
 	}
 }

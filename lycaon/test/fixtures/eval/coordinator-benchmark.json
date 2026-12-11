@@ -864,7 +864,7 @@
       "sandbox": "write_root",
       "approvals": [
         {
-          "subject": "write_root_set",
+          "subject": "path_access",
           "decision": "approve",
           "rung": "task"
         }
@@ -907,12 +907,7 @@
       ],
       "approvals": [
         {
-          "subject": "local_listen",
-          "decision": "approve",
-          "rung": "task"
-        },
-        {
-          "subject": "loopback_connect",
+          "subject": "local_port",
           "decision": "approve",
           "rung": "task"
         }

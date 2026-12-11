@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"os"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -38,6 +37,11 @@ func (l *ActionLease) captureLaunch(c *Confinement) {
 	frozen := *c
 	frozen.Roots = slices.Clone(c.Roots)
 	frozen.GrantedWriteRoots = slices.Clone(c.GrantedWriteRoots)
+	frozen.GrantedPaths = GrantedPathSet{
+		WriteFiles: slices.Clone(c.GrantedPaths.WriteFiles),
+		ReadRoots:  slices.Clone(c.GrantedPaths.ReadRoots),
+		ReadFiles:  slices.Clone(c.GrantedPaths.ReadFiles),
+	}
 	frozen.ReadRoots = slices.Clone(c.ReadRoots)
 	frozen.ControlPlanePermits = slices.Clone(c.ControlPlanePermits)
 	frozen.controlPlaneAccess = slices.Clone(c.controlPlaneAccess)
@@ -94,7 +98,7 @@ func (l *ActionLease) bindSockets(c *Confinement) error {
 		l.socketOwners = append(l.socketOwners, owner)
 		for _, network := range []string{"unix", "unixgram"} {
 			path := grant.ResolvedPath
-			if runtime.GOOS == "darwin" {
+			if socketref.Platform().CommandEndpoint {
 				path, err = owner.Endpoint(network)
 				if err != nil {
 					return &SocketResolveError{Code: SocketResolveRefused, Path: grant.ApprovedPath, Err: fmt.Errorf("prepare retained service endpoint: %w", err)}
