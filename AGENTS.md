@@ -113,6 +113,7 @@ with a scoped target. Run each gate once; do not combine gates or repeat subsets
 For prose-only changes, review the diff, links, anchors, whitespace, and policy
 consistency; skip build/lint/test gates and wording tests. Executable examples,
 contracts, configuration, and shipped prompts need relevant verification.
+Do not add thin regression tests or prompt tests.
 Automated tests use fixtures and `LYCAON_LLM_MOCK=1`, never real LLM calls.
 Live model benchmarks require explicit authorization. Fix causes; never `t.Skip`
 failures to get green. Test conventions: [backend](lycaon/AGENTS.md#testing) and
