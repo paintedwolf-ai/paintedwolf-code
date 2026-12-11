@@ -21,7 +21,7 @@ const PurposeSectionID = "purpose"
 // either rationale template changes. The manifest names the question, not the
 // asking profile, so an approval and a later step asking it of the same
 // material share one result.
-var purposeTemplate = Template{ID: "action_purpose", Version: "2"}
+var purposeTemplate = Template{ID: "action_purpose", Version: "3"}
 
 // Limits match what the approval card has always submitted.
 const (
@@ -93,6 +93,7 @@ type ActionEvidence struct {
 	Action ActionFacts
 	// HostFacts are the approval request's consequence facts.
 	HostFacts      Excerpt
+	Subject        Excerpt
 	UserIntent     Excerpt
 	WorkerBrief    Excerpt
 	AssistantProse Excerpt
@@ -123,6 +124,10 @@ func PurposeSection(ctx context.Context, ev ActionEvidence) (SectionPlan, error)
 	add("action", RoleAction, "tool_call", ev.Action.CallRef, formatAction(ev.Action), sectionRunes, "")
 	add("host_facts", RoleContext, "approval_request", "", ev.HostFacts.Text, sectionRunes, ev.HostFacts.Unavailable)
 	add("assistant_note", RoleContext, "message", ev.AssistantProse.Ref, ev.AssistantProse.Text, sectionRunes, ev.AssistantProse.Unavailable)
+	if item, text := SubjectItem(ev.Subject, ev.Action.Session); text != "" {
+		items = append(items, item)
+		vars[item.Key] = text
+	}
 	reasoning := ReasoningItem(ev.Reasoning, ev.Action.Session)
 	items = append(items, reasoning.Item)
 	if reasoning.Text != "" {
@@ -142,6 +147,11 @@ func PurposeSection(ctx context.Context, ev ActionEvidence) (SectionPlan, error)
 	manifest := Manifest{ProfileID: purposeTemplate.ID, ProfileVersion: purposeTemplate.Version, SectionID: PurposeSectionID, Template: purposeTemplate, Contract: OneSentence, Items: items}.Sealed()
 	return SectionPlan{ID: PurposeSectionID, Mode: Generated, Manifest: manifest, Prompt: Prompt{System: system, User: user, MaxTokens: purposeMaxTokens},
 		Quality: reasoning.Quality}, nil
+}
+
+// SubjectItem names the target the tool resolved and screened at execution time.
+func SubjectItem(subject Excerpt, session string) (Item, string) {
+	return boundedItem("subject", RoleContext, "tool_result", subject.Ref, subject.Text, sectionRunes, "", session)
 }
 
 // boundedItem redacts and clamps one text input; an empty input is recorded as

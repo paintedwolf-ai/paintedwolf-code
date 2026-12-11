@@ -47,15 +47,48 @@ func validateCompletionWait(ctx context.Context, loop *WaitSubscriptions, tc too
 
 func processDisplaySubject(loop *WaitSubscriptions, sessionID string, handles []string) string {
 	subject := loop.loopDeps().ProcessSubject
-	if subject == nil {
-		return ""
-	}
+	var names []string
 	for _, handle := range handles {
-		if line := strings.TrimSpace(subject(sessionID, handle)); line != "" {
-			return line
+		name := ""
+		if subject != nil {
+			name = strings.TrimSpace(subject(sessionID, handle))
+		}
+		if name == "" {
+			name = "a background command"
+		}
+		names = append(names, name)
+	}
+	return strings.Join(names, " or ")
+}
+
+func watchWaitSubject(loop *WaitSubscriptions, sessionID string, direct, selected []awaitstore.Condition) string {
+	var parts []string
+	for _, conditions := range [][]awaitstore.Condition{selected, direct} {
+		for _, condition := range conditions {
+			switch condition.Kind {
+			case watch.ConditionWatchMatch:
+				// Its authorized predicates are already in selected.
+				continue
+			case watch.ConditionProcessDone, "process_output":
+				handles := condition.Handles
+				if condition.Handle != "" {
+					handles = []string{condition.Handle}
+				}
+				name := processDisplaySubject(loop, sessionID, handles)
+				if name == "" {
+					name = "a background command"
+				}
+				if condition.Kind == watch.ConditionProcessDone {
+					parts = append(parts, "completion of "+name)
+				} else {
+					parts = append(parts, "output from "+name)
+				}
+			default:
+				parts = append(parts, watch.SummarizeConditions([]awaitstore.Condition{condition}, condition.TimeZone))
+			}
 		}
 	}
-	return ""
+	return strings.Join(parts, " or ")
 }
 
 func completionHandleError(ctx context.Context, loop *WaitSubscriptions, tc tools.ToolContext, args map[string]any, profiles map[string]map[string]bool, index int, handle string) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -226,5 +227,33 @@ func TestRunningToSettledCostsAtMostTwoCalls(t *testing.T) {
 	}
 	if again := open(); again.Status != briefing.StatusComplete || generator.calls.Load() != 2 {
 		t.Fatalf("reopen cost a call: %+v, %d calls", again, generator.calls.Load())
+	}
+}
+
+func TestParkedWaitExplainsResolvedSubjectInBothSections(t *testing.T) {
+	const name = "index package tests"
+	ev := evidence{
+		target: wire.ToolActivityBriefingTarget{SessionID: "s", ToolCallIds: []string{"wait-call"}},
+		cause: briefing.CausalRead{Found: true, Call: briefing.CallExcerpt{Name: "wait", Args: `{"conditions":[{"kind":"watch_match","handles":["watch-2"]}]}`,
+			Subject: briefing.Excerpt{Text: name, Ref: "message:wait-result"},
+			Result:  &briefing.ResultExcerpt{Content: `{"status":"parked","active_handles":["watch-2"]}`, Outcome: "completed"}}},
+	}
+	ev.facts.settled = settled(ev)
+	sections, err := buildSections(t.Context(), ev)
+	testutil.FailErr(t, "build sections", err)
+	for _, section := range sections[:2] {
+		if !strings.Contains(section.Prompt.User, name) {
+			t.Fatalf("%s prompt lacks the wait target", section.ID)
+		}
+		var found bool
+		for _, item := range section.Manifest.Items {
+			found = found || (item.Text == name && item.Ref == "message:wait-result" && item.Audience == "s")
+		}
+		if !found {
+			t.Fatalf("%s lacks sourced target evidence", section.ID)
+		}
+	}
+	if !strings.Contains(sections[1].Prompt.User, "parked") {
+		t.Fatal("outcome lost the recorded wait state")
 	}
 }

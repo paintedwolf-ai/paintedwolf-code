@@ -1,4 +1,7 @@
-{% if steps %}Steps:
+{% if subject %}Target the tool resolved (use its everyday description):
+{{ subject }}
+
+{% endif %}{% if steps %}Steps:
 {{ steps }}
 
 {% endif %}{% if receipts %}Execution receipts:

@@ -67,11 +67,16 @@ func assertActionCause(t *testing.T, transcript store.TranscriptRepository, read
 		t.Fatalf("reasoning %+v", got)
 	}
 
-	testutil.FailErr(t, "settle target", transcript.AppendMessages(t.Context(), sessionID, result("r-target", "target", "pushed"), api.Message{ID: "later", Role: api.MessageRoleAssistant, Content: "after", ToolCalls: call("target-again")}))
+	targetResult := result("r-target", "target", "pushed")
+	targetResult.ToolResult.DisplaySubject = "release branch"
+	testutil.FailErr(t, "settle target", transcript.AppendMessages(t.Context(), sessionID, targetResult, api.Message{ID: "later", Role: api.MessageRoleAssistant, Content: "after", ToolCalls: call("target-again")}))
 	settled, err := reader.ReadActionCause(t.Context(), briefing.ActionRef{SessionID: sessionID, ToolCallID: "target"})
 	testutil.FailErr(t, "read settled action", err)
 	if settled.Call.Result == nil || settled.Call.Result.Content != "pushed" || settled.Call.Result.Ref != "message:r-target" {
 		t.Fatalf("settled call result: %+v", settled.Call)
+	}
+	if settled.Call.Subject != (briefing.Excerpt{Text: "release branch", Ref: "message:r-target"}) {
+		t.Fatalf("settled subject: %+v", settled.Call.Subject)
 	}
 	if settled.OutputID != "anchor" || len(settled.Results) != 3 {
 		t.Fatalf("a settled read saw later rows: %+v", settled)

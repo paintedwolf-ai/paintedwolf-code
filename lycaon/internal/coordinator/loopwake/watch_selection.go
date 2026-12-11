@@ -175,6 +175,8 @@ func executeWatchWait(ctx context.Context, loop *WaitSubscriptions, deps WaitToo
 		return "", mapWatchReject(err)
 	}
 
+	tctx.SetDisplaySubject(watchWaitSubject(loop, sessionID, request.Conditions, selResult.SelectedConditions))
+
 	if !selResult.Parked {
 		status := selResult.Winner.Kind
 		if status == "" {

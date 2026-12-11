@@ -110,34 +110,43 @@ func (q *Queries) BriefingActionOutput(ctx context.Context, arg BriefingActionOu
 
 const briefingCallResult = `-- name: BriefingCallResult :one
 SELECT id,
+       CAST(substr(COALESCE(json_extract(tool_result_json, '$.display_subject'), ''), 1, CAST(?1 AS INTEGER)) AS TEXT) AS display_subject,
        CAST(COALESCE(json_extract(tool_result_json, '$.tool'), '') AS TEXT) AS tool,
        CAST(COALESCE(json_extract(tool_result_json, '$.outcome'), '') AS TEXT) AS outcome,
-       CAST(substr(COALESCE(json_extract(tool_result_json, '$.content'), ''), 1, CAST(?1 AS INTEGER)) AS TEXT) AS content
+       CAST(substr(COALESCE(json_extract(tool_result_json, '$.content'), ''), 1, CAST(?2 AS INTEGER)) AS TEXT) AS content
 FROM messages
-WHERE session_id = ?2 AND tool_result_call_id = ?3
+WHERE session_id = ?3 AND tool_result_call_id = ?4
   AND tool_result_json IS NOT NULL AND tool_result_json <> ''
 ORDER BY ord
 LIMIT 1
 `
 
 type BriefingCallResultParams struct {
+	SubjectChars int64          `json:"subject_chars"`
 	ContentBytes int64          `json:"content_bytes"`
 	SessionID    string         `json:"session_id"`
 	ToolCallID   sql.NullString `json:"tool_call_id"`
 }
 
 type BriefingCallResultRow struct {
-	ID      string `json:"id"`
-	Tool    string `json:"tool"`
-	Outcome string `json:"outcome"`
-	Content string `json:"content"`
+	ID             string `json:"id"`
+	DisplaySubject string `json:"display_subject"`
+	Tool           string `json:"tool"`
+	Outcome        string `json:"outcome"`
+	Content        string `json:"content"`
 }
 
 func (q *Queries) BriefingCallResult(ctx context.Context, arg BriefingCallResultParams) (BriefingCallResultRow, error) {
-	row := q.db.QueryRowContext(ctx, briefingCallResult, arg.ContentBytes, arg.SessionID, arg.ToolCallID)
+	row := q.db.QueryRowContext(ctx, briefingCallResult,
+		arg.SubjectChars,
+		arg.ContentBytes,
+		arg.SessionID,
+		arg.ToolCallID,
+	)
 	var i BriefingCallResultRow
 	err := row.Scan(
 		&i.ID,
+		&i.DisplaySubject,
 		&i.Tool,
 		&i.Outcome,
 		&i.Content,

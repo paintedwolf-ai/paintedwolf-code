@@ -106,11 +106,11 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 		if len(request.ProcessHandles) == 1 {
 			retHandle = request.ProcessHandles[0]
 		}
-		if subject := processDisplaySubject(loop, tctx.Identity.SessionID, request.ProcessHandles); subject != "" {
-			tctx.SetDisplaySubject(subject)
-		}
 		if len(request.WatchHandles) > 0 {
 			return executeWatchWait(ctx, loop, deps, args, tctx, request)
+		}
+		if subject := processDisplaySubject(loop, tctx.Identity.SessionID, request.ProcessHandles); subject != "" {
+			tctx.SetDisplaySubject(subject)
 		}
 		if len(request.ProcessHandles) > 0 {
 			winner, ready := loop.processConditionOutcome(ctx, tctx.Identity.SessionID, awaitstore.Condition{

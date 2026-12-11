@@ -71,9 +71,10 @@ type CausalRead struct {
 
 // CallExcerpt is one tool call as the transcript recorded it.
 type CallExcerpt struct {
-	Name   string
-	Args   string
-	Result *ResultExcerpt
+	Subject Excerpt
+	Name    string
+	Args    string
+	Result  *ResultExcerpt
 }
 
 // CausalReader reads settled transcript material for one action without
@@ -114,6 +115,7 @@ func ApplyCause(ev *ActionEvidence, read CausalRead) {
 	ev.UserIntent = Excerpt{Text: read.Intent, Ref: messageRef(read.IntentID)}
 	ev.AssistantProse = Excerpt{Text: read.Prose, Ref: messageRef(read.OutputID)}
 	ev.Results = read.Results
+	ev.Subject = read.Call.Subject
 	ev.Reasoning = ReasoningExcerpt(read.Reasoning, messageRef(read.OutputID), read.CallsInOutput > 1).Input()
 }
 

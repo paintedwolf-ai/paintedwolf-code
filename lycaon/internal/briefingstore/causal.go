@@ -51,9 +51,10 @@ func (c *Causal) ReadActionCause(ctx context.Context, ref briefing.ActionRef) (b
 	read := briefing.CausalRead{Found: true, OutputID: output.ID, Prose: output.Prose, CallsInOutput: int(output.CallCount),
 		Reasoning: reasoningRead(output.ReasoningPresent, output.ReasoningOverCeiling, output.ReasoningTextChars, output.ReasoningDetails, output.ReasoningTail),
 		Call:      briefing.CallExcerpt{Name: output.CallName, Args: output.CallArgs}}
-	result, err := q.BriefingCallResult(ctx, db.BriefingCallResultParams{ContentBytes: briefing.ResultReadChars, SessionID: ref.SessionID, ToolCallID: db.NullString(ref.ToolCallID)})
+	result, err := q.BriefingCallResult(ctx, db.BriefingCallResultParams{SubjectChars: briefing.ResultReadChars, ContentBytes: briefing.ResultReadChars, SessionID: ref.SessionID, ToolCallID: db.NullString(ref.ToolCallID)})
 	switch {
 	case err == nil:
+		read.Call.Subject = briefing.Excerpt{Text: result.DisplaySubject, Ref: "message:" + result.ID}
 		read.Call.Result = &briefing.ResultExcerpt{Tool: result.Tool, Outcome: result.Outcome, Content: result.Content, Ref: "message:" + result.ID}
 	case !errors.Is(err, sql.ErrNoRows):
 		return briefing.CausalRead{}, err

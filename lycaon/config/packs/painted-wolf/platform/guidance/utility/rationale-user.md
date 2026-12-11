@@ -1,4 +1,7 @@
-{% if user_intent %}User goal:
+{% if subject %}Target the tool resolved (use its everyday description):
+{{ subject }}
+
+{% endif %}{% if user_intent %}User goal:
 {{ user_intent }}
 
 {% endif %}{% if worker_brief %}Worker assignment:

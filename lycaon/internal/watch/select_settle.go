@@ -13,34 +13,6 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 )
 
-// SelectRequest asks to either claim ready matches/terminal states in-turn or install an armed wait lease.
-type SelectRequest struct {
-	Owner        Owner
-	Handles      []string
-	ParkLease    awaitstore.Lease
-	AllowPark    bool
-	DirectWinner *awaitstore.Condition
-}
-
-// SelectResult describes either an immediate delivery or an armed wait lease.
-type SelectResult struct {
-	Parked         bool                 `json:"parked"`
-	DeliveryID     string               `json:"delivery_id,omitempty"`
-	Matches        []RecordedMatch      `json:"matches,omitempty"`
-	Terminal       *TerminalSelection   `json:"terminal,omitempty"`
-	ActiveHandles  []string             `json:"active_handles,omitempty"`
-	Lease          awaitstore.Lease     `json:"-"`
-	Winner         awaitstore.Condition `json:"winner,omitempty"`
-	OverflowNotice *OverflowSummary     `json:"overflow,omitempty"`
-}
-
-// TerminalSelection reports a selected handle that ended without undelivered matches.
-type TerminalSelection struct {
-	Handle    string          `json:"handle"`
-	Outcome   TerminalOutcome `json:"outcome"`
-	ReceiptID string          `json:"receipt_id,omitempty"`
-}
-
 type wokeLease struct {
 	lease  awaitstore.Lease
 	winner awaitstore.Condition
@@ -63,15 +35,26 @@ func (s *Store) SelectOrPark(ctx context.Context, req SelectRequest) (SelectResu
 	if err != nil {
 		return SelectResult{}, err
 	}
+	result, err := s.settleSelection(ctx, tx, req, regs, now)
+	if err == nil {
+		for _, reg := range regs {
+			result.SelectedConditions = append(result.SelectedConditions, reg.Conditions...)
+		}
+	}
+	return result, err
+}
+
+func (s *Store) settleSelection(ctx context.Context, tx *sql.Tx, req SelectRequest, regs []Registration, now time.Time) (SelectResult, error) {
 	for i := range regs {
 		if regs[i].Lifecycle.State == StateLive && !regs[i].Lifecycle.ExpiresAt.After(now) {
 			if err := transitionTerminalTx(ctx, tx, regs[i], OutcomeExpired, now); err != nil {
 				return SelectResult{}, err
 			}
-			regs[i], err = loadRegistrationByIDTx(ctx, tx, regs[i].WatchID)
+			updated, err := loadRegistrationByIDTx(ctx, tx, regs[i].WatchID)
 			if err != nil {
 				return SelectResult{}, err
 			}
+			regs[i] = updated
 		}
 	}
 

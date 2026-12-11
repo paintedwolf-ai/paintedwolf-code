@@ -21,7 +21,7 @@ const (
 	changeMaxTokens = 120
 )
 
-var changeTemplate = briefing.Template{ID: "activity_change", Version: "1"}
+var changeTemplate = briefing.Template{ID: "activity_change", Version: "2"}
 
 func buildSections(ctx context.Context, ev evidence) ([]briefing.SectionPlan, error) {
 	choice := decide(ev.facts)
@@ -97,6 +97,10 @@ func changeSection(ctx context.Context, ev evidence) (briefing.SectionPlan, erro
 			vars[key] = text
 		}
 		items = append(items, item)
+	}
+	if item, text := briefing.SubjectItem(ev.cause.Call.Subject, ev.target.SessionID); text != "" {
+		items = append(items, item)
+		vars[item.Key] = text
 	}
 	add("steps", briefing.RoleStructure, "activity_steps", "", formatSteps(ev.facts.activities), false)
 	receipts, receiptsCut := formatReceipts(ev.executions)

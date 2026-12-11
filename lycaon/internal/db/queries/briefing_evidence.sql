@@ -77,6 +77,7 @@ LIMIT 3;
 
 -- name: BriefingCallResult :one
 SELECT id,
+       CAST(substr(COALESCE(json_extract(tool_result_json, '$.display_subject'), ''), 1, CAST(sqlc.arg(subject_chars) AS INTEGER)) AS TEXT) AS display_subject,
        CAST(COALESCE(json_extract(tool_result_json, '$.tool'), '') AS TEXT) AS tool,
        CAST(COALESCE(json_extract(tool_result_json, '$.outcome'), '') AS TEXT) AS outcome,
        CAST(substr(COALESCE(json_extract(tool_result_json, '$.content'), ''), 1, CAST(sqlc.arg(content_bytes) AS INTEGER)) AS TEXT) AS content
