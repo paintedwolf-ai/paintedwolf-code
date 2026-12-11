@@ -10,6 +10,7 @@ policy before editing. Start unfamiliar work at [docs](docs/README.md) and
 
 ## Operating rules
 
+- Design and verify language-aware features for every supported language according to the [supported-language capability matrix](docs/supported-languages.md#capability-matrix).
 - **Judge safety end to end:** a locally conservative safeguard must not create
   greater overall risk, make successful use or recovery impractical, or shift
   avoidable burden onto the user.
