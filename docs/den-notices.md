@@ -35,6 +35,8 @@ Recovery preserves what the person cannot recreate. Starting fresh keeps the ref
 
 The stop carries quotable facts even offline: a client-side facts line and the connect error as a selectable diagnostic. Copy names what did not work, not the internal component, and buttons say what they do.
 
+When a transport failure produces a **Files unavailable** notice, the desktop records it in `files-transport.log` under the channel configuration directory. Match its `requestId` against the engine access log to identify the call. The record includes the API route template, request phase, response status when available, and independent health probe result. A request that never reached the engine can have only the desktop record.
+
 ## A stage whose render throws
 
 A throw inside a Solid computation fails silently: the view keeps its last frame while state moves on. Every stage body, each resident surface, and each chat therefore mounts under its own error boundary that renders a stage stop with **Reload view** and logs the error. One boundary per surface matters because resident surfaces stay mounted while idle, and a shared boundary would let an inactive failure replace the active view.

@@ -42,3 +42,8 @@ commands.allow = ["sidecar_info"]
 identifier = "allow-engine-state"
 description = "Read whether the shell's engine is running, restarting, or stopped."
 commands.allow = ["engine_state"]
+
+[[permission]]
+identifier = "allow-record-files-transport-failure"
+description = "Record a Files transport notice in the private desktop diagnostic log."
+commands.allow = ["record_files_transport_failure"]

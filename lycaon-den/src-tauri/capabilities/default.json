@@ -21,6 +21,7 @@
     "allow-den-notify-request-permission",
     "allow-den-notify-send",
     "allow-den-notify-cancel-sessions",
+    "allow-record-files-transport-failure",
     "allow-read-app-state",
     "allow-patch-app-state",
     "allow-document-outbox",
