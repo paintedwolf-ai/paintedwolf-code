@@ -234,6 +234,7 @@ Before changing persisted state, wire shapes, overlays, or agent-public vocabula
 classify the artifact using [compatibility](docs/compatibility.md).
 
 - **Database:** follow the one [schema change rule](docs/compatibility.md#schema-changes).
+  Preserve database compatibility only for baselines listed in [released-baselines.json](lycaon/internal/db/released-baselines.json).
   Keep `schema.sql` the complete fresh target. No dual reads. Refuse unknown shapes
   without mutation. Capture a verified recovery snapshot before live upgrades.
 - **Wire:** change `docs/openapi/**` → `./task openapi:bundle` →
