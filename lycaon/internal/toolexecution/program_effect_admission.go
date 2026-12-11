@@ -235,7 +235,7 @@ func surfaceAllowsCommandForm(surfaceTools map[string]bool, command string) bool
 	if err != nil {
 		return false
 	}
-	for _, candidate := range identities {
+	for candidate := range identities.All {
 		if toolcontract.CommandFormTool(candidate) && !surfaceTools[candidate] {
 			return false
 		}
