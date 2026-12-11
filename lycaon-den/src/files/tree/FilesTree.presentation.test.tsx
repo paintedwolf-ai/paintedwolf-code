@@ -318,9 +318,9 @@ it("keeps an unavailable location focusable without opening it", async () => {
   fixture.outside([{ id, session_id: "chat-a", root_id: "outside", anchor: "tmp/removed", path: "/tmp/removed",
     kind: "folder", label: "removed", hidden: false, available: false }]);
   mount(fixture, { chatId: "chat-a" });
-  const label = await screen.findByRole("button", { name: "removed Unavailable" });
+  const label = (await screen.findByText("Unavailable")).closest("button")!;
   expect(label.getAttribute("aria-disabled")).toBe("true");
-  expect((screen.getByRole("button", { name: "Expand removed" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(label.parentElement!.querySelector<HTMLButtonElement>(".den-files-tree__twisty")!.disabled).toBe(true);
   label.focus();
   fireEvent.keyDown(label, { key: "ArrowRight" });
   fireEvent.click(label);

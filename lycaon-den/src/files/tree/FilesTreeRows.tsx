@@ -252,7 +252,7 @@ function DirEntryRow(props: {
           class="den-files-tree__label den-files-tree__label--dir"
           aria-expanded={expanded() ? "true" : "false"}
           aria-current={isSelected() ? "true" : undefined}
-          aria-disabled={unavailable() || undefined}
+          aria-disabled={unavailable() ? "true" : undefined}
           aria-keyshortcuts="Shift+F10"
           tabindex={sticky() || !ctx.isTreeTabStop(row()) ? -1 : 0}
           data-root={row().rootId}
