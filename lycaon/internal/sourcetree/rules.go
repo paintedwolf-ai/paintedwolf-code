@@ -4,8 +4,6 @@ package sourcetree
 import (
 	"path"
 	"strings"
-
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
 )
 
 type Address struct{ Root, Path string }
@@ -17,12 +15,15 @@ type Disclosure struct {
 // Rules share immutable ordered exceptions across presentations.
 type Rules struct {
 	root  *ruleNode
-	roots map[string]sourcecatalog.Root
+	roots map[string]Root
 }
 
 func ruleKey(address Address) string { return address.Root + "\x00" + address.Path }
 
 func (r *Rules) Set(address Address, disclosure Disclosure) {
+	if r.roots[address.Root].Unavailable {
+		return
+	}
 	key := ruleKey(address)
 	previous := findRule(r.root, key)
 	entry := ruleValue{address: address, open: disclosure.Open}
@@ -51,11 +52,11 @@ func (r *Rules) At(address Address) Disclosure {
 }
 
 // limitToRoots drops disclosure rules for roots leaving the view.
-func (r *Rules) limitToRoots(roots map[string]sourcecatalog.Root) {
+func (r *Rules) limitToRoots(roots map[string]Root) {
 	var removed []string
 	visitRules(r.root, func(value ruleValue) {
 		root, exists := roots[value.address.Root]
-		if !exists || root.OnDemand && value.recursive && value.hasRecursive {
+		if !exists || root.Unavailable || root.OnDemand && value.recursive && value.hasRecursive {
 			removed = append(removed, ruleKey(value.address))
 		}
 	})
@@ -67,6 +68,9 @@ func (r *Rules) limitToRoots(roots map[string]sourcecatalog.Root) {
 	r.roots = roots
 }
 func (r *Rules) atDefault(address Address, open bool) Disclosure {
+	if r.roots[address.Root].Unavailable {
+		return Disclosure{}
+	}
 	exact := findRule(r.root, ruleKey(address))
 	result := Disclosure{Open: open}
 	for current := address.Path; ; current = path.Dir(current) {

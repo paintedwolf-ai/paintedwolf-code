@@ -26,6 +26,10 @@ func (v *View) openPreparedNavigation(ctx context.Context, root sourcecatalog.Ro
 	if err != nil {
 		return nil, err
 	}
+	// Outside locations are covered only by explicit directory reads.
+	if root.OnDemand {
+		return navigation, nil
+	}
 	projection := Projection{Root: root.ID, Navigation: navigation, Rules: rules}
 	pending, err := projection.unresolved(ctx, ".")
 	if err != nil {

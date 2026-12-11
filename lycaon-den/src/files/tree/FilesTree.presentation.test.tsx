@@ -311,6 +311,24 @@ it("retains unchanged roots and siblings across expand and collapse", async () =
   expect(button("src")).toBe(directory);
 });
 
+it("keeps an unavailable location focusable without opening it", async () => {
+  const id = "missing-location";
+  const fixture = treeViewFixture([treeRow(".", "directory", true), treeRow("README.md"),
+    { ...treeRow(".", "directory"), address: { root_id: id, path: "." }, name: "removed" }]);
+  fixture.outside([{ id, session_id: "chat-a", root_id: "outside", anchor: "tmp/removed", path: "/tmp/removed",
+    kind: "folder", label: "removed", hidden: false, available: false }]);
+  mount(fixture, { chatId: "chat-a" });
+  const label = await screen.findByRole("button", { name: "removed Unavailable" });
+  expect(label.getAttribute("aria-disabled")).toBe("true");
+  expect((screen.getByRole("button", { name: "Expand removed" }) as HTMLButtonElement).disabled).toBe(true);
+  label.focus();
+  fireEvent.keyDown(label, { key: "ArrowRight" });
+  fireEvent.click(label);
+  expect(document.activeElement).toBe(label);
+  expect(fixture.commands.filter(command => command.kind === "disclose" || command.kind === "toggle")).toEqual([]);
+  expect(getFileRow("README.md")).toBeTruthy();
+});
+
 it("switches outside locations without replacing the project rows", async () => {
   const root = treeRow(".", "directory", true);
   const readme = treeRow("README.md");

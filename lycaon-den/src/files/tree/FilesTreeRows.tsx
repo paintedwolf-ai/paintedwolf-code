@@ -76,7 +76,7 @@ export function SwitchDisplayRow(props: { row: DisplayRow }) {
         </p>
       )}</Match>
       <Match when={rowOfKind("error")}>{(row) => (
-        <p class="den-files-tree__hint--error den-files-tree__hint" role="alert">
+        <p class="den-files-tree__hint--error den-files-tree__hint truncate" role="alert" data-tip={row().message}>
           {row().message}
         </p>
       )}</Match>
@@ -137,6 +137,7 @@ function DirEntryRow(props: {
   const sticky = () => props.surface === "sticky";
   const isRoot = () => row().isRoot;
   const location = () => chatLocation(ctx.props.projectId, row().rootId);
+  const unavailable = () => isRoot() && location()?.available === false;
   const access = () => location()?.access;
   const accessDetails = () => {
     const grant = access();
@@ -238,6 +239,7 @@ function DirEntryRow(props: {
           aria-label={expanded() ? `Collapse ${row().name}` : `Expand ${row().name}`}
           aria-expanded={expanded() ? "true" : "false"}
           tabindex={-1}
+          disabled={unavailable()}
           data-testid="files-tree-dir-toggle"
           data-root={row().rootId}
           data-dir={row().path}
@@ -250,6 +252,7 @@ function DirEntryRow(props: {
           class="den-files-tree__label den-files-tree__label--dir"
           aria-expanded={expanded() ? "true" : "false"}
           aria-current={isSelected() ? "true" : undefined}
+          aria-disabled={unavailable() || undefined}
           aria-keyshortcuts="Shift+F10"
           tabindex={sticky() || !ctx.isTreeTabStop(row()) ? -1 : 0}
           data-root={row().rootId}
@@ -258,6 +261,7 @@ function DirEntryRow(props: {
             if (!sticky()) ctx.rememberTreeFocus(row());
           }}
           onClick={() => {
+            if (unavailable()) return;
             if (sticky()) {
               const idx = props.displayIndex;
               if (idx != null) ctx.activateStickyFolder(idx, row().rootId, row().path);
