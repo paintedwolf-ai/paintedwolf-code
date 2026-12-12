@@ -347,7 +347,11 @@ func buildReaderFacts(
 	if err := populateReaderFamilyMaps(host.WebSearch, offeredSet, rawCanRequest, reachHeld, catalog, &f); err != nil {
 		return nil, nil, err
 	}
-	return f.Map(), effectiveSchemas, nil
+	projected := f.Map()
+	if err := publishWiredReaderFacts(catalog, isCoordinator, host, turn, offeredSet, projected); err != nil {
+		return nil, nil, err
+	}
+	return projected, effectiveSchemas, nil
 }
 
 func secretVariableReaderFacts(

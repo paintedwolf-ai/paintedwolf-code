@@ -48,6 +48,8 @@ func activation(gc *GuardContext) map[string]any {
 		for name, value := range gc.Published {
 			out[name] = value
 		}
+		// Authoritative typed review refusal details publish through the validated binding set.
+		publishTypedReviewFacts(gc, out)
 		// The operation is the reached native operation beneath command, otherwise
 		// the actual tool. Selectors name it without impersonating a tool call.
 		operation, _ := out["paintedwolf.native_operation"].(string)

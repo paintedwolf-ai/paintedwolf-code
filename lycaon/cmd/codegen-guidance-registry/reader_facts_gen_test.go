@@ -41,6 +41,10 @@ func TestSyncReaderFactsGeneratesAndChecksStockCatalog(t *testing.T) {
 	if err := syncReaderFacts(moduleRoot, outPath, true); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("expected stale error, got %v", err)
 	}
+
+	if err := syncReviewFacts(moduleRoot, true); err != nil {
+		t.Fatalf("syncReviewFacts check committed: %v", err)
+	}
 }
 
 func TestParseFamilyPatternAndFieldNames(t *testing.T) {
