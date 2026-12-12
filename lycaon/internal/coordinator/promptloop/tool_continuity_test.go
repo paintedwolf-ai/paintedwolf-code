@@ -2,7 +2,11 @@ package promptloop
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
@@ -36,19 +40,25 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 	t.Parallel()
 	ledger := turnload.NewLedger()
 	derived := WorkerToolAffordances{
-		Tools:          []string{"instruct_worker", "wait", "worker_history"},
-		ObservedRounds: map[string]int64{"rev-a": 1},
+		Tools:  []string{"instruct_worker", "wait", "worker_history"},
+		Roster: tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{"rev-a": 1}},
 	}
 	allMetas := []tools.ToolMeta{
 		{Name: "ask_user", ReadOnlyHint: true},
 		{Name: "command", ReadOnlyHint: true},
 		{Name: "recall", ReadOnlyHint: true},
 		{Name: "request_tools", ReadOnlyHint: true},
+		{Name: "web_search", ReadOnlyHint: true},
+		{Name: "promote_overlay", ReadOnlyHint: false},
+		{Name: "secret_generate", ReadOnlyHint: false},
 		instructWorkerTestMeta(),
 		{Name: "worker_history", ReadOnlyHint: true, ArgsSchema: map[string]any{"type": "object"}},
 		{Name: "wait", ReadOnlyHint: true, ArgsSchema: map[string]any{"type": "object"}},
 	}
 	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Projection: ProjectionDeps{
+			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
+		},
 		Context: ContextDeps{
 			Policy:      registryTestPolicy{metas: allMetas},
 			LoadedTools: ledger.Active,
@@ -67,8 +77,8 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 			t.Fatalf("derived tool %s missing from investigate turn: plan=%v metas=%v", name, turn.Plan.ImmediateNames(), namesOf(turn.Metas))
 		}
 	}
-	if turn.ObservedWorkerRounds["rev-a"] != 1 {
-		t.Fatalf("observed worker rounds = %v, want rev-a=1", turn.ObservedWorkerRounds)
+	if !turn.WorkerRoster.Known || turn.WorkerRoster.Rounds["rev-a"] != 1 {
+		t.Fatalf("observed worker roster = %+v, want Known=true rev-a=1", turn.WorkerRoster)
 	}
 	// Verify instruct_worker serialized schema preserves required worker and instructions arguments (no extra required model fields).
 	var instMeta tools.ToolMeta
@@ -81,13 +91,20 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 	if len(reqFields) != 2 || reqFields[0] != "worker" || reqFields[1] != "instructions" {
 		t.Fatalf("instruct_worker required args = %v, want [worker instructions]", reqFields)
 	}
+	// Verify procedure flags / Reader agree with the single final plan.
+	reader, err := loop.Context.requestReader(t.Context(), sess, turn, turn.Metas)
+	testutil.FailErr(t, "request reader", err)
+	offeredByReader := reader.Offered()
+	if !slices.Contains(offeredByReader, "instruct_worker") || !slices.Contains(offeredByReader, "worker_history") || !slices.Contains(offeredByReader, "wait") {
+		t.Fatalf("reader procedure flags disagree with final plan: offered=%v", offeredByReader)
+	}
 	// Derived additions must NEVER be persisted into the ledger as explicit requests.
 	if len(ledger.Standing(sess.ID).Tools) != 0 || ledger.Active(sess.ID) != nil {
 		t.Fatalf("derived worker controls persisted into ledger: standing=%+v", ledger.Standing(sess.ID))
 	}
 
 	// Settlement clears derived additions; base investigate floor does not retain them.
-	derived = WorkerToolAffordances{}
+	derived = WorkerToolAffordances{Roster: tools.TurnWorkerRoster{Known: true, Rounds: map[string]int64{}}}
 	settled, err := loop.Context.coordinatorToolsForTurn(t.Context(), sess, prompts.CoordinatorProfileID, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
 	testutil.FailErr(t, "settled turn tools", err)
 	for _, name := range []string{"instruct_worker", "wait", "worker_history"} {
@@ -97,7 +114,7 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 	}
 
 	// Restricted workflow phase (plan_stub) must NOT promote derived worker tools.
-	derived = WorkerToolAffordances{Tools: []string{"instruct_worker", "wait", "worker_history"}}
+	derived = WorkerToolAffordances{Tools: []string{"instruct_worker", "wait", "worker_history"}, Roster: tools.TurnWorkerRoster{Known: true}}
 	restrictedFrame := inject.CoordinatorTurnFrame{
 		RunContext: api.CoordinatorRunContext{RunID: "run-1", PhaseCoordinatorSurface: "plan_stub"},
 	}
@@ -107,23 +124,245 @@ func TestDerivedWorkerAffordancesNeverPersistAndRespectSurfaceAndAskClamp(t *tes
 		t.Fatalf("restricted phase promoted instruct_worker: plan=%v metas=%v", restricted.Plan.AddressableNames(), namesOf(restricted.Metas))
 	}
 
-	// Ask clamp must NOT promote non-Ask-allowed tools (e.g. worker_cancel or promote_overlay).
-	derived = WorkerToolAffordances{Tools: []string{"instruct_worker", "promote_overlay", "wait", "worker_cancel", "worker_history"}}
-	askMetas := append(slices.Clone(allMetas), tools.ToolMeta{Name: "promote_overlay", ReadOnlyHint: false}, tools.ToolMeta{Name: "worker_cancel", ReadOnlyHint: false})
-	askLoop := NewPromptLoopForTest(PromptLoopDeps{
-		Context: ContextDeps{
-			Policy:      registryTestPolicy{metas: askMetas},
-			LoadedTools: ledger.Active,
-			WorkerAffordances: func(context.Context, *api.Session, []api.Message) WorkerToolAffordances {
-				return derived
-			},
-		},
-	})
+	// Observe/vet surface (observe_investigate): promotes permitted worker controls, never promotes mutating promote_overlay or secret_generate.
+	derived = WorkerToolAffordances{Tools: []string{"instruct_worker", "promote_overlay", "secret_generate", "wait", "worker_history"}, Roster: tools.TurnWorkerRoster{Known: true}}
+	obsSess := &api.Session{ID: "s-obs", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/repo", Posture: api.SessionPostureVet}
+	obsTurn, err := loop.Context.coordinatorToolsForTurn(t.Context(), obsSess, prompts.CoordinatorProfileID, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
+	testutil.FailErr(t, "observe_investigate tools", err)
+	if obsTurn.SurfaceID != "observe_investigate" {
+		t.Fatalf("observe surface = %q, want observe_investigate", obsTurn.SurfaceID)
+	}
+	if !obsTurn.Plan.Immediate("instruct_worker") || !containsMeta(obsTurn.Metas, "instruct_worker") {
+		t.Fatalf("observe_investigate missing derived instruct_worker: metas=%v", namesOf(obsTurn.Metas))
+	}
+	if obsTurn.Plan.Addressable("promote_overlay") || obsTurn.Plan.Addressable("secret_generate") {
+		t.Fatalf("observe_investigate leaked non-read-only tools: %v", obsTurn.Plan.AddressableNames())
+	}
+
+	// Overlay review surface (implement_overlay_review): worker controls on floor, absent web_search uncallable.
+	overlayReviewFrame := inject.CoordinatorTurnFrame{
+		RunContext: api.CoordinatorRunContext{RunID: "run-2", PhaseCoordinatorSurface: "implement_overlay_review"},
+	}
+	reviewTurn, err := loop.Context.coordinatorToolsForTurn(t.Context(), sess, prompts.CoordinatorProfileID, nil, 0, 8, overlayReviewFrame, nil)
+	testutil.FailErr(t, "implement_overlay_review tools", err)
+	if !reviewTurn.Plan.Immediate("instruct_worker") || !reviewTurn.Plan.Immediate("promote_overlay") {
+		t.Fatalf("implement_overlay_review missing expected floor tools: %v", reviewTurn.Plan.ImmediateNames())
+	}
+	if reviewTurn.Plan.Addressable("web_search") || containsMeta(reviewTurn.Metas, "web_search") {
+		t.Fatalf("implement_overlay_review leaked absent web_search: %v", reviewTurn.Plan.AddressableNames())
+	}
+
+	// Ask clamp must NOT promote non-Ask-allowed tools (e.g. promote_overlay).
 	askSess := &api.Session{ID: "s-ask", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/repo", Mode: api.SessionModeAsk}
-	askTurn, err := askLoop.Context.coordinatorToolsForTurn(t.Context(), askSess, prompts.CoordinatorProfileID, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
+	askTurn, err := loop.Context.coordinatorToolsForTurn(t.Context(), askSess, prompts.CoordinatorProfileID, nil, 0, 8, inject.CoordinatorTurnFrame{}, nil)
 	testutil.FailErr(t, "ask mode tools", err)
 	if askTurn.Plan.Addressable("promote_overlay") || containsMeta(askTurn.Metas, "promote_overlay") {
 		t.Fatalf("Ask clamp failed to block non-Ask-allowed promote_overlay: plan=%v metas=%v", askTurn.Plan.AddressableNames(), namesOf(askTurn.Metas))
+	}
+}
+
+func TestOneResponseBatchPropagatesObservedRosterAndEnforcesExactlyOnce(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	type workerRec struct {
+		round  int64
+		closed bool
+	}
+	workers := map[string]*workerRec{
+		"w1": {round: 1}, "w2": {round: 1}, "w3": {round: 1},
+		"w4": {round: 1}, "w5": {round: 1}, "w6": {round: 1},
+	}
+	opReceipts := map[string]map[string]any{}
+	dispatchedJobs := map[string]int{}
+
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register instruct_worker", reg.RegisterDefinition(tools.Definition{
+		Meta:     instructWorkerTestMeta(),
+		Contract: toolcontract.Contract{Owner: "worker"},
+		Handler: func(_ context.Context, args map[string]any, tctx tools.ToolContext) (string, error) {
+			workerName, _ := args["worker"].(string)
+			instructions, _ := args["instructions"].(string)
+			if strings.TrimSpace(instructions) == "" {
+				return "", errors.New("instructions required")
+			}
+			opID := "instruct_worker:" + tctx.Identity.SessionID + ":" + tctx.Identity.ToolCallID
+			if prior, ok := opReceipts[opID]; ok {
+				raw, _ := json.Marshal(prior)
+				return string(raw), nil
+			}
+			w, ok := workers[workerName]
+			if !ok {
+				return "", fmt.Errorf("unknown worker %s", workerName)
+			}
+			// Revalidate observed roster from turn compilation under execution lock.
+			if tctx.Turn.TurnWorkerRoster.Unreadable {
+				return "", errors.New("roster_unreadable")
+			}
+			if tctx.Turn.TurnWorkerRoster.Known {
+				expected, seen := tctx.Turn.TurnWorkerRoster.Rounds[workerName]
+				if !seen {
+					return "", errors.New("worker_unobserved")
+				}
+				if w.round != expected {
+					return "", fmt.Errorf("round_changed: actual=%d expected=%d", w.round, expected)
+				}
+			}
+			if w.closed {
+				return "", errors.New("worker_closed")
+			}
+			w.round++
+			dispatchedJobs[workerName]++
+			jobID := fmt.Sprintf("job-r%d-%s", w.round, workerName)
+			receipt := map[string]any{"worker": workerName, "outcome": "started", "round": w.round, "job_id": jobID}
+			opReceipts[opID] = receipt
+			// Simulate w6 closing mid-batch right after w5 succeeds.
+			if workerName == "w5" {
+				workers["w6"].closed = true
+			}
+			raw, _ := json.Marshal(receipt)
+			return string(raw), nil
+		},
+	}))
+
+	allMetas := []tools.ToolMeta{
+		{Name: "command", ReadOnlyHint: true},
+		{Name: "request_tools", ReadOnlyHint: true},
+		instructWorkerTestMeta(),
+		{Name: "worker_history", ReadOnlyHint: true, ArgsSchema: map[string]any{"type": "object"}},
+	}
+	sess := &api.Session{ID: "s-batch", AgentType: prompts.CoordinatorProfileID, WorkspacePath: "/repo", Posture: api.SessionPostureBuild}
+	loop := NewPromptLoopForTest(PromptLoopDeps{
+		Projection: ProjectionDeps{
+			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
+		},
+		Context: ContextDeps{
+			Tools:  reg,
+			Policy: registryTestPolicy{metas: allMetas},
+			BuildMessages: func(context.Context, *api.Session, []api.Message, *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				return []api.Message{{Role: api.MessageRoleUser, Content: "continue remaining 5"}}, nil
+			},
+			WorkerAffordances: func(context.Context, *api.Session, []api.Message) WorkerToolAffordances {
+				return WorkerToolAffordances{
+					Tools: []string{"instruct_worker", "worker_history"},
+					Roster: tools.TurnWorkerRoster{
+						Known:  true,
+						Rounds: map[string]int64{"w1": 1, "w2": 1, "w3": 1, "w4": 1, "w5": 1, "w6": 1},
+					},
+				}
+			},
+		},
+	})
+
+	// 1. Build actual fitted provider request and inspect serialized schema + reader flags.
+	st := &promptLoopTurnState{}
+	req, err := loop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 0, 8, false, st)
+	testutil.FailErr(t, "buildTurnRequest", err)
+	if !containsMeta(req.Req.Tools, "instruct_worker") || !slices.Contains(st.reader.Offered(), "instruct_worker") {
+		t.Fatalf("fitted request missing instruct_worker: tools=%v reader=%v", namesOf(req.Req.Tools), st.reader.Offered())
+	}
+	st.turnToolPlan = req.ToolPlan
+	st.turnWorkerRoster = req.WorkerRoster
+
+	// 2. Execute ONE coordinator response batch containing:
+	// - 5 valid directions (w1..w5),
+	// - 1 repeated operation ID (call-1 for w1),
+	// - 1 rejected sibling (missing instructions),
+	// - 1 closed mid-batch worker (w6),
+	// - 1 stale newer-round direction (call-stale for w1 after w1 moved to round 2).
+	batchCalls := []api.ToolCall{
+		{ID: "call-1", Name: "instruct_worker", Args: map[string]any{"worker": "w1", "instructions": "audit gap 1"}},
+		{ID: "call-2", Name: "instruct_worker", Args: map[string]any{"worker": "w2", "instructions": "audit gap 2"}},
+		{ID: "call-3", Name: "instruct_worker", Args: map[string]any{"worker": "w3", "instructions": "audit gap 3"}},
+		{ID: "call-4", Name: "instruct_worker", Args: map[string]any{"worker": "w4", "instructions": "audit gap 4"}},
+		{ID: "call-5", Name: "instruct_worker", Args: map[string]any{"worker": "w5", "instructions": "audit gap 5"}},
+		{ID: "call-1", Name: "instruct_worker", Args: map[string]any{"worker": "w1", "instructions": "audit gap 1"}},
+		{ID: "call-bad", Name: "instruct_worker", Args: map[string]any{"worker": "w2"}},
+		{ID: "call-6-closed", Name: "instruct_worker", Args: map[string]any{"worker": "w6", "instructions": "too late"}},
+		{ID: "call-stale", Name: "instruct_worker", Args: map[string]any{"worker": "w1", "instructions": "stale round 1"}},
+	}
+	baseToolCtx := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: sess.ID, Agent: prompts.CoordinatorProfileID},
+	}
+	outcome, err := loop.Batch.executeToolCallsInTurn(ctx, sess, sess.ID, batchCalls, baseToolCtx, nil, "continue", "asst-1", req.SurfaceID, st)
+	testutil.FailErr(t, "executeToolCallsInTurn", err)
+
+	// Verify exactly-once dispatch for w1..w5 and zero for w6.
+	for i := 1; i <= 5; i++ {
+		name := fmt.Sprintf("w%d", i)
+		if dispatchedJobs[name] != 1 || workers[name].round != 2 {
+			t.Fatalf("%s dispatched=%d round=%d, want 1 and round 2", name, dispatchedJobs[name], workers[name].round)
+		}
+	}
+	if dispatchedJobs["w6"] != 0 {
+		t.Fatalf("closed w6 dispatched %d times, want 0", dispatchedJobs["w6"])
+	}
+	// Verify rejected sibling, closed w6, and stale w1 each recorded non-completed results without rolling back admitted siblings.
+	byCall := map[string]*api.ToolResult{}
+	for _, msg := range outcome.history {
+		if msg.ToolResult != nil {
+			byCall[msg.ToolResult.ToolCallID] = msg.ToolResult
+		}
+	}
+	if byCall["call-bad"] == nil || byCall["call-bad"].Outcome == api.ToolResultOutcomeCompleted {
+		t.Fatalf("rejected sibling should fail: %+v", byCall["call-bad"])
+	}
+	if byCall["call-6-closed"] == nil || !strings.Contains(byCall["call-6-closed"].Content, "worker_closed") {
+		t.Fatalf("closed w6 result = %+v", byCall["call-6-closed"])
+	}
+	if byCall["call-stale"] == nil || !strings.Contains(byCall["call-stale"].Content, "round_changed") {
+		t.Fatalf("stale w1 result = %+v", byCall["call-stale"])
+	}
+
+	// 3. Failed affordance read with standing instruct_worker activation must NOT target an unobserved round.
+	standingLedger := turnload.NewLedger()
+	standingLedger.BeginTurn(sess.ID, turnload.TurnOpening{
+		OpeningMessageID: "u1",
+		Immediate:        []string{"command", "request_tools"},
+		Loadable:         []string{"instruct_worker", "worker_history"},
+		Authorized:       []string{"command", "instruct_worker", "request_tools", "worker_history"},
+		Boundary:         turnload.Boundary{Cache: turnload.CacheCold, Reason: turnload.ColdFirstTurn},
+	}, turnload.Decision{})
+	standingLedger.Activate(sess.ID, []string{"instruct_worker"}, "continue work")
+	unreadableLoop := NewPromptLoopForTest(PromptLoopDeps{
+		Projection: ProjectionDeps{
+			AppendMessages: func(context.Context, string, ...api.Message) error { return nil },
+		},
+		Context: ContextDeps{
+			Tools:       reg,
+			Policy:      registryTestPolicy{metas: allMetas},
+			LoadedTools: standingLedger.Active,
+			BuildMessages: func(context.Context, *api.Session, []api.Message, *inject.CoordinatorTurnFrame) ([]api.Message, error) {
+				return []api.Message{{Role: api.MessageRoleUser, Content: "continue"}}, nil
+			},
+			WorkerAffordances: func(context.Context, *api.Session, []api.Message) WorkerToolAffordances {
+				return WorkerToolAffordances{Roster: tools.TurnWorkerRoster{Unreadable: true}}
+			},
+		},
+	})
+	stUnreadable := &promptLoopTurnState{}
+	reqUnreadable, err := unreadableLoop.Model.buildTurnRequest(ctx, sess, sess.ID, nil, prompts.CoordinatorProfileID, 0, 8, false, stUnreadable)
+	testutil.FailErr(t, "buildTurnRequest unreadable", err)
+	if !reqUnreadable.WorkerRoster.Unreadable {
+		t.Fatalf("expected Unreadable roster on failed affordance read: %+v", reqUnreadable.WorkerRoster)
+	}
+	stUnreadable.turnToolPlan = reqUnreadable.ToolPlan
+	stUnreadable.turnWorkerRoster = reqUnreadable.WorkerRoster
+	unreadableOutcome, err := unreadableLoop.Batch.executeToolCallsInTurn(ctx, sess, sess.ID, []api.ToolCall{
+		{ID: "call-unreadable", Name: "instruct_worker", Args: map[string]any{"worker": "w2", "instructions": "blind steer"}},
+	}, baseToolCtx, nil, "continue", "asst-2", reqUnreadable.SurfaceID, stUnreadable)
+	testutil.FailErr(t, "executeToolCallsInTurn unreadable", err)
+	if dispatchedJobs["w2"] != 1 {
+		t.Fatalf("failed affordance read dispatched an unobserved round on w2: dispatched=%d", dispatchedJobs["w2"])
+	}
+	foundUnreadableErr := false
+	for _, msg := range unreadableOutcome.history {
+		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == "call-unreadable" && strings.Contains(msg.ToolResult.Content, "roster_unreadable") {
+			foundUnreadableErr = true
+		}
+	}
+	if !foundUnreadableErr {
+		t.Fatalf("expected roster_unreadable refusal in outcome history: %+v", unreadableOutcome.history)
 	}
 }
 

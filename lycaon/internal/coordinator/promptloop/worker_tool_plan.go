@@ -179,7 +179,11 @@ func (l *promptContext) coordinatorToolsForTurn(
 	verdict := phaseVerdictSchema(frame)
 	out.Metas, out.Plan = trimCoordinatorToolMetasForPlan(plan, all, taskAllowlist, verdict), plan
 	out.DeferredSchemas = deferredToolSchemas(plan, all, taskAllowlist, true, verdict)
-	out.ObservedWorkerRounds = maps.Clone(workerAff.ObservedRounds)
+	out.WorkerRoster = tools.TurnWorkerRoster{
+		Known:      workerAff.Roster.Known,
+		Unreadable: workerAff.Roster.Unreadable,
+		Rounds:     maps.Clone(workerAff.Roster.Rounds),
+	}
 	return out, nil
 }
 

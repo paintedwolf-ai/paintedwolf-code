@@ -35,10 +35,10 @@ import (
 )
 
 // WorkerToolAffordances holds transient worker-control tools and the observed
-// latest round ordinals captured when one model turn is compiled.
+// scoped worker roster captured when one model turn is compiled.
 type WorkerToolAffordances struct {
-	Tools          []string
-	ObservedRounds map[string]int64
+	Tools  []string
+	Roster tools.TurnWorkerRoster
 }
 
 type ContextDeps struct {

@@ -11,16 +11,72 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// StaleRoundError reports that a worker moved to a newer round than the
-// instruction targeted.
+// RoundCheck describes how Instruct validates the worker's current round
+// against the turn's observed roster snapshot under the worker lock.
+type RoundCheck uint8
+
+const (
+	// RoundCheckNone leaves legacy direct callers without turn observation unconstrained.
+	RoundCheckNone RoundCheck = iota
+	// RoundCheckExact requires the worker's latest round ordinal to equal ExpectedRound (including 0 for roundless).
+	RoundCheckExact
+	// RoundCheckAbsent rejects a worker that was not present when the turn was compiled.
+	RoundCheckAbsent
+	// RoundCheckUnreadable rejects when the turn's worker roster could not be read.
+	RoundCheckUnreadable
+)
+
+// StaleRoundReason identifies why round revalidation rejected an instruction.
+type StaleRoundReason string
+
+const (
+	StaleRoundChanged    StaleRoundReason = "round_changed"
+	StaleRoundUnobserved StaleRoundReason = "worker_unobserved"
+	StaleRoundUnreadable StaleRoundReason = "roster_unreadable"
+)
+
+// StaleRoundError reports that a worker's live round did not match the turn's
+// observed roster snapshot under the worker lock.
 type StaleRoundError struct {
 	Worker        string
+	Reason        StaleRoundReason
 	ExpectedRound int64
 	ActualRound   int64
 }
 
 func (e *StaleRoundError) Error() string {
-	return fmt.Sprintf("worker %s is on round %d, expected round %d", e.Worker, e.ActualRound, e.ExpectedRound)
+	switch e.Reason {
+	case StaleRoundUnreadable:
+		return fmt.Sprintf("worker %s cannot be instructed: turn worker roster was unreadable (actual round %d)", e.Worker, e.ActualRound)
+	case StaleRoundUnobserved:
+		return fmt.Sprintf("worker %s was not observed when this turn was compiled (actual round %d)", e.Worker, e.ActualRound)
+	default:
+		return fmt.Sprintf("worker %s is on round %d, expected round %d", e.Worker, e.ActualRound, e.ExpectedRound)
+	}
+}
+
+func validateObservedRound(snap Snapshot, in Instruction) error {
+	var actual int64
+	if latest, ok := snap.Latest(); ok {
+		actual = latest.Ordinal
+	}
+	check := in.RoundCheck
+	if check == RoundCheckNone && in.ExpectedRound > 0 {
+		check = RoundCheckExact
+	}
+	switch check {
+	case RoundCheckNone:
+		return nil
+	case RoundCheckUnreadable:
+		return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundUnreadable, ActualRound: actual}
+	case RoundCheckAbsent:
+		return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundUnobserved, ActualRound: actual}
+	case RoundCheckExact:
+		if actual != in.ExpectedRound {
+			return &StaleRoundError{Worker: snap.Worker.Name, Reason: StaleRoundChanged, ExpectedRound: in.ExpectedRound, ActualRound: actual}
+		}
+	}
+	return nil
 }
 
 // AffordanceScope binds derived worker controls to the active intent and
@@ -92,6 +148,7 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 		return SessionAffordances{}, err
 	}
 	var aff SessionAffordances
+	aff.ObservedRounds = make(map[string]int64, len(workers))
 	for _, w := range workers {
 		snap, err := r.ReadBounded(ctx, actor, w, 0)
 		if err != nil {
@@ -100,12 +157,11 @@ func (r Reader) SessionAffordances(ctx context.Context, actor workerrecords.Acto
 		if snap.View.State == workerstate.Closed {
 			continue
 		}
-		if latest, ok := snap.Latest(); ok && latest.Ordinal > 0 {
-			if aff.ObservedRounds == nil {
-				aff.ObservedRounds = make(map[string]int64)
-			}
-			aff.ObservedRounds[w.Name] = latest.Ordinal
+		var ordinal int64
+		if latest, ok := snap.Latest(); ok {
+			ordinal = latest.Ordinal
 		}
+		aff.ObservedRounds[w.Name] = ordinal
 		if snap.View.Admits(workerstate.OpAnswer) {
 			aff.AnswerDecision = true
 			if snap.View.Admits(workerstate.OpHistory) {
@@ -143,7 +199,7 @@ func (r Reader) workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
 		if scope.HasPlan && !scope.HasPendingPlan {
 			return false
 		}
-		if !workerInActiveScope(snap, scope) {
+		if !r.workerInActiveScope(snap, scope) {
 			return false
 		}
 		if scope.HasPlan {
@@ -171,7 +227,7 @@ func (r Reader) workerHasOpenWork(snap Snapshot, scope AffordanceScope) bool {
 // workerInActiveScope reports whether a settled worker belongs to the active
 // user intent (or an explicitly resumed assignment) rather than a superseded
 // earlier intent.
-func workerInActiveScope(snap Snapshot, scope AffordanceScope) bool {
+func (r Reader) workerInActiveScope(snap Snapshot, scope AffordanceScope) bool {
 	if scope.ResumedAssignment {
 		return true
 	}
@@ -186,16 +242,12 @@ func workerInActiveScope(snap Snapshot, scope AffordanceScope) bool {
 		if res, hasRes := snap.LatestResult(); hasRes && scope.ActiveIntentJobIDs[strings.TrimSpace(res.JobID)] {
 			return true
 		}
-		// If the active intent has its own worker activity and does not include
-		// this worker, treat this worker as belonging to a prior assignment.
-		if !scope.ActiveIntentSince.IsZero() {
-			if settledAt, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(latest.SettledAt)); err == nil && settledAt.Before(scope.ActiveIntentSince) {
-				return false
-			}
-		}
 		return false
 	}
 	if !scope.ActiveIntentSince.IsZero() {
+		if job, found := r.job(latest.JobID); found && !job.CreatedAt.IsZero() && job.CreatedAt.Before(scope.ActiveIntentSince) {
+			return false
+		}
 		if settledAt, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(latest.SettledAt)); err == nil {
 			return !settledAt.Before(scope.ActiveIntentSince)
 		}

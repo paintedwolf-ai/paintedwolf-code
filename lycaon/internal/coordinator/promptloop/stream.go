@@ -341,7 +341,7 @@ func (l *modelTurn) completeStreamWithOverflowRetry(
 	}
 	if st != nil {
 		st.turnToolPlan = turn.ToolPlan
-		st.turnWorkerRounds = turn.ObservedWorkerRounds
+		st.turnWorkerRoster = turn.WorkerRoster
 		if resolve := l.Tools.Deps.ProgramReach; resolve != nil {
 			reachCtx := ctx
 			if strings.TrimSpace(sessionID) != "" {

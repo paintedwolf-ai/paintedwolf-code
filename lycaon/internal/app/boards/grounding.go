@@ -320,6 +320,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		}
 		return workeroutcomes.AffordanceSnapshot{
 			Tools:          aff.ToolNames(),
+			ObservedKnown:  true,
 			ObservedRounds: aff.ObservedRounds,
 		}, nil
 	})

@@ -23,9 +23,9 @@ type TurnTools struct {
 	Plan  toolsurface.Plan
 	// DeferredSchemas are the provider schemas a load of each deferred tool offers.
 	DeferredSchemas map[string]map[string]any
-	// ObservedWorkerRounds maps each non-closed worker name to the latest round
-	// ordinal observed when this turn's tool plan was compiled.
-	ObservedWorkerRounds map[string]int64
+	// WorkerRoster freezes the scoped worker round observation captured when
+	// this turn's tool plan was compiled.
+	WorkerRoster tools.TurnWorkerRoster
 }
 
 // Projection is the Reader input for a request that carries callable.

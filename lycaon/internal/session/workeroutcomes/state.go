@@ -82,10 +82,12 @@ type AffordanceScope struct {
 }
 
 // AffordanceSnapshot is the per-turn worker-control tool set and observed
-// worker round ordinals returned for a coordinator session.
+// worker roster returned for a coordinator session.
 type AffordanceSnapshot struct {
-	Tools          []string
-	ObservedRounds map[string]int64
+	Tools             []string
+	ObservedKnown     bool
+	ObservationFailed bool
+	ObservedRounds    map[string]int64
 }
 
 // WorkerAffordances derives transient worker-control affordances and observed
@@ -111,8 +113,9 @@ func (m *State) AffordancesForSession(ctx context.Context, sess *api.Session, hi
 	aff, err := m.affordances(ctx, sess.ID, scope)
 	if err != nil {
 		workerCycleLog.Warn("worker affordances unreadable", "session_id", sess.ID, "error", err)
-		return AffordanceSnapshot{}
+		return AffordanceSnapshot{ObservationFailed: true}
 	}
+	aff.ObservedKnown = true
 	return aff
 }
 
@@ -140,27 +143,65 @@ func (m *State) buildAffordanceScope(ctx context.Context, sess *api.Session, his
 	if msg, ok := api.LastUserIntentMessage(history); ok {
 		scope.ActiveIntentSince = msg.CreatedAt
 	} else {
-		scope.ResumedAssignment = true
+		// No visible user intent in the history window (e.g., compacted history
+		// or host-owned continuation): only treat as a resumed assignment when
+		// explicit continuation evidence exists alongside open work.
+		hasCompaction := false
+		hasHostContinuation := false
+		for _, msg := range history {
+			if msg.CompactionCheckpoint || msg.CompactedChunk != nil {
+				hasCompaction = true
+			}
+			if msg.Origin == api.MessageOriginHost || msg.WorkerSummary != nil {
+				hasHostContinuation = true
+			}
+		}
+		if (hasCompaction && scope.HasPendingPlan) || (hasCompaction && hasHostContinuation) || (hasHostContinuation && scope.HasPendingPlan) {
+			scope.ResumedAssignment = true
+		}
+	}
+	// Collect jobs dispatched or reported BEFORE the active user intent so
+	// late-arriving summaries from superseded intents cannot revive controls.
+	priorIntentJobs := make(map[string]bool)
+	for i := 0; i < since; i++ {
+		msg := history[i]
+		if msg.ToolResult != nil && msg.ToolResult.Dispatch != nil {
+			if id := strings.TrimSpace(msg.ToolResult.Dispatch.WorkerID); id != "" {
+				priorIntentJobs[id] = true
+			}
+		}
+		if msg.WorkerSummary != nil {
+			if id := strings.TrimSpace(msg.WorkerSummary.WorkerID); id != "" {
+				priorIntentJobs[id] = true
+			}
+		}
+	}
+	addActiveJob := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if scope.ActiveIntentJobIDs == nil {
+			scope.ActiveIntentJobIDs = make(map[string]bool)
+		}
+		scope.ActiveIntentJobIDs[id] = true
 	}
 	for i := since; i < len(history); i++ {
 		msg := history[i]
-		addJob := func(id string) {
-			id = strings.TrimSpace(id)
-			if id == "" {
-				return
-			}
-			if scope.ActiveIntentJobIDs == nil {
-				scope.ActiveIntentJobIDs = make(map[string]bool)
-			}
-			scope.ActiveIntentJobIDs[id] = true
+		if msg.ToolResult != nil && msg.ToolResult.Dispatch != nil {
+			addActiveJob(msg.ToolResult.Dispatch.WorkerID)
 		}
 		if msg.WorkerSummary != nil {
-			addJob(msg.WorkerSummary.WorkerID)
-		}
-		if msg.ToolResult != nil {
-			if msg.ToolResult.Dispatch != nil {
-				addJob(msg.ToolResult.Dispatch.WorkerID)
+			id := strings.TrimSpace(msg.WorkerSummary.WorkerID)
+			if id == "" || priorIntentJobs[id] {
+				continue
 			}
+			if !scope.ActiveIntentSince.IsZero() && m.workers != nil {
+				if task, ok := m.workers.Get(id); ok && !task.CreatedAt.IsZero() && task.CreatedAt.Before(scope.ActiveIntentSince) {
+					continue
+				}
+			}
+			addActiveJob(id)
 		}
 	}
 	return scope
