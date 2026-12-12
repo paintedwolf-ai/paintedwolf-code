@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -273,25 +274,66 @@ func (s *Store) write(ctx context.Context, man *Manifest) error {
 	return s.references.PutCheckpoint(ctx, enginepaths.ProjectKey(s.projectDir), man.SessionID, man.AnchorMessageID, man.SealedAt.UTC().Format(time.RFC3339Nano), string(raw), objects)
 }
 
+var (
+	captureMaxBytes   int64 = sourceblob.MaxRevisionContentBytes
+	beforeCaptureOpen func()
+	beforeCaptureRead func()
+)
+
 // capturePath snapshots readable regular files within the byte cap.
 func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, skip bool, err error) {
-	abs := filepath.Join(s.projectDir, filepath.FromSlash(rel))
-	info, statErr := os.Lstat(abs)
-	if os.IsNotExist(statErr) {
+	cleanRel := filepath.Clean(filepath.FromSlash(rel))
+	if cleanRel == "." || !filepath.IsLocal(cleanRel) {
+		return PathEntry{}, true, nil
+	}
+	root, openRootErr := os.OpenRoot(s.projectDir)
+	if errors.Is(openRootErr, os.ErrNotExist) {
+		return PathEntry{Op: OpAbsent}, false, nil
+	}
+	if openRootErr != nil {
+		return PathEntry{}, true, nil //nolint:nilerr // uncapturable root is skipped, not an error
+	}
+	defer func() { _ = root.Close() }()
+
+	linfo, statErr := root.Lstat(cleanRel)
+	if errors.Is(statErr, os.ErrNotExist) {
 		return PathEntry{Op: OpAbsent}, false, nil
 	}
 	if statErr != nil {
 		return PathEntry{}, true, nil //nolint:nilerr // uncapturable path is skipped, not an error
 	}
-	if info.IsDir() || !info.Mode().IsRegular() {
+	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
 		return PathEntry{}, true, nil
 	}
-	if info.Size() > sourceblob.MaxRevisionContentBytes {
+	limit := captureMaxBytes
+	if linfo.Size() > limit {
 		return PathEntry{}, true, nil
 	}
-	data, readErr := os.ReadFile(abs)
+	if hook := beforeCaptureOpen; hook != nil {
+		hook()
+	}
+	f, openErr := root.Open(cleanRel)
+	if errors.Is(openErr, os.ErrNotExist) {
+		return PathEntry{Op: OpAbsent}, false, nil
+	}
+	if openErr != nil {
+		return PathEntry{}, true, nil //nolint:nilerr // unreadable path is skipped, not an error
+	}
+	defer func() { _ = f.Close() }()
+
+	finfo, fstatErr := f.Stat()
+	if fstatErr != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) || finfo.Size() > limit {
+		return PathEntry{}, true, nil //nolint:nilerr // raced or oversized path is skipped, not an error
+	}
+	if hook := beforeCaptureRead; hook != nil {
+		hook()
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, limit+1))
 	if readErr != nil {
 		return PathEntry{}, true, nil //nolint:nilerr // unreadable path is skipped, not an error
+	}
+	if int64(len(data)) > limit {
+		return PathEntry{}, true, nil
 	}
 	digest := sourceblob.ContentSHA(data)
 	objectRel, storedSize, oids, err := s.objects.Put(ctx, digest, data)
@@ -302,8 +344,8 @@ func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, s
 	return PathEntry{
 		Op:     OpSnapshot,
 		SHA256: digest,
-		Size:   info.Size(),
-		Mode:   uint32(info.Mode().Perm()),
+		Size:   int64(len(data)),
+		Mode:   uint32(finfo.Mode().Perm()),
 	}, false, nil
 }
 
