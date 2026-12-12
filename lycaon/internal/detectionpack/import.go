@@ -98,7 +98,7 @@ func ImportPack(configDir string, contributed []Pack, req ImportRequest) (Import
 	}
 	out.RejectedRules = rejected
 	out.Pack = pack
-	out.Rehearsal = rehearseImport(pack, resolved)
+	out.Rehearsal = rehearseImport(pack, candidates)
 	if req.DryRun {
 		return out, nil
 	}
@@ -147,20 +147,13 @@ func resolveImportSource(sourcePath string) (string, error) {
 
 func readImportManifest(resolved string) (packManifest, error) {
 	var man packManifest
-	manifestPath := filepath.Join(resolved, "pack.yaml")
-	manifestInfo, err := os.Lstat(manifestPath)
+	manifestPath := filepath.Join(resolved, PackManifestFile)
+	manData, err := readBoundedImportFile(manifestPath, maxFileBytes, PackManifestFile)
 	if err != nil {
+		if errors.Is(err, ErrPackInvalid) {
+			return man, err
+		}
 		return man, fmt.Errorf("%w: pack.yaml required: %w", ErrPackInvalid, err)
-	}
-	if manifestInfo.Mode()&os.ModeSymlink != 0 || !manifestInfo.Mode().IsRegular() {
-		return man, fmt.Errorf("%w: pack.yaml must be a regular file, not a symlink", ErrPackInvalid)
-	}
-	manData, err := os.ReadFile(manifestPath) // #nosec G304
-	if err != nil {
-		return man, fmt.Errorf("%w: pack.yaml required: %w", ErrPackInvalid, err)
-	}
-	if int64(len(manData)) > maxFileBytes {
-		return man, fmt.Errorf("%w: file exceeds 64 KiB cap: pack.yaml", ErrPackInvalid)
 	}
 	if err := yaml.Unmarshal(manData, &man); err != nil {
 		return man, fmt.Errorf("%w: parse pack.yaml: %w", ErrPackInvalid, err)
@@ -172,6 +165,42 @@ func readImportManifest(resolved string) (packManifest, error) {
 		return man, fmt.Errorf("%w: label and description required", ErrPackInvalid)
 	}
 	return man, nil
+}
+
+func readBoundedImportFile(path string, maxBytes int64, displayRel string) ([]byte, error) {
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s must be a regular file, not a symlink", ErrPackInvalid, displayRel)
+	}
+	if linfo.Size() > maxBytes {
+		return nil, fmt.Errorf("%w: file exceeds 64 KiB cap: %s", ErrPackInvalid, displayRel)
+	}
+	f, err := os.Open(path) // #nosec G304
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	finfo, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return nil, fmt.Errorf("%w: %s must be a regular file, not a symlink", ErrPackInvalid, displayRel)
+	}
+	if finfo.Size() > maxBytes {
+		return nil, fmt.Errorf("%w: file exceeds 64 KiB cap: %s", ErrPackInvalid, displayRel)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: file exceeds 64 KiB cap: %s", ErrPackInvalid, displayRel)
+	}
+	return data, nil
 }
 
 func checkImportCollisions(configDir string, contributed []Pack, id string, replace bool) error {
@@ -222,12 +251,7 @@ func buildImportPack(man packManifest, candidates []importCandidate) (Pack, []Re
 		if !isRule {
 			continue
 		}
-		body, err := os.ReadFile(c.abs) // #nosec G304
-		if err != nil {
-			rejected = append(rejected, RejectedRule{File: c.rel, Reason: err.Error()})
-			continue
-		}
-		rule, err := ParseRule(body)
+		rule, err := ParseRule(c.data)
 		if err != nil {
 			rejected = append(rejected, RejectedRule{File: c.rel, Reason: err.Error()})
 			continue
@@ -245,9 +269,17 @@ func buildImportPack(man packManifest, candidates []importCandidate) (Pack, []Re
 // rehearseImport runs the candidate's own fixtures before anything is copied,
 // so the preview can say what the rules did rather than only what they claim.
 // A folder with no fixtures rehearses nothing and reports nothing.
-func rehearseImport(pack Pack, sourceDir string) []RehearsalFinding {
-	data, err := os.ReadFile(filepath.Join(sourceDir, PackFixturesFile)) // #nosec G304 -- user-chosen import folder
-	if err != nil {
+func rehearseImport(pack Pack, candidates []importCandidate) []RehearsalFinding {
+	var data []byte
+	found := false
+	for _, c := range candidates {
+		if c.rel == PackFixturesFile {
+			data = c.data
+			found = true
+			break
+		}
+	}
+	if !found {
 		return nil
 	}
 	corpus, err := ParseFixtures(data)
@@ -376,12 +408,14 @@ type importCandidate struct {
 	rel  string
 	abs  string
 	size int64
+	data []byte
 }
 
 func collectImportCandidates(root string) ([]importCandidate, []string, int64, error) {
 	var candidates []importCandidate
 	var ignored []string
 	var total int64
+	var ruleCount int
 
 	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -407,7 +441,7 @@ func collectImportCandidates(root string) ([]importCandidate, []string, int64, e
 		if err != nil {
 			return err
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			ignored = append(ignored, rel)
 			return nil
 		}
@@ -415,11 +449,22 @@ func collectImportCandidates(root string) ([]importCandidate, []string, int64, e
 			ignored = append(ignored, rel)
 			return nil
 		}
-		if info.Size() > maxFileBytes {
-			return fmt.Errorf("%w: file exceeds 64 KiB cap: %s", ErrPackInvalid, rel)
+		if _, isRule := RuleRelSlug(rel); isRule {
+			ruleCount++
+			if ruleCount > maxRulesPerPack {
+				return fmt.Errorf("%w: exceeds %d rule files cap", ErrPackInvalid, maxRulesPerPack)
+			}
 		}
-		total += info.Size()
-		candidates = append(candidates, importCandidate{rel: rel, abs: path, size: info.Size()})
+		data, err := readBoundedImportFile(path, maxFileBytes, rel)
+		if err != nil {
+			return err
+		}
+		n := int64(len(data))
+		if n > maxPackBytes-total {
+			return fmt.Errorf("%w: pack exceeds 4 MiB cap", ErrPackInvalid)
+		}
+		total += n
+		candidates = append(candidates, importCandidate{rel: rel, abs: path, size: n, data: data})
 		return nil
 	})
 	if err != nil {
@@ -450,18 +495,16 @@ func ensureDevicePacksDir(configDir string) (string, error) {
 var copyFileFn = copyFile
 
 func copyFile(src, dst string) error {
-	in, err := os.Open(src) // #nosec G304
+	data, err := readBoundedImportFile(src, maxFileBytes, filepath.Base(src))
 	if err != nil {
 		return err
 	}
-	defer func() { _ = in.Close() }()
 	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) // #nosec G304
 	if err != nil {
 		return err
 	}
-	defer func() { _ = out.Close() }()
-	_, err = io.Copy(out, in)
-	return err
+	_, wErr := out.Write(data)
+	return errors.Join(wErr, out.Close())
 }
 
 func containedPath(root, target string) bool {

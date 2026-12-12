@@ -2,6 +2,8 @@ package bgprocess
 
 import (
 	"context"
+	"fmt"
+	"math"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
@@ -40,7 +42,7 @@ func (r *Output) screenWindow(ctx context.Context, proc *Process, projector *cap
 	if err != nil {
 		return "", nil, func() {}, err
 	}
-	out := projectionText{ctx: ctx, memory: memory}
+	out := projectionText{ctx: ctx, memory: memory, limit: 32 << 20}
 	var spans []secretmatch.StreamSpan
 	charged := int64(0)
 	release := func() { out.data = nil; memory.ReleaseBytes(charged + out.charged) }
@@ -108,14 +110,34 @@ func projectedChunks(chunks []OutputChunk, head, cursor int64, raw, safe string,
 type projectionText struct {
 	ctx     context.Context
 	memory  *toolcontract.ProgramMemory
+	limit   int64
 	data    []byte
 	charged int64
 }
 
 func (w *projectionText) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	budget := int64(math.MaxInt)
+	if w.limit > 0 && w.limit < budget {
+		budget = w.limit
+	}
+	if int64(len(p)) > budget-int64(len(w.data)) {
+		return 0, fmt.Errorf("projected output exceeds %d-byte budget", budget)
+	}
 	needed := len(w.data) + len(p)
 	if needed > cap(w.data) {
-		capacity := max(needed, 2*cap(w.data))
+		doubled := cap(w.data)
+		if doubled <= math.MaxInt/2 {
+			doubled *= 2
+		} else {
+			doubled = math.MaxInt
+		}
+		capacity := max(needed, doubled)
+		if int64(capacity) > budget {
+			capacity = int(budget)
+		}
 		if err := w.memory.ReserveBytes(w.ctx, int64(capacity)); err != nil {
 			return 0, err
 		}

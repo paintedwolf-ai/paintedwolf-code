@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -167,7 +168,11 @@ func (e ExecutionRevisions) readBufferedBytes(ctx context.Context, reader io.Rea
 	}
 	defer release()
 	var chunk [32 << 10]byte
-	_, err = io.CopyBuffer(buffer, io.LimitReader(reader, maximum+1), chunk[:])
+	readLimit := maximum
+	if readLimit < math.MaxInt64 {
+		readLimit++
+	}
+	_, err = io.CopyBuffer(buffer, io.LimitReader(reader, readLimit), chunk[:])
 	if err != nil {
 		buffer.Close()
 		return nil, err
@@ -195,14 +200,27 @@ type captureBuffer struct {
 }
 
 func (b *captureBuffer) Append(p []byte) error {
-	wanted := len(b.bytes) + len(p)
-	if wanted > cap(b.bytes) {
+	if len(p) == 0 {
+		return nil
+	}
+	limit := min(b.maximum, int64(math.MaxInt))
+	if limit <= 0 || int64(len(p)) > limit-int64(len(b.bytes)) {
+		return fmt.Errorf("capture buffer exceeds %d-byte limit", b.maximum)
+	}
+	wanted := int64(len(b.bytes)) + int64(len(p))
+	if wanted > int64(cap(b.bytes)) {
+		doubled := int64(cap(b.bytes))
+		if doubled <= limit/2 {
+			doubled *= 2
+		} else {
+			doubled = limit
+		}
 		floor := int64(64)
 		if cap(b.bytes) > 0 {
-			floor = max(64<<10, 2*int64(cap(b.bytes)))
+			floor = max(int64(64<<10), doubled)
 		}
-		capacity := min(b.maximum, max(int64(wanted), floor))
-		reserved := min(b.maximum, max(int64(wanted), max(64<<10, 2*int64(cap(b.bytes)))))
+		capacity := min(limit, max(wanted, floor))
+		reserved := min(limit, max(wanted, max(int64(64<<10), doubled)))
 		release, err := b.revisions.reserveCapture(b.ctx, reserved)
 		if err != nil {
 			return err
