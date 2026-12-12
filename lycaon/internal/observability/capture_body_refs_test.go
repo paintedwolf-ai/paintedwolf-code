@@ -133,7 +133,6 @@ func TestCaptureBodyReferencesResolveAcrossTruncations(t *testing.T) {
 				}
 				if rng.IntN(3) == 0 {
 					msg.ToolResult = &api.ToolResult{
-						CallID:  "call-1",
 						Content: pool[rng.IntN(len(pool))],
 					}
 				}
