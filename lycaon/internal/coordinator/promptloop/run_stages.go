@@ -239,6 +239,12 @@ func (l *PromptLoop) processPromptLoopAssistantTurn(
 	st.lastAssistantContent = assistantMsg.Content
 	st.history = append(st.history, assistantMsg)
 
+	if handled, repairOut, err := l.handleMidTurnNoteRepair(ctx, sess, sessionID, surfaceID, st, assistantMsg, completion); err != nil {
+		return out, err
+	} else if handled {
+		return repairOut, nil
+	}
+
 	if completion != nil && len(completion.ToolCalls) > 0 && st.proseTurn(sess, step, maxIter) {
 		offered := workerProseOfferedTools(sess)
 		kept := retainOfferedToolCalls(st.history, assistantMsg.ID, completion.ToolCalls, offered)
@@ -531,6 +537,9 @@ func (l *PromptLoop) finalizePromptLoopRun(
 	}
 	if err := l.Inbox.takePolicyFeedback(ctx, sessionID, st); err != nil {
 		return nil, err
+	}
+	if loopExit != loopExitToolBoundary {
+		l.retirePendingMidTurnNoteRepair(ctx, sessionID)
 	}
 	if st.lastAssistantID == "" && !st.turnEndedGuidanceReject && loopExit != loopExitSecretWithheld && loopExit != loopExitOutputTruncated && l.Closeout.canCloseWithoutAnswer(sess) {
 		if _, err := l.Closeout.endWithClosing(ctx, sess, sessionID, l.Context.promptTurnSurface(sessionID), st); err != nil {
