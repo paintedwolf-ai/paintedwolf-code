@@ -22,7 +22,7 @@ func RenderContinuation(ctx context.Context, record *messageview.Continuation, r
 		if level == "detailed" && record.Window > 0 && record.Window < 16384 {
 			continue
 		}
-		display := continuationDisplayFor(record, level)
+		display := continuationDisplayFor(record, level, recall)
 		text, err := display.fit(ctx, recall, budget)
 		if err != nil {
 			return "", err
@@ -41,12 +41,15 @@ type continuationDisplay struct {
 	total   int
 }
 
-func continuationDisplayFor(record *messageview.Continuation, level string) continuationDisplay {
+func continuationDisplayFor(record *messageview.Continuation, level string, recall bool) continuationDisplay {
 	summary := priorSummary(record)
 	summary.ThroughOrd = record.ThroughOrd
 	summary.SummaryThroughOrd = record.SummaryThroughOrd
 	summary.ReferenceOnly = record.Reason == "references_only"
 	summary.Level = level
+	if !recall {
+		summary.Reacquire = nil
+	}
 	limit := 16
 	switch level {
 	case "compact":

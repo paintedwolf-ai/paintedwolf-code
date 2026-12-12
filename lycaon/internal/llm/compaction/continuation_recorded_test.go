@@ -188,6 +188,60 @@ func TestContinuationSourcesUnifiedLineAndUniqueHandles(t *testing.T) {
 	}
 }
 
+func TestContinuationSuppressesReacquireWhenRecallUnavailable(t *testing.T) {
+	savingsCompactor(t, nil)
+	code0 := 0
+	record := &messageview.Continuation{
+		Format:            messageview.ContinuationFormat,
+		ThroughOrd:        12,
+		SummaryThroughOrd: 10,
+		Window:            32768,
+		Reason:            "summarized",
+		Summary: messageview.ContinuationSummary{
+			Facts:     []string{"Inventory checks passed under Go 1.24."},
+			Completed: []string{"Updated inventory balance check."},
+			Reacquire: []string{
+				`Run recall(query="handle:command#10") before retrying the inventory check`,
+				`Run recall(history={"through_ord":12,"message_id":"report-5","format":"record"})`,
+			},
+		},
+		Sources: []messageview.ContinuationSource{
+			{
+				MessageID: "cmd-1", Ord: 2, Tool: "command", Handles: []string{"command#10"},
+				Command: "go test ./inventory",
+				Execution: &messageview.ContinuationExecution{
+					ExitCode: &code0, SourceVerdict: "passed", ProgramState: "completed",
+				},
+			},
+		},
+	}
+
+	withoutRecall, err := RenderContinuation(recallTestCtx(t), messageview.CloneContinuation(record), false, 0)
+	testutil.FailErr(t, "render continuation without recall", err)
+	if strings.Contains(withoutRecall, "recall") {
+		t.Fatalf("no-recall render must suppress Reacquire entries and never mention recall:\n%s", withoutRecall)
+	}
+	for _, want := range []string{
+		"- Inventory checks passed under Go 1.24.",
+		"- Updated inventory balance check.",
+		"`command#10`",
+		`"go test ./inventory"`,
+		"passed",
+	} {
+		if !strings.Contains(withoutRecall, want) {
+			t.Fatalf("no-recall render lost expected content %q:\n%s", want, withoutRecall)
+		}
+	}
+
+	withRecall, err := RenderContinuation(recallTestCtx(t), messageview.CloneContinuation(record), true, 0)
+	testutil.FailErr(t, "render continuation with recall", err)
+	for _, want := range record.Summary.Reacquire {
+		if !strings.Contains(withRecall, want) {
+			t.Fatalf("recall-enabled render dropped Reacquire entry %q:\n%s", want, withRecall)
+		}
+	}
+}
+
 func TestContinuationTightBudgetDropsOldestDescriptionsBeforeLines(t *testing.T) {
 	savingsCompactor(t, nil)
 	code := 0

@@ -178,8 +178,10 @@ func renderContinuation(ctx context.Context, summary compactionSummary, sources 
 		rows = append(rows, s.templateVars())
 	}
 	reach := toolreach.FromContext(ctx)
+	reacquire := summary.Reacquire
 	if !recallAvailable || !reach.Known() {
 		reach = toolreach.Offered(nil)
+		reacquire = nil
 	}
 	out, err := guidance.RenderGuidanceWithReach(ctx, reach, guidance.CompactionContinuationRecordRef, map[string]any{
 		"level":               summary.Level,
@@ -188,7 +190,7 @@ func renderContinuation(ctx context.Context, summary compactionSummary, sources 
 		"reference_only":      summary.ReferenceOnly,
 		"facts":               summary.Facts,
 		"completed":           summary.Completed,
-		"reacquire":           summary.Reacquire,
+		"reacquire":           reacquire,
 		"compacted_sources":   rows,
 		"sources_omitted":     omitted,
 	})

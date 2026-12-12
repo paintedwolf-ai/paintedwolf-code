@@ -460,7 +460,7 @@ var guidanceSiteFixed = map[string][]independence.Fixed{
 		},
 	},
 	// Inside the summary level's source loop, after a source without handles.
-	"guidance/compaction/continuation-record@L18:C856:elif": {{
+	"guidance/compaction/continuation-record@L19:C855:elif": {{
 		Atom: "s.message_id", Value: independence.True,
 		Source: "every compacted source carries a message id: compaction.recoverySources skips rows without one and compactedSources takes the stored message's id",
 	}},
