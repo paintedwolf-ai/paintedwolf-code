@@ -9,25 +9,34 @@ import (
 	"time"
 )
 
-// A chat connection grant with no port filter covers every local port.
+// Account for connections the selected action option would grant alongside the secret.
 func uncoveredServicePorts(ports []uint16, authority []ApprovalAuthorityDelta, chatSessionID string) []uint16 {
-	missing := append([]uint16(nil), ports...)
+	var proposed []LocalPort
 	for _, delta := range authority {
 		if delta.Kind != AuthorityGrant || delta.Grant == nil ||
 			delta.Grant.Predicate.Category != ApprovalGrantCategoryLocalPort ||
-			delta.Grant.Predicate.LocalPort == nil || !delta.Grant.Predicate.LocalPort.Connect {
+			delta.Grant.Predicate.LocalPort == nil {
 			continue
 		}
 		if delta.Grant.Scope == ApprovalGrantScopeChat && delta.Grant.ChatSessionID != chatSessionID {
 			continue
 		}
-		if delta.Grant.Predicate.LocalPort.AnyPort {
-			return nil
-		}
-		port, ok := delta.Grant.Predicate.LocalPort.Number()
-		if !ok {
+		proposed = append(proposed, *delta.Grant.Predicate.LocalPort)
+	}
+	return MissingServiceConnections(ports, proposed)
+}
+
+// MissingServiceConnections returns only the connections a service setup still needs to request.
+func MissingServiceConnections(ports []uint16, grants []LocalPort) []uint16 {
+	missing := slices.Clone(ports)
+	for _, grant := range grants {
+		if !grant.Valid() || !grant.Connect {
 			continue
 		}
+		if grant.AnyPort {
+			return nil
+		}
+		port, _ := grant.Number()
 		missing = slices.DeleteFunc(missing, func(p uint16) bool { return p == port })
 	}
 	return missing
