@@ -38,9 +38,11 @@ func (s *Trees) applySourceTreeUpdate(r *http.Request, view *sourceView, request
 	if err := s.applySourceTreeCommand(r, view, basis, request.Command); err != nil {
 		return err
 	}
+	// Chat and review refreshes can arrive between clicks on the same frame.
+	// Only navigation changes which disclosure rules the next click builds on.
 	if basis != nil {
 		view.navigation.treeNavigationBasis = request.BasePresentationID
-	} else {
+	} else if request.Command.SelectChat == nil && request.Command.Review == nil {
 		view.navigation.treeNavigationBasis = ""
 	}
 	return nil
