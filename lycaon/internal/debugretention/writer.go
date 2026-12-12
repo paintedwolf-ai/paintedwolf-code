@@ -40,6 +40,28 @@ func OpenFile(path string, maxBytes int64) (*File, error) {
 	return &File{file: f, size: info.Size(), maxBytes: maxBytes}, nil
 }
 
+// MaxBytes returns the configured byte cap of the file.
+func (f *File) MaxBytes() int64 {
+	if f == nil {
+		return 0
+	}
+	return f.maxBytes
+}
+
+// FitsWithoutTruncation reports whether writing n bytes fits in the current
+// segment without truncating the file.
+func (f *File) FitsWithoutTruncation(n int) bool {
+	if f == nil || n < 0 {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.file == nil {
+		return false
+	}
+	return f.size+int64(n) <= f.maxBytes
+}
+
 func (f *File) Write(p []byte) (int, error) {
 	if f == nil {
 		return 0, os.ErrInvalid
