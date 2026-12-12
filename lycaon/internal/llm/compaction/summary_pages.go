@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -52,7 +53,7 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 	budget := c.summaryBudget(ctx)
 	calls := 0
 	cursor := summaryPageCursor{partNumber: 1}
-	var acceptedPages []acceptedSummaryPage
+	evictedRow := make([]bool, len(sources))
 	for cursor.rowIndex < len(rows) && calls < c.cfg.ChunkMaxPerPass {
 		info.PriorContinuation = &messageview.Continuation{Summary: summaryRecord(summary)}
 		inputBudget := budget.Input
@@ -89,12 +90,18 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 				inputBudget = min(inputBudget/2, c.cfg.SummaryRetryInputTokens)
 				continue
 			}
+			pageID := max(uint64(1), summary.NextSummaryPageID)
+			summary.NextSummaryPageID = pageID + 1
 			ordRange := pageOrdRange(page.Parts)
-			next = stampSummaryRange(next, ordRange)
+			next = stampSummaryPage(next, ordRange, pageID)
 			next.SourceContext = sourceref.ForResponse(page.Messages, raw)
 			summary = appendSummaryPage(summary, next)
-			acceptedPages = append(acceptedPages, acceptedSummaryPage{ordRange: ordRange, parts: page.Parts})
-			recomputeAcceptedSourceDispositions(sources, acceptedPages, summary)
+			recordAcceptedPageParts(sources, page.Parts, pageID, evictedRow)
+			for i, lost := range reconcileSourceDispositions(sources, summary) {
+				if lost {
+					evictedRow[i] = true
+				}
+			}
 			cursor = page.NextCursor
 			accepted, err = true, nil
 			break
@@ -109,11 +116,6 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 	return summary, sources, err
 }
 
-type acceptedSummaryPage struct {
-	ordRange summaryOrdRange
-	parts    []summaryPagePart
-}
-
 func pageOrdRange(parts []summaryPagePart) summaryOrdRange {
 	if len(parts) == 0 {
 		return summaryOrdRange{}
@@ -126,33 +128,17 @@ func pageOrdRange(parts []summaryPagePart) summaryOrdRange {
 	return ordRange
 }
 
-func recomputeAcceptedSourceDispositions(sources []messageview.ContinuationSource, pages []acceptedSummaryPage, summary compactionSummary) {
-	surviving := survivingSummaryRanges(summary)
-	anySurviving := make([]bool, len(sources))
-	anyEvicted := make([]bool, len(sources))
-	lastMore := make([]bool, len(sources))
-	for _, page := range pages {
-		_, pageSurvives := surviving[page.ordRange]
-		for _, part := range page.parts {
-			if part.RowIndex < 0 || part.RowIndex >= len(sources) {
-				continue
-			}
-			lastMore[part.RowIndex] = part.More
-			if pageSurvives {
-				anySurviving[part.RowIndex] = true
-			} else {
-				anyEvicted[part.RowIndex] = true
-			}
+func recordAcceptedPageParts(sources []messageview.ContinuationSource, parts []summaryPagePart, pageID uint64, evictedRow []bool) {
+	for _, part := range parts {
+		if part.RowIndex < 0 || part.RowIndex >= len(sources) {
+			continue
 		}
-	}
-	for i := range sources {
-		switch {
-		case !anySurviving[i]:
-			sources[i].Disposition = "reference"
-		case anyEvicted[i] || lastMore[i]:
-			sources[i].Disposition = "partial_summary_and_reference"
-		default:
-			sources[i].Disposition = "summary_and_reference"
+		src := &sources[part.RowIndex]
+		if !slices.Contains(src.SummaryPages, pageID) {
+			src.SummaryPages = append(src.SummaryPages, pageID)
+		}
+		if !part.More && !evictedRow[part.RowIndex] {
+			src.SummaryComplete = true
 		}
 	}
 }
@@ -191,11 +177,35 @@ func prepareContinuationSources(prefix []ContextMessage) ([]messageview.Continua
 	return sources, rows, sourceErr
 }
 
+func nextSummaryPageID(record *messageview.Continuation) uint64 {
+	next := uint64(1)
+	if record == nil {
+		return next
+	}
+	next = max(next, record.NextSummaryPageID)
+	for _, list := range [][]messageview.ContinuationSummaryItem{record.Summary.Facts, record.Summary.Completed, record.Summary.Reacquire} {
+		for _, item := range list {
+			next = max(next, item.PageID+1)
+		}
+	}
+	for _, src := range record.Sources {
+		for _, id := range src.SummaryPages {
+			next = max(next, id+1)
+		}
+	}
+	return next
+}
+
 func priorSummary(record *messageview.Continuation) compactionSummary {
 	if record == nil {
-		return compactionSummary{}
+		return compactionSummary{NextSummaryPageID: 1}
 	}
-	return compactionSummary{Facts: record.Summary.Facts, Completed: record.Summary.Completed, Reacquire: record.Summary.Reacquire}
+	return compactionSummary{
+		NextSummaryPageID: nextSummaryPageID(record),
+		Facts:             record.Summary.Facts,
+		Completed:         record.Summary.Completed,
+		Reacquire:         record.Summary.Reacquire,
+	}
 }
 
 func summaryRecord(summary compactionSummary) messageview.ContinuationSummary {

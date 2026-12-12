@@ -33,6 +33,7 @@ type compactionSummary struct {
 	SourceContext     *api.SourceContext                    `json:"-"`
 	SummaryThroughOrd int64                                 `json:"-"`
 	ThroughOrd        int64                                 `json:"-"`
+	NextSummaryPageID uint64                                `json:"-"`
 	ReferenceOnly     bool                                  `json:"-"`
 	Facts             []messageview.ContinuationSummaryItem `json:"facts"`
 	Completed         []messageview.ContinuationSummaryItem `json:"completed"`
