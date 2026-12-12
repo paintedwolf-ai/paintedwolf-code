@@ -71,16 +71,15 @@ func TestSummaryKeepsNewestAcrossThreePagesAndEvictsOldest(t *testing.T) {
 		call++
 		return marshalSummaryReply(t, r.facts, r.completed, r.reacquire), nil
 	}))
-	// Size budget so each row lands on its own page without splitting.
-	c.cfg.SummaryInputTokens = 1050
-	c.cfg.SummaryMessageTokens = 400
+	// Size each row to fill its own page without splitting or pulling the next row onto it.
+	c.cfg.SummaryInputTokens = 700
+	c.cfg.SummaryMessageTokens = 600
 	c.cfg.ChunkMaxPerPass = 8
 
-	body := strings.Repeat("alpha ", 120)
 	rows := []ContextMessage{
-		{ID: "m1", Ord: 1, Role: string(api.MessageRoleAssistant), Content: "page-1 " + body},
-		{ID: "m2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: "page-2 " + body},
-		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "page-3 " + body},
+		{ID: "m1", Ord: 1, Role: string(api.MessageRoleAssistant), Content: "page-1 " + strings.Repeat("a", 1793)},
+		{ID: "m2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: "page-2 " + strings.Repeat("b", 1513)},
+		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "page-3 " + strings.Repeat("c", 1193)},
 	}
 
 	summary, sources, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-three-pages"}, rows, nil)
@@ -124,11 +123,10 @@ func TestSummaryKeepsNewestAcrossThreePagesAndEvictsOldest(t *testing.T) {
 
 func TestSummaryPartialEvictionKeepsSourceSummarizedUntilLastItemLeaves(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	body := strings.Repeat("beta ", 120)
 	rows := []ContextMessage{
-		{ID: "m1", Ord: 1, Role: string(api.MessageRoleAssistant), Content: "row-1 " + body},
-		{ID: "m2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: "row-2 " + body},
-		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "row-3 " + body},
+		{ID: "m1", Ord: 1, Role: string(api.MessageRoleAssistant), Content: "row-1 " + strings.Repeat("a", 1394)},
+		{ID: "m2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: "row-2 " + strings.Repeat("b", 1304)},
+		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "row-3 " + strings.Repeat("c", 1214)},
 	}
 
 	// Page 1: 8 facts, Page 2: 8 facts, Page 3: 7 facts -> 1 fact from Page 1 survives.
@@ -143,8 +141,8 @@ func TestSummaryPartialEvictionKeepsSourceSummarizedUntilLastItemLeaves(t *testi
 		call++
 		return marshalSummaryReply(t, r, nil, nil), nil
 	}))
-	c.cfg.SummaryInputTokens = 1050
-	c.cfg.SummaryMessageTokens = 400
+	c.cfg.SummaryInputTokens = 600
+	c.cfg.SummaryMessageTokens = 500
 	c.cfg.ChunkMaxPerPass = 8
 
 	summary, sources, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-partial-evict"}, rows, nil)
@@ -161,7 +159,7 @@ func TestSummaryPartialEvictionKeepsSourceSummarizedUntilLastItemLeaves(t *testi
 	}
 
 	// Add a 4th page with 1 fact: evicts p1-fact-08 so page 1 has 0 surviving items.
-	rows4 := append(rows, ContextMessage{ID: "m4", Ord: 4, Role: string(api.MessageRoleAssistant), Content: "row-4 " + body})
+	rows4 := append(rows, ContextMessage{ID: "m4", Ord: 4, Role: string(api.MessageRoleAssistant), Content: "row-4 " + strings.Repeat("d", 1094)})
 	replies = append(replies, []string{"p4-fact-01"})
 	call = 0
 	summary4, sources4, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-full-evict"}, rows4, nil)
@@ -180,11 +178,10 @@ func TestSummaryPartialEvictionKeepsSourceSummarizedUntilLastItemLeaves(t *testi
 
 func TestSummaryLaterObservationAndDuplicateKeepNewestPositionAndRange(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	body := strings.Repeat("gamma ", 120)
 	rows := []ContextMessage{
-		{ID: "m1", Ord: 1, Role: string(api.MessageRoleAssistant), Content: "row-1 " + body},
-		{ID: "m2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: "row-2 " + body},
-		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "row-3 " + body},
+		{ID: "m1", Ord: 1, Role: string(api.MessageRoleAssistant), Content: "row-1 " + strings.Repeat("a", 1394)},
+		{ID: "m2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: "row-2 " + strings.Repeat("b", 1274)},
+		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "row-3 " + strings.Repeat("c", 1144)},
 	}
 
 	// Early observation on page 1, record filled on page 2, later observation + duplicate on page 3.
@@ -199,8 +196,8 @@ func TestSummaryLaterObservationAndDuplicateKeepNewestPositionAndRange(t *testin
 		call++
 		return marshalSummaryReply(t, r, nil, nil), nil
 	}))
-	c.cfg.SummaryInputTokens = 1050
-	c.cfg.SummaryMessageTokens = 400
+	c.cfg.SummaryInputTokens = 600
+	c.cfg.SummaryMessageTokens = 500
 	c.cfg.ChunkMaxPerPass = 8
 
 	summary, sources, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-dup"}, rows, nil)
@@ -365,7 +362,6 @@ func TestSynthesisContextPassesNewestItemsWithinBudget(t *testing.T) {
 
 func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	body := strings.Repeat("delta ", 120)
 
 	// Generation 1: 2 pages (m1 ord 1, m2 ord 2), filling the 16-fact cap.
 	gen1Replies := [][]string{numberedLines("g1-p1-fact", 8), numberedLines("g1-p2-fact", 8)}
@@ -375,13 +371,13 @@ func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T
 		gen1Call++
 		return marshalSummaryReply(t, r, nil, nil), nil
 	}))
-	c1.cfg.SummaryInputTokens = 1050
-	c1.cfg.SummaryMessageTokens = 400
+	c1.cfg.SummaryInputTokens = 600
+	c1.cfg.SummaryMessageTokens = 500
 	c1.cfg.ChunkMaxPerPass = 8
 
 	gen1Rows := []ContextMessage{
-		{ID: "m1", Ord: 1, Role: string(api.MessageRoleAssistant), Content: "g1-row-1 " + body},
-		{ID: "m2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: "g1-row-2 " + body},
+		{ID: "m1", Ord: 1, Role: string(api.MessageRoleAssistant), Content: "g1-row-1 " + strings.Repeat("a", 1391)},
+		{ID: "m2", Ord: 2, Role: string(api.MessageRoleAssistant), Content: "g1-row-2 " + strings.Repeat("b", 1281)},
 	}
 	sum1, src1, err := c1.summarizePrefix(t.Context(), SessionInfo{ID: "s-two-gen"}, gen1Rows, nil)
 	testutil.FailErr(t, "summarize generation 1", err)
@@ -397,12 +393,12 @@ func TestSummaryTwoGenerationsRecomputePriorDispositionsAndCoverage(t *testing.T
 		}
 		return marshalSummaryReply(t, numberedLines("g2-p3-fact", 8), nil, nil), nil
 	}))
-	c2.cfg.SummaryInputTokens = 1050
-	c2.cfg.SummaryMessageTokens = 400
+	c2.cfg.SummaryInputTokens = 600
+	c2.cfg.SummaryMessageTokens = 500
 	c2.cfg.ChunkMaxPerPass = 8
 
 	gen2Rows := []ContextMessage{
-		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "g2-row-3 " + body},
+		{ID: "m3", Ord: 3, Role: string(api.MessageRoleAssistant), Content: "g2-row-3 " + strings.Repeat("c", 1141)},
 	}
 	sum2, src2, err := c2.summarizePrefix(t.Context(), SessionInfo{ID: "s-two-gen", PriorContinuation: gen1Record}, gen2Rows, nil)
 	testutil.FailErr(t, "summarize generation 2", err)

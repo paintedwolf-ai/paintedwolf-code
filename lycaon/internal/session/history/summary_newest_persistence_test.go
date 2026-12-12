@@ -57,10 +57,9 @@ func TestSummaryNewestCoverageSurvivesPersistedGenerationsAndReopen(t *testing.T
 	sess, err := st1.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 
-	body := strings.Repeat("alpha ", 120)
 	testutil.FailErr(t, "append gen1 messages", st1.Transcript.AppendMessages(t.Context(), sess.ID,
-		api.Message{ID: "g1-m1", Role: api.MessageRoleAssistant, Content: "gen1-p1 " + body},
-		api.Message{ID: "g1-m2", Role: api.MessageRoleAssistant, Content: "gen1-p2 " + body},
+		api.Message{ID: "g1-m1", Role: api.MessageRoleAssistant, Content: "gen1-p1 " + strings.Repeat("a", 1392)},
+		api.Message{ID: "g1-m2", Role: api.MessageRoleAssistant, Content: "gen1-p2 " + strings.Repeat("b", 1302)},
 		api.Message{ID: "g1-tail", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Continue.", ContextPinned: true},
 	))
 	rows1, err := st1.Transcript.GetMessages(t.Context(), sess.ID)
@@ -72,8 +71,8 @@ func TestSummaryNewestCoverageSurvivesPersistedGenerationsAndReopen(t *testing.T
 	cfg.KeepRecentMessages = 1
 	cfg.SessionMinSavingsTokens = 1
 	cfg.ChunkTokenThreshold = 1_000_000
-	cfg.SummaryInputTokens = 1050
-	cfg.SummaryMessageTokens = 400
+	cfg.SummaryInputTokens = 600
+	cfg.SummaryMessageTokens = 500
 	cfg.ChunkMaxPerPass = 8
 
 	p1Facts := []string{"g1-p1-01", "g1-p1-02", "g1-p1-03", "g1-p1-04", "g1-p1-05", "g1-p1-06", "g1-p1-07", "g1-p1-08"}
@@ -115,7 +114,7 @@ func TestSummaryNewestCoverageSurvivesPersistedGenerationsAndReopen(t *testing.T
 
 	// Append new messages for Generation 2; summarize with persisted gen1 continuation as input.
 	testutil.FailErr(t, "append gen2 messages", st2.Transcript.AppendMessages(t.Context(), sess.ID,
-		api.Message{ID: "g2-m3", Role: api.MessageRoleAssistant, Content: "gen2-p3 " + body},
+		api.Message{ID: "g2-m3", Role: api.MessageRoleAssistant, Content: "gen2-p3 " + strings.Repeat("c", 1192)},
 		api.Message{ID: "g2-tail", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "Proceed.", ContextPinned: true},
 	))
 	rows2, err := st2.Transcript.GetMessages(t.Context(), sess.ID)

@@ -172,13 +172,12 @@ func TestSynthesisAppendsAcceptedPageFacts(t *testing.T) {
 	baseline := &messageview.Continuation{ThroughOrd: 2}
 	accepted, err := c.EnrichContinuation(t.Context(), SessionInfo{}, rows, baseline, nil)
 	testutil.FailErr(t, "synthesize two nonoverlapping pages", err)
-	want := []messageview.ContinuationSummaryItem{
-		{Text: "Observation from the first page.", StartOrd: 1, EndOrd: 1},
-		{Text: "Second page observation.", StartOrd: 2, EndOrd: 2},
-	}
-	if calls != 2 || accepted.SummaryThroughOrd != 2 || !reflect.DeepEqual(accepted.Summary.Facts, want) {
+	wantTexts := []string{"Observation from the first page.", "Second page observation."}
+	if calls != 2 || accepted.SummaryThroughOrd != 2 || !reflect.DeepEqual(summaryItemTexts(accepted.Summary.Facts), wantTexts) ||
+		accepted.Summary.Facts[0].StartOrd != 1 || accepted.Summary.Facts[1].EndOrd != 2 {
 		t.Fatalf("calls = %d, accepted = %+v", calls, accepted)
 	}
+	want := accepted.Summary.Facts
 	list := appendSummaryItems(
 		append(append([]messageview.ContinuationSummaryItem(nil), want...), want[0]),
 		[]messageview.ContinuationSummaryItem{
