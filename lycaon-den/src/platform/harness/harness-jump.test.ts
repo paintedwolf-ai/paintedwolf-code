@@ -1,8 +1,21 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from "vitest";
-import { switchSession, type JumpDeps } from "./harness-jump.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { openSearch, switchSession, type JumpDeps } from "./harness-jump.ts";
+import { resetContributionStoreForTest } from "../../contributions/contribution-store.ts";
+import { seedStockFrame } from "../../contributions/stock-frame-test.ts";
+import {
+  attachDispatcher,
+  registerCommandHandler,
+  resetDispatcherForTests,
+} from "../../shortcuts/dispatcher.ts";
 
-afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
+afterEach(() => {
+  document.body.replaceChildren();
+  resetDispatcherForTests();
+  resetContributionStoreForTest();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 it("selects a stage's other chat, then activates that selected row to show the conversation", async () => {
   vi.stubGlobal("CSS", { escape: (value: string) => value });
@@ -32,4 +45,71 @@ it("selects a stage's other chat, then activates that selected row to show the c
   };
   expect(await switchSession(deps, "next")).toMatchObject({ ok: true, state: { sessionId: "next" } });
   expect(click).toHaveBeenCalledTimes(2);
+});
+
+describe("openSearch", () => {
+  it("returns open immediately without dispatching when crossbar is already open", async () => {
+    document.body.innerHTML = '<div data-testid="crossbar"></div>';
+    const onKeyDown = vi.fn();
+    window.addEventListener("keydown", onKeyDown);
+    try {
+      expect(await openSearch()).toEqual({ ok: true, state: "open" });
+      expect(onKeyDown).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", onKeyDown);
+    }
+  });
+
+  it.each([
+    {
+      runtimePlatform: "macos" as const,
+      conflictingNavigator: { platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" },
+      expectedMeta: true,
+      expectedCtrl: false,
+    },
+    {
+      runtimePlatform: "linux" as const,
+      conflictingNavigator: { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)" },
+      expectedMeta: false,
+      expectedCtrl: true,
+    },
+    {
+      runtimePlatform: "windows" as const,
+      conflictingNavigator: { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)" },
+      expectedMeta: false,
+      expectedCtrl: true,
+    },
+  ])(
+    "drives the real shortcut handler on $runtimePlatform even when navigator.platform conflicts",
+    async ({ runtimePlatform, conflictingNavigator, expectedMeta, expectedCtrl }) => {
+      seedStockFrame();
+      vi.stubEnv("TAURI_ENV_PLATFORM", runtimePlatform);
+      vi.stubGlobal("navigator", conflictingNavigator);
+
+      const detach = attachDispatcher();
+      const observed: KeyboardEvent[] = [];
+      const observer = (event: KeyboardEvent) => observed.push(event);
+      window.addEventListener("keydown", observer);
+      const unregister = registerCommandHandler("search.open", () => {
+        const el = document.createElement("div");
+        el.setAttribute("data-testid", "crossbar");
+        document.body.appendChild(el);
+      });
+
+      try {
+        const result = await openSearch();
+        expect(result).toMatchObject({ ok: true });
+        expect(observed).toHaveLength(1);
+        expect(observed[0]!.key).toBe("k");
+        expect(observed[0]!.code).toBe("KeyK");
+        expect(observed[0]!.metaKey).toBe(expectedMeta);
+        expect(observed[0]!.ctrlKey).toBe(expectedCtrl);
+        expect(observed[0]!.defaultPrevented).toBe(true);
+      } finally {
+        unregister();
+        window.removeEventListener("keydown", observer);
+        detach();
+      }
+    },
+  );
 });
