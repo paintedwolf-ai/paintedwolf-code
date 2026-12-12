@@ -92,6 +92,7 @@ type Toolchain struct {
 	CacheEnvironment  []Variable
 	OptOutEnvironment []Variable
 	HomeEnvironment   string
+	StartupWritesHome bool
 	Residual          []Residual
 	VersionProbe      Probe
 }

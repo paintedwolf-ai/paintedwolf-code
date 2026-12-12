@@ -130,9 +130,11 @@ var catalog = []Toolchain{
 		VersionProbe: Probe{Executable: "mvn", Args: []string{"--version"}, Pattern: "v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z.-]+)?)"},
 	},
 	{
-		ID:           Gradle,
-		Languages:    []string{"java", "kotlin", "scala", "groovy"},
-		VersionProbe: Probe{Executable: "gradle", Args: []string{"--version"}, Pattern: "v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z.-]+)?)"},
+		ID:                Gradle,
+		Languages:         []string{"java", "kotlin", "scala", "groovy"},
+		HomeEnvironment:   "GRADLE_USER_HOME",
+		StartupWritesHome: true,
+		VersionProbe:      Probe{Executable: "gradle", Args: []string{"--version"}, Pattern: "v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z.-]+)?)"},
 	},
 	{
 		ID:        Npm,

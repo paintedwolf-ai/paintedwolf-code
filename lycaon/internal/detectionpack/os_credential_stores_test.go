@@ -3,19 +3,17 @@ package detectionpack
 import (
 	"slices"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Every declared OS credential store is key material, and every readable store
 // is a declared OS credential store.
 func TestBundledOSCredentialStoresAreDeclaredKeyMaterial(t *testing.T) {
 	keys, err := BundledKeyMaterialPaths()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "BundledKeyMaterialPaths failed", err)
 	stores, err := BundledOSCredentialStores()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "BundledOSCredentialStores failed", err)
 	if len(stores.Paths) == 0 || len(stores.Readable) == 0 {
 		t.Fatalf("key-material pack declares no OS credential stores: %+v", stores)
 	}

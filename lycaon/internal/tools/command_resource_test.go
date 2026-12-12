@@ -5,15 +5,14 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestResourceRejectionPreservesActualAdmissionAndExistingCause(t *testing.T) {
 	catalog, err := toolcontract.LanguageV1()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "toolcontract.LanguageV1 failed", err)
 	accounts := toolcontract.MemoryAccountLimits(catalog.Language.Limits)
 	if len(accounts) == 0 {
 		t.Fatal("catalog declares no memory accounts")

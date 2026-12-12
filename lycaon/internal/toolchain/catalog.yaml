@@ -18,6 +18,9 @@ version: 1
 #                      Every agent command gets these.
 # home_environment     the variable naming the toolchain's home, which holds its
 #                      configuration. Read, never set.
+# startup_writes_home  true when even the version probe writes into the
+#                      toolchain's home, so default confinement refuses startup
+#                      with a write-root request rather than opening that home.
 # residual_state       per-run state no variable relocates or turns off: a path
 #                      relative to an OS-convention base, with the reason it
 #                      cannot be moved. Each is a default write root.
@@ -122,8 +125,14 @@ toolchains:
     languages: [java, kotlin, scala, groovy]
     version_probe: {executable: mvn, args: [--version], pattern: semver}
 
+  # GRADLE_USER_HOME also holds gradle.properties (credentials) and init
+  # scripts, so it is never relocated. Gradle locks native/ and writes
+  # notifications/ on every invocation, including gradle --version, so default
+  # confinement refuses startup with a write-root request.
   - id: gradle
     languages: [java, kotlin, scala, groovy]
+    home_environment: GRADLE_USER_HOME
+    startup_writes_home: true
     version_probe: {executable: gradle, args: [--version], pattern: semver}
 
   - id: npm

@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -16,9 +17,7 @@ import (
 func TestReadDoorAdmitsExactlyDeclaredReadOnlyForms(t *testing.T) {
 	t.Parallel()
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "toolcontract.ReadOnlyLanguageV1 failed", err)
 	admitted, refused := 0, 0
 	for _, spec := range catalog.Commands {
 		words := strings.Fields(spec.Name)

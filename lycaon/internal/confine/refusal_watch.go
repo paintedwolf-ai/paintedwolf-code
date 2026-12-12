@@ -397,7 +397,7 @@ type refusalIdentity struct {
 
 // record folds one report into the feed; listeners hear each new refusal.
 func (f *refusalFeed) record(k kernelRefusal) {
-	if !k.Truncated && k.Operation == "network-outbound" && isBenignSocketProbe(k.Target) {
+	if !k.Truncated && isBenignRuntimeProbe(k.Operation, k.Target) {
 		return
 	}
 	createsDirectory := k.CreatesDirectory && k.Operation == fileWriteCreateOperation

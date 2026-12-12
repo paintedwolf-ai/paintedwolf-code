@@ -22,6 +22,9 @@ func render(entries []entry) ([]byte, error) {
 		if e.HomeEnvironment != "" {
 			fmt.Fprintf(&b, "\t\tHomeEnvironment: %q,\n", e.HomeEnvironment)
 		}
+		if e.StartupWritesHome {
+			b.WriteString("\t\tStartupWritesHome: true,\n")
+		}
 		if len(e.ResidualState) > 0 {
 			b.WriteString("\t\tResidual: []Residual{\n")
 			for _, r := range e.ResidualState {

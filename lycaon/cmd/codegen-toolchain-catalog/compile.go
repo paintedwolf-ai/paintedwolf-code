@@ -26,6 +26,7 @@ type entry struct {
 	CacheEnvironment  map[string]string `yaml:"cache_environment"`
 	OptOutEnvironment map[string]string `yaml:"opt_out_environment"`
 	HomeEnvironment   string            `yaml:"home_environment"`
+	StartupWritesHome bool              `yaml:"startup_writes_home"`
 	ResidualState     []residual        `yaml:"residual_state"`
 	VersionProbe      probe             `yaml:"version_probe"`
 }
@@ -159,6 +160,9 @@ func checkVariables(e *entry, seen map[string]string) error {
 		if value == "" {
 			return fmt.Errorf("opt-out %s has no value", name)
 		}
+	}
+	if e.StartupWritesHome && e.HomeEnvironment == "" {
+		return fmt.Errorf("startup_writes_home requires home_environment")
 	}
 	if e.HomeEnvironment != "" {
 		return declare(e.HomeEnvironment)
