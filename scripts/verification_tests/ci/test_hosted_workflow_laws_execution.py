@@ -286,10 +286,38 @@ class QualificationSourceLaws(unittest.TestCase):
         fuzz = workflow("nightly").jobs["file-fuzz-findings"]
         (checkout,) = fuzz.checkouts()
         self.assertEqual(render(checkout.inputs["ref"], {"github": {"workflow_sha": "d" * 40}}), "d" * 40)
+        admitted_main = {
+            "github": {"ref": "refs/heads/main"},
+            "needs": {"source": {"result": "success", "outputs": {"trusted-main": "true"}}},
+            "inputs": {"suite": "all"},
+        }
+        # Legitimate fuzz failure on admitted main still publishes validated findings.
+        for suite in ("all", "fuzz", ""):
+            with self.subTest(admitted_suite=suite):
+                ctx = {**admitted_main, "inputs": {"suite": suite}}
+                self.assertTrue(truthy(evaluate(fuzz.condition, ctx, "failure")))
+        # Failed source admission, non-main dispatch, untrusted output, cancel, or other suites never publish.
+        refused = [
+            ("failed admission", {**admitted_main, "needs": {"source": {"result": "failure", "outputs": {"trusted-main": ""}}}}, "failure"),
+            ("non-main ref", {**admitted_main, "github": {"ref": "refs/heads/topic"}}, "failure"),
+            ("untrusted output", {**admitted_main, "needs": {"source": {"result": "success", "outputs": {"trusted-main": "false"}}}}, "failure"),
+            ("cancelled", admitted_main, "cancelled"),
+            ("unrelated suite", {**admitted_main, "inputs": {"suite": "race"}}, "failure"),
+        ]
+        for label, ctx, status in refused:
+            with self.subTest(refused=label):
+                self.assertFalse(truthy(evaluate(fuzz.condition, ctx, status)))
+
         candidates = workflow("linux-candidates")
         self.assertIn("source", candidates.jobs)
         self.assertEqual(candidates.jobs["prepare"].needs, ["source"])
         self.assertIn("source_tree", candidates.jobs["prepare"].raw["with"])
+
+        # Reusable release/rehearsal workflows require source_tree / source-tree.
+        for wf_name, key in (("release-prepare", "source_tree"), ("release-rehearsal", "source-tree"),
+                             ("nightly-verification", "source-tree")):
+            inputs = workflow(wf_name).trigger("workflow_call")["inputs"]
+            self.assertIs(inputs[key].get("required"), True, f"{wf_name}.{key}")
 
     def test_qualification_publishes_only_its_completed_attempt_receipt(self):
         job = workflow("qualification").jobs["qualification"]

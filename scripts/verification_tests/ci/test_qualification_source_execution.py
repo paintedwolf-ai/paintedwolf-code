@@ -129,13 +129,15 @@ class QualificationSourceTests(unittest.TestCase):
             source.checkout_source(base)
         self.assertFalse(any("checkout" in call.args[0] for call in run.call_args_list))
 
-        # Rejects mismatched source tree before checkout.
-        with patch.object(source, "commit", side_effect=lambda value: value), \
-                patch.object(source.subprocess, "check_output", side_effect=[CONTROLLER, SOURCE]), \
-                patch.object(source.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "source tree"):
-            run.return_value.returncode = 0
-            source.checkout_source(base)
-        self.assertFalse(any("checkout" in call.args[0] for call in run.call_args_list))
+        # Rejects mismatched or empty source tree before checkout.
+        for bad_tree in (SOURCE, "", "not-a-sha"):
+            with self.subTest(bad_tree=bad_tree), \
+                    patch.object(source, "commit", side_effect=lambda value: value), \
+                    patch.object(source.subprocess, "check_output", side_effect=[CONTROLLER, TREE]), \
+                    patch.object(source.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "source tree"):
+                run.return_value.returncode = 0
+                source.checkout_source({**base, "SOURCE_TREE": bad_tree})
+            self.assertFalse(any("checkout" in call.args[0] for call in run.call_args_list))
 
         # Pull request stays pinned to event SHA without main ancestry check.
         pr_env = {**base, "GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/42/merge",

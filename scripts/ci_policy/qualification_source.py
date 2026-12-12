@@ -101,9 +101,8 @@ def checkout_source(environment, argv=()):
         tree = subprocess.check_output(["git", "rev-parse", source + "^{tree}"], cwd=ROOT, text=True).strip()
 
     expected_tree = environment.get("SOURCE_TREE", "")
-    if expected_tree:
-        if not re.fullmatch(r"[0-9a-f]{40}", expected_tree) or tree != expected_tree:
-            raise ValueError("source tree differs from the bound record")
+    if not re.fullmatch(r"[0-9a-f]{40}", expected_tree) or tree != expected_tree:
+        raise ValueError("source tree differs from the bound record")
 
     if target:
         subprocess.run(["git", "worktree", "add", "--detach", target, source], cwd=ROOT, check=True)

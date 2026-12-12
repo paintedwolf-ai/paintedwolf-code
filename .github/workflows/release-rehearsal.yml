@@ -12,7 +12,7 @@ on:
       source-tree:
         description: Expected Git tree of the source commit
         type: string
-        default: ''
+        required: true
 
 permissions:
   contents: read

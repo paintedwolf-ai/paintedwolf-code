@@ -13,7 +13,7 @@ on:
       source_tree:
         description: Expected Git tree of the source commit
         type: string
-        default: ''
+        required: true
       run_id:
         description: A preparation run to reuse exactly; refused, never rebuilt, when it is not retained
         type: string
