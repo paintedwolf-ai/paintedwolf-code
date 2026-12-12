@@ -61,5 +61,5 @@ func projectReviewDetails(details map[string]any) (*toolrejection.ReviewDetails,
 	if err := publishReviewDetail(values, details, "terminal_value", factReviewTerminalValue); err != nil {
 		return nil, err
 	}
-	return &toolrejection.ReviewDetails{SourceSymbol: oar.ReviewDetailSourceSymbol, Values: values}, nil
+	return toolrejection.NewReviewDetails(oar.ReviewDetailSourceSymbol, values), nil
 }

@@ -1,10 +1,18 @@
 package oar
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"gopkg.in/yaml.v3"
 )
 
 func customConformanceDeclaration(t *testing.T) *EngineDeclaration {
@@ -449,12 +457,9 @@ func TestInstalledHostBindingsRealCallablesAndOmissionFailures(t *testing.T) {
 	gcAuth.Anchor = AnchorToolRejected
 	gcAuth.ObservationData = map[string]any{"review_reason": "spoofed_obs"}
 	gcAuth.Published["paintedwolf.review_reason"] = "spoofed_pub"
-	gcAuth.ReviewObservation = &ReviewObservation{
-		SourceSymbol: ReviewDetailSourceSymbol,
-		Values: map[string]any{
-			"paintedwolf.review_reason": "authoritative_reason",
-		},
-	}
+	gcAuth.ReviewObservation = newFixtureReviewObservation(map[string]any{
+		"paintedwolf.review_reason": "authoritative_reason",
+	})
 	actAuth, err := activationWithDeclaration(gcAuth, installed)
 	if err != nil {
 		t.Fatalf("activationWithDeclaration(authoritative): %v", err)
@@ -468,7 +473,8 @@ func TestInstalledHostBindingsRealCallablesAndOmissionFailures(t *testing.T) {
 // real compiled OAR rule evaluation that:
 //   - conflicting Published and ObservationData cannot leak or override review facts,
 //   - missing details at the correct anchor leave explicit absence (no stale values),
-//   - malformed details or spoofed source symbols surface through OAR's TraceErrored/on_error contract,
+//   - malformed details, unauthenticated carriers, or spoofed source symbols surface through OAR's error contract,
+//   - fixture review details route through the typed fixture adapter with type and anchor validation,
 //   - an evaluation uses its captured EngineDeclaration rather than re-reading InstalledEngineDeclaration.
 func TestReviewFactRuleEvaluationIsolationDiagnosticsAndCapturedDeclaration(t *testing.T) {
 	installed := InstalledEngineDeclaration()
@@ -493,19 +499,23 @@ copy:
   what: "review blocked"
   cause: "{{ paintedwolf.review_reason }}"
 `
-	doc, err := oarcore.Load([]byte(ruleYAML), env)
+	var rawDoc any
+	if err := yaml.Unmarshal([]byte(ruleYAML), &rawDoc); err != nil {
+		t.Fatalf("unmarshal rule YAML: %v", err)
+	}
+	doc, _, err := oarcore.LoadDocument(rawDoc, env)
 	if err != nil {
 		t.Fatalf("compile OAR rule: %v", err)
 	}
 	rule := &Rule{
-		ID:          doc.ID,
-		Namespace:   doc.Namespace,
-		Kind:        KindPolicy,
-		Anchor:      AnchorToolRejected,
-		Effect:      oarcore.EffectBlock,
-		OnError:     "fail_closed",
-		When:        `paintedwolf.review_reason == "authoritative_reason"`,
-		document:    doc,
+		ID:        doc.ID,
+		Namespace: doc.Namespace,
+		Kind:      KindPolicy,
+		Anchor:    AnchorToolRejected,
+		Effect:    oarcore.EffectBlock,
+		OnError:   "fail_closed",
+		When:      `paintedwolf.review_reason == "authoritative_reason"`,
+		document:  doc,
 	}
 	rs := NewRuleSet([]*Rule{rule})
 	pipeline := NewGuardPipeline(rs, nil, NewCounterStore())
@@ -527,12 +537,9 @@ copy:
 	t.Run("absent_detail_at_applicable_anchor_clears_stale_values", func(t *testing.T) {
 		gc := NewGuardContext()
 		gc.Published["paintedwolf.review_reason"] = "authoritative_reason"
-		gc.ReviewObservation = &ReviewObservation{
-			SourceSymbol: ReviewDetailSourceSymbol,
-			Values: map[string]any{
-				"paintedwolf.review_attempt": 2,
-			},
-		}
+		gc.ReviewObservation = newFixtureReviewObservation(map[string]any{
+			"paintedwolf.review_attempt": 2,
+		})
 		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
 		if err != nil {
 			t.Fatalf("EvaluateBlock: %v", err)
@@ -544,12 +551,9 @@ copy:
 
 	t.Run("malformed_detail_surfaces_through_oar_error_contract", func(t *testing.T) {
 		gc := NewGuardContext()
-		gc.ReviewObservation = &ReviewObservation{
-			SourceSymbol: ReviewDetailSourceSymbol,
-			Values: map[string]any{
-				"paintedwolf.review_attempt": "not-an-int",
-			},
-		}
+		gc.ReviewObservation = newFixtureReviewObservation(map[string]any{
+			"paintedwolf.review_attempt": "not-an-int",
+		})
 		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
 		if err != nil {
 			t.Fatalf("EvaluateBlock: %v", err)
@@ -562,26 +566,62 @@ copy:
 		}
 	})
 
-	t.Run("spoofed_source_symbol_surfaces_through_oar_error_contract", func(t *testing.T) {
-		gc := NewGuardContext()
-		gc.ReviewObservation = &ReviewObservation{
-			SourceSymbol: "untrusted.spoof.producer",
-			Values: map[string]any{
-				"paintedwolf.review_reason": "authoritative_reason",
-			},
+	t.Run("unauthenticated_carriers_surface_through_oar_error_contract", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			obs  *ReviewObservation
+		}{
+			{"zero_review_observation", &ReviewObservation{}},
+			{"zero_toolrejection_review_details", ReviewObservationFromReject(&toolrejection.ReviewDetails{})},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				gc := NewGuardContext()
+				gc.ReviewObservation = tc.obs
+				res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
+				if err != nil {
+					t.Fatalf("EvaluateBlock: %v", err)
+				}
+				if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || !strings.Contains(res.Trace.Entries[0].Error, "unauthenticated review observation") {
+					t.Fatalf("%s must surface unauthenticated diagnostic, got trace=%+v", tc.name, res.Trace.Entries)
+				}
+			})
 		}
-		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
+	})
+
+	t.Run("fixture_adapter_validates_type_and_anchor_context", func(t *testing.T) {
+		// Valid fixture at tool.rejected fires the compiled rule.
+		gcValid := factsToContext(map[string]any{
+			"anchor":        AnchorToolRejected,
+			"review_reason": "authoritative_reason",
+		})
+		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gcValid)
 		if err != nil {
-			t.Fatalf("EvaluateBlock: %v", err)
+			t.Fatalf("EvaluateBlock(valid fixture): %v", err)
 		}
-		if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || !strings.Contains(res.Trace.Entries[0].Error, "unregistered source") {
-			t.Fatalf("spoofed source symbol must surface TraceErrored diagnostic, got trace=%+v", res.Trace.Entries)
+		if res.Decision == nil || res.Decision.Code != "REVIEW_BINDING_CONTRACT_RULE" {
+			t.Fatalf("valid review fixture must fire rule, got %+v", res.Decision)
+		}
+
+		// Bad type in fixture is rejected by typed binding validation.
+		gcBadType := factsToContext(map[string]any{
+			"anchor":         AnchorToolRejected,
+			"review_attempt": "not-an-int",
+		})
+		if _, err := activationWithDeclaration(gcBadType, installed); err == nil || !strings.Contains(err.Error(), "does not match declared type") {
+			t.Fatalf("bad-type review fixture must fail validation, got %v", err)
+		}
+
+		// Inapplicable anchor in fixture is rejected by typed binding validation.
+		gcBadAnchor := factsToContext(map[string]any{
+			"anchor":        AnchorToolPreInvoke,
+			"review_reason": "authoritative_reason",
+		})
+		if _, err := activationWithDeclaration(gcBadAnchor, installed); err == nil || !strings.Contains(err.Error(), "not applicable") {
+			t.Fatalf("inapplicable-anchor review fixture must fail validation, got %v", err)
 		}
 	})
 
 	t.Run("captured_declaration_is_used_even_when_installed_declaration_reloads", func(t *testing.T) {
-		// Create a distinct declaration that removes review_detail from paintedwolf.review_reason
-		// (so only the captured installed declaration recognizes paintedwolf.review_reason as a review binding).
 		reloaded := *installed
 		reloaded.HostFacts = append([]HostFactDecl(nil), installed.HostFacts...)
 		for i := range reloaded.HostFacts {
@@ -591,7 +631,6 @@ copy:
 		}
 		reloaded.bindings = nil
 
-		// Capture installed declaration on gc, then swap process-global InstalledEngineDeclaration to reloaded.
 		prev := InstalledEngineDeclaration()
 		InstallEngineDeclaration(&reloaded)
 		t.Cleanup(func() { InstallEngineDeclaration(prev) })
@@ -599,13 +638,9 @@ copy:
 		gc := NewGuardContext()
 		gc.Anchor = AnchorToolRejected
 		gc.CaptureDeclaration(installed)
-		gc.ReviewObservation = &ReviewObservation{
-			SourceSymbol: ReviewDetailSourceSymbol,
-			Values: map[string]any{
-				"paintedwolf.review_reason": "authoritative_reason",
-			},
-		}
-		// Evaluate via captured declaration (should succeed with authoritative_reason).
+		gc.ReviewObservation = newFixtureReviewObservation(map[string]any{
+			"paintedwolf.review_reason": "authoritative_reason",
+		})
 		act, err := activationWithDeclaration(gc, gc.effectiveDeclaration())
 		if err != nil {
 			t.Fatalf("activationWithDeclaration with captured decl failed: %v", err)
@@ -613,9 +648,52 @@ copy:
 		if act["paintedwolf.review_reason"] != "authoritative_reason" {
 			t.Fatalf("captured declaration did not publish review_reason: got %v", act["paintedwolf.review_reason"])
 		}
-		// Whereas evaluating against the reloaded declaration (without that binding) must fail.
 		if _, err := activationWithDeclaration(gc, &reloaded); err == nil {
 			t.Fatal("reloaded declaration without review_reason binding should reject ReviewObservation")
 		}
 	})
+}
+
+// TestReviewDetailsProvenanceRestrictedToReviewDomain enforces via Go AST inspection
+// that no non-test production package outside internal/workflow/review mints
+// toolrejection.NewReviewDetails.
+func TestReviewDetailsProvenanceRestrictedToReviewDomain(t *testing.T) {
+	t.Parallel()
+	root := testutil.CheckoutRoot(t)
+	allowedDir := filepath.Clean(filepath.Join(root, "lycaon", "internal", "workflow", "review"))
+	fset := token.NewFileSet()
+	for _, sub := range []string{"internal", "cmd"} {
+		base := filepath.Join(root, "lycaon", sub)
+		err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			file, parseErr := parser.ParseFile(fset, path, nil, 0)
+			if parseErr != nil {
+				return parseErr
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "NewReviewDetails" {
+					return true
+				}
+				dir := filepath.Clean(filepath.Dir(path))
+				if dir != allowedDir {
+					t.Errorf("unauthorized call to NewReviewDetails outside internal/workflow/review: %s", path)
+				}
+				return true
+			})
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", base, err)
+		}
+	}
 }

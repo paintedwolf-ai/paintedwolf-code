@@ -95,14 +95,14 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 				details,
 			)
 			reject := toolrejection.AsToolReject(rawErr)
-			if reject == nil || reject.ReviewDetails == nil {
-				t.Fatalf("expected ToolReject with ReviewDetails, got %v", rawErr)
+			if reject == nil || !reject.ReviewDetails.Authenticated() {
+				t.Fatalf("expected ToolReject with authenticated ReviewDetails, got %v", rawErr)
 			}
-			if reject.ReviewDetails.SourceSymbol != oar.ReviewDetailSourceSymbol {
-				t.Fatalf("ReviewDetails.SourceSymbol = %q, want %q", reject.ReviewDetails.SourceSymbol, oar.ReviewDetailSourceSymbol)
+			if reject.ReviewDetails.SourceSymbol() != oar.ReviewDetailSourceSymbol {
+				t.Fatalf("ReviewDetails.SourceSymbol = %q, want %q", reject.ReviewDetails.SourceSymbol(), oar.ReviewDetailSourceSymbol)
 			}
 			// Independent expectations directly from controlled inputs (no production helper).
-			vals := reject.ReviewDetails.Values
+			vals := reject.ReviewDetails.CloneValues()
 			if vals["paintedwolf.review_reason"] != sc.reason {
 				t.Fatalf("paintedwolf.review_reason = %v, want %q", vals["paintedwolf.review_reason"], sc.reason)
 			}

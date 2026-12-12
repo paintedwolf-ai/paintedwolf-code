@@ -78,7 +78,7 @@ func generateReviewFactsSource(decl *oar.EngineDeclaration) ([]byte, error) {
 	for _, e := range entries {
 		fmt.Fprintf(&b, "\tif err := publishReviewDetail(values, details, %q, %s); err != nil {\n\t\treturn nil, err\n\t}\n", e.detail, e.varName)
 	}
-	b.WriteString("\treturn &toolrejection.ReviewDetails{SourceSymbol: oar.ReviewDetailSourceSymbol, Values: values}, nil\n}\n")
+	b.WriteString("\treturn toolrejection.NewReviewDetails(oar.ReviewDetailSourceSymbol, values), nil\n}\n")
 	source, err := format.Source(b.Bytes())
 	if err != nil {
 		return nil, fmt.Errorf("format generated review facts: %w\n%s", err, b.String())

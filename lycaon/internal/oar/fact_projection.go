@@ -53,7 +53,7 @@ func activationWithDeclaration(gc *GuardContext, decl *EngineDeclaration) (map[s
 			out[name] = value
 		}
 		for name, value := range gc.Published {
-			if reservedReview[name] && (!gc.FromScenario || gc.ReviewObservation != nil) {
+			if reservedReview[name] {
 				continue
 			}
 			out[name] = value

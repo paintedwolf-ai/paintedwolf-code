@@ -293,14 +293,14 @@ func publishTypedReviewFacts(gc *GuardContext, decl *EngineDeclaration, reserved
 	if gc == nil {
 		return nil
 	}
-	preserveScenarioFixture := gc.FromScenario && gc.ReviewObservation == nil
-	if !preserveScenarioFixture {
-		for name := range reserved {
-			delete(out, name)
-		}
+	for name := range reserved {
+		delete(out, name)
 	}
 	if gc.ReviewObservation == nil {
 		return nil
+	}
+	if !gc.ReviewObservation.authenticated {
+		return fmt.Errorf("oar review binding: unauthenticated review observation")
 	}
 	if decl == nil {
 		return fmt.Errorf("oar review binding: nil captured engine declaration")
@@ -317,17 +317,17 @@ func publishTypedReviewFacts(gc *GuardContext, decl *EngineDeclaration, reserved
 	if err != nil {
 		return fmt.Errorf("oar review binding: %w", err)
 	}
-	srcPub, err := pub.ForSource(gc.ReviewObservation.SourceSymbol)
+	srcPub, err := pub.ForSource(gc.ReviewObservation.sourceSymbol)
 	if err != nil {
 		return fmt.Errorf("oar review binding: %w", err)
 	}
-	names := make([]string, 0, len(gc.ReviewObservation.Values))
-	for name := range gc.ReviewObservation.Values {
+	names := make([]string, 0, len(gc.ReviewObservation.values))
+	for name := range gc.ReviewObservation.values {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if err := pub.publishBoundValue(name, gc.ReviewObservation.Values[name], srcPub.sourceSymbol); err != nil {
+		if err := pub.publishBoundValue(name, gc.ReviewObservation.values[name], srcPub.sourceSymbol); err != nil {
 			return fmt.Errorf("oar review binding: %w", err)
 		}
 	}
