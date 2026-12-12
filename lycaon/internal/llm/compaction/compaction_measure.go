@@ -21,9 +21,14 @@ func compactionMeasure(messages []ContextMessage, counter tokenest.Counter) (int
 		}
 		total += n
 		if r := msg.ModelReasoning; r != nil {
-			fields := []string{r.Text}
-			for _, detail := range r.Details {
-				fields = append(fields, string(detail))
+			var fields []string
+			if len(r.Details) > 0 {
+				fields = make([]string, 0, len(r.Details))
+				for _, detail := range r.Details {
+					fields = append(fields, string(detail))
+				}
+			} else if r.Text != "" {
+				fields = []string{r.Text}
 			}
 			for _, field := range fields {
 				n, err := counter.Count(field)

@@ -39,6 +39,12 @@ model_thinking:
     always_on: true
     default_on: true
     controls: {state: supported, efforts: [low, medium, high, xhigh, max], default_effort: high}
+  - match: ["claude-sonnet-5-5", "claude-sonnet-5.5"]
+    style: adaptive
+    continuation_policy: require_fields
+    always_on: true
+    default_on: true
+    controls: {state: supported, efforts: [low, medium, high, xhigh, max], default_effort: high}
   - match: ["claude-sonnet-5"]
     style: adaptive
     continuation_policy: require_fields

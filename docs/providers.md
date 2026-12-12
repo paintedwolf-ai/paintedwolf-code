@@ -68,6 +68,8 @@ Coordinator and worker requests use one reasoning intent, which adapters transla
 
 Reasoning belongs to the producing output and its exact provider instance and model, and replay requires that pair. Required replay state is never clipped to fit; admission or compaction resolves excess. Secret screening drops a matching trace whole and never rewrites a signed block. Reasoning stays off the transcript wire, has no authority over host control, and lives and dies with its chat. It never expires on its own or on a model switch, because resuming or switching back can need the original continuation.
 
+Adaptive Claude models are asked for summarized thinking (`display: "summarized"`). The summary is stored as reasoning, replayed inside its signed thinking block, and never shown as assistant text. Claude Opus 5.5 and Claude Sonnet 5.5 cannot run with thinking off: settings refuse a thinking-off override for either model, and a saved thinking-off override stops the turn with a thinking-override notice rather than sending a request.
+
 Exactly two planes read a model-id pattern as trusted state, because their facts belong to the model family rather than whoever serves it: `model_thinking` (reasoning wire form, polarity and markers) and `model_cutoff` (the knowledge-cutoff month in the date preamble). Both are ordered lists where the first match wins, and neither widens authority: a rule changes how a request is dressed or what a prompt says about dates, never which tools, roots or destinations are reachable.
 
 ### Prompt cache policy
