@@ -86,7 +86,7 @@ func (e *Secrets) screenArgvSecretGroup(ctx context.Context, tool string, args m
 	finding.SecretNames = secretmatch.ManagedNames(matches)
 	if finding.Managed() {
 		finding.Recipients = secretUseFrom(ctx)
-		finding.ConnectPorts = secretUseConnectPorts(ctx)
+		finding.ConnectPorts = e.requestedServiceConnections(ctx, tc)
 		finding.RecipientsLocal = argvSecretRecipientsLocal(ctx)
 	}
 	if line := commandsurface.PrimaryCommandLine(args, nil); line != "" {

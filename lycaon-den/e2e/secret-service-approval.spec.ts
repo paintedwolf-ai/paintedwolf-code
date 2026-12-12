@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { managedSecretId } from "../src/api/managed-secret-reference.ts";
-import type { ApprovalGrantsResponse, ManagedSecret, ManagedSecretUseList } from "../src/api/types.ts";
+import type { ApprovalGrantsResponse, CheckpointEvent, CheckpointListResponse, ManagedSecret, ManagedSecretUseList } from "../src/api/types.ts";
 import {
   activateProject, apiConfig, apiFindHarnessProject, apiPostPrompt, fillSolidControl,
   liveChatStage, openNewChatSession,
@@ -10,28 +10,23 @@ import {
 import { startSecretService } from "./secret-service-fixture.ts";
 import { manualHarnessTools, shellWord } from "./manual-harness-tools.ts";
 
-/** Resolves true when the call waits on an unconfined-run card, false once it has a result. */
-async function awaitUnconfinedRun(request: APIRequestContext, sessionId: string, callId: string) {
+/** Only a pending checkpoint for this call can authorize its next step. */
+async function nextReview(request: APIRequestContext, sessionId: string, callId: string) {
   const { apiUrl, token } = apiConfig();
   const headers = { Authorization: `Bearer ${token}` };
-  let unconfined: boolean | undefined;
+  let review: CheckpointEvent | undefined;
   await expect.poll(async () => {
     const checkpoints = await request.get(`${apiUrl}/v1/sessions/${sessionId}/checkpoints`, { headers });
     expect(checkpoints.ok(), await checkpoints.text()).toBeTruthy();
-    const { checkpoints: pending } = await checkpoints.json() as {
-      checkpoints: Array<{ status: string; tool_approval?: { tool_call_id?: string; plan?: { presentation?: { gate?: string } } } }>;
-    };
-    if (pending.some((checkpoint) => checkpoint.status === "pending" && checkpoint.tool_approval?.tool_call_id === callId &&
-      checkpoint.tool_approval.plan?.presentation?.gate === "unobserved_channel")) {
-      return unconfined = true;
-    }
+    const { checkpoints: pending } = await checkpoints.json() as CheckpointListResponse;
+    review = pending.find((item) => item.status === "pending" && item.tool_approval?.tool_call_id === callId);
+    if (review) return true;
     const messages = await request.get(`${apiUrl}/v1/sessions/${sessionId}/messages`, { headers });
     expect(messages.ok(), await messages.text()).toBeTruthy();
     const { messages: rows } = await messages.json() as { messages: Array<{ tool_result?: { tool_call_id?: string } }> };
-    if (rows.some((message) => message.tool_result?.tool_call_id === callId)) return unconfined = false;
-    return undefined;
-  }, { timeout: 45_000 }).not.toBeUndefined();
-  return unconfined!;
+    return rows.some((message) => message.tool_result?.tool_call_id === callId);
+  }, { timeout: 45_000 }).toBe(true);
+  return review;
 }
 
 webE2e("managed service approval shows recipients and a stable chat primary", async ({ page, request }) => {
@@ -133,23 +128,43 @@ webE2e("managed service setup approval covers live requests until revoked", asyn
       secret_use: { services: [service.origin] }, capability_request: capability,
     });
     const cards = () => liveChatStage(page).getByTestId("tool-approval-card");
-    await expect(cards()).toHaveCount(1, { timeout: 30_000 });
-    await expect(cards().getByTestId("approval-secret-names")).toContainText(name);
-    await expect(cards().getByTestId("approval-location-destination")).toContainText([
-      "processes in this chat with mediated network access",
-      service.origin,
-    ]);
-    await expect(cards().getByTestId("approval-approve-primary")).toContainText("Allow for this chat");
-    expect(service.configured()).toBe(false);
-    await expect(page.getByTestId("shell-workspace-veil")).toHaveAttribute("aria-hidden", "true", { timeout: 30_000 });
-    await cards().screenshot({ path: "/tmp/secret-service-live-approval.png", animations: "disabled" });
-    await cards().getByTestId("approval-approve-primary").click();
-    // A host without a command sandbox (Linux) asks once more to run the setup unconfined.
-    if (await awaitUnconfinedRun(request, sessionId, setup)) {
-      await expect(cards()).toHaveCount(1);
-      await expect(cards().getByTestId("approval-secret-names")).toHaveCount(0);
-      await cards().getByTestId("approval-approve-primary").click();
+    const reviewed = new Set<string>();
+    for (;;) {
+      const checkpoint = await nextReview(request, sessionId, setup);
+      if (!checkpoint) break;
+      const plan = checkpoint.tool_approval!.plan;
+      const card = liveChatStage(page).locator(`[data-testid="tool-approval-card"][data-checkpoint-id="${checkpoint.id}"]`);
+      await expect(card).toBeVisible();
+      const primary = card.getByTestId("approval-approve-primary");
+      const kind = plan.subject.kind;
+      expect(reviewed.has(kind)).toBe(false);
+      if (kind === "local_port") {
+        expect(plan.subject.targets).toMatchObject([{
+          kind: "local_port", details: { port: service.port, connect: true, listen: false },
+        }]);
+        await expect(card.getByTestId("approval-secret-names")).toHaveCount(0);
+        await expect(card).toContainText(String(service.port));
+        await expect(primary).toContainText("Allow for this chat");
+      } else if (kind === "secret") {
+        await expect(card.getByTestId("approval-secret-names")).toContainText(name);
+        await expect(card.getByTestId("approval-location-destination")).toContainText([
+          "processes in this chat with mediated network access",
+          service.origin,
+        ]);
+        await expect(primary).toContainText("Send for this chat");
+        await expect(page.getByTestId("shell-workspace-veil")).toHaveAttribute("aria-hidden", "true", { timeout: 30_000 });
+        await card.screenshot({ path: "/tmp/secret-service-live-approval.png", animations: "disabled" });
+      } else {
+        expect(plan.presentation.gate).toBe("unobserved_channel");
+        await expect(card.getByTestId("approval-secret-names")).toHaveCount(0);
+      }
+      expect(service.configured()).toBe(false);
+      reviewed.add(kind);
+      await primary.click();
+      await expect(card).toHaveCount(0);
     }
+    expect(reviewed.has("local_port")).toBe(true);
+    expect(reviewed.has("secret")).toBe(true);
     const setupOutput = await driver.completed(setup);
     const setupResult = JSON.parse(setupOutput.slice(setupOutput.indexOf("{"))) as { status: number; stdout: string; stderr?: string };
     expect(setupResult.status, setupResult.stderr).toBe(0);
@@ -194,6 +209,9 @@ webE2e("managed service setup approval covers live requests until revoked", asyn
     expect(await settledChatSessionId(page)).toBe(sessionId);
 
     const next = await driver.invoke("command", fetchData);
+    const renewed = await nextReview(request, sessionId, next);
+    expect(renewed?.tool_approval?.plan.subject.kind).toBe("secret");
+    await expect(cards()).toHaveAttribute("data-checkpoint-id", renewed!.id);
     await expect(cards()).toHaveCount(1, { timeout: 30_000 });
     await expect(cards().getByTestId("approval-secret-names")).toContainText(name);
     await expect(cards().getByTestId("approval-approve-primary")).toContainText("Send for this chat");

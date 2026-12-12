@@ -131,8 +131,20 @@ func (e *Secrets) prepareSecretPermission(ctx context.Context, tool string, args
 			Held: heldRelease(finding, custody, recipients),
 		},
 		Offers: offers, Fingerprints: finding.Fingerprints,
-		ConnectPorts: append([]uint16(nil), secretUseConnectPorts(ctx)...),
+		ConnectPorts: e.requestedServiceConnections(ctx, tc),
 	}, nil
+}
+
+// A service declaration names recipients even when a live grant already covers the connection.
+func (e *Secrets) requestedServiceConnections(ctx context.Context, tc tools.ToolContext) []uint16 {
+	ports := secretUseConnectPorts(ctx)
+	var grants []hitl.LocalPort
+	if len(ports) > 0 && e.Approvals != nil {
+		if reader, ok := e.Approvals.approvalGate.(hitl.PortGrantReader); ok {
+			grants = reader.PortGrants(tc.ChatSessionID(), tc.Identity.ProjectID)
+		}
+	}
+	return hitl.MissingServiceConnections(ports, grants)
 }
 
 func secretInvocationCovered(resolution *secretcap.Resolution, fingerprints []secretmatch.SecretFingerprint, recipients []secretmatch.Recipient) bool {
