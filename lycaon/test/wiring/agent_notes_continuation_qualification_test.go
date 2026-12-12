@@ -237,7 +237,7 @@ func writeAnthropicLocalCatalog(t *testing.T, storeDir, baseURL string) {
   - id: anthropic
     kind: anthropic
     base_url: %s/v1
-    api_key_env: ANTHROPIC_API_KEY
+    requires_api_key: false
     models:
       - id: claude-opus-5-5
         context_length: 200000
@@ -926,6 +926,69 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	}
 	if longRecallRes.Hits[0].Record == nil || longRecallRes.Hits[0].Record.Format != "record" {
 		t.Fatalf("long-output.txt bounded evidence missing canonical record request: %+v", longRecallRes.Hits[0].Record)
+	}
+
+	// AN08 + AN09 combined interaction: at compact level (Window < 16384),
+	// newest tail summary items render alongside unified single-line recovery
+	// sources (capped at 4, no duplicate handles, oldest descriptions dropped
+	// before lines under a tight token budget).
+	reopenedEvictView, ok, err := reopened.Store.Compaction.GetCompactionView(reopenCtx, evictSess.ID)
+	testutil.FailErr(t, "get eviction view after reopen", err)
+	if !ok || reopenedEvictView.Continuation == nil {
+		t.Fatalf("expected persisted eviction view after reopen, got ok=%v", ok)
+	}
+	compactRec := *reopenedEvictView.Continuation
+	compactRec.Window = 12000
+	compactRec.RenderTokens = 0
+	compactRendered, err := compaction.RenderContinuation(recallCtx, &compactRec, true, 0)
+	testutil.FailErr(t, "render compact continuation after reopen", err)
+	if compactRec.Level != "compact" {
+		t.Fatalf("compact continuation level = %q, want compact", compactRec.Level)
+	}
+	newest2Facts := lastEvictPageFacts[len(lastEvictPageFacts)-2:]
+	for _, wantFact := range newest2Facts {
+		if !strings.Contains(compactRendered, wantFact) {
+			t.Fatalf("compact continuation missing newest tail fact %q:\n%s", wantFact, compactRendered)
+		}
+	}
+	if strings.Contains(compactRendered, lastEvictPageFacts[0]) {
+		t.Fatalf("compact continuation retained evicted oldest fact %q:\n%s", lastEvictPageFacts[0], compactRendered)
+	}
+	seenHandles := map[string]bool{}
+	compactSourceLines := 0
+	handleRE := regexp.MustCompile("`(command#[0-9]+)`")
+	for _, line := range strings.Split(compactRendered, "\n") {
+		if !strings.HasPrefix(line, "- ") || !strings.Contains(line, "recall(") {
+			continue
+		}
+		compactSourceLines++
+		for _, m := range handleRE.FindAllStringSubmatch(line, -1) {
+			if seenHandles[m[1]] {
+				t.Fatalf("compact continuation duplicated handle %q:\n%s", m[1], compactRendered)
+			}
+			seenHandles[m[1]] = true
+		}
+	}
+	if compactSourceLines == 0 || compactSourceLines > 4 {
+		t.Fatalf("compact continuation source lines = %d, want in [1..4]:\n%s", compactSourceLines, compactRendered)
+	}
+	// Under a tight budget, oldest source descriptions drop before any source line is dropped.
+	tightRec := compactRec
+	tightRendered, err := compaction.RenderContinuation(recallCtx, &tightRec, true, 220)
+	testutil.FailErr(t, "render tight compact continuation", err)
+	if tightRec.Level == "compact" {
+		tightSourceLines := 0
+		for _, line := range strings.Split(tightRendered, "\n") {
+			if strings.HasPrefix(line, "- ") && strings.Contains(line, "recall(") {
+				tightSourceLines++
+			}
+		}
+		if tightSourceLines != compactSourceLines {
+			t.Fatalf("tight compact dropped lines (%d -> %d) instead of dropping oldest descriptions first", compactSourceLines, tightSourceLines)
+		}
+		if strings.Contains(tightRendered, "evict-step-01") && !strings.Contains(tightRendered, "evict-step-10") {
+			t.Fatalf("tight compact dropped newer description while keeping older description:\n%s", tightRendered)
+		}
 	}
 
 	// --- Phase 6: Stored view in previous ContinuationFormat is rebuilt once on reopen ---
