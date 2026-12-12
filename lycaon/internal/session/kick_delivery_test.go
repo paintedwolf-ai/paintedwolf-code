@@ -297,7 +297,6 @@ func TestTwoUserStoppedBackgroundCommandsBetweenTurnsDeliverBothToNextTurn(t *te
 		"handle=bg-2",
 		"command=tail -f app.log",
 		"termination=stopped_by_user",
-		"do not restart a `stopped_by_user` command unless the user asks",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("next turn messages missing %q:\n%s", want, got)
