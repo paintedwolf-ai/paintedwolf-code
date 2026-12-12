@@ -131,7 +131,8 @@ func TestReleasePreflightStaticChecksSourceWithoutBuilding(t *testing.T) {
 // Exactly one mode runs per invocation, so no caller gets a check it did not name.
 func TestReleasePreflightRequiresOneMode(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{nil, {"--static", "--require-corpus"}, {"--static", "--baseline-ref", "v1.0.1"}} {
+	for _, args := range [][]string{nil, {"--static", "--require-corpus"}, {"--source-corpus", "--require-corpus"},
+		{"--source-corpus", "--sidecar", "pw", "--reuse-sidecar"}, {"--static", "--baseline-ref", "v1.0.1"}} {
 		fixture := newPreflightFixture(t, nil)
 		out, err := fixture.run(t, nil, args...)
 		var exitErr *exec.ExitError
@@ -222,12 +223,38 @@ func TestReleasePreflightVerifiesOnlyACompleteCorpus(t *testing.T) {
 			if err != nil {
 				t.Fatalf("complete corpus preflight failed: %v\n%s", err, out)
 			}
-			want := "candidate " + corpus + " --sidecar " + filepath.Join(fixture.build, "lycaon-dev") + " --version " + version + " --inventory-root " + filepath.Dir(corpus) + "\n"
+			want := "release --sidecar " + filepath.Join(fixture.build, "lycaon-dev") + " --version " + version + " --inventory-root " + filepath.Dir(corpus) + "\n"
 			if tc.controller {
-				want = "candidate-static " + corpus + " --schema-lock " + filepath.Join(candidate, "lycaon/internal/db/schema_version_lock.json") + " --version " + version + " --inventory-root " + filepath.Dir(corpus) + " --published-versions [\"1.0.1\"]\n"
+				want = "release-static --schema-lock " + filepath.Join(candidate, "lycaon/internal/db/schema_version_lock.json") + " --version " + version + " --inventory-root " + filepath.Dir(corpus) + " --published-versions [\"1.0.1\"]\n"
 			}
 			if raw != want {
 				t.Fatalf("complete corpus verification = %q, want %q\n%s", raw, want, out)
+			}
+		})
+	}
+}
+
+func TestPreflightUsesSelectedEngineWithoutRebuilding(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"source", "release"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			fixture := newPreflightFixture(t, nil)
+			version := strings.TrimSpace(contractcheck.ReadRepoFile(t, fixture.root, "VERSION"))
+			inventory := filepath.Join(fixture.root, "lycaon/testdata/upgrade-corpus")
+			name, engine := "candidate", filepath.Join(fixture.build, "lycaon-dev")
+			args := []string{"--source-corpus", "--reuse-sidecar"}
+			if mode == "release" {
+				name, engine = version, filepath.Join(fixture.root, "prepared release/pw")
+				args = []string{"--require-corpus", "--sidecar", engine}
+			}
+			dir := filepath.Join(inventory, name)
+			contractcheck.FailErr(t, "create fixture", os.MkdirAll(dir, 0o700))
+			contractcheck.FailErr(t, "write manifest", os.WriteFile(filepath.Join(dir, "MANIFEST.json"), []byte("{}"), 0o600))
+			out, err := fixture.run(t, nil, args...)
+			want := mode + " --sidecar " + engine + " --version " + version + " --inventory-root " + inventory + "\n"
+			if err != nil || fixture.recorded(t, fixture.builds) != "" || fixture.recorded(t, fixture.corpusCalls) != want {
+				t.Fatalf("preflight %v: err=%v calls=%q\n%s", args, err, fixture.recorded(t, fixture.corpusCalls), out)
 			}
 		})
 	}

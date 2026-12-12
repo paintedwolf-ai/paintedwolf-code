@@ -219,11 +219,13 @@ func applyHarnessPathSubjects(
 
 // applyHarnessDeclaredEndpoints seeds a provider destination set.
 func applyHarnessDeclaredEndpoints(cpReq *hitl.CheckpointRequest, req harnessToolApprovalReq) {
-	if cpReq == nil || len(req.DeclaredHosts) == 0 {
+	if cpReq == nil || cpReq.ProposedAction == nil || len(req.DeclaredHosts) == 0 {
 		return
 	}
-	hosts := confine.NormalizeDeclaredHosts(req.DeclaredHosts)
-	digest, count := confine.DeclaredHostsDigest(hosts)
+	action := cpReq.ProposedAction
+	action.Invocation.Tool = "network"
+	cpReq.DeclaredEndpoints, action.Invocation.Args = hitl.BindDeclaredEndpoints(req.DeclaredHosts, &action.Execution.Contained)
+	count := cpReq.DeclaredEndpoints.HostCount
 	noun := "endpoints"
 	if count == 1 {
 		noun = "endpoint"
@@ -232,9 +234,6 @@ func applyHarnessDeclaredEndpoints(cpReq *hitl.CheckpointRequest, req harnessToo
 	if strings.TrimSpace(req.Title) == "" {
 		cpReq.Title = "Allow network: " + countedNoun
 	}
-	if cpReq.ProposedAction != nil {
-		cpReq.ProposedAction.Invocation.Tool = "network"
-	}
 	cpReq.Explanation = &hitl.ApprovalExplanation{
 		What: "Connect to the " + countedNoun + " this tool call reaches",
 		Who:  "a search the agent is running, in a chat that has read external content",
@@ -242,12 +241,6 @@ func applyHarnessDeclaredEndpoints(cpReq *hitl.CheckpointRequest, req harnessToo
 			"provider catalog rather than from that content, but the text sent to them does not — " +
 			"so this is where a planted instruction could carry data out inside a query.",
 		AllowLine: "connections to these " + countedNoun,
-	}
-	cpReq.DeclaredEndpoints = &hitl.DeclaredEndpoints{
-		Hosts:     hosts,
-		HostCount: count,
-		Digest:    digest,
-		Source:    hitl.DeclaredEndpointProviderCatalog,
 	}
 }
 

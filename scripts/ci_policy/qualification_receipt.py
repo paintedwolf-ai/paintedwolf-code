@@ -31,8 +31,7 @@ def provenance(run_id, default):
     return int(run_id)
 
 
-def complete(record, results, environment):
-    from ci_policy.verification_verdict import require_success
+def require_binding(record, environment):
     if not valid_identity(record) or set(record) != IDENTITY:
         raise ValueError("qualification source binding is missing or invalid")
     attempt = int(environment["GITHUB_RUN_ATTEMPT"])
@@ -42,9 +41,14 @@ def complete(record, results, environment):
     # Failed-job reruns retain successful source outputs from an earlier attempt.
     if record["run_attempt"] > attempt or any(record.get(key) != value for key, value in expected.items()):
         raise ValueError("qualification source binding belongs to another workflow attempt")
+    return expected["run_id"], attempt
+
+
+def complete(record, results, environment):
+    from ci_policy.verification_verdict import require_success
+    current, attempt = require_binding(record, environment)
     if not isinstance(results, dict) or set(results) != CHECKS:
         raise ValueError("qualification requires the complete declared stage set")
-    current = expected["run_id"]
     nightly = provenance(environment.get("NIGHTLY_RUN_ID"), current)
     preparation = provenance(environment.get("PREPARATION_RUN_ID"), 0)
     if not preparation:

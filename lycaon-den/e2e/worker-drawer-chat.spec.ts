@@ -74,9 +74,24 @@ async function roundSettled(request: APIRequestContext, projectId: string, sessi
 
 const normalized = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
 
-async function openDrawer(page: Page) {
+async function openDrawer(page: Page, projectId: string, sessionId: string, workerId: string) {
+  await expect(page.getByTestId("focused-project-nav")).toHaveAttribute("data-project-id", projectId);
+  expect(await settledChatSessionId(page)).toBe(sessionId);
   await openBottomTab(page, "workers");
-  await page.getByTestId("workers-tab-row").first().getByRole("button").first().click();
+  const row = page.getByTestId("workers-tab-row");
+  await expect(row).toHaveCount(1);
+  const delivery = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/v1/workers/history" && url.searchParams.get("project_id") === projectId
+      && url.searchParams.get("session_id") === sessionId && url.searchParams.get("worker") === workerId;
+  });
+  await row.locator("button.den-workers-tab-select").click();
+  const response = await delivery;
+  expect(response.ok()).toBe(true);
+  const history = await response.json() as WorkerHistoryResponse;
+  expect(history.worker_id).toBe(workerId);
+  expect(history.name).toBe(WORKER);
+  return history;
 }
 
 webE2e("worker drawer draws two rounds with the chat's rows", async ({ page, request }) => {
@@ -84,7 +99,7 @@ webE2e("worker drawer draws two rounds with the chat's rows", async ({ page, req
   const project = await bootstrapChatSession(page, request);
   const sessionId = await settledChatSessionId(page);
   await apiJson(request, "POST", "/harness/llm/auto", { enabled: false });
-  let history: WorkerHistoryResponse | undefined;
+  let workerId: string;
   try {
     await sendChatPrompt(page, "Start a worker that writes one note per round.");
     const coordinator = manualHarnessTools(request, sessionId);
@@ -111,16 +126,15 @@ webE2e("worker drawer draws two rounds with the chat's rows", async ({ page, req
     }));
     await runRound(request, childSessionId, ROUNDS[1], false);
     await roundSettled(request, project.id, sessionId, 2);
-    history = await apiJson<WorkerHistoryResponse>(
-      request, "GET", `/v1/workers/history?project_id=${project.id}&session_id=${sessionId}&worker=${WORKER}`,
-    );
+    expect(worker!.worker_record_id).toBeTruthy();
+    workerId = worker!.worker_record_id!;
   } finally {
     await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Harness reply." });
   }
-  const rounds = [...history!.rounds].sort((a, b) => a.ordinal - b.ordinal);
+  const history = await openDrawer(page, project.id, sessionId, workerId);
+  const rounds = [...history.rounds].sort((a, b) => a.ordinal - b.ordinal);
   expect(rounds).toHaveLength(ROUNDS.length);
 
-  await openDrawer(page);
   const drawer = page.getByTestId("worker-transcript");
   await expect(drawer.getByTestId("worker-history-round")).toHaveCount(ROUNDS.length, { timeout: 30_000 });
 
@@ -157,7 +171,7 @@ webE2e("worker drawer draws two rounds with the chat's rows", async ({ page, req
   await expect(coordinatorRows).toHaveCount(ROUNDS.length);
   await expect.poll(async () => normalized(await coordinatorRows.nth(0).locator(".bubble--user").textContent()))
     .toBe(normalized(rounds[0]!.brief));
-  const instruction = history!.messages.filter((message) =>
+  const instruction = history.messages.filter((message) =>
     message.seq >= (rounds[1]!.instruction_first_seq ?? 0) && message.seq <= (rounds[1]!.instruction_last_seq ?? rounds[1]!.instruction_first_seq ?? 0));
   expect(instruction.length).toBeGreaterThan(0);
   await expect.poll(async () => normalized(await coordinatorRows.nth(1).locator(".bubble--user").textContent()))

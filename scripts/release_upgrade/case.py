@@ -138,7 +138,7 @@ def run_case(case: dict, plan: dict, root: Path, work: Path, config: Path, evide
             prior_inode = app.stat().st_ino
             installation.stop(crash_app=True)
             if not observations:
-                verify_semantics(config, fixture, before, evidence, "prior")
+                verify_semantics(config, fixture, before, evidence, "prior", published=True)
             if app.stat().st_ino != prior_inode:
                 raise ValueError("the staged source activated before its startup rehearsal")
             installation.launch()
@@ -167,12 +167,13 @@ def run_case(case: dict, plan: dict, root: Path, work: Path, config: Path, evide
                                  "transaction_id": transaction["id"]})
             installed = version
         installation.stop()
-        verify_semantics(config, fixture, after, evidence, "activated")
+        published = plan["candidate_source"] == "published"
+        verify_semantics(config, fixture, after, evidence, "activated", published=published)
         installation.launch()
         restart = installation.healthy(plan["candidate"]["version"])
         verify_preferences(preferences, case["channel"])
         installation.stop()
-        verify_semantics(config, fixture, restart, evidence, "restarted")
+        verify_semantics(config, fixture, restart, evidence, "restarted", published=published)
         helper = probe_helper(installation.executable)
         return {"id": case["id"], "result": "passed", "steps": observations,
                 "restart_health": restart["health"], "helper_probe": helper}

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { homedir } from "node:os";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import type { CheckpointListResponse, OpenedOutsideFile, SessionTranscriptPage } from "../../src/api/types.ts";
+import type { OpenedOutsideFile, SessionTranscriptPage } from "../../src/api/types.ts";
 import {
   apiConfig,
   apiJson,
@@ -16,6 +16,7 @@ import {
   waitForChatComposerReady,
   webE2e,
 } from "../helpers.ts";
+import { settleOutsideCommand } from "./settle-outside-command.ts";
 import { manualHarnessTools } from "../manual-harness-tools.ts";
 
 webE2e("Outside locations follow the chat while a dirty file stays open", async ({ page, request }) => {
@@ -88,37 +89,11 @@ webE2e("An outside text edit opens the recorded file from chat", async ({ page, 
       await driver.loadTools("command");
       const quoted = "'" + destination.replaceAll("'", "'\\''") + "'";
       const readCall = await driver.invoke("command", { command: `cat ${quoted}` });
-      const checkpoints = `/v1/sessions/${sessionId}/checkpoints`;
-      const settleOutsideCommand = async (callId: string, requiredReason: "outside_roots_read" | "outside_roots_write") => {
-        const approved = new Set<string>();
-        await expect.poll(async () => {
-          const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);
-          if (transcript.messages.some((message) => message.tool_result?.tool_call_id === callId)) return true;
-          const response = await apiJson<CheckpointListResponse>(request, "GET", `${checkpoints}?kind=tool_approval`);
-          for (const approval of response.checkpoints) {
-            const plan = approval.tool_approval?.plan;
-            const optionId = plan?.recommended_option_id;
-            if (
-              approval.status !== "pending" ||
-              approved.has(approval.id) ||
-              approval.tool_approval?.tool_call_id !== callId ||
-              !plan?.reasons.includes(requiredReason) ||
-              !optionId
-            ) continue;
-            await apiJson(request, "POST", `${checkpoints}/${approval.id}`, {
-              kind: "tool_approval", action: "approve", option_id: optionId,
-            });
-            approved.add(approval.id);
-          }
-          return false;
-        }, { timeout: 30_000 }).toBe(true);
-        await driver.completed(callId);
-      };
-      await settleOutsideCommand(readCall, "outside_roots_read");
+      await settleOutsideCommand(request, sessionId, readCall, "outside_roots_read");
       const call = await driver.invoke("command", {
         command: `edit --path ${quoted} --old-string 'Original report' --new-string 'Updated report'`,
       });
-      await settleOutsideCommand(call, "outside_roots_write");
+      await settleOutsideCommand(request, sessionId, call, "outside_roots_write");
       expect(readFileSync(destination, "utf8")).toBe("Updated report\n");
       const transcript = await apiJson<SessionTranscriptPage>(request, "GET", `/v1/sessions/${sessionId}/messages`);
       const message = transcript.messages.find((entry) => entry.tool_result?.tool_call_id === call);

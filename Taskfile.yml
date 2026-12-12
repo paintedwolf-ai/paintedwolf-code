@@ -1828,12 +1828,14 @@ tasks:
       - bash {{.SCRIPTS_DIR}}/upgrade-corpus-prepare.sh
 
   release:preflight:
-    desc: 'Release inputs: --static checks version, changelog, update keys, platforms and URLs without a build; --require-corpus builds the engine and verifies the versioned upgrade corpus'
+    desc: 'Check release metadata, compatibility or upgrade fixtures'
     summary: |
-      One mode per call. --static: version projections, changelog, update keys,
-      platform catalog, URLs and recovery metadata, without a build. --require-corpus:
-      builds the development engine and verifies the committed upgrade fixture.
-      --compatibility-only: checks a candidate against the published Stable baseline.
+      Select one mode. --static checks version projections, changelog, update keys,
+      platform catalog, URLs and recovery metadata without a build.
+      --source-corpus checks candidate/ when present, otherwise the VERSION directory.
+      --require-corpus checks only the VERSION directory. Both modes build the dev
+      engine unless given --reuse-sidecar or --sidecar PATH.
+      --compatibility-only checks the published inventory and stable baseline.
     cmds:
       - bash {{.SCRIPTS_DIR}}/release-preflight.sh {{.CLI_ARGS}}
 
