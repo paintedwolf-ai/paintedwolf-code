@@ -131,6 +131,38 @@ func TestConditionalLinkRemoveRaceDuringVerifyPreservesConcurrentReplacementF3(t
 	}
 }
 
+func TestConditionalLinkRemoveRaceBeforeStageDirectoryRestoredF3(t *testing.T) {
+	root := t.TempDir()
+	entryPath := filepath.Join(root, "alias.txt")
+	testutil.FailErr(t, "create initial symlink", os.Symlink("original-target.txt", entryPath))
+
+	prevHook := testHookBeforeLinkStage
+	testHookBeforeLinkStage = func() {
+		testutil.FailErr(t, "unlink initial symlink", os.Remove(entryPath))
+		testutil.FailErr(t, "create raced directory", os.Mkdir(entryPath, 0o700))
+		testutil.FailErr(t, "seed file inside raced dir", os.WriteFile(filepath.Join(entryPath, "keep.txt"), []byte("dir-data"), 0o600))
+	}
+	t.Cleanup(func() { testHookBeforeLinkStage = prevHook })
+
+	err := Remove(RemoveRequest{
+		Location:   Location{Root: root, Rel: "alias.txt"},
+		LinkSHA256: linkDigestHex("original-target.txt"),
+	})
+	if err == nil || !strings.Contains(err.Error(), "symbolic link changed before removal") {
+		t.Fatalf("Remove error = %v, want symbolic link changed conflict", err)
+	}
+	info, statErr := os.Lstat(entryPath)
+	testutil.FailErr(t, "lstat restored directory", statErr)
+	if !info.IsDir() {
+		t.Fatalf("restored entry mode = %v, want directory", info.Mode())
+	}
+	got, readErr := os.ReadFile(filepath.Join(entryPath, "keep.txt"))
+	testutil.FailErr(t, "read file inside restored dir", readErr)
+	if string(got) != "dir-data" {
+		t.Fatalf("restored dir content = %q, want dir-data", got)
+	}
+}
+
 func TestConditionalLinkRemoveMissingEntryPreservesNotExist(t *testing.T) {
 	root := t.TempDir()
 	err := Remove(RemoveRequest{

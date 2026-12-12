@@ -113,20 +113,35 @@ func removeConditionally(parent *openedParent, verify func(*openedParent) error)
 	stagedParent := *parent
 	stagedParent.name = quarantine
 	if err := verify(&stagedParent); err != nil {
-		// A hard-link restore cannot replace a concurrent writer's entry.
-		if restoreErr := unix.Linkat(parentFD, quarantine, parentFD, parent.name, 0); restoreErr != nil {
-			return errors.Join(err, fmt.Errorf("preserve refused removal at %q: %w", quarantine, restoreErr))
-		}
-		if unlinkErr := unix.Unlinkat(parentFD, quarantine, 0); unlinkErr != nil {
-			return errors.Join(err, fmt.Errorf("finish refused removal restore: %w", unlinkErr))
-		}
-		if syncErr := fsyncFD(parentFD); syncErr != nil {
-			return errors.Join(err, syncErr)
+		if restoreErr := restoreStagedEntry(parentFD, quarantine, parent.name); restoreErr != nil {
+			return errors.Join(err, restoreErr)
 		}
 		return err
 	}
 	if err := unix.Unlinkat(parentFD, quarantine, 0); err != nil {
 		return fmt.Errorf("commit removal: %w", err)
+	}
+	return fsyncFD(parentFD)
+}
+
+func restoreStagedEntry(parentFD int, quarantine, name string) error {
+	var st unix.Stat_t
+	if err := unix.Fstatat(parentFD, quarantine, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return fmt.Errorf("preserve refused removal at %q: %w", quarantine, err)
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		// Directories cannot be hard-linked; restore atomically only if name is still unoccupied.
+		if restoreErr := renameNoReplace(parentFD, quarantine, parentFD, name); restoreErr != nil {
+			return fmt.Errorf("preserve refused removal at %q: %w", quarantine, restoreErr)
+		}
+		return fsyncFD(parentFD)
+	}
+	// A hard-link restore cannot replace a concurrent writer's entry.
+	if restoreErr := unix.Linkat(parentFD, quarantine, parentFD, name, 0); restoreErr != nil {
+		return fmt.Errorf("preserve refused removal at %q: %w", quarantine, restoreErr)
+	}
+	if unlinkErr := unix.Unlinkat(parentFD, quarantine, 0); unlinkErr != nil {
+		return fmt.Errorf("finish refused removal restore: %w", unlinkErr)
 	}
 	return fsyncFD(parentFD)
 }
