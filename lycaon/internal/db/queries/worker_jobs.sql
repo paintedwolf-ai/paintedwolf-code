@@ -253,6 +253,18 @@ WHERE parent_session_id = sqlc.arg(parent_session_id)
   AND (json_array_length(filter.statuses) = 0 OR status IN (SELECT value FROM json_each(filter.statuses)))
 ORDER BY created_at, id;
 
+-- name: ListWorkerJobIDsInSessionFamily :many
+WITH RECURSIVE family(id) AS (
+    SELECT sessions.id FROM sessions WHERE sessions.id = sqlc.arg(root_session_id)
+    UNION
+    SELECT s.id FROM sessions s JOIN family f ON s.parent_session_id = f.id
+)
+SELECT w.id
+FROM worker_jobs w
+JOIN family f ON f.id = w.parent_session_id
+WHERE w.project_id = sqlc.arg(project_id)
+ORDER BY w.created_at, w.id;
+
 -- name: ListProjectWorkerJobs :many
 WITH filter AS (SELECT CAST(sqlc.arg(statuses_json) AS TEXT) AS statuses)
 SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,

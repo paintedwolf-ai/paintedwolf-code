@@ -17,6 +17,7 @@ import { createAppStore } from "../../store/app-state.ts";
 import { workerTranscriptFixture } from "../../test/worker-transcript-fixture.ts";
 
 const worker: WorkerTask = {
+  label: "implementer",
   id: "job-1",
   agent_type: "implementer",
   status: "complete",
@@ -61,10 +62,10 @@ describe("worker-transcript", () => {
   it("keeps an empty selected run eligible for hydration retries", () => {
     const store = createAppStore();
     const selected = { ...worker, child_session_id: "child-1" };
-    store.actions.applyWorkerTranscriptRows(selected.id, [assistant("live", 1)]);
-    store.actions.installWorkerTranscriptTail(selected.id, tailPage([]));
+    store.actions.applyWorkerTranscriptRows("child-1", [assistant("live", 1)]);
+    store.actions.installWorkerTranscriptTail("child-1", tailPage([]));
 
-    expect(store.state.workerTranscripts[selected.id]?.rows.map((row) => row.id)).toEqual(["live"]);
+    expect(store.state.workerTranscripts["child-1"]?.rows.map((row) => row.id)).toEqual(["live"]);
     expect(
       workersNeedingTranscriptHydrate([], [selected], store.state.workerTranscripts, {
         selectedWorkerId: selected.id,
@@ -76,13 +77,13 @@ describe("worker-transcript", () => {
     const running: WorkerTask = { ...worker, status: "running", child_session_id: "child-1" };
     const retention = new WorkerTranscriptRetention();
     const cache: Record<string, WorkerTranscript> = {
-      [running.id]: workerTranscriptFixture([assistant("m1", 1)]),
+      "child-1": workerTranscriptFixture([assistant("m1", 1)]),
     };
     expect(workersNeedingTranscriptHydrate([], [running], cache)).toEqual([]);
-    retention.evictions(cache, running.id);
+    retention.evictions(cache, "child-1");
     for (let i = 0; i < 32; i++) cache[`other-${i}`] = workerTranscriptFixture([assistant(`o${i}`, 1)]);
     const evicted = retention.evictions(cache, "other-31");
-    expect(evicted).toEqual([running.id]);
+    expect(evicted).toEqual(["child-1"]);
     for (const id of evicted) delete cache[id];
     expect(workersNeedingTranscriptHydrate([], [running], cache)).toEqual([running]);
   });
@@ -101,12 +102,12 @@ describe("worker-transcript", () => {
 
   it("merges a durable tail page with a newer live revision of its rows", () => {
     const store = createAppStore();
-    store.actions.applyWorkerTranscriptRows("job-1", [assistant("a2", 3, 2, "live draft")]);
+    store.actions.applyWorkerTranscriptRows("child-1", [assistant("a2", 3, 2, "live draft")]);
     store.actions.installWorkerTranscriptTail(
-      "job-1",
+      "child-1",
       tailPage([assistant("a1", 2, 1, "durable"), assistant("a2", 3, 1, "durable draft")], true),
     );
-    const entry = store.state.workerTranscripts["job-1"];
+    const entry = store.state.workerTranscripts["child-1"];
     expect(entry?.hydrated).toBe(true);
     expect(entry?.window.hasMoreBefore).toBe(true);
     expect(entry?.rows.map((row) => [row.id, row.content])).toEqual([
@@ -115,13 +116,23 @@ describe("worker-transcript", () => {
     ]);
   });
 
-  it("requests the selected run when a child session is reused", async () => {
+  it("reads the worker's whole child session, not one round's job", async () => {
     const listSessionMessages = vi.fn(async () => tailPage([assistant("current", 1)]));
     await fetchWorkerTranscriptTail(
       stubClient({ listSessionMessages }),
       { ...worker, child_session_id: "child-shared" },
     );
-    expect(listSessionMessages).toHaveBeenCalledWith("child-shared", { workerId: "job-1" });
+    expect(listSessionMessages.mock.calls).toEqual([["child-shared"]]);
+  });
+
+  it("hydrates a worker's child session once for all of its rounds", async () => {
+    const listSessionMessages = vi.fn(async () => tailPage([assistant("current", 1)]));
+    const onLoaded = vi.fn();
+    const round1 = { ...worker, id: "job-r1", status: "running" as const, child_session_id: "child-1" };
+    const round2 = { ...round1, id: "job-r2" };
+    await hydrateWorkerTranscripts(stubClient({ listSessionMessages }), [], [round1, round2], {}, onLoaded);
+    expect(listSessionMessages.mock.calls).toEqual([["child-1"]]);
+    expect(onLoaded.mock.calls.map(([key]) => key)).toEqual(["child-1"]);
   });
 
   it("uses the host roster for child notifications", () => {
@@ -232,6 +243,7 @@ describe("worker-transcript", () => {
   it("parent-referenced hydrate targets merged workers missing cached file edits", () => {
     const mergedWorker: WorkerTask = {
       ...worker,
+      child_session_id: "child-1",
       merge_status: "merged",
     };
     const parentMessages = [parentTaskResult()];
@@ -256,6 +268,7 @@ describe("worker-transcript", () => {
   it("parent-referenced hydrate skips workers with warm transcripts", () => {
     const mergedWorker: WorkerTask = {
       ...worker,
+      child_session_id: "child-1",
       merge_status: "merged",
     };
     const parentMessages = [parentTaskResult()];
@@ -264,7 +277,7 @@ describe("worker-transcript", () => {
         parentMessages,
         [mergedWorker],
         {
-        "job-1": workerTranscriptFixture([
+        "child-1": workerTranscriptFixture([
           {
             id: "t-write",
             role: "tool" as const, origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
@@ -284,6 +297,7 @@ describe("worker-transcript", () => {
     // A warm read-only transcript already satisfies hydration.
     const mergedWorker: WorkerTask = {
       ...worker,
+      child_session_id: "child-1",
       merge_status: "merged",
     };
     const parentMessages = [parentTaskResult()];
@@ -292,7 +306,7 @@ describe("worker-transcript", () => {
         parentMessages,
         [mergedWorker],
         {
-        "job-1": workerTranscriptFixture([
+        "child-1": workerTranscriptFixture([
           {
             id: "t-run",
             role: "tool" as const, origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
@@ -313,7 +327,7 @@ describe("worker-transcript", () => {
     };
     expect(
       workersNeedingTranscriptHydrate([], [running], {
-        "job-run": workerTranscriptFixture(
+        "child-1": workerTranscriptFixture(
           [{ id: "m1", role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const, content: "x", created_at: "t" }],
           { hydrated: false },
         ),
@@ -384,7 +398,7 @@ describe("worker-transcript", () => {
       onLoaded,
       { selectedWorkerId: "job-1" },
     );
-    expect(onLoaded).toHaveBeenCalledWith("job-1", expect.objectContaining({ messages: expect.any(Array) }));
+    expect(onLoaded).toHaveBeenCalledWith("child-1", expect.objectContaining({ messages: expect.any(Array) }));
   });
 
   it("hydrate loads parent-referenced merged workers", async () => {
@@ -414,6 +428,6 @@ describe("worker-transcript", () => {
       {},
       onLoaded,
     );
-    expect(onLoaded).toHaveBeenCalledWith("job-1", expect.objectContaining({ messages: expect.any(Array) }));
+    expect(onLoaded).toHaveBeenCalledWith("child-1", expect.objectContaining({ messages: expect.any(Array) }));
   });
 });

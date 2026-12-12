@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path"
@@ -440,8 +441,11 @@ func entryKey(rootID, dir string) string { return rootID + "\x00" + normalizeDir
 
 func normalizeDir(dir string) string {
 	dir = strings.TrimSpace(filepath.ToSlash(dir))
-	if dir == "" || dir == "." {
+	if dir == "" {
 		return "."
+	}
+	if fs.ValidPath(dir) {
+		return dir
 	}
 	return strings.TrimPrefix(path.Clean("/"+dir), "/")
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Refusal is an operation the worker's state does not admit.
@@ -66,8 +67,8 @@ type Instruction struct {
 	Worker       string
 	Instructions string
 	AskMode      bool
-	// Brief replaces the standing brief when the goal changes.
-	Brief string
+	// Goal replaces the worker's charter with a charter of this goal.
+	Goal string
 	// AgentType changes the agent between rounds; scope mode follows its lane.
 	AgentType string
 }
@@ -76,7 +77,7 @@ type Instruction struct {
 type RoundJob struct {
 	Worker       workerrecords.Worker
 	Instructions string
-	Brief        string
+	Goal         string
 	AgentType    string
 	ScopeMode    string
 }
@@ -95,6 +96,7 @@ type Receipt struct {
 	State          workerstate.State `json:"state"`
 	Round          int64             `json:"round,omitempty"`
 	JobID          string            `json:"-"`
+	AgentType      string            `json:"-"`
 	InstructionSeq int64             `json:"instruction_seq"`
 	// Accounted names the result this instruction accounted for.
 	Accounted string `json:"accounted,omitempty"`
@@ -152,7 +154,7 @@ func (s *Service) resolve(ctx context.Context, actor workerrecords.Actor, name s
 // for its latest complete result: the deliverable stays open on the checklist.
 func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, in Instruction, enqueue Enqueuer) (Receipt, error) {
 	in.Instructions = strings.TrimSpace(in.Instructions)
-	in.Brief = strings.TrimSpace(in.Brief)
+	in.Goal = strings.TrimSpace(in.Goal)
 	in.AgentType = strings.TrimSpace(in.AgentType)
 	if in.Instructions == "" {
 		return Receipt{}, workerrecords.ErrInvalidMessage
@@ -198,8 +200,8 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		in.AgentType = ""
 	}
 	if view.State == workerstate.Working {
-		if in.Brief != "" {
-			if _, err := s.Reader.Records.SetBrief(ctx, actor, workerrecords.Op{ID: op.ID + ":brief"}, w.ID, in.Brief); err != nil {
+		if in.Goal != "" {
+			if _, err := s.Reader.Records.SetCharter(ctx, actor, workerrecords.Op{ID: op.ID + ":brief"}, w.ID, api.WorkerTaskCharter{Goal: in.Goal}); err != nil {
 				return Receipt{}, err
 			}
 		}
@@ -213,20 +215,24 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 				return Receipt{}, err
 			}
 		}
-		return Receipt{Worker: w.Name, Outcome: OutcomeQueued, State: view.State, Round: latest.Ordinal, JobID: latest.JobID, InstructionSeq: m.Seq}, nil
+		return Receipt{Worker: w.Name, Outcome: OutcomeQueued, State: view.State, Round: latest.Ordinal, JobID: latest.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq}, nil
 	}
-	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Brief: in.Brief, AgentType: in.AgentType, ScopeMode: scope})
+	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope})
 	if err != nil {
 		return Receipt{}, err
 	}
 	start, err := s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
-		JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Brief: in.Brief, AgentType: in.AgentType, ScopeMode: scope,
+		JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
 		ReviewSubject: reviewSubject(snap),
 	})
 	if err != nil {
 		return Receipt{}, err
 	}
-	receipt := Receipt{Worker: w.Name, Outcome: OutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: jobID, InstructionSeq: start.InstructionSeq}
+	agentType := w.AgentType
+	if in.AgentType != "" {
+		agentType = in.AgentType
+	}
+	receipt := Receipt{Worker: w.Name, Outcome: OutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: jobID, AgentType: agentType, InstructionSeq: start.InstructionSeq}
 	if err := s.Release(ctx, jobID); err != nil {
 		return Receipt{}, err
 	}
@@ -256,7 +262,7 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if err := json.Unmarshal(raw, &start); err != nil {
 			return Receipt{}, false, err
 		}
-		receipt := Receipt{Worker: name, Outcome: OutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: start.JobID, InstructionSeq: start.InstructionSeq}
+		receipt := Receipt{Worker: name, Outcome: OutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: start.JobID, AgentType: snap.Worker.AgentType, InstructionSeq: start.InstructionSeq}
 		if err := s.Release(ctx, start.JobID); err != nil {
 			return Receipt{}, false, err
 		}
@@ -275,7 +281,7 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if err := json.Unmarshal(raw, &m); err != nil {
 			return Receipt{}, false, err
 		}
-		receipt := Receipt{Worker: name, Outcome: OutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal, InstructionSeq: m.Seq}
+		receipt := Receipt{Worker: name, Outcome: OutcomeQueued, State: workerstate.Working, Round: m.RoundOrdinal, AgentType: snap.Worker.AgentType, InstructionSeq: m.Seq}
 		for _, r := range snap.Rounds {
 			if r.Ordinal == m.RoundOrdinal {
 				receipt.JobID = r.JobID

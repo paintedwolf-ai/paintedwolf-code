@@ -145,15 +145,15 @@ func (c *Directories) observeDirectory(ctx context.Context, store *indexStore, d
 func readObservationNodes(root *os.Root, directory *observationDirectory, dir string, batch []directoryEntry) []indexNode {
 	nodes := make([]indexNode, 0, len(batch))
 	for _, entry := range batch {
-		rel := path.Join(dir, entry.Name())
 		if directory.privateFilter.Contains(entry.Name()) {
 			continue
 		}
-		physical := path.Join(directory.resolved, entry.Name())
+		rel := path.Join(dir, entry.Name())
 		node := indexNode{path: rel, parent: dir, name: entry.Name(), depth: pathDepth(rel),
 			isDir: entry.IsDir(), isSymlink: entry.Type()&os.ModeSymlink != 0,
 			regular: entry.Type().IsRegular(), hidden: hiddenIndexPath(rel)}
 		if node.isSymlink {
+			physical := path.Join(directory.resolved, entry.Name())
 			targetPath, targetErr := observationPath(root, physical)
 			if targetErr == nil {
 				target, statErr := root.Stat(filepath.FromSlash(targetPath))

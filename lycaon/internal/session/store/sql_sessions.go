@@ -69,6 +69,7 @@ func (s *sqlSessions) CreateChild(ctx context.Context, parent *api.Session, req 
 	if strings.TrimSpace(req.Prompt) != "" {
 		initialMessages = append(initialMessages, api.Message{
 			ID: uuid.NewString(), Role: api.MessageRoleUser, Content: req.Prompt,
+			Kind:     api.MessageKindWorkerAssignment,
 			WorkerID: strings.TrimSpace(req.WorkerJobID), CreatedAt: time.Now().UTC(),
 		})
 	}

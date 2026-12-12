@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcescope"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -348,14 +349,14 @@ func TestIndexIncrementalUpdateAndDirectoryDeletion(t *testing.T) {
 	_ = waitIndex(t, c, root)
 
 	writeIndexFile(t, root.Path, ".local.txt", "value")
-	c.Trees.invalidateTrees(root.Path, []string{".local.txt"})
+	c.Trees.invalidateTrees(root.Path, []string{".local.txt"}, repochange.Epoch{})
 	reader := waitIndex(t, c, root)
 	if !slices.Contains(indexedPaths(t, reader, FileScope{Audience: HumanAudience, IncludeHidden: true}), ".local.txt") {
 		t.Fatal("added path missing from the index")
 	}
 
 	testutil.FailErr(t, "remove generated subtree", os.RemoveAll(filepath.Join(root.Path, "generated")))
-	c.Trees.invalidateTrees(root.Path, []string{"generated"})
+	c.Trees.invalidateTrees(root.Path, []string{"generated"}, repochange.Epoch{})
 	reader = waitIndex(t, c, root)
 	if got := indexedPaths(t, reader, FileScope{Audience: HumanAudience, IncludeHidden: true}); !slices.Equal(got, []string{".local.txt"}) {
 		t.Fatalf("after removal=%v", got)
@@ -380,7 +381,7 @@ func TestIndexFileCountFollowsAPathChangingKind(t *testing.T) {
 
 	testutil.FailErr(t, "replace directory with a file", os.RemoveAll(filepath.Join(root.Path, "thing")))
 	writeIndexFile(t, root.Path, "thing", "now a file")
-	c.Trees.invalidateTrees(root.Path, []string{"thing"})
+	c.Trees.invalidateTrees(root.Path, []string{"thing"}, repochange.Epoch{})
 	reader = waitIndex(t, c, root)
 	if got := indexedPaths(t, reader, FileScope{Audience: HumanAudience, IncludeHidden: true}); !slices.Equal(got, []string{"thing"}) {
 		t.Fatalf("after replacement=%v", got)
@@ -393,7 +394,7 @@ func TestIndexFileCountFollowsAPathChangingKind(t *testing.T) {
 
 	testutil.FailErr(t, "replace file with a directory", os.Remove(filepath.Join(root.Path, "thing")))
 	writeIndexFile(t, root.Path, "thing/inner.go", "source")
-	c.Trees.invalidateTrees(root.Path, []string{"thing"})
+	c.Trees.invalidateTrees(root.Path, []string{"thing"}, repochange.Epoch{})
 	reader = waitIndex(t, c, root)
 	files, err = reader.FileCount(t.Context(), FileScope{Audience: HumanAudience, IncludeHidden: true})
 	testutil.FailErr(t, "count after reversal", err)
@@ -410,7 +411,7 @@ func TestIndexIncrementalPassKeepsTheGenerationCovering(t *testing.T) {
 
 	// Hidden-file writes preserve completed discovery.
 	writeIndexFile(t, root.Path, ".hidden/generated/item", "generated")
-	c.Trees.invalidateTrees(root.Path, []string{".hidden/generated/item"})
+	c.Trees.invalidateTrees(root.Path, []string{".hidden/generated/item"}, repochange.Epoch{})
 	next := waitIndex(t, c, root)
 	if !next.Status.Complete {
 		t.Fatal("an incremental pass left the generation reporting partial coverage")

@@ -23,13 +23,17 @@ import (
 // resolvableNameAddr is TEST-NET-1, so an answer cannot come from a local interface.
 const resolvableNameAddr = "192.0.2.7"
 
-var resolveProbe = []string{"python3", "-c", "import socket,sys; print(socket.gethostbyname(sys.argv[1]))"}
+// resolveProbe asks the system resolver through the base system's perl. On
+// macOS, local network privacy keys a bundled interpreter such as Homebrew
+// Python by its app bundle, and a diagnostic report that samples that
+// interpreter re-registers the bundle and resets its access; an unbundled
+// platform binary has no such state.
+var resolveProbe = []string{"/usr/bin/perl", "-MSocket", "-e", "$a = inet_aton($ARGV[0]) or exit 1; print inet_ntoa($a), qq(\n)"}
 
 // confinedResolve resolves name under c and returns the exit code and address.
 func confinedResolve(t *testing.T, self string, c confine.Confinement, name string) (int, string) {
 	t.Helper()
-	python := requirePython(t)
-	code, out, _ := confinedStdout(t, self, c, python, append(resolveProbe[1:], name)...)
+	code, out, _ := confinedStdout(t, self, c, resolveProbe[0], append(resolveProbe[1:], name)...)
 	return code, strings.TrimSpace(out)
 }
 

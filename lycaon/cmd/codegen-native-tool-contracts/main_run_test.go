@@ -19,7 +19,8 @@ func TestRunGeneratesAndChecksNativeToolContracts(t *testing.T) {
 	dir := t.TempDir()
 	outGo := filepath.Join(dir, "approval_tiers.generated.go")
 	outContractGo := filepath.Join(dir, "contracts.generated.go")
-	args := []string{"--out-go", outGo, "--out-contract-go", outContractGo, "--retirements", shippedRetirements}
+	outHTTPArgumentsGo := filepath.Join(dir, "http_arguments.generated.go")
+	args := []string{"--out-go", outGo, "--out-contract-go", outContractGo, "--out-http-arguments-go", outHTTPArgumentsGo, "--retirements", shippedRetirements}
 	var output bytes.Buffer
 	if err := run(args, &output); err != nil {
 		t.Fatalf("run codegen: %v", err)
@@ -48,7 +49,7 @@ func TestRunGeneratesAndChecksNativeToolContracts(t *testing.T) {
 
 func TestRunRequiresBothOutputPaths(t *testing.T) {
 	err := run(nil, &bytes.Buffer{})
-	if err == nil || !strings.Contains(err.Error(), "--out-go, --out-contract-go and --retirements are required") {
+	if err == nil || !strings.Contains(err.Error(), "--out-go, --out-contract-go, --out-http-arguments-go and --retirements are required") {
 		t.Fatalf("missing output paths error = %v", err)
 	}
 }
@@ -61,6 +62,7 @@ func TestRunReportsFlagAndOutputErrors(t *testing.T) {
 	err := run([]string{
 		"--out-go", filepath.Join(t.TempDir(), "approval_tiers.generated.go"),
 		"--out-contract-go", filepath.Join(t.TempDir(), "contracts.generated.go"),
+		"--out-http-arguments-go", filepath.Join(t.TempDir(), "http_arguments.generated.go"),
 		"--retirements", shippedRetirements,
 	}, failingWriter{})
 	if !errors.Is(err, errWriteFailed) {
@@ -191,6 +193,7 @@ func TestRunReturnsManifestValidationErrors(t *testing.T) {
 			args := []string{
 				"--out-go", filepath.Join(t.TempDir(), "approval_tiers.generated.go"),
 				"--out-contract-go", filepath.Join(t.TempDir(), "contracts.generated.go"),
+				"--out-http-arguments-go", filepath.Join(t.TempDir(), "http_arguments.generated.go"),
 				"--retirements", shippedRetirements,
 			}
 			err = runWithManifest(args, &bytes.Buffer{}, func() (nativemanifest.Config, error) {

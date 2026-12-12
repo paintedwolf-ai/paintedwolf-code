@@ -221,6 +221,20 @@ func versionMismatch(installed, constraint string) bool {
 	return !want.Check(ver)
 }
 
+// contributesKinds lists the kinds a suggestion summarizes, in display order.
+// Counted kinds always show their count; the others name a single unit alone.
+var contributesKinds = []struct {
+	root      string
+	one, many string
+	counted   bool
+}{
+	{root: extpacks.ThemesKindRoot, one: "Theme", many: "themes"},
+	{root: extpacks.CommandsKindRoot, one: "command", many: "commands", counted: true},
+	{root: extpacks.KeybindingsKindRoot, one: "shortcut", many: "shortcuts", counted: true},
+	{root: extpacks.WorkflowsKindRoot, one: "Workflow", many: "workflows"},
+	{root: extpacks.AgentsKindRoot, one: "agent", many: "agents"},
+}
+
 func suggestionContributes(eff *extpacks.EffectiveCatalog, packID, version string) string {
 	counts := map[string]int{}
 	if eff != nil {
@@ -228,26 +242,17 @@ func suggestionContributes(eff *extpacks.EffectiveCatalog, packID, version strin
 			if unit.WinnerPackID != packID || unit.Status != extpacks.UnitStatusLoaded {
 				continue
 			}
-			counts[kindLabel(unit.Kind)]++
+			counts[unit.Kind]++
 		}
 	}
-	parts := make([]string, 0, 4)
-	for _, label := range []string{"Theme", "command", "shortcut", "Workflow", "agent"} {
-		n := counts[label]
-		if n == 0 {
-			continue
-		}
-		switch label {
-		case "command":
-			parts = append(parts, fmt.Sprintf("%d %s", n, plural(n, "command", "commands")))
-		case "shortcut":
-			parts = append(parts, fmt.Sprintf("%d %s", n, plural(n, "shortcut", "shortcuts")))
+	parts := make([]string, 0, len(contributesKinds))
+	for _, kind := range contributesKinds {
+		switch n := counts[kind.root]; {
+		case n == 0:
+		case n == 1 && !kind.counted:
+			parts = append(parts, kind.one)
 		default:
-			if n == 1 {
-				parts = append(parts, label)
-			} else {
-				parts = append(parts, fmt.Sprintf("%d %ss", n, strings.ToLower(label)))
-			}
+			parts = append(parts, fmt.Sprintf("%d %s", n, plural(n, kind.one, kind.many)))
 		}
 	}
 	summary := strings.Join(parts, ", ")
@@ -258,23 +263,6 @@ func suggestionContributes(eff *extpacks.EffectiveCatalog, packID, version strin
 		return summary + " · " + v
 	}
 	return summary
-}
-
-func kindLabel(kind string) string {
-	switch {
-	case strings.Contains(kind, "theme"):
-		return "Theme"
-	case strings.Contains(kind, "keybinding"):
-		return "shortcut"
-	case strings.Contains(kind, "command"):
-		return "command"
-	case strings.Contains(kind, "workflow"):
-		return "Workflow"
-	case strings.Contains(kind, "agent"):
-		return "agent"
-	default:
-		return ""
-	}
 }
 
 func plural(n int, one, many string) string {

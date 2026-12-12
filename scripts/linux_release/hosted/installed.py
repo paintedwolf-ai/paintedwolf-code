@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 
+from . import update_source
 from .desktop import USER, fresh, validate_host
 from .plan import controller, read as selection
 from ..campaign.artifact_bundle import Limits, retain_tree
@@ -121,6 +122,7 @@ def prepare(selected: dict, checkout: Path, candidate: Path, facts: dict) -> dic
     contract = {**request, 'snapshot': None, 'output': str(output), 'user': USER,
                 'bootstrap_output': str(bootstrap), 'bootstrap_frozen': False,
                 'controller_commit': selected['controller_commit'], 'candidate_selection': producer}
+    update_source.prepare(ROOT, target, selected['architecture'], command)
     for name, value in [('final-artifacts.json', final), ('case-inputs.json', inputs),
                         ('execution-request.json', request), ('contract.json', contract)]:
         fresh(ROOT / name, json.dumps(value, sort_keys=True, indent=2) + '\n', 0o444)

@@ -7,6 +7,7 @@ import (
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -69,6 +70,8 @@ func (r *Runner) scanClaimContext(parent context.Context, job *api.CodeScan) (co
 		defer close(done)
 		ticker := time.NewTicker(scanbase.ScanClaimLease / 3)
 		defer ticker.Stop()
+		tick := workcount.StartPeriodic("scan/execution.Runner.scanClaimContext", scanbase.ScanClaimLease/3)
+		defer tick.Stop()
 		for {
 			changed := r.Settings.Changed()
 			if r.Settings != nil && !r.Settings.Effective().Enabled {
@@ -80,6 +83,7 @@ func (r *Runner) scanClaimContext(parent context.Context, job *api.CodeScan) (co
 				return
 			case <-changed:
 			case <-ticker.C:
+				tick.Wake()
 				renewed, err := r.runs.RenewClaim(ctx, job.ID, job.ClaimToken)
 				if err != nil || !renewed {
 					cancel()

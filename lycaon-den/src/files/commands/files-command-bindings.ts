@@ -32,7 +32,7 @@ import { selectedFileVersion, toggleVersionComparison } from "../history/files-v
 import { versionRestoreOffered } from "../history/file-version-restore.ts";
 import type { FilesScope } from "../components/files-scope.ts";
 import { type FilesTreeHandle } from "../tree/files-tree-context.ts";
-import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { applyFilesBufferDraft, setFilesBufferIndentOverride } from "../documents/project-files-buffer-io.ts";
 import { toggleFilesBufferPinned } from "../documents/project-files-buffers.ts";
 import type { NewEntryKind } from "../commands/project-files-create.ts";
@@ -88,6 +88,7 @@ export function bindFilesCommands(options: CommandBindings): void {
     const withEditor = (run: (view: EditorView) => unknown, edits = false) => () => {
       const buf = activeBuffer();
       if (!buf || isComposedBufferKind(buf.kind)) return;
+      if (edits && isWorkerFileBuffer(buf)) return;
       const view = getFilesEditorView(scope.projectId(), buf.key);
       if (view && !(edits && view.state.readOnly)) run(view);
     };
@@ -129,8 +130,10 @@ export function bindFilesCommands(options: CommandBindings): void {
     on("files.saveAndClose", () => {
       const key = aimedKey();
       if (!key) return;
+      const buf = state().byKey[key];
+      if (isWorkerFileBuffer(buf)) { requestCloseTab(key); return; }
       flushFilesDraftSyncFor(scope.projectId(), key);
-      if (!state().byKey[key]?.dirty) requestCloseTab(key);
+      if (!buf?.dirty) requestCloseTab(key);
       else void performSave(key).then(saved => { if (saved && !state().byKey[key]?.dirty) requestCloseTab(key); });
     });
     on("files.nextTab", () => cycleTab(1));
@@ -142,7 +145,8 @@ export function bindFilesCommands(options: CommandBindings): void {
     });
     on("files.save", () => {
       const key = state().activeKey;
-      if (key) void performSave(key);
+      const buf = key ? state().byKey[key] : undefined;
+      if (key && !isWorkerFileBuffer(buf)) void performSave(key);
     });
     on("files.reveal", () => {
       const key = aimedKey();
@@ -244,24 +248,35 @@ export function bindFilesCommands(options: CommandBindings): void {
       if (key) toggleFilesBufferPinned(scope.projectId(), key);
     });
     on("files.reopenClosedTab", reopenClosedTab);
-    on("files.addSelectionToChat", () => handoffSelectionToChat());
+    on("files.addSelectionToChat", () => {
+      if (isWorkerFileBuffer(activeBuffer())) return;
+      handoffSelectionToChat();
+    });
     on("files.toggleTree", toggleFilesTree);
     on("files.goToDefinition", () => void runGoToDefinition());
-    on("files.markSecret", openMarkSecretDialog);
+    on("files.markSecret", () => {
+      if (isWorkerFileBuffer(activeBuffer())) return;
+      openMarkSecretDialog();
+    });
     on("files.showSecretScreen", () => setSaveError(secretScreenReport()));
     on("editor.inlineEdit", () => {
+      if (isWorkerFileBuffer(activeBuffer())) return;
       const ctx = buildEditorActionContext();
       if (ctx) void beginInlineEditPanel(ctx);
     });
     on("editor.renameSymbol", () => {
+      if (isWorkerFileBuffer(activeBuffer())) return;
       const ctx = buildEditorActionContext();
       if (ctx) void beginRenameCard(ctx);
     });
     on("files.revertFileChanges", () => {
       const buf = activeBuffer();
-      if (buf) void runFileRevert(buf.rootId, buf.path);
+      if (buf && !isWorkerFileBuffer(buf)) void runFileRevert(buf.rootId, buf.path);
     });
-    on("files.rejectHunk", () => void runEditorHunkReject());
+    on("files.rejectHunk", () => {
+      if (isWorkerFileBuffer(activeBuffer())) return;
+      void runEditorHunkReject();
+    });
     for (const id of EDITOR_EDITING_COMMAND_IDS) on(id, withEditor((view) => EDITOR_COMMAND_IMPL[id](view), true));
     on("editor.convertIndentationToSpaces", convertIndent("spaces"));
     on("editor.convertIndentationToTabs", convertIndent("tabs"));

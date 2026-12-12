@@ -169,13 +169,6 @@
       "emit": "guard:tool",
       "summary": "{{ tool }} requires a handle."
     },
-    "BOARD_EMPTY_SKIP_TO_VERIFY": {
-      "branch_instruction": "Use the existing task state to choose the next action",
-      "category": "informational",
-      "emit": "banner",
-      "severity": "info",
-      "summary": "The board view contains no rendered entries."
-    },
     "BROWSER_ENGINE_UNAVAILABLE": {
       "branch_instruction": "Report the missing browser prerequisite without claiming the page was tested or starting an unrelated server.",
       "category": "recoverable",
@@ -205,6 +198,12 @@
       "category": "recoverable",
       "emit": "guard:visual_capture",
       "summary": "{{ tool }} received a {{ paintedwolf.type }} step{% if paintedwolf.index %} (actions[{{ paintedwolf.index }}]){% endif %} with fields it does not read: {{ paintedwolf.unused_fields }}."
+    },
+    "CAPTURE_DOWNLOAD_DIR_DENIED": {
+      "branch_instruction": "Branch on Code CAPTURE_DOWNLOAD_DIR_DENIED; ask the user for a destination",
+      "category": "recoverable",
+      "emit": "guard:visual_capture",
+      "summary": "The host refused download_dir {{ paintedwolf.path }} as a destination for page attachments."
     },
     "CAPTURE_MODE_INVALID": {
       "branch_instruction": "Branch on Code CAPTURE_MODE_INVALID; use screenshot, filmstrip, or timeline",
@@ -1059,13 +1058,6 @@
       "category": "recoverable",
       "emit": "guard:find",
       "summary": "{% if paintedwolf.native_operation %}find received invalid -type value {{ paintedwolf.type }} — want f (file), d (directory), or l (symlink).{% else %}find received invalid type {{ paintedwolf.type }} — want file, dir, or any.{% endif %}"
-    },
-    "FIND_OVERFLOW_NARROW": {
-      "branch_instruction": "Use the actual digest and current tool schema to refine scope; do not repeat identical arguments or invent a continuation cursor.",
-      "category": "expected_behavior",
-      "emit": "banner",
-      "severity": "warning",
-      "summary": "Find returned a distribution digest with selected=0. Use name_glob or a concrete path with max_results/offset for literal results. If the question needs a briefing, use an offered summary tool; preserve this digest as a successful observation."
     },
     "FIND_PATH_NOT_FOUND": {
       "branch_instruction": "Branch on Code; pick an existing path before retrying find",
@@ -1950,18 +1942,6 @@
       "emit": "guard:policy_write_request",
       "summary": "A persistent terminal cannot carry instruction-file write approval."
     },
-    "PORTABLE_RECOVERY_ACT": {
-      "branch_instruction": "Use the current project state and the existing authorization.",
-      "category": "recoverable",
-      "emit": "guard:coordinator",
-      "summary": "The incomplete batch was withheld."
-    },
-    "PORTABLE_RECOVERY_PLAN": {
-      "branch_instruction": "Use the current project state and the existing authorization.",
-      "category": "recoverable",
-      "emit": "guard:coordinator",
-      "summary": "The incomplete batch was withheld."
-    },
     "POSTURE_UNKNOWN": {
       "branch_instruction": "Continue after the session has a registered posture.",
       "category": "recoverable",
@@ -2514,6 +2494,11 @@
       "category": "recoverable",
       "emit": "guard:sandbox_loopback_connect",
       "summary": "The local service connection request was invalid."
+    },
+    "SANDBOX_PATH_TOO_LONG": {
+      "category": "recoverable",
+      "emit": "guard:sandbox_capability",
+      "summary": "The canonical path exceeds the 1023-byte limit for filesystem access grants."
     },
     "SANDBOX_READ_PATH_DENIED": {
       "branch_instruction": "Respect this rejection; fresh user direction permits a new approval request",
@@ -3766,6 +3751,11 @@
       "category": "recoverable",
       "emit": "guard:worker_summary",
       "summary": "This worker job has no accepted completion report."
+    },
+    "WORKER_RESULT_STATUS_MISSING": {
+      "branch_instruction": "State that the round settled without a status. Do not present it as complete or rerun completed work merely to obtain a report.",
+      "category": "recoverable",
+      "summary": "The worker round ended with a result that declared no status the host recognizes."
     },
     "WORKER_SCOUT_NO_SURVEY_EVIDENCE": {
       "branch_instruction": "Do not mark the leg complete without its required survey evidence; preserve any existing work and report the unresolved scope.",

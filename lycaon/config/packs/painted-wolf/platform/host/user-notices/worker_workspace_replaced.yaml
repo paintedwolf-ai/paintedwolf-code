@@ -1,0 +1,10 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Worker workspace out of date
+message: >-
+  This worker's workspace was replaced after the file was opened, so the open
+  view is out of date.
+suggested_action: Reopen the file to read it from the worker's current workspace.
+scenarios:
+  - id: default
+    vars: {}

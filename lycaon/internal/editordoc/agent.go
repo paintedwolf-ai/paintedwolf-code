@@ -167,7 +167,7 @@ func (s *Service) DirtyDraftsForRoot(ctx context.Context, projectID string, bran
 	for draftRows.Next() {
 		var id string
 		var item DirtyRootDraft
-		if err := draftRows.Scan(&id, &item.Path, s.store.text(&id, "draft", &item.Draft)); err != nil {
+		if err := draftRows.Scan(&id, &item.Path, s.store.text(ctx, &id, "draft", &item.Draft)); err != nil {
 			if errors.Is(err, ErrRecoveryUnavailable) {
 				out.OmittedPaths = append(out.OmittedPaths, item.Path)
 				continue

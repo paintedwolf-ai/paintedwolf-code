@@ -254,6 +254,20 @@ func TestOARContentSegmentsPreserveDeveloperRoleAndAuthority(t *testing.T) {
 	}
 }
 
+// Only the declared trusted tier reads as trusted; anything else is unknown
+// unless it is declared untrusted.
+func TestOARContentTrustTierTrustsOnlyDeclaredTrust(t *testing.T) {
+	for _, tier := range []api.ContentTrustTier{api.ContentTrustTierTrusted, api.ContentTrustTierUntrusted, api.ContentTrustTierUnknown, "", "verified"} {
+		want := "unknown"
+		if tier == api.ContentTrustTierTrusted || tier == api.ContentTrustTierUntrusted {
+			want = string(tier)
+		}
+		if got := oarContentSegment("x", api.MessageRoleUser, api.MessageOriginUser, api.ContentAuthorityUser, tier, "").TrustTier; got != want {
+			t.Errorf("tier %q: %q, want %q", tier, got, want)
+		}
+	}
+}
+
 func TestOps8ContentBufferRetainsWhitespace(t *testing.T) {
 	segments := oarContentSegments([]api.Message{{Role: api.MessageRoleUser, Content: " \n\t "}})
 	if len(segments) != 1 || segments[0].Content != " \n\t " {

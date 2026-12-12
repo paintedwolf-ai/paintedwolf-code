@@ -162,7 +162,7 @@ func TestRenderPackageExamplesCoversPY10AndBaselineDiscoveries(t *testing.T) {
 			DistInfoPath:   "packages/charset_normalizer-3.4.3.dist-info",
 		},
 	)
-	all := RenderPackageExamples(m, "")
+	all, _ := RenderPackageExamples(m, "")
 	for _, want := range []string{
 		"(json5)",
 		"(tzdata-zoneinfo)",
@@ -186,11 +186,11 @@ func TestRenderPackageExamplesCoversPY10AndBaselineDiscoveries(t *testing.T) {
 	}
 
 	// Task-oriented query lookup
-	imgEx := RenderPackageExamples(m, "resize an image")
+	imgEx, _ := RenderPackageExamples(m, "resize an image")
 	if !strings.Contains(imgEx, "(pillow)") || strings.Contains(imgEx, "(sympy)") {
 		t.Fatalf("unexpected task query result for 'resize an image':\n%s", imgEx)
 	}
-	deckEx := RenderPackageExamples(m, "write a slide deck")
+	deckEx, _ := RenderPackageExamples(m, "write a slide deck")
 	if !strings.Contains(deckEx, "(python-pptx)") || strings.Contains(deckEx, "(fpdf2)") {
 		t.Fatalf("unexpected task query result for 'write a slide deck':\n%s", deckEx)
 	}

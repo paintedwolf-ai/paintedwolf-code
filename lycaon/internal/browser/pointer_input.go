@@ -10,7 +10,7 @@ import (
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -156,7 +156,7 @@ func pointerResult(aimed aimResult, extra map[string]any) (json.RawMessage, erro
 	for k, v := range extra {
 		out[k] = v
 	}
-	return surveyjson.Marshal(out)
+	return literaljson.Marshal(out)
 }
 
 func clickAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMessage, error) {

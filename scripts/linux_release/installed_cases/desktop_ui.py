@@ -12,6 +12,9 @@ from .app import process_identity, session_environment
 from .records import CaseFailed, CaseUnavailable
 from .x11 import ownership as _x11_ownership
 
+# Bounded wait for the entry to report focus again while the page settles after a key.
+FOCUS_CONFIRM_SECONDS = 2.0
+
 
 class _InventoryChanged(Exception):
     pass
@@ -157,8 +160,10 @@ class DesktopUI:
             ):
                 yield node
 
-    def _find_owned(self, role: int, name: str, *, require_showing: bool = True, dialog_name: str | None = None):
-        if not isinstance(name, str) or not 0 < len(name) <= 256:
+    def _find_owned(self, role: int, name: str | tuple[str, ...], *, require_showing: bool = True, dialog_name: str | None = None):
+        names = (name,) if isinstance(name, str) else name
+        if (not isinstance(names, tuple) or not 1 <= len(names) <= 8
+                or not all(isinstance(label, str) and 0 < len(label) <= 256 for label in names)):
             raise ValueError('desktop action requires an exact bounded control name')
         matches, observed_roles, deadline = [], set(), time.monotonic() + 15
         while self.app.process.poll() is None and time.monotonic() < deadline:
@@ -173,7 +178,7 @@ class DesktopUI:
                     for root in roots:
                         for node in self.descendants(root, deadline):
                             node_role = node.getRole()
-                            if self.visible(node, require_showing=require_showing) and node.name == name:
+                            if self.visible(node, require_showing=require_showing) and node.name in names:
                                 observed_roles.add(int(node_role))
                                 if node_role == role:
                                     matches.append((identity, node))
@@ -218,18 +223,24 @@ class DesktopUI:
         error.observations = {'desktop_control': control_obs}
         raise error
 
-    def find(self, role: int, name: str, *, require_showing: bool = True, dialog_name: str | None = None):
+    def find(self, role: int, name: str | tuple[str, ...], *, require_showing: bool = True, dialog_name: str | None = None):
         _, node = self._find_owned(role, name, require_showing=require_showing, dialog_name=dialog_name)
         return node
 
-    def click(self, name: str, *, require_showing: bool = True, dialog_name: str | None = None):
-        node = self.find(self.api.ROLE_PUSH_BUTTON, name, require_showing=require_showing, dialog_name=dialog_name)
+    def click(self, name: str, *, require_showing: bool = True, dialog_name: str | None = None,
+              role: int | None = None):
+        role = self.api.ROLE_PUSH_BUTTON if role is None else role
+        node = self.find(role, name, require_showing=require_showing, dialog_name=dialog_name)
         try:
             action = node.queryAction()
             if action.nActions != 1 or action.doAction(0) is not True:
                 raise ValueError('normal native button refused its action')
         except Exception:
-            raise CaseUnavailable('normal-native-button-action-unavailable') from None
+            error = CaseUnavailable('normal-native-button-action-unavailable')
+            error.observations = {'desktop_control': {'role': int(self.api.ROLE_PUSH_BUTTON), 'name': name}}
+            if dialog_name is not None:
+                error.observations['desktop_control']['dialog_name'] = dialog_name
+            raise error from None
 
     @staticmethod
     def _same_accessible(left, right) -> bool:
@@ -476,12 +487,16 @@ class DesktopUI:
         identity: dict,
         require_showing: bool,
         dialog_name: str | None,
+        paste: bool = False,
     ) -> str | None:
         if getattr(self.api, 'STATE_FOCUSED', None) is None:
             return 'focus-state-unavailable'
         xdotool_bin = shutil.which('xdotool')
         if not xdotool_bin:
             return 'xdotool-unavailable'
+        xclip_bin = shutil.which('xclip') if paste else None
+        if paste and not xclip_bin:
+            return 'xclip-unavailable'
         env = self._x11_session_env()
         if env is None:
             return 'x11-session-required'
@@ -543,23 +558,32 @@ class DesktopUI:
                 pass
         if not focused:
             return 'focus-not-confirmed'
-        commands = [
-            ('key', [xdotool_bin, 'key', '--clearmodifiers', 'ctrl+a']),
-            ('key', [xdotool_bin, 'key', '--clearmodifiers', 'BackSpace']),
-        ]
-        if value:
-            commands.append(('type', [xdotool_bin, 'type', '--clearmodifiers', '--delay', '5', '--', value]))
+        try:
+            length = node.queryText().characterCount if role == self.api.ROLE_ENTRY else None
+        except Exception:
+            length = None
+        empty = type(length) is int and length == 0
+        commands = [] if empty else [('key', [xdotool_bin, 'key', '--clearmodifiers', 'ctrl+a'])]
+        if paste:
+            # One paste replaces the selection as a single input, as a user pasting a query would.
+            from .desktop_clipboard import _set_x11_clipboard
+            try:
+                _set_x11_clipboard(value, env, xclip_bin)
+            except CaseUnavailable:
+                return 'xclip-clipboard-write-failed'
+            commands.append(('paste', [xdotool_bin, 'key', '--clearmodifiers', 'ctrl+v']))
+        else:
+            if not empty:
+                commands.append(('key', [xdotool_bin, 'key', '--clearmodifiers', 'BackSpace']))
+            if value:
+                commands.append(('type', [xdotool_bin, 'type', '--clearmodifiers', '--delay', '5', '--', value]))
         for op, cmd in commands:
             if not self._x11_window_is_owned_active(env, xdotool_bin, owned_wid, identity):
                 return f'x11-window-lost-before-{op}'
-            if not self._entry_has_focus(
-                role,
-                name,
-                identity,
-                require_showing=require_showing,
-                dialog_name=dialog_name,
-                deadline=time.monotonic() + 2.0,
-                node=node,
+            # The page re-renders after each key, so focus is confirmed over a short window, not one sample.
+            if not self._wait_for_entry_focus(
+                role, name, identity, require_showing=require_showing, dialog_name=dialog_name,
+                timeout=FOCUS_CONFIRM_SECONDS, node=node,
             ):
                 return f'focus-lost-before-{op}'
             try:
@@ -585,17 +609,22 @@ class DesktopUI:
         dialog_name: str | None = None,
         allow_keyboard_fallback: bool = False,
         prefer_keyboard: bool = False,
+        paste: bool = False,
     ):
         if type(allow_keyboard_fallback) is not bool:
             raise ValueError('desktop fill keyboard fallback flag must be explicit')
         if type(prefer_keyboard) is not bool:
             raise ValueError('desktop fill prefer_keyboard flag must be explicit')
         pw_role = getattr(self.api, 'ROLE_PASSWORD_TEXT', None)
-        allowed_kb_roles = {self.api.ROLE_ENTRY} | ({pw_role} if pw_role is not None else set())
+        combo_role = getattr(self.api, 'ROLE_COMBO_BOX', None)
+        allowed_kb_roles = ({self.api.ROLE_ENTRY} | ({pw_role} if pw_role is not None else set())
+                            | ({combo_role} if combo_role is not None else set()))
         if (allow_keyboard_fallback or prefer_keyboard) and role not in allowed_kb_roles:
             raise ValueError('keyboard fallback requires an explicit editable entry fixture')
         if allow_keyboard_fallback and not prefer_keyboard and dialog_name is None:
             raise ValueError('keyboard fallback requires an explicit dialog-scoped entry fixture')
+        if paste and (not prefer_keyboard or role == pw_role):
+            raise ValueError('paste requires preferred keyboard input into a non-password control')
         if prefer_keyboard and pw_role is not None and role == pw_role and dialog_name is None:
             raise ValueError('keyboard input into password control requires an explicit dialog scope')
         identity, node = self._find_owned(role, name, require_showing=require_showing, dialog_name=dialog_name)
@@ -625,6 +654,7 @@ class DesktopUI:
                 identity=identity,
                 require_showing=require_showing,
                 dialog_name=dialog_name,
+                paste=paste,
             )
             if kb_error is None:
                 # Best-effort AT-SPI text readback (never fails if WebKitGTK omits Text).

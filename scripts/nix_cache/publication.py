@@ -11,7 +11,7 @@ import tempfile
 import uuid
 
 from .adapter import path_info, verify
-from .admission import closure_projection, inventory, validate_request, nar_sha256
+from .admission import OBJECT_HEADERS, UNCACHED, closure_projection, inventory, validate_request, nar_sha256
 
 
 def encoded(value: dict) -> bytes:
@@ -82,10 +82,9 @@ def validate_availability(record, policy=None):
         name = row['name']
         if (not isinstance(name, str) or not name or PurePosixPath(name).is_absolute() or '..' in PurePosixPath(name).parts
                 or PurePosixPath(name).as_posix() != name or name in seen
-                or row['phase'] not in {'nar', 'narinfo', 'cache-info'} or type(row['bytes']) is not int or row['bytes'] <= 0
+                or row['phase'] not in OBJECT_HEADERS or type(row['bytes']) is not int or row['bytes'] <= 0
                 or not isinstance(row['sha256'], str) or not re.fullmatch('[a-f0-9]{64}', row['sha256'])
-                or row['content_type'] != ('application/octet-stream' if row['phase'] == 'nar' else 'text/plain; charset=utf-8')
-                or row['cache_control'] != ('public, max-age=31536000, immutable' if row['phase'] == 'nar' else 'no-cache, no-store, must-revalidate')):
+                or {key: row[key] for key in OBJECT_HEADERS[row['phase']]} != OBJECT_HEADERS[row['phase']]):
             raise ValueError('cache availability has inconsistent object metadata')
         seen.add(name)
     expected_metadata = {Path(path).name.split('-', 1)[0] + '.narinfo' for path in closure} | {'nix-cache-info'}
@@ -159,7 +158,7 @@ def _publish_objects(cache: Path, checked: dict, backend, operation: str | None)
         # full plan as a retention root before exposing any object from that plan.
         backend.put_bytes(f"publication-plans/{operation}.json",
                           encoded({"schema_version": 1, "request": request, "objects": checked["objects"]}),
-                          "application/json", "no-cache, no-store, must-revalidate")
+                          "application/json", UNCACHED["cache_control"])
         for record in checked["objects"]:
             relative = record["name"]
             previous = backend.read(relative) if record["phase"] != "nar" else None
@@ -172,7 +171,7 @@ def _publish_objects(cache: Path, checked: dict, backend, operation: str | None)
             backend.verify_public(relative, record)
         # A stale/negative public response leaves no new availability receipt. Retries
         # reuse identical objects and only this record advertises the complete closure.
-        backend.put_bytes(name, encoded(receipt), "application/json", "no-cache, no-store, must-revalidate")
+        backend.put_bytes(name, encoded(receipt), "application/json", UNCACHED["cache_control"])
     return receipt
 
 
@@ -185,4 +184,4 @@ def withdraw(request: dict, *, authorize, backend_factory) -> None:
         if raw is None or validate_availability(json.loads(raw))["request"] != request:
             raise ValueError("cache withdrawal requires its exactly selected published release")
         backend.put_bytes(name + ".withdrawn", encoded({"schema_version": 1, "request": request, "withdrawn": True}),
-                          "application/json", "no-cache, no-store, must-revalidate")
+                          "application/json", UNCACHED["cache_control"])

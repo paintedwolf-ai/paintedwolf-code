@@ -11,6 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 type Catalog struct {
@@ -225,7 +226,9 @@ func validateRealizations(def Definition) error {
 		}
 		platforms := realization.Platforms
 		if len(platforms) == 0 {
-			platforms = []string{"macos", "linux", "windows"}
+			for _, declared := range hostos.Platforms() {
+				platforms = append(platforms, string(declared))
+			}
 		}
 		for _, platform := range platforms {
 			if _, overlap := claimed[platform]; overlap {
@@ -287,9 +290,7 @@ func (d Definition) Prompt() PromptMode {
 
 func validatePlatforms(id string, platforms []string) error {
 	for _, platform := range platforms {
-		switch platform {
-		case "macos", "linux", "windows":
-		default:
+		if _, declared := hostos.PlatformNamed(platform); !declared {
 			return fmt.Errorf("host resources catalog: %q has invalid platform %q", id, platform)
 		}
 	}

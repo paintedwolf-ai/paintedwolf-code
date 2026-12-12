@@ -172,9 +172,9 @@ func ordinary(err error) (string, bool) {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		switch reject.Code {
 		case "READ_PATH_NOT_FOUND":
-			return "No such file or directory", true
+			return projectpaths.UtilityMessage(syscall.ENOENT), true
 		case "READ_IS_DIRECTORY":
-			return "Is a directory", true
+			return projectpaths.UtilityMessage(syscall.EISDIR), true
 		}
 		return "", false
 	}
@@ -184,12 +184,12 @@ func ordinary(err error) (string, bool) {
 	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "No such file or directory", true
+		return projectpaths.UtilityMessage(syscall.ENOENT), true
 	case errors.Is(err, fs.ErrPermission):
-		return "Permission denied", true
+		return projectpaths.UtilityMessage(syscall.EACCES), true
 	}
 	if errors.Is(err, syscall.EISDIR) {
-		return "Is a directory", true
+		return projectpaths.UtilityMessage(syscall.EISDIR), true
 	}
 	return "", false
 }

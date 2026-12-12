@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func TestToolResultCarriesItsImageBlock(t *testing.T) {
@@ -20,7 +20,7 @@ func TestToolResultCarriesItsImageBlock(t *testing.T) {
 		}},
 	}, nil, true, "sess-1", "", "")
 	result := out[len(out)-1].Content[0]
-	raw, err := surveyjson.Marshal(result)
+	raw, err := literaljson.Marshal(result)
 	testutil.FailErr(t, "marshal tool result", err)
 	body := string(raw)
 	if !strings.Contains(body, `"content":[{"type":"text","text":"captured"},{"type":"image","source":{"type":"base64","media_type":"image/png"`) {
@@ -29,7 +29,7 @@ func TestToolResultCarriesItsImageBlock(t *testing.T) {
 }
 
 func TestToolResultWithoutImageStaysText(t *testing.T) {
-	raw, err := surveyjson.Marshal(ContentBlock{Type: "tool_result", ToolUseID: "call-1", ResultText: "ok"})
+	raw, err := literaljson.Marshal(ContentBlock{Type: "tool_result", ToolUseID: "call-1", ResultText: "ok"})
 	testutil.FailErr(t, "marshal tool result", err)
 	if string(raw) != `{"type":"tool_result","tool_use_id":"call-1","content":"ok"}` {
 		t.Fatalf("tool_result = %s", raw)

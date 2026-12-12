@@ -1,9 +1,11 @@
-import { createSignal, type Accessor } from "solid-js";
+import { createEffect, createSignal, untrack, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { createProjectsStore } from "../../store/projects-store.ts";
 import { projectIdForPath } from "../../store/app-state.ts";
-import { resolveGitWorktreeTarget } from "../../store/git-cache-actions.ts";
+import { currentChatId, resolveGitWorktreeTarget } from "../../store/git-cache-actions.ts";
+import { repoWorktreeChoice } from "../git/git-worktree-inspection.ts";
+import { loadWorktreeInventory } from "../git/worktree-inventory.ts";
 import { valueOf } from "../../store/load-state.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
 import { resolveScope, type GitScope } from "../git-repo-scope.ts";
@@ -17,7 +19,6 @@ import {
   initRepo,
   landWorktree,
   listBranches,
-  listWorktrees,
   pullChanges,
   pushChanges,
   refreshWorktree,
@@ -115,6 +116,24 @@ export function createChatGitBinding(options: ChatGitOptions) {
       chatNotices().reportError(err);
     }
   };
+
+  // Git status follows the worktree the active repository shows; pick writers never call Git themselves.
+  createEffect(() => {
+    const pid = gitProjectId();
+    const rid = gitScopedRepoId();
+    if (!pid || !rid) return undefined;
+    return { pid, rid, shown: repoWorktreeChoice(appStore(), pid, rid).shownWorktreeId ?? "" };
+  }, (next, previous) => {
+    if (!next || !previous || next.pid !== previous.pid || next.rid !== previous.rid) return;
+    if (next.shown === previous.shown) return;
+    untrack(() => {
+      if (!getLycaonClient()) return;
+      void refreshGitStatus(appStore(), clientOrThrow(), next.pid, gitSessionId(), {
+        repoId: next.rid,
+        refreshSet: false,
+      }).catch((err: unknown) => chatNotices().reportError(err));
+    });
+  });
 
   const binding = (): ChatTabGitBinding => ({
   projectId: projectId(),
@@ -353,36 +372,10 @@ export function createChatGitBinding(options: ChatGitOptions) {
       setGitBusy(false);
     }
   },
-  onListWorktrees: async (repoId) => {
-    const projectId = gitProjectId();
-    if (!projectId || !repoId.trim() || !getLycaonClient()) return undefined;
-    return listWorktrees(clientOrThrow(), projectId, repoId, gitSessionId());
-  },
-  onSelectWorktree: async (repoId, entry) => {
+  onLoadWorktrees: async (repoId) => {
     const projectId = gitProjectId();
     if (!projectId || !repoId.trim() || !getLycaonClient()) return;
-    try {
-      await refreshGitStatus(appStore(), clientOrThrow(), projectId, gitSessionId(), {
-        repoId,
-        worktreeId: entry.worktree_id,
-        refreshSet: false,
-      });
-    } catch (err) {
-      chatNotices().reportError(err);
-    }
-  },
-  onClearWorktreePin: async (repoId, nextWorktreeId) => {
-    const projectId = gitProjectId();
-    if (!projectId || !repoId.trim() || !getLycaonClient()) return;
-    try {
-      await refreshGitStatus(appStore(), clientOrThrow(), projectId, gitSessionId(), {
-        repoId,
-        worktreeId: nextWorktreeId,
-        refreshSet: false,
-      });
-    } catch (err) {
-      chatNotices().reportError(err);
-    }
+    await loadWorktreeInventory(clientOrThrow(), projectId, currentChatId(appStore().state, projectId), repoId);
   },
   onOpenInFiles: () => {
     const pid = gitProjectId();

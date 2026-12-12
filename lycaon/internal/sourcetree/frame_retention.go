@@ -26,6 +26,9 @@ func (s *snapshot) prefix(ctx context.Context, end int64) (*FramePrefix, error) 
 		}
 	}
 	result := pagedview.FingerprintOf([]byte(s.revision.Intent + ":" + strconv.FormatInt(end, 10)))
+	for _, sec := range s.sections() {
+		result = result.Combine(pagedview.FingerprintOf([]byte("section:" + string(sec.Kind) + ":" + strconv.FormatInt(sec.Start, 10))))
+	}
 	remaining := end
 	for i := range s.roots {
 		root := &s.roots[i]
@@ -41,6 +44,42 @@ func (s *snapshot) prefix(ctx context.Context, end int64) (*FramePrefix, error) 
 		if remaining == 0 {
 			break
 		}
+	}
+	for i := range s.workers {
+		if remaining == 0 {
+			break
+		}
+		w := &s.workers[i]
+		count := min(remaining, w.rows)
+		wsIdentity := "worker:" + w.workspace.WorkspaceKey + ":" + strconv.Itoa(i) + ":" +
+			string(w.workspace.State) + ":" + w.workspace.Incarnation + ":" +
+			workerMarksRevision(w.marks) + ":" + strconv.FormatInt(count, 10)
+		result = result.Combine(pagedview.FingerprintOf([]byte(wsIdentity)))
+		if w.expanded && w.mounted && count > 1 {
+			if len(w.roots) == 1 {
+				fp, err := w.roots[0].projection.prefixFingerprint(ctx, ".", count)
+				if err != nil {
+					return nil, err
+				}
+				result = result.Combine(fp)
+			} else {
+				subRemaining := count - 1
+				for j := range w.roots {
+					if subRemaining == 0 {
+						break
+					}
+					rp := &w.roots[j]
+					subCount := min(subRemaining, rp.rows)
+					fp, err := rp.projection.prefixFingerprint(ctx, ".", subCount)
+					if err != nil {
+						return nil, err
+					}
+					result = result.Combine(pagedview.FingerprintOf([]byte(rp.captured.ID + ":" + strconv.Itoa(j) + ":" + hex.EncodeToString(fp[:]))))
+					subRemaining -= subCount
+				}
+			}
+		}
+		remaining -= count
 	}
 	return &FramePrefix{End: end, Fingerprint: hex.EncodeToString(result[:])}, nil
 }

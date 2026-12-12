@@ -186,7 +186,7 @@ func (r *memberReader) member() (*Citation, IssueCode) {
 		saved := r.at
 		lexeme := r.lexeme()
 		if match := handleWithCoordinate.FindStringSubmatch(lexeme); match != nil {
-			if r.gate != nil && !r.gate.opts.knownKind(terminalKind(match[1])) {
+			if r.gate != nil && !r.gate.opts.claimsHandle(terminalKind(match[1])) {
 				return nil, ""
 			}
 			c.Handle = match[1]
@@ -196,7 +196,7 @@ func (r *memberReader) member() (*Citation, IssueCode) {
 			return r.afterHandle(c)
 		}
 		if strings.Contains(lexeme, "#") {
-			if r.gate != nil && !isMalformedCoordinate(lexeme) && !r.gate.opts.knownKind(terminalKind(lexeme[:strings.IndexByte(lexeme, '#')])) {
+			if r.gate != nil && !isMalformedCoordinate(lexeme) && !r.gate.opts.claimsHandle(terminalKind(lexeme[:strings.IndexByte(lexeme, '#')])) {
 				return nil, ""
 			}
 			return nil, IssueMalformedCitation

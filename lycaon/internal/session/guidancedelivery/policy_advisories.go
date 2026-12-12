@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/kick"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/session/policyfeedback"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -31,7 +32,7 @@ func (m *Service) queuePolicy(_ context.Context, sessionID, anchor string, decis
 		return fmt.Errorf("policy advisory delivery requires a session")
 	}
 	retain := ""
-	if anchor == oar.AnchorCoordinatorPostTurn && decision.Effect == oar.EffectNudge {
+	if anchor == oar.AnchorCoordinatorPostTurn && decision.Effect == oarcore.EffectNudge {
 		retain = api.PolicyFeedbackRetainNextTurn
 	}
 	m.kicks.QueuePolicyFeedback(sessionID, []guidance.PolicyFeedback{{
@@ -69,13 +70,13 @@ func (m *Service) TakePolicy(ctx context.Context, sessionID string) ([]api.Messa
 
 func (m *Service) policyMessage(ctx context.Context, lease kick.PolicyFeedbackLease) (api.Message, error) {
 	var parts []api.MessageContentPart
-	var content []string
+	var guidanceText []string
 	for _, entry := range lease.Entries {
 		if m.renderer == nil {
 			return api.Message{}, fmt.Errorf("policy feedback renderer unavailable")
 		}
 		rendered, err := m.renderer.Render(ctx, oar.StageFromAnchor(entry.Anchor), &oar.Decision{
-			Effect: oar.Effect(entry.Effect), Code: entry.Code, Rule: entry.Rule, Copy: entry.Copy, Data: entry.Details,
+			Effect: oarcore.Effect(entry.Effect), Code: entry.Code, Rule: entry.Rule, Copy: entry.Copy, Data: entry.Details,
 		})
 		if err != nil {
 			return api.Message{}, err
@@ -89,15 +90,15 @@ func (m *Service) policyMessage(ctx context.Context, lease kick.PolicyFeedbackLe
 			return api.Message{}, fmt.Errorf("encode policy feedback: %w", err)
 		}
 		parts = append(parts,
-			api.MessageContentPart{Content: text, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: "policy_guidance"},
-			api.MessageContentPart{Content: string(raw), Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: "policy_feedback"},
+			api.MessageContentPart{Content: text, Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourcePolicyGuidance},
+			api.MessageContentPart{Content: string(raw), Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted, Source: api.ContentSourcePolicyFeedback},
 		)
-		content = append(content, text, string(raw))
+		guidanceText = append(guidanceText, text)
 	}
 	return api.Message{
-		ID: lease.ID, Role: api.MessageRoleUser, Content: strings.Join(content, "\n\n"), ContentParts: parts,
+		ID: lease.ID, Role: api.MessageRoleUser, Content: strings.Join(guidanceText, "\n\n"), ContentParts: parts,
 		Origin: api.MessageOriginHost, Authority: api.ContentAuthoritySystem, TrustTier: api.ContentTrustTierTrusted,
-		Kind: api.MessageKindCoordinatorGuidance, HostSignalID: "policy_feedback",
+		Kind: api.MessageKindCoordinatorGuidance, HostSignalID: api.HostSignalPolicyFeedback,
 		Visibility: api.MessageVisibilityInternal, CreatedAt: time.Now().UTC(),
 	}, nil
 }

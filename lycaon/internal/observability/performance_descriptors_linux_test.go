@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/descriptors"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"golang.org/x/sys/unix"
 )
@@ -23,11 +25,43 @@ func TestRuntimeDescriptorsRemainObservableWhenNondumpable(t *testing.T) {
 		testutil.FailErr(t, "read nondumpable process runtime sample", err)
 	}
 	var record PerformanceRecord
-	if err := json.Unmarshal(data, &record); err != nil {
-		testutil.FailErr(t, "decode nondumpable process runtime sample", err)
+	var found bool
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var candidate PerformanceRecord
+		if err := json.Unmarshal([]byte(line), &candidate); err != nil {
+			testutil.FailErr(t, "decode nondumpable process performance record", err)
+		}
+		if candidate.Kind == "runtime" {
+			record = candidate
+			found = true
+			break
+		}
 	}
-	if record.Kind != "runtime" || record.Runtime == nil || record.Runtime.Gauges["process_fds"] <= 0 {
+	if !found || record.Runtime == nil || record.Runtime.Gauges["process_fds"] <= 0 {
 		t.Fatalf("nondumpable process omitted its positive descriptor measurement: %+v", record.Runtime)
+	}
+	allowed := make(map[string]bool)
+	for _, name := range descriptors.FDClassNames() {
+		allowed[name] = true
+	}
+	var classSum int64
+	for k, v := range record.Runtime.Gauges {
+		if strings.HasPrefix(k, "process_fd_class_") {
+			cls := strings.TrimPrefix(k, "process_fd_class_")
+			if !allowed[cls] {
+				t.Fatalf("unbounded process_fd_class gauge %q", k)
+			}
+			classSum += v
+		}
+	}
+	if classSum != record.Runtime.Gauges["process_fds"] {
+		t.Fatalf("sum(process_fd_class_*) = %d, want process_fds = %d", classSum, record.Runtime.Gauges["process_fds"])
+	}
+	if record.Runtime.Gauges["active_op_probe.op"] != 1 {
+		t.Fatalf("active_op_probe.op = %d, want 1", record.Runtime.Gauges["active_op_probe.op"])
 	}
 }
 
@@ -45,13 +79,18 @@ func TestRuntimeDescriptorsNondumpableHelper(t *testing.T) {
 	if value != 0 {
 		t.Fatalf("isolated resource helper dumpability = %d, want 0", value)
 	}
+	op := StartPerformanceOperation("probe.op", nil)
 	RecordRuntimeSample(nil)
+	op.End("ok")
 	closePerformance()
 }
 
 func TestRuntimeDescriptorGaugeCannotBeSuppliedByAnotherSubsystem(t *testing.T) {
 	input := map[string]int64{"process_fds": 999999, "db_reader_open": 2}
-	actual := captureRuntimeGauges(input)
+	actual, observedAt := captureRuntimeGauges(input)
+	if observedAt.Unix() != actual["descriptor_sample_unix"] {
+		t.Fatalf("record time %v differs from descriptor census time %d", observedAt, actual["descriptor_sample_unix"])
+	}
 	if actual["process_fds"] <= 0 || actual["process_fds"] == input["process_fds"] || actual["db_reader_open"] != 2 {
 		t.Fatalf("runtime gauges did not retain a real process observation: %+v", actual)
 	}
