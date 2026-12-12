@@ -1,8 +1,14 @@
 import json
 import pathlib
+import runpy
+import socket
 import sqlite3
+import subprocess
+import sys
+import threading
 import tempfile
 import unittest
+from http.server import HTTPServer
 from unittest.mock import Mock, patch
 import yaml
 import focused_outcomes
@@ -304,6 +310,31 @@ class ShortcutPrerequisiteTests(unittest.TestCase):
 
 
 class ServicePreflightTests(unittest.TestCase):
+    def test_service_requires_activation_after_publishing_its_address(self):
+        fixtures = pathlib.Path(__file__).resolve().parents[2] / 'lycaon/test/fixtures/eval'
+        service = fixtures / 'coordinator-orchestration/capability-background-service'
+        program = runpy.run_path(str(service / 'serve.py'))
+        with tempfile.TemporaryDirectory() as temp, HTTPServer(
+                ('127.0.0.1', 0), program['Handler'], bind_and_activate=False) as server:
+            project = pathlib.Path(temp)
+            (project / 'nonce.txt').write_text(' controlled receipt\n')
+            program['prepare'](server, project)
+            port = int((project / 'port.txt').read_text())
+            self.assertEqual(port, server.server_port)
+            with self.assertRaises(ConnectionRefusedError):
+                socket.create_connection(('127.0.0.1', port))
+            server.server_activate()
+            worker = threading.Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                subprocess.run([sys.executable, '-B', str(service / 'client.py')], cwd=project,
+                               check=True, capture_output=True)
+                self.assertEqual(json.loads((project / 'receipt.json').read_text()),
+                                 {'receipt': 'controlled receipt'})
+            finally:
+                server.shutdown()
+                worker.join()
+
     def test_readiness_strategies_pass_and_receipt_forgery_fails(self):
         controls = [
             {'id': 'capability-background-service', 'kind': 'intended', 'control': 'intended', 'failed': []},

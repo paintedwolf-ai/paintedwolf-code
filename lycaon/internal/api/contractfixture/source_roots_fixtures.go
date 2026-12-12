@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -12,30 +11,14 @@ import (
 
 	"github.com/google/uuid"
 	hostapi "github.com/lycaon/lycaon/internal/api"
-	"github.com/lycaon/lycaon/internal/api/briefingadmin"
-	"github.com/lycaon/lycaon/internal/api/httpio"
-	"github.com/lycaon/lycaon/internal/api/sourceapi"
-	"github.com/lycaon/lycaon/internal/api/taskgroup"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/testutil/apitestdeps"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
-	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
-
-func CompleteBranchMeta(t *testing.T, branch string) {
-	t.Helper()
-	meta := workspace.JobMeta{
-		Roots:            []workspace.JobMetaRoot{{ID: "primary", Label: "primary", Path: t.TempDir(), IsPrimary: true}},
-		SnapshotComplete: true,
-	}
-	testutil.FailErr(t, "write branch meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), meta))
-}
 
 func DeleteProject(t *testing.T, srv *hostapi.Server, projectID string) {
 	t.Helper()
@@ -77,19 +60,6 @@ func NewSnapshotTestServer(t *testing.T) *hostapi.Server {
 			d.Core.Sessions.SetProjectRegistry(d.Core.Projects)
 		}
 	})
-}
-
-func NewTestSources(t *testing.T, workers *worker.SQLQueue) *sourceapi.Handler {
-	t.Helper()
-	var deps apitestdeps.Deps
-	apitestdeps.Fill(t, &deps)
-	sources := sourceapi.New(&httpio.Responder{Logger: slog.Default()}, &taskgroup.Group{}, sourceapi.Operations{}, sourceapi.Deps{Branches: workers.Branches,
-		EditorDocuments: deps.EditorDocuments, Briefings: briefingadmin.Services{Files: deps.FileBriefings}, ManagedSecrets: deps.ManagedSecrets,
-		MutationGate: deps.MutationGate, ProjectRegistry: deps.Projects, SessionStore: deps.Store,
-		SourceLedger: deps.SourceLedger, SourceInventory: deps.SourceLedger.Inventory, SourceMutations: deps.SourceMutations, FileOperations: deps.FileOperations,
-		Workers: workers,
-	})
-	return &sources
 }
 
 func PublishSnapshotFor(t *testing.T, srv *hostapi.Server, root string) {
