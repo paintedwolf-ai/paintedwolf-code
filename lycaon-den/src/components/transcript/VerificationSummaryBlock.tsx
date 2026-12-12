@@ -5,12 +5,9 @@ import type {
   CompletionReportVerificationSummary,
 } from "../../api/types.ts";
 import { exploreDslField } from "../../search/search-query-model.ts";
-import { revealChicklet } from "../../chat/transcript/presentation/transcript-reveal.ts";
-import type { TranscriptRevealTarget } from "../../chat/transcript/presentation/transcript-reveal-target.ts";
 
 type Props = {
   summary: CompletionReportVerificationSummary;
-  revealSessionId?: string;
   onExplore?: (query: string) => void;
 };
 
@@ -73,39 +70,45 @@ function formatStaleReason(reason: string): string {
   return reason.trim().replaceAll("_", " ");
 }
 
-function detailExploreQuery(attempt: CompletionReportVerificationAttempt): string | undefined {
-  const detailRef = attempt.detail_ref?.trim();
-  if (detailRef) {
-    if (detailRef.startsWith("tool-output/")) {
-      return exploreDslField("path", detailRef);
-    }
-    return exploreDslField("handle", detailRef);
+/** Resolve only host-supplied detail_ref values into valid Search DSL queries. */
+export function resolveVerificationDetailQuery(detailRef?: string): string | undefined {
+  const ref = detailRef?.trim();
+  if (!ref || /[\s]/.test(ref)) return undefined;
+  if (ref.startsWith("tool-output/")) {
+    const rest = ref.slice("tool-output/".length);
+    return rest ? exploreDslField("path", ref) : undefined;
   }
-  const checkRef = attempt.check_ref?.trim();
-  if (checkRef) {
-    return exploreDslField("handle", checkRef);
+  if (ref.startsWith("artifact:")) {
+    const id = ref.slice("artifact:".length);
+    return id ? exploreDslField("ref", id) : undefined;
+  }
+  if (ref.startsWith("output:") || ref.startsWith("receipt:")) {
+    const rest = ref.slice(ref.indexOf(":") + 1);
+    return rest ? exploreDslField("ref", ref) : undefined;
   }
   return undefined;
+}
+
+function isAuthorizedPrimaryAttempt(
+  attempt: CompletionReportVerificationAttempt,
+  requested: CompletionReportRequestedCheck,
+): boolean {
+  return (
+    attempt.objective_id === requested.objective_id &&
+    attempt.run_disposition === "exact" &&
+    attempt.execution_state === "executed" &&
+    attempt.source_match === "current" &&
+    attempt.prior_user_intent !== true
+  );
 }
 
 function partitionAttempts(
   summary: CompletionReportVerificationSummary,
 ): PartitionedAttempts {
-  const requestedId = summary.requested_check?.objective_id;
-  let primaryIndex = -1;
-  if (requestedId) {
-    primaryIndex = summary.attempts.findIndex(
-      (a) =>
-        a.objective_id === requestedId &&
-        a.execution_state === "executed" &&
-        a.run_disposition === "exact",
-    );
-    if (primaryIndex === -1) {
-      primaryIndex = summary.attempts.findIndex(
-        (a) => a.objective_id === requestedId && a.execution_state === "executed",
-      );
-    }
-  }
+  const requested = summary.requested_check;
+  const primaryIndex = requested
+    ? summary.attempts.findIndex((a) => isAuthorizedPrimaryAttempt(a, requested))
+    : -1;
 
   const primaryExecuted =
     primaryIndex >= 0 ? summary.attempts[primaryIndex] : undefined;
@@ -198,33 +201,14 @@ function AttemptRow(props: {
   attempt: CompletionReportVerificationAttempt;
   requested?: CompletionReportRequestedCheck;
   primary?: boolean;
-  revealSessionId?: string;
   onExplore?: (query: string) => void;
 }) {
   const attempt = () => props.attempt;
   const tone = () => attemptStatusTone(attempt());
   const statusLabel = () => attemptStatusLabel(attempt());
-  const disposition = () =>
-    props.primary ? undefined : dispositionLabel(attempt());
+  const disposition = () => dispositionLabel(attempt());
   const chips = createMemo(() => attemptDetailChips(attempt(), props.requested));
-  const exploreQuery = () => detailExploreQuery(attempt());
-
-  const revealTarget = (): TranscriptRevealTarget | undefined => {
-    const sessionId = props.revealSessionId?.trim();
-    const checkRef = attempt().check_ref?.trim();
-    if (!sessionId || !checkRef) return undefined;
-    return {
-      sessionId,
-      anchor: {
-        chicklet: "tool",
-        anchorId: checkRef,
-        persistExpansion: true,
-      },
-    };
-  };
-
-  const hasDetailRef = () =>
-    Boolean(attempt().detail_ref?.trim() || attempt().check_ref?.trim());
+  const detailQuery = () => resolveVerificationDetailQuery(attempt().detail_ref);
 
   return (
     <li
@@ -255,27 +239,9 @@ function AttemptRow(props: {
             <span class="den-verification-tag">{label()}</span>
           )}
         </Show>
-        <div class="den-verification-attempt-actions">
-          <Show when={revealTarget()}>
-            {(target) => (
-              <button
-                type="button"
-                class="den-verification-action"
-                data-testid="verification-attempt-reveal"
-                aria-label={`Show ${attempt().display_name} in chat`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const stream = e.currentTarget.closest<HTMLElement>(".den-chat-stream");
-                  if (!stream) return;
-                  void revealChicklet(stream, target());
-                }}
-              >
-                Show in chat
-              </button>
-            )}
-          </Show>
-          <Show when={props.onExplore && hasDetailRef() && exploreQuery()}>
-            {(query) => (
+        <Show when={props.onExplore && detailQuery()}>
+          {(query) => (
+            <div class="den-verification-attempt-actions">
               <button
                 type="button"
                 class="den-verification-action"
@@ -285,9 +251,9 @@ function AttemptRow(props: {
               >
                 Open detail
               </button>
-            )}
-          </Show>
-        </div>
+            </div>
+          )}
+        </Show>
       </div>
       <Show when={chips().length > 0}>
         <div class="den-verification-meta" data-testid="verification-attempt-meta">
@@ -366,7 +332,6 @@ export function VerificationSummaryBlock(props: Props) {
                       attempt={primary}
                       requested={req}
                       primary
-                      revealSessionId={props.revealSessionId}
                       onExplore={props.onExplore}
                     />
                   </ul>
@@ -378,14 +343,13 @@ export function VerificationSummaryBlock(props: Props) {
 
         <Show when={partitioned().blockedOrRunning.length > 0}>
           <div class="den-verification-group" data-testid="verification-blocked-or-running">
-            <div class="den-verification-subheading">Later attempts</div>
+            <div class="den-verification-subheading">Blocked or running</div>
             <ul class="den-verification-list">
               <For each={partitioned().blockedOrRunning}>
                 {(attempt) => (
                   <AttemptRow
                     attempt={attempt}
                     requested={requested()}
-                    revealSessionId={props.revealSessionId}
                     onExplore={props.onExplore}
                   />
                 )}
@@ -405,7 +369,6 @@ export function VerificationSummaryBlock(props: Props) {
                   <AttemptRow
                     attempt={attempt}
                     requested={requested()}
-                    revealSessionId={props.revealSessionId}
                     onExplore={props.onExplore}
                   />
                 )}

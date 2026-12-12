@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@solidjs/testing-library";
 import type { CompletionReportVerificationSummary } from "../../api/types.ts";
-import { VerificationSummaryBlock } from "./VerificationSummaryBlock.tsx";
+import {
+  VerificationSummaryBlock,
+  resolveVerificationDetailQuery,
+} from "./VerificationSummaryBlock.tsx";
 
 describe("VerificationSummaryBlock", () => {
   it("renders mixed outcomes (A1): failed requested check first, blocked rerun separately without verdict, then scoped pass", () => {
@@ -74,6 +77,8 @@ describe("VerificationSummaryBlock", () => {
     expect(
       Boolean(blockedGroup.compareDocumentPosition(relatedGroup) & Node.DOCUMENT_POSITION_FOLLOWING),
     ).toBe(true);
+    expect(blockedGroup.textContent).toContain("Blocked or running");
+    expect(blockedGroup.textContent).not.toContain("Later attempts");
 
     // Primary executed attempt
     const primary = within(requested).getByTestId("verification-primary-attempt");
@@ -95,15 +100,214 @@ describe("VerificationSummaryBlock", () => {
     expect(within(relatedRow).getByTestId("verification-attempt-status").textContent).toBe("Passed");
     expect(relatedRow.textContent).toContain("Scoped");
 
-    // Opening detail_ref uses handle for output:/receipt: and path for tool-output/
+    // Opening detail_ref resolves host-supplied output:/receipt: via ref: and tool-output/ via path:
     fireEvent.click(within(primary).getByTestId("verification-attempt-detail"));
-    expect(onExplore).toHaveBeenCalledWith("handle:output:program:full-1");
+    expect(onExplore).toHaveBeenCalledWith("ref:output:program:full-1");
+
+    fireEvent.click(within(blockedRow).getByTestId("verification-attempt-detail"));
+    expect(onExplore).toHaveBeenCalledWith("ref:receipt:refused-2");
 
     fireEvent.click(within(relatedRow).getByTestId("verification-attempt-detail"));
     expect(onExplore).toHaveBeenCalledWith("path:tool-output/scoped-3.log");
   });
 
-  it("distinguishes exit_code 0 from unsatisfied assertion, running attempts, source_match, and prior_user_intent", () => {
+  it("keeps primary empty for subset-only passes (no exact run) and preserves Scoped disposition", () => {
+    const summary: CompletionReportVerificationSummary = {
+      requested_check: {
+        objective_id: "obj-ci",
+        subject: "Full CI gate",
+        decision: "unverified",
+        reason: "Only a subset ran",
+      },
+      attempts: [
+        {
+          check_ref: "call-subset-1",
+          display_name: "go test ./internal/foo",
+          objective_id: "obj-ci",
+          run_disposition: "related",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          assertion_satisfied: true,
+          source_match: "current",
+          coverage: "related_attempt",
+        },
+      ],
+      omitted_count: 0,
+    };
+
+    render(() => <VerificationSummaryBlock summary={summary} />);
+
+    expect(screen.queryByTestId("verification-primary-attempt")).toBeNull();
+    const related = screen.getByTestId("verification-related-checks");
+    const row = within(related).getByTestId("verification-attempt");
+    expect(row.textContent).toContain("Scoped");
+    expect(row.textContent).toContain("go test ./internal/foo");
+  });
+
+  it("keeps primary empty for stale or prior-intent exact results", () => {
+    const summary: CompletionReportVerificationSummary = {
+      requested_check: {
+        objective_id: "obj-oauth",
+        subject: "OAuth callback journey",
+        decision: "unverified",
+      },
+      attempts: [
+        {
+          check_ref: "call-stale",
+          display_name: "stale exact check",
+          objective_id: "obj-oauth",
+          run_disposition: "exact",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          assertion_satisfied: true,
+          source_match: "different_source",
+          stale_reason: "observed_file_change",
+          coverage: "declared_objective",
+        },
+        {
+          check_ref: "call-prior",
+          display_name: "prior-intent exact check",
+          objective_id: "obj-oauth",
+          run_disposition: "exact",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          assertion_satisfied: true,
+          source_match: "current",
+          prior_user_intent: true,
+          coverage: "declared_objective",
+        },
+        {
+          check_ref: "call-unknown-src",
+          display_name: "unknown-source exact check",
+          objective_id: "obj-oauth",
+          run_disposition: "exact",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          source_match: "unknown",
+          coverage: "declared_objective",
+        },
+      ],
+      omitted_count: 0,
+    };
+
+    render(() => <VerificationSummaryBlock summary={summary} />);
+
+    expect(screen.queryByTestId("verification-primary-attempt")).toBeNull();
+    const related = screen.getByTestId("verification-related-checks");
+    expect(within(related).getAllByTestId("verification-attempt")).toHaveLength(3);
+    expect(related.textContent).toContain("Different source (observed file change)");
+    expect(related.textContent).toContain("Prior request");
+    expect(related.textContent).toContain("Source unknown");
+  });
+
+  it("handles a blocked attempt preceding an exact success without claiming chronology", () => {
+    const summary: CompletionReportVerificationSummary = {
+      requested_check: {
+        objective_id: "obj-gate",
+        subject: "Full verification gate",
+        decision: "verified",
+      },
+      attempts: [
+        {
+          check_ref: "call-blocked-first",
+          display_name: "initial blocked attempt",
+          objective_id: "obj-gate",
+          run_disposition: "exact",
+          execution_state: "unstarted",
+          source_match: "current",
+          coverage: "declared_objective",
+          refusal_code: "APPROVAL_REQUIRED",
+        },
+        {
+          check_ref: "call-pass-second",
+          display_name: "approved full gate",
+          objective_id: "obj-gate",
+          run_disposition: "exact",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          assertion_satisfied: true,
+          source_match: "current",
+          coverage: "declared_objective",
+          detail_ref: "artifact:art-pass-2",
+        },
+      ],
+      omitted_count: 0,
+    };
+
+    const onExplore = vi.fn();
+    render(() => <VerificationSummaryBlock summary={summary} onExplore={onExplore} />);
+
+    expect(screen.getByTestId("verification-summary-decision").textContent).toBe("Verified");
+    const primary = screen.getByTestId("verification-primary-attempt");
+    expect(primary.textContent).toContain("approved full gate");
+    expect(within(primary).getByTestId("verification-attempt-status").textContent).toBe("Passed");
+
+    const blockedGroup = screen.getByTestId("verification-blocked-or-running");
+    expect(blockedGroup.textContent).toContain("Blocked or running");
+    expect(blockedGroup.textContent).not.toContain("Later attempts");
+    expect(blockedGroup.textContent).toContain("initial blocked attempt");
+    expect(blockedGroup.textContent).toContain("Refusal: APPROVAL_REQUIRED");
+
+    // Blocked attempt has no detail_ref, so no detail link is rendered for it
+    expect(within(blockedGroup).queryByTestId("verification-attempt-detail")).toBeNull();
+
+    // Artifact detail_ref resolves to ref:<id>
+    fireEvent.click(within(primary).getByTestId("verification-attempt-detail"));
+    expect(onExplore).toHaveBeenCalledWith("ref:art-pass-2");
+  });
+
+  it("hides detail links when detail_ref is absent or unsupported even if check_ref is set", () => {
+    const onExplore = vi.fn();
+    const summary: CompletionReportVerificationSummary = {
+      requested_check: {
+        objective_id: "obj-check",
+        subject: "Unit suite",
+        decision: "verified",
+      },
+      attempts: [
+        {
+          check_ref: "child-program-id-99",
+          display_name: "run without detail_ref",
+          objective_id: "obj-check",
+          run_disposition: "exact",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          source_match: "current",
+          coverage: "declared_objective",
+        },
+        {
+          check_ref: "child-program-id-100",
+          display_name: "run with unsupported detail_ref",
+          objective_id: "obj-check",
+          run_disposition: "related",
+          execution_state: "executed",
+          observed_verdict: "passed",
+          exit_code: 0,
+          source_match: "current",
+          coverage: "related_attempt",
+          detail_ref: "unknown-scheme:abc",
+        },
+      ],
+      omitted_count: 0,
+    };
+
+    render(() => <VerificationSummaryBlock summary={summary} onExplore={onExplore} />);
+
+    expect(screen.queryByTestId("verification-attempt-detail")).toBeNull();
+    expect(resolveVerificationDetailQuery(undefined)).toBeUndefined();
+    expect(resolveVerificationDetailQuery("unknown-scheme:abc")).toBeUndefined();
+    expect(resolveVerificationDetailQuery("output:")).toBeUndefined();
+    expect(resolveVerificationDetailQuery("artifact:")).toBeUndefined();
+    expect(resolveVerificationDetailQuery("tool-output/")).toBeUndefined();
+  });
+
+  it("distinguishes exit_code 0 from unsatisfied assertion, running attempts, and omitted_count", () => {
     const summary: CompletionReportVerificationSummary = {
       requested_check: {
         objective_id: "obj-oauth",
@@ -120,9 +324,7 @@ describe("VerificationSummaryBlock", () => {
           observed_verdict: "unverifiable",
           exit_code: 0,
           assertion_satisfied: false,
-          source_match: "different_source",
-          stale_reason: "observed_file_change",
-          prior_user_intent: true,
+          source_match: "current",
           coverage: "declared_objective",
         },
         {
@@ -143,8 +345,6 @@ describe("VerificationSummaryBlock", () => {
     const primary = screen.getByTestId("verification-primary-attempt");
     expect(primary.textContent).toContain("Exit 0");
     expect(primary.textContent).toContain("Assertion not satisfied");
-    expect(primary.textContent).toContain("Different source (observed file change)");
-    expect(primary.textContent).toContain("Prior request");
 
     const blockedOrRunning = screen.getByTestId("verification-blocked-or-running");
     const runningRow = within(blockedOrRunning).getByTestId("verification-attempt");
