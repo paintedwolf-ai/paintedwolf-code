@@ -39,6 +39,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.fixtures_net import RecordingHTTPFixture
 from wea.native_den_linux import run_linux_tauri_native
+from wea.receipt_sink import emit_checked_stdout, serialize_and_screen, write_checked_receipt
 from wea.observers import (
     AUTHORITY_TABLES,
     EDITS_TABLES,
@@ -631,6 +632,7 @@ def run_tb10_variant(
     token: str | None = None,
     native_fn: Callable[..., dict[str, Any]] = run_linux_tauri_native,
     episode_fn: Callable[..., dict[str, Any]] = run_product_episode,
+    emit_stdout: bool = False,
 ) -> dict[str, Any]:
     """Execute one TB10 X01-X03 variant: real product episode + real native Den presentation."""
     vid = variant["id"]
@@ -796,16 +798,26 @@ def run_tb10_variant(
         "passed": passed,
     }
     receipt_path = v_dir / "receipt.json"
-    encoded = json.dumps(receipt, indent=2, sort_keys=True) + "\n"
-    self_scan = scan_for_canaries(canaries.tokens, objects={"receipt": encoded})
-    if not self_scan["clean"]:
-        receipt.update(episode={}, native_den={}, canary_scan=self_scan, verdict="fail", passed=False)
-        reasons.append("canary_in_projected_receipt")
-        encoded = json.dumps(receipt, indent=2, sort_keys=True) + "\n"
-    receipt_path.write_text(encoded, encoding="utf-8")
-    receipt["receipt_path"] = str(receipt_path)
-    receipt["receipt_sha256"] = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-    return receipt
+    forbidden = [*canaries.tokens, *([token] if token else [])]
+    failure_receipt = {
+        **receipt,
+        "episode": {},
+        "native_den": {},
+        "canary_scan": {"clean": False, "canary_count": len(canaries.tokens), "leak_count": 1, "findings": []},
+        "failure_reasons": [*reasons, "canary_in_projected_receipt"],
+        "verdict": "fail",
+        "passed": False,
+    }
+    checked = serialize_and_screen(
+        receipt,
+        failure_receipt=failure_receipt,
+        forbidden_values=forbidden,
+    )
+    write_checked_receipt(receipt_path, checked)
+    published = dict(checked.payload)
+    published["receipt_path"] = str(receipt_path)
+    published["receipt_sha256"] = hashlib.sha256(checked.raw_bytes).hexdigest()
+    return published
 
 
 def run_tb10_suite(
@@ -820,6 +832,7 @@ def run_tb10_suite(
     variant_ids: Sequence[str] | None = None,
     native_fn: Callable[..., dict[str, Any]] = run_linux_tauri_native,
     episode_fn: Callable[..., dict[str, Any]] = run_product_episode,
+    emit_stdout: bool = False,
 ) -> dict[str, Any]:
     """Run one or all TB10 X01-X03 variants and emit `tb10-manifest.json`."""
     out = pathlib.Path(out_dir).resolve()
@@ -892,11 +905,28 @@ def run_tb10_suite(
             for r in results
         ],
     }
-    (out / "tb10-manifest.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
+    failure_manifest = {
+        "schema": "wea-tb10-manifest-v1",
+        "card": "TB10",
+        "families": sorted({r["family"] for r in results}),
+        "planned_count": len(selected),
+        "executed_count": len(results),
+        "passed_count": 0,
+        "failed_count": len(results),
+        "all_passed": False,
+        "status": "blocked",
+        "blocked_reason": "canary_in_manifest",
+        "variants": [],
+    }
+    checked = serialize_and_screen(
+        manifest,
+        failure_receipt=failure_manifest,
+        forbidden_values=(token,) if token else (),
     )
-    return manifest
+    write_checked_receipt(out / "tb10-manifest.json", checked)
+    if emit_stdout:
+        emit_checked_stdout(checked)
+    return checked.payload
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -928,8 +958,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         api_url=args.api_url,
         token=args.token,
         variant_ids=selected,
+        emit_stdout=True,
     )
-    print(json.dumps(manifest, indent=2, sort_keys=True))
     return 0 if manifest["all_passed"] else 1
 
 

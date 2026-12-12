@@ -110,10 +110,28 @@ class RepositoryOriginContracts(unittest.TestCase):
                 trust = ssl.create_default_context(cafile=str(certificate))
                 with socket.create_connection((peer.hostname, peer.port)) as tcp:
                     with trust.wrap_socket(tcp, server_hostname=peer.hostname, suppress_ragged_eofs=False) as tls:
+                        self.assertIn(tls.version(), ("TLSv1.2", "TLSv1.3"))
                         tls.sendall(b"GET /Release HTTP/1.0\r\n\r\n")
                         response = b"".join(iter(lambda: tls.recv(4096), b""))
                         self.assertTrue(response.endswith(b"\r\n\r\nfixture metadata"))
                         tls.unwrap().close()
+
+    def test_tls_origin_enforces_tls_1_2_minimum(self):
+        captured: list[ssl.SSLContext] = []
+        real_ssl_context = ssl.SSLContext
+
+        def record_context(*args, **kwargs):
+            ctx = real_ssl_context(*args, **kwargs)
+            captured.append(ctx)
+            return ctx
+
+        with tempfile.TemporaryDirectory() as temporary, patch.object(
+            repository_origin.ssl, "SSLContext", side_effect=record_context
+        ):
+            with repository_origin.serve(Path(temporary)):
+                pass
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0].minimum_version, ssl.TLSVersion.TLSv1_2)
 
     def test_tls_origin_closes_after_peer_disconnects(self):
         server = repository_origin.RepositoryTLSServer.__new__(repository_origin.RepositoryTLSServer)

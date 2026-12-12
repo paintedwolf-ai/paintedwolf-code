@@ -40,8 +40,33 @@ if str(BENCHMARK_DIR) not in sys.path:
 
 from wea.observers import read_host_process_table
 from wea.provenance import REPO_ROOT, collect_provenance
+from wea.receipt_sink import emit_checked_stdout, serialize_and_screen, write_checked_receipt
 
 _LISTENING_ADDR_RE = re.compile(r"server listening[^\n]*\baddr=(127\.0\.0\.1:\d+)")
+
+
+def _emit_native_receipt(
+    path: pathlib.Path,
+    receipt: dict[str, Any],
+    *,
+    forbidden_values: tuple[str, ...] = (),
+    emit_stdout: bool = False,
+) -> dict[str, Any]:
+    checked = serialize_and_screen(
+        receipt,
+        failure_receipt={
+            "schema": receipt.get("schema", "wea-native-den-linux-v1"),
+            "tier": receipt.get("tier", "native-den-linux"),
+            "status": "blocked",
+            "blocked_reason": "canary_in_receipt",
+            "passed": False,
+        },
+        forbidden_values=forbidden_values,
+    )
+    write_checked_receipt(path, checked)
+    if emit_stdout:
+        emit_checked_stdout(checked)
+    return checked.payload
 
 FIRST_RUN_DONE = """
 localStorage.setItem("paintedwolf.app-state.v1.onboarding", JSON.stringify({ completedSetupRevision: 2, completedLocalModelStepRevision: 2 }));
@@ -788,6 +813,7 @@ def run_linux_native_den(
     token: str | None = None,
     engine_bin: str | pathlib.Path | None = None,
     engine_manifest: str | pathlib.Path | None = None,
+    emit_stdout: bool = False,
 ) -> dict[str, Any]:
     """Drive the owned Linux WebKitGTK window, dispatch native X11 Tab, check AT-SPI, and capture PNG."""
     out = pathlib.Path(out_dir).resolve()
@@ -936,11 +962,12 @@ def run_linux_native_den(
                     page.kill()
                     page.wait()
 
-    (out / "native-den-linux-webkitgtk-receipt.json").write_text(
-        json.dumps(receipt, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
+    return _emit_native_receipt(
+        out / "native-den-linux-webkitgtk-receipt.json",
+        receipt,
+        forbidden_values=(token,) if token else (),
+        emit_stdout=emit_stdout,
     )
-    return receipt
 
 
 def run_linux_tauri_native(
@@ -984,10 +1011,11 @@ def run_linux_tauri_native(
             "provenance": prov,
             "passed": False,
         }
-        (out / "native-den-linux-tauri-receipt.json").write_text(
-            json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        return _emit_native_receipt(
+            out / "native-den-linux-tauri-receipt.json",
+            receipt,
+            forbidden_values=(token,) if token else (),
         )
-        return receipt
 
     app_sha = hashlib.sha256(app_path.read_bytes()).hexdigest()
     seeded_store_db = False
@@ -1021,12 +1049,15 @@ def run_linux_tauri_native(
     log_path = out / "tauri-app.log"
     owned = ExitStack()
     proc = None
+    sensitive_tokens: list[str] = [token] if token else []
     try:
         attached_pid = 0
         if attach_seeded_engine:
             if not engine_bin or not seeded_store_db:
                 raise RuntimeError("native attach requires the pinned engine and the seeded database")
             daemon, api_url, token = owned.enter_context(_serve_seeded_profile(pathlib.Path(engine_bin), cfg_dir, engine_root))
+            if token:
+                sensitive_tokens.append(token)
             attached_pid = daemon.pid
             env["LYCAON_ATTACH_ONLY"] = "1"
         eff_token = token
@@ -1357,11 +1388,11 @@ def run_linux_tauri_native(
     finally:
         owned.close()
 
-    (out / "native-den-linux-tauri-receipt.json").write_text(
-        json.dumps(receipt, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
+    return _emit_native_receipt(
+        out / "native-den-linux-tauri-receipt.json",
+        receipt,
+        forbidden_values=tuple(sensitive_tokens),
     )
-    return receipt
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1388,8 +1419,8 @@ def main(argv: list[str] | None = None) -> int:
         token=args.token,
         engine_bin=args.engine,
         engine_manifest=args.engine_manifest,
+        emit_stdout=True,
     )
-    print(json.dumps(receipt, indent=2, sort_keys=True))
     return 0 if receipt.get("passed") else 1
 
 

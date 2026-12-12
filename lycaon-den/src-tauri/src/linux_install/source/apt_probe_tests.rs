@@ -102,3 +102,27 @@ fn probe_refuses_unreadable_or_malformed_cache_records() {
     let origins = (0..17).map(|_| origin(Some(true))).collect();
     assert_eq!(probe(installed_cache("amd64", origins)).reason, Some(QueryReason::InvalidResponse));
 }
+
+#[test]
+fn probe_omits_url_credentials_from_origin_fields_before_publishing() {
+    let origins = vec![
+        serde_json::json!({"origin":"","label":"","site":"https://apt-user:apt-secret@apt.example.test/deb","archive":"stable","trusted":true}),
+        serde_json::json!({"origin":"","label":"","site":"mirror-user:mirror-secret@mirror.example.test","archive":"stable","trusted":true}),
+        serde_json::json!({"origin":"Painted Wolf Code","label":"","site":"https://unused:cred@apt.example.test/deb","archive":"stable","trusted":true}),
+    ];
+    let cache = installed_cache("amd64", origins);
+    let mut interpreter = Interpreter::with_cache(cache.clone());
+    let raw = interpreter
+        .read("/usr/bin/python3", &["-I", "-c", include_str!("apt_probe.py"), "painted-wolf-code"])
+        .unwrap();
+    assert_eq!(raw.code, 0);
+    for forbidden in ["apt-user", "apt-secret", "mirror-user", "mirror-secret", "unused", "cred"] {
+        assert!(!raw.stdout.contains(forbidden), "probe stdout leaked credential {forbidden}: {}", raw.stdout);
+    }
+    let facts = probe(cache);
+    let repos = facts.candidate.unwrap().repositories;
+    assert_eq!(
+        repos.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        vec!["apt.example.test", "mirror.example.test", "Painted Wolf Code"]
+    );
+}
