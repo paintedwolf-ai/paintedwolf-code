@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oardraft"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
@@ -158,27 +159,31 @@ func runRulesTest(ctx context.Context, args []string) error {
 			return err
 		}
 	} else {
-		for _, r := range results {
-			id := r.RuleID
-			if id == "" {
-				id = r.Path
-			}
-			if r.OK() {
-				fmt.Printf("ok   %-46s %d scenario(s)\n", id, r.Scenarios)
-				continue
-			}
-			fmt.Printf("FAIL %-46s %s\n", id, r.Code)
-			if strings.TrimSpace(r.Detail) != "" {
-				fmt.Printf("       %s\n", strings.ReplaceAll(strings.TrimSpace(r.Detail), "\n", "\n       "))
-			}
-		}
-		fmt.Printf("rules test: %d rule(s), %d failed\n", len(results), failed)
+		writeRulesTestText(os.Stdout, results, failed)
 	}
 
 	if failed > 0 {
 		os.Exit(1)
 	}
 	return nil
+}
+
+func writeRulesTestText(w io.Writer, results []oar.RuleCheckResult, failed int) {
+	for _, r := range results {
+		id := r.RuleID
+		if id == "" {
+			id = r.Path
+		}
+		if r.OK() {
+			fmt.Fprintf(w, "ok   %-46s %d scenario(s)\n", id, r.Scenarios)
+			continue
+		}
+		fmt.Fprintf(w, "FAIL %-46s %s\n", id, r.Code)
+		if detail := strings.TrimSpace(observability.RedactCaptureText(r.Detail)); detail != "" {
+			fmt.Fprintf(w, "       %s\n", strings.ReplaceAll(detail, "\n", "\n       "))
+		}
+	}
+	fmt.Fprintf(w, "rules test: %d rule(s), %d failed\n", len(results), failed)
 }
 
 // defaultRulePaths finds the policy trees a project contributes: its own

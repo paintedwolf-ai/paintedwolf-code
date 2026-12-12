@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/exposure"
 )
 
 func TestRunRulesDispatchFaults(t *testing.T) {
@@ -89,5 +91,45 @@ func TestRulesUpgradeRewritesCandidateRulesAndNamesTheRest(t *testing.T) {
 	}
 	if err := runRulesUpgrade([]string{filepath.Join(dir, "absent.yaml")}, &out); err == nil {
 		t.Fatal("upgrade of a missing file succeeded")
+	}
+}
+
+func TestWriteRulesTestTextRedactsDetailAndPreservesRuleSummaries(t *testing.T) {
+	const bearerSecret = "tok_c5_rules_bearer_3322"
+	const keySecret = "sk_c5_rules_apikey_2211"
+
+	results := []oar.RuleCheckResult{
+		{
+			RuleID:    "SAFE_RULE",
+			Path:      "policy/safe.yaml",
+			Code:      oar.RuleCheckOK,
+			Scenarios: 3,
+		},
+		{
+			RuleID: "PACK_FAIL_RULE",
+			Path:   "policy/fail.yaml",
+			Code:   "scenario_mismatch",
+			Detail: "scenario output contained Bearer " + bearerSecret + "\nand api_key=" + keySecret + " in detail",
+		},
+	}
+
+	var out bytes.Buffer
+	writeRulesTestText(&out, results, 1)
+	rendered := out.String()
+
+	exposure.Absent(t, rendered, bearerSecret)
+	exposure.Absent(t, rendered, keySecret)
+	for _, want := range []string{
+		"ok   SAFE_RULE",
+		"3 scenario(s)",
+		"FAIL PACK_FAIL_RULE",
+		"scenario_mismatch",
+		"Bearer [REDACTED]",
+		"api_key=[REDACTED]",
+		"rules test: 2 rule(s), 1 failed",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("rendered rules test output missing %q:\n%s", want, rendered)
+		}
 	}
 }
