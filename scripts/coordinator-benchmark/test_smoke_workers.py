@@ -1,12 +1,11 @@
 import json
 import pathlib
 import runpy
-import socket
 import sqlite3
 import subprocess
 import sys
-import threading
 import tempfile
+import threading
 import unittest
 from http.server import HTTPServer
 from unittest.mock import Mock, patch
@@ -318,12 +317,13 @@ class ServicePreflightTests(unittest.TestCase):
                 ('127.0.0.1', 0), program['Handler'], bind_and_activate=False) as server:
             project = pathlib.Path(temp)
             (project / 'nonce.txt').write_text(' controlled receipt\n')
-            program['prepare'](server, project)
-            port = int((project / 'port.txt').read_text())
-            self.assertEqual(port, server.server_port)
-            self.assertFalse(server.socket.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN))
-            server.server_activate()
-            self.assertTrue(server.socket.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN))
+            with patch.object(server, 'socket', wraps=server.socket) as endpoint:
+                program['prepare'](server, project)
+                port = int((project / 'port.txt').read_text())
+                self.assertEqual(port, server.server_port)
+                endpoint.listen.assert_not_called()
+                server.server_activate()
+                endpoint.listen.assert_called_once()
             worker = threading.Thread(target=server.serve_forever)
             worker.start()
             try:
