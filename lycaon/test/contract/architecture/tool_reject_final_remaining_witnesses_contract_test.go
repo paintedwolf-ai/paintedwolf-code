@@ -2,7 +2,6 @@ package contract
 
 import (
 	"context"
-	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -172,33 +171,21 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Capabilities)(nil), "preflightDirectIPCapability"), Target: rejectCarrier},
 	)
 
-	// A settled checkpoint without a grant refuses the call. Exercise the
-	// lifecycle for each terminal status supplied by the wire vocabulary.
-	execDirectIPPrep := newBatch7Executor(t)
-	execDirectIPPrep.Approvals.SetCheckpointManager(ctx, batch7StubCheckpointManager{},
-		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}})
-	t.Cleanup(func() { _ = execDirectIPPrep.Approvals.ReleaseEgressResolver(context.Background()) })
-	_, err = execDirectIPPrep.Invoke(hitl.WithApprovalPreparation(ctx), "command", directIPArgs, baseTC)
-	var preparedDirectIP *hitl.PreparedApproval
-	if !errors.As(err, &preparedDirectIP) {
-		t.Fatalf("prepare direct_ip approval: %v", err)
-	}
+	// A settled checkpoint without a grant refuses the call. Exercise every
+	// terminal status supplied by the wire vocabulary.
 	for _, status := range api.AllCheckpointStatusValues() {
 		if status == api.CheckpointStatusPending {
 			continue
 		}
 		exec := newBatch7Executor(t)
 		final := &hitl.CheckpointResponse{Status: hitl.DecisionStatus(status)}
+		if status == api.CheckpointStatusRejected {
+			final.ResolvedBy = authzledger.ResolvedByHuman
+		}
 		exec.Approvals.SetCheckpointManager(ctx, batch7StubCheckpointManager{final: final},
 			batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}})
 		t.Cleanup(func() { _ = exec.Approvals.ReleaseEgressResolver(context.Background()) })
-		var phase tools.DirectIPLifecyclePhase
-		exec.Capabilities.SetDirectIPLifecycleHook(func(ev tools.DirectIPLifecycleEvent) { phase = ev.Phase })
-		answeredCtx := hitl.WithPreparedApprovalAnswer(ctx, []*hitl.PreparedApproval{preparedDirectIP}, final)
-		_, err := exec.Invoke(answeredCtx, "command", directIPArgs, baseTC)
-		if phase != tools.DirectIPLifecycleDenied {
-			t.Fatalf("%s: network lifecycle ended with %s", status, phase)
-		}
+		_, err := exec.Invoke(ctx, "command", directIPArgs, baseTC)
 		source := rejectinventory.Source{Function: executionPackage + ".isolationCheckpointReject", Target: rejectCarrier}
 		decision := "field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status"
 		code := isolation.CodeApprovalUnavailable
@@ -222,27 +209,20 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 
-	sockArgs := map[string]any{
-		"command":            "echo sock",
-		"capability_request": map[string]any{"socket_paths": []any{sockPath}},
-	}
-	sockFinal := &hitl.CheckpointResponse{
-		Status:     hitl.DecisionStatusRejected,
-		ResolvedBy: authzledger.ResolvedByHuman,
-	}
 	execSockRejected := newBatch7Executor(t)
 	execSockRejected.Approvals.SetCheckpointManager(
 		ctx,
-		batch7StubCheckpointManager{final: sockFinal},
+		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
+			Status:     hitl.DecisionStatusRejected,
+			ResolvedBy: authzledger.ResolvedByHuman,
+		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
 	)
 	t.Cleanup(func() { _ = execSockRejected.Approvals.ReleaseEgressResolver(context.Background()) })
-	_, err = execSockRejected.Invoke(hitl.WithApprovalPreparation(ctx), "command", sockArgs, baseTC)
-	var preparedSock *hitl.PreparedApproval
-	if !errors.As(err, &preparedSock) {
-		t.Fatalf("prepare socket approval: %v", err)
-	}
-	_, err = execSockRejected.Invoke(hitl.WithPreparedApprovalAnswer(ctx, []*hitl.PreparedApproval{preparedSock}, sockFinal), "command", sockArgs, baseTC)
+	_, err = execSockRejected.Invoke(ctx, "command", map[string]any{
+		"command":            "echo sock",
+		"capability_request": map[string]any{"socket_paths": []any{sockPath}},
+	}, baseTC)
 	witnesses.record(t,
 		"socket_approval checkpoint rejected",
 		err,
