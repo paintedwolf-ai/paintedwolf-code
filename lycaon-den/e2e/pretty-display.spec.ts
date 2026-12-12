@@ -38,6 +38,7 @@ async function openPretty(page: Page, request: Parameters<typeof openProjectFile
   await page.evaluate(async (projectId) => {
     const host = await import(/* @vite-ignore */ String("/src/files/editor/files-editor-host.ts")) as typeof import("../src/files/editor/files-editor-host.ts");
     const buffers = await import(/* @vite-ignore */ String("/src/files/documents/files-buffer-state.ts")) as typeof import("../src/files/documents/files-buffer-state.ts");
+    const scroll = await import(/* @vite-ignore */ String("/src/components/source/editor/editor-settled-scroll.ts")) as typeof import("../src/components/source/editor/editor-settled-scroll.ts");
     const pretty = await import(/* @vite-ignore */ String("/src/components/source/pretty/pretty-view.ts")) as typeof import("../src/components/source/pretty/pretty-view.ts");
     const view = () => host.getFilesEditorView(projectId, buffers.projectFilesState(projectId).activeKey!)!;
     const breaksIn = (from: number, to: number): number[] => {
@@ -47,7 +48,7 @@ async function openPretty(page: Page, request: Parameters<typeof openProjectFile
       });
       return out;
     };
-    Object.assign(window, { __pretty: { view, breaksIn, visualLineAt: pretty.prettyVisualLineAt, active: pretty.prettyLayoutActive } });
+    Object.assign(window, { __pretty: { view, scroll, breaksIn, visualLineAt: pretty.prettyVisualLineAt, active: pretty.prettyLayoutActive } });
   }, project.id);
   await page.getByTestId("files-editor-layout-pretty").click();
   await expect(page.getByTestId("files-editor-layout-pretty")).toHaveAttribute("aria-pressed", "true");
@@ -56,6 +57,7 @@ async function openPretty(page: Page, request: Parameters<typeof openProjectFile
 }
 
 type PrettyProbe = {
+  scroll: typeof import("../src/components/source/editor/editor-settled-scroll.ts");
   view: () => import("@codemirror/view").EditorView;
   breaksIn: (from: number, to: number) => number[];
   visualLineAt: typeof import("../src/components/source/pretty/pretty-view.ts").prettyVisualLineAt;
@@ -375,6 +377,7 @@ modelIndependentWebE2e("keeps the selection and brings it into view across toggl
   const length = await page.evaluate(() => window.__pretty.view().state.doc.length);
   const visible = () => page.evaluate(() => {
     const view = window.__pretty.view();
+    if (window.__pretty.scroll.isSettlingScroll(view)) return false;
     const rect = view.coordsAtPos(view.state.selection.main.head);
     const port = view.scrollDOM.getBoundingClientRect();
     return Boolean(rect && rect.bottom > port.top && rect.top < port.bottom && rect.right >= port.left && rect.left <= port.right);
@@ -392,11 +395,10 @@ modelIndependentWebE2e("keeps the selection and brings it into view across toggl
       const pos = Math.round(length * fraction);
       // A scroll request lands a position in a long wrapped line by its whole
       // block, so settle the head into view before toggling.
-      await page.evaluate(async (pos) => {
+      await page.evaluate((pos) => {
         const view = window.__pretty.view();
-        const scroll = await import(/* @vite-ignore */ String("/src/components/source/editor/editor-settled-scroll.ts")) as typeof import("../src/components/source/editor/editor-settled-scroll.ts");
         view.dispatch({ selection: { anchor: pos - 5, head: pos }, scrollIntoView: true });
-        scroll.keepPositionInView(view, (state) => state.selection.main.head);
+        window.__pretty.scroll.keepPositionInView(view, (state) => state.selection.main.head);
       }, pos);
       await expect.poll(visible, { timeout: 5_000 }).toBe(true);
       await settle(page);
@@ -415,14 +417,17 @@ modelIndependentWebE2e("keeps the selection and brings it into view across toggl
           };
           requestAnimationFrame(tick);
         });
+        const pretty = page.getByTestId("files-editor-layout-pretty");
+        const wasPretty = await pretty.getAttribute("aria-pressed") === "true";
         await toggle();
-        expect(await selection(page)).toMatchObject({ anchor: before.anchor, head: before.head });
+        await expect(pretty).toHaveAttribute("aria-pressed", String(!wasPretty));
         try {
           await expect.poll(visible, { timeout: 5_000 }).toBe(true);
         } catch (error) {
           const trace = await page.evaluate(() => (window as unknown as { __toggleTrace: number[][] }).__toggleTrace);
           throw new Error(`toggle ${i} at ${fraction}: ${JSON.stringify(trace)}`, { cause: error });
         }
+        expect(await selection(page)).toMatchObject({ anchor: before.anchor, head: before.head });
       }
       expect(await page.evaluate(() => window.__pretty.view().state.doc.length)).toBe(docBefore);
     }
@@ -464,10 +469,9 @@ modelIndependentWebE2e("keeps the text at the top of the view across line layout
   // With Off the one-line document is unwrapped, so the place to keep is sideways.
   const { scroller } = await openPretty(page, request, ITEMS_1_MB);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  const layoutIdle = () => page.evaluate(async () => {
-    const scroll = await import(/* @vite-ignore */ String("/src/components/source/editor/editor-settled-scroll.ts")) as typeof import("../src/components/source/editor/editor-settled-scroll.ts");
+  const layoutIdle = () => page.evaluate(() => {
     const view = window.__pretty.view();
-    return view.state.facet(window.__pretty.active) && !scroll.isSettlingScroll(view);
+    return view.state.facet(window.__pretty.active) && !window.__pretty.scroll.isSettlingScroll(view);
   });
   await expect.poll(layoutIdle).toBe(true);
   await page.evaluate(() => window.__pretty.view().dispatch({ selection: { anchor: 0 } }));
@@ -484,11 +488,10 @@ modelIndependentWebE2e("keeps the text at the top of the view across line layout
     const button = page.getByTestId(`files-editor-layout-${layout}`);
     // Capture the text the reader actually sees when pressing the control.
     const sample = await button.evaluateHandle(async (element) => {
-      const scroll = await import(/* @vite-ignore */ String("/src/components/source/editor/editor-settled-scroll.ts")) as typeof import("../src/components/source/editor/editor-settled-scroll.ts");
       const read = () => {
         const view = window.__pretty.view();
         const port = view.scrollDOM.getBoundingClientRect();
-        const point = scroll.topEdgePoint(view);
+        const point = window.__pretty.scroll.topEdgePoint(view);
         const pos = view.posAtCoords(point, false);
         const rect = view.coordsAtPos(pos);
         if (!rect || rect.bottom < point.y - 1 || rect.top > point.y + 1) throw new Error("The editor has not drawn the text at its reading line");
