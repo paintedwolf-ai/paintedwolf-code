@@ -288,7 +288,7 @@ class QualificationSourceLaws(unittest.TestCase):
         self.assertEqual(render(checkout.inputs["ref"], {"github": {"workflow_sha": "d" * 40}}), "d" * 40)
         admitted_main = {
             "github": {"ref": "refs/heads/main"},
-            "needs": {"source": {"result": "success", "outputs": {"trusted-main": "true"}}},
+            "needs": {"source": {"result": "success", "outputs": {"on-main": "true"}}},
             "inputs": {"suite": "all"},
         }
         # Legitimate fuzz failure on admitted main still publishes validated findings.
@@ -298,9 +298,9 @@ class QualificationSourceLaws(unittest.TestCase):
                 self.assertTrue(truthy(evaluate(fuzz.condition, ctx, "failure")))
         # Failed source admission, non-main dispatch, untrusted output, cancel, or other suites never publish.
         refused = [
-            ("failed admission", {**admitted_main, "needs": {"source": {"result": "failure", "outputs": {"trusted-main": ""}}}}, "failure"),
+            ("failed admission", {**admitted_main, "needs": {"source": {"result": "failure", "outputs": {"on-main": ""}}}}, "failure"),
             ("non-main ref", {**admitted_main, "github": {"ref": "refs/heads/topic"}}, "failure"),
-            ("untrusted output", {**admitted_main, "needs": {"source": {"result": "success", "outputs": {"trusted-main": "false"}}}}, "failure"),
+            ("untrusted output", {**admitted_main, "needs": {"source": {"result": "success", "outputs": {"on-main": "false"}}}}, "failure"),
             ("cancelled", admitted_main, "cancelled"),
             ("unrelated suite", {**admitted_main, "inputs": {"suite": "race"}}, "failure"),
         ]

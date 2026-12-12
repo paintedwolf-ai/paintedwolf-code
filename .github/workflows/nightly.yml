@@ -31,7 +31,7 @@ jobs:
     outputs:
       sha: ${{ steps.source.outputs.sha }}
       tree: ${{ steps.source.outputs.tree }}
-      trusted-main: ${{ steps.source.outputs.trusted-main }}
+      on-main: ${{ steps.source.outputs.on-main }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,7 +58,7 @@ jobs:
 
   file-fuzz-findings:
     needs: [source, verify]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.source.result == 'success' && needs.source.outputs.trusted-main == 'true' && (inputs.suite == 'all' || inputs.suite == 'fuzz' || inputs.suite == '') }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.source.result == 'success' && needs.source.outputs.on-main == 'true' && (inputs.suite == 'all' || inputs.suite == 'fuzz' || inputs.suite == '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

@@ -46,13 +46,13 @@ class NightlySourceTests(unittest.TestCase):
 
     def test_scheduled_run_verifies_its_own_commit_and_rejects_override(self):
         record, _, _ = self.select({"GITHUB_EVENT_NAME": "schedule", "NIGHTLY_SOURCE": ""})
-        self.assertEqual(record, {"sha": CONTROLLER, "tree": TREE, "trusted_main": True})
+        self.assertEqual(record, {"sha": CONTROLLER, "tree": TREE, "on_main": True})
         with self.assertRaisesRegex(ValueError, "pinned to their event commit"):
             self.select({"GITHUB_EVENT_NAME": "schedule", "NIGHTLY_SOURCE": SOURCE})
 
     def test_dispatch_on_main_requires_controller_ancestry_and_compatible_tooling(self):
         record, _, _ = self.select({"NIGHTLY_SOURCE": SOURCE})
-        self.assertEqual(record, {"sha": SOURCE, "tree": TREE, "trusted_main": True})
+        self.assertEqual(record, {"sha": SOURCE, "tree": TREE, "on_main": True})
         with self.assertRaisesRegex(ValueError, "different CI tooling"):
             self.select({"NIGHTLY_SOURCE": SOURCE}, tooling=1)
         with self.assertRaisesRegex(ValueError, "ancestor"):
@@ -62,20 +62,20 @@ class NightlySourceTests(unittest.TestCase):
 
     def test_non_main_rehearsal_allows_branch_commit_with_compatible_tooling(self):
         record, _, _ = self.select({"GITHUB_REF": "refs/heads/topic", "NIGHTLY_SOURCE": SOURCE}, ancestor=1)
-        self.assertEqual(record, {"sha": SOURCE, "tree": TREE, "trusted_main": False})
+        self.assertEqual(record, {"sha": SOURCE, "tree": TREE, "on_main": False})
         with self.assertRaisesRegex(ValueError, "different CI tooling"):
             self.select({"GITHUB_REF": "refs/heads/topic", "NIGHTLY_SOURCE": SOURCE}, tooling=1)
 
     def test_candidate_selection_supports_pull_request_schedule_and_dispatch(self):
         pr, _, _ = self.select({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/9/merge",
                                 "GITHUB_SHA": SOURCE, "CANDIDATE_SOURCE": ""}, candidate=True)
-        self.assertEqual(pr, {"sha": SOURCE, "tree": TREE, "trusted_main": False})
+        self.assertEqual(pr, {"sha": SOURCE, "tree": TREE, "on_main": False})
         with self.assertRaisesRegex(ValueError, "pull_request"):
             self.select({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_SHA": SOURCE}, candidate=False)
         with self.assertRaisesRegex(ValueError, "unsupported event"):
             self.select({"GITHUB_EVENT_NAME": "push"}, candidate=True)
         dispatched, _, _ = self.select({"CANDIDATE_SOURCE": SOURCE}, candidate=True)
-        self.assertEqual(dispatched, {"sha": SOURCE, "tree": TREE, "trusted_main": True})
+        self.assertEqual(dispatched, {"sha": SOURCE, "tree": TREE, "on_main": True})
         with self.assertRaisesRegex(ValueError, "ancestor"):
             self.select({"CANDIDATE_SOURCE": SOURCE}, ancestor=1, candidate=True)
 
@@ -84,13 +84,13 @@ class NightlySourceTests(unittest.TestCase):
             output, summary = Path(directory) / "output", Path(directory) / "summary"
             environment = {"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
             with patch.dict(source.os.environ, environment), \
-                    patch.object(source, "select", return_value={"sha": SOURCE, "tree": TREE, "trusted_main": True}):
+                    patch.object(source, "select", return_value={"sha": SOURCE, "tree": TREE, "on_main": True}):
                 self.assertEqual(source.main([]), 0)
             self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()),
-                             {"sha": SOURCE, "tree": TREE, "trusted-main": "true"})
+                             {"sha": SOURCE, "tree": TREE, "on-main": "true"})
             self.assertIn(SOURCE, summary.read_text())
             with patch.dict(source.os.environ, environment), \
-                    patch.object(source, "select_candidate", return_value={"sha": SOURCE, "tree": TREE, "trusted_main": False}):
+                    patch.object(source, "select_candidate", return_value={"sha": SOURCE, "tree": TREE, "on_main": False}):
                 self.assertEqual(source.main(["candidate"]), 0)
             self.assertIn("Candidate source", summary.read_text())
             for refusal in (ValueError("qualification source must be a full commit SHA"),

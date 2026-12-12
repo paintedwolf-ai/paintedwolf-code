@@ -4,14 +4,15 @@ import unittest
 
 from verification_tests.ci.workflows import evaluate, render, taskfile, truthy, workflow
 
-SOURCE, CONTROLLER = "s" * 40, "c" * 40
-CONTEXT = {"needs": {"classify": {"outputs": {"source_sha": SOURCE}}},
-           "steps": {"source": {"outputs": {"source_sha": SOURCE}}},
+SOURCE, CONTROLLER, BOUND_CONTROLLER = "s" * 40, "c" * 40, "m" * 40
+CONTEXT = {"needs": {"classify": {"outputs": {"source_sha": SOURCE, "controller_sha": BOUND_CONTROLLER}}},
+           "steps": {"source": {"outputs": {"source_sha": SOURCE, "controller_sha": BOUND_CONTROLLER}}},
+           "inputs": {"controller_sha": BOUND_CONTROLLER, "source_sha": SOURCE},
            "github": {"workflow_sha": CONTROLLER, "sha": "t" * 40}}
-# Rehearsal and gate jobs run the controller's harness directly.
-CONTROLLER_JOBS = {"bundle-upgrade", "replay-bundle-upgrade", "ship-gates"}
-# Non-privileged jobs that check out the trusted controller first and detach to the bound source via admission.
-ADMITTED_SOURCE_JOBS = {"classify", "compatibility", "verify-nix-closures", "aggregate-release"}
+# Diagnostic replay skips classify and runs directly on its workflow revision.
+REPLAY_JOBS = {"replay-bundle-upgrade"}
+# Non-privileged jobs that check out the bound controller first and detach to the bound source via admission.
+ADMITTED_SOURCE_JOBS = {"classify", "compatibility"}
 HALT_MUTATIONS = (("release:halt", "--apply-prepared"), ("scripts.linux_release.repository_withdrawal", "apply"),
                   ("scripts.nix_cache.release_lane", "withdraw"), ("scripts/release_withdrawal.py", "apply"))
 HALT_PREPARATIONS = ("linux_plan", "ledger_plan", "feed_plan", "nix_plan", "distribution_plan")
@@ -142,11 +143,15 @@ class ReleaseCheckoutLaws(unittest.TestCase):
                         continue
                     with self.subTest(workflow=wf_name, job=name, checkout=index):
                         ref = render(step.inputs.get("ref", ""), CONTEXT)
-                        controller = step.inputs.get("path") == ".release-controller" or (wf_name == "release" and name == "classify" and index == 0)
-                        if controller:
-                            self.assertIn(ref, {"refs/heads/main", CONTROLLER})
-                        else:
+                        if wf_name == "release" and name == "classify" and index == 0:
+                            self.assertEqual(ref, "refs/heads/main")
+                        elif wf_name == "release" and name in REPLAY_JOBS:
                             self.assertEqual(ref, CONTROLLER)
+                        else:
+                            # Every downstream job (including .release-controller and release-linux-delivery)
+                            # uses the exact immutable controller_sha bound once at classify, never moving main
+                            # or a tag's github.workflow_sha.
+                            self.assertEqual(ref, BOUND_CONTROLLER)
                 if wf_name == "release" and name in ADMITTED_SOURCE_JOBS:
                     self.assertTrue(any("ci_policy.qualification_source" in step.modules() for step in job.steps), name)
                 if job.environment in {"release-signing", "release-publication"}:
@@ -154,10 +159,13 @@ class ReleaseCheckoutLaws(unittest.TestCase):
                     for step in job.steps:
                         if "ci_policy.qualification_source" in step.modules():
                             self.assertIn("--target", step.raw.get("run", ""), f"{wf_name}.{name}")
+        delivery_call = workflow("release").jobs["linux-delivery"].raw["with"]
+        self.assertEqual(delivery_call["controller_sha"], "${{ needs.classify.outputs.controller_sha }}")
+        self.assertIs(workflow("release-linux-delivery").trigger("workflow_call")["inputs"]["controller_sha"]["required"], True)
 
     def test_rehearsal_checkouts_are_single_immutable_and_credential_free(self):
         jobs = workflow("release").jobs
-        for name in ("prepare-bundle-upgrade", *CONTROLLER_JOBS):
+        for name in ("prepare-bundle-upgrade", "bundle-upgrade", *REPLAY_JOBS):
             paths = [step.inputs.get("path", "") for step in jobs[name].checkouts()]
             self.assertTrue(paths, name)
             self.assertEqual(len(paths), len(set(paths)), name)

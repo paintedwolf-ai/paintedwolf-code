@@ -111,6 +111,37 @@ def checkout_source(environment, argv=()):
     return 0
 
 
+def select_release_controller(environment):
+    """Bind one immutable controller SHA before classify switches to candidate source."""
+    source = commit(environment.get("SOURCE_SHA"))
+    publish = environment.get("PUBLISH") == "true"
+    ref = environment.get("GITHUB_REF", "")
+    if publish or ref == "refs/heads/main":
+        controller = commit(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip())
+        require_main_ancestor(source, controller)
+    else:
+        controller = commit(environment.get("GITHUB_WORKFLOW_SHA"))
+    tree = subprocess.check_output(["git", "rev-parse", source + "^{tree}"], cwd=ROOT, text=True).strip()
+    return {
+        "controller_sha": controller,
+        "source_sha": source,
+        "source_tree": tree,
+        "publish": publish,
+    }
+
+
+def write_release_controller(environment):
+    record = select_release_controller(environment)
+    with open(environment["GITHUB_OUTPUT"], "a") as output:
+        output.write(
+            f"controller_sha={record['controller_sha']}\n"
+            f"source_sha={record['source_sha']}\n"
+            f"source_tree={record['source_tree']}\n"
+            f"publish={'true' if record['publish'] else 'false'}\n"
+        )
+    return 0
+
+
 def select(environment):
     repository = environment["GITHUB_REPOSITORY"]
     event = environment["GITHUB_EVENT_NAME"]
@@ -144,6 +175,8 @@ def cli(argv=None):
         return checkout_bound_source(os.environ)
     if args[:1] == ["checkout-source"]:
         return checkout_source(os.environ, args[1:])
+    if args == ["release-controller"]:
+        return write_release_controller(os.environ)
     return main()
 
 
