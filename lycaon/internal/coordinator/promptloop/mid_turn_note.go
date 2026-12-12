@@ -42,7 +42,7 @@ func (l *toolBatch) publishMidTurnText(
 	if sess == nil || sess.IsWorkerChild() || carrierID == "" || !surface.PublishesMidTurnText(surfaceID) {
 		return history, nil
 	}
-	res := l.auditCarrier(ctx, sess, sessionID, history, carrierID, surfaceID)
+	res := l.auditCarrierWithBoundary(ctx, sess, sessionID, history, carrierID, surfaceID)
 	audit := res.audit
 	if audit.Outcome == guidance.MidTurnPublish {
 		note := api.Message{
@@ -90,9 +90,14 @@ type midTurnCarrierAudit struct {
 }
 
 // auditCarrier reads the screened revision held on the carrier and a snapshot
-// of the evidence observed so far. A note already derived from this carrier is
-// settled; evidence that cannot be read withholds rather than exempting.
-func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string) midTurnCarrierAudit {
+// of the evidence observed so far.
+func (l *toolBatch) auditCarrier(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string) guidance.MidTurnNoteAudit {
+	return l.auditCarrierWithBoundary(ctx, sess, sessionID, history, carrierID, surfaceID).audit
+}
+
+// auditCarrierWithBoundary returns both the audit decision and the pre-dispatch
+// screened text and evidence snapshot for optional citation-only repair.
+func (l *toolBatch) auditCarrierWithBoundary(ctx context.Context, sess *api.Session, sessionID string, history []api.Message, carrierID, surfaceID string) midTurnCarrierAudit {
 	noteID := api.MidTurnNoteID(carrierID)
 	text := ""
 	for _, msg := range history {

@@ -7,16 +7,17 @@ import (
 
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestMidTurnNoteRepairsLifecycleAndAtomicPublish(t *testing.T) {
 	ctx := context.Background()
-	repos := storetest.NewSQL(t)
-	sess1, err := repos.Sessions.CreateSession(ctx, api.Session{ProjectID: "proj-1", Title: "s1"})
+	repos := storetest.New(t, testdbseed.DefaultProjectID)
+	sess1, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session 1", err)
-	sess2, err := repos.Sessions.CreateSession(ctx, api.Session{ProjectID: "proj-1", Title: "s2"})
+	sess2, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session 2", err)
 
 	// Create first pending repair target.

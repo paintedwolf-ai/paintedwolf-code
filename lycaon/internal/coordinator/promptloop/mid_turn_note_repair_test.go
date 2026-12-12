@@ -13,10 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/oartest"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/toolsurface"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -40,13 +42,14 @@ type midTurnRepairHarness struct {
 func newMidTurnRepairHarness(t *testing.T) *midTurnRepairHarness {
 	t.Helper()
 	ctx := context.Background()
-	repos := storetest.NewSQL(t)
-	sess, err := repos.Sessions.CreateSession(ctx, api.Session{
-		ProjectID: "proj-vr03",
-		Title:     "vr03",
-		Posture:   api.SessionPostureBuild,
-	})
+	repos := storetest.New(t, testdbseed.DefaultProjectID)
+	mode := api.SessionModeAgent
+	sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{
+		Posture: api.SessionPostureBuild,
+		Mode:    &mode,
+	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
+	sess.Mode = api.SessionModeAgent
 
 	h := &midTurnRepairHarness{
 		repos:  repos,
@@ -66,20 +69,18 @@ func newMidTurnRepairHarness(t *testing.T) *midTurnRepairHarness {
 	}
 
 	reg := toolstest.NewRegistry()
-	testutil.FailErr(t, "register write", reg.Register("write", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
+	testutil.FailErr(t, "register task", reg.Register("task", func(_ context.Context, _ map[string]any, _ tools.ToolContext) (string, error) {
 		h.mutations++
 		if h.mintOnWrite {
 			h.ledger.records = append(h.ledger.records, evidence.Record{
-				Handle:     "write#2",
-				Kind:       "write",
-				Shape:      evidence.ShapeFileRegion,
-				SourceTool: "write",
-				Path:       "app.go",
-				LineRanges: []evidence.LineRange{{Start: 1, End: 20}},
-				Body:       []string{"package app // updated"},
+				Handle:     "task#2",
+				Kind:       "task",
+				Shape:      evidence.ShapeCommand,
+				SourceTool: "task",
+				Body:       []string{"mutated"},
 			})
 		}
-		return `{"written":true}`, nil
+		return `{"job_id":"job-1","status":"enqueued"}`, nil
 	}))
 	testutil.FailErr(t, "register wait", reg.Register("wait", func(_ context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
 		h.waitLeases++
@@ -127,8 +128,8 @@ func newMidTurnRepairHarness(t *testing.T) *midTurnRepairHarness {
 			EvaluateMidTurnNote: func(_ context.Context, _ *api.Session, gc *oar.GuardContext) error {
 				code := strings.ToUpper(gc.Rejection.RejectObservation)
 				var copied map[string]any
-				if gc.Rejection.RejectData != nil {
-					if raw, ok := gc.Rejection.RejectData[code]; ok {
+				if gc.RejectData != nil {
+					if raw, ok := gc.RejectData[code]; ok {
 						copied = make(map[string]any, len(raw))
 						for k, v := range raw {
 							copied[k] = v
@@ -150,6 +151,15 @@ func (h *midTurnRepairHarness) baseHistory(intentID string) []api.Message {
 	return []api.Message{
 		{ID: intentID, Role: api.MessageRoleUser, Content: "Update app.go"},
 		{ID: "tool-read-1", Role: api.MessageRoleTool, Content: "read#1", EvidenceHandles: []string{"read#1"}},
+	}
+}
+
+func (h *midTurnRepairHarness) newTurnState(intentID string) *promptLoopTurnState {
+	return &promptLoopTurnState{
+		history: h.baseHistory(intentID),
+		turnBatchState: turnBatchState{
+			turnToolPlan: toolsurface.Compile([]string{"task", "wait"}, nil),
+		},
 	}
 }
 
@@ -183,20 +193,20 @@ func countAgentNotes(t *testing.T, repos *store.Repositories, sessionID string) 
 func TestMidTurnNoteRepairPublishDuplicateAndIsolation(t *testing.T) {
 	ctx := context.Background()
 	h := newMidTurnRepairHarness(t)
-	st := &promptLoopTurnState{history: h.baseHistory("intent-1")}
+	st := h.newTurnState("intent-1")
 
 	carrier := api.Message{
 		ID:        "carrier-mut-1",
 		Role:      api.MessageRoleAssistant,
 		Content:   "Updating app.go based on the read.",
-		ToolCalls: []api.ToolCall{{ID: "call-w1", Name: "write", Args: map[string]any{"path": "app.go"}}},
+		ToolCalls: []api.ToolCall{{ID: "call-w1", Name: "task", Args: map[string]any{"agent_type": "implement", "prompt": "mutate app.go"}}},
 	}
 	res, err := h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{
 		ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}},
 	}, 0, 10, publishingSurface, "Update app.go", st, carrier, &modelcall.Completion{ToolCalls: carrier.ToolCalls})
 	testutil.FailErr(t, "carrier turn", err)
 	if !res.continueLoop || h.mutations != 1 {
-		t.Fatalf("continue=%v mutations=%d, want true and 1", res.continueLoop, h.mutations)
+		t.Fatalf("continue=%v mutations=%d, want true and 1 (history=%+v)", res.continueLoop, h.mutations, st.history)
 	}
 	if notes := countAgentNotes(t, h.repos, h.sess.ID); len(notes) != 0 {
 		t.Fatalf("expected 0 notes while withheld, got %d", len(notes))
@@ -273,7 +283,7 @@ func TestMidTurnNoteRepairPublishDuplicateAndIsolation(t *testing.T) {
 	}
 
 	// 5. Session isolation: another session presenting tok MUST be rejected as stale.
-	otherSess, err := h.repos.Sessions.CreateSession(ctx, api.Session{ProjectID: "proj-vr03", Title: "other", Posture: api.SessionPostureBuild})
+	otherSess, err := h.repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create other session", err)
 	otherSt := &promptLoopTurnState{history: h.baseHistory("intent-1")}
 	crossSess := api.Message{
@@ -294,25 +304,28 @@ func TestMidTurnNoteRepairRejectsPostDispatchResult(t *testing.T) {
 	ctx := context.Background()
 	h := newMidTurnRepairHarness(t)
 	h.mintOnWrite = true
-	st := &promptLoopTurnState{history: h.baseHistory("intent-1")}
+	st := h.newTurnState("intent-1")
 
 	carrier := api.Message{
 		ID:        "carrier-boundary",
 		Role:      api.MessageRoleAssistant,
 		Content:   "Applying edit to app.go.",
-		ToolCalls: []api.ToolCall{{ID: "call-w1", Name: "write", Args: map[string]any{"path": "app.go"}}},
+		ToolCalls: []api.ToolCall{{ID: "call-w1", Name: "task", Args: map[string]any{"agent_type": "implement", "prompt": "mutate app.go"}}},
 	}
 	_, err := h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{
 		ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}},
 	}, 0, 10, publishingSurface, "Update app.go", st, carrier, &modelcall.Completion{ToolCalls: carrier.ToolCalls})
 	testutil.FailErr(t, "carrier turn", err)
+	if h.mutations != 1 || len(h.ledger.records) != 2 {
+		t.Fatalf("expected carrier write to execute once and mint write#2 into live ledger, mutations=%d records=%d", h.mutations, len(h.ledger.records))
+	}
 	tok := h.lastToken(t)
 
-	// Attempt to cite write#2, which was produced by carrier's own tool call!
+	// Attempt to cite task#2, which was produced by carrier's own tool call!
 	badRepair := api.Message{
 		ID:      "repair-post-dispatch",
 		Role:    api.MessageRoleAssistant,
-		Content: "[repair-note: " + tok + "]\nApplying edit to app.go [write#2].",
+		Content: "[repair-note: " + tok + "]\nApplying edit to app.go [task#2].",
 	}
 	res, err := h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{}, 1, 10, publishingSurface, "Update app.go", st, badRepair, &modelcall.Completion{})
 	testutil.FailErr(t, "post-dispatch repair turn", err)
@@ -343,7 +356,7 @@ func TestMidTurnNoteRepairRejectsPostDispatchResult(t *testing.T) {
 func TestMidTurnNoteRepairSkippedOnPreAdmissionWaitRefusal(t *testing.T) {
 	ctx := context.Background()
 	h := newMidTurnRepairHarness(t)
-	st := &promptLoopTurnState{history: h.baseHistory("intent-1")}
+	st := h.newTurnState("intent-1")
 
 	carrier := api.Message{
 		ID:        "carrier-wait-1",
@@ -379,12 +392,12 @@ func TestMidTurnNoteRepairOptionalMixedAndLiteralMarkdown(t *testing.T) {
 
 	t.Run("mixed response executes neither tool nor note and exhausts target", func(t *testing.T) {
 		h := newMidTurnRepairHarness(t)
-		st := &promptLoopTurnState{history: h.baseHistory("intent-1")}
+		st := h.newTurnState("intent-1")
 		carrier := api.Message{
 			ID:        "carrier-mix",
 			Role:      api.MessageRoleAssistant,
 			Content:   "Updating app.go.",
-			ToolCalls: []api.ToolCall{{ID: "call-w1", Name: "write", Args: map[string]any{"path": "app.go"}}},
+			ToolCalls: []api.ToolCall{{ID: "call-w1", Name: "task", Args: map[string]any{"agent_type": "implement", "prompt": "mutate app.go"}}},
 		}
 		_, err := h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{
 			ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}},
@@ -392,7 +405,7 @@ func TestMidTurnNoteRepairOptionalMixedAndLiteralMarkdown(t *testing.T) {
 		testutil.FailErr(t, "carrier", err)
 		tok := h.lastToken(t)
 
-		mixedCalls := []api.ToolCall{{ID: "call-w2", Name: "write", Args: map[string]any{"path": "app.go"}}}
+		mixedCalls := []api.ToolCall{{ID: "call-w2", Name: "task", Args: map[string]any{"agent_type": "implement", "prompt": "mutate app.go"}}}
 		mixedMsg := api.Message{
 			ID:        "mixed-1",
 			Role:      api.MessageRoleAssistant,
@@ -422,19 +435,19 @@ func TestMidTurnNoteRepairOptionalMixedAndLiteralMarkdown(t *testing.T) {
 
 	t.Run("ordinary continuation retires pending target", func(t *testing.T) {
 		h := newMidTurnRepairHarness(t)
-		st := &promptLoopTurnState{history: h.baseHistory("intent-1")}
+		st := h.newTurnState("intent-1")
 		carrier := api.Message{
 			ID:        "carrier-cont",
 			Role:      api.MessageRoleAssistant,
 			Content:   "Updating app.go.",
-			ToolCalls: []api.ToolCall{{ID: "call-w1", Name: "write", Args: map[string]any{"path": "app.go"}}},
+			ToolCalls: []api.ToolCall{{ID: "call-w1", Name: "task", Args: map[string]any{"agent_type": "implement", "prompt": "mutate app.go"}}},
 		}
 		_, err := h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{
 			ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}},
 		}, 0, 10, publishingSurface, "Update app.go", st, carrier, &modelcall.Completion{ToolCalls: carrier.ToolCalls})
 		testutil.FailErr(t, "carrier", err)
 
-		nextCalls := []api.ToolCall{{ID: "call-w2", Name: "write", Args: map[string]any{"path": "app.go"}}}
+		nextCalls := []api.ToolCall{{ID: "call-w2", Name: "task", Args: map[string]any{"agent_type": "implement", "prompt": "mutate app.go"}}}
 		nextMsg := api.Message{ID: "next-1", Role: api.MessageRoleAssistant, ToolCalls: nextCalls}
 		_, err = h.loop.processPromptLoopAssistantTurn(ctx, h.sess, h.sess.ID, PromptRunInput{
 			ToolCtx: tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: h.sess.ID, Agent: "coordinator"}},
@@ -452,7 +465,7 @@ func TestMidTurnNoteRepairOptionalMixedAndLiteralMarkdown(t *testing.T) {
 
 	t.Run("literal markdown repair header is not treated as control", func(t *testing.T) {
 		h := newMidTurnRepairHarness(t)
-		st := &promptLoopTurnState{history: h.baseHistory("intent-1")}
+		st := h.newTurnState("intent-1")
 		_, err := h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
 			SessionID:            h.sess.ID,
 			CarrierID:            "carrier-lit",
@@ -544,7 +557,7 @@ func TestMidTurnNoteRepairRestartUnavailableEvidenceAndStaleTurn(t *testing.T) {
 
 	t.Run("unavailable evidence store cannot ground correction", func(t *testing.T) {
 		h := newMidTurnRepairHarness(t)
-		st := &promptLoopTurnState{history: h.baseHistory("intent-1")}
+		st := h.newTurnState("intent-1")
 		created, err := h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
 			SessionID:            h.sess.ID,
 			CarrierID:            "carrier-ev-err",
@@ -578,7 +591,7 @@ func TestMidTurnNoteRepairRestartUnavailableEvidenceAndStaleTurn(t *testing.T) {
 
 	t.Run("stale token never closes turn or becomes final answer", func(t *testing.T) {
 		h := newMidTurnRepairHarness(t)
-		st := &promptLoopTurnState{history: h.baseHistory("intent-1")}
+		st := h.newTurnState("intent-1")
 		staleMsg := api.Message{
 			ID:      "stale-1",
 			Role:    api.MessageRoleAssistant,
@@ -618,7 +631,7 @@ func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) 
 
 	t.Run("stale mixed response blocks tools without exhausting newer pending target B", func(t *testing.T) {
 		h := newMidTurnRepairHarness(t)
-		st := &promptLoopTurnState{history: h.baseHistory("intent-1")}
+		st := h.newTurnState("intent-1")
 
 		targetA, err := h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
 			SessionID:            h.sess.ID,
@@ -643,7 +656,7 @@ func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) 
 		testutil.FailErr(t, "create target B", err)
 
 		// Send stale mixed response referencing retired token A + tool call.
-		mixedCalls := []api.ToolCall{{ID: "call-stale-mix", Name: "write", Args: map[string]any{"path": "app.go"}}}
+		mixedCalls := []api.ToolCall{{ID: "call-stale-mix", Name: "task", Args: map[string]any{"agent_type": "implement", "prompt": "mutate app.go"}}}
 		mixedA := api.Message{
 			ID:        "mixed-A",
 			Role:      api.MessageRoleAssistant,
@@ -722,7 +735,7 @@ func TestMidTurnNoteRepairMixedScopingCancellationAndStorageError(t *testing.T) 
 
 	t.Run("storage error on publish leaves no note and never resurrects exhausted target", func(t *testing.T) {
 		h := newMidTurnRepairHarness(t)
-		st := &promptLoopTurnState{history: h.baseHistory("intent-1")}
+		st := h.newTurnState("intent-1")
 		created, err := h.repos.MidTurnNoteRepairs.CreatePendingMidTurnNoteRepair(ctx, store.MidTurnNoteRepair{
 			SessionID:            h.sess.ID,
 			CarrierID:            "carrier-stor",

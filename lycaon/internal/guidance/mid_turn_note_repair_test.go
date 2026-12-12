@@ -121,8 +121,8 @@ func TestValidateMidTurnNoteRepairBoundaryAndNarrative(t *testing.T) {
 				Body:       []string{"package main"},
 			},
 			{
-				Handle:     "cmd#2",
-				Kind:       "cmd",
+				Handle:     "command#2",
+				Kind:       "command",
 				Shape:      evidence.ShapeCommand,
 				SourceTool: "command",
 				Body:       []string{"ok"},
@@ -151,13 +151,13 @@ func TestValidateMidTurnNoteRepairBoundaryAndNarrative(t *testing.T) {
 	t.Run("post-dispatch handle cannot retroactively ground preceding draft", func(t *testing.T) {
 		val := guidance.ValidateMidTurnNoteRepair(guidance.MidTurnNoteRepairValidationInput{
 			OriginalText:  orig,
-			CandidateBody: "Inspecting the startup handler before editing [cmd#2].",
+			CandidateBody: "Inspecting the startup handler before editing [command#2].",
 			SurfaceID:     "implement_routing",
 			LiveEvidence:  postDispatch,
 			Boundary:      boundary,
 		})
 		if val.Valid {
-			t.Fatalf("post-dispatch handle cmd#2 must NOT ground preceding draft")
+			t.Fatalf("post-dispatch handle command#2 must NOT ground preceding draft")
 		}
 		if val.Reason != guidance.MidTurnNoteHandleUngroundCode {
 			t.Fatalf("reason = %q, want %q", val.Reason, guidance.MidTurnNoteHandleUngroundCode)
