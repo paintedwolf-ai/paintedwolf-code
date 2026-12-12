@@ -2,7 +2,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openSearch, switchSession, type JumpDeps } from "./harness-jump.ts";
 import { resetContributionStoreForTest } from "../../contributions/contribution-store.ts";
-import { seedStockFrame } from "../../contributions/stock-frame-test.ts";
+import { seedStockFrame, stockBindingId } from "../../contributions/stock-frame-test.ts";
+import {
+  resetShortcutPrefsForTests,
+  saveShortcutOverride,
+} from "../../settings/system/shortcut-prefs.ts";
 import {
   attachDispatcher,
   registerCommandHandler,
@@ -11,6 +15,7 @@ import {
 
 afterEach(() => {
   document.body.replaceChildren();
+  resetShortcutPrefsForTests();
   resetDispatcherForTests();
   resetContributionStoreForTest();
   vi.unstubAllEnvs();
@@ -112,4 +117,55 @@ describe("openSearch", () => {
       }
     },
   );
+
+  it("dispatches a remapped search binding through the real shortcut handler", async () => {
+    seedStockFrame();
+    vi.stubEnv("TAURI_ENV_PLATFORM", "linux");
+    vi.stubGlobal("navigator", {
+      platform: "MacIntel",
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X)",
+    });
+    expect(await saveShortcutOverride(stockBindingId("search-open"), "Mod+J")).toEqual({
+      ok: true,
+    });
+
+    const detach = attachDispatcher();
+    const observed: KeyboardEvent[] = [];
+    const observer = (event: KeyboardEvent) => observed.push(event);
+    window.addEventListener("keydown", observer);
+    const unregister = registerCommandHandler("search.open", () => {
+      const el = document.createElement("div");
+      el.setAttribute("data-testid", "crossbar");
+      document.body.appendChild(el);
+    });
+
+    try {
+      const result = await openSearch();
+      expect(result).toMatchObject({ ok: true });
+      expect(observed).toHaveLength(1);
+      expect(observed[0]!.key).toBe("j");
+      expect(observed[0]!.code).toBe("KeyJ");
+      expect(observed[0]!.metaKey).toBe(false);
+      expect(observed[0]!.ctrlKey).toBe(true);
+      expect(observed[0]!.defaultPrevented).toBe(true);
+    } finally {
+      unregister();
+      window.removeEventListener("keydown", observer);
+      detach();
+    }
+  });
+
+  it("fails clearly without dispatching keydown when no search binding is active", async () => {
+    const onKeyDown = vi.fn();
+    window.addEventListener("keydown", onKeyDown);
+    try {
+      expect(await openSearch()).toEqual({
+        ok: false,
+        error: "no active search shortcut binding",
+      });
+      expect(onKeyDown).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", onKeyDown);
+    }
+  });
 });

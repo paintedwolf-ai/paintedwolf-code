@@ -127,10 +127,12 @@ export async function openSearch(): Promise<Json> {
   if (already) return { ok: true, state: "open" };
   const platform = shortcutPlatform();
   const commandId = nativeCommandId("search.open");
-  const binding =
-    (commandId
-      ? liveResolvedKeymap(platform, shortcutOverrides()).byCommand.get(commandId)?.[0]
-      : undefined) ?? "Mod+K";
+  const binding = commandId
+    ? liveResolvedKeymap(platform, shortcutOverrides()).byCommand.get(commandId)?.[0]
+    : undefined;
+  if (!binding) {
+    return { ok: false, error: "no active search shortcut binding" };
+  }
   const events = bindingToKeyboardEventInits(binding, platform);
   if (!events) {
     return { ok: false, error: `unproducible search shortcut: ${binding}` };
