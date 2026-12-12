@@ -84,6 +84,31 @@ type GuardContext struct {
 	Reach        toolreach.Request
 	Published    map[string]any
 	FromScenario bool
+	// ReviewObservation carries authoritative review refusal facts projected by the
+	// review producer, isolated from generic ObservationData and Published maps.
+	ReviewObservation *ReviewObservation
+	capturedDecl      *EngineDeclaration
+}
+
+// ReviewObservation holds authoritative review refusal facts bound to their producer source.
+type ReviewObservation struct {
+	SourceSymbol string
+	Values       map[string]any
+}
+
+// CaptureDeclaration pins the engine declaration captured at the start of an occurrence
+// so in-flight evaluation and copy rendering do not re-read process-global declarations.
+func (gc *GuardContext) CaptureDeclaration(decl *EngineDeclaration) {
+	if gc != nil && decl != nil {
+		gc.capturedDecl = decl
+	}
+}
+
+func (gc *GuardContext) effectiveDeclaration() *EngineDeclaration {
+	if gc != nil && gc.capturedDecl != nil {
+		return gc.capturedDecl
+	}
+	return InstalledEngineDeclaration()
 }
 
 // ClearMCPObservation zeros all MCP structural facts and clears MCPFields.

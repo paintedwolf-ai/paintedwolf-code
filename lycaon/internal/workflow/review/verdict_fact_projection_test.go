@@ -95,36 +95,43 @@ func TestReviewFactBindingsCatchSameTypeSwapsAndTypeMismatches(t *testing.T) {
 				details,
 			)
 			reject := toolrejection.AsToolReject(rawErr)
-			if reject == nil {
-				t.Fatalf("expected ToolReject, got %v", rawErr)
+			if reject == nil || reject.ReviewDetails == nil {
+				t.Fatalf("expected ToolReject with ReviewDetails, got %v", rawErr)
+			}
+			if reject.ReviewDetails.SourceSymbol != oar.ReviewDetailSourceSymbol {
+				t.Fatalf("ReviewDetails.SourceSymbol = %q, want %q", reject.ReviewDetails.SourceSymbol, oar.ReviewDetailSourceSymbol)
 			}
 			// Independent expectations directly from controlled inputs (no production helper).
-			if reject.Data["review_reason"] != sc.reason {
-				t.Fatalf("review_reason = %v, want %q", reject.Data["review_reason"], sc.reason)
+			vals := reject.ReviewDetails.Values
+			if vals["paintedwolf.review_reason"] != sc.reason {
+				t.Fatalf("paintedwolf.review_reason = %v, want %q", vals["paintedwolf.review_reason"], sc.reason)
 			}
-			if reject.Data["review_expected_call"] != sc.expectedCall {
-				t.Fatalf("review_expected_call = %v, want %q", reject.Data["review_expected_call"], sc.expectedCall)
+			if vals["paintedwolf.review_expected_call"] != sc.expectedCall {
+				t.Fatalf("paintedwolf.review_expected_call = %v, want %q", vals["paintedwolf.review_expected_call"], sc.expectedCall)
 			}
-			if reject.Data["review_terminal_value"] != sc.terminalValue {
-				t.Fatalf("review_terminal_value = %v, want %q", reject.Data["review_terminal_value"], sc.terminalValue)
+			if vals["paintedwolf.review_terminal_value"] != sc.terminalValue {
+				t.Fatalf("paintedwolf.review_terminal_value = %v, want %q", vals["paintedwolf.review_terminal_value"], sc.terminalValue)
 			}
-			if reject.Data["review_attempt"] != sc.attempt {
-				t.Fatalf("review_attempt = %v, want %d", reject.Data["review_attempt"], sc.attempt)
+			if vals["paintedwolf.review_attempt"] != sc.attempt {
+				t.Fatalf("paintedwolf.review_attempt = %v, want %d", vals["paintedwolf.review_attempt"], sc.attempt)
 			}
-			if reject.Data["review_iteration_cap"] != sc.iterationCap {
-				t.Fatalf("review_iteration_cap = %v, want %d", reject.Data["review_iteration_cap"], sc.iterationCap)
+			if vals["paintedwolf.review_iteration_cap"] != sc.iterationCap {
+				t.Fatalf("paintedwolf.review_iteration_cap = %v, want %d", vals["paintedwolf.review_iteration_cap"], sc.iterationCap)
 			}
-			if got, _ := reject.Data["review_missing_reviewers"].([]string); !slices.Equal(got, sc.missingReviewers) {
-				t.Fatalf("review_missing_reviewers = %v, want %v", got, sc.missingReviewers)
+			if got, _ := vals["paintedwolf.review_missing_reviewers"].([]string); !slices.Equal(got, sc.missingReviewers) {
+				t.Fatalf("paintedwolf.review_missing_reviewers = %v, want %v", got, sc.missingReviewers)
 			}
-			if got, _ := reject.Data["review_uncited_reviewers"].([]string); !slices.Equal(got, sc.uncitedReviewers) {
-				t.Fatalf("review_uncited_reviewers = %v, want %v", got, sc.uncitedReviewers)
+			if got, _ := vals["paintedwolf.review_uncited_reviewers"].([]string); !slices.Equal(got, sc.uncitedReviewers) {
+				t.Fatalf("paintedwolf.review_uncited_reviewers = %v, want %v", got, sc.uncitedReviewers)
 			}
-			if got, _ := reject.Data["review_ungrounded_sample"].([]string); !slices.Equal(got, sc.ungroundedSample) {
-				t.Fatalf("review_ungrounded_sample = %v, want %v", got, sc.ungroundedSample)
+			if got, _ := vals["paintedwolf.review_ungrounded_sample"].([]string); !slices.Equal(got, sc.ungroundedSample) {
+				t.Fatalf("paintedwolf.review_ungrounded_sample = %v, want %v", got, sc.ungroundedSample)
 			}
-			if got, _ := reject.Data["review_observed_handles"].([]string); !slices.Equal(got, sc.observedHandles) {
-				t.Fatalf("review_observed_handles = %v, want %v", got, sc.observedHandles)
+			if got, _ := vals["paintedwolf.review_observed_handles"].([]string); !slices.Equal(got, sc.observedHandles) {
+				t.Fatalf("paintedwolf.review_observed_handles = %v, want %v", got, sc.observedHandles)
+			}
+			if _, leaked := reject.Data["review_reason"]; leaked {
+				t.Fatalf("raw ToolReject.Data must not synthesize review_reason bypass key")
 			}
 
 			// Verify end-to-end consumption through the real OAR rule evaluator.

@@ -334,12 +334,13 @@ func marshalSubmitVerdictResult(res SubmitVerdictToolResult) (string, error) {
 }
 
 func rejectSubmitVerdict(tctx tools.ToolContext, code, phase string, details map[string]any) (string, error) {
+	reviewDetails, err := projectReviewDetails(details)
+	if err != nil {
+		return "", err
+	}
 	data := maps.Clone(details)
 	if data == nil {
 		data = map[string]any{}
-	}
-	if err := projectReviewDetails(data, details); err != nil {
-		return "", err
 	}
 	if tctx.Effects.Out != nil {
 		var subject *api.FeedbackSubject
@@ -351,7 +352,7 @@ func rejectSubmitVerdict(tctx tools.ToolContext, code, phase string, details map
 			WithFeedback(code, details, subject)
 	}
 	data["phase"] = phase
-	return "", &toolrejection.ToolReject{Code: code, Data: data}
+	return "", &toolrejection.ToolReject{Code: code, Data: data, ReviewDetails: reviewDetails}
 }
 
 // scanGroupRejectDetails names the cited ids that are not the run's groups,

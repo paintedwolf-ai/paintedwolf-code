@@ -95,8 +95,9 @@ func (p *GuardPipeline) EvaluateBlock(ctx context.Context, anchor string, gc *Gu
 	p.registerFactProviders(gc)
 	p.observeActivity(gc)
 	gc.DeriveToolClassFacts()
-	holder := newEvalHolder(gc, rules, p.counters)
-	publishOccurrenceAnchor(gc, anchor, p.declaration())
+	decl := p.declaration()
+	holder := newEvalHolderWithDecl(gc, rules, p.counters, decl)
+	publishOccurrenceAnchor(gc, anchor, decl)
 	p.counters.applyRunCounts(gc, anchor)
 
 	matched, selectionErrors := p.selectRulesForAnchor(rules, anchor, gc)

@@ -431,20 +431,191 @@ func TestInstalledHostBindingsRealCallablesAndOmissionFailures(t *testing.T) {
 		})
 	}
 
-	// Verify wrong-context isolation on activation(gc): review_reason is bound to tool.rejected, not tool.pre_invoke.
-	gcPre := NewGuardContext()
-	gcPre.Anchor = AnchorToolPreInvoke
-	gcPre.ObservationData = map[string]any{"review_reason": "spoofed_at_pre_invoke"}
-	actPre := activation(gcPre)
-	if v, exists := actPre["paintedwolf.review_reason"]; exists && v != "" {
-		t.Fatalf("review_reason leaked into inapplicable anchor %s: %v", AnchorToolPreInvoke, v)
+	// Generic ObservationData and Published cannot bypass reserved migrated review facts.
+	gcSpoof := NewGuardContext()
+	gcSpoof.Anchor = AnchorToolRejected
+	gcSpoof.ObservationData = map[string]any{"review_reason": "spoofed_from_obs"}
+	gcSpoof.Published["paintedwolf.review_reason"] = "spoofed_from_published"
+	actSpoof, err := activationWithDeclaration(gcSpoof, installed)
+	if err != nil {
+		t.Fatalf("activationWithDeclaration(spoof without ReviewObservation): %v", err)
+	}
+	if v, exists := actSpoof["paintedwolf.review_reason"]; exists && v != "" {
+		t.Fatalf("generic ObservationData/Published leaked into paintedwolf.review_reason: %v", v)
 	}
 
-	gcRej := NewGuardContext()
-	gcRej.Anchor = AnchorToolRejected
-	gcRej.ObservationData = map[string]any{"review_reason": "real_refusal_reason"}
-	actRej := activation(gcRej)
-	if got := actRej["paintedwolf.review_reason"]; got != "real_refusal_reason" {
-		t.Fatalf("review_reason at %s = %v, want real_refusal_reason", AnchorToolRejected, got)
+	// Authoritative ReviewObservation at tool.rejected publishes cleanly and beats conflicting Published/ObservationData.
+	gcAuth := NewGuardContext()
+	gcAuth.Anchor = AnchorToolRejected
+	gcAuth.ObservationData = map[string]any{"review_reason": "spoofed_obs"}
+	gcAuth.Published["paintedwolf.review_reason"] = "spoofed_pub"
+	gcAuth.ReviewObservation = &ReviewObservation{
+		SourceSymbol: ReviewDetailSourceSymbol,
+		Values: map[string]any{
+			"paintedwolf.review_reason": "authoritative_reason",
+		},
 	}
+	actAuth, err := activationWithDeclaration(gcAuth, installed)
+	if err != nil {
+		t.Fatalf("activationWithDeclaration(authoritative): %v", err)
+	}
+	if got := actAuth["paintedwolf.review_reason"]; got != "authoritative_reason" {
+		t.Fatalf("paintedwolf.review_reason = %v, want authoritative_reason", got)
+	}
+}
+
+// TestReviewFactRuleEvaluationIsolationDiagnosticsAndCapturedDeclaration proves through
+// real compiled OAR rule evaluation that:
+//   - conflicting Published and ObservationData cannot leak or override review facts,
+//   - missing details at the correct anchor leave explicit absence (no stale values),
+//   - malformed details or spoofed source symbols surface through OAR's TraceErrored/on_error contract,
+//   - an evaluation uses its captured EngineDeclaration rather than re-reading InstalledEngineDeclaration.
+func TestReviewFactRuleEvaluationIsolationDiagnosticsAndCapturedDeclaration(t *testing.T) {
+	installed := InstalledEngineDeclaration()
+	if installed == nil {
+		t.Fatal("InstalledEngineDeclaration returned nil")
+	}
+	env, err := installed.Environment()
+	if err != nil {
+		t.Fatalf("installed.Environment(): %v", err)
+	}
+
+	ruleYAML := `
+oar: "1.0"
+id: REVIEW_BINDING_CONTRACT_RULE
+namespace: test.review
+kind: policy
+on: tool.rejected
+effect: block
+on_error: fail_closed
+when: 'paintedwolf.review_reason == "authoritative_reason"'
+copy:
+  what: "review blocked"
+  cause: "{{ paintedwolf.review_reason }}"
+`
+	doc, err := oarcore.Load([]byte(ruleYAML), env)
+	if err != nil {
+		t.Fatalf("compile OAR rule: %v", err)
+	}
+	rule := &Rule{
+		ID:          doc.ID,
+		Namespace:   doc.Namespace,
+		Kind:        KindPolicy,
+		Anchor:      AnchorToolRejected,
+		Effect:      oarcore.EffectBlock,
+		OnError:     "fail_closed",
+		When:        `paintedwolf.review_reason == "authoritative_reason"`,
+		document:    doc,
+	}
+	rs := NewRuleSet([]*Rule{rule})
+	pipeline := NewGuardPipeline(rs, nil, NewCounterStore())
+	pipeline.EnableAnchor(AnchorToolRejected)
+
+	t.Run("conflicting_published_and_observation_data_cannot_trigger_or_override", func(t *testing.T) {
+		gc := NewGuardContext()
+		gc.ObservationData = map[string]any{"review_reason": "authoritative_reason"}
+		gc.Published["paintedwolf.review_reason"] = "authoritative_reason"
+		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
+		if err != nil {
+			t.Fatalf("EvaluateBlock: %v", err)
+		}
+		if res.Decision != nil {
+			t.Fatalf("spoofed Published/ObservationData must not fire rule, got %+v", res.Decision)
+		}
+	})
+
+	t.Run("absent_detail_at_applicable_anchor_clears_stale_values", func(t *testing.T) {
+		gc := NewGuardContext()
+		gc.Published["paintedwolf.review_reason"] = "authoritative_reason"
+		gc.ReviewObservation = &ReviewObservation{
+			SourceSymbol: ReviewDetailSourceSymbol,
+			Values: map[string]any{
+				"paintedwolf.review_attempt": 2,
+			},
+		}
+		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
+		if err != nil {
+			t.Fatalf("EvaluateBlock: %v", err)
+		}
+		if res.Decision != nil {
+			t.Fatalf("absent review_reason must not inherit stale Published value, got %+v", res.Decision)
+		}
+	})
+
+	t.Run("malformed_detail_surfaces_through_oar_error_contract", func(t *testing.T) {
+		gc := NewGuardContext()
+		gc.ReviewObservation = &ReviewObservation{
+			SourceSymbol: ReviewDetailSourceSymbol,
+			Values: map[string]any{
+				"paintedwolf.review_attempt": "not-an-int",
+			},
+		}
+		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
+		if err != nil {
+			t.Fatalf("EvaluateBlock: %v", err)
+		}
+		if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || !strings.Contains(res.Trace.Entries[0].Error, "does not match declared type") {
+			t.Fatalf("malformed review detail must surface TraceErrored diagnostic, got trace=%+v", res.Trace.Entries)
+		}
+		if res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock {
+			t.Fatalf("fail_closed rule must block on binding error, got decision=%+v", res.Decision)
+		}
+	})
+
+	t.Run("spoofed_source_symbol_surfaces_through_oar_error_contract", func(t *testing.T) {
+		gc := NewGuardContext()
+		gc.ReviewObservation = &ReviewObservation{
+			SourceSymbol: "untrusted.spoof.producer",
+			Values: map[string]any{
+				"paintedwolf.review_reason": "authoritative_reason",
+			},
+		}
+		res, err := pipeline.EvaluateBlock(t.Context(), AnchorToolRejected, gc)
+		if err != nil {
+			t.Fatalf("EvaluateBlock: %v", err)
+		}
+		if len(res.Trace.Entries) == 0 || res.Trace.Entries[0].Outcome != TraceErrored || !strings.Contains(res.Trace.Entries[0].Error, "unregistered source") {
+			t.Fatalf("spoofed source symbol must surface TraceErrored diagnostic, got trace=%+v", res.Trace.Entries)
+		}
+	})
+
+	t.Run("captured_declaration_is_used_even_when_installed_declaration_reloads", func(t *testing.T) {
+		// Create a distinct declaration that removes review_detail from paintedwolf.review_reason
+		// (so only the captured installed declaration recognizes paintedwolf.review_reason as a review binding).
+		reloaded := *installed
+		reloaded.HostFacts = append([]HostFactDecl(nil), installed.HostFacts...)
+		for i := range reloaded.HostFacts {
+			if reloaded.HostFacts[i].Name == "paintedwolf.review_reason" {
+				reloaded.HostFacts[i].ReviewDetail = ""
+			}
+		}
+		reloaded.bindings = nil
+
+		// Capture installed declaration on gc, then swap process-global InstalledEngineDeclaration to reloaded.
+		prev := InstalledEngineDeclaration()
+		InstallEngineDeclaration(&reloaded)
+		t.Cleanup(func() { InstallEngineDeclaration(prev) })
+
+		gc := NewGuardContext()
+		gc.Anchor = AnchorToolRejected
+		gc.CaptureDeclaration(installed)
+		gc.ReviewObservation = &ReviewObservation{
+			SourceSymbol: ReviewDetailSourceSymbol,
+			Values: map[string]any{
+				"paintedwolf.review_reason": "authoritative_reason",
+			},
+		}
+		// Evaluate via captured declaration (should succeed with authoritative_reason).
+		act, err := activationWithDeclaration(gc, gc.effectiveDeclaration())
+		if err != nil {
+			t.Fatalf("activationWithDeclaration with captured decl failed: %v", err)
+		}
+		if act["paintedwolf.review_reason"] != "authoritative_reason" {
+			t.Fatalf("captured declaration did not publish review_reason: got %v", act["paintedwolf.review_reason"])
+		}
+		// Whereas evaluating against the reloaded declaration (without that binding) must fail.
+		if _, err := activationWithDeclaration(gc, &reloaded); err == nil {
+			t.Fatal("reloaded declaration without review_reason binding should reject ReviewObservation")
+		}
+	})
 }

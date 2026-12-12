@@ -21,8 +21,8 @@ func verdictInvalidDetails(outline string, err error) map[string]any {
 }
 
 // publishReviewDetail projects a typed review refusal detail using its generated OAR FactKey
-// while preserving the raw feedback payload.
-func publishReviewDetail[T any](data, details map[string]any, detail string, key oar.FactKey[T]) error {
+// into the authoritative ReviewDetails payload keyed by published OAR fact name.
+func publishReviewDetail[T any](values, details map[string]any, detail string, key oar.FactKey[T]) error {
 	raw, exists := details[detail]
 	if !exists {
 		return nil
@@ -31,6 +31,6 @@ func publishReviewDetail[T any](data, details map[string]any, detail string, key
 	if !ok {
 		return fmt.Errorf("review detail %s (%s) has type %T, expected %T", detail, key.Name, raw, value)
 	}
-	data[oar.BareFactName(key.Name)] = value
+	values[key.Name] = value
 	return nil
 }

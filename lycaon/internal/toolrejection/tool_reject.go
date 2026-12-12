@@ -28,6 +28,7 @@ type ToolReject struct {
 	SecretRequestPosition string                               `json:"-"`
 	ProtectedRedirect     *ProtectedRedirect                   `json:"-"`
 	CapabilityContract    *toolcontract.ToolCapabilitySnapshot `json:"-"`
+	ReviewDetails         *ReviewDetails                       `json:"-"`
 	ArgumentValidation    bool                                 `json:"-"`
 	BeforeEffect          bool                                 `json:"-"`
 	// Guest-visible HTTP facts are set by the native refusal constructors.
@@ -47,6 +48,13 @@ type ToolReject struct {
 type ProtectedRedirect struct {
 	Hops       httpevidence.RedirectHops
 	References []string
+}
+
+// ReviewDetails carries authoritative review refusal observations produced by the
+// review refusal handler, kept separate from untrusted diagnostic metadata.
+type ReviewDetails struct {
+	SourceSymbol string
+	Values       map[string]any
 }
 
 // HTTPBodyError carries the native body's failed constraint without request bytes.

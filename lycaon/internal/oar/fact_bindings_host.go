@@ -9,7 +9,8 @@ import (
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
-const reviewDetailSourceSymbol = "github.com/lycaon/lycaon/internal/workflow/review.rejectSubmitVerdict"
+// ReviewDetailSourceSymbol is the compiled producer symbol bound to declared review refusal facts.
+const ReviewDetailSourceSymbol = "github.com/lycaon/lycaon/internal/workflow/review.rejectSubmitVerdict"
 
 // HostBindings assembles and validates the host's typed OAR bindings against decl.
 // Required facts and functions are derived independently from decl and its resolved
@@ -149,7 +150,7 @@ func reviewDetailRegistrations(decl *EngineDeclaration, env *oarcore.Environment
 			Name:     f.Name,
 			FactType: factDecl.Type,
 			Source: FactSource{
-				Symbol:      reviewDetailSourceSymbol,
+				Symbol:      ReviewDetailSourceSymbol,
 				Kind:        SourceReviewDetail,
 				Description: fmt.Sprintf("review refusal detail %q", f.ReviewDetail),
 			},
@@ -257,21 +258,46 @@ func (d *EngineDeclaration) HostBindingSet() (*BindingSet, error) {
 	return HostBindings(d)
 }
 
-// publishTypedReviewFacts routes declared review_detail facts through the validated
-// typed BindingSet publisher when evaluating at an applicable anchor, ensuring
-// authoritative review refusal details are typed, bound to their declared source symbol,
-// and cannot be published at inapplicable anchors.
-func publishTypedReviewFacts(gc *GuardContext, out map[string]any) {
-	if gc == nil || gc.Anchor == "" {
-		return
-	}
-	decl := InstalledEngineDeclaration()
+func reservedReviewFactNames(decl *EngineDeclaration) map[string]bool {
 	if decl == nil {
-		return
+		return nil
+	}
+	out := make(map[string]bool)
+	for _, f := range decl.HostFacts {
+		if strings.TrimSpace(f.ReviewDetail) != "" {
+			out[f.Name] = true
+		}
+	}
+	return out
+}
+
+// publishTypedReviewFacts enforces the closed publication boundary for migrated review
+// refusal facts using the evaluation's captured EngineDeclaration:
+//   - Any preexisting or generic value for a reserved review fact is unconditionally
+//     cleared (outside conformance scenario fixtures that carry no ReviewObservation).
+//   - Absent ReviewObservation leaves all review facts explicitly absent (zero default).
+//   - Present ReviewObservation must authenticate against its declared source symbol,
+//     applicable anchor, and declared OAR type; any failure is returned directly rather
+//     than swallowed so OAR's error/diagnostic contract handles it.
+func publishTypedReviewFacts(gc *GuardContext, decl *EngineDeclaration, reserved map[string]bool, out map[string]any) error {
+	if gc == nil {
+		return nil
+	}
+	preserveScenarioFixture := gc.FromScenario && gc.ReviewObservation == nil
+	if !preserveScenarioFixture {
+		for name := range reserved {
+			delete(out, name)
+		}
+	}
+	if gc.ReviewObservation == nil {
+		return nil
+	}
+	if decl == nil {
+		return fmt.Errorf("oar review binding: nil captured engine declaration")
 	}
 	bindings, err := decl.HostBindingSet()
 	if err != nil {
-		return
+		return fmt.Errorf("oar review binding: %w", err)
 	}
 	pub, err := bindings.NewPublisher(EvaluationContext{
 		Anchor:      gc.Anchor,
@@ -279,24 +305,24 @@ func publishTypedReviewFacts(gc *GuardContext, out map[string]any) {
 		Guard:       gc,
 	})
 	if err != nil {
-		return
+		return fmt.Errorf("oar review binding: %w", err)
 	}
-	for _, f := range decl.HostFacts {
-		if strings.TrimSpace(f.ReviewDetail) == "" {
-			continue
-		}
-		bare, ok := strings.CutPrefix(f.Name, decl.Host+".")
-		if !ok {
-			continue
-		}
-		if raw, exists := gc.ObservationData[bare]; exists {
-			if err := pub.publishBoundValue(f.Name, raw, reviewDetailSourceSymbol); err == nil {
-				out[f.Name] = pub.Project()[f.Name]
-				continue
-			}
-		}
-		if _, selErr := bindings.selectFactBinding(f.Name, pub.evalCtx); selErr != nil {
-			delete(out, f.Name)
+	srcPub, err := pub.ForSource(gc.ReviewObservation.SourceSymbol)
+	if err != nil {
+		return fmt.Errorf("oar review binding: %w", err)
+	}
+	names := make([]string, 0, len(gc.ReviewObservation.Values))
+	for name := range gc.ReviewObservation.Values {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if err := pub.publishBoundValue(name, gc.ReviewObservation.Values[name], srcPub.sourceSymbol); err != nil {
+			return fmt.Errorf("oar review binding: %w", err)
 		}
 	}
+	for name, val := range pub.Project() {
+		out[name] = val
+	}
+	return nil
 }

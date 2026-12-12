@@ -5,6 +5,7 @@ package review
 import (
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 var (
@@ -22,42 +23,43 @@ var (
 	factReviewTerminalValue    = oar.NewFactKey[string]("paintedwolf.review_terminal_value", oarcore.TypeString)
 )
 
-func projectReviewDetails(data, details map[string]any) error {
-	if err := publishReviewDetail(data, details, "reason", factReviewReason); err != nil {
-		return err
+func projectReviewDetails(details map[string]any) (*toolrejection.ReviewDetails, error) {
+	values := make(map[string]any, len(details))
+	if err := publishReviewDetail(values, details, "reason", factReviewReason); err != nil {
+		return nil, err
 	}
-	if err := publishReviewDetail(data, details, "expected_call", factReviewExpectedCall); err != nil {
-		return err
+	if err := publishReviewDetail(values, details, "expected_call", factReviewExpectedCall); err != nil {
+		return nil, err
 	}
-	if err := publishReviewDetail(data, details, "unknown_groups", factReviewUnknownGroups); err != nil {
-		return err
+	if err := publishReviewDetail(values, details, "unknown_groups", factReviewUnknownGroups); err != nil {
+		return nil, err
 	}
-	if err := publishReviewDetail(data, details, "scan_id_groups", factReviewScanIDGroups); err != nil {
-		return err
+	if err := publishReviewDetail(values, details, "scan_id_groups", factReviewScanIDGroups); err != nil {
+		return nil, err
 	}
-	if err := publishReviewDetail(data, details, "empty_set_asides", factReviewEmptySetAsides); err != nil {
-		return err
+	if err := publishReviewDetail(values, details, "empty_set_asides", factReviewEmptySetAsides); err != nil {
+		return nil, err
 	}
-	if err := publishReviewDetail(data, details, "missing_reviewers", factReviewMissingReviewers); err != nil {
-		return err
+	if err := publishReviewDetail(values, details, "missing_reviewers", factReviewMissingReviewers); err != nil {
+		return nil, err
 	}
-	if err := publishReviewDetail(data, details, "uncited_reviewers", factReviewUncitedReviewers); err != nil {
-		return err
+	if err := publishReviewDetail(values, details, "uncited_reviewers", factReviewUncitedReviewers); err != nil {
+		return nil, err
 	}
-	if err := publishReviewDetail(data, details, "ungrounded_sample", factReviewUngroundedSample); err != nil {
-		return err
+	if err := publishReviewDetail(values, details, "ungrounded_sample", factReviewUngroundedSample); err != nil {
+		return nil, err
 	}
-	if err := publishReviewDetail(data, details, "observed_handles", factReviewObservedHandles); err != nil {
-		return err
+	if err := publishReviewDetail(values, details, "observed_handles", factReviewObservedHandles); err != nil {
+		return nil, err
 	}
-	if err := publishReviewDetail(data, details, "attempt", factReviewAttempt); err != nil {
-		return err
+	if err := publishReviewDetail(values, details, "attempt", factReviewAttempt); err != nil {
+		return nil, err
 	}
-	if err := publishReviewDetail(data, details, "iteration_cap", factReviewIterationCap); err != nil {
-		return err
+	if err := publishReviewDetail(values, details, "iteration_cap", factReviewIterationCap); err != nil {
+		return nil, err
 	}
-	if err := publishReviewDetail(data, details, "terminal_value", factReviewTerminalValue); err != nil {
-		return err
+	if err := publishReviewDetail(values, details, "terminal_value", factReviewTerminalValue); err != nil {
+		return nil, err
 	}
-	return nil
+	return &toolrejection.ReviewDetails{SourceSymbol: oar.ReviewDetailSourceSymbol, Values: values}, nil
 }

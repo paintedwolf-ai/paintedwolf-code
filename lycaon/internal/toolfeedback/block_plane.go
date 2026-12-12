@@ -4,6 +4,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 
 	"context"
+	"maps"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 
@@ -186,6 +187,12 @@ func ApplyToolRejectObservations(gc *oar.GuardContext, tr *toolrejection.ToolRej
 	if tr.CapabilityContract != nil {
 		snapshot := *tr.CapabilityContract
 		gc.Invocation.CapabilityContract = &snapshot
+	}
+	if tr.ReviewDetails != nil {
+		gc.ReviewObservation = &oar.ReviewObservation{
+			SourceSymbol: tr.ReviewDetails.SourceSymbol,
+			Values:       maps.Clone(tr.ReviewDetails.Values),
+		}
 	}
 	// [OAR-FACT-10] A handler or host-state failure is not an argument check.
 	if tr.ArgumentValidation {
