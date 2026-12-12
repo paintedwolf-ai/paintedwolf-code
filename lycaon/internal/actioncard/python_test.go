@@ -17,7 +17,7 @@ func TestPythonTitleSanitizationAndFallbacks(t *testing.T) {
 		t.Parallel()
 		args := map[string]any{"code": "print(1)", "purpose": "  Summarize\tQ4\n\rrevenue  "}
 		call := ForCall(api.ToolCall{ID: "c1", Name: "python", Args: args})
-		res := ForResult(api.ToolResult{Tool: "python", ToolCallID: "c1", ToolArgs: args}, nil)
+		res := ForResult(ResultInput{Result: api.ToolResult{Tool: "python", ToolCallID: "c1", ToolArgs: args}})
 		if call == nil || res == nil {
 			t.Fatalf("expected non-nil descriptors, got call=%v res=%v", call, res)
 		}
@@ -239,7 +239,7 @@ func TestPythonOutcomesAndRowRules(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			desc := ForResult(tc.result, nil)
+			desc := ForResult(ResultInput{Result: tc.result})
 			if desc == nil {
 				t.Fatal("ForResult returned nil")
 			}
@@ -269,12 +269,12 @@ func TestPythonCardReceiptLink(t *testing.T) {
 	zero := 0
 	const receiptID = "11111111-2222-3333-4444-555555555555"
 
-	withReceipt := ForResult(api.ToolResult{
+	withReceipt := ForResult(ResultInput{Result: api.ToolResult{
 		Tool:            "python",
 		ToolArgs:        map[string]any{"code": "print(1)"},
 		CardFacts:       []api.ActionFact{{Kind: api.ActionFactResult, Outcome: "passed", ExitCode: &zero}},
 		PythonReceiptID: receiptID,
-	}, nil)
+	}})
 	if withReceipt == nil {
 		t.Fatal("expected descriptor")
 	}
@@ -289,11 +289,11 @@ func TestPythonCardReceiptLink(t *testing.T) {
 	}
 
 	// A22 / legacy py-exec-...: no PythonReceiptID -> no Receipt link.
-	withoutReceipt := ForResult(api.ToolResult{
+	withoutReceipt := ForResult(ResultInput{Result: api.ToolResult{
 		Tool:      "python",
 		ToolArgs:  map[string]any{"code": "print(1)"},
 		CardFacts: []api.ActionFact{{Kind: api.ActionFactResult, Outcome: "passed", ExitCode: &zero}},
-	}, nil)
+	}})
 	if withoutReceipt == nil {
 		t.Fatal("expected descriptor without receipt")
 	}

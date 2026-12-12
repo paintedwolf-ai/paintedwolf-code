@@ -1,5 +1,7 @@
 import { createEffect, untrack } from "solid-js";
 import { LycaonApiError } from "../api/http.ts";
+import { BackendTransportError } from "../platform/connection/request-connectivity.ts";
+import { recordFilesTransportFailure } from "../platform/desktop/files-transport-log.ts";
 import { engineDown } from "../platform/connection/engine-supervision.ts";
 import { ClientNoticeError } from "./client-notices.ts";
 import { projectScope } from "./notice-scope.ts";
@@ -42,6 +44,9 @@ export function reportSurfaceFailure(
   }
   const text = message?.trim() || failureMessage(failure);
   if (!text) return;
+  if (copy.code === "files_tree_unavailable" && failure instanceof BackendTransportError) {
+    void recordFilesTransportFailure(failure, projectId);
+  }
   publishNotice(
     { code: copy.code, title: copy.title, message: text, suggestedAction: copy.suggestedAction },
     projectScope(projectId),

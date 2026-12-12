@@ -19,13 +19,12 @@ type Part struct {
 	Writes func(ctx context.Context, store DBTX, storeBytes uint64) (uint64, error)
 }
 
-// Revision5 composes the transformations from the shipped revision 4 schema.
-func Revision5(target Baseline) Step {
-	return composeStep(Step{
-		ID:       "source-manifests-and-command-records",
-		Checksum: "4b5bb0ae1d3cd2dba62a2f58cbe00c0d74e7cae98fe70fc291ea30285b3bdae9",
-		From:     manifestLayoutSource, To: target,
-	}, SourceManifestLayout(), VaultUnlockAway(), EffectPermitIdentity(), ProgramReceipts(), SourceLinkKind(), SessionProgressRows(), TurnLoadVisibility(), EvidenceRootID(), ToolResultFileEdits(), Briefings(), LiveModelOutputs(), WorkerRecords(), VersionReclaimProbe(), ProgramPublications(), WorkflowManifestStorage(), OutsideNamespace(), ChatLocations(), CommandWindowCoverage(), SessionMode(), SourceRequestFirstAnswer(), Watches(), WorktreeInventory(), WorktreeChatUsage(), HomeStarts(), CommandCompletions(), CompletionCues(), ScratchNames())
+// Revision5 composes the transformations to revision 5. Until a published
+// build holds revision 5, a schema change appends its part here.
+func Revision5() Step {
+	return composeStep(Step{ID: "source-manifests-and-command-records", Revision: 5}, SourceManifestLayout(), VaultUnlockAway(), EffectPermitIdentity(), ProgramReceipts(), SourceLinkKind(), SessionProgressRows(), TurnLoadVisibility(), EvidenceRootID(), ToolResultFileEdits(), Briefings(), LiveModelOutputs(), WorkerRecords(), VersionReclaimProbe(), ProgramPublications(), WorkflowManifestStorage(), OutsideNamespace(), ChatLocations(), CommandWindowCoverage(), SessionMode(), SourceRequestFirstAnswer(), Watches(), WorktreeInventory(), WorktreeChatUsage(), HomeStarts(), CommandCompletions(), CompletionCues(), ScratchNames(),
+		RecoveryFormat(), ProgressVerification(), SecretVariables(), PythonReceipts(), FolderVariables(), SessionDeleteReclamations(),
+		WatchMatchReceipt(), CheckpointFamilyScopes(), PathGrantRecord(), LocalPortGrant(), CapabilityGrantStore(), AuthorityKinds(), WorkerRoundBrief(), SessionEntrySlots(), NoteCarrier())
 }
 
 func composeStep(step Step, parts ...Part) Step {

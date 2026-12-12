@@ -23,10 +23,13 @@ def selection(checkpoint: dict, session: str, calls: list[dict], arguments: dict
     approval = checkpoint.get('tool_approval', {})
     call_id, plan = approval.get('tool_call_id'), approval.get('plan', {})
     matches = [call for call in calls if call.get('id') == call_id]
+    count = approval.get('joined_count', 1)
+    # The coalescer seeds a single pending entry with its originating tool call.
+    ids = approval.get('joined_tool_call_ids')
     if (not token(call_id) or len(matches) != 1 or matches[0].get('name') != 'command'
             or json.dumps(matches[0].get('args'), sort_keys=True) != json.dumps(arguments, sort_keys=True)
             or matches[0].get('args_malformed') or matches[0].get('args_truncated')
-            or approval.get('joined_count', 1) != 1 or approval.get('joined_tool_call_ids')
+            or type(count) is not int or count != 1 or ids not in (None, [], [call_id])
             or plan.get('stage') != 'pre_spawn' or plan.get('subject', {}).get('kind') != 'host_execution'
             or plan.get('held_release') is not None):
         raise ValueError('host execution approval is not bound to the exact fixed command')

@@ -1,4 +1,5 @@
 import { outsideFileId } from "../source/outside-namespace.ts";
+import { WORKER_WORKSPACE_UNAVAILABLE } from "../source/worker-workspace-unavailable.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
 import { createSignal } from "solid-js";
 import { normalizeEolForEditor } from "../../components/source/editor/eol.ts";
@@ -29,8 +30,9 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
       await editorReplica(buf.documentId)?.synchronize();
       const reviewedRevision = editorReplica(buf.documentId)?.accepted.revision;
       if (reviewedRevision == null) throw new Error("The editor document is unavailable.");
+      if (buf.jobId && !buf.workspaceKey) throw new Error(WORKER_WORKSPACE_UNAVAILABLE);
       const res = await c.getProjectSource(projectId(), buf.path, {
-        workerId: buf.jobId,
+        ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),
         rootId: buf.rootId || undefined,
         fileId: outsideFileId(projectId(), buf),
         sessionId: sourceSessionId(),
@@ -85,8 +87,9 @@ export function createFileMergeCommands({ projectId, client, sourceSessionId, st
       dropFilesEditorHandlers(projectId(), key);
     } catch (err: unknown) {
       if (isSourceWriteConflict(err)) {
+        if (buf.jobId && !buf.workspaceKey) throw new Error(WORKER_WORKSPACE_UNAVAILABLE);
         const res = await c.getProjectSource(projectId(), buf.path, {
-          workerId: buf.jobId,
+          ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),
           rootId: buf.rootId || undefined,
           fileId: outsideFileId(projectId(), buf),
           sessionId: sourceSessionId(),

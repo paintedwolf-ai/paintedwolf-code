@@ -1,7 +1,16 @@
 {
  "affected": [
   {
-   "ecosystem_specific": {},
+   "ecosystem_specific": {
+    "imports": [
+     {
+      "path": "github.com/labstack/echo/v4",
+      "symbols": [
+       "context.RealIP"
+      ]
+     }
+    ]
+   },
    "package": {
     "ecosystem": "Go",
     "name": "github.com/labstack/echo/v4"
@@ -60,7 +69,7 @@
  },
  "details": "Rate Limiter Bypass via Spoofed X-Forwarded-For Header in Default Configuration in github.com/labstack/echo",
  "id": "GO-2026-6872",
- "modified": "2026-11-24T15:56:00Z",
+ "modified": "2026-12-09T23:03:57Z",
  "published": "2026-11-05T22:54:32Z",
  "references": [
   {

@@ -256,7 +256,12 @@ func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir s
 		} else {
 			setDigest("config", "absent")
 		}
-		setErr(os.WriteFile(filepath.Join(stageGitDir, "config"), SanitizeGitConfig(cfgBytes), 0o644))
+		sanitized, sErr := SanitizeGitConfig(cfgBytes)
+		if sErr != nil {
+			setErr(sErr)
+			return
+		}
+		setErr(os.WriteFile(filepath.Join(stageGitDir, "config"), sanitized, 0o644))
 	}()
 	go func() {
 		defer wg.Done()
@@ -350,6 +355,15 @@ func stageCapturedIndex(gitDir, stageGitDir string, present bool) (string, error
 	idxBytes, err := os.ReadFile(srcIndex)
 	if err != nil {
 		return "", err
+	}
+	shared, err := SharedIndexNames(gitDir)
+	if err != nil {
+		return "", err
+	}
+	for _, name := range shared {
+		if err := copyOptionalStageFile(filepath.Join(gitDir, name), filepath.Join(stageGitDir, name)); err != nil {
+			return "", err
+		}
 	}
 	dstIndex := filepath.Join(stageGitDir, "index")
 	if err := os.WriteFile(dstIndex, idxBytes, 0o644); err != nil {

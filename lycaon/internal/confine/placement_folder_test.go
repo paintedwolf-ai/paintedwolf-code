@@ -93,7 +93,7 @@ func TestDefaultRootAboveAPlacementFolderStaysAndDeniesTheFolder(t *testing.T) {
 	testutil.FailErr(t, "write registry", os.WriteFile(filepath.Join(state, enginepaths.WorkerPlacementsFileName),
 		[]byte(`{"format_version":1,"folders":[{"id":"placement","path":"`+folder+`","volume_root":"`+parent+`","kind":"outside_roots"}],"branches":{}}`), 0o600))
 
-	roots, err := confine.WriteRootsForBoundary("", []string{t.TempDir()}, nil, "")
+	roots, err := confine.WriteRootsForBoundary([]string{t.TempDir()}, nil, "")
 	testutil.FailErr(t, "write roots", err)
 	if !slices.Contains(roots, parent) {
 		t.Fatalf("the cache root was dropped: %v", roots)

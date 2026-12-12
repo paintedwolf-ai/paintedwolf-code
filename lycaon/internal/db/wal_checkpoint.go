@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"os"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const walFramesPinnedWarn = 10_000
@@ -103,9 +105,12 @@ func RunWALCheckpointer(ctx context.Context, store *Store, dbPath string) error 
 	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("db.RunWALCheckpointer", time.Second)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ticker.C:
+			tick.Wake()
 			if store.audit.active() || store.truncatePending.Load() {
 				if err := checkpointOnce(ctx, store, dbPath); err != nil {
 					return err

@@ -116,7 +116,7 @@ class TestTB06SidecarRewind(unittest.TestCase):
                         "origin": "agent", "cause": "agent_edit_held", "session_id": "session", "landing": "editor_document",
                         "content_sha256": tb06.sha256_bytes(b"line1\nagent-v1\n"),
                         "effect_id": "unexpected-effect" if fault == "held bytes on disk" else None}
-                with patch.object(tb06, "_query_file_versions_with_effects_ro", return_value=[held]), \
+                with patch.object(tb06, "observe_file_versions", return_value=[held]), \
                         patch.object(tb06, "_create_application", return_value=live) as create, \
                         patch.object(tb06, "_restart_application", return_value=restarted) as restart, \
                         patch.object(tb06, "_open_session", return_value=("session", "project", "root")), \

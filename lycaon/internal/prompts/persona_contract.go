@@ -261,17 +261,22 @@ func ValidatePersonaContractCoverage(cfg *PersonaContract, agentIDs []string) er
 // PersonaDataMapForReader builds render variables from an agent contract row,
 // resolving declarative process variants against reader when reader.Valid().
 func PersonaDataMapForReader(def AgentPersonaDef, reader Reader) map[string]any {
+	return map[string]any{
+		"role_title": strings.TrimSpace(def.Delta.RoleTitle),
+		"focus":      strings.TrimSpace(def.Delta.Focus),
+		"process":    formatProcessList(resolvedProcessSteps(def, reader)),
+	}
+}
+
+// resolvedProcessSteps is the process list a persona render shows for reader.
+func resolvedProcessSteps(def AgentPersonaDef, reader Reader) []string {
 	resolved := make([]string, 0, len(def.Delta.Process))
 	for _, step := range def.Delta.Process {
 		if text := resolveProcessStep(step, reader); text != "" {
 			resolved = append(resolved, text)
 		}
 	}
-	return map[string]any{
-		"role_title": strings.TrimSpace(def.Delta.RoleTitle),
-		"focus":      strings.TrimSpace(def.Delta.Focus),
-		"process":    formatProcessList(resolved),
-	}
+	return resolved
 }
 
 func resolveProcessStep(step PersonaProcessStep, reader Reader) string {

@@ -30,28 +30,6 @@ func (escalatedGrounding) AfterPrompt(context.Context, string, []string) error {
 
 func (escalatedGrounding) Reset(string) {}
 
-// sessionEventsFor drains every delivered session event for one session.
-func sessionEventsFor(t *testing.T, hub *events.MemoryHub, ch <-chan api.EventEnvelope, sessionID string) []api.SessionEvent {
-	t.Helper()
-	hub.FlushDebounced()
-	var out []api.SessionEvent
-	for {
-		select {
-		case envelope := <-ch:
-			if envelope.Topic != api.EventTopicSession {
-				continue
-			}
-			var event api.SessionEvent
-			testutil.FailErr(t, "decode session event", json.Unmarshal(envelope.Data, &event))
-			if event.ID == sessionID {
-				out = append(out, event)
-			}
-		default:
-			return out
-		}
-	}
-}
-
 func lastSessionEvent(t *testing.T, published []api.SessionEvent) api.SessionEvent {
 	t.Helper()
 	if len(published) == 0 {
@@ -61,22 +39,54 @@ func lastSessionEvent(t *testing.T, published []api.SessionEvent) api.SessionEve
 }
 
 // observePendingPrompts wires a publisher that reads session state from mgr.
-func observePendingPrompts(t *testing.T, mgr *Host, st *store.Repositories) (*events.MemoryHub, *api.Session, <-chan api.EventEnvelope) {
+func observePendingPrompts(t *testing.T, mgr *Host, st *store.Repositories) (*api.Session, func() []api.SessionEvent) {
 	t.Helper()
 	hub := events.NewMemoryHub()
-	mgr.SetEventPublisher(&events.Publisher{Hub: hub, SessionState: mgr.Runner.SubmissionState})
+	publisher := &events.Publisher{Hub: hub, SessionState: mgr.Runner.SubmissionState}
+	mgr.SetEventPublisher(publisher)
+	outbox := eventoutbox.New(st.DB(), hub)
+	t.Cleanup(func() { testutil.FailErr(t, "close session outbox", outbox.Close()) })
+	st.SetEventOutbox(outbox, publisher)
+	st.SetPromptPending(mgr.Runner.SubmissionState)
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)
 	ch, unsubscribe, err := hub.Subscribe(t.Context(), events.Subscription{Project: sess.ProjectID, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to session events", err)
 	t.Cleanup(unsubscribe)
-	return hub, sess, ch
+	var revision uint64
+	return sess, func() []api.SessionEvent {
+		t.Helper()
+		testutil.FailErr(t, "deliver session records", outbox.Wait(t.Context()))
+		hub.FlushDebounced()
+		var applied []api.SessionEvent
+		for {
+			select {
+			case envelope := <-ch:
+				if envelope.Topic != api.EventTopicSession || envelope.Scope.SessionID != sess.ID {
+					continue
+				}
+				if envelope.EntityRevision == 0 {
+					t.Fatal("session event has no revision")
+				}
+				// Den ignores older snapshots that arrive after a newer revision.
+				if envelope.EntityRevision < revision {
+					continue
+				}
+				revision = envelope.EntityRevision
+				var event api.SessionEvent
+				testutil.FailErr(t, "decode session event", json.Unmarshal(envelope.Data, &event))
+				applied = append(applied, event)
+			default:
+				return applied
+			}
+		}
+	}
 }
 
 func TestIdleBoundaryBetweenPromptTurnsStatesTheWaitingPrompt(t *testing.T) {
 	ctx := t.Context()
 	mgr, st := newTestManager(t)
-	hub, sess, ch := observePendingPrompts(t, mgr, st)
+	sess, sessionEvents := observePendingPrompts(t, mgr, st)
 
 	// Attachments keep the first prompt out of the draft; the second waits behind it.
 	firstInput := promptinput.Input{ContentParts: []api.MessageContentPart{{
@@ -94,7 +104,7 @@ func TestIdleBoundaryBetweenPromptTurnsStatesTheWaitingPrompt(t *testing.T) {
 	testutil.FailErr(t, "run both prompts", err)
 
 	var boundaries []api.SessionEvent
-	for _, event := range sessionEventsFor(t, hub, ch, sess.ID) {
+	for _, event := range sessionEvents() {
 		if event.Status == api.SessionStatusIdle && event.IdleDisposition != "" {
 			boundaries = append(boundaries, event)
 		}
@@ -118,7 +128,7 @@ func TestIdleBoundaryBetweenPromptTurnsStatesTheWaitingPrompt(t *testing.T) {
 func TestPromptRefusedBeforeItsTurnStopsPending(t *testing.T) {
 	ctx := t.Context()
 	mgr, st := newTestManager(t)
-	hub, sess, ch := observePendingPrompts(t, mgr, st)
+	sess, sessionEvents := observePendingPrompts(t, mgr, st)
 	mgr.SetGroundingHook(escalatedGrounding{})
 
 	in := promptinput.Input{Text: "Continue."}
@@ -128,7 +138,7 @@ func TestPromptRefusedBeforeItsTurnStopsPending(t *testing.T) {
 		t.Fatalf("run error = %v, want grounding escalation before the turn", err)
 	}
 
-	published := sessionEventsFor(t, hub, ch, sess.ID)
+	published := sessionEvents()
 	if last := lastSessionEvent(t, published); last.PromptPending || last.Status != api.SessionStatusIdle || last.IdleDisposition != "" {
 		t.Fatalf("session events = %+v, want an idle update with no prompt pending and no turn boundary", published)
 	}
@@ -140,7 +150,7 @@ func TestPromptRefusedBeforeItsTurnStopsPending(t *testing.T) {
 func TestPromptStopsPendingWhenItsTurnBegins(t *testing.T) {
 	ctx := t.Context()
 	mgr, st := newTestManager(t)
-	hub, sess, ch := observePendingPrompts(t, mgr, st)
+	sess, sessionEvents := observePendingPrompts(t, mgr, st)
 	mgr.Coordinator.Model.LLM = failingTurnClient{&failure.ProviderEmptyCompletionError{ProviderID: "fixture"}}
 
 	in := promptinput.Input{Text: "Continue."}
@@ -150,7 +160,7 @@ func TestPromptStopsPendingWhenItsTurnBegins(t *testing.T) {
 		t.Fatal("run succeeded, want the provider failure inside the turn")
 	}
 
-	published := sessionEventsFor(t, hub, ch, sess.ID)
+	published := sessionEvents()
 	var sawBusy, sawBoundary bool
 	for i, event := range published {
 		if event.PromptPending {
@@ -180,7 +190,7 @@ func TestPromptStopsPendingWhenItsTurnBegins(t *testing.T) {
 func TestAbandonedPromptFailsAndStopsPending(t *testing.T) {
 	ctx := t.Context()
 	mgr, st := newTestManager(t)
-	hub, sess, ch := observePendingPrompts(t, mgr, st)
+	sess, sessionEvents := observePendingPrompts(t, mgr, st)
 
 	in := promptinput.Input{Text: "Continue."}
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), in, in)
@@ -192,14 +202,14 @@ func TestAbandonedPromptFailsAndStopsPending(t *testing.T) {
 	if stored.Status != store.PromptSubmissionFailed {
 		t.Fatalf("receipt status = %s, want failed so recovery does not run it later", stored.Status)
 	}
-	published := sessionEventsFor(t, hub, ch, sess.ID)
+	published := sessionEvents()
 	if len(published) != 1 || published[0].PromptPending {
 		t.Fatalf("session events = %+v, want one update with no prompt pending", published)
 	}
 
 	// A receipt that is already terminal is left alone.
 	testutil.FailErr(t, "abandon settled submission", mgr.Submissions.AbandonPromptSubmission(ctx, row.ID, errors.New("again")))
-	if again := sessionEventsFor(t, hub, ch, sess.ID); len(again) != 0 {
+	if again := sessionEvents(); len(again) != 0 {
 		t.Fatalf("session events = %+v, want none for a receipt that already closed", again)
 	}
 }
@@ -207,7 +217,7 @@ func TestAbandonedPromptFailsAndStopsPending(t *testing.T) {
 func TestDraftItemsPendUnlessHeldForEditing(t *testing.T) {
 	ctx := t.Context()
 	mgr, st := newTestManager(t)
-	hub, sess, ch := observePendingPrompts(t, mgr, st)
+	sess, sessionEvents := observePendingPrompts(t, mgr, st)
 
 	in := promptinput.Input{Text: "do this next"}
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), in, in)
@@ -218,20 +228,20 @@ func TestDraftItemsPendUnlessHeldForEditing(t *testing.T) {
 	if _, err := mgr.Submissions.RunPromptSubmission(ctx, row.ID); err != nil {
 		t.Fatalf("route to the next-turn draft: %v", err)
 	}
-	if last := lastSessionEvent(t, sessionEventsFor(t, hub, ch, sess.ID)); !last.PromptPending {
+	if last := lastSessionEvent(t, sessionEvents()); !last.PromptPending {
 		t.Fatalf("routed update = %+v, want an unheld draft item pending", last)
 	}
 
 	draft, err := mgr.Chats.Drafts.SetHold(ctx, sess.ID, mgr.Chats.Drafts.Snapshot(sess.ID).Revision, true)
 	testutil.FailErr(t, "hold draft", err)
-	if last := lastSessionEvent(t, sessionEventsFor(t, hub, ch, sess.ID)); last.PromptPending {
+	if last := lastSessionEvent(t, sessionEvents()); last.PromptPending {
 		t.Fatalf("held update = %+v, want a held draft item to wait on the person", last)
 	}
 
 	if _, err := mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision); err != nil {
 		t.Fatalf("reserve the held item: %v", err)
 	}
-	if last := lastSessionEvent(t, sessionEventsFor(t, hub, ch, sess.ID)); !last.PromptPending {
+	if last := lastSessionEvent(t, sessionEvents()); !last.PromptPending {
 		t.Fatalf("send update = %+v, want the reserved item pending again", last)
 	}
 }
@@ -304,7 +314,7 @@ func TestQueuedReceiptClaimDoesNotDeadlockSessionSeenPublication(t *testing.T) {
 	database := testdbfixture.Open(t, "queue-seen.db")
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	st := store.NewSQL(database)
-	st.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()))
+	st.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()), &events.Publisher{})
 	manager := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	sess, err := st.Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)

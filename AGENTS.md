@@ -10,6 +10,7 @@ policy before editing. Start unfamiliar work at [docs](docs/README.md) and
 
 ## Operating rules
 
+- Design and verify language-aware features for every supported language according to the [supported-language capability matrix](docs/supported-languages.md#capability-matrix).
 - **Judge safety end to end:** a locally conservative safeguard must not create
   greater overall risk, make successful use or recovery impractical, or shift
   avoidable burden onto the user.
@@ -113,6 +114,7 @@ with a scoped target. Run each gate once; do not combine gates or repeat subsets
 For prose-only changes, review the diff, links, anchors, whitespace, and policy
 consistency; skip build/lint/test gates and wording tests. Executable examples,
 contracts, configuration, and shipped prompts need relevant verification.
+Do not add thin regression tests or prompt tests.
 Automated tests use fixtures and `LYCAON_LLM_MOCK=1`, never real LLM calls.
 Live model benchmarks require explicit authorization. Fix causes; never `t.Skip`
 failures to get green. Test conventions: [backend](lycaon/AGENTS.md#testing) and
@@ -195,7 +197,7 @@ before local verification.
   Use `gocache:trim` only for requested maintenance. Lower `PW_TEST_WORKERS` if
   needed; never raise it to clear the queue.
 
-Before changing verification infrastructure, read [test strategy](docs/test-strategy.md#concurrency-and-type-floors)
+Before changing verification infrastructure, read [test strategy](docs/test-strategy.md#verification-scheduling)
 and [capture/locking](docs/dev-tasks.md#digest-captures-and-locking). Gate composition
 and Go recipes belong in `scripts/verification-plan.json`. Use `./task test:runner`
 for scheduler changes and `./task test:stress` for scale-sensitive changes.
@@ -233,11 +235,10 @@ person roles, and per-operation/event authorization in `internal/people`.
 Before changing persisted state, wire shapes, overlays, or agent-public vocabulary,
 classify the artifact using [compatibility](docs/compatibility.md).
 
-- **Database:** if a published build holds the current revision, record that baseline in
-  `lycaon/internal/db/released-baselines.json`, advance `SchemaVersion` once, and register
-  a migration under `lycaon/internal/db/migrations`; otherwise extend the current revision's
-  step. Keep `schema.sql` the complete fresh target. No dual reads. Refuse unknown
-  shapes without mutation. Capture a verified recovery snapshot before live upgrades.
+- **Database:** follow the one [schema change rule](docs/compatibility.md#schema-changes).
+  Preserve database compatibility only for baselines listed in [released-baselines.json](lycaon/internal/db/released-baselines.json).
+  Keep `schema.sql` the complete fresh target. No dual reads. Refuse unknown shapes
+  without mutation. Capture a verified recovery snapshot before live upgrades.
 - **Wire:** change `docs/openapi/**` → `./task openapi:bundle` →
   `./task codegen:den-types` → Go behavior and Den consumers together. Never edit
   generated OpenAPI, Den types, or Go DTOs. Breaking diffs need no acknowledgement;

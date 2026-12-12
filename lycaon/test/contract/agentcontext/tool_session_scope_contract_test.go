@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
@@ -119,7 +120,7 @@ func profilesBySessionShape(t *testing.T) (worker, addressed map[string]bool) {
 			}
 		}
 	}
-	catalog := contractcheck.StockCatalog(t)
+	catalog := extpackstest.StockCatalog(t)
 	view, err := catalogview.Build(t.Context(), filepath.Join(contractcheck.RepoRoot(t), "lycaon"), catalog)
 	contractcheck.FailErr(t, "build stock view", err)
 	for _, action := range view.Contributions.EditorActions() {

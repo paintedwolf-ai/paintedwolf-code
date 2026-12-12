@@ -88,7 +88,7 @@ func TestOperationReplayAndMismatch(t *testing.T) {
 	if n := countRows(t, f.db, `SELECT COUNT(*) FROM workers WHERE session_id = ?`, coordSession); n != 1 {
 		t.Fatalf("workers after replay = %d", n)
 	}
-	spec.Brief = "different"
+	spec.Charter.Goal = "different"
 	_, err = f.store.CreateWorker(t.Context(), f.coord, op("op-1"), spec)
 	wantErr(t, "different content", err, workerrecords.ErrOperationConflict)
 	_, err = f.store.Close(t.Context(), f.coord, op("op-1"), first.WorkerID, "withdrawn")

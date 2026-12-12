@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/session/store"
-	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 // RetireForProjectDelete deletes every project chat, including worktree-bound ones.
@@ -37,9 +36,6 @@ func (m *Service) RetireForProjectDelete(ctx context.Context, projectID string, 
 			return err
 		}
 	}
-	if m.events != nil && !m.sessionStore.SessionEventsOutboxed() {
-		m.events.PublishAttention(ctx)
-	}
 	return nil
 }
 
@@ -51,20 +47,6 @@ func (m *Service) retireSessionForProjectDelete(
 	retired func(),
 ) error {
 	sess, tree := root.session, root.tree
-	var deleted []*wire.Session
-	if !m.sessionStore.SessionEventsOutboxed() {
-		for _, id := range tree {
-			session, err := m.sessionStore.Get(ctx, id)
-			if errors.Is(err, store.ErrSessionNotFound) {
-				// Already gone since planning; nothing is left to announce.
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			deleted = append(deleted, session)
-		}
-	}
 	lock := m.prompt.Acquire(sess.ID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -91,11 +73,6 @@ func (m *Service) retireSessionForProjectDelete(
 	m.removeScratch(ctx, scratchNames)
 	for _, id := range tree {
 		m.Gate.Forget(id)
-	}
-	if m.events != nil && !m.sessionStore.SessionEventsOutboxed() {
-		for _, gone := range deleted {
-			m.publishSessionDeleted(ctx, gone)
-		}
 	}
 	return nil
 }

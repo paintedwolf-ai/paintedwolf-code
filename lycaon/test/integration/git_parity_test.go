@@ -144,28 +144,19 @@ func readFileBytes(t *testing.T, path string) []byte {
 	return raw
 }
 
-func resolveLFSForFixtures(t *testing.T) string {
+// LFS installs hooks that invoke git-lfs by name. Make the same helper
+// available to filters and hooks without shadowing the reference Git.
+func referenceLFS(t *testing.T, env []string) ([]string, []string) {
 	t.Helper()
-	if p, err := gitengine.LFSPath(); err == nil {
-		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
-			return p
-		}
-	}
-	if p, err := osexec.LookPath("git-lfs"); err == nil {
-		return p
-	}
-	if parityRequired() {
-		t.Fatal("git-lfs required to build the parity fixtures (run ./task gitengine:fetch)")
-	}
-	t.Skip("git-lfs not available for fixture construction")
-	return ""
-}
-
-func lfsConfigArgs(lfsPath string) []string {
-	return []string{
-		"-c", "filter.lfs.clean=" + lfsPath + " clean -- %f",
-		"-c", "filter.lfs.smudge=" + lfsPath + " smudge -- %f",
-		"-c", "filter.lfs.process=" + lfsPath + " filter-process",
+	bin := t.TempDir()
+	lfs, err := filepath.Abs(requireBundledLFS(t))
+	testutil.FailErr(t, "resolve bundled LFS", err)
+	testutil.FailErr(t, "stage reference LFS", os.Symlink(lfs, filepath.Join(bin, "git-lfs")))
+	env = append(env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return env, []string{
+		"-c", "filter.lfs.clean=git-lfs clean -- %f",
+		"-c", "filter.lfs.smudge=git-lfs smudge -- %f",
+		"-c", "filter.lfs.process=git-lfs filter-process",
 		"-c", "filter.lfs.required=true",
 	}
 }
@@ -244,8 +235,7 @@ func buildPlain(t *testing.T, ref, dir string, env []string) {
 
 func buildLFS(t *testing.T, ref, dir string, env []string, root string) {
 	t.Helper()
-	lfs := resolveLFSForFixtures(t)
-	cfg := lfsConfigArgs(lfs)
+	env, cfg := referenceLFS(t, env)
 	run := func(args ...string) {
 		t.Helper()
 		refRun(t, ref, dir, env, append(append([]string{}, cfg...), args...)...)
@@ -473,7 +463,7 @@ func runParityOpsIsolated(t *testing.T, ref string, src fixture) {
 	// fake HOME never receives a config write.
 	var refPrefix []string
 	if src.kind == fixLFS {
-		refPrefix = lfsConfigArgs(resolveLFSForFixtures(t))
+		env, refPrefix = referenceLFS(t, env)
 		refRun(t, ref, refDir, env, append(append([]string{}, refPrefix...), "checkout", "-f", "HEAD")...)
 		out, code := engineRun(t, engineDir, []string{"checkout", "-f", "HEAD"}, gitexec.Opts{Timeout: 2 * time.Minute})
 		if code != 0 {
@@ -588,7 +578,8 @@ func TestLFSSmudgeWithoutInstall(t *testing.T) {
 	t.Setenv("HOME", f.home)
 
 	out, code, err := gitexec.Run(t.Context(), destRoot, []string{
-		"clone", "--local", f.dir, dest,
+		// Populate the offline LFS store before checkout triggers smudging.
+		"clone", "--local", "--no-checkout", f.dir, dest,
 	}, gitexec.Opts{Profile: gitexec.ProfileNetwork, Timeout: 2 * time.Minute})
 	if err != nil || code != 0 {
 		t.Fatalf("clone: err=%v code=%d out=%s", err, code, out)

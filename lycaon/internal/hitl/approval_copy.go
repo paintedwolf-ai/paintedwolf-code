@@ -180,6 +180,7 @@ const (
 
 const (
 	HostExecutionTitle   = "Run outside the command sandbox"
+	DirectNetworkTitle   = "Direct network access"
 	ProcessControlTitle  = "Run with process control"
 	CredentialStoreTitle = "Read from the OS credential store"
 	ExecutionAllowLine   = "the described process or execution access for the selected duration"

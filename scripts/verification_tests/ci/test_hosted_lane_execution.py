@@ -66,7 +66,7 @@ class HostedExecutionTests(unittest.TestCase):
                     patch.object(execution.subprocess, "run", return_value=type("Result", (), {"stdout": records})()), \
                     patch.object(execution, "digest_command", return_value=["digest"]) as digest, \
                     patch.object(execution, "run_direct", return_value=0):
-                self.assertEqual(execution.direct(["test:full"], []), 0)
+                self.assertEqual(execution.direct(["test:full"], [], ()), 0)
                 partitions.append(set(digest.call_args.args[1]))
         self.assertFalse(partitions[0] & partitions[1])
         self.assertEqual(partitions[0] | partitions[1], {"module/a", "module/b", "module/c", "module/d"})
@@ -77,7 +77,7 @@ class HostedExecutionTests(unittest.TestCase):
                 patch.object(execution, "expand", return_value=[stage]), \
                 patch.object(execution.subprocess, "run", return_value=type("Result", (), {"stdout": '{"ImportPath":"module/a"}'})()), \
                 patch.object(execution, "run_direct") as run:
-            self.assertEqual(execution.direct(["test:full"], []), 0)
+            self.assertEqual(execution.direct(["test:full"], [], ()), 0)
             run.assert_not_called()
 
     def test_direct_shard_refuses_incomplete_metadata_before_starting_tests(self):

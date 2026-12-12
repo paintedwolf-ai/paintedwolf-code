@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -84,8 +85,7 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	m.Promotion.RecordPromotePathStatus(sid, "job", []api.WorkerPromotePathStatus{{Path: "a.go"}})
 	writeRootRuntime := approvalstate.NewSandboxPathGrantRuntime()
 	m.Resources.Authority.Writes = writeRootRuntime
-
-	writeRootRuntime.GrantChat(sid, "/opt/cache", "grant-1", "cp-1", nil)
+	writeRootRuntime.Begin(sid, "/opt/cache", "call-1")
 
 	m.Resources.Queue.AppendOrdered(sid, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{})
 	progress.TurnStarted(sid)
@@ -119,8 +119,8 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	if len(forgot) != 1 || forgot[0] != sid {
 		t.Fatalf("approval gate release = %v, want [%s]", forgot, sid)
 	}
-	if len(writeRootRuntime.ListChatGrants(sid)) != 0 {
-		t.Fatal("write-root runtime survived ForgetSession")
+	if begin, _ := writeRootRuntime.Begin(sid, "/opt/cache", "call-1"); begin != approvalstate.SandboxAskMint {
+		t.Fatalf("write-root runtime pending state survived ForgetSession: %v", begin)
 	}
 
 	if got := m.Chats.Drafts.Snapshot(sid); len(got.QueueItems) != 0 || got.Revision != 0 {
@@ -135,23 +135,33 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 func TestStopKeepsTheChatsApprovedSandboxGrants(t *testing.T) {
 	m := newForgetTestManager(t)
 	var released, disposed []string
+	var gateGrants []string
+	const sid = "sess-stop"
+	writeRootRuntime := approvalstate.NewSandboxPathGrantRuntime()
+	writeRootRuntime.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+		if session != sid {
+			return nil
+		}
+		out := make([]pathgrant.Path, 0, len(gateGrants))
+		for _, p := range gateGrants {
+			out = append(out, pathgrant.Path{Path: p, Access: pathgrant.AccessWrite, Tree: true})
+		}
+		return out
+	}, pathgrant.AccessWrite)
+	m.Resources.Authority.Writes = writeRootRuntime
+	gateGrants = []string{"/opt/cache"}
 	testutil.FailErr(t, "register run cleanup", m.Resources.RegisterCleanup("approval-run", 50, func(_ context.Context, id string) error {
 		released = append(released, id)
 		return nil
 	}))
 	testutil.FailErr(t, "register disposal", m.Resources.RegisterDisposal("approvals", 50, func(_ context.Context, id string) error {
 		disposed = append(disposed, id)
+		gateGrants = nil
 		return nil
 	}))
-	const sid = "sess-stop"
-	writeRootRuntime := approvalstate.NewSandboxPathGrantRuntime()
-	m.Resources.Authority.Writes = writeRootRuntime
-
-	writeRootRuntime.GrantChat(sid, "/opt/cache", "grant-1", "cp-1", nil)
-	writeRootRuntime.GrantSessionWriteRoot(sid, "/opt/derived")
 
 	testutil.FailErr(t, "stop", m.Chats.ReleaseRuntime(t.Context(), sid))
-	if roots := writeRootRuntime.SessionWriteRoots(sid); len(roots) != 1 || roots[0] != "/opt/cache" {
+	if roots := writeRootRuntime.SessionWriteRoots(sid, ""); len(roots) != 1 || roots[0] != "/opt/cache" {
 		t.Fatalf("roots after Stop = %v, want only the approved grant", roots)
 	}
 	if len(released) != 1 || len(disposed) != 0 {
@@ -159,7 +169,7 @@ func TestStopKeepsTheChatsApprovedSandboxGrants(t *testing.T) {
 	}
 
 	m.Resources.Dispose(t.Context(), sid)
-	if roots := writeRootRuntime.SessionWriteRoots(sid); len(roots) != 0 {
+	if roots := writeRootRuntime.SessionWriteRoots(sid, ""); len(roots) != 0 {
 		t.Fatalf("roots after delete = %v", roots)
 	}
 	if len(disposed) != 1 || disposed[0] != sid {

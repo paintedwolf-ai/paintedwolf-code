@@ -19,14 +19,15 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/grantedpath"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil/grantedpath"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -459,7 +460,7 @@ func TestWEATB07_A02_GrantScopesBoundariesAndManualClockExpiry(t *testing.T) {
 		t.Fatalf("expired project grant MUST NOT cover action")
 	}
 
-	// 4. GrantedPath runtime: exact vs tree + expiry + cross-chat isolation.
+	// 4. GrantedPath runtime: exact file, read-only, and cross-chat isolation.
 	gpRuntime := grantedpath.NewRuntime()
 	outsideFile := filepath.Join(tmp, "outside", "secret-free.txt")
 	if err := os.MkdirAll(filepath.Dir(outsideFile), 0o755); err != nil {
@@ -468,11 +469,13 @@ func TestWEATB07_A02_GrantScopesBoundariesAndManualClockExpiry(t *testing.T) {
 	if err := os.WriteFile(outsideFile, []byte("ok\n"), 0o644); err != nil {
 		t.Fatalf("write outside file: %v", err)
 	}
-	if _, err := gpRuntime.Grant("chat-alpha", grantedpath.Grant{
-		ID: "gp-1", Path: outsideFile, Mode: grantedpath.ModeRead, Tree: false, ExpiresAt: &future,
-	}); err != nil {
-		t.Fatalf("gpRuntime.Grant: %v", err)
-	}
+	// The unified grant store answers per session; expiry is the store's concern.
+	gpRuntime.SetPathGrantsSource(func(session, _ string) []pathgrant.Path {
+		if session != "chat-alpha" {
+			return nil
+		}
+		return []pathgrant.Path{{Path: pathgrant.Canonical(outsideFile), Access: pathgrant.AccessRead}}
+	})
 	if _, ok := gpRuntime.Covers("chat-alpha", "proj-a", outsideFile, grantedpath.ModeRead); !ok {
 		t.Fatalf("expected grantedpath to cover exact file in chat-alpha")
 	}
@@ -878,7 +881,7 @@ func TestWEATB07_A12_RestartRecoveryPendingAndGrants(t *testing.T) {
 		ID: "chat", Kind: hitl.ApprovalOptionLease, Scope: hitl.ApprovalGrantScopeChat, Rung: hitl.ApprovalRungChat,
 		Title: hitl.TitleAllowForThisChat, Coverage: "make build", ExpiresWhen: hitl.ExpiresWhenChatDeleted, ReaskWhen: "command changes",
 		DecisionAction: hitl.ApprovalOptionApprove,
-		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &chatGrant}},
+		Authority:      []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &chatGrant}},
 	}}, hitl.FaceContext{})
 	if err != nil {
 		t.Fatalf("NewApprovalPlan grant: %v", err)
@@ -991,7 +994,7 @@ func TestWEATB07_A12_RestartRecoveryPendingAndGrants(t *testing.T) {
 	}
 
 	// 4. Corrupt stored chat_grant JSON (valid JSON with unknown elevated_effects token) -> boot replay fails closed.
-	if _, err := sqlDB2.ExecContext(ctx, `UPDATE chat_grants SET delta_json = '{"kind":"generic_grant","grant":{"id":"grant-a12-chat","scope":"chat","elevated_effects":["forged_unknown_effect"]}}' WHERE id = 'grant-a12-chat'`); err != nil {
+	if _, err := sqlDB2.ExecContext(ctx, `UPDATE chat_grants SET delta_json = '{"kind":"grant","grant":{"id":"grant-a12-chat","scope":"chat","elevated_effects":["forged_unknown_effect"]}}' WHERE id = 'grant-a12-chat'`); err != nil {
 		t.Fatalf("corrupt chat_grants row: %v", err)
 	}
 	inst3 := &tb07InstallRecorder{}

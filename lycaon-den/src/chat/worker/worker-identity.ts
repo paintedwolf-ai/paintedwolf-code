@@ -80,30 +80,80 @@ export function collapseWorkersByIdentity(
   return [...groups.values()].map(mergeWorkerRoundGroup);
 }
 
-/** Resolve a canonical worker row by job id, worker record id, name, or child session id. */
+/**
+ * Typed worker references. Each kind is compared only with the worker field of
+ * the same kind, in precedence order: job ID, worker record, child session.
+ * Display names never identify a worker.
+ */
+export interface WorkerIdentityRefs {
+  readonly jobIds?: ReadonlySet<string>;
+  readonly recordIds?: ReadonlySet<string>;
+  readonly childSessionIds?: ReadonlySet<string>;
+}
+
+const WORKER_IDENTITY_PRECEDENCE: readonly {
+  refs: (refs: WorkerIdentityRefs) => ReadonlySet<string> | undefined;
+  field: (worker: WorkerTask) => string | undefined;
+}[] = [
+  { refs: (r) => r.jobIds, field: (w) => w.id },
+  { refs: (r) => r.recordIds, field: (w) => w.worker_record_id },
+  { refs: (r) => r.childSessionIds, field: (w) => w.child_session_id },
+];
+
+/** References naming one job. */
+export function workerJobRef(jobId: string | null | undefined): WorkerIdentityRefs {
+  const id = jobId?.trim();
+  return id ? { jobIds: new Set([id]) } : {};
+}
+
+/** Precedence of the first field of `worker` that `refs` names, or undefined. */
+function workerIdentityRank(worker: WorkerTask, refs: WorkerIdentityRefs): number | undefined {
+  for (let rank = 0; rank < WORKER_IDENTITY_PRECEDENCE.length; rank++) {
+    const level = WORKER_IDENTITY_PRECEDENCE[rank]!;
+    const value = level.field(worker)?.trim();
+    if (value && level.refs(refs)?.has(value)) return rank;
+  }
+  return undefined;
+}
+
+export function matchesWorkerIdentity(worker: WorkerTask, refs: WorkerIdentityRefs): boolean {
+  return workerIdentityRank(worker, refs) !== undefined;
+}
+
+/** The worker matched by the highest-precedence field; list order breaks ties. */
+function findWorkerByIdentity(
+  workers: readonly WorkerTask[],
+  refs: WorkerIdentityRefs,
+): WorkerTask | undefined {
+  let best: WorkerTask | undefined;
+  let bestRank = Number.POSITIVE_INFINITY;
+  for (const worker of workers) {
+    const rank = workerIdentityRank(worker, refs);
+    if (rank !== undefined && rank < bestRank) {
+      best = worker;
+      bestRank = rank;
+    }
+  }
+  return best;
+}
+
+/** The identity a worker's History is requested by: its durable record, else its job. */
+export function workerHistorySubject(worker: WorkerTask): string {
+  return worker.worker_record_id?.trim() || worker.id.trim();
+}
+
+/**
+ * Resolve the canonical session row for `refs`. A reference to an earlier
+ * round's job resolves through `allJobRows` to that worker's canonical row.
+ */
 export function findSessionWorker(
   workers: readonly WorkerTask[],
-  targetId: string | null | undefined,
+  refs: WorkerIdentityRefs,
   allJobRows?: readonly WorkerTask[],
 ): WorkerTask | undefined {
-  const id = targetId?.trim();
-  if (!id) return undefined;
-  const direct = workers.find(
-    (w) =>
-      w.id === id ||
-      w.worker_record_id?.trim() === id ||
-      w.worker_name?.trim() === id ||
-      w.child_session_id?.trim() === id,
-  );
-  if (direct) return direct;
-  if (!allJobRows || allJobRows.length === 0) return undefined;
-  const historical = allJobRows.find(
-    (r) =>
-      r.id === id ||
-      r.worker_record_id?.trim() === id ||
-      r.worker_name?.trim() === id ||
-      r.child_session_id?.trim() === id,
-  );
+  const direct = findWorkerByIdentity(workers, refs);
+  if (direct || !allJobRows) return direct;
+  const historical = findWorkerByIdentity(allJobRows, refs);
   if (!historical) return undefined;
   return workers.find((w) => sameWorkerIdentity(w, historical));
 }

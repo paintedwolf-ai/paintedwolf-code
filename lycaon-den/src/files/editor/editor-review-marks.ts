@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import type { FindingDiagnosticHandlers } from "../../components/source/annotations/findings-diagnostics.ts";
 import type { FindingLineMark } from "../../components/source/annotations/knowing-gutter-model.ts";
 import type { AttributionMark } from "../../components/source/annotations/knowing-gutter-model.ts";
@@ -40,7 +41,7 @@ export function observeEditorComparison(options: EditorComparisonOptions) {
     const file = buffer();
     const { path, rootId } = file;
     const sha = (file.baseSha256 ?? "").trim();
-    if (!path || !rootId || file.kind !== "text" || file.jobId || historicalActive()) {
+    if (!path || !rootId || file.kind !== "text" || isWorkerFileBuffer(file) || historicalActive()) {
       return { kind: "clear" as const, view };
     }
     const projectId = currentProjectId();
@@ -170,7 +171,7 @@ export function observeEditorAnnotations(options: EditorAnnotationsOptions) {
     const file = buffer();
     return { client, projectId, sessionId, path: file.path, rootId: file.rootId, key: file.key,
       sha: (file.baseSha256 ?? "").trim(), eligible: chromeReady() && !!file.path && !!file.rootId
-        && file.kind === "text" && !file.jobId && !historicalActive(),
+        && file.kind === "text" && !isWorkerFileBuffer(file) && !historicalActive(),
       scanId: scan?.scan_id, scanStatus: scan?.status };
   }, (scope) => {
     if (!scope) return;

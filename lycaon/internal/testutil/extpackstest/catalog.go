@@ -27,18 +27,15 @@ func StockCatalog(t *testing.T) *extpacks.EffectiveCatalog {
 	if stockCatalog != nil && stockCatalogGen == gen {
 		return stockCatalog
 	}
-	content, err := extpacks.DiscoverStockContent()
-	testutil.FailErr(t, "DiscoverStockContent", err)
-	stockCatalog = extpacks.Resolve(context.Background(), extpacks.ResolveInput{
-		Packs:   content,
-		Desired: extpacks.EmptyDesired(),
-	})
+	catalog, err := extpacks.ResolveStockCatalog(t.Context(), nil)
+	testutil.FailErr(t, "resolve stock catalog", err)
+	stockCatalog = catalog
 	stockCatalogGen = gen
 	return stockCatalog
 }
 
 func Resolve(ctx context.Context, desired extpacks.DesiredState, scanners extpacks.ScannerRequirementChecker) (*extpacks.EffectiveCatalog, error) {
-	content, err := extpacks.DiscoverAllContent(nil)
+	content, err := extpacks.DiscoverAllContent(ctx, nil)
 	if err != nil {
 		return nil, err
 	}

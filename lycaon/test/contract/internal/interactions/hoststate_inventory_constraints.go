@@ -37,6 +37,7 @@ var readerFactConstraints = map[string]map[string]string{
 		"tool_profile":                       srcCoordinatorRole,
 		"visual_review_cadence":              srcCadence,
 		"visual_show_terminal_needs_request": srcTerminalOpenSticky,
+		"worker_check_ins":                   srcWorkerOnlyFacts,
 		"write_globs":                        srcCoordinatorScopes,
 	},
 	RecipientWorker: {

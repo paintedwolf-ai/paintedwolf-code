@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { fileBufferKey } from "../components/project-files-model.ts";
 import {
   FilesBufferExclusiveRequests,
-  FilesBufferLatestRequests,
   LatestOperation,
+  sharedBufferReadGenerations,
 } from "./files-buffer-request-tracking.ts";
 
 describe("files buffer request tracking", () => {
@@ -38,7 +38,8 @@ describe("files buffer request tracking", () => {
   });
 
   it("makes an older refresh stale when a newer one starts", () => {
-    const requests = new FilesBufferLatestRequests();
+    const requests = sharedBufferReadGenerations;
+    const key = fileBufferKey("root-1", "src/refresh.ts");
     const first = requests.begin(key);
     const second = requests.begin(key);
     expect(requests.isCurrent(key, first)).toBe(false);
@@ -50,7 +51,8 @@ describe("files buffer request tracking", () => {
   });
 
   it("never reuses a generation after the current request finishes", () => {
-    const requests = new FilesBufferLatestRequests();
+    const requests = sharedBufferReadGenerations;
+    const key = fileBufferKey("root-1", "src/reread.ts");
     const first = requests.begin(key);
     requests.finish(key, first);
     const second = requests.begin(key);

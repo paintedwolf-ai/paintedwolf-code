@@ -1,0 +1,1 @@
+"""Installed Nix workflow verification."""

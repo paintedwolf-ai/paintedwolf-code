@@ -3,7 +3,8 @@ package search
 import (
 	"context"
 	"math"
-	"strings"
+
+	"github.com/odvcencio/gotreesitter"
 
 	"github.com/lycaon/lycaon/internal/filekind"
 	"github.com/lycaon/lycaon/internal/tsparse"
@@ -49,20 +50,22 @@ func classifyReplaceContexts(ctx context.Context, path, content string, hunks []
 		}
 		probe := uint32(h.start)
 		node := root.NamedDescendantForByteRange(probe, probe)
-		for n := node; n != nil; n = n.Parent() {
-			if isCommentOrStringNodeType(n.Type(lang)) {
-				h.Context = api.SearchReplaceContextCommentOrString
-				break
-			}
-		}
+		h.Context = replaceContextAt(node, lang)
 	}
 }
 
-// isCommentOrStringNodeType recognizes syntax node families.
-func isCommentOrStringNodeType(nodeType string) bool {
-	t := strings.ToLower(nodeType)
-	return strings.Contains(t, "comment") ||
-		strings.Contains(t, "string") ||
-		strings.Contains(t, "char_literal") ||
-		strings.Contains(t, "heredoc")
+// replaceContextAt is the context of the innermost comment, literal or
+// interpolation around node; code inside a literal's interpolation is code.
+func replaceContextAt(node *gotreesitter.Node, lang *gotreesitter.Language) api.SearchReplaceHunkContext {
+	for n := node; n != nil; n = n.Parent() {
+		switch tsparse.NodeTextKind(n.Type(lang)) {
+		case tsparse.TextComment, tsparse.TextLiteral:
+			return api.SearchReplaceContextCommentOrString
+		case tsparse.TextInterpolation:
+			return api.SearchReplaceContextCode
+		case tsparse.TextCode:
+			// Code takes the context of its nearest enclosing classified node.
+		}
+	}
+	return api.SearchReplaceContextCode
 }

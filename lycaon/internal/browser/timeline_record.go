@@ -13,7 +13,8 @@ import (
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/proto"
 	"github.com/lycaon/lycaon/internal/browserengine"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // Timeline recording bounds.
@@ -134,7 +135,7 @@ func startRecorderSession(ctx context.Context, held *rod.Page, opts RecordOpts) 
 		s.detach(ctx)
 		return nil, err
 	}
-	watch, err := surveyjson.Marshal(map[string]any{"binding": recordBinding, "watch": opts.Watch})
+	watch, err := literaljson.Marshal(map[string]any{"binding": recordBinding, "watch": opts.Watch})
 	if err != nil {
 		return fail(err)
 	}
@@ -262,6 +263,8 @@ func (s *recorderSession) sampleRegions(ctx context.Context, page *rod.Page) fun
 		defer close(done)
 		ticker := time.NewTicker(regionSampleInterval)
 		defer ticker.Stop()
+		tick := workcount.StartPeriodic("browser.recorderSession.sampleRegions", regionSampleInterval)
+		defer tick.Stop()
 		sampledEpoch := s.currentGeometryEpoch()
 		sampledAt := time.Now()
 		take(pageIn(page, ctx))
@@ -270,6 +273,7 @@ func (s *recorderSession) sampleRegions(ctx context.Context, page *rod.Page) fun
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				tick.Wake()
 				epoch := s.currentGeometryEpoch()
 				if epoch == sampledEpoch && time.Since(sampledAt) < regionSampleFloor {
 					continue
@@ -296,7 +300,7 @@ func pageIn(page *rod.Page, ctx context.Context) *rod.Page {
 
 // regionKey identifies a sample's geometry, so unchanged text is screened once.
 func regionKey(regions PageRegions) string {
-	raw, err := surveyjson.Marshal(regions)
+	raw, err := literaljson.Marshal(regions)
 	if err != nil {
 		return ""
 	}

@@ -41,11 +41,9 @@ func toWireSearchResponse(result *search.Result) wire.SearchResponse {
 		for _, span := range hit.TitleHighlights {
 			highlights = append(highlights, wire.SourceSearchHighlight{Start: span.Start, End: span.End})
 		}
-		var createdAt time.Time
-		if hit.TS != "" {
-			if t, err := time.Parse(time.RFC3339Nano, hit.TS); err == nil {
-				createdAt = t
-			}
+		var createdAt *time.Time
+		if t, err := time.Parse(time.RFC3339Nano, hit.TS); err == nil && !t.IsZero() {
+			createdAt = &t
 		}
 		out.Hits = append(out.Hits, wire.SearchHit{
 			HitID:           hit.ID,

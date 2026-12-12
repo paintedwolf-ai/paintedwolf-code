@@ -1,8 +1,22 @@
-import { describe, expect, it, vi } from "vitest";
-import { fileOpenTarget, resolveLegacyLiveCandidates } from "./file-open-target.ts";
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  registerOpenSourceProjectLookup,
+  registerOpenSourceSink,
+  resetOpenSourceForTests,
+  type SourceNavigationRequest,
+} from "../../platform/navigation/open-source.ts";
+import {
+  fileOpenTarget,
+  openVerifiedFileTarget,
+  resolveLegacyLiveCandidates,
+} from "./file-open-target.ts";
 const roots = [{ id: "main", path: "/repo" }, { id: "other", path: "/other" }];
 const file = { kind: "text" as const, rootId: "other", path: "src/a.ts", sourcePresent: true };
 describe("file destination targets", () => {
+  afterEach(() => {
+    resetOpenSourceForTests();
+  });
   it("uses the buffer's resolved root and preserves its line", () => {
     expect(fileOpenTarget(file, roots, 28)).toMatchObject({ absolutePath: "/other/src/a.ts", line: 28, unavailable: undefined });
   });
@@ -33,5 +47,49 @@ describe("file destination targets", () => {
       path: ".",
     });
     expect(withWorktree).toMatchObject({ status: "resolved", root_id: "main", repo_id: "repo-1", worktree_id: "wt-1", path: ".", entry_kind: "folder" });
+  });
+  it("classifies worker files and excludes composed panes that carry a job", () => {
+    expect(isWorkerFileBuffer(null)).toBe(false);
+    expect(isWorkerFileBuffer(undefined)).toBe(false);
+    expect(isWorkerFileBuffer({ kind: "text" })).toBe(false);
+    expect(isWorkerFileBuffer({ kind: "diff", jobId: "review-change" })).toBe(false);
+    expect(isWorkerFileBuffer({ kind: "text", jobId: "job-1" })).toBe(true);
+    expect(isWorkerFileBuffer({ kind: "text", workspaceKey: "ws-1" })).toBe(true);
+  });
+
+  it("forwards workspaceKey and expectedIncarnation when opening a live worker target", async () => {
+    const dispatched: SourceNavigationRequest[] = [];
+    registerOpenSourceProjectLookup(() => ({ roots }));
+    const release = registerOpenSourceSink((req) => dispatched.push(req));
+    try {
+      const outcome = await openVerifiedFileTarget({
+        kind: "live",
+        projectId: "p1",
+        rootId: "main",
+        path: "src/config.ts",
+        workerId: "job-1",
+        workspaceKey: "ws-1",
+        expectedIncarnation: "inc-1",
+        entryKind: "file",
+        line: 4,
+        endLine: 9,
+      });
+      expect(outcome).toEqual({ status: "opened-live", result: { status: "opened-in-app" } });
+      expect(dispatched).toEqual([
+        expect.objectContaining({
+          projectId: "p1",
+          rootId: "main",
+          path: "src/config.ts",
+          jobId: "job-1",
+          workspaceKey: "ws-1",
+          expectedIncarnation: "inc-1",
+          line: 4,
+          endLine: 9,
+          intent: "permanent",
+        }),
+      ]);
+    } finally {
+      release();
+    }
   });
 });

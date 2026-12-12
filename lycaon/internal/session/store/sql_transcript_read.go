@@ -65,6 +65,30 @@ func (s *sqlTranscript) ToolResultMessageID(ctx context.Context, sessionID, tool
 	return id, err
 }
 
+// MessageOrigins returns the stored origin for each matching message ID in sessionID.
+func (s *sqlTranscript) MessageOrigins(ctx context.Context, sessionID string, ids []string) (map[string]api.MessageOrigin, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := s.core.queries.ListMessageOriginsByIDs(ctx, db.ListMessageOriginsByIDsParams{
+		SessionID: sessionID,
+		Ids:       ids,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]api.MessageOrigin, len(rows))
+	for _, row := range rows {
+		if origin := api.MessageOrigin(strings.TrimSpace(row.Origin)); origin != "" {
+			out[row.ID] = origin
+		}
+	}
+	return out, nil
+}
+
 func (s *sqlTranscript) GetMessage(ctx context.Context, sessionID, messageID string) (api.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return api.Message{}, err

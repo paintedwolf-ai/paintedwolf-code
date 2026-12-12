@@ -536,6 +536,7 @@ components:
       type: object
       required:
       - id
+      - label
       - status
       - agent_type
       - created_at
@@ -553,6 +554,9 @@ components:
         id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Human-facing display label for this worker.
         worker_record_id:
           type: string
           format: uuid
@@ -761,6 +765,9 @@ components:
         review_of:
           type: string
           format: uuid
+        brief:
+          type: string
+          description: The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
         result:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerResult

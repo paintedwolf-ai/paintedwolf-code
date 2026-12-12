@@ -41,10 +41,11 @@ function assistantCallsMsg(
   };
 }
 
-function noteMsg(id: string, ord: number, content: string): Message {
+function noteMsg(id: string, ord: number, content: string, carrier: string): Message {
   return {
     id,
     ord,
+    note_carrier_id: carrier,
     role: "assistant",
     kind: "agent_note",
     origin: "model",
@@ -109,7 +110,6 @@ function projectChat(
   });
   const projector = createTranscriptDisplayProjector();
   return projector(messages, blocks.map((b) => b.items), {
-    layout: "chat",
     sessionId: opts.sessionId ?? "s1",
     verboseMode: opts.verboseMode ?? false,
     turnLoads: opts.turnLoads,
@@ -178,7 +178,7 @@ describe("projectActivityGroups", () => {
         [{ id: "call-wait", name: "wait", args: { seconds: 5 } }],
         "Starting wait for worker.",
       ),
-      noteMsg("n364", 364, "Starting wait for worker."),
+      noteMsg("n364", 364, "Starting wait for worker.", "a363"),
       toolResultMsg("r365", 365, "a363", "call-wait", "wait"),
       {
         id: "w366",
@@ -254,7 +254,6 @@ describe("projectActivityGroups", () => {
     expect(items.map((i) => i.kind)).toEqual([
       "user",
       "activity_group",
-      "worker_group",
       "workflow_feedback",
       "activity_group",
     ]);
@@ -262,6 +261,7 @@ describe("projectActivityGroups", () => {
     expect(firstGroup.entries.map((e) => (e.kind === "tool" ? e.part.toolCallId : e.key))).toEqual([
       "c1",
       "c2",
+      "c-task",
     ]);
   });
 
@@ -295,7 +295,6 @@ describe("projectActivityGroups", () => {
       const blocks = buildChatTranscriptBlocks(prefix, [], undefined, { sessionId: "s1", verboseMode: true });
       streamed.push(
         streamProjector(prefix, blocks.map((b) => b.items), {
-          layout: "chat",
           sessionId: "s1",
           verboseMode: true,
         }).flat(),
@@ -418,9 +417,8 @@ describe("projectActivityGroups", () => {
         assistantCallsMsg("a2", 2, [{ id: "c1", name: "read", args: { path: "a.go" } }]),
         toolResultMsg("r3", 3, "a2", "c1", "read"),
       ],
-      { layout: "worker" },
     );
-    const workerDisplay = finalizeTranscriptItems(workerRaw, { layout: "worker" });
-    expect(workerDisplay.map((i) => i.kind)).toEqual(["user", "activity_span"]);
+    const workerDisplay = finalizeTranscriptItems(workerRaw);
+    expect(workerDisplay.map((i) => i.kind)).toEqual(["user", "activity_group"]);
   });
 });

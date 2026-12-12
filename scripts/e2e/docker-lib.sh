@@ -1,6 +1,11 @@
 # Shared helpers for end-to-end test stacks.
 # Source this file from an end-to-end script.
 
+_e2e_docker_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+LYCAON_E2E_GO_VERSION="$(awk '$1 == "go" { print $2 }' "${_e2e_docker_root}/lycaon/go.mod")"
+export LYCAON_E2E_GO_VERSION
+export LYCAON_E2E_SIDECAR_IMAGE="paintedwolf-e2e-sidecar:go${LYCAON_E2E_GO_VERSION}-trixie-browser"
+
 e2e_docker_available() {
   command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1
 }
