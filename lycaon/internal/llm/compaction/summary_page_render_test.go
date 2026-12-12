@@ -716,7 +716,7 @@ func TestSummaryPagesMonotonicAcrossOneRuneHandleBoundary(t *testing.T) {
 
 	// At pad=0, leave ~44 runes after headerNoHandles; sweeping pad from 48 down to 0
 	// walks available space 1 rune at a time from -4 runes up to +44 runes.
-	pageBudget := (baseRunes+headerNoHandles+44+tokenest.DefaultDivisor-1)/tokenest.DefaultDivisor
+	pageBudget := (baseRunes + headerNoHandles + 44 + tokenest.DefaultDivisor - 1) / tokenest.DefaultDivisor
 	everAccepted := false
 	sawHandleMarker := false
 	for pad := 48; pad >= 0; pad-- {
