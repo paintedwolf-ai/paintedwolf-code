@@ -281,7 +281,8 @@ class DeclaredSuiteTests(unittest.TestCase):
             discovery.assert_called_once()
 
     def test_every_suite_runs_with_its_requirements_and_failures_are_named(self):
-        suites = {"test:runner": {"start": "scripts", "pattern": "test_*execution.py", "requirements": "runner.txt"},
+        suites = {"test:runner": {"start": "scripts", "pattern": "test_*execution.py", "requirements": "runner.txt",
+                                  "entry": "scripts/ci_policy/runner_tests.py"},
                   "harness": {"start": "scripts/harness/", "pattern": "test_*.py"}}
 
         verdicts = {"-m": 1, str(ROOT / "scripts/ci_policy/runner_tests.py"): 0}

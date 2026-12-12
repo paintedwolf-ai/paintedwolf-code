@@ -398,6 +398,9 @@ components:
         worker_id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Roster display label at dispatch. Older stored dispatches may omit it.
         child_session_id:
           type: string
           format: uuid

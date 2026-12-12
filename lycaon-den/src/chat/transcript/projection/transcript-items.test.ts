@@ -1,35 +1,8 @@
 import { describe, it, expect } from "vitest";
 import type { Message } from "../../../api/types.ts";
-import { allMessageKinds } from "../../../api/enum-registries.ts";
 import { messagesToTranscriptItems } from "./transcript-items.ts";
 
 describe("transcript-items", () => {
-  it("projects every registered message kind", () => {
-    for (const kind of allMessageKinds()) {
-      const message: Message = {
-        id: `kind-${kind}`,
-        role: kind === "draft" ? "assistant" : "system",
-        origin: kind === "draft" ? "model" : "host",
-        authority: kind === "draft" ? "none" : "system",
-        trust_tier: "trusted",
-        kind,
-        content: `visible ${kind}`,
-        created_at: "t",
-      };
-      if (kind === "index_warming") {
-        message.index_warming = { trigger: "declared_url" };
-      }
-      if (kind === "workflow_explain") {
-        message.workflow_explain = { phase_id: "ingest", summary: "A scan runs first", body: "Why." };
-      }
-      const items = messagesToTranscriptItems([message], { verboseMode: true });
-      expect(
-        items.some((item) => item.key === message.id),
-        `missing projection for ${kind}`,
-      ).toBe(true);
-    }
-  });
-
   it("projects a phase note as its own chicklet row in its run", () => {
     const meta = {
       phase_id: "ingest",

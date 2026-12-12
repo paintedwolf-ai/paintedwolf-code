@@ -359,12 +359,13 @@ func dispatchStandingWatchRun(
 	}
 
 	in := promptinput.Input{
+		TurnKind:       promptinput.TurnHostSignal,
 		SubmissionID:   run.RunID,
 		AuthorPersonID: sw.OwnerPersonID,
 		Text:           promptText,
 		ProseFinish:    true,
 		HostSignal: &promptinput.HostSignal{
-			Kind:              api.MessageKindHostNudge,
+			Kind:              api.MessageKindStandingWatchPrompt,
 			ID:                "standing_watch_run:" + run.RunID,
 			TranscriptVisible: true,
 			AuthorPersonID:    sw.OwnerPersonID,

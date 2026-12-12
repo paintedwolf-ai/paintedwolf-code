@@ -73,7 +73,7 @@ func GuidanceUnitID(stem string) string {
 }
 
 // WorkflowUnitIDPrefix includes manifests, templates, and topologies.
-const WorkflowUnitIDPrefix = "workflows/"
+const WorkflowUnitIDPrefix = WorkflowsKindRoot + "/"
 
 // MCPBindingUnitID returns the public unit id for an mcp_bindings document stem.
 func MCPBindingUnitID(id string) string {
@@ -82,7 +82,7 @@ func MCPBindingUnitID(id string) string {
 
 // TopologyUnitID returns the public unit id for a topology id.
 func TopologyUnitID(id string) string {
-	return "workflows/_topologies/" + id
+	return WorkflowUnitIDPrefix + "_topologies/" + id
 }
 
 // WorkflowTemplateUnitIDPrefix namespaces the workflow template provide units.

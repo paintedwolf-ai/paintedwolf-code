@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/policycode"
 )
@@ -147,6 +148,9 @@ func reconcileInitialProcessClaims(s *Store, ctx context.Context, reg Registrati
 
 func normalizeRegisterRequest(req RegisterRequest, now time.Time) (RegisterRequest, error) {
 	req.Owner = req.Owner.Normalized()
+	if err := req.Owner.Validate(); err != nil {
+		return RegisterRequest{}, &ValidationError{Code: policycode.WatchConditionInvalid, Field: "owner", Message: err.Error()}
+	}
 	req.InvocationID = strings.TrimSpace(req.InvocationID)
 	req.DerivedCommandHandle = strings.TrimSpace(req.DerivedCommandHandle)
 	if req.Owner.SessionID == "" || req.Owner.ProjectID == "" {

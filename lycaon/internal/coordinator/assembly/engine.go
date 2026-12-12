@@ -123,6 +123,7 @@ type AssemblyDeps struct {
 	SessionView             SessionView
 	AgentsMD                AgentsMD
 	Limits                  func(context.Context, *api.Session) settings.SessionLimits
+	WorkerSummaryMaxChars   func(context.Context, *api.Session) (int, error)
 	Agents                  AgentProfileResolver
 	Workflows               WorkflowManifestSource
 	CoordinatorFrame        inject.CoordinatorTurnFrameSource
@@ -333,7 +334,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 
 	// Volatile worker context follows cached history.
 	if sess.IsWorkerChild() && deps.Workers.Leg != nil {
-		legMsgs, err := contextAssembler.appendWorkerLegInject(ctx, sess, rendered, turn)
+		legMsgs, err := contextAssembler.appendWorkerLegInject(ctx, sess, turn)
 		if err != nil {
 			return nil, err
 		}

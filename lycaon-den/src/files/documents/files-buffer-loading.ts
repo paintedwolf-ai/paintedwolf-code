@@ -1,3 +1,4 @@
+import { workerFileScope, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
 import { outsideFileId } from "../source/outside-namespace.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
@@ -55,6 +56,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     }
     const bufferKey = buf.key;
     const editRevision = buf.editRevision;
+    const scope = workerFileScope(buf);
     const requestKey = bufferRequestIdentity(projectId(), buf);
     let settledKey = bufferKey;
     const loadToken = bufferLoadRequests.begin(requestKey, buf);
@@ -68,8 +70,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         current != null &&
         current.path === buf.path &&
         current.rootId === buf.rootId &&
-        (current.jobId ?? "") === (buf.jobId ?? "") &&
-        (current.workspaceKey ?? "") === (buf.workspaceKey ?? "")
+        workerFileScope(current) === scope
       );
     };
     void (async () => {
@@ -91,7 +92,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         const res = opened.source;
         const releaseOpened = () => { if (opened.document) void releaseUnclaimedEditorDocument(projectId(), opened.document).catch(() => undefined); };
         if (!isCurrent()) { releaseOpened(); return; }
-        const isWorker = Boolean(buf.workspaceKey || buf.jobId);
+        const isWorker = isWorkerFileBuffer(buf);
         const expectedKind = isWorker ? "worker" : "project";
         if (res.workspace_kind !== expectedKind) {
           releaseOpened();
@@ -172,8 +173,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           !sourceLoaded &&
           err instanceof LycaonApiError &&
           err.code === "source_not_found" &&
-          !buf.workspaceKey &&
-          !buf.jobId
+          !isWorkerFileBuffer(buf)
         ) {
           const wt = bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
           const listing = await recoverPickRefusal("read", { projectId: projectId(), worktreeIds: wt }, (ids) => ids
@@ -244,7 +244,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
         if (buf.jobId && !buf.workspaceKey) {
           throw new Error(WORKER_WORKSPACE_UNAVAILABLE);
         }
-        const isWorker = Boolean(buf.workspaceKey);
+        const isWorker = isWorkerFileBuffer(buf);
         const wt = isWorker ? undefined : bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
         const res = await recoverPickRefusal("read", { projectId: projectId(), worktreeIds: wt }, (ids) => c.getProjectSource(projectId(), buf.path, {
           ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),

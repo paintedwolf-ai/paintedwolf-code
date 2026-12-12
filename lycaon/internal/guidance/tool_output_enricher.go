@@ -8,10 +8,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-
-	"github.com/lycaon/lycaon/internal/guidance/feedback"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -86,7 +85,6 @@ func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichR
 	toolSpecific = e.appendRaisedBanners(ctx, in, acc) || toolSpecific
 	toolSpecific = e.renderSecretReceiptIfPresent(ctx, in, acc) || toolSpecific
 	toolSpecific = e.renderPeriodHintIfPresent(ctx, acc) || toolSpecific
-	toolSpecific = e.appendFindOverflowNarrowIfNeeded(ctx, in, acc) || toolSpecific
 	toolSpecific = e.appendTUINotDrivenIfNeeded(ctx, in, acc) || toolSpecific
 	if strings.TrimSpace(in.Session.ParentSessionID) == "" {
 		toolSpecific = e.appendToolSpecificBanners(ctx, in, acc) || toolSpecific
@@ -110,42 +108,17 @@ func (e *ToolOutputEnricher) appendRaisedBanners(ctx context.Context, in EnrichI
 	appended := false
 	for _, code := range in.Facts.Codes {
 		entry, ok := e.hints.HintCodes[code.String()]
-		if !ok || strings.TrimSpace(entry.Emit) != EmitBanner || strings.Contains(acc.body, "Code: "+code.String()) {
+		if !ok || strings.TrimSpace(entry.Emit) != EmitBanner || acc.facts.RenderedCode(code) {
 			continue
 		}
-		feedback := in.Facts.FeedbackFor(code)
-		message := e.bannerMessage(ctx, code.String(), feedback.Details)
+		message := e.bannerMessage(ctx, code.String(), in.Facts.FeedbackFor(code).Details)
 		if message == "" {
 			continue
 		}
-		acc.body = AppendOutputBanner(acc.body, code.String(), message)
+		acc.render(code, message)
 		appended = true
 	}
 	return appended
-}
-
-func (e *ToolOutputEnricher) appendFindOverflowNarrowIfNeeded(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
-	if strings.TrimSpace(in.Tool) != toolcontract.ToolFind {
-		return false
-	}
-	if acc.facts.HasCode(policycode.FindOverflowNarrow) {
-		return true
-	}
-	body, ok := toolOutputJSONBody(acc.body)
-	if !ok {
-		return false
-	}
-	var probe struct {
-		View     string `json:"view"`
-		Selected int    `json:"selected"`
-	}
-	if err := json.Unmarshal([]byte(body), &probe); err != nil {
-		return false
-	}
-	if probe.View != "digest" || probe.Selected != 0 {
-		return false
-	}
-	return acc.raise(policycode.FindOverflowNarrow, e.bannerMessage(ctx, policycode.FindOverflowNarrow.String(), map[string]any{"tool": in.Tool}))
 }
 
 func (e *ToolOutputEnricher) appendTUINotDrivenIfNeeded(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
@@ -159,23 +132,6 @@ func (e *ToolOutputEnricher) appendTUINotDrivenIfNeeded(ctx context.Context, in 
 		return false
 	}
 	return acc.raise(policycode.TuiNotDriven, e.bannerMessage(ctx, policycode.TuiNotDriven.String(), map[string]any{"tool": in.Tool}))
-}
-
-func toolOutputJSONBody(raw string) (string, bool) {
-	body := raw
-	if idx := strings.Index(body, "\n>>>"); idx >= 0 {
-		body = strings.TrimSpace(body[:idx])
-	}
-	if i := strings.Index(body, "\n{"); i >= 0 {
-		body = body[i+1:]
-	} else if !strings.HasPrefix(strings.TrimSpace(body), "{") {
-		return "", false
-	}
-	body = strings.TrimSpace(body)
-	if body == "" {
-		return "", false
-	}
-	return body, true
 }
 
 func (e *ToolOutputEnricher) appendSpecProgressBannerIfNeeded(ctx context.Context, in EnrichInput, acc *enrichAccumulator, toolSpecificApplied bool) {
@@ -296,31 +252,14 @@ func (e *ToolOutputEnricher) appendPendingFeedbackLine(in EnrichInput, acc *enri
 	acc.appendLine(line)
 }
 
+// appendToolSpecificBanners raises the mid-batch ask banner: ask_user returns
+// only after its question is pending, and the batch phase is a session fact.
 func (e *ToolOutputEnricher) appendToolSpecificBanners(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
-	switch {
-	case in.Tool == toolcontract.ToolWebSearch && webSearchRepeatCached(acc.body):
-		return acc.raise(policycode.WebSearchDuplicateQuery,
-			e.bannerMessage(ctx, policycode.WebSearchDuplicateQuery.String(), map[string]any{"tool": in.Tool}))
-	case in.Tool == toolcontract.ToolPackBoard && boardIsEmpty(acc.body):
-		return acc.raise(policycode.BoardEmptySkipToVerify,
-			e.bannerMessage(ctx, policycode.BoardEmptySkipToVerify.String(), map[string]any{"tool": in.Tool}))
-	case in.Tool == toolcontract.ToolAskUser && askUserPendingSuccess(acc.body) && askUserMidBatch(in):
-		return acc.raise(policycode.AskUserMidBatch,
-			e.bannerMessage(ctx, policycode.AskUserMidBatch.String(), map[string]any{"tool": in.Tool, "batch_phase": in.BatchPhase}))
-	default:
+	if in.Tool != toolcontract.ToolAskUser || !askUserMidBatch(in) {
 		return false
 	}
-}
-
-func askUserPendingSuccess(raw string) bool {
-	type probe struct {
-		Status string `json:"status"`
-	}
-	var p probe
-	if err := json.Unmarshal([]byte(raw), &p); err != nil {
-		return false
-	}
-	return strings.TrimSpace(p.Status) == "pending"
+	return acc.raise(policycode.AskUserMidBatch,
+		e.bannerMessage(ctx, policycode.AskUserMidBatch.String(), map[string]any{"tool": in.Tool, "batch_phase": in.BatchPhase}))
 }
 
 func askUserMidBatch(in EnrichInput) bool {
@@ -329,28 +268,6 @@ func askUserMidBatch(in EnrichInput) bool {
 		return false
 	}
 	return phase != "pre_dispatch"
-}
-
-func boardIsEmpty(raw string) bool {
-	type probe struct {
-		BoardChars *int `json:"board_chars"`
-	}
-	var p probe
-	if err := json.Unmarshal([]byte(raw), &p); err != nil {
-		return false
-	}
-	return p.BoardChars != nil && *p.BoardChars == 0
-}
-
-func webSearchRepeatCached(raw string) bool {
-	type probe struct {
-		RepeatSearch bool `json:"repeat_search"`
-	}
-	var p probe
-	if err := json.Unmarshal([]byte(raw), &p); err != nil {
-		return false
-	}
-	return p.RepeatSearch
 }
 
 // AppendOutputBanner adds a >>> Tool feedback block with a registered hint code.
@@ -398,7 +315,7 @@ func (e *ToolOutputEnricher) renderSecretReceiptIfPresent(ctx context.Context, i
 		return false
 	}
 	acc.body = strings.Join(lines, "\n")
-	acc.facts = acc.facts.WithCode(policycode.SecretRedactedReceipt)
+	acc.facts = acc.facts.WithRendered(policycode.SecretRedactedReceipt)
 	return true
 }
 
@@ -427,7 +344,7 @@ func (e *ToolOutputEnricher) renderPeriodHintIfPresent(ctx context.Context, acc 
 		return false
 	}
 	acc.body = strings.Join(lines, "\n")
-	acc.facts = acc.facts.WithCode(policycode.WebSearchYearInQuery)
+	acc.facts = acc.facts.WithRendered(policycode.WebSearchYearInQuery)
 	return true
 }
 

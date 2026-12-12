@@ -125,7 +125,7 @@ func (m *Service) Prepare(ctx context.Context, sessionID string, in promptinput.
 		if err := in.ReadJournal(original.InputJSON); err != nil {
 			return in, fmt.Errorf("decode interrupted request: %w", err)
 		}
-		in.Recovery = action
+		in.TurnKind, in.Recovery = promptinput.TurnRecovery, action
 	} else {
 		in.Text = "Keep going"
 	}

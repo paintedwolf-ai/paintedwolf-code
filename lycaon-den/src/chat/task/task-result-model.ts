@@ -1,8 +1,9 @@
 import type { Message } from "../../api/types.ts";
+import { presentedToolName } from "../tool/presented-tool-name.ts";
 
+/** The call that starts a worker, as opposed to one that messages a running worker. */
 export function isWorkerDispatchTool(toolName: string): boolean {
-  const n = toolName.trim().toLowerCase();
-  return n === "task" || n === "delegate_dispatch";
+  return presentedToolName(toolName) === "task";
 }
 export function taskJobIdFromToolMessage(msg: Message): string | undefined {
   if (msg.role !== "tool") return undefined;

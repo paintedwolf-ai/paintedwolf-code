@@ -3498,8 +3498,8 @@ type CreateProjectSourceEntryRequest struct {
 type CreateProviderRequest struct {
 	// Instance id the caller chooses; unique among provider instances.
 	ID string `json:"id"`
-	// Provider type for this instance, immutable afterward. Defaults to the instance id.
-	Kind string `json:"kind,omitempty"`
+	// Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward.
+	Kind string `json:"kind"`
 	// Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived.
 	BaseURL string `json:"base_url,omitempty"`
 	// Human-facing display name. Empty displays the instance id.
@@ -4632,13 +4632,16 @@ type FileBriefingPreview struct {
 
 // FileBriefingRequest Exact file revision to brief; presentation fields are mutually exclusive.
 type FileBriefingRequest struct {
-	RootID           string `json:"root_id"`
-	Path             string `json:"path"`
-	Presentation     string `json:"presentation"`
-	Trigger          string `json:"trigger"`
-	WorkerID         string `json:"worker_id,omitempty"`
-	DocumentID       string `json:"document_id,omitempty"`
-	DocumentRevision int    `json:"document_revision,omitempty"`
+	RootID       string `json:"root_id"`
+	Path         string `json:"path"`
+	Presentation string `json:"presentation"`
+	Trigger      string `json:"trigger"`
+	// A worker's own copy of the project, for the current presentation.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Expected incarnation token for workspace_key.
+	ExpectedIncarnation string `json:"expected_incarnation,omitempty"`
+	DocumentID          string `json:"document_id,omitempty"`
+	DocumentRevision    int    `json:"document_revision,omitempty"`
 	// Required for version; the host validates the project, root, and path association.
 	VersionID string `json:"version_id,omitempty"`
 }
@@ -6725,9 +6728,8 @@ type PendingFeedback struct {
 	// Route key and stable identity for the pending input.
 	PhaseID string `json:"phase_id"`
 	// Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
-	Prompt string `json:"prompt"`
-	// Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
-	ResponseType string `json:"response_type,omitempty"`
+	Prompt       string               `json:"prompt"`
+	ResponseType FeedbackResponseType `json:"response_type,omitempty"`
 	// Choice options for single_choice/multi_choice asks.
 	Options []string `json:"options,omitempty"`
 	// Whether a free-text answer outside options is accepted (choice asks).
@@ -7663,7 +7665,14 @@ type ProviderKindTemplate struct {
 	// This kind's ambient credential chain when it has one (aws-sdk-chain, google-adc). Present with requires_api_key true means the user may choose between a stored key (default) and the ambient chain; present with requires_api_key false means the kind is ambient-only.
 	AmbientAuth string `json:"ambient_auth,omitempty"`
 	// Product host platforms this kind supports (macos, windows, linux). Empty or omitted means all platforms. Ship providers.yaml is SSOT.
-	Platforms []string `json:"platforms,omitempty"`
+	Platforms   []string            `json:"platforms,omitempty"`
+	PickerGroup ProviderPickerGroup `json:"picker_group,omitempty"`
+	// True when this kind's model ids are the person's deployment names, so a new instance needs at least one. Omitted means false.
+	RequiresDeployments bool `json:"requires_deployments,omitempty"`
+	// True when this kind's endpoint names the person's account. Omitted means false.
+	RequiresAccountID bool `json:"requires_account_id,omitempty"`
+	// True when the person chooses whether this kind's endpoint needs an API key. Omitted means false.
+	APIKeyOptional bool `json:"api_key_optional,omitempty"`
 }
 
 // ProviderListResponse
@@ -7723,6 +7732,7 @@ type ProviderMeta struct {
 	// models.dev document freshness for catalog merge.
 	CatalogStatus string                 `json:"catalog_status,omitempty"`
 	LocalRuntime  *LocalGenerationStatus `json:"local_runtime,omitempty"`
+	PickerGroup   ProviderPickerGroup    `json:"picker_group,omitempty"`
 	// Live /models discovery outcome for this list projection.
 	DiscoveryStatus string `json:"discovery_status,omitempty"`
 }
@@ -12933,7 +12943,9 @@ type WorkerDiffStat struct {
 
 // WorkerDispatch
 type WorkerDispatch struct {
-	WorkerID       string `json:"worker_id"`
+	WorkerID string `json:"worker_id"`
+	// Roster display label at dispatch. Older stored dispatches may omit it.
+	Label          string `json:"label,omitempty"`
 	ChildSessionID string `json:"child_session_id,omitempty"`
 	AgentType      string `json:"agent_type,omitempty"`
 	DelegationID   string `json:"delegation_id,omitempty"`
@@ -12942,8 +12954,10 @@ type WorkerDispatch struct {
 
 // WorkerEvent
 type WorkerEvent struct {
-	Dependencies      []WorkerDependency      `json:"dependencies,omitempty"`
-	WorkerID          string                  `json:"worker_id"`
+	Dependencies []WorkerDependency `json:"dependencies,omitempty"`
+	WorkerID     string             `json:"worker_id"`
+	// Human-facing display label for this worker.
+	Label             string                  `json:"label"`
 	WorkerRecordID    string                  `json:"worker_record_id,omitempty"`
 	WorkerName        string                  `json:"worker_name,omitempty"`
 	Round             int                     `json:"round,omitempty"`
@@ -13173,6 +13187,8 @@ type WorkerResult struct {
 	Status           string                  `json:"status,omitempty"`
 	HintCode         string                  `json:"hint_code,omitempty"`
 	PolicyFeedback   *WorkerPolicyFeedback   `json:"policy_feedback,omitempty"`
+	// The host evaluated the worker report at closeout; delivery evaluates a result that was not.
+	ReportEvaluated bool `json:"report_evaluated,omitempty"`
 }
 
 // WorkerResultBriefingTarget
@@ -13212,7 +13228,9 @@ type WorkerWorkspaceChangeSummary struct {
 
 // WorkerWorkspaceDescriptor Summary of one worker's own copy of the project in a session family.
 type WorkerWorkspaceDescriptor struct {
-	WorkspaceKey       string                        `json:"workspace_key"`
+	WorkspaceKey string `json:"workspace_key"`
+	// Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
+	Label              string                        `json:"label"`
 	WorkerRecordID     string                        `json:"worker_record_id,omitempty"`
 	BindingJobID       string                        `json:"binding_job_id"`
 	WorkerName         string                        `json:"worker_name,omitempty"`

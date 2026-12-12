@@ -89,22 +89,10 @@ export function workerRowStatus(worker: WorkerTask): WorkerRowStatus {
   }
 }
 
-export function workerAgentLabel(worker: WorkerTask): string {
-  return worker.agent_type?.trim() || "worker";
-}
-
 /** Heading for a Workers tab row; nested workers show "<name> · started by <parent>". */
 export function workerRowAgentHeading(worker: WorkerTask): string {
-  const name = worker.worker_name?.trim();
-  const agent = workerAgentLabel(worker);
   const parent = worker.parent_worker_name?.trim();
-  if (parent) {
-    return `${name || agent} · started by ${parent}`;
-  }
-  if (name && name !== agent) {
-    return `${name} · ${agent}`;
-  }
-  return agent;
+  return parent ? `${worker.label} · started by ${parent}` : worker.label;
 }
 
 /** First non-empty line of text, for card titles and drawer rows. */
@@ -117,7 +105,7 @@ export function workerBriefTitleLine(
 }
 
 export function workerRowTitle(worker: WorkerTask): string {
-  return workerBriefTitleLine(worker.brief) ?? workerAgentLabel(worker);
+  return workerBriefTitleLine(worker.brief) ?? worker.label;
 }
 
 /** Disambiguate duplicate briefs in the workers drawer. */
@@ -128,15 +116,14 @@ export function workerRowTitleDisambiguated(
   const title = workerRowTitle(worker);
   const dupes = peers.filter((w) => workerRowTitle(w) === title);
   if (dupes.length <= 1) return title;
-  const id = worker.id?.trim();
-  if (id && id.length >= 8) return `${title} · ${id.slice(0, 8)}`;
-  return title;
+  return title === worker.label ? title : `${title} · ${worker.label}`;
 }
 
 /** Stable comparison for store writes — skip when SSE/HTTP payloads are unchanged. */
 export function workerStoreFingerprint(worker: WorkerTask): string {
   return [
     worker.id,
+    worker.label,
     worker.status,
     worker.worker_record_id ?? "",
     worker.worker_name ?? "",
@@ -464,7 +451,6 @@ export function taskDispatchCallForWorker(
   const id = workerId.trim();
   if (!id) return null;
   const childId = worker?.child_session_id?.trim() || "";
-  const workerName = worker?.worker_name?.trim() || "";
   let matched: WorkerTaskDispatchCall | null = null;
   let fallback: WorkerTaskDispatchCall | null = null;
   forEachStructuredToolResult(messages, ({ call, result }) => {
@@ -474,15 +460,8 @@ export function taskDispatchCallForWorker(
       matched = { tool: call.name, args: call.args ?? {} };
       return true;
     }
-    if (!fallback) {
-      const dispatchChild = result.tool_result?.dispatch?.child_session_id?.trim();
-      const callName = typeof call.args?.name === "string" ? call.args.name.trim() : "";
-      if (
-        (childId && dispatchChild === childId) ||
-        (workerName && callName === workerName)
-      ) {
-        fallback = { tool: call.name, args: call.args ?? {} };
-      }
+    if (!fallback && childId && result.tool_result?.dispatch?.child_session_id?.trim() === childId) {
+      fallback = { tool: call.name, args: call.args ?? {} };
     }
   });
   return matched ?? fallback;
@@ -543,7 +522,8 @@ export function workerEventFromTaskToolMessage(
 ): WorkerEvent | null {
   if (toolMessage.role !== "tool") return null;
   const jobId = taskJobIdFromToolMessage(toolMessage);
-  if (!jobId) return null;
+  const label = toolMessage.tool_result?.dispatch?.label;
+  if (!jobId || !label) return null;
   const call = taskDispatchCallForWorker(messages, jobId);
   const brief = dispatchBriefFromArgs(call?.args);
   const agentFromArgs = dispatchAgentTypeFromArgs(call?.args);
@@ -551,6 +531,7 @@ export function workerEventFromTaskToolMessage(
   const summary = toolMessage.worker_summary;
   return {
     worker_id: jobId,
+    label,
     worker_record_id: summary?.worker_record_id?.trim() || undefined,
     worker_name:
       summary?.worker_name?.trim() || nameFromArgs || undefined,
@@ -625,6 +606,7 @@ export function syncWorkerFromTaskToolMessage(
   }
   appStore.actions.updateWorker({
     worker_id: ev.worker_id,
+    label: existing.label,
     worker_record_id: workerRecordId,
     worker_name: workerName,
     round,

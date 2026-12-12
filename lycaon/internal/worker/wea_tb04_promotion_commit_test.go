@@ -993,6 +993,7 @@ func TestWEATB04_W10_RestartBoundaryAroundReportValidation(t *testing.T) {
 			Summary:          outcome.Summary,
 			CompletionReport: workercompletion.ReportWire(outcome.Report),
 			Grounding:        outcome.Grounding,
+			ReportEvaluated:  outcome.ReportEvaluated,
 		})
 		testutil.FailErr(t, "complete attempt 2", err)
 		if !won {
@@ -1068,6 +1069,7 @@ func assertTB04ReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 		Summary:          outcome.Summary,
 		CompletionReport: workercompletion.ReportWire(outcome.Report),
 		Grounding:        outcome.Grounding,
+		ReportEvaluated:  outcome.ReportEvaluated,
 	})
 	testutil.FailErr(t, "Complete after validation recovery", err)
 	if !won {

@@ -4,7 +4,7 @@ import "fmt"
 
 func emitIndexedRemainder(parent *SubtreeNode, task string, caps Caps, budget int, pack *ContextPack, stats *CuratorStats, spent int, next []NextAction) (int, []NextAction) {
 	r := parent.Remainder
-	n := &SubtreeNode{Path: fmt.Sprintf("+%d more", r.Children), Kind: SubtreeKindDir, RollupOnly: true, Material: r.Material}
+	n := &SubtreeNode{Path: fmt.Sprintf("+%d more", r.Children), Kind: SubtreeKindDir, RollupOnly: true, Rollup: true, RollupChildren: r.Children, Material: r.Material}
 	row := rollupRow(n)
 	cost := caps.EstimateTokens(rollupSkeletonLine(row))
 	if spent+cost <= budget || stats.ChildrenRolledUp == 0 {

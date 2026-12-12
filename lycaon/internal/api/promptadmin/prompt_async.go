@@ -68,14 +68,16 @@ func failedTurnProgress(ctx context.Context, st TranscriptHistory, sessionID str
 	return sessionMessagesHaveTurnProgress(msgs)
 }
 
+// sessionMessagesHaveTurnProgress reports whether the model or a tool wrote any
+// row after the last user ask, by role alone: such a row makes a plain retry
+// repeat it, so the person is offered rewind and retry instead.
 func sessionMessagesHaveTurnProgress(msgs []wire.Message) bool {
 	lastAskIdx := wire.UserIntentBoundary(msgs) - 1
 	if lastAskIdx == -1 {
 		return false
 	}
-	for i := lastAskIdx + 1; i < len(msgs); i++ {
-		m := msgs[i]
-		if m.Role == wire.MessageRoleAssistant || m.Role == wire.MessageRoleTool || len(m.ToolCalls) > 0 {
+	for _, m := range msgs[lastAskIdx+1:] {
+		if m.Role == wire.MessageRoleAssistant || m.Role == wire.MessageRoleTool {
 			return true
 		}
 	}

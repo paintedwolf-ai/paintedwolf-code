@@ -117,7 +117,7 @@ func (e *Capabilities) awaitSocketCapabilities(
 		Explanation:            explanation,
 		GrantOffers:            grantOffers,
 		CoalesceKey:            coalesceKey,
-		SocketCapability:       socketPayload,
+		Payload:                socketPayload,
 		SkipGrantOfferAutofill: true,
 		ApprovalMatches:        approvalRuleMatches(approval),
 		Decision:               approvalDecision(approval),

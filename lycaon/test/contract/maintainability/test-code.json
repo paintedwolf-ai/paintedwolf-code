@@ -1,0 +1,5 @@
+{
+  "description": "What makes a file test code: a path component naming a test directory, or a file name matching a test name glob. The maintainability inventory, changed coverage and test timing checks read this classification.",
+  "directories": ["test", "tests", "e2e", "testutil", "testcorpus", "testsupport", "testfixture", "verification_tests", "__tests__", "test_support"],
+  "names": ["tests.rs", "tests_*.rs", "*_tests.rs", "*_test.rs", "test_support.rs", "conftest.py", "*_test.go", "*.test.*", "*.spec.*", "test_*", "*_test.py", "*_testutil.*", "*_testsupport.*"]
+}

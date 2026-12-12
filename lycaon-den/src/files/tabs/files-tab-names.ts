@@ -1,9 +1,12 @@
+import { fileTabKind } from "./files-tab-kind.ts";
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { bufferCheckoutQualifier } from "../source/files-checkout-scope.ts";
 import { outsideHostPath } from "../source/outside-namespace.ts";
+import { workerWorkspaceLabel } from "../source/worker-workspaces.ts";
 
 type FileIdentity = Pick<FileBuffer, "key" | "name" | "path" | "rootId" | "rootLabel" | "jobId"> &
-  Partial<Pick<FileBuffer, "branchId" | "worktreeId" | "checkoutLabel" | "checkoutUnavailable" | "workspaceKey" | "workerLabel">>;
+  Partial<Pick<FileBuffer, "kind" | "branchId" | "worktreeId" | "checkoutLabel" | "checkoutUnavailable" | "workspaceKey" | "workerLabel">>;
 export type FileTabName = { name: string; qualifier: string; label: string; path: string };
 
 /**
@@ -33,22 +36,19 @@ export function filesTabNames(buffers: readonly FileIdentity[], isOutside: (root
         }
         if (parents.some((peer, at) => at !== index && peer.join("/") === parent.join("/"))) {
           const sameRoot = group.filter(peer => peer.rootId === buffer.rootId);
-          const isWorker = Boolean(buffer.workspaceKey || buffer.jobId);
-          const distinctCheckouts = sameRoot.some(peer => !peer.workspaceKey && !peer.jobId && !isWorker && (peer.branchId ?? "") !== (buffer.branchId ?? ""));
+          const isWorker = isWorkerFileBuffer(buffer);
+          const distinctCheckouts = sameRoot.some(peer => !isWorkerFileBuffer(peer) && !isWorker && (peer.branchId ?? "") !== (buffer.branchId ?? ""));
           const checkoutLabel = distinctCheckouts ? bufferCheckoutQualifier(buffer) : "";
-          const workerTag = buffer.workerLabel?.trim()
-            ? buffer.workerLabel.trim()
-            : buffer.workspaceKey
-              ? `Worker ${buffer.workspaceKey.slice(0, 8)}`
-              : buffer.jobId?.startsWith("trust:")
-                ? "Trust"
-                : `Worker ${buffer.jobId}`;
+          const workerTag = buffer.workspaceKey
+            ? workerWorkspaceLabel(undefined, buffer.workerLabel)
+            : `Worker ${buffer.jobId}`;
+          const tabKind = buffer.kind && fileTabKind({ kind: buffer.kind });
           qualifier += sameRoot.length > 1
-            ? ` · ${isWorker ? workerTag : checkoutLabel || "Working file"}`
+            ? ` · ${isWorker ? workerTag : tabKind?.label || checkoutLabel || "Working file"}`
             : ` · ${buffer.rootId}`;
         }
-      } else if (buffer.workspaceKey) {
-        qualifier = buffer.workerLabel?.trim() || `Worker ${buffer.workspaceKey.slice(0, 8)}`;
+      } else if (buffer.workspaceKey && isWorkerFileBuffer(buffer)) {
+        qualifier = workerWorkspaceLabel(undefined, buffer.workerLabel);
       } else if (buffer.checkoutUnavailable) {
         qualifier = bufferCheckoutQualifier(buffer);
       }

@@ -40,7 +40,7 @@ func TryScheduleAmbientWake(ctx context.Context, s *Store, sessionID string, gat
 		return false, err
 	}
 	if !retryAt.IsZero() {
-		s.heap.Upsert(KindTimerTick, "wake-retry:"+sessionID, retryAt)
+		s.heap.Upsert(KindWakeRetry, sessionID, retryAt)
 		return false, nil
 	}
 
@@ -101,7 +101,7 @@ func WithdrawAmbientWakeIfNoDemand(ctx context.Context, s *Store, sessionID stri
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	s.heap.Remove(KindTimerTick, "wake-retry:"+sessionID)
+	s.heap.Remove(KindWakeRetry, sessionID)
 	return nil
 }
 

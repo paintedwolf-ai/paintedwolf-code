@@ -60,14 +60,22 @@ func parseComments(engine syntaxParser, language string, src []byte) (comments [
 	return comments, false, nil
 }
 
+// commentText reads a node the grammar names as a comment, or for a markup
+// grammar a node delimited by its declared comment block.
 func commentText(language, kind string, node *gotreesitter.Node, src []byte) (string, bool) {
 	if strings.Contains(strings.ToLower(kind), "comment") {
 		return node.Text(src), true
 	}
-	if language != "html" && language != "markdown" && language != "xml" {
+	syntax := lexicalSyntaxFor(language)
+	if !syntax.markup {
 		return "", false
 	}
 	text := node.Text(src)
 	trimmed := strings.TrimSpace(text)
-	return text, strings.HasPrefix(trimmed, "<!--") && strings.HasSuffix(trimmed, "-->")
+	for _, block := range syntax.blocks {
+		if strings.HasPrefix(trimmed, block.start) && strings.HasSuffix(trimmed, block.end) {
+			return text, true
+		}
+	}
+	return "", false
 }

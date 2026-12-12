@@ -25,6 +25,7 @@ afterEach(() => {
 
 function completeWorker(id = "job-1"): WorkerTask {
   return {
+    label: "implement",
     id,
     child_session_id: "child-1",
     agent_type: "implement",

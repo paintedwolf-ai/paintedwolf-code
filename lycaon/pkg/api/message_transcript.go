@@ -87,13 +87,6 @@ func LastUserIntentMessage(history []Message) (Message, bool) {
 	return Message{}, false
 }
 
-// IsTranscriptChromeMessage reports rows whose kind declares model_history
-// excluded in docs/openapi/vocab/MessageKind.yaml. A row's kind decides; payload
-// objects describe a row and never classify it.
-func IsTranscriptChromeMessage(msg Message) bool {
-	return msg.Kind.ExcludedFromModelHistory()
-}
-
 // IsRetractedAttemptMessage reports an assistant attempt retracted before becoming
 // canonical: a withdrawn proposal or a rejected coordinator attempt.
 func IsRetractedAttemptMessage(msg Message) bool {
@@ -102,10 +95,10 @@ func IsRetractedAttemptMessage(msg Message) bool {
 }
 
 // IsPromptHistoryMessage reports whether a stored row belongs in LLM completion history.
-// Internal host user nudges remain visible to the model; transcript chrome and retracted
-// attempts do not.
+// Internal host user nudges remain visible to the model; rows whose kind declares
+// model_history excluded and retracted attempts do not.
 func IsPromptHistoryMessage(msg Message) bool {
-	return !IsTranscriptChromeMessage(msg) && !IsRetractedAttemptMessage(msg)
+	return !msg.Kind.ExcludedFromModelHistory() && !IsRetractedAttemptMessage(msg)
 }
 
 // SpanScrollAnchor returns the message id history should scroll to for a workflow span start.

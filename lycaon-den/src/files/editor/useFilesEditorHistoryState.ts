@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { unfoldAll } from "@codemirror/language";
 import type { EditorView } from "@codemirror/view";
 import { createEffect, createMemo, createSignal, untrack } from "solid-js";
@@ -69,7 +70,7 @@ export function useFilesEditorHistoryState(options: {
       options.buffer().path,
     );
     return !filesBufferHasCurrentFile(options.buffer()) &&
-      !options.buffer().jobId &&
+      !isWorkerFileBuffer(options.buffer()) &&
       change?.commit &&
       (change.tip.state === "absent" || change.commit.op === "delete")
       ? change.commit

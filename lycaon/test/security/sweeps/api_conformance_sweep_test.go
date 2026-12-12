@@ -169,7 +169,7 @@ func createConformanceProvider(t *testing.T, srv http.Handler) string {
 	t.Helper()
 	const id = "conformance-provider"
 	req := security.AuthedRequest(t, http.MethodPost, "/v1/providers",
-		strings.NewReader(`{"id":"`+id+`","base_url":"https://example.invalid/v1","requires_api_key":true}`))
+		strings.NewReader(`{"id":"`+id+`","kind":"openai-compatible","base_url":"https://example.invalid/v1","requires_api_key":true}`))
 	w := httptest.NewRecorder()
 	srv.ServeHTTP(w, req)
 	if w.Code != http.StatusCreated {

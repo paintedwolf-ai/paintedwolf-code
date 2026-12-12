@@ -64,7 +64,9 @@ func TestAppendWorkerSummaryOverBudgetRetainsPolicyFeedback(t *testing.T) {
 	testutil.FailErr(t, "create session in store", err)
 	child, err := store.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "security-reviewer"})
 	testutil.FailErr(t, "create child", err)
-	max := mgr.Workers.WorkerSummaryFinalizeOpts(ctx, parent).MaxChars
+	opts, err := mgr.Workers.WorkerSummaryFinalizeOpts(ctx, child)
+	testutil.FailErr(t, "finalize opts", err)
+	max := opts.MaxChars
 	if max <= 0 {
 		t.Fatalf("worker summary max chars = %d", max)
 	}

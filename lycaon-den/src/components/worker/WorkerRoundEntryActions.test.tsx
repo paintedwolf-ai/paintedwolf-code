@@ -78,6 +78,7 @@ function history(rounds: WorkerHistoryRound[], agentType = "implementer"): Worke
 function liveWorker(job: WorkerHistoryRound, fields: Partial<WorkerTask> = {}): WorkerTask {
   return {
     id: job.worker_id,
+    label: "audit",
     worker_record_id: "rec-1",
     worker_name: "audit",
     round: job.ordinal,

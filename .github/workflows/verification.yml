@@ -145,7 +145,7 @@ jobs:
 
       - name: Provision pinned Portable Python for behavior and offline native verification
         id: native-python
-        if: ${{ runner.os == 'Linux' && (matrix.lane == 'behavior' || matrix.setup == 'shell' && (inputs.profile == 'fast' || inputs.profile == 'integration')) }}
+        if: ${{ runner.os == 'Linux' && (matrix.portable_python || matrix.setup == 'shell' && (inputs.profile == 'fast' || inputs.profile == 'integration')) }}
         run: |
           set -euo pipefail
           engine_root="$RUNNER_TEMP/paintedwolf-native-portable-python"
@@ -155,7 +155,7 @@ jobs:
           printf 'engine=%s/portable-python/engine\n' "$engine_root" >> "$GITHUB_OUTPUT"
 
       - name: Provision pinned Portable Python coverage inputs
-        if: matrix.lane == 'ready'
+        if: matrix.portable_python_coverage
         run: |
           export PW_PORTABLE_PYTHON_COVERAGE_ROOT="$RUNNER_TEMP/paintedwolf-portable-python-coverage"
           python3 scripts/coverage_changes.py go --provision
@@ -170,7 +170,7 @@ jobs:
 
       # Restore before the Linux native lane enters its offline namespace.
       - name: Restore prepared Bialy from main
-        if: matrix.lane == 'native' || matrix.lane == 'native-macos'
+        if: matrix.prepared_bialy
         id: prepared-bialy
         timeout-minutes: 3
         env:
@@ -179,7 +179,7 @@ jobs:
         run: python3 -m ci_policy.decide_sidecar_transport restore "$RUNNER_TEMP"
 
       - name: Prepare native WEA coverage inputs
-        if: matrix.lane == 'ready' || matrix.lane == 'runner'
+        if: matrix.wea_coverage
         env:
           PW_WEA_COVERAGE_STATE: ${{ runner.temp }}/wea-coverage
         run: python3 scripts/coverage_changes.py python --prepare-native-wea
@@ -187,7 +187,7 @@ jobs:
       # Fast compares Knip findings offline on Linux. Check runs online.
       # Integration omits the Knip comparison.
       - name: Cache Den comparison dependencies before offline verification
-        if: matrix.lane == 'frontend' && inputs.profile == 'fast' && runner.os == 'Linux'
+        if: matrix.den_comparison_base && inputs.profile == 'fast' && runner.os == 'Linux'
         run: python3 scripts/arch_lint_changes.py --prepare-den-base
 
       - name: Run verification
@@ -201,7 +201,7 @@ jobs:
           PW_PORTABLE_PYTHON_IMAGE_DIR: ${{ steps.native-python.outputs.image }}
           PW_PORTABLE_PYTHON_ENGINE_DIR: ${{ steps.native-python.outputs.engine }}
           # The behavior wrapper exposes the scanner stage as the installed engine root.
-          OPENGREP_STAGE_DIR: ${{ matrix.lane == 'behavior' && steps.native-python.outputs.root || '' }}
+          OPENGREP_STAGE_DIR: ${{ matrix.portable_python && steps.native-python.outputs.root || '' }}
           LYCAON_BROWSER_REQUIRED: ${{ matrix.managed_browser && '1' || '' }}
           # Admission runs with loopback networking only, where the runner can isolate it.
           OFFLINE: ${{ (inputs.profile == 'fast' || inputs.profile == 'integration') && runner.os == 'Linux' }}
@@ -210,7 +210,7 @@ jobs:
           PW_CI_SHARD_PACKAGES: ${{ toJSON(matrix.packages) }}
           PW_WEA_COVERAGE_STATE: ${{ runner.temp }}/wea-coverage
           PROFILE: ${{ inputs.profile }}
-          PW_FUZZ_FINDINGS_DIR: ${{ matrix.lane == 'fuzz' && format('{0}/fuzz-findings', runner.temp) || '' }}
+          PW_FUZZ_FINDINGS_DIR: ${{ matrix.fuzz_findings && format('{0}/fuzz-findings', runner.temp) || '' }}
           PW_FUZZ_SOURCE_SHA: ${{ inputs.source-sha || github.sha }}
           PYTHONPATH: scripts
         run: |
@@ -221,7 +221,7 @@ jobs:
           fi
 
       - name: Upload fuzz findings
-        if: always() && matrix.lane == 'fuzz'
+        if: always() && matrix.fuzz_findings
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-findings

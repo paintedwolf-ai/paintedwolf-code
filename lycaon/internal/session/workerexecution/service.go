@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm"
-	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -45,7 +44,7 @@ type Guidance interface {
 	EmitEager(context.Context, string, anchor.ID, map[string]string)
 }
 type Limits interface {
-	Compaction(context.Context, *api.Session) compaction.CompactionConfig
+	WorkerSummaryMaxChars(context.Context, *api.Session) int
 }
 type Decisions interface {
 	Get(context.Context, string) (api.WorkerDecisionRequest, bool, error)

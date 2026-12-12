@@ -152,12 +152,13 @@ then a stop for a change that leaves a touched artifact past it.
 ### Size budgets
 
 `./task budgets` measures code (file, directory and Go type sizes, and local
-TypeScript imports) against
+TypeScript imports) and handwritten documentation (words) against
 [`maintainability-budgets.yaml`](../lycaon/test/contract/maintainability-budgets.yaml),
 and rendered prompts against
 [`prompt-budgets.yaml`](../lycaon/config/packs/painted-wolf/platform/host/prompt-budgets.yaml).
 Go type measures sum receiver methods across files and platform variants, so
-splitting a file cannot hide concentration.
+splitting a file cannot hide concentration. The Go contract and issue tracker share
+the [category catalog](../lycaon/test/contract/maintainability/categories.json).
 
 - A **warning** line asks for architectural review after merge and never blocks
   admission. Test files only warn, so a scenario is written for its reader
@@ -286,7 +287,9 @@ Local verification shares one queue across checkouts and agents
 Each hosted tier proves something the others cannot. Lanes, change areas and
 capacity are declared once in the plan, and
 [`hosted_plan.py`](../scripts/ci_policy/hosted_plan.py) maps changed paths to
-lanes, so no workflow names a lane.
+lanes. The plan's `impact` section declares area inputs and qualification tooling.
+Admission lanes declare early checks and their input globs in `admission_checks`,
+and `provisions` declares the setup each selected target needs.
 
 - **Ready pull request (`fast`)** judges the change against its base: rules,
   budgets, changed coverage and affected tests. It also runs every `ready_drift`

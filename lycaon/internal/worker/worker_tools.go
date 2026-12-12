@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -100,7 +101,11 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 				if agentType == "" {
 					agentType = receipt.AgentType
 				}
-				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: receipt.JobID, ChildSessionID: started.ChildSessionID, AgentType: agentType}
+				key := workeridentity.WorkspaceKey(tctx.Identity.ProjectID, started.WorkerRecordID, receipt.JobID)
+				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{
+					WorkerID: receipt.JobID, ChildSessionID: started.ChildSessionID, AgentType: agentType,
+					Label: workeridentity.DisplayLabel(receipt.Worker, agentType, key),
+				}
 			} else if receipt.Outcome != "" {
 				tctx.Effects.Out.StateCardFact(api.ActionFact{
 					Kind:  api.ActionFactWorker,

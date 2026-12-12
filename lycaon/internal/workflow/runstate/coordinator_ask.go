@@ -23,24 +23,28 @@ const (
 
 // CoordinatorAsk is the durable ask record.
 type CoordinatorAsk struct {
-	ID             string                           `json:"id"`
-	RunID          string                           `json:"run_id"`
-	IssuedRevision int64                            `json:"issued_revision"`
-	Prompt         string                           `json:"prompt"`
-	ResponseType   workflowdef.FeedbackResponseType `json:"response_type"`
-	Options        []string                         `json:"options,omitempty"`
-	AllowOther     bool                             `json:"allow_other"`
-	ArtifactID     string                           `json:"artifact_id,omitempty"`
-	ArtifactIDs    []string                         `json:"artifact_ids,omitempty"`
-	Purpose        string                           `json:"purpose"`
-	ToolCallID     string                           `json:"tool_call_id"`
-	InputDigest    string                           `json:"input_digest"`
-	Secret         *workflowdef.SecretInputSpec     `json:"secret,omitempty"`
-	SecretVariable string                           `json:"secret_variable,omitempty"`
-	State          CoordinatorAskState              `json:"state"`
-	Response       string                           `json:"response,omitempty"`
-	Choices        []string                         `json:"choices,omitempty"`
-	ResolvedBy     string                           `json:"resolved_by,omitempty"`
+	ID             string `json:"id"`
+	RunID          string `json:"run_id"`
+	IssuedRevision int64  `json:"issued_revision"`
+	Prompt         string `json:"prompt"`
+	// ResponseType is the question's requested answer form; it never changes.
+	ResponseType api.FeedbackResponseType `json:"response_type"`
+	// AnswerType is the form the person answered in, set at resolution: a
+	// secure question may receive an ordinary text answer.
+	AnswerType     api.FeedbackResponseType     `json:"answer_type,omitempty"`
+	Options        []string                     `json:"options,omitempty"`
+	AllowOther     bool                         `json:"allow_other"`
+	ArtifactID     string                       `json:"artifact_id,omitempty"`
+	ArtifactIDs    []string                     `json:"artifact_ids,omitempty"`
+	Purpose        string                       `json:"purpose"`
+	ToolCallID     string                       `json:"tool_call_id"`
+	InputDigest    string                       `json:"input_digest"`
+	Secret         *workflowdef.SecretInputSpec `json:"secret,omitempty"`
+	SecretVariable string                       `json:"secret_variable,omitempty"`
+	State          CoordinatorAskState          `json:"state"`
+	Response       string                       `json:"response,omitempty"`
+	Choices        []string                     `json:"choices,omitempty"`
+	ResolvedBy     string                       `json:"resolved_by,omitempty"`
 	// ResolvedByPersonID names the person who answered.
 	ResolvedByPersonID string     `json:"resolved_by_person_id,omitempty"`
 	ClosedReason       string     `json:"closed_reason,omitempty"`
@@ -55,7 +59,7 @@ func CoordinatorAskFromVars(vars map[string]any) (CoordinatorAsk, bool) {
 	}
 	ask := CoordinatorAsk{
 		ID: strings.TrimSpace(StringValue(raw["id"])), RunID: strings.TrimSpace(StringValue(raw["run_id"])),
-		Prompt: strings.TrimSpace(StringValue(raw["prompt"])), ResponseType: workflowdef.FeedbackResponseType(strings.TrimSpace(StringValue(raw["response_type"]))),
+		Prompt: strings.TrimSpace(StringValue(raw["prompt"])), ResponseType: api.FeedbackResponseType(strings.TrimSpace(StringValue(raw["response_type"]))),
 		Options: CleanAskOptions(StringSlice(raw["options"])), AllowOther: BoolValue(raw["allow_other"]),
 		ArtifactID: strings.TrimSpace(StringValue(raw["artifact_id"])), ArtifactIDs: CleanAskOptions(StringSlice(raw["artifact_ids"])),
 		Purpose: strings.TrimSpace(StringValue(raw["purpose"])), ToolCallID: strings.TrimSpace(StringValue(raw["tool_call_id"])),
@@ -63,6 +67,12 @@ func CoordinatorAskFromVars(vars map[string]any) (CoordinatorAsk, bool) {
 		Response: strings.TrimSpace(StringValue(raw["response"])), SecretVariable: strings.TrimSpace(StringValue(raw["secret_variable"])), Choices: CleanAskOptions(StringSlice(raw["choices"])),
 		ResolvedBy: strings.TrimSpace(StringValue(raw["resolved_by"])), ResolvedByPersonID: strings.TrimSpace(StringValue(raw["resolved_by_person_id"])),
 		ClosedReason: strings.TrimSpace(StringValue(raw["closed_reason"])),
+		AnswerType:   api.FeedbackResponseType(strings.TrimSpace(StringValue(raw["answer_type"]))),
+	}
+	// v1.0.2 answered every question in its requested form and stored
+	// no separate answer form.
+	if ask.State == CoordinatorAskAnswered && ask.AnswerType == "" {
+		ask.AnswerType = ask.ResponseType
 	}
 	if secret, ok := raw["secret"].(map[string]any); ok {
 		ask.Secret = &workflowdef.SecretInputSpec{
@@ -107,6 +117,9 @@ func SetCoordinatorAsk(vars map[string]any, ask CoordinatorAsk) map[string]any {
 		"resolved_by": ask.ResolvedBy, "resolved_by_person_id": ask.ResolvedByPersonID, "closed_reason": ask.ClosedReason,
 		"created_at": ask.CreatedAt.UTC().Format(time.RFC3339Nano),
 	}
+	if ask.AnswerType != "" {
+		record["answer_type"] = string(ask.AnswerType)
+	}
 	if ask.Secret != nil {
 		record["secret"] = map[string]any{
 			"name": ask.Secret.Name, "variable": ask.Secret.Variable, "purpose": ask.Secret.Purpose, "scope": ask.Secret.Scope,
@@ -131,7 +144,7 @@ func PendingCoordinatorAskAPI(vars map[string]any) (api.PendingFeedback, bool) {
 		return api.PendingFeedback{}, false
 	}
 	return api.PendingFeedback{
-		PhaseID: ask.ID, Prompt: ask.Prompt, ResponseType: string(ask.ResponseType),
+		PhaseID: ask.ID, Prompt: ask.Prompt, ResponseType: ask.ResponseType,
 		Options: append([]string(nil), ask.Options...), AllowOther: ask.AllowOther,
 		ArtifactID: ask.ArtifactID, ArtifactIDs: append([]string(nil), ask.ArtifactIDs...), Purpose: ask.Purpose,
 		Secret:         SecretInputMeta(ask.Secret),

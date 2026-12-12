@@ -76,6 +76,33 @@ func TestRenderGoEmitsDeprecatedSuccessors(t *testing.T) {
 	}
 }
 
+func TestRetiredValueKeepsItsDeclarationWithoutSuccessor(t *testing.T) {
+	retired := EnumValue{ID: "old_kind", Retired: true}
+	for _, tc := range []struct {
+		name  string
+		value EnumValue
+		valid bool
+	}{
+		{"retired", retired, true},
+		{"retired and deprecated", EnumValue{ID: "old_kind", Retired: true, Deprecated: true, Successor: "new_kind"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			def := EnumDef{Name: "FindingKind", Values: []EnumValue{tc.value, {ID: "new_kind"}}}
+			if err := def.validate("FindingKind.yaml"); (err == nil) != tc.valid {
+				t.Fatalf("validate() = %v, valid = %t", err, tc.valid)
+			}
+		})
+	}
+	body, err := renderGo(EnumDef{Name: "FindingKind", GoConstPrefix: "FindingKind", Values: []EnumValue{retired, {ID: "new_kind"}}})
+	testutil.FailErr(t, "renderGo failed", err)
+	if got := strings.Count(string(body), "// Retired:"); got != 1 {
+		t.Fatalf("retired markers = %d, want 1:\n%s", got, body)
+	}
+	if !strings.Contains(string(body), "// Retired: nothing writes it; stored values stay readable.\n\tFindingKindOldKind ") {
+		t.Fatalf("retired marker does not precede its value:\n%s", body)
+	}
+}
+
 func TestRenderGoEmitsHTTPStatus(t *testing.T) {
 	e := EnumDef{Name: "ApiErrorCode", GoConstPrefix: "ApiErrorCode", HTTPStatus: true, Values: []EnumValue{
 		{ID: "scan_not_found", Status: 404},
@@ -118,24 +145,40 @@ func TestValidateStatusRequiresDeclaration(t *testing.T) {
 	}
 }
 
-// Every MessageKind value declares model_history, and no other vocabulary may.
-func TestValidateModelHistoryRequiresDeclaration(t *testing.T) {
-	cases := []struct {
-		name  string
-		def   EnumDef
-		valid bool
+// Every MessageKind value declares each per-kind property, and no other
+// vocabulary may declare one.
+func TestValidateMessageKindPropertiesRequireDeclaration(t *testing.T) {
+	declared := EnumValue{ID: "a", ModelHistory: modelHistoryIncluded, DenPresentation: "user"}
+	properties := []struct {
+		name      string
+		set       func(*EnumValue, string)
+		malformed string
 	}{
-		{"declared", EnumDef{Name: "MessageKind", Values: []EnumValue{{ID: "a", ModelHistory: "included"}, {ID: "b", ModelHistory: "excluded"}}}, true},
-		{"missing", EnumDef{Name: "MessageKind", Values: []EnumValue{{ID: "a", ModelHistory: "included"}, {ID: "b"}}}, false},
-		{"unknown value", EnumDef{Name: "MessageKind", Values: []EnumValue{{ID: "a", ModelHistory: "hidden"}}}, false},
-		{"other vocabulary", EnumDef{Name: "FindingKind", Values: []EnumValue{{ID: "a", ModelHistory: "included"}}}, false},
+		{"model_history", func(v *EnumValue, s string) { v.ModelHistory = s }, "hidden"},
+		{"den_presentation", func(v *EnumValue, s string) { v.DenPresentation = s }, "Host notice"},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.def.validate(tc.def.Name + ".yaml"); (err == nil) != tc.valid {
-				t.Fatalf("validate() = %v, valid = %t", err, tc.valid)
-			}
-		})
+	for _, property := range properties {
+		with := func(base EnumValue, s string) EnumValue {
+			property.set(&base, s)
+			return base
+		}
+		cases := []struct {
+			name  string
+			def   EnumDef
+			valid bool
+		}{
+			{"declared", EnumDef{Name: "MessageKind", Values: []EnumValue{declared}}, true},
+			{"missing", EnumDef{Name: "MessageKind", Values: []EnumValue{with(declared, "")}}, false},
+			{"malformed", EnumDef{Name: "MessageKind", Values: []EnumValue{with(declared, property.malformed)}}, false},
+			{"other vocabulary", EnumDef{Name: "FindingKind", Values: []EnumValue{with(EnumValue{ID: "a"}, "user")}}, false},
+		}
+		for _, tc := range cases {
+			t.Run(property.name+"/"+tc.name, func(t *testing.T) {
+				if err := tc.def.validate(tc.def.Name + ".yaml"); (err == nil) != tc.valid {
+					t.Fatalf("validate() = %v, valid = %t", err, tc.valid)
+				}
+			})
+		}
 	}
 }
 
@@ -245,5 +288,35 @@ func TestRenderSQLCheckRewritesEachDeclaredColumn(t *testing.T) {
 	}
 	if _, err := renderSQLCheck(EnumDef{Name: "C", SQLCheck: &SQLCheck{Column: "c"}}, source); err == nil {
 		t.Fatal("an enum without markers rendered")
+	}
+}
+
+func TestRenderToolSchemaEnumRewritesOnlyMarkedSequences(t *testing.T) {
+	e := EnumDef{Name: "Answer", Values: []EnumValue{{ID: "b"}, {ID: "a"}, {ID: "c"}}}
+	source := "x:\n  enum: [a]  # codegen:Answer\n  other: [a, b]\n  y: {enum: [z]}  # codegen:Answer\n"
+	got, err := renderToolSchemaEnum(e, []byte(source))
+	testutil.FailErr(t, "render marked schema", err)
+	want := "x:\n  enum: [b, a, c]  # codegen:Answer\n  other: [a, b]\n  y: {enum: [b, a, c]}  # codegen:Answer\n"
+	if string(got) != want {
+		t.Fatalf("rendered\n%s\nwant\n%s", got, want)
+	}
+	again, err := renderToolSchemaEnum(e, got)
+	testutil.FailErr(t, "render twice", err)
+	if string(again) != string(got) {
+		t.Fatal("rendering is not stable")
+	}
+	for _, refused := range []string{"enum: [a]\n", "enum: a  # codegen:Answer\n", "enum: [a]  # codegen:Answers\n"} {
+		if _, err := renderToolSchemaEnum(e, []byte(refused)); err == nil {
+			t.Errorf("rendered %q without a marked flow sequence", refused)
+		}
+	}
+}
+
+func TestValidateRefusesToolSchemaPathsOutsideTheRepository(t *testing.T) {
+	for _, path := range []string{"", "/abs/schema.yaml", "../schema.yaml"} {
+		def := EnumDef{Name: "Answer", ToolSchemas: []string{path}, Values: []EnumValue{{ID: "a"}}}
+		if err := def.validate("Answer.yaml"); err == nil {
+			t.Errorf("tool_schemas %q accepted", path)
+		}
 	}
 }

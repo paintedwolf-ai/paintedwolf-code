@@ -25,8 +25,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workerworkspace"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -200,7 +200,7 @@ func sessionRegisterManifests(s *conformanceSweep) error {
 				ID: "confirm", CompleteWhen: "user_decision:confirm,yes",
 				AdvanceWhenGateMet: workflowdef.AdvanceWhenGateMetAuto,
 				OnEnter: workflowdef.PhaseOnEnter{RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
-					Prompt: "Proceed?", ResponseType: workflowdef.FeedbackResponseSingleChoice, Options: []string{"yes", "no"},
+					Prompt: "Proceed?", ResponseType: wire.FeedbackResponseSingleChoice, Options: []string{"yes", "no"},
 				}},
 			}},
 		})
@@ -401,7 +401,7 @@ func sessionPrepareWorkflowSecret(ctx context.Context, s *conformanceSweep, op *
 		return successInputs{}, err
 	}
 	ask, err := s.host.Workflows.Manager.Asks.RequestUserInput(s.host.OwnerCtx(s.fixture.t, ctx), run.session, workflowinputs.UserInputRequest{
-		Prompt: "Provide the registry key", ResponseType: workflowdef.FeedbackResponseSecret, ToolCallID: "conformance-" + sessionSuffix(),
+		Prompt: "Provide the registry key", ResponseType: wire.FeedbackResponseSecret, ToolCallID: "conformance-" + sessionSuffix(),
 		Secret: &workflowdef.SecretInputSpec{Name: "Registry key", Purpose: "Publish the fixture", Scope: "chat"},
 	})
 	if err != nil {
@@ -698,7 +698,7 @@ func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ 
 		if err := workertest.Bind(ctx, s.host.DB, job, branch.Root); err != nil {
 			return bound{}, err
 		}
-		return bound{chat: chat, key: workerworkspace.Key(proj.ID, "", job)}, nil
+		return bound{chat: chat, key: workeridentity.WorkspaceKey(proj.ID, "", job)}, nil
 	})
 	if err != nil {
 		return successInputs{}, err

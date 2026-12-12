@@ -224,6 +224,7 @@ describe("applyMessageEvent", () => {
     const store = createAppStore();
     store.actions.setWorkers([
       {
+        label: "implementer",
         id: "job-1",
         parent_session_id: "parent-1",
         agent_type: "implementer",
@@ -281,6 +282,7 @@ describe("applyMessageEvent", () => {
             '{"job_id":"job-1","child_session_id":"child-1","status":"enqueued"}',
           tool: "task",
           dispatch: {
+            label: "Build team",
             worker_id: "job-1",
             child_session_id: "child-1",
           },
@@ -292,6 +294,7 @@ describe("applyMessageEvent", () => {
     expect(store.state.workers).toHaveLength(1);
     expect(store.state.workers[0]).toMatchObject({
       id: "job-1",
+      label: "Build team",
       parent_session_id: "parent-1",
       child_session_id: "child-1",
     });
@@ -302,6 +305,7 @@ describe("applyMessageEvent", () => {
     const store = createAppStore();
     store.actions.setWorkers([
       {
+        label: "implementer",
         id: "job-1",
         parent_session_id: "parent-1",
         child_session_id: "child-1",
@@ -330,6 +334,7 @@ describe("applyMessageEvent", () => {
     const store = createAppStore();
     store.actions.setWorkers([
       {
+        label: "repo-researcher",
         id: "job-old",
         parent_session_id: "parent-1",
         child_session_id: "child-1",
@@ -338,6 +343,7 @@ describe("applyMessageEvent", () => {
         created_at: "t1",
       },
       {
+        label: "repo-researcher",
         id: "job-new",
         parent_session_id: "parent-1",
         child_session_id: "child-1",

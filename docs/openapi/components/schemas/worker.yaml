@@ -37,6 +37,9 @@ components:
         policy_feedback:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerPolicyFeedback
+        report_evaluated:
+          type: boolean
+          description: The host evaluated the worker report at closeout; delivery evaluates a result that was not.
     WorkerPolicyFeedback:
       x-go-generate: true
       description: Policy feedback frozen when the worker report was evaluated; retained through queue persistence and parent delivery.
@@ -536,6 +539,7 @@ components:
       type: object
       required:
       - id
+      - label
       - status
       - agent_type
       - created_at
@@ -553,6 +557,9 @@ components:
         id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Human-facing display label for this worker.
         worker_record_id:
           type: string
           format: uuid

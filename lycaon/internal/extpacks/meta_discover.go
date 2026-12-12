@@ -21,7 +21,7 @@ import (
 
 // Suite relationships reference packs and suites, not units.
 var unitKindMemberPrefixes = []string{
-	"policy/", "guidance/", "workflows/", "agents/", "tools/",
+	"policy/", "guidance/", WorkflowUnitIDPrefix, AgentsKindRoot + "/", "tools/",
 	"approvals/", "playbooks/", "shared/", "host/", "mcp_bindings/", "scanners/",
 }
 

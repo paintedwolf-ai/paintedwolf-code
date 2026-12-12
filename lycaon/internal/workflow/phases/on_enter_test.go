@@ -67,7 +67,7 @@ func TestApplyPhaseOnEnterUserDecision(t *testing.T) {
 		PhaseDefs: []workflowdef.PhaseDef{
 			{ID: "confirm", OnEnter: workflowdef.PhaseOnEnter{RequestUserFeedback: &workflowdef.UserFeedbackPrompt{
 				Prompt:       "Proceed?",
-				ResponseType: workflowdef.FeedbackResponseSingleChoice,
+				ResponseType: api.FeedbackResponseSingleChoice,
 				Options:      []string{"yes", "no"},
 			}}},
 		},

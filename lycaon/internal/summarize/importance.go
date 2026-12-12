@@ -61,7 +61,7 @@ func AccrueDocLinks(parent *SubtreeNode, linkTargets []string, maxTargets int, i
 			continue
 		}
 		child := childContaining(parent, target)
-		if child == nil || strings.HasPrefix(child.Path, "+") {
+		if child == nil || child.Rollup {
 			continue
 		}
 		cur := into[child.Path]
@@ -92,7 +92,7 @@ func AccrueFanIn(parent *SubtreeNode, inboundTargets []string, maxEdges int, int
 			continue
 		}
 		child := childContaining(parent, target)
-		if child == nil || strings.HasPrefix(child.Path, "+") {
+		if child == nil || child.Rollup {
 			continue
 		}
 		cur := into[child.Path]
@@ -131,7 +131,7 @@ func ContentionBandChildren(node *SubtreeNode) []*SubtreeNode {
 	}
 	byMaterial := map[int][]*SubtreeNode{}
 	for _, c := range node.Children {
-		if c == nil || strings.HasPrefix(c.Path, "+") {
+		if c == nil || c.Rollup {
 			continue
 		}
 		m := material(c)

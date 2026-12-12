@@ -38,21 +38,6 @@ const (
 	SessionEventActionDeleted SessionEventAction = "deleted"
 )
 
-// SessionIdleDisposition is why a session went idle.
-type SessionIdleDisposition string
-
-const (
-	// SessionIdleDispositionCompleted is a normal turn end.
-	SessionIdleDispositionCompleted SessionIdleDisposition = "completed"
-	// SessionIdleDispositionUserStopped is the user pressing Stop.
-	SessionIdleDispositionUserStopped SessionIdleDisposition = "user_stopped"
-	// SessionIdleDispositionTurnError is a caught turn failure reaching idle.
-	SessionIdleDispositionTurnError SessionIdleDisposition = "turn_error"
-	// SessionIdleDispositionInterrupted is the engine stopping under a live
-	// turn. Nothing about the turn failed, so it must not read as an error.
-	SessionIdleDispositionInterrupted SessionIdleDisposition = "interrupted"
-)
-
 // NoticeCode identifies host-rendered notice copy.
 type NoticeCode string
 

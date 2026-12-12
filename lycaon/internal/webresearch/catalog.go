@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/catalogruntime"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ProviderKind classifies a catalog provider's configuration shape.
@@ -132,7 +133,7 @@ func LoadCatalog() (*Catalog, error) {
 		if id == "" {
 			return nil, &CatalogEntryError{Rule: RuleMissingID}
 		}
-		if id == directWireProviderID {
+		if id == string(api.WebSearchProviderDirect) {
 			return nil, &CatalogEntryError{ID: id, Rule: RuleDirectID}
 		}
 		if err := validateCatalogEntry(id, entry); err != nil {

@@ -59,15 +59,20 @@ func renderGo(e EnumDef) ([]byte, error) {
 	}
 	b.WriteString("type " + e.Name + " string\n\n")
 	b.WriteString("const (\n")
-	for _, v := range e.Values {
+	names := make([]string, len(e.Values))
+	for i, v := range e.Values {
 		name, err := e.constName(v)
 		if err != nil {
 			return nil, err
 		}
+		names[i] = name
 		if c := v.Comment; c != "" {
 			for _, line := range wrapComment(name+" "+c, 76) {
 				fmt.Fprintf(&b, "\t// %s\n", line)
 			}
+		}
+		if v.Retired {
+			b.WriteString("\t// Retired: nothing writes it; stored values stay readable.\n")
 		}
 		fmt.Fprintf(&b, "\t%s %s = %q\n", name, e.Name, v.ID)
 	}
@@ -75,11 +80,7 @@ func renderGo(e EnumDef) ([]byte, error) {
 	allFn := "All" + e.Name + "Values"
 	allVar := "all" + e.Name + "Values"
 	fmt.Fprintf(&b, "var %s = []%s{\n", allVar, e.Name)
-	for _, v := range e.Values {
-		name, err := e.constName(v)
-		if err != nil {
-			return nil, err
-		}
+	for _, name := range names {
 		fmt.Fprintf(&b, "\t%s,\n", name)
 	}
 	b.WriteString("}\n\n")
@@ -133,9 +134,7 @@ func renderGo(e EnumDef) ([]byte, error) {
 		}
 	}
 	if e.Name == "MessageKind" {
-		if err := renderGoModelHistory(&b, e); err != nil {
-			return nil, err
-		}
+		renderGoMessageKindProperties(&b, e, names)
 	}
 	formatted, err := format.Source(b.Bytes())
 	if err != nil {
@@ -160,21 +159,25 @@ func renderGoErrorRecovery(b *bytes.Buffer, e EnumDef) error {
 	return nil
 }
 
-func renderGoModelHistory(b *bytes.Buffer, e EnumDef) error {
+func renderGoMessageKindProperties(b *bytes.Buffer, e EnumDef, names []string) {
 	b.WriteString("\n// messageKindExcludedFromModelHistory holds each kind's declared model_history.\n")
 	b.WriteString("var messageKindExcludedFromModelHistory = map[MessageKind]bool{\n")
-	for _, value := range e.Values {
-		constant, err := e.constName(value)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(b, "\t%s: %t,\n", constant, value.ModelHistory == modelHistoryExcluded)
+	for i, value := range e.Values {
+		fmt.Fprintf(b, "\t%s: %t,\n", names[i], value.ModelHistory == modelHistoryExcluded)
 	}
 	b.WriteString("}\n\n")
 	b.WriteString("// ExcludedFromModelHistory reports whether rows of kind k stay out of model\n")
 	b.WriteString("// history. A row without a kind enters it.\n")
 	b.WriteString("func (k MessageKind) ExcludedFromModelHistory() bool {\n\treturn messageKindExcludedFromModelHistory[k]\n}\n")
-	return nil
+	b.WriteString("\n// messageKindHiddenFromPerson holds each kind's declared den_presentation.\n")
+	b.WriteString("var messageKindHiddenFromPerson = map[MessageKind]bool{\n")
+	for i, value := range e.Values {
+		fmt.Fprintf(b, "\t%s: %t,\n", names[i], value.DenPresentation == denPresentationHidden)
+	}
+	b.WriteString("}\n\n")
+	b.WriteString("// HiddenFromPerson reports whether rows of kind k are kept from people: Den\n")
+	b.WriteString("// draws nothing for them and exports omit them. A row without a kind is shown.\n")
+	b.WriteString("func (k MessageKind) HiddenFromPerson() bool {\n\treturn messageKindHiddenFromPerson[k]\n}\n")
 }
 
 func renderMessageKindsTS(e EnumDef) []byte {
@@ -187,8 +190,38 @@ func renderMessageKindsTS(e EnumDef) []byte {
 	for _, value := range e.Values {
 		fmt.Fprintf(&b, "  %q: %q,\n", value.ID, value.ModelHistory)
 	}
+	b.WriteString("};\n\n")
+	b.WriteString("/** What Den draws for rows of a kind: a transcript item kind, or hidden. */\n")
+	b.WriteString("export type MessageKindPresentation =\n")
+	presentations := denPresentations(e)
+	for i, presentation := range presentations {
+		end := ""
+		if i == len(presentations)-1 {
+			end = ";"
+		}
+		fmt.Fprintf(&b, "  | %q%s\n", presentation, end)
+	}
+	b.WriteString("\n/** Each kind's declared Den presentation. */\n")
+	b.WriteString("export const MESSAGE_KIND_DEN_PRESENTATION: Readonly<Record<MessageKind, MessageKindPresentation>> = {\n")
+	for _, value := range e.Values {
+		fmt.Fprintf(&b, "  %q: %q,\n", value.ID, value.DenPresentation)
+	}
 	b.WriteString("};\n")
 	return b.Bytes()
+}
+
+// denPresentations lists the distinct declared presentations in sorted order.
+func denPresentations(e EnumDef) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, value := range e.Values {
+		if !seen[value.DenPresentation] {
+			seen[value.DenPresentation] = true
+			out = append(out, value.DenPresentation)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func renderErrorRecoveryTS(e EnumDef) []byte {
@@ -349,6 +382,38 @@ func renderSQLCheck(e EnumDef, source []byte) ([]byte, error) {
 	out = append(out, replacement...)
 	out = append(out, source[end:]...)
 	return out, nil
+}
+
+// renderToolSchemaEnum rewrites the flow sequence on every line marked
+// "# codegen:<Name>" to the vocabulary's values in order. A schema with no
+// marked line, or a marked line with no flow sequence, is refused.
+func renderToolSchemaEnum(e EnumDef, source []byte) ([]byte, error) {
+	marker := "# codegen:" + e.Name
+	values := make([]string, 0, len(e.Values))
+	for _, value := range e.Values {
+		values = append(values, value.ID)
+	}
+	sequence := "[" + strings.Join(values, ", ") + "]"
+	lines := strings.SplitAfter(string(source), "\n")
+	marked := 0
+	for i, line := range lines {
+		at := strings.Index(line, marker)
+		if at < 0 || strings.TrimRight(line[at:], "\n") != marker {
+			continue
+		}
+		head := line[:at]
+		open := strings.Index(head, "[")
+		end := strings.LastIndex(head, "]")
+		if open < 0 || end < open {
+			return nil, fmt.Errorf("line %d: %s marks no flow sequence", i+1, marker)
+		}
+		lines[i] = head[:open] + sequence + head[end+1:] + line[at:]
+		marked++
+	}
+	if marked == 0 {
+		return nil, fmt.Errorf("no line marked %s", marker)
+	}
+	return []byte(strings.Join(lines, "")), nil
 }
 
 // renderLabelsTS emits an exhaustive id-to-label table.

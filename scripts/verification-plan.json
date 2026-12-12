@@ -703,6 +703,18 @@
     "test:conformance:live": "passthrough",
     "decide:prepare": "passthrough"
   },
+  "passthrough_arguments": {
+    "den:test:rust": [
+      [
+        "--compile-only"
+      ]
+    ],
+    "decide:test": [
+      [
+        "--compile-only"
+      ]
+    ]
+  },
   "resources": {
     "generation:prepare": {
       "locks": [
@@ -735,7 +747,8 @@
         "harness",
         "frontend"
       ],
-      "workers": "shared"
+      "workers": "shared",
+      "browser_artifacts": true
     },
     "go": {
       "locks": [
@@ -1341,11 +1354,44 @@
       "suite": "all",
       "setup": "verification",
       "admission_checks": [
-        [
-          "test:confine:linux",
-          "--",
-          "supervisor"
-        ]
+        {
+          "run": [
+            "test:confine:linux",
+            "--",
+            "supervisor"
+          ],
+          "inputs": [
+            "*.go",
+            "lycaon/go.mod",
+            "lycaon/go.sum",
+            "Taskfile.yml",
+            "task",
+            ".github/*",
+            "scripts/*"
+          ]
+        },
+        {
+          "run": [
+            "release:rehearse:deb-metadata"
+          ],
+          "inputs": [
+            "packaging/*",
+            "scripts/linux_release/*",
+            "scripts/linux-package-assemble.py",
+            "scripts/linux-package-config.py"
+          ]
+        },
+        {
+          "run": [
+            "release:rehearse:rpm-metadata"
+          ],
+          "inputs": [
+            "packaging/*",
+            "scripts/linux_release/*",
+            "scripts/linux-package-assemble.py",
+            "scripts/linux-package-config.py"
+          ]
+        }
       ],
       "changes": [
         "always"
@@ -1991,6 +2037,80 @@
       ]
     }
   },
+  "impact": {
+    "areas": {
+      "scripts": {
+        "paths": [
+          "scripts/*",
+          ".github/*",
+          "packaging/*",
+          "Taskfile.yml",
+          "task"
+        ],
+        "reached_only_by_paths": true
+      },
+      "dependencies": {
+        "paths": [
+          "go.mod",
+          "*/go.mod",
+          "go.sum",
+          "*/go.sum",
+          "Cargo.lock",
+          "*/Cargo.lock",
+          "bun.lock",
+          "*/bun.lock",
+          "package.json",
+          "*/package.json",
+          "lycaon/vulndb*",
+          "lycaon/govulncheck-allowlist.yaml",
+          "licensing/*",
+          "lycaon/config/runtime/scanners/bundled-manifest.yaml",
+          "scripts/lint-vuln.sh",
+          "scripts/govulncheck-gate.py",
+          "scripts/licenses-*"
+        ],
+        "reached_only_by_paths": true
+      },
+      "confinement": {
+        "paths": [
+          "lycaon/internal/confine/*",
+          "lycaon/internal/sandboxmark/*",
+          "lycaon/internal/exec/supervisor*",
+          "lycaon/internal/exec/*_linux.go",
+          "lycaon/internal/exec/*_linux_test.go"
+        ]
+      },
+      "command-language": {
+        "paths": [
+          "lycaon/config/packs/painted-wolf/platform/tools/command-language-v1/*",
+          "lycaon/internal/commandsurface/*",
+          "lycaon/internal/commandprogram/*",
+          "lycaon/internal/tools/native/*",
+          "lycaon/test/commandconformance/*",
+          "lycaon/test/wiring/conformance/*"
+        ]
+      },
+      "command-scale": {
+        "lane_arguments": true
+      },
+      "nativegen-macos": {
+        "paths": [
+          "lycaon/internal/llm/providers/nativegen/*"
+        ]
+      }
+    },
+    "machinery": [
+      "lycaon/test/contract/runner",
+      "lycaon/test/contract/hosted",
+      "lycaon/test/contract/release"
+    ],
+    "controller": [
+      ".github",
+      "scripts",
+      "task",
+      "Taskfile.yml"
+    ]
+  },
   "capacity": {
     "hosted": {
       "jobs": 20,
@@ -2100,7 +2220,9 @@
     "repository_tools": {
       "targets": {
         "test:runner": [],
-        "scripts:coverage:changes": []
+        "scripts:coverage:changes": [],
+        "release:rehearse:deb-metadata": [],
+        "release:rehearse:rpm-metadata": []
       }
     },
     "nix": {
@@ -2156,6 +2278,37 @@
         "den:harness:canary": [],
         "den:harness:test": []
       }
+    },
+    "portable_python": {
+      "targets": {
+        "test:full": []
+      }
+    },
+    "portable_python_coverage": {
+      "targets": {
+        "coverage:changes": []
+      }
+    },
+    "prepared_bialy": {
+      "targets": {
+        "den:test:rust": []
+      }
+    },
+    "wea_coverage": {
+      "targets": {
+        "coverage:changes": [],
+        "scripts:coverage:changes": []
+      }
+    },
+    "den_comparison_base": {
+      "targets": {
+        "den:knip:changes": []
+      }
+    },
+    "fuzz_findings": {
+      "targets": {
+        "test:fuzz": []
+      }
     }
   },
   "not_run": {
@@ -2208,5 +2361,55 @@
     "den:webkit:atspi",
     "den:webkit:scroll",
     "e2e:den:desktop"
-  ]
+  ],
+  "scheduling": {
+    "scheduled": [
+      "build",
+      "build:*",
+      "check",
+      "check:*",
+      "check-fast",
+      "check-fast:*",
+      "test",
+      "test:*",
+      "lint",
+      "lint:*",
+      "perf",
+      "perf:*",
+      "comments",
+      "comments:*",
+      "upgrade",
+      "upgrade:*",
+      "bundle",
+      "bundle:*",
+      "default",
+      "oar:conformance",
+      "eval:tool-usage",
+      "den:bundle",
+      "den:stage-engine",
+      "den:harness:canary",
+      "release:preflight",
+      "den:test*",
+      "den:lint*",
+      "den:typecheck*",
+      "den:coverage*",
+      "den:harness:test*",
+      "e2e:*"
+    ],
+    "variables": {
+      "eval:tool-usage": {
+        "BENCHMARK": [
+          "",
+          "test",
+          "prepare",
+          "smoke"
+        ]
+      }
+    },
+    "interactive": {
+      "den:harness": [
+        "--prepare"
+      ]
+    }
+  }
 }

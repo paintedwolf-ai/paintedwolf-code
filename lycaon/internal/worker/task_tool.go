@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/toolrejection"
-
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -20,7 +18,9 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workeradmission"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -242,6 +242,7 @@ func taskEnqueueOutput(tctx tools.ToolContext, scope project.ProjectScope, task 
 		tctx.Effects.Out.OwnerRef = jobID
 		tctx.Effects.Out.Dispatch = &api.WorkerDispatch{
 			WorkerID: jobID, ChildSessionID: childSessionID, AgentType: agentType,
+			Label: workeridentity.DisplayLabel(worker, agentType, workeridentity.WorkspaceKey(scope.ProjectID, task.WorkerRecordID, jobID)),
 		}
 	}
 	taskToolLog.Info("task enqueued",

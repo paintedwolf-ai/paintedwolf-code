@@ -1549,7 +1549,7 @@ export interface paths {
          *     never rebuild an evicted tree. Pass expected_incarnation to detect a
          *     replaced workspace (409 worker_workspace_replaced). Combining
          *     workspace_key with file_id, worktree_id, or include_deleted, or passing
-         *     the retired worker_id parameter, is rejected with 400 invalid_request.
+         *     the removed worker_id parameter, is rejected with 400 invalid_request.
          *
          *     Pass root_id to pin the read to one attached root. Omitted, every root
          *     is searched primary-first — ambiguous when two roots hold the same
@@ -2669,7 +2669,7 @@ export interface paths {
         };
         /**
          * Get the AI briefing for one exact source presentation
-         * @description current accepts worker_id; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
+         * @description current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
          */
         get: operations["getFileBriefing"];
         put?: never;
@@ -6482,6 +6482,8 @@ export interface components {
             dependencies?: components["schemas"]["WorkerDependency"][];
             /** Format: uuid */
             worker_id: string;
+            /** @description Human-facing display label for this worker. */
+            label: string;
             /** Format: uuid */
             worker_record_id?: string;
             worker_name?: string;
@@ -7300,8 +7302,13 @@ export interface components {
             presentation: "current" | "document" | "version";
             /** @enum {string} */
             trigger: "automatic" | "manual";
-            /** Format: uuid */
-            worker_id?: string;
+            /**
+             * Format: uuid
+             * @description A worker's own copy of the project, for the current presentation.
+             */
+            workspace_key?: string;
+            /** @description Expected incarnation token for workspace_key. */
+            expected_incarnation?: string;
             /** Format: uuid */
             document_id?: string;
             document_revision?: number;
@@ -8494,7 +8501,7 @@ export interface components {
             note_carrier_id?: string;
         };
         /** @enum {string} */
-        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer";
+        MessageKind: "workflow_boundary" | "progress_complete" | "progress_update" | "workflow_feedback" | "workflow_explain" | "draft" | "index_warming" | "superseded" | "blueprint" | "agent_note" | "completion_report" | "iteration_cap_closeout" | "host_kick" | "coordinator_guidance" | "host_nudge" | "standing_watch_prompt" | "host_loop_wake" | "host_secret_redaction_notice" | "user_continuation" | "worker_assignment" | "worker_decision_answer" | "closeout_blocked";
         /** @enum {string} */
         MessageRole: "user" | "assistant" | "tool" | "system";
         /**
@@ -10407,6 +10414,7 @@ export interface components {
              */
             catalog_status?: "ok" | "stale" | "unavailable";
             local_runtime?: components["schemas"]["LocalGenerationStatus"];
+            picker_group?: components["schemas"]["ProviderPickerGroup"];
             /**
              * @description Live /models discovery outcome for this list projection.
              * @enum {string}
@@ -10735,8 +10743,8 @@ export interface components {
         CreateProviderRequest: {
             /** @description Instance id the caller chooses; unique among provider instances. */
             id: string;
-            /** @description Provider type for this instance, immutable afterward. Defaults to the instance id. */
-            kind?: string;
+            /** @description Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward. */
+            kind: string;
             /** @description Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived. */
             base_url?: string;
             /** @description Human-facing display name. Empty displays the instance id. */
@@ -10846,6 +10854,8 @@ export interface components {
             status?: string;
             hint_code?: string;
             policy_feedback?: components["schemas"]["WorkerPolicyFeedback"];
+            /** @description The host evaluated the worker report at closeout; delivery evaluates a result that was not. */
+            report_evaluated?: boolean;
         };
         /** @enum {string} */
         ExecutionTarget: "local" | "runner";
@@ -11022,6 +11032,8 @@ export interface components {
             after_workers?: string[];
             /** Format: uuid */
             id: string;
+            /** @description Human-facing display label for this worker. */
+            label: string;
             /**
              * Format: uuid
              * @description Durable worker record identity across rounds.
@@ -11292,11 +11304,7 @@ export interface components {
             phase_id: string;
             /** @description Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area). */
             prompt: string;
-            /**
-             * @description Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
-             * @enum {string}
-             */
-            response_type?: "text" | "single_choice" | "multi_choice" | "secret";
+            response_type?: components["schemas"]["FeedbackResponseType"];
             /** @description Choice options for single_choice/multi_choice asks. */
             options?: string[];
             /** @description Whether a free-text answer outside options is accepted (choice asks). */
@@ -12392,7 +12400,10 @@ export interface components {
             summary?: components["schemas"]["ProgressUpdateSummary"];
             initial: boolean;
         };
-        /** @enum {string} */
+        /**
+         * @description How a workflow ask collects its answer, and which resolve endpoint takes it: text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
+         * @enum {string}
+         */
         FeedbackResponseType: "text" | "single_choice" | "multi_choice" | "secret";
         WorkflowFeedbackMeta: {
             /** @description The workflow phase that asked; absent for a worker's decision */
@@ -12670,6 +12681,8 @@ export interface components {
         WorkerDispatch: {
             /** Format: uuid */
             worker_id: string;
+            /** @description Roster display label at dispatch. Older stored dispatches may omit it. */
+            label?: string;
             /** Format: uuid */
             child_session_id?: string;
             agent_type?: string;
@@ -13560,6 +13573,8 @@ export interface components {
         WorkerWorkspaceDescriptor: {
             /** Format: uuid */
             workspace_key: string;
+            /** @description Name people see for this workspace; the host derives it from the worker's name, agent type, or key. */
+            label: string;
             /** Format: uuid */
             worker_record_id?: string;
             /** Format: uuid */
@@ -17314,6 +17329,11 @@ export interface components {
             seed_available?: boolean;
             available_models?: components["schemas"]["LocalModelTier"][];
         };
+        /**
+         * @description Where instances of a provider kind sit in provider and model pickers. Each kind in provider-kinds.yaml declares one.
+         * @enum {string}
+         */
+        ProviderPickerGroup: "local" | "cloud" | "custom";
         ProviderListResponse: {
             providers: components["schemas"]["ProviderMeta"][];
         };
@@ -17338,6 +17358,13 @@ export interface components {
             ambient_auth?: string;
             /** @description Product host platforms this kind supports (macos, windows, linux). Empty or omitted means all platforms. Ship providers.yaml is SSOT. */
             platforms?: ("macos" | "windows" | "linux")[];
+            picker_group?: components["schemas"]["ProviderPickerGroup"];
+            /** @description True when this kind's model ids are the person's deployment names, so a new instance needs at least one. Omitted means false. */
+            requires_deployments?: boolean;
+            /** @description True when this kind's endpoint names the person's account. Omitted means false. */
+            requires_account_id?: boolean;
+            /** @description True when the person chooses whether this kind's endpoint needs an API key. Omitted means false. */
+            api_key_optional?: boolean;
         };
         ProviderKindListResponse: {
             kinds: components["schemas"]["ProviderKindTemplate"][];
@@ -19833,15 +19860,17 @@ export interface components {
         /** @description Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations */
         SourceWorktreeIdQuery: string[];
         /**
-         * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the
-         *     request's session family. Strict resolution with no project fallback.
+         * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+         *     the session family of session_id. Resolution is strict: the read never
+         *     falls back to the project's copy. The removed worker_id selector is
+         *     refused with 400 invalid_request.
          */
-        SourceWorkspaceKeyQuery: string;
+        WorkerWorkspaceKeyQuery: string;
         /**
          * @description Expected opaque incarnation token for workspace_key. Returns 409
          *     worker_workspace_replaced if the workspace was replaced.
          */
-        SourceExpectedIncarnationQuery: string;
+        WorkerExpectedIncarnationQuery: string;
         /** @description Worker workspace selector; always refused with 403 source_read_only. */
         SourceReadOnlyWorkspaceKeyQuery: string;
         /** @description Attached root to browse; defaults to the primary root when omitted */
@@ -23087,15 +23116,17 @@ export interface operations {
                 /** @description Attached root to pin the read to; omitted searches every root primary-first */
                 root_id?: string;
                 /**
-                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the
-                 *     request's session family. Strict resolution with no project fallback.
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+                 *     the session family of session_id. Resolution is strict: the read never
+                 *     falls back to the project's copy. The removed worker_id selector is
+                 *     refused with 400 invalid_request.
                  */
-                workspace_key?: components["parameters"]["SourceWorkspaceKeyQuery"];
+                workspace_key?: components["parameters"]["WorkerWorkspaceKeyQuery"];
                 /**
                  * @description Expected opaque incarnation token for workspace_key. Returns 409
                  *     worker_workspace_replaced if the workspace was replaced.
                  */
-                expected_incarnation?: components["parameters"]["SourceExpectedIncarnationQuery"];
+                expected_incarnation?: components["parameters"]["WorkerExpectedIncarnationQuery"];
                 /** @description Open retained deletion history when the exact root-addressed path is absent. Existing files always take precedence. Requires root_id or file_id; does not search history for other paths. */
                 include_deleted?: boolean;
                 /**
@@ -24838,15 +24869,17 @@ export interface operations {
                 /** @description Attached root to pin the read to */
                 root_id?: string;
                 /**
-                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the
-                 *     request's session family. Strict resolution with no project fallback.
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+                 *     the session family of session_id. Resolution is strict: the read never
+                 *     falls back to the project's copy. The removed worker_id selector is
+                 *     refused with 400 invalid_request.
                  */
-                workspace_key?: components["parameters"]["SourceWorkspaceKeyQuery"];
+                workspace_key?: components["parameters"]["WorkerWorkspaceKeyQuery"];
                 /**
                  * @description Expected opaque incarnation token for workspace_key. Returns 409
                  *     worker_workspace_replaced if the workspace was replaced.
                  */
-                expected_incarnation?: components["parameters"]["SourceExpectedIncarnationQuery"];
+                expected_incarnation?: components["parameters"]["WorkerExpectedIncarnationQuery"];
             };
             header?: never;
             path: {
@@ -25106,15 +25139,17 @@ export interface operations {
                 /** @description Root-relative, slash-separated directory; "." or omitted means the root folder */
                 dir?: components["parameters"]["SourceDirQuery"];
                 /**
-                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in the
-                 *     request's session family. Strict resolution with no project fallback.
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+                 *     the session family of session_id. Resolution is strict: the read never
+                 *     falls back to the project's copy. The removed worker_id selector is
+                 *     refused with 400 invalid_request.
                  */
-                workspace_key?: components["parameters"]["SourceWorkspaceKeyQuery"];
+                workspace_key?: components["parameters"]["WorkerWorkspaceKeyQuery"];
                 /**
                  * @description Expected opaque incarnation token for workspace_key. Returns 409
                  *     worker_workspace_replaced if the workspace was replaced.
                  */
-                expected_incarnation?: components["parameters"]["SourceExpectedIncarnationQuery"];
+                expected_incarnation?: components["parameters"]["WorkerExpectedIncarnationQuery"];
             };
             header?: never;
             path: {
@@ -26282,7 +26317,20 @@ export interface operations {
                 root_id: string;
                 path: string;
                 presentation: "current" | "document" | "version";
-                worker_id?: string;
+                /** @description Optional session whose bound checkout supplies the project roots */
+                session_id?: components["parameters"]["SourceSessionIdQuery"];
+                /**
+                 * @description Worker workspace key (UUIDv5) for a worker's own copy of the project in
+                 *     the session family of session_id. Resolution is strict: the read never
+                 *     falls back to the project's copy. The removed worker_id selector is
+                 *     refused with 400 invalid_request.
+                 */
+                workspace_key?: components["parameters"]["WorkerWorkspaceKeyQuery"];
+                /**
+                 * @description Expected opaque incarnation token for workspace_key. Returns 409
+                 *     worker_workspace_replaced if the workspace was replaced.
+                 */
+                expected_incarnation?: components["parameters"]["WorkerExpectedIncarnationQuery"];
                 document_id?: string;
                 document_revision?: number;
                 version_id?: string;
@@ -26325,7 +26373,10 @@ export interface operations {
     };
     requestFileBriefing: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional session whose bound checkout supplies the project roots */
+                session_id?: components["parameters"]["SourceSessionIdQuery"];
+            };
             header?: never;
             path: {
                 id: components["parameters"]["ProjectId"];
@@ -34953,6 +35004,7 @@ export type ModelRoleEligibilitySet = components["schemas"]["ModelRoleEligibilit
 export type ProviderUsageQuota = components["schemas"]["ProviderUsageQuota"];
 export type LocalModelTier = components["schemas"]["LocalModelTier"];
 export type LocalGenerationStatus = components["schemas"]["LocalGenerationStatus"];
+export type ProviderPickerGroup = components["schemas"]["ProviderPickerGroup"];
 export type ProviderListResponse = components["schemas"]["ProviderListResponse"];
 export type ProviderModelConfig = components["schemas"]["ProviderModelConfig"];
 export type ProviderKindTemplate = components["schemas"]["ProviderKindTemplate"];

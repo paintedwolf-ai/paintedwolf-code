@@ -768,6 +768,7 @@ export function createAppStore(
           }
           const next: WorkerTask = {
             ...row,
+            label: event.label,
             status: event.status,
             worker_record_id:
               event.worker_record_id?.trim() || row.worker_record_id,
@@ -812,6 +813,7 @@ export function createAppStore(
         if (child) boundChildSessionId = child;
         draft.workers.push({
           id: taskId,
+          label: event.label,
           worker_record_id: event.worker_record_id?.trim() || undefined,
           worker_name: event.worker_name?.trim() || undefined,
           round: event.round,

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/policycode"
 	"slices"
 	"strings"
 
@@ -18,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -189,13 +189,12 @@ func buildComposedApprovalRaise(
 			ConsequenceCode:        req.ConsequenceCode,
 			ReviewKeys:             reviewKeys,
 			CoalesceKey:            coalesceKey,
-			SocketCapability:       req.SocketCapability,
-			DirectIPCapability:     req.DirectIPCapability,
-			AIRationalePending:     req.AIRationalePending,
-			DeclaredEndpoints:      req.DeclaredEndpoints,
-			SecretScreen:           req.SecretScreen,
-			SecretScreenHit:        secretIncluded || req.SecretScreen != nil,
-			Presence:               tc.Effects.Presence,
+			Payload:                req.Payload,
+
+			AIRationalePending: req.AIRationalePending,
+
+			SecretScreenHit: secretIncluded || hitl.PayloadAs[*hitl.SecretScreen](req.Payload) != nil,
+			Presence:        tc.Effects.Presence,
 		}
 	}
 	return toolApprovalRaise{

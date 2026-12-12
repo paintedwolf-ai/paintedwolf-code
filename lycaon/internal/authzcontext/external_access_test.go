@@ -258,3 +258,25 @@ func TestEventDetailWithoutExternalAccessStillVerifies(t *testing.T) {
 		t.Fatalf("verify: %+v", br)
 	}
 }
+
+// A declared destination keeps its scheme, host and path and nothing a
+// query, fragment or user part carried, whatever those parts are named.
+func TestDeclaredDestinationsDropQueryFragmentAndUser(t *testing.T) {
+	for _, base := range []string{"https://x.example/path", "db.example.com:5432", "ssh://host.example"} {
+		for _, user := range []string{"", "me:pw@"} {
+			for _, suffix := range []string{"", "?q=v", "?api_key=v", "?region=v&x=y", "#frag", "?q=v#frag", "?"} {
+				raw := base + suffix
+				if user != "" && strings.Contains(base, "://") {
+					raw = strings.Replace(raw, "://", "://"+user, 1)
+				}
+				ea := authzcontext.BuildExternalAccess(authzcontext.ExternalAccessInput{DeclaredDestinations: []string{raw}, Direct: true})
+				if ea == nil || len(ea.DeclaredDestinations) != 1 {
+					t.Fatalf("%q: %+v", raw, ea)
+				}
+				if got := ea.DeclaredDestinations[0]; got != base {
+					t.Errorf("%q: declared %q, want %q", raw, got, base)
+				}
+			}
+		}
+	}
+}

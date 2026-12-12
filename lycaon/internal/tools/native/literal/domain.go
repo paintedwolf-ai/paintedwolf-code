@@ -87,7 +87,11 @@ func runOutline(inv *invocation) error {
 		if buildErr != nil {
 			return buildErr
 		}
-		return inv.structured(survey.OutlineResponse(label, outline))
+		resp, respErr := survey.OutlineResponse(label, outline)
+		if respErr != nil {
+			return respErr
+		}
+		return inv.structured(resp)
 	}
 	inv.fail(1, operand, "not a text file")
 	return nil
@@ -135,7 +139,7 @@ func runSummarize(inv *invocation) error {
 		}
 	}
 	for _, window := range windows {
-		if window.Path != "inline" {
+		if !window.Inline {
 			docID, docRev := captureWindowDocumentIdentity(inv.ctx, inv.tc, window.RootID, window.ScopeRel, window.Path, window.StartLine, window.EndLine, window.Body)
 			tools.RecordProgramWindow(inv.ctx, tools.ProgramWindow{
 				Path:             window.Path,

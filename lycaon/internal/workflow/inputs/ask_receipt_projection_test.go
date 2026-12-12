@@ -9,13 +9,12 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestAskReceiptReplayPreservesPromptAndRejectsChangedInput(t *testing.T) {
-	ask := runstate.CoordinatorAsk{ID: "ask", RunID: "run", State: runstate.CoordinatorAskPending, ToolCallID: "operation", InputDigest: "digest", Prompt: "Review retained evidence", ResponseType: workflowdef.FeedbackResponseSingleChoice, Options: []string{"Approve", "Reject"}, ArtifactIDs: []string{"first", "second"}, IssuedRevision: 3}
+	ask := runstate.CoordinatorAsk{ID: "ask", RunID: "run", State: runstate.CoordinatorAskPending, ToolCallID: "operation", InputDigest: "digest", Prompt: "Review retained evidence", ResponseType: api.FeedbackResponseSingleChoice, Options: []string{"Approve", "Reject"}, ArtifactIDs: []string{"first", "second"}, IssuedRevision: 3}
 	vars := runstate.SetCoordinatorAsk(nil, ask)
 	handle, ok, err := replayUserInputFromVars(vars, "run", "operation", "digest")
 	if err != nil || !ok || handle.Prompt != ask.Prompt || handle.IssuedRevision != 3 {

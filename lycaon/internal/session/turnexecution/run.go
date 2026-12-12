@@ -29,6 +29,9 @@ import (
 var RunTurnBusyWindowFaultForTest func()
 
 func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (resp *promptresult.Result, runErr error) {
+	if err := in.Validate(); err != nil {
+		return nil, err
+	}
 	ctx = m.Execution.Attach(ctx, id)
 	defer m.Execution.Cancel(id)
 	sess, err := m.sessionStore.Get(ctx, id)
@@ -53,32 +56,13 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	}
 
 	text := in.UserInstruction()
-	hostTurn := in.HostSignal != nil
-	if !hostTurn && in.Recovery == nil && m.slash != nil {
-		if resp, handled, err := m.slash.TrySlashPrompt(ctx, id, text, in.SubmissionID); handled {
-			return resp, err
+	hostTurn := in.IsHostTurn()
+	if in.IsUserTurn() {
+		routed, handled, err := m.routeUserRequest(ctx, id, sess, in, text)
+		if handled || err != nil {
+			return routed.response, err
 		}
-	}
-	if !hostTurn && in.Recovery == nil && m.requests != nil {
-		prepared, workflowResp, handled, err := m.requests.PrepareUserRequest(ctx, id, text)
-		if err != nil {
-			return nil, err
-		}
-		if handled {
-			if len(in.ContentParts) > 0 || len(in.ArtifactIDs) > 0 {
-				return workflowResp, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in)
-			}
-			return workflowResp, nil
-		}
-		// Workflow attachment can change the session posture.
-		sess, err = m.sessionStore.Get(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		if prepared != text {
-			in.Text = prepared
-			text = prepared
-		}
+		sess, in, text = routed.sess, routed.in, routed.text
 	}
 	if err := m.assertRunnable(ctx, id); err != nil {
 		return nil, err
@@ -190,6 +174,50 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	return execution.Response, nil
 }
 
+// routedRequest is a user prompt after slash commands and workflow requests
+// saw it: the response when one of them handled it, otherwise the session and
+// input the turn runs with, and its instruction text.
+type routedRequest struct {
+	response *promptresult.Result
+	sess     *api.Session
+	in       promptinput.Input
+	text     string
+}
+
+// routeUserRequest offers a user prompt to slash commands, then to workflow
+// requests, before a turn opens. Either may answer the prompt itself; a
+// workflow may also rewrite its text or change the session posture.
+func (m *Service) routeUserRequest(ctx context.Context, id string, sess *api.Session, in promptinput.Input, text string) (routedRequest, bool, error) {
+	if m.slash != nil {
+		if resp, handled, err := m.slash.TrySlashPrompt(ctx, id, text, in.SubmissionID); handled {
+			return routedRequest{response: resp}, true, err
+		}
+	}
+	if m.requests == nil {
+		return routedRequest{sess: sess, in: in, text: text}, false, nil
+	}
+	prepared, workflowResp, handled, err := m.requests.PrepareUserRequest(ctx, id, text)
+	if err != nil {
+		return routedRequest{}, false, err
+	}
+	if handled {
+		if len(in.ContentParts) > 0 || len(in.ArtifactIDs) > 0 {
+			return routedRequest{response: workflowResp}, true, m.Transcript.PreserveAcceptedPrompt(context.WithoutCancel(ctx), id, in)
+		}
+		return routedRequest{response: workflowResp}, true, nil
+	}
+	// Workflow attachment can change the session posture.
+	sess, err = m.sessionStore.Get(ctx, id)
+	if err != nil {
+		return routedRequest{}, false, err
+	}
+	if prepared != text {
+		in.Text = prepared
+		text = prepared
+	}
+	return routedRequest{sess: sess, in: in, text: text}, false, nil
+}
+
 func (m *Service) checkTurnAdmission(ctx context.Context, id string, sess *api.Session, in promptinput.Input) error {
 	if m.grounding != nil && m.grounding.IsEscalated(id) {
 		return guidance.ErrGroundingEscalated
@@ -259,7 +287,7 @@ func (m *Service) executePromptRun(
 	}
 	finishPreparing()
 
-	if !hostTurn && in.Recovery == nil && openingMessageID != "" && userPrompt != "" {
+	if in.IsUserTurn() && openingMessageID != "" && userPrompt != "" {
 		ctx = llm.WithOpeningUserScreen(ctx, sessionID, sess.ProjectID, api.Message{
 			ID: openingMessageID, Content: strings.TrimSpace(in.Text), ContentParts: in.ContentParts,
 		}, func(ctx context.Context, before, tracked api.Message) error {

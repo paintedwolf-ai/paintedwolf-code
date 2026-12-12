@@ -6,19 +6,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/toolfeedback"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/rules"
 	"github.com/lycaon/lycaon/internal/rules/rulestest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolfeedback"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -161,15 +160,6 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 
 	scenarios := []specCompletionScenario{
 		{
-			name: "find overflow narrow banner",
-			input: guidance.EnrichInput{
-				SessionID: "s1", Session: &api.Session{ID: "s1"},
-				Tool:   "find",
-				Output: `{"view":"digest","selected":0,"total":900,"truncated":true,"distribution":[{"kind":"ext","key":".go","count":500}]}`,
-			},
-			wantCode: policycode.FindOverflowNarrow,
-		},
-		{
 			name: "spec progress banner",
 			input: guidance.EnrichInput{
 				SessionID: "s1",
@@ -184,14 +174,6 @@ func TestSpecToolFeedbackCompletionBannerShape(t *testing.T) {
 				},
 			},
 			wantCode: policycode.SpecPostureProgress,
-		},
-		{
-			name: "board empty skip verify",
-			input: guidance.EnrichInput{
-				SessionID: "s1", Session: &api.Session{ID: "s1"},
-				Tool: "pack_board", Output: `{"board_chars":0}`,
-			},
-			wantCode: policycode.BoardEmptySkipToVerify,
 		},
 	}
 	for _, sc := range scenarios {

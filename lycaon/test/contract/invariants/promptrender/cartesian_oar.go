@@ -735,7 +735,7 @@ func runBoundedWorkerRejectionMatrix(
 					"can_preview_overlay": canPreview,
 					"paths_omitted":       omitted,
 				}
-				rendered, fErr := formatter.Format("OVERLAY_PROMOTE_SPILL", vars)
+				rendered, fErr := formatter.Format(policycode.OverlayPromoteSpill.String(), vars)
 				if fErr != nil {
 					return fmt.Errorf("format OVERLAY_PROMOTE_SPILL: %w", fErr)
 				}

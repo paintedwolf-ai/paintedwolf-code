@@ -3768,7 +3768,7 @@ paths:
         never rebuild an evicted tree. Pass expected_incarnation to detect a
         replaced workspace (409 worker_workspace_replaced). Combining
         workspace_key with file_id, worktree_id, or include_deleted, or passing
-        the retired worker_id parameter, is rejected with 400 invalid_request.
+        the removed worker_id parameter, is rejected with 400 invalid_request.
 
         Pass root_id to pin the read to one attached root. Omitted, every root
         is searched primary-first — ambiguous when two roots hold the same
@@ -3797,8 +3797,8 @@ paths:
           schema:
             type: string
             format: uuid
-        - $ref: '#/components/parameters/SourceWorkspaceKeyQuery'
-        - $ref: '#/components/parameters/SourceExpectedIncarnationQuery'
+        - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
+        - $ref: '#/components/parameters/WorkerExpectedIncarnationQuery'
         - name: include_deleted
           in: query
           description: Open retained deletion history when the exact root-addressed path is absent. Existing files always take precedence. Requires root_id or file_id; does not search history for other paths.
@@ -5582,8 +5582,8 @@ paths:
           schema:
             type: string
             format: uuid
-        - $ref: '#/components/parameters/SourceWorkspaceKeyQuery'
-        - $ref: '#/components/parameters/SourceExpectedIncarnationQuery'
+        - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
+        - $ref: '#/components/parameters/WorkerExpectedIncarnationQuery'
       responses:
         '200':
           description: Image bytes
@@ -5844,8 +5844,8 @@ paths:
         - $ref: '#/components/parameters/SourceWorktreeIdQuery'
         - $ref: '#/components/parameters/SourceRootIdQuery'
         - $ref: '#/components/parameters/SourceDirQuery'
-        - $ref: '#/components/parameters/SourceWorkspaceKeyQuery'
-        - $ref: '#/components/parameters/SourceExpectedIncarnationQuery'
+        - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
+        - $ref: '#/components/parameters/WorkerExpectedIncarnationQuery'
       responses:
         '200':
           description: Immediate children of the directory
@@ -7096,7 +7096,7 @@ paths:
       operationId: getFileBriefing
       x-read-starts-work: file_briefing
       summary: Get the AI briefing for one exact source presentation
-      description: current accepts worker_id; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
+      description: current accepts workspace_key and expected_incarnation, with the session_id query parameter, to brief a worker's own copy, resolved like a worker source read with no fallback to the project's copy; document requires document_id and document_revision; version requires version_id. Fields for other presentation kinds are rejected.
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - name: root_id
@@ -7119,11 +7119,9 @@ paths:
               - current
               - document
               - version
-        - name: worker_id
-          in: query
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/SourceSessionIdQuery'
+        - $ref: '#/components/parameters/WorkerWorkspaceKeyQuery'
+        - $ref: '#/components/parameters/WorkerExpectedIncarnationQuery'
         - name: document_id
           in: query
           schema:
@@ -7176,6 +7174,7 @@ paths:
       summary: Request an AI briefing for one exact source presentation
       parameters:
         - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/SourceSessionIdQuery'
       requestBody:
         required: true
         content:
@@ -16278,26 +16277,28 @@ components:
           type: string
           format: uuid
       description: Optional person-selected checkout UUIDs supplying repository roots for inspection and file operations
-    SourceWorkspaceKeyQuery:
+    WorkerWorkspaceKeyQuery:
       name: workspace_key
       in: query
       required: false
+      description: |
+        Worker workspace key (UUIDv5) for a worker's own copy of the project in
+        the session family of session_id. Resolution is strict: the read never
+        falls back to the project's copy. The removed worker_id selector is
+        refused with 400 invalid_request.
       schema:
         type: string
         format: uuid
-      description: |
-        Worker workspace key (UUIDv5) for a worker's own copy of the project in the
-        request's session family. Strict resolution with no project fallback.
-    SourceExpectedIncarnationQuery:
+    WorkerExpectedIncarnationQuery:
       name: expected_incarnation
       in: query
       required: false
-      schema:
-        type: string
-        minLength: 1
       description: |
         Expected opaque incarnation token for workspace_key. Returns 409
         worker_workspace_replaced if the workspace was replaced.
+      schema:
+        type: string
+        minLength: 1
     SourceReadOnlyWorkspaceKeyQuery:
       name: workspace_key
       in: query
@@ -17784,6 +17785,7 @@ components:
       type: object
       required:
         - worker_id
+        - label
         - status
       additionalProperties: false
       properties:
@@ -17794,6 +17796,9 @@ components:
         worker_id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Human-facing display label for this worker.
         worker_record_id:
           type: string
           format: uuid
@@ -19700,9 +19705,14 @@ components:
           enum:
             - automatic
             - manual
-        worker_id:
+        workspace_key:
           type: string
           format: uuid
+          description: A worker's own copy of the project, for the current presentation.
+        expected_incarnation:
+          type: string
+          minLength: 1
+          description: Expected incarnation token for workspace_key.
         document_id:
           type: string
           format: uuid
@@ -22806,11 +22816,13 @@ components:
         - host_kick
         - coordinator_guidance
         - host_nudge
+        - standing_watch_prompt
         - host_loop_wake
         - host_secret_redaction_notice
         - user_continuation
         - worker_assignment
         - worker_decision_answer
+        - closeout_blocked
     MessageRole:
       type: string
       enum:
@@ -27195,6 +27207,8 @@ components:
         local_runtime:
           x-go-pointer: true
           $ref: '#/components/schemas/LocalGenerationStatus'
+        picker_group:
+          $ref: '#/components/schemas/ProviderPickerGroup'
         discovery_status:
           type: string
           enum:
@@ -27991,6 +28005,7 @@ components:
       type: object
       required:
         - id
+        - kind
       additionalProperties: false
       properties:
         id:
@@ -27999,7 +28014,7 @@ components:
           description: Instance id the caller chooses; unique among provider instances.
         kind:
           type: string
-          description: Provider type for this instance, immutable afterward. Defaults to the instance id.
+          description: Provider kind for this instance, one of GET /v1/provider-kinds; immutable afterward.
         base_url:
           type: string
           description: Omit to take the kind's catalog endpoint; empty for kinds whose endpoint is derived.
@@ -28329,6 +28344,9 @@ components:
         policy_feedback:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerPolicyFeedback'
+        report_evaluated:
+          type: boolean
+          description: The host evaluated the worker report at closeout; delivery evaluates a result that was not.
     ExecutionTarget:
       type: string
       enum:
@@ -28749,6 +28767,7 @@ components:
       type: object
       required:
         - id
+        - label
         - status
         - agent_type
         - created_at
@@ -28766,6 +28785,9 @@ components:
         id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Human-facing display label for this worker.
         worker_record_id:
           type: string
           format: uuid
@@ -29393,13 +29415,7 @@ components:
           type: string
           description: Card question (ask_user one decision; markdown OK; host-capped at 800 code points so the prompt fits the 12rem composer-dock prompt area).
         response_type:
-          type: string
-          enum:
-            - text
-            - single_choice
-            - multi_choice
-            - secret
-          description: Discriminates the resolve endpoint — text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.
+          $ref: '#/components/schemas/FeedbackResponseType'
         options:
           type: array
           items:
@@ -32585,6 +32601,7 @@ components:
         - initial
     FeedbackResponseType:
       type: string
+      description: 'How a workflow ask collects its answer, and which resolve endpoint takes it: text answers go to feedback, choices to decisions, and secret values to the protected secret endpoint.'
       enum:
         - text
         - single_choice
@@ -33230,6 +33247,9 @@ components:
         worker_id:
           type: string
           format: uuid
+        label:
+          type: string
+          description: Roster display label at dispatch. Older stored dispatches may omit it.
         child_session_id:
           type: string
           format: uuid
@@ -35252,6 +35272,7 @@ components:
       required:
         - workspace_key
         - binding_job_id
+        - label
         - state
         - roots
       description: Summary of one worker's own copy of the project in a session family.
@@ -35259,6 +35280,10 @@ components:
         workspace_key:
           type: string
           format: uuid
+        label:
+          type: string
+          minLength: 1
+          description: Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
         worker_record_id:
           type: string
           format: uuid
@@ -43559,6 +43584,13 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LocalModelTier'
+    ProviderPickerGroup:
+      type: string
+      description: Where instances of a provider kind sit in provider and model pickers. Each kind in provider-kinds.yaml declares one.
+      enum:
+        - local
+        - cloud
+        - custom
     ProviderListResponse:
       x-go-generate: true
       type: object
@@ -43634,6 +43666,20 @@ components:
               - macos
               - windows
               - linux
+        picker_group:
+          $ref: '#/components/schemas/ProviderPickerGroup'
+        requires_deployments:
+          type: boolean
+          description: |
+            True when this kind's model ids are the person's deployment names, so a new instance needs at least one. Omitted means false.
+        requires_account_id:
+          type: boolean
+          description: |
+            True when this kind's endpoint names the person's account. Omitted means false.
+        api_key_optional:
+          type: boolean
+          description: |
+            True when the person chooses whether this kind's endpoint needs an API key. Omitted means false.
     ProviderKindListResponse:
       x-go-generate: true
       type: object
@@ -47958,8 +48004,7 @@ components:
       description: Durable session lifecycle transition represented by an event.
     SessionIdleDisposition:
       type: string
-      description: |
-        Why a session went idle, stated so clients tell a stop from an error without reading message text or error strings. `interrupted` is the engine stopping under a live turn — a shutdown signal, or a session still busy at boot after process death — and does not render as an error. It is the session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
+      description: Why a session went idle, stated so clients tell a stop from an error without reading message text or error strings. `interrupted` is the engine stopping under a live turn — a shutdown signal, or a session still busy at boot after process death — and does not render as an error. It is the session-level peer of the TOOL_OWNER_INTERRUPTED tool result.
       enum:
         - completed
         - user_stopped

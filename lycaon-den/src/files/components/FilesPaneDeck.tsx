@@ -321,6 +321,7 @@ export function FilesPaneDeck(props: {
                             rootId: buf.rootId,
                             path: buf.path,
                             ...(buf.jobId ? { jobId: buf.jobId } : {}),
+                            workspaceKey: buf.workspaceKey,
                             line,
                           });
                           openFilesBuffer(props.projectId, {
@@ -344,6 +345,7 @@ export function FilesPaneDeck(props: {
                             rootId: buf.rootId,
                             path: buf.path,
                             ...(buf.jobId ? { jobId: buf.jobId } : {}),
+                            workspaceKey: buf.workspaceKey,
                             line,
                           });
                         }}

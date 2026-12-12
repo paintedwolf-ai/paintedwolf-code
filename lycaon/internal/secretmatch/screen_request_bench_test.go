@@ -256,7 +256,7 @@ func BenchmarkScreenRequestContextCold(b *testing.B) {
 			requireRuleFree(b, check, name, msgs)
 			b.Run(name, func(b *testing.B) {
 				m := benchMatcher(b)
-				b.SetBytes(int64(size))
+				b.SetBytes(transcriptBytes(msgs))
 				b.ResetTimer()
 				for range b.N {
 					b.StopTimer()
@@ -301,7 +301,7 @@ func BenchmarkScreenRequestContextWarm(b *testing.B) {
 			msgs := syntheticTranscript(size)
 			m := benchMatcher(b)
 			screenTranscript(b, m, msgs)
-			b.SetBytes(int64(size))
+			b.SetBytes(transcriptBytes(msgs))
 			b.ResetTimer()
 			for range b.N {
 				screenTranscript(b, m, msgs)
@@ -312,43 +312,32 @@ func BenchmarkScreenRequestContextWarm(b *testing.B) {
 
 // BenchmarkScreenGrowingSession re-screens a transcript that grows by one
 // message per turn. Reported time is the whole session, not one turn.
-// Interleaved5000 inserts 5,000 unrelated bodies into the cache between
-// requests to measure eviction-driven rescanning.
 func BenchmarkScreenGrowingSession(b *testing.B) {
-	const turns = 24
-	const interleavedBodies = 5000
 	msgs := syntheticTranscript(180 << 10)
-
+	turns := min(24, len(msgs))
+	var total int64
+	for turn := 1; turn <= turns; turn++ {
+		total += transcriptBytes(msgs[:turn])
+	}
 	b.Run("Steady", func(b *testing.B) {
+		b.SetBytes(total)
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
 			b.StopTimer()
 			m := benchMatcher(b)
 			b.StartTimer()
-			for turn := 1; turn <= turns && turn <= len(msgs); turn++ {
+			for turn := 1; turn <= turns; turn++ {
 				screenTranscript(b, m, msgs[:turn])
 			}
 		}
 	})
+}
 
-	b.Run("Interleaved5000", func(b *testing.B) {
-		b.ReportAllocs()
-		b.ResetTimer()
-		for range b.N {
-			b.StopTimer()
-			m := benchMatcher(b)
-			b.StartTimer()
-			seq := 0
-			for turn := 1; turn <= turns && turn <= len(msgs); turn++ {
-				screenTranscript(b, m, msgs[:turn])
-				b.StopTimer()
-				for range interleavedBodies {
-					seq++
-					m.screenCache.put(screenCacheKeyFor("unrelated-"+strconv.Itoa(seq)), nil)
-				}
-				b.StartTimer()
-			}
-		}
-	})
+func transcriptBytes(msgs []transcriptMessage) int64 {
+	var total int64
+	for _, msg := range msgs {
+		total += int64(len(msg.text))
+	}
+	return total
 }

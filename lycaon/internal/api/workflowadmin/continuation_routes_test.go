@@ -21,7 +21,7 @@ func TestWorkflowActionsReturnTheirOwnContinuation(t *testing.T) {
 		{ID: "clarify", CompleteWhen: "user_feedback_received:clarify", AdvanceWhenGateMet: def.AdvanceWhenGateMetAuto, Next: "confirm",
 			OnEnter: def.PhaseOnEnter{RequestUserFeedback: &def.UserFeedbackPrompt{Prompt: "Which database?"}}},
 		{ID: "confirm", CompleteWhen: "user_decision:confirm,yes", AdvanceWhenGateMet: def.AdvanceWhenGateMetAuto, Next: "done",
-			OnEnter: def.PhaseOnEnter{RequestUserFeedback: &def.UserFeedbackPrompt{Prompt: "Proceed?", ResponseType: def.FeedbackResponseSingleChoice, Options: []string{"yes", "no"}}}},
+			OnEnter: def.PhaseOnEnter{RequestUserFeedback: &def.UserFeedbackPrompt{Prompt: "Proceed?", ResponseType: wire.FeedbackResponseSingleChoice, Options: []string{"yes", "no"}}}},
 		{ID: "done", Terminal: true},
 	}})
 	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{}, h.ProjectDir(t, "project"))

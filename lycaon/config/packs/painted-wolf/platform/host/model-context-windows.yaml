@@ -1,8 +1,9 @@
 # Static true-window table for models whose ContextLength is unknown at resolve
 # time. First matching rule wins (case-insensitive substring).
 # Prefer specific ids before family catch-alls. No live HTTP on this path.
-fallback_true_window: 262144
-local_fallback_true_window: 32768
+# One fallback serves every model whose window is unknown. Too small a window
+# only trims history earlier; too large a window makes requests fail.
+fallback_true_window: 32768
 
 windows:
   - match: [gpt-oss-120b, gpt-oss-20b]

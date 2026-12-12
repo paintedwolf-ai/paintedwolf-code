@@ -82,6 +82,7 @@ export function transcriptItemOrdKey(item: RawTranscriptItem, order: TranscriptO
     case "workflow_boundary":
     case "index_warming":
     case "blueprint_card":
+    case "host_notice":
     case "fallback":
       return at(item.key, order.noteIds.has(item.key) ? TIER.note : TIER.row);
     case "tool":

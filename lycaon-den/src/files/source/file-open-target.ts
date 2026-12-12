@@ -16,7 +16,7 @@ import { openFilesSurface } from "../../platform/navigation/open-files-surface.t
 import { openSourceLocation, type OpenSourceLocationResult, type SourceEntryKind } from "../../platform/navigation/open-source.ts";
 import { absolutePathForBuffer } from "../components/project-files-model.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
-import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { fileVersionFromComparison, type FileVersionView } from "../history/file-version.ts";
 import { resolveCheckoutRootPath, worktreeIdFromBranchId } from "./files-checkout-scope.ts";
 import { loadWorktreeInventory } from "../../components/git/worktree-inventory.ts";
@@ -42,16 +42,6 @@ type VerifiedLiveFileOpenTarget = {
   endLine?: number;
   selectCheckout?: boolean;
 };
-
-/** True for a file from a worker's own workspace, as opposed to a project, outside or trust file. */
-export function isWorkerFileBuffer(
-  buffer: Pick<FileBuffer, "workspaceKey" | "jobId"> | null | undefined,
-): boolean {
-  if (!buffer) return false;
-  if (buffer.workspaceKey?.trim()) return true;
-  const jobId = buffer.jobId?.trim() ?? "";
-  return Boolean(jobId && !jobId.startsWith("trust:"));
-}
 
 type HistoricalRevisionBinding =
   | {

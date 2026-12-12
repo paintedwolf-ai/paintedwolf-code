@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/catalogruntime"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // SearchProvider is one custom catalog backend.
@@ -63,7 +64,7 @@ func (r *Registry) Register(p SearchProvider) {
 	_ = r.providers.Register(p.ID(), p)
 }
 
-func isDirectProvider(id string) bool { return id == directWireProviderID }
+func isDirectProvider(id string) bool { return id == string(api.WebSearchProviderDirect) }
 
 // Get returns a provider by wire id.
 func (r *Registry) Get(id string) SearchProvider {

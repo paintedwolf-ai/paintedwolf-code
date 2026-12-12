@@ -264,7 +264,7 @@ func (g *AmbientGroundingCoordinator) checkCloseoutEscalation(ctx context.Contex
 		if g.Pipeline != nil && g.Pipeline.AnchorEnforced(oar.AnchorCoordinatorPostTurn) {
 			gc := oar.NewGuardContext()
 			gc.Session.SessionID = sessionID
-			gc.Session.Role = "coordinator"
+			gc.Session.Role = oar.SessionRoleCoordinator
 			tools.RegisterRecoveryFacts(ctx, gc)
 			grounding.ObserveVerdict(gc, verdict)
 			gc.Grounding.GroundingEscalated = true
@@ -288,7 +288,7 @@ func (g *AmbientGroundingCoordinator) applyOARAmbientGrounding(ctx context.Conte
 	}
 	gc := oar.NewGuardContext()
 	gc.Session.SessionID = sessionID
-	gc.Session.Role = "coordinator"
+	gc.Session.Role = oar.SessionRoleCoordinator
 	tools.RegisterRecoveryFacts(ctx, gc)
 	grounding.ObserveVerdict(gc, verdict)
 	gc.Grounding.GroundingEscalated = grounding.Flagged(g.State.Get(key), g.Config)

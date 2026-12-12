@@ -296,7 +296,7 @@ func inlinePassthroughResult(task, content string) summarize.Result {
 				LineCount: strings.Count(content, "\n") + 1, ParseHealth: "ok",
 			}},
 			Substance: []summarize.PackWindow{{
-				Path: "inline", StartLine: 1, Body: content,
+				Inline: true, Path: "inline", StartLine: 1, Body: content,
 			}},
 		},
 		Coverage: summarize.Coverage{Complete: true},
