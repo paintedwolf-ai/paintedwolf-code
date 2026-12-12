@@ -75,7 +75,7 @@ func TestCompactionRetriesMalformedOutputWithSmallerPrompt(t *testing.T) {
 	if summary.maxTokens[0] != 256 || summary.maxTokens[1] != 256 {
 		t.Fatalf("output budgets = %v", summary.maxTokens)
 	}
-	if len(got.Facts) != 1 || got.Facts[0] != "validated fact" {
+	if len(got.Facts) != 1 || got.Facts[0].Text != "validated fact" {
 		t.Fatalf("summary = %+v", got)
 	}
 }
