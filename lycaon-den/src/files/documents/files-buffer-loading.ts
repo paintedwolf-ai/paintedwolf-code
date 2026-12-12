@@ -39,8 +39,14 @@ type BufferLoadingDependencies = Pick<FilesScope, "projectId" | "client" | "sour
 export function createBufferLoading({ projectId, client, sourceSessionId, dropFileVersionState,
   loadVersionHistory, setSaveError, live, filesWorkspaceId,
   refreshProjectWorkspace }: BufferLoadingDependencies) {
-  const retries = new Set<ReturnType<typeof setTimeout>>();
-  onCleanup(() => { for (const retry of retries) clearTimeout(retry); retries.clear(); });
+  const retries = new Map<ReturnType<typeof setTimeout>, (resume: boolean) => void>();
+  onCleanup(() => {
+    for (const [retry, settle] of retries) {
+      clearTimeout(retry);
+      settle(false);
+    }
+    retries.clear();
+  });
   const loadBuffer = (buf: FileBuffer, transportFailures = 0, decodeAs?: "utf-16le" | "utf-16be") => {
     if (isComposedBufferKind(buf.kind)) return;
     const c = client();
@@ -57,7 +63,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     const scope = workerFileScope(buf);
     const requestKey = bufferRequestIdentity(projectId(), buf);
     let settledKey = bufferKey;
-    const loadToken = bufferLoadRequests.begin(requestKey, buf, !!decodeAs);
+    const loadToken = bufferLoadRequests.begin(requestKey, buf, !!decodeAs || transportFailures > 0);
     if (loadToken == null) return;
     const readGeneration = sharedBufferReadGenerations.begin(requestKey);
     if (decodeAs) markFilesBufferLoading(projectId(), bufferKey);
@@ -192,13 +198,18 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           }
         }
         if (!sourceLoaded && err instanceof BackendTransportError && transportFailures < TRANSPORT_RETRY_LIMIT) {
-          // The buffer stays loading, so a dropped open retries instead of replacing the file with an error.
-          const retry = setTimeout(() => {
-            retries.delete(retry);
-            const pending = projectFilesState(projectId()).byKey[bufferKey];
-            if (pending?.loading && live()) loadBuffer(pending, transportFailures + 1, decodeAs);
-          }, 1000 * 2 ** transportFailures);
-          retries.add(retry);
+          // Keep the generation until backoff ends. A later reopen owns its own byte order.
+          const resume = await new Promise<boolean>((settle) => {
+            const retry = setTimeout(() => {
+              retries.delete(retry);
+              settle(true);
+            }, 1000 * 2 ** transportFailures);
+            retries.set(retry, settle);
+          });
+          const pending = projectFilesState(projectId()).byKey[bufferKey];
+          if (resume && pending === buf && pending.loading && live() && isCurrent()) {
+            loadBuffer(pending, transportFailures + 1, decodeAs);
+          }
           return;
         }
         if (!sourceLoaded) {
