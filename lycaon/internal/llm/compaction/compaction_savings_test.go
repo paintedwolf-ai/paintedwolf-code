@@ -223,3 +223,61 @@ func TestCompactionFallsBackInOneMeasurementUnit(t *testing.T) {
 		t.Fatalf("mixed or unlabeled measurement: %+v", got)
 	}
 }
+
+func TestCompactionMeasureCountsReasoningDetailsWithoutDoubleCountingText(t *testing.T) {
+	counter, err := compactionCounter(SessionInfo{Model: "claude-opus-5-5"})
+	testutil.FailErr(t, "create counter", err)
+
+	summaryText := strings.Repeat("Checking repository tests before editing. ", 12)
+	detail, err := json.Marshal(map[string]string{
+		"type":      "thinking",
+		"thinking":  summaryText,
+		"signature": "sig-compaction-fixture",
+	})
+	testutil.FailErr(t, "marshal signed detail", err)
+
+	withBoth := []ContextMessage{{
+		Role: "assistant",
+		ModelReasoning: &api.ModelReasoning{
+			ProviderID: "anthropic",
+			Model:      "claude-opus-5-5",
+			Text:       summaryText,
+			Details:    []json.RawMessage{detail},
+		},
+	}}
+	detailsOnly := []ContextMessage{{
+		Role: "assistant",
+		ModelReasoning: &api.ModelReasoning{
+			ProviderID: "anthropic",
+			Model:      "claude-opus-5-5",
+			Details:    []json.RawMessage{detail},
+		},
+	}}
+	textOnly := []ContextMessage{{
+		Role: "assistant",
+		ModelReasoning: &api.ModelReasoning{
+			ProviderID: "anthropic",
+			Model:      "claude-opus-5-5",
+			Text:       summaryText,
+		},
+	}}
+
+	wantDetails, err := counter.Count(string(detail))
+	testutil.FailErr(t, "count detail", err)
+	wantText, err := counter.Count(summaryText)
+	testutil.FailErr(t, "count text", err)
+
+	gotBoth, err := compactionMeasure(withBoth, counter)
+	testutil.FailErr(t, "measure message with details and text", err)
+	gotDetails, err := compactionMeasure(detailsOnly, counter)
+	testutil.FailErr(t, "measure message with details only", err)
+	gotText, err := compactionMeasure(textOnly, counter)
+	testutil.FailErr(t, "measure message with text only", err)
+
+	if gotBoth != gotDetails || gotBoth != wantDetails {
+		t.Fatalf("with text+details = %d, details only = %d, want detail count %d", gotBoth, gotDetails, wantDetails)
+	}
+	if gotText != wantText {
+		t.Fatalf("text only = %d, want text count %d", gotText, wantText)
+	}
+}
