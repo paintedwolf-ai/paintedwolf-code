@@ -412,3 +412,135 @@ describe("AssistantChatTurn prose citation links", () => {
     expect(button?.getAttribute("data-den-project-path-kind")).toBe("folder");
   });
 });
+
+describe("AssistantChatTurn verification summary", () => {
+  const failedSummary = {
+    requested_check: {
+      objective_id: "obj-gate",
+      subject: "Full verification gate",
+      decision: "failed" as const,
+      reason: "Exit 255",
+    },
+    attempts: [
+      {
+        check_ref: "call-gate-1",
+        display_name: "./task check",
+        objective_id: "obj-gate",
+        run_disposition: "exact" as const,
+        execution_state: "executed" as const,
+        observed_verdict: "failed" as const,
+        exit_code: 255,
+        assertion_satisfied: false,
+        source_match: "current" as const,
+        coverage: "declared_objective" as const,
+        detail_ref: "output:program:gate-1",
+      },
+    ],
+    omitted_count: 0,
+  };
+
+  it("renders host verification summary immediately above assistant prose even when model prose is overconfident", () => {
+    const onExploreInSearch = vi.fn();
+    const messages = [
+      groundedMessage({
+        content: "All checks passed and the change is ready to ship.",
+        completion_report: {
+          scope: "session",
+          verification_summary: failedSummary,
+        },
+      }),
+    ];
+
+    const { container } = render(() => (
+      <AssistantChatTurn
+        item={{
+          kind: "assistant",
+          key: "msg-1",
+          text: "All checks passed and the change is ready to ship.",
+        }}
+        wireRow={() => messages.find((row) => row.id === "msg-1")}
+        onExploreInSearch={onExploreInSearch}
+      />
+    ));
+
+    const summary = screen.getByTestId("verification-summary");
+    const prose = container.querySelector(".assistant-prose")!;
+    expect(summary).toBeTruthy();
+    expect(prose).toBeTruthy();
+    expect(
+      Boolean(summary.compareDocumentPosition(prose) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true);
+    expect(screen.getByTestId("verification-summary-decision").textContent).toBe("Failed");
+
+    fireEvent.click(screen.getByTestId("verification-attempt-detail"));
+    expect(onExploreInSearch).toHaveBeenCalledWith("handle:output:program:gate-1");
+  });
+
+  it("omits verification summary for historical reports without verification_summary", () => {
+    const messages = [
+      groundedMessage({
+        completion_report: { scope: "session" },
+      }),
+    ];
+
+    render(() => (
+      <AssistantChatTurn
+        item={{ kind: "assistant", key: "msg-1", text: "Historical reply." }}
+        wireRow={() => messages.find((row) => row.id === "msg-1")}
+      />
+    ));
+
+    expect(screen.queryByTestId("verification-summary")).toBeNull();
+  });
+
+  it("omits verification summary for agent_note rows", () => {
+    const messages = [
+      groundedMessage({
+        kind: "agent_note",
+        completion_report: {
+          scope: "session",
+          verification_summary: failedSummary,
+        },
+      }),
+    ];
+
+    render(() => (
+      <AssistantChatTurn
+        item={{ kind: "assistant", key: "msg-1", text: "Mid-turn note." }}
+        wireRow={() => messages.find((row) => row.id === "msg-1")}
+      />
+    ));
+
+    expect(screen.queryByTestId("verification-summary")).toBeNull();
+  });
+
+  it("uses the same presentation for streaming settlement and transcript reload", () => {
+    const msg = groundedMessage({
+      content: "Done.",
+      completion_report: {
+        scope: "session",
+        verification_summary: failedSummary,
+      },
+    });
+
+    const streamingView = render(() => (
+      <AssistantChatTurn
+        item={{ kind: "assistant", key: "msg-stream", text: "Done." }}
+        wireRow={() => ({ ...msg, status: "streaming" })}
+        streaming
+      />
+    ));
+    const streamingText = streamingView.getByTestId("verification-summary").textContent;
+    streamingView.unmount();
+
+    const reloadView = render(() => (
+      <AssistantChatTurn
+        item={{ kind: "assistant", key: "msg-reload", text: "Done." }}
+        wireRow={() => ({ ...msg, status: "complete" })}
+      />
+    ));
+    const reloadText = reloadView.getByTestId("verification-summary").textContent;
+
+    expect(streamingText).toBe(reloadText);
+  });
+});

@@ -196,7 +196,7 @@ func TestCommandSurfaceAndAskCoordinatorGuidanceRenders(t *testing.T) {
 
 	readOnlySurface := renderCommandSurface(t, true)
 	for _, want := range []string{
-		"`command_output`", "`next_cursor`", "`command_stop`", "`wait`", "`jobs`",
+		"`command_output`", "`next_cursor`", "`command_stop`", "wait %1", "`jobs`",
 	} {
 		if !strings.Contains(readOnlySurface, want) {
 			t.Fatalf("read-only command-surface.md missing %q:\n%s", want, readOnlySurface)
