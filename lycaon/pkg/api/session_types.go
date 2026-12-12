@@ -503,12 +503,17 @@ type Message struct {
 	// GeneratingTokens estimates tokens for the active stream.
 	GeneratingTokens int       `json:"generating_tokens,omitempty"`
 	CreatedAt        time.Time `json:"created_at"`
+	MessageRequestAssembly
+	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
+	ModelReasoning *ModelReasoning `json:"-"`
+}
+
+// MessageRequestAssembly holds transient prompt-assembly state outside HTTP and SSE.
+type MessageRequestAssembly struct {
 	// RequestFrame is assigned by the producer during prompt assembly.
 	RequestFrame RequestFrameRole `json:"-"`
 	// ModelProjected prevents repeated data marking within one request.
 	ModelProjected bool `json:"-"`
-	// ModelReasoning holds provider-specific replay state outside HTTP and SSE.
-	ModelReasoning *ModelReasoning `json:"-"`
 }
 
 // ModelReasoning stores provider-specific replay state for one assistant turn.
