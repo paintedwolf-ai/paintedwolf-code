@@ -6,28 +6,66 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const (
-	secretRedactionNotice = " [host redacted secret values; sources unchanged by redaction]"
-	secretReferenceNotice = " [host wrote protected values as references; sources still hold the values; copy references exactly]"
-)
+// maxHeaderIdentRunes bounds provider-supplied result_tool and result_call_id
+// values in the single-line part header. Full values move into the splittable
+// payload whenever a field exceeds this bound or contains control characters.
+const maxHeaderIdentRunes = 64
+
+// sanitizeHeaderField bounds a single header identifier to maxRunes and strips
+// newlines/control characters so the header stays on one line and cannot block
+// a page. altered is true if the value was modified or truncated.
+func sanitizeHeaderField(s string, maxRunes int) (string, bool) {
+	if s == "" {
+		return "", false
+	}
+	var b strings.Builder
+	b.Grow(min(len(s), maxRunes))
+	altered := false
+	count := 0
+	for _, r := range s {
+		if count >= maxRunes {
+			altered = true
+			break
+		}
+		if r == '\n' || r == '\r' || r == '\t' || unicode.IsControl(r) {
+			b.WriteByte('_')
+			altered = true
+		} else {
+			b.WriteRune(r)
+		}
+		count++
+	}
+	return b.String(), altered
+}
 
 // sourcePayload formats a source row's variable-length body as plain text:
 // tool calls with compact once-encoded arguments and argument facts,
+// overflow linkage when result_tool or result_call_id was bounded/sanitized,
 // recorded execution fields, then the projected row text verbatim.
 func sourcePayload(msg ContextMessage) (string, error) {
 	content, _, _, _ := projectCompactionMessage(msg)
-	if len(msg.ToolCalls) == 0 && msg.Execution == nil {
+	_, toolAltered := sanitizeHeaderField(msg.ToolName, maxHeaderIdentRunes)
+	_, callIDAltered := sanitizeHeaderField(msg.ToolCallID, maxHeaderIdentRunes)
+	if len(msg.ToolCalls) == 0 && msg.Execution == nil && !toolAltered && !callIDAltered {
 		return content, nil
 	}
-	lines := make([]string, 0, len(msg.ToolCalls)+2)
+	lines := make([]string, 0, len(msg.ToolCalls)+3)
 	for _, call := range msg.ToolCalls {
 		line, err := formatToolCallPayload(call)
+		if err != nil {
+			return "", err
+		}
+		lines = append(lines, line)
+	}
+	if toolAltered || callIDAltered {
+		line, err := formatResultLinkagePayload(msg.ToolName, msg.ToolCallID, toolAltered, callIDAltered)
 		if err != nil {
 			return "", err
 		}
@@ -40,6 +78,28 @@ func sourcePayload(msg ContextMessage) (string, error) {
 		lines = append(lines, content)
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+func formatResultLinkagePayload(toolName, callID string, toolAltered, callIDAltered bool) (string, error) {
+	var b strings.Builder
+	b.WriteString("result_linkage")
+	if toolAltered {
+		raw, err := marshalCompactJSON(toolName)
+		if err != nil {
+			return "", fmt.Errorf("encode compaction result tool linkage: %w", err)
+		}
+		b.WriteString(" result_tool=")
+		b.WriteString(raw)
+	}
+	if callIDAltered {
+		raw, err := marshalCompactJSON(callID)
+		if err != nil {
+			return "", fmt.Errorf("encode compaction result call id linkage: %w", err)
+		}
+		b.WriteString(" result_call_id=")
+		b.WriteString(raw)
+	}
+	return b.String(), nil
 }
 
 func formatToolCallPayload(call api.ToolCall) (string, error) {
@@ -125,69 +185,60 @@ func marshalCompactJSON(v any) (string, error) {
 	return strings.TrimSuffix(buf.String(), "\n"), nil
 }
 
+// formatEvidenceHandles formats as many handles as fit within maxRunes in O(n)
+// time, reserving space for the omitted count suffix so the returned string
+// never exceeds maxRunes.
 func formatEvidenceHandles(handles []string, maxRunes int) (string, []string, int) {
-	if len(handles) == 0 {
-		return "", nil, 0
+	n := len(handles)
+	if n == 0 || maxRunes <= 0 {
+		return "", nil, n
 	}
-	all := strings.Join(handles, ", ")
-	if utf8.RuneCountInString(all) <= maxRunes {
-		return all, append([]string(nil), handles...), 0
+	handleRunes := make([]int, n)
+	totalAll := 0
+	for i, h := range handles {
+		r := utf8.RuneCountInString(h)
+		handleRunes[i] = r
+		if i > 0 {
+			totalAll += 2 // ", "
+		}
+		totalAll += r
 	}
-	for kept := len(handles) - 1; kept >= 1; kept-- {
-		omitted := len(handles) - kept
-		candidate := strings.Join(handles[:kept], ", ") + fmt.Sprintf(", +%d omitted", omitted)
-		if utf8.RuneCountInString(candidate) <= maxRunes {
-			return candidate, append([]string(nil), handles[:kept]...), omitted
+	if totalAll <= maxRunes {
+		return strings.Join(handles, ", "), append([]string(nil), handles...), 0
+	}
+
+	// Single linear pass: reserve ", +<omitted> omitted" (11 + digits(omitted) runes).
+	bestKept := -1
+	omittedAllMarker := fmt.Sprintf("+%d omitted", n)
+	if utf8.RuneCountInString(omittedAllMarker) <= maxRunes {
+		bestKept = 0
+	}
+	prefixRunes := 0
+	for kept := 1; kept < n; kept++ {
+		if kept == 1 {
+			prefixRunes = handleRunes[0]
+		} else {
+			prefixRunes += 2 + handleRunes[kept-1]
+		}
+		omitted := n - kept
+		suffixRunes := 11 + len(strconv.Itoa(omitted))
+		if prefixRunes+suffixRunes <= maxRunes {
+			bestKept = kept
 		}
 	}
-	return fmt.Sprintf("+%d omitted", len(handles)), nil, len(handles)
-}
-
-func formatPartHeaderPrefix(row summarySourceRow, part int, more bool) string {
-	var b strings.Builder
-	b.WriteString("- message_id=")
-	b.WriteString(row.msg.ID)
-	b.WriteString(" ordinal=")
-	b.WriteString(strconv.FormatInt(row.msg.Ord, 10))
-	b.WriteString(" part=")
-	b.WriteString(strconv.Itoa(part))
-	if more {
-		b.WriteString(" more=true")
-	} else {
-		b.WriteString(" more=false")
+	if bestKept > 0 {
+		omitted := n - bestKept
+		return strings.Join(handles[:bestKept], ", ") + fmt.Sprintf(", +%d omitted", omitted),
+			append([]string(nil), handles[:bestKept]...), omitted
 	}
-	b.WriteString(" role=")
-	b.WriteString(row.msg.Role)
-	b.WriteString(" origin=")
-	b.WriteString(row.origin)
-	b.WriteString(" authority=")
-	b.WriteString(row.authority)
-	b.WriteString(" trust_tier=")
-	b.WriteString(row.trustTier)
-	if strategy := compactionStrategy(row.msg); strategy != "" {
-		b.WriteString(" compaction_strategy=")
-		b.WriteString(strategy)
+	if bestKept == 0 {
+		return omittedAllMarker, nil, n
 	}
-	if row.msg.HostSecretRedaction.Redactions() > 0 {
-		b.WriteString(" host_secret_redaction=true")
-		b.WriteString(secretRedactionNotice)
+	compact := fmt.Sprintf("+%d", n)
+	if utf8.RuneCountInString(compact) <= maxRunes {
+		return compact, nil, n
 	}
-	if row.msg.HostSecretRedaction.References() > 0 {
-		b.WriteString(" host_secret_references=true")
-		b.WriteString(secretReferenceNotice)
-	}
-	if row.msg.ToolName != "" {
-		b.WriteString(" result_tool=")
-		b.WriteString(row.msg.ToolName)
-	}
-	if row.msg.ToolCallID != "" {
-		b.WriteString(" result_call_id=")
-		b.WriteString(row.msg.ToolCallID)
-	}
-	if len(row.msg.EvidenceHandles) > 0 {
-		b.WriteString(" evidence_handles=")
-	}
-	return b.String()
+	return "", nil, n
 }
 
 func summaryPartTemplateRows(parts []summaryPagePart) []map[string]any {

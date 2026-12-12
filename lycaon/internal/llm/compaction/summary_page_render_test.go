@@ -200,8 +200,19 @@ func TestSummaryPagesCutToTightRemaindersAndRetryBudget(t *testing.T) {
 	info := SessionInfo{ID: "tight", CurrentRequest: &api.Message{Role: api.MessageRoleUser, Content: "Check build status."}}
 	baseText, err := renderCompactionUserPrompt(t.Context(), info, nil)
 	testutil.FailErr(t, "measure base prompt", err)
-	headerRunes := utf8.RuneCountInString(formatPartHeaderPrefix(prepared[0], 1, false)) + 2
-	baseHeaderTokens := (utf8.RuneCountInString(baseText) + headerRunes + tokenest.DefaultDivisor - 1) / tokenest.DefaultDivisor
+	baseRunes := utf8.RuneCountInString(baseText)
+	headerRunes, err := measurePartOverhead(t.Context(), info, baseRunes, summaryPagePart{
+		MessageID: row.ID,
+		Ord:       row.Ord,
+		Part:      1,
+		More:      true,
+		Role:      row.Role,
+		Origin:    prepared[0].origin,
+		Authority: prepared[0].authority,
+		TrustTier: prepared[0].trustTier,
+	})
+	testutil.FailErr(t, "measure part header overhead", err)
+	baseHeaderTokens := (baseRunes + headerRunes + tokenest.DefaultDivisor - 1) / tokenest.DefaultDivisor
 
 	// Below minimum slice must refuse the page.
 	if _, err := buildCompactionPage(t.Context(), info, prepared, summaryPageCursor{partNumber: 1}, baseHeaderTokens, messageBudget); err == nil {
@@ -217,6 +228,11 @@ func TestSummaryPagesCutToTightRemaindersAndRetryBudget(t *testing.T) {
 		for cursor.rowIndex < len(prepared) {
 			prev := cursor
 			page, err := buildCompactionPage(t.Context(), info, prepared, cursor, pageBudget, messageBudget)
+			if err != nil && remainderTokens == 1 && pages >= 9 {
+				// Crossing from 1-digit to 2-digit part numbers adds 1 header rune,
+				// which can drop a 1-token remainder below minSummarySliceRunes.
+				break
+			}
 			testutil.FailErr(t, fmt.Sprintf("remainder=%d page=%d", remainderTokens, pages), err)
 			if tokenest.EstimateDefault(page.Text) > pageBudget {
 				t.Fatalf("remainder=%d page=%d exceeded budget: %d > %d", remainderTokens, pages, tokenest.EstimateDefault(page.Text), pageBudget)
@@ -230,8 +246,11 @@ func TestSummaryPagesCutToTightRemaindersAndRetryBudget(t *testing.T) {
 			cursor = page.NextCursor
 			pages++
 		}
-		if combined.String() != row.Content {
+		if cursor.rowIndex == len(prepared) && combined.String() != row.Content {
 			t.Fatalf("remainder=%d lost payload bytes", remainderTokens)
+		}
+		if remainderTokens > 1 && cursor.rowIndex != len(prepared) {
+			t.Fatalf("remainder=%d did not finish row", remainderTokens)
 		}
 		if remainderTokens < tokenest.EstimateDefault(row.Content) && pages < 2 {
 			t.Fatalf("remainder=%d did not split row across pages", remainderTokens)
@@ -388,5 +407,231 @@ func TestSummaryPagesOversizedMiddleRowConsumedInOrderAndRespectsCallLimit(t *te
 		limitedSources[3].Disposition != "reference" ||
 		limitedSources[4].Disposition != "reference" {
 		t.Fatalf("unexpected dispositions under call limit: %+v", limitedSources)
+	}
+}
+
+func TestSummaryPagesMoreTrueFitsTightOneRuneBoundary(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	row := ContextMessage{
+		ID:      "boundary-row",
+		Ord:     9,
+		Role:    "tool",
+		Content: "0123456789abcdefghij", // 20 runes
+	}
+	_, prepared, err := prepareContinuationSources([]ContextMessage{row})
+	testutil.FailErr(t, "prepare boundary row", err)
+
+	// Tune CurrentRequest padding so maxRunes - (baseRunes + overheadMoreFalse) == minSummarySliceRunes - 1
+	// and maxRunes - (baseRunes + overheadMoreTrue) == minSummarySliceRunes.
+	var (
+		tunedInfo  SessionInfo
+		pageBudget int
+		found      bool
+	)
+	for pad := range tokenest.DefaultDivisor {
+		info := SessionInfo{
+			ID:             "boundary",
+			CurrentRequest: &api.Message{Role: api.MessageRoleUser, Content: "pad-" + strings.Repeat("x", pad)},
+		}
+		baseText, err := renderCompactionUserPrompt(t.Context(), info, nil)
+		testutil.FailErr(t, "render base prompt", err)
+		baseRunes := utf8.RuneCountInString(baseText)
+		probe := summaryPagePart{
+			MessageID: row.ID,
+			Ord:       row.Ord,
+			Part:      1,
+			Role:      row.Role,
+			Origin:    prepared[0].origin,
+			Authority: prepared[0].authority,
+			TrustTier: prepared[0].trustTier,
+		}
+		probe.More = false
+		overheadFalse, err := measurePartOverhead(t.Context(), info, baseRunes, probe)
+		testutil.FailErr(t, "measure more=false overhead", err)
+		probe.More = true
+		overheadTrue, err := measurePartOverhead(t.Context(), info, baseRunes, probe)
+		testutil.FailErr(t, "measure more=true overhead", err)
+		if overheadFalse != overheadTrue+1 {
+			t.Fatalf("expected more=false (%d) to be 1 rune longer than more=true (%d)", overheadFalse, overheadTrue)
+		}
+		targetRunes := baseRunes + overheadTrue + minSummarySliceRunes
+		if targetRunes%tokenest.DefaultDivisor == 0 {
+			tunedInfo = info
+			pageBudget = targetRunes / tokenest.DefaultDivisor
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("failed to construct exact 1-rune more=true/more=false boundary")
+	}
+
+	page1, err := buildCompactionPage(t.Context(), tunedInfo, prepared, summaryPageCursor{partNumber: 1}, pageBudget, 64)
+	testutil.FailErr(t, "build page at exact more=true boundary", err)
+	if tokenest.EstimateDefault(page1.Text) > pageBudget {
+		t.Fatalf("page1 exceeded budget: %d > %d", tokenest.EstimateDefault(page1.Text), pageBudget)
+	}
+	if len(page1.Parts) != 1 || !page1.Parts[0].More || utf8.RuneCountInString(page1.Parts[0].Payload) != minSummarySliceRunes {
+		t.Fatalf("unexpected boundary part: %+v", page1.Parts)
+	}
+
+	// Continue paging with the same tight budget to verify full byte-for-byte reconstruction.
+	var combined strings.Builder
+	combined.WriteString(page1.Parts[0].Payload)
+	cursor := page1.NextCursor
+	for cursor.rowIndex < len(prepared) {
+		prev := cursor
+		page, err := buildCompactionPage(t.Context(), tunedInfo, prepared, cursor, pageBudget, 64)
+		testutil.FailErr(t, "build follow-up boundary page", err)
+		if tokenest.EstimateDefault(page.Text) > pageBudget || page.NextCursor == prev {
+			t.Fatalf("follow-up boundary page stalled or exceeded budget")
+		}
+		for _, part := range page.Parts {
+			combined.WriteString(part.Payload)
+		}
+		cursor = page.NextCursor
+	}
+	if combined.String() != row.Content {
+		t.Fatalf("reconstructed = %q, want %q", combined.String(), row.Content)
+	}
+}
+
+func TestFormatEvidenceHandlesLinearStrictLimitAndTightProgress(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	handles := make([]string, 250)
+	for i := range handles {
+		handles[i] = fmt.Sprintf("h#%04d", i+1)
+	}
+	for _, limit := range []int{0, 1, 2, 3, 4, 5, 8, 10, 12, 16, 24, 48, 128, 5000} {
+		formatted, kept, omitted := formatEvidenceHandles(handles, limit)
+		if utf8.RuneCountInString(formatted) > limit {
+			t.Fatalf("limit=%d exceeded: len=%d (%q)", limit, utf8.RuneCountInString(formatted), formatted)
+		}
+		if len(kept)+omitted != len(handles) {
+			t.Fatalf("limit=%d count mismatch: kept=%d omitted=%d total=%d", limit, len(kept), omitted, len(handles))
+		}
+	}
+
+	// Tight page with many handles where half-part width is smaller than "+N omitted": must still advance.
+	row := ContextMessage{
+		ID:              "tight-handles",
+		Ord:             15,
+		Role:            "tool",
+		Content:         strings.Repeat("abcdefgh", 8),
+		EvidenceHandles: handles,
+	}
+	_, prepared, err := prepareContinuationSources([]ContextMessage{row})
+	testutil.FailErr(t, "prepare tight handles row", err)
+	info := SessionInfo{ID: "tight-handles"}
+	baseText, err := renderCompactionUserPrompt(t.Context(), info, nil)
+	testutil.FailErr(t, "render base prompt", err)
+	baseRunes := utf8.RuneCountInString(baseText)
+	headerNoHandles, err := measurePartOverhead(t.Context(), info, baseRunes, summaryPagePart{
+		MessageID: row.ID,
+		Ord:       row.Ord,
+		Part:      1,
+		More:      true,
+		Role:      row.Role,
+		Origin:    prepared[0].origin,
+		Authority: prepared[0].authority,
+		TrustTier: prepared[0].trustTier,
+	})
+	testutil.FailErr(t, "measure tight handles header", err)
+	// Leave only ~6 tokens after headerNoHandles: smaller than the handles key + "+250 omitted",
+	// yet larger than minSummarySliceRunes.
+	pageBudget := (baseRunes+headerNoHandles+tokenest.DefaultDivisor-1)/tokenest.DefaultDivisor + 6
+	cursor := summaryPageCursor{partNumber: 1}
+	var combined strings.Builder
+	for cursor.rowIndex < len(prepared) {
+		prev := cursor
+		page, err := buildCompactionPage(t.Context(), info, prepared, cursor, pageBudget, 32)
+		testutil.FailErr(t, "build tight handles page", err)
+		if tokenest.EstimateDefault(page.Text) > pageBudget || len(page.Parts) == 0 || page.NextCursor == prev {
+			t.Fatalf("tight handles page stalled or exceeded budget")
+		}
+		for _, part := range page.Parts {
+			combined.WriteString(part.Payload)
+		}
+		cursor = page.NextCursor
+	}
+	if combined.String() != row.Content {
+		t.Fatalf("tight handles reconstructed = %q, want %q", combined.String(), row.Content)
+	}
+}
+
+func TestSummaryPagesBoundAndSanitizeResultHeaderLinkage(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	longTool := "provider_tool_" + strings.Repeat("t", 400)
+	longCallID := "provider_call_" + strings.Repeat("c", 1600)
+	newlineTool := "tool\nwith\r\tcontrols"
+	newlineCallID := "call\nline2\r\tmore"
+
+	cases := []struct {
+		name      string
+		toolName  string
+		callID    string
+		expectAlt bool
+	}{
+		{"clean_short", "command", "call-42", false},
+		{"oversized_provider_ids", longTool, longCallID, true},
+		{"newline_and_control_ids", newlineTool, newlineCallID, true},
+	}
+
+	for idx, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := ContextMessage{
+				ID:         fmt.Sprintf("res-%d", idx),
+				Ord:        int64(20 + idx),
+				Role:       "tool",
+				ToolName:   tc.toolName,
+				ToolCallID: tc.callID,
+				Content:    "verbatim result body",
+			}
+			expectedPayload, err := sourcePayload(msg)
+			testutil.FailErr(t, "build expected payload", err)
+			if strings.Contains(expectedPayload, "result_linkage") != tc.expectAlt {
+				t.Fatalf("result_linkage presence != %t in %q", tc.expectAlt, expectedPayload)
+			}
+
+			_, prepared, err := prepareContinuationSources([]ContextMessage{msg})
+			testutil.FailErr(t, "prepare result linkage row", err)
+
+			cursor := summaryPageCursor{partNumber: 1}
+			var combined strings.Builder
+			for cursor.rowIndex < len(prepared) {
+				prev := cursor
+				page, err := buildCompactionPage(t.Context(), SessionInfo{ID: "linkage"}, prepared, cursor, 512, 64)
+				testutil.FailErr(t, "build linkage page", err)
+				if tokenest.EstimateDefault(page.Text) > 512 || len(page.Parts) == 0 || page.NextCursor == prev {
+					t.Fatalf("linkage page stalled or exceeded budget")
+				}
+				for _, part := range page.Parts {
+					if utf8.RuneCountInString(part.ResultTool) > maxHeaderIdentRunes || utf8.RuneCountInString(part.ResultCallID) > maxHeaderIdentRunes {
+						t.Fatalf("header linkage exceeded %d runes: tool=%d call=%d",
+							maxHeaderIdentRunes, utf8.RuneCountInString(part.ResultTool), utf8.RuneCountInString(part.ResultCallID))
+					}
+					if strings.ContainsAny(part.ResultTool, "\r\n\t") || strings.ContainsAny(part.ResultCallID, "\r\n\t") {
+						t.Fatalf("header linkage kept control chars: tool=%q call=%q", part.ResultTool, part.ResultCallID)
+					}
+					combined.WriteString(part.Payload)
+				}
+				cursor = page.NextCursor
+			}
+			if combined.String() != expectedPayload {
+				t.Fatalf("reconstructed payload mismatch: got len=%d want len=%d", combined.Len(), len(expectedPayload))
+			}
+			if !strings.Contains(combined.String(), msg.Content) {
+				t.Fatal("lost verbatim result body")
+			}
+			if tc.expectAlt {
+				wantToolJSON, err := marshalCompactJSON(tc.toolName)
+				testutil.FailErr(t, "encode toolName", err)
+				wantCallJSON, err := marshalCompactJSON(tc.callID)
+				testutil.FailErr(t, "encode callID", err)
+				if !strings.Contains(combined.String(), wantToolJSON) || !strings.Contains(combined.String(), wantCallJSON) {
+					t.Fatal("full provider linkage lost from splittable payload")
+				}
+			}
+		})
 	}
 }

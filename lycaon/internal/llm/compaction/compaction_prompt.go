@@ -23,12 +23,14 @@ type CompactionInput struct {
 }
 
 type summarySourceRow struct {
-	msg       ContextMessage
-	origin    string
-	authority string
-	trustTier string
-	payload   string
-	runes     []rune
+	msg          ContextMessage
+	origin       string
+	authority    string
+	trustTier    string
+	headerTool   string
+	headerCallID string
+	payload      string
+	runes        []rune
 }
 
 type summaryPageCursor struct {
@@ -98,17 +100,21 @@ func prepareSummaryRows(sliced []ContextMessage) ([]summarySourceRow, error) {
 
 func newSummarySourceRow(msg ContextMessage) (summarySourceRow, error) {
 	_, origin, authority, trustTier := projectCompactionMessage(msg)
+	headerTool, _ := sanitizeHeaderField(msg.ToolName, maxHeaderIdentRunes)
+	headerCallID, _ := sanitizeHeaderField(msg.ToolCallID, maxHeaderIdentRunes)
 	payload, err := sourcePayload(msg)
 	if err != nil {
 		return summarySourceRow{}, err
 	}
 	return summarySourceRow{
-		msg:       msg,
-		origin:    origin,
-		authority: authority,
-		trustTier: trustTier,
-		payload:   payload,
-		runes:     []rune(payload),
+		msg:          msg,
+		origin:       origin,
+		authority:    authority,
+		trustTier:    trustTier,
+		headerTool:   headerTool,
+		headerCallID: headerCallID,
+		payload:      payload,
+		runes:        []rune(payload),
 	}, nil
 }
 
@@ -132,8 +138,8 @@ func buildCompactionPage(
 		return compactionPage{}, err
 	}
 	maxRunes := maxTokens * tokenest.DefaultDivisor
-	usedRunes := utf8.RuneCountInString(baseText)
-	if usedRunes > maxRunes {
+	baseRunes := utf8.RuneCountInString(baseText)
+	if baseRunes > maxRunes {
 		return compactionPage{}, fmt.Errorf("compaction resume prompt fixed envelope exceeds %d tokens", maxTokens)
 	}
 	if cursor.rowIndex >= len(rows) {
@@ -141,11 +147,17 @@ func buildCompactionPage(
 	}
 
 	maxMessageRunes := maxMessageTokens * tokenest.DefaultDivisor
+	usedRunes := baseRunes
 	cur := cursor
 	var parts []summaryPagePart
 	var prevCursors []summaryPageCursor
 	for cur.rowIndex < len(rows) {
-		part, nextCur, partRunes, ok := nextSummaryPagePart(rows[cur.rowIndex], cur, maxRunes, usedRunes, maxMessageRunes)
+		part, nextCur, partRunes, ok, err := nextSummaryPagePart(
+			ctx, info, baseRunes, rows[cur.rowIndex], cur, maxRunes, usedRunes, maxMessageRunes,
+		)
+		if err != nil {
+			return compactionPage{}, err
+		}
 		if !ok {
 			break
 		}
@@ -160,38 +172,27 @@ func buildCompactionPage(
 	return fitRenderedCompactionPage(ctx, info, rows, parts, prevCursors, cur, maxTokens, maxRunes)
 }
 
-func nextSummaryPagePart(
+func measurePartOverhead(ctx context.Context, info SessionInfo, baseRunes int, part summaryPagePart) (int, error) {
+	probe := part
+	probe.Payload = ""
+	rendered, err := renderCompactionUserPrompt(ctx, info, summaryPartTemplateRows([]summaryPagePart{probe}))
+	if err != nil {
+		return 0, err
+	}
+	return utf8.RuneCountInString(rendered) - baseRunes, nil
+}
+
+func buildPartCandidate(
+	ctx context.Context,
+	info SessionInfo,
+	baseRunes int,
 	row summarySourceRow,
 	cur summaryPageCursor,
+	more bool,
 	maxRunes int,
 	usedRunes int,
 	maxMessageRunes int,
-) (summaryPagePart, summaryPageCursor, int, bool) {
-	remainingPayload := len(row.runes) - cur.runeOffset
-	fixedPrefix := formatPartHeaderPrefix(row, cur.partNumber, false)
-	// Reserve the header line and the two newlines wrapping header and payload.
-	spaceAfterFixed := maxRunes - usedRunes - utf8.RuneCountInString(fixedPrefix) - 2
-
-	var handlesText string
-	var keptHandles []string
-	var omittedHandles int
-	if len(row.msg.EvidenceHandles) > 0 {
-		if spaceAfterFixed <= 0 {
-			return summaryPagePart{}, cur, 0, false
-		}
-		partWidth := min(maxMessageRunes, spaceAfterFixed)
-		handlesText, keptHandles, omittedHandles = formatEvidenceHandles(row.msg.EvidenceHandles, partWidth/2)
-		spaceAfterFixed -= utf8.RuneCountInString(handlesText)
-	}
-
-	minNeeded := min(minSummarySliceRunes, remainingPayload)
-	if spaceAfterFixed < minNeeded {
-		return summaryPagePart{}, cur, 0, false
-	}
-
-	take := min(remainingPayload, min(maxMessageRunes, spaceAfterFixed))
-	more := cur.runeOffset+take < len(row.runes)
-	sliceText := string(row.runes[cur.runeOffset : cur.runeOffset+take])
+) (summaryPagePart, int, int, error) {
 	part := summaryPagePart{
 		RowIndex:        cur.rowIndex,
 		MessageID:       row.msg.ID,
@@ -205,25 +206,86 @@ func nextSummaryPagePart(
 		Strategy:        compactionStrategy(row.msg),
 		SecretRedaction: row.msg.HostSecretRedaction.Redactions() > 0,
 		SecretReference: row.msg.HostSecretRedaction.References() > 0,
-		ResultTool:      row.msg.ToolName,
-		ResultCallID:    row.msg.ToolCallID,
-		EvidenceHandles: keptHandles,
-		OmittedHandles:  omittedHandles,
-		HandlesText:     handlesText,
-		Payload:         sliceText,
+		ResultTool:      row.headerTool,
+		ResultCallID:    row.headerCallID,
 	}
-	actualRunes := utf8.RuneCountInString(formatPartHeaderPrefix(row, cur.partNumber, more)) +
-		utf8.RuneCountInString(handlesText) + 2 + take
-	nextCur := cur
-	if more {
-		nextCur.runeOffset += take
-		nextCur.partNumber++
-	} else {
-		nextCur.rowIndex++
-		nextCur.runeOffset = 0
-		nextCur.partNumber = 1
+	overhead, err := measurePartOverhead(ctx, info, baseRunes, part)
+	if err != nil {
+		return summaryPagePart{}, 0, 0, err
 	}
-	return part, nextCur, actualRunes, true
+	spaceLeft := maxRunes - usedRunes - overhead
+	if len(row.msg.EvidenceHandles) > 0 {
+		keyProbe := part
+		keyProbe.HandlesText = "x"
+		withKey, err := measurePartOverhead(ctx, info, baseRunes, keyProbe)
+		if err != nil {
+			return summaryPagePart{}, 0, 0, err
+		}
+		handleKeyRunes := withKey - overhead - 1
+		spaceForHandles := spaceLeft - handleKeyRunes
+		if spaceForHandles > 0 {
+			partWidth := min(maxMessageRunes, spaceForHandles)
+			handlesText, kept, omitted := formatEvidenceHandles(row.msg.EvidenceHandles, partWidth/2)
+			if handlesText != "" {
+				part.HandlesText = handlesText
+				part.EvidenceHandles = kept
+				part.OmittedHandles = omitted
+				overhead += handleKeyRunes + utf8.RuneCountInString(handlesText)
+				spaceLeft = maxRunes - usedRunes - overhead
+			} else {
+				part.OmittedHandles = omitted
+			}
+		} else {
+			part.OmittedHandles = len(row.msg.EvidenceHandles)
+		}
+	}
+	return part, overhead, spaceLeft, nil
+}
+
+func nextSummaryPagePart(
+	ctx context.Context,
+	info SessionInfo,
+	baseRunes int,
+	row summarySourceRow,
+	cur summaryPageCursor,
+	maxRunes int,
+	usedRunes int,
+	maxMessageRunes int,
+) (summaryPagePart, summaryPageCursor, int, bool, error) {
+	remainingPayload := len(row.runes) - cur.runeOffset
+	if remainingPayload <= maxMessageRunes {
+		part, overhead, spaceLeft, err := buildPartCandidate(
+			ctx, info, baseRunes, row, cur, false, maxRunes, usedRunes, maxMessageRunes,
+		)
+		if err != nil {
+			return summaryPagePart{}, cur, 0, false, err
+		}
+		if spaceLeft >= remainingPayload {
+			part.Payload = string(row.runes[cur.runeOffset:])
+			nextCur := summaryPageCursor{rowIndex: cur.rowIndex + 1, runeOffset: 0, partNumber: 1}
+			return part, nextCur, overhead + remainingPayload, true, nil
+		}
+		if remainingPayload == 0 {
+			return summaryPagePart{}, cur, 0, false, nil
+		}
+	}
+
+	part, overhead, spaceLeft, err := buildPartCandidate(
+		ctx, info, baseRunes, row, cur, true, maxRunes, usedRunes, maxMessageRunes,
+	)
+	if err != nil {
+		return summaryPagePart{}, cur, 0, false, err
+	}
+	if spaceLeft < minSummarySliceRunes {
+		return summaryPagePart{}, cur, 0, false, nil
+	}
+	take := min(remainingPayload-1, min(maxMessageRunes, spaceLeft))
+	if take <= 0 {
+		return summaryPagePart{}, cur, 0, false, nil
+	}
+	part.Payload = string(row.runes[cur.runeOffset : cur.runeOffset+take])
+	nextCur := summaryPageCursor{rowIndex: cur.rowIndex, runeOffset: cur.runeOffset + take, partNumber: cur.partNumber + 1}
+	return part, nextCur, overhead + take, true, nil
 }
 
 func fitRenderedCompactionPage(
