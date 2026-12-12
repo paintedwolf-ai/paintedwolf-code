@@ -222,7 +222,12 @@ func hostFunctionRegistrations(env *oarcore.Environment) []BindingRegistration {
 				FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.mcpMember", Kind: SourceTypedEvent, Description: "boolean member of mcp_result"},
 				allAnchors, AbsenceZeroDefault, AuthorityAuthoritative,
 				func(evalCtx EvaluationContext, field string) (bool, error) {
-					return mcpMember[bool](evalCtx.Guard, field)
+					v, err := mcpMember[bool](evalCtx.Guard, field)
+					if err != nil {
+						return false, err
+					}
+					b, _ := v.(bool)
+					return b, nil
 				},
 			),
 			CallableBinding(
@@ -230,7 +235,12 @@ func hostFunctionRegistrations(env *oarcore.Environment) []BindingRegistration {
 				FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.mcpMember", Kind: SourceTypedEvent, Description: "integer member of mcp_result"},
 				allAnchors, AbsenceZeroDefault, AuthorityAuthoritative,
 				func(evalCtx EvaluationContext, field string) (int64, error) {
-					return mcpMember[int64](evalCtx.Guard, field)
+					v, err := mcpMember[int64](evalCtx.Guard, field)
+					if err != nil {
+						return 0, err
+					}
+					n, _ := v.(int64)
+					return n, nil
 				},
 			),
 		)
