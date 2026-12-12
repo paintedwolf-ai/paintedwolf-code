@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -170,6 +171,7 @@ func (l *toolBatch) toolContextForCall(ctx context.Context, sess *api.Session, b
 	refreshed.Turn.UserIntentID = base.Turn.UserIntentID
 	refreshed.Turn.WorkflowRunID = base.Turn.WorkflowRunID
 	refreshed.Turn.TurnToolPlan = base.Turn.TurnToolPlan
+	refreshed.Turn.TurnWorkerRounds = maps.Clone(base.Turn.TurnWorkerRounds)
 	refreshed.Turn.TurnPrograms = base.Turn.TurnPrograms
 	refreshed.Turn.TurnOfferedToolNames = slices.Clone(base.Turn.TurnOfferedToolNames)
 	refreshed.Turn.TurnOfferedToolSchemas = base.Turn.TurnOfferedToolSchemas
@@ -281,6 +283,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 	baseToolCtx.Turn.WorkflowRunID = strings.TrimSpace(frame.RunContext.RunID)
 	if st != nil {
 		baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan
+		baseToolCtx.Turn.TurnWorkerRounds = maps.Clone(st.turnWorkerRounds)
 		baseToolCtx.Turn.TurnPrograms = st.turnPrograms
 		baseToolCtx.Turn.TurnOfferedToolNames = slices.Clone(st.offeredToolNames)
 		baseToolCtx.Turn.TurnOfferedToolSchemas = st.offeredToolSchemas

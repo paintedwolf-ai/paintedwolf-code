@@ -82,6 +82,9 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			Worker:  strings.TrimSpace(stringArg(args["worker"])), Instructions: strings.TrimSpace(stringArg(args["instructions"])),
 			Goal: strings.TrimSpace(stringArg(args["brief"])), AgentType: strings.TrimSpace(stringArg(args["agent_type"])),
 		}
+		if expected := tctx.Turn.TurnWorkerRounds[in.Worker]; expected > 0 {
+			in.ExpectedRound = expected
+		}
 		if in.Worker == "" || in.Instructions == "" {
 			return "", fmt.Errorf("worker and instructions are required")
 		}

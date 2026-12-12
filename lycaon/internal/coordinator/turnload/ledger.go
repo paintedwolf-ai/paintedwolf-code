@@ -56,22 +56,6 @@ type Standing struct {
 	HistoryEpoch string `json:"history_epoch,omitempty"`
 }
 
-// Surface describes the policy-filtered tool visibility compiled for one turn
-// opening or continuation.
-type Surface struct {
-	// Immediate names the policy-filtered tools on this turn's floor.
-	Immediate []string
-	// Loadable names the policy-filtered deferred tools requestable on this turn.
-	Loadable []string
-	// Authorized names every tool currently permitted by session policy,
-	// including tools temporarily absent from this presentation surface.
-	// When empty, Immediate union Loadable is treated as the authorized set.
-	Authorized []string
-	// Identities maps tool names to their current catalog binding identity
-	// (empty for native tools, "mcp:<source_id>" for MCP tools).
-	Identities map[string]string
-}
-
 type sessionLoads struct {
 	fullCatalog bool
 	preload     *SkillPreload
@@ -81,6 +65,7 @@ type sessionLoads struct {
 	request string
 	// toolEvent names the loadable tool that claimed this turn's skill read.
 	toolEvent    string
+	restored     bool
 	surfaceKnown bool
 	immediate    map[string]bool
 	loadable     map[string]bool
@@ -135,7 +120,8 @@ func (l *Ledger) session(id string) *sessionLoads {
 // Active returns the standing tools currently active beyond the turn's floor.
 // Standing requests that are temporarily immediate on the current floor or
 // temporarily absent from the presentation surface remain in Standing but are
-// not returned as active deferred promotions.
+// not returned as active deferred promotions. A restored session confers no
+// active authority until a fresh turn opening or catalog reconciliation runs.
 func (l *Ledger) Active(sessionID string) map[string]bool {
 	if l == nil {
 		return nil
@@ -143,7 +129,7 @@ func (l *Ledger) Active(sessionID string) map[string]bool {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	s := l.sessions[strings.TrimSpace(sessionID)]
-	if s == nil || len(s.standing) == 0 {
+	if s == nil || len(s.standing) == 0 || (s.restored && !s.surfaceKnown) {
 		return nil
 	}
 	out := make(map[string]bool, len(s.standing))
@@ -243,75 +229,6 @@ func (o TurnOpening) Surface() Surface {
 		Authorized: o.Authorized,
 		Identities: o.Identities,
 	}
-}
-
-func (s *sessionLoads) applySurface(surface Surface) (visibilityChanged bool) {
-	immediate := make(map[string]bool, len(surface.Immediate))
-	for _, name := range surface.Immediate {
-		if name = strings.TrimSpace(name); name != "" {
-			immediate[name] = true
-		}
-	}
-	loadable := make(map[string]bool, len(surface.Loadable))
-	for _, name := range surface.Loadable {
-		if name = strings.TrimSpace(name); name != "" && !immediate[name] {
-			loadable[name] = true
-		}
-	}
-	authorized := make(map[string]bool, len(surface.Authorized)+len(immediate)+len(loadable))
-	if len(surface.Authorized) > 0 {
-		for _, name := range surface.Authorized {
-			if name = strings.TrimSpace(name); name != "" {
-				authorized[name] = true
-			}
-		}
-	} else {
-		for name := range immediate {
-			authorized[name] = true
-		}
-		for name := range loadable {
-			authorized[name] = true
-		}
-	}
-	identities := make(map[string]string, len(surface.Identities))
-	for name, id := range surface.Identities {
-		if name = strings.TrimSpace(name); name != "" {
-			identities[name] = strings.TrimSpace(id)
-		}
-	}
-	visibilityChanged = s.surfaceKnown && (!sameBoolSet(s.immediate, immediate) || !sameBoolSet(s.loadable, loadable))
-	s.surfaceKnown = true
-	s.immediate = immediate
-	s.loadable = loadable
-	s.authorized = authorized
-	s.identities = identities
-	return visibilityChanged
-}
-
-func sameBoolSet(a, b map[string]bool) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if b[k] != v {
-			return false
-		}
-	}
-	return true
-}
-
-func identityMatches(load Load, currentID string) bool {
-	return strings.TrimSpace(load.Identity) == strings.TrimSpace(currentID)
-}
-
-func (s *sessionLoads) retainLoad(name string, load Load, keepNonRequested bool) bool {
-	if !s.authorized[name] || !identityMatches(load, s.identities[name]) {
-		return false
-	}
-	if load.Source == SourceRequested {
-		return true
-	}
-	return keepNonRequested && s.loadable[name]
 }
 
 // open resets the per-turn state every kind of turn shares.
@@ -548,6 +465,7 @@ func (l *Ledger) Restore(sessionID string, recorded Standing, history []api.Mess
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
+	s.restored = true
 	s.surfaceKnown = false
 	s.immediate = map[string]bool{}
 	s.loadable = map[string]bool{}

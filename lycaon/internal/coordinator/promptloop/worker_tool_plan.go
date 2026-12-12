@@ -3,6 +3,7 @@ package promptloop
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -164,7 +165,8 @@ func (l *promptContext) coordinatorToolsForTurn(
 	}
 	all = l.askEnabledMCPMetas(ctx, sess, all)
 	mcpPlan := l.mcpToolPlan(ctx, sess, all, activated)
-	plan = l.compileRuntimeToolPlanForSurface(ctx, plan, surfaceID, frame.RunContext, all, activated, mcpPlan, openWorld, sess)
+	workerAff := l.derivedWorkerAffordances(ctx, sess, history)
+	plan = l.compileRuntimeToolPlanForSurface(ctx, plan, surfaceID, frame.RunContext, all, activated, mcpPlan, openWorld, sess, workerAff.Tools...)
 	plan = filterToolPlanForRootCount(plan, rootCount)
 	if ask {
 		plan = clampAskMode(plan, all)
@@ -177,6 +179,7 @@ func (l *promptContext) coordinatorToolsForTurn(
 	verdict := phaseVerdictSchema(frame)
 	out.Metas, out.Plan = trimCoordinatorToolMetasForPlan(plan, all, taskAllowlist, verdict), plan
 	out.DeferredSchemas = deferredToolSchemas(plan, all, taskAllowlist, true, verdict)
+	out.ObservedWorkerRounds = maps.Clone(workerAff.ObservedRounds)
 	return out, nil
 }
 
@@ -293,6 +296,7 @@ func (l *promptContext) compileRuntimeToolPlanForSurface(
 	mcpPlan tools.MCPToolPlan,
 	openWorld bool,
 	sess *api.Session,
+	derivedWorkerTools ...string,
 ) toolsurface.Plan {
 	if strings.TrimSpace(runCtx.AdvanceWhenGateMet) == "coordinator" {
 		plan = plan.Promote("workflow_advance")
@@ -317,7 +321,7 @@ func (l *promptContext) compileRuntimeToolPlanForSurface(
 	allowedByPolicy := func(name string) bool {
 		return len(permitted) == 0 || permitted[name]
 	}
-	for _, name := range l.derivedWorkerTools(ctx, sess) {
+	for _, name := range derivedWorkerTools {
 		if plan.Addressable(name) && allowedByPolicy(name) {
 			plan = plan.Promote(name)
 		}
@@ -423,11 +427,11 @@ func (l *promptContext) liveResources(ctx context.Context, sess *api.Session) to
 	return l.Deps.LiveResources(ctx, sess.ID)
 }
 
-func (l *promptContext) derivedWorkerTools(ctx context.Context, sess *api.Session) []string {
+func (l *promptContext) derivedWorkerAffordances(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances {
 	if l == nil || l.Deps.WorkerAffordances == nil || sess == nil || sess.IsWorkerChild() {
-		return nil
+		return WorkerToolAffordances{}
 	}
-	return l.Deps.WorkerAffordances(ctx, sess)
+	return l.Deps.WorkerAffordances(ctx, sess, history)
 }
 
 func (l *promptContext) liveMCPMetas() []tools.ToolMeta {

@@ -92,6 +92,7 @@ type turnBatchState struct {
 	statusCursorPaths      []string
 	statusCursorGroupDepth int
 	turnToolPlan           toolsurface.Plan
+	turnWorkerRounds       map[string]int64
 	turnPrograms           *toolreach.ProgramTable
 	deliveryCoverage       map[string]string
 }

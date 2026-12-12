@@ -272,6 +272,9 @@ type InvocationTurn struct {
 	// TurnToolPlan freezes availability for this model turn.
 	// Zero indicates a caller without a compiled model surface.
 	TurnToolPlan toolsurface.Plan
+	// TurnWorkerRounds freezes the observed latest round ordinal per worker
+	// when the model turn was compiled, for invocation-time round revalidation.
+	TurnWorkerRounds map[string]int64
 	// TurnPrograms freezes which native programs and modes this model turn admits.
 	TurnPrograms *toolreach.ProgramTable
 	// Reader projects the model request that carried the call; it is invalid

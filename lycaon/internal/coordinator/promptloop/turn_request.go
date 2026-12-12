@@ -23,8 +23,9 @@ type coordinatorTurnRequest struct {
 	// SurfaceID is empty outside coordinator profiles.
 	SurfaceID string
 	// TranscriptEstimate is the pre-call token estimate.
-	TranscriptEstimate int
-	ToolPlan           toolsurface.Plan
+	TranscriptEstimate   int
+	ToolPlan             toolsurface.Plan
+	ObservedWorkerRounds map[string]int64
 }
 
 func (st *promptLoopTurnState) requestFrame() *inject.CoordinatorTurnFrame {
@@ -173,10 +174,11 @@ func (l *modelTurn) buildTurnRequest(
 	}
 	st.stampTurnToolSchemas(callable, projection.DeferredSchemas)
 	return coordinatorTurnRequest{
-		Req:                req,
-		SurfaceID:          surfaceID,
-		TranscriptEstimate: compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(req.Messages)),
-		ToolPlan:           toolPlan,
+		Req:                  req,
+		SurfaceID:            surfaceID,
+		TranscriptEstimate:   compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(req.Messages)),
+		ToolPlan:             toolPlan,
+		ObservedWorkerRounds: projection.ObservedWorkerRounds,
 	}, nil
 }
 

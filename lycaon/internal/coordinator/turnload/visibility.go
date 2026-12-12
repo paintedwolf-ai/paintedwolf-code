@@ -2,6 +2,92 @@ package turnload
 
 import "strings"
 
+// Surface describes the policy-filtered tool visibility compiled for one turn
+// opening or continuation.
+type Surface struct {
+	// Immediate names the policy-filtered tools on this turn's floor.
+	Immediate []string
+	// Loadable names the policy-filtered deferred tools requestable on this turn.
+	Loadable []string
+	// Authorized names every tool currently permitted by session policy,
+	// including tools temporarily absent from this presentation surface.
+	// When empty, Immediate union Loadable is treated as the authorized set.
+	Authorized []string
+	// Identities maps tool names to their current catalog binding identity
+	// (empty for native tools, "mcp:<source_id>" for MCP tools).
+	Identities map[string]string
+}
+
+func (s *sessionLoads) applySurface(surface Surface) (visibilityChanged bool) {
+	immediate := make(map[string]bool, len(surface.Immediate))
+	for _, name := range surface.Immediate {
+		if name = strings.TrimSpace(name); name != "" {
+			immediate[name] = true
+		}
+	}
+	loadable := make(map[string]bool, len(surface.Loadable))
+	for _, name := range surface.Loadable {
+		if name = strings.TrimSpace(name); name != "" && !immediate[name] {
+			loadable[name] = true
+		}
+	}
+	authorized := make(map[string]bool, len(surface.Authorized)+len(immediate)+len(loadable))
+	if len(surface.Authorized) > 0 {
+		for _, name := range surface.Authorized {
+			if name = strings.TrimSpace(name); name != "" {
+				authorized[name] = true
+			}
+		}
+	} else {
+		for name := range immediate {
+			authorized[name] = true
+		}
+		for name := range loadable {
+			authorized[name] = true
+		}
+	}
+	identities := make(map[string]string, len(surface.Identities))
+	for name, id := range surface.Identities {
+		if name = strings.TrimSpace(name); name != "" {
+			identities[name] = strings.TrimSpace(id)
+		}
+	}
+	visibilityChanged = s.surfaceKnown && (!sameBoolSet(s.immediate, immediate) || !sameBoolSet(s.loadable, loadable))
+	s.surfaceKnown = true
+	s.restored = false
+	s.immediate = immediate
+	s.loadable = loadable
+	s.authorized = authorized
+	s.identities = identities
+	return visibilityChanged
+}
+
+func sameBoolSet(a, b map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+func identityMatches(load Load, currentID string) bool {
+	return strings.TrimSpace(load.Identity) == strings.TrimSpace(currentID)
+}
+
+func (s *sessionLoads) retainLoad(name string, load Load, keepNonRequested bool) bool {
+	if !s.authorized[name] || !identityMatches(load, s.identities[name]) {
+		return false
+	}
+	if load.Source == SourceRequested {
+		return true
+	}
+	return keepNonRequested && s.loadable[name]
+}
+
 // FullCatalog reports whether selection has yielded to complete visibility.
 func (l *Ledger) FullCatalog(sessionID string) bool {
 	if l == nil {
@@ -36,6 +122,9 @@ func (s *sessionLoads) exposeCatalog() {
 }
 
 func (s *sessionLoads) activeSet() map[string]bool {
+	if s.restored && !s.surfaceKnown {
+		return map[string]bool{}
+	}
 	out := make(map[string]bool, len(s.standing))
 	for name, load := range s.standing {
 		if s.surfaceKnown {
@@ -58,6 +147,7 @@ func (l *Ledger) ReconcileCatalog(sessionID string, surface Surface, failure Ran
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
+	wasRestored := s.restored && !s.surfaceKnown
 	prevActive := s.activeSet()
 	visibilityChanged := s.applySurface(surface)
 	changed := false
@@ -72,5 +162,6 @@ func (l *Ledger) ReconcileCatalog(sessionID string, surface Surface, failure Ran
 		s.exposeCatalog()
 	}
 	nextActive := s.activeSet()
-	return changed || visibilityChanged || !sameBoolSet(prevActive, nextActive) || wasFull != s.fullCatalog || count != len(s.standing)
+	restoredMovedToFloor := wasRestored && len(s.standing) > 0 && len(nextActive) < len(s.standing)
+	return changed || visibilityChanged || restoredMovedToFloor || !sameBoolSet(prevActive, nextActive) || wasFull != s.fullCatalog || count != len(s.standing)
 }

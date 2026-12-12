@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -62,18 +61,6 @@ const (
 	// OutcomeStarted admitted a new round in the same conversation.
 	OutcomeStarted Outcome = "started"
 )
-
-// StaleRoundError reports that a worker moved to a newer round than the
-// instruction targeted.
-type StaleRoundError struct {
-	Worker        string
-	ExpectedRound int64
-	ActualRound   int64
-}
-
-func (e *StaleRoundError) Error() string {
-	return fmt.Sprintf("worker %s is on round %d, expected round %d", e.Worker, e.ActualRound, e.ExpectedRound)
-}
 
 // Instruction is what the coordinator sends.
 type Instruction struct {
