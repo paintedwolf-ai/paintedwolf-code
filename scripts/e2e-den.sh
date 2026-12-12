@@ -72,7 +72,7 @@ prepare_engine() {
     -e GOCACHE=/go-build-cache \
     -e GOPROXY=https://proxy.golang.org,direct \
     -e HOME=/tmp \
-    paintedwolf-e2e-sidecar:go1.27.4-trixie-browser \
+    "${LYCAON_E2E_SIDECAR_IMAGE}" \
     go build \
       -ldflags "-X github.com/lycaon/lycaon/internal/scan/bundled.buildIdentityBase64=${LYCAON_E2E_OPENGREP_IDENTITY:-}" \
       -o /out/lycaon ./cmd/lycaon
