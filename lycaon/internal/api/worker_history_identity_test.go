@@ -61,7 +61,7 @@ func (e *workerHistoryTestEnv) insertHistoryWorker(t *testing.T, id, name, child
 	t.Helper()
 	err := db.New(e.sqlDB).InsertWorker(t.Context(), db.InsertWorkerParams{
 		ID: id, ProjectID: e.projectID, SessionID: e.sessionID, Name: name, ChildSessionID: db.NullString(child),
-		AgentType: "implementer", ScopeMode: "read", FilesJson: "[]", CriteriaJson: "[]", OperationID: id,
+		AgentType: "implementer", ScopeMode: "read", CharterJson: "{}", FilesJson: "[]", CriteriaJson: "[]", OperationID: id,
 	})
 	testutil.FailErr(t, "insert history worker", err)
 }
