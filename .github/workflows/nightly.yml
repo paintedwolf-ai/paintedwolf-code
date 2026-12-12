@@ -34,10 +34,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
       - name: Bind the verified source
         id: source
         env:
+          GH_TOKEN: ${{ github.token }}
           NIGHTLY_SOURCE: ${{ inputs.source-sha }}
           PYTHONPATH: scripts
         run: python3 -m ci_policy.nightly_source
@@ -64,7 +66,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.source.outputs.sha }}
+          ref: ${{ github.workflow_sha }}
           fetch-depth: 0
 
       - name: Download fuzz findings artifact

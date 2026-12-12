@@ -30,11 +30,23 @@ def require_compatible_tooling(source, controller):
     result.check_returncode()
 
 
-def verified_tree(source, controller, tip):
+def verify_controller_checkout(controller):
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if head != controller:
+        raise ValueError("qualification controller checkout does not match its workflow revision")
+    return head
+
+
+def require_main_ancestor(source, tip):
     ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", source, tip], cwd=ROOT)
     if ancestor.returncode:
         raise ValueError("qualification source is not an ancestor of current main")
-    require_compatible_tooling(source, controller)
+
+
+def verified_tree(source, controller, tip, *, check_tooling=True):
+    require_main_ancestor(source, tip)
+    if check_tooling:
+        require_compatible_tooling(source, controller)
     return subprocess.check_output(["git", "rev-parse", source + "^{tree}"], cwd=ROOT, text=True).strip()
 
 
@@ -49,15 +61,64 @@ def checkout_bound_source(environment):
     subprocess.run(["git", "checkout", "--detach", source], cwd=ROOT, check=True)
 
 
+def checkout_source(environment, argv=()):
+    allow_tooling_drift = False
+    controller_head = False
+    target = None
+    index = 0
+    while index < len(argv):
+        flag = argv[index]
+        if flag == "--allow-tooling-drift":
+            allow_tooling_drift = True
+            index += 1
+        elif flag == "--controller-head":
+            controller_head = True
+            index += 1
+        elif flag == "--target" and index + 1 < len(argv):
+            target = argv[index + 1]
+            index += 2
+        else:
+            raise ValueError(f"unknown checkout-source argument: {flag}")
+
+    source = commit(environment.get("SOURCE_SHA"))
+    if controller_head:
+        controller = commit(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip())
+    else:
+        controller = commit(environment.get("GITHUB_WORKFLOW_SHA"))
+        verify_controller_checkout(controller)
+
+    event = environment.get("GITHUB_EVENT_NAME", "")
+    ref = environment.get("GITHUB_REF", "")
+    if event == "pull_request":
+        if source != commit(environment.get("GITHUB_SHA")):
+            raise ValueError("pull request source must match the event commit")
+        tree = subprocess.check_output(["git", "rev-parse", source + "^{tree}"], cwd=ROOT, text=True).strip()
+    elif ref == "refs/heads/main":
+        tree = verified_tree(source, controller, "refs/remotes/origin/main", check_tooling=not allow_tooling_drift)
+    else:
+        if not allow_tooling_drift:
+            require_compatible_tooling(source, controller)
+        tree = subprocess.check_output(["git", "rev-parse", source + "^{tree}"], cwd=ROOT, text=True).strip()
+
+    expected_tree = environment.get("SOURCE_TREE", "")
+    if expected_tree:
+        if not re.fullmatch(r"[0-9a-f]{40}", expected_tree) or tree != expected_tree:
+            raise ValueError("source tree differs from the bound record")
+
+    if target:
+        subprocess.run(["git", "worktree", "add", "--detach", target, source], cwd=ROOT, check=True)
+    else:
+        subprocess.run(["git", "checkout", "--detach", source], cwd=ROOT, check=True)
+    return 0
+
+
 def select(environment):
     repository = environment["GITHUB_REPOSITORY"]
     event = environment["GITHUB_EVENT_NAME"]
     if environment["GITHUB_REF"] != "refs/heads/main" or event != "workflow_dispatch":
         raise ValueError("qualification requests must use the trusted main workflow")
     controller = commit(environment["GITHUB_WORKFLOW_SHA"])
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    if head != controller:
-        raise ValueError("qualification controller checkout does not match its workflow revision")
+    verify_controller_checkout(controller)
     source = commit(environment.get("QUALIFICATION_SOURCE") or environment["GITHUB_SHA"])
     tip = api(f"repos/{repository}/git/ref/heads/main")["object"]["sha"]
     subprocess.run(["git", "fetch", "--no-tags", "origin", tip], cwd=ROOT, check=True)
@@ -78,5 +139,14 @@ def main():
     return 0
 
 
+def cli(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    if args == ["checkout"]:
+        return checkout_bound_source(os.environ)
+    if args[:1] == ["checkout-source"]:
+        return checkout_source(os.environ, args[1:])
+    return main()
+
+
 if __name__ == "__main__":
-    sys.exit(checkout_bound_source(os.environ) if sys.argv[1:] == ["checkout"] else main())
+    sys.exit(cli())

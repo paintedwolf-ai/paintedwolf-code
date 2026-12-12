@@ -8,8 +8,10 @@ SOURCE, CONTROLLER = "s" * 40, "c" * 40
 CONTEXT = {"needs": {"classify": {"outputs": {"source_sha": SOURCE}}},
            "steps": {"source": {"outputs": {"source_sha": SOURCE}}},
            "github": {"workflow_sha": CONTROLLER, "sha": "t" * 40}}
-# Rehearsal jobs run the controller's harness against fixtures prepared from the selected source.
-CONTROLLER_JOBS = {"bundle-upgrade", "replay-bundle-upgrade"}
+# Rehearsal and gate jobs run the controller's harness directly.
+CONTROLLER_JOBS = {"bundle-upgrade", "replay-bundle-upgrade", "ship-gates"}
+# Jobs that check out the trusted controller first and detach to the bound source via admission.
+ADMITTED_SOURCE_JOBS = {"classify", "compatibility", "verify-nix-closures", "aggregate-release"}
 HALT_MUTATIONS = (("release:halt", "--apply-prepared"), ("scripts.linux_release.repository_withdrawal", "apply"),
                   ("scripts.nix_cache.release_lane", "withdraw"), ("scripts/release_withdrawal.py", "apply"))
 HALT_PREPARATIONS = ("linux_plan", "ledger_plan", "feed_plan", "nix_plan", "distribution_plan")
@@ -142,10 +144,12 @@ class ReleaseCheckoutLaws(unittest.TestCase):
                     controller = step.inputs.get("path") == ".release-controller" or name == "classify" and index == 0
                     if controller:
                         self.assertIn(ref, {"refs/heads/main", CONTROLLER})
-                    elif name in CONTROLLER_JOBS:
+                    elif name in CONTROLLER_JOBS | ADMITTED_SOURCE_JOBS:
                         self.assertEqual(ref, CONTROLLER)
                     else:
                         self.assertEqual(ref, SOURCE)
+            if name in ADMITTED_SOURCE_JOBS:
+                self.assertTrue(any("ci_policy.qualification_source" in step.modules() for step in job.steps), name)
 
     def test_rehearsal_checkouts_are_single_immutable_and_credential_free(self):
         jobs = workflow("release").jobs

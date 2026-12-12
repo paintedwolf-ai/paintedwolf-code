@@ -108,6 +108,81 @@ class QualificationSourceTests(unittest.TestCase):
                 self.choose(ENVIRONMENT)
             check.assert_called_once_with(SOURCE, CONTROLLER)
 
+    def test_checkout_source_enforces_main_ancestry_tooling_tree_and_pr_binding(self):
+        base = dict(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/main",
+                    GITHUB_WORKFLOW_SHA=CONTROLLER, GITHUB_SHA=CONTROLLER,
+                    SOURCE_SHA=SOURCE, SOURCE_TREE=TREE)
+        with patch.object(source, "commit", side_effect=lambda value: value), \
+                patch.object(source.subprocess, "check_output", side_effect=[CONTROLLER, TREE]), \
+                patch.object(source.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(source.checkout_source(base), 0)
+            run.assert_any_call(["git", "merge-base", "--is-ancestor", SOURCE, "refs/remotes/origin/main"],
+                                cwd=source.ROOT)
+            run.assert_called_with(["git", "checkout", "--detach", SOURCE], cwd=source.ROOT, check=True)
+
+        # Rejects non-ancestor on main before checkout.
+        with patch.object(source, "commit", side_effect=lambda value: value), \
+                patch.object(source.subprocess, "check_output", return_value=CONTROLLER), \
+                patch.object(source.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "ancestor"):
+            run.return_value.returncode = 1
+            source.checkout_source(base)
+        self.assertFalse(any("checkout" in call.args[0] for call in run.call_args_list))
+
+        # Rejects mismatched source tree before checkout.
+        with patch.object(source, "commit", side_effect=lambda value: value), \
+                patch.object(source.subprocess, "check_output", side_effect=[CONTROLLER, SOURCE]), \
+                patch.object(source.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "source tree"):
+            run.return_value.returncode = 0
+            source.checkout_source(base)
+        self.assertFalse(any("checkout" in call.args[0] for call in run.call_args_list))
+
+        # Pull request stays pinned to event SHA without main ancestry check.
+        pr_env = {**base, "GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/42/merge",
+                  "GITHUB_SHA": SOURCE}
+        with patch.object(source, "commit", side_effect=lambda value: value), \
+                patch.object(source.subprocess, "check_output", side_effect=[CONTROLLER, TREE]), \
+                patch.object(source.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(source.checkout_source(pr_env), 0)
+            run.assert_called_with(["git", "checkout", "--detach", SOURCE], cwd=source.ROOT, check=True)
+        with patch.object(source, "commit", side_effect=lambda value: value), \
+                patch.object(source.subprocess, "check_output", return_value=CONTROLLER), \
+                self.assertRaisesRegex(ValueError, "pull request source"):
+            source.checkout_source({**pr_env, "GITHUB_SHA": CONTROLLER})
+
+        # Non-main branch rehearsal checks tooling compatibility and supports --target worktree.
+        branch_env = {**base, "GITHUB_REF": "refs/heads/rehearsal"}
+        with patch.object(source, "commit", side_effect=lambda value: value), \
+                patch.object(source.subprocess, "check_output", side_effect=[CONTROLLER, TREE]), \
+                patch.object(source.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(source.checkout_source(branch_env, ["--target", "/tmp/app-src"]), 0)
+            run.assert_called_with(["git", "worktree", "add", "--detach", "/tmp/app-src", SOURCE],
+                                   cwd=source.ROOT, check=True)
+
+        # --controller-head and --allow-tooling-drift work for release classify / installed rehearsal.
+        with patch.object(source, "commit", side_effect=lambda value: value), \
+                patch.object(source.subprocess, "check_output", side_effect=[CONTROLLER, TREE]), \
+                patch.object(source.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(source.checkout_source(base, ["--controller-head", "--allow-tooling-drift"]), 0)
+            self.assertFalse(any("diff" in call.args[0] for call in run.call_args_list))
+
+        with self.assertRaisesRegex(ValueError, "unknown checkout-source"):
+            source.checkout_source(base, ["--bogus"])
+
+    def test_cli_routes_checkout_checkout_source_and_default(self):
+        with patch.object(source, "checkout_bound_source", return_value=0) as bound, \
+                patch.object(source, "checkout_source", return_value=0) as checked, \
+                patch.object(source, "main", return_value=0) as default:
+            self.assertEqual(source.cli(["checkout"]), 0)
+            self.assertEqual(source.cli(["checkout-source", "--allow-tooling-drift"]), 0)
+            self.assertEqual(source.cli([]), 0)
+        bound.assert_called_once()
+        checked.assert_called_once_with(source.os.environ, ["--allow-tooling-drift"])
+        default.assert_called_once()
+
 
 class QualificationReceiptTests(unittest.TestCase):
     def test_only_a_complete_dispatch_attempt_produces_a_receipt(self):
