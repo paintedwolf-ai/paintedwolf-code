@@ -82,7 +82,7 @@ func initializePrivateRepo(
 		}
 	}
 
-	importMetrics, reachableOIDs, err := mgr.store.ImportRepositoryObjects(ctx, layout.objectDirs, tipOIDs)
+	importMetrics, reachableOIDs, err := importRepositoryObjectsAuthorized(ctx, mgr.store, layout.authorizedObjects, tipOIDs)
 	if err != nil {
 		cleanupStage()
 		return nil, fmt.Errorf("%w: %w", layeredfs.ErrGitPending, err)

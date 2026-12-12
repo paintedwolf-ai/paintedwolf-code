@@ -24,6 +24,61 @@ func (s *RetainedObjectStore) ImportRepositoryObjects(
 	srcObjectDirs []string,
 	tipOIDs []string,
 ) (InitMetrics, []string, error) {
+	authorized := make([]authorizedObjectDir, 0, len(srcObjectDirs))
+	for _, srcDir := range srcObjectDirs {
+		authorized = append(authorized, authorizedObjectDir{path: srcDir})
+	}
+	return importRepositoryObjectsAuthorized(ctx, s, authorized, tipOIDs)
+}
+
+func openAuthorizedObjectRoot(src authorizedObjectDir) (*os.Root, bool, error) {
+	srcInfo, err := os.Lstat(src.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			if src.info != nil {
+				return nil, false, ErrUnauthorizedGitTarget
+			}
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if srcInfo.Mode()&fs.ModeSymlink != 0 || !srcInfo.IsDir() {
+		return nil, false, ErrUnauthorizedGitTarget
+	}
+	if src.info != nil && !os.SameFile(src.info, srcInfo) {
+		return nil, false, ErrUnauthorizedGitTarget
+	}
+	srcRoot, err := os.OpenRoot(src.path)
+	if err != nil {
+		if os.IsNotExist(err) && src.info == nil {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	dot, err := srcRoot.Open(".")
+	if err != nil {
+		_ = srcRoot.Close()
+		return nil, false, err
+	}
+	openedInfo, stErr := dot.Stat()
+	_ = dot.Close()
+	if stErr != nil {
+		_ = srcRoot.Close()
+		return nil, false, stErr
+	}
+	if !openedInfo.IsDir() || !os.SameFile(srcInfo, openedInfo) || (src.info != nil && !os.SameFile(src.info, openedInfo)) {
+		_ = srcRoot.Close()
+		return nil, false, ErrUnauthorizedGitTarget
+	}
+	return srcRoot, true, nil
+}
+
+func importRepositoryObjectsAuthorized(
+	ctx context.Context,
+	s *RetainedObjectStore,
+	srcObjects []authorizedObjectDir,
+	tipOIDs []string,
+) (InitMetrics, []string, error) {
 	start := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -49,21 +104,30 @@ func (s *RetainedObjectStore) ImportRepositoryObjects(
 		return s.rollbackImportLocked(ctx, packDstDir, preexistingPackBases, addedPackBases, addedPaths)
 	}
 
-	for _, srcDir := range srcObjectDirs {
+	for _, srcObj := range srcObjects {
 		if err := ctx.Err(); err != nil {
 			return InitMetrics{}, nil, errors.Join(err, rollback())
 		}
-		looseAdded, err := importStoreLooseFromDir(ctx, s, srcDir, &metrics, looseAddedSizes)
-		addedPaths = append(addedPaths, looseAdded...)
+		srcRoot, exists, err := openAuthorizedObjectRoot(srcObj)
 		if err != nil {
 			return InitMetrics{}, nil, errors.Join(err, rollback())
 		}
+		if !exists {
+			continue
+		}
+		looseAdded, looseErr := importStoreLooseFromRoot(ctx, s, srcRoot, &metrics, looseAddedSizes)
+		addedPaths = append(addedPaths, looseAdded...)
+		if looseErr != nil {
+			_ = srcRoot.Close()
+			return InitMetrics{}, nil, errors.Join(looseErr, rollback())
+		}
 
-		packsAdded, pNames, newBases, err := importStorePacksFromDir(ctx, s, srcDir, &metrics)
+		packsAdded, pNames, newBases, packErr := importStorePacksFromRoot(ctx, s, srcRoot, &metrics)
+		_ = srcRoot.Close()
 		addedPaths = append(addedPaths, packsAdded...)
 		addedPackBases = append(addedPackBases, newBases...)
-		if err != nil {
-			return InitMetrics{}, nil, errors.Join(err, rollback())
+		if packErr != nil {
+			return InitMetrics{}, nil, errors.Join(packErr, rollback())
 		}
 		packNames = append(packNames, pNames...)
 	}
@@ -89,25 +153,15 @@ func (s *RetainedObjectStore) ImportRepositoryObjects(
 }
 
 func importStoreLooseFromDir(ctx context.Context, s *RetainedObjectStore, srcDir string, m *InitMetrics, looseAddedSizes map[string]int64) ([]string, error) {
-	srcInfo, err := os.Lstat(srcDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	if srcInfo.Mode()&fs.ModeSymlink != 0 || !srcInfo.IsDir() {
-		return nil, ErrUnauthorizedGitTarget
-	}
-	srcRoot, err := os.OpenRoot(srcDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
+	srcRoot, exists, err := openAuthorizedObjectRoot(authorizedObjectDir{path: srcDir})
+	if err != nil || !exists {
 		return nil, err
 	}
 	defer func() { _ = srcRoot.Close() }()
+	return importStoreLooseFromRoot(ctx, s, srcRoot, m, looseAddedSizes)
+}
 
+func importStoreLooseFromRoot(ctx context.Context, s *RetainedObjectStore, srcRoot *os.Root, m *InitMetrics, looseAddedSizes map[string]int64) ([]string, error) {
 	rootDir, err := srcRoot.Open(".")
 	if err != nil {
 		return nil, err
@@ -293,25 +347,15 @@ func importStoreLooseFromDir(ctx context.Context, s *RetainedObjectStore, srcDir
 }
 
 func importStorePacksFromDir(ctx context.Context, s *RetainedObjectStore, srcDir string, m *InitMetrics) ([]string, []string, []string, error) {
-	srcInfo, err := os.Lstat(srcDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil, nil, nil
-		}
-		return nil, nil, nil, err
-	}
-	if srcInfo.Mode()&fs.ModeSymlink != 0 || !srcInfo.IsDir() {
-		return nil, nil, nil, ErrUnauthorizedGitTarget
-	}
-	srcRoot, err := os.OpenRoot(srcDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil, nil, nil
-		}
+	srcRoot, exists, err := openAuthorizedObjectRoot(authorizedObjectDir{path: srcDir})
+	if err != nil || !exists {
 		return nil, nil, nil, err
 	}
 	defer func() { _ = srcRoot.Close() }()
+	return importStorePacksFromRoot(ctx, s, srcRoot, m)
+}
 
+func importStorePacksFromRoot(ctx context.Context, s *RetainedObjectStore, srcRoot *os.Root, m *InitMetrics) ([]string, []string, []string, error) {
 	packInfo, err := srcRoot.Lstat("pack")
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -392,33 +436,44 @@ func importStorePacksFromDir(ctx context.Context, s *RetainedObjectStore, srcDir
 		}
 		m.BytesImported += n
 	}
-	for _, base := range packNames {
-		_, hasFull := s.stock.packOIDs[base]
-		_, hasCompact := s.stock.compactPacks[base]
-		if !hasFull && !hasCompact {
-			packPath := filepath.Join(packDstDir, base+".pack")
-			idxPath := filepath.Join(packDstDir, base+".idx")
-			pInfo, pErr := os.Stat(packPath)
-			iInfo, iErr := os.Stat(idxPath)
-			if pErr != nil || iErr != nil {
-				return added, packNames, addedPackBases, fmt.Errorf("%w: missing pack or index for %s", ErrCorruptObjectStore, base)
+	if len(packNames) > 0 {
+		dstObjRoot, rErr := os.OpenRoot(s.objectsDir)
+		if rErr != nil {
+			return added, packNames, addedPackBases, rErr
+		}
+		defer func() { _ = dstObjRoot.Close() }()
+		for _, base := range packNames {
+			_, hasFull := s.stock.packOIDs[base]
+			_, hasCompact := s.stock.compactPacks[base]
+			if !hasFull && !hasCompact {
+				packRel := filepath.Join("pack", base+".pack")
+				idxRel := filepath.Join("pack", base+".idx")
+				pInfo, pErr := dstObjRoot.Lstat(packRel)
+				iInfo, iErr := dstObjRoot.Lstat(idxRel)
+				if pErr != nil || iErr != nil {
+					return added, packNames, addedPackBases, fmt.Errorf("%w: missing pack or index for %s", ErrCorruptObjectStore, base)
+				}
+				oids, comp, err := parsePackAndIndexOIDsFromRoot(ctx, s.rootDir, dstObjRoot, packRel, idxRel, pInfo.Size())
+				if err != nil {
+					return added, packNames, addedPackBases, fmt.Errorf("%w: verify pack %s: %w", ErrCorruptObjectStore, base, err)
+				}
+				addedPackBases = append(addedPackBases, base)
+				recordPackLocked(s, base, pInfo.Size()+iInfo.Size(), oids, comp)
 			}
-			oids, comp, err := parsePackAndIndexOIDs(ctx, s.rootDir, packPath, idxPath, pInfo.Size())
-			if err != nil {
-				return added, packNames, addedPackBases, fmt.Errorf("%w: verify pack %s: %w", ErrCorruptObjectStore, base, err)
-			}
-			addedPackBases = append(addedPackBases, base)
-			recordPackLocked(s, base, pInfo.Size()+iInfo.Size(), oids, comp)
 		}
 	}
 	return added, packNames, addedPackBases, nil
 }
 
-func listPackIndexOIDs(ctx context.Context, workDir, idxPath string) (map[string]struct{}, error) {
-	rawIdx, _, err := readBoundedRegularFromDir(filepath.Dir(idxPath), filepath.Base(idxPath), maxPackIndexBytes)
+func listPackIndexOIDsFromRoot(ctx context.Context, workDir string, objRoot *os.Root, idxRel string) (map[string]struct{}, error) {
+	rawIdx, _, err := readBoundedRegularFromRoot(objRoot, idxRel, maxPackIndexBytes)
 	if err != nil {
 		return nil, err
 	}
+	return listPackIndexOIDsFromBytes(ctx, workDir, rawIdx)
+}
+
+func listPackIndexOIDsFromBytes(ctx context.Context, workDir string, rawIdx []byte) (map[string]struct{}, error) {
 	out, code, err := gitexec.Run(ctx, workDir, []string{"show-index"}, gitexec.Opts{
 		Profile: gitexec.ProfileHermetic,
 		Input:   rawIdx,

@@ -101,6 +101,15 @@ func captureCheckpointGitState(
 		tipOIDs = append(tipOIDs, headOID)
 	}
 
+	idxBytes, _, idxErr := readBoundedRegularFromDir(repo.privateGitDir, "index", maxGitIndexBytes)
+	if idxErr != nil && !errors.Is(idxErr, os.ErrNotExist) {
+		return nil, idxErr
+	}
+	cfgBytes, _, cfgErr := readBoundedRegularFromDir(repo.privateGitDir, "config", maxGitMetadataBytes)
+	if cfgErr != nil && !errors.Is(cfgErr, os.ErrNotExist) {
+		return nil, cfgErr
+	}
+
 	privObjDir := filepath.Join(repo.privateGitDir, "objects")
 	impMetrics, reachableOIDs, err := m.store.ImportRepositoryObjects(ctx, []string{privObjDir}, tipOIDs)
 	if err != nil {
@@ -135,15 +144,6 @@ func captureCheckpointGitState(
 	initCopy := make(map[string]string, len(repo.initialRefs))
 	for k, v := range repo.initialRefs {
 		initCopy[k] = v
-	}
-
-	idxBytes, _, idxErr := readBoundedRegularFromDir(repo.privateGitDir, "index", maxGitIndexBytes)
-	if idxErr != nil && !errors.Is(idxErr, os.ErrNotExist) {
-		return nil, idxErr
-	}
-	cfgBytes, _, cfgErr := readBoundedRegularFromDir(repo.privateGitDir, "config", maxGitMetadataBytes)
-	if cfgErr != nil && !errors.Is(cfgErr, os.ErrNotExist) {
-		return nil, cfgErr
 	}
 
 	cp := &CheckpointGitState{

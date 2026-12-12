@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 func TestLowerProviderConfinesSymlinksAndTraversal(t *testing.T) {
@@ -301,15 +302,97 @@ func TestStoreImportAndCopyRejectSymlinksAndEnforceBounds(t *testing.T) {
 		}
 	})
 
-	t.Run("parsePackIndexOIDs and listPackIndexOIDs reject symlinked idx", func(t *testing.T) {
+	t.Run("parsePackIndexOIDsFromRoot and listPackIndexOIDsFromRoot reject symlinked idx", func(t *testing.T) {
 		dir := t.TempDir()
-		idxLink := filepath.Join(dir, "pack-test.idx")
+		packDir := filepath.Join(dir, "pack")
+		testutil.FailErr(t, "mkdir pack", os.MkdirAll(packDir, 0o755))
+		idxLink := filepath.Join(packDir, "pack-test.idx")
 		testutil.FailErr(t, "symlink idx", os.Symlink(outside, idxLink))
-		if _, _, err := parsePackIndexOIDs(ctx, dir, idxLink); !errors.Is(err, ErrUnauthorizedGitTarget) {
-			t.Fatalf("parsePackIndexOIDs symlink err = %v, want ErrUnauthorizedGitTarget", err)
+		objRoot, err := os.OpenRoot(dir)
+		testutil.FailErr(t, "open obj root", err)
+		defer func() { _ = objRoot.Close() }()
+		if _, _, err := parsePackIndexOIDsFromRoot(ctx, dir, objRoot, filepath.Join("pack", "pack-test.idx")); !errors.Is(err, ErrUnauthorizedGitTarget) {
+			t.Fatalf("parsePackIndexOIDsFromRoot symlink err = %v, want ErrUnauthorizedGitTarget", err)
 		}
-		if _, err := listPackIndexOIDs(ctx, dir, idxLink); !errors.Is(err, ErrUnauthorizedGitTarget) {
-			t.Fatalf("listPackIndexOIDs symlink err = %v, want ErrUnauthorizedGitTarget", err)
+		if _, err := listPackIndexOIDsFromRoot(ctx, dir, objRoot, filepath.Join("pack", "pack-test.idx")); !errors.Is(err, ErrUnauthorizedGitTarget) {
+			t.Fatalf("listPackIndexOIDsFromRoot symlink err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})
+}
+
+func TestCaptureCheckpointRefusalLeaksNoLeaseAndRetriesCleanly(t *testing.T) {
+	ctx := context.Background()
+	trunk := t.TempDir()
+	gittest.Init(t, trunk)
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(trunk, "a.txt"), []byte("v1\n"), 0o644))
+	gittest.CommitAll(t, trunk, "initial")
+
+	backingDir := t.TempDir()
+	mgr, err := NewManager(ManagerConfig{BackingDir: backingDir})
+	testutil.FailErr(t, "new manager", err)
+
+	const viewID = "view-cp-retry"
+	_ = newMountedViewWithManager(t, mgr, viewID, trunk)
+
+	view, err := getManagedView(mgr, viewID)
+	testutil.FailErr(t, "get managed view", err)
+	testutil.FailErr(t, "init view repo", ensureViewRepoInitialized(ctx, mgr, view, "."))
+
+	view.mu.Lock()
+	privGitDir := view.repos["."].privateGitDir
+	view.mu.Unlock()
+
+	cfgPath := filepath.Join(privGitDir, "config")
+	origCfg, err := os.ReadFile(cfgPath)
+	testutil.FailErr(t, "read orig config", err)
+
+	outside := filepath.Join(t.TempDir(), "secret.cfg")
+	testutil.FailErr(t, "write outside cfg", os.WriteFile(outside, []byte("[core]\n"), 0o600))
+	testutil.FailErr(t, "remove config", os.Remove(cfgPath))
+	testutil.FailErr(t, "symlink config", os.Symlink(outside, cfgPath))
+
+	leasesBefore := mgr.store.ActiveLeases()
+	if _, err := mgr.CaptureCheckpointGitState(ctx, viewID, "cp-1"); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		t.Fatalf("CaptureCheckpointGitState symlink config err = %v, want ErrUnauthorizedGitTarget", err)
+	}
+	if got := mgr.store.ActiveLeases(); got != leasesBefore {
+		t.Fatalf("active leases after refused checkpoint = %d, want %d (leaked lease)", got, leasesBefore)
+	}
+
+	testutil.FailErr(t, "remove symlink config", os.Remove(cfgPath))
+	testutil.FailErr(t, "restore config", os.WriteFile(cfgPath, origCfg, 0o644))
+
+	cp, err := mgr.CaptureCheckpointGitState(ctx, viewID, "cp-1")
+	testutil.FailErr(t, "retry CaptureCheckpointGitState", err)
+	if cp == nil || cp.Artifact.LeaseID == "" {
+		t.Fatalf("expected valid checkpoint with lease after retry, got %+v", cp)
+	}
+	if got := mgr.store.ActiveLeases(); got != leasesBefore+1 {
+		t.Fatalf("active leases after retry = %d, want %d", got, leasesBefore+1)
+	}
+}
+
+func TestAuthorizedObjectRootRejectsDirectorySubstitutionBetweenDiscoveryAndImport(t *testing.T) {
+	ctx := context.Background()
+	trunk := t.TempDir()
+	gittest.Init(t, trunk)
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(trunk, "a.txt"), []byte("v1\n"), 0o644))
+	gittest.CommitAll(t, trunk, "initial")
+
+	layout, err := resolveSourceRepoLayout(trunk, ".", nil, nil)
+	testutil.FailErr(t, "resolveSourceRepoLayout", err)
+	if len(layout.authorizedObjects) != 1 || layout.authorizedObjects[0].info == nil {
+		t.Fatalf("expected discovery-anchored object dir identity, got %+v", layout.authorizedObjects)
+	}
+
+	origObj := layout.authorizedObjects[0].path
+	movedObj := origObj + ".moved"
+	testutil.FailErr(t, "move original objects dir", os.Rename(origObj, movedObj))
+	testutil.FailErr(t, "create substituted objects dir", os.MkdirAll(origObj, 0o755))
+
+	store, err := NewRetainedObjectStore(t.TempDir())
+	testutil.FailErr(t, "new store", err)
+	if _, _, err := importRepositoryObjectsAuthorized(ctx, store, layout.authorizedObjects, nil); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		t.Fatalf("importRepositoryObjectsAuthorized after directory substitution err = %v, want ErrUnauthorizedGitTarget", err)
+	}
 }
