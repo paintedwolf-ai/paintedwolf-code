@@ -2,6 +2,7 @@
 import { createRoot } from "solid-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectSourceReadResponse } from "../../api/types.ts";
+import { BackendTransportError } from "../../platform/connection/request-connectivity.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { createBufferLoading } from "./files-buffer-loading.ts";
 import { createBufferRefresh } from "./files-buffer-refresh.ts";
@@ -53,14 +54,7 @@ describe("worker document read generations", () => {
     vi.clearAllMocks();
   });
 
-  it("drops an older overlapping worker read when a newer reopen resolves first", async () => {
-    const first = deferred<ProjectSourceReadResponse>();
-    const second = deferred<ProjectSourceReadResponse>();
-    const getProjectSource = vi.fn((_projectId: string, _path: string, opts?: { decodeAs?: string }) =>
-      opts?.decodeAs === "utf-16le" ? second.promise : first.promise,
-    );
-    const client = stubClient({ getProjectSource });
-
+  function openWorker(client: ReturnType<typeof stubClient>) {
     const key = openFilesBuffer("p1", {
       rootId: "r1",
       rootLabel: "app",
@@ -87,6 +81,43 @@ describe("worker document read generations", () => {
       });
     });
 
+    return { key, loader, dispose };
+  }
+
+  it.each([false, true])("only retries the current byte order after a transport failure (replaced=%s)", async replaced => {
+    vi.useFakeTimers();
+    const result = deferred<ProjectSourceReadResponse>();
+    const getProjectSource = vi.fn()
+      .mockRejectedValueOnce(new BackendTransportError(new Error("offline"), "unreachable"))
+      .mockReturnValue(result.promise);
+    const { key, loader, dispose } = openWorker(stubClient({ getProjectSource }));
+    try {
+      const buffer = projectFilesState("p1").byKey[key]!;
+      loader.reopenBufferAs(buffer, "utf-16le");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(getProjectSource).toHaveBeenCalledOnce();
+      if (replaced) loader.reopenBufferAs(buffer, "utf-16be");
+      await vi.runOnlyPendingTimersAsync();
+      const expected = replaced ? "utf-16be" : "utf-16le";
+      expect(getProjectSource.mock.calls.map(([, , opts]) => opts.decodeAs)).toEqual(["utf-16le", expected]);
+      result.resolve({ ...workerSource("chosen", "sha"), encoding: expected });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(projectFilesState("p1").byKey[key]).toMatchObject({ loading: false, encoding: expected });
+    } finally {
+      dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it("drops an older overlapping worker read when a newer reopen resolves first", async () => {
+    const first = deferred<ProjectSourceReadResponse>();
+    const second = deferred<ProjectSourceReadResponse>();
+    const getProjectSource = vi.fn((_projectId: string, _path: string, opts?: { decodeAs?: string }) =>
+      opts?.decodeAs === "utf-16le" ? second.promise : first.promise,
+    );
+    const client = stubClient({ getProjectSource });
+
+    const { key, loader, dispose } = openWorker(client);
     try {
       const initial = projectFilesState("p1").byKey[key];
       expect(initial).toBeDefined();

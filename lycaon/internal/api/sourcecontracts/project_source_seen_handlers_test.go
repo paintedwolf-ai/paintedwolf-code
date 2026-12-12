@@ -10,28 +10,34 @@ import (
 	"testing"
 
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
+// These looks refer to ledger-only files. A live disk inventory would reconcile them as deletions.
+func recordSeenSource(t *testing.T, ledger *sourceledger.Store, ledgerDB *db.Store, p wire.Project, path string) wire.SourcePresentationCompletion {
+	t.Helper()
+	rootID := p.Roots[0].ID
+	testutil.FailErr(t, "record "+path, ledger.Record(t.Context(), sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: path},
+		ProjectID:      p.ID,
+		Op:             wire.SourceChangeOpCreate, Origin: wire.SourceChangeOriginExternal, After: []byte(path)}))
+	var look wire.SourcePresentationCompletion
+	testutil.FailErr(t, "read create effect for "+path, ledgerDB.QueryRowContext(t.Context(), `
+		SELECT id, file_id, ordinal FROM source_effects
+		WHERE project_id = ? AND root_id = ? AND path = ? AND op = 'create'
+	`, p.ID, rootID, path).Scan(&look.EffectID, &look.FileID, &look.Ordinal))
+	return look
+}
+
 func TestProjectSourceSeenListsALookAndMarkUnseenWithdrawsIt(t *testing.T) {
 	ledger, ledgerDB, withLedger := contractfixture.TestSourceLedger(t)
-	srv := contractfixture.NewTestServer(t, withLedger)
+	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithPassiveSourceInventory)
 	p := contractfixture.CreateProjectForTest(t, srv, t.TempDir())
-	rootID := p.Roots[0].ID
-
-	testutil.FailErr(t, "record outside change", ledger.Record(t.Context(), sourceledger.RecordInput{
-		RecordLocation: sourceledger.RecordLocation{RootID: rootID, Path: "a.go"},
-		ProjectID:      p.ID,
-		Op:             wire.SourceChangeOpCreate, Origin: wire.SourceChangeOriginExternal,
-		After: []byte("first\n")}))
-	var effectID, fileID string
-	var ordinal int64
-	testutil.FailErr(t, "read outside change", ledgerDB.QueryRowContext(t.Context(), `
-		SELECT id, file_id, ordinal FROM source_effects WHERE project_id = ?
-		ORDER BY ordinal DESC LIMIT 1
-	`, p.ID).Scan(&effectID, &fileID, &ordinal))
+	look := recordSeenSource(t, ledger, ledgerDB, p, "a.go")
+	fileID, ordinal := look.FileID, look.Ordinal
 
 	serve := func(method, target string, body []byte) *httptest.ResponseRecorder {
 		t.Helper()
@@ -41,7 +47,7 @@ func TestProjectSourceSeenListsALookAndMarkUnseenWithdrawsIt(t *testing.T) {
 	}
 	base := "/v1/projects/" + p.ID + "/source"
 
-	body, err := json.Marshal(wire.SourcePresentationCompletion{FileID: fileID, EffectID: effectID, Ordinal: ordinal})
+	body, err := json.Marshal(look)
 	testutil.FailErr(t, "encode presentation", err)
 	if w := serve(http.MethodPost, base+"/seen", body); w.Code != http.StatusNoContent {
 		t.Fatalf("complete outside change: status = %d body = %s", w.Code, w.Body.String())
@@ -88,7 +94,7 @@ func TestProjectSourceSeenListsALookAndMarkUnseenWithdrawsIt(t *testing.T) {
 
 func TestProjectSourceSeenPagesEveryLookOnce(t *testing.T) {
 	ledger, ledgerDB, withLedger := contractfixture.TestSourceLedger(t)
-	srv := contractfixture.NewTestServer(t, withLedger)
+	srv := contractfixture.NewTestServer(t, withLedger, contractfixture.WithPassiveSourceInventory)
 	p := contractfixture.CreateProjectForTest(t, srv, t.TempDir())
 	base := "/v1/projects/" + p.ID + "/source/seen"
 	serve := func(method, target string, body []byte) *httptest.ResponseRecorder {
@@ -98,16 +104,10 @@ func TestProjectSourceSeenPagesEveryLookOnce(t *testing.T) {
 		return w
 	}
 
+	want := make(map[string]wire.SourcePresentationCompletion)
 	for _, path := range []string{"a.go", "b.go", "c.go"} {
-		testutil.FailErr(t, "record "+path, ledger.Record(t.Context(), sourceledger.RecordInput{
-			RecordLocation: sourceledger.RecordLocation{RootID: p.Roots[0].ID, Path: path},
-			ProjectID:      p.ID,
-			Op:             wire.SourceChangeOpCreate, Origin: wire.SourceChangeOriginExternal, After: []byte(path)}))
-		var look wire.SourcePresentationCompletion
-		testutil.FailErr(t, "read "+path, ledgerDB.QueryRowContext(t.Context(), `
-			SELECT id, file_id, ordinal FROM source_effects WHERE project_id = ?
-			ORDER BY ordinal DESC LIMIT 1
-		`, p.ID).Scan(&look.EffectID, &look.FileID, &look.Ordinal))
+		look := recordSeenSource(t, ledger, ledgerDB, p, path)
+		want[path] = look
 		body, err := json.Marshal(look)
 		testutil.FailErr(t, "encode look", err)
 		if w := serve(http.MethodPost, base, body); w.Code != http.StatusNoContent {
@@ -131,7 +131,15 @@ func TestProjectSourceSeenPagesEveryLookOnce(t *testing.T) {
 		}
 		var page wire.SourceSeenList
 		testutil.FailErr(t, "decode seen page", json.Unmarshal(w.Body.Bytes(), &page))
+		if len(page.Files) != 1 {
+			t.Fatalf("page %d has %d looks, want one", pages, len(page.Files))
+		}
 		for _, file := range page.Files {
+			look, ok := want[file.Path]
+			if !ok || file.FileID != look.FileID || file.ThroughOrdinal != look.Ordinal ||
+				len(file.Effects) != 1 || file.Effects[0].ID != look.EffectID {
+				t.Fatalf("unexpected look for %q: %+v, want %+v", file.Path, file, look)
+			}
 			if listed[file.FileID] {
 				t.Fatalf("file %s listed twice", file.FileID)
 			}
@@ -149,8 +157,8 @@ func TestProjectSourceSeenPagesEveryLookOnce(t *testing.T) {
 		}
 		cursor = page.NextCursor
 	}
-	if len(listed) != 3 {
-		t.Fatalf("paged %d seen files, want 3", len(listed))
+	if len(listed) != len(want) {
+		t.Fatalf("paged %d seen files, want %d", len(listed), len(want))
 	}
 	if w := serve(http.MethodGet, base+"?cursor="+url.QueryEscape("file-1"), nil); w.Code != http.StatusBadRequest {
 		t.Fatalf("plaintext cursor: status = %d, want 400", w.Code)

@@ -2,47 +2,39 @@ package contract
 
 import (
 	"archive/zip"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
-	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/db/migrations"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 )
 
-// The candidate fixture's payloads match its manifest and hold the current
-// schema. internal/db checks that the manifest's identity is current.
-func TestCandidateCorpusPayloads(t *testing.T) {
+func TestReleaseCandidateCorpusIdentity(t *testing.T) {
 	root := contractcheck.RepoRoot(t)
-	fixture := filepath.Join(root, "lycaon", "testdata", "upgrade-corpus", "candidate")
-	raw, err := os.ReadFile(filepath.Join(fixture, "MANIFEST.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		// A published current revision has a versioned fixture instead.
-		return
+	version := strings.TrimSpace(contractcheck.ReadRepoFile(t, root, "VERSION"))
+	cmd := exec.CommandContext(t.Context(), "python3", filepath.Join(root, "scripts/upgrade-fixture-files.py"), "source-static",
+		"--inventory-root", filepath.Join(root, "lycaon/testdata/upgrade-corpus"), "--version", version,
+		"--schema-lock", filepath.Join(root, "lycaon/internal/db/schema_version_lock.json"))
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	contractcheck.FailErr(t, "validate source corpus identity and integrity", err)
+	var selected struct {
+		Fixture string              `json:"fixture"`
+		Schema  migrations.Baseline `json:"schema_identity"`
 	}
-	contractcheck.FailErr(t, "read candidate corpus manifest", err)
-	var manifest struct {
-		StoreSHA     string `json:"store_sha256"`
-		BackupSHA    string `json:"backup_sha256"`
-		SemanticsSHA string `json:"semantics_sha256"`
+	contractcheck.FailErr(t, "read source fixture", json.Unmarshal(out, &selected))
+	current, err := db.CurrentBaseline(t.Context())
+	contractcheck.FailErr(t, "read current schema baseline", err)
+	if selected.Schema != current {
+		t.Fatalf("%s claims schema %+v, want %+v", selected.Fixture, selected.Schema, current)
 	}
-	contractcheck.FailErr(t, "decode candidate corpus manifest", json.Unmarshal(raw, &manifest))
-	for name, want := range map[string]string{
-		"store.db": manifest.StoreSHA, "backup.zip": manifest.BackupSHA, "SEMANTICS.json": manifest.SemanticsSHA,
-	} {
-		payload, readErr := os.ReadFile(filepath.Join(fixture, name))
-		contractcheck.FailErr(t, "read candidate corpus payload", readErr)
-		sum := sha256.Sum256(payload)
-		if hex.EncodeToString(sum[:]) != want {
-			t.Fatalf("candidate corpus checksum differs: %s", name)
-		}
-	}
+	fixture := selected.Fixture
 	standalone, err := os.ReadFile(filepath.Join(fixture, "store.db"))
 	contractcheck.FailErr(t, "read standalone candidate database", err)
 	verifyCandidateDatabase(t, standalone)

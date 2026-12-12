@@ -16,7 +16,7 @@ from verification_tests.distribution.test_bundle_upgrade_prepare_execution impor
 
 
 class CaseTests(unittest.TestCase):
-    def exercise(self, fault=None, failing_phase=None, source="1.0.3", helper_status=1):
+    def exercise(self, fault=None, failing_phase=None, source="1.0.3", helper_status=1, candidate_source="release"):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name).resolve()
@@ -33,7 +33,7 @@ class CaseTests(unittest.TestCase):
                      "signing_generation": 1, "artifact_url": step["platforms"]["darwin-aarch64"]["url"],
                      "artifact_signature": step["platforms"]["darwin-aarch64"]["signature"], "release_id": "release"}
         case = {"id": f"{source}-preview", "source_version": source, "channel": "preview", "protocol": "native-v2", "steps": [step]}
-        plan = {"candidate": step, "archives": {source: manifest(source)}, "schema_version": 5, "schemas": {source: 5}}
+        plan = {"candidate_source": candidate_source, "candidate": step, "archives": {source: manifest(source)}, "schema_version": 5, "schemas": {source: 5}}
         # A source through 1.0.2 commits and exits on the launch after staging; the next launch activates.
         activating = 3 if source == "1.0.2" else 2
         records = config / "updates/installations" / hashlib.sha256(str(app).encode()).hexdigest()
@@ -76,6 +76,8 @@ class CaseTests(unittest.TestCase):
                 return
             # The semantic verifier is the only command given a log.
             phase = Path(stdout.name).stem.removeprefix("semantics-")
+            published = phase == "prior" or candidate_source == "published"
+            self.assertEqual(arguments[2], "verify-published" if published else "verify")
             stdout.write(f"{phase} verified against {arguments[arguments.index('--base') + 1]}\n".encode())
             if phase == failing_phase:
                 raise subprocess.CalledProcessError(1, arguments)
@@ -120,7 +122,9 @@ class CaseTests(unittest.TestCase):
                 self.assertEqual(failed[f"semantics-{name}.log"], passed[f"semantics-{name}.log"])
 
     def test_activation_requires_a_complete_native_transition_and_another_restart(self):
-        self.exercise()
+        for candidate_source in ("release", "published"):
+            with self.subTest(candidate_source=candidate_source):
+                self.exercise(candidate_source=candidate_source)
 
     def test_a_source_through_1_0_2_activates_on_the_launch_after_its_committed_handoff(self):
         self.exercise(source="1.0.2")
@@ -220,7 +224,7 @@ class CaseTests(unittest.TestCase):
                  patch.object(semantics, "owned_endpoint", return_value="http://127.0.0.1:4444"), \
                  patch.object(semantics.subprocess, "run") as verify:
                 config = root / ".config/paintedwolf"
-                driver.verify_semantics(config, root, observed, root, "activated")
+                driver.verify_semantics(config, root, observed, root, "activated", published=False)
             self.assertEqual(launch.call_args.args[0], ["/owned/pw", "serve", "--db", str(config / "store.db")])
             self.assertEqual(verify.call_args.kwargs['input'].decode(), launch.call_args.kwargs['env']['LYCAON_API_TOKEN'])
             self.assertIn("--token-stdin", verify.call_args.args[0])

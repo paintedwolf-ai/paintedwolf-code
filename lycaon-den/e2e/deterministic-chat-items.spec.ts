@@ -142,7 +142,9 @@ webE2e("deterministic chat items", async ({ page, request }) => {
   await expect(blueprint).toHaveAttribute("data-blueprint-phase", "ready");
   await expect(blueprint).toHaveAttribute("data-blueprint-revision", "rev-1");
 
-  const activityGroup = stage.getByTestId("activity-group-card");
+  const activityGroup = stage.getByTestId("activity-group-card").filter({
+    has: page.locator('[data-activity-group-section="activities"] [data-tool-call-ids~="tc-task"]'),
+  });
   await expect(activityGroup).toHaveCount(1);
   await activityGroup.locator('[data-activity-group-section="activities"] button').first().click();
   const task = activityGroup.locator('[data-tool-call-id="tc-task"]');

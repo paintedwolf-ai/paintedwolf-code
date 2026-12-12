@@ -1,5 +1,6 @@
 import type { EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { scrollportMotionForHost } from "../../../platform/scrolling/scrollport-motion.ts";
 import { setEditorScrollTop } from "./editor-scroll-position.ts";
 
 type ScrollStrategy = "nearest" | "start" | "end" | "center";
@@ -231,6 +232,11 @@ export function preserveScrollAnchor(view: EditorView, apply: () => void): void 
   // One choice can arrive as several changes (wrapping, then Pretty). Until the
   // first settles, the geometry is half-updated, so later ones keep its anchor.
   const anchor = (isSettlingScroll(view) ? heldAnchors.get(view) : undefined) ?? captureScrollAnchor(view);
+  // The text anchor owns this reflow. A glide toward the old layout's tail
+  // would overwrite the editor's corrections as it draws the new line breaks.
+  const motion = scrollportMotionForHost(view.dom);
+  motion?.cancelReveal();
+  motion?.tail.releaseTailRange();
   apply();
   if (!anchor) return;
   // The editor's own scroll anchoring would hold the top line block, which in

@@ -30,6 +30,25 @@ def require_compatible_tooling(source, controller):
     result.check_returncode()
 
 
+def verified_tree(source, controller, tip):
+    ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", source, tip], cwd=ROOT)
+    if ancestor.returncode:
+        raise ValueError("qualification source is not an ancestor of current main")
+    require_compatible_tooling(source, controller)
+    return subprocess.check_output(["git", "rev-parse", source + "^{tree}"], cwd=ROOT, text=True).strip()
+
+
+def checkout_bound_source(environment):
+    from ci_policy.qualification_receipt import require_binding
+    record = json.loads(environment["QUALIFICATION_RECORD"])
+    require_binding(record, environment)
+    source = record["source_sha"]
+    tree = verified_tree(source, record["controller_sha"], "refs/remotes/origin/main")
+    if tree != record["source_tree"]:
+        raise ValueError("qualification source tree differs from the bound record")
+    subprocess.run(["git", "checkout", "--detach", source], cwd=ROOT, check=True)
+
+
 def select(environment):
     repository = environment["GITHUB_REPOSITORY"]
     event = environment["GITHUB_EVENT_NAME"]
@@ -42,12 +61,8 @@ def select(environment):
     source = commit(environment.get("QUALIFICATION_SOURCE") or environment["GITHUB_SHA"])
     tip = api(f"repos/{repository}/git/ref/heads/main")["object"]["sha"]
     subprocess.run(["git", "fetch", "--no-tags", "origin", tip], cwd=ROOT, check=True)
-    ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", source, tip], cwd=ROOT)
-    if ancestor.returncode:
-        raise ValueError("qualification source is not an ancestor of current main")
+    tree = verified_tree(source, controller, tip)
     run_id = int(environment["GITHUB_RUN_ID"])
-    require_compatible_tooling(source, controller)
-    tree = subprocess.check_output(["git", "rev-parse", source + "^{tree}"], cwd=ROOT, text=True).strip()
     return {"version": 1, "repository": repository, "run_id": run_id,
             "run_attempt": int(environment["GITHUB_RUN_ATTEMPT"]), "event": event,
             "source_sha": source, "source_tree": tree, "controller_sha": controller}
@@ -64,4 +79,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(checkout_bound_source(os.environ) if sys.argv[1:] == ["checkout"] else main())

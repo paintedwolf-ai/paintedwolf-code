@@ -64,9 +64,9 @@ class PythonFile(ast.NodeVisitor):
         self.findings = []
         self.imported = {}
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module in ("time", "asyncio", "datetime"):
+            if isinstance(node, ast.ImportFrom) and node.module in ("time", "asyncio", "datetime", "urllib.request"):
                 for alias in node.names:
-                    self.imported[alias.asname or alias.name] = node.module
+                    self.imported[alias.asname or alias.name] = (node.module, alias.name)
         self.loops = [0]
         self.clocked = [set()]
         self.expiry = [0]
@@ -76,8 +76,8 @@ class PythonFile(ast.NodeVisitor):
 
     def qualified(self, func):
         owner, name = dotted(func)
-        if owner is None and name in self.imported:
-            owner = self.imported[name]
+        if isinstance(func, ast.Name) and name in self.imported:
+            return self.imported[name]
         return owner, name
 
     def reads_clock(self, node):
@@ -171,6 +171,9 @@ class PythonFile(ast.NodeVisitor):
         if keyword is None and name in WAITS and isinstance(node.func, ast.Attribute) and node.args and is_number(node.args[0]):
             keyword = node.args[0]
         if keyword is None or (isinstance(keyword, ast.Constant) and keyword.value is None):
+            return False
+        # A socket I/O bound on a single HTTP exchange does not synchronize test state.
+        if (owner, name) == ("urllib.request", "urlopen"):
             return False
         if owner == "subprocess":
             return name in SUBPROCESS_WAITS

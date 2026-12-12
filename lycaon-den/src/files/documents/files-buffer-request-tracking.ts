@@ -31,8 +31,8 @@ export class FilesBufferExclusiveRequests {
   readonly #activeTokens = new Map<FileBufferKey, { token: number; opening: object }>();
   #nextToken = 0;
 
-  begin(key: FileBufferKey, opening: object): number | null {
-    if (this.#activeTokens.get(key)?.opening === opening) return null;
+  begin(key: FileBufferKey, opening: object, replace = false): number | null {
+    if (!replace && this.#activeTokens.get(key)?.opening === opening) return null;
     const token = ++this.#nextToken;
     this.#activeTokens.set(key, { token, opening });
     return token;

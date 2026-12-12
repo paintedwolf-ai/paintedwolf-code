@@ -174,8 +174,12 @@ class InstalledL4bDriversTests(unittest.TestCase):
         turn = ui_adapter.GuiToolTurn(MagicMock(), provider, Path('/tmp/proj'))
         turn.session_id = 'session'
         rows = [{'tool_call_id': 'a', 'tool': 'capture_page', 'outcome': 'completed', 'content': '{}'}]
-        with patch.object(ui_adapter, 'invocations', return_value=rows) as observed:
-            self.assertEqual(turn.wait(timeout=1), rows)
+        with patch.object(ui_adapter, 'time') as clock, \
+                patch.object(ui_adapter, 'invocations', return_value=rows) as observed:
+            clock.monotonic.side_effect = [0, 0]
+            clock.sleep.side_effect = AssertionError('a complete result must settle on its first observation')
+            self.assertEqual(turn.wait(), rows)
+        observed.assert_called_once()
         self.assertEqual(observed.call_args.args[2], ['capture_page'])
         self.assertTrue(observed.call_args.kwargs['include_result'])
 

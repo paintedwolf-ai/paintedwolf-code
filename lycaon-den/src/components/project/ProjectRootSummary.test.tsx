@@ -700,7 +700,8 @@ it("cancels pending summary polling on disposal", async () => {
   }
 });
 
-it("reads worktree git status when the root is bound to a checkout worktree", async () => {
+it("retains a published worktree branch until its replacement arrives and then stops polling", async () => {
+  vi.useFakeTimers();
   try {
     const worktreeRoot: ProjectRoot = { ...ROOT, path: "/work/painted-wolf/.worktrees/wt-1" };
     adoptFilesWorkspaceRoots("p1", {
@@ -718,12 +719,12 @@ it("reads worktree git status when the root is bound to a checkout worktree", as
       }],
     });
     const client = summaryClient(worktreeRoot);
-    client.getGitStatus = vi.fn(async () => ({
+    const status = {
       available: true,
       repo_id: "repo-1",
       worktree_id: "wt-1",
       root_ids: ["r1"],
-      revision: 1,
+      revision: 2,
       refreshing: false,
       branch: "chore/worktree-refresh",
       head_short: "abcdef12",
@@ -734,8 +735,11 @@ it("reads worktree git status when the root is bound to a checkout worktree", as
       staged_count: 0,
       unstaged_count: 0,
       changed_count: 0,
-    }));
-    render(() => (
+    };
+    client.getGitStatus = vi.fn().mockResolvedValueOnce({
+      ...status, revision: 1, branch: "main", refreshing: true,
+    }).mockResolvedValue(status);
+    const view = render(() => (
       <ProjectRootSummary
         projectId="p1"
         root={worktreeRoot}
@@ -745,11 +749,18 @@ it("reads worktree git status when the root is bound to a checkout worktree", as
         onOpenChanges={vi.fn()}
       />
     ));
-    await waitFor(() =>
-      expect(screen.getByTestId("files-root-summary-branch").textContent).toContain("chore/worktree-refresh"),
-    );
+    await vi.advanceTimersByTimeAsync(0);
+    const branch = () => screen.getByTestId("files-root-summary-branch").textContent;
+    expect(branch()).toContain("main");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(branch()).toContain("chore/worktree-refresh");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(client.getGitStatus).toHaveBeenCalledTimes(2);
+    expect(client.getProjectSourceIndex).toHaveBeenCalledOnce();
+    view.unmount();
     expect(client.getGitStatus).toHaveBeenCalledWith("p1", "repo-1", undefined, "wt-1");
   } finally {
+    vi.useRealTimers();
     resetProjectFilesForTests();
   }
 });

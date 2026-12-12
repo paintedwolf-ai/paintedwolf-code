@@ -16,11 +16,15 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
         .ok_or_else(|| io::ErrorKind::TimedOut.into())
 }
 
-fn collect(mut stream: UnixStream, deadline: Instant, limit: usize) -> io::Result<Vec<u8>> {
+fn collect(
+    mut stream: UnixStream,
+    time_left: impl Fn() -> io::Result<Duration>,
+    limit: usize,
+) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut chunk = [0; 1024];
     loop {
-        stream.set_read_timeout(Some(remaining(deadline)?))?;
+        stream.set_read_timeout(Some(time_left()?))?;
         match stream.read(&mut chunk) {
             Ok(0) => return Ok(bytes),
             Ok(n) if n <= limit - bytes.len() => bytes.extend_from_slice(&chunk[..n]),
@@ -46,6 +50,24 @@ pub(in crate::external_launch) fn output(
     limit: usize,
 ) -> io::Result<Output> {
     let deadline = Instant::now() + timeout;
+    execute(
+        broker,
+        environment,
+        argv,
+        move || remaining(deadline),
+        limit,
+        send_with_flags,
+    )
+}
+
+fn execute(
+    broker: RawFd,
+    environment: &[String],
+    argv: &[String],
+    time_left: impl Fn() -> io::Result<Duration> + Send + Copy + 'static,
+    limit: usize,
+    send: impl FnOnce(RawFd, &[u8], &[RawFd], i32) -> io::Result<()>,
+) -> io::Result<Output> {
     let (local, remote) = pair()?;
     let channel = UnixDatagram::from(local);
     let null = File::open("/dev/null")?;
@@ -59,9 +81,9 @@ pub(in crate::external_launch) fn output(
         extra_files: 0,
     };
     let payload = serde_json::to_vec(&request).map_err(io::Error::other)?;
-    remaining(deadline)?;
+    time_left()?;
     // A saturated request socket cannot delay the caller past its deadline.
-    send_with_flags(
+    send(
         broker,
         &payload,
         &[
@@ -73,22 +95,22 @@ pub(in crate::external_launch) fn output(
         libc::MSG_DONTWAIT,
     )?;
     drop((remote, out_write, err_write));
-    finish(channel, out, err, deadline, limit)
+    finish(channel, out, err, time_left, limit)
 }
 
 fn finish(
     channel: UnixDatagram,
     out: UnixStream,
     err: UnixStream,
-    deadline: Instant,
+    time_left: impl Fn() -> io::Result<Duration> + Send + Copy + 'static,
     limit: usize,
 ) -> io::Result<Output> {
-    let stdout = std::thread::spawn(move || collect(out, deadline, limit));
-    let stderr = std::thread::spawn(move || collect(err, deadline, limit));
+    let stdout = std::thread::spawn(move || collect(out, time_left, limit));
+    let stderr = std::thread::spawn(move || collect(err, time_left, limit));
     let mut events = Vec::new();
     let mut packet = [0; 4096];
     loop {
-        channel.set_read_timeout(Some(remaining(deadline)?))?;
+        channel.set_read_timeout(Some(time_left()?))?;
         let length = match channel.recv(&mut packet) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -131,19 +153,16 @@ mod tests {
         reader
     }
 
+    fn available() -> io::Result<Duration> {
+        Ok(Duration::from_secs(60))
+    }
+
     #[test]
     fn captures_each_stream_and_preserves_exit_status() {
         let (client, server) = UnixDatagram::pair().unwrap();
         server.send(br#"{"started":7}"#).unwrap();
         server.send(br#"{"exited":true,"code":3}"#).unwrap();
-        let result = finish(
-            client,
-            stream(b"path"),
-            stream(b"reason"),
-            Instant::now() + Duration::from_secs(1),
-            6,
-        )
-        .unwrap();
+        let result = finish(client, stream(b"path"), stream(b"reason"), available, 6).unwrap();
         assert_eq!(result.status.code(), Some(3));
         assert_eq!(result.stdout, b"path");
         assert_eq!(result.stderr, b"reason");
@@ -151,18 +170,16 @@ mod tests {
 
     #[test]
     fn refuses_an_oversized_stream_and_bounds_a_silent_attached_call() {
-        let error =
-            collect(stream(b"extra"), Instant::now() + Duration::from_secs(1), 4).unwrap_err();
+        let error = collect(stream(b"extra"), available, 4).unwrap_err();
         assert!(error.to_string().contains("output exceeds"));
         let (client, _server) = UnixDatagram::pair().unwrap();
-        let error = finish(
-            client,
-            stream(b""),
-            stream(b""),
-            Instant::now() + Duration::from_millis(20),
-            4,
-        )
-        .unwrap_err();
+        client.set_nonblocking(true).unwrap();
+        let error = finish(client, stream(b""), stream(b""), available, 4).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+
+        let (client, _server) = UnixDatagram::pair().unwrap();
+        let expired = || Err(io::ErrorKind::TimedOut.into());
+        let error = finish(client, stream(b""), stream(b""), expired, 4).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 
@@ -178,19 +195,19 @@ mod tests {
         });
         assert!(filled);
         client.set_nonblocking(false).unwrap();
-        client
-            .set_write_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        let started = Instant::now();
-        let error = output(
+        client.set_write_timeout(Some(available().unwrap())).unwrap();
+        let error = execute(
             client.as_raw_fd(),
             &[],
             &["fixture".into()],
-            Duration::from_millis(150),
+            available,
             8192,
+            |broker, payload, fds, flags| {
+                assert_ne!(flags & libc::MSG_DONTWAIT, 0);
+                send_with_flags(broker, payload, fds, flags)
+            },
         )
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
-        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }

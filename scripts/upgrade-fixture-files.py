@@ -120,6 +120,8 @@ def materialize(fixture, destination):
 
 
 def check_inventory(root, version):
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("unsafe or missing corpus inventory")
     selected = parse(version)
     for entry in sorted(root.iterdir()):
         try:
@@ -130,6 +132,12 @@ def check_inventory(root, version):
             raise ValueError("versioned corpus must be a regular directory: " + str(entry))
         if compare(candidate_version, selected) > 0:
             raise ValueError("future-version corpus must be prepared after VERSION selects it: " + entry.name)
+
+
+def require_recorded_schema(metadata, baselines):
+    if metadata["schema_identity"] not in (
+            {"revision": entry["revision"], "shape": entry["shape"]} for entry in baselines):
+        raise ValueError("corpus schema has no retained baseline: " + metadata["app_version"])
 
 
 def released_corpus(root, versions, source_root=None, baselines=None):
@@ -144,9 +152,8 @@ def released_corpus(root, versions, source_root=None, baselines=None):
         metadata, _ = checked_archive(fixture)
         if metadata["app_version"] != version:
             raise ValueError("published corpus version differs: " + version)
-        if baselines is not None and metadata["schema_identity"] not in (
-                {"revision": entry["revision"], "shape": entry["shape"]} for entry in baselines):
-            raise ValueError("published corpus schema has no retained baseline: " + version)
+        if baselines is not None:
+            require_recorded_schema(metadata, baselines)
         if source_root is not None:
             rel = "lycaon/testdata/upgrade-corpus/" + version
             tag = "refs/tags/v" + version
@@ -167,11 +174,23 @@ def released_corpus(root, versions, source_root=None, baselines=None):
                     raise ValueError("published corpus bytes differ from its release: " + name)
 
 
-def candidate_static(fixture, version, inventory_root=None, schema_lock=None):
-    if inventory_root is not None:
-        check_inventory(inventory_root, version)
-        if fixture.resolve() != (inventory_root / version).resolve():
-            raise ValueError("candidate fixture is outside the selected corpus inventory")
+def selected_fixture(root, version, *, source):
+    check_inventory(root, version)
+    fixture = root / version
+    if source:
+        editable = root / "candidate"
+        try:
+            editable.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            fixture = editable
+    if fixture.is_symlink() or not fixture.is_dir():
+        raise ValueError("missing or unsafe corpus fixture: " + str(fixture))
+    return fixture
+
+
+def candidate_static(fixture, version, schema_lock=None):
     metadata, _ = checked_archive(fixture)
     project = fixture / "project-root"
     if not project.is_dir() or project.is_symlink():
@@ -185,8 +204,8 @@ def candidate_static(fixture, version, inventory_root=None, schema_lock=None):
     return metadata
 
 
-def candidate(fixture, sidecar, version, inventory_root=None):
-    metadata = candidate_static(fixture, version, inventory_root)
+def candidate(fixture, sidecar, version):
+    metadata = candidate_static(fixture, version)
     def diagnostic(*arguments):
         return json.loads(subprocess.check_output([str(sidecar), "diagnostics", *map(str, arguments)], text=True))
     baseline = diagnostic("schema-baseline")
@@ -207,39 +226,45 @@ def candidate(fixture, sidecar, version, inventory_root=None):
     print("candidate corpus identity and integrity verified: " + str(fixture))
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     materializer = commands.add_parser("materialize")
     materializer.add_argument("fixture", type=Path)
     materializer.add_argument("destination", type=Path)
-    validator = commands.add_parser("candidate")
-    validator.add_argument("fixture", type=Path)
-    validator.add_argument("--sidecar", type=Path, required=True)
-    validator.add_argument("--version", required=True)
-    validator.add_argument("--inventory-root", type=Path)
-    static = commands.add_parser("candidate-static")
-    static.add_argument("fixture", type=Path)
-    static.add_argument("--version", required=True)
-    static.add_argument("--inventory-root", type=Path, required=True)
-    static.add_argument("--schema-lock", type=Path, required=True)
-    static.add_argument("--published-versions", default="[]")
+    for operation in ("source", "release", "source-static", "release-static"):
+        validator = commands.add_parser(operation)
+        validator.add_argument("--inventory-root", type=Path, required=True)
+        validator.add_argument("--version", required=True)
+        if operation in ("source", "release"):
+            validator.add_argument("--sidecar", type=Path, required=True)
+        else:
+            validator.add_argument("--schema-lock", type=Path, required=True)
+        if operation == "release-static":
+            validator.add_argument("--published-versions", default="[]")
     inventory = commands.add_parser("inventory")
     inventory.add_argument("root", type=Path)
     inventory.add_argument("--version", required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.command == "materialize":
+        return materialize(args.fixture, args.destination)
+    if args.command == "inventory":
+        return check_inventory(args.root, args.version)
+    fixture = selected_fixture(args.inventory_root, args.version, source=args.command in ("source", "source-static"))
+    if args.command in ("source", "release"):
+        return candidate(fixture, args.sidecar, args.version)
+    metadata = candidate_static(fixture, args.version, args.schema_lock)
+    if args.command == "source-static":
+        print(json.dumps({"fixture": str(fixture), "schema_identity": metadata["schema_identity"]}))
+        return
+    source_root = args.inventory_root.parents[2]
+    baselines = json.loads((source_root / "lycaon/internal/db/released-baselines.json").read_text())
+    require_recorded_schema(metadata, baselines)
+    released_corpus(args.inventory_root, json.loads(args.published_versions), source_root, baselines)
+
+
+if __name__ == "__main__":
     try:
-        if args.command == "materialize":
-            materialize(args.fixture, args.destination)
-        elif args.command == "candidate-static":
-            metadata = candidate_static(args.fixture, args.version, args.inventory_root, args.schema_lock)
-            source_root = args.inventory_root.parents[2]
-            baselines = json.loads((source_root / "lycaon/internal/db/released-baselines.json").read_text())
-            released_corpus(args.inventory_root, json.loads(args.published_versions), source_root,
-                            baselines + [metadata["schema_identity"]])
-        elif args.command == "inventory":
-            check_inventory(args.root, args.version)
-        else:
-            candidate(args.fixture, args.sidecar, args.version, args.inventory_root)
+        main()
     except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
         sys.exit("error: " + str(error))
