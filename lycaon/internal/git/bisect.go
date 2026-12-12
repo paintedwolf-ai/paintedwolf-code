@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -237,22 +239,51 @@ func clearBisectRefsFast(dir string) bool {
 	if !ok || repo.CommonDir == "" {
 		return false
 	}
-	if packed, err := os.ReadFile(filepath.Join(repo.CommonDir, "packed-refs")); err == nil && bytes.Contains(packed, []byte("refs/bisect/")) {
+	root, err := os.OpenRoot(repo.CommonDir)
+	if err != nil {
 		return false
 	}
-	refsDir := filepath.Join(repo.CommonDir, "refs", "bisect")
-	entries, err := os.ReadDir(refsDir)
-	if os.IsNotExist(err) {
+	defer func() { _ = root.Close() }()
+	if pf, err := root.Open("packed-refs"); err == nil {
+		packed, readErr := io.ReadAll(pf)
+		_ = pf.Close()
+		if readErr == nil && bytes.Contains(packed, []byte("refs/bisect/")) {
+			return false
+		}
+	}
+	refsInfo, err := root.Lstat("refs")
+	if errors.Is(err, fs.ErrNotExist) {
 		return true
 	}
+	if err != nil || !refsInfo.IsDir() {
+		return false
+	}
+	bisectRel := filepath.Join("refs", "bisect")
+	bisectInfo, err := root.Lstat(bisectRel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil || !bisectInfo.IsDir() {
+		return false
+	}
+	bisectDir, err := root.Open(bisectRel)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = bisectDir.Close() }()
+	openedInfo, err := bisectDir.Stat()
+	if err != nil || !openedInfo.IsDir() || !os.SameFile(bisectInfo, openedInfo) {
+		return false
+	}
+	entries, err := bisectDir.ReadDir(-1)
 	if err != nil {
 		return false
 	}
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
 			return false
 		}
-		if err := os.Remove(filepath.Join(refsDir, entry.Name())); err != nil && !os.IsNotExist(err) {
+		if err := root.Remove(filepath.Join(bisectRel, entry.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return false
 		}
 	}

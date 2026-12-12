@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -169,10 +171,22 @@ func isPerWorktreeRef(ref string) bool {
 	return false
 }
 
+const (
+	maxSymrefDepth   = 16
+	maxLooseRefBytes = 4 << 10
+)
+
 // resolveRef reads a ref to an object name, following symrefs.
 //
 // Storage is decided per hop because a per-worktree HEAD may point at a shared branch.
 func resolveRef(repo gitrepo.Repo, ref string) (string, error) {
+	return resolveRefDepth(repo, ref, 0)
+}
+
+func resolveRefDepth(repo gitrepo.Repo, ref string, depth int) (string, error) {
+	if depth > maxSymrefDepth {
+		return "", fmt.Errorf("symref depth limit exceeded resolving %q", ref)
+	}
 	ref = strings.TrimSpace(ref)
 	if ref == "" {
 		return "", fmt.Errorf("empty ref")
@@ -182,14 +196,17 @@ func resolveRef(repo gitrepo.Repo, ref string) (string, error) {
 	if perWorktree {
 		home = repo.GitDir
 	}
-	loose, err := refPathUnder(home, filepath.FromSlash(ref))
+	if _, err := refPathUnder(home, filepath.FromSlash(ref)); err != nil {
+		return "", err
+	}
+	rel := filepath.Clean(filepath.FromSlash(ref))
+	val, found, err := readLooseRef(home, rel, ref)
 	if err != nil {
 		return "", err
 	}
-	if raw, err := os.ReadFile(loose); err == nil {
-		val := strings.TrimSpace(string(raw))
+	if found {
 		if target, ok := headSymref(val); ok {
-			return resolveRef(repo, target)
+			return resolveRefDepth(repo, target, depth+1)
 		}
 		if isObjectName(val) {
 			return val, nil
@@ -199,6 +216,53 @@ func resolveRef(repo gitrepo.Repo, ref string) (string, error) {
 		return "", fmt.Errorf("%w: %s", ErrRefNotFound, ref)
 	}
 	return resolvePackedRef(repo.CommonDir, ref)
+}
+
+func readLooseRef(home, rel, ref string) (string, bool, error) {
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = root.Close() }()
+	linfo, err := root.Lstat(rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if linfo.Mode()&fs.ModeSymlink != 0 {
+		return "", false, fmt.Errorf("ref %q is a symlink", ref)
+	}
+	if linfo.IsDir() {
+		return "", false, nil
+	}
+	if !linfo.Mode().IsRegular() {
+		return "", false, fmt.Errorf("ref %q is not a regular file", ref)
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return "", false, err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(linfo, info) {
+		return "", false, fmt.Errorf("ref %q changed during read", ref)
+	}
+	if info.Size() > maxLooseRefBytes {
+		return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxLooseRefBytes+1))
+	if err != nil {
+		return "", false, err
+	}
+	if int64(len(raw)) > maxLooseRefBytes {
+		return "", false, fmt.Errorf("loose ref %q exceeds %d bytes", ref, maxLooseRefBytes)
+	}
+	return strings.TrimSpace(string(raw)), true, nil
 }
 
 // refPathUnder joins rel under dir and rejects path escape (.. / absolute).
