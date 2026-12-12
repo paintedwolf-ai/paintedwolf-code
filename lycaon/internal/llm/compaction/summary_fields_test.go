@@ -52,8 +52,8 @@ func TestCompactionRefusesRemovedSummaryFieldsAndKeepsBaseline(t *testing.T) {
 			if record.RecordedRows != 1 {
 				t.Fatalf("recorded rows = %d, want 1", record.RecordedRows)
 			}
-			details := recordedDetails(record.Sources)
-			if len(details) != 1 || details[0]["command"] != `"go test ./inventory"` {
+			details := recoverySources(record.Sources, 16)
+			if len(details) != 1 || details[0].Command != "go test ./inventory" {
 				t.Fatalf("baseline details lost: %+v", details)
 			}
 		})
