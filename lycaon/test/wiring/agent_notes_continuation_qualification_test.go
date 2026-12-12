@@ -531,6 +531,7 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 		"call-05", "call-06", "call-07", "call-08", "call-09", "call-11",
 	}
 	storedDetails := map[string]json.RawMessage{}
+	hostCallIDs := map[string]string{}
 	for _, msg := range canonicalAfterT1 {
 		if msg.Role != wire.MessageRoleAssistant {
 			continue
@@ -541,20 +542,25 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 			}
 		}
 		for _, tc := range msg.ToolCalls {
-			wantSummary, ok := thinkingSummaries[tc.ID]
+			wireID := tc.WireID
+			if wireID == "" {
+				wireID = tc.ID
+			}
+			wantSummary, ok := thinkingSummaries[wireID]
 			if !ok {
 				continue
 			}
 			if msg.Content != "" {
-				t.Fatalf("tool-call message %s (%s) assistant text = %q, want empty", msg.ID, tc.ID, msg.Content)
+				t.Fatalf("tool-call message %s (%s) assistant text = %q, want empty", msg.ID, wireID, msg.Content)
 			}
 			if msg.ModelReasoning == nil || msg.ModelReasoning.Text != wantSummary {
-				t.Fatalf("tool-call message %s (%s) reasoning text = %+v, want %q", msg.ID, tc.ID, msg.ModelReasoning, wantSummary)
+				t.Fatalf("tool-call message %s (%s) reasoning text = %+v, want %q", msg.ID, wireID, msg.ModelReasoning, wantSummary)
 			}
 			if len(msg.ModelReasoning.Details) != 1 {
-				t.Fatalf("tool-call message %s (%s) reasoning details len = %d, want 1", msg.ID, tc.ID, len(msg.ModelReasoning.Details))
+				t.Fatalf("tool-call message %s (%s) reasoning details len = %d, want 1", msg.ID, wireID, len(msg.ModelReasoning.Details))
 			}
-			storedDetails[tc.ID] = msg.ModelReasoning.Details[0]
+			storedDetails[wireID] = msg.ModelReasoning.Details[0]
+			hostCallIDs[wireID] = tc.ID
 		}
 	}
 	for _, callID := range turn1ThinkingCallIDs {
@@ -585,13 +591,14 @@ func TestAgentNotesAndContinuationCombinedQualification(t *testing.T) {
 	// a reasoning item equal to the summary's tail and QualityReasoningIncluded.
 	causalReader := briefingstore.NewCausal(h.DB)
 	for _, callID := range turn1ThinkingCallIDs {
-		cause, err := causalReader.ReadActionCause(ownerCtx, briefing.ActionRef{SessionID: sess.ID, ToolCallID: callID})
+		hostID := hostCallIDs[callID]
+		cause, err := causalReader.ReadActionCause(ownerCtx, briefing.ActionRef{SessionID: sess.ID, ToolCallID: hostID})
 		testutil.FailErr(t, "read action cause for "+callID, err)
 		if !cause.Found {
-			t.Fatalf("action cause not found for %s", callID)
+			t.Fatalf("action cause not found for %s (hostID=%s)", callID, hostID)
 		}
 		ev := briefing.ActionEvidence{
-			Action: briefing.ActionFacts{Tool: cause.Call.Name, CallRef: "tool_call:" + callID, Session: sess.ID},
+			Action: briefing.ActionFacts{Tool: cause.Call.Name, CallRef: "tool_call:" + hostID, Session: sess.ID},
 		}
 		briefing.ApplyCause(&ev, cause)
 		section, err := briefing.PurposeSection(ownerCtx, ev)
