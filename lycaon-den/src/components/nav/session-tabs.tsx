@@ -162,9 +162,7 @@ export function createSessionTabs(options: SessionTabsOptions): SessionTabs {
           onBindWorktree={api.onBindWorktree}
           onLandWorktree={api.onLandWorktree}
           onUnbindWorktree={api.onUnbindWorktree}
-          onListWorktrees={api.onListWorktrees}
-          onSelectWorktree={api.onSelectWorktree}
-          onClearWorktreePin={api.onClearWorktreePin}
+          onLoadWorktrees={api.onLoadWorktrees}
           onOpenInFiles={api.onOpenInFiles}
         />
       )}

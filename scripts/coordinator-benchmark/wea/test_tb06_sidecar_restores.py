@@ -71,8 +71,8 @@ class TestTB06SidecarRestores(unittest.TestCase):
                         patch.object(tb06, "_send_tool_call", side_effect=tool) as tools, \
                         patch.object(tb06, "_finish_turn_text"), patch.object(tb06, "_complete_progress"), \
                         patch.object(tb06, "_run_agent_edit_turn", side_effect=edit), \
-                        patch.object(tb06, "_list_file_versions_ro", return_value=[base]), \
-                        patch.object(tb06, "_query_latest_file_version_ro", return_value=head):
+                        patch.object(tb06, "observe_file_versions", return_value=[base]), \
+                        patch.object(tb06, "observe_latest_file_version", return_value=head):
                     typed, p, failures = tb06._drive_e05_slot(app, slot, root)
                 if variant == "text_restore_tool":
                     self.assertIn("restore_version", [call.args[2] for call in tools.call_args_list])

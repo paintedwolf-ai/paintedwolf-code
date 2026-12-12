@@ -19,6 +19,7 @@ import { FileVersionPicker } from "../history/FileVersionPicker.tsx";
 import type { DiffLineHunk } from "../review/line-diff.ts";
 import { FileMarkdownPreview } from "./FileMarkdownPreview.tsx";
 import { FilesEditorHeaderChrome, FilesEditorStatus } from "./FilesEditorChrome.tsx";
+import { WorkerDocumentBanner } from "./WorkerDocumentBanner.tsx";
 import {
   type DefinitionPickerState, createFilesEditorMenus, FilesEditorContextMenus,
   FilesEditorDefinitionPicker, FilesEditorGitReviewPreview, FilesEditorOverlays,
@@ -70,6 +71,7 @@ type FilesEditorProps = {
   peerViews?: readonly EditorWindow[];
   stateActionBusy?: boolean;
   onOpenCurrent?: () => void;
+  onOpenWorker?: (workerId: string) => void;
   onMakeEditable?: () => void;
   onRetryEditing?: () => void;
   /** Line endings change only on an editable working document. */
@@ -173,7 +175,7 @@ export function FilesEditor(props: FilesEditorProps) {
         buffer={props.buffer}
         versionAvailability={props.version?.availability}
         versionPicker={
-          <Show when={!history.comparisonPreview()}>
+          <Show when={!history.comparisonPreview() && !props.buffer.workspaceKey}>
             <FileVersionPicker
               selected={props.version}
               currentAbsent={history.currentTipAbsent()}
@@ -195,7 +197,7 @@ export function FilesEditor(props: FilesEditorProps) {
             />
           </Show>
         }
-        stateAction={stateAction()}
+        stateAction={props.buffer.workspaceKey ? null : stateAction()}
         stateActionBusy={props.stateActionBusy}
         stateActionDisabledReason={stateActionDisabledReason()}
         onRunStateAction={runStateAction}
@@ -231,6 +233,16 @@ export function FilesEditor(props: FilesEditorProps) {
         onRenameSymbol={props.onRenameSymbol}
       />
       <FilesSymbolMenu symbols={annotations.symbolNavigation} />
+      <WorkerDocumentBanner
+        projectId={props.projectId}
+        sessionId={props.sessionId}
+        client={props.client}
+        buffer={props.buffer}
+        roots={props.roots}
+        onOpenProjectFile={props.onOpenCurrent}
+        onOpenWorker={props.onOpenWorker}
+        onReload={props.onReload}
+      />
       <Show when={!historicalActive() && props.buffer.checkoutUnavailable}>
         <div class="den-files-editor__conflict" data-testid="files-editor-checkout-unavailable">
           <span class="flex-1">

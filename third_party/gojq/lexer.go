@@ -251,7 +251,7 @@ func (l *lexer) next() (byte, bool) {
 			if l.skipComment() {
 				return 0, true
 			}
-		} else if !isWhite(ch) {
+		} else if !IsWhitespace(ch) {
 			return ch, false
 		} else if len(l.source) == l.offset {
 			return 0, true
@@ -552,7 +552,9 @@ func (l *lexer) Error(string) {
 	l.err = &ParseError{offset, token, l.tokenType}
 }
 
-func isWhite(ch byte) bool {
+// IsWhitespace reports the whitespace jq and JSON (RFC 8259) both allow
+// between tokens. It is the one definition of that set.
+func IsWhitespace(ch byte) bool {
 	switch ch {
 	case '\t', '\n', '\r', ' ':
 		return true

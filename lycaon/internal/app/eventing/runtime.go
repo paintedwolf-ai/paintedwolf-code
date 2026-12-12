@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hostpower"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -56,7 +57,6 @@ func Build(ctx context.Context, database *db.Store, sessions *store.Repositories
 	}
 	b.Outbox = eventoutbox.New(database, b.Hub)
 	resources.Track("event-outbox", 120, func(context.Context) error { return b.Outbox.Close() })
-	sessions.SetEventOutbox(b.Outbox)
 	projects.SetEventOutbox(b.Outbox)
 	b.Presence = events.NewPresence(b.Hub, events.DefaultUserActionWindow)
 	eventLookup := project.ScopeLookup{Registry: projects}
@@ -111,7 +111,7 @@ func Build(ctx context.Context, database *db.Store, sessions *store.Repositories
 	b.Agents = agentpresence.New(&presenceChats{store: sessions.Sessions, workerJobs: b.latestWorker}, b.Publisher)
 	b.Publisher.SessionObserver = b.Agents
 	// One revision counter across the direct and outbox session-event paths.
-	sessions.SetSessionRevisions(b.Publisher)
+	sessions.SetEventOutbox(b.Outbox, b.Publisher)
 	// Both paths read prompt_pending from the manager.
 	sessions.SetPromptPending(pending)
 	b.Publisher.SessionState = states
@@ -129,6 +129,7 @@ func Build(ctx context.Context, database *db.Store, sessions *store.Repositories
 	b.Outbox.Start(ctx)
 
 	unbind := sourcefeed.Bind(outboxSourceFeed{outbox: b.Outbox, lookup: eventLookup})
-	resources.Track("source-feeds", 80, func(context.Context) error { unbind(); return nil })
+	unobserve := sourcecatalog.Process().Trees.ObserveCoverage(sourceIndexCoverageObserver(ctx, b.Hub))
+	resources.Track("source-feeds", 80, func(context.Context) error { unbind(); unobserve(); return nil })
 	return b, nil
 }

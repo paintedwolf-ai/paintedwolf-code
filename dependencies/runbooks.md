@@ -39,7 +39,7 @@ successful upstream refresh. After Go bumps, refresh the vendored database befor
    * **Unreachable or no fix:** record the call-path analysis and a `reviewed` date in
      `lycaon/govulncheck-allowlist.yaml`, following the existing `docker/docker` entries.
 3. **Respond to engine CVEs.**
-   * **Git:** follow the [bump procedure](../dependencies.md#bump-procedure) with a fixed
+   * **Git:** follow the [git toolchain bump](#git-toolchain-bump) with a fixed
      dugite-native and `paintedwolf-git` release.
    * **Chrome:** update the version and hashes in
      `lycaon/internal/browserengine/chrome_pin.go`. Provision with `./task browser:ensure`, then
@@ -67,3 +67,32 @@ successful upstream refresh. After Go bumps, refresh the vendored database befor
   each patch that upstream has absorbed.
 * **Charm v2, `ureq` 3, and TypeScript 7:** keep the current majors until the migration is
   scheduled as its own work.
+
+### Engine bumps
+
+#### Git toolchain bump
+
+1. Edit `lycaon/config/gitengine/pin.yaml`: versions, URL or build, and the new SHA-256 per platform.
+2. Run `./task gitengine:fetch` and confirm it exits zero. A hash mismatch deletes the download and fails.
+3. Run the git parity suite against a reference git (`LYCAON_GIT_REFERENCE` set;
+   `lycaon/test/integration/git_parity_test.go`). It covers large-file storage driven from a path
+   containing a space, which is what every installed path looks like.
+4. Commit the pin. Never commit the extracted `engine-root/gitengine/` tree.
+
+For a CVE in git, git-lfs or a statically linked library, bump to a fixed dugite-native release and
+a fixed `paintedwolf-git` release together.
+
+#### OCR engine bump
+
+1. Change the inputs in `paintedwolf-ai/paintedwolf-tesseract` and publish a release there.
+2. Verify its attestation:
+   `gh attestation verify release.json --repo paintedwolf-ai/paintedwolf-tesseract --signer-workflow paintedwolf-ai/paintedwolf-tesseract/.github/workflows/release.yml`.
+3. Copy `engine_version`, `producer.tag`, `producer.commit` (its `source_commit`), the trained-data
+   digests and each platform's archive URL, digest, size and executable digest from `release.json`
+   into `lycaon/config/runtime/ocrengine/pin.yaml`.
+4. On Linux, run `./task den:stage-engine -- --ocr-only`, then
+   `LYCAON_OCR_REQUIRED=1 ./task test:digest -- ./internal/ocrengine/... ./internal/visualscreen/...`.
+
+For a recognition-profile change, keep the producer binary and base payloads, pin each supplemental
+model to `trained_data_source`, update the profile and repeat engine-required qualification on both
+architectures.

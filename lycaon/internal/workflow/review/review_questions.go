@@ -181,10 +181,6 @@ func (m *Questions) WorkKnown(vars map[string]any, phase, workID string) (bool, 
 	if err != nil {
 		return false, err
 	}
-	for _, q := range questions {
-		if q.ID == workID || q.ID+"/review" == workID {
-			return true, nil
-		}
-	}
-	return false, nil
+	_, _, known := questionWorkFor(questions, workID)
+	return known, nil
 }

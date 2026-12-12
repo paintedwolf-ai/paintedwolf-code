@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/browser/pagesession"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // ActHandler builds the page_act handler. With record, the drive is also recorded as a
@@ -77,7 +77,7 @@ func ActHandler(pages *pagesession.Registry, live LivePreview, objectives ...pro
 			}
 		}
 		result.LivePages = pages.List(tctx.Identity.SessionID)
-		payload, _ := surveyjson.Marshal(result)
+		payload, _ := literaljson.Marshal(result)
 		return string(payload), nil
 	}
 }
@@ -104,7 +104,7 @@ func SnapshotHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHa
 		attachPageVisual(tctx, out)
 		result := universalResult(in.ID, out, in.Caption)
 		result.LivePages = pages.List(tctx.Identity.SessionID)
-		payload, _ := surveyjson.Marshal(result)
+		payload, _ := literaljson.Marshal(result)
 		return string(payload), nil
 	}
 }
@@ -138,7 +138,7 @@ func CloseHandler(pages *pagesession.Registry, live LivePreview) tools.ToolHandl
 		}
 		result.Closed = true
 		result.LivePages = pages.List(tctx.Identity.SessionID)
-		payload, _ := surveyjson.Marshal(result)
+		payload, _ := literaljson.Marshal(result)
 		return string(payload), nil
 	}
 }

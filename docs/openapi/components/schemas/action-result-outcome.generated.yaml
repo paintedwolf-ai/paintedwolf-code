@@ -26,4 +26,5 @@ components:
         - fail
         - captured
         - loaded
+        - cancellation_requested
         - canceled

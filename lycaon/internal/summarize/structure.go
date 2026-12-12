@@ -121,9 +121,6 @@ func structureSources(structure []StructureCandidate) []string {
 		if s.RelPath == "" || s.Kind == StructureKindDirMap || seen[s.RelPath] {
 			continue
 		}
-		if strings.Contains(s.RelPath, "#escalation") {
-			continue
-		}
 		seen[s.RelPath] = true
 		out = append(out, s.RelPath)
 	}
@@ -139,7 +136,7 @@ func (e *Engine) runFill(ctx context.Context, req Request, gr GatherResult, pack
 	structure := append([]StructureCandidate(nil), gr.Structure...)
 	for _, c := range gr.Candidates {
 		kind := StructureKindFile
-		if c.Kind == KindInline || strings.HasPrefix(c.RelPath, "inline") {
+		if c.Kind == KindInline {
 			kind = StructureKindInline
 		}
 		structure = append(structure, StructureCandidate{

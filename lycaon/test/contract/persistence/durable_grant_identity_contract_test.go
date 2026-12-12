@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -16,14 +18,16 @@ func grantWitness() hitl.ApprovalGrantWitness {
 
 func identityGrant(t *testing.T, projectID, projectDir, root string) settings.ApprovalGrant {
 	t.Helper()
+	root = pathgrant.Canonical(root)
 	witness := grantWitness()
 	return settings.ApprovalGrant{
 		GrantedByPersonID: testutil.HostOwner().ID,
 		ID: hitl.ApprovalGrantID(hitl.ApprovalGrantScopeProject,
-			string(settings.ApprovalCategoryWriteRoot), root, "", projectID, witness, nil),
+			string(settings.ApprovalCategoryPath), root, "", projectID, witness, nil),
 		Scope:       hitl.ApprovalGrantScopeProject,
-		Category:    settings.ApprovalCategoryWriteRoot,
+		Category:    settings.ApprovalCategoryPath,
 		Pattern:     root,
+		Path:        &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true},
 		ProjectID:   projectID,
 		ProjectDir:  projectDir,
 		Title:       "Allow writes here",
@@ -40,7 +44,8 @@ func TestDurableGrantSurvivesFolderChanges(t *testing.T) {
 	tmp := t.TempDir()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	root := filepath.Join(tmp, "cache")
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	root := pathgrant.Canonical(filepath.Join(tmp, "cache"))
 
 	for _, folder := range []string{
 		filepath.Join(tmp, "original"), // where it was granted
@@ -52,13 +57,13 @@ func TestDurableGrantSurvivesFolderChanges(t *testing.T) {
 		if rows := store.GlobalGrants(); len(rows) != 1 {
 			t.Fatalf("folder %q minted a second row: %+v", folder, rows)
 		}
-		got := store.WriteRootsForProject("proj-1")
-		if len(got) != 1 || got[0] != root {
-			t.Fatalf("grant stopped matching with folder %q: %v", folder, got)
+		got := ruleGate.PathGrants("", "proj-1")
+		if len(got) != 1 || got[0].Path != root {
+			t.Fatalf("grant stopped matching with folder %q: %+v", folder, got)
 		}
 	}
-	if got := store.WriteRootsForProject("proj-2"); len(got) != 0 {
-		t.Fatalf("project grant reached a different project: %v", got)
+	if got := ruleGate.PathGrants("", "proj-2"); len(got) != 0 {
+		t.Fatalf("project grant reached a different project: %+v", got)
 	}
 }
 
@@ -67,27 +72,29 @@ func TestDeviceWriteRootIdentityIsCrossProject(t *testing.T) {
 	tmp := t.TempDir()
 	store, err := settings.NewApprovalStoreAt(filepath.Join(tmp, "global.yaml"))
 	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	root := filepath.Join(tmp, "cache")
+	ruleGate := settings.NewRuleApprovalGate(store, settingstest.EmptySources()).(*settings.RuleApprovalGate)
+	root := pathgrant.Canonical(filepath.Join(tmp, "cache"))
 	empty := hitl.ApprovalGrantID(hitl.ApprovalGrantScopeDevice,
-		string(settings.ApprovalCategoryWriteRoot), root, "", "", hitl.ApprovalGrantWitness{}, nil)
+		string(settings.ApprovalCategoryPath), root, "", "", hitl.ApprovalGrantWitness{}, nil)
 	again := hitl.ApprovalGrantID(hitl.ApprovalGrantScopeDevice,
-		string(settings.ApprovalCategoryWriteRoot), root, "", "", hitl.ApprovalGrantWitness{}, nil)
+		string(settings.ApprovalCategoryPath), root, "", "", hitl.ApprovalGrantWitness{}, nil)
 	if empty != again {
 		t.Fatal("device write-root identity is not stable")
 	}
 
 	grant := settings.ApprovalGrant{
 		GrantedByPersonID: testutil.HostOwner().ID,
-		ID:                empty, Scope: hitl.ApprovalGrantScopeDevice, Category: settings.ApprovalCategoryWriteRoot,
-		Pattern: root, Title: "Allow writes here", Coverage: root,
+		ID:                empty, Scope: hitl.ApprovalGrantScopeDevice, Category: settings.ApprovalCategoryPath,
+		Pattern: root, Path: &pathgrant.Path{Path: root, Access: pathgrant.AccessWrite, Tree: true},
+		Title: "Allow writes here", Coverage: root,
 		GrantedAt: time.Now().UTC(), ExpiresWhen: "when revoked", ReaskWhen: "a different write root is named",
 	}
 	_, err = store.UpsertGlobalGrant(grant)
 	testutil.FailErr(t, "UpsertGlobalGrant", err)
 	for _, id := range []string{"proj-1", "proj-2"} {
-		got := store.WriteRootsForProject(id)
-		if len(got) != 1 || got[0] != root {
-			t.Fatalf("device write-root for %s = %v", id, got)
+		got := ruleGate.PathGrants("", id)
+		if len(got) != 1 || got[0].Path != root {
+			t.Fatalf("device write-root for %s = %+v", id, got)
 		}
 	}
 }

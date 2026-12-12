@@ -41,7 +41,6 @@ type Workers interface {
 	Get(string) (*api.WorkerTask, bool)
 }
 type Models interface {
-	ProviderKind(string) (string, bool)
 	ModelResident(context.Context, string, string) (bool, bool)
 	PromptCachePolicy(string, string) (providerprofile.PromptCachePolicy, bool)
 }

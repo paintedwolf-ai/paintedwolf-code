@@ -19,7 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
 	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // DomainOwners are the retained structured domain operations the outline,
@@ -62,7 +62,7 @@ func (inv *invocation) bindDomainPath(value string) (string, bool, error) {
 }
 
 func (inv *invocation) structured(value any) error {
-	raw, err := surveyjson.Marshal(value)
+	raw, err := literaljson.Marshal(value)
 	if err != nil {
 		return fmt.Errorf("%s encode: %w", inv.name(), err)
 	}
@@ -134,7 +134,7 @@ func runSummarize(inv *invocation) error {
 		}
 	}
 	for _, window := range windows {
-		if window.Path != "inline" {
+		if !window.Inline {
 			docID, docRev := captureWindowDocumentIdentity(inv.ctx, inv.tc, window.RootID, window.ScopeRel, window.Path, window.StartLine, window.EndLine, window.Body)
 			tools.RecordProgramWindow(inv.ctx, tools.ProgramWindow{
 				Path:             window.Path,

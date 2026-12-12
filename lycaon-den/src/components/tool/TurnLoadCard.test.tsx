@@ -25,7 +25,7 @@ describe("TurnLoadCard", () => {
   });
 
   it("renders the tools row with its decision in the body", () => {
-    const { getByTestId } = render(() => <TurnLoadCard row={toolsRow} layout="chat" />);
+    const { getByTestId } = render(() => <TurnLoadCard row={toolsRow} />);
     const card = getByTestId("turn-load-card") as HTMLElement;
     expect(card.dataset.tool).toBe("Bialy");
     expect(rowSpokenLabel(card)).toContain("git_commit, git_status");
@@ -47,7 +47,7 @@ describe("TurnLoadCard", () => {
       ],
       boundary: { cache: "warm", idle_ms: 95_000, cold_after_ms: 360_000 },
     };
-    const { getByTestId } = render(() => <TurnLoadCard row={{ ...toolsRow, load: warm }} layout="chat" />);
+    const { getByTestId } = render(() => <TurnLoadCard row={{ ...toolsRow, load: warm }} />);
     const card = getByTestId("turn-load-card") as HTMLElement;
     clickAndCommit(disclosureToggle(card));
     expect(getByTestId("turn-load-tools").textContent).toBe("None");
@@ -61,7 +61,7 @@ describe("TurnLoadCard", () => {
       ...load,
       tools: [...load.tools, { tool: "page_open", source: "requested", carried: true }],
     };
-    const { getByTestId } = render(() => <TurnLoadCard row={{ ...toolsRow, load: mixed }} layout="chat" />);
+    const { getByTestId } = render(() => <TurnLoadCard row={{ ...toolsRow, load: mixed }} />);
     const card = getByTestId("turn-load-card") as HTMLElement;
     clickAndCommit(disclosureToggle(card));
     expect(getByTestId("turn-load-tools").textContent).toBe("git_commit .88, git_status .91");
@@ -70,7 +70,7 @@ describe("TurnLoadCard", () => {
 
   it("names the fact that made a turn cold", () => {
     const cold: TurnLoad = { ...load, boundary: { cache: "cold", reason: "idle", idle_ms: 900_000, cold_after_ms: 360_000 } };
-    const { getByTestId } = render(() => <TurnLoadCard row={{ ...toolsRow, load: cold }} layout="chat" />);
+    const { getByTestId } = render(() => <TurnLoadCard row={{ ...toolsRow, load: cold }} />);
     const card = getByTestId("turn-load-card") as HTMLElement;
     clickAndCommit(disclosureToggle(card));
     expect(getByTestId("turn-load-boundary").textContent).toBe("Cold · idle 15m 0s, past the 6m 0s the cache keeps · tools chosen again");
@@ -80,7 +80,7 @@ describe("TurnLoadCard", () => {
 
 it("shows the automatically preloaded skill separately from tools", () => {
   const withSkill: TurnLoad = { ...load, preloaded_skill: { name: "work-with-containers", score: 3.6 } };
-  const { getByTestId } = render(() => <TurnLoadCard row={{ ...toolsRow, load: withSkill }} layout="chat" />);
+  const { getByTestId } = render(() => <TurnLoadCard row={{ ...toolsRow, load: withSkill }} />);
   const card = getByTestId("turn-load-card") as HTMLElement;
   clickAndCommit(disclosureToggle(card));
   expect(getByTestId("turn-load-preloaded-skill").textContent).toBe("work-with-containers · 3.60");

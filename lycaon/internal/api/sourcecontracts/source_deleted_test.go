@@ -12,6 +12,7 @@ import (
 	hostapi "github.com/lycaon/lycaon/internal/api"
 	contractfixture "github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretspan"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -145,21 +146,21 @@ func TestDeletedWorkerSourceDoesNotOpenThePrimaryReplacement(t *testing.T) {
 		Origin: wire.SourceChangeOriginAgent, Before: []byte("worker before deletion\n")}))
 	project, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), p.ID)
 	testutil.FailErr(t, "get project", err)
-	resolved := srv.Admin.SessionAdmin.Navigation.ResolveNavigationJob(t.Context(), project, workerID, []wire.NavigationReference{{
+	resolved := srv.Admin.SessionAdmin.Navigation.ResolveNavigationJob(t.Context(), people.Person{}, "", project, workerID, []wire.NavigationReference{{
 		ID: "ref-0", ProjectID: p.ID, RootID: rootID, Path: "gone.go", Status: wire.NavigationResolved, EntryKind: "file", WorkerID: workerID,
 	}})
-	if len(resolved) != 1 || !resolved[0].Deleted || resolved[0].WorkerID != workerID {
-		t.Fatalf("worker navigation = %+v", resolved)
+	if len(resolved) != 1 || resolved[0].Status != wire.NavigationUnavailable {
+		t.Fatalf("worker navigation without session family membership = %+v, want unavailable", resolved)
 	}
 	q := url.Values{"root_id": {rootID}, "path": {"gone.go"}, "worker_id": {workerID}, "include_deleted": {"true"}}
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodGet, "/v1/projects/"+p.ID+"/source?"+q.Encode(), nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("worker read = %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("retired worker_id read = %d %s, want 400", rec.Code, rec.Body.String())
 	}
-	var result wire.ProjectSourceReadResponse
-	testutil.FailErr(t, "decode worker source", json.Unmarshal(rec.Body.Bytes(), &result))
-	if result.WorkspaceKind != wire.SourceWorkspaceKindWorker || result.Deleted == nil || contractfixture.DeletedSourceTextForTest(t, srv, p.ID, result.Deleted) != "worker before deletion\n" || result.Content != "" {
-		t.Fatalf("worker source = %+v", result)
+	var errResp wire.ErrorResponse
+	testutil.FailErr(t, "decode error", json.Unmarshal(rec.Body.Bytes(), &errResp))
+	if errResp.Code != wire.ApiErrorCodeInvalidRequest {
+		t.Fatalf("code = %q want invalid_request", errResp.Code)
 	}
 }

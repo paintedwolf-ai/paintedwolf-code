@@ -132,7 +132,7 @@ func (j *SQLJournal) resume(ctx context.Context, row journalRow, publisher Publi
 	if err != nil {
 		return fmt.Errorf("extension operation %s: %w", row.ID, err)
 	}
-	release, err := extpacks.AcquireIntentLocks([]string{scope.contextDir()})
+	release, err := extpacks.AcquireIntentLocks(ctx, []string{scope.contextDir()})
 	if err != nil {
 		return err
 	}

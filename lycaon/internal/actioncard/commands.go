@@ -22,7 +22,8 @@ func init() {
 
 // commandResult describes a command call with no program, such as one the
 // host refused before parsing, and the output and stop calls on a job.
-func commandResult(result api.ToolResult) Parts {
+func commandResult(in ResultInput) Parts {
+	result := in.Result
 	parts := Parts{Noun: "command"}
 	if command, ok := submittedCommand(result); ok {
 		parts.Ran = command

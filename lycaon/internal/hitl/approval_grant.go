@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -16,6 +17,7 @@ import (
 type ApprovalGrantScope string
 
 const (
+	ApprovalGrantScopeOnce    ApprovalGrantScope = "once"
 	ApprovalGrantScopeChat    ApprovalGrantScope = "chat"
 	ApprovalGrantScopeProject ApprovalGrantScope = "project"
 	ApprovalGrantScopeDevice  ApprovalGrantScope = "device"
@@ -23,9 +25,18 @@ const (
 
 // ApprovalGrantPredicate is a host-derived reuse predicate.
 type ApprovalGrantPredicate struct {
-	Category string `json:"category"`
-	Pattern  string `json:"pattern"`
+	Category     string                      `json:"category"`
+	Pattern      string                      `json:"pattern"`
+	Path         *pathgrant.Path             `json:"path,omitempty,omitzero" yaml:"path,omitempty"`
+	LocalPort    *LocalPort                  `json:"local_port,omitempty,omitzero" yaml:"local_port,omitempty"`
+	Socket       *SocketSubject              `json:"socket,omitempty,omitzero" yaml:"socket,omitempty"`
+	DirectIP     *DirectIPSubject            `json:"direct_ip,omitempty,omitzero" yaml:"direct_ip,omitempty"`
+	ControlPlane *ApprovalControlPlaneAccess `json:"control_plane,omitempty,omitzero" yaml:"-"`
+	Host         *HostSubject                `json:"host,omitempty,omitzero" yaml:"host,omitempty"`
 }
+
+// ApprovalGrantCategoryPath covers filesystem path access grants.
+const ApprovalGrantCategoryPath = "path"
 
 // ApprovalGrantCategoryActionSet is the lease-only category for exact planned calls.
 const ApprovalGrantCategoryActionSet = "action_set"
@@ -61,20 +72,11 @@ const ApprovalGrantCategoryTrustDestination = "trust_destination"
 // Command-network grants cover the exact command while retaining mediated observation.
 const ApprovalGrantCategoryEgressCommand = "egress_command"
 
-// ApprovalGrantCategoryWriteRoot marks chat-scoped write-root authority
-// held by the write-root runtime and exposed through the shared grant inventory.
-const ApprovalGrantCategoryWriteRoot = "write_root"
+// ApprovalGrantCategoryLocalPort covers local-network port grants (listen and/or connect).
+const ApprovalGrantCategoryLocalPort = "local_port"
 
-// ApprovalGrantCategoryReadPath marks chat-scoped protected-read authority.
-const ApprovalGrantCategoryReadPath = "read_path"
-
-// ApprovalGrantCategoryLocalListen marks chat-scoped local listener authority
-// held by the local-listen runtime. Egress mode is untouched by this category.
-const ApprovalGrantCategoryLocalListen = "local_listen"
-
-// ApprovalGrantCategoryLoopbackConnect marks chat-scoped connections to
-// TCP or UDP services on this machine.
-const ApprovalGrantCategoryLoopbackConnect = "loopback_connect"
+// ApprovalGrantCategoryControlPlane covers one-use control-plane access permits.
+const ApprovalGrantCategoryControlPlane = "control_plane"
 
 // ApprovalGrantWitness is the attached jail a grant was offered under.
 type ApprovalGrantWitness struct {
@@ -111,8 +113,6 @@ type ApprovalGrant struct {
 	// SecretRecipients is the complete reviewed set for a secret-use permission.
 	SecretRecipients []secretmatch.Recipient `json:"secret_recipients,omitempty"`
 	SecretNames      []string                `json:"secret_names,omitempty"`
-	// GrantedPath is the filesystem access carried by the lease.
-	GrantedPath *GrantedPathDelta `json:"granted_path,omitempty"`
 	// Socket fields retain the approved and resolved targets.
 	ApprovedPath string            `json:"approved_path,omitempty"`
 	ResolvedPath string            `json:"resolved_path,omitempty"`
@@ -125,6 +125,27 @@ type ApprovalGrant struct {
 	GrantedByPolicy   *authzledger.PolicyIdentity `json:"granted_by_policy,omitempty"`
 	// OwnerOperationID confines rollback to the operation that installed the grant.
 	OwnerOperationID string `json:"-"`
+	// DirectoryIdentity binds a created-directory chat grant to its realized inode.
+	DirectoryIdentity string `json:"-" yaml:"-"`
+	// Permit binds a scope=once grant to one exact invocation and its digests.
+	Permit *PermitBinding `json:"permit,omitempty,omitzero" yaml:"-"`
+}
+
+// SocketTargets returns the grant's socket targets from Predicate.Socket or legacy top-level fields.
+func (g ApprovalGrant) SocketTargets() []ApprovalSocketTarget {
+	if g.Predicate.Socket != nil && len(g.Predicate.Socket.Targets) > 0 {
+		out := make([]ApprovalSocketTarget, len(g.Predicate.Socket.Targets))
+		copy(out, g.Predicate.Socket.Targets)
+		return out
+	}
+	if strings.TrimSpace(g.ApprovedPath) != "" && strings.TrimSpace(g.ResolvedPath) != "" {
+		return []ApprovalSocketTarget{{
+			ApprovedPath: strings.TrimSpace(g.ApprovedPath),
+			ResolvedPath: strings.TrimSpace(g.ResolvedPath),
+			Binding:      g.Binding,
+		}}
+	}
+	return nil
 }
 
 // Granted reports whether the grant names the person or policy that approved it.
@@ -135,9 +156,9 @@ func (g ApprovalGrant) Granted() bool {
 // DayRungTTLSeconds is the one-day rung lifetime.
 const DayRungTTLSeconds = 24 * 60 * 60
 
-// TimeBounded includes chat lifetime and explicit expiry, independently of scope.
+// TimeBounded includes once, chat lifetime, and explicit expiry, independently of scope.
 func (g ApprovalGrant) TimeBounded() bool {
-	return g.Scope == ApprovalGrantScopeChat || g.TTLSeconds > 0
+	return g.Scope == ApprovalGrantScopeOnce || g.Scope == ApprovalGrantScopeChat || g.TTLSeconds > 0
 }
 
 // ValidateDurableIdentity requires project_id on a project-scoped grant.
@@ -145,6 +166,13 @@ func (g ApprovalGrant) ValidateDurableIdentity() error {
 	if g.Predicate.Category == ApprovalGrantCategorySocketPath {
 		if err := g.Binding.ValidateShape(); err != nil {
 			return err
+		}
+		if g.Predicate.Socket != nil {
+			for _, target := range g.Predicate.Socket.Targets {
+				if err := target.Binding.ValidateShape(); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	if err := ValidateElevatedEffects(g.ElevatedEffects); err != nil {
@@ -190,15 +218,14 @@ func DayRung(base ApprovalGrantOffer) ApprovalGrantOffer {
 // ApprovalGrantOffer is the bounded choice attached to a checkpoint. Grant contains
 // host-only authority; the wire exposes only the opaque offer id and reviewed copy.
 type ApprovalGrantOffer struct {
-	ID             string             `json:"id"`
-	Rung           ApprovalOptionRung `json:"rung"`
-	Scope          ApprovalGrantScope `json:"scope"`
-	Group          string             `json:"group,omitempty"`
-	DirectoryScope string             `json:"directory_scope,omitempty"`
-	Title          string             `json:"title"`
-	Coverage       string             `json:"coverage"`
-	ExpiresWhen    string             `json:"expires_when"`
-	ReaskWhen      string             `json:"reask_when"`
+	ID          string             `json:"id"`
+	Rung        ApprovalOptionRung `json:"rung"`
+	Scope       ApprovalGrantScope `json:"scope"`
+	Group       string             `json:"group,omitempty"`
+	Title       string             `json:"title"`
+	Coverage    string             `json:"coverage"`
+	ExpiresWhen string             `json:"expires_when"`
+	ReaskWhen   string             `json:"reask_when"`
 	// Subject is the reuse shape installed by this offer.
 	Subject gate.ReuseShape `json:"-"`
 	// TTLSeconds starts at approval and respects the scope expiry.

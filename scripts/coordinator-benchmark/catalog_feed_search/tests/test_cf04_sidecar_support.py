@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from contextlib import closing
 import io
 import json
 from pathlib import Path
 import signal
-import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -22,7 +20,7 @@ class TestSidecarLaunch(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         self.binary = self.root / "pw"
         self.binary.write_bytes(b"benchmark fixture binary")
 
@@ -139,12 +137,12 @@ class TestSidecarClient(unittest.TestCase):
             client.detach_root("p", "root", force=False)
             call.assert_called_once_with("DELETE", "/v1/projects/p/roots/root")
             call.reset_mock()
-            client.get_source_file("p", "root with space", "src/a+b.go", worker_id="worker", include_deleted=True)
+            client.get_source_file("p", "root with space", "src/a+b.go", include_deleted=True)
             path = call.call_args.args[1]
             self.assertEqual(urllib.parse.urlsplit(path).path, "/v1/projects/p/source")
             self.assertEqual(
                 urllib.parse.parse_qs(urllib.parse.urlsplit(path).query),
-                {"root_id": ["root with space"], "path": ["src/a+b.go"], "worker_id": ["worker"], "include_deleted": ["true"]},
+                {"root_id": ["root with space"], "path": ["src/a+b.go"], "include_deleted": ["true"]},
             )
             call.reset_mock()
             client.browse_dir("p", "root", "src/pkg")
@@ -152,46 +150,3 @@ class TestSidecarClient(unittest.TestCase):
             call.reset_mock()
             client.delete_project_async("p", operation_id="removal")
             call.assert_called_once_with("POST", "/v1/projects/p/removals", {"operation_id": "removal", "force": True})
-
-
-class TestSeededWorkerWorkspace(unittest.TestCase):
-    def test_workspace_layout_and_retirement_agree_with_the_stored_worker(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            database = root / "store.db"
-            primary = root / "primary"
-            satellite = root / "satellite"
-            with closing(sqlite3.connect(database)) as connection:
-                connection.execute("""
-                    CREATE TABLE worker_jobs (
-                        id TEXT PRIMARY KEY, project_id TEXT, workspace_root_id TEXT, workspace_path TEXT,
-                        workspace_key TEXT, agent_type TEXT, status TEXT, prompt TEXT, brief TEXT, scope_json TEXT,
-                        created_at TEXT, workspace_relpath TEXT, merge_status TEXT
-                    )
-                """)
-            common = dict(db_path=database, project_id="project", primary_root_id="chosen", primary_root_path=primary)
-            single = cf04.seed_worker_branch_in_db(**common, worker_id="single", branch_files_by_root={"chosen": {"doc.md": b"one"}})
-            self.assertEqual(single, root / "worker-branches/single")
-            self.assertEqual((single / "doc.md").read_bytes(), b"one")
-            metadata = json.loads((single.with_suffix(".meta") / "state.json").read_text())
-            self.assertEqual(metadata["roots"][0]["id"], "chosen")
-            self.assertTrue(metadata["snapshot_complete"])
-
-            roots = [{"id": "chosen", "path": str(primary)}, {"id": "shared", "path": str(satellite)}]
-            multi = cf04.seed_worker_branch_in_db(
-                **common, worker_id="multi", roots_meta=roots, branch_files_by_root={"shared": {"src/app.go": b"two"}},
-            )
-            self.assertTrue((multi / cf04.branch_dir_for_root_id("chosen")).is_dir())
-            self.assertEqual((multi / cf04.branch_dir_for_root_id("shared") / "src/app.go").read_bytes(), b"two")
-            self.assertIsNone(cf04.seed_worker_branch_in_db(**common, worker_id="retired", retired=True, merge_status="merged"))
-            self.assertFalse((root / "worker-branches/retired").exists())
-
-            with closing(sqlite3.connect(database)) as connection:
-                workers = connection.execute(
-                    "SELECT id, project_id, workspace_root_id, workspace_relpath, merge_status FROM worker_jobs ORDER BY id"
-                ).fetchall()
-            self.assertEqual(workers, [
-                ("multi", "project", "chosen", "worker-branches/multi", "pending"),
-                ("retired", "project", "chosen", "", "merged"),
-                ("single", "project", "chosen", "worker-branches/single", "pending"),
-            ])

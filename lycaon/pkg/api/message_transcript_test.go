@@ -24,18 +24,18 @@ func TestFilterPromptHistoryDropsBoundariesKeepsInternalUserKicks(t *testing.T) 
 	}
 }
 
-func TestFilterPromptHistoryDropsAllTranscriptChrome(t *testing.T) {
+func TestFilterPromptHistoryDropsKindsExcludedFromModelHistory(t *testing.T) {
 	in := []Message{
 		{ID: "u1", Role: MessageRoleUser, Content: "redesign ibm.com"},
 		{ID: "warm", Role: MessageRoleSystem, Kind: MessageKindIndexWarming, Content: "Warmed web index — 5 hosts, 5 pages · Define directions"},
-		{ID: "warm-meta", Role: MessageRoleSystem, IndexWarming: &IndexWarmingMeta{Trigger: "search", Pages: 2}, Content: "Warmed web index — 2 pages"},
+		{ID: "warm-meta", Role: MessageRoleSystem, Kind: MessageKindIndexWarming, IndexWarming: &IndexWarmingMeta{Trigger: "search", Pages: 2}, Content: "Warmed web index — 2 pages"},
 		{ID: "pu", Role: MessageRoleSystem, Kind: MessageKindProgressUpdate},
-		{ID: "pc", Role: MessageRoleSystem, ProgressComplete: &ProgressCompleteMeta{}},
-		{ID: "fb", Role: MessageRoleSystem, WorkflowFeedback: &WorkflowFeedbackMeta{Prompt: "pick one"}},
+		{ID: "pc", Role: MessageRoleSystem, Kind: MessageKindProgressComplete, ProgressComplete: &ProgressCompleteMeta{}},
+		{ID: "fb", Role: MessageRoleSystem, Kind: MessageKindWorkflowFeedback, WorkflowFeedback: &WorkflowFeedbackMeta{Prompt: "pick one"}},
 		{ID: "explain", Role: MessageRoleSystem, Kind: MessageKindWorkflowExplain, Content: "A full scan runs first"},
-		{ID: "explain-meta", Role: MessageRoleSystem, WorkflowExplain: &WorkflowExplainMeta{PhaseID: "ingest"}},
+		{ID: "explain-meta", Role: MessageRoleSystem, Kind: MessageKindWorkflowExplain, WorkflowExplain: &WorkflowExplainMeta{PhaseID: "ingest"}},
 		{ID: "plan", Role: MessageRoleSystem, Kind: MessageKindBlueprint, Blueprint: &BlueprintMeta{}},
-		{ID: "bound", Role: MessageRoleSystem, WorkflowBoundary: &WorkflowBoundaryMeta{}},
+		{ID: "bound", Role: MessageRoleSystem, Kind: MessageKindWorkflowBoundary, WorkflowBoundary: &WorkflowBoundaryMeta{}},
 		{ID: "a1", Role: MessageRoleAssistant, Content: "here are options"},
 	}
 	out := FilterPromptHistory(in)
@@ -47,6 +47,32 @@ func TestFilterPromptHistoryDropsAllTranscriptChrome(t *testing.T) {
 	}
 }
 
+// A row enters prompt history exactly when its kind's declared model_history
+// says so, whatever payload objects it carries.
+func TestPromptHistoryFollowsDeclaredKind(t *testing.T) {
+	messageType := reflect.TypeFor[Message]()
+	for _, kind := range append(AllMessageKindValues(), "") {
+		want := !kind.ExcludedFromModelHistory()
+		for _, role := range []MessageRole{MessageRoleUser, MessageRoleAssistant, MessageRoleSystem} {
+			bare := Message{ID: "row", Role: role, Kind: kind, Content: "text"}
+			if IsPromptHistoryMessage(bare) != want {
+				t.Fatalf("%s row of kind %q in prompt history = %t, declared %t", role, kind, !want, want)
+			}
+			for i := range messageType.NumField() {
+				field := messageType.Field(i)
+				if field.Type.Kind() != reflect.Pointer || field.Type.Elem().Kind() != reflect.Struct {
+					continue
+				}
+				withPayload := bare
+				reflect.ValueOf(&withPayload).Elem().Field(i).Set(reflect.New(field.Type.Elem()))
+				if IsPromptHistoryMessage(withPayload) != want {
+					t.Fatalf("%s row of kind %q with %s in prompt history = %t, declared %t", role, kind, field.Name, !want, want)
+				}
+			}
+		}
+	}
+}
+
 func TestRehydrateTranscriptProjectionFields(t *testing.T) {
 	canonical := Message{
 		ID: "warm", Role: MessageRoleSystem, Kind: MessageKindIndexWarming,
@@ -55,7 +81,7 @@ func TestRehydrateTranscriptProjectionFields(t *testing.T) {
 	}
 	lossy := Message{ID: "warm", Role: MessageRoleSystem, Content: canonical.Content}
 	got := RehydrateTranscriptProjectionFields(lossy, canonical)
-	if !IsIndexWarmingMessage(got) || !IsTranscriptChromeMessage(got) {
+	if got.Kind != MessageKindIndexWarming || !got.Kind.ExcludedFromModelHistory() {
 		t.Fatalf("restored = %+v want index_warming chrome", got)
 	}
 	if IsPromptHistoryMessage(got) {
@@ -208,7 +234,7 @@ func TestFilterPromptHistoryKeepsWithdrawnRowOutOfHistoryButNotTheTranscript(t *
 	if IsPromptHistoryMessage(withdrawn) {
 		t.Fatal("withdrawn draft must stay out of prompt history")
 	}
-	if IsTranscriptChromeMessage(withdrawn) {
+	if withdrawn.Kind.ExcludedFromModelHistory() {
 		t.Fatal("a retracted attempt is not transcript chrome — it stays visible as audit")
 	}
 }
@@ -464,7 +490,7 @@ func TestFilterPromptHistoryDropsConsumedPolicyFeedbackAndKeepsTrailing(t *testi
 	feedback := func(id string) Message {
 		return Message{
 			ID: id, Role: MessageRoleUser, Origin: MessageOriginHost, Authority: ContentAuthoritySystem,
-			Visibility: MessageVisibilityInternal, Kind: MessageKindCoordinatorGuidance, HostSignalID: "policy_feedback",
+			Visibility: MessageVisibilityInternal, Kind: MessageKindCoordinatorGuidance, HostSignalID: HostSignalPolicyFeedback,
 			Content: "Code: MID_TURN_NOTE_UNGROUNDED",
 		}
 	}
@@ -521,7 +547,7 @@ func TestFilterPromptHistoryDropsConsumedPolicyFeedbackAndKeepsTrailing(t *testi
 	// the next turn, then retires once that turn commits a final assistant reply.
 	postTurnNudge := feedback("pf-post-turn")
 	postTurnNudge.ContentParts = []MessageContentPart{{
-		Source:  "policy_feedback",
+		Source:  ContentSourcePolicyFeedback,
 		Content: `{"retain":"next_turn"}`,
 	}}
 	withPostTurn := []Message{

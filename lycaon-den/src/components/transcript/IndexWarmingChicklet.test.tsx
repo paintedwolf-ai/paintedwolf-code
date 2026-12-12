@@ -18,7 +18,6 @@ describe("IndexWarmingChicklet", () => {
   it("uses the tool chicklet shell for a completed activity", () => {
     const { container } = render(() => (
       <IndexWarmingChicklet
-        layout="chat"
         meta={{
           trigger: "declared_url",
           tier: "crawl",
@@ -38,7 +37,7 @@ describe("IndexWarmingChicklet", () => {
 
   it("keeps the summary off the row and topic text out of the spoken label", () => {
     const meta: IndexWarmingMeta = { trigger: "search", tier: "crawl", topic: "tailwind dark mode", hosts: ["tailwindcss.com"], pages: 2 };
-    const { container } = render(() => <IndexWarmingChicklet layout="chat" meta={meta} />);
+    const { container } = render(() => <IndexWarmingChicklet meta={meta} />);
     const card = container.querySelector('[data-testid="index-warming-chicklet"]');
     const title = rowSpokenLabel(card);
     expect(rowVisibleText(card)).not.toContain(indexWarmingChickletTitle(meta));
@@ -51,7 +50,6 @@ describe("IndexWarmingChicklet", () => {
   it("prefers crawl stats over seed skip_reason in the spoken label", () => {
     const { container } = render(() => (
       <IndexWarmingChicklet
-        layout="chat"
         meta={{
           trigger: "declared_url",
           tier: "crawl",
@@ -75,21 +73,20 @@ describe("IndexWarmingChicklet", () => {
 
   it("states its outcome on the row and leads the opened body with its counts", () => {
     const meta: IndexWarmingMeta = { trigger: "fetch", tier: "crawl", hosts: ["docs.example", "news.example"], pages: 3 };
-    const finished = render(() => <IndexWarmingChicklet layout="chat" meta={meta} entryKey="warm-finished" sessionId="warming-test" />);
+    const finished = render(() => <IndexWarmingChicklet meta={meta} entryKey="warm-finished" sessionId="warming-test" />);
     const card = finished.container.querySelector('[data-testid="index-warming-chicklet"]');
     const outcome = card?.querySelector('[data-testid="tool-part-completion"]')?.textContent ?? "";
     expect(outcome).not.toBe("");
     expect(rowSpokenLabel(card)).toContain(outcome);
     flush(() => fireEvent.click(disclosureToggle(card)));
     expect(card?.querySelector(".den-tool-part-card-note")?.textContent).toBe(indexWarmingStatsLine(meta));
-    const skipped = render(() => <IndexWarmingChicklet layout="chat" meta={{ ...meta, skip_reason: "discovery busy" }} />);
+    const skipped = render(() => <IndexWarmingChicklet meta={{ ...meta, skip_reason: "discovery busy" }} />);
     expect(skipped.container.querySelector('[data-testid="tool-part-completion"]')?.textContent).not.toBe(outcome);
   });
 
   it("explains declared-URL warms and site topic in the expanded body", () => {
     const { container } = render(() => (
       <IndexWarmingChicklet
-        layout="chat"
         meta={{
           trigger: "declared_url",
           tier: "crawl",
@@ -110,7 +107,6 @@ describe("IndexWarmingChicklet", () => {
   it("explains fetch-triggered warms in the expanded body", () => {
     const { container } = render(() => (
       <IndexWarmingChicklet
-        layout="chat"
         meta={{
           trigger: "fetch",
           tier: "crawl",
@@ -145,7 +141,6 @@ describe("IndexWarmingChicklet under the WebKitGTK AT-SPI workaround", () => {
     await expectSameCollapsedFace(() => {
       const view = render(() => (
         <IndexWarmingChicklet
-          layout="chat"
           meta={{ trigger: "declared_url", tier: "crawl", topic: "docs.example", hosts: ["docs.example", "news.example"], pages: 3, skip_reason: "hourly seed cap" }}
         />
       ));

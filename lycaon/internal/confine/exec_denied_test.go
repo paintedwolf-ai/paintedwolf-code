@@ -13,8 +13,8 @@ func asExecDenied(err error) bool {
 }
 
 func TestReportsExecDeniedReadsTheHelperMarker(t *testing.T) {
-	line := HelperStderrPrefix + (&ExecDeniedError{Path: "./ntp_check.py"}).Error()
-	if !ReportsExecDenied(HelperFailureExit, "earlier output\n"+line+"\n") {
+	line := HelperFailureLine(&ExecDeniedError{Path: "./ntp_check.py"})
+	if !ReportsExecDenied(HelperFailureExit, "earlier output\n"+line) {
 		t.Fatalf("helper line %q not reported", line)
 	}
 	if ReportsExecDenied(HelperFailureExit, HelperStderrPrefix+"empty sandbox profile") {

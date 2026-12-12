@@ -26,6 +26,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The issue forms declare their fields and preflight checkboxes; intake reads them rather than a copy.
+      - name: Read the issue forms
+        run: |
+          set -euo pipefail
+          for form in .github/ISSUE_TEMPLATE/*.yml; do yq -o=json '.' "$form"; done \
+            | jq -s 'map(select(.body))' > "$RUNNER_TEMP/issue-forms.json"
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
@@ -138,26 +144,26 @@ jobs:
             const labels = [];
             const missing = [];
 
-            const searched = "I searched existing issues and this is not already reported.";
-            const publicCode = "Nothing I am pasting below contains secrets, credentials, or code I cannot publish. This issue will be public forever.";
-            const preflights = {
-              bug: [searched, "This is one bug. I will file separate reports for separate bugs.",
-                "I reproduced this on the latest release.", publicCode],
-              launch: [searched, "Nothing I am pasting below contains secrets or credentials. This issue will be public forever."],
-              agent: ["This is not a containment escape. The agent stayed inside the permissions it was granted.",
-                searched, "I understand a one-off mistake from a model I chose may be closed as expected behaviour.", publicCode],
-              website: [],
-            };
-            const form = section("Page URL") !== null && section("What is wrong") !== null ? "website"
-              : section("Model and provider") !== null || issue.labels.some((l) => l.name === "agent-behavior") ? "agent"
-              : section("Version you tried to install") !== null ? "launch" : "bug";
-            const confirmed = new Set(
-              [...(section("Before you file") || "").matchAll(/^\s*- \[x\] (.+)$/gim)]
-                .map((m) => m[1].trim()),
-            );
-            const unconfirmed = preflights[form].filter((text) => !confirmed.has(text));
-            if (unconfirmed.length) {
-              missing.push(`every **Before you file** checkbox present and confirmed (${unconfirmed.length} missing or unchecked)`);
+            // The form an issue was filed from is the one whose every field renders as a heading of its
+            // body; its `preflight` checkboxes are the confirmations it requires.
+            const forms = JSON.parse(require("fs").readFileSync(`${process.env.RUNNER_TEMP}/issue-forms.json`, "utf8"));
+            const fields = (form) => form.body.filter((item) => item.type !== "markdown" && item.attributes?.label);
+            const form = forms
+              .filter((candidate) => fields(candidate).every((item) => section(item.attributes.label) !== null))
+              .sort((a, b) => fields(b).length - fields(a).length)[0];
+            if (!form) {
+              missing.push("the sections of the issue form it was filed from");
+            }
+            const preflight = form && fields(form).find((item) => item.type === "checkboxes" && item.id === "preflight");
+            if (preflight) {
+              const heading = preflight.attributes.label;
+              const confirmed = new Set(
+                [...(section(heading) || "").matchAll(/^\s*- \[x\] (.+)$/gim)].map((m) => m[1].trim()),
+              );
+              const unconfirmed = preflight.attributes.options.filter((option) => !confirmed.has(option.label.trim()));
+              if (unconfirmed.length) {
+                missing.push(`every **${heading}** checkbox present and confirmed (${unconfirmed.length} missing or unchecked)`);
+              }
             }
 
             // System information is machine-generated with a fixed shape.

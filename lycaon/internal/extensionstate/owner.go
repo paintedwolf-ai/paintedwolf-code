@@ -59,8 +59,8 @@ type Owner struct {
 }
 
 // CurrentRevision returns the optimistic mutation token for one context.
-func (o *Owner) CurrentRevision(projectDir string) (string, error) {
-	snap, err := takeStateSnapshot(projectDir)
+func (o *Owner) CurrentRevision(ctx context.Context, projectDir string) (string, error) {
+	snap, err := takeStateSnapshot(ctx, projectDir)
 	if err != nil {
 		return "", err
 	}
@@ -73,7 +73,7 @@ type prepared struct {
 	mutate       func(extpacks.DesiredState) (extpacks.DesiredState, error)
 	warnings     []string
 	// cacheOnly ops change no desired/lock state.
-	cacheOnly func() error
+	cacheOnly func(context.Context) error
 	// subjectPacks must compile; unrelated failures are isolated.
 	subjectPacks []string
 }
@@ -121,7 +121,7 @@ func (o *Owner) Apply(ctx context.Context, intent Intent) (Result, error) {
 	if scope.Kind == api.ExtensionsScopeProject && !projectFileOp(intent.Op) {
 		return Result{}, ErrProjectMutationUnsupported
 	}
-	releaseCache, err := extpacks.AcquireCacheMutationLock()
+	releaseCache, err := extpacks.AcquireCacheMutationLock(ctx)
 	if err != nil {
 		return Result{}, err
 	}
@@ -131,7 +131,7 @@ func (o *Owner) Apply(ctx context.Context, intent Intent) (Result, error) {
 	}
 
 	// Stale requests stop before downloads begin.
-	snap, err := takeStateSnapshot(scope.contextDir())
+	snap, err := takeStateSnapshot(ctx, scope.contextDir())
 	if err != nil {
 		return Result{}, err
 	}
@@ -208,7 +208,7 @@ func (o *Owner) ClearCache(ctx context.Context, clear func() error) error {
 	if clear == nil {
 		return fmt.Errorf("extension cache clear function required")
 	}
-	releaseCache, err := extpacks.AcquireCacheMutationLock()
+	releaseCache, err := extpacks.AcquireCacheMutationLock(ctx)
 	if err != nil {
 		return err
 	}
@@ -223,7 +223,7 @@ func (o *Owner) ClearCache(ctx context.Context, clear func() error) error {
 }
 
 func (o *Owner) applyCacheOnly(ctx context.Context, scope Scope, expectedRevision string, prep *prepared) (Result, error) {
-	release, err := extpacks.AcquireIntentLocks([]string{scope.contextDir()})
+	release, err := extpacks.AcquireIntentLocks(ctx, []string{scope.contextDir()})
 	if err != nil {
 		return Result{}, err
 	}
@@ -240,7 +240,7 @@ func (o *Owner) applyCacheOnly(ctx context.Context, scope Scope, expectedRevisio
 	if snap.Revision != expectedRevision {
 		return Result{}, &StaleError{Current: snap.Revision}
 	}
-	if err := prep.cacheOnly(); err != nil {
+	if err := prep.cacheOnly(ctx); err != nil {
 		return Result{}, err
 	}
 	release()
@@ -452,7 +452,7 @@ func encodeCommitPair(scope Scope, snap stateSnapshot, candDesired extpacks.Desi
 
 // commit revalidates and atomically publishes the state pair.
 func (o *Owner) commit(ctx context.Context, scope Scope, expectedRevision string, prep *prepared) (Result, error) {
-	release, err := extpacks.AcquireIntentLocks([]string{scope.contextDir()})
+	release, err := extpacks.AcquireIntentLocks(ctx, []string{scope.contextDir()})
 	if err != nil {
 		return Result{}, err
 	}
@@ -501,13 +501,13 @@ func (o *Owner) commit(ctx context.Context, scope Scope, expectedRevision string
 			NextLock:        pair.lock,
 		})
 		if err != nil {
-			_ = prep.plan.RollbackCacheRoots()
+			_ = prep.plan.RollbackCacheRoots(context.WithoutCancel(ctx))
 			return Result{}, fmt.Errorf("extension journal: %w", err)
 		}
 	}
 
 	failPublication := func(cause error, finishJournal bool) (Result, error) {
-		if rollbackErr := prep.plan.RollbackCacheRoots(); rollbackErr != nil {
+		if rollbackErr := prep.plan.RollbackCacheRoots(context.WithoutCancel(ctx)); rollbackErr != nil {
 			cause = fmt.Errorf("%w (cache rollback also failed: %w)", cause, rollbackErr)
 		}
 		if journalID != "" && finishJournal {
@@ -516,7 +516,7 @@ func (o *Owner) commit(ctx context.Context, scope Scope, expectedRevision string
 		return Result{}, cause
 	}
 
-	if err := prep.plan.PublishCacheRoots(); err != nil {
+	if err := prep.plan.PublishCacheRoots(ctx); err != nil {
 		return failPublication(err, true)
 	}
 	if scope.Kind != api.ExtensionsScopeProject {

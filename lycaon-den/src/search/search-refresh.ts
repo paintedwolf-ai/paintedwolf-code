@@ -1,31 +1,39 @@
 import type { SearchResponse } from "../api/types.ts";
 
-/** Indexing can fill missing generations and incomplete tree coverage. */
-export function searchWarming(result: Pick<SearchResponse, "issues">): boolean {
+/** The file index is building or refreshing; its source_index events announce each new generation. */
+function catalogWarming(result: Pick<SearchResponse, "issues">): boolean {
   return result.issues?.some((issue) =>
     issue.reason === "catalog_warming" ||
     issue.reason === "catalog_incomplete" ||
-    issue.reason === "catalog_refreshing" ||
-    issue.reason === "index_warming",
+    issue.reason === "catalog_refreshing",
   ) ?? false;
 }
 
-/** Detects an incomplete interactive response. */
-export function searchNeedsRefinement(result: Pick<SearchResponse, "issues">): boolean {
-  return searchWarming(result) || (result.issues?.some((issue) =>
-    issue.reason === "result_limit" || issue.reason === "time_budget" || issue.reason === "symbol_pending",
-  ) ?? false);
+/** Indexing can fill missing generations and incomplete tree coverage. */
+export function searchWarming(result: Pick<SearchResponse, "issues">): boolean {
+  return catalogWarming(result) || (result.issues?.some((issue) => issue.reason === "index_warming") ?? false);
 }
 
-/** Pending symbols retain a frontier and can advance without background indexing. */
-function searchCanAdvance(result: Pick<SearchResponse, "issues">): boolean {
-  return searchWarming(result) || (result.issues?.some((issue) =>
-    issue.reason === "symbol_pending",
-  ) ?? false);
+/** The interactive budget cut the answer short; the complete budget can extend it. */
+export function searchNeedsRefinement(result: Pick<SearchResponse, "issues">): boolean {
+  return result.issues?.some((issue) =>
+    issue.reason === "result_limit" || issue.reason === "time_budget" ||
+    issue.reason === "symbol_pending" || issue.reason === "index_warming",
+  ) ?? false;
 }
+
+type RefreshOptions = {
+  /** False when source_index events refresh the surface instead. */
+  retryCatalog?: boolean;
+};
 
 /** Retries one visible query while work can advance. */
-export function createSearchRefresh() {
+export function createSearchRefresh({ retryCatalog = true }: RefreshOptions = {}) {
+  // Pending symbols retain a frontier and can advance without background indexing.
+  const searchCanAdvance = (result: Pick<SearchResponse, "issues">) =>
+    (retryCatalog && catalogWarming(result)) || (result.issues?.some((issue) =>
+      issue.reason === "index_warming" || issue.reason === "symbol_pending",
+    ) ?? false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   let attempt = 0;
   let symbolAttempts = 0;

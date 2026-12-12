@@ -1,4 +1,5 @@
 """Select the fast tier's phases without dropping checks."""
+from fnmatch import fnmatchcase
 from pathlib import PurePosixPath
 import re
 from types import SimpleNamespace
@@ -20,11 +21,32 @@ def go_change(scope):
 
 
 def check_phases(targets, scope):
-    """Native admission, then the checks; the cross-platform build only when Go can compile differently."""
+    """Native admission, then the checks with the drift checks the change reaches; the cross-platform build
+    only when Go can compile differently."""
     from ci_policy.native_admission import commands as native_commands
     if not go_change(scope):
         targets = [target for target in targets if target != 'build:cross']
-    return [*native_commands(scope), ['./task', *targets]]
+    runs = drift_runs(scope)
+    stages = [run[0] for run in runs if len(run) == 1]
+    return [*native_commands(scope), ['./task', *targets, *stages], *(['./task', *run] for run in runs if len(run) > 1)]
+
+
+def drift_runs(scope):
+    """The plan's drift checks a change reaches: through an input glob, or through its generator's Go imports,
+    which include the files the imported packages embed. A scope without a base, or a Go graph that cannot be
+    resolved, reaches them all."""
+    entries = list(catalog()['ready_drift'].values())
+    if scope is None or scope['full']:
+        return [entry['run'] for entry in entries]
+    paths = scope.get('paths', [])
+    selected = [entry for entry in entries
+                if any(fnmatchcase(path, pattern) for path in paths for pattern in entry['inputs'])]
+    pending = [entry for entry in entries if 'generator' in entry and entry not in selected]
+    if pending and any(path.startswith('lycaon/') for path in paths):
+        from ci_policy.impact import go_scope
+        reached = go_scope(scope)
+        selected += [entry for entry in pending if reached is None or entry['generator'] in reached]
+    return [entry['run'] for entry in entries if entry in selected]
 
 
 def test_phases(scope):

@@ -3,6 +3,7 @@
 package api
 
 import "time"
+import "github.com/lycaon/lycaon/pkg/literaljson"
 
 // AbortSessionRequest
 type AbortSessionRequest struct {
@@ -42,6 +43,22 @@ type ActionDescriptor struct {
 	Opener *ActionOpener `json:"opener,omitempty"`
 	// Actions sharing a key render as one card: one terminal session, one page session, repeated reads of one path, or a burst of one coordination family. Empty for an action that stands alone.
 	FoldKey string `json:"fold_key,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ActionDescriptor) MarshalJSON() ([]byte, error) {
+	type wire ActionDescriptor
+	value := wire(v)
+	if value.Facts == nil {
+		value.Facts = []ActionFact{}
+	}
+	if value.Row == nil {
+		value.Row = []ActionFactKind{}
+	}
+	if value.Links == nil {
+		value.Links = []ActionLink{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ActionFact One typed fact. The fields a kind uses are listed on each field; Den formats the values and owns the label for each kind.
@@ -103,7 +120,7 @@ type ActionFact struct {
 	Egress string `json:"egress,omitempty"`
 	// worker: the worker's role.
 	Role string `json:"role,omitempty"`
-	// worker: the worker's state. process: the process state.
+	// worker: the worker's state (started, applied, queued, not_applied, complete, partial, failed, canceled, held, open, needs_decision). process: the process state.
 	State string `json:"state,omitempty"`
 	// budget: amount used.
 	Used int64 `json:"used,omitempty"`
@@ -303,6 +320,16 @@ type AgentIntent struct {
 	Ranges     []AgentTextRange    `json:"ranges"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v AgentIntent) MarshalJSON() ([]byte, error) {
+	type wire AgentIntent
+	value := wire(v)
+	if value.Ranges == nil {
+		value.Ranges = []AgentTextRange{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // AgentPresenceEvent One session's complete presence, replacing any earlier value for that session.
 type AgentPresenceEvent struct {
 	ProjectID string               `json:"project_id"`
@@ -317,6 +344,16 @@ type AgentPresenceSnapshot struct {
 	// Project presence revision; events with a revision at or below it are already reflected.
 	Revision int64                  `json:"revision"`
 	Sessions []AgentSessionPresence `json:"sessions"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v AgentPresenceSnapshot) MarshalJSON() ([]byte, error) {
+	type wire AgentPresenceSnapshot
+	value := wire(v)
+	if value.Sessions == nil {
+		value.Sessions = []AgentSessionPresence{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // AgentRead Text a read-family tool call returned to the model in this turn, after host output limits. Output that spilled to a preview records no ranges.
@@ -343,6 +380,16 @@ type AgentRead struct {
 	Stale bool `json:"stale"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v AgentRead) MarshalJSON() ([]byte, error) {
+	type wire AgentRead
+	value := wire(v)
+	if value.Ranges == nil {
+		value.Ranges = []AgentTextRange{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // AgentSessionPresence Everything one chat is doing in the project's files right now, including the workers it dispatched. A chat is its root session; worker child sessions fold into it and are identified per item by worker_id. Every list empty means the chat has no presence.
 type AgentSessionPresence struct {
 	// Root chat session.
@@ -355,6 +402,25 @@ type AgentSessionPresence struct {
 	Reads        []AgentRead        `json:"reads"`
 	Intents      []AgentIntent      `json:"intents"`
 	WorkerDrafts []AgentWorkerDraft `json:"worker_drafts"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v AgentSessionPresence) MarshalJSON() ([]byte, error) {
+	type wire AgentSessionPresence
+	value := wire(v)
+	if value.Activities == nil {
+		value.Activities = []AgentActivity{}
+	}
+	if value.Reads == nil {
+		value.Reads = []AgentRead{}
+	}
+	if value.Intents == nil {
+		value.Intents = []AgentIntent{}
+	}
+	if value.WorkerDrafts == nil {
+		value.WorkerDrafts = []AgentWorkerDraft{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // AgentStandingDraft
@@ -401,9 +467,29 @@ type AgentWatch struct {
 	UpdatedAt           time.Time                  `json:"updated_at"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v AgentWatch) MarshalJSON() ([]byte, error) {
+	type wire AgentWatch
+	value := wire(v)
+	if value.Conditions == nil {
+		value.Conditions = []WatchCondition{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // AgentWatchListResponse
 type AgentWatchListResponse struct {
 	Watches []AgentWatch `json:"watches"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v AgentWatchListResponse) MarshalJSON() ([]byte, error) {
+	type wire AgentWatchListResponse
+	value := wire(v)
+	if value.Watches == nil {
+		value.Watches = []AgentWatch{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // AgentWatchReceipt
@@ -433,6 +519,16 @@ type AgentWorkerDraft struct {
 	Ranges     []AgentTextRange    `json:"ranges"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v AgentWorkerDraft) MarshalJSON() ([]byte, error) {
+	type wire AgentWorkerDraft
+	value := wire(v)
+	if value.Ranges == nil {
+		value.Ranges = []AgentTextRange{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ApprovalConfigResponse
 type ApprovalConfigResponse struct {
 	Scope      SettingsScope  `json:"scope"`
@@ -452,6 +548,22 @@ type ApprovalConfigResponse struct {
 	Defaults *ApprovalDefaults `json:"defaults,omitempty"`
 	// Present on project scope. Parts of the project's approvals.yaml the host did not apply. Repository policy can only tighten, so an unreadable file or posture applies as strict with approvals on, and the project's settings cannot be saved until the file is fixed.
 	Rejected []ApprovalOverlayRejectedRow `json:"rejected,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ApprovalConfigResponse) MarshalJSON() ([]byte, error) {
+	type wire ApprovalConfigResponse
+	value := wire(v)
+	if value.Rules == nil {
+		value.Rules = []ApprovalRule{}
+	}
+	if value.MergedFrom == nil {
+		value.MergedFrom = []string{}
+	}
+	if value.ManagedRules == nil {
+		value.ManagedRules = []ManagedApprovalRule{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ApprovalDefaults
@@ -489,20 +601,16 @@ type ApprovalFileChange struct {
 	PreviewNote string `json:"preview_note,omitempty"`
 }
 
-// ApprovalGrant One revocable host-minted approval lease. Listed by GET /v1/approval-grants and removed by POST /v1/approval-grants/revoke. Unix socket leases use category socket_path with approved_path and resolved_path. Managed-secret leases name their secrets and recipients; local connection leases remain separately revocable.
+// ApprovalGrant One revocable host-minted approval lease. Listed by GET /v1/approval-grants and removed by POST /v1/approval-grants/revoke. Each grant carries its typed subject (the same ApprovalSubject union as checkpoint plans) in place of per-kind fields.
 type ApprovalGrant struct {
 	// Host-classified elevated authority; empty for ordinary approvals.
 	ElevatedEffects []ElevatedAccessEffect `json:"elevated_effects,omitempty"`
-	// Display names of the protected values covered by this lease.
-	SecretNames []string `json:"secret_names,omitempty"`
-	// Reviewed receivers, without secret values or fingerprints.
-	SecretRecipients []ApprovalSecretRecipient `json:"secret_recipients,omitempty"`
 	// Opaque id bound to the complete authority and security witness.
 	ID       string                `json:"id"`
 	Scope    ApprovalGrantScope    `json:"scope"`
 	Category ApprovalGrantCategory `json:"category"`
-	// Searchable host label. For socket_path this mirrors approved_path; authority matching also checks the host-owned enforcement mode and live socket binding. Secret releases expose only a count label; their fingerprints stay host-only.
-	Pattern string `json:"pattern"`
+	// Canonical grant subject rendered by kind (same ApprovalSubject shape as checkpoint plans). Secret fingerprints and exact-action digests stay host-only and never cross the wire.
+	Subject ApprovalSubject `json:"subject"`
 	// Host-rendered bounded-lease label.
 	Title string `json:"title"`
 	// When the host minted the lease.
@@ -516,16 +624,8 @@ type ApprovalGrant struct {
 	ProjectID string `json:"project_id,omitempty"`
 	// A folder the lease was granted from, for display only. Absent for a project with no folders attached.
 	ProjectDir string `json:"project_dir,omitempty"`
-	// True when the granted target no longer exists on this host — a write_root whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked.
+	// True when the granted target no longer exists on this host — a path grant whose path fails Lstat, or a socket_path whose approved path no longer resolves to a usable socket, or whose retained binding is unavailable after replacement or engine restart. Saved intent is preserved until renewed or revoked.
 	Unavailable bool `json:"unavailable,omitempty"`
-	// Number of exact actions an action_set lease covers. Exact action identities are host-only opaque digests and never cross the wire.
-	ActionCount int `json:"action_count,omitempty"`
-	// Host resource ids for host_resource leases. Coverage composes per id.
-	ResourceIDs []string `json:"resource_ids,omitempty"`
-	// Exact AF_UNIX path the human approved (socket_path grants).
-	ApprovedPath string `json:"approved_path,omitempty"`
-	// Current host-resolved target for the approved path.
-	ResolvedPath string `json:"resolved_path,omitempty"`
 	// True when re-resolution succeeds but the target differs from the stored resolved_path (grant is not applied until renewed).
 	Repointed bool `json:"repointed,omitempty"`
 	// True when expires_at is in the past (display; list may still return it briefly).
@@ -533,7 +633,7 @@ type ApprovalGrant struct {
 	EffectiveAuthority SocketCapabilityAuthority `json:"effective_authority,omitempty"`
 	// Host copy stating the service runs outside the sandbox and may act on files, processes, devices, and network.
 	AuthorityWarning string `json:"authority_warning,omitempty"`
-	// Origin of the lease (settings, checkpoint, recovery).
+	// Origin of the lease (settings, checkpoint, recovery, attachment).
 	Source string `json:"source,omitempty"`
 	// The chat's root session id when scope is chat.
 	ChatSessionID string `json:"chat_session_id,omitempty"`
@@ -560,6 +660,16 @@ type ApprovalGrantsResponse struct {
 	Quiets map[string]AskQuiet `json:"quiets,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ApprovalGrantsResponse) MarshalJSON() ([]byte, error) {
+	type wire ApprovalGrantsResponse
+	value := wire(v)
+	if value.Grants == nil {
+		value.Grants = []ApprovalGrant{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ApprovalHeldRelease Values a person stored that an approving option would hand to the listed recipients. They leave only while the person's chat is unlocked: while it is locked, every option whose decision_action is approve needs the person's verified presence on this device, which also unlocks the chat, and the API bearer alone cannot answer it. A redacted send hands over nothing and needs none.
 type ApprovalHeldRelease struct {
 	// The chat whose unlock these values leave under.
@@ -568,6 +678,19 @@ type ApprovalHeldRelease struct {
 	UnlockOnly bool                      `json:"unlock_only,omitempty"`
 	Secrets    []ApprovalHeldSecret      `json:"secrets"`
 	Recipients []ApprovalSecretRecipient `json:"recipients"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ApprovalHeldRelease) MarshalJSON() ([]byte, error) {
+	type wire ApprovalHeldRelease
+	value := wire(v)
+	if value.Secrets == nil {
+		value.Secrets = []ApprovalHeldSecret{}
+	}
+	if value.Recipients == nil {
+		value.Recipients = []ApprovalSecretRecipient{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ApprovalHeldSecret One value a person stored that this approval would send.
@@ -584,9 +707,7 @@ type ApprovalOption struct {
 	Rung  ApprovalOptionRung `json:"rung"`
 	Scope ApprovalGrantScope `json:"scope,omitempty"`
 	// Optional ladder heading when a card carries a second subject (absorbed predicate or host resources). Absent means the primary ladder.
-	Group string `json:"group,omitempty"`
-	// Host-minted directory candidate covered by this option; absent for unscoped options.
-	DirectoryScope string                 `json:"directory_scope,omitempty"`
+	Group          string                 `json:"group,omitempty"`
 	Title          string                 `json:"title"`
 	Coverage       string                 `json:"coverage"`
 	ExpiresWhen    string                 `json:"expires_when"`
@@ -608,15 +729,30 @@ type ApprovalOverlayRejectedRow struct {
 	Detail string `json:"detail"`
 }
 
+// ApprovalPathSubject
+type ApprovalPathSubject struct {
+	// The agent's spelling when it differs from the canonical path.
+	Requested string `json:"requested,omitempty"`
+	// Canonical requested path.
+	Path   string             `json:"path"`
+	Access ApprovalPathAccess `json:"access"`
+	// True when the request names a folder; false or omitted for a file.
+	Folder bool `json:"folder,omitempty"`
+	// True for key material or credential store paths that cannot widen beyond rung 0.
+	Exact bool `json:"exact,omitempty"`
+	// Missing canonical paths that approving creates, shallowest first.
+	Create []string `json:"create,omitempty"`
+}
+
 // ApprovalPlan
 type ApprovalPlan struct {
-	// Host-approved directory candidates, from the containing folder outward; the first is the default.
-	DirectoryScopes []string                 `json:"directory_scopes,omitempty"`
-	ID              string                   `json:"id"`
-	ActionDigest    string                   `json:"action_digest"`
-	Stage           ApprovalPlanStage        `json:"stage"`
-	Subject         ApprovalSubject          `json:"subject"`
-	Presentation    ApprovalPlanPresentation `json:"presentation"`
+	// Canonical filesystem subjects for a path_access card; the approval selects one rung per subject.
+	PathSubjects []ApprovalPathSubject    `json:"path_subjects,omitempty"`
+	ID           string                   `json:"id"`
+	ActionDigest string                   `json:"action_digest"`
+	Stage        ApprovalPlanStage        `json:"stage"`
+	Subject      ApprovalSubject          `json:"subject"`
+	Presentation ApprovalPlanPresentation `json:"presentation"`
 	// Every gate that fired, in citation-priority order. The first is the primary reason and is repeated in presentation.gate.
 	Reasons []ApprovalGate   `json:"reasons"`
 	Options []ApprovalOption `json:"options"`
@@ -625,6 +761,19 @@ type ApprovalPlan struct {
 	// Id of the face option. Exactly one; computed by the host from the subject kind and rung set. Clients must not invent a fallback. A disabled face stays in that slot; Enter does not select another send.
 	RecommendedOptionID string               `json:"recommended_option_id"`
 	HeldRelease         *ApprovalHeldRelease `json:"held_release,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ApprovalPlan) MarshalJSON() ([]byte, error) {
+	type wire ApprovalPlan
+	value := wire(v)
+	if value.Reasons == nil {
+		value.Reasons = []ApprovalGate{}
+	}
+	if value.Options == nil {
+		value.Options = []ApprovalOption{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ApprovalPlanPresentation
@@ -679,6 +828,16 @@ type ApprovalRecentAsksResponse struct {
 	Asks       []ApprovalRecentAskRow `json:"asks"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ApprovalRecentAsksResponse) MarshalJSON() ([]byte, error) {
+	type wire ApprovalRecentAsksResponse
+	value := wire(v)
+	if value.Asks == nil {
+		value.Asks = []ApprovalRecentAskRow{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ApprovalRepeat
 type ApprovalRepeat struct {
 	ReasonKey string `json:"reason_key"`
@@ -724,6 +883,16 @@ type ApprovalSubject struct {
 	Targets []ApprovalTarget    `json:"targets"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ApprovalSubject) MarshalJSON() ([]byte, error) {
+	type wire ApprovalSubject
+	value := wire(v)
+	if value.Targets == nil {
+		value.Targets = []ApprovalTarget{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ApprovalTarget
 type ApprovalTarget struct {
 	Kind    string         `json:"kind"`
@@ -748,6 +917,16 @@ type ArtifactEvent struct {
 type ArtifactListFacets struct {
 	// Producer session IDs for live artifacts in the project, newest first.
 	SessionIDs []string `json:"session_ids"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ArtifactListFacets) MarshalJSON() ([]byte, error) {
+	type wire ArtifactListFacets
+	value := wire(v)
+	if value.SessionIDs == nil {
+		value.SessionIDs = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ArtifactListItem Metadata-only durable artifact row (no bytes, no host paths)
@@ -779,6 +958,16 @@ type ArtifactListResponse struct {
 	// Opaque cursor for the next project artifact page; empty at the end.
 	NextCursor string              `json:"next_cursor,omitempty"`
 	Facets     *ArtifactListFacets `json:"facets,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ArtifactListResponse) MarshalJSON() ([]byte, error) {
+	type wire ArtifactListResponse
+	value := wire(v)
+	if value.Artifacts == nil {
+		value.Artifacts = []ArtifactListItem{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ArtifactReferenceCount
@@ -851,6 +1040,28 @@ type AttachmentCapabilities struct {
 	TextBasenames  []string `json:"text_basenames"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v AttachmentCapabilities) MarshalJSON() ([]byte, error) {
+	type wire AttachmentCapabilities
+	value := wire(v)
+	if value.ImageMIMETypes == nil {
+		value.ImageMIMETypes = []string{}
+	}
+	if value.VideoMIMETypes == nil {
+		value.VideoMIMETypes = []string{}
+	}
+	if value.TextMIMETypes == nil {
+		value.TextMIMETypes = []string{}
+	}
+	if value.TextExtensions == nil {
+		value.TextExtensions = []string{}
+	}
+	if value.TextBasenames == nil {
+		value.TextBasenames = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // AttachmentUploadResponse Receipt for one materialized attachment body.
 type AttachmentUploadResponse struct {
 	// Stable sha256 id over the stored body and sanitized filename
@@ -890,6 +1101,16 @@ type AttentionRow struct {
 type AttentionView struct {
 	// Every non-idle session across every project, worst class first. A device-wide view: it tells the user about the projects they are not currently looking at.
 	Rows []AttentionRow `json:"rows"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v AttentionView) MarshalJSON() ([]byte, error) {
+	type wire AttentionView
+	value := wire(v)
+	if value.Rows == nil {
+		value.Rows = []AttentionRow{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // BackgroundProcess
@@ -939,6 +1160,16 @@ type BackgroundProcessListResponse struct {
 	Processes []BackgroundProcess `json:"processes"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v BackgroundProcessListResponse) MarshalJSON() ([]byte, error) {
+	type wire BackgroundProcessListResponse
+	value := wire(v)
+	if value.Processes == nil {
+		value.Processes = []BackgroundProcess{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // BackgroundProcessOutput The screened tail of one process's retained output, bounded by the host. It is a snapshot, not a page: live output continues on the process event topic.
 type BackgroundProcessOutput struct {
 	ProcessID string                   `json:"process_id"`
@@ -949,6 +1180,16 @@ type BackgroundProcessOutput struct {
 	ExitCode          *int                               `json:"exit_code,omitempty"`
 	Activity          *BackgroundProcessActivity         `json:"activity,omitempty"`
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v BackgroundProcessOutput) MarshalJSON() ([]byte, error) {
+	type wire BackgroundProcessOutput
+	value := wire(v)
+	if value.Chunks == nil {
+		value.Chunks = []BackgroundProcessChunk{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // BackgroundProcessStage
@@ -1043,6 +1284,16 @@ type BlueprintListResponse struct {
 	Truncated bool `json:"truncated,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v BlueprintListResponse) MarshalJSON() ([]byte, error) {
+	type wire BlueprintListResponse
+	value := wire(v)
+	if value.Blueprints == nil {
+		value.Blueprints = []BlueprintSummary{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // BlueprintMeta
 type BlueprintMeta struct {
 	// Project-relative path under the overlay blueprints/ directory
@@ -1086,6 +1337,16 @@ type BoardForensicWorkers struct {
 	Tasks  []WorkerTask `json:"tasks"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v BoardForensicWorkers) MarshalJSON() ([]byte, error) {
+	type wire BoardForensicWorkers
+	value := wire(v)
+	if value.Tasks == nil {
+		value.Tasks = []WorkerTask{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // BoardGitRepoLine
 type BoardGitRepoLine struct {
 	RepoID        string `json:"repo_id"`
@@ -1111,6 +1372,16 @@ type BoardGitSlice struct {
 	Others          []BoardGitRepoLine `json:"others"`
 	OthersTruncated int                `json:"others_truncated"`
 	Worktree        *BoardGitWorktree  `json:"worktree,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v BoardGitSlice) MarshalJSON() ([]byte, error) {
+	type wire BoardGitSlice
+	value := wire(v)
+	if value.Others == nil {
+		value.Others = []BoardGitRepoLine{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // BoardGitWorktree The session's own checkout when it has one. Absent for a session working directly in the project's folders.
@@ -1217,11 +1488,11 @@ type BoardWorker struct {
 	// Latest round job identity when at least one round exists.
 	LatestJobID string `json:"latest_job_id,omitempty"`
 	// Latest 1-based round ordinal when at least one round exists.
-	Round          int                  `json:"round,omitempty"`
-	ScopeMode      string               `json:"scope_mode,omitempty"`
-	WorkspaceState WorkerWorkspaceState `json:"workspace_state,omitempty"`
-	State          WorkerState          `json:"state"`
-	Reason         WorkerStateReason    `json:"reason,omitempty"`
+	Round          int                        `json:"round,omitempty"`
+	ScopeMode      string                     `json:"scope_mode,omitempty"`
+	WorkspaceState WorkerRosterWorkspaceState `json:"workspace_state,omitempty"`
+	State          WorkerState                `json:"state"`
+	Reason         WorkerStateReason          `json:"reason,omitempty"`
 	// Derived display label for state and reason.
 	StateLabel string `json:"state_label,omitempty"`
 	// The worker's latest instruction, else its brief, clipped to one line.
@@ -1293,6 +1564,16 @@ type BriefingRecord struct {
 	Sections       []BriefingRecordSection `json:"sections"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v BriefingRecord) MarshalJSON() ([]byte, error) {
+	type wire BriefingRecord
+	value := wire(v)
+	if value.Sections == nil {
+		value.Sections = []BriefingRecordSection{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // BriefingRecordItem
 type BriefingRecordItem struct {
 	Key        string `json:"key"`
@@ -1332,6 +1613,16 @@ type BriefingResult struct {
 	EvidenceRef BriefingEvidenceRef      `json:"evidence_ref"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v BriefingResult) MarshalJSON() ([]byte, error) {
+	type wire BriefingResult
+	value := wire(v)
+	if value.Summary == nil {
+		value.Summary = []BriefingSummarySection{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // BriefingSectionFailure
 type BriefingSectionFailure struct {
 	SectionID string               `json:"section_id"`
@@ -1369,6 +1660,22 @@ type BriefingSnapshot struct {
 	UpdatedAt         string                   `json:"updated_at,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v BriefingSnapshot) MarshalJSON() ([]byte, error) {
+	type wire BriefingSnapshot
+	value := wire(v)
+	if value.Target == nil {
+		value.Target = map[string]any{}
+	}
+	if value.PendingSections == nil {
+		value.PendingSections = []string{}
+	}
+	if value.SectionFailures == nil {
+		value.SectionFailures = []BriefingSectionFailure{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // BriefingSummarySection
 type BriefingSummarySection struct {
 	SectionID    string `json:"section_id"`
@@ -1381,6 +1688,16 @@ type BriefingSummarySection struct {
 	Model           string   `json:"model"`
 	EvidenceQuality []string `json:"evidence_quality"`
 	CreatedAt       string   `json:"created_at"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v BriefingSummarySection) MarshalJSON() ([]byte, error) {
+	type wire BriefingSummarySection
+	value := wire(v)
+	if value.EvidenceQuality == nil {
+		value.EvidenceQuality = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // CLIOpenEvent A `lycaon open` invocation that the host resolved but did not enact. Device-scoped, so it reaches the window whatever project it is showing. `open` names a project that already exists and may be switched to directly — the human typing the command is the explicit action. `create` only proposes a root: minting a project is a durable act that needs trust, so Den confirms rather than the CLI deciding.
@@ -1465,6 +1782,16 @@ type ChatContentPage struct {
 	Rows  []ChatContentRow `json:"rows,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ChatContentPage) MarshalJSON() ([]byte, error) {
+	type wire ChatContentPage
+	value := wire(v)
+	if value.Spans == nil {
+		value.Spans = []RedactedSpan{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ChatContentReference Retained screened content; the inline field is a bounded preview, never a replacement for this revision.
 type ChatContentReference struct {
 	Field      string `json:"field"`
@@ -1485,11 +1812,31 @@ type ChatContentRow struct {
 	Spans  []RedactedSpan `json:"spans"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ChatContentRow) MarshalJSON() ([]byte, error) {
+	type wire ChatContentRow
+	value := wire(v)
+	if value.Spans == nil {
+		value.Spans = []RedactedSpan{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ChatContentSearchPage
 type ChatContentSearchPage struct {
 	Matches []ChatContentMatch `json:"matches"`
 	// Opaque cursor for the next search page; absent when the search reached the end of the content.
 	NextCursor string `json:"next_cursor,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ChatContentSearchPage) MarshalJSON() ([]byte, error) {
+	type wire ChatContentSearchPage
+	value := wire(v)
+	if value.Matches == nil {
+		value.Matches = []ChatContentMatch{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ChatVault Whether a chat may send values a person stored to recipients it already approved. Times are present only while unlocked.
@@ -1539,6 +1886,16 @@ type CheckpointEvent struct {
 // CheckpointListResponse
 type CheckpointListResponse struct {
 	Checkpoints []CheckpointEvent `json:"checkpoints"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CheckpointListResponse) MarshalJSON() ([]byte, error) {
+	type wire CheckpointListResponse
+	value := wire(v)
+	if value.Checkpoints == nil {
+		value.Checkpoints = []CheckpointEvent{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // CheckpointResponse
@@ -1684,11 +2041,31 @@ type CodeScanEvent struct {
 	LongRunning    bool                  `json:"long_running"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CodeScanEvent) MarshalJSON() ([]byte, error) {
+	type wire CodeScanEvent
+	value := wire(v)
+	if value.Categories == nil {
+		value.Categories = []ScanCategory{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // CodeScanPage Stable newest-first keyset page of project scan history.
 type CodeScanPage struct {
 	Scans []CodeScan `json:"scans"`
 	// Opaque cursor for the next older page, bound to the project root set.
 	NextCursor string `json:"next_cursor,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CodeScanPage) MarshalJSON() ([]byte, error) {
+	type wire CodeScanPage
+	value := wire(v)
+	if value.Scans == nil {
+		value.Scans = []CodeScan{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // CommandActivity
@@ -1721,6 +2098,19 @@ type CommandActivity struct {
 	Spans        []CommandActivitySpan `json:"spans"`
 	// Card for this activity; projected on read and in live snapshots, never stored.
 	Action *ActionDescriptor `json:"action,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CommandActivity) MarshalJSON() ([]byte, error) {
+	type wire CommandActivity
+	value := wire(v)
+	if value.ExecutionIDs == nil {
+		value.ExecutionIDs = []string{}
+	}
+	if value.Spans == nil {
+		value.Spans = []CommandActivitySpan{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // CommandActivitySpan
@@ -1898,6 +2288,16 @@ type CommandObservationStatus struct {
 	Coverage []CommandFolderCoverage `json:"coverage"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CommandObservationStatus) MarshalJSON() ([]byte, error) {
+	type wire CommandObservationStatus
+	value := wire(v)
+	if value.Coverage == nil {
+		value.Coverage = []CommandFolderCoverage{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // CommandProgramNode
 type CommandProgramNode struct {
 	// Host syntax node identity within its program.
@@ -1992,6 +2392,19 @@ type CommandProgramReceiptPage struct {
 	NextCursor        string            `json:"next_cursor,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CommandProgramReceiptPage) MarshalJSON() ([]byte, error) {
+	type wire CommandProgramReceiptPage
+	value := wire(v)
+	if value.Executions == nil {
+		value.Executions = []CommandExecutionReceipt{}
+	}
+	if value.Nodes == nil {
+		value.Nodes = []CommandProgramNode{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // CommandReceiptDocumentPage
 type CommandReceiptDocumentPage struct {
 	// Snapshot these rows belong to.
@@ -2005,6 +2418,16 @@ type CommandReceiptDocumentPage struct {
 	// True when this window reaches the end of the document.
 	Complete bool                `json:"complete"`
 	Rows     []CommandReceiptRow `json:"rows"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CommandReceiptDocumentPage) MarshalJSON() ([]byte, error) {
+	type wire CommandReceiptDocumentPage
+	value := wire(v)
+	if value.Rows == nil {
+		value.Rows = []CommandReceiptRow{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // CommandReceiptMatch
@@ -2028,6 +2451,16 @@ type CommandReceiptSearchPage struct {
 	Matches []CommandReceiptMatch `json:"matches"`
 	// Opaque cursor for the next search page; absent when the search reached the end of the document.
 	NextCursor string `json:"next_cursor,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CommandReceiptSearchPage) MarshalJSON() ([]byte, error) {
+	type wire CommandReceiptSearchPage
+	value := wire(v)
+	if value.Matches == nil {
+		value.Matches = []CommandReceiptMatch{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // CommandRevisionConflict Typed stale-destination fact from the destination owner. A conflict requires fresh preparation; it is never refreshed or replayed.
@@ -2172,6 +2605,16 @@ type ComposeDecisionPhase struct {
 	Options []string `json:"options"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ComposeDecisionPhase) MarshalJSON() ([]byte, error) {
+	type wire ComposeDecisionPhase
+	value := wire(v)
+	if value.Options == nil {
+		value.Options = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ComposeEffectiveSummary
 type ComposeEffectiveSummary struct {
 	Extends                  string                           `json:"extends,omitempty"`
@@ -2185,6 +2628,16 @@ type ComposeEffectiveSummary struct {
 	GatesByPhase             map[string][]string              `json:"gates_by_phase,omitempty"`
 	CoordinatorBrief         string                           `json:"coordinator_brief"`
 	RequiresIsolation        bool                             `json:"requires_isolation,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ComposeEffectiveSummary) MarshalJSON() ([]byte, error) {
+	type wire ComposeEffectiveSummary
+	value := wire(v)
+	if value.Phases == nil {
+		value.Phases = []ComposePhaseSummary{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ComposeExecutionModeTransition
@@ -2203,6 +2656,16 @@ type ComposeFeedbackPhase struct {
 type ComposeFromTemplateRequest struct {
 	TemplateID string         `json:"template_id"`
 	Params     map[string]any `json:"params"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ComposeFromTemplateRequest) MarshalJSON() ([]byte, error) {
+	type wire ComposeFromTemplateRequest
+	value := wire(v)
+	if value.Params == nil {
+		value.Params = map[string]any{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ComposePhaseOnEnter
@@ -2229,6 +2692,16 @@ type ComposePostureTransition struct {
 // ComposeValidationDetails The `details` of a `workflow_validation_failed` error.
 type ComposeValidationDetails struct {
 	Errors []ComposeValidationError `json:"errors"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ComposeValidationDetails) MarshalJSON() ([]byte, error) {
+	type wire ComposeValidationDetails
+	value := wire(v)
+	if value.Errors == nil {
+		value.Errors = []ComposeValidationError{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ComposeValidationError
@@ -2265,6 +2738,16 @@ type ContentApplyPayload struct {
 	Hunks []ContentApplyHunk `json:"hunks"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ContentApplyPayload) MarshalJSON() ([]byte, error) {
+	type wire ContentApplyPayload
+	value := wire(v)
+	if value.Hunks == nil {
+		value.Hunks = []ContentApplyHunk{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ContentReviewRule
 type ContentReviewRule struct {
 	Tool   string `json:"tool,omitempty"`
@@ -2299,6 +2782,16 @@ type ContributionBindingDefault struct {
 	Candidates []string `json:"candidates"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ContributionBindingDefault) MarshalJSON() ([]byte, error) {
+	type wire ContributionBindingDefault
+	value := wire(v)
+	if value.Candidates == nil {
+		value.Candidates = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ContributionChoice
 type ContributionChoice struct {
 	ID          string `json:"id"`
@@ -2318,6 +2811,16 @@ type ContributionChoiceResponse struct {
 	FrameRevision string               `json:"frame_revision"`
 	Provider      string               `json:"provider"`
 	Choices       []ContributionChoice `json:"choices"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ContributionChoiceResponse) MarshalJSON() ([]byte, error) {
+	type wire ContributionChoiceResponse
+	value := wire(v)
+	if value.Choices == nil {
+		value.Choices = []ContributionChoice{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ContributionChoiceSource
@@ -2377,6 +2880,16 @@ type ContributionConfigurationProperty struct {
 	Max       *float64 `json:"max,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ContributionConfigurationProperty) MarshalJSON() ([]byte, error) {
+	type wire ContributionConfigurationProperty
+	value := wire(v)
+	if value.Scope == nil {
+		value.Scope = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ContributionEditorAction
 type ContributionEditorAction struct {
 	ID             string `json:"id"`
@@ -2400,6 +2913,46 @@ type ContributionFrameResponse struct {
 	SearchSources   []ContributionSearchSource          `json:"search_sources"`
 	Operations      []ContributionOperation             `json:"operations"`
 	Notes           []ContributionNote                  `json:"notes"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ContributionFrameResponse) MarshalJSON() ([]byte, error) {
+	type wire ContributionFrameResponse
+	value := wire(v)
+	if value.Commands == nil {
+		value.Commands = []ContributionCommand{}
+	}
+	if value.Menus == nil {
+		value.Menus = []ContributionMenu{}
+	}
+	if value.Keybindings == nil {
+		value.Keybindings = []ContributionKeybinding{}
+	}
+	if value.BindingDefaults == nil {
+		value.BindingDefaults = []ContributionBindingDefault{}
+	}
+	if value.EditorActions == nil {
+		value.EditorActions = []ContributionEditorAction{}
+	}
+	if value.Themes == nil {
+		value.Themes = []ContributionTheme{}
+	}
+	if value.Configuration == nil {
+		value.Configuration = []ContributionConfigurationProperty{}
+	}
+	if value.Requirements == nil {
+		value.Requirements = []ContributionRequirement{}
+	}
+	if value.SearchSources == nil {
+		value.SearchSources = []ContributionSearchSource{}
+	}
+	if value.Operations == nil {
+		value.Operations = []ContributionOperation{}
+	}
+	if value.Notes == nil {
+		value.Notes = []ContributionNote{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ContributionIconNode One shape in a themed glyph, already validated against the host's closed element and attribute vocabularies. Den builds an element from this and sets each attribute individually — no authored string ever becomes markup, so there is no sanitizer to get wrong.
@@ -2436,6 +2989,16 @@ type ContributionInteraction struct {
 	Steps []ContributionInteractionStep `json:"steps"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ContributionInteraction) MarshalJSON() ([]byte, error) {
+	type wire ContributionInteraction
+	value := wire(v)
+	if value.Steps == nil {
+		value.Steps = []ContributionInteractionStep{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ContributionInteractionPredicate
 type ContributionInteractionPredicate struct {
 	Step string `json:"step"`
@@ -2465,6 +3028,16 @@ type ContributionKeybinding struct {
 	AllowInInput bool                   `json:"allow_in_input,omitempty"`
 	Bindings     map[string][]string    `json:"bindings"`
 	When         *ContributionCondition `json:"when,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ContributionKeybinding) MarshalJSON() ([]byte, error) {
+	type wire ContributionKeybinding
+	value := wire(v)
+	if value.Bindings == nil {
+		value.Bindings = map[string][]string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ContributionMenu
@@ -2527,6 +3100,16 @@ type ContributionSearchResponse struct {
 	Results       []ContributionSearchResult `json:"results"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ContributionSearchResponse) MarshalJSON() ([]byte, error) {
+	type wire ContributionSearchResponse
+	value := wire(v)
+	if value.Results == nil {
+		value.Results = []ContributionSearchResult{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ContributionSearchResult
 type ContributionSearchResult struct {
 	ID          string         `json:"id"`
@@ -2579,6 +3162,19 @@ type ContributionTheme struct {
 	Provider string `json:"provider,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ContributionTheme) MarshalJSON() ([]byte, error) {
+	type wire ContributionTheme
+	value := wire(v)
+	if value.Tokens == nil {
+		value.Tokens = map[string]string{}
+	}
+	if value.Syntax == nil {
+		value.Syntax = map[string]ContributionSyntaxStyle{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ContributionWindowColors Theme-authored OKLCH color family for editor windows. Den samples this recipe by stable window identity and enforces display contrast.
 type ContributionWindowColors struct {
 	Main      string   `json:"main"`
@@ -2586,6 +3182,16 @@ type ContributionWindowColors struct {
 	HueSpread float64  `json:"hue_spread"`
 	ChromaMin float64  `json:"chroma_min"`
 	ChromaMax float64  `json:"chroma_max"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ContributionWindowColors) MarshalJSON() ([]byte, error) {
+	type wire ContributionWindowColors
+	value := wire(v)
+	if value.Anchors == nil {
+		value.Anchors = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // CoordinatorLoopProgress
@@ -2640,6 +3246,8 @@ type CopyProjectSourceRequest struct {
 	OperationID string `json:"operation_id"`
 	// Attached root both paths must stay under; omitted uses the primary root
 	RootID string `json:"root_id,omitempty"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Existing root-relative path to copy
 	From string `json:"from"`
 	// Destination root-relative path in the same root; must not already exist
@@ -2700,6 +3308,16 @@ type CostSummary struct {
 	HostMeasuredTokens int `json:"host_measured_tokens,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CostSummary) MarshalJSON() ([]byte, error) {
+	type wire CostSummary
+	value := wire(v)
+	if value.PricingProvenance == nil {
+		value.PricingProvenance = []CostPricingProvenance{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // CoverageAssessment
 type CoverageAssessment struct {
 	ID            string                           `json:"id"`
@@ -2709,10 +3327,30 @@ type CoverageAssessment struct {
 	CitedEvidence []CitationGroundingCitedEvidence `json:"cited_evidence"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CoverageAssessment) MarshalJSON() ([]byte, error) {
+	type wire CoverageAssessment
+	value := wire(v)
+	if value.CitedEvidence == nil {
+		value.CitedEvidence = []CitationGroundingCitedEvidence{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // CoverageReview
 type CoverageReview struct {
 	Revision    string               `json:"revision"`
 	Assessments []CoverageAssessment `json:"assessments"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CoverageReview) MarshalJSON() ([]byte, error) {
+	type wire CoverageReview
+	value := wire(v)
+	if value.Assessments == nil {
+		value.Assessments = []CoverageAssessment{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // CreateApprovalGrantRequest Deliberate Settings creation of one durable grant with scope project or device. Category socket_path takes socket_path; category host takes host_pattern. Execution cards and model tools cannot call this.
@@ -2768,6 +3406,19 @@ type CreateCustomScannerRequest struct {
 	Runtime             *ScanRuntimePolicy `json:"runtime"`
 	// Env var names only (never values)
 	Env []string `json:"env,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CreateCustomScannerRequest) MarshalJSON() ([]byte, error) {
+	type wire CreateCustomScannerRequest
+	value := wire(v)
+	if value.Command == nil {
+		value.Command = []string{}
+	}
+	if value.Categories == nil {
+		value.Categories = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // CreateManagedSecretRequest Stores a value a person entered in project settings. This is the one managed-secret path where a credential travels in a request body: every other path either generates the bytes host-side or slices them from a document the host already holds. The response carries only the capability. Ordinary reads never return the value; authenticated reveal is the sole disclosure path.
@@ -2837,6 +3488,8 @@ type CreateProjectSourceEntryRequest struct {
 	Kind string `json:"kind"`
 	// Attached root the new entry lands on; omitted uses the primary root
 	RootID string `json:"root_id,omitempty"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 }
 
 // CreateProviderRequest
@@ -2891,6 +3544,16 @@ type CreateStandingWatchRequest struct {
 	TimeZone             string               `json:"time_zone,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v CreateStandingWatchRequest) MarshalJSON() ([]byte, error) {
+	type wire CreateStandingWatchRequest
+	value := wire(v)
+	if value.Conditions == nil {
+		value.Conditions = []WatchCondition{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // CredentialIndexingProgress One attached root's credential-file pass that a session waits on. Counts cover the current pass and are observations, not a completion estimate.
 type CredentialIndexingProgress struct {
 	RootID              string `json:"root_id"`
@@ -2927,6 +3590,16 @@ type DenPerfEventsRequest struct {
 	Events []DenPerfEvent `json:"events"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DenPerfEventsRequest) MarshalJSON() ([]byte, error) {
+	type wire DenPerfEventsRequest
+	value := wire(v)
+	if value.Events == nil {
+		value.Events = []DenPerfEvent{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // DetectionMatch
 type DetectionMatch struct {
 	PackID    string `json:"pack_id"`
@@ -2956,6 +3629,16 @@ type DetectionPack struct {
 	LoadWarnings []string `json:"load_warnings,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DetectionPack) MarshalJSON() ([]byte, error) {
+	type wire DetectionPack
+	value := wire(v)
+	if value.Rules == nil {
+		value.Rules = []DetectionRuleSummary{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // DetectionPackImportRequest
 type DetectionPackImportRequest struct {
 	// Absolute path to a folder containing pack.yaml.
@@ -2974,11 +3657,37 @@ type DetectionPackImportResult struct {
 	Rehearsal []string `json:"rehearsal,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DetectionPackImportResult) MarshalJSON() ([]byte, error) {
+	type wire DetectionPackImportResult
+	value := wire(v)
+	if value.RejectedRules == nil {
+		value.RejectedRules = []DetectionPackRejectedRule{}
+	}
+	if value.Ignored == nil {
+		value.Ignored = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // DetectionPackList
 type DetectionPackList struct {
 	Packs []DetectionPack `json:"packs"`
 	// Rows in this project's detection-packs.yaml overlay the merge refused, keyed by pack id. Present only when the request named a project whose overlay applies; a refused row changed nothing, so without this a pack the person believes they turned off is still running.
 	Rejected map[string]DetectionPackRejectedRow `json:"rejected"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DetectionPackList) MarshalJSON() ([]byte, error) {
+	type wire DetectionPackList
+	value := wire(v)
+	if value.Packs == nil {
+		value.Packs = []DetectionPack{}
+	}
+	if value.Rejected == nil {
+		value.Rejected = map[string]DetectionPackRejectedRow{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // DetectionPackRejectedRow
@@ -3023,6 +3732,16 @@ type DraftVersion struct {
 // DraftVersionsResponse
 type DraftVersionsResponse struct {
 	Versions []DraftVersion `json:"versions"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v DraftVersionsResponse) MarshalJSON() ([]byte, error) {
+	type wire DraftVersionsResponse
+	value := wire(v)
+	if value.Versions == nil {
+		value.Versions = []DraftVersion{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // EditorCommandHistory Exact text transition of an explicit editor command, replayable independently of later shared edits.
@@ -3074,6 +3793,16 @@ type EditorDocument struct {
 	SecretScreen       *SecretScreen      `json:"secret_screen,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v EditorDocument) MarshalJSON() ([]byte, error) {
+	type wire EditorDocument
+	value := wire(v)
+	if value.Participants == nil {
+		value.Participants = []EditorParticipant{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // EditorDocumentChange
 type EditorDocumentChange struct {
 	SessionID    string `json:"session_id"`
@@ -3095,6 +3824,16 @@ type EditorDocumentChange struct {
 type EditorDocumentChanges struct {
 	Changes    []EditorDocumentChange `json:"changes"`
 	NextCursor string                 `json:"next_cursor,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v EditorDocumentChanges) MarshalJSON() ([]byte, error) {
+	type wire EditorDocumentChanges
+	value := wire(v)
+	if value.Changes == nil {
+		value.Changes = []EditorDocumentChange{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // EditorDocumentCommandRequest
@@ -3174,9 +3913,32 @@ type EditorDocumentStatuses struct {
 	Missing   []string               `json:"missing"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v EditorDocumentStatuses) MarshalJSON() ([]byte, error) {
+	type wire EditorDocumentStatuses
+	value := wire(v)
+	if value.Documents == nil {
+		value.Documents = []EditorDocumentStatus{}
+	}
+	if value.Missing == nil {
+		value.Missing = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // EditorDocumentStatusesRequest
 type EditorDocumentStatusesRequest struct {
 	DocumentIds []string `json:"document_ids"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v EditorDocumentStatusesRequest) MarshalJSON() ([]byte, error) {
+	type wire EditorDocumentStatusesRequest
+	value := wire(v)
+	if value.DocumentIds == nil {
+		value.DocumentIds = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // EditorParticipant
@@ -3188,6 +3950,16 @@ type EditorParticipant struct {
 	WindowNumber int                   `json:"window_number,omitempty"`
 	Ranges       []EditorPresenceRange `json:"ranges"`
 	Main         int                   `json:"main"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v EditorParticipant) MarshalJSON() ([]byte, error) {
+	type wire EditorParticipant
+	value := wire(v)
+	if value.Ranges == nil {
+		value.Ranges = []EditorPresenceRange{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // EditorPresenceRange
@@ -3234,6 +4006,16 @@ type EditorReplicaFrame struct {
 	SecretScreen       *SecretScreen      `json:"secret_screen,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v EditorReplicaFrame) MarshalJSON() ([]byte, error) {
+	type wire EditorReplicaFrame
+	value := wire(v)
+	if value.Participants == nil {
+		value.Participants = []EditorParticipant{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // EffectComparisonSource
 type EffectComparisonSource struct {
 	Kind     string `json:"kind"`
@@ -3248,6 +4030,16 @@ type ElevatedAccessRecord struct {
 	Scope     ApprovalGrantScope     `json:"scope"`
 	Effects   []ElevatedAccessEffect `json:"effects"`
 	ExpiresAt *time.Time             `json:"expires_at,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ElevatedAccessRecord) MarshalJSON() ([]byte, error) {
+	type wire ElevatedAccessRecord
+	value := wire(v)
+	if value.Effects == nil {
+		value.Effects = []ElevatedAccessEffect{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ElevatedAccessRevokeResult
@@ -3266,6 +4058,44 @@ type ElevatedAccessSummary struct {
 	Total            int                    `json:"total"`
 	Records          []ElevatedAccessRecord `json:"records"`
 	SharedScopes     []ApprovalGrantScope   `json:"shared_scopes"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ElevatedAccessSummary) MarshalJSON() ([]byte, error) {
+	type wire ElevatedAccessSummary
+	value := wire(v)
+	if value.Records == nil {
+		value.Records = []ElevatedAccessRecord{}
+	}
+	if value.SharedScopes == nil {
+		value.SharedScopes = []ApprovalGrantScope{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// EngineWork Named counts of work the engine started since it began, grouped by family. The engine serves it over the API and, when the profile's `settings.yaml` sets `diagnostics.work_snapshot: true`, keeps the same document in the owner-only runtime file `engine-work.json` in the profile directory, rewritten once per batch of counted changes. A caller compares two reads to count the work between them; the counts do not depend on how long that took. New names may appear in any subsystem without a format change; `format` advances only when an existing name changes meaning or a name is removed.
+type EngineWork struct {
+	// Meaning version of the counter and gauge names.
+	Format int64 `json:"format"`
+	// Increments counted since the engine started: one per count added to a family other than `periodic_wakes` and `store_statements_by_loop`, and one per store statement and committed store transaction. A document with a higher sequence reflects more counted work; periodic loop wakes and runtime values are read with the document and do not advance it.
+	Sequence int64 `json:"sequence"`
+	// Monotonic counts by family, then by counter name or label value. A counter never falls while the engine runs, and a family appears once it has counted something. Families keyed by counter name: `runtime` (goroutines_created, gc_cycles), `store` (statements, transactions, rows and pages), `process` (launches), `source_feed` (change_flushes, changes_flushed), `scan` (root_dispatches, claims_deferred), `search` (queries, pages) and `catalog_write_admissions` (acquired, waited). Families keyed by label value: `periodic_wakes` by loop name, counting each wake of a loop that runs on a fixed period; `search_queries_by_budget` by budget (interactive, complete), counting fresh queries; `search_answer_issues` by `<budget>.<reason>`, counting each issue reason a fresh query's answer reports, once per query; `scheduled_wakes` by loop name, counting wakes such a loop armed sooner for due work; `process_launches_by_program` by the executable base name a launch runs; `process_launches_by_kind` by the launch kind of a prepared launch; `api_requests` and `api_requests_completed` by operation ID, counting requests to non-streaming operations as their route matches and as their handler returns; `api_streams_opened` and `api_streams_closed` by operation ID for event streams, which stay open until the client leaves; `catalog_walks_started`, `catalog_walks_full` and `catalog_walks_completed` by source root ID; `broker_acquired`, `broker_waited` and `broker_delayed_with_free_slot` (a grant that waited although its request fit when made) by background resource; `broker_released` by background resource, counting each granted request's release once; `broker_peak_requesters` by background resource, the most requests ever holding or awaiting it at once, which never falls; `startup_tasks`, `background_runner_starts` and `background_runner_attempts` by task name; and `model_discovery_fetches`, `model_discovery_cache_hits`, `model_discovery_joins` and `model_discovery_errors` by provider ID; `store_statements_by_loop` by periodic loop name, counting store statements run under that loop; `blocking_waits` by `<operation>.<kind>`, counting each time a caller found a resource or condition unavailable and blocked, with kinds `lease`, `lock`, `catalog_readiness`, `watcher_settle` and `discovery_fetch`; and `poll_iterations` by `<operation>.<loop>`, counting each recheck after a sleep in a loop waiting on a condition. The operation is the API operation ID of the request that waited, `startup` for recovery work while the engine starts, `prompt_run` for a session turn, or `background` for work outside any operation.
+	Counters map[string]map[string]int64 `json:"counters"`
+	// Current amounts by family, then by name: `runtime` (goroutines), `periodic_period_ms` (each periodic loop's shortest declared period), `periodic_peak_instances` (each periodic loop's peak number of concurrent instances), `periodic_statements_per_wake` (the fixed store statements each periodic loop declares one wake runs when it finds no work, zero when it declares none), `broker_capacity` (the host admission broker's configured capacity: each resource's total under its name, the share background requests compete for under `<resource>.background` where an interactive reserve holds some back, and each lane's bound under `<resource>.per_lane` where lanes are bounded) and `declared_waits` (by `<operation>.<kind>`, the most blocking waits of that kind one run of the operation makes by design).
+	Gauges map[string]map[string]int64 `json:"gauges"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v EngineWork) MarshalJSON() ([]byte, error) {
+	type wire EngineWork
+	value := wire(v)
+	if value.Counters == nil {
+		value.Counters = map[string]map[string]int64{}
+	}
+	if value.Gauges == nil {
+		value.Gauges = map[string]map[string]int64{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ErrorResponse Every API error body. `code` identifies the condition and maps to exactly one HTTP status; clients branch on it, never on `message` or the status alone. The presentation fields are rendered from the host notice catalog.
@@ -3298,6 +4128,16 @@ type ExcludedWorkflow struct {
 	Version string                   `json:"version,omitempty"`
 	Path    string                   `json:"path"`
 	Errors  []ComposeValidationError `json:"errors"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ExcludedWorkflow) MarshalJSON() ([]byte, error) {
+	type wire ExcludedWorkflow
+	value := wire(v)
+	if value.Errors == nil {
+		value.Errors = []ComposeValidationError{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ExtensionConfigurationRequest
@@ -3336,6 +4176,22 @@ type ExtensionDesiredState struct {
 	YAML string `json:"yaml,omitempty"`
 	// e.g. device vs project merge note
 	ScopeNote string `json:"scope_note,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ExtensionDesiredState) MarshalJSON() ([]byte, error) {
+	type wire ExtensionDesiredState
+	value := wire(v)
+	if value.Packs == nil {
+		value.Packs = []ExtensionDesiredPack{}
+	}
+	if value.Disabled == nil {
+		value.Disabled = []string{}
+	}
+	if value.Own == nil {
+		value.Own = map[string]string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ExtensionDiagnostic
@@ -3392,6 +4248,25 @@ type ExtensionMetaPackSummary struct {
 	Extends       []string                `json:"extends"`
 	Diagnostics   []ExtensionDiagnostic   `json:"diagnostics"`
 	Removable     bool                    `json:"removable"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ExtensionMetaPackSummary) MarshalJSON() ([]byte, error) {
+	type wire ExtensionMetaPackSummary
+	value := wire(v)
+	if value.Members == nil {
+		value.Members = []string{}
+	}
+	if value.ConflictsWith == nil {
+		value.ConflictsWith = []string{}
+	}
+	if value.Extends == nil {
+		value.Extends = []string{}
+	}
+	if value.Diagnostics == nil {
+		value.Diagnostics = []ExtensionDiagnostic{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ExtensionMutationResponse The catalog generation this mutation committed, plus what only a write can report. A caller applies this and is current; it never has to read back the state it just wrote.
@@ -3452,6 +4327,19 @@ type ExtensionPackSummary struct {
 	ReferencedBy int `json:"referenced_by,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ExtensionPackSummary) MarshalJSON() ([]byte, error) {
+	type wire ExtensionPackSummary
+	value := wire(v)
+	if value.Dependencies == nil {
+		value.Dependencies = map[string]string{}
+	}
+	if value.MetaPackIDs == nil {
+		value.MetaPackIDs = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ExtensionPackUpdateStatus
 type ExtensionPackUpdateStatus struct {
 	PackID            string                   `json:"pack_id"`
@@ -3462,6 +4350,16 @@ type ExtensionPackUpdateStatus struct {
 	CandidateRevision string                   `json:"candidate_revision,omitempty"`
 	Changes           []ExtensionPackageChange `json:"changes"`
 	Message           string                   `json:"message,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ExtensionPackUpdateStatus) MarshalJSON() ([]byte, error) {
+	type wire ExtensionPackUpdateStatus
+	value := wire(v)
+	if value.Changes == nil {
+		value.Changes = []ExtensionPackageChange{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ExtensionPackageChange
@@ -3503,12 +4401,32 @@ type ExtensionSuggestionsAcceptRequest struct {
 	ExpectedSuggestionRevision string `json:"expected_suggestion_revision"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ExtensionSuggestionsAcceptRequest) MarshalJSON() ([]byte, error) {
+	type wire ExtensionSuggestionsAcceptRequest
+	value := wire(v)
+	if value.PackIDs == nil {
+		value.PackIDs = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ExtensionSuggestionsResponse
 type ExtensionSuggestionsResponse struct {
 	ProjectID string `json:"project_id"`
 	// Digest of the exact parsed project proposal returned in this response.
 	SuggestionRevision string                `json:"suggestion_revision"`
 	Suggestions        []ExtensionSuggestion `json:"suggestions"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ExtensionSuggestionsResponse) MarshalJSON() ([]byte, error) {
+	type wire ExtensionSuggestionsResponse
+	value := wire(v)
+	if value.Suggestions == nil {
+		value.Suggestions = []ExtensionSuggestion{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ExtensionUnitContribution
@@ -3533,6 +4451,16 @@ type ExtensionUnitDetail struct {
 	Content string `json:"content,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ExtensionUnitDetail) MarshalJSON() ([]byte, error) {
+	type wire ExtensionUnitDetail
+	value := wire(v)
+	if value.Contributions == nil {
+		value.Contributions = []ExtensionUnitContribution{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ExtensionUnitSummary
 type ExtensionUnitSummary struct {
 	// Whether project scope may disable this unit under the host catalog floor.
@@ -3543,6 +4471,16 @@ type ExtensionUnitSummary struct {
 	Status                ExtensionUnitStatus         `json:"status"`
 	WinnerPackID          string                      `json:"winner_pack_id,omitempty"`
 	Contributions         []ExtensionUnitContribution `json:"contributions"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ExtensionUnitSummary) MarshalJSON() ([]byte, error) {
+	type wire ExtensionUnitSummary
+	value := wire(v)
+	if value.Contributions == nil {
+		value.Contributions = []ExtensionUnitContribution{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ExtensionsCatalogView One catalog generation, whole. Packs, the units they resolve to, the diagnostics against them, and the desired state that selected them come from one resolve, so no two fields can disagree about the same pack. Every mutation returns this too — a write reports the catalog in force exactly as a read does, which is what lets a client apply the result instead of asking again.
@@ -3562,6 +4500,25 @@ type ExtensionsCatalogView struct {
 	OK bool `json:"ok"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ExtensionsCatalogView) MarshalJSON() ([]byte, error) {
+	type wire ExtensionsCatalogView
+	value := wire(v)
+	if value.Packs == nil {
+		value.Packs = []ExtensionPackSummary{}
+	}
+	if value.MetaPacks == nil {
+		value.MetaPacks = []ExtensionMetaPackSummary{}
+	}
+	if value.Diagnostics == nil {
+		value.Diagnostics = []ExtensionDiagnostic{}
+	}
+	if value.Units == nil {
+		value.Units = []ExtensionUnitSummary{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ExternalAccess
 type ExternalAccess struct {
 	Modes             []ExternalAccessMode            `json:"modes"`
@@ -3574,6 +4531,16 @@ type ExternalAccess struct {
 	DeclaredDestinations []string                  `json:"declared_destinations,omitempty"`
 	Direct               *ExternalAccessDirect     `json:"direct,omitempty"`
 	Detections           []ExternalAccessDetection `json:"detections,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ExternalAccess) MarshalJSON() ([]byte, error) {
+	type wire ExternalAccess
+	value := wire(v)
+	if value.Modes == nil {
+		value.Modes = []ExternalAccessMode{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ExternalAccessDetection
@@ -3663,13 +4630,16 @@ type FileBriefingPreview struct {
 
 // FileBriefingRequest Exact file revision to brief; presentation fields are mutually exclusive.
 type FileBriefingRequest struct {
-	RootID           string `json:"root_id"`
-	Path             string `json:"path"`
-	Presentation     string `json:"presentation"`
-	Trigger          string `json:"trigger"`
-	WorkerID         string `json:"worker_id,omitempty"`
-	DocumentID       string `json:"document_id,omitempty"`
-	DocumentRevision int    `json:"document_revision,omitempty"`
+	RootID       string `json:"root_id"`
+	Path         string `json:"path"`
+	Presentation string `json:"presentation"`
+	Trigger      string `json:"trigger"`
+	// A worker's own copy of the project, for the current presentation.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Expected incarnation token for workspace_key.
+	ExpectedIncarnation string `json:"expected_incarnation,omitempty"`
+	DocumentID          string `json:"document_id,omitempty"`
+	DocumentRevision    int    `json:"document_revision,omitempty"`
 	// Required for version; the host validates the project, root, and path association.
 	VersionID string `json:"version_id,omitempty"`
 }
@@ -3694,6 +4664,19 @@ type FileBriefingResponse struct {
 	UpdatedAt    string `json:"updated_at"`
 	// Present when the summary has an evidence record.
 	EvidenceRef *BriefingEvidenceRef `json:"evidence_ref,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v FileBriefingResponse) MarshalJSON() ([]byte, error) {
+	type wire FileBriefingResponse
+	value := wire(v)
+	if value.Locations == nil {
+		value.Locations = []FileBriefingLocation{}
+	}
+	if value.Sections == nil {
+		value.Sections = []FileBriefingSection{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // FileBriefingSection
@@ -3810,6 +4793,16 @@ type FindingIgnoreListResponse struct {
 	Rules []FindingIgnoreRule `json:"rules"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v FindingIgnoreListResponse) MarshalJSON() ([]byte, error) {
+	type wire FindingIgnoreListResponse
+	value := wire(v)
+	if value.Rules == nil {
+		value.Rules = []FindingIgnoreRule{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // FindingIgnoreRule One loaded entry with the provenance a client needs to know whether it can withdraw it. Bundled entries ship with the binary and belong to no project. `id` is the host's key and is always present, so a listing and a ledger row agree about which decision they mean; an entry written by hand without an `id` of its own is keyed by its predicates and is not withdrawable through this API.
 type FindingIgnoreRule struct {
 	ID      string      `json:"id"`
@@ -3891,10 +4884,33 @@ type FindingLedgerResponse struct {
 	NextCursor string         `json:"next_cursor,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v FindingLedgerResponse) MarshalJSON() ([]byte, error) {
+	type wire FindingLedgerResponse
+	value := wire(v)
+	if value.Entries == nil {
+		value.Entries = []FindingLedgerEntry{}
+	}
+	if value.ByLevel == nil {
+		value.ByLevel = map[string]int{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // FindingsDigest
 type FindingsDigest struct {
 	Findings []Finding `json:"findings"`
 	Revision uint64    `json:"revision"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v FindingsDigest) MarshalJSON() ([]byte, error) {
+	type wire FindingsDigest
+	value := wire(v)
+	if value.Findings == nil {
+		value.Findings = []Finding{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // FindingsEvent
@@ -3929,6 +4945,16 @@ type FolderDetectProject struct {
 	LastOpenedAt time.Time `json:"last_opened_at"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v FolderDetectProject) MarshalJSON() ([]byte, error) {
+	type wire FolderDetectProject
+	value := wire(v)
+	if value.Roots == nil {
+		value.Roots = []ProjectRoot{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // FormatSettings Settings in effect under a tool's configuration, in one vocabulary
 // across tools: what the configuration declares, else the tool's fixed
 // default. A property is omitted when neither gives a value or the tool
@@ -3956,6 +4982,16 @@ type FormatSettingsSource struct {
 	Settings FormatSettings `json:"settings"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v FormatSettingsSource) MarshalJSON() ([]byte, error) {
+	type wire FormatSettingsSource
+	value := wire(v)
+	if value.Configs == nil {
+		value.Configs = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // FullScanRequest A complete pass of every admitted file by the named scanners, or by every selected scanner when none are named. The only way a full pass starts; automatic scanning is incremental.
 type FullScanRequest struct {
 	Kind       string   `json:"kind,omitempty"`
@@ -3969,6 +5005,16 @@ type FullScanResponse struct {
 	Overview SecurityOverview   `json:"overview"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v FullScanResponse) MarshalJSON() ([]byte, error) {
+	type wire FullScanResponse
+	value := wire(v)
+	if value.Passes == nil {
+		value.Passes = []SecurityFullPass{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // GitBranchEntry
 type GitBranchEntry struct {
 	Name    string `json:"name"`
@@ -3979,6 +5025,16 @@ type GitBranchEntry struct {
 type GitBranchesView struct {
 	WorktreeID string           `json:"worktree_id,omitempty"`
 	Branches   []GitBranchEntry `json:"branches"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v GitBranchesView) MarshalJSON() ([]byte, error) {
+	type wire GitBranchesView
+	value := wire(v)
+	if value.Branches == nil {
+		value.Branches = []GitBranchEntry{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // GitChangeComparisonSource
@@ -3999,6 +5055,16 @@ type GitChangesPage struct {
 	Refreshing bool           `json:"refreshing"`
 	Files      []GitFileEntry `json:"files"`
 	NextCursor string         `json:"next_cursor,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v GitChangesPage) MarshalJSON() ([]byte, error) {
+	type wire GitChangesPage
+	value := wire(v)
+	if value.Files == nil {
+		value.Files = []GitFileEntry{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // GitCheckoutRequest
@@ -4053,6 +5119,16 @@ type GitDiffView struct {
 	HeadSHA    string            `json:"head_sha,omitempty"`
 	Patch      string            `json:"patch"`
 	Files      []GitDiffStatItem `json:"files"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v GitDiffView) MarshalJSON() ([]byte, error) {
+	type wire GitDiffView
+	value := wire(v)
+	if value.Files == nil {
+		value.Files = []GitDiffStatItem{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // GitFileEntry
@@ -4122,11 +5198,31 @@ type GitRepoEntry struct {
 	StatusPending bool `json:"status_pending,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v GitRepoEntry) MarshalJSON() ([]byte, error) {
+	type wire GitRepoEntry
+	value := wire(v)
+	if value.RootIDs == nil {
+		value.RootIDs = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // GitReposView
 type GitReposView struct {
 	Repos []GitRepoEntry `json:"repos"`
 	// Repository id for the session's active root when available; omitted when the set has no available repository.
 	ActiveRepoID string `json:"active_repo_id,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v GitReposView) MarshalJSON() ([]byte, error) {
+	type wire GitReposView
+	value := wire(v)
+	if value.Repos == nil {
+		value.Repos = []GitRepoEntry{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // GitStashEntry
@@ -4152,6 +5248,16 @@ type GitStashesView struct {
 	Stashes    []GitStashEntry `json:"stashes"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v GitStashesView) MarshalJSON() ([]byte, error) {
+	type wire GitStashesView
+	value := wire(v)
+	if value.Stashes == nil {
+		value.Stashes = []GitStashEntry{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // GitStatusSummary
 type GitStatusSummary struct {
 	Available  bool     `json:"available"`
@@ -4173,6 +5279,16 @@ type GitStatusSummary struct {
 	StagedCount   int    `json:"staged_count"`
 	UnstagedCount int    `json:"unstaged_count"`
 	ChangedCount  int    `json:"changed_count"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v GitStatusSummary) MarshalJSON() ([]byte, error) {
+	type wire GitStatusSummary
+	value := wire(v)
+	if value.RootIDs == nil {
+		value.RootIDs = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // GitWorktreeBindRequest Creates a worktree for a chat in one project repository.
@@ -4214,6 +5330,16 @@ type GitWorktreeEntry struct {
 	Behind            int      `json:"behind,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v GitWorktreeEntry) MarshalJSON() ([]byte, error) {
+	type wire GitWorktreeEntry
+	value := wire(v)
+	if value.WorkerIDs == nil {
+		value.WorkerIDs = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // GitWorktreeLandResult Outcome of landing a session branch into the recorded base branch in the project folder. landed false with reason nothing_to_land is success with nothing to do; other reasons are refusals.
 type GitWorktreeLandResult struct {
 	Landed     bool   `json:"landed"`
@@ -4224,6 +5350,16 @@ type GitWorktreeLandResult struct {
 	Reason string `json:"reason"`
 	// Repo-toplevel-relative conflict paths when reason is conflict.
 	Conflicts []string `json:"conflicts"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v GitWorktreeLandResult) MarshalJSON() ([]byte, error) {
+	type wire GitWorktreeLandResult
+	value := wire(v)
+	if value.Conflicts == nil {
+		value.Conflicts = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // GitWorktreeView One chat's worktree binding. When bound is false, every other field is absent or zero except session_id. State is absent when unbound.
@@ -4261,6 +5397,16 @@ type GitWorktreesView struct {
 	ProjectCheckoutID string             `json:"project_checkout_id,omitempty"`
 	BoundWorktreeID   string             `json:"bound_worktree_id,omitempty"`
 	Worktrees         []GitWorktreeEntry `json:"worktrees"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v GitWorktreesView) MarshalJSON() ([]byte, error) {
+	type wire GitWorktreesView
+	value := wire(v)
+	if value.Worktrees == nil {
+		value.Worktrees = []GitWorktreeEntry{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // GroundingEvent
@@ -4358,6 +5504,16 @@ type HistoryRetentionPreview struct {
 	Complete             bool                    `json:"complete"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v HistoryRetentionPreview) MarshalJSON() ([]byte, error) {
+	type wire HistoryRetentionPreview
+	value := wire(v)
+	if value.Candidates == nil {
+		value.Candidates = []HistoryPruneCandidate{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // HistoryRetentionRequest
 type HistoryRetentionRequest struct {
 	Policy       HistoryRetentionPolicy `json:"policy,omitempty"`
@@ -4387,6 +5543,19 @@ type HistoryStorageStatus struct {
 	Classes     []HistoryClassUsage    `json:"classes,omitempty"`
 	Lanes       []HistoryStorageLane   `json:"lanes"`
 	Protections []HistoryProtection    `json:"protections"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v HistoryStorageStatus) MarshalJSON() ([]byte, error) {
+	type wire HistoryStorageStatus
+	value := wire(v)
+	if value.Lanes == nil {
+		value.Lanes = []HistoryStorageLane{}
+	}
+	if value.Protections == nil {
+		value.Protections = []HistoryProtection{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // HomeStart The caller's view of one Home submission. IDs appear once their rows are committed; revision increases with every change.
@@ -4457,6 +5626,16 @@ type HostInfo struct {
 	Capabilities []HostCapability `json:"capabilities"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v HostInfo) MarshalJSON() ([]byte, error) {
+	type wire HostInfo
+	value := wire(v)
+	if value.Capabilities == nil {
+		value.Capabilities = []HostCapability{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // HostResource
 type HostResource struct {
 	ID            string                         `json:"id"`
@@ -4475,6 +5654,19 @@ type HostResource struct {
 	Surfaces      []HostResourceExecutionSurface `json:"surfaces"`
 	Connections   []HostResourceConnection       `json:"connections"`
 	CheckedAt     string                         `json:"checked_at"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v HostResource) MarshalJSON() ([]byte, error) {
+	type wire HostResource
+	value := wire(v)
+	if value.Surfaces == nil {
+		value.Surfaces = []HostResourceExecutionSurface{}
+	}
+	if value.Connections == nil {
+		value.Connections = []HostResourceConnection{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // HostResourceConnection
@@ -4500,9 +5692,32 @@ type HostResourcesResponse struct {
 	Fingerprint     string                   `json:"fingerprint"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v HostResourcesResponse) MarshalJSON() ([]byte, error) {
+	type wire HostResourcesResponse
+	value := wire(v)
+	if value.Resources == nil {
+		value.Resources = []HostResource{}
+	}
+	if value.Diagnostics == nil {
+		value.Diagnostics = []HostResourceDiagnostic{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // HostSecretRedactionMeta Host-recorded provenance for spans replaced in this message copy. Presence is authoritative; literal marker text in content is not a redaction signal. Every replacement in this copy is listed, so a client renders from the list rather than by searching content, and the list describes this copy alone rather than accumulating across projections of one message.
 type HostSecretRedactionMeta struct {
 	Spans []RedactedSpan `json:"spans"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v HostSecretRedactionMeta) MarshalJSON() ([]byte, error) {
+	type wire HostSecretRedactionMeta
+	value := wire(v)
+	if value.Spans == nil {
+		value.Spans = []RedactedSpan{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // IndexWarmingMeta
@@ -4570,6 +5785,16 @@ type InvocationReceipt struct {
 type InvocationReceiptList struct {
 	Invocations []InvocationReceipt `json:"invocations"`
 	NextCursor  string              `json:"next_cursor,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v InvocationReceiptList) MarshalJSON() ([]byte, error) {
+	type wire InvocationReceiptList
+	value := wire(v)
+	if value.Invocations == nil {
+		value.Invocations = []InvocationReceipt{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // KeepWatchRequest
@@ -4667,6 +5892,16 @@ type LocalDataClearResponse struct {
 	Results []LocalDataClearResult `json:"results"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v LocalDataClearResponse) MarshalJSON() ([]byte, error) {
+	type wire LocalDataClearResponse
+	value := wire(v)
+	if value.Results == nil {
+		value.Results = []LocalDataClearResult{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // LocalDataClearResult
 type LocalDataClearResult struct {
 	ID   LocalDataBucketId `json:"id"`
@@ -4679,6 +5914,16 @@ type LocalDataClearResult struct {
 // LocalDataStatus
 type LocalDataStatus struct {
 	Buckets []LocalDataBucketStatus `json:"buckets"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v LocalDataStatus) MarshalJSON() ([]byte, error) {
+	type wire LocalDataStatus
+	value := wire(v)
+	if value.Buckets == nil {
+		value.Buckets = []LocalDataBucketStatus{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // LocalGenerationRepairResult
@@ -4774,6 +6019,16 @@ type LogDigestFacet struct {
 	Values []LogDigestFacetValue `json:"values"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v LogDigestFacet) MarshalJSON() ([]byte, error) {
+	type wire LogDigestFacet
+	value := wire(v)
+	if value.Values == nil {
+		value.Values = []LogDigestFacetValue{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // LogDigestFacetValue
 type LogDigestFacetValue struct {
 	Value string `json:"value"`
@@ -4848,6 +6103,8 @@ type MakeProjectSourceEditableRequest struct {
 	Path string `json:"path"`
 	// Attached root that contains the file.
 	RootID string `json:"root_id"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// SHA-256 from the matching source read; stale bytes are refused with 409 source_write_conflict.
 	BaseSHA256 string `json:"base_sha256"`
 }
@@ -4921,6 +6178,16 @@ type ManagedSecretList struct {
 	Secrets []ManagedSecret `json:"secrets"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ManagedSecretList) MarshalJSON() ([]byte, error) {
+	type wire ManagedSecretList
+	value := wire(v)
+	if value.Secrets == nil {
+		value.Secrets = []ManagedSecret{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ManagedSecretRevealChallenge One short-lived request for native user-presence authentication. The proof payload is opaque canonical bytes; the native shell signs it only after the operating system verifies the device user.
 type ManagedSecretRevealChallenge struct {
 	ChallengeID string `json:"challenge_id"`
@@ -4967,6 +6234,16 @@ type ManagedSecretUseList struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ManagedSecretUseList) MarshalJSON() ([]byte, error) {
+	type wire ManagedSecretUseList
+	value := wire(v)
+	if value.Uses == nil {
+		value.Uses = []ManagedSecretUse{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ManagedSecretUseRecipient
 type ManagedSecretUseRecipient struct {
 	Label   string `json:"label"`
@@ -4976,6 +6253,16 @@ type ManagedSecretUseRecipient struct {
 // McpCheckResponse
 type McpCheckResponse struct {
 	Providers []McpCheckRow `json:"providers"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v McpCheckResponse) MarshalJSON() ([]byte, error) {
+	type wire McpCheckResponse
+	value := wire(v)
+	if value.Providers == nil {
+		value.Providers = []McpCheckRow{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // McpCheckRow
@@ -5060,6 +6347,16 @@ type McpProviderListResponse struct {
 	Providers []McpProvider `json:"providers"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v McpProviderListResponse) MarshalJSON() ([]byte, error) {
+	type wire McpProviderListResponse
+	value := wire(v)
+	if value.Providers == nil {
+		value.Providers = []McpProvider{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // McpRecipe
 type McpRecipe struct {
 	ID               string            `json:"id"`
@@ -5088,6 +6385,16 @@ type McpRecipeCatalogResponse struct {
 	Recipes []McpRecipe `json:"recipes"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v McpRecipeCatalogResponse) MarshalJSON() ([]byte, error) {
+	type wire McpRecipeCatalogResponse
+	value := wire(v)
+	if value.Recipes == nil {
+		value.Recipes = []McpRecipe{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // McpRecipeEnvKey
 type McpRecipeEnvKey struct {
 	Key   string `json:"key"`
@@ -5104,6 +6411,16 @@ type McpToolInfo struct {
 // McpToolListResponse
 type McpToolListResponse struct {
 	Tools []McpToolInfo `json:"tools"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v McpToolListResponse) MarshalJSON() ([]byte, error) {
+	type wire McpToolListResponse
+	value := wire(v)
+	if value.Tools == nil {
+		value.Tools = []McpToolInfo{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // MessageContentPart
@@ -5140,6 +6457,13 @@ type MessageContentPart struct {
 	EndLine int `json:"end_line,omitempty"`
 }
 
+// MessageDiet Host diet strategy override stamped at commit.
+type MessageDiet struct {
+	// The strategy, such as preserve_structure.
+	Stamp  string            `json:"stamp"`
+	Source MessageDietSource `json:"source,omitempty"`
+}
+
 // MessageEvent One transcript row change. message is always the full post-write row: apply it as a whole-row snapshot ordered by seq, never a field merge onto a cached row — an absent field means the row no longer has it.
 type MessageEvent struct {
 	SessionID string          `json:"session_id"`
@@ -5152,6 +6476,16 @@ type MessageEvent struct {
 type MessageNavigationResponse struct {
 	ContentSHA256 string                `json:"content_sha256"`
 	References    []NavigationReference `json:"references"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v MessageNavigationResponse) MarshalJSON() ([]byte, error) {
+	type wire MessageNavigationResponse
+	value := wire(v)
+	if value.References == nil {
+		value.References = []NavigationReference{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ModelPolicy An absent coordinator or lite assigns no model at this layer.
@@ -5205,20 +6539,27 @@ type NavigationReference struct {
 	RootID    string `json:"root_id,omitempty"`
 	Path      string `json:"path"`
 	// Host-recorded logical identity for a file outside the project folders.
-	FileID    string              `json:"file_id,omitempty"`
-	EntryKind NavigationEntryKind `json:"entry_kind,omitempty"`
-	Status    NavigationStatus    `json:"status"`
+	FileID            string                      `json:"file_id,omitempty"`
+	EntryKind         NavigationEntryKind         `json:"entry_kind,omitempty"`
+	Status            NavigationStatus            `json:"status"`
+	UnavailableReason NavigationUnavailableReason `json:"unavailable_reason,omitempty"`
 	// True only for an authored Markdown destination, rather than an inferred prose path.
 	Explicit bool `json:"explicit"`
 	// The current address is absent and has retained deletion history. Availability is rechecked when opening.
-	Deleted    bool               `json:"deleted,omitempty"`
-	RepoID     string             `json:"repo_id,omitempty"`
-	WorktreeID string             `json:"worktree_id,omitempty"`
-	Revision   string             `json:"revision,omitempty"`
-	WorkerID   string             `json:"worker_id,omitempty"`
-	Line       int                `json:"line,omitempty"`
-	EndLine    int                `json:"end_line,omitempty"`
-	Candidates []NavigationTarget `json:"candidates,omitempty"`
+	Deleted    bool   `json:"deleted,omitempty"`
+	RepoID     string `json:"repo_id,omitempty"`
+	WorktreeID string `json:"worktree_id,omitempty"`
+	Revision   string `json:"revision,omitempty"`
+	WorkerID   string `json:"worker_id,omitempty"`
+	// Worker workspace key when this target belongs to a worker's own copy of the project.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Opaque incarnation token of the worker workspace at resolution time.
+	Incarnation string `json:"incarnation,omitempty"`
+	// Subject checkpoint identifier when a reviewer link resolves to a checkpoint.
+	CheckpointID string             `json:"checkpoint_id,omitempty"`
+	Line         int                `json:"line,omitempty"`
+	EndLine      int                `json:"end_line,omitempty"`
+	Candidates   []NavigationTarget `json:"candidates,omitempty"`
 }
 
 // NavigationTarget
@@ -5230,6 +6571,12 @@ type NavigationTarget struct {
 	FileID    string              `json:"file_id,omitempty"`
 	EntryKind NavigationEntryKind `json:"entry_kind"`
 	WorkerID  string              `json:"worker_id,omitempty"`
+	// Worker workspace key when this target belongs to a worker's own copy of the project.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Opaque incarnation token of the worker workspace at resolution time.
+	Incarnation string `json:"incarnation,omitempty"`
+	// Subject checkpoint identifier when a reviewer link resolves to a checkpoint.
+	CheckpointID string `json:"checkpoint_id,omitempty"`
 	// Verified repository identifier when the target belongs to an attached Git repository.
 	RepoID string `json:"repo_id,omitempty"`
 	// Verified registered checkout identifier when the target belongs to a Git checkout.
@@ -5276,6 +6623,8 @@ type OpenEditorDocumentRequest struct {
 	Path string `json:"path,omitempty"`
 	// Attached root that contains the file.
 	RootID string `json:"root_id,omitempty"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Stable id for the client view opening the document.
 	ClientID string `json:"client_id"`
 	// Explicit decoding for BOM-less UTF-16 text.
@@ -5343,11 +6692,31 @@ type OverlayMergeSharedPath struct {
 	OverlayIDs []string `json:"overlay_ids"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v OverlayMergeSharedPath) MarshalJSON() ([]byte, error) {
+	type wire OverlayMergeSharedPath
+	value := wire(v)
+	if value.OverlayIDs == nil {
+		value.OverlayIDs = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // OverlayPromotion Project file snapshots recorded by the host at the merge event.
 type OverlayPromotion struct {
 	Files []FileEditSnapshot `json:"files"`
 	// Further promoted text changes that files does not hold because the result reached its bound. Source history holds them.
 	FilesOmitted int `json:"files_omitted,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v OverlayPromotion) MarshalJSON() ([]byte, error) {
+	type wire OverlayPromotion
+	value := wire(v)
+	if value.Files == nil {
+		value.Files = []FileEditSnapshot{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // PendingFeedback Live coordinator→human ask awaiting a response.
@@ -5464,6 +6833,16 @@ type PreflightReport struct {
 	AttachmentCapabilities AttachmentCapabilities `json:"attachment_capabilities"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v PreflightReport) MarshalJSON() ([]byte, error) {
+	type wire PreflightReport
+	value := wire(v)
+	if value.Probes == nil {
+		value.Probes = []PreflightProbe{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // PresenceChallenge One short-lived request for native user-presence verification. The proof payload is opaque canonical bytes naming its purpose and subject; the native shell signs it only after the operating system verifies the device user. The API bearer can begin a challenge but cannot complete one.
 type PresenceChallenge struct {
 	ChallengeID string `json:"challenge_id"`
@@ -5534,6 +6913,16 @@ type PreviewListResponse struct {
 	Previews []PreviewAttachment `json:"previews"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v PreviewListResponse) MarshalJSON() ([]byte, error) {
+	type wire PreviewListResponse
+	value := wire(v)
+	if value.Previews == nil {
+		value.Previews = []PreviewAttachment{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // PreviewWatchRequest
 type PreviewWatchRequest struct {
 	Watching bool   `json:"watching"`
@@ -5575,10 +6964,30 @@ type ProgressCompleteMeta struct {
 	Steps []ProgressStep `json:"steps"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProgressCompleteMeta) MarshalJSON() ([]byte, error) {
+	type wire ProgressCompleteMeta
+	value := wire(v)
+	if value.Steps == nil {
+		value.Steps = []ProgressStep{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ProgressDigest
 type ProgressDigest struct {
 	Steps    []ProgressStep `json:"steps"`
 	Revision uint64         `json:"revision"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProgressDigest) MarshalJSON() ([]byte, error) {
+	type wire ProgressDigest
+	value := wire(v)
+	if value.Steps == nil {
+		value.Steps = []ProgressStep{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ProgressEvent
@@ -5650,6 +7059,16 @@ type Project struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v Project) MarshalJSON() ([]byte, error) {
+	type wire Project
+	value := wire(v)
+	if value.Roots == nil {
+		value.Roots = []ProjectRoot{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ProjectAgentContext Actual repository guidance available at one root-relative path. Built by the same AGENTS.md and project-skill resolvers used for model context.
 type ProjectAgentContext struct {
 	ProjectID           string                    `json:"project_id"`
@@ -5659,6 +7078,19 @@ type ProjectAgentContext struct {
 	SkillsEnabled       bool                      `json:"skills_enabled"`
 	Instructions        []AgentContextInstruction `json:"instructions"`
 	Skills              []AgentContextSkill       `json:"skills"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectAgentContext) MarshalJSON() ([]byte, error) {
+	type wire ProjectAgentContext
+	value := wire(v)
+	if value.Instructions == nil {
+		value.Instructions = []AgentContextInstruction{}
+	}
+	if value.Skills == nil {
+		value.Skills = []AgentContextSkill{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ProjectBackgroundEvent Project-scoped background command lifecycle or listening port change.
@@ -5696,11 +7128,31 @@ type ProjectBackgroundProcess struct {
 	TerminationReason BackgroundProcessTerminationReason `json:"termination_reason,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectBackgroundProcess) MarshalJSON() ([]byte, error) {
+	type wire ProjectBackgroundProcess
+	value := wire(v)
+	if value.Ports == nil {
+		value.Ports = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ProjectBackgroundProcessListResponse
 type ProjectBackgroundProcessListResponse struct {
 	Processes []ProjectBackgroundProcess `json:"processes"`
 	// Monotonic per-project background command revision.
 	Revision int64 `json:"revision"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectBackgroundProcessListResponse) MarshalJSON() ([]byte, error) {
+	type wire ProjectBackgroundProcessListResponse
+	value := wire(v)
+	if value.Processes == nil {
+		value.Processes = []ProjectBackgroundProcess{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ProjectCostReport
@@ -5721,6 +7173,16 @@ type ProjectCostReport struct {
 	Sessions []ProjectCostSession `json:"sessions"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectCostReport) MarshalJSON() ([]byte, error) {
+	type wire ProjectCostReport
+	value := wire(v)
+	if value.Sessions == nil {
+		value.Sessions = []ProjectCostSession{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ProjectCostSession
 type ProjectCostSession struct {
 	Session SessionSummary `json:"session"`
@@ -5739,6 +7201,16 @@ type ProjectListResponse struct {
 	Projects []Project `json:"projects"`
 	// Opaque cursor for the next project page; empty or omitted at the end.
 	NextCursor string `json:"next_cursor,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectListResponse) MarshalJSON() ([]byte, error) {
+	type wire ProjectListResponse
+	value := wire(v)
+	if value.Projects == nil {
+		value.Projects = []Project{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ProjectPromotion
@@ -5762,6 +7234,19 @@ type ProjectRemovalAssessment struct {
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectRemovalAssessment) MarshalJSON() ([]byte, error) {
+	type wire ProjectRemovalAssessment
+	value := wire(v)
+	if value.Checks == nil {
+		value.Checks = []ProjectRemovalCheck{}
+	}
+	if value.Extensions == nil {
+		value.Extensions = []ProjectRemovalExtension{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ProjectRemovalCheck
 type ProjectRemovalCheck struct {
 	ProjectID string                   `json:"project_id"`
@@ -5777,6 +7262,16 @@ type ProjectRemovalExtension struct {
 	PackID      string                 `json:"pack_id"`
 	Disposition string                 `json:"disposition"`
 	Reasons     []ProjectRemovalReason `json:"reasons"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectRemovalExtension) MarshalJSON() ([]byte, error) {
+	type wire ProjectRemovalExtension
+	value := wire(v)
+	if value.Reasons == nil {
+		value.Reasons = []ProjectRemovalReason{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ProjectRemovalProgress Live host-owned progress; absent once the recorded operation settles.
@@ -5800,6 +7295,16 @@ type ProjectRemovalRequest struct {
 	Force            bool     `json:"force"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectRemovalRequest) MarshalJSON() ([]byte, error) {
+	type wire ProjectRemovalRequest
+	value := wire(v)
+	if value.RemoveExtensions == nil {
+		value.RemoveExtensions = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ProjectRemovalResult
 type ProjectRemovalResult struct {
 	Progress          *ProjectRemovalProgress   `json:"progress,omitempty"`
@@ -5818,6 +7323,16 @@ type ProjectRemovalResult struct {
 	Overlays          int                       `json:"overlays"`
 	// Running background commands in this project that blocked an unforced removal.
 	BackgroundProcesses []ProjectBackgroundProcess `json:"background_processes,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectRemovalResult) MarshalJSON() ([]byte, error) {
+	type wire ProjectRemovalResult
+	value := wire(v)
+	if value.Extensions == nil {
+		value.Extensions = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ProjectRoot
@@ -5873,6 +7388,10 @@ type ProjectSourceReadResponse struct {
 	// Physical project or worker workspace that served this read.
 	WorkspaceID   string              `json:"workspace_id"`
 	WorkspaceKind SourceWorkspaceKind `json:"workspace_kind"`
+	// Worker workspace key when this read was served from a worker's own copy of the project.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Opaque incarnation token of the worker workspace at read time.
+	Incarnation string `json:"incarnation,omitempty"`
 	// Normalized repo-relative path (slash-separated)
 	Path string `json:"path"`
 	// Supported host grammar for this path, matching the editor_language contribution fact. Omitted when no supported grammar applies.
@@ -5928,11 +7447,31 @@ type ProjectTrust struct {
 	Surfaces    []ProjectTrustSurface `json:"surfaces"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectTrust) MarshalJSON() ([]byte, error) {
+	type wire ProjectTrust
+	value := wire(v)
+	if value.Surfaces == nil {
+		value.Surfaces = []ProjectTrustSurface{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ProjectTrustReview The shared Trust comparison. Marking it read preserves its identity and files.
 type ProjectTrustReview struct {
 	ID        string            `json:"id"`
 	ProjectID string            `json:"project_id"`
 	Changes   []TrustFileChange `json:"changes"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectTrustReview) MarshalJSON() ([]byte, error) {
+	type wire ProjectTrustReview
+	value := wire(v)
+	if value.Changes == nil {
+		value.Changes = []TrustFileChange{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ProjectTrustSurface One discovered surface joined to what the human enabled and last read.
@@ -5949,6 +7488,16 @@ type ProjectTrustSurface struct {
 	Applying bool `json:"applying"`
 	// Whether the tree matches the version last read. An unseen surface still applies; reading does not change what the agent gets.
 	Seen bool `json:"seen"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectTrustSurface) MarshalJSON() ([]byte, error) {
+	type wire ProjectTrustSurface
+	value := wire(v)
+	if value.Items == nil {
+		value.Items = []TrustSurfaceItem{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ProjectWatch
@@ -5969,6 +7518,16 @@ type ProjectWatchListResponse struct {
 	DailySpendCapNanoUsd     int64          `json:"daily_spend_cap_nano_usd"`
 	HasUnpricedStandingWatch bool           `json:"has_unpriced_standing_watch"`
 	EnabledStandingTotal     int            `json:"enabled_standing_total"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProjectWatchListResponse) MarshalJSON() ([]byte, error) {
+	type wire ProjectWatchListResponse
+	value := wire(v)
+	if value.Watches == nil {
+		value.Watches = []ProjectWatch{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // PromoteProjectRequest
@@ -6081,6 +7640,16 @@ type ProviderKindListResponse struct {
 	Kinds []ProviderKindTemplate `json:"kinds"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProviderKindListResponse) MarshalJSON() ([]byte, error) {
+	type wire ProviderKindListResponse
+	value := wire(v)
+	if value.Kinds == nil {
+		value.Kinds = []ProviderKindTemplate{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ProviderKindTemplate
 type ProviderKindTemplate struct {
 	Kind          string `json:"kind"`
@@ -6098,6 +7667,16 @@ type ProviderKindTemplate struct {
 // ProviderListResponse
 type ProviderListResponse struct {
 	Providers []ProviderMeta `json:"providers"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProviderListResponse) MarshalJSON() ([]byte, error) {
+	type wire ProviderListResponse
+	value := wire(v)
+	if value.Providers == nil {
+		value.Providers = []ProviderMeta{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ProviderMeta
@@ -6144,6 +7723,16 @@ type ProviderMeta struct {
 	LocalRuntime  *LocalGenerationStatus `json:"local_runtime,omitempty"`
 	// Live /models discovery outcome for this list projection.
 	DiscoveryStatus string `json:"discovery_status,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ProviderMeta) MarshalJSON() ([]byte, error) {
+	type wire ProviderMeta
+	value := wire(v)
+	if value.Models == nil {
+		value.Models = []ProviderModelMeta{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ProviderModelCapabilities
@@ -6236,6 +7825,16 @@ type QueueDraft struct {
 	Revision uint64 `json:"revision"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v QueueDraft) MarshalJSON() ([]byte, error) {
+	type wire QueueDraft
+	value := wire(v)
+	if value.QueueItems == nil {
+		value.QueueItems = []QueueItem{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // QueueEvent
 type QueueEvent struct {
 	Revision uint64 `json:"revision"`
@@ -6309,6 +7908,8 @@ type RenameProjectSourceRequest struct {
 	OperationID string `json:"operation_id"`
 	// Attached root both paths must stay under; omitted uses the primary root
 	RootID string `json:"root_id,omitempty"`
+	// Worker workspace selector; always refused with 403 source_read_only.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
 	// Existing root-relative path to rename or move
 	From string `json:"from"`
 	// Destination root-relative path in the same root; must not already exist
@@ -6342,6 +7943,16 @@ type ReplaceEditorDocumentRetentionRequest struct {
 	DocumentIds     []string `json:"document_ids"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ReplaceEditorDocumentRetentionRequest) MarshalJSON() ([]byte, error) {
+	type wire ReplaceEditorDocumentRetentionRequest
+	value := wire(v)
+	if value.DocumentIds == nil {
+		value.DocumentIds = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ReplaceManagedSecretValueRequest Puts new bytes behind an unchanged reference, or restores a capability whose stored value went missing. Supported agent tooling already holding the reference keeps working. Only Painted Wolf's protected copy changes: this does not modify a project file, rotate an external credential, revoke it, or activate the replacement at its provider. The replaced value is retired, not deleted: its bytes stay readable to provider screening so a credential the agent has already seen keeps being redacted, but a retired value never resolves again.
 type ReplaceManagedSecretValueRequest struct {
 	// The new credential. Never echoed back. Named so the host's own request-capture scrubber redacts it by name. It holds the same length floor as minting: a replacement the screen could not recognize would silently retire a protection that worked.
@@ -6354,10 +7965,21 @@ type ReplaceProjectViewRequest struct {
 	// The window has keyboard focus.
 	Focused  bool                `json:"focused"`
 	Editor   *ViewReportEditor   `json:"editor"`
+	Preview  *ViewReportPreview  `json:"preview"`
 	Diff     *ViewReportPath     `json:"diff"`
 	Folder   *ViewReportPath     `json:"folder"`
 	Search   *ViewReportSearch   `json:"search"`
 	Findings []ViewReportFinding `json:"findings"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ReplaceProjectViewRequest) MarshalJSON() ([]byte, error) {
+	type wire ReplaceProjectViewRequest
+	value := wire(v)
+	if value.Findings == nil {
+		value.Findings = []ViewReportFinding{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // RepoBrief Project orientation summary — languages detected by content via enry, listed in dominant-bytes order.
@@ -6370,6 +7992,16 @@ type RepoBrief struct {
 	Refreshing bool `json:"refreshing,omitempty"`
 	// The observed file population has incomplete coverage, including settled budget omissions or failures. Zero files cannot establish an empty repository when this is true.
 	Incomplete bool `json:"incomplete,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v RepoBrief) MarshalJSON() ([]byte, error) {
+	type wire RepoBrief
+	value := wire(v)
+	if value.Languages == nil {
+		value.Languages = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // RepoLayout Orientation-tier layout sample — Files for tiny repos, TopLevel for small/medium.
@@ -6444,6 +8076,32 @@ type ResolveWorkflowDecisionRequest struct {
 	Secrets          []PromptSecretReferencePart `json:"secrets,omitempty"`
 }
 
+// RestoreWorkerWorkspaceResponse Outcome of an explicit person-initiated worker workspace restore.
+type RestoreWorkerWorkspaceResponse struct {
+	Descriptor WorkerWorkspaceDescriptor `json:"descriptor"`
+	// True when an evicted tree was rebuilt; false when the tree was already present.
+	Restored bool `json:"restored"`
+	// Current opaque incarnation token for the workspace.
+	Incarnation string `json:"incarnation"`
+	// Opaque baseline paths with no stand-in on disk that could not be restored.
+	UnavailableFiles []string `json:"unavailable_files"`
+	// Opaque baseline paths where the project's current copy stood in.
+	SubstitutedFiles []string `json:"substituted_files"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v RestoreWorkerWorkspaceResponse) MarshalJSON() ([]byte, error) {
+	type wire RestoreWorkerWorkspaceResponse
+	value := wire(v)
+	if value.UnavailableFiles == nil {
+		value.UnavailableFiles = []string{}
+	}
+	if value.SubstitutedFiles == nil {
+		value.SubstitutedFiles = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // RetainedComparisonSource
 type RetainedComparisonSource struct {
 	Kind       string `json:"kind"`
@@ -6484,6 +8142,19 @@ type ReviewSettingsResponse struct {
 	Rejected []ProjectSettingsRejectedRow `json:"rejected,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ReviewSettingsResponse) MarshalJSON() ([]byte, error) {
+	type wire ReviewSettingsResponse
+	value := wire(v)
+	if value.ReviewPaths == nil {
+		value.ReviewPaths = []ContentReviewRule{}
+	}
+	if value.MergedFrom == nil {
+		value.MergedFrom = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ReviewedComparisonSource
 type ReviewedComparisonSource struct {
 	Kind                   string `json:"kind"`
@@ -6496,15 +8167,45 @@ type RevokeApprovalGrantsRequest struct {
 	IDs []string `json:"ids"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v RevokeApprovalGrantsRequest) MarshalJSON() ([]byte, error) {
+	type wire RevokeApprovalGrantsRequest
+	value := wire(v)
+	if value.IDs == nil {
+		value.IDs = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // RevokeApprovalGrantsResponse
 type RevokeApprovalGrantsResponse struct {
 	Results []ApprovalGrantRevokeResult `json:"results"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v RevokeApprovalGrantsResponse) MarshalJSON() ([]byte, error) {
+	type wire RevokeApprovalGrantsResponse
+	value := wire(v)
+	if value.Results == nil {
+		value.Results = []ApprovalGrantRevokeResult{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // RevokeElevatedAccessResponse
 type RevokeElevatedAccessResponse struct {
 	Results   []ElevatedAccessRevokeResult `json:"results"`
 	Remaining ElevatedAccessSummary        `json:"remaining"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v RevokeElevatedAccessResponse) MarshalJSON() ([]byte, error) {
+	type wire RevokeElevatedAccessResponse
+	value := wire(v)
+	if value.Results == nil {
+		value.Results = []ElevatedAccessRevokeResult{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // RewindIssue
@@ -6535,6 +8236,19 @@ type RewindPreviewResponse struct {
 	TruncatedMessageCount int                 `json:"truncated_message_count"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v RewindPreviewResponse) MarshalJSON() ([]byte, error) {
+	type wire RewindPreviewResponse
+	value := wire(v)
+	if value.Files == nil {
+		value.Files = []RewindPreviewFile{}
+	}
+	if value.Issues == nil {
+		value.Issues = []RewindIssue{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // RewindSessionRequest
 type RewindSessionRequest struct {
 	// Durable identity for this rewind; exact retries replay the committed result.
@@ -6558,6 +8272,16 @@ type RewindSessionResponse struct {
 	RestoredContentParts []MessageContentPart `json:"restored_content_parts,omitempty"`
 	// Visual artifact ids linked on the anchor ask for Edit restage.
 	RestoredArtifactIDs []string `json:"restored_artifact_ids,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v RewindSessionResponse) MarshalJSON() ([]byte, error) {
+	type wire RewindSessionResponse
+	value := wire(v)
+	if value.RestoredPaths == nil {
+		value.RestoredPaths = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SaveEditorDocumentRequest
@@ -6681,6 +8405,16 @@ type ScanQueryResponse struct {
 	FixedFindings []SecurityFinding `json:"fixed_findings,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ScanQueryResponse) MarshalJSON() ([]byte, error) {
+	type wire ScanQueryResponse
+	value := wire(v)
+	if value.Guidance == nil {
+		value.Guidance = []ScanGuidanceSummary{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ScanRuntimePolicy
 type ScanRuntimePolicy struct {
 	// Runtime after which the scan is reported as long-running but continues.
@@ -6734,14 +8468,44 @@ type ScannerCatalogEntry struct {
 	BinaryFound bool `json:"binary_found"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ScannerCatalogEntry) MarshalJSON() ([]byte, error) {
+	type wire ScannerCatalogEntry
+	value := wire(v)
+	if value.Categories == nil {
+		value.Categories = []ScanCategory{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ScannerCatalogResponse
 type ScannerCatalogResponse struct {
 	Scanners []ScannerCatalogEntry `json:"scanners"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ScannerCatalogResponse) MarshalJSON() ([]byte, error) {
+	type wire ScannerCatalogResponse
+	value := wire(v)
+	if value.Scanners == nil {
+		value.Scanners = []ScannerCatalogEntry{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ScannerCheckResponse
 type ScannerCheckResponse struct {
 	Rows []ScannerCheckRow `json:"rows"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ScannerCheckResponse) MarshalJSON() ([]byte, error) {
+	type wire ScannerCheckResponse
+	value := wire(v)
+	if value.Rows == nil {
+		value.Rows = []ScannerCheckRow{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ScannerCheckRow
@@ -6761,6 +8525,19 @@ type ScannerListResponse struct {
 	Rejected map[string]ScannerRejectedRow `json:"rejected"`
 	// Device path hint for scanners.yaml (no secrets)
 	UserScannersPath string `json:"user_scanners_path,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ScannerListResponse) MarshalJSON() ([]byte, error) {
+	type wire ScannerListResponse
+	value := wire(v)
+	if value.Scanners == nil {
+		value.Scanners = []ScannerSummary{}
+	}
+	if value.Rejected == nil {
+		value.Rejected = map[string]ScannerRejectedRow{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ScannerRejectedRow
@@ -6797,6 +8574,16 @@ type ScannerSummary struct {
 	Runtime        ScanRuntimePolicy `json:"runtime"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ScannerSummary) MarshalJSON() ([]byte, error) {
+	type wire ScannerSummary
+	value := wire(v)
+	if value.Categories == nil {
+		value.Categories = []ScanCategory{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ScopeComparisonSource
 type ScopeComparisonSource struct {
 	Kind                     string `json:"kind"`
@@ -6824,6 +8611,16 @@ type SearchExportRequest struct {
 type SearchFacet struct {
 	Key    string             `json:"key"`
 	Values []SearchFacetValue `json:"values"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SearchFacet) MarshalJSON() ([]byte, error) {
+	type wire SearchFacet
+	value := wire(v)
+	if value.Values == nil {
+		value.Values = []SearchFacetValue{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SearchFacetValue
@@ -6872,7 +8669,8 @@ type SearchHit struct {
 	SymbolKind SourceSymbolKind `json:"symbol_kind,omitempty"`
 	// Code point ranges of `title` the query matched; symbol hits carry them.
 	TitleHighlights []SourceSearchHighlight `json:"title_highlights,omitempty"`
-	CreatedAt       time.Time               `json:"created_at,omitempty"`
+	// When the hit's source was recorded; omitted when the source has no timestamp.
+	CreatedAt *time.Time `json:"created_at,omitempty"`
 }
 
 // SearchInterpretation
@@ -6912,6 +8710,16 @@ type SearchReplaceApplyFile struct {
 	Hunks []int `json:"hunks"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SearchReplaceApplyFile) MarshalJSON() ([]byte, error) {
+	type wire SearchReplaceApplyFile
+	value := wire(v)
+	if value.Hunks == nil {
+		value.Hunks = []int{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SearchReplaceApplyRequest
 type SearchReplaceApplyRequest struct {
 	// Client-generated idempotency key for the complete multi-file replace command; an exact retry returns the original outcome and conflicting reuse returns 409 idempotency_conflict
@@ -6927,11 +8735,31 @@ type SearchReplaceApplyRequest struct {
 	Files           []SearchReplaceApplyFile `json:"files"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SearchReplaceApplyRequest) MarshalJSON() ([]byte, error) {
+	type wire SearchReplaceApplyRequest
+	value := wire(v)
+	if value.Files == nil {
+		value.Files = []SearchReplaceApplyFile{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SearchReplaceApplyResponse
 type SearchReplaceApplyResponse struct {
 	Files []SearchReplaceFileOutcome `json:"files"`
 	// Source-ledger batch shared by every applied file; used for one-click revert
 	BatchID string `json:"batch_id"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SearchReplaceApplyResponse) MarshalJSON() ([]byte, error) {
+	type wire SearchReplaceApplyResponse
+	value := wire(v)
+	if value.Files == nil {
+		value.Files = []SearchReplaceFileOutcome{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SearchReplaceFileOutcome
@@ -6950,6 +8778,16 @@ type SearchReplaceFilePreview struct {
 	Path   string              `json:"path"`
 	SHA256 string              `json:"sha256"`
 	Hunks  []SearchReplaceHunk `json:"hunks"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SearchReplaceFilePreview) MarshalJSON() ([]byte, error) {
+	type wire SearchReplaceFilePreview
+	value := wire(v)
+	if value.Hunks == nil {
+		value.Hunks = []SearchReplaceHunk{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SearchReplaceHunk
@@ -6986,6 +8824,19 @@ type SearchReplacePreviewResponse struct {
 	// A file or hunk limit bounded the preview.
 	Truncated bool          `json:"truncated"`
 	Issues    []SearchIssue `json:"issues"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SearchReplacePreviewResponse) MarshalJSON() ([]byte, error) {
+	type wire SearchReplacePreviewResponse
+	value := wire(v)
+	if value.Files == nil {
+		value.Files = []SearchReplaceFilePreview{}
+	}
+	if value.Issues == nil {
+		value.Issues = []SearchIssue{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SearchRequest
@@ -7025,6 +8876,16 @@ type SearchResponse struct {
 	Issues           []SearchIssue           `json:"issues,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SearchResponse) MarshalJSON() ([]byte, error) {
+	type wire SearchResponse
+	value := wire(v)
+	if value.Hits == nil {
+		value.Hits = []SearchHit{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SecretIgnoreCandidate
 type SecretIgnoreCandidate struct {
 	Value string `json:"value"`
@@ -7041,6 +8902,16 @@ type SecretIgnoreEntry struct {
 // SecretIgnoreList
 type SecretIgnoreList struct {
 	Rules []SecretIgnoreRule `json:"rules"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SecretIgnoreList) MarshalJSON() ([]byte, error) {
+	type wire SecretIgnoreList
+	value := wire(v)
+	if value.Rules == nil {
+		value.Rules = []SecretIgnoreRule{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SecretIgnoreRule
@@ -7149,6 +9020,16 @@ type SecurityFinding struct {
 	History      *SecurityFindingHistory     `json:"history,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SecurityFinding) MarshalJSON() ([]byte, error) {
+	type wire SecurityFinding
+	value := wire(v)
+	if value.Locations == nil {
+		value.Locations = []SecurityFindingLocation{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SecurityFindingCallTrace
 type SecurityFindingCallTrace struct {
 	Location      SecurityFindingLocation   `json:"location"`
@@ -7212,6 +9093,16 @@ type SecurityFullPass struct {
 	Members        []SecurityFullPassMember `json:"members"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SecurityFullPass) MarshalJSON() ([]byte, error) {
+	type wire SecurityFullPass
+	value := wire(v)
+	if value.Members == nil {
+		value.Members = []SecurityFullPassMember{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SecurityFullPassMember One scanner of a full pass and how far it has come.
 type SecurityFullPassMember struct {
 	ScannerID string              `json:"scanner_id"`
@@ -7232,6 +9123,16 @@ type SecurityOverview struct {
 	FixedSinceBaseline      int                    `json:"fixed_since_baseline"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SecurityOverview) MarshalJSON() ([]byte, error) {
+	type wire SecurityOverview
+	value := wire(v)
+	if value.Scanners == nil {
+		value.Scanners = []SecurityScannerState{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SecurityScannerState
 type SecurityScannerState struct {
 	ID          string         `json:"id"`
@@ -7249,6 +9150,16 @@ type SecurityScannerState struct {
 	PassSuperseded bool `json:"pass_superseded"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SecurityScannerState) MarshalJSON() ([]byte, error) {
+	type wire SecurityScannerState
+	value := wire(v)
+	if value.Categories == nil {
+		value.Categories = []ScanCategory{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SecurityScannersSettingsResponse
 type SecurityScannersSettingsResponse struct {
 	// Main switch for Security scanners. When false, Context → Security scanners is hidden, project-open and tool/workflow scans do not run, and scan tools reject.
@@ -7258,6 +9169,16 @@ type SecurityScannersSettingsResponse struct {
 	LandedChangeScope LandedChangeScope `json:"landed_change_scope"`
 	// Effective source re-read policy for scan publications.
 	SourceVerify SourceVerify `json:"source_verify"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SecurityScannersSettingsResponse) MarshalJSON() ([]byte, error) {
+	type wire SecurityScannersSettingsResponse
+	value := wire(v)
+	if value.MergedFrom == nil {
+		value.MergedFrom = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SelectScannerSlotRequest
@@ -7347,6 +9268,25 @@ type SessionBootstrap struct {
 	Previews          []PreviewAttachment       `json:"previews"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SessionBootstrap) MarshalJSON() ([]byte, error) {
+	type wire SessionBootstrap
+	value := wire(v)
+	if value.Workers == nil {
+		value.Workers = []WorkerTask{}
+	}
+	if value.Checkpoints == nil {
+		value.Checkpoints = []CheckpointEvent{}
+	}
+	if value.BackgroundOutputs == nil {
+		value.BackgroundOutputs = []BackgroundProcessOutput{}
+	}
+	if value.Previews == nil {
+		value.Previews = []PreviewAttachment{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SessionCompactResponse
 type SessionCompactResponse struct {
 	Generation      int `json:"generation"`
@@ -7426,6 +9366,16 @@ type SessionListPage struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SessionListPage) MarshalJSON() ([]byte, error) {
+	type wire SessionListPage
+	value := wire(v)
+	if value.Sessions == nil {
+		value.Sessions = []SessionSummary{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SessionProtectionState Persistent app/session protection chrome. Mediation unavailable and full sandbox bypass are distinct — never one ambiguous uncontained banner.
 type SessionProtectionState struct {
 	// A startup override removes the app configuration read floor. Protected key material remains subject to its independent rules.
@@ -7490,6 +9440,22 @@ type SessionTranscriptPage struct {
 	AfterCursor string `json:"after_cursor,omitempty"`
 	// Ord span of the whole transcript this window belongs to (the chat, or one worker run when worker_id was given), read in the same transaction as the rows. Den sizes unloaded history from it so the scroll range covers the whole conversation before every page is resident. Omitted while the transcript has no rows.
 	OrdBounds *TranscriptOrdBounds `json:"ord_bounds,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SessionTranscriptPage) MarshalJSON() ([]byte, error) {
+	type wire SessionTranscriptPage
+	value := wire(v)
+	if value.Messages == nil {
+		value.Messages = []Message{}
+	}
+	if value.TurnClocks == nil {
+		value.TurnClocks = map[string]TurnClock{}
+	}
+	if value.TurnLoads == nil {
+		value.TurnLoads = map[string][]TurnLoad{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SessionUiState
@@ -7575,6 +9541,16 @@ type SettingsLimitsResponse struct {
 	Rejected []ProjectSettingsRejectedRow `json:"rejected,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SettingsLimitsResponse) MarshalJSON() ([]byte, error) {
+	type wire SettingsLimitsResponse
+	value := wire(v)
+	if value.MergedFrom == nil {
+		value.MergedFrom = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SettingsPricing
 type SettingsPricing struct {
 	CostTrackingEnabled bool `json:"cost_tracking_enabled,omitempty"`
@@ -7592,6 +9568,19 @@ type SettingsPricingResponse struct {
 	// Catalog feed rows with at most one selected (`enabled: true`); tracking on requires exactly one.
 	Sources          []SettingsPricingSource `json:"sources"`
 	AvailableSources []PricingSourceMeta     `json:"available_sources"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SettingsPricingResponse) MarshalJSON() ([]byte, error) {
+	type wire SettingsPricingResponse
+	value := wire(v)
+	if value.Sources == nil {
+		value.Sources = []SettingsPricingSource{}
+	}
+	if value.AvailableSources == nil {
+		value.AvailableSources = []PricingSourceMeta{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SettingsPricingSource
@@ -7635,6 +9624,16 @@ type SourceAttributedText struct {
 	Visible bool `json:"visible"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceAttributedText) MarshalJSON() ([]byte, error) {
+	type wire SourceAttributedText
+	value := wire(v)
+	if value.Contributors == nil {
+		value.Contributors = []SourceContributor{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceAttributionInterval Inclusive 1-based line span containing text attributed to an agent change. Spans may overlap when several agents contributed to the same line.
 type SourceAttributionInterval struct {
 	StartLine  int       `json:"start_line"`
@@ -7653,6 +9652,16 @@ type SourceAttributionInterval struct {
 type SourceAttributionResponse struct {
 	HeadSha256 string                      `json:"head_sha256"`
 	Intervals  []SourceAttributionInterval `json:"intervals"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceAttributionResponse) MarshalJSON() ([]byte, error) {
+	type wire SourceAttributionResponse
+	value := wire(v)
+	if value.Intervals == nil {
+		value.Intervals = []SourceAttributionInterval{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceChange One host-authoritative or external filesystem transition. Rename carries from_path; agent/user changes may carry attribution and after_sha256.
@@ -7687,6 +9696,16 @@ type SourceChangesEvent struct {
 	Resync        bool                `json:"resync"`
 	// A git ref surface moved in this window — possibly with no file changes at all (a commit). Consumers refresh git-derived comparisons even when changes is empty.
 	GitChanged bool `json:"git_changed,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceChangesEvent) MarshalJSON() ([]byte, error) {
+	type wire SourceChangesEvent
+	value := wire(v)
+	if value.Changes == nil {
+		value.Changes = []SourceChange{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceChatLocation A place outside the project where a root chat has worked. A Files tree view for the chat lists each visible location as a root whose id is the location id; its rows address files by the location and their path under the anchor.
@@ -7838,6 +9857,19 @@ type SourceComparisonAttribution struct {
 	After  []SourceAttributedText `json:"after"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceComparisonAttribution) MarshalJSON() ([]byte, error) {
+	type wire SourceComparisonAttribution
+	value := wire(v)
+	if value.Before == nil {
+		value.Before = []SourceAttributedText{}
+	}
+	if value.After == nil {
+		value.After = []SourceAttributedText{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceComparisonDetails
 type SourceComparisonDetails struct {
 	Summary                  *SourceComparisonSummary `json:"summary,omitempty"`
@@ -7870,10 +9902,30 @@ type SourceComparisonDigestRequest struct {
 	Sources   []SourceComparisonSelector `json:"sources"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceComparisonDigestRequest) MarshalJSON() ([]byte, error) {
+	type wire SourceComparisonDigestRequest
+	value := wire(v)
+	if value.Sources == nil {
+		value.Sources = []SourceComparisonSelector{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceComparisonDigests
 type SourceComparisonDigests struct {
 	// One digest per requested source, in request order.
 	Digests []SourceComparisonDigest `json:"digests"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceComparisonDigests) MarshalJSON() ([]byte, error) {
+	type wire SourceComparisonDigests
+	value := wire(v)
+	if value.Digests == nil {
+		value.Digests = []SourceComparisonDigest{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceComparisonFold
@@ -7894,6 +9946,16 @@ type SourceComparisonFrame struct {
 	Target *int64                 `json:"target,omitempty"`
 	Anchor SourceComparisonAnchor `json:"anchor"`
 	Rows   []SourceReaderRow      `json:"rows"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceComparisonFrame) MarshalJSON() ([]byte, error) {
+	type wire SourceComparisonFrame
+	value := wire(v)
+	if value.Rows == nil {
+		value.Rows = []SourceReaderRow{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceComparisonIntent
@@ -7920,6 +9982,16 @@ type SourceComparisonSearchPage struct {
 	NextCursor         string              `json:"next_cursor"`
 	Complete           bool                `json:"complete"`
 	Matches            []SourceReaderMatch `json:"matches"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceComparisonSearchPage) MarshalJSON() ([]byte, error) {
+	type wire SourceComparisonSearchPage
+	value := wire(v)
+	if value.Matches == nil {
+		value.Matches = []SourceReaderMatch{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceComparisonSide One exact immutable endpoint. Availability is explicit because version
@@ -7950,6 +10022,16 @@ type SourceComparisonSummary struct {
 	Rows            int                      `json:"rows"`
 	ChangeAreas     []SourceReaderChangeArea `json:"change_areas"`
 	ChangeAreaCount int                      `json:"change_area_count"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceComparisonSummary) MarshalJSON() ([]byte, error) {
+	type wire SourceComparisonSummary
+	value := wire(v)
+	if value.ChangeAreas == nil {
+		value.ChangeAreas = []SourceReaderChangeArea{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceComparisonView
@@ -7991,6 +10073,16 @@ type SourceContext struct {
 	Locations []NavigationTarget `json:"locations"`
 	Truncated bool               `json:"truncated"`
 	View      *ViewContext       `json:"view,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceContext) MarshalJSON() ([]byte, error) {
+	type wire SourceContext
+	value := wire(v)
+	if value.Locations == nil {
+		value.Locations = []NavigationTarget{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceContributor One author of a change. Identity fields the contribution does not have are omitted.
@@ -8044,6 +10136,16 @@ type SourceDefinitionResponse struct {
 	Truncated bool `json:"truncated"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceDefinitionResponse) MarshalJSON() ([]byte, error) {
+	type wire SourceDefinitionResponse
+	value := wire(v)
+	if value.Candidates == nil {
+		value.Candidates = []SourceDefinitionCandidate{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceDeletedFile The last recorded deletion at this exact path in this workspace, with its preceding immutable state. Never an editable working file.
 type SourceDeletedFile struct {
 	DeletedAt time.Time                `json:"deleted_at"`
@@ -8069,6 +10171,16 @@ type SourceDirListing struct {
 	// Whether host filesystem observation covers this directory. A truncated watch covers some directories and not others, so this is answered per listing rather than per root. False tells visible clients to revalidate this directory on a bounded timer.
 	WatchComplete bool             `json:"watch_complete"`
 	Entries       []SourceDirEntry `json:"entries"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceDirListing) MarshalJSON() ([]byte, error) {
+	type wire SourceDirListing
+	value := wire(v)
+	if value.Entries == nil {
+		value.Entries = []SourceDirEntry{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceFileCommit One commit of the file's git lineage, followed across renames. A
@@ -8163,6 +10275,22 @@ type SourceFileVersionsResponse struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceFileVersionsResponse) MarshalJSON() ([]byte, error) {
+	type wire SourceFileVersionsResponse
+	value := wire(v)
+	if value.Versions == nil {
+		value.Versions = []SourceFileVersion{}
+	}
+	if value.Commits == nil {
+		value.Commits = []SourceFileCommit{}
+	}
+	if value.Arrivals == nil {
+		value.Arrivals = []SourceGitChange{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceFormatSettings Formatting settings that each tool's configuration declares for one
 // root-addressed path. A tool appears only when a configuration it reads
 // is in effect for the path.
@@ -8176,6 +10304,19 @@ type SourceFormatSettings struct {
 	// File names the resolution reads. A change to a file with one of
 	// these names can change the settings of paths beneath it.
 	ConfigNames []string `json:"config_names"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceFormatSettings) MarshalJSON() ([]byte, error) {
+	type wire SourceFormatSettings
+	value := wire(v)
+	if value.Sources == nil {
+		value.Sources = []FormatSettingsSource{}
+	}
+	if value.ConfigNames == nil {
+		value.ConfigNames = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceGitChange One observed git ref movement, stated from git's own records (HEAD and
@@ -8216,6 +10357,16 @@ type SourceGitCommitDetails struct {
 	CommittedAt time.Time `json:"committed_at"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceGitCommitDetails) MarshalJSON() ([]byte, error) {
+	type wire SourceGitCommitDetails
+	value := wire(v)
+	if value.Parents == nil {
+		value.Parents = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceGitReview
 type SourceGitReview struct {
 	Change SourceGitChange        `json:"change"`
@@ -8231,6 +10382,16 @@ type SourceGitReview struct {
 	Insertions int    `json:"insertions"`
 	Deletions  int    `json:"deletions"`
 	NextCursor string `json:"next_cursor,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceGitReview) MarshalJSON() ([]byte, error) {
+	type wire SourceGitReview
+	value := wire(v)
+	if value.Files == nil {
+		value.Files = []SourceGitReviewFile{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceGitReviewFile
@@ -8289,6 +10450,18 @@ type SourceHistoryState struct {
 	Redo *SourceHistoryAction `json:"redo"`
 }
 
+// SourceIndexCoverageEvent One root's file index coverage after a pass starts, its first readable generation, its final generation, or a failure. Batches within a pass publish nothing. Counts and resources come from the source index summary.
+type SourceIndexCoverageEvent struct {
+	ProjectID         string           `json:"project_id"`
+	RootID            string           `json:"root_id"`
+	State             SourceIndexState `json:"state"`
+	DiscoveryComplete bool             `json:"discovery_complete"`
+	Refreshing        bool             `json:"refreshing"`
+	// The root's published generation; zero before its first.
+	Revision uint64 `json:"revision"`
+	Error    string `json:"error,omitempty"`
+}
+
 // SourceIndexResource
 type SourceIndexResource struct {
 	Kind string `json:"kind"`
@@ -8313,6 +10486,16 @@ type SourceIndexRootSummary struct {
 	Resources []SourceIndexResource `json:"resources"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceIndexRootSummary) MarshalJSON() ([]byte, error) {
+	type wire SourceIndexRootSummary
+	value := wire(v)
+	if value.Resources == nil {
+		value.Resources = []SourceIndexResource{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceIndexSummary Counts and resources from readable generations, with explicit omissions and pending work for every selected root.
 type SourceIndexSummary struct {
 	State      SourceIndexState          `json:"state"`
@@ -8323,6 +10506,19 @@ type SourceIndexSummary struct {
 	RetryAfterMs int                      `json:"retry_after_ms,omitempty"`
 	FileCount    int                      `json:"file_count"`
 	Roots        []SourceIndexRootSummary `json:"roots"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceIndexSummary) MarshalJSON() ([]byte, error) {
+	type wire SourceIndexSummary
+	value := wire(v)
+	if value.Coverage == nil {
+		value.Coverage = []SourceIndexRootCoverage{}
+	}
+	if value.Roots == nil {
+		value.Roots = []SourceIndexRootSummary{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceInventoryState Project-scoped background source inventory lifecycle. Session creation never waits for this state.
@@ -8359,6 +10555,16 @@ type SourceOperationEvent struct {
 type SourceOperationList struct {
 	Operations []SourceOperationStatus `json:"operations"`
 	NextCursor string                  `json:"next_cursor,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceOperationList) MarshalJSON() ([]byte, error) {
+	type wire SourceOperationList
+	value := wire(v)
+	if value.Operations == nil {
+		value.Operations = []SourceOperationStatus{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceOperationStatus Durable file operation identified by its mutation operation_id. Disconnects leave accepted work running; terminal results survive restart.
@@ -8413,6 +10619,16 @@ type SourcePinGitHead struct {
 type SourcePinList struct {
 	Pins       []SourcePin `json:"pins"`
 	NextCursor string      `json:"next_cursor,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourcePinList) MarshalJSON() ([]byte, error) {
+	type wire SourcePinList
+	value := wire(v)
+	if value.Pins == nil {
+		value.Pins = []SourcePin{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourcePinUpdate
@@ -8490,6 +10706,16 @@ type SourceReaderRow struct {
 	Contributors []SourceContributor `json:"contributors,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceReaderRow) MarshalJSON() ([]byte, error) {
+	type wire SourceReaderRow
+	value := wire(v)
+	if value.Changed == nil {
+		value.Changed = []SourceReaderSpan{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceReaderSide
 type SourceReaderSide struct {
 	Path         string                    `json:"path"`
@@ -8545,10 +10771,30 @@ type SourceRevisionReview struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceRevisionReview) MarshalJSON() ([]byte, error) {
+	type wire SourceRevisionReview
+	value := wire(v)
+	if value.Files == nil {
+		value.Files = []SourceGitReviewFile{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceRevisionsResponse
 type SourceRevisionsResponse struct {
 	// One comparison per root where the revision resolves, primary root first. Empty when it names nothing.
 	Comparisons []SourceRevisionComparison `json:"comparisons"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceRevisionsResponse) MarshalJSON() ([]byte, error) {
+	type wire SourceRevisionsResponse
+	value := wire(v)
+	if value.Comparisons == nil {
+		value.Comparisons = []SourceRevisionComparison{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceSearchHighlight A half-open range of Unicode code point offsets into a matched path or name.
@@ -8570,6 +10816,16 @@ type SourceSearchMatch struct {
 	Path   string `json:"path"`
 	// Ascending, disjoint parts of path the query matched. Empty when the query matched only the root folder's path or was empty.
 	Highlights []SourceSearchHighlight `json:"highlights"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceSearchMatch) MarshalJSON() ([]byte, error) {
+	type wire SourceSearchMatch
+	value := wire(v)
+	if value.Highlights == nil {
+		value.Highlights = []SourceSearchHighlight{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceSearchOutside An absolute query that exists on this host outside every selected root.
@@ -8594,6 +10850,19 @@ type SourceSearchResponse struct {
 	NextCursor string                `json:"next_cursor,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceSearchResponse) MarshalJSON() ([]byte, error) {
+	type wire SourceSearchResponse
+	value := wire(v)
+	if value.Coverage == nil {
+		value.Coverage = []SourceIndexRootCoverage{}
+	}
+	if value.Matches == nil {
+		value.Matches = []SourceSearchMatch{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceSeenFile A file whose latest look is still current, with the effects that look covered.
 type SourceSeenFile struct {
 	FileID string    `json:"file_id"`
@@ -8610,6 +10879,16 @@ type SourceSeenFile struct {
 	EffectsTruncated bool `json:"effects_truncated"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceSeenFile) MarshalJSON() ([]byte, error) {
+	type wire SourceSeenFile
+	value := wire(v)
+	if value.Effects == nil {
+		value.Effects = []SourceWalkEffect{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceSeenList
 type SourceSeenList struct {
 	// Newest look first.
@@ -8618,12 +10897,32 @@ type SourceSeenList struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceSeenList) MarshalJSON() ([]byte, error) {
+	type wire SourceSeenList
+	value := wire(v)
+	if value.Files == nil {
+		value.Files = []SourceSeenFile{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceStepBriefingScope
 type SourceStepBriefingScope struct {
 	Kind     SourceStepBriefingScopeKind `json:"kind"`
 	BranchID string                      `json:"branch_id,omitempty"`
 	RootIds  []string                    `json:"root_ids"`
 	FileID   string                      `json:"file_id,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceStepBriefingScope) MarshalJSON() ([]byte, error) {
+	type wire SourceStepBriefingScope
+	value := wire(v)
+	if value.RootIds == nil {
+		value.RootIds = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceStepBriefingTarget
@@ -8661,6 +10960,16 @@ type SourceSymbolsResponse struct {
 	Truncated bool `json:"truncated"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceSymbolsResponse) MarshalJSON() ([]byte, error) {
+	type wire SourceSymbolsResponse
+	value := wire(v)
+	if value.Symbols == nil {
+		value.Symbols = []SourceSymbol{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceTip What a file ends at. A deletion is an outcome, not a missing one: state
 // absent carries no sha256, so a deleted file stays addressable.
 type SourceTip struct {
@@ -8671,8 +10980,10 @@ type SourceTip struct {
 
 // SourceTreeAddress
 type SourceTreeAddress struct {
-	RootID string `json:"root_id"`
-	Path   string `json:"path"`
+	// Worker workspace key for addresses inside a private worker workspace. Omit for project and outside locations.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	RootID       string `json:"root_id"`
+	Path         string `json:"path"`
 }
 
 // SourceTreeAncestor
@@ -8689,17 +11000,21 @@ type SourceTreeDisclose struct {
 	Disclosures []SourceTreeDisclosure `json:"disclosures"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceTreeDisclose) MarshalJSON() ([]byte, error) {
+	type wire SourceTreeDisclose
+	value := wire(v)
+	if value.Disclosures == nil {
+		value.Disclosures = []SourceTreeDisclosure{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceTreeDisclosure
 type SourceTreeDisclosure struct {
 	Address   SourceTreeAddress `json:"address"`
 	Open      bool              `json:"open"`
 	Recursive bool              `json:"recursive"`
-}
-
-// SourceTreeFilter
-type SourceTreeFilter struct {
-	Kind  string `json:"kind"`
-	Query string `json:"query"`
 }
 
 // SourceTreeFrame
@@ -8708,13 +11023,15 @@ type SourceTreeFrame struct {
 	ViewID             string `json:"view_id"`
 	IntentRevision     string `json:"intent_revision"`
 	ProjectionRevision string `json:"projection_revision"`
-	// Index of the first row outside the project, where the chat's locations begin. Omitted when the view has none, and on filtered frames.
-	OutsideStart *int64           `json:"outside_start,omitempty"`
-	Extent       SourceViewExtent `json:"extent"`
-	Span         SourceViewSpan   `json:"span"`
+	// Ordered section boundaries for this frame's revision, in host row coordinates.
+	Sections []SourceTreeSection `json:"sections"`
+	// True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh.
+	WorkersUnavailable bool             `json:"workers_unavailable,omitempty"`
+	Extent             SourceViewExtent `json:"extent"`
+	Span               SourceViewSpan   `json:"span"`
 	// Resolved anchor plus offset before subtracting before, in this snapshot. Present on anchored reads, including when leading context is clamped at the beginning.
 	Target *int64 `json:"target,omitempty"`
-	// Reusable prefix proof for this frame. May be absent for filtered or review projections.
+	// Reusable prefix proof for this frame. May be absent for review projections.
 	Prefix *SourceTreeFramePrefix `json:"prefix,omitempty"`
 	// Largest supplied prefix proven unchanged in this snapshot. Cached rows below end retain their positions; ancestor bounds beyond end require fresh context.
 	RetainedPrefix *SourceTreeFramePrefix `json:"retained_prefix,omitempty"`
@@ -8722,6 +11039,22 @@ type SourceTreeFrame struct {
 	Rows           []SourceTreeRow        `json:"rows"`
 	// Complete root-first ancestor chain for the frame's first row.
 	Ancestors []SourceTreeAncestor `json:"ancestors"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceTreeFrame) MarshalJSON() ([]byte, error) {
+	type wire SourceTreeFrame
+	value := wire(v)
+	if value.Sections == nil {
+		value.Sections = []SourceTreeSection{}
+	}
+	if value.Rows == nil {
+		value.Rows = []SourceTreeRow{}
+	}
+	if value.Ancestors == nil {
+		value.Ancestors = []SourceTreeAncestor{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceTreeFramePrefix
@@ -8735,10 +11068,11 @@ type SourceTreeFramePrefix struct {
 // SourceTreeIntent
 type SourceTreeIntent struct {
 	Disclosures []SourceTreeDisclosure `json:"disclosures,omitempty"`
-	Filter      string                 `json:"filter,omitempty"`
 	Review      *SourceTreeReviewScope `json:"review,omitempty"`
 	// Chat whose outside locations are shown. Omit for project folders only.
 	ChatID string `json:"chat_id,omitempty"`
+	// Include the selected chat family's private worker workspaces in the tree.
+	IncludeWorkers bool `json:"include_workers,omitempty"`
 }
 
 // SourceTreeLocation
@@ -8782,6 +11116,19 @@ type SourceTreeRow struct {
 	Deleted  bool              `json:"deleted,omitempty"`
 	FileID   string            `json:"file_id,omitempty"`
 	Error    string            `json:"error,omitempty"`
+	// Worker workspace key for kind: workspace rows.
+	WorkspaceKey   string               `json:"workspace_key,omitempty"`
+	WorkspaceState WorkerWorkspaceState `json:"workspace_state,omitempty"`
+	// Current opaque incarnation token for a ready workspace row.
+	Incarnation   string                        `json:"incarnation,omitempty"`
+	ChangeSummary *WorkerWorkspaceChangeSummary `json:"change_summary,omitempty"`
+	// True when structured change marks could not be computed for a disclosed workspace.
+	ChangesUnavailable bool                      `json:"changes_unavailable,omitempty"`
+	WorkerChange       WorkerWorkspaceChangeKind `json:"worker_change,omitempty"`
+	// Previous root-relative path when worker_change is renamed and known.
+	RenamedFrom string `json:"renamed_from,omitempty"`
+	// True on ancestor directories inside a worker workspace that contain changed files.
+	ContainsChanges bool `json:"contains_changes,omitempty"`
 }
 
 // SourceTreeSearchMatch
@@ -8800,6 +11147,23 @@ type SourceTreeSearchPage struct {
 	NextCursor         string                  `json:"next_cursor"`
 	Complete           bool                    `json:"complete"`
 	Matches            []SourceTreeSearchMatch `json:"matches"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceTreeSearchPage) MarshalJSON() ([]byte, error) {
+	type wire SourceTreeSearchPage
+	value := wire(v)
+	if value.Matches == nil {
+		value.Matches = []SourceTreeSearchMatch{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// SourceTreeSection
+type SourceTreeSection struct {
+	Kind SourceTreeSectionKind `json:"kind"`
+	// Host row index where this section begins.
+	Start int64 `json:"start"`
 }
 
 // SourceTreeSelectChat
@@ -8832,8 +11196,25 @@ type SourceTreeView struct {
 	Roots              []ProjectRoot      `json:"roots"`
 	// The view's chat's visible locations outside the project, in tree order after the roots. Each is also a tree root whose id is the location id.
 	OutsideLocations []SourceChatLocation `json:"outside_locations"`
+	// The view's chat family's visible worker workspaces, in tree order after outside locations. Populated when include_workers is enabled on the tree intent.
+	WorkerWorkspaces []WorkerWorkspaceDescriptor `json:"worker_workspaces,omitempty"`
+	// True when refreshing the chat family's worker workspaces failed; cleared on the next successful refresh.
+	WorkersUnavailable bool `json:"workers_unavailable,omitempty"`
 	// Directory reads still pending for this view.
 	LoadingDirectories int `json:"loading_directories"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceTreeView) MarshalJSON() ([]byte, error) {
+	type wire SourceTreeView
+	value := wire(v)
+	if value.Roots == nil {
+		value.Roots = []ProjectRoot{}
+	}
+	if value.OutsideLocations == nil {
+		value.OutsideLocations = []SourceChatLocation{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceTreeViewCreate
@@ -8963,6 +11344,16 @@ type SourceWalkEffect struct {
 	Contributors []SourceContributor `json:"contributors"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceWalkEffect) MarshalJSON() ([]byte, error) {
+	type wire SourceWalkEffect
+	value := wire(v)
+	if value.Contributors == nil {
+		value.Contributors = []SourceContributor{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceWalkFile
 type SourceWalkFile struct {
 	Commit                *SourceCommitComparison `json:"commit,omitempty"`
@@ -8979,6 +11370,16 @@ type SourceWalkFile struct {
 	// Whether the tip's bytes equal what HEAD holds at this path, by derived git blob object id. Unknown whenever the lens, the repository, or the captured bytes cannot answer.
 	HeadMatch SourceHeadMatch    `json:"head_match"`
 	Effects   []SourceWalkEffect `json:"effects"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceWalkFile) MarshalJSON() ([]byte, error) {
+	type wire SourceWalkFile
+	value := wire(v)
+	if value.Effects == nil {
+		value.Effects = []SourceWalkEffect{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceWalkResponse
@@ -9015,9 +11416,38 @@ type SourceWalkResponse struct {
 	CommitAvailable bool `json:"commit_available"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceWalkResponse) MarshalJSON() ([]byte, error) {
+	type wire SourceWalkResponse
+	value := wire(v)
+	if value.Turns == nil {
+		value.Turns = []SourceWalkTurn{}
+	}
+	if value.Files == nil {
+		value.Files = []SourceWalkFile{}
+	}
+	if value.GitChanges == nil {
+		value.GitChanges = []SourceGitChange{}
+	}
+	if value.Commands == nil {
+		value.Commands = []SourceCommandWindow{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceWalkSummary
 type SourceWalkSummary struct {
 	Turns []SourceWalkTurnSummary `json:"turns"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceWalkSummary) MarshalJSON() ([]byte, error) {
+	type wire SourceWalkSummary
+	value := wire(v)
+	if value.Turns == nil {
+		value.Turns = []SourceWalkTurnSummary{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SourceWalkTurn The opening user message and complete-transcript ordinal for a recorded turn.
@@ -9090,6 +11520,16 @@ type SourceWorkspace struct {
 	Inventory SourceInventoryState `json:"inventory"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v SourceWorkspace) MarshalJSON() ([]byte, error) {
+	type wire SourceWorkspace
+	value := wire(v)
+	if value.Roots == nil {
+		value.Roots = []SourceWorkspaceRoot{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // SourceWorkspaceRoot
 type SourceWorkspaceRoot struct {
 	// Durable source branch for this root; omitted for the primary tree. Roots unaffected by a worktree binding retain their primary branch.
@@ -9134,6 +11574,16 @@ type StandingWatch struct {
 	Revision             int                  `json:"revision"`
 	CreatedAt            time.Time            `json:"created_at"`
 	UpdatedAt            time.Time            `json:"updated_at"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v StandingWatch) MarshalJSON() ([]byte, error) {
+	type wire StandingWatch
+	value := wire(v)
+	if value.Conditions == nil {
+		value.Conditions = []WatchCondition{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // StandingWatchOrigin
@@ -9186,6 +11636,16 @@ type StorageUsageLane struct {
 // StorageUsageReport Retained-content usage, measured per lane.
 type StorageUsageReport struct {
 	Lanes []StorageUsageLane `json:"lanes"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v StorageUsageReport) MarshalJSON() ([]byte, error) {
+	type wire StorageUsageReport
+	value := wire(v)
+	if value.Lanes == nil {
+		value.Lanes = []StorageUsageLane{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // SubmitEditorDocumentUpdateRequest
@@ -9315,6 +11775,16 @@ type ToolActivityBriefingTarget struct {
 	ActivityRevision string                       `json:"activity_revision,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ToolActivityBriefingTarget) MarshalJSON() ([]byte, error) {
+	type wire ToolActivityBriefingTarget
+	value := wire(v)
+	if value.ToolCallIds == nil {
+		value.ToolCallIds = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // ToolApprovalPayload
 type ToolApprovalPayload struct {
 	ToolCallID             string               `json:"tool_call_id,omitempty"`
@@ -9349,6 +11819,16 @@ type ToolCall struct {
 	ExtraContent map[string]any `json:"extra_content,omitempty"`
 	// Card for the call before its result arrives; projected on read, never stored.
 	Action *ActionDescriptor `json:"action,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ToolCall) MarshalJSON() ([]byte, error) {
+	type wire ToolCall
+	value := wire(v)
+	if value.Args == nil {
+		value.Args = map[string]any{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ToolCompletion A call's lifecycle outcome as its producer states it. State `parked` with resource_kind `wait` means the call ended its turn on the session's wait lease (resource_id): a `wait` call, or a `command` call whose program keeps running while it waits. The lease's awaiting_wake activity carries the call's tool_call_id; when that activity closes, the wait has ended and the call's outcome arrives in a later message.
@@ -9475,9 +11955,29 @@ type TrustFileChange struct {
 	After string `json:"after"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v TrustFileChange) MarshalJSON() ([]byte, error) {
+	type wire TrustFileChange
+	value := wire(v)
+	if value.SurfaceIds == nil {
+		value.SurfaceIds = []TrustSurfaceId{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // TrustSettingsResponse Device-wide off switches for what any project may supply. A quiet kill switch, not the primary UX — day-to-day choices are per project.
 type TrustSettingsResponse struct {
 	Surfaces []TrustSurfaceSetting `json:"surfaces"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v TrustSettingsResponse) MarshalJSON() ([]byte, error) {
+	type wire TrustSettingsResponse
+	value := wire(v)
+	if value.Surfaces == nil {
+		value.Surfaces = []TrustSurfaceSetting{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // TrustSurfaceItem One concrete thing a surface supplies.
@@ -9558,6 +12058,19 @@ type TurnLoad struct {
 	Match          *TurnLoadMatch `json:"match,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v TurnLoad) MarshalJSON() ([]byte, error) {
+	type wire TurnLoad
+	value := wire(v)
+	if value.Floor == nil {
+		value.Floor = []string{}
+	}
+	if value.Tools == nil {
+		value.Tools = []TurnLoadTool{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // TurnLoadBoundary Expected reuse of the standing prefix when the turn opened; history compaction does not expire this tier.
 type TurnLoadBoundary struct {
 	Cache  TurnLoadCacheState `json:"cache"`
@@ -9593,6 +12106,16 @@ type TurnLoadMatch struct {
 	By   TurnLoadMatchBy `json:"by"`
 	// The tools or skills the text resolved to, best first.
 	Names []string `json:"names"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v TurnLoadMatch) MarshalJSON() ([]byte, error) {
+	type wire TurnLoadMatch
+	value := wire(v)
+	if value.Names == nil {
+		value.Names = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // TurnLoadSkill The skill automatically read for this turn.
@@ -9645,6 +12168,16 @@ type UpdateEditorDocumentPresenceRequest struct {
 	Incarnation string                `json:"incarnation"`
 	Ranges      []EditorPresenceRange `json:"ranges"`
 	Main        int                   `json:"main"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v UpdateEditorDocumentPresenceRequest) MarshalJSON() ([]byte, error) {
+	type wire UpdateEditorDocumentPresenceRequest
+	value := wire(v)
+	if value.Ranges == nil {
+		value.Ranges = []EditorPresenceRange{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // UpdateExtensionMetaPackRequest expected_revision and at least one change.
@@ -9890,12 +12423,30 @@ type VersionComparisonSource struct {
 type ViewContext struct {
 	// Files shown in a visible editor, with that editor's selection.
 	Editors []ViewEditor `json:"editors"`
+	// Read-only files from private worker workspaces shown in a visible viewer, most recently focused first.
+	WorkerFiles []ViewWorkerFile `json:"worker_files,omitempty"`
 	// Files shown in a visible diff.
 	Diffs  []ViewPath  `json:"diffs"`
 	Folder *ViewPath   `json:"folder,omitempty"`
 	Search *ViewSearch `json:"search,omitempty"`
 	// Security findings open or selected in a visible security view.
 	Findings []ViewFinding `json:"findings"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v ViewContext) MarshalJSON() ([]byte, error) {
+	type wire ViewContext
+	value := wire(v)
+	if value.Editors == nil {
+		value.Editors = []ViewEditor{}
+	}
+	if value.Diffs == nil {
+		value.Diffs = []ViewPath{}
+	}
+	if value.Findings == nil {
+		value.Findings = []ViewFinding{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // ViewEditor
@@ -9932,6 +12483,10 @@ type ViewPath struct {
 	Path string `json:"path"`
 	// The path as the agent was shown it, @label-qualified off the primary root.
 	DisplayPath string `json:"display_path"`
+	// Worker workspace key when the path belongs to a worker workspace.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Worker session name when the path belongs to a worker workspace.
+	WorkerName string `json:"worker_name,omitempty"`
 }
 
 // ViewReportEditor The document a visible editor shows; its selection is the window's editor presence.
@@ -9958,6 +12513,21 @@ type ViewReportLocation struct {
 type ViewReportPath struct {
 	RootID string `json:"root_id"`
 	Path   string `json:"path"`
+	// Worker workspace key when the path belongs to a worker workspace.
+	WorkspaceKey string `json:"workspace_key,omitempty"`
+	// Opaque incarnation token of the worker workspace when the report was produced.
+	Incarnation string `json:"incarnation,omitempty"`
+}
+
+// ViewReportPreview A read-only worker workspace document shown in a visible viewer, which has no editor document identity.
+type ViewReportPreview struct {
+	// Worker workspace key addressing the worker workspace.
+	WorkspaceKey string `json:"workspace_key"`
+	// Opaque incarnation token of the worker workspace when the report was produced.
+	Incarnation string         `json:"incarnation"`
+	RootID      string         `json:"root_id"`
+	Path        string         `json:"path"`
+	Selection   *ViewSelection `json:"selection,omitempty"`
 }
 
 // ViewReportSearch
@@ -9978,6 +12548,20 @@ type ViewSelection struct {
 	EndLine   int `json:"end_line"`
 	// No text is selected; start_line is the cursor's line.
 	Cursor bool `json:"cursor"`
+}
+
+// ViewWorkerFile A read-only file from a worker workspace shown in a visible viewer.
+type ViewWorkerFile struct {
+	// Worker workspace key addressing the worker workspace.
+	WorkspaceKey string `json:"workspace_key"`
+	// Worker session name (the board name, matching instruct_worker).
+	WorkerName string `json:"worker_name"`
+	RootID     string `json:"root_id"`
+	// Root-relative slash path.
+	Path string `json:"path"`
+	// The path as the agent was shown it, @label-qualified off the primary captured root.
+	DisplayPath string         `json:"display_path"`
+	Selection   *ViewSelection `json:"selection,omitempty"`
 }
 
 // VisualArtifact
@@ -10011,6 +12595,19 @@ type VisualArtifact struct {
 type WatchCalendarSchedule struct {
 	Days  []string `json:"days"`
 	Times []string `json:"times"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WatchCalendarSchedule) MarshalJSON() ([]byte, error) {
+	type wire WatchCalendarSchedule
+	value := wire(v)
+	if value.Days == nil {
+		value.Days = []string{}
+	}
+	if value.Times == nil {
+		value.Times = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // WatchCondition
@@ -10086,6 +12683,16 @@ type WatchRunListResponse struct {
 	NextCursor string     `json:"next_cursor,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WatchRunListResponse) MarshalJSON() ([]byte, error) {
+	type wire WatchRunListResponse
+	value := wire(v)
+	if value.Runs == nil {
+		value.Runs = []WatchRun{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // WebResearchCredentialRejection The provider rejected the credential currently in this slot. Clears when the credential changes or the provider is tested.
 type WebResearchCredentialRejection struct {
 	// Machine error code from the provider response, or http_<status>.
@@ -10133,6 +12740,16 @@ type WebResearchIndexStatus struct {
 	Activity  []WebResearchWarmActivity `json:"activity"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WebResearchIndexStatus) MarshalJSON() ([]byte, error) {
+	type wire WebResearchIndexStatus
+	value := wire(v)
+	if value.Activity == nil {
+		value.Activity = []WebResearchWarmActivity{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // WebResearchProviderMeta
 type WebResearchProviderMeta struct {
 	ID                 WebSearchProvider               `json:"id"`
@@ -10150,10 +12767,30 @@ type WebResearchProviderMeta struct {
 	Config               map[string]string `json:"config,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WebResearchProviderMeta) MarshalJSON() ([]byte, error) {
+	type wire WebResearchProviderMeta
+	value := wire(v)
+	if value.Roles == nil {
+		value.Roles = []WebResearchProviderRole{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // WebResearchProvidersResponse
 type WebResearchProvidersResponse struct {
 	Direct    WebResearchDirectStatus   `json:"direct"`
 	Providers []WebResearchProviderMeta `json:"providers"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WebResearchProvidersResponse) MarshalJSON() ([]byte, error) {
+	type wire WebResearchProvidersResponse
+	value := wire(v)
+	if value.Providers == nil {
+		value.Providers = []WebResearchProviderMeta{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // WebResearchSettings
@@ -10165,6 +12802,16 @@ type WebResearchSettings struct {
 	SearchEnabled bool `json:"search_enabled"`
 	// Complete enabled provider set. An empty array enables no search provider.
 	EnabledProviders []string `json:"enabled_providers"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WebResearchSettings) MarshalJSON() ([]byte, error) {
+	type wire WebResearchSettings
+	value := wire(v)
+	if value.EnabledProviders == nil {
+		value.EnabledProviders = []string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // WebResearchWarmActivity
@@ -10259,6 +12906,16 @@ type WorkerDecisionRequest struct {
 	ArtifactIDs []string `json:"artifact_ids,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WorkerDecisionRequest) MarshalJSON() ([]byte, error) {
+	type wire WorkerDecisionRequest
+	value := wire(v)
+	if value.Options == nil {
+		value.Options = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // WorkerDependency
 type WorkerDependency struct {
 	WorkerID string                `json:"worker_id"`
@@ -10274,7 +12931,9 @@ type WorkerDiffStat struct {
 
 // WorkerDispatch
 type WorkerDispatch struct {
-	WorkerID       string `json:"worker_id"`
+	WorkerID string `json:"worker_id"`
+	// Roster display label at dispatch. Older stored dispatches may omit it.
+	Label          string `json:"label,omitempty"`
 	ChildSessionID string `json:"child_session_id,omitempty"`
 	AgentType      string `json:"agent_type,omitempty"`
 	DelegationID   string `json:"delegation_id,omitempty"`
@@ -10283,8 +12942,10 @@ type WorkerDispatch struct {
 
 // WorkerEvent
 type WorkerEvent struct {
-	Dependencies      []WorkerDependency      `json:"dependencies,omitempty"`
-	WorkerID          string                  `json:"worker_id"`
+	Dependencies []WorkerDependency `json:"dependencies,omitempty"`
+	WorkerID     string             `json:"worker_id"`
+	// Human-facing display label for this worker.
+	Label             string                  `json:"label"`
 	WorkerRecordID    string                  `json:"worker_record_id,omitempty"`
 	WorkerName        string                  `json:"worker_name,omitempty"`
 	Round             int                     `json:"round,omitempty"`
@@ -10380,6 +13041,19 @@ type WorkerHistoryResponse struct {
 	BeforeRound    int                    `json:"before_round,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WorkerHistoryResponse) MarshalJSON() ([]byte, error) {
+	type wire WorkerHistoryResponse
+	value := wire(v)
+	if value.Rounds == nil {
+		value.Rounds = []WorkerHistoryRound{}
+	}
+	if value.Messages == nil {
+		value.Messages = []WorkerHistoryMessage{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // WorkerHistoryRound
 type WorkerHistoryRound struct {
 	Ordinal int `json:"ordinal"`
@@ -10393,11 +13067,13 @@ type WorkerHistoryRound struct {
 	ShelveReason        string                  `json:"shelve_reason,omitempty"`
 	CheckpointID        string                  `json:"checkpoint_id,omitempty"`
 	ReviewOf            string                  `json:"review_of,omitempty"`
-	Result              *WorkerResult           `json:"result,omitempty"`
-	Failure             *WorkerFailure          `json:"failure,omitempty"`
-	WorkerSummary       *WorkerSummaryMeta      `json:"worker_summary,omitempty"`
-	CreatedAt           string                  `json:"created_at"`
-	SettledAt           string                  `json:"settled_at,omitempty"`
+	// The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
+	Brief         string             `json:"brief,omitempty"`
+	Result        *WorkerResult      `json:"result,omitempty"`
+	Failure       *WorkerFailure     `json:"failure,omitempty"`
+	WorkerSummary *WorkerSummaryMeta `json:"worker_summary,omitempty"`
+	CreatedAt     string             `json:"created_at"`
+	SettledAt     string             `json:"settled_at,omitempty"`
 }
 
 // WorkerJobChangedFile One overlay-modified file, addressed by root.
@@ -10416,10 +13092,30 @@ type WorkerJobChangesResponse struct {
 	Files []WorkerJobChangedFile `json:"files"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WorkerJobChangesResponse) MarshalJSON() ([]byte, error) {
+	type wire WorkerJobChangesResponse
+	value := wire(v)
+	if value.Files == nil {
+		value.Files = []WorkerJobChangedFile{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // WorkerListResponse
 type WorkerListResponse struct {
 	NextCursor string       `json:"next_cursor,omitempty"`
 	Workers    []WorkerTask `json:"workers"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WorkerListResponse) MarshalJSON() ([]byte, error) {
+	type wire WorkerListResponse
+	value := wire(v)
+	if value.Workers == nil {
+		value.Workers = []WorkerTask{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // WorkerPolicyFeedback Policy feedback frozen when the worker report was evaluated; retained through queue persistence and parent delivery.
@@ -10428,6 +13124,16 @@ type WorkerPolicyFeedback struct {
 	Effect  string            `json:"effect"`
 	Copy    map[string]string `json:"copy"`
 	Details map[string]any    `json:"details,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WorkerPolicyFeedback) MarshalJSON() ([]byte, error) {
+	type wire WorkerPolicyFeedback
+	value := wire(v)
+	if value.Copy == nil {
+		value.Copy = map[string]string{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // WorkerPromoteJobPathStatus
@@ -10498,6 +13204,50 @@ type WorkerSummaryMeta struct {
 	Envelope string `json:"envelope"`
 }
 
+// WorkerWorkspaceChangeSummary Summary of changed and deleted files in a disclosed worker workspace.
+type WorkerWorkspaceChangeSummary struct {
+	Changed int `json:"changed"`
+	Deleted int `json:"deleted"`
+	// Changed paths that could not be mapped to any captured root.
+	UnmappedChanges int `json:"unmapped_changes,omitempty"`
+}
+
+// WorkerWorkspaceDescriptor Summary of one worker's own copy of the project in a session family.
+type WorkerWorkspaceDescriptor struct {
+	WorkspaceKey string `json:"workspace_key"`
+	// Name people see for this workspace; the host derives it from the worker's name, agent type, or key.
+	Label              string                        `json:"label"`
+	WorkerRecordID     string                        `json:"worker_record_id,omitempty"`
+	BindingJobID       string                        `json:"binding_job_id"`
+	WorkerName         string                        `json:"worker_name,omitempty"`
+	AgentType          string                        `json:"agent_type,omitempty"`
+	Brief              string                        `json:"brief,omitempty"`
+	State              WorkerWorkspaceState          `json:"state"`
+	Incarnation        string                        `json:"incarnation,omitempty"`
+	Roots              []WorkerWorkspaceRoot         `json:"roots"`
+	ChangeSummary      *WorkerWorkspaceChangeSummary `json:"change_summary,omitempty"`
+	ChangesUnavailable bool                          `json:"changes_unavailable,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WorkerWorkspaceDescriptor) MarshalJSON() ([]byte, error) {
+	type wire WorkerWorkspaceDescriptor
+	value := wire(v)
+	if value.Roots == nil {
+		value.Roots = []WorkerWorkspaceRoot{}
+	}
+	return literaljson.Marshal(value)
+}
+
+// WorkerWorkspaceRoot
+type WorkerWorkspaceRoot struct {
+	CapturedRootID string `json:"captured_root_id"`
+	Label          string `json:"label"`
+	IsPrimary      bool   `json:"is_primary"`
+	// Display prefix for Copy path ("", or "@label/" for non-primary roots), matching projectroot.DisplayPath.
+	DisplayPrefix string `json:"display_prefix,omitempty"`
+}
+
 // WorkflowBoundaryMeta
 type WorkflowBoundaryMeta struct {
 	Event           string `json:"event"`
@@ -10562,6 +13312,16 @@ type WorkflowExplainTopology struct {
 	Stages []string `json:"stages"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WorkflowExplainTopology) MarshalJSON() ([]byte, error) {
+	type wire WorkflowExplainTopology
+	value := wire(v)
+	if value.Stages == nil {
+		value.Stages = []string{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // WorkflowFailure
 type WorkflowFailure struct {
 	// Stable machine-readable terminal failure code. `REPORT_NOT_ACCEPTED` ends a run whose report still failed the host's document check when its repairs ran out; the report is stored with its defects and stays downloadable.
@@ -10574,14 +13334,15 @@ type WorkflowFailure struct {
 
 // WorkflowFeedbackMeta
 type WorkflowFeedbackMeta struct {
-	PhaseID string `json:"phase_id"`
+	// The workflow phase that asked; absent for a worker's decision
+	PhaseID string `json:"phase_id,omitempty"`
 	// Card question shown to the user. ask_user: one decision (prefer choice options); markdown OK for brief context; host-capped at 800 Unicode code points so the prompt fits the 12rem composer-dock prompt area without scrolling.
 	Prompt       string               `json:"prompt"`
 	ResponseType FeedbackResponseType `json:"response_type"`
 	Options      []string             `json:"options,omitempty"`
 	AllowOther   bool                 `json:"allow_other,omitempty"`
 	Answer       string               `json:"answer,omitempty"`
-	// user when a person closes the card
+	// user when a person closes the card; coordinator when the coordinator answers a worker's decision
 	ResolvedBy string `json:"resolved_by,omitempty"`
 	// The person who closed the card; present when resolved_by is user
 	ResolvedByPersonID string `json:"resolved_by_person_id,omitempty"`
@@ -10599,6 +13360,16 @@ type WorkflowListResponse struct {
 	Workflows []WorkflowSummary `json:"workflows"`
 	// Rejected workflow manifests keyed by their source path, with all validation diagnostics retained.
 	Excluded map[string]ExcludedWorkflow `json:"excluded,omitempty"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WorkflowListResponse) MarshalJSON() ([]byte, error) {
+	type wire WorkflowListResponse
+	value := wire(v)
+	if value.Workflows == nil {
+		value.Workflows = []WorkflowSummary{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // WorkflowPresetSummary
@@ -10673,6 +13444,16 @@ type WorkflowRunPage struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WorkflowRunPage) MarshalJSON() ([]byte, error) {
+	type wire WorkflowRunPage
+	value := wire(v)
+	if value.Runs == nil {
+		value.Runs = []WorkflowRun{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // WorkflowRunUi
 type WorkflowRunUi struct {
 	// Selected workflow definition, including versions retired from the start catalog.
@@ -10729,6 +13510,16 @@ type WorkflowTemplateListResponse struct {
 	Templates []WorkflowTemplateSummary `json:"templates"`
 }
 
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WorkflowTemplateListResponse) MarshalJSON() ([]byte, error) {
+	type wire WorkflowTemplateListResponse
+	value := wire(v)
+	if value.Templates == nil {
+		value.Templates = []WorkflowTemplateSummary{}
+	}
+	return literaljson.Marshal(value)
+}
+
 // WorkflowTemplateParameter
 type WorkflowTemplateParameter struct {
 	Type     string `json:"type"`
@@ -10741,6 +13532,16 @@ type WorkflowTemplateSummary struct {
 	ID          string                               `json:"id"`
 	Description string                               `json:"description"`
 	Parameters  map[string]WorkflowTemplateParameter `json:"parameters"`
+}
+
+// MarshalJSON encodes each required array or map that is nil as empty.
+func (v WorkflowTemplateSummary) MarshalJSON() ([]byte, error) {
+	type wire WorkflowTemplateSummary
+	value := wire(v)
+	if value.Parameters == nil {
+		value.Parameters = map[string]WorkflowTemplateParameter{}
+	}
+	return literaljson.Marshal(value)
 }
 
 // WorkflowTopologyLeg

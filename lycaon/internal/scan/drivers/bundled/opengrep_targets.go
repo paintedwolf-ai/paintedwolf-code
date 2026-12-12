@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"runtime"
 	"syscall"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 )
 
@@ -17,11 +17,7 @@ func scanOpengrepTargetBatches(ctx context.Context, targets []string, run func([
 	if len(targets) == 0 {
 		return nil, errors.New("opengrep requires scan targets")
 	}
-	budget := 128 << 10
-	if runtime.GOOS == "windows" {
-		// Leave room for quoting, UTF-16 expansion, and the scanner options.
-		budget = 8 << 10
-	}
+	budget := hostos.Host{}.Conventions().ArgumentBatchBytes
 	var result scanoutput.Result
 	var collect func([]string) error
 	collect = func(batch []string) error {
