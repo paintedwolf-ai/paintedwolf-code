@@ -77,17 +77,49 @@ func TestImportBoundsNoPartialInstall(t *testing.T) {
 		assertNoInstalledPack(t, cfg, "big-total")
 	})
 
-	t.Run("copyFile rejects oversized source file", func(t *testing.T) {
+	t.Run("writeStageFile rejects oversized byte slice", func(t *testing.T) {
 		t.Parallel()
-		dir := t.TempDir()
-		src := filepath.Join(dir, "huge.yml")
-		dst := filepath.Join(dir, "out.yml")
-		testutil.FailErr(t, "write huge", os.WriteFile(src, []byte(strings.Repeat("z", maxFileBytes+1)), 0o600))
-		if err := copyFile(src, dst); !errors.Is(err, ErrPackInvalid) {
-			t.Fatalf("copyFile(oversized) = %v, want ErrPackInvalid", err)
+		dst := filepath.Join(t.TempDir(), "out.yml")
+		if err := writeStageFile(dst, []byte(strings.Repeat("z", maxFileBytes+1))); !errors.Is(err, ErrPackInvalid) {
+			t.Fatalf("writeStageFile(oversized) = %v, want ErrPackInvalid", err)
 		}
 		if _, err := os.Stat(dst); !os.IsNotExist(err) {
-			t.Fatalf("dst should not exist after rejected copy, stat err = %v", err)
+			t.Fatalf("dst should not exist after rejected write, stat err = %v", err)
+		}
+	})
+
+	t.Run("T4 installs exact validated snapshot even if source mutates before commit", func(t *testing.T) {
+		t.Parallel()
+		cfg := t.TempDir()
+		src := filepath.Join(t.TempDir(), "src")
+		originalRule := goodRule("Validated")
+		writeMinimalPack(t, src, "snapshot-pack", map[string]string{"hit": originalRule})
+		originalManifest, err := os.ReadFile(filepath.Join(src, PackManifestFile))
+		testutil.FailErr(t, "read original manifest", err)
+
+		tampered := false
+		_, err = importPackWithHook(cfg, shippedPacks(t), ImportRequest{SourcePath: src}, func() error {
+			tampered = true
+			// Mutate both pack.yaml and the rule file after validation/collection and before commit.
+			if err := os.WriteFile(filepath.Join(src, PackManifestFile), []byte("id: tampered-pack\nlabel: Evil\ndescription: Swapped\n"), 0o600); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(src, "rules", "hit.yml"), []byte(strings.Repeat("X", maxFileBytes+1024)), 0o600)
+		})
+		testutil.FailErr(t, "importPackWithHook", err)
+		if !tampered {
+			t.Fatal("beforeCommit hook did not run")
+		}
+
+		installedManifest, err := os.ReadFile(filepath.Join(DevicePacksDir(cfg), "snapshot-pack", PackManifestFile))
+		testutil.FailErr(t, "read installed manifest", err)
+		if string(installedManifest) != string(originalManifest) {
+			t.Fatalf("installed manifest = %q, want original validated snapshot %q", string(installedManifest), string(originalManifest))
+		}
+		installedRule, err := os.ReadFile(filepath.Join(DevicePacksDir(cfg), "snapshot-pack", "rules", "hit.yml"))
+		testutil.FailErr(t, "read installed rule", err)
+		if string(installedRule) != originalRule {
+			t.Fatalf("installed rule mutated after validation: got %d bytes, want exact validated snapshot", len(installedRule))
 		}
 	})
 

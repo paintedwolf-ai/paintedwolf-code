@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -140,4 +142,51 @@ func TestParseAndExtractBounds(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestValidGrammarIdentityPreserved(t *testing.T) {
+	t.Parallel()
+
+	g1, err := ExtractGrammar(miniParserC)
+	if err != nil {
+		t.Fatalf("ExtractGrammar(miniParserC) #1 failed: %v", err)
+	}
+	g2, err := ExtractGrammar(miniParserC)
+	if err != nil {
+		t.Fatalf("ExtractGrammar(miniParserC) #2 failed: %v", err)
+	}
+
+	lang1, err := BuildLanguage(g1)
+	if err != nil {
+		t.Fatalf("BuildLanguage #1 failed: %v", err)
+	}
+	lang2, err := BuildLanguage(g2)
+	if err != nil {
+		t.Fatalf("BuildLanguage #2 failed: %v", err)
+	}
+
+	if lang1.Name != "json" || lang1.SymbolCount != uint32(g1.SymbolCount) || lang1.StateCount != uint32(g1.StateCount) || lang1.FieldCount != uint32(g1.FieldCount) {
+		t.Fatalf("unexpected header counts: name=%q sym=%d state=%d field=%d", lang1.Name, lang1.SymbolCount, lang1.StateCount, lang1.FieldCount)
+	}
+	if !reflect.DeepEqual(lang1.SymbolNames, lang2.SymbolNames) || !reflect.DeepEqual(lang1.ParseTable, lang2.ParseTable) || !reflect.DeepEqual(lang1.LexModes, lang2.LexModes) {
+		t.Fatal("generated language structures differed across repeated extractions")
+	}
+
+	blob1, err := EncodeLanguageBlob(lang1)
+	if err != nil {
+		t.Fatalf("EncodeLanguageBlob #1 failed: %v", err)
+	}
+	blob2, err := EncodeLanguageBlob(lang2)
+	if err != nil {
+		t.Fatalf("EncodeLanguageBlob #2 failed: %v", err)
+	}
+	if len(blob1) == 0 || !bytes.Equal(blob1, blob2) {
+		t.Fatalf("encoded blobs differ or empty: len1=%d len2=%d", len(blob1), len(blob2))
+	}
+
+	code1 := GenerateEmbeddedGo(g1, "grammars", "json.bin")
+	code2 := GenerateEmbeddedGo(g2, "grammars", "json.bin")
+	if code1 != code2 || !strings.Contains(code1, `loadEmbeddedLanguage("json.bin")`) {
+		t.Fatalf("generated embedded Go wrapper mismatch:\n%s", code1)
+	}
 }
