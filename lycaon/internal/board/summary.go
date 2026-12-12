@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/packboard"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -15,6 +16,15 @@ func BuildBoardSummary(snap api.BoardSnapshot) string {
 
 	outcomes := packboard.CountWorkerOutcomes(tasks)
 	inFlight := len(tasks) - outcomes.Total()
+	if named := packboard.NamedWorkersFromSnapshot(snap); len(named) > 0 {
+		inFlight = 0
+		for _, w := range named {
+			switch workerstate.State(w.State) {
+			case workerstate.Working, workerstate.Asking:
+				inFlight++
+			}
+		}
+	}
 	var pendingMerge, merged, rebasing, orphaned, rejected int
 	var conflicts int
 

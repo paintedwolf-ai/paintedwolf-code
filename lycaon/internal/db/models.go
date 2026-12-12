@@ -2642,6 +2642,11 @@ type WorkerOutcomeDeliveries struct {
 	DeliveredAt string `json:"delivered_at"`
 }
 
+type WorkerParentGenerations struct {
+	ParentSessionID string `json:"parent_session_id"`
+	Generation      int64  `json:"generation"`
+}
+
 type WorkerPrerequisites struct {
 	WorkerJobID    string `json:"worker_job_id"`
 	PrerequisiteID string `json:"prerequisite_id"`

@@ -49,6 +49,7 @@ type StateTranscript interface {
 
 type State struct {
 	workers         CycleLedger
+	workerFacts     WorkerFactsPort
 	sessionStore    StateSessions
 	transcriptStore StateTranscript
 	workflows       WorkflowVars
@@ -77,6 +78,7 @@ func (m *State) SetDeliveredWorkerIDs(list DeliveredWorkerIDs) { m.deliveredIDs 
 
 type StatePorts struct {
 	Workers         CycleLedger
+	WorkerFacts     WorkerFactsPort
 	SessionStore    StateSessions
 	TranscriptStore StateTranscript
 	Workflows       WorkflowVars
@@ -87,10 +89,11 @@ type StatePorts struct {
 }
 
 func NewState(ports StatePorts) *State {
-	return &State{workers: ports.Workers, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
+	return &State{workers: ports.Workers, workerFacts: ports.WorkerFacts, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
 }
-func (m *State) SetWorkers(workers CycleLedger)      { m.workers = workers }
-func (m *State) SetWorkflows(workflows WorkflowVars) { m.workflows = workflows }
+func (m *State) SetWorkers(workers CycleLedger)        { m.workers = workers }
+func (m *State) SetWorkerFacts(facts WorkerFactsPort)  { m.workerFacts = facts }
+func (m *State) SetWorkflows(workflows WorkflowVars)   { m.workflows = workflows }
 func (m *State) SetProgress(progress ProgressReader) { m.progress = progress }
 func (m *State) SetProgressReconciliation(reader ProgressReconciliationReader) {
 	m.reconciliation = reader
@@ -153,7 +156,9 @@ func ParentSessionPendingOverlayPromote(
 	return pending, nil
 }
 
-// ParentSessionWorkerCycleIdle includes pending terminal delivery.
+// ParentSessionWorkerCycleIdle reports whether whole-set waits are satisfied,
+// including parked work, asking decisions, and pending terminal deliveries,
+// with narrow exclusion only for an exact publishing terminal job.
 func ParentSessionWorkerCycleIdle(
 	ctx context.Context,
 	list CycleLedger,
@@ -162,27 +167,111 @@ func ParentSessionWorkerCycleIdle(
 	if list == nil {
 		return true, nil
 	}
-	active, err := ParentSessionInFlightWorkers(ctx, list, projectID, parentSessionID)
+	reading, err := ReadParent(ctx, ReadParentRequest{
+		ProjectID:            projectID,
+		CoordinatorSessionID: parentSessionID,
+		Ledger:               list,
+	})
 	if err != nil {
 		return false, err
 	}
-	pending, err := list.ListPendingOutcomes(ctx)
+	ws := reading.WholeSetWait(excludingJobID)
+	if !ws.Known {
+		return false, ws.Unknown
+	}
+	return ws.Satisfied, nil
+}
+
+// ReadParent derives the shared parent-scoped worker reading for sess.
+func (m *State) ReadParent(ctx context.Context, sess *api.Session) (ParentReading, error) {
+	if m == nil || sess == nil {
+		return ParentReading{Known: true}, nil
+	}
+	return ReadParent(ctx, ReadParentRequest{
+		ProjectID:            sess.ProjectID,
+		CoordinatorSessionID: sess.ID,
+		WorkerEnabled:        false,
+		Ledger:               m.workers,
+		Facts:                m.workerFacts,
+	})
+}
+
+// WorkerCycleIdle evaluates whole-set wait idle state for sess using the shared
+// parent reading (including worker records, decisions, approvals, parked work,
+// prerequisites, and pending deliveries).
+func (m *State) WorkerCycleIdle(ctx context.Context, sess *api.Session, excludingJobID string) (bool, error) {
+	if m == nil || sess == nil {
+		return true, nil
+	}
+	return m.WorkerCycleIdleByID(ctx, sess.ProjectID, sess.ID, excludingJobID)
+}
+
+// WorkerCycleIdleByID evaluates whole-set wait idle state by project and parent
+// session ID using the same shared parent reading as WorkerCycleIdle,
+// CountsForSession, and ForSession.
+func (m *State) WorkerCycleIdleByID(ctx context.Context, projectID, parentSessionID, excludingJobID string) (bool, error) {
+	if m == nil {
+		return true, nil
+	}
+	reading, err := ReadParent(ctx, ReadParentRequest{
+		ProjectID:            projectID,
+		CoordinatorSessionID: parentSessionID,
+		Ledger:               m.workers,
+		Facts:                m.workerFacts,
+	})
 	if err != nil {
 		return false, err
 	}
-	for _, task := range pending {
-		if task.ProjectID == projectID && task.ParentSessionID == parentSessionID {
-			active = append(active, task)
+	ws := reading.WholeSetWait(excludingJobID)
+	if !ws.Known {
+		return false, ws.Unknown
+	}
+	return ws.Satisfied, nil
+}
+
+func (m *State) applyWorkerReading(ctx context.Context, sess *api.Session, state *surface.ImplementSessionState, includeOverlayPaths bool) {
+	if m.workers != nil || m.workerFacts.Records != nil {
+		reading, err := m.ReadParent(ctx, sess)
+		if err != nil {
+			workerCycleLog.Warn("parent worker reading failed",
+				"session_id", sess.ID, "project_id", sess.ProjectID, "err", err)
+		} else {
+			work := reading.Work()
+			state.WorkersInFlight = work.OutstandingCount
+			if len(reading.PendingOverlayJobs) > 0 {
+				state.PendingOverlayIDs = append([]string(nil), reading.PendingOverlayJobs...)
+				if includeOverlayPaths && m.overlayChanges != nil && m.workers != nil {
+					var paths []string
+					for _, id := range reading.PendingOverlayJobs {
+						if task, ok := m.workers.Get(id); ok && task != nil {
+							paths = append(paths, m.overlayChanges(ctx, task, nil)...)
+						}
+					}
+					state.PendingOverlayPaths = paths
+				}
+			}
+			if m.workerFacts.Records != nil {
+				ids := reading.DeliveredJobIDs()
+				state.DeliveredJobIDs = ids
+				state.WorkersDelivered = len(ids)
+				return
+			}
 		}
 	}
-	exclude := strings.TrimSpace(excludingJobID)
-	for _, task := range active {
-		if exclude != "" && task.ID == exclude {
-			continue
+	if m.deliveredIDs != nil {
+		if ids, err := m.deliveredIDs(ctx, sess.ID); err != nil {
+			workerCycleLog.Warn("delivered worker ids failed", "session_id", sess.ID, "err", err)
+		} else {
+			state.DeliveredJobIDs = ids
+			state.WorkersDelivered = len(ids)
 		}
-		return false, nil
+	} else if m.delivered != nil {
+		if n, err := m.delivered(ctx, sess.ID); err != nil {
+			workerCycleLog.Warn("delivered worker count failed", "session_id", sess.ID, "err", err)
+		} else {
+			state.WorkersDelivered = n
+		}
 	}
-	return true, nil
 }
 
 // ShouldNudge decides whether a terminal job wakes coordination.
@@ -196,16 +285,26 @@ func (m *State) ShouldNudge(
 	completingJobID = strings.TrimSpace(completingJobID)
 	if completingJobID != "" && m.workers != nil {
 		if task, ok := m.workers.Get(completingJobID); ok && task.EffectiveScope().IsWrite() {
-			idle, err := ParentSessionWorkerCycleIdle(ctx, m.workers, projectID, parentID, completingJobID)
-			return err == nil && idle
+			reading, err := ReadParent(ctx, ReadParentRequest{
+				ProjectID:            projectID,
+				CoordinatorSessionID: parentID,
+				Ledger:               m.workers,
+				Facts:                m.workerFacts,
+			})
+			return err == nil && reading.WholeSetWait(completingJobID).Satisfied
 		}
 		return true
 	}
-	if m.workers == nil {
+	if m.workers == nil && m.workerFacts.Records == nil {
 		return true
 	}
-	idle, err := ParentSessionWorkerCycleIdle(ctx, m.workers, projectID, parentID, "")
-	return err == nil && idle
+	reading, err := ReadParent(ctx, ReadParentRequest{
+		ProjectID:            projectID,
+		CoordinatorSessionID: parentID,
+		Ledger:               m.workers,
+		Facts:                m.workerFacts,
+	})
+	return err == nil && reading.WholeSetWait("").Satisfied
 }
 
 // ParentSessionMergedWriteChangedPaths returns deduplicated changed paths from merged write workers.
@@ -262,30 +361,7 @@ func (m *State) CountsForSession(ctx context.Context, sess *api.Session) surface
 		return surface.ImplementSessionState{}
 	}
 	state := surface.ImplementSessionState{}
-	if m.workers != nil {
-		if active, err := ParentSessionInFlightWorkers(ctx, m.workers, sess.ProjectID, sess.ID); err == nil {
-			state.WorkersInFlight = len(active)
-		}
-		if pending, err := ParentSessionPendingOverlayPromote(ctx, m.workers, sess.ProjectID, sess.ID); err == nil {
-			ids := make([]string, 0, len(pending))
-			for i := range pending {
-				if id := strings.TrimSpace(pending[i].ID); id != "" {
-					ids = append(ids, id)
-				}
-			}
-			state.PendingOverlayIDs = ids
-		}
-	}
-	if m.deliveredIDs != nil {
-		if ids, err := m.deliveredIDs(ctx, sess.ID); err == nil {
-			state.DeliveredJobIDs = ids
-			state.WorkersDelivered = len(ids)
-		}
-	} else if m.delivered != nil {
-		if n, err := m.delivered(ctx, sess.ID); err == nil {
-			state.WorkersDelivered = n
-		}
-	}
+	m.applyWorkerReading(ctx, sess, &state, false)
 	if m.workflows != nil {
 		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
 			b := batch.Read(vars)
@@ -296,51 +372,13 @@ func (m *State) CountsForSession(ctx context.Context, sess *api.Session) surface
 	return state
 }
 
-// ForSession returns coordinator turn axes from the worker job ledger.
+// ForSession returns coordinator turn axes from the shared parent worker reading.
 func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.ImplementSessionState {
 	if m == nil || sess == nil {
 		return surface.ImplementSessionState{}
 	}
 	state := surface.ImplementSessionState{}
-	if m.workers != nil {
-		if active, err := ParentSessionInFlightWorkers(ctx, m.workers, sess.ProjectID, sess.ID); err == nil {
-			state.WorkersInFlight = len(active)
-		}
-		pending, err := ParentSessionPendingOverlayPromote(ctx, m.workers, sess.ProjectID, sess.ID)
-		if err != nil {
-			workerCycleLog.Warn("pending overlay list failed",
-				"session_id", sess.ID, "project_id", sess.ProjectID, "err", err)
-		} else {
-			ids := make([]string, 0, len(pending))
-			var paths []string
-			for i := range pending {
-				id := strings.TrimSpace(pending[i].ID)
-				if id == "" {
-					continue
-				}
-				ids = append(ids, id)
-				if m.overlayChanges != nil {
-					paths = append(paths, m.overlayChanges(ctx, &pending[i], nil)...)
-				}
-			}
-			state.PendingOverlayIDs = ids
-			state.PendingOverlayPaths = paths
-		}
-	}
-	if m.deliveredIDs != nil {
-		if ids, err := m.deliveredIDs(ctx, sess.ID); err != nil {
-			workerCycleLog.Warn("delivered worker ids failed", "session_id", sess.ID, "err", err)
-		} else {
-			state.DeliveredJobIDs = ids
-			state.WorkersDelivered = len(ids)
-		}
-	} else if m.delivered != nil {
-		if n, err := m.delivered(ctx, sess.ID); err != nil {
-			workerCycleLog.Warn("delivered worker count failed", "session_id", sess.ID, "err", err)
-		} else {
-			state.WorkersDelivered = n
-		}
-	}
+	m.applyWorkerReading(ctx, sess, &state, true)
 	if m.workflows != nil {
 		if vars, err := m.workflows.ScaffoldVarsForSession(ctx, sess.ID); err == nil {
 			b := batch.Read(vars)

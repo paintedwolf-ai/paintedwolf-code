@@ -89,6 +89,9 @@ func (m *Loop) Build() loopwake.LoopDeps {
 			if m == nil || sess == nil {
 				return true, nil
 			}
+			if m.State != nil {
+				return m.State.WorkerCycleIdle(ctx, sess, completingJobID)
+			}
 			return workeroutcomes.ParentSessionWorkerCycleIdle(ctx, m.Workers, sess.ProjectID, sess.ID, completingJobID)
 		},
 		PublishWaitLease: m.PublishWaitLease,

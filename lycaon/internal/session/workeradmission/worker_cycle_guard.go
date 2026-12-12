@@ -79,15 +79,20 @@ func ObserveTaskDispatch(
 		return nil
 	}
 	publishOverlayBaseFacts(gc, scope, "")
-	active, err := workeroutcomes.ParentSessionInFlightWorkers(ctx, deps.Workers, sess.ProjectID, sess.ID)
+	reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+		ProjectID:            sess.ProjectID,
+		CoordinatorSessionID: sess.ID,
+		Ledger:               deps.Workers,
+	})
 	if err != nil {
 		return err
 	}
-	gc.Workers.ActiveWorkerCount = int64(len(active))
-	gc.Workers.WorkersIdle = len(active) == 0
-	reads, writes := CountInFlightByMode(active)
-	gc.Workers.ActiveReadCount, gc.Workers.ActiveWriteCount = int64(reads), int64(writes)
-	gc.Workers.WorkerSpawnBlocked = len(active) >= caps.MaxTotal || TaskScopeCapExceeded(active, scope, caps)
+	capacity := reading.Capacity()
+	active := capacity.OccupiedJobs
+	gc.Workers.ActiveWorkerCount = int64(capacity.OccupiedSlots)
+	gc.Workers.WorkersIdle = reading.WholeSetWait("").Satisfied
+	gc.Workers.ActiveReadCount, gc.Workers.ActiveWriteCount = int64(capacity.OccupiedReadSlots), int64(capacity.OccupiedWriteSlots)
+	gc.Workers.WorkerSpawnBlocked = capacity.OccupiedSlots >= caps.MaxTotal || TaskScopeCapExceeded(active, scope, caps)
 	if !gc.Workers.WorkerSpawnBlocked {
 		return nil
 	}

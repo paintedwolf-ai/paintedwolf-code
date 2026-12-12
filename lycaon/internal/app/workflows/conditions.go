@@ -36,6 +36,8 @@ type ConditionDependencies struct {
 	SecurityScannersEnabled func() bool
 	Checkpoints             hitl.CheckpointManager
 	WorkerQueue             *worker.SQLQueue
+	WorkerFacts             workeroutcomes.WorkerFactsPort
+	WorkerState             *workeroutcomes.State
 	Agents                  *orchestration.MemoryAgentRegistry
 	Postures                *profiles.PostureRegistry
 	EffectiveCatalog        *extpacks.EffectiveCatalog
@@ -69,7 +71,23 @@ func (r *Runtime) BuildConditions(ctx context.Context, deps ConditionDependencie
 		SecurityScannersEnabled: deps.SecurityScannersEnabled,
 		ApprovalDenied:          deps.Checkpoints.SessionApprovalDenied,
 		WorkerCycleIdle: func(projectID, sessionID, completingJobID string) (bool, error) {
-			return workeroutcomes.ParentSessionWorkerCycleIdle(ctx, deps.WorkerQueue, projectID, sessionID, completingJobID)
+			if deps.WorkerState != nil {
+				return deps.WorkerState.WorkerCycleIdleByID(ctx, projectID, sessionID, completingJobID)
+			}
+			reading, err := workeroutcomes.ReadParent(ctx, workeroutcomes.ReadParentRequest{
+				ProjectID:            projectID,
+				CoordinatorSessionID: sessionID,
+				Ledger:               deps.WorkerQueue,
+				Facts:                deps.WorkerFacts,
+			})
+			if err != nil {
+				return false, err
+			}
+			ws := reading.WholeSetWait(completingJobID)
+			if !ws.Known {
+				return false, ws.Unknown
+			}
+			return ws.Satisfied, nil
 		},
 		ChildRunStatus: func(parentRunID string) (string, bool) {
 			child, cErr := r.Store.Runs.LatestChildByParentRunID(ctx, parentRunID)
