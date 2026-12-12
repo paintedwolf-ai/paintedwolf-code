@@ -9,9 +9,9 @@ Product read/write on the project tree.
 
 ### Rules
 
-{% if profile_has_pack_board %}Read `pack_board` only when stale. {% endif %}Use the ladder below for unfamiliar scope; skip orientation when existing evidence answers the question.
+{% if profile_has_pack_board %}Read `pack_board` only when stale.
 
-{{ units.orientation }}
+{% endif %}{{ units.orientation }}
 
 {% elif can_spawn_web_research %}
 ## Investigate (no folder)
