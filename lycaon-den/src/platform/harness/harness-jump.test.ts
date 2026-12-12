@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openSearch, switchSession, type JumpDeps } from "./harness-jump.ts";
-import { resetContributionStoreForTest } from "../../contributions/contribution-store.ts";
+import {
+  resetContributionStoreForTest,
+  seedContributionFrameForTest,
+} from "../../contributions/contribution-store.ts";
+import { STOCK_FRAME } from "../../contributions/stock-frame.generated.ts";
 import { seedStockFrame, stockBindingId } from "../../contributions/stock-frame-test.ts";
 import {
   resetShortcutPrefsForTests,
@@ -52,9 +56,30 @@ it("selects a stage's other chat, then activates that selected row to show the c
   expect(click).toHaveBeenCalledTimes(2);
 });
 
+function mountVisibleCrossbar(): HTMLDivElement {
+  const el = document.createElement("div");
+  el.setAttribute("data-testid", "crossbar");
+  el.getClientRects = () =>
+    [
+      {
+        left: 0,
+        top: 0,
+        width: 400,
+        height: 300,
+        right: 400,
+        bottom: 300,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      },
+    ] as unknown as DOMRectList;
+  document.body.appendChild(el);
+  return el;
+}
+
 describe("openSearch", () => {
   it("returns open immediately without dispatching when crossbar is already open", async () => {
-    document.body.innerHTML = '<div data-testid="crossbar"></div>';
+    mountVisibleCrossbar();
     const onKeyDown = vi.fn();
     window.addEventListener("keydown", onKeyDown);
     try {
@@ -96,9 +121,7 @@ describe("openSearch", () => {
       const observer = (event: KeyboardEvent) => observed.push(event);
       window.addEventListener("keydown", observer);
       const unregister = registerCommandHandler("search.open", () => {
-        const el = document.createElement("div");
-        el.setAttribute("data-testid", "crossbar");
-        document.body.appendChild(el);
+        mountVisibleCrossbar();
       });
 
       try {
@@ -134,9 +157,7 @@ describe("openSearch", () => {
     const observer = (event: KeyboardEvent) => observed.push(event);
     window.addEventListener("keydown", observer);
     const unregister = registerCommandHandler("search.open", () => {
-      const el = document.createElement("div");
-      el.setAttribute("data-testid", "crossbar");
-      document.body.appendChild(el);
+      mountVisibleCrossbar();
     });
 
     try {
@@ -155,7 +176,29 @@ describe("openSearch", () => {
     }
   });
 
-  it("fails clearly without dispatching keydown when no search binding is active", async () => {
+  it("fails clearly without dispatching keydown when the contribution frame is absent", async () => {
+    resetContributionStoreForTest();
+    const onKeyDown = vi.fn();
+    window.addEventListener("keydown", onKeyDown);
+    try {
+      expect(await openSearch()).toEqual({
+        ok: false,
+        error: "no active search shortcut binding",
+      });
+      expect(onKeyDown).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", onKeyDown);
+    }
+  });
+
+  it("fails clearly without dispatching keydown when search has no active binding in the frame", async () => {
+    const searchBindingId = stockBindingId("search-open");
+    seedContributionFrameForTest({
+      ...STOCK_FRAME,
+      binding_defaults: STOCK_FRAME.binding_defaults.filter(
+        (row) => row.active !== searchBindingId,
+      ),
+    });
     const onKeyDown = vi.fn();
     window.addEventListener("keydown", onKeyDown);
     try {
