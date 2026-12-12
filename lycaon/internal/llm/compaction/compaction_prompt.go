@@ -222,10 +222,12 @@ func buildPartCandidate(
 			return summaryPagePart{}, 0, 0, err
 		}
 		handleKeyRunes := withKey - overhead - 1
-		spaceForHandles := spaceLeft - handleKeyRunes
-		if spaceForHandles > 0 {
-			partWidth := min(maxMessageRunes, spaceForHandles)
-			handlesText, kept, omitted := formatEvidenceHandles(row.msg.EvidenceHandles, partWidth/2)
+		reservePayload := min(minSummarySliceRunes, len(row.runes)-cur.runeOffset)
+		availableForHandles := spaceLeft - reservePayload - handleKeyRunes
+		if availableForHandles > 0 {
+			partWidth := min(maxMessageRunes, spaceLeft-handleKeyRunes)
+			handleBudget := min(partWidth/2, availableForHandles)
+			handlesText, kept, omitted := formatEvidenceHandles(row.msg.EvidenceHandles, handleBudget)
 			if handlesText != "" {
 				part.HandlesText = handlesText
 				part.EvidenceHandles = kept

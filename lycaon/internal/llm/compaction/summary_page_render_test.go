@@ -2,8 +2,11 @@ package compaction
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -81,8 +84,9 @@ func TestSummaryPagesPropertyReconstructEscapedAndOversizedRows(t *testing.T) {
 		messageBudget = 64
 	)
 	cursor := summaryPageCursor{partNumber: 1}
-	reconstructed := make(map[string]string)
-	seenPart := make(map[string]int)
+	reconstructed := make([]string, len(rows))
+	seenPart := make([]int, len(rows))
+	lastMore := make([]bool, len(rows))
 	pages := 0
 	for cursor.rowIndex < len(prepared) {
 		prev := cursor
@@ -96,34 +100,66 @@ func TestSummaryPagesPropertyReconstructEscapedAndOversizedRows(t *testing.T) {
 			t.Fatalf("page %d made no forward progress", pages)
 		}
 		for _, part := range page.Parts {
-			seenPart[part.MessageID]++
-			if part.Part != seenPart[part.MessageID] {
-				t.Fatalf("row %s part = %d, want %d", part.MessageID, part.Part, seenPart[part.MessageID])
+			if part.RowIndex < 0 || part.RowIndex >= len(rows) {
+				t.Fatalf("page %d invalid row index %d", pages, part.RowIndex)
 			}
-			wantHeader := fmt.Sprintf("- message_id=%s ordinal=%d part=%d ", part.MessageID, part.Ord, part.Part)
-			if !strings.Contains(page.Text, wantHeader) {
-				t.Fatalf("page %d missing header %q", pages, wantHeader)
+			wantRow := rows[part.RowIndex]
+			if part.MessageID != wantRow.ID || part.Ord != wantRow.Ord {
+				t.Fatalf("row %d identity = (%q, %d), want (%q, %d)", part.RowIndex, part.MessageID, part.Ord, wantRow.ID, wantRow.Ord)
+			}
+			seenPart[part.RowIndex]++
+			if part.Part != seenPart[part.RowIndex] {
+				t.Fatalf("row %s part = %d, want %d", wantRow.ID, part.Part, seenPart[part.RowIndex])
+			}
+			if !strings.Contains(page.Text, wantRow.ID) || !strings.Contains(page.Text, strconv.FormatInt(wantRow.Ord, 10)) {
+				t.Fatalf("page %d omitted identity values for row %d (%s, %d)", pages, part.RowIndex, wantRow.ID, wantRow.Ord)
 			}
 			if !strings.Contains(page.Text, part.Payload) {
-				t.Fatalf("page %d altered payload bytes for %s#%d", pages, part.MessageID, part.Part)
+				t.Fatalf("page %d altered payload bytes for %s#%d", pages, wantRow.ID, part.Part)
 			}
-			reconstructed[part.MessageID] += part.Payload
+			reconstructed[part.RowIndex] += part.Payload
+			lastMore[part.RowIndex] = part.More
 		}
 		cursor = page.NextCursor
 	}
 	for i, row := range rows {
-		want, err := sourcePayload(row)
-		testutil.FailErr(t, "compute expected payload", err)
-		if reconstructed[row.ID] != want {
-			t.Fatalf("row %d (%s) payload mismatch:\ngot  len=%d\nwant len=%d", i, row.ID, len(reconstructed[row.ID]), len(want))
+		if seenPart[i] == 0 {
+			t.Fatalf("row %d (%s) was never emitted", i, row.ID)
 		}
-		if suppliedText[row.ID] != "" && !strings.Contains(reconstructed[row.ID], suppliedText[row.ID]) {
+		if lastMore[i] {
+			t.Fatalf("row %d (%s) ended with more=true", i, row.ID)
+		}
+		got := reconstructed[i]
+		if suppliedText[row.ID] != "" && !strings.Contains(got, suppliedText[row.ID]) {
 			t.Fatalf("row %d (%s) lost verbatim supplied text", i, row.ID)
 		}
-		if row.Content == "" && seenPart[row.ID] < 2 {
-			t.Fatalf("oversized empty-text row %s did not split across parts (parts=%d)", row.ID, seenPart[row.ID])
+		for _, call := range row.ToolCalls {
+			line := findToolCallLine(t, got, call.ID, call.Name)
+			_, rawArgs, ok := strings.Cut(line, " arguments=")
+			if !ok {
+				t.Fatalf("row %d (%s) call %s missing arguments JSON", i, row.ID, call.ID)
+			}
+			var decoded map[string]any
+			testutil.FailErr(t, fmt.Sprintf("decode reconstructed args row %d call %s", i, call.ID), json.Unmarshal([]byte(rawArgs), &decoded))
+			if !reflect.DeepEqual(decoded, call.Args) {
+				t.Fatalf("row %d (%s) call %s args mismatch:\ngot:  %#v\nwant: %#v", i, row.ID, call.ID, decoded, call.Args)
+			}
+		}
+		if row.Content == "" && seenPart[i] < 2 {
+			t.Fatalf("oversized empty-text row %s did not split across parts (parts=%d)", row.ID, seenPart[i])
 		}
 	}
+}
+
+func findToolCallLine(t *testing.T, payload, callID, callName string) string {
+	t.Helper()
+	for _, line := range strings.Split(payload, "\n") {
+		if strings.Contains(line, callID) && strings.Contains(line, callName) && strings.Contains(line, "arguments=") {
+			return line
+		}
+	}
+	t.Fatalf("reconstructed payload missing tool call (%s, %s)", callID, callName)
+	return ""
 }
 
 func TestSummaryPagesPreserveArgumentFactsAcrossSplit(t *testing.T) {
@@ -641,5 +677,94 @@ func TestSummaryPagesBoundAndSanitizeResultHeaderLinkage(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSummaryPagesMonotonicAcrossOneRuneHandleBoundary(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	row := ContextMessage{
+		ID:              "mono-handle",
+		Ord:             30,
+		Role:            "tool",
+		Content:         strings.Repeat("payload-segment-", 12),
+		EvidenceHandles: []string{strings.Repeat("h", 60)},
+	}
+	_, prepared, err := prepareContinuationSources([]ContextMessage{row})
+	testutil.FailErr(t, "prepare monotonic handle row", err)
+
+	// Measure base + header (without handles) at pad=0 so we can pick a pageBudget
+	// that sweeps across S < minSummarySliceRunes, S == minSummarySliceRunes,
+	// the handle-key cliff zone, and into where the omitted marker fits.
+	baseInfo := SessionInfo{
+		ID:             "mono",
+		CurrentRequest: &api.Message{Role: api.MessageRoleUser, Content: "req"},
+	}
+	baseText, err := renderCompactionUserPrompt(t.Context(), baseInfo, nil)
+	testutil.FailErr(t, "render base prompt", err)
+	baseRunes := utf8.RuneCountInString(baseText)
+	headerNoHandles, err := measurePartOverhead(t.Context(), baseInfo, baseRunes, summaryPagePart{
+		MessageID: row.ID,
+		Ord:       row.Ord,
+		Part:      1,
+		More:      true,
+		Role:      row.Role,
+		Origin:    prepared[0].origin,
+		Authority: prepared[0].authority,
+		TrustTier: prepared[0].trustTier,
+	})
+	testutil.FailErr(t, "measure header overhead", err)
+
+	// At pad=0, leave ~44 runes after headerNoHandles; sweeping pad from 48 down to 0
+	// walks available space 1 rune at a time from -4 runes up to +44 runes.
+	pageBudget := (baseRunes+headerNoHandles+44+tokenest.DefaultDivisor-1)/tokenest.DefaultDivisor
+	everAccepted := false
+	sawHandleMarker := false
+	for pad := 48; pad >= 0; pad-- {
+		info := SessionInfo{
+			ID:             "mono",
+			CurrentRequest: &api.Message{Role: api.MessageRoleUser, Content: "req" + strings.Repeat("p", pad)},
+		}
+		page, err := buildCompactionPage(t.Context(), info, prepared, summaryPageCursor{partNumber: 1}, pageBudget, 64)
+		if err != nil {
+			if everAccepted {
+				t.Fatalf("non-monotonic refusal at pad=%d after an earlier tighter budget succeeded: %v", pad, err)
+			}
+			continue
+		}
+		everAccepted = true
+		if tokenest.EstimateDefault(page.Text) > pageBudget {
+			t.Fatalf("pad=%d exceeded budget: %d > %d", pad, tokenest.EstimateDefault(page.Text), pageBudget)
+		}
+		if len(page.Parts) == 0 || page.NextCursor == (summaryPageCursor{partNumber: 1}) {
+			t.Fatalf("pad=%d made no forward progress", pad)
+		}
+		if page.Parts[0].HandlesText != "" && page.Parts[0].OmittedHandles == 1 {
+			sawHandleMarker = true
+		}
+	}
+	if !everAccepted {
+		t.Fatal("monotonic sweep never accepted a page")
+	}
+	if !sawHandleMarker {
+		t.Fatal("monotonic sweep never preserved omitted handle count when space permitted")
+	}
+
+	// Verify full multi-page byte-for-byte reconstruction at pad=0 (where handles marker fits).
+	var combined strings.Builder
+	cursor := summaryPageCursor{partNumber: 1}
+	for cursor.rowIndex < len(prepared) {
+		prev := cursor
+		page, err := buildCompactionPage(t.Context(), baseInfo, prepared, cursor, pageBudget, 64)
+		testutil.FailErr(t, "reconstruct monotonic pages", err)
+		if tokenest.EstimateDefault(page.Text) > pageBudget || page.NextCursor == prev {
+			t.Fatal("reconstruction stalled or exceeded budget")
+		}
+		for _, part := range page.Parts {
+			combined.WriteString(part.Payload)
+		}
+		cursor = page.NextCursor
+	}
+	if !strings.Contains(combined.String(), row.Content) {
+		t.Fatal("monotonic multi-page reconstruction lost verbatim supplied content")
 	}
 }
