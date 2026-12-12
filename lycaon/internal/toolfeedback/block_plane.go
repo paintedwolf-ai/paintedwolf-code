@@ -4,7 +4,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 
 	"context"
-	"maps"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"strings"
 

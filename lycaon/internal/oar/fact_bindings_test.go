@@ -487,17 +487,18 @@ func TestReviewFactRuleEvaluationIsolationDiagnosticsAndCapturedDeclaration(t *t
 	}
 
 	ruleYAML := `
-oar: "1.0"
+spec_version: "1.0"
 id: REVIEW_BINDING_CONTRACT_RULE
 namespace: test.review
 kind: policy
 on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.review_reason]
 effect: block
 on_error: fail_closed
 when: 'paintedwolf.review_reason == "authoritative_reason"'
-copy:
-  what: "review blocked"
-  cause: "{{ paintedwolf.review_reason }}"
+what: "review blocked"
+cause: "{{ paintedwolf.review_reason }}"
 `
 	var rawDoc any
 	if err := yaml.Unmarshal([]byte(ruleYAML), &rawDoc); err != nil {
