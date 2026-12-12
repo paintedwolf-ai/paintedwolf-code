@@ -54,16 +54,9 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		summary = strings.TrimSpace(in.Summary)
 	}
 	hintCode := strings.TrimSpace(in.HintCode)
-	status := strings.TrimSpace(in.Status)
-	if status == "" && report.LegStatus != "" {
-		status = workercloseout.StateFromLegStatus(report.LegStatus)
-	}
-	if status == "" {
-		if summary != "" {
-			status = string(api.WorkerSummaryStatusComplete)
-		} else {
-			status = string(api.WorkerSummaryStatusPartial)
-		}
+	status, err := declaredSummaryStatus(in.Status, report.LegStatus)
+	if err != nil {
+		return "", err
 	}
 	parent, err := m.sessionStore.Get(ctx, parentID)
 	if err != nil {
@@ -89,8 +82,8 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		if in.GroundingOut != nil {
 			*in.GroundingOut = eval.Grounding
 		}
-		if eval.Status == "partial" {
-			status = "partial"
+		if eval.Status == string(api.WorkerSummaryStatusPartial) {
+			status = string(api.WorkerSummaryStatusPartial)
 		}
 		if hintCode == "" {
 			hintCode = eval.HintCode
@@ -116,6 +109,21 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		input: in, task: task, childMessages: childMessages, report: report, proof: proof,
 		summary: summary, hintCode: hintCode, status: status, body: body,
 	})
+}
+
+// declaredSummaryStatus reads the settlement status from the declared status,
+// else from the report's leg status. Summary text never decides it.
+func declaredSummaryStatus(declared, legStatus string) (string, error) {
+	if declared != "" {
+		if _, ok := api.ParseWorkerSummaryStatus(declared); !ok {
+			return "", fmt.Errorf("worker summary status %q is not a settlement status", declared)
+		}
+		return declared, nil
+	}
+	if status := workercloseout.StateFromLegStatus(legStatus); status != "" {
+		return status, nil
+	}
+	return "", fmt.Errorf("worker summary declares no status")
 }
 
 func (m *Summaries) completeWorkerSummary(
@@ -150,10 +158,6 @@ func (m *Summaries) completeWorkerSummary(
 		draft.status = string(api.WorkerSummaryStatusNeedsDecision)
 		draft.hintCode = ""
 		draft.summary, draft.body = FormatWorkerDecision(draft.input.AgentType, *decisionReq)
-	}
-	draft.status = workercompletion.NormalizeWorkerCompletionState(draft.status)
-	if draft.status == "" {
-		return "", fmt.Errorf("worker summary status invalid")
 	}
 	proof := draft.proof
 	draft.report = workercompletion.EnrichWorkerCompletionReport(draft.report, proof, draft.status)

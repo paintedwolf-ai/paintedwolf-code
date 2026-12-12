@@ -8,7 +8,7 @@ import uuid
 
 from ci_policy.resources import race_worker_cap
 from verification_health import owner_identity
-from verification_lifecycle.terminal import retained
+from verification_lifecycle.terminal import UNSETTLED, retained
 from verification_history import estimate, read_history
 
 if os.name != "nt":
@@ -166,7 +166,7 @@ def lease_operations(queue, held_reservations=()):
     result = []
     for entry in queue.entries():
         kind = entry.get("kind")
-        settling = entry.get("terminal_settlement", {}).get("state") in {"settling", "blocked"}
+        settling = entry.get("terminal_settlement", {}).get("state") in UNSETTLED
         if settling and entry.get("reservation") not in held_reservations and not (
                 kind == "batch" and entry.get("phase") == "capture"):
             admission = entry.get("admission", {"workers": entry.get("workers", capacity()), "locks": ["*"]})

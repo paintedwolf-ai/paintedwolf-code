@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { CitationGrounding } from "../../api/types.ts";
 import { buildCitationGroundingView } from "../../chat/grounding/citation-grounding-model.ts";
 import { CitationEvidenceChicklet } from "./CitationEvidenceChicklet.tsx";
-import { CitationGroundingBadge } from "./CitationGroundingBadge.tsx";
 import { CitationGroundingPanel } from "./CitationGroundingPanel.tsx";
 
 describe("citation provenance across presentation surfaces", () => {
@@ -16,11 +15,9 @@ describe("citation provenance across presentation surfaces", () => {
     };
     const view = buildCitationGroundingView(grounding);
     render(() => <>
-      <CitationGroundingBadge grounding={grounding} onOpenDetail={() => {}} />
       <CitationEvidenceChicklet grounding={grounding} rowKey="note-1" />
       <CitationGroundingPanel view={view} />
     </>);
-    expect(screen.queryByTestId("citation-grounding-badge")).toBeNull();
     expect(screen.queryByTestId("citation-evidence-chicklet")).toBeNull();
     const panel = screen.getByTestId("citation-grounding-panel");
     expect(panel.getAttribute("data-outcome")).toBe("evidence_optional");
@@ -45,20 +42,11 @@ describe("citation provenance across presentation surfaces", () => {
             evidence_records: [{ handle: "http_response#1", kind: "http_response", shape: "surface_snapshot" }],
           };
           const view = buildCitationGroundingView(grounding);
-          render(() => <>
-            <CitationGroundingBadge grounding={grounding} onOpenDetail={() => {}} />
-            <CitationGroundingPanel view={view} />
-          </>);
-          const badge = screen.queryByTestId("citation-grounding-badge");
+          render(() => <CitationGroundingPanel view={view} />);
           const panel = screen.getByTestId("citation-grounding-panel");
-          if (traced && !hasCitations) {
-            expect(badge).toBeNull();
-            return;
-          }
+          if (traced && !hasCitations) return;
           const positive = traced || hostAssembled;
           expect(view.outcome).toBe(traced ? "traced" : "partial");
-          expect(badge?.textContent).toContain(positive ? "Grounded" : "Partial");
-          expect(badge?.getAttribute("aria-label")).toContain(positive ? "Citations grounded" : "couldn't be traced");
           expect(panel.classList.contains("den-citation-grounding--traced")).toBe(positive);
           expect(panel.classList.contains("den-citation-grounding--partial")).toBe(!positive);
           expect(view.headline).toContain(positive ? "All citations grounded" : "couldn't be traced");

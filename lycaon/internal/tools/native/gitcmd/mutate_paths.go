@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -16,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func resolveCommandDir(ctx context.Context, p Prepared, stderr io.Writer, write bool) (string, int, error) {
@@ -31,9 +33,9 @@ func resolveCommandDir(ctx context.Context, p Prepared, stderr io.Writer, write 
 			return "", 0, err
 		}
 		if info, err := os.Stat(bound.Resolved.Abs); err != nil || !info.IsDir() {
-			reason := "No such file or directory"
+			reason := projectpaths.UtilityMessage(syscall.ENOENT)
 			if err == nil {
-				reason = "Not a directory"
+				reason = projectpaths.UtilityMessage(syscall.ENOTDIR)
 			}
 			_, _ = fmt.Fprintf(stderr, "fatal: cannot change to '%s': %s\n", next, reason)
 			return "", 128, nil

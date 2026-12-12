@@ -52,7 +52,7 @@ func (s *summaryStore) reconcile(ctx context.Context, epoch repochange.Epoch) er
 	if err := s.policy.scope.Err(); err != nil {
 		return err
 	}
-	full, changed := s.takeWork()
+	full, changed := s.takeWork(epoch)
 	db, err := openTreeDB(ctx, s.file)
 	if err != nil {
 		return err

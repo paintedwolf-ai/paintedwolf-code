@@ -63,6 +63,11 @@ function recentTrail(now: number): string {
     .join(" ");
 }
 
+/** The recent breadcrumb trail, for diagnostics recorded outside this module. */
+export function recentPerfTrail(): string | undefined {
+  return recentTrail(nowMs()) || undefined;
+}
+
 function nowMs(): number {
   return typeof performance !== "undefined" &&
     typeof performance.now === "function"

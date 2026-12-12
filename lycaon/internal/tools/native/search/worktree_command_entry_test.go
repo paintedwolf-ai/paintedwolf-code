@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -100,17 +101,13 @@ func TestAgentCommandSearchesLinkedWorktreeColdAndWarm(t *testing.T) {
 	wt := filepath.Join(outside, "sibling")
 	runGit("worktree", "add", "-q", "-b", "feat/cmd-wt", wt)
 
-	releaseGrant := projectpaths.SetGrantedAccessSource(func(_, _, abs string, write bool) (projectpaths.Access, bool) {
-		if write {
-			return projectpaths.Access{}, false
+	prevConfigure := f.Configure
+	f.Configure = func(tc *tools.ToolContext) {
+		if prevConfigure != nil {
+			prevConfigure(tc)
 		}
-		rel, relErr := filepath.Rel(wt, abs)
-		if relErr == nil && (rel == "." || filepath.IsLocal(rel)) {
-			return projectpaths.Access{Path: wt, Tree: true}, true
-		}
-		return projectpaths.Access{}, false
-	})
-	t.Cleanup(releaseGrant)
+		tc.Files.PathGrants = append(tc.Files.PathGrants, pathgrant.Path{Path: wt, Access: pathgrant.AccessRead, Tree: true})
+	}
 
 	catalog := sourcecatalog.New()
 	t.Cleanup(func() { testutil.FailErr(t, "drain catalog", catalog.Drain(context.Background())) })

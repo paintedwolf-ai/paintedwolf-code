@@ -1,6 +1,7 @@
 package extpacks
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,8 +11,8 @@ import (
 )
 
 // DiscoverLockedContent loads package bodies named by the lock graph.
-func DiscoverLockedContent(projectDirs []string) ([]PackContent, error) {
-	release, err := AcquireIntentLocks(projectDirs)
+func DiscoverLockedContent(ctx context.Context, projectDirs []string) ([]PackContent, error) {
+	release, err := AcquireIntentLocks(ctx, projectDirs)
 	if err != nil {
 		return nil, err
 	}

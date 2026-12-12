@@ -6,6 +6,7 @@ import { gateLabel } from "../../../chat/checkpoint/gate-copy.ts";
 import { refreshApprovalGrantsCache } from "../../../settings/security/approval-grants-cache.ts";
 import { SAVED_APPROVALS_COPY } from "../../../settings/security/saved-approvals-copy.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
+import { BreakablePathText } from "./SavedApprovalRows.tsx";
 
 type Props = {
   client: LycaonClient;
@@ -93,7 +94,7 @@ export function RecentAsksStrip(props: Props) {
                         </p>
                         <Show when={(row.subjects ?? []).length > 0}>
                           <p class="den-settings-hint" data-testid="saved-approvals-recent-subjects">
-                            {SAVED_APPROVALS_COPY.recentSubjects(row.subjects ?? [])}
+                            <BreakablePathText text={SAVED_APPROVALS_COPY.recentSubjects(row.subjects ?? [])} />
                           </p>
                         </Show>
                       </div>

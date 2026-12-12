@@ -5,11 +5,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/socketref"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -33,11 +38,9 @@ const (
 	ApprovalSubjectProcessControl  ApprovalSubjectKind = "process_control"
 	ApprovalSubjectCredentialStore ApprovalSubjectKind = "credential_store"
 	ApprovalSubjectHostExecution   ApprovalSubjectKind = "host_execution"
-	ApprovalSubjectLocalListen     ApprovalSubjectKind = "local_listen"
-	ApprovalSubjectLoopbackConnect ApprovalSubjectKind = "loopback_connect"
+	ApprovalSubjectLocalPort       ApprovalSubjectKind = "local_port"
 	ApprovalSubjectDestinationSet  ApprovalSubjectKind = "destination_set"
-	ApprovalSubjectWriteRootSet    ApprovalSubjectKind = "write_root_set"
-	ApprovalSubjectReadPathSet     ApprovalSubjectKind = "read_path_set"
+	ApprovalSubjectPathAccess      ApprovalSubjectKind = "path_access"
 	ApprovalSubjectSecret          ApprovalSubjectKind = "secret"
 	ApprovalSubjectPackageSet      ApprovalSubjectKind = "package_set"
 )
@@ -45,8 +48,8 @@ const (
 // approvalSubjectKinds is the closed reviewed-unit vocabulary.
 var approvalSubjectKinds = []ApprovalSubjectKind{
 	ApprovalSubjectAction, ApprovalSubjectActionSet, ApprovalSubjectSocketSet, ApprovalSubjectDirectIP, ApprovalSubjectProcessControl, ApprovalSubjectCredentialStore, ApprovalSubjectHostExecution,
-	ApprovalSubjectLocalListen, ApprovalSubjectLoopbackConnect, ApprovalSubjectDestinationSet,
-	ApprovalSubjectWriteRootSet, ApprovalSubjectReadPathSet, ApprovalSubjectSecret,
+	ApprovalSubjectLocalPort, ApprovalSubjectDestinationSet,
+	ApprovalSubjectPathAccess, ApprovalSubjectSecret,
 	ApprovalSubjectPackageSet,
 }
 
@@ -142,28 +145,29 @@ const (
 type AuthorityDeltaKind string
 
 const (
-	AuthorityCurrentAction      AuthorityDeltaKind = "current_action"
-	AuthorityGenericGrant       AuthorityDeltaKind = "generic_grant"
-	AuthoritySocketPermit       AuthorityDeltaKind = "socket_permit"
-	AuthoritySocketChat         AuthorityDeltaKind = "socket_chat"
-	AuthorityDirectIPPermit     AuthorityDeltaKind = "direct_ip_permit"
-	AuthorityDirectIPChat       AuthorityDeltaKind = "direct_ip_chat"
-	AuthorityControlPlanePermit AuthorityDeltaKind = "control_plane_permit"
-	AuthorityWriteRootChat      AuthorityDeltaKind = "write_root_chat"
-	// AuthorityReadPathChat grants protected-path reads to one chat.
-	AuthorityReadPathChat AuthorityDeltaKind = "read_path_chat"
-	// AuthorityLocalListenChat grants local listener access to one chat.
-	AuthorityLocalListenChat AuthorityDeltaKind = "local_listen_chat"
-	// AuthorityLoopbackConnectChat grants local connections to one chat.
-	AuthorityLoopbackConnectChat AuthorityDeltaKind = "loopback_connect_chat"
-	// AuthorityGrantedPath widens native tool access without changing confinement.
-	AuthorityGrantedPath AuthorityDeltaKind = "granted_path"
+	AuthorityCurrentAction AuthorityDeltaKind = "current_action"
+	AuthorityGrant         AuthorityDeltaKind = "grant"
 	// AuthorityAskQuiet suppresses one ask key without satisfying its gate.
 	AuthorityAskQuiet AuthorityDeltaKind = "ask_quiet"
 	// AuthorityTrustDestination records the device-wide provider trust that
 	// Settings → AI providers records, bound to the resolved destination.
 	AuthorityTrustDestination AuthorityDeltaKind = "trust_destination"
 )
+
+// AuthorityDeltaKinds returns the closed catalog of authority delta kinds.
+func AuthorityDeltaKinds() []AuthorityDeltaKind {
+	return []AuthorityDeltaKind{
+		AuthorityCurrentAction,
+		AuthorityGrant,
+		AuthorityAskQuiet,
+		AuthorityTrustDestination,
+	}
+}
+
+// Valid reports whether k is in the closed authority-delta catalog.
+func (k AuthorityDeltaKind) Valid() bool {
+	return slices.Contains(AuthorityDeltaKinds(), k)
+}
 
 // TrustDestinationDelta names the provider instance and the resolved
 // destination identity a trust option binds to.
@@ -180,10 +184,44 @@ type ApprovalSocketTarget struct {
 	ResolvedPath string            `json:"resolved_path"`
 }
 
-// ApprovedWriteRootCreation binds a new directory to its reviewed parent.
+// ApprovedWriteRootCreation binds a new directory or empty file to its reviewed parent.
 type ApprovedWriteRootCreation struct {
 	Path           string `json:"path"`
-	ParentIdentity string `json:"parent_identity"`
+	ParentIdentity string `json:"parent_identity,omitempty"`
+	File           bool   `json:"file,omitempty"`
+}
+
+// ApprovedCreationsForSubject binds each missing Create entry of s (shallowest
+// first) to the reviewed parent identity of the shallowest missing ancestor (D7).
+func ApprovedCreationsForSubject(s pathgrant.Subject) ([]ApprovedWriteRootCreation, error) {
+	if len(s.Create) == 0 {
+		return nil, nil
+	}
+	shallowest := s.Create[0]
+	parent, err := filepath.EvalSymlinks(filepath.Dir(shallowest))
+	if err != nil {
+		return nil, fmt.Errorf("locate parent of %s: %w", shallowest, err)
+	}
+	info, err := os.Lstat(parent)
+	if err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("missing existing parent directory for %s", shallowest)
+	}
+	parentID, err := fspath.EntryIdentity(parent)
+	if err != nil {
+		return nil, fmt.Errorf("identify parent of %s: %w", shallowest, err)
+	}
+	out := make([]ApprovedWriteRootCreation, 0, len(s.Create))
+	for i, entry := range s.Create {
+		c := ApprovedWriteRootCreation{
+			Path: entry,
+			File: s.CreationIsFile(entry),
+		}
+		if i == 0 {
+			c.ParentIdentity = parentID
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 // ApprovalControlPlaneAccess binds one-use access to its project and reviewed entry.
@@ -198,25 +236,8 @@ type ApprovalAuthorityDelta struct {
 	Kind  AuthorityDeltaKind `json:"kind"`
 	Grant *ApprovalGrant     `json:"grant,omitempty"`
 	// ChatSessionID is the chat that chat-lifetime authority belongs to.
-	ChatSessionID string `json:"chat_session_id,omitempty"`
-	SessionID     string `json:"session_id,omitempty"`
-	ToolCallID    string `json:"tool_call_id,omitempty"`
-	// ExecutionID binds native child once authority; absent retains structured-only history.
-	ExecutionID        string                      `json:"execution_id,omitempty"`
-	ActionDigest       string                      `json:"action_digest,omitempty"`
-	Sockets            []ApprovalSocketTarget      `json:"sockets,omitempty"`
-	ControlPlaneAccess *ApprovalControlPlaneAccess `json:"control_plane_access,omitempty,omitzero"`
-	DirectIPLease      *DirectIPLease              `json:"direct_ip_lease,omitempty"`
-	WriteRoots         []string                    `json:"write_roots,omitempty"`
-	CreateDirectories  []ApprovedWriteRootCreation `json:"create_directories,omitempty,omitzero"`
-	// ReadPaths carries protected-path read grants; separate from write roots.
-	ReadPaths []string `json:"read_paths,omitempty"`
-	// ListenPorts narrows a local-listen grant to exact local ports; empty means any.
-	ListenPorts []uint16 `json:"listen_ports,omitempty"`
-	// ConnectPorts narrows local outbound connections; empty means any local port.
-	ConnectPorts []uint16 `json:"connect_ports,omitempty"`
-	// GrantedPath carries the approved filesystem access.
-	GrantedPath *GrantedPathDelta `json:"granted_path,omitempty"`
+	ChatSessionID     string                      `json:"chat_session_id,omitempty"`
+	CreateDirectories []ApprovedWriteRootCreation `json:"create_directories,omitempty,omitzero"`
 	// AskQuiet carries the quiet key/label installed by a quiet option.
 	AskQuiet *AskQuietDelta `json:"ask_quiet,omitempty"`
 	// TrustDestination carries the provider trust installed by a trust option.
@@ -237,16 +258,6 @@ type AskQuietDelta struct {
 	Label           string                     `json:"label"`
 }
 
-// GrantedPathDelta is one filesystem access an approval installs.
-type GrantedPathDelta struct {
-	// Path is absolute.
-	Path string `json:"path" yaml:"path"`
-	// Write distinguishes mutation authority from read authority.
-	Write bool `json:"write,omitempty" yaml:"write,omitempty"`
-	// Tree covers Path and every descendant. Exact grants cover Path only.
-	Tree bool `json:"tree,omitempty" yaml:"tree,omitempty"`
-}
-
 // ApprovalOption is one exact affirmative choice on a plan.
 type ApprovalOption struct {
 	ID    string             `json:"id"`
@@ -254,12 +265,11 @@ type ApprovalOption struct {
 	Rung  ApprovalOptionRung `json:"rung"`
 	Scope ApprovalGrantScope `json:"scope,omitempty"`
 	// Group names a second ladder on a two-subject card. Empty is the primary.
-	Group          string `json:"group,omitempty"`
-	DirectoryScope string `json:"directory_scope,omitempty"`
-	Title          string `json:"title"`
-	Coverage       string `json:"coverage"`
-	ExpiresWhen    string `json:"expires_when"`
-	ReaskWhen      string `json:"reask_when"`
+	Group       string `json:"group,omitempty"`
+	Title       string `json:"title"`
+	Coverage    string `json:"coverage"`
+	ExpiresWhen string `json:"expires_when"`
+	ReaskWhen   string `json:"reask_when"`
 	// DecisionAction controls release or redaction after resolution.
 	DecisionAction ApprovalOptionDecision `json:"decision_action"`
 	// Disabled preserves the option position and displays Note as its reason.
@@ -275,15 +285,15 @@ type FaceContext struct {
 
 // ApprovalPlan is the immutable authority contract for one approval.
 type ApprovalPlan struct {
-	ID                  string               `json:"id"`
-	ActionDigest        string               `json:"action_digest"`
-	Stage               ApprovalStage        `json:"stage"`
-	Subject             ApprovalSubject      `json:"subject"`
-	Presentation        ApprovalPresentation `json:"presentation"`
-	Reasons             []api.ApprovalGate   `json:"reasons"`
-	Options             []ApprovalOption     `json:"options"`
-	DirectoryScopes     []string             `json:"directory_scopes,omitempty"`
-	RecommendedOptionID string               `json:"recommended_option_id"`
+	ID                  string                `json:"id"`
+	ActionDigest        string                `json:"action_digest"`
+	Stage               ApprovalStage         `json:"stage"`
+	Subject             ApprovalSubject       `json:"subject"`
+	Presentation        ApprovalPresentation  `json:"presentation"`
+	Reasons             []api.ApprovalGate    `json:"reasons"`
+	Options             []ApprovalOption      `json:"options"`
+	PathSubjects        []ApprovalPathSubject `json:"path_subjects,omitempty"`
+	RecommendedOptionID string                `json:"recommended_option_id"`
 	// Held names person-held values an approving option would send; while
 	// their chat is locked, each such answer needs the person's verified
 	// presence, which unlocks it.
@@ -295,6 +305,21 @@ type ApprovalPlan struct {
 
 // NewApprovalPlan validates, orders, and selects the recommended option.
 func NewApprovalPlan(action ProposedAction, stage ApprovalStage, subject ApprovalSubject, presentation ApprovalPresentation, reasons []api.ApprovalGate, options []ApprovalOption, face FaceContext) (*ApprovalPlan, error) {
+	return NewApprovalPlanWithPathSubjects(action, stage, subject, presentation, reasons, options, nil, face)
+}
+
+// NewApprovalPlanWithPathSubjects constructs a validated ApprovalPlan carrying
+// explicit canonical path_subjects.
+func NewApprovalPlanWithPathSubjects(
+	action ProposedAction,
+	stage ApprovalStage,
+	subject ApprovalSubject,
+	presentation ApprovalPresentation,
+	reasons []api.ApprovalGate,
+	options []ApprovalOption,
+	pathSubjects []ApprovalPathSubject,
+	face FaceContext,
+) (*ApprovalPlan, error) {
 	digest := GrantKey(action)
 	if digest == "" {
 		return nil, fmt.Errorf("approval action identity cannot be encoded")
@@ -312,7 +337,7 @@ func NewApprovalPlan(action ProposedAction, stage ApprovalStage, subject Approva
 		Presentation:        presentation,
 		Reasons:             compactReasons,
 		Options:             sorted,
-		DirectoryScopes:     approvalDirectoryScopes(options),
+		PathSubjects:        cloneApprovalPathSubjects(pathSubjects),
 		RecommendedOptionID: faceID,
 	}
 	id, err := candidate.canonicalID()
@@ -450,11 +475,11 @@ func UnavailableSendRedactedOption(note string) ApprovalOption {
 func GrantOption(offer ApprovalGrantOffer) ApprovalOption {
 	authority := offer.Authority
 	if len(authority) == 0 {
-		authority = []ApprovalAuthorityDelta{{Kind: AuthorityGenericGrant, Grant: &offer.Grant, TTLSeconds: offer.TTLSeconds}}
+		authority = []ApprovalAuthorityDelta{{Kind: AuthorityGrant, Grant: &offer.Grant, TTLSeconds: offer.TTLSeconds}}
 	}
 	return ApprovalOption{
 		ID: offer.ID, Kind: ApprovalOptionLease, Rung: offer.Rung, Scope: offer.Scope,
-		Group: offer.Group, DirectoryScope: offer.DirectoryScope, Title: offer.Title, Coverage: offer.Coverage,
+		Group: offer.Group, Title: offer.Title, Coverage: offer.Coverage,
 		ExpiresWhen: offer.ExpiresWhen, ReaskWhen: offer.ReaskWhen,
 		DecisionAction: ApprovalOptionApprove,
 		Disabled:       offer.Disabled, Note: offer.Note,

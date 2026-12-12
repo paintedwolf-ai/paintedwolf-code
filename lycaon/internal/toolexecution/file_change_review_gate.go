@@ -3,6 +3,7 @@ package toolexecution
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -53,7 +54,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 				Tool:               tool,
 				EntryTool:          tc.Invocation.EntryTool,
 				Args:               args,
-				ApprovedFileAccess: append([]hitl.GrantedPathDelta(nil), tc.Files.ApprovedFileAccess...),
+				ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 				ActionID:           tc.EffectActionID(),
 			},
 			Scope: hitl.ActionScope{

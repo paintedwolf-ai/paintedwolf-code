@@ -80,7 +80,7 @@ func TestDeleteSessionTreeSweepsWorkflowRunMessages(t *testing.T) {
 		) VALUES ('run-1', 'sess-runs', ?, 'implement', '1.0.0', 'complete', 'intake', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
 	`, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "insert workflow run", err)
-	testdbseed.InsertSessionEntry(t, sqlDB, "entry-msg-1", "sess-runs", "model_output", "msg-1", 1)
+	testdbseed.InsertSessionEntry(t, sqlDB, "entry-msg-1", "sess-runs", 1)
 	_, err = sqlDB.ExecContext(ctx, `
 		INSERT INTO messages (
 			id, entry_id, session_id, role, content, origin, authority, trust_tier, workflow_run_id, ts

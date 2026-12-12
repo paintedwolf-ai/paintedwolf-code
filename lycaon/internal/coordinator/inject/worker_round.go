@@ -6,14 +6,16 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // WorkerRoundFrame is a worker's running round as each of its requests shows
-// it: the standing brief and the round's instructions stay put after their
+// it: the charter and the round's instructions stay put after their
 // delivery and through compaction, until the round delivers.
 type WorkerRoundFrame struct {
 	Ordinal      int64
-	Brief        string
+	Charter      api.WorkerTaskCharter
 	Instructions []WorkerMessageLine
 	// Workspace and PriorChange describe a later round's starting point.
 	Workspace   string
@@ -23,9 +25,12 @@ type WorkerRoundFrame struct {
 }
 
 // RenderWorkerRoundBlock renders host framing for the round and, as a
-// separate part, the brief and instructions the coordinator wrote.
+// separate part, the charter and instructions the coordinator wrote.
 func RenderWorkerRoundBlock(ctx context.Context, renderer *prompts.InjectRenderer, sessionID string, frame WorkerRoundFrame) WorkerMessagesBlock {
-	brief := strings.TrimSpace(frame.Brief)
+	brief := ""
+	if frame.Charter.Goal != "" {
+		brief = spawn.FormatCharter(frame.Charter)
+	}
 	if renderer == nil || (brief == "" && len(frame.Instructions) == 0) {
 		return WorkerMessagesBlock{}
 	}

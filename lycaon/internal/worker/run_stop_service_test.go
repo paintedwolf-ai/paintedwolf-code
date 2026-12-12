@@ -244,12 +244,12 @@ func TestRunStopServiceWithdrawsUnstartedRunWorkersAndKeepsStarted(t *testing.T)
 	actor := workerrecords.Actor{SessionID: "coord-1", Role: workerrecords.RoleCoordinator, PrincipalID: "coord-1"}
 
 	unstarted, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "op-unstarted"}, workerrecords.WorkerSpec{
-		Name: "planned-idle", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Brief: "todo", WorkflowRunID: "run-stop-1", WorkflowWorkID: "leg-idle",
+		Name: "planned-idle", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: api.WorkerTaskCharter{Goal: "todo"}, WorkflowRunID: "run-stop-1", WorkflowWorkID: "leg-idle",
 	})
 	testutil.FailErr(t, "create unstarted worker", err)
 
 	started, err := records.CreateWorker(t.Context(), actor, workerrecords.Op{ID: "op-started"}, workerrecords.WorkerSpec{
-		Name: "planned-busy", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Brief: "running", WorkflowRunID: "run-stop-1", WorkflowWorkID: "leg-busy",
+		Name: "planned-busy", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, Charter: api.WorkerTaskCharter{Goal: "running"}, WorkflowRunID: "run-stop-1", WorkflowWorkID: "leg-busy",
 	})
 	testutil.FailErr(t, "create started worker", err)
 	_, err = sqlDB.ExecContext(t.Context(), `

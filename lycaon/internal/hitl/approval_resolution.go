@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/presence"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -47,6 +48,11 @@ type ApprovalResolver struct {
 	// proof is the deciding person's signed presence, required to release
 	// values they hold.
 	proof *presence.Proof
+	// pathRungs selects one rung per entry in plan.PathSubjects.
+	pathRungs []int
+	// exactPaths answers every path subject at its exact path, the narrowest
+	// rung, when no rungs were chosen.
+	exactPaths bool
 }
 
 // HumanApproval resolves as the deciding person.
@@ -55,6 +61,12 @@ func HumanApproval() ApprovalResolver { return ApprovalResolver{} }
 // AttestedApproval resolves as the deciding person with their verified
 // presence, which a plan releasing held values requires.
 func AttestedApproval(proof presence.Proof) ApprovalResolver { return ApprovalResolver{proof: &proof} }
+
+// WithPathRungs attaches the chosen path_rungs for a path_access plan.
+func (r ApprovalResolver) WithPathRungs(rungs []int) ApprovalResolver {
+	r.pathRungs = append([]int(nil), rungs...)
+	return r
+}
 
 // grantedBy stamps each grant the option installs with its approver, so the
 // grant names them after the checkpoint's chat is gone.
@@ -73,10 +85,13 @@ func (o ApprovalOption) grantedBy(resolution Resolution) ApprovalOption {
 	return o
 }
 
-// ResolveApprovalOption installs authority before committing the checkpoint.
+// ResolveApprovalOption installs authority before committing the checkpoint
+// as the deciding person, granting any path at its exact path.
 // A failed commit rolls back the installed authority.
 func (m *ApprovalAuthority) ResolveApprovalOption(ctx context.Context, sessionID, checkpointID, optionID string) (*CheckpointResponse, error) {
-	return m.ResolveApprovalOptionBy(ctx, sessionID, checkpointID, optionID, HumanApproval())
+	resolver := HumanApproval()
+	resolver.exactPaths = true
+	return m.ResolveApprovalOptionBy(ctx, sessionID, checkpointID, optionID, resolver)
 }
 
 // ResolveApprovalOptionBy installs authority before committing the checkpoint as the given resolver.
@@ -131,6 +146,13 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 	if display.Disabled {
 		return nil, ErrApprovalOptionUnavailable
 	}
+	if resolver.exactPaths && resolver.pathRungs == nil {
+		resolver.pathRungs = make([]int, len(plan.PathSubjects))
+	}
+	// Validate path_rungs (I9) before preparing or installing any authority.
+	if _, err := materializePathRungs(plan, display, resolver.pathRungs); err != nil {
+		return nil, err
+	}
 
 	if m.authorityInstaller == nil {
 		return nil, fmt.Errorf("approval authority installer is not configured")
@@ -144,6 +166,14 @@ func (m *ApprovalAuthority) resolveApprovalOptionAdmitted(ctx context.Context, s
 		return nil, err
 	}
 	defer releaseAuthority()
+	if len(plan.PathSubjects) > 0 {
+		if option, err = materializePathRungs(plan, option, resolver.pathRungs); err != nil {
+			return nil, err
+		}
+		if approved.display, err = materializePathRungs(plan, approved.display, resolver.pathRungs); err != nil {
+			return nil, err
+		}
+	}
 	// Restored approval history cannot reconstruct a lost live capability.
 	owners, err := acquireApprovalSocketOwners(&ApprovalPlan{Options: []ApprovalOption{option}})
 	if err != nil {
@@ -273,6 +303,7 @@ type approvalAuthorityStore interface {
 	rollbackApprovalOperation(context.Context, string) error
 	eachPreparedApprovalOperation(context.Context, toolcontract.ReviewStateAdmission, func(preparedApprovalOperation) error) error
 	eachChatGrant(context.Context, toolcontract.ReviewStateAdmission, time.Time, func(ChatGrant) error) error
+	recordChatGrant(context.Context, db.UpsertChatGrantParams) error
 	forgetChatGrant(context.Context, string) (bool, error)
 	nativeAuthority() nativeAuthorityReader
 }

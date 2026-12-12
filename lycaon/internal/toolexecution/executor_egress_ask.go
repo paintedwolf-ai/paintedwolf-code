@@ -101,40 +101,28 @@ func egressTunnelTransport(t egressproxy.Transport) (tunnelled bool, verb string
 // declaredSetAskSubject builds the ask for a whole host-declared destination set,
 // so one fan-out is one decision.
 func declaredSetAskSubject(cmd confine.EgressCommand) egressAskSubject {
-	hosts := confine.NormalizeDeclaredHosts(cmd.DeclaredHosts)
-	digest, count := confine.DeclaredHostsDigest(hosts)
+	contained := egressContained(cmd)
+	declared, args := hitl.BindDeclaredEndpoints(cmd.DeclaredHosts, &contained)
+	count := declared.HostCount
 	noun := "endpoints"
 	if count == 1 {
 		noun = "endpoint"
 	}
 	countedNoun := strconv.Itoa(count) + " configured " + noun
 
-	contained := egressContained(cmd)
-	contained.DeclaredHostsDigest = digest
-	contained.DeclaredHostCount = count
-
 	return egressAskSubject{
-		Args: map[string]any{
-			"hosts":                 hosts,
-			"host_count":            count,
-			"declared_hosts_digest": digest,
-		},
+		Args:      args,
 		Title:     "Allow network: " + countedNoun,
 		Impact:    "Outbound network connections to the " + countedNoun + " this tool call reaches",
 		Contained: contained,
-		Declared: &hitl.DeclaredEndpoints{
-			Hosts:     hosts,
-			HostCount: count,
-			Digest:    digest,
-			Source:    hitl.DeclaredEndpointProviderCatalog,
-		},
+		Declared:  declared,
 		Explanation: &hitl.ApprovalExplanation{
 			What:      "Connect to the " + countedNoun + " this tool call reaches",
 			Who:       hitl.WhoAgentCommand,
 			IfWrong:   "These destinations come from your configuration, but the content sent to them does not.",
 			AllowLine: "connections to these " + countedNoun,
 		},
-		ApprovalKey: "egress-declared:" + digest,
+		ApprovalKey: "egress-declared:" + declared.Digest,
 	}
 }
 

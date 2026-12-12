@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"crypto/cipher"
 	"encoding/base64"
 	"encoding/json"
@@ -29,14 +30,14 @@ func (s *sqlCore) recoveryDirectory() string {
 
 // Seal every recovery input before admission. Classification can change after
 // SQLite has already committed the prompt and the provider asks for approval.
-func (s *sqlCore) protectJournal(kind, id, project, session, raw string) (string, error) {
+func (s *sqlCore) protectJournal(ctx context.Context, kind, id, project, session, raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
 	if !json.Valid([]byte(raw)) {
 		return "", errors.New("invalid recovery input JSON")
 	}
-	aead, err := credentialstore.RecoveryCipher(s.recoveryDirectory(), credentialstore.NamespacePromptRecovery)
+	aead, err := credentialstore.RecoveryCipher(ctx, s.recoveryDirectory(), credentialstore.NamespacePromptRecovery)
 	if err != nil {
 		return "", fmt.Errorf("protect journal input: %w", err)
 	}
@@ -52,7 +53,7 @@ func sealJournal(aead cipher.AEAD, kind, id, project, session, raw string) (stri
 	return `"` + journalPrefix + base64.RawStdEncoding.EncodeToString(sealed) + `"`, nil
 }
 
-func (s *sqlCore) openJournal(kind, id, project, session, value string) (string, error) {
+func (s *sqlCore) openJournal(ctx context.Context, kind, id, project, session, value string) (string, error) {
 	body, sealed := strings.CutPrefix(value, `"`+journalPrefix)
 	if !sealed {
 		return value, nil
@@ -61,7 +62,7 @@ func (s *sqlCore) openJournal(kind, id, project, session, value string) (string,
 	if err != nil {
 		return RecoveryReentryJSON, nil //nolint:nilerr // An unreadable entry is represented by the reentry record.
 	}
-	aead, err := credentialstore.RecoveryCipher(s.recoveryDirectory(), credentialstore.NamespacePromptRecovery)
+	aead, err := credentialstore.RecoveryCipher(ctx, s.recoveryDirectory(), credentialstore.NamespacePromptRecovery)
 	if err != nil {
 		return "", fmt.Errorf("open journal input: %w", err)
 	}

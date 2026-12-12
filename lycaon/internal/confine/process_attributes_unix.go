@@ -16,6 +16,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// helperLaunch: launches pass through the helper, which applies resource
+// limits and the hangup disposition.
+const helperLaunch = true
+
 // limitResourceIDs are the platform identifiers of limitResources, in order.
 var limitResourceIDs = [len(limitResources)]int{
 	unix.RLIMIT_CORE, unix.RLIMIT_FSIZE, unix.RLIMIT_NOFILE, unix.RLIMIT_STACK,

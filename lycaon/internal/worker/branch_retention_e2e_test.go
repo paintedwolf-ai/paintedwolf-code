@@ -119,7 +119,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 		t.Fatalf("roots after eviction = %+v", roots)
 	}
 
-	_, lease, err := q.Branches.EnsureWorkerBranch(ctx, id)
+	_, lease, _, err := q.Branches.EnsureWorkerBranch(ctx, id)
 	testutil.FailErr(t, "ensure branch", err)
 	body, err := os.ReadFile(filepath.Join(root, "main.go"))
 	testutil.FailErr(t, "read rebuilt", err)

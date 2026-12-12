@@ -26,7 +26,7 @@ function orderMessages(messages: readonly Message[]): Message[] {
 }
 
 /** A person's prompt opens a turn the way the host's turn ledger keys it. */
-export function messageOpensLoadTurn(message: Message): boolean {
+function messageOpensLoadTurn(message: Message): boolean {
   return message.role === "user" && message.origin === "user" && !isInternalTranscriptUserMessage(message);
 }
 

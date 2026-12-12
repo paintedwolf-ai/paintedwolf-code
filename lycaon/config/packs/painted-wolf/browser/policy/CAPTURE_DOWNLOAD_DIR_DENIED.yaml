@@ -1,0 +1,23 @@
+spec_version: "1.0"
+id: CAPTURE_DOWNLOAD_DIR_DENIED
+kind: schema
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.path, paintedwolf.rejection_code]
+when: paintedwolf.rejection_code == "CAPTURE_DOWNLOAD_DIR_DENIED"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:visual_capture
+message: capture_page download_dir is not a folder the user chose
+what: The host refused download_dir {{ paintedwolf.path }} as a destination for page attachments.
+cause: download_dir must be an existing folder in an attached project or an approved write root.
+why: A browser download persists only into a destination the user chose; without one, attachments are denied.
+fix: Ask the user where attachments should be saved, then pass that existing folder as download_dir. Omit download_dir to keep downloads denied.
+instead: Branch on Code CAPTURE_DOWNLOAD_DIR_DENIED; ask the user for a destination
+x-paintedwolf-scenarios:
+  - id: default
+    vars:
+      detail: bad args
+      path: downloads
+      profile: coordinator
+      tool: capture_page

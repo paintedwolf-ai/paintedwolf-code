@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -119,7 +120,7 @@ func FormatCloseoutGroundingReject(
 	var reject string
 	var err error
 	if decision.Copy != nil {
-		reject, err = guidance.RenderPolicyCopy(ctx, decision.Code, string(oar.EffectBlock), decision.Copy, decision.Data)
+		reject, err = guidance.RenderPolicyCopy(ctx, decision.Code, string(oarcore.EffectBlock), decision.Copy, decision.Data)
 	} else {
 		if rejectFmt == nil {
 			return "", fmt.Errorf("reject formatter required")

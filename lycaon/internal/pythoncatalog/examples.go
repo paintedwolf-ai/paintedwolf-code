@@ -149,10 +149,10 @@ func OnDemandExamples() []CapabilityExample {
 }
 
 // RenderPackageExamples renders concise on-demand usage examples filtered to
-// capabilities actually installed in manifest. When query is non-empty, only
-// examples matching query (by ID, distribution, stdlib module, title, or task
-// phrase) are included.
-func RenderPackageExamples(manifest ImageManifest, query string) string {
+// capabilities actually installed in manifest, and counts them. When query is
+// non-empty, only examples matching query (by ID, distribution, stdlib module,
+// title, or task phrase) are included.
+func RenderPackageExamples(manifest ImageManifest, query string) (string, int) {
 	q := strings.ToLower(strings.TrimSpace(query))
 	var b strings.Builder
 	matched := 0
@@ -171,10 +171,7 @@ func RenderPackageExamples(manifest ImageManifest, query string) string {
 		fmt.Fprintf(&b, "Tasks: %s\n", strings.Join(ex.TaskPhrases, "; "))
 		fmt.Fprintf(&b, "```python\n%s\n```\n", ex.Snippet)
 	}
-	if matched == 0 {
-		return "No matching on-demand examples found for the active Portable Python image.\n"
-	}
-	return b.String()
+	return b.String(), matched
 }
 
 func exampleAvailableInManifest(manifest ImageManifest, ex CapabilityExample) bool {

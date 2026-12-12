@@ -2,6 +2,7 @@
 package hitl
 
 import (
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"slices"
 	"strings"
 	"time"
@@ -60,7 +61,7 @@ type ActionInvocation struct {
 	// empty slice means the native form has no file operand.
 	NativePathTargets []NativePathTarget
 	// ApprovedFileAccess carries exact authority already approved for this invocation.
-	ApprovedFileAccess []GrantedPathDelta `json:"-"`
+	ApprovedFileAccess []pathgrant.Path `json:"-"`
 	// CurrentActionReview carries the exact reasons approved by a human checkpoint for this invocation.
 	CurrentActionReview *CurrentActionReview `json:"-"`
 	ToolCallID          string

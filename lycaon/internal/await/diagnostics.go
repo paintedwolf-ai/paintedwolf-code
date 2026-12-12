@@ -22,12 +22,15 @@ type PhaseRecord struct {
 	Failed     bool
 }
 
+// PhaseRecordMessage is the log message every phase record is written under.
+const PhaseRecordMessage = "wait delivery phase"
+
 // EmitPhaseRecord logs a value-free debug record.
 func EmitPhaseRecord(ctx context.Context, rec PhaseRecord) {
 	if rec.RecordedAt.IsZero() {
 		rec.RecordedAt = time.Now().UTC()
 	}
-	slog.DebugContext(ctx, "wait delivery phase",
+	slog.DebugContext(ctx, PhaseRecordMessage,
 		"session_id", rec.SessionID,
 		"tool_call_id", rec.ToolCallID,
 		"lease_id", rec.LeaseID,

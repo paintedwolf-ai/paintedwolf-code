@@ -364,7 +364,7 @@ func dispatchStandingWatchRun(
 		Text:           promptText,
 		ProseFinish:    true,
 		HostSignal: &promptinput.HostSignal{
-			Kind:              api.MessageKindHostNudge,
+			Kind:              api.MessageKindStandingWatchPrompt,
 			ID:                "standing_watch_run:" + run.RunID,
 			TranscriptVisible: true,
 			AuthorPersonID:    sw.OwnerPersonID,

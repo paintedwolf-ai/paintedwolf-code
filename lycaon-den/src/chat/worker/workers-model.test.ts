@@ -1,5 +1,5 @@
+import { findingAgentLabel } from "./worker-coordination-model.ts";
 import { describe, expect, it } from "vitest";
-import type { ToolPartView } from "../tool/tool-part-model.ts";
 import type { WorkerTask } from "../../api/types.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { sessionWorkers } from "../actions/chat-actions.ts";
@@ -8,13 +8,11 @@ import {
   reconcileWorkerFromListRefresh,
   reconcileSessionWorkersFromList,
   dedupeWorkersById,
-  matchWorkerForTask,
   normalizeWorkerEvent,
   sortWorkerTasks,
   syncWorkerFromTaskToolMessage,
-  taskWorkerMatchesForTranscript,
+  taskDispatchCallForWorker,
   workerDispatchParamRows,
-  workerDispatchBrief,
   workerRowTitle,
   workerRowTitleDisambiguated,
   workersForSession,
@@ -25,7 +23,6 @@ import {
   workerTasksSliceEqual,
   sessionWorkerRows,
 } from "./workers-model.ts";
-import type { TranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 
 function worker(
   id: string,
@@ -33,6 +30,7 @@ function worker(
   createdAt = "2026-01-01T00:00:00Z",
 ): WorkerTask {
   return {
+    label: "implementer",
     id,
     parent_session_id: "sess-1",
     agent_type: "implementer",
@@ -148,12 +146,20 @@ describe("workers-model", () => {
     ).toBe("implementer");
   });
 
+  it("uses the wire label for the same worker across roster and peer views", () => {
+    const row = { ...worker("job", "running"), label: "Audit team", worker_name: "audit", agent_type: "reviewer" };
+    expect(workerRowTitle(row)).toBe(row.label);
+    expect(workerRowAgentHeading(row)).toBe(row.label);
+    expect(findingAgentLabel([row], row.id)).toBe(row.label);
+    expect(workerRowAgentHeading({ ...row, parent_worker_name: "parent" })).toBe("Audit team · started by parent");
+  });
+
   it("disambiguates duplicate drawer titles", () => {
     const peers = [
-      { ...worker("job-aaaa-bbbb-cccc", "running"), brief: "Build game" },
+      { ...worker("job-aaaa-bbbb-cccc", "running"), label: "first builder", brief: "Build game" },
       { ...worker("job-dddd-eeee-ffff", "complete"), brief: "Build game" },
     ];
-    expect(workerRowTitleDisambiguated(peers[0]!, peers)).toContain("job-aaaa");
+    expect(workerRowTitleDisambiguated(peers[0]!, peers)).toBe("Build game · first builder");
   });
 
   it("maps complete job with partial result to partial row status", () => {
@@ -288,7 +294,7 @@ describe("workers-model", () => {
           tool_result: {
             content:
               '{"job_id":"job-1","child_session_id":"child-1","agent_type":"path-explorer","status":"enqueued"}',
-            dispatch: { worker_id: "job-1", child_session_id: "child-1", agent_type: "path-explorer" },
+            dispatch: { worker_id: "job-1", child_session_id: "child-1", agent_type: "path-explorer", label: "Path explorer" },
             tool: "task",
             tool_call_id: "tc1",
             assistant_message_id: "a1",
@@ -313,7 +319,7 @@ describe("workers-model", () => {
     expect(sessionWorkers(store, "sess-1")).toHaveLength(1);
   });
 
-  it("resolves the persisted brief and parent dispatch params", () => {
+  it("resolves the parent dispatch params", () => {
     const row = {
       ...worker("job-1", "running"),
       agent_type: "implementer",
@@ -329,6 +335,7 @@ describe("workers-model", () => {
             id: "tc1",
             name: "task",
             args: {
+              name: "reviewer",
               agent_type: "implementer",
               brief: { goal: "## Goal\nAdd tests", done_when: ["Return results."] },
               files: ["src/foo.ts"],
@@ -344,11 +351,12 @@ describe("workers-model", () => {
         content: '{"job_id":"job-1","status":"enqueued"}',
         tool_result: {
           content: '{"job_id":"job-1","status":"enqueued"}',
-          dispatch: { worker_id: "job-1", agent_type: "implementer" },
+          dispatch: { worker_id: "job-1", child_session_id: "child-1", agent_type: "implementer" },
           tool: "task",
           tool_call_id: "tc1",
           assistant_message_id: "a1",
           tool_args: {
+            name: "reviewer",
             agent_type: "implementer",
             brief: { goal: "## Goal\nAdd tests", done_when: ["Return results."] },
             files: ["src/foo.ts"],
@@ -358,86 +366,26 @@ describe("workers-model", () => {
         created_at: "t",
       },
     ];
-    expect(workerDispatchBrief(row)).toBe("## Goal\nAdd tests");
+    const otherRound = { ...worker("job-2", "running"), worker_name: "reviewer" };
+    expect(taskDispatchCallForWorker(messages, otherRound.id, otherRound)).toBeNull();
+    expect(taskDispatchCallForWorker(messages, otherRound.id, {
+      ...otherRound, child_session_id: "child-1",
+    })?.tool).toBe("task");
     expect(workerDispatchParamRows(row, messages)).toEqual([
+      { label: "Name", value: "reviewer" },
       { label: "Agent", value: "implementer" },
       { label: "Scope", value: "write · focus: src/foo.ts" },
       { label: "Files", value: "src/foo.ts" },
     ]);
   });
 
-  it("uses the persisted worker brief", () => {
-    const row = {
-      ...worker("job-1", "running"),
-      brief: "Composed worker brief",
-    };
-    expect(workerDispatchBrief(row)).toBe("Composed worker brief");
-  });
-
   it("normalizeWorkerEvent fills parent_session_id from active session", () => {
     expect(
       normalizeWorkerEvent(
-        { worker_id: "job-1", status: "running" },
+        { label: "Worker", worker_id: "job-1", status: "running" },
         "sess-1",
       ).parent_session_id,
     ).toBe("sess-1");
-  });
-
-  it("matchWorkerForTask returns undefined without wire job_id or child_session_id", () => {
-    // The only worker matches the card by agent type, brief and envelope text: none of it binds.
-    const w1 = { ...worker("job-1", "running"), agent_type: "repo-researcher", brief: "map repo" };
-    const part: ToolPartView = {
-      id: "tc1",
-      toolCallId: "tc1",
-      assistantMessageId: "assistant-message",
-      messageId: "m1",
-      tool: "task",
-      kind: "task",
-      status: "running",
-      args: {
-        agent_type: "repo-researcher",
-        brief: { goal: "map repo", done_when: ["Return results."] },
-      },
-      output: '<task job_id="job-1" state="open"/>',
-      error: null,
-    };
-    expect(
-      matchWorkerForTask(part, [w1], { sessionId: "sess-1" }),
-    ).toBeUndefined();
-  });
-
-  it("matchWorkerForTask binds distinct workers for two task cards", () => {
-    const w1 = worker("job-1", "complete", "2026-01-01T00:00:00Z");
-    const w2 = worker("job-2", "running", "2026-01-02T00:00:00Z");
-    const part = (jobId: string): ToolPartView => ({
-      id: `tc-${jobId}`,
-      toolCallId: `tc-${jobId}`,
-      assistantMessageId: "assistant-message",
-      messageId: "m1",
-      tool: "task",
-      kind: "task",
-      status: "completed",
-      args: {
-        agent_type: "implementer",
-        brief: { goal: "build game", done_when: ["Return results."] },
-      },
-      output: JSON.stringify({ job_id: jobId, status: "enqueued" }),
-      error: null,
-      jobId,
-    });
-    const items: TranscriptItem[] = [
-      { kind: "tool", key: "t1", part: part("job-1") },
-      { kind: "tool", key: "t2", part: part("job-2") },
-    ];
-    const matches = taskWorkerMatchesForTranscript(items, [w1, w2], "sess-1");
-    expect(matches.get("t1")?.id).toBe("job-1");
-    expect(matches.get("t2")?.id).toBe("job-2");
-    expect(
-      matchWorkerForTask(part("job-2"), [w1, w2], {
-        sessionId: "sess-1",
-        excludeIds: new Set(["job-1"]),
-      })?.id,
-    ).toBe("job-2");
   });
 
   it("includes nested grandchild workers in the session family and formats their heading", () => {
@@ -452,6 +400,7 @@ describe("workers-model", () => {
       parent_session_id: "child-1",
       child_session_id: "grandchild-1",
       worker_name: "sub-audit",
+      label: "sub-audit",
       parent_worker_name: "audit",
     };
     const unrelated: WorkerTask = {

@@ -147,7 +147,6 @@ type AssemblyDeps struct {
 	Selection             SelectionSource
 	SkillPreload          func(sessionID string) *turnload.SkillPreload
 	SkillPointer          func(sessionID string) *turnload.SkillRank
-	CompactNative         func(context.Context, *api.Session) bool
 	ModelVision           func(context.Context, *api.Session) bool
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
 	ExecutionModes        *surface.ExecutionModeStateStore
@@ -334,7 +333,7 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 
 	// Volatile worker context follows cached history.
 	if sess.IsWorkerChild() && deps.Workers.Leg != nil {
-		legMsgs, err := contextAssembler.appendWorkerLegInject(ctx, sess, rendered, turn)
+		legMsgs, err := contextAssembler.appendWorkerLegInject(ctx, sess, turn)
 		if err != nil {
 			return nil, err
 		}

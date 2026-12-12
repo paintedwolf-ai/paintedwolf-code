@@ -57,7 +57,7 @@ func TestAskInstructionRefusalLeavesWorkerHistoryUntouched(t *testing.T) {
 	f.round(t, "job-1", "complete", "")
 
 	_, err := f.svc.Instruct(t.Context(), f.coord, op("denied"), workerops.Instruction{
-		Worker: "surveyor", Instructions: "Edit the source", AgentType: "implementer", Brief: "Update the implementation", AskMode: true,
+		Worker: "surveyor", Instructions: "Edit the source", AgentType: "implementer", Goal: "Update the implementation", AskMode: true,
 	}, f.enqueue("job-2"))
 	requireAskWorkerRefusal(t, err)
 

@@ -63,7 +63,7 @@ func (g *RuleApprovalGate) executionCapabilityOffers(action hitl.ProposedAction,
 			if offer.TTLSeconds > 0 {
 				exact = hitl.DayRung(exact)
 			}
-			offer.Authority = []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGenericGrant, Grant: &offer.Grant, TTLSeconds: offer.TTLSeconds}, {Kind: hitl.AuthorityGenericGrant, Grant: &exact.Grant, TTLSeconds: exact.TTLSeconds}}
+			offer.Authority = []hitl.ApprovalAuthorityDelta{{Kind: hitl.AuthorityGrant, Grant: &offer.Grant, TTLSeconds: offer.TTLSeconds}, {Kind: hitl.AuthorityGrant, Grant: &exact.Grant, TTLSeconds: exact.TTLSeconds}}
 		}
 	}
 	return offers

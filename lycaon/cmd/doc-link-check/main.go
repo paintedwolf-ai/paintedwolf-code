@@ -1,9 +1,11 @@
-// Command doc-link-check validates documentation links and anchors.
+// Command doc-link-check validates documentation links and anchors under
+// docs/, and the links into docs/ from the files that cite it.
 package main
 
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,40 +32,95 @@ func main() {
 		}
 		*root = wd
 	}
+	os.Exit(run(*root, os.Stderr))
+}
 
-	docsDir := filepath.Join(*root, "docs")
-	var files []string
-	err := filepath.WalkDir(docsDir, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.IsDir() && strings.HasSuffix(path, ".md") {
-			files = append(files, path)
-		}
-		return nil
-	})
+// run checks every link in docs/, and the links into docs/ from the agent
+// policy, READMEs, and shipped config that cite it.
+func run(root string, stderr io.Writer) int {
+	docsDir := filepath.Join(root, "docs")
+	docs, err := markdownUnder(docsDir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+		fmt.Fprintln(stderr, err)
+		return 2
 	}
-	sort.Strings(files)
+	inbound, err := inboundFiles(root)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
 
 	anchors := map[string]map[string]bool{}
 	var problems []string
-	for _, file := range files {
+	for _, file := range docs {
 		anchors[file] = fileAnchors(file)
 	}
-	for _, file := range files {
-		problems = append(problems, checkFile(file, anchors)...)
+	for _, file := range docs {
+		problems = append(problems, checkFile(file, "", anchors)...)
+	}
+	for _, file := range inbound {
+		problems = append(problems, checkFile(file, docsDir, anchors)...)
 	}
 	if len(problems) > 0 {
 		sort.Strings(problems)
 		for _, p := range problems {
-			fmt.Fprintln(os.Stderr, p)
+			fmt.Fprintln(stderr, p)
 		}
-		fmt.Fprintf(os.Stderr, "doc-link-check: %d broken link(s)\n", len(problems))
-		os.Exit(1)
+		fmt.Fprintf(stderr, "doc-link-check: %d broken link(s)\n", len(problems))
+		return 1
 	}
+	return 0
+}
+
+// inboundFiles lists the files outside docs/ whose links into docs/ are
+// checked: the three AGENTS.md files, README.md, scripts/**/README.md, and
+// lycaon/config/**/*.md.
+func inboundFiles(root string) ([]string, error) {
+	var files []string
+	for _, name := range []string{"AGENTS.md", "lycaon/AGENTS.md", "lycaon-den/AGENTS.md", "README.md"} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if _, err := os.Stat(path); err != nil {
+			return nil, err
+		}
+		files = append(files, path)
+	}
+	scripts, err := markdownUnder(filepath.Join(root, "scripts"))
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range scripts {
+		if filepath.Base(file) == "README.md" {
+			files = append(files, file)
+		}
+	}
+	config, err := markdownUnder(filepath.Join(root, "lycaon", "config"))
+	if err != nil {
+		return nil, err
+	}
+	return append(files, config...), nil
+}
+
+// markdownUnder lists the .md files below dir, skipping hidden and dependency
+// directories, which hold no maintained docs.
+func markdownUnder(dir string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if path != dir && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(path, ".md") {
+			files = append(files, path)
+		}
+		return nil
+	})
+	sort.Strings(files)
+	return files, err
 }
 
 // prunedLines returns the file's lines with fenced code blocks blanked so link
@@ -134,7 +191,9 @@ func githubSlug(text string) string {
 	return b.String()
 }
 
-func checkFile(file string, anchors map[string]map[string]bool) []string {
+// checkFile reports the broken links in file. With a scope, only links that
+// resolve inside that directory are checked.
+func checkFile(file, scope string, anchors map[string]map[string]bool) []string {
 	var problems []string
 	dir := filepath.Dir(file)
 	for i, line := range prunedLines(file) {
@@ -149,10 +208,13 @@ func checkFile(file string, anchors map[string]map[string]bool) []string {
 			resolved := file
 			if path != "" {
 				resolved = filepath.Clean(filepath.Join(dir, path))
-				if _, err := os.Stat(resolved); err != nil {
-					problems = append(problems, fmt.Sprintf("%s: target does not exist: %s", where, target))
-					continue
-				}
+			}
+			if scope != "" && !strings.HasPrefix(resolved, scope+string(filepath.Separator)) {
+				continue
+			}
+			if _, err := os.Stat(resolved); err != nil {
+				problems = append(problems, fmt.Sprintf("%s: target does not exist: %s", where, target))
+				continue
 			}
 			if fragment == "" {
 				continue

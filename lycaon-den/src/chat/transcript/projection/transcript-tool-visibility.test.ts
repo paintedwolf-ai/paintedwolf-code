@@ -3,7 +3,6 @@ import type { Message } from "../../../api/types.ts";
 import { messagesToTranscriptItems } from "./transcript-items.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
 import { type TranscriptItem } from "./transcript-item-model.ts";
-import { taskJobIdFromPart } from "../../task/task-result-model.ts";
 
 describe("transcript-items", () => {
 
@@ -154,7 +153,7 @@ describe("transcript-items", () => {
     expect(items.some((i) => i.kind === "tool")).toBe(false);
   });
 
-  it("shows worker cards after dispatch settles", () => {
+  it("shows task rows in flight and after dispatch settles", () => {
     const dispatch: Message = {
       id: "a1",
       role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
@@ -163,7 +162,7 @@ describe("transcript-items", () => {
         {
           id: "tc1",
           name: "task",
-          args: { agent_type: "path-explorer", brief: { goal: "map file", done_when: ["Return results."] } },
+          args: { name: "explorer", agent_type: "path-explorer", brief: { goal: "map file", done_when: ["Return results."] } },
         },
       ],
       created_at: "t",
@@ -174,7 +173,7 @@ describe("transcript-items", () => {
     });
     expect(
       inFlight.some((i) => i.kind === "tool" && i.part.tool === "task"),
-    ).toBe(false);
+    ).toBe(true);
 
     const enqueued = messagesToTranscriptItems(
       [
@@ -241,7 +240,7 @@ describe("transcript-items", () => {
         ui_visibility: "normal",
         dispatch: { worker_id: "job-xml" },
       },
-      verify: (tool) => expect(taskJobIdFromPart(tool.part)).toBe("job-xml"),
+      verify: (tool) => expect(tool.part.jobId).toBe("job-xml"),
     },
   ])("keeps tool row after settle — $name", ({ toolCall, toolResult, verify }) => {
     const items = messagesToTranscriptItems(

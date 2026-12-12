@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Message } from "../../../api/types.ts";
+import type { DraftStatus, Message } from "../../../api/types.ts";
+import { wireVocabIds } from "../../../test/wire-vocab.ts";
+import { isCoordinatorDraftWire } from "./draft-model.ts";
 import { messagesToTranscriptItems } from "./transcript-items.ts";
 import { createTranscriptDisplayProjector } from "./transcript-display-projection.ts";
 
@@ -20,6 +22,22 @@ describe("transcript-items", () => {
       });
       expect(messagesToTranscriptItems([row("internal")]), name).toHaveLength(0);
       expect(messagesToTranscriptItems([row("transcript")]), name).toHaveLength(1);
+    }
+  });
+
+  it("lets an internal assistant row into chat only as an open draft, whatever its tool calls", () => {
+    for (const draft_status of [undefined, ...wireVocabIds<DraftStatus>("DraftStatus")]) {
+      for (const kind of [undefined, "draft" as const]) {
+        for (const tool_calls of [[], [{ id: "tc1", name: "read", args: {} }]]) {
+          const row: Message = {
+            id: "a1", role: "assistant", origin: "model", authority: "none", trust_tier: "trusted",
+            content: "row body", visibility: "internal", draft_status, kind, tool_calls, created_at: "t",
+          };
+          const items = messagesToTranscriptItems([row], { verboseMode: true });
+          expect(items.some((item) => item.key === "a1"), JSON.stringify(row))
+            .toBe(isCoordinatorDraftWire(row));
+        }
+      }
     }
   });
 
@@ -238,41 +256,6 @@ describe("transcript-items", () => {
     expect(items).toEqual([]);
   });
 
-  it("worker layout shows git_status tool cards without coordinator placeholder", () => {
-    const items = messagesToTranscriptItems(
-      [
-        {
-          id: "a1",
-          role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
-          content: "",
-          tool_calls: [
-            { id: "tc1", name: "find", args: { path: "." } },
-            { id: "tc2", name: "git_status", args: {} },
-          ],
-          created_at: "t",
-        },
-        {
-          id: "tr1",
-          role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
-          content: '{"paths":[]}',
-          tool_result: { content: '{"paths":[]}' },
-          created_at: "t",
-        },
-        {
-          id: "tr2",
-          role: "tool", origin: "tool" as const, authority: "none" as const, trust_tier: "untrusted" as const,
-          content: "branch main",
-          tool_result: { content: "branch main" },
-          created_at: "t",
-        },
-      ],
-      { layout: "worker" },
-    );
-    expect(items.some((i) => i.kind === "assistant")).toBe(false);
-    const tools = items.filter((i) => i.kind === "tool");
-    expect(tools.map((t) => t.part.tool)).toEqual(["find", "git_status"]);
-  });
-
   it("chat layout shows only visible tools when a turn mixes worker and orientation tools", () => {
     const items = messagesToTranscriptItems([
       {
@@ -358,6 +341,7 @@ describe("transcript-items", () => {
       id: "note-1",
       role: "assistant", origin: "model" as const, authority: "none" as const, trust_tier: "trusted" as const,
       kind: "agent_note",
+      note_carrier_id: "carrier",
       content: "Checking the auth path.",
       grounding: { traced: true, evidence_optional: true },
       created_at: "t", ord: 2,
@@ -389,7 +373,7 @@ describe("transcript-items", () => {
     });
 
     it("leaves a stored surface_note row after the call it followed", () => {
-      const stored: Message = { ...note, ord: 4 };
+      const stored: Message = { ...note, note_carrier_id: "", ord: 4 };
       const items = createTranscriptDisplayProjector()([carrier, result, stored], undefined, { verboseMode: true })[0]!;
       const noteAt = items.findIndex((item) => item.kind === "assistant" && item.key === "note-1");
       const spanAt = items.findIndex((item) => item.kind === "activity_group");

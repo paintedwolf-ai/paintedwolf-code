@@ -9,7 +9,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestAssemblePromptHistoryDropsTranscriptChromeBeforeDiet(t *testing.T) {
+func TestAssemblePromptHistoryDropsKindsExcludedFromModelHistoryBeforeDiet(t *testing.T) {
 	cfg := compaction.DefaultCompactionConfig()
 	cfg.Enabled = true
 	cfg.HardCeilingTokens = 8000
@@ -31,7 +31,7 @@ func TestAssemblePromptHistoryDropsTranscriptChromeBeforeDiet(t *testing.T) {
 		t.Fatalf("strategies=%v want filter:prompt_history", report.Strategies)
 	}
 	for _, msg := range out {
-		if api.IsTranscriptChromeMessage(msg) {
+		if msg.Kind.ExcludedFromModelHistory() {
 			t.Fatalf("chrome survived assemble: id=%s kind=%s content=%q", msg.ID, msg.Kind, msg.Content)
 		}
 		if strings.Contains(msg.Content, "Warmed web index") {
@@ -73,7 +73,7 @@ func TestAssemblePromptHistoryDropsChromeRehydratedFromLossyCompactionView(t *te
 	}(canonical)
 	out, _ := promptassembly.Assemble(nil, history, deps)
 	for _, msg := range out {
-		if strings.Contains(msg.Content, "Warmed web index") || api.IsTranscriptChromeMessage(msg) {
+		if strings.Contains(msg.Content, "Warmed web index") || msg.Kind.ExcludedFromModelHistory() {
 			t.Fatalf("chrome leaked after lossy view rehydrate+assemble: %+v", msg)
 		}
 	}

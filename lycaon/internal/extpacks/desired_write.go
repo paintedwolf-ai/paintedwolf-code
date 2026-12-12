@@ -2,24 +2,12 @@ package extpacks
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/lycaon/lycaon/internal/fssync"
 )
-
-var extensionPathMu sync.Map
-
-func lockExtensionPath(path string) func() {
-	key := filepath.Clean(path)
-	v, _ := extensionPathMu.LoadOrStore(key, &sync.Mutex{})
-	mu := v.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
-}
 
 // EncodeDesired validates and canonically serializes one desired-state file.
 // The subsystem owner commits the bytes.

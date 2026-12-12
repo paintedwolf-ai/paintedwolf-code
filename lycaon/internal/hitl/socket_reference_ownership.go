@@ -29,11 +29,15 @@ func approvalSocketBindings(plan *ApprovalPlan) []socketref.Binding {
 	}
 	for _, option := range plan.Options {
 		for _, delta := range option.Authority {
-			for _, target := range delta.Sockets {
-				add(target.Binding)
-			}
-			if delta.Grant != nil && delta.Grant.Predicate.Category == ApprovalGrantCategorySocketPath {
-				add(delta.Grant.Binding)
+			if delta.Grant != nil {
+				if delta.Grant.Predicate.Category == ApprovalGrantCategorySocketPath {
+					add(delta.Grant.Binding)
+				}
+				if delta.Grant.Predicate.Socket != nil {
+					for _, target := range delta.Grant.Predicate.Socket.Targets {
+						add(target.Binding)
+					}
+				}
 			}
 		}
 	}
