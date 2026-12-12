@@ -2,7 +2,9 @@
 
 import hashlib
 import importlib.util
+import io
 import json
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -83,7 +85,18 @@ class CorpusIntegrityTests(unittest.TestCase):
             return baseline[command[4].split(":", 1)[1]]
         released = {**self.identity, "step": "reaching-step", "checksum": "0" * 64}
         with patch.object(fixture_files.subprocess, "check_output", side_effect=git):
-            fixture_files.released_corpus(target.parent, ["1.0.1"], self.root, [released])
+            lock = self.root / "lycaon/internal/db/schema_version_lock.json"
+            lock.parent.mkdir(parents=True)
+            lock.write_text(json.dumps({"schema_version": 1}))
+            (lock.parent / "released-baselines.json").write_text(json.dumps([released]))
+            args = ["--inventory-root", str(target.parent), "--version", "1.0.1", "--schema-lock", str(lock)]
+            with patch("sys.stdout", new_callable=io.StringIO) as output:
+                fixture_files.main(["source-static", *args])
+                self.assertEqual(json.loads(output.getvalue()), {"fixture": str(target), "schema_identity": self.identity})
+            fixture_files.main(["release-static", *args, "--published-versions", '["1.0.1"]'])
+            (lock.parent / "released-baselines.json").write_text(json.dumps([{**released, "shape": "b" * 64}]))
+            with self.assertRaisesRegex(ValueError, "retained baseline"):
+                fixture_files.main(["release-static", *args])
             with self.assertRaisesRegex(ValueError, "retained baseline"):
                 fixture_files.released_corpus(target.parent, ["1.0.1"], self.root, [])
             with self.assertRaisesRegex(ValueError, "missing"):
@@ -101,6 +114,44 @@ class CorpusIntegrityTests(unittest.TestCase):
             lock.write_text('{"schema_version":2}')
             with self.assertRaisesRegex(ValueError, "revision differs"):
                 fixture_files.candidate_static(self.fixture, "1.0.0-rc.1", schema_lock=lock)
+
+    def test_source_selection_and_release_identity_are_independent_of_publication(self):
+        def verify(version, source):
+            operation = "source" if source else "release"
+            with patch.object(fixture_files.subprocess, "check_output", side_effect=self.diagnostics) as run, \
+                    patch.object(fixture_files, "candidate", wraps=fixture_files.candidate) as checked:
+                fixture_files.main([operation, "--inventory-root", str(self.root), "--version", version, "--sidecar", "engine"])
+                self.assertEqual([call.args[0][2] for call in run.call_args_list],
+                                 ["schema-baseline", "store-baseline", "store-baseline"])
+            return checked.call_args.args[0]
+
+        for version in ("2.3.4", "3.0.0-rc.8"):
+            with self.subTest(version=version):
+                self.metadata["app_version"] = version
+                self.write_archive()
+                with self.assertRaisesRegex(ValueError, "missing"):
+                    verify(version, True)
+                editable, prepared = self.root / "candidate", self.root / version
+                self.fixture = self.fixture.rename(editable)
+                self.assertEqual(verify(version, True), editable)
+                with self.assertRaisesRegex(ValueError, "missing"):
+                    verify(version, False)
+                shutil.copytree(editable, prepared)
+                original = {p: p.read_bytes() for p in prepared.rglob("*") if p.is_file()}
+                self.assertEqual(verify(version, True), editable)
+                self.assertEqual(verify(version, False), prepared)
+                self.metadata["app_version"] = "1.0.0"
+                self.write_archive()
+                with self.assertRaisesRegex(ValueError, "app version"):
+                    verify(version, True)
+                (editable / "store.db").write_bytes(b"corrupt")
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    verify(version, True)
+                self.assertEqual(verify(version, False), prepared)
+                shutil.rmtree(editable)
+                self.assertEqual(verify(version, True), prepared)
+                self.assertEqual({p: p.read_bytes() for p in prepared.rglob("*") if p.is_file()}, original)
+                self.fixture = prepared.rename(self.root / "corpus")
 
     def test_candidate_checks_independent_archive_store_and_preserves_inputs(self):
         before = {p: p.read_bytes() for p in self.fixture.rglob("*") if p.is_file()}
@@ -170,7 +221,7 @@ class CorpusIntegrityTests(unittest.TestCase):
 
     def test_materialization_preserves_payloads_and_never_merges_existing_data(self):
         destination = self.root / "extracted"
-        fixture_files.materialize(self.fixture, destination)
+        fixture_files.main(["materialize", str(self.fixture), str(destination)])
         self.assertEqual((destination / "store.db").read_bytes(), b"valid database")
         with self.assertRaisesRegex(ValueError, "must be empty"):
             fixture_files.materialize(self.fixture, destination)
@@ -182,7 +233,7 @@ class CorpusInventoryTests(unittest.TestCase):
             root = Path(temporary)
             for version in ("1.0.1", "1.0.2-rc.2", "1.0.2-rc.10", "scratch"):
                 (root / version).mkdir()
-            fixture_files.check_inventory(root, "1.0.2-rc.10")
+            fixture_files.main(["inventory", str(root), "--version", "1.0.2-rc.10"])
             with self.assertRaisesRegex(ValueError, "future-version corpus"):
                 fixture_files.check_inventory(root, "1.0.2-rc.2")
             (root / "1.0.2").mkdir()
@@ -197,11 +248,21 @@ class CorpusInventoryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "regular directory"):
                 fixture_files.check_inventory(root, "1.0.2")
 
-    def test_inventory_cannot_validate_a_different_fixture(self):
+    def test_source_selection_refuses_aliases_and_unsafe_inventories(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            with self.assertRaisesRegex(ValueError, "outside the selected"):
-                fixture_files.candidate(root / "elsewhere", Path("engine"), "1.0.2", root)
+            version = "2.0.0"
+            (root / version).mkdir()
+            for target in (root / version, root / "missing"):
+                (root / "candidate").symlink_to(target, target_is_directory=True)
+                with self.assertRaisesRegex(ValueError, "unsafe"):
+                    fixture_files.selected_fixture(root, version, source=True)
+                (root / "candidate").unlink()
+            (root / "elsewhere").symlink_to(root, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "unsafe"):
+                fixture_files.selected_fixture(root / "elsewhere", version, source=True)
+            with self.assertRaises(ValueError):
+                fixture_files.selected_fixture(root, "../elsewhere", source=True)
 
 
 BASELINE_SPEC = importlib.util.spec_from_file_location(

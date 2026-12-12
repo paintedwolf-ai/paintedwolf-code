@@ -98,7 +98,7 @@ class ReleaseGateLaws(unittest.TestCase):
         self.assertIn("./.github/workflows/platform-verification.yml",
                       {job.raw.get("uses") for job in workflow("nightly-verification").jobs.values()})
         steps = [step for job in workflow("platform-verification").jobs.values() for step in job.steps]
-        preflight = next(index for index, step in enumerate(steps) if step.invokes("release:preflight", "--require-corpus"))
+        preflight = next(index for index, step in enumerate(steps) if step.invokes("release:preflight", "--source-corpus", "--reuse-sidecar"))
         rehearsal = next(index for index, step in enumerate(steps) if "upgrade:rehearse" in step.tasks())
         self.assertLess(preflight, rehearsal)
         # Both run whenever the sidecar they reuse was built, even after an earlier step failed.
@@ -106,6 +106,18 @@ class ReleaseGateLaws(unittest.TestCase):
         for step in (steps[preflight], steps[rehearsal]):
             self.assertTrue(truthy(evaluate(step.condition or "success()", built, "failure")))
             self.assertFalse(step.continues)
+
+    def test_reused_nightly_still_requires_the_prepared_sidecar_and_versioned_corpus(self):
+        jobs = workflow("qualification").jobs
+        reused = {"needs": {"selection": {"outputs": {"nightly-run-id": "123"}}}}
+        self.assertFalse(truthy(evaluate(jobs["verification"].condition, reused)))
+        self.assertIn("custody", jobs["qualification"].needs)
+        custody = jobs["custody"]
+        self.assertEqual((custody.condition, custody.continues), ("", False))
+        self.assertIn("preparation", custody.needs)
+        step = next(step for step in custody.steps
+                    if step.invokes("release:preflight", "--require-corpus", "--sidecar", "$RUNNER_TEMP/unsigned-release/pw"))
+        self.assertEqual((step.condition, step.continues), ("", False))
 
     def test_qualification_static_provisions_bundled_git_before_compatibility_check(self):
         steps = workflow("qualification").jobs["static"].steps

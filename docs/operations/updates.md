@@ -88,6 +88,15 @@ moved aside and rebuilt ([device configuration](../compatibility.md#device-confi
 
 ## Upgrade fixtures
 
+Source verification runs `./task release:preflight -- --source-corpus`. It checks
+the editable `candidate/` against VERSION and the built engine. After preparation
+consumes that directory it checks the exact VERSION directory. A damaged
+candidate fails the check even when a versioned fixture exists.
+
+Qualification always checks the exact versioned fixture with the prepared
+release engine (`--require-corpus`), including when it reuses nightly evidence.
+Both operations check the standalone and archived stores without modifying them.
+
 `./task upgrade:corpus:prepare` freezes the candidate's schema and data shape
 into `lycaon/testdata/upgrade-corpus/<VERSION>/`, which is reviewed and committed
 with the candidate. A fixture stays editable until its version ships and is
