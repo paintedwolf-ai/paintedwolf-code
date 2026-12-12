@@ -121,8 +121,11 @@ type WorkerReading struct {
 	JobStatus           api.WorkerStatus
 	OutcomeStatus       string
 	ResultID            string
+	LatestResultJobID   string
+	LatestResultOrdinal int64
 	Accounted           bool
 	Unaccounted         bool
+	UnaccountedJobs     []string
 	DeliveryOutstanding bool
 	PendingDeliveryJobs []string
 	Overlay             OverlayDisposition
@@ -189,6 +192,8 @@ type WorkerFactsPort struct {
 	Decisions    ChildDecisions
 	Readiness    WorkerReadiness
 	ApprovalWait func(ctx context.Context, childSessionID string) bool
+	// RoundByJob overrides Records.RoundByJob when set (used by tests to inject lookup errors).
+	RoundByJob func(ctx context.Context, jobID string) (workerrecords.Round, bool, error)
 }
 
 // ReadParentRequest configures one bounded, generation-consistent parent read.

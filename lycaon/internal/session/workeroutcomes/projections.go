@@ -97,7 +97,10 @@ type WorkerOutcomeFact struct {
 	Reason              workerstate.Reason
 	OutcomeStatus       string
 	ResultID            string
+	LatestResultJobID   string
+	LatestResultOrdinal int64
 	Accounted           bool
+	UnaccountedJobs     []string
 	DeliveryOutstanding bool
 	PendingDeliveryJobs []string
 	Overlay             OverlayDisposition
@@ -159,17 +162,16 @@ func (r ParentReading) Work() WorkProjection {
 				p.ActionablePrerequisiteCount++
 			}
 		case workerstate.Delivered:
-			if w.Unaccounted {
-				p.UnaccountedCount++
-			}
 		case workerstate.Idle, workerstate.Failed:
-			if w.Unaccounted {
-				p.UnaccountedCount++
-			}
 			if isPartialOrFailedOutcome(w) {
 				p.IdlePartialOrFailedCount++
 			}
 		case workerstate.Planned, workerstate.Closed, workerstate.Recovering:
+		}
+		if len(w.UnaccountedJobs) > 0 {
+			p.UnaccountedCount += len(w.UnaccountedJobs)
+		} else if w.Unaccounted {
+			p.UnaccountedCount++
 		}
 		if w.Overlay == OverlayShelved {
 			p.ShelvedOverlayCount++
@@ -306,9 +308,19 @@ func (r ParentReading) Obligations() ObligationsProjection {
 				}
 			}
 		}
-		if w.Unaccounted {
+		if len(w.UnaccountedJobs) > 0 {
 			p.HasUnaccountedResults = true
-			id := strings.TrimSpace(w.Key.JobID)
+			for _, id := range w.UnaccountedJobs {
+				if id = strings.TrimSpace(id); id != "" && !slices.Contains(p.UnaccountedJobIDs, id) {
+					p.UnaccountedJobIDs = append(p.UnaccountedJobIDs, id)
+				}
+			}
+		} else if w.Unaccounted {
+			p.HasUnaccountedResults = true
+			id := strings.TrimSpace(w.LatestResultJobID)
+			if id == "" {
+				id = strings.TrimSpace(w.Key.JobID)
+			}
 			if id == "" {
 				id = strings.TrimSpace(w.Key.WorkerID)
 			}
@@ -336,7 +348,10 @@ func (r ParentReading) EligibilityInputs(progressVersion int64, runID, intentID 
 			Reason:              w.Reason,
 			OutcomeStatus:       w.OutcomeStatus,
 			ResultID:            w.ResultID,
+			LatestResultJobID:   w.LatestResultJobID,
+			LatestResultOrdinal: w.LatestResultOrdinal,
 			Accounted:           w.Accounted,
+			UnaccountedJobs:     append([]string(nil), w.UnaccountedJobs...),
 			DeliveryOutstanding: w.DeliveryOutstanding,
 			PendingDeliveryJobs: append([]string(nil), w.PendingDeliveryJobs...),
 			Overlay:             w.Overlay,

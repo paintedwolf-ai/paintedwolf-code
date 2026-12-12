@@ -18,11 +18,24 @@ func BuildBoardSummary(snap api.BoardSnapshot) string {
 	inFlight := len(tasks) - outcomes.Total()
 	if named := packboard.NamedWorkersFromSnapshot(snap); len(named) > 0 {
 		inFlight = 0
+		linkedJobs := make(map[string]struct{}, len(named))
 		for _, w := range named {
+			if id := strings.TrimSpace(w.LatestJobID); id != "" {
+				linkedJobs[id] = struct{}{}
+			}
 			switch workerstate.State(w.State) {
 			case workerstate.Working, workerstate.Asking:
 				inFlight++
 			}
+		}
+		for _, t := range tasks {
+			if t.Status.IsTerminal() {
+				continue
+			}
+			if _, linked := linkedJobs[strings.TrimSpace(t.ID)]; linked {
+				continue
+			}
+			inFlight++
 		}
 	}
 	var pendingMerge, merged, rebasing, orphaned, rejected int

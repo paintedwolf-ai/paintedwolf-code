@@ -2,6 +2,7 @@ package workeroutcomes
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 
@@ -117,20 +118,32 @@ func buildRecordWorkerReading(
 		}
 	}
 
+	for _, jobID := range summary.UnaccountedJobs {
+		if id := strings.TrimSpace(jobID); id != "" && !slices.Contains(wr.UnaccountedJobs, id) {
+			wr.UnaccountedJobs = append(wr.UnaccountedJobs, id)
+		}
+	}
 	if summary.LatestResult != nil {
 		if wr.ResultID == "" {
 			wr.ResultID = summary.LatestResult.ResultID
 		}
-		wr.Accounted = summary.LatestResultDisp.AccountedAt != ""
-		if !wr.Accounted && summary.LatestResult.SettledAt != "" {
-			wr.Unaccounted = true
+		wr.LatestResultJobID = strings.TrimSpace(summary.LatestResult.JobID)
+		wr.LatestResultOrdinal = summary.LatestResult.Ordinal
+		latestAccounted := summary.LatestResultDisp.AccountedAt != ""
+		if !latestAccounted && summary.LatestResult.SettledAt != "" {
+			if id := wr.LatestResultJobID; id != "" && !slices.Contains(wr.UnaccountedJobs, id) {
+				wr.UnaccountedJobs = append(wr.UnaccountedJobs, id)
+			}
 		}
+		wr.Accounted = latestAccounted && len(wr.UnaccountedJobs) == 0
 		if wr.OutcomeStatus == "" && req.Ledger != nil && summary.LatestResult.JobID != "" {
 			if j, found := req.Ledger.Get(summary.LatestResult.JobID); found && j != nil {
 				wr.OutcomeStatus = outcomeStatusFromJob(*j)
 			}
 		}
 	}
+	sort.Strings(wr.UnaccountedJobs)
+	wr.Unaccounted = len(wr.UnaccountedJobs) > 0
 
 	wr.Overlay = resolveOverlayDisposition(f, summary, latestJob, pendingOverlayByJob)
 	if wr.Key.JobID != "" {

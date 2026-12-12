@@ -28,7 +28,7 @@ func SynthesisBlockedOnlyByOpenProgress(state surface.ImplementSessionState, his
 // batchReadyIgnoringProgress checks every gate except progress completion.
 func batchReadyIgnoringProgress(state surface.ImplementSessionState, history []api.Message, verifyRequired, verifyOK bool) bool {
 	since := api.UserIntentBoundary(history)
-	if state.WorkersInFlight != 0 {
+	if state.WorkerReadUnknown || state.WorkersInFlight != 0 {
 		return false
 	}
 	if len(state.PendingOverlayIDs) > 0 {

@@ -455,7 +455,8 @@ func workersIdleForSynthesis(l *promptContext, ctx context.Context, sess *api.Se
 	if l == nil || l.Deps.ImplementSessionState == nil {
 		return true
 	}
-	return l.Deps.ImplementSessionState(ctx, sess).WorkersInFlight == 0
+	state := l.Deps.ImplementSessionState(ctx, sess)
+	return !state.WorkerReadUnknown && state.WorkersInFlight == 0
 }
 
 func (l *turnCloseout) maybeNotifyGroundedSynthesisAccepted(

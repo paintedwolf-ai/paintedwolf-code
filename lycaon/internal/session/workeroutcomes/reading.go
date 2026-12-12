@@ -214,7 +214,11 @@ func readParentOnce(
 		}
 
 		// Attach any older round's pending delivery or unresolved overlay to its owning worker.
-		if err := attachOlderWorkerJobs(ctx, req.Facts.Records, &reading, workerIndexByID, jobToWorkerIndex, coveredJobs, pendingDeliveryByJob, pendingOverlayByJob); err != nil {
+		roundByJob := req.Facts.RoundByJob
+		if roundByJob == nil {
+			roundByJob = req.Facts.Records.RoundByJob
+		}
+		if err := attachOlderWorkerJobs(ctx, roundByJob, &reading, workerIndexByID, jobToWorkerIndex, coveredJobs, pendingDeliveryByJob, pendingOverlayByJob); err != nil {
 			return unknownReadFailed(projectID, parentID, "resolve older worker rounds", err)
 		}
 	}
@@ -262,7 +266,7 @@ func readParentOnce(
 
 func attachOlderWorkerJobs(
 	ctx context.Context,
-	records *workerrecords.Store,
+	roundByJob func(ctx context.Context, jobID string) (workerrecords.Round, bool, error),
 	reading *ParentReading,
 	workerIndexByID map[string]int,
 	jobToWorkerIndex map[string]int,
@@ -273,7 +277,7 @@ func attachOlderWorkerJobs(
 	attach := func(jobID string, isDelivery bool) error {
 		idx, ok := jobToWorkerIndex[jobID]
 		if !ok {
-			round, found, err := records.RoundByJob(ctx, jobID)
+			round, found, err := roundByJob(ctx, jobID)
 			if err != nil {
 				return err
 			}

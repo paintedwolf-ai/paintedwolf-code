@@ -256,32 +256,34 @@ func (m *State) WorkerCycleIdleByID(ctx context.Context, projectID, parentSessio
 }
 
 func (m *State) applyWorkerReading(ctx context.Context, sess *api.Session, state *surface.ImplementSessionState, includeOverlayPaths bool) {
-	if m.workers != nil || m.workerFacts.Records != nil {
+	if m.workerEnabled || m.workers != nil || m.workerFacts.Records != nil {
 		reading, err := m.ReadParent(ctx, sess)
-		if err != nil {
+		if err != nil || !reading.Known {
+			state.WorkerReadUnknown = true
 			workerCycleLog.Warn("parent worker reading failed",
 				"session_id", sess.ID, "project_id", sess.ProjectID, "err", err)
-		} else {
-			work := reading.Work()
-			state.WorkersInFlight = work.OutstandingCount
-			if len(reading.PendingOverlayJobs) > 0 {
-				state.PendingOverlayIDs = append([]string(nil), reading.PendingOverlayJobs...)
-				if includeOverlayPaths && m.overlayChanges != nil && m.workers != nil {
-					var paths []string
-					for _, id := range reading.PendingOverlayJobs {
-						if task, ok := m.workers.Get(id); ok && task != nil {
-							paths = append(paths, m.overlayChanges(ctx, task, nil)...)
-						}
+			return
+		}
+		state.WorkerGeneration = reading.Generation
+		work := reading.Work()
+		state.WorkersInFlight = work.OutstandingCount
+		if len(reading.PendingOverlayJobs) > 0 {
+			state.PendingOverlayIDs = append([]string(nil), reading.PendingOverlayJobs...)
+			if includeOverlayPaths && m.overlayChanges != nil && m.workers != nil {
+				var paths []string
+				for _, id := range reading.PendingOverlayJobs {
+					if task, ok := m.workers.Get(id); ok && task != nil {
+						paths = append(paths, m.overlayChanges(ctx, task, nil)...)
 					}
-					state.PendingOverlayPaths = paths
 				}
+				state.PendingOverlayPaths = paths
 			}
-			if m.workerFacts.Records != nil {
-				ids := reading.DeliveredJobIDs()
-				state.DeliveredJobIDs = ids
-				state.WorkersDelivered = len(ids)
-				return
-			}
+		}
+		if m.workerFacts.Records != nil {
+			ids := reading.DeliveredJobIDs()
+			state.DeliveredJobIDs = ids
+			state.WorkersDelivered = len(ids)
+			return
 		}
 	}
 	if m.deliveredIDs != nil {

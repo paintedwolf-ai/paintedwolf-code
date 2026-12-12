@@ -1,14 +1,22 @@
 package workeroutcomes_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/board"
+	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -52,9 +60,10 @@ func TestUnboundedUnresolvedEffectsAbove256(t *testing.T) {
 
 // TestStateWorkerEnabledMissingDependenciesAndRoundByJobError verifies:
 // 1. State with WorkerEnabled=true and missing dependencies returns typed
-//    ReadUnknownMissingDependencies for a coordinator parent session.
-// 2. A worker child session (not a coordinator parent) returns empty known.
-// 3. A DB/read error inside attachOlderWorkerJobs (RoundByJob) propagates as
+//    ReadUnknownMissingDependencies for a coordinator parent, marks
+//    CountsForSession/ForSession WorkerReadUnknown=true, blocks investigate
+//    and synthesis, and returns empty known for a worker child session.
+// 2. A real RoundByJob lookup error inside attachOlderWorkerJobs propagates as
 //    ReadUnknownReadFailed instead of silently degrading to an unbound job.
 func TestStateWorkerEnabledMissingDependenciesAndRoundByJobError(t *testing.T) {
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{WorkerEnabled: true})
@@ -68,6 +77,20 @@ func TestStateWorkerEnabledMissingDependenciesAndRoundByJobError(t *testing.T) {
 		t.Fatalf("WorkerCycleIdle with missing deps = (%v, %v), want (false, err)", idle, idleErr)
 	}
 
+	// CountsForSession and ForSession must surface WorkerReadUnknown and block synthesis/investigate.
+	counts := state.CountsForSession(t.Context(), coord)
+	full := state.ForSession(t.Context(), coord)
+	if !counts.WorkerReadUnknown || !full.WorkerReadUnknown {
+		t.Fatalf("expected WorkerReadUnknown=true on missing deps: counts=%+v full=%+v", counts, full)
+	}
+	if workeroutcomes.BatchReadyForSynthesis(full, nil, progress.Snapshot{}, false, true) {
+		t.Fatal("BatchReadyForSynthesis must be false when WorkerReadUnknown is true")
+	}
+	sf := surface.ComputeSurfaceFacts(api.CoordinatorRunContext{}, coord, nil, full)
+	if !sf.InvestigateHardBlock {
+		t.Fatal("InvestigateHardBlock must be true when WorkerReadUnknown is true")
+	}
+
 	child := &api.Session{ID: "child-1", ParentSessionID: "coord-1", ProjectID: "proj-1", AgentType: "path-explorer"}
 	rc, err := state.ReadParent(t.Context(), child)
 	testutil.FailErr(t, "child session ReadParent", err)
@@ -75,34 +98,88 @@ func TestStateWorkerEnabledMissingDependenciesAndRoundByJobError(t *testing.T) {
 		t.Fatalf("child session without worker support must be empty known, got %+v", rc)
 	}
 
-	// Simulate a RoundByJob DB error by dropping worker_rounds on an isolated DB
-	// after listing workers succeeds? Even simpler: close a separate records DB
-	// while Ledger is still live with a pending outcome!
+	// Inject a real RoundByJob lookup failure for an older pending job while
+	// Workers() and ReadStateSummary() succeed normally.
 	f := newLifecycleFixture(t)
 	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
 	w := f.createWorker(t, "older-err-w", "c-err", "path-explorer", "read", "")
 	job1 := f.enqueueAndAdmit(t, w, "job-err-1", api.WorkerStatusRunning, readScope, "", nil)
 	f.settleJob(t, w, 1, job1, api.WorkerStatusComplete, "partial", api.WorkerMergeStatus(""), "", false)
-	// Start ordinal 2 so job1 is an older pending delivery resolved via RoundByJob.
-	f.enqueueAndAdmit(t, w, "job-err-2", api.WorkerStatusRunning, readScope, "", nil)
+	// Admit and settle ordinal 2 so LatestResult points to job2 while job1 is an
+	// older pending delivery that must be resolved via RoundByJob.
+	job2 := f.enqueueAndAdmit(t, w, "job-err-2", api.WorkerStatusRunning, readScope, "", nil)
+	f.settleJob(t, w, 2, job2, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
 
-	// Rename worker_rounds temporarily inside a separate fixture or corrupt the
-	// query? Better: drop the worker_rounds table? No, worker_rounds is read in
-	// ReadStateSummary first. Instead, test via a closed records store when
-	// Workers() runs (already covered) AND verify attachOlderWorkerJobs error
-	// propagation when worker_rounds has a failing trigger or closed handle.
-	// Closing f.db causes Records.Workers to fail -> ReadUnknownReadFailed.
-	_ = f.db.Close()
+	roundErr := errors.New("sqlite io error on RoundByJob")
+	roundLookupCalled := false
 	rErr, err := workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 		ProjectID:            f.projectID,
 		CoordinatorSessionID: f.parentID,
 		WorkerEnabled:        true,
 		Ledger:               f.queue,
-		Facts:                workeroutcomes.WorkerFactsPort{Records: f.records},
+		Facts: workeroutcomes.WorkerFactsPort{
+			Records: f.records,
+			RoundByJob: func(ctx context.Context, jobID string) (workerrecords.Round, bool, error) {
+				if jobID == job1 {
+					roundLookupCalled = true
+					return workerrecords.Round{}, false, roundErr
+				}
+				return f.records.RoundByJob(ctx, jobID)
+			},
+		},
 	})
+	if !roundLookupCalled {
+		t.Fatalf("expected RoundByJob to be called for older pending job %s", job1)
+	}
 	uerr, ok = workeroutcomes.IsReadUnknown(err)
-	if !ok || uerr.Kind != workeroutcomes.ReadUnknownReadFailed || rErr.Known {
-		t.Fatalf("closed store must return ReadUnknownReadFailed, got r=%+v err=%v", rErr, err)
+	if !ok || uerr.Kind != workeroutcomes.ReadUnknownReadFailed || !errors.Is(err, roundErr) || rErr.Known {
+		t.Fatalf("RoundByJob error must propagate as ReadUnknownReadFailed, got r=%+v err=%v", rErr, err)
+	}
+}
+
+// TestUnaccountedResultIdentityPreservedAcrossNewRound proves that when round N
+// is settled and unaccounted, an active round N+1 (and even a settled,
+// accounted round N+1) preserves round N's exact job ID in Work, Obligations,
+// and EligibilityInputs without misattributing it to round N+1.
+func TestUnaccountedResultIdentityPreservedAcrossNewRound(t *testing.T) {
+	f := newLifecycleFixture(t)
+	readScope := api.TaskScope{Mode: api.TaskScopeModeRead}
+	w := f.createWorker(t, "multi-round", "c-mr", "path-explorer", "read", "")
+
+	// Round 1 settles complete, delivered, but NOT accounted.
+	job1 := f.enqueueAndAdmit(t, w, "job-round-1", api.WorkerStatusRunning, readScope, "", nil)
+	f.settleJob(t, w, 1, job1, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
+
+	// Start Round 2 (running) while Round 1 is still unaccounted.
+	job2 := f.enqueueAndAdmit(t, w, "job-round-2", api.WorkerStatusRunning, readScope, "", nil)
+	r := f.read(t)
+	if r.Work().UnaccountedCount != 1 {
+		t.Fatalf("with active round 2: UnaccountedCount = %d, want 1", r.Work().UnaccountedCount)
+	}
+	if !slices.Equal(r.Obligations().UnaccountedJobIDs, []string{job1}) {
+		t.Fatalf("with active round 2: UnaccountedJobIDs = %v, want [%s] (must not emit %s)", r.Obligations().UnaccountedJobIDs, job1, job2)
+	}
+	elig := r.EligibilityInputs(1, "run-1", "intent-1")
+	if len(elig.LatestEffectiveOutcomes) != 1 || elig.LatestEffectiveOutcomes[0].Key.JobID != job2 ||
+		!slices.Equal(elig.LatestEffectiveOutcomes[0].UnaccountedJobs, []string{job1}) {
+		t.Fatalf("EligibilityInputs misattributed unaccounted job: %+v", elig.LatestEffectiveOutcomes)
+	}
+
+	// Settle and account Round 2 while Round 1 remains unaccounted.
+	res2 := f.settleJob(t, w, 2, job2, api.WorkerStatusComplete, "complete", api.WorkerMergeStatus(""), "", true)
+	_, err := f.records.AccountResult(t.Context(), f.actor, workerrecords.Op{ID: "acct-r2"}, res2)
+	testutil.FailErr(t, "account round 2", err)
+
+	r2 := f.read(t)
+	if r2.Work().UnaccountedCount != 1 {
+		t.Fatalf("after round 2 accounted: UnaccountedCount = %d, want 1", r2.Work().UnaccountedCount)
+	}
+	if !slices.Equal(r2.Obligations().UnaccountedJobIDs, []string{job1}) {
+		t.Fatalf("after round 2 accounted: UnaccountedJobIDs = %v, want [%s]", r2.Obligations().UnaccountedJobIDs, job1)
+	}
+	elig2 := r2.EligibilityInputs(2, "run-1", "intent-1")
+	if len(elig2.LatestEffectiveOutcomes) != 1 || !slices.Equal(elig2.LatestEffectiveOutcomes[0].UnaccountedJobs, []string{job1}) {
+		t.Fatalf("EligibilityInputs lost earlier unaccounted job %s: %+v", job1, elig2.LatestEffectiveOutcomes)
 	}
 }
 
@@ -156,5 +233,26 @@ func TestWholeSetPriorityOverParkedSiblingAndNonTerminalExclusionGuard(t *testin
 	ws2 := r2.WholeSetWait(heldID)
 	if ws2.Satisfied || !slices.Contains(ws2.OutstandingDeliveryJobs, heldID) {
 		t.Fatalf("nonterminal held-decision job %s must NEVER be excluded by WholeSetWait: %+v", heldID, ws2)
+	}
+}
+
+// TestMixedBoardIdleNamedWorkerAndUnlinkedParkedJob verifies BuildBoardSummary
+// counts both named active workers and unlinked non-terminal jobs (such as an
+// unlinked parked job) without double-counting jobs linked to named workers.
+func TestMixedBoardIdleNamedWorkerAndUnlinkedParkedJob(t *testing.T) {
+	workersSlice := api.BoardWorkersSlice{
+		"workers": []api.BoardWorker{
+			{Name: "idle-w", State: api.WorkerState(workerstate.Idle), LatestJobID: "job-idle"},
+			{Name: "active-w", State: api.WorkerState(workerstate.Working), LatestJobID: "job-linked-run"},
+		},
+		"tasks": []api.WorkerTask{
+			{ID: "job-idle", Status: api.WorkerStatusComplete},
+			{ID: "job-linked-run", Status: api.WorkerStatusRunning},
+			{ID: "job-unlinked-parked", Status: api.WorkerStatusWaiting},
+		},
+	}
+	summary := board.BuildBoardSummary(api.BoardSnapshot{Workers: &workersSlice})
+	if !strings.Contains(summary, "2 worker(s) in flight") {
+		t.Fatalf("mixed board summary = %q, want 2 worker(s) in flight (1 named active + 1 unlinked parked, no double count)", summary)
 	}
 }
