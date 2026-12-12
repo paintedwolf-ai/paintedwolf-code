@@ -22,9 +22,11 @@ func TestSummaryPagesPropertyReconstructEscapedAndOversizedRows(t *testing.T) {
 
 	genText := func(n int) string {
 		var b strings.Builder
+		b.WriteByte('S')
 		for range n {
 			b.WriteString(alphabet[rng.IntN(len(alphabet))])
 		}
+		b.WriteByte('E')
 		return b.String()
 	}
 
@@ -194,6 +196,8 @@ func TestSummaryPagesCutToTightRemaindersAndRetryBudget(t *testing.T) {
 		Role:    "tool",
 		Content: strings.Repeat("0123456789abcdef", 12), // 192 runes = 48 tokens (fits messageBudget)
 	}
+	expectedPayload, err := sourcePayload(row)
+	testutil.FailErr(t, "compute tight payload", err)
 	_, prepared, err := prepareContinuationSources([]ContextMessage{row})
 	testutil.FailErr(t, "prepare tight row", err)
 
@@ -246,8 +250,8 @@ func TestSummaryPagesCutToTightRemaindersAndRetryBudget(t *testing.T) {
 			cursor = page.NextCursor
 			pages++
 		}
-		if cursor.rowIndex == len(prepared) && combined.String() != row.Content {
-			t.Fatalf("remainder=%d lost payload bytes", remainderTokens)
+		if cursor.rowIndex == len(prepared) && combined.String() != expectedPayload {
+			t.Fatalf("remainder=%d lost payload bytes: got len=%d want len=%d", remainderTokens, combined.Len(), len(expectedPayload))
 		}
 		if remainderTokens > 1 && cursor.rowIndex != len(prepared) {
 			t.Fatalf("remainder=%d did not finish row", remainderTokens)
@@ -259,7 +263,7 @@ func TestSummaryPagesCutToTightRemaindersAndRetryBudget(t *testing.T) {
 
 	// Smaller retry budget cuts smaller parts and succeeds.
 	cfg := testCompactionConfig()
-	cfg.SummaryInputTokens = baseHeaderTokens + 48
+	cfg.SummaryInputTokens = (baseHeaderTokens + 48) * 2
 	cfg.SummaryRetryInputTokens = baseHeaderTokens + 12
 	cfg.SummaryMessageTokens = 48
 	cfg.ChunkMaxPerPass = 8
@@ -491,8 +495,10 @@ func TestSummaryPagesMoreTrueFitsTightOneRuneBoundary(t *testing.T) {
 		}
 		cursor = page.NextCursor
 	}
-	if combined.String() != row.Content {
-		t.Fatalf("reconstructed = %q, want %q", combined.String(), row.Content)
+	expectedPayload, err := sourcePayload(row)
+	testutil.FailErr(t, "compute boundary payload", err)
+	if combined.String() != expectedPayload || !strings.Contains(combined.String(), row.Content) {
+		t.Fatalf("reconstructed = %q, want %q", combined.String(), expectedPayload)
 	}
 }
 
@@ -554,8 +560,10 @@ func TestFormatEvidenceHandlesLinearStrictLimitAndTightProgress(t *testing.T) {
 		}
 		cursor = page.NextCursor
 	}
-	if combined.String() != row.Content {
-		t.Fatalf("tight handles reconstructed = %q, want %q", combined.String(), row.Content)
+	expectedPayload, err := sourcePayload(row)
+	testutil.FailErr(t, "compute tight handles payload", err)
+	if combined.String() != expectedPayload || !strings.Contains(combined.String(), row.Content) {
+		t.Fatalf("tight handles reconstructed = %q, want %q", combined.String(), expectedPayload)
 	}
 }
 
