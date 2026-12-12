@@ -321,9 +321,9 @@ class ServicePreflightTests(unittest.TestCase):
             program['prepare'](server, project)
             port = int((project / 'port.txt').read_text())
             self.assertEqual(port, server.server_port)
-            with self.assertRaises(ConnectionRefusedError):
-                socket.create_connection(('127.0.0.1', port))
+            self.assertFalse(server.socket.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN))
             server.server_activate()
+            self.assertTrue(server.socket.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN))
             worker = threading.Thread(target=server.serve_forever)
             worker.start()
             try:
