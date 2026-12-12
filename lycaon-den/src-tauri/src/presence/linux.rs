@@ -325,6 +325,22 @@ fn user_id(name: &str) -> Option<u32> {
     Some(entry.pw_uid)
 }
 
+/// Checks whether the desktop session state currently refuses presence confirmation.
+pub(super) fn confirmation_refusal() -> Option<&'static str> {
+    crate::vault_lock::confirmation_refusal()
+}
+
+/// The system authentication agent confirms the person independently of vault custody.
+pub(super) fn verify_user_presence(
+    window: &tauri::Window,
+    _prompt: &str,
+    binding: &ConfirmationChallenge<'_>,
+) -> Result<&'static str, PresenceCommandError> {
+    use tauri::Manager;
+    let identifier = window.app_handle().config().identifier.clone();
+    confirmation_result(confirm_with_polkit(&identifier, binding))
+}
+
 /// Only the operating system's authentication can confirm presence.
 pub(super) fn confirmation_result(
     result: Result<(), PolkitRefusal>,

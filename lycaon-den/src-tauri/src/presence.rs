@@ -15,8 +15,27 @@ use tauri::Manager;
 
 use crate::sidecar::SidecarState;
 
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "windows")]
+mod windows;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(
+    test,
+    not(any(target_os = "macos", target_os = "windows", target_os = "linux"))
+))]
+mod unsupported;
+
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(target_os = "windows")]
+use windows as platform;
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+use unsupported as platform;
+
 mod observation;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -350,10 +369,11 @@ where
         step_away_generation: step_away,
     };
     observation::challenge(&binding);
-    let authenticator = verify_user_presence(window, &challenge.prompt, &binding).map_err(|error| {
-        observation::refused(&binding, &error, false);
-        error
-    })?;
+    let authenticator =
+        platform::verify_user_presence(window, &challenge.prompt, &binding).map_err(|error| {
+            observation::refused(&binding, &error, false);
+            error
+        })?;
     // Closing the native prompt can delay focus returning to this window.
     let deadline = std::time::Instant::now() + Duration::from_millis(500);
     while !window.is_focused().unwrap_or(false) && std::time::Instant::now() < deadline {
@@ -417,8 +437,7 @@ fn require_challenge_confirmation(binding: &ConfirmationChallenge<'_>) -> Result
 }
 
 fn require_active_window(window: &tauri::Window) -> Result<(), PresenceCommandError> {
-    #[cfg(target_os = "linux")]
-    if let Some(reason) = crate::vault_lock::confirmation_refusal() {
+    if let Some(reason) = platform::confirmation_refusal() {
         return Err(PresenceCommandError::unavailable(reason));
     }
     if window.is_visible().unwrap_or(false)
@@ -485,127 +504,6 @@ fn send_json<T: for<'de> Deserialize<'de>>(
             "The engine became unavailable while confirming you.",
         )),
     }
-}
-
-#[cfg(target_os = "macos")]
-fn verify_user_presence(
-    _window: &tauri::Window,
-    prompt: &str,
-    _binding: &ConfirmationChallenge<'_>,
-) -> Result<&'static str, PresenceCommandError> {
-    use std::sync::mpsc;
-
-    use block2::RcBlock;
-    use objc2::runtime::Bool;
-    use objc2_foundation::{NSError, NSString};
-    use objc2_local_authentication::{LAContext, LAPolicy};
-
-    let context = unsafe { LAContext::new() };
-    unsafe { context.canEvaluatePolicy_error(LAPolicy::DeviceOwnerAuthentication) }.map_err(
-        |_| {
-            PresenceCommandError::unavailable(
-                "Set up Touch ID or a login password so this Mac can confirm you.",
-            )
-            .with_suggested_action(
-                "Set up Touch ID or a login password in System Settings, then try again.",
-            )
-        },
-    )?;
-    let reason = NSString::from_str(prompt);
-    let (tx, rx) = mpsc::channel();
-    let reply = RcBlock::new(move |success: Bool, _error: *mut NSError| {
-        let _ = tx.send(success.as_bool());
-    });
-    unsafe {
-        context.evaluatePolicy_localizedReason_reply(
-            LAPolicy::DeviceOwnerAuthentication,
-            &reason,
-            &reply,
-        )
-    };
-    match rx.recv_timeout(Duration::from_secs(120)) {
-        Ok(true) => Ok("macos_user_presence"),
-        Ok(false) => Err(PresenceCommandError::denied(
-            "Authentication was canceled or did not succeed.",
-        )),
-        Err(_) => {
-            unsafe { context.invalidate() };
-            Err(PresenceCommandError::denied(
-                "Authentication did not finish in time.",
-            ))
-        }
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn verify_user_presence(
-    window: &tauri::Window,
-    prompt: &str,
-    _binding: &ConfirmationChallenge<'_>,
-) -> Result<&'static str, PresenceCommandError> {
-    use windows::core::{factory, HSTRING};
-    use windows::Foundation::IAsyncOperation;
-    use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
-    use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
-
-    let hello_action =
-        || "Set up Windows Hello in Windows Settings, restart the app, and try again.";
-    let _apartment = windows::core::initialize_mta().map_err(|_| {
-        PresenceCommandError::unavailable("Windows Hello could not be initialized.")
-            .with_suggested_action(hello_action())
-    })?;
-    let interop = factory::<UserConsentVerifier, IUserConsentVerifierInterop>().map_err(|_| {
-        PresenceCommandError::unavailable("Windows Hello is not available on this device.")
-            .with_suggested_action(hello_action())
-    })?;
-    let hwnd = window.hwnd().map_err(|_| {
-        PresenceCommandError::unavailable(
-            "The current app window cannot host a Windows Hello prompt.",
-        )
-        .with_suggested_action("Close other app windows, reopen this one, and try again.")
-    })?;
-    let operation: IAsyncOperation<UserConsentVerificationResult> =
-        unsafe { interop.RequestVerificationForWindowAsync(hwnd, &HSTRING::from(prompt)) }
-            .map_err(|_| {
-                PresenceCommandError::unavailable("Windows Hello could not start.")
-                    .with_suggested_action(hello_action())
-            })?;
-    match operation.get() {
-        Ok(result) if result == UserConsentVerificationResult::Verified => {
-            Ok("windows_user_presence")
-        }
-        Ok(_) => Err(PresenceCommandError::denied(
-            "Windows Hello was canceled or did not succeed.",
-        )),
-        Err(_) => Err(PresenceCommandError::denied(
-            "Windows Hello could not confirm you.",
-        )),
-    }
-}
-
-/// The system authentication agent confirms the person independently of vault custody.
-#[cfg(target_os = "linux")]
-fn verify_user_presence(
-    window: &tauri::Window,
-    _prompt: &str,
-    _binding: &ConfirmationChallenge<'_>,
-) -> Result<&'static str, PresenceCommandError> {
-    let identifier = window.app_handle().config().identifier.clone();
-    linux::confirmation_result(linux::confirm_with_polkit(&identifier, _binding))
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-fn verify_user_presence(
-    _window: &tauri::Window,
-    _prompt: &str,
-    _binding: &ConfirmationChallenge<'_>,
-) -> Result<&'static str, PresenceCommandError> {
-    Err(
-        PresenceCommandError::unavailable("This operating system cannot confirm you.")
-            .with_suggested_action(
-                "Use the installed desktop app for values you gave Painted Wolf Code.",
-            ),
-    )
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 mod activation;
 mod delivery;
 mod identity;
-pub(super) mod launcher;
+mod launcher;
 
 pub(crate) use activation::present_main_window;
 
@@ -22,6 +22,46 @@ use gtk::glib;
 use tauri::{AppHandle, Manager};
 
 use delivery::Delivery;
+
+pub(super) struct LinuxNotifications;
+
+impl LinuxNotifications {
+    pub(super) fn setup(app: AppHandle) -> Result<(), String> {
+        setup(app)
+    }
+
+    pub(super) fn shutdown(app: &AppHandle) {
+        shutdown(app);
+    }
+
+    pub(super) async fn permission_state(host: &AppHandle) -> Result<String, String> {
+        permission(host).await
+    }
+
+    pub(super) async fn request_permission(host: &AppHandle) -> Result<String, String> {
+        permission(host).await
+    }
+
+    pub(super) async fn send(
+        host: &AppHandle,
+        title: String,
+        body: String,
+        session_id: Option<String>,
+    ) -> Result<String, String> {
+        send(host, title, body, session_id).await
+    }
+
+    pub(super) async fn set_badge_count(host: &AppHandle, count: i64) -> Result<(), String> {
+        launcher::set_badge_count(host, count).await
+    }
+
+    pub(super) async fn cancel_sessions(
+        host: &AppHandle,
+        session_ids: Vec<String>,
+    ) -> Result<(), String> {
+        cancel(host, session_ids).await
+    }
+}
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const SESSION_CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
