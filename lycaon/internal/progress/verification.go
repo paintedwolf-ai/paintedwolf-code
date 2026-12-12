@@ -49,6 +49,7 @@ type VerificationPredicate struct {
 type VerificationObservation struct {
 	InspectionNote string                `json:"inspection_note,omitempty"`
 	Mismatch       bool                  `json:"mismatch,omitempty"`
+	RefusalCode    string                `json:"refusal_code,omitempty"`
 	ReceiptID      string                `json:"receipt_id"`
 	Objective      VerificationObjective `json:"objective"`
 	Method         string                `json:"method"`
@@ -120,6 +121,10 @@ func (o VerificationObjective) Evaluate(current VerificationArtifact, observed V
 	}
 	if observed.Skipped {
 		d.Status = "skipped"
+		return d
+	}
+	if !observed.Executed && observed.RefusalCode != "" {
+		d.Reason = "blocked"
 		return d
 	}
 	if !observed.Executed || observed.Selector != o.Predicate.Selector {

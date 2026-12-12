@@ -433,6 +433,9 @@ func (r *ProgramRuntime) finish(e *programEvaluation) (programSettlement, error)
 	if settledNow {
 		recordProgramAttempt(r.FailureTracker, e.failureAttempt, ctx, outcome)
 		stampProgramRun(run.tc, run.source, e.paths.Cwd(), outcome, e.verification)
+		if err := r.settleProgramVerification(ctx, run, outcome); err != nil {
+			slog.WarnContext(ctx, "verification objective settlement failed", "program_id", outcome.ProgramID, "error", err)
+		}
 		if run.tc.Execution.VerificationCheck && run.tc.Effects.Out.SourceRun != nil {
 			outcome.Outcome = run.tc.Effects.Out.SourceRun.Verdict
 			outcome.Verification = &ProgramVerification{Scope: "program", ProgramID: outcome.ProgramID, SourceRef: "output:program-source:" + outcome.ProgramID, Verdict: outcome.Outcome}

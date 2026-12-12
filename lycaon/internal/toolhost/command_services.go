@@ -374,8 +374,15 @@ func (r *CommandServices) DisposeProgramSession(ctx context.Context, sessionID s
 
 // SetVerificationProgress connects verification receipts to the root progress document.
 func (r *CommandServices) SetVerificationProgress(store progress.Store, root func(context.Context, string) string) {
-	if r != nil && r.verifyTool != nil {
+	if r == nil {
+		return
+	}
+	if r.verifyTool != nil {
 		r.verifyTool.Progress = store
 		r.verifyTool.RootSession = root
+	}
+	if programs := r.programs(); programs != nil {
+		programs.ProgressStore = store
+		programs.RootSession = root
 	}
 }

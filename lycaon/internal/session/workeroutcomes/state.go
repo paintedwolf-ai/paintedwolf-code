@@ -357,7 +357,17 @@ func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.Imple
 				snapshot.Reconciliation = m.reconciliation.Reconciliation(rootID)
 			}
 			progressSnapshot = snapshot
-			encoded, _ := json.Marshal(progress.ForRequest(rootID, snapshot)) //nolint:errchkjson // Progress snapshots hold plain text, numbers and times.
+			var sourceArtifact *progress.VerificationArtifact
+			if m.verification != nil {
+				if rev, digest := m.verification.Revision(ctx, m.verification.SourceEvidenceRoot(ctx, sess)); rev != "" && digest != "" {
+					sourceArtifact = &progress.VerificationArtifact{
+						Kind:     "source_tree",
+						Identity: digest,
+						Version:  rev,
+					}
+				}
+			}
+			encoded, _ := json.Marshal(progress.ForRequestWithSource(rootID, snapshot, sourceArtifact)) //nolint:errchkjson // Progress snapshots hold plain text, numbers and times.
 			state.ProgressSnapshot = string(encoded)
 		}
 	}

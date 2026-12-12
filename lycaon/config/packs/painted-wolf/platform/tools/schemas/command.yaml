@@ -17,6 +17,7 @@ schema:
   properties:
     secret_use: {type: object, additionalProperties: false, required: [services], description: "Secret handoff.", properties: {services: {type: array, minItems: 1, maxItems: 8, description: "Origins, e.g. http://localhost:3000.", items: {type: string, maxLength: 1024}}}}
     verification: {type: boolean, default: false, description: Whole-program verdict.}
+    objective_id: {type: string, pattern: '^p[1-9][0-9]*$', description: "Progress objective for this check."}
     until_complete: {type: boolean, default: false, description: "Park on timeout and resume with the terminal result."}
     command: {type: string, description: Bash source.}
     progress_update:

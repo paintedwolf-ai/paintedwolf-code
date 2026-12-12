@@ -52,6 +52,9 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 		}
 		tctx.Source.ReadOnly = true
 	}
+	if _, _, err := ValidateCommandObjectiveArgs(args); err != nil {
+		return "", err
+	}
 	tctx.Execution.VerificationCheck = VerificationRequested(args)
 	if t.DeclaredCommand != nil {
 		declared := t.DeclaredCommand(tctx.ActiveRootPath())

@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
 	"github.com/lycaon/lycaon/internal/socketref"
@@ -48,8 +49,10 @@ type ProgramRuntime struct {
 	Recorder   *invocation.SQLRecorder
 	Blobs      blobstore.Store
 	Projector  *captureprojection.Projector
-	Progress   toolexecution.ProgramProgressFacts
-	Supervisor *ProgramSupervisor
+	Progress      toolexecution.ProgramProgressFacts
+	ProgressStore progress.Store
+	RootSession   func(context.Context, string) string
+	Supervisor    *ProgramSupervisor
 	// Evaluate is the statement scheduler, commandprogram.Evaluate in production.
 	Evaluate func(context.Context, commandsurface.ProgramSnapshot, commandprogram.EvaluationPorts) (commandprogram.ProgramOutcome, error)
 	Boundary *sandbox.Boundary
@@ -156,6 +159,7 @@ type programRun struct {
 	window              *programWindow
 	custody             programCustodyReader
 	provenance          programProvenanceState
+	objectiveBinding    *invocation.ProgramObjectiveBinding
 }
 
 // Run parses and validates the whole submitted program before any effect,
@@ -217,8 +221,36 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		}
 	}()
 
+	var pendingBinding *invocation.ProgramObjectiveBinding
+	if objID, ok := args["objective_id"].(string); ok && strings.TrimSpace(objID) != "" {
+		if tool == "command" {
+			if _, _, err := ValidateCommandObjectiveArgs(args); err != nil {
+				return "", err
+			}
+		}
+		resolved, err := ResolveObjective(ctx, r.ProgressStore, r.RootSession, tc, tool, objID)
+		if err != nil {
+			return "", err
+		}
+		pendingBinding = &invocation.ProgramObjectiveBinding{
+			SessionID:      tc.Identity.SessionID,
+			RootSessionID:  resolved.RootSessionID,
+			ToolCallID:     tc.Identity.ToolCallID,
+			ToolName:       tool,
+			RunDisposition: ClassifyRunDisposition(resolved.Objective, source),
+			Objective:      resolved.Objective,
+			DeclaredAt:     resolved.DeclaredAt,
+			AdmittedAt:     time.Now().UTC(),
+		}
+	}
+
 	ctx, args, tc, requestedWriteRoots, err := prepareProgramCallCapabilities(ctx, r.Executor, tool, args, tc)
 	if err != nil {
+		if pendingBinding != nil {
+			if reject := toolrejection.AsToolReject(err); reject != nil {
+				_ = r.recordPreSpawnObjectiveRefusal(ctx, *pendingBinding, source, tc, reject.Code)
+			}
+		}
 		return "", err
 	}
 
@@ -226,10 +258,13 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	if err != nil {
 		return "", err
 	}
-	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock())}
+	run := &programRun{tool: tool, catalog: catalog, commands: commands, envelope: launchEnvelope(args), requestedWriteRoots: requestedWriteRoots, tc: tc, memory: memory, source: source, parentReceipt: tc.Invocation.ID, window: newProgramWindow(tc, CanonicalCommandKey(tc, args), r.clock()), objectiveBinding: pendingBinding}
 	paths, err := r.bindProgramFrame(ctx, run, args, snapshot.Plan.CatalogDigest)
 	if err != nil {
 		return "", err
+	}
+	if run.objectiveBinding != nil {
+		run.objectiveBinding.ProgramID = run.root.Identity.ProgramID
 	}
 	releasePlan := release
 	release = func() { run.frame.Close(); releasePlan() }
@@ -663,6 +698,11 @@ func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outp
 	}
 	if err := outputs.BeginProgram(ctx, start, spill, redacted); err != nil {
 		return err
+	}
+	if run.objectiveBinding != nil && r.Recorder != nil {
+		if err := r.Recorder.RecordProgramObjective(ctx, *run.objectiveBinding); err != nil {
+			return err
+		}
 	}
 	return r.Provenance.BeginProgramPublication(ctx, run.tc.Identity.SessionID, run.root.Identity.ProgramID)
 }
