@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // ExtractedGrammar holds all data extracted from a tree-sitter parser.c file.

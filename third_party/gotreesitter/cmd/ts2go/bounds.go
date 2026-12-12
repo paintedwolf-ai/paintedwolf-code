@@ -70,10 +70,7 @@ func validateExtractedGrammar(g *ExtractedGrammar) error {
 		}
 	}
 	for i, e := range g.FieldMapEntries {
-		if _, err := checkedUint16(fmt.Sprintf("field_map_entries[%d].field_id", i), e.FieldID); err != nil {
-			return err
-		}
-		if _, err := checkedUint8(fmt.Sprintf("field_map_entries[%d].child_index", i), e.ChildIndex); err != nil {
+		if _, err := checkedUint8(fmt.Sprintf("field_map_entries[%d].child_index", i), int(e.ChildIndex)); err != nil {
 			return err
 		}
 	}

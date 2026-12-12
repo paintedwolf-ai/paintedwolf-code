@@ -85,16 +85,12 @@ func BuildLanguage(g *ExtractedGrammar) (*gotreesitter.Language, error) {
 	if len(g.FieldMapEntries) > 0 {
 		lang.FieldMapEntries = make([]gotreesitter.FieldMapEntry, len(g.FieldMapEntries))
 		for i, e := range g.FieldMapEntries {
-			fieldID, err := checkedUint16(fmt.Sprintf("field_map_entries[%d].field_id", i), e.FieldID)
-			if err != nil {
-				return nil, err
-			}
-			childIndex, err := checkedUint8(fmt.Sprintf("field_map_entries[%d].child_index", i), e.ChildIndex)
+			childIndex, err := checkedUint8(fmt.Sprintf("field_map_entries[%d].child_index", i), int(e.ChildIndex))
 			if err != nil {
 				return nil, err
 			}
 			lang.FieldMapEntries[i] = gotreesitter.FieldMapEntry{
-				FieldID:    gotreesitter.FieldID(fieldID),
+				FieldID:    gotreesitter.FieldID(e.FieldID),
 				ChildIndex: childIndex,
 				Inherited:  e.Inherited,
 			}

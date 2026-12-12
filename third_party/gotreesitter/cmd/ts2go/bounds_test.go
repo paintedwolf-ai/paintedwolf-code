@@ -123,8 +123,8 @@ func TestParseAndExtractBounds(t *testing.T) {
 		if _, _, err := extractKeywordCaptureToken(".keyword_capture_token = sym_huge,", enums); !errors.Is(err, errValueOutOfRange) {
 			t.Fatalf("extractKeywordCaptureToken(65536) err = %v, want errValueOutOfRange", err)
 		}
-		if _, err := parseLexStateBlock("ACCEPT_TOKEN(sym_huge); END_STATE();", enums, nil); !errors.Is(err, errValueOutOfRange) {
-			t.Fatalf("parseLexStateBlock(65536) err = %v, want errValueOutOfRange", err)
+		if _, err := parseLexCaseBlock("ACCEPT_TOKEN(sym_huge); END_STATE();", enums, nil); !errors.Is(err, errValueOutOfRange) {
+			t.Fatalf("parseLexCaseBlock(65536) err = %v, want errValueOutOfRange", err)
 		}
 	})
 
