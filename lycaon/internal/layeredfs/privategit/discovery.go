@@ -1,8 +1,6 @@
 package privategit
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
@@ -34,15 +32,28 @@ func resolveSourceRepoLayout(
 	}
 	worktreeDir := canonicalRoot
 	if repoRel != "." && repoRel != "" {
-		worktreeDir = filepath.Join(canonicalRoot, filepath.FromSlash(repoRel))
+		cleanRel := cleanSlashRel(repoRel)
+		if cleanRel == ".." || strings.HasPrefix(cleanRel, "../") {
+			return sourceRepoLayout{}, ErrUnauthorizedGitTarget
+		}
+		worktreeDir = filepath.Join(canonicalRoot, filepath.FromSlash(cleanRel))
 	}
-	dotGit := filepath.Join(worktreeDir, ".git")
-	linfo, err := os.Lstat(dotGit)
+	wtRoot, err := os.OpenRoot(worktreeDir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return sourceRepoLayout{}, ErrNoSourceRepository
 		}
 		return sourceRepoLayout{}, err
+	}
+	defer func() { _ = wtRoot.Close() }()
+
+	dotGit := filepath.Join(worktreeDir, ".git")
+	linfo, err := wtRoot.Lstat(".git")
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return sourceRepoLayout{}, ErrNoSourceRepository
+		}
+		return sourceRepoLayout{}, mapRootAccessError(err)
 	}
 	if linfo.Mode()&fs.ModeSymlink != 0 {
 		return sourceRepoLayout{}, ErrUnauthorizedGitTarget
@@ -71,7 +82,7 @@ func resolveSourceRepoLayout(
 		}
 		commonDir = gitDir
 	} else if linfo.Mode().IsRegular() {
-		raw, rErr := os.ReadFile(dotGit)
+		raw, _, rErr := readBoundedRegularFromRoot(wtRoot, ".git", maxGitPointerBytes)
 		if rErr != nil {
 			return sourceRepoLayout{}, rErr
 		}
@@ -146,18 +157,10 @@ func parseGitdirPointer(baseDir, content string) (string, bool) {
 }
 
 func resolveCommonDirFile(gitDir string) (string, bool, error) {
-	p := filepath.Join(gitDir, "commondir")
-	linfo, err := os.Lstat(p)
+	raw, _, err := readBoundedRegularFromDir(gitDir, "commondir", maxGitPointerBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return gitDir, false, nil
 	}
-	if err != nil {
-		return "", false, err
-	}
-	if linfo.Mode()&fs.ModeSymlink != 0 {
-		return "", false, ErrUnauthorizedGitTarget
-	}
-	raw, err := os.ReadFile(p)
 	if err != nil {
 		return "", false, err
 	}
@@ -203,8 +206,13 @@ func ProveLinkedWorktree(dotGit, gitDir string) (string, error) {
 	if !hasCommon || filepath.Dir(gitDir) != filepath.Join(commonDir, "worktrees") {
 		return "", ErrUnauthorizedGitTarget
 	}
+	commonRoot, err := os.OpenRoot(commonDir)
+	if err != nil {
+		return "", ErrUnauthorizedGitTarget
+	}
+	defer func() { _ = commonRoot.Close() }()
 	for _, required := range []string{"HEAD", "config", "objects"} {
-		info, err := os.Lstat(filepath.Join(commonDir, required))
+		info, err := commonRoot.Lstat(required)
 		if err != nil || info.Mode()&fs.ModeSymlink != 0 {
 			return "", ErrUnauthorizedGitTarget
 		}
@@ -213,28 +221,52 @@ func ProveLinkedWorktree(dotGit, gitDir string) (string, error) {
 }
 
 func readRegularGitFile(path string) (string, error) {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", ErrUnauthorizedGitTarget
-	}
-	raw, err := os.ReadFile(path)
+	raw, _, err := readBoundedRegularFromDir(filepath.Dir(path), filepath.Base(path), maxGitPointerBytes)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", ErrUnauthorizedGitTarget
+		}
 		return "", err
 	}
 	return string(raw), nil
 }
 
 func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []string) ([]string, error) {
+	commonRoot, err := os.OpenRoot(commonDir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = commonRoot.Close() }()
+
+	if objInfo, oErr := commonRoot.Lstat("objects"); oErr == nil {
+		if objInfo.Mode()&fs.ModeSymlink != 0 || !objInfo.IsDir() {
+			return nil, ErrUnauthorizedGitTarget
+		}
+	} else if !errors.Is(oErr, fs.ErrNotExist) {
+		return nil, mapRootAccessError(oErr)
+	}
+
 	primaryObj := filepath.Join(commonDir, "objects")
 	dirs := []string{primaryObj}
 	if gitDir != commonDir {
-		wtObj := filepath.Join(gitDir, "objects")
-		if info, err := os.Stat(wtObj); err == nil && info.IsDir() {
-			dirs = append(dirs, wtObj)
+		gitRoot, gErr := os.OpenRoot(gitDir)
+		if gErr != nil {
+			return nil, gErr
+		}
+		wtInfo, wErr := gitRoot.Lstat("objects")
+		_ = gitRoot.Close()
+		if wErr == nil {
+			if wtInfo.Mode()&fs.ModeSymlink != 0 {
+				return nil, ErrUnauthorizedGitTarget
+			}
+			if wtInfo.IsDir() {
+				dirs = append(dirs, filepath.Join(gitDir, "objects"))
+			}
+		} else if !errors.Is(wErr, fs.ErrNotExist) {
+			return nil, mapRootAccessError(wErr)
 		}
 	}
-	altPath := filepath.Join(primaryObj, "info", "alternates")
-	raw, err := os.ReadFile(altPath)
+	raw, _, err := readBoundedRegularFromRoot(commonRoot, filepath.Join("objects", "info", "alternates"), maxGitMetadataBytes)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return dirs, nil
@@ -260,7 +292,7 @@ func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []
 }
 
 func parseSubmodulePaths(gitmodulesPath string) []string {
-	raw, err := os.ReadFile(gitmodulesPath)
+	raw, _, err := readBoundedRegularFromDir(filepath.Dir(gitmodulesPath), filepath.Base(gitmodulesPath), maxGitMetadataBytes)
 	if err != nil {
 		return nil
 	}
@@ -309,13 +341,4 @@ func isUnderAny(target string, roots []string) bool {
 		}
 	}
 	return false
-}
-
-func hashFileBytes(path string) (string, int64, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", 0, err
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), int64(len(raw)), nil
 }

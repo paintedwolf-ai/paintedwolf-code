@@ -517,7 +517,7 @@ func parsePackAndIndexOIDs(ctx context.Context, workDir, packPath, idxPath strin
 }
 
 func parsePackIndexOIDs(ctx context.Context, workDir, idxPath string) (map[string]struct{}, *compactPackIndex, error) {
-	raw, err := os.ReadFile(idxPath)
+	raw, _, err := readBoundedRegularFromDir(filepath.Dir(idxPath), filepath.Base(idxPath), maxPackIndexBytes)
 	if err != nil {
 		return nil, nil, err
 	}

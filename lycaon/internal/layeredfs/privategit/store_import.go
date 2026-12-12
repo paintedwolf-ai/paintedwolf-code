@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -88,17 +89,44 @@ func (s *RetainedObjectStore) ImportRepositoryObjects(
 }
 
 func importStoreLooseFromDir(ctx context.Context, s *RetainedObjectStore, srcDir string, m *InitMetrics, looseAddedSizes map[string]int64) ([]string, error) {
-	entries, err := os.ReadDir(srcDir)
+	srcInfo, err := os.Lstat(srcDir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
 		return nil, err
 	}
+	if srcInfo.Mode()&fs.ModeSymlink != 0 || !srcInfo.IsDir() {
+		return nil, ErrUnauthorizedGitTarget
+	}
+	srcRoot, err := os.OpenRoot(srcDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer func() { _ = srcRoot.Close() }()
+
+	rootDir, err := srcRoot.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	entries, err := rootDir.ReadDir(-1)
+	_ = rootDir.Close()
+	if err != nil {
+		return nil, err
+	}
 	var fanouts []string
 	for _, fanout := range entries {
 		name := fanout.Name()
-		if fanout.IsDir() && len(name) == 2 && isHexString(name) {
+		if len(name) != 2 || !isHexString(name) {
+			continue
+		}
+		if fanout.Type()&fs.ModeSymlink != 0 {
+			return nil, ErrUnauthorizedGitTarget
+		}
+		if fanout.IsDir() {
 			fanouts = append(fanouts, name)
 		}
 	}
@@ -106,7 +134,7 @@ func importStoreLooseFromDir(ctx context.Context, s *RetainedObjectStore, srcDir
 		return nil, nil
 	}
 	type looseCand struct {
-		oid, srcFile, subDst, dstFile string
+		oid, srcRel, subDst, dstFile string
 	}
 	shardFiles := make([][]looseCand, len(fanouts))
 	var readErr error
@@ -119,9 +147,49 @@ func importStoreLooseFromDir(ctx context.Context, s *RetainedObjectStore, srcDir
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			subSrc := filepath.Join(srcDir, shard)
 			subDst := filepath.Join(s.objectsDir, strings.ToLower(shard))
-			files, rErr := os.ReadDir(subSrc)
+			sInfo, sErr := srcRoot.Lstat(shard)
+			if sErr != nil {
+				errMu.Lock()
+				if readErr == nil {
+					readErr = mapRootAccessError(sErr)
+				}
+				errMu.Unlock()
+				return
+			}
+			if sInfo.Mode()&fs.ModeSymlink != 0 || !sInfo.IsDir() {
+				errMu.Lock()
+				if readErr == nil {
+					readErr = ErrUnauthorizedGitTarget
+				}
+				errMu.Unlock()
+				return
+			}
+			subDir, rErr := srcRoot.Open(shard)
+			if rErr != nil {
+				errMu.Lock()
+				if readErr == nil {
+					readErr = mapRootAccessError(rErr)
+				}
+				errMu.Unlock()
+				return
+			}
+			openedInfo, stErr := subDir.Stat()
+			if stErr != nil || !openedInfo.IsDir() || !os.SameFile(sInfo, openedInfo) {
+				_ = subDir.Close()
+				errMu.Lock()
+				if readErr == nil {
+					if stErr != nil {
+						readErr = stErr
+					} else {
+						readErr = ErrUnauthorizedGitTarget
+					}
+				}
+				errMu.Unlock()
+				return
+			}
+			files, rErr := subDir.ReadDir(-1)
+			_ = subDir.Close()
 			if rErr != nil {
 				errMu.Lock()
 				if readErr == nil {
@@ -132,10 +200,21 @@ func importStoreLooseFromDir(ctx context.Context, s *RetainedObjectStore, srcDir
 			}
 			var list []looseCand
 			for _, f := range files {
-				if !f.IsDir() && len(f.Name()) == 38 && isHexString(f.Name()) {
+				if len(f.Name()) != 38 || !isHexString(f.Name()) {
+					continue
+				}
+				if f.Type()&fs.ModeSymlink != 0 || (!f.IsDir() && !f.Type().IsRegular()) {
+					errMu.Lock()
+					if readErr == nil {
+						readErr = ErrUnauthorizedGitTarget
+					}
+					errMu.Unlock()
+					return
+				}
+				if !f.IsDir() {
 					list = append(list, looseCand{
 						oid:     strings.ToLower(shard + f.Name()),
-						srcFile: filepath.Join(subSrc, f.Name()),
+						srcRel:  filepath.Join(shard, f.Name()),
 						subDst:  subDst,
 						dstFile: filepath.Join(subDst, strings.ToLower(f.Name())),
 					})
@@ -171,7 +250,7 @@ func importStoreLooseFromDir(ctx context.Context, s *RetainedObjectStore, srcDir
 	if ctx.Value(gcTestHooksKey{}) != nil || len(toCopy) == 1 {
 		var added []string
 		for _, c := range toCopy {
-			n, published, cErr := copyFileAtomicReadOnly(ctx, c.srcFile, c.dstFile)
+			n, published, cErr := copyFileAtomicReadOnlyFromRoot(ctx, srcRoot, c.srcRel, c.dstFile, maxStoreObjectBytes)
 			if published {
 				added = append(added, c.dstFile)
 			}
@@ -192,7 +271,7 @@ func importStoreLooseFromDir(ctx context.Context, s *RetainedObjectStore, srcDir
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			n, published, cErr := copyFileAtomicReadOnly(ctx, cand.srcFile, cand.dstFile)
+			n, published, cErr := copyFileAtomicReadOnlyFromRoot(ctx, srcRoot, cand.srcRel, cand.dstFile, maxStoreObjectBytes)
 			errMu.Lock()
 			defer errMu.Unlock()
 			if published {
@@ -214,12 +293,50 @@ func importStoreLooseFromDir(ctx context.Context, s *RetainedObjectStore, srcDir
 }
 
 func importStorePacksFromDir(ctx context.Context, s *RetainedObjectStore, srcDir string, m *InitMetrics) ([]string, []string, []string, error) {
-	packSrcDir := filepath.Join(srcDir, "pack")
-	entries, err := os.ReadDir(packSrcDir)
+	srcInfo, err := os.Lstat(srcDir)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil, nil, nil
 		}
+		return nil, nil, nil, err
+	}
+	if srcInfo.Mode()&fs.ModeSymlink != 0 || !srcInfo.IsDir() {
+		return nil, nil, nil, ErrUnauthorizedGitTarget
+	}
+	srcRoot, err := os.OpenRoot(srcDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil, nil, nil
+		}
+		return nil, nil, nil, err
+	}
+	defer func() { _ = srcRoot.Close() }()
+
+	packInfo, err := srcRoot.Lstat("pack")
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil, nil, nil
+		}
+		return nil, nil, nil, mapRootAccessError(err)
+	}
+	if packInfo.Mode()&fs.ModeSymlink != 0 || !packInfo.IsDir() {
+		return nil, nil, nil, ErrUnauthorizedGitTarget
+	}
+	packDirFile, err := srcRoot.Open("pack")
+	if err != nil {
+		return nil, nil, nil, mapRootAccessError(err)
+	}
+	openedPackInfo, stErr := packDirFile.Stat()
+	if stErr != nil || !openedPackInfo.IsDir() || !os.SameFile(packInfo, openedPackInfo) {
+		_ = packDirFile.Close()
+		if stErr != nil {
+			return nil, nil, nil, stErr
+		}
+		return nil, nil, nil, ErrUnauthorizedGitTarget
+	}
+	entries, err := packDirFile.ReadDir(-1)
+	_ = packDirFile.Close()
+	if err != nil {
 		return nil, nil, nil, err
 	}
 	packDstDir := filepath.Join(s.objectsDir, "pack")
@@ -240,15 +357,21 @@ func importStorePacksFromDir(ctx context.Context, s *RetainedObjectStore, srcDir
 		if ext != ".pack" && ext != ".idx" && ext != ".rev" {
 			continue
 		}
+		if e.Type()&fs.ModeSymlink != 0 || !e.Type().IsRegular() {
+			return added, packNames, addedPackBases, ErrUnauthorizedGitTarget
+		}
 		base := strings.TrimSuffix(e.Name(), ext)
 		if ext == ".pack" {
 			packNames = append(packNames, base)
 		}
-		srcFile := filepath.Join(packSrcDir, e.Name())
+		srcRel := filepath.Join("pack", e.Name())
 		dstFile := filepath.Join(packDstDir, e.Name())
-		info, sErr := os.Stat(srcFile)
+		info, sErr := srcRoot.Lstat(srcRel)
 		if sErr != nil {
-			return added, packNames, addedPackBases, sErr
+			return added, packNames, addedPackBases, mapRootAccessError(sErr)
+		}
+		if info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return added, packNames, addedPackBases, ErrUnauthorizedGitTarget
 		}
 		if _, dErr := os.Stat(dstFile); dErr == nil {
 			if ext == ".pack" {
@@ -257,7 +380,7 @@ func importStorePacksFromDir(ctx context.Context, s *RetainedObjectStore, srcDir
 			m.BytesReused += info.Size()
 			continue
 		}
-		n, published, cErr := copyFileAtomicReadOnly(ctx, srcFile, dstFile)
+		n, published, cErr := copyFileAtomicReadOnlyFromRoot(ctx, srcRoot, srcRel, dstFile, maxStoreObjectBytes)
 		if published {
 			added = append(added, dstFile)
 		}
@@ -292,7 +415,7 @@ func importStorePacksFromDir(ctx context.Context, s *RetainedObjectStore, srcDir
 }
 
 func listPackIndexOIDs(ctx context.Context, workDir, idxPath string) (map[string]struct{}, error) {
-	rawIdx, err := os.ReadFile(idxPath)
+	rawIdx, _, err := readBoundedRegularFromDir(filepath.Dir(idxPath), filepath.Base(idxPath), maxPackIndexBytes)
 	if err != nil {
 		return nil, err
 	}
