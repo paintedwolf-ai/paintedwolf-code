@@ -234,6 +234,24 @@ describe("WorkersTab", () => {
     ).toBe(false);
   });
 
+  it("keeps the focused selection target live when a roster update replaces and reorders jobs", () => {
+    const [workers, setWorkers] = createSignal([running]);
+    const onSelect = vi.fn();
+    render(() => (
+      <WorkersTab workers={workers()} selectedId={null} onSelect={onSelect} onCancel={noop} />
+    ));
+    const button = screen.getByRole("button", { pressed: false });
+    button.focus();
+    fireEvent.pointerDown(button);
+    flush(() => setWorkers([mergePending, { ...running, brief: "Updated brief", status: "complete" }]));
+    expect(screen.getByText("Updated brief").closest("button")).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(screen.queryByTestId("workers-tab-cancel-job-1")).toBeNull();
+    fireEvent.pointerUp(button);
+    fireEvent.click(button);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(running.id);
+  });
+
   it("briefly acknowledges a worker row click", () => {
     render(() => (
       <WorkersTab

@@ -67,19 +67,25 @@ async function runRound(request: APIRequestContext, childSessionId: string, roun
 
 /** Waits until the worker's round `ordinal` has settled complete. */
 async function roundSettled(request: APIRequestContext, projectId: string, sessionId: string, ordinal: number) {
-  await expect.poll(async () => (await workers(request, projectId, sessionId))
-    .find((worker) => worker.worker_name === WORKER && worker.round === ordinal)?.status, { timeout: 60_000 })
-    .toBe("complete");
+  let settled: WorkerTask | undefined;
+  await expect.poll(async () => {
+    settled = (await workers(request, projectId, sessionId))
+      .find((worker) => worker.worker_name === WORKER && worker.round === ordinal);
+    return settled?.status;
+  }, { timeout: 60_000 }).toBe("complete");
+  return settled!;
 }
 
 const normalized = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
 
-async function openDrawer(page: Page, projectId: string, sessionId: string, workerId: string) {
+async function openDrawer(page: Page, projectId: string, sessionId: string, job: WorkerTask) {
+  const workerId = job.worker_record_id!;
   await expect(page.getByTestId("focused-project-nav")).toHaveAttribute("data-project-id", projectId);
   expect(await settledChatSessionId(page)).toBe(sessionId);
   await openBottomTab(page, "workers");
   const row = page.getByTestId("workers-tab-row");
   await expect(row).toHaveCount(1);
+  await expect(row).toHaveAttribute("data-job-id", job.id);
   const delivery = page.waitForResponse((response) => {
     const url = new URL(response.url());
     return url.pathname === "/v1/workers/history" && url.searchParams.get("project_id") === projectId
@@ -99,7 +105,7 @@ webE2e("worker drawer draws two rounds with the chat's rows", async ({ page, req
   const project = await bootstrapChatSession(page, request);
   const sessionId = await settledChatSessionId(page);
   await apiJson(request, "POST", "/harness/llm/auto", { enabled: false });
-  let workerId: string;
+  let finalJob: WorkerTask;
   try {
     await sendChatPrompt(page, "Start a worker that writes one note per round.");
     const coordinator = manualHarnessTools(request, sessionId);
@@ -125,13 +131,13 @@ webE2e("worker drawer draws two rounds with the chat's rows", async ({ page, req
       worker: WORKER, instructions: `Write ${ROUNDS[1].file}.`,
     }));
     await runRound(request, childSessionId, ROUNDS[1], false);
-    await roundSettled(request, project.id, sessionId, 2);
+    finalJob = await roundSettled(request, project.id, sessionId, 2);
     expect(worker!.worker_record_id).toBeTruthy();
-    workerId = worker!.worker_record_id!;
+    expect(finalJob.worker_record_id).toBe(worker!.worker_record_id);
   } finally {
     await apiJson(request, "POST", "/harness/llm/auto", { enabled: true, text: "Harness reply." });
   }
-  const history = await openDrawer(page, project.id, sessionId, workerId);
+  const history = await openDrawer(page, project.id, sessionId, finalJob);
   const rounds = [...history.rounds].sort((a, b) => a.ordinal - b.ordinal);
   expect(rounds).toHaveLength(ROUNDS.length);
 
