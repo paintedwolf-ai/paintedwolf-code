@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { renderMarkdownHtml } from "./markdown-render.ts";
+import { workerTranscriptMarkdownSource } from "./markdown-output.ts";
 import {
   buildProseCitationIndex,
   buildProseNavigationIndex,
@@ -643,5 +644,19 @@ describe("sanitizer fail-closed", () => {
       forceNullSanitizeOnce = false;
     }
     expect(renderMarkdownHtml("**hi**")).toContain("<strong>hi</strong>");
+  });
+
+  it("renders nested XML entities from worker envelopes as literal text and strips active markup", () => {
+    const doubleEncoded = `<task job_id="job-1"><task_result>&amp;lt;img src=x onerror=alert(1)&amp;gt; and &amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;</task_result></task>`;
+    const html = renderMarkdownHtml(workerTranscriptMarkdownSource(doubleEncoded));
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<script");
+
+    const singleEncoded = `<task job_id="job-2"><task_result>&lt;script&gt;alert(1)&lt;/script&gt;safe</task_result></task>`;
+    const sanitized = renderMarkdownHtml(workerTranscriptMarkdownSource(singleEncoded));
+    expect(sanitized).toContain("safe");
+    expect(sanitized).not.toContain("<script");
   });
 });
