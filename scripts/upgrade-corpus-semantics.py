@@ -20,24 +20,53 @@ def request(base, token, path):
         return json.load(response)
 
 
-def retained_facts(base, token, manifest):
+def retained_host_grant(grant, published_reader):
+    if grant["category"] != "host" or grant["scope"] != "device":
+        raise ValueError("unexpected retained grant authority")
+    # The prior-release reader exposes the host pattern directly.
+    if published_reader and "subject" not in grant:
+        pattern = grant.get("pattern")
+    else:
+        subject = grant.get("subject")
+        if ("pattern" in grant or not isinstance(subject, dict)
+                or subject.get("kind") != "destination_set"):
+            raise ValueError("invalid retained host subject")
+        targets = subject.get("targets")
+        if not isinstance(targets, list) or len(targets) != 1:
+            raise ValueError("expected one retained host destination")
+        target = targets[0]
+        if not isinstance(target, dict) or target.get("kind") != "destination":
+            raise ValueError("invalid retained host destination")
+        details = target.get("details")
+        if (not isinstance(details, dict) or type(details.get("port")) is not int
+                or details["port"] != 0):
+            raise ValueError("expected retained host destination without port restriction")
+        pattern = details.get("pattern")
+    if not isinstance(pattern, str) or not pattern.strip():
+        raise ValueError("missing retained host pattern")
+    return {**{key: grant[key] for key in ("id", "scope", "category", "granted_at", "expires_at")},
+            "pattern": pattern}
+
+
+def retained_artifact(base, token, manifest):
     session_path = "/v1/sessions/" + manifest["session_id"]
     artifact_id = manifest["artifact_id"]
     req = Request(base + session_path + "/artifacts/" + artifact_id,
                   headers={"Authorization": "Bearer " + token})
     with urlopen(req, timeout=30) as response:
-        artifact = {"id": artifact_id, "mime": response.headers.get_content_type(),
-                    "sha256": hashlib.sha256(response.read()).hexdigest()}
+        return {"id": artifact_id, "mime": response.headers.get_content_type(),
+                "sha256": hashlib.sha256(response.read()).hexdigest()}
+
+
+def retained_facts(base, token, manifest, published_reader):
     grants = request(base, token, "/v1/approval-grants")["grants"]
     grant = next((item for item in grants if item["id"] == manifest["grant_id"]), None)
     if grant is None:
         raise ValueError("retained approval grant missing")
-    durable_grant = {key: grant.get(key) for key in
-                     ("id", "scope", "category", "pattern", "granted_at", "expires_at")}
-    return {"artifact": artifact, "grant": durable_grant}
+    return {"artifact": retained_artifact(base, token, manifest), "grant": retained_host_grant(grant, published_reader)}
 
 
-def facts(base, token, manifest):
+def facts(base, token, manifest, published_reader):
     project = request(base, token, "/v1/projects/" + manifest["project_id"])
     if project["id"] != manifest["project_id"]:
         raise ValueError("seeded project missing")
@@ -58,12 +87,12 @@ def facts(base, token, manifest):
         raise ValueError("tool_result missing")
     return {"project_id": project["id"], "trust_read": trust_read,
             "messages": sorted(messages, key=lambda item: item["id"]),
-            **retained_facts(base, token, manifest)}
+            **retained_facts(base, token, manifest, published_reader)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("capture", "verify"))
+    parser.add_argument("mode", choices=("capture", "verify", "verify-published"))
     parser.add_argument("--base", required=True)
     credentials = parser.add_mutually_exclusive_group(required=True)
     credentials.add_argument("--token-file", type=Path)
@@ -75,7 +104,7 @@ def main():
     token = (sys.stdin.read(1024) if args.token_stdin else args.token_file.read_text()).strip()
     if not token:
         raise ValueError("semantic verifier credential is empty")
-    observed = facts(args.base, token, manifest)
+    observed = facts(args.base, token, manifest, args.mode == "verify-published")
     expected_path = args.fixture / "SEMANTICS.json"
     if args.mode == "capture":
         expected_path.write_text(json.dumps(observed, indent=2, sort_keys=True) + "\n")
