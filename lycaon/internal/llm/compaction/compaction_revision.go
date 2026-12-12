@@ -30,7 +30,7 @@ func (c *SimpleCompactor) sessionRevision(ctx context.Context, info SessionInfo,
 		return "", err
 	}
 	revItems := []messageview.ContinuationSummaryItem{{Text: "revision"}}
-	record, err := renderContinuation(ctx, compactionSummary{Facts: revItems, Completed: revItems, Reacquire: revItems}, compactedSources(messages, nil), info.RecallAvailable, nil, 0, false)
+	record, err := renderContinuation(ctx, compactionSummary{Facts: revItems, Completed: revItems, Reacquire: revItems}, compactedSources(messages, nil), info.RecallAvailable, 0)
 	if err != nil {
 		return "", err
 	}

@@ -34,7 +34,7 @@ func TestContinuationRetainsFailedExecutionWithoutSummary(t *testing.T) {
 	}
 	rendered, err := RenderContinuation(t.Context(), record, true, 0)
 	testutil.FailErr(t, "render execution without prose", err)
-	detail := recordedDetails(record.Sources)[0]
+	detail := recoverySources(record.Sources, 16)[0].templateVars()
 	if detail["exit_code"] != "1" || detail["verdict"] != "failed" || detail["message_id"] != "result" {
 		t.Fatalf("recorded outcome = %+v", detail)
 	}

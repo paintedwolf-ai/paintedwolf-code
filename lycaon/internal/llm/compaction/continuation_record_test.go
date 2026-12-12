@@ -34,7 +34,7 @@ func TestContinuationRecordNamesRecallByHandle(t *testing.T) {
 		{Tool: "command", MessageID: "t2"},
 	}
 
-	withRecall, err := renderContinuation(recallTestCtx(t), summary, sources, true, nil, 0, false)
+	withRecall, err := renderContinuation(recallTestCtx(t), summary, sources, true, 0)
 	testutil.FailErr(t, "render continuation record with recall", err)
 	for _, want := range []string{"- registry listens on 127.0.0.1:8200", "- crate published", "- config.toml (read#4) before editing the registry block", "- `read#4` (read)", "- command, message `t2`", `recall(query="handle:read#4")`} {
 		if !strings.Contains(withRecall, want) {
@@ -42,7 +42,7 @@ func TestContinuationRecordNamesRecallByHandle(t *testing.T) {
 		}
 	}
 
-	unestablished, err := renderContinuation(context.Background(), summary, sources, true, nil, 0, false)
+	unestablished, err := renderContinuation(context.Background(), summary, sources, true, 0)
 	testutil.FailErr(t, "render continuation record without established reach", err)
 	if strings.Contains(unestablished, "recall(") {
 		t.Fatalf("continuation record without established recipient reach leaked recall call:\n%s", unestablished)
@@ -51,7 +51,7 @@ func TestContinuationRecordNamesRecallByHandle(t *testing.T) {
 		t.Fatalf("continuation record without established reach lost occurrence sources:\n%s", unestablished)
 	}
 
-	withoutRecall, err := renderContinuation(recallTestCtx(t), summary, sources, false, nil, 0, false)
+	withoutRecall, err := renderContinuation(recallTestCtx(t), summary, sources, false, 0)
 	testutil.FailErr(t, "render continuation record without recall", err)
 	if strings.Contains(withoutRecall, "recall") {
 		t.Fatalf("a profile without recall must not be told to call it:\n%s", withoutRecall)

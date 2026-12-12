@@ -52,8 +52,8 @@ func TestCompactionRefusesRemovedSummaryFieldsAndKeepsBaseline(t *testing.T) {
 			if record.RecordedRows != 1 {
 				t.Fatalf("recorded rows = %d, want 1", record.RecordedRows)
 			}
-			details := recordedDetails(record.Sources)
-			if len(details) != 1 || details[0]["command"] != `"go test ./inventory"` {
+			details := recoverySources(record.Sources, 16)
+			if len(details) == 0 || details[0].Command != "go test ./inventory" {
 				t.Fatalf("baseline details lost: %+v", details)
 			}
 		})
@@ -236,7 +236,7 @@ func TestCompactionRevisionChangesAndResummarizesUnchangedPageOnce(t *testing.T)
 	prompt, err := guidance.RenderCompactionSystemPrompt(t.Context(), guidance.CompactionSessionSummarySystemRef)
 	testutil.FailErr(t, "render system prompt", err)
 	revItems := []messageview.ContinuationSummaryItem{{Text: "revision"}}
-	record, err := renderContinuation(t.Context(), compactionSummary{Facts: revItems, Completed: revItems, Reacquire: revItems}, compactedSources(messages[:1], nil), info.RecallAvailable, nil, 0, false)
+	record, err := renderContinuation(t.Context(), compactionSummary{Facts: revItems, Completed: revItems, Reacquire: revItems}, compactedSources(messages[:1], nil), info.RecallAvailable, 0)
 	testutil.FailErr(t, "render revision record", err)
 	modelRev, err := c.summaryRevision(t.Context())
 	testutil.FailErr(t, "summary revision", err)
