@@ -15,7 +15,7 @@ description_effects:
 schema:
   type: object
   properties:
-    secret_use: {type: object, additionalProperties: false, required: [services], description: "Secret handoff.", properties: {services: {type: array, minItems: 1, maxItems: 8, description: "Origins.", items: {type: string, maxLength: 1024}}}}
+    secret_use: {type: object, additionalProperties: false, required: [services], description: "Secret handoff.", properties: {services: {type: array, minItems: 1, maxItems: 8, description: "Origins, e.g. http://localhost:3000.", items: {type: string, maxLength: 1024}}}}
     verification: {type: boolean, default: false, description: Whole-program verdict.}
     objective_id: {type: string, pattern: '^p[1-9][0-9]*$', description: "Progress objective."}
     until_complete: {type: boolean, default: false, description: "Park on timeout until terminal result."}
@@ -24,13 +24,13 @@ schema:
       type: object
       minProperties: 1
       additionalProperties: false
-      description: "Settle progress changes once before gated effects."
+      description: "Settle progress before gated effects."
       properties:
         replace:
           type: array
           minItems: 1
           maxItems: 48
-          description: "Replace all rows; mint p<N> IDs, optional last. Exclusive with add/update/remove."
+          description: "Replace all rows; mint p<N>, optional last. Exclusive with add/update/remove."
           items:
             type: object
             additionalProperties: false
@@ -40,17 +40,17 @@ schema:
                 type: string
                 minLength: 1
                 maxLength: 240
-                description: "Deliverable outcome; include a final CLI/UI snapshot row."
+                description: "Deliverable outcome; include final CLI/UI snapshot row."
               state:
                 type: string
                 enum: [pending, done, na, optional]
                 default: pending
-                description: Row state (na = descoped; optional = trailing note).
+                description: "Row state (na=descoped; optional=note)."
         add:
           type: array
           minItems: 1
           maxItems: 48
-          description: "Insert rows before optional rows unless after_id is set."
+          description: "Insert rows before optional unless after_id is set."
           items:
             type: object
             additionalProperties: false
