@@ -26,29 +26,43 @@ func (l *Ledger) ExposeCatalog(sessionID string, failure RankingFailure) {
 func (s *sessionLoads) exposeCatalog() {
 	s.fullCatalog = true
 	for name := range s.loadable {
+		if !s.authorized[name] {
+			continue
+		}
 		if _, exists := s.standing[name]; !exists {
-			s.standing[name] = Load{Tool: name, Source: SourceFallback, Turn: s.openingMessageID}
+			s.standing[name] = Load{Tool: name, Source: SourceFallback, Turn: s.openingMessageID, Identity: s.identities[name]}
 		}
 	}
 }
 
-// ReconcileCatalog applies current permission filtering before a continuation.
-func (l *Ledger) ReconcileCatalog(sessionID string, loadable []string, failure RankingFailure) bool {
+func (s *sessionLoads) activeSet() map[string]bool {
+	out := make(map[string]bool, len(s.standing))
+	for name, load := range s.standing {
+		if s.surfaceKnown {
+			if !s.loadable[name] || !s.authorized[name] || !identityMatches(load, s.identities[name]) {
+				continue
+			}
+		}
+		out[name] = true
+	}
+	return out
+}
+
+// ReconcileCatalog applies current permission filtering and surface visibility
+// before a continuation, preserving standing requests across temporary floor
+// promotions or hidden surfaces while pruning revoked or mismatched tools.
+func (l *Ledger) ReconcileCatalog(sessionID string, surface Surface, failure RankingFailure) bool {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
-	s.loadable = make(map[string]bool, len(loadable))
-	for _, name := range loadable {
-		if name = strings.TrimSpace(name); name != "" {
-			s.loadable[name] = true
-		}
-	}
+	prevActive := s.activeSet()
+	visibilityChanged := s.applySurface(surface)
 	changed := false
-	for name := range s.standing {
-		if !s.loadable[name] {
+	for name, load := range s.standing {
+		if !s.retainLoad(name, load, true) {
 			changed = true
 			delete(s.standing, name)
 		}
@@ -57,5 +71,6 @@ func (l *Ledger) ReconcileCatalog(sessionID string, loadable []string, failure R
 	if s.fullCatalog || failure.RequiresFullCatalog() {
 		s.exposeCatalog()
 	}
-	return changed || wasFull != s.fullCatalog || count != len(s.standing)
+	nextActive := s.activeSet()
+	return changed || visibilityChanged || !sameBoolSet(prevActive, nextActive) || wasFull != s.fullCatalog || count != len(s.standing)
 }

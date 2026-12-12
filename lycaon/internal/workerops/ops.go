@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -62,6 +63,18 @@ const (
 	OutcomeStarted Outcome = "started"
 )
 
+// StaleRoundError reports that a worker moved to a newer round than the
+// instruction targeted.
+type StaleRoundError struct {
+	Worker        string
+	ExpectedRound int64
+	ActualRound   int64
+}
+
+func (e *StaleRoundError) Error() string {
+	return fmt.Sprintf("worker %s is on round %d, expected round %d", e.Worker, e.ActualRound, e.ExpectedRound)
+}
+
 // Instruction is what the coordinator sends.
 type Instruction struct {
 	Worker       string
@@ -71,6 +84,9 @@ type Instruction struct {
 	Goal string
 	// AgentType changes the agent between rounds; scope mode follows its lane.
 	AgentType string
+	// ExpectedRound, when positive, requires the worker's latest round ordinal
+	// to match under lock before applying a new instruction.
+	ExpectedRound int64
 }
 
 // RoundJob is the job a new round runs on.
@@ -171,6 +187,16 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	}
 	if prior, ok, err := s.replay(ctx, actor, op, snap); err != nil || ok {
 		return prior, err
+	}
+	if in.ExpectedRound > 0 {
+		latest, hasRound := snap.Latest()
+		if !hasRound || latest.Ordinal != in.ExpectedRound {
+			return Receipt{}, &StaleRoundError{
+				Worker:        snap.Worker.Name,
+				ExpectedRound: in.ExpectedRound,
+				ActualRound:   latest.Ordinal,
+			}
+		}
 	}
 	w, view := snap.Worker, snap.View
 	if in.AskMode {

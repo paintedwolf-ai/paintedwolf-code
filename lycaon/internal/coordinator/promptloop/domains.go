@@ -49,6 +49,9 @@ type ContextDeps struct {
 	RefreshToolContext func(ctx context.Context, sess *api.Session, machine inject.Machine) (tools.ToolContext, error)
 	LoadedTools        func(sessionID string) map[string]bool
 	LiveResources      func(ctx context.Context, sessionID string) toolcontract.ResourcePresence
+	// WorkerAffordances derives transient worker-control tools justified by
+	// the coordinator session's current reusable/live workers.
+	WorkerAffordances  func(ctx context.Context, sess *api.Session) []string
 	ProjectRootCount   func(ctx context.Context, sess *api.Session) int
 	// HostFacts resolves the session facts every request Reader derives from.
 	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)

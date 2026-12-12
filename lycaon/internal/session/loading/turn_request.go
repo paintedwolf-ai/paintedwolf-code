@@ -115,11 +115,14 @@ func (m *Service) beginUndecidedTurn(ctx context.Context, sess *api.Session, his
 		openingMessageID = NewestUserMessageID(history)
 	}
 	rootCount := m.Workspace.RootCount(ctx, sess)
-	_, loadable, _ := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
+	surf, _ := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
 	_, recorded := m.RecordedStanding(ctx, sess.ID)
 	m.Ledger.BeginUndecidedTurn(sess.ID, turnload.TurnOpening{
 		OpeningMessageID: openingMessageID,
-		Loadable:         loadable,
+		Immediate:        surf.Immediate,
+		Loadable:         surf.Loadable,
+		Authorized:       surf.Authorized,
+		Identities:       surf.Identities,
 		Boundary:         m.Boundary(ctx, sess, recorded),
 		HistoryEpoch:     m.HistoryEpoch(ctx, sess),
 	})

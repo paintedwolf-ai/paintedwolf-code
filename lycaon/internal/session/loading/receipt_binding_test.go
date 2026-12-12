@@ -83,8 +83,8 @@ func TestContinuationVisibilityRecordsOnlyChangedSurfaces(t *testing.T) {
 	service := &Service{sessionStore: repository, compactionStore: repository, turnStore: repository, Ledger: turnload.NewLedger()}
 	sess := &api.Session{ID: "session"}
 	service.Ledger.Restore(sess.ID, turnload.Standing{}, nil)
-	service.reconcileVisibility(t.Context(), sess, "opening", "implement", []string{"command"}, []string{"task", "search"}, turnload.RankingUnavailable)
-	service.reconcileVisibility(t.Context(), sess, "opening", "implement", []string{"command"}, []string{"task", "search"}, turnload.RankingUnavailable)
+	service.reconcileVisibility(t.Context(), sess, "opening", "implement", turnload.Surface{Immediate: []string{"command"}, Loadable: []string{"task", "search"}}, turnload.RankingUnavailable)
+	service.reconcileVisibility(t.Context(), sess, "opening", "implement", turnload.Surface{Immediate: []string{"command"}, Loadable: []string{"task", "search"}}, turnload.RankingUnavailable)
 	if len(repository.receipts) != 1 {
 		t.Fatalf("unchanged continuation duplicated receipts: %+v", repository.receipts)
 	}
@@ -99,7 +99,7 @@ func TestContinuationVisibilityRecordsOnlyChangedSurfaces(t *testing.T) {
 	if !restored.FullCatalog(sess.ID) || len(restored.Active(sess.ID)) != 2 || len(restored.Needed(sess.ID)) != 0 {
 		t.Fatalf("restored visibility = %+v", restored.Standing(sess.ID))
 	}
-	service.reconcileVisibility(t.Context(), sess, "opening", "implement", []string{"command"}, []string{"task"}, "")
+	service.reconcileVisibility(t.Context(), sess, "opening", "implement", turnload.Surface{Immediate: []string{"command"}, Loadable: []string{"task"}}, "")
 	if len(repository.receipts) != 2 || service.Ledger.Active(sess.ID)["search"] {
 		t.Fatal("scope restriction was not recorded")
 	}

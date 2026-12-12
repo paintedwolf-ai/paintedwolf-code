@@ -26,6 +26,9 @@ func (m *Host) SetWebResearchConfig(cfg *webresearch.ConfigStore) {
 	}
 	m.Coordinator.Context.WebResearch = cfg
 	m.Coordinator.Assembly.WebResearch = cfg
+	m.Coordinator.Loading.SetWebSearchEnabled(func() bool {
+		return cfg == nil || cfg.SearchEnabled()
+	})
 
 }
 

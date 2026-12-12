@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/skills"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/webresearch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -71,38 +72,66 @@ type Decision struct {
 	opening    turnload.TurnOpening
 }
 
+// ToolIdentity returns the catalog binding identity for a tool. Native tools
+// use an empty identity; MCP tools bind to their provider source ID.
+func ToolIdentity(meta tools.ToolMeta) string {
+	if !meta.IsMCP() {
+		return ""
+	}
+	if id := strings.TrimSpace(meta.SourceID); id != "" {
+		return tools.ToolSourceMCP + ":" + id
+	}
+	return tools.ToolSourceMCP
+}
+
 // turnToolSets lists what a turn offers on every call and what it could load,
-// with the cards the decision reads for the loadable part.
-func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID, surfaceID string, rootCount int) (floor, loadable []string, cards []turnload.ToolCard) {
+// with policy-filtered authorized names, catalog identities, and cards for the
+// loadable part.
+func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID, surfaceID string, rootCount int) (surf turnload.Surface, cards []turnload.ToolCard) {
 	if m == nil || m.policy == nil {
-		return nil, nil, nil
+		return turnload.Surface{}, nil
 	}
 	policy := m.policy()
 	if policy == nil {
-		return nil, nil, nil
+		return turnload.Surface{}, nil
 	}
 	listCtx := ctx
 	if guard.IsCoordinatorProfile(profileID) && surfaceID != "" {
 		listCtx = toolpolicy.WithCoordinatorSurface(ctx, surfaceID)
 	}
 	metas := policy.ListForPrompt(listCtx, sess, profileID)
+	webEnabled := m.webSearchEnabled == nil || m.webSearchEnabled()
 	byName := make(map[string]tools.ToolMeta, len(metas))
+	identities := make(map[string]string, len(metas))
+	authorized := make([]string, 0, len(metas))
 	for _, meta := range metas {
+		if !webEnabled && (meta.Name == webresearch.SearchToolName || meta.Name == webresearch.FetchURLToolName) {
+			continue
+		}
 		byName[meta.Name] = meta
+		authorized = append(authorized, meta.Name)
+		if id := ToolIdentity(meta); id != "" {
+			identities[meta.Name] = id
+		}
 	}
+	surf.Authorized = authorized
+	surf.Identities = identities
 	card := func(name string) turnload.ToolCard {
 		return turnload.ToolCard{Name: name, Description: byName[name].Description}
 	}
 	if !guard.IsCoordinatorProfile(profileID) {
 		for _, meta := range metas {
+			if _, permitted := byName[meta.Name]; !permitted {
+				continue
+			}
 			if meta.Deferred {
-				loadable = append(loadable, meta.Name)
+				surf.Loadable = append(surf.Loadable, meta.Name)
 				cards = append(cards, card(meta.Name))
 			} else {
-				floor = append(floor, meta.Name)
+				surf.Immediate = append(surf.Immediate, meta.Name)
 			}
 		}
-		return floor, loadable, cards
+		return surf, cards
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
 	if sess != nil {
@@ -110,25 +139,35 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 	}
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {
-		return nil, nil, nil
+		return turnload.Surface{}, nil
 	}
-	floor = plan.ImmediateNames()
+	for _, name := range plan.ImmediateNames() {
+		if _, permitted := byName[name]; !permitted {
+			continue
+		}
+		surf.Immediate = append(surf.Immediate, name)
+	}
 	for _, name := range plan.DeferredNames() {
 		if _, permitted := byName[name]; !permitted {
 			continue
 		}
-		loadable = append(loadable, name)
+		surf.Loadable = append(surf.Loadable, name)
 		cards = append(cards, card(name))
 	}
 	if plan.Immediate("request_tools") {
 		for _, meta := range metas {
-			if meta.IsMCP() && !meta.AlwaysLoad {
-				loadable = append(loadable, meta.Name)
+			if _, permitted := byName[meta.Name]; !permitted || !meta.IsMCP() {
+				continue
+			}
+			if meta.AlwaysLoad {
+				surf.Immediate = append(surf.Immediate, meta.Name)
+			} else {
+				surf.Loadable = append(surf.Loadable, meta.Name)
 				cards = append(cards, card(meta.Name))
 			}
 		}
 	}
-	return floor, loadable, cards
+	return surf, cards
 }
 
 // Begin runs the turn decision once per human request, or per worker
@@ -144,7 +183,7 @@ func (m *Service) Begin(
 		return nil
 	}
 	rootCount := m.Workspace.RootCount(ctx, sess)
-	floor, loadable, cards := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
+	surf, cards := m.turnToolSets(ctx, sess, profileID, surfaceID, rootCount)
 	var availability turnload.RankingFailure
 	if !m.Decider().Available() {
 		availability = turnload.RankingUnavailable
@@ -157,7 +196,7 @@ func (m *Service) Begin(
 	openingMessageID, text, ok := m.Request(ctx, in, history, openingMessageID, request)
 	if !ok {
 		opening, _ := RequestOpening(history, request)
-		m.reconcileVisibility(ctx, sess, opening, surfaceID, floor, loadable, availability)
+		m.reconcileVisibility(ctx, sess, opening, surfaceID, surf, availability)
 		return nil
 	}
 	if sess.IsWorkerChild() {
@@ -170,13 +209,13 @@ func (m *Service) Begin(
 	}
 	catalog, err := turnload.LoadCatalog()
 	if err != nil {
-		m.Ledger.ReconcileCatalog(sessionID, loadable, turnload.RankingUnavailable)
+		m.Ledger.ReconcileCatalog(sessionID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("decision catalog unavailable", "error", err)
 		return nil
 	}
 	eff, err := extpacks.CatalogForConsumers()
 	if err != nil {
-		m.Ledger.ReconcileCatalog(sessionID, loadable, turnload.RankingUnavailable)
+		m.Ledger.ReconcileCatalog(sessionID, surf, turnload.RankingUnavailable)
 		turnLoadLog.Warn("extension catalog unavailable", "error", err)
 		return nil
 	}
@@ -185,8 +224,8 @@ func (m *Service) Begin(
 		host = promptunit.HostCoordinator
 	}
 	decision := &Decision{host: host, catalog: catalog, revision: eff.Revision, started: time.Now()}
-	decision.floor = floor
-	decision.loadable = loadable
+	decision.floor = surf.Immediate
+	decision.loadable = surf.Loadable
 	candidates := turnload.ToolCandidates(cards)
 	stateSurface := surfaceID
 	if host == promptunit.HostWorker {
@@ -215,7 +254,10 @@ func (m *Service) Begin(
 	decision.opening = turnload.TurnOpening{
 		OpeningMessageID: openingMessageID,
 		Request:          decision.state.User,
-		Loadable:         loadable,
+		Immediate:        surf.Immediate,
+		Loadable:         surf.Loadable,
+		Authorized:       surf.Authorized,
+		Identities:       surf.Identities,
 		Boundary:         m.Boundary(ctx, sess, found),
 		HistoryEpoch:     epoch,
 	}

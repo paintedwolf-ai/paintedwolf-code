@@ -59,6 +59,7 @@ type State struct {
 	overlayChanges  func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string
 	delivered       DeliveredWorkers
 	deliveredIDs    DeliveredWorkerIDs
+	affordances     WorkerAffordances
 }
 
 // DeliveredWorkers counts a coordinator session's workers whose result awaits
@@ -69,11 +70,42 @@ type DeliveredWorkers func(ctx context.Context, sessionID string) (int, error)
 // delivered workers whose result awaits the coordinator.
 type DeliveredWorkerIDs func(ctx context.Context, sessionID string) ([]string, error)
 
+// WorkerAffordances derives transient worker-control tool names for a
+// coordinator session from its current scoped workers.
+type WorkerAffordances func(ctx context.Context, sessionID string, openAssignment bool) ([]string, error)
+
 // SetDeliveredWorkers sets how delivered workers are counted.
 func (m *State) SetDeliveredWorkers(count DeliveredWorkers) { m.delivered = count }
 
 // SetDeliveredWorkerIDs sets how delivered worker result job IDs are listed.
 func (m *State) SetDeliveredWorkerIDs(list DeliveredWorkerIDs) { m.deliveredIDs = list }
+
+// SetWorkerAffordances sets how transient worker-control tools are derived.
+func (m *State) SetWorkerAffordances(fn WorkerAffordances) { m.affordances = fn }
+
+// AffordancesForSession returns the transient worker-control tool names
+// justified by sess's current reusable/live workers and open assignment state.
+func (m *State) AffordancesForSession(ctx context.Context, sess *api.Session) []string {
+	if m == nil || m.affordances == nil || sess == nil || sess.IsWorkerChild() {
+		return nil
+	}
+	openAssignment := false
+	if m.progress != nil {
+		rootID := sessiontree.RootID(ctx, m.sessionStore, sess.ID)
+		if strings.TrimSpace(rootID) == "" {
+			rootID = sess.ID
+		}
+		if snap, err := m.progress.Snapshot(ctx, rootID); err == nil && len(snap.Rows) > 0 {
+			openAssignment = progress.Summarize(snap.Rows).Pending > 0
+		}
+	}
+	names, err := m.affordances(ctx, sess.ID, openAssignment)
+	if err != nil {
+		workerCycleLog.Warn("worker affordances unreadable", "session_id", sess.ID, "error", err)
+		return nil
+	}
+	return names
+}
 
 type StatePorts struct {
 	Workers         CycleLedger
