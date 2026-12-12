@@ -408,3 +408,106 @@ fn sse_resync_and_deleted_events_evict_cache() {
     cache.apply_sse_data_for_test(r#"{"topic":"resync","payload":{}}"#);
     assert!(cache.inner.lock().unwrap().entries.is_empty());
 }
+
+#[test]
+fn in_flight_get_invalidated_by_project_event_refreshes_instead_of_caching_stale_roots() {
+    let cache = ProjectRootsCache::new_without_watcher();
+    let sidecar = SidecarInfo {
+        port: 41001,
+        api_token: "tok".into(),
+        generation: 1,
+    };
+    cache.set_watcher_connected_for_test((sidecar.port, sidecar.generation), true);
+
+    let mut calls = 0usize;
+    let roots = cache
+        .roots_for_project_with(&sidecar, "proj-1", |_sc, _pid| {
+            calls += 1;
+            if calls == 1 {
+                // Simulate a project-change SSE event arriving while GET #1 is in flight.
+                cache.apply_sse_data_for_test(
+                    r#"{"topic":"project","payload":{"action":"updated","id":"proj-1"}}"#,
+                );
+                Ok(vec!["/stale-revoked-root".into()])
+            } else {
+                Ok(vec!["/fresh-root".into()])
+            }
+        })
+        .expect("refresh after in-flight invalidation must succeed");
+
+    assert_eq!(calls, 2, "stale GET must trigger a fresh re-fetch");
+    assert_eq!(roots, vec!["/fresh-root".to_string()]);
+    assert_eq!(
+        cache.inner.lock().unwrap().entries.get("proj-1"),
+        Some(&vec!["/fresh-root".to_string()]),
+        "cache must hold only fresh roots, never stale in-flight roots"
+    );
+}
+
+#[test]
+fn in_flight_get_invalidated_by_sse_disconnect_never_caches_or_returns_stale_roots() {
+    let cache = ProjectRootsCache::new_without_watcher();
+    let sidecar = SidecarInfo {
+        port: 41002,
+        api_token: "tok".into(),
+        generation: 1,
+    };
+    cache.set_watcher_connected_for_test((sidecar.port, sidecar.generation), true);
+
+    let mut calls = 0usize;
+    let roots = cache
+        .roots_for_project_with(&sidecar, "proj-1", |_sc, _pid| {
+            calls += 1;
+            if calls == 1 {
+                cache.set_watcher_connected_for_test((sidecar.port, sidecar.generation), false);
+                Ok(vec!["/stale-root".into()])
+            } else {
+                Ok(vec!["/fresh-root".into()])
+            }
+        })
+        .expect("refresh after SSE disconnect must succeed");
+
+    assert_eq!(calls, 2);
+    assert_eq!(roots, vec!["/fresh-root".to_string()]);
+    assert!(
+        cache.inner.lock().unwrap().entries.is_empty(),
+        "must not cache when SSE watcher is disconnected"
+    );
+}
+
+#[test]
+fn response_from_obsolete_engine_endpoint_is_rejected() {
+    let cache = ProjectRootsCache::new_without_watcher();
+    let old_sidecar = SidecarInfo {
+        port: 41003,
+        api_token: "old-tok".into(),
+        generation: 1,
+    };
+    let new_sidecar = SidecarInfo {
+        port: 41004,
+        api_token: "new-tok".into(),
+        generation: 2,
+    };
+    cache.set_watcher_connected_for_test((old_sidecar.port, old_sidecar.generation), true);
+
+    // While GET against old_sidecar is in flight, the engine restarts on new_sidecar.
+    let err = cache
+        .roots_for_project_with(&old_sidecar, "proj-1", |_sc, _pid| {
+            cache.set_watcher_connected_for_test((new_sidecar.port, new_sidecar.generation), true);
+            Ok(vec!["/obsolete-root".into()])
+        })
+        .unwrap_err();
+    assert!(err.contains("changed"), "got {err}");
+    assert!(
+        cache.inner.lock().unwrap().entries.is_empty(),
+        "obsolete endpoint response must not populate cache"
+    );
+
+    // Any subsequent call with the older generation is rejected immediately.
+    let err = cache
+        .roots_for_project_with(&old_sidecar, "proj-1", |_sc, _pid| {
+            panic!("obsolete generation must be rejected before fetching");
+        })
+        .unwrap_err();
+    assert!(err.contains("obsolete"), "got {err}");
+}

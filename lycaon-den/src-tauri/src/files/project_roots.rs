@@ -19,12 +19,17 @@ const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 const SSE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const SSE_RECONNECT_DELAY: Duration = Duration::from_millis(500);
 const MAX_PROJECT_ID_LEN: usize = 128;
+const MAX_REFRESH_ATTEMPTS: usize = 3;
 
 #[derive(Debug, Default)]
 struct CacheState {
     endpoint: Option<(u16, u64)>,
     watcher_endpoint: Option<(u16, u64)>,
     watcher_connected: bool,
+    /// Monotonically incremented on every endpoint swap, SSE connection state
+    /// transition, project-change event, resync, or lookup error so an
+    /// in-flight GET can never repopulate the cache with or return stale roots.
+    invalidation_seq: u64,
     entries: HashMap<String, Vec<String>>,
 }
 
@@ -76,57 +81,103 @@ impl ProjectRootsCache {
         sidecar: &SidecarInfo,
         project_id: &str,
     ) -> Result<Vec<String>, String> {
+        self.roots_for_project_with(sidecar, project_id, fetch_project_roots)
+    }
+
+    fn roots_for_project_with<F>(
+        &self,
+        sidecar: &SidecarInfo,
+        project_id: &str,
+        mut fetcher: F,
+    ) -> Result<Vec<String>, String>
+    where
+        F: FnMut(&SidecarInfo, &str) -> Result<Vec<String>, String>,
+    {
         let project_id = validate_project_id(project_id)?;
         let endpoint = (sidecar.port, sidecar.generation);
 
-        let should_spawn_watcher = {
-            let mut state = self.inner.lock().unwrap();
-            if state.endpoint != Some(endpoint) {
-                state.endpoint = Some(endpoint);
-                state.watcher_connected = false;
-                state.entries.clear();
+        for _ in 0..MAX_REFRESH_ATTEMPTS {
+            let (seq_before, connected_before, should_spawn_watcher) = {
+                let mut state = self.inner.lock().unwrap();
+                if let Some((_, current_gen)) = state.endpoint {
+                    if current_gen > sidecar.generation {
+                        return Err(
+                            "engine connection generation is obsolete; refusing stale root lookup"
+                                .to_string(),
+                        );
+                    }
+                }
+                if state.endpoint != Some(endpoint) {
+                    state.endpoint = Some(endpoint);
+                    state.watcher_connected = false;
+                    state.entries.clear();
+                    state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
+                }
+                if state.watcher_connected {
+                    if let Some(cached) = state.entries.get(project_id) {
+                        return Ok(cached.clone());
+                    }
+                }
+                let spawn = state.watcher_endpoint != Some(endpoint);
+                if spawn {
+                    state.watcher_endpoint = Some(endpoint);
+                }
+                (state.invalidation_seq, state.watcher_connected, spawn)
+            };
+
+            #[cfg(test)]
+            let spawn_allowed = !self.watcher_disabled;
+            #[cfg(not(test))]
+            let spawn_allowed = true;
+
+            if should_spawn_watcher && spawn_allowed {
+                spawn_sse_watcher(self.inner.clone(), sidecar.clone());
             }
-            if state.watcher_connected {
-                if let Some(cached) = state.entries.get(project_id) {
-                    return Ok(cached.clone());
+
+            match fetcher(sidecar, project_id) {
+                Ok(roots) => {
+                    let mut state = self.inner.lock().unwrap();
+                    // Reject any response from an obsolete engine endpoint.
+                    if state.endpoint != Some(endpoint) {
+                        return Err(
+                            "engine connection changed during project root lookup".to_string(),
+                        );
+                    }
+                    // If an SSE event or connection change invalidated state while
+                    // this GET was in flight, discard the stale response and refresh.
+                    if state.invalidation_seq != seq_before {
+                        continue;
+                    }
+                    if state.watcher_connected && connected_before {
+                        state.entries.insert(project_id.to_string(), roots.clone());
+                    }
+                    return Ok(roots);
+                }
+                Err(err) => {
+                    let mut state = self.inner.lock().unwrap();
+                    state.entries.remove(project_id);
+                    state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
+                    return Err(err);
                 }
             }
-            let spawn = state.watcher_endpoint != Some(endpoint);
-            if spawn {
-                state.watcher_endpoint = Some(endpoint);
-            }
-            spawn
-        };
-
-        #[cfg(test)]
-        let spawn_allowed = !self.watcher_disabled;
-        #[cfg(not(test))]
-        let spawn_allowed = true;
-
-        if should_spawn_watcher && spawn_allowed {
-            spawn_sse_watcher(self.inner.clone(), sidecar.clone());
         }
 
-        match fetch_project_roots(sidecar, project_id) {
-            Ok(roots) => {
-                let mut state = self.inner.lock().unwrap();
-                if state.endpoint == Some(endpoint) && state.watcher_connected {
-                    state.entries.insert(project_id.to_string(), roots.clone());
-                }
-                Ok(roots)
-            }
-            Err(err) => {
-                let mut state = self.inner.lock().unwrap();
-                state.entries.remove(project_id);
-                Err(err)
-            }
-        }
+        Err("project roots changed during lookup; refusing stale authority".to_string())
     }
 
     #[cfg(test)]
     pub(crate) fn apply_sse_data_for_test(&self, data: &str) {
         let mut state = self.inner.lock().unwrap();
         handle_sse_data(&mut state, data);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_watcher_connected_for_test(&self, endpoint: (u16, u64), connected: bool) {
+        let mut state = self.inner.lock().unwrap();
+        state.endpoint = Some(endpoint);
+        state.watcher_connected = connected;
+        state.entries.clear();
+        state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
     }
 
     #[cfg(test)]
@@ -220,6 +271,7 @@ fn spawn_sse_watcher(inner: Arc<Mutex<CacheState>>, sidecar: SidecarInfo) {
                 }
                 state.entries.clear();
                 state.watcher_connected = true;
+                state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
             }
             let reader = BufReader::new(resp.into_reader());
             for line in reader.lines() {
@@ -242,6 +294,7 @@ fn spawn_sse_watcher(inner: Arc<Mutex<CacheState>>, sidecar: SidecarInfo) {
             }
             state.watcher_connected = false;
             state.entries.clear();
+            state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
         }
         std::thread::sleep(SSE_RECONNECT_DELAY);
     });
@@ -253,6 +306,7 @@ fn handle_sse_data(state: &mut CacheState, data: &str) {
     }
     let Ok(envelope) = serde_json::from_str::<SseEnvelope>(data) else {
         state.entries.clear();
+        state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
         return;
     };
     match envelope.topic.as_str() {
@@ -273,9 +327,11 @@ fn handle_sse_data(state: &mut CacheState, data: &str) {
             } else {
                 state.entries.clear();
             }
+            state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
         }
         "resync" => {
             state.entries.clear();
+            state.invalidation_seq = state.invalidation_seq.wrapping_add(1);
         }
         _ => {}
     }

@@ -75,9 +75,9 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 			return nil, fmt.Errorf("staged file mismatch for %s", fe.RelPath)
 		}
 		if fe.Kind == fileKindSymlink {
-			raw, readErr := os.ReadFile(src)
+			raw, readErr := readSymlinkTargetBounded(src, fe.RelPath)
 			if readErr != nil {
-				return nil, fmt.Errorf("read staged symlink %s: %w", fe.RelPath, readErr)
+				return nil, readErr
 			}
 			if err := validateSymlinkTarget(configDir, marker.liveRelPath(fe.RelPath), raw); err != nil {
 				return nil, err

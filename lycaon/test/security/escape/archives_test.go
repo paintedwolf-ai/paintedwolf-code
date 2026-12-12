@@ -3,7 +3,6 @@
 package escape
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,18 +31,15 @@ func buildArchiveWithDraftSymlink(t *testing.T, linkRel, linkTarget string) (arc
 	testutil.FailErr(t, "mkdir link parent", os.MkdirAll(filepath.Dir(linkAbs), 0o700))
 	testutil.FailErr(t, "create symlink", os.Symlink(linkTarget, linkAbs))
 
-	var buf bytes.Buffer
+	archiveFile = filepath.Join(t.TempDir(), "backup.zip")
 	_, err = backup.Create(ctx, backup.CreateOpts{
 		ConfigDir:         configDir,
 		SQLDB:             sqlDB,
 		DBPath:            dbPath,
 		AppVersion:        "test",
 		SchemaUserVersion: db.SchemaVersion,
-	}, &buf)
+	}, archiveFile)
 	testutil.FailErr(t, "create backup archive", err)
-
-	archiveFile = filepath.Join(t.TempDir(), "backup.zip")
-	testutil.FailErr(t, "write archive", os.WriteFile(archiveFile, buf.Bytes(), 0o600))
 	return archiveFile, configDir
 }
 
@@ -148,6 +144,70 @@ func TestArchiveEscapeB3_ValidRelativeSymlinkRestoredUnchanged(t *testing.T) {
 	})
 	testutil.FailErr(t, "stage valid archive", err)
 	testutil.FailErr(t, "apply valid archive", backup.ApplyPending(t.Context(), restoreDir))
+
+	gotTarget, err := os.Readlink(filepath.Join(restoreDir, filepath.FromSlash(linkRel)))
+	testutil.FailErr(t, "readlink restored symlink", err)
+	if gotTarget != linkTarget {
+		t.Fatalf("restored symlink target = %q, want %q", gotTarget, linkTarget)
+	}
+}
+
+// C11 B2 (intermediate alias): An existing intermediate symlink inside the
+// restore root that resolves outside fails the whole restore before publication.
+func TestArchiveEscapeB2_IntermediateAliasEscapingRootRejected(t *testing.T) {
+	t.Parallel()
+	const linkRel = "drafts/project-1/run"
+	archiveFile, _ := buildArchiveWithDraftSymlink(t, linkRel, "scripts/run")
+	restoreDir, dbPath := freshRestoreTarget(t)
+	outside := t.TempDir()
+
+	// Seed an existing intermediate symlink drafts/project-1/scripts -> outside.
+	aliasParent := filepath.Join(restoreDir, "drafts", "project-1")
+	testutil.FailErr(t, "mkdir alias parent", os.MkdirAll(aliasParent, 0o700))
+	testutil.FailErr(t, "create outside intermediate alias", os.Symlink(outside, filepath.Join(aliasParent, "scripts")))
+
+	_, err := backup.Stage(t.Context(), backup.StageOpts{
+		ConfigDir:     restoreDir,
+		DBPath:        dbPath,
+		ArchivePath:   archiveFile,
+		SchemaVersion: db.SchemaVersion,
+	})
+	if err == nil {
+		t.Fatal("Stage accepted symlink resolving outside restore root via intermediate alias")
+	}
+	if !strings.Contains(err.Error(), linkRel) {
+		t.Fatalf("Stage error %q does not name archive entry %q", err.Error(), linkRel)
+	}
+	if _, statErr := os.Lstat(backup.PendingMarkerPath(restoreDir)); !os.IsNotExist(statErr) {
+		t.Fatalf("pending marker published despite intermediate alias escape: %v", statErr)
+	}
+	got, readErr := os.ReadFile(filepath.Join(restoreDir, "drafts", "existing.txt"))
+	testutil.FailErr(t, "read existing sentinel", readErr)
+	if string(got) != "untouched" {
+		t.Fatalf("live config modified before publication: %q", got)
+	}
+}
+
+// C11 B3 (missing destination semantics): A valid relative symlink whose target
+// does not yet exist on disk inside the restore root still restores unchanged.
+func TestArchiveEscapeB3_ValidRelativeSymlinkToMissingDestinationRestored(t *testing.T) {
+	t.Parallel()
+	const linkRel = "drafts/project-1/future-link"
+	const linkTarget = "scripts/not-yet-created"
+	archiveFile, _ := buildArchiveWithDraftSymlink(t, linkRel, linkTarget)
+	restoreDir, dbPath := freshRestoreTarget(t)
+
+	for _, dir := range localdata.BackupRelDirs() {
+		testutil.FailErr(t, "clear "+dir, os.RemoveAll(filepath.Join(restoreDir, dir)))
+	}
+	_, err := backup.Stage(t.Context(), backup.StageOpts{
+		ConfigDir:     restoreDir,
+		DBPath:        dbPath,
+		ArchivePath:   archiveFile,
+		SchemaVersion: db.SchemaVersion,
+	})
+	testutil.FailErr(t, "stage archive with missing relative symlink target", err)
+	testutil.FailErr(t, "apply archive", backup.ApplyPending(t.Context(), restoreDir))
 
 	gotTarget, err := os.Readlink(filepath.Join(restoreDir, filepath.FromSlash(linkRel)))
 	testutil.FailErr(t, "readlink restored symlink", err)

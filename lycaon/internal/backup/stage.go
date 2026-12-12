@@ -124,12 +124,12 @@ func stageManifest(ctx context.Context, opts StageOpts, manifest Manifest, local
 			return StageResult{}, err
 		}
 		if fe.Kind == fileKindSymlink {
-			raw, err := os.ReadFile(dest)
+			raw, err := readSymlinkTargetBounded(dest, fe.RelPath)
 			if err != nil {
 				_ = os.RemoveAll(stagingDir)
-				return StageResult{}, fmt.Errorf("backup: read staged symlink %s: %w", fe.RelPath, err)
+				return StageResult{}, err
 			}
-			if err := validateSymlinkTarget(stagingDir, fe.RelPath, raw); err != nil {
+			if err := validateSymlinkTarget(opts.ConfigDir, fe.RelPath, raw); err != nil {
 				_ = os.RemoveAll(stagingDir)
 				return StageResult{}, err
 			}
