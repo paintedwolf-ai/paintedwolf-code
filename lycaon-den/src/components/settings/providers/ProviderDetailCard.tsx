@@ -192,7 +192,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
       <Show when={endpointStyle(provider().endpoint_style) === "unknown"}>
         <p class="den-settings-hint">{MODELS_SETTINGS_COPY.providerEndpointUnknownHint}</p>
       </Show>
-      <Show when={editableEndpointStyle(provider().endpoint_style)}>
+      <Show when={editableEndpointStyle(provider().endpoint_style)} keyed>
         {(style) => <>
         <Show when={provider().kind === "cloudflare-workers-ai"}>
           <CloudflareAccountField
@@ -201,7 +201,7 @@ export function ProviderDetailCard(props: ProviderDetailCardProps) {
             onInput={(baseUrl) => props.patchCard(provider().id, { baseUrl })}
           />
         </Show>
-        <DenField label={endpointLabel(style())}>
+        <DenField label={endpointLabel(style)}>
           <DenInput
             type="text"
             autocomplete="off"

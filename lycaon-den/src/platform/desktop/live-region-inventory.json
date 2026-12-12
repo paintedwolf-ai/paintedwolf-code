@@ -105,7 +105,7 @@
   "components/transcript/TranscriptVisualTimeline.tsx": 1,
   "components/transcript/TurnOutcomeMarker.tsx": 1,
   "components/trust/ProjectTrustPanel.tsx": 1,
-  "components/trust/TrustReviewPage.tsx": 1,
+  "components/trust/TrustReviewPage.tsx": 2,
   "components/update/UpdatePanel.tsx": 3,
   "components/watches/ActivityLiveSection.tsx": 2,
   "components/watches/StandingWatchEditor.tsx": 1,

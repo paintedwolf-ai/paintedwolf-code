@@ -225,6 +225,7 @@ export function ProvidersPanel(props: Props) {
       </DenField>
       <Show
         when={editableEndpointStyle(selectedTemplate()?.endpoint_style)}
+        keyed
       >
         {(style) => <>
         <Show when={form.kind === "cloudflare-workers-ai"}>
@@ -235,7 +236,7 @@ export function ProvidersPanel(props: Props) {
           />
         </Show>
         <DenField
-          label={endpointLabel(style())}
+          label={endpointLabel(style)}
         >
           <DenInput
             type="text"
