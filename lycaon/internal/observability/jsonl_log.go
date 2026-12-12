@@ -101,7 +101,12 @@ func (l *jsonlDebugLog) writeWithBodyRefs(build func(*stagedBodyRefs) any) {
 		return
 	}
 	if l.f.FitsWithoutTruncation(len(data)) {
-		if _, err := l.f.Write(data); err != nil {
+		if n, err := l.f.Write(data); err != nil {
+			if n > 0 {
+				_ = l.f.Close()
+				l.f = nil
+				l.refs = nil
+			}
 			slog.Warn("debug log write failed", "path", l.path, "err", err)
 			return
 		}
@@ -124,10 +129,17 @@ func (l *jsonlDebugLog) writeWithBodyRefs(build func(*stagedBodyRefs) any) {
 		}
 		return
 	}
-	if _, err := l.f.Write(fullData); err != nil {
+	if n, err := l.f.Write(fullData); err != nil {
 		// Truncate may have occurred before the write failed; drop known refs so
-		// later records cannot point at bodies removed from the file.
-		l.refs.clear()
+		// later records cannot point at bodies removed from the file. If partial
+		// bytes were left unrolled back, fail closed.
+		if n > 0 {
+			_ = l.f.Close()
+			l.f = nil
+			l.refs = nil
+		} else {
+			l.refs.clear()
+		}
 		slog.Warn("debug log write failed", "path", l.path, "err", err)
 		return
 	}

@@ -3,6 +3,7 @@ package observability
 import (
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -231,34 +232,62 @@ func TestCaptureBodyReferencesResolveWithOversizedRecordsInterleaved(t *testing.
 	}
 }
 
-// failingCaptureFile wraps a real debugretention.File to inject deterministic write failures.
-type failingCaptureFile struct {
-	*debugretention.File
-	path             string
-	failNext         bool
-	truncateBeforeFn bool
+// partialWriteStream wraps a real *os.File to inject deterministic 0-byte or
+// nonzero partial writes and rollback failures through debugretention.NewFile.
+type partialWriteStream struct {
+	*os.File
+	failNext       bool
+	partialBytes   int
+	failTruncate   bool
+	failWriteError error
 }
 
-func (f *failingCaptureFile) Write(p []byte) (int, error) {
-	if f.failNext {
-		f.failNext = false
-		if f.truncateBeforeFn {
-			f.truncateBeforeFn = false
-			// Simulate Truncate(0) succeeding before the underlying write fails.
-			_ = os.Truncate(f.path, 0)
+func (s *partialWriteStream) Write(p []byte) (int, error) {
+	if s.failNext {
+		s.failNext = false
+		err := s.failWriteError
+		if err == nil {
+			err = io.ErrShortWrite
 		}
-		return 0, errors.New("injected write error")
+		if s.partialBytes > 0 {
+			limit := s.partialBytes
+			if limit > len(p) {
+				limit = len(p)
+			}
+			s.partialBytes = 0
+			n, wErr := s.File.Write(p[:limit])
+			if wErr != nil {
+				return n, wErr
+			}
+			return n, err
+		}
+		return 0, err
 	}
-	return f.File.Write(p)
+	return s.File.Write(p)
+}
+
+func (s *partialWriteStream) Truncate(size int64) error {
+	if s.failTruncate {
+		s.failTruncate = false
+		return errors.New("injected truncate error")
+	}
+	return s.File.Truncate(size)
+}
+
+func openLogWithPartialStream(t *testing.T, path string, maxBytes int64) (*partialWriteStream, *jsonlDebugLog) {
+	t.Helper()
+	raw, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) // #nosec G304 -- temp test file
+	testutil.FailErr(t, "open raw file", err)
+	stream := &partialWriteStream{File: raw}
+	file, err := debugretention.NewFile(stream, 0, maxBytes)
+	testutil.FailErr(t, "new debugretention file", err)
+	return stream, &jsonlDebugLog{path: path, f: file}
 }
 
 func TestCaptureBodyReferencesDropClaimsOnWriteFailure(t *testing.T) {
 	t.Run("non-truncating write failure drops provisional claims", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "fail-append.jsonl")
-		rawFile, err := debugretention.OpenFile(path, 64<<10)
-		testutil.FailErr(t, "open file", err)
-		wrapped := &failingCaptureFile{File: rawFile, path: path}
-		log := &jsonlDebugLog{path: path, f: wrapped}
+		stream, log := openLogWithPartialStream(t, path, 64<<10)
 		defer log.close()
 
 		bodyA := makeLongBody(1, bodyRefRunes+50)
@@ -267,13 +296,13 @@ func TestCaptureBodyReferencesDropClaimsOnWriteFailure(t *testing.T) {
 		// Record 1 succeeds with bodyA.
 		writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyA}})
 
-		// Record 2 fails to write while staging bodyB.
-		wrapped.failNext = true
+		// Record 2 fails with 0 bytes written while staging bodyB.
+		stream.failNext = true
 		writeEntryWithRefs(log, "stream", []api.Message{
 			{Role: api.MessageRoleUser, Content: bodyA},
 			{Role: api.MessageRoleUser, Content: bodyB},
 		})
-		if wrapped.failNext {
+		if stream.failNext {
 			t.Fatal("expected injected non-truncating write failure to trigger")
 		}
 
@@ -289,13 +318,48 @@ func TestCaptureBodyReferencesDropClaimsOnWriteFailure(t *testing.T) {
 		}
 	})
 
-	t.Run("truncating write failure clears refs and drops provisional claims", func(t *testing.T) {
+	t.Run("nonzero partial write on append rolls back cleanly and preserves prior rows", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "partial-append.jsonl")
+		stream, log := openLogWithPartialStream(t, path, 64<<10)
+		defer log.close()
+
+		bodyA := makeLongBody(1, bodyRefRunes+50)
+		bodyB := makeLongBody(2, bodyRefRunes+50)
+
+		// Record 1 succeeds with bodyA.
+		writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyA}})
+
+		// Record 2 writes a 32-byte partial JSON prefix to disk, then fails.
+		stream.failNext = true
+		stream.partialBytes = 32
+		writeEntryWithRefs(log, "stream", []api.Message{
+			{Role: api.MessageRoleUser, Content: bodyA},
+			{Role: api.MessageRoleUser, Content: bodyB},
+		})
+		if stream.failNext || stream.partialBytes != 0 {
+			t.Fatal("expected injected partial append write failure to trigger")
+		}
+
+		// Record 3 writes full bodyB (and references bodyA); Record 4 references bodyB.
+		writeEntryWithRefs(log, "stream", []api.Message{
+			{Role: api.MessageRoleUser, Content: bodyA},
+			{Role: api.MessageRoleUser, Content: bodyB},
+		})
+		writeEntryWithRefs(log, "stream", []api.Message{
+			{Role: api.MessageRoleUser, Content: bodyB},
+		})
+
+		// Earlier row (bodyA) is preserved, every line parses as valid JSONL, and all refs resolve.
+		rows, refs, fullBodies := assertCaptureReferencesResolve(t, path, 64<<10)
+		if rows != 3 || refs != 2 || fullBodies != 2 {
+			t.Fatalf("after partial append recovery: rows=%d refs=%d fullBodies=%d, want 3/2/2", rows, refs, fullBodies)
+		}
+	})
+
+	t.Run("nonzero partial write after rollover truncation rolls back to zero and clears refs", func(t *testing.T) {
 		const capBytes = 2100
-		path := filepath.Join(t.TempDir(), "fail-truncate.jsonl")
-		rawFile, err := debugretention.OpenFile(path, capBytes)
-		testutil.FailErr(t, "open file", err)
-		wrapped := &failingCaptureFile{File: rawFile, path: path}
-		log := &jsonlDebugLog{path: path, f: wrapped}
+		path := filepath.Join(t.TempDir(), "partial-rollover.jsonl")
+		stream, log := openLogWithPartialStream(t, path, capBytes)
 		defer log.close()
 
 		bodyA := makeLongBody(1, 800)
@@ -304,25 +368,58 @@ func TestCaptureBodyReferencesDropClaimsOnWriteFailure(t *testing.T) {
 		// Record 1 fills ~1000 bytes of the 2100-byte cap with bodyA.
 		writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyA}})
 
-		// Record 2 would truncate (deduped ~1200 + 1000 > 2100), rebuilds with full
-		// bodyA + bodyB (~1900 <= 2100), and fails after truncating.
-		wrapped.failNext = true
-		wrapped.truncateBeforeFn = true
+		// Record 2 triggers rollover truncation, writes a 32-byte partial JSON prefix, then fails.
+		stream.failNext = true
+		stream.partialBytes = 32
 		writeEntryWithRefs(log, "stream", []api.Message{
 			{Role: api.MessageRoleUser, Content: bodyA},
 			{Role: api.MessageRoleUser, Content: bodyB},
 		})
-		if wrapped.failNext {
-			t.Fatal("expected injected truncating write failure to trigger")
+		if stream.failNext || stream.partialBytes != 0 {
+			t.Fatal("expected injected partial rollover write failure to trigger")
 		}
 
-		// Record 3 carries bodyA: since refs were cleared on truncating failure,
-		// bodyA MUST be emitted in full rather than referencing the truncated segment.
-		writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyA}})
+		// Record 3 writes full bodyB at offset 0; Record 4 references bodyB.
+		writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyB}})
+		writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyB}})
 
 		rows, refs, fullBodies := assertCaptureReferencesResolve(t, path, capBytes)
-		if rows != 1 || refs != 0 || fullBodies != 1 {
-			t.Fatalf("after truncating failure recovery: rows=%d refs=%d fullBodies=%d, want 1/0/1", rows, refs, fullBodies)
+		if rows != 2 || refs != 1 || fullBodies != 1 {
+			t.Fatalf("after partial rollover recovery: rows=%d refs=%d fullBodies=%d, want 2/1/1", rows, refs, fullBodies)
+		}
+	})
+
+	t.Run("partial write rollback failure fails closed without gluing or committing", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "partial-rollback-fail.jsonl")
+		stream, log := openLogWithPartialStream(t, path, 64<<10)
+		defer log.close()
+
+		bodyA := makeLongBody(1, bodyRefRunes+50)
+		bodyB := makeLongBody(2, bodyRefRunes+50)
+
+		writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyA}})
+
+		// Inject a 32-byte partial write whose rollback Truncate also fails.
+		stream.failNext = true
+		stream.partialBytes = 32
+		stream.failTruncate = true
+		writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyB}})
+
+		rawAfterFail, err := os.ReadFile(path)
+		testutil.FailErr(t, "read after rollback failure", err)
+
+		// Subsequent writes must fail closed: no bytes glued onto the broken tail,
+		// and bodyB must not be committed.
+		writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyB}})
+		writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyB}})
+
+		rawAfterRetry, err := os.ReadFile(path)
+		testutil.FailErr(t, "read after retries", err)
+		if len(rawAfterRetry) != len(rawAfterFail) {
+			t.Fatalf("expected fail-closed stream to stay at %d bytes, grew to %d", len(rawAfterFail), len(rawAfterRetry))
+		}
+		if _, committed := log.refs.seen[bodyDigest(bodyB)]; committed {
+			t.Fatal("expected bodyB not to be committed after fail-closed write")
 		}
 	})
 }
