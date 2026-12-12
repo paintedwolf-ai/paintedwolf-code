@@ -1,5 +1,4 @@
 import { workerFileScope, isWorkerFileBuffer } from "./project-files-buffer-kind.ts";
-import { outsideFileId } from "../source/outside-namespace.ts";
 import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "../source/files-checkout-scope.ts";
 import { retainFileDocument } from "../documents/files-residency.ts";
@@ -14,7 +13,6 @@ import { flushFilesDraftSyncFor } from "../documents/files-draft-sync.ts";
 import { scheduleFilesHotExitPersist } from "../documents/files-hot-exit.ts";
 import { presentOpenedDocument, receiveOpenedEditorDocument, releaseUnclaimedEditorDocument } from "../documents/editor-document.ts";
 import { openFileBufferSource } from "../source/files-source-read.ts";
-import { WORKER_WORKSPACE_UNAVAILABLE } from "../source/worker-workspace-unavailable.ts";
 import { setSelectedFileVersion } from "../history/files-version-selection.ts";
 import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { fileBufferKey } from "../components/project-files-model.ts";
@@ -43,7 +41,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
   refreshProjectWorkspace }: BufferLoadingDependencies) {
   const retries = new Set<ReturnType<typeof setTimeout>>();
   onCleanup(() => { for (const retry of retries) clearTimeout(retry); retries.clear(); });
-  const loadBuffer = (buf: FileBuffer, transportFailures = 0) => {
+  const loadBuffer = (buf: FileBuffer, transportFailures = 0, decodeAs?: "utf-16le" | "utf-16be") => {
     if (isComposedBufferKind(buf.kind)) return;
     const c = client();
     if (!c) {
@@ -59,9 +57,10 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     const scope = workerFileScope(buf);
     const requestKey = bufferRequestIdentity(projectId(), buf);
     let settledKey = bufferKey;
-    const loadToken = bufferLoadRequests.begin(requestKey, buf);
+    const loadToken = bufferLoadRequests.begin(requestKey, buf, !!decodeAs);
     if (loadToken == null) return;
     const readGeneration = sharedBufferReadGenerations.begin(requestKey);
+    if (decodeAs) markFilesBufferLoading(projectId(), bufferKey);
     const isCurrent = () => {
       const current = projectFilesState(projectId()).byKey[settledKey];
       return (
@@ -87,7 +86,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           const index = aimed ? state.order.indexOf(aimed) : -1;
           return state.order[index - 1] === buf.key || state.order[index + 1] === buf.key;
         };
-        const opened = await openFileBufferSource(c, projectId(), buf, sourceSessionId(), selected === buf.key ? "foreground" : "background", wanted);
+        const opened = await openFileBufferSource(c, projectId(), buf, sourceSessionId(), selected === buf.key ? "foreground" : "background", wanted, decodeAs);
         reservation = opened.reservation;
         const res = opened.source;
         const releaseOpened = () => { if (opened.document) void releaseUnclaimedEditorDocument(projectId(), opened.document).catch(() => undefined); };
@@ -197,7 +196,7 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
           const retry = setTimeout(() => {
             retries.delete(retry);
             const pending = projectFilesState(projectId()).byKey[bufferKey];
-            if (pending?.loading && live()) loadBuffer(pending, transportFailures + 1);
+            if (pending?.loading && live()) loadBuffer(pending, transportFailures + 1, decodeAs);
           }, 1000 * 2 ** transportFailures);
           retries.add(retry);
           return;
@@ -223,62 +222,8 @@ export function createBufferLoading({ projectId, client, sourceSessionId, dropFi
     })();
   };
 
-  /** An explicit encoding choice rereads the source without joining its document. */
-  const reopenBufferAs = (buf: FileBuffer, decodeAs: "utf-16le" | "utf-16be") => {
-    const c = client();
-    if (!c) return;
-    const bufferKey = buf.key;
-    const requestKey = bufferRequestIdentity(projectId(), buf);
-    let settledKey = bufferKey;
-    // An explicit reopen is always a new opening that supersedes any in-flight load.
-    const reopenToken = bufferLoadRequests.begin(requestKey, {});
-    if (reopenToken == null) return;
-    const readGeneration = sharedBufferReadGenerations.begin(requestKey);
-    markFilesBufferLoading(projectId(), bufferKey);
-    const isCurrent = () =>
-      bufferLoadRequests.isCurrent(requestKey, reopenToken) &&
-      sharedBufferReadGenerations.isCurrent(requestKey, readGeneration) &&
-      projectFilesState(projectId()).byKey[settledKey] != null;
-    void (async () => {
-      try {
-        if (buf.jobId && !buf.workspaceKey) {
-          throw new Error(WORKER_WORKSPACE_UNAVAILABLE);
-        }
-        const isWorker = isWorkerFileBuffer(buf);
-        const wt = isWorker ? undefined : bufferCheckoutWorktreeId(projectId(), buf, activeProjectWorktreeIds(projectId()));
-        const res = await recoverPickRefusal("read", { projectId: projectId(), worktreeIds: wt }, (ids) => c.getProjectSource(projectId(), buf.path, {
-          ...(buf.workspaceKey ? { workspaceKey: buf.workspaceKey, ...(buf.incarnation ? { expectedIncarnation: buf.incarnation } : {}) } : {}),
-          rootId: buf.rootId || undefined,
-          fileId: isWorker ? undefined : outsideFileId(projectId(), buf),
-          sessionId: sourceSessionId(),
-          ...(ids ? { worktreeId: ids } : {}),
-          decodeAs,
-        }));
-        if (!isCurrent()) return;
-        if (res.workspace_kind !== (isWorker ? "worker" : "project")) {
-          throw new Error("Source read returned the wrong workspace kind.");
-        }
-        const linkedCheckout = Boolean(buf.worktreeId || (buf.branchId && buf.branchId !== ""));
-        if (!isWorker && !linkedCheckout && res.workspace_id !== filesWorkspaceId()) {
-          refreshProjectWorkspace(res.workspace_id);
-          return;
-        }
-        settledKey = applyFilesBufferLoad(projectId(), bufferKey, res);
-        const loaded = projectFilesState(projectId()).byKey[settledKey];
-        if (loaded) {
-          void loadFormatSettingsForBuffer({ client: c, projectId: projectId(), key: settledKey, buffer: loaded, sessionId: sourceSessionId() });
-        }
-      } catch (err: unknown) {
-        if (!isCurrent()) return;
-        const painted = projectFilesState(projectId()).byKey[settledKey];
-        if (painted && !painted.loading) return;
-        applyProjectSourceLoadFailure(projectId(), settledKey, err);
-      } finally {
-        bufferLoadRequests.finish(requestKey, reopenToken);
-        sharedBufferReadGenerations.finish(requestKey, readGeneration);
-      }
-    })();
-  };
+  const reopenBufferAs = (buf: FileBuffer, decodeAs: "utf-16le" | "utf-16be") =>
+    loadBuffer(buf, 0, decodeAs);
 
   return { loadBuffer, reopenBufferAs };
 }

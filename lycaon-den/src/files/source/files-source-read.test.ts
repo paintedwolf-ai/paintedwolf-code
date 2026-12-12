@@ -187,6 +187,25 @@ describe("file acquisition", () => {
       includeDeleted: false,
     });
   });
+  it.each(["utf-16le", "utf-16be"] as const)("joins the %s document on explicit open and remembered binary reopen", async encoding => {
+    const fixture = new DocumentFixture("wide", { project_id: "p1", root_id: "r1", path: "wide.txt", encoding });
+    const openEditorDocument = vi.fn()
+      .mockResolvedValueOnce(fixture.snapshot())
+      .mockRejectedValueOnce(new LycaonApiError("Binary", 415, "source_binary"))
+      .mockResolvedValueOnce(fixture.snapshot());
+    const getProjectSource = vi.fn().mockResolvedValue(source({ binary: true, content: "", encoding: undefined }));
+    const client = stubClient({ openEditorDocument, getProjectSource });
+    const opened = await openFileBufferSource(client, "p1", { ...buffer, encoding: null }, "s1", "foreground", () => true, encoding);
+    opened.reservation?.release();
+    expect(opened.document).toMatchObject({ id: fixture.wire.id, encoding });
+    expect(getProjectSource).not.toHaveBeenCalled();
+    const reopened = await openFileBufferSource(client, "p1", { ...buffer, encoding, documentId: fixture.wire.id });
+    reopened.reservation?.release();
+    expect(reopened.document).toMatchObject({ id: fixture.wire.id, encoding });
+    expect(openEditorDocument.mock.calls.map(([, request]) => request.decode_as)).toEqual([encoding, undefined, encoding]);
+    expect(getProjectSource).toHaveBeenCalledOnce();
+    expect(getProjectSource.mock.calls[0]?.[2].decodeAs).toBeUndefined();
+  });
   it("retries unsupported bytes with the remembered explicit encoding", async () => {
     const fixture = new DocumentFixture("wide", { project_id: "p1", root_id: "r1", path: "wide.txt" });
     const openEditorDocument = vi.fn().mockRejectedValueOnce(new LycaonApiError("Unsupported", 415, "unsupported_encoding"))
