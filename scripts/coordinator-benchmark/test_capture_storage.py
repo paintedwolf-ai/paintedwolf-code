@@ -351,20 +351,21 @@ class CaptureLayoutTests(unittest.TestCase):
         self.assertEqual(violations, [])
 
     def write_episode(self, capture, session, job):
+        from test_episode_evidence import seed_ledger
         config_directory(capture).mkdir(parents=True)
-        with contextlib.closing(sqlite3.connect(ledger_path(capture))) as db:
+        def populate(db):
             db.execute('CREATE TABLE llm_calls (provider_id TEXT,caller TEXT,started_at TEXT,no_charge INTEGER,'
                        'estimated_nano_usd INTEGER,prompt_tokens INTEGER,completion_tokens INTEGER,unpriced_tokens INTEGER)')
             db.executemany('INSERT INTO llm_calls VALUES (?,?,?,?,?,?,?,?)', [
                 ('provider', 'coordinator', '2026-09-07T11:59:00Z', 0, 1000000000, 3, 1, 0),
                 ('provider', 'coordinator', '2026-09-07T12:01:00Z', 0, 2000000000, 5, 2, 0)])
-            db.commit()
+        seed_ledger(ledger_path(capture), session, populate=populate)
         entry = {'session_id': session, 'entry_at': '2026-09-07T12:00:00Z'}
         preparation_directory(capture).mkdir(parents=True)
         (preparation_directory(capture) / (session + '.entry.json')).write_text(json.dumps(entry))
         outcomes_directory(capture).mkdir(parents=True)
         (outcomes_directory(capture) / (job + '.json')).write_text(json.dumps([{'job_id': job, 'kind': 'complete'}]))
-        verification = projects_directory(capture) / 'project/evidence/run/tests/verify.jsonl'
+        verification = projects_directory(capture) / 'proj/evidence' / session / 'tests/verify.jsonl'
         verification.parent.mkdir(parents=True)
         verification.write_text('{}\n')
         (capture / 'report.json').write_text(json.dumps({'cases': [{'session_id': session}]}))
@@ -387,8 +388,5 @@ class CaptureLayoutTests(unittest.TestCase):
                 spec = {'prelude': [{'id': 'step'}]}
                 self.assertEqual(focused_evidence.prepared_case(capture, {'session_id': session}, spec)['preparation'], entry)
                 self.assertEqual(ledger.scripted_outcome(capture, job)['kind'], 'complete')
-                facts = {'version': episode_evidence.VERSION, 'root_session_id': session}
-                with patch.object(episode_evidence.subprocess, 'run', return_value=Mock(stdout=json.dumps(facts))) as run:
-                    self.assertEqual(episode_evidence.export(capture, {'session_id': session}, capture), facts)
-                arguments = run.call_args.args[0]
-                self.assertEqual(arguments[arguments.index('--ledger') + 1], str(ledger_path(capture)))
+                facts = episode_evidence.export(capture, {'session_id': session}, capture)
+                self.assertEqual((facts['version'], facts['root_session_id'], len(facts['verification'])), (episode_evidence.VERSION, session, 1))

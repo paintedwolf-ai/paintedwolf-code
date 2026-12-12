@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/eval/episode"
@@ -12,7 +13,7 @@ import (
 )
 
 // closedLedger seeds one root session in a ledger named unlike the engine's
-// default store, so the commands read only the ledger they are given.
+// default store, so the command reads only the ledger it is given.
 func closedLedger(t *testing.T) string {
 	t.Helper()
 	ledger := filepath.Join(t.TempDir(), "ledger.db")
@@ -23,16 +24,9 @@ func closedLedger(t *testing.T) string {
 	return ledger
 }
 
-func TestLedgerCommandsReadTheNamedLedger(t *testing.T) {
+func TestEvalCostReadsTheNamedLedger(t *testing.T) {
 	ledger := closedLedger(t)
-	out, err := captureStdout(t, func() error { return runEval([]string{"evidence", "--ledger", ledger, "--session", "root"}) })
-	testutil.FailErr(t, "export evidence", err)
-	var facts episode.Evidence
-	testutil.FailErr(t, "decode evidence", json.Unmarshal([]byte(out), &facts))
-	if facts.Version != episode.Version || facts.RootSessionID != "root" || facts.ProjectID != testdbseed.DefaultProjectID {
-		t.Fatalf("evidence = %+v", facts)
-	}
-	out, err = captureStdout(t, func() error { return runEval([]string{"cost", "--ledger", ledger}) })
+	out, err := captureStdout(t, func() error { return runEval([]string{"cost", "--ledger", ledger}) })
 	testutil.FailErr(t, "export cost", err)
 	var cost episode.CostLedger
 	testutil.FailErr(t, "decode cost", json.Unmarshal([]byte(out), &cost))
@@ -41,14 +35,9 @@ func TestLedgerCommandsReadTheNamedLedger(t *testing.T) {
 	}
 }
 
-func TestLedgerCommandsRefuseAMissingOrAbsentLedger(t *testing.T) {
+func TestEvalCostRefusesAMissingOrAbsentLedgerAndRemovedEvidenceCLI(t *testing.T) {
 	absent := filepath.Join(t.TempDir(), "ledger.db")
 	for _, args := range [][]string{
-		{"evidence", "--session", "root"},
-		{"evidence", "--ledger", absent},
-		{"evidence", "--ledger", absent, "--session", "root"},
-		{"evidence", "--ledger", closedLedger(t), "--session", "missing"},
-		{"evidence", "--undefined"},
 		{"cost"},
 		{"cost", "--ledger", absent},
 		{"cost", "--undefined"},
@@ -56,5 +45,11 @@ func TestLedgerCommandsRefuseAMissingOrAbsentLedger(t *testing.T) {
 		if _, err := captureStdout(t, func() error { return runEval(args) }); err == nil {
 			t.Fatalf("%v was accepted", args)
 		}
+	}
+	_, err := captureStdout(t, func() error {
+		return runEval([]string{"evidence", "--ledger", closedLedger(t), "--session", "root"})
+	})
+	if err == nil || !strings.Contains(err.Error(), `unknown eval subcommand "evidence"`) {
+		t.Fatalf("removed eval evidence CLI error = %v", err)
 	}
 }

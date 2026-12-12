@@ -6,12 +6,11 @@ import (
 	"os"
 )
 
-const evalUsage = `usage: lycaon-debug eval {tool-usage|evidence|training-contract|training-bundle|cost} [flags]
+const evalUsage = `usage: lycaon-debug eval {tool-usage|training-contract|training-bundle|cost} [flags]
 
 Outcome review and tool-usage economics. Live modes spend real tokens and are opt-in.
 
-Episode and training evidence (no model calls):
-  evidence --ledger STORE --session ID [--project DELIVERED_DIR]
+Training evidence (no model calls):
   training-contract --out DIR
   training-bundle --ledger STORE --captures DIR --session ID [--project DELIVERED_DIR] --out DIR
   cost --ledger STORE
@@ -48,8 +47,6 @@ func runEval(args []string) error {
 		return errors.New(evalUsage)
 	}
 	switch args[0] {
-	case "evidence":
-		return runEvalEvidence(args[1:])
 	case "cost":
 		return runEvalCost(args[1:])
 	case "training-contract":
