@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const sweepInterval = 30 * time.Second
@@ -229,11 +231,14 @@ func (u *Unlocks) Sweep() int {
 func (u *Unlocks) RunSweeper(ctx context.Context) error {
 	ticker := time.NewTicker(sweepInterval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("presence.Unlocks.RunSweeper", sweepInterval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 			u.Sweep()
 		}
 	}

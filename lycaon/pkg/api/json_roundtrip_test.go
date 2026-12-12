@@ -196,21 +196,31 @@ var wireRoundTripCases = []wireRoundTripCase{
 func TestWireDTOJSONRoundTrip(t *testing.T) {
 	for _, tc := range wireRoundTripCases {
 		t.Run(tc.name, func(t *testing.T) {
-			orig := tc.val
-			b, err := json.Marshal(orig)
-			if err != nil {
-				t.Fatalf("marshal: %v", err)
-			}
-			clone := reflect.New(reflect.TypeOf(orig)).Interface()
-			if err := json.Unmarshal(b, clone); err != nil {
-				t.Fatalf("unmarshal: %v", err)
-			}
-			if !reflect.DeepEqual(orig, reflect.ValueOf(clone).Elem().Interface()) {
-				t.Fatalf("round-trip mismatch\norig=%#v\ngot=%#v", orig, reflect.ValueOf(clone).Elem().Interface())
-			}
+			b := assertWireRoundTrip(t, tc.val, reflect.New(reflect.TypeOf(tc.val)).Interface())
 			assertSnakeCaseJSONKeys(t, string(b))
 		})
 	}
+}
+
+// assertWireRoundTrip decodes value's JSON into clone and checks that the
+// clone encodes to the same bytes. The wire form is what must survive: a nil
+// required array or map encodes empty and decodes as empty.
+func assertWireRoundTrip(t interface{ Fatalf(string, ...any) }, value, clone any) []byte {
+	body, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if err := json.Unmarshal(body, clone); err != nil {
+		t.Fatalf("unmarshal: %v\nbody: %s", err, body)
+	}
+	again, err := json.Marshal(clone)
+	if err != nil {
+		t.Fatalf("marshal clone: %v", err)
+	}
+	if string(again) != string(body) {
+		t.Fatalf("roundtrip drift\nwant: %s\n got: %s", body, again)
+	}
+	return body
 }
 
 func TestWireDTOOmitemptyFields(t *testing.T) {

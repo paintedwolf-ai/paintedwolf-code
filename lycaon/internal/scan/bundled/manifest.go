@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 const ImplOpengrep = "opengrep"
@@ -116,10 +117,6 @@ func validHex(value string, size int) bool {
 	return err == nil && len(decoded) == size && value == strings.ToLower(value)
 }
 
-func supportedPlatform(goos, goarch string) bool {
-	return ((goos == "darwin" || goos == "linux") && (goarch == "amd64" || goarch == "arm64")) || (goos == "windows" && goarch == "amd64")
-}
-
 // ArtifactForCurrentPlatform returns the manifest row for runtime.GOOS/GOARCH.
 func (m *Manifest) ArtifactForCurrentPlatform() (*PlatformArtifact, error) {
 	return m.ArtifactForPlatform(runtime.GOOS, runtime.GOARCH)
@@ -151,11 +148,7 @@ func EngineBundledDir(stageRoot, version string) string {
 
 // BinaryPath returns the engine binary path inside extractDir.
 func BinaryPath(extractDir string) string {
-	name := "opengrep"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	return filepath.Join(extractDir, name)
+	return filepath.Join(extractDir, hostos.Host{}.Conventions().ExecutableName("opengrep"))
 }
 
 // VerifyFileSHA256 compares file contents to expected hex digest.

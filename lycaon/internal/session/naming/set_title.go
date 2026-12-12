@@ -11,9 +11,9 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// SetTitle overwrites the display title and publishes SessionEvent.
+// SetTitle overwrites the display title; its session event commits with it.
 func (m *Service) SetTitle(ctx context.Context, id, rawTitle string) (*wire.Session, error) {
-	if m == nil || (m.sessionStore == nil || m.transcriptStore == nil || m.evidenceStore == nil) {
+	if m == nil || m.sessionStore == nil {
 		return nil, fmt.Errorf("session manager not configured")
 	}
 	id = strings.TrimSpace(id)
@@ -33,7 +33,7 @@ func (m *Service) SetTitle(ctx context.Context, id, rawTitle string) (*wire.Sess
 	if err != nil {
 		return nil, err
 	}
-	m.PublishSession(ctx, sess, title)
+	m.observeTitle(ctx, sess, title)
 	return sess, nil
 }
 

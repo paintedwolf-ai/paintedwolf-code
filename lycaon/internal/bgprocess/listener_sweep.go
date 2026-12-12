@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/lineage"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -210,12 +211,14 @@ func (s *listenerSweeper) loop(stopCh <-chan struct{}, doneCh chan struct{}) {
 	var (
 		periodicTicker *time.Ticker
 		periodicC      <-chan time.Time
+		periodic       workcount.Periodic
 		coalesceTimer  *time.Timer
 		coalesceC      <-chan time.Time
 	)
 	stopPeriodic := func() {
 		if periodicTicker != nil {
 			periodicTicker.Stop()
+			periodic.Stop()
 			periodicTicker = nil
 			periodicC = nil
 		}
@@ -240,6 +243,7 @@ func (s *listenerSweeper) loop(stopCh <-chan struct{}, doneCh chan struct{}) {
 	ensurePeriodic := func() {
 		if periodicTicker == nil && s.sweepInterval > 0 {
 			periodicTicker = time.NewTicker(s.sweepInterval)
+			periodic = workcount.StartPeriodic("bgprocess.listenerSweeper.loop", s.sweepInterval)
 			periodicC = periodicTicker.C
 		}
 	}
@@ -295,6 +299,7 @@ func (s *listenerSweeper) loop(stopCh <-chan struct{}, doneCh chan struct{}) {
 				return
 			}
 		case <-periodicC:
+			periodic.Wake()
 			if runSweep() {
 				return
 			}

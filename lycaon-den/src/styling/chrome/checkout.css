@@ -230,8 +230,7 @@
 }
 
 .git-worktrees__header,
-.git-worktrees__header-actions,
-.git-worktrees__repos {
+.git-worktrees__header-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -298,17 +297,3 @@
   gap: 0.3rem;
 }
 
-.den-files-checkout-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  max-inline-size: 9rem;
-  padding-inline: 0.45rem;
-  font-size: var(--text-den-micro);
-}
-
-.den-files-checkout-trigger__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}

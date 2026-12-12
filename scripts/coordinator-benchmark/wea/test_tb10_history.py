@@ -76,7 +76,7 @@ class LandedHistoryChecks(unittest.TestCase):
 
             app = SimpleNamespace(directory=root, request=request)
             with patch.multiple(history, _run_agent_edit_turn=seed, _http_call=endpoint, _send_tool_call=promote,
-                                _list_file_versions_ro=lambda *args: (baseline, landed),
+                                observe_file_versions=lambda *args: (baseline, landed),
                                 _run_write_worker_edit=lambda *args, **kwargs: {"job_id": "worker", "result_handle": "worker-result"},
                                 _wait_pending=lambda *args: {"id": "first-request"},
                                 _complete_progress=lambda *args: None, _finish_turn_text=lambda *args: None):

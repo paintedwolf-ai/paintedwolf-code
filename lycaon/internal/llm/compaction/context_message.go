@@ -52,8 +52,7 @@ type ContextMessageProvenance struct {
 type ContextMessageCompaction struct {
 	CheckpointDecision   *api.CheckpointDecisionMeta
 	ToolFeedback         []api.ToolFeedback
-	DietStamp            string
-	DietStampSource      string
+	Diet                 *api.MessageDiet
 	WorkerSummary        *api.WorkerSummaryMeta
 	CompactedChunk       *CompactedChunkMeta
 	CompactionCheckpoint bool
@@ -93,8 +92,7 @@ func ContextMessageFromAPI(m api.Message) ContextMessage {
 		},
 		ContextMessageCompaction: ContextMessageCompaction{
 			CompactionCheckpoint: m.CompactionCheckpoint,
-			DietStamp:            m.DietStamp,
-			DietStampSource:      m.DietStampSource,
+			Diet:                 m.Diet,
 		},
 	}
 	out.CompletionOpening = recordedCompletionOpening(m)
@@ -151,8 +149,7 @@ func ContextMessageToAPI(m ContextMessage) api.Message {
 		EvidenceHandles:       append([]string(nil), m.EvidenceHandles...),
 		SourceContext:         m.SourceContext,
 		HostSecretRedaction:   cloneHostSecretRedaction(m.HostSecretRedaction),
-		DietStamp:             m.DietStamp,
-		DietStampSource:       m.DietStampSource,
+		Diet:                  m.Diet,
 		ModelProjected:        m.ModelProjected,
 		ModelReasoning:        m.ModelReasoning,
 	}

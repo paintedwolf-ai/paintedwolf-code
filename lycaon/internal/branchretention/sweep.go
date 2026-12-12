@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/localdata"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
@@ -113,11 +114,14 @@ func Run(ctx context.Context, deps Deps, cfg Config) error {
 	}
 	ticker := time.NewTicker(cfg.SweepInterval)
 	defer ticker.Stop()
+	tick := workcount.StartPeriodic("branchretention.Run", cfg.SweepInterval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			tick.Wake()
 			if _, err := Sweep(ctx, deps, cfg); err != nil {
 				return err
 			}

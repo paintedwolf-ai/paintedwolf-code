@@ -541,12 +541,7 @@ func parseMessage(err error, data []byte) string {
 	case errors.Is(err, io.ErrUnexpectedEOF):
 		message = "Unfinished JSON term at EOF"
 	case errors.As(err, &syntax):
-		// Newer JSON decoders report incomplete input as a SyntaxError.
-		if syntax.Error() == "unexpected end of JSON input" {
-			message = "Unfinished JSON term at EOF"
-		} else {
-			offset = syntax.Offset
-		}
+		offset = syntax.Offset
 	}
 	line, column := lineColumn(data, offset)
 	return fmt.Sprintf("%s at line %d, column %d", message, line, column)

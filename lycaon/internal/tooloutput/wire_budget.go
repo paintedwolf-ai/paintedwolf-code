@@ -6,7 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/hostmarker"
 	"github.com/lycaon/lycaon/internal/runeclamp"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // FitWireJSON bounds the model view without changing outcome, identity, or pagination scalars.
@@ -34,7 +34,7 @@ func FitWireJSON(content string, maxBytes int) (string, bool) {
 		for _, window := range []int{40, 20, 10, 5, 2, 1, 0} {
 			projected := budgetObject(original, window, textBytes, 0)
 			projected["wire_compacted"] = true
-			raw, err := surveyjson.Marshal(projected)
+			raw, err := literaljson.Marshal(projected)
 			if err != nil {
 				return content, false
 			}

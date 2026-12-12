@@ -1,4 +1,5 @@
 import { SourceOperationStoppedError } from "../../api/source-operation.ts";
+import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import type { ProjectSourceLifecycleResponse } from "../../api/types.ts";
@@ -61,13 +62,12 @@ export async function renameSourcePath(
   sessionId?: string,
 ): Promise<ProjectSourceLifecycleResponse> {
   const operationId = args.operationId ?? crypto.randomUUID();
-  const wt = activeProjectWorktreeIds(projectId);
   const req = { operation_id: operationId, root_id: args.rootId, from: args.from, to: args.to };
   const res = args.retry
     ? await client.retrySourceOperation(projectId, operationId) as ProjectSourceLifecycleResponse
-    : wt
-      ? await client.renameProjectSource(projectId, req, sessionId, wt)
-      : await client.renameProjectSource(projectId, req, sessionId);
+    : await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) => wt
+      ? client.renameProjectSource(projectId, req, sessionId, wt)
+      : client.renameProjectSource(projectId, req, sessionId));
   retargetOpenFilesUnderPath(projectId, args.rootId, args.from, res.path);
   hooks.confirmChange({
     root_id: res.root_id,
@@ -88,11 +88,10 @@ export async function copySourcePath(
   hooks: LifecycleHooks,
   sessionId?: string,
 ): Promise<ProjectSourceLifecycleResponse> {
-  const wt = activeProjectWorktreeIds(projectId);
   const req = { operation_id: crypto.randomUUID(), root_id: args.rootId, from: args.from, to: args.to };
-  const res = wt
-    ? await client.copyProjectSource(projectId, req, sessionId, wt)
-    : await client.copyProjectSource(projectId, req, sessionId);
+  const res = await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) => wt
+    ? client.copyProjectSource(projectId, req, sessionId, wt)
+    : client.copyProjectSource(projectId, req, sessionId));
   hooks.confirmChange({
     root_id: res.root_id,
     path: res.path,
@@ -135,14 +134,14 @@ export async function deleteSourcePath(
     if (guard === "cancel") return { ok: false, cancelled: true };
     if (args.retry) await client.retrySourceOperation(projectId, args.operationId);
     else {
-      const wt = activeProjectWorktreeIds(projectId);
-      await client.deleteProjectSource(projectId, args.path, {
-        operationId: args.operationId,
-        rootId: args.rootId,
-        recursive: args.recursive,
-        sessionId,
-        ...(wt ? { worktreeId: wt } : {}),
-      });
+      await recoverPickRefusal("write", { projectId, worktreeIds: activeProjectWorktreeIds(projectId) }, (wt) =>
+        client.deleteProjectSource(projectId, args.path, {
+          operationId: args.operationId,
+          rootId: args.rootId,
+          recursive: args.recursive,
+          sessionId,
+          ...(wt ? { worktreeId: wt } : {}),
+        }));
     }
   } catch (err) {
     if (err instanceof SourceOperationStoppedError && err.state === "canceled") return { ok: false, cancelled: true };

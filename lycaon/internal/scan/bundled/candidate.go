@@ -6,6 +6,7 @@ import (
 	"runtime"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/hostos"
 )
 
 // EnvOpenGrepCandidate selects a local build artifact in development binaries.
@@ -70,7 +71,7 @@ func (c *localCandidate) verify() error {
 	if err != nil {
 		return fmt.Errorf("opengrep candidate executable: %w", err)
 	}
-	if info.Size() != c.provenance.BinaryBytes || (runtime.GOOS != "windows" && info.Mode().Perm()&0o111 == 0) {
+	if info.Size() != c.provenance.BinaryBytes || !(hostos.Host{}).Conventions().Executable(info.Mode()) {
 		return fmt.Errorf("opengrep candidate executable size or permissions differ")
 	}
 	if err := VerifyFileSHA256(c.binaryPath(), c.provenance.BinarySHA256); err != nil {

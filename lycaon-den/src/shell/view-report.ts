@@ -6,7 +6,7 @@ import { clientIdentity } from "../platform/connection/client-identity.ts";
 import { useResidentPresence } from "../ui/resident-presence-context.tsx";
 
 /** What one stage surface shows of its project. */
-export type ViewFacet = Partial<Pick<ReplaceProjectViewRequest, "editor" | "diff" | "folder" | "search" | "findings">>;
+export type ViewFacet = Partial<Pick<ReplaceProjectViewRequest, "editor" | "preview" | "diff" | "folder" | "search" | "findings">>;
 
 type Offer = { projectId: Accessor<string | undefined>; facet: Accessor<ViewFacet | null> };
 
@@ -40,7 +40,7 @@ export function composeViews(entries: readonly Offer[]): Map<string, ViewFacet> 
     const facet = entry.facet();
     if (!projectId || !facet) continue;
     const view = views.get(projectId) ?? {};
-    for (const key of ["editor", "diff", "folder", "search", "findings"] as const) {
+    for (const key of ["editor", "preview", "diff", "folder", "search", "findings"] as const) {
       const value = facet[key];
       if (value === undefined || view[key] !== undefined) continue;
       if (Array.isArray(value) && value.length === 0) continue;
@@ -86,7 +86,7 @@ export function startViewReporter(client: Accessor<LycaonClient | null> = () => 
         const view = views.get(projectId) ?? {};
         const report: ReplaceProjectViewRequest = {
           client_id: clientIdentity(), focused: focused(),
-          editor: view.editor ?? null, diff: view.diff ?? null, folder: view.folder ?? null,
+          editor: view.editor ?? null, preview: view.preview ?? null, diff: view.diff ?? null, folder: view.folder ?? null,
           search: view.search ?? null, findings: view.findings ?? [],
         };
         const signature = JSON.stringify(report);

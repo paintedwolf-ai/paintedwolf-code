@@ -35,6 +35,18 @@ class InstalledApprovalTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(ValueError):
                 approval.selection(PLAN, SESSION, calls, ARGS)
 
+    def test_coalescer_may_name_only_its_single_original_call(self):
+        item = copy.deepcopy(PLAN)
+        approval_record = item['tool_approval']
+        approval_record.update(joined_count=1, joined_tool_call_ids=[CALL['id']])
+        self.assertEqual(approval.selection(item, SESSION, [CALL], ARGS), (CHECKPOINT, 'opaque_once'))
+        for count, ids in ((2, [CALL['id']]), (True, [CALL['id']]), (1, ['foreign']),
+                           (1, [CALL['id'], 'foreign']), (1, [CALL['id'], CALL['id']]), (1, '')):
+            with self.subTest(count=count, ids=ids):
+                approval_record.update(joined_count=count, joined_tool_call_ids=ids)
+                with self.assertRaisesRegex(ValueError, 'exact fixed command'):
+                    approval.selection(item, SESSION, [CALL], ARGS)
+
     def test_labels_cannot_authorize_disabled_durable_joined_or_presence_plans(self):
         for mutation in ('subject', 'disabled', 'rung', 'held', 'joined', 'option_duplicate', 'session'):
             row = copy.deepcopy(PLAN)

@@ -66,8 +66,9 @@ func TestDetachThenReadDenied(t *testing.T) {
 	}
 
 	_, err = h.ToolRegistry.Run(t.Context(), "command", map[string]any{"command": "cat note.txt"}, tools.ToolContext{
+		// An implementer may read, so only the missing roots refuse it.
 		Identity: tools.InvocationIdentity{ProjectID: project.ID,
-			SessionID: sess.ID},
+			SessionID: sess.ID, Agent: "implementer"},
 		Source: tools.InvocationSource{Roots: nil},
 	})
 	var reject *toolrejection.ToolReject

@@ -86,7 +86,7 @@ func seedEvidenceMessage(t *testing.T, sqlDB db.Handle, projectID, sessionID, me
 			}},
 		},
 	}
-	testdbseed.InsertSessionEntry(t, tx, "entry-"+msg.ID, sessionID, "utterance", msg.ID, 1)
+	testdbseed.InsertSessionEntry(t, tx, "entry-"+msg.ID, sessionID, 1)
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, kind, ts)
 		VALUES (?, ?, ?, ?, ?, 'user', 'user', 'trusted', '', ?)

@@ -40,7 +40,7 @@ func TestLiveProjectionCoalescesAndSkipsOutbox(t *testing.T) {
 	t.Cleanup(func() { _ = outbox.Close() })
 
 	st := store.NewSQL(sqlDB)
-	st.SetEventOutbox(outbox)
+	st.SetEventOutbox(outbox, &events.Publisher{})
 	pub := &events.Publisher{Hub: hub}
 	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	mgr.SetEventPublisher(pub)
@@ -131,7 +131,7 @@ func TestLiveProjectionPersistsLongRunningToolCallsWithoutWiping(t *testing.T) {
 	t.Cleanup(func() { _ = outbox.Close() })
 
 	st := store.NewSQL(sqlDB)
-	st.SetEventOutbox(outbox)
+	st.SetEventOutbox(outbox, &events.Publisher{})
 	pub := &events.Publisher{Hub: hub}
 	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	mgr.SetEventPublisher(pub)

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -101,11 +102,15 @@ func (r *Runtime) refreshDepsLocked() {
 	}
 }
 
+// promptRunOperation labels the waits and polls a session turn makes.
+const promptRunOperation = "prompt_run"
+
 // RunPrompt executes the tool iteration loop for a session turn.
 func (r *Runtime) RunPrompt(ctx context.Context, in promptloop.PromptRunInput) (*promptloop.PromptRunResult, error) {
 	if r == nil {
 		return nil, errRuntimeNotConfigured
 	}
+	ctx = workcount.Operation(ctx, promptRunOperation)
 	r.depsMu.Lock()
 	r.refreshDepsLocked()
 	if r.loop == nil {

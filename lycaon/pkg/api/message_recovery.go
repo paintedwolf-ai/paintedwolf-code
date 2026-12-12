@@ -5,18 +5,23 @@ import "strings"
 // UnconfirmedStepNotice is the transcript notice for an unverified attempt outcome.
 const UnconfirmedStepNotice = "I couldn’t confirm the result of that step."
 
+// Host signal grammar for recovery guidance. HostSignalID is persisted, so
+// these prefixes are a stored format: DraftRecoverySignal and RepairSignal are
+// its only formatters and ParseHostSignal its only parser.
 const (
 	draftRecoverySignalPrefix = "draft-recovery:"
 	repairSignalPrefix        = "guidance:"
+	hostSignalSeparator       = ":"
 )
 
 // DraftRecoverySignal binds host guidance to the draft whose replacement consumes it.
-// The suffix retains the guidance occurrence identity for deduplication.
+// The suffix retains the guidance occurrence identity for deduplication. A draft
+// ID containing the separator cannot be bound and leaves the signal unbound.
 func DraftRecoverySignal(draftID, signalID string) string {
-	if draftID == "" || strings.Contains(draftID, ":") {
+	if draftID == "" || strings.Contains(draftID, hostSignalSeparator) {
 		return signalID
 	}
-	return draftRecoverySignalPrefix + draftID + ":" + signalID
+	return draftRecoverySignalPrefix + draftID + hostSignalSeparator + signalID
 }
 
 // RepairSignal identifies guidance that repairs a refused attempt. A subject
@@ -34,7 +39,38 @@ func RepairSignal(feedback ToolFeedback) string {
 	if kind == "" || id == "" {
 		return repairSignalPrefix + code
 	}
-	return repairSignalPrefix + code + ":" + kind + ":" + id
+	return repairSignalPrefix + code + hostSignalSeparator + kind + hostSignalSeparator + id
+}
+
+// ParseHostSignal reads a HostSignalID written by DraftRecoverySignal or
+// RepairSignal: the draft whose replacement consumes the guidance, the
+// guidance occurrence identity inside that binding, and the refused attempt's
+// code and subject (nil when the signal is not repair guidance). Any other
+// signal parses to itself with no draft or repair. Codes and subject kinds are
+// host identifiers without the separator, so only a subject ID may contain it.
+func ParseHostSignal(signalID string) (draftTarget, signal string, repair *ToolFeedback) {
+	signal = signalID
+	if rest, ok := strings.CutPrefix(signalID, draftRecoverySignalPrefix); ok {
+		if target, inner, ok := strings.Cut(rest, hostSignalSeparator); ok && target != "" {
+			draftTarget, signal = target, inner
+		}
+	}
+	rest, ok := strings.CutPrefix(signal, repairSignalPrefix)
+	if !ok {
+		return draftTarget, signal, nil
+	}
+	code, subject, scoped := strings.Cut(rest, hostSignalSeparator)
+	if code == "" {
+		return draftTarget, signal, nil
+	}
+	repair = &ToolFeedback{Code: code}
+	if !scoped {
+		return draftTarget, signal, repair
+	}
+	if kind, id, ok := strings.Cut(subject, hostSignalSeparator); ok && kind != "" && id != "" {
+		repair.Subject = &FeedbackSubject{Kind: kind, ID: id}
+	}
+	return draftTarget, signal, repair
 }
 
 // IsActiveRepair reports repair guidance that still addresses the model.
@@ -42,11 +78,8 @@ func IsActiveRepair(message Message) bool {
 	if !isHostGuidance(message) || message.DraftStatus == DraftStatusWithdrawn {
 		return false
 	}
-	signal := message.HostSignalID
-	if rest, ok := strings.CutPrefix(signal, draftRecoverySignalPrefix); ok {
-		_, signal, _ = strings.Cut(rest, ":")
-	}
-	return strings.HasPrefix(signal, repairSignalPrefix)
+	_, _, repair := ParseHostSignal(message.HostSignalID)
+	return repair != nil
 }
 
 func isHostGuidance(message Message) bool {
@@ -61,15 +94,8 @@ func DraftRecoveryTarget(message Message) string {
 	if !isHostGuidance(message) {
 		return ""
 	}
-	rest, ok := strings.CutPrefix(message.HostSignalID, draftRecoverySignalPrefix)
-	if !ok {
-		return ""
-	}
-	id, _, ok := strings.Cut(rest, ":")
-	if !ok {
-		return ""
-	}
-	return id
+	draftTarget, _, _ := ParseHostSignal(message.HostSignalID)
+	return draftTarget
 }
 
 // orderDraftRecovery restores causal order without moving immutable transcript rows.

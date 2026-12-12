@@ -23,7 +23,6 @@ import (
 )
 
 type Sessions interface {
-	SessionEventsOutboxed() bool
 	Create(ctx context.Context, req api.CreateSessionRequest, projectID string) (*api.Session, error)
 	Delete(ctx context.Context, id string) error
 	Get(ctx context.Context, id string) (*api.Session, error)

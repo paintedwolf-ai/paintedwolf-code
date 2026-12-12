@@ -51,11 +51,6 @@ func WithWorktree(p *Project, binding Binding) *Project {
 	if p == nil {
 		return nil
 	}
-	substituted := SubstituteWorktreeRoots(p.SourceRoots(), binding)
-	paths := make(map[string]string, len(substituted))
-	for _, root := range substituted {
-		paths[root.ID] = root.Path
-	}
 	branch := sourcebranch.ForWorktree(binding.ID)
 	if sameCheckoutRoot(binding.Toplevel, binding.WorktreePath) {
 		branch = sourcebranch.Trunk
@@ -65,17 +60,13 @@ func WithWorktree(p *Project, binding Binding) *Project {
 	out.Roots = make([]Root, 0, len(p.Roots))
 	out.RootBranches = make(map[string]sourcebranch.ID, len(p.Roots))
 	for _, root := range p.Roots {
-		path, ok := paths[root.ID]
-		if !ok {
-			continue
-		}
 		copied := root
-		copied.Path = path
-		out.Roots = append(out.Roots, copied)
 		out.RootBranches[root.ID] = p.BranchForRoot(root.ID)
-		if rootInsideToplevel(binding.Toplevel, root.Path) {
+		if projected, ok := binding.projectRoot(rootRefFrom(root)); ok {
+			copied.Path = projected
 			out.RootBranches[root.ID] = branch
 		}
+		out.Roots = append(out.Roots, copied)
 	}
 	return &out
 }

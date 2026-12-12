@@ -197,7 +197,7 @@ def direct_packages(stage):
     return selected
 
 
-def direct(names, cli):
+def direct(names, cli, custody):
     """Execute the catalog for nested or exclusive invocations, honouring the same selection."""
     for stage in expand(names, cli):
         if stage["kind"] == "task":
@@ -210,14 +210,14 @@ def direct(names, cli):
             if stage["exclude"]:
                 index = command.index("--name")
                 command[index:index] = ["--exclude-pkg", stage["exclude"]]
-        code = run_direct(command)
+        code = run_direct(command, custody)
         if code:
             return code
     return 0
 
 
-def run_direct(command):
-    child = subprocess.Popen(command, **child_options())
+def run_direct(command, custody):
+    child = subprocess.Popen(command, **child_options(custody))
     try:
         return child.wait()
     finally:
@@ -277,8 +277,10 @@ class StageEvents:
 
 
 class Executor:
-    def __init__(self, queue, directory):
+    def __init__(self, queue, directory, custody):
+        """`custody` holds the descriptors this process inherited for its stages: see inherited_custody."""
         self.queue = queue
+        self.custody = tuple(custody)
         self.directory = Path(directory)
         self.plan = read_json(self.directory / "plan.json")
         self.requests = self.plan["requests"]
@@ -334,12 +336,12 @@ class Executor:
                 return 130
             env = bounded_environment(env or os.environ, reservation.entry["workers"])
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())
-            options = child_options()
-            options["pass_fds"] = (*options.get("pass_fds", ()), reservation.file.fileno())
+            descriptors = (*self.custody, reservation.file.fileno())
             if os.name != "nt":
                 temp, temp_lease = files.enter_context(operation_temp("stage"))
                 env = temp_environment(env, temp)
-                options["pass_fds"] = (*options["pass_fds"], temp_lease)
+                descriptors = (*descriptors, temp_lease)
+            options = child_options(descriptors)
             output = files.enter_context(log.open("wb"))
             error_output = files.enter_context(errors.open("wb")) if errors else subprocess.STDOUT
             child = None
@@ -548,7 +550,7 @@ class Executor:
         if spec.get("progress"):
             env["PW_TEST_STAGE_PROGRESS"] = str(self.directory / (stage_id + "-progress.log"))
         artifacts = None
-        if first["name"] == "den:harness:test":
+        if spec.get("browser_artifacts"):
             artifacts = str(self.directory / (stage_id + "-browser"))
             env.setdefault("LYCAON_E2E_OUTPUT_DIR", artifacts)
             artifacts = env["LYCAON_E2E_OUTPUT_DIR"]
