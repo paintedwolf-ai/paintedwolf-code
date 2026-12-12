@@ -42,7 +42,7 @@ func TestProjectionTextBounds(t *testing.T) {
 		testutil.FailErr(t, "NewProgramMemory", err)
 		w := projectionText{ctx: context.Background(), memory: mem, limit: 16}
 
-		_, err := w.Write([]byte("0123456789abcdef"))
+		_, err = w.Write([]byte("0123456789abcdef"))
 		testutil.FailErr(t, "fill to budget", err)
 		if _, err := w.Write([]byte("x")); err == nil {
 			t.Fatal("expected error writing one byte past budget")
