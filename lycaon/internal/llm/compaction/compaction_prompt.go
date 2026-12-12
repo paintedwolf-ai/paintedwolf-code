@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -11,13 +12,60 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// minSummarySliceRunes is the minimum non-empty payload slice (1 token) required
+// to admit a part onto a summary page.
+const minSummarySliceRunes = tokenest.DefaultDivisor
+
 type CompactionInput struct {
 	Text     string
 	Messages []api.Message
 	Consumed int
 }
 
-// BuildCompactionInput fits the prompt and its source provenance together.
+type summarySourceRow struct {
+	msg       ContextMessage
+	origin    string
+	authority string
+	trustTier string
+	payload   string
+	runes     []rune
+}
+
+type summaryPageCursor struct {
+	rowIndex   int
+	runeOffset int
+	partNumber int
+}
+
+type summaryPagePart struct {
+	RowIndex        int
+	MessageID       string
+	Ord             int64
+	Part            int
+	More            bool
+	Role            string
+	Origin          string
+	Authority       string
+	TrustTier       string
+	Strategy        string
+	SecretRedaction bool
+	SecretReference bool
+	ResultTool      string
+	ResultCallID    string
+	EvidenceHandles []string
+	OmittedHandles  int
+	HandlesText     string
+	Payload         string
+}
+
+type compactionPage struct {
+	Text       string
+	Messages   []api.Message
+	Parts      []summaryPagePart
+	NextCursor summaryPageCursor
+}
+
+// BuildCompactionInput fits one summary page and its source provenance together.
 func BuildCompactionInput(
 	ctx context.Context,
 	info SessionInfo,
@@ -25,28 +73,207 @@ func BuildCompactionInput(
 	maxTokens int,
 	maxMessageTokens int,
 ) (CompactionInput, error) {
-	if maxTokens <= 0 || maxMessageTokens <= 0 {
-		return CompactionInput{}, fmt.Errorf("compaction resume prompt requires positive token budgets")
-	}
-	info.PriorContinuation = synthesisContext(info.PriorContinuation, maxTokens/4)
-	limit := min(len(sliced), max(1, min(128, maxTokens/maxMessageTokens)))
-	rows, messages, err := compactionRecentMessages(sliced[:limit])
+	rows, err := prepareSummaryRows(sliced)
 	if err != nil {
 		return CompactionInput{}, err
 	}
-	for {
-		block, err := renderCompactionUserPrompt(ctx, info, rows)
+	page, err := buildCompactionPage(ctx, info, rows, summaryPageCursor{partNumber: 1}, maxTokens, maxMessageTokens)
+	if err != nil {
+		return CompactionInput{}, err
+	}
+	return CompactionInput{Text: page.Text, Messages: page.Messages, Consumed: len(page.Parts)}, nil
+}
+
+func prepareSummaryRows(sliced []ContextMessage) ([]summarySourceRow, error) {
+	rows := make([]summarySourceRow, 0, len(sliced))
+	for _, msg := range sliced {
+		row, err := newSummarySourceRow(msg)
 		if err != nil {
-			return CompactionInput{}, err
+			return nil, err
 		}
-		if tokenest.EstimateDefault(block) <= maxTokens {
-			return CompactionInput{Text: block, Messages: messages, Consumed: len(rows)}, nil
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+func newSummarySourceRow(msg ContextMessage) (summarySourceRow, error) {
+	_, origin, authority, trustTier := projectCompactionMessage(msg)
+	payload, err := sourcePayload(msg)
+	if err != nil {
+		return summarySourceRow{}, err
+	}
+	return summarySourceRow{
+		msg:       msg,
+		origin:    origin,
+		authority: authority,
+		trustTier: trustTier,
+		payload:   payload,
+		runes:     []rune(payload),
+	}, nil
+}
+
+func buildCompactionPage(
+	ctx context.Context,
+	info SessionInfo,
+	rows []summarySourceRow,
+	cursor summaryPageCursor,
+	maxTokens int,
+	maxMessageTokens int,
+) (compactionPage, error) {
+	if maxTokens <= 0 || maxMessageTokens <= 0 {
+		return compactionPage{}, fmt.Errorf("compaction resume prompt requires positive token budgets")
+	}
+	if cursor.partNumber <= 0 {
+		cursor.partNumber = 1
+	}
+	info.PriorContinuation = synthesisContext(info.PriorContinuation, maxTokens/4)
+	baseText, err := renderCompactionUserPrompt(ctx, info, nil)
+	if err != nil {
+		return compactionPage{}, err
+	}
+	maxRunes := maxTokens * tokenest.DefaultDivisor
+	usedRunes := utf8.RuneCountInString(baseText)
+	if usedRunes > maxRunes {
+		return compactionPage{}, fmt.Errorf("compaction resume prompt fixed envelope exceeds %d tokens", maxTokens)
+	}
+	if cursor.rowIndex >= len(rows) {
+		return compactionPage{Text: baseText, NextCursor: cursor}, nil
+	}
+
+	maxMessageRunes := maxMessageTokens * tokenest.DefaultDivisor
+	cur := cursor
+	var parts []summaryPagePart
+	var prevCursors []summaryPageCursor
+	for cur.rowIndex < len(rows) {
+		part, nextCur, partRunes, ok := nextSummaryPagePart(rows[cur.rowIndex], cur, maxRunes, usedRunes, maxMessageRunes)
+		if !ok {
+			break
 		}
-		if len(rows) <= 1 {
-			return CompactionInput{}, fmt.Errorf("compaction resume prompt fixed envelope exceeds %d tokens", maxTokens)
+		prevCursors = append(prevCursors, cur)
+		parts = append(parts, part)
+		usedRunes += partRunes
+		cur = nextCur
+	}
+	if len(parts) == 0 {
+		return compactionPage{}, fmt.Errorf("compaction resume prompt fixed envelope exceeds %d tokens", maxTokens)
+	}
+	return fitRenderedCompactionPage(ctx, info, rows, parts, prevCursors, cur, maxTokens, maxRunes)
+}
+
+func nextSummaryPagePart(
+	row summarySourceRow,
+	cur summaryPageCursor,
+	maxRunes int,
+	usedRunes int,
+	maxMessageRunes int,
+) (summaryPagePart, summaryPageCursor, int, bool) {
+	remainingPayload := len(row.runes) - cur.runeOffset
+	fixedPrefix := formatPartHeaderPrefix(row, cur.partNumber, false)
+	// Reserve the header line and the two newlines wrapping header and payload.
+	spaceAfterFixed := maxRunes - usedRunes - utf8.RuneCountInString(fixedPrefix) - 2
+
+	var handlesText string
+	var keptHandles []string
+	var omittedHandles int
+	if len(row.msg.EvidenceHandles) > 0 {
+		if spaceAfterFixed <= 0 {
+			return summaryPagePart{}, cur, 0, false
 		}
-		rows = rows[:len(rows)-1]
-		messages = messages[:len(messages)-1]
+		partWidth := min(maxMessageRunes, spaceAfterFixed)
+		handlesText, keptHandles, omittedHandles = formatEvidenceHandles(row.msg.EvidenceHandles, partWidth/2)
+		spaceAfterFixed -= utf8.RuneCountInString(handlesText)
+	}
+
+	minNeeded := min(minSummarySliceRunes, remainingPayload)
+	if spaceAfterFixed < minNeeded {
+		return summaryPagePart{}, cur, 0, false
+	}
+
+	take := min(remainingPayload, min(maxMessageRunes, spaceAfterFixed))
+	more := cur.runeOffset+take < len(row.runes)
+	sliceText := string(row.runes[cur.runeOffset : cur.runeOffset+take])
+	part := summaryPagePart{
+		RowIndex:        cur.rowIndex,
+		MessageID:       row.msg.ID,
+		Ord:             row.msg.Ord,
+		Part:            cur.partNumber,
+		More:            more,
+		Role:            row.msg.Role,
+		Origin:          row.origin,
+		Authority:       row.authority,
+		TrustTier:       row.trustTier,
+		Strategy:        compactionStrategy(row.msg),
+		SecretRedaction: row.msg.HostSecretRedaction.Redactions() > 0,
+		SecretReference: row.msg.HostSecretRedaction.References() > 0,
+		ResultTool:      row.msg.ToolName,
+		ResultCallID:    row.msg.ToolCallID,
+		EvidenceHandles: keptHandles,
+		OmittedHandles:  omittedHandles,
+		HandlesText:     handlesText,
+		Payload:         sliceText,
+	}
+	actualRunes := utf8.RuneCountInString(formatPartHeaderPrefix(row, cur.partNumber, more)) +
+		utf8.RuneCountInString(handlesText) + 2 + take
+	nextCur := cur
+	if more {
+		nextCur.runeOffset += take
+		nextCur.partNumber++
+	} else {
+		nextCur.rowIndex++
+		nextCur.runeOffset = 0
+		nextCur.partNumber = 1
+	}
+	return part, nextCur, actualRunes, true
+}
+
+func fitRenderedCompactionPage(
+	ctx context.Context,
+	info SessionInfo,
+	rows []summarySourceRow,
+	parts []summaryPagePart,
+	prevCursors []summaryPageCursor,
+	cur summaryPageCursor,
+	maxTokens int,
+	maxRunes int,
+) (compactionPage, error) {
+	for {
+		text, err := renderCompactionUserPrompt(ctx, info, summaryPartTemplateRows(parts))
+		if err != nil {
+			return compactionPage{}, err
+		}
+		if tokenest.EstimateDefault(text) <= maxTokens {
+			messages := make([]api.Message, len(parts))
+			for i, part := range parts {
+				messages[i] = api.Message{Content: part.Payload, SourceContext: rows[part.RowIndex].msg.SourceContext}
+			}
+			return compactionPage{Text: text, Messages: messages, Parts: parts, NextCursor: cur}, nil
+		}
+		if len(parts) > 1 {
+			cur = prevCursors[len(parts)-1]
+			parts = parts[:len(parts)-1]
+			prevCursors = prevCursors[:len(prevCursors)-1]
+			continue
+		}
+		excess := utf8.RuneCountInString(text) - maxRunes
+		row := rows[parts[0].RowIndex]
+		start := prevCursors[0].runeOffset
+		remaining := len(row.runes) - start
+		take := utf8.RuneCountInString(parts[0].Payload) - excess
+		minNeeded := min(minSummarySliceRunes, remaining)
+		if take < minNeeded || (remaining > 0 && take <= 0) {
+			return compactionPage{}, fmt.Errorf("compaction resume prompt fixed envelope exceeds %d tokens", maxTokens)
+		}
+		parts[0].Payload = string(row.runes[start : start+take])
+		parts[0].More = start+take < len(row.runes)
+		cur = prevCursors[0]
+		if parts[0].More {
+			cur.runeOffset = start + take
+			cur.partNumber++
+		} else {
+			cur.rowIndex++
+			cur.runeOffset = 0
+			cur.partNumber = 1
+		}
 	}
 }
 
@@ -71,31 +298,6 @@ func renderCompactionUserPrompt(ctx context.Context, info SessionInfo, rows []ma
 		"recent_messages":    rows,
 	}
 	return prompts.RenderUtilityPrompt(ctx, "compaction/resume-user", data)
-}
-
-func compactionRecentMessages(sliced []ContextMessage) ([]map[string]any, []api.Message, error) {
-	out := make([]map[string]any, 0, len(sliced))
-	messages := make([]api.Message, 0, len(sliced))
-	for _, msg := range sliced {
-		_, origin, authority, trustTier := projectCompactionMessage(msg)
-		content, err := sourceData(msg)
-		if err != nil {
-			return nil, nil, err
-		}
-		messages = append(messages, api.Message{Content: content, SourceContext: msg.SourceContext})
-		out = append(out, map[string]any{
-			"role":                   msg.Role,
-			"origin":                 origin,
-			"authority":              authority,
-			"trust_tier":             trustTier,
-			"content":                content,
-			"evidence_handles":       append([]string(nil), msg.EvidenceHandles...),
-			"compaction_strategy":    compactionStrategy(msg),
-			"host_secret_redaction":  msg.HostSecretRedaction.Redactions() > 0,
-			"host_secret_references": msg.HostSecretRedaction.References() > 0,
-		})
-	}
-	return out, messages, nil
 }
 
 func compactionStrategy(msg ContextMessage) string {

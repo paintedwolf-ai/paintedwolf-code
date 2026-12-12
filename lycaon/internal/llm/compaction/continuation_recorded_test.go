@@ -92,7 +92,7 @@ func TestRecordedContinuationRenderMatrix(t *testing.T) {
 		rows = append(rows, recordedExchange(fmt.Sprintf("go test ./module-%02d # %s", i, strings.Repeat("α", 100)), int64(10+i*2))...)
 	}
 	prefix := ContextMessagesFromAPI(rows)
-	sources, _, err := continuationSegments(prefix, 512)
+	sources, _, err := prepareContinuationSources(prefix)
 	testutil.FailErr(t, "prepare recorded-source fixture", err)
 	baseline := continuationFor(SessionInfo{}, prefix, compactionSummary{}, sources, ErrNoLiteProvider)
 	for _, tc := range []struct {

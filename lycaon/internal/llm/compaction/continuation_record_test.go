@@ -2,7 +2,6 @@ package compaction
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -207,18 +206,22 @@ func TestContinuationWithoutSummarizerKeepsInstructionsAndRecovery(t *testing.T)
 }
 
 func TestContinuationSegmentsCoverWholeUnicodeObservation(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	body := strings.Repeat("αβγ\n", 700)
-	sources, segments, err := continuationSegments([]ContextMessage{{ID: "read", Ord: 7, Role: "tool", Content: body, ToolName: "read"}}, 64)
-	testutil.FailErr(t, "segment sources", err)
+	msg := ContextMessage{ID: "read", Ord: 7, Role: "tool", Content: body, ToolName: "read"}
+	sources, rows, err := prepareContinuationSources([]ContextMessage{msg})
+	testutil.FailErr(t, "prepare sources", err)
 	var recovered strings.Builder
-	for _, segment := range segments {
-		var fragment struct {
-			Source string `json:"source_fragment"`
+	cursor := summaryPageCursor{partNumber: 1}
+	for cursor.rowIndex < len(rows) {
+		page, err := buildCompactionPage(t.Context(), SessionInfo{}, rows, cursor, 1024, 64)
+		testutil.FailErr(t, "build unicode page", err)
+		for _, part := range page.Parts {
+			recovered.WriteString(part.Payload)
 		}
-		testutil.FailErr(t, "decode fragment", json.Unmarshal([]byte(segment.Content), &fragment))
-		recovered.WriteString(fragment.Source)
+		cursor = page.NextCursor
 	}
-	projected, err := sourceData(ContextMessage{ID: "read", Ord: 7, Role: "tool", Content: body, ToolName: "read"})
+	projected, err := sourcePayload(msg)
 	testutil.FailErr(t, "project source", err)
 	if recovered.String() != projected || len(sources) != 1 || sources[0].Disposition != "reference" {
 		t.Fatal("segmentation omitted source material")
