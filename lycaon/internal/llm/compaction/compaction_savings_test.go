@@ -267,6 +267,8 @@ func TestCompactionMeasureCountsReasoningDetailsWithoutDoubleCountingText(t *tes
 	wantText, err := counter.Count(summaryText)
 	testutil.FailErr(t, "count text", err)
 
+	baseline, err := compactionMeasure([]ContextMessage{{Role: "assistant"}}, counter)
+	testutil.FailErr(t, "measure baseline assistant", err)
 	gotBoth, err := compactionMeasure(withBoth, counter)
 	testutil.FailErr(t, "measure message with details and text", err)
 	gotDetails, err := compactionMeasure(detailsOnly, counter)
@@ -274,10 +276,10 @@ func TestCompactionMeasureCountsReasoningDetailsWithoutDoubleCountingText(t *tes
 	gotText, err := compactionMeasure(textOnly, counter)
 	testutil.FailErr(t, "measure message with text only", err)
 
-	if gotBoth != gotDetails || gotBoth != wantDetails {
-		t.Fatalf("with text+details = %d, details only = %d, want detail count %d", gotBoth, gotDetails, wantDetails)
+	if gotBoth != gotDetails || gotBoth-baseline != wantDetails {
+		t.Fatalf("with text+details = %d, details only = %d, delta = %d, want detail count %d", gotBoth, gotDetails, gotBoth-baseline, wantDetails)
 	}
-	if gotText != wantText {
-		t.Fatalf("text only = %d, want text count %d", gotText, wantText)
+	if gotText-baseline != wantText {
+		t.Fatalf("text only delta = %d, want text count %d", gotText-baseline, wantText)
 	}
 }

@@ -274,10 +274,15 @@ func TestAlwaysOnCatalogRulesRejectDisabledOverrideOnRequestPath(t *testing.T) {
 		t.Fatalf("bundled always_on rules missing 5.5 models: opus=%v sonnet=%v", seen["claude-opus-5-5"], seen["claude-sonnet-5-5"])
 	}
 	entries = append(entries, modelinfo.Entry{ID: "claude-opus-5"})
+	discovered := make([]modelinfo.Entry, len(entries))
+	for i, e := range entries {
+		discovered[i] = modelinfo.Entry{ID: e.ID, Untyped: true}
+	}
 
 	capture := &budgetThinkingProvider{}
 	reg := newTestRegistry()
 	reg.discovery = discovery.NewCache(nil, nil)
+	reg.discovery.Put(discoveryCacheKey("p", capture.Profile(), "", ""), discovered, nil)
 	snapshot := newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers:  map[string]modelcall.Provider{"p": capture},
 		Entries:    map[string]CatalogEntry{"p": {ID: "p", Kind: "anthropic", Models: entries}},
@@ -288,6 +293,9 @@ func TestAlwaysOnCatalogRulesRejectDisabledOverrideOnRequestPath(t *testing.T) {
 
 	off := false
 	for _, model := range alwaysOnModels {
+		if _, found := reg.thinkingModelEntry(t.Context(), "p", model); !found {
+			t.Fatalf("fixture model %s missing from registry", model)
+		}
 		ctx := WithThinkingPolicy(t.Context(), ModelPolicy{ThinkingOverrides: []modelcall.ThinkingOverride{{
 			ProviderID: "p", Model: model, Mode: "fixed", Enabled: &off,
 		}}})
@@ -302,8 +310,8 @@ func TestAlwaysOnCatalogRulesRejectDisabledOverrideOnRequestPath(t *testing.T) {
 			if !errors.As(err, &rejected) {
 				t.Fatalf("model=%s stream=%v: error = %v, want *ThinkingOverrideError", model, stream, err)
 			}
-			if rejected.ProviderID != "p" || rejected.Model != model {
-				t.Fatalf("model=%s stream=%v: rejected = %+v, want provider p and model %s", model, stream, rejected, model)
+			if rejected.ProviderID != "p" || rejected.Model != model || rejected.Reason == "the configured model is unavailable" {
+				t.Fatalf("model=%s stream=%v: rejected = %+v, want catalog rejection for p/%s", model, stream, rejected, model)
 			}
 		}
 	}
@@ -339,9 +347,15 @@ func TestSettingsRefuseAndFlagDisabledOverrideForFiveFiveModels(t *testing.T) {
 		{ID: "claude-sonnet-5-5"},
 		{ID: "claude-opus-5"},
 	}
+	discovered := []modelinfo.Entry{
+		{ID: "claude-opus-5-5", Untyped: true},
+		{ID: "claude-sonnet-5-5", Untyped: true},
+		{ID: "claude-opus-5", Untyped: true},
+	}
 	capture := &budgetThinkingProvider{}
 	reg := newTestRegistry()
 	reg.discovery = discovery.NewCache(nil, nil)
+	reg.discovery.Put(discoveryCacheKey("p", capture.Profile(), "", ""), discovered, nil)
 	snapshot := newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 		Providers:  map[string]modelcall.Provider{"p": capture},
 		Entries:    map[string]CatalogEntry{"p": {ID: "p", Kind: "anthropic", Models: models}},
