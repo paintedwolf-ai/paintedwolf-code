@@ -1,7 +1,6 @@
 package escape
 
 import (
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -9,9 +8,8 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/api"
+	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/app"
-	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/session/store/storetest"
 )
 
 var pathParamPattern = regexp.MustCompile(`\{[^}]+\}`)
@@ -25,15 +23,7 @@ func materializeOperationPath(pattern string) string {
 // handler side effects, while an authenticated request succeeds.
 func TestLocalProcessEscapeL1_EveryV1OperationRequiresBearerToken(t *testing.T) {
 	t.Parallel()
-	const token = "escape-suite-valid-token"
-	store := storetest.New(t)
-	projects := project.NewSQLRegistry(store.DB())
-	srv := api.NewServer(api.Dependencies{
-		Core: api.CoreDependencies{
-			Store:    store,
-			Projects: projects,
-		},
-	}, slog.Default(), token)
+	srv := contractfixture.NewTestServer(t)
 
 	catalog := api.OperationCatalog()
 	v1Count := 0
@@ -69,7 +59,7 @@ func TestLocalProcessEscapeL1_EveryV1OperationRequiresBearerToken(t *testing.T) 
 	// Verify no handler side effects occurred (still zero projects) and that
 	// an ordinary authenticated request succeeds.
 	authed := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/projects", nil)
-	authed.Header.Set("Authorization", "Bearer "+token)
+	authed.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, authed)
 	if rec.Code != http.StatusOK {
