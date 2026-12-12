@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
-	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
 )
