@@ -54,7 +54,7 @@ func TestDelayedSynthesisLeavesNewerProjectionIntact(t *testing.T) {
 				Sources: []messageview.ContinuationSource{{MessageID: "two", Ord: rows[1].Ord, Disposition: "reference"}}}
 			if newerSummary {
 				record.SummaryThroughOrd = rows[1].Ord
-				record.Summary.Facts = []string{"newer accepted clue"}
+				record.Summary.Facts = []messageview.ContinuationSummaryItem{{Text: "newer accepted clue", StartOrd: rows[0].Ord, EndOrd: rows[1].Ord}}
 			}
 			testutil.FailErr(t, "publish newer baseline", sessionStore.Compaction.PutCompactionView(t.Context(), sess.ID, store.CompactionView{
 				Generation: 1, CoveredThroughOrd: rows[1].Ord, CoveredThroughID: rows[1].ID, SourceSeq: rows[1].Seq, Continuation: record,
@@ -62,7 +62,7 @@ func TestDelayedSynthesisLeavesNewerProjectionIntact(t *testing.T) {
 					ContentParts: []api.MessageContentPart{{Source: "compaction_summary", Content: strings.Repeat("Earlier continuation. ", 100)}}}},
 			}))
 			enriched := &messageview.Continuation{ThroughOrd: rows[0].Ord, SummaryThroughOrd: rows[0].Ord,
-				Summary: messageview.ContinuationSummary{Facts: []string{"delayed clue"}}}
+				Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "delayed clue", StartOrd: rows[0].Ord, EndOrd: rows[0].Ord}}}}
 			history := &Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction}
 			if err := history.publishSynthesis(t.Context(), compaction.SessionInfo{ID: sess.ID}, snapshot, enriched); !errors.Is(err, synthesisStale) {
 				t.Fatalf("expected stale synthesis, got %v", err)
@@ -96,7 +96,7 @@ func TestDelayedSynthesisRejectsChangedCanonicalSource(t *testing.T) {
 	_, err = sessionStore.Transcript.UpdateMessage(t.Context(), sess.ID, source.ID, source)
 	testutil.FailErr(t, "correct source", err)
 	enriched := &messageview.Continuation{ThroughOrd: source.Ord, SummaryThroughOrd: source.Ord,
-		Summary: messageview.ContinuationSummary{Facts: []string{"original fact"}}}
+		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "original fact", StartOrd: source.Ord, EndOrd: source.Ord}}}}
 	if err := (&Service{sessionStore: sessionStore.Sessions, transcriptStore: sessionStore.Transcript, compactionStore: sessionStore.Compaction}).publishSynthesis(t.Context(), compaction.SessionInfo{ID: sess.ID}, snapshot, enriched); !errors.Is(err, synthesisStale) {
 		t.Fatalf("expected stale synthesis, got %v", err)
 	}

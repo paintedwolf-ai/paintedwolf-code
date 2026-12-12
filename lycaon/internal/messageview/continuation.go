@@ -11,7 +11,7 @@ func IsCompactionSummary(parts []api.MessageContentPart) bool {
 }
 
 // ContinuationFormat identifies a rebuildable history projection.
-const ContinuationFormat = 4
+const ContinuationFormat = 5
 
 // MaxCompactionRevisionLag bounds source validation before a projection is rebuilt.
 const MaxCompactionRevisionLag int64 = 4096
@@ -36,11 +36,19 @@ type Continuation struct {
 	Reason              string               `json:"reason"`
 }
 
+// ContinuationSummaryItem records one model-authored clue and the transcript
+// ordinal range of the page that produced it.
+type ContinuationSummaryItem struct {
+	Text     string `json:"text"`
+	StartOrd int64  `json:"start_ord"`
+	EndOrd   int64  `json:"end_ord"`
+}
+
 // ContinuationSummary contains model-authored navigation clues, not host state.
 type ContinuationSummary struct {
-	Facts     []string `json:"facts"`
-	Completed []string `json:"completed"`
-	Reacquire []string `json:"reacquire"`
+	Facts     []ContinuationSummaryItem `json:"facts"`
+	Completed []ContinuationSummaryItem `json:"completed"`
+	Reacquire []ContinuationSummaryItem `json:"reacquire"`
 }
 
 // ContinuationSource records the disposition of one removed observation.
@@ -67,9 +75,9 @@ func CloneContinuation(record *Continuation) *Continuation {
 		return nil
 	}
 	copy := *record
-	copy.Summary.Facts = append([]string(nil), record.Summary.Facts...)
-	copy.Summary.Completed = append([]string(nil), record.Summary.Completed...)
-	copy.Summary.Reacquire = append([]string(nil), record.Summary.Reacquire...)
+	copy.Summary.Facts = append([]ContinuationSummaryItem(nil), record.Summary.Facts...)
+	copy.Summary.Completed = append([]ContinuationSummaryItem(nil), record.Summary.Completed...)
+	copy.Summary.Reacquire = append([]ContinuationSummaryItem(nil), record.Summary.Reacquire...)
 	copy.Sources = append([]ContinuationSource(nil), record.Sources...)
 	for i := range copy.Sources {
 		copy.Sources[i].Handles = append([]string(nil), record.Sources[i].Handles...)

@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
+	"github.com/lycaon/lycaon/internal/messageview"
 )
 
 // compactionRevision keys memoized attempts and projections to the current summary and projection semantics.
@@ -28,7 +29,8 @@ func (c *SimpleCompactor) sessionRevision(ctx context.Context, info SessionInfo,
 	if err != nil {
 		return "", err
 	}
-	record, err := renderContinuation(ctx, compactionSummary{Facts: []string{"revision"}, Completed: []string{"revision"}, Reacquire: []string{"revision"}}, compactedSources(messages, nil), info.RecallAvailable, nil, 0, false)
+	revItems := []messageview.ContinuationSummaryItem{{Text: "revision"}}
+	record, err := renderContinuation(ctx, compactionSummary{Facts: revItems, Completed: revItems, Reacquire: revItems}, compactedSources(messages, nil), info.RecallAvailable, nil, 0, false)
 	if err != nil {
 		return "", err
 	}

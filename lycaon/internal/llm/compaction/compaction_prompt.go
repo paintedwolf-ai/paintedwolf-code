@@ -2,7 +2,6 @@ package compaction
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"unicode/utf8"
 
@@ -342,7 +341,7 @@ func fitRenderedCompactionPage(
 func renderCompactionUserPrompt(ctx context.Context, info SessionInfo, rows []map[string]any) (string, error) {
 	prior := "No accepted clues supplied."
 	if info.PriorContinuation != nil {
-		raw, err := json.Marshal(info.PriorContinuation.Summary)
+		raw, err := summaryCluesJSON(info.PriorContinuation.Summary)
 		if err != nil {
 			return "", err
 		}

@@ -195,7 +195,7 @@ func (f *attemptFixture) seedRejectablePage(t *testing.T) {
 	t.Helper()
 	prior := &messageview.Continuation{Format: messageview.ContinuationFormat, Window: 200_000, ThroughOrd: 1, SummaryThroughOrd: 1}
 	for range 8 {
-		prior.Summary.Facts = append(prior.Summary.Facts, strings.Repeat("earlier clue ", 12))
+		prior.Summary.Facts = append(prior.Summary.Facts, messageview.ContinuationSummaryItem{Text: strings.Repeat("earlier clue ", 12), StartOrd: 1, EndOrd: 1})
 	}
 	text, err := compaction.RenderContinuation(t.Context(), prior, false, 0)
 	testutil.FailErr(t, "render continuation", err)

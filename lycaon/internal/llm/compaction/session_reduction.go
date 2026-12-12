@@ -147,7 +147,6 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 		record.ThroughOrd = info.PriorContinuation.ThroughOrd
 		record.RemovedRows = info.PriorContinuation.RemovedRows
 		record.RecordedRows = info.PriorContinuation.RecordedRows
-		record.SummaryThroughOrd = info.PriorContinuation.SummaryThroughOrd
 	}
 	for _, row := range removed {
 		if row.Ord > record.ThroughOrd {
@@ -157,10 +156,15 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 			record.RemovedRows++
 		}
 	}
+	currentIDs := make(map[string]struct{}, len(sources))
 	for _, source := range sources {
+		currentIDs[source.MessageID] = struct{}{}
 		if source.HasRecordedDetail() && (info.PriorContinuation == nil || source.Ord > info.PriorContinuation.ThroughOrd) {
 			record.RecordedRows++
 		}
+	}
+	reconcilePriorSourceDispositions(record.Sources, currentIDs, summary)
+	for _, source := range record.Sources {
 		if source.Disposition != "reference" && source.Ord > record.SummaryThroughOrd {
 			record.SummaryThroughOrd = source.Ord
 		}
@@ -168,6 +172,6 @@ func continuationFor(info SessionInfo, removed []ContextMessage, summary compact
 	if summaryErr != nil || record.SummaryThroughOrd < record.ThroughOrd {
 		record.Reason = "references_only"
 	}
-	record.Summary = messageview.ContinuationSummary{Facts: summary.Facts, Completed: summary.Completed, Reacquire: summary.Reacquire}
+	record.Summary = summaryRecord(summary)
 	return record
 }

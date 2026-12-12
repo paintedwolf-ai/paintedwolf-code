@@ -22,19 +22,34 @@ func (c *SimpleCompactor) EnrichContinuation(ctx context.Context, info SessionIn
 
 func applySynthesisResult(record *messageview.Continuation, summary compactionSummary, sources []messageview.ContinuationSource, err error) (*messageview.Continuation, error) {
 	enriched := messageview.CloneContinuation(record)
-	dispositions := make(map[string]string)
+	dispositions := make(map[string]string, len(sources))
+	currentIDs := make(map[string]struct{}, len(sources))
+	hasSummarized := false
 	for _, source := range sources {
+		currentIDs[source.MessageID] = struct{}{}
+		dispositions[source.MessageID] = source.Disposition
 		if source.Disposition != "reference" {
-			dispositions[source.MessageID] = source.Disposition
-			enriched.SummaryThroughOrd = max(enriched.SummaryThroughOrd, source.Ord)
+			hasSummarized = true
 		}
 	}
-	if len(dispositions) == 0 && err != nil {
+	if !hasSummarized && err != nil {
 		return nil, err
 	}
 	for i, source := range enriched.Sources {
 		if disposition, ok := dispositions[source.MessageID]; ok {
 			enriched.Sources[i].Disposition = disposition
+		}
+	}
+	reconcilePriorSourceDispositions(enriched.Sources, currentIDs, summary)
+	enriched.SummaryThroughOrd = 0
+	for _, source := range enriched.Sources {
+		if source.Disposition != "reference" && source.Ord > enriched.SummaryThroughOrd {
+			enriched.SummaryThroughOrd = source.Ord
+		}
+	}
+	for _, source := range sources {
+		if source.Disposition != "reference" && source.Ord > enriched.SummaryThroughOrd {
+			enriched.SummaryThroughOrd = source.Ord
 		}
 	}
 	enriched.Summary = summaryRecord(summary)

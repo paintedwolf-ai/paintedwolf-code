@@ -25,9 +25,9 @@ func recallTestCtx(t *testing.T) context.Context {
 func TestContinuationRecordNamesRecallByHandle(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	summary := compactionSummary{
-		Facts:     []string{"registry listens on 127.0.0.1:8200"},
-		Completed: []string{"crate published"},
-		Reacquire: []string{"config.toml (read#4) before editing the registry block"},
+		Facts:     []messageview.ContinuationSummaryItem{{Text: "registry listens on 127.0.0.1:8200"}},
+		Completed: []messageview.ContinuationSummaryItem{{Text: "crate published"}},
+		Reacquire: []messageview.ContinuationSummaryItem{{Text: "config.toml (read#4) before editing the registry block"}},
 	}
 	sources := []CompactedSource{
 		{Handles: []string{"read#4"}, Tool: "read", MessageID: "t1"},
@@ -64,7 +64,7 @@ func TestContinuationRecordNamesRecallByHandle(t *testing.T) {
 func TestContinuationExplicitQuotaKeepsCanonicalRecovery(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	record := &messageview.Continuation{Format: messageview.ContinuationFormat, Window: 1_000_000, ThroughOrd: 700,
-		Summary: messageview.ContinuationSummary{Facts: []string{strings.Repeat("Recorded fact. ", 40)}}}
+		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: strings.Repeat("Recorded fact. ", 40)}}}}
 	text, err := RenderContinuation(recallTestCtx(t), record, true, 96)
 	testutil.FailErr(t, "render bounded continuation", err)
 	if record.Level != "references" || !strings.Contains(text, `"through_ord":700`) {
@@ -229,17 +229,20 @@ func TestContinuationSegmentsCoverWholeUnicodeObservation(t *testing.T) {
 func TestContinuationCarriesEarlierSummaryThroughFailedSynthesis(t *testing.T) {
 	cfg := testCompactionConfig()
 	prior := &messageview.Continuation{Format: 1, ThroughOrd: 10, RemovedRows: 8,
-		Summary: messageview.ContinuationSummary{Facts: []string{"sorting is descending"}, Completed: []string{"index built"}}}
+		Summary: messageview.ContinuationSummary{
+			Facts:     []messageview.ContinuationSummaryItem{{Text: "sorting is descending", StartOrd: 1, EndOrd: 10}},
+			Completed: []messageview.ContinuationSummaryItem{{Text: "index built", StartOrd: 1, EndOrd: 10}},
+		}}
 	summary, sources, err := NewSimpleCompactor(cfg, nil).summarizePrefix(t.Context(), SessionInfo{PriorContinuation: prior},
 		[]ContextMessage{{ID: "source", Ord: 11, Role: "assistant", Content: "new observation"}}, nil)
-	if err == nil || len(sources) != 1 || summary.Facts[0] != "sorting is descending" || summary.Completed[0] != "index built" {
+	if err == nil || len(sources) != 1 || summary.Facts[0].Text != "sorting is descending" || summary.Completed[0].Text != "index built" {
 		t.Fatal("failed synthesis lost the earlier continuation")
 	}
 }
 
 func TestRepeatedContinuationKeepsBoundedEvidenceAddresses(t *testing.T) {
 	record := &messageview.Continuation{Format: 1, ThroughOrd: 2,
-		Summary: messageview.ContinuationSummary{Facts: []string{"Recorded checksum"}},
+		Summary: messageview.ContinuationSummary{Facts: []messageview.ContinuationSummaryItem{{Text: "Recorded checksum", StartOrd: 1, EndOrd: 2}}},
 		Sources: []messageview.ContinuationSource{
 			{MessageID: "original-call", Ord: 1, Tool: "read"},
 			{MessageID: "original-result", Ord: 2, Tool: "read", Handles: []string{"read#1"}},
@@ -262,7 +265,7 @@ func TestRepeatedContinuationKeepsBoundedEvidenceAddresses(t *testing.T) {
 	for _, source := range record.Sources {
 		found[source.MessageID] = true
 	}
-	if !found["original-call"] || !found["original-result"] || record.Summary.Facts[0] != "Recorded checksum" {
+	if !found["original-call"] || !found["original-result"] || record.Summary.Facts[0].Text != "Recorded checksum" {
 		t.Fatal("later acknowledgments displaced retained facts or their evidence addresses")
 	}
 	updated := mergeContinuationSources(record, []messageview.ContinuationSource{{MessageID: "original-result", Ord: 2, Tool: "read", Disposition: "summary_and_reference"}})
@@ -307,10 +310,10 @@ func TestContinuationRepresentationScalesWithReceiver(t *testing.T) {
 	}{{2048, "references"}, {8192, "compact"}, {131072, "detailed"}} {
 		record := &messageview.Continuation{ThroughOrd: 500, Window: tc.window, Reason: "summarized"}
 		for range 8 {
-			record.Summary.Facts = append(record.Summary.Facts, strings.Repeat("detail ", 45))
+			record.Summary.Facts = append(record.Summary.Facts, messageview.ContinuationSummaryItem{Text: strings.Repeat("detail ", 45)})
 		}
 		for range 5 {
-			record.Summary.Completed = append(record.Summary.Completed, strings.Repeat("completed ", 25))
+			record.Summary.Completed = append(record.Summary.Completed, messageview.ContinuationSummaryItem{Text: strings.Repeat("completed ", 25)})
 		}
 		text, err := RenderContinuation(recallTestCtx(t), record, true, 0)
 		testutil.FailErr(t, "render receiver representation", err)

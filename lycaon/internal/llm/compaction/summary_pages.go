@@ -52,6 +52,7 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 	budget := c.summaryBudget(ctx)
 	calls := 0
 	cursor := summaryPageCursor{partNumber: 1}
+	var acceptedPages []acceptedSummaryPage
 	for cursor.rowIndex < len(rows) && calls < c.cfg.ChunkMaxPerPass {
 		info.PriorContinuation = &messageview.Continuation{Summary: summaryRecord(summary)}
 		inputBudget := budget.Input
@@ -88,9 +89,12 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 				inputBudget = min(inputBudget/2, c.cfg.SummaryRetryInputTokens)
 				continue
 			}
+			ordRange := pageOrdRange(page.Parts)
+			next = stampSummaryRange(next, ordRange)
 			next.SourceContext = sourceref.ForResponse(page.Messages, raw)
 			summary = appendSummaryPage(summary, next)
-			acceptSummaryParts(sources, page.Parts)
+			acceptedPages = append(acceptedPages, acceptedSummaryPage{ordRange: ordRange, parts: page.Parts})
+			recomputeAcceptedSourceDispositions(sources, acceptedPages, summary)
 			cursor = page.NextCursor
 			accepted, err = true, nil
 			break
@@ -105,14 +109,50 @@ func (c *SimpleCompactor) summarizePrefix(ctx context.Context, info SessionInfo,
 	return summary, sources, err
 }
 
-func acceptSummaryParts(sources []messageview.ContinuationSource, accepted []summaryPagePart) {
-	for _, part := range accepted {
-		disposition := "summary_and_reference"
-		if part.More {
-			disposition = "partial_summary_and_reference"
+type acceptedSummaryPage struct {
+	ordRange summaryOrdRange
+	parts    []summaryPagePart
+}
+
+func pageOrdRange(parts []summaryPagePart) summaryOrdRange {
+	if len(parts) == 0 {
+		return summaryOrdRange{}
+	}
+	ordRange := summaryOrdRange{startOrd: parts[0].Ord, endOrd: parts[0].Ord}
+	for _, part := range parts[1:] {
+		ordRange.startOrd = min(ordRange.startOrd, part.Ord)
+		ordRange.endOrd = max(ordRange.endOrd, part.Ord)
+	}
+	return ordRange
+}
+
+func recomputeAcceptedSourceDispositions(sources []messageview.ContinuationSource, pages []acceptedSummaryPage, summary compactionSummary) {
+	surviving := survivingSummaryRanges(summary)
+	anySurviving := make([]bool, len(sources))
+	anyEvicted := make([]bool, len(sources))
+	lastMore := make([]bool, len(sources))
+	for _, page := range pages {
+		_, pageSurvives := surviving[page.ordRange]
+		for _, part := range page.parts {
+			if part.RowIndex < 0 || part.RowIndex >= len(sources) {
+				continue
+			}
+			lastMore[part.RowIndex] = part.More
+			if pageSurvives {
+				anySurviving[part.RowIndex] = true
+			} else {
+				anyEvicted[part.RowIndex] = true
+			}
 		}
-		if part.RowIndex >= 0 && part.RowIndex < len(sources) {
-			sources[part.RowIndex].Disposition = disposition
+	}
+	for i := range sources {
+		switch {
+		case !anySurviving[i]:
+			sources[i].Disposition = "reference"
+		case anyEvicted[i] || lastMore[i]:
+			sources[i].Disposition = "partial_summary_and_reference"
+		default:
+			sources[i].Disposition = "summary_and_reference"
 		}
 	}
 }
