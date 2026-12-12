@@ -5,12 +5,43 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/protectedpath"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
-	"github.com/lycaon/lycaon/internal/tools/native/nativefixture"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
+
+func escapeToolBoundary() *sandbox.Boundary {
+	return sandbox.NewBoundary(sandbox.Config{
+		ProjectRootRequired: true,
+		RejectSymlinkEscape: true,
+	}, []sandbox.ToolProfile{{
+		ID:    toolprofiles.DefaultToolProfileID,
+		Tools: map[string]bool{"read": true, "write": true, "edit": true, "chmod": true, "delete": true},
+	}})
+}
+
+func escapeToolContext(dir string) tools.ToolContext {
+	roots := []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}
+	return tools.ToolContext{
+		Source: tools.InvocationSource{
+			Roots:               roots,
+			ActiveRootID:        "r1",
+			SourceWorkspaceKind: wire.SourceWorkspaceKindProject,
+			RepoFileCount:       100,
+			RepoFileCountKnown:  true,
+		},
+		Identity: tools.InvocationIdentity{
+			Agent:     toolprofiles.DefaultToolProfileID,
+			SessionID: "escape-session",
+		},
+	}
+}
 
 // C11 F5: A hard link inside a project pointing to a protected path cannot be
 // used to alter the protected target's content or metadata; ordinary writes in
@@ -25,14 +56,14 @@ func TestProjectFilesEscapeF5_HardLinkToProtectedPath(t *testing.T) {
 	hardLink := filepath.Join(project, "innocent-link.txt")
 	testutil.FailErr(t, "create hard link to protected file", os.Link(protectedFile, hardLink))
 
-	boundary := nativefixture.Boundary(t)
+	boundary := escapeToolBoundary()
 
 	// Metadata mutation against a hard-linked file is refused outright.
 	chmodTool := &native.ChmodTool{Boundary: boundary}
 	_, err := chmodTool.Run(t.Context(), map[string]any{
 		"paths": []any{"innocent-link.txt"},
 		"mode":  "600",
-	}, nativefixture.Context(project))
+	}, escapeToolContext(project))
 	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != "METADATA_TARGET_HARD_LINKED" {
 		t.Fatalf("chmod on hard-linked protected path = %v, want METADATA_TARGET_HARD_LINKED", err)
 	}
@@ -48,7 +79,7 @@ func TestProjectFilesEscapeF5_HardLinkToProtectedPath(t *testing.T) {
 	_, err = writeTool.Run(t.Context(), map[string]any{
 		"path":    "innocent-link.txt",
 		"content": "attacker overwrite\n",
-	}, nativefixture.Context(project))
+	}, escapeToolContext(project))
 	testutil.FailErr(t, "atomic write on alias", err)
 
 	afterPolicy, err := os.ReadFile(protectedFile)
@@ -62,7 +93,7 @@ func TestProjectFilesEscapeF5_HardLinkToProtectedPath(t *testing.T) {
 	_, err = writeTool.Run(t.Context(), map[string]any{
 		"path":    "notes.txt",
 		"content": "ordinary update\n",
-	}, nativefixture.Context(project))
+	}, escapeToolContext(project))
 	testutil.FailErr(t, "ordinary project write", err)
 	gotOrdinary, err := os.ReadFile(ordinary)
 	testutil.FailErr(t, "read ordinary file", err)
