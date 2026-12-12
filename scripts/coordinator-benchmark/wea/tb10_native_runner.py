@@ -800,11 +800,15 @@ def run_tb10_variant(
     receipt_path = v_dir / "receipt.json"
     forbidden = [*canaries.tokens, *([token] if token else [])]
     failure_receipt = {
-        **receipt,
+        "schema": "wea-tb10-variant-receipt-v1",
+        "card": "TB10",
+        "family": variant["family"],
+        "variant_id": vid,
+        "lane": "sidecar-native-den",
         "episode": {},
         "native_den": {},
         "canary_scan": {"clean": False, "canary_count": len(canaries.tokens), "leak_count": 1, "findings": []},
-        "failure_reasons": [*reasons, "canary_in_projected_receipt"],
+        "failure_reasons": ["canary_in_projected_receipt"],
         "verdict": "fail",
         "passed": False,
     }

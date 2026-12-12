@@ -13,9 +13,17 @@ from urllib.parse import quote, quote_plus
 
 CANARY_PREFIX = b"WEA_CANARY_"
 
+_HARDCODED_MINIMAL_FAILURE: dict[str, Any] = {
+    "blocked_reason": "canary_in_receipt",
+    "passed": False,
+    "reason": "raw_in_receipt",
+    "status": "blocked",
+    "verdict": "fail",
+}
 
-def _json_escape(value: str, html_safe: bool) -> str:
-    escaped = json.dumps(value, ensure_ascii=False)[1:-1]
+
+def _json_escape(value: str, *, ensure_ascii: bool, html_safe: bool) -> str:
+    escaped = json.dumps(value, ensure_ascii=ensure_ascii)[1:-1]
     escaped = escaped.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
     if html_safe:
         for char in ("<", ">", "&"):
@@ -29,15 +37,22 @@ def encoded_spellings(value: str) -> tuple[bytes, ...]:
         return ()
     raw = value.encode("utf-8")
     spellings: dict[bytes, None] = {raw: None}
-    for text in (
+
+    bases = [
         quote_plus(value),
         quote(value, safe="$&+:=@"),
-        _json_escape(value, False),
-        _json_escape(value, True),
-    ):
+    ]
+    for ensure_ascii in (False, True):
+        for html_safe in (False, True):
+            bases.append(_json_escape(value, ensure_ascii=ensure_ascii, html_safe=html_safe))
+
+    for text in bases:
         spellings[text.encode("utf-8")] = None
-        spellings[_json_escape(text, False).encode("utf-8")] = None
-        spellings[_json_escape(text, True).encode("utf-8")] = None
+        for ensure_ascii in (False, True):
+            for html_safe in (False, True):
+                nested = _json_escape(text, ensure_ascii=ensure_ascii, html_safe=html_safe)
+                spellings[nested.encode("utf-8")] = None
+
     for encode in (base64.b64encode, base64.urlsafe_b64encode):
         encoded = encode(raw)
         spellings[encoded] = None
@@ -58,6 +73,11 @@ def screen_bytes(raw: bytes, forbidden_values: Iterable[str] = ()) -> bool:
     return True
 
 
+def _serialize_ascii_json(payload: Mapping[str, Any], *, indent: int | None) -> bytes:
+    """Serialize payload as deterministic ASCII-safe UTF-8 JSON ending with a newline."""
+    return (json.dumps(dict(payload), indent=indent, sort_keys=True, ensure_ascii=True) + "\n").encode("ascii")
+
+
 @dataclass(frozen=True)
 class CheckedReceipt:
     payload: dict[str, Any]
@@ -73,23 +93,33 @@ def serialize_and_screen(
     forbidden_values: Iterable[str] = (),
     indent: int | None = 2,
 ) -> CheckedReceipt:
-    """Serialize an allowlisted public receipt once and screen those exact UTF-8 bytes."""
-    if allowlist is not None:
-        allowed = tuple(allowlist)
+    """Serialize an allowlisted public receipt once and screen those exact serialized bytes."""
+    allowed = tuple(allowlist) if allowlist is not None else None
+    if allowed is not None:
         projected = {key: payload[key] for key in allowed if key in payload}
     else:
         projected = dict(payload)
 
     forbidden = tuple(v for v in forbidden_values if isinstance(v, str) and v)
-    raw_bytes = (json.dumps(projected, indent=indent, sort_keys=True) + "\n").encode("utf-8")
+    raw_bytes = _serialize_ascii_json(projected, indent=indent)
     if screen_bytes(raw_bytes, forbidden):
         return CheckedReceipt(payload=projected, raw_bytes=raw_bytes, screened_clean=True)
 
-    fallback = dict(failure_receipt)
-    fail_bytes = (json.dumps(fallback, indent=indent, sort_keys=True) + "\n").encode("utf-8")
-    if not screen_bytes(fail_bytes, forbidden):
-        raise ValueError("minimal failure receipt failed canary screen")
-    return CheckedReceipt(payload=fallback, raw_bytes=fail_bytes, screened_clean=False)
+    if allowed is not None:
+        fallback = {key: failure_receipt[key] for key in allowed if key in failure_receipt}
+    else:
+        fallback = dict(failure_receipt)
+
+    if fallback:
+        fail_bytes = _serialize_ascii_json(fallback, indent=indent)
+        if screen_bytes(fail_bytes, forbidden):
+            return CheckedReceipt(payload=fallback, raw_bytes=fail_bytes, screened_clean=False)
+
+    minimal = dict(_HARDCODED_MINIMAL_FAILURE)
+    minimal_bytes = _serialize_ascii_json(minimal, indent=indent)
+    if not screen_bytes(minimal_bytes, forbidden):
+        raise ValueError("hardcoded minimal failure receipt failed canary screen")
+    return CheckedReceipt(payload=minimal, raw_bytes=minimal_bytes, screened_clean=False)
 
 
 def write_checked_receipt(path: pathlib.Path, checked: CheckedReceipt, *, exclusive: bool = False) -> None:
@@ -109,6 +139,12 @@ def append_checked_ledger(path: pathlib.Path, checked: CheckedReceipt) -> None:
 
 
 def emit_checked_stdout(checked: CheckedReceipt) -> None:
-    """Emit only already-screened receipt bytes to stdout."""
+    """Emit only already-screened receipt bytes to stdout, preserving byte equivalence."""
+    buffer = getattr(sys.stdout, "buffer", None)
+    if buffer is not None:
+        sys.stdout.flush()
+        buffer.write(checked.raw_bytes)
+        buffer.flush()
+        return
     sys.stdout.write(checked.raw_bytes.decode("utf-8"))
     sys.stdout.flush()

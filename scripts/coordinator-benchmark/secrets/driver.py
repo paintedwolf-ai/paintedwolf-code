@@ -233,7 +233,7 @@ def run(args, command):
     summary = serialize_and_screen(
         {"selector": args.slot, "verdict": grade.verdict, "receipt": str(path)},
         failure_receipt={"selector": args.slot, "verdict": "fail", "reason": "raw_in_receipt"},
-        allowlist=("selector", "verdict", "receipt"),
+        allowlist=("selector", "verdict", "receipt", "reason"),
         forbidden_values=values,
         indent=None,
     )

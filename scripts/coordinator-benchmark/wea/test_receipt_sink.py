@@ -26,7 +26,7 @@ class ReceiptSinkTests(unittest.TestCase):
             checked = receipt_sink.serialize_and_screen(
                 {"public_id": "run-1", "passed": True, "private_scratch": "keep-local"},
                 failure_receipt={"public_id": "run-1", "passed": False, "reason": "canary_in_receipt"},
-                allowlist=("public_id", "passed"),
+                allowlist=("public_id", "passed", "reason"),
                 forbidden_values=("secret-token-value",),
                 indent=None,
             )
@@ -68,12 +68,71 @@ class ReceiptSinkTests(unittest.TestCase):
                 self.assertNotIn(token.encode("utf-8"), checked.raw_bytes)
                 self.assertNotIn(b64_token.encode("utf-8"), checked.raw_bytes)
 
-    def test_tainted_failure_receipt_and_multiline_ledger_fail_closed(self) -> None:
-        with self.assertRaisesRegex(ValueError, "minimal failure receipt"):
-            receipt_sink.serialize_and_screen(
-                {"note": "WEA_CANARY_run1_a_1234"},
-                failure_receipt={"reason": "WEA_CANARY_run1_a_1234"},
-            )
+    def test_screens_non_ascii_surrogate_pairs_and_nested_values(self) -> None:
+        unicode_secret = "synthetic-π-demo"
+        emoji_secret = "token-🔥-nonbmp"
+        failure = {"passed": False, "blocked_reason": "canary_in_receipt"}
+
+        for payload, secret in (
+            ({"message": unicode_secret}, unicode_secret),
+            ({"nested": [{"deep": {"val": emoji_secret}}]}, emoji_secret),
+            ({"json_string": json.dumps({"inner": unicode_secret})}, unicode_secret),
+            ({"json_string_utf8": json.dumps({"inner": unicode_secret}, ensure_ascii=False)}, unicode_secret),
+        ):
+            with self.subTest(payload=payload):
+                checked = receipt_sink.serialize_and_screen(
+                    payload,
+                    failure_receipt=failure,
+                    forbidden_values=(secret,),
+                )
+                self.assertFalse(checked.screened_clean)
+                self.assertEqual(checked.payload, failure)
+                self.assertNotIn(b"\\u03c0", checked.raw_bytes)
+                self.assertNotIn(b"\\ud83d\\udd25", checked.raw_bytes)
+                self.assertNotIn(secret.encode("utf-8"), checked.raw_bytes)
+
+    def test_tainted_failure_receipt_falls_back_to_hardcoded_minimal_and_drops_unlisted_fields(self) -> None:
+        secret = "synthetic-π-demo"
+        # Caller failure_receipt contains the forbidden secret -> hardcoded minimal failure is emitted.
+        checked = receipt_sink.serialize_and_screen(
+            {"message": secret},
+            failure_receipt={"reason": f"leaked {secret}", "passed": False},
+            forbidden_values=(secret,),
+        )
+        self.assertFalse(checked.screened_clean)
+        self.assertEqual(checked.payload["passed"], False)
+        self.assertEqual(checked.payload["blocked_reason"], "canary_in_receipt")
+        self.assertNotIn(b"\\u03c0", checked.raw_bytes)
+        self.assertNotIn(secret.encode("utf-8"), checked.raw_bytes)
+
+        # Caller failure_receipt cannot reintroduce fields outside allowlist.
+        filtered = receipt_sink.serialize_and_screen(
+            {"public": secret, "private_scratch": "nope"},
+            failure_receipt={"passed": False, "reason": "raw_in_receipt", "private_scratch": "reintroduced"},
+            allowlist=("public", "passed", "reason"),
+            forbidden_values=(secret,),
+        )
+        self.assertFalse(filtered.screened_clean)
+        self.assertEqual(filtered.payload, {"passed": False, "reason": "raw_in_receipt"})
+        self.assertNotIn(b"private_scratch", filtered.raw_bytes)
+
+    def test_emit_checked_stdout_is_byte_equivalent_under_non_utf8_stream_encodings(self) -> None:
+        checked = receipt_sink.serialize_and_screen(
+            {"label": "café-π-🔥", "passed": True},
+            failure_receipt={"passed": False},
+            indent=None,
+        )
+        self.assertTrue(checked.screened_clean)
+        for encoding in ("ascii", "latin-1", "cp1252", "utf-8"):
+            with self.subTest(encoding=encoding):
+                raw_sink = io.BytesIO()
+                wrapped = io.TextIOWrapper(raw_sink, encoding=encoding, errors="strict")
+                with redirect_stdout(wrapped):
+                    receipt_sink.emit_checked_stdout(checked)
+                self.assertEqual(raw_sink.getvalue(), checked.raw_bytes)
+                self.assertEqual(json.loads(raw_sink.getvalue().decode("ascii")), {"label": "café-π-🔥", "passed": True})
+
+    def test_multiline_ledger_fails_closed(self) -> None:
         checked = receipt_sink.serialize_and_screen(
             {"passed": True},
             failure_receipt={"passed": False},
