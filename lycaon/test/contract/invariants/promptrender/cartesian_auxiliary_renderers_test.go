@@ -226,8 +226,8 @@ func TestContinuationAndSettledPolicyBlockCartesianWitness(t *testing.T) {
 			{"references_tight", 65536, 64, []string{"references"}, ""},
 		} {
 			rec := &messageview.Continuation{
-				ThroughOrd:   2,
-				Window:       tc.window,
+				ThroughOrd: 2,
+				Window:     tc.window,
 				Summary: messageview.ContinuationSummary{
 					Facts: []messageview.ContinuationSummaryItem{
 						{Text: "fact-1", StartOrd: 1, EndOrd: 2},
