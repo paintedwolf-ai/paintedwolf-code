@@ -134,8 +134,13 @@ func TestToolchainsNeverBlockAssemblyAndUseResolvedPath(t *testing.T) {
 func TestToolchainProcessesShareOneLimitAcrossConcurrentFocuses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := newFakeToolchainHost(50 * time.Millisecond)
-		for _, tc := range knownToolchains {
-			fake.versions[tc.binary] = "1.2.3"
+		catalog := toolchain.All()
+		wantTS := 0
+		for _, tc := range catalog {
+			fake.versions[tc.VersionProbe.Executable] = "go1.2.3"
+			if slices.Contains(tc.Languages, "typescript") {
+				wantTS++
+			}
 		}
 		probes := newToolchainProbes(fake.host())
 		probes.toolchains(t.Context(), nil)
@@ -147,8 +152,8 @@ func TestToolchainProcessesShareOneLimitAcrossConcurrentFocuses(t *testing.T) {
 		if got := probes.toolchains(t.Context(), nil); !slices.Equal(got, []string{"bun 1.2.3", "node 1.2.3", "pnpm 1.2.3", "yarn 1.2.3"}) {
 			t.Fatalf("unfocused priority after probing all toolchains = %v", got)
 		}
-		if got := probes.toolchains(t.Context(), []string{"TypeScript"}); len(got) != 5 {
-			t.Fatalf("focused versions = %v, want all five JavaScript-family answers", got)
+		if got := probes.toolchains(t.Context(), []string{"TypeScript"}); len(got) != wantTS {
+			t.Fatalf("focused versions = %v, want %d JavaScript-family answers", got, wantTS)
 		}
 		t.Logf("examined %d versions, peak child concurrency %d", len(fake.queries), fake.peak.Load())
 	})
@@ -164,7 +169,7 @@ func TestToolchainRefreshDeadlineStopsWaitingProbeBeforeLaunch(t *testing.T) {
 			testutil.FailErr(t, "probes.processes.Acquire failed", err)
 		}
 		defer probes.processes.Release(toolchainProcessLimit)
-		answer := probes.probe(ctx, "/resolved/bin", knownToolchains[1], 0)
+		answer := probes.probe(ctx, "/resolved/bin", toolchain.All()[1].VersionProbe, 0)
 		if len(fake.queries) != 0 || answer.backoff != toolchainRetryInterval {
 			t.Fatalf("expired queued version probe: queries=%v, retry=%v", fake.queries, answer.backoff)
 		}

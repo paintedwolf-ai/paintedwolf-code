@@ -213,7 +213,7 @@ func TestNetworkAndProcessRefusalsRouteToTheirCapability(t *testing.T) {
 		{"file-write-create", "/proc/12/coredump_filter", RecoverNone, "", ""},
 		{"file-write-create", "/tmp/hsperfdata_runner/12", RecoverNone, "", ""},
 		{"file-write-create", "/tmp/hsperfdata_runner", RecoverNone, "", ""},
-		{"file-write-create", "/proc/12/mem", RecoverWriteRoot, "/proc/12", ""},
+		{"file-write-create", "/proc/12/mem", RecoverWriteRoot, "/proc/12/mem", ""},
 		{"file-write-create", "/tmp/hsperfdata_runner/escape/file", RecoverWriteRoot, "/tmp", ""},
 		{"file-write-create", "/tmp/pw-temp-location-1", RecoverWriteRoot, "/tmp", ""},
 		{"network-outbound", "remote:*:5432", RecoverOutboundPort, "", "5432"},

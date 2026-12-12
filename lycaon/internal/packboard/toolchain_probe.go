@@ -120,7 +120,7 @@ func (p *toolchainProbes) toolchains(ctx context.Context, languages []string) []
 
 func (p *toolchainProbes) refresh(parent context.Context, key, pathValue string, answers []toolchainAnswer, due []int) {
 	// Give one full catalog refresh time for bounded waves of version commands.
-	waves := (len(knownToolchains) + toolchainProcessLimit - 1) / toolchainProcessLimit
+	waves := (len(p.catalog) + toolchainProcessLimit - 1) / toolchainProcessLimit
 	ctx, cancel := context.WithTimeout(parent, time.Duration(waves)*toolchainProbeBudget)
 	defer cancel()
 	var wg sync.WaitGroup
