@@ -104,12 +104,12 @@ func oarContentAuthority(authority api.ContentAuthority) string {
 
 func oarContentTrustTier(trustTier api.ContentTrustTier) string {
 	switch trustTier {
+	case api.ContentTrustTierTrusted:
+		return "trusted"
 	case api.ContentTrustTierUntrusted:
 		return "untrusted"
-	case api.ContentTrustTierUnknown, "":
-		return "unknown"
 	default:
-		return "trusted"
+		return "unknown"
 	}
 }
 

@@ -165,8 +165,8 @@ func TestSQLDeleteRemovesSessionTreeAndPreservesReviewHistory(t *testing.T) {
 		VALUES ('child', ?, (SELECT id FROM people WHERE role = 'owner'), ?, 'build', 'idle', 'parent', ?, ?, ?, 'parent', NULL)
 	`, testdbseed.DefaultProjectID, rootID, now, now, now)
 	seed("child session entry", `
-		INSERT INTO session_entries (id, session_id, ord, resource_kind, resource_id, created_at)
-		VALUES ('child-entry', 'child', 1, 'utterance', 'child-message', ?)
+		INSERT INTO session_entries (id, session_id, ord, created_at)
+		VALUES ('child-entry', 'child', 1, ?)
 	`, now)
 	seed("child message", `
 		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, ts)

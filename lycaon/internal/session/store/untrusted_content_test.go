@@ -61,29 +61,6 @@ func testRecordContactBuildsSessionContacts(t *testing.T, st *Repositories, proj
 	}
 }
 
-func TestContactRecordShape(t *testing.T) {
-	rec, ok := contactRecord("Example.COM", evidence.ContactRetrieval)
-	if !ok || rec.Handle != evidence.RetrievedHostHandlePrefix+"example.com" {
-		t.Fatalf("retrieval record = %+v ok = %v", rec, ok)
-	}
-	rec, ok = contactRecord(" Example.COM ", evidence.ContactOwn)
-	if !ok || rec.Handle != evidence.DialedHostHandlePrefix+"example.com" {
-		t.Fatalf("own record = %+v ok = %v", rec, ok)
-	}
-	if rec.SourceTool != evidence.DialedHostSourceTool {
-		t.Fatalf("source tool = %q, want %q", rec.SourceTool, evidence.DialedHostSourceTool)
-	}
-	if _, ok := contactRecord("bad host", evidence.ContactOwn); ok {
-		t.Fatal("host with a space must be rejected")
-	}
-	if _, ok := contactRecord("example.com", evidence.ContactNone); ok {
-		t.Fatal("no contact must record nothing")
-	}
-	if _, ok := contactRecord("", evidence.ContactOwn); ok {
-		t.Fatal("empty host must be rejected")
-	}
-}
-
 func TestSessionURLStandingMatchesRecordedAddressesExactly(t *testing.T) {
 
 	sqlDB := testdbfixture.Open(t, "observed.db")

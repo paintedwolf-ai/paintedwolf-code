@@ -48,12 +48,6 @@ func (p *Provider) RequestBudget(ctx context.Context, req modelcall.CompletionRe
 		return budget
 	}
 	defer release()
-	if target := req.RecoveryTarget; target != nil && target.Artifact != admission.prepared.artifact {
-		budget.Err = ErrSelectionChanged
-		return budget
-	}
-	budget.AttemptCeiling = attemptCeiling(admission.prepared.artifact, req.AgentToolAttempt && req.ToolsCallable())
-	budget.Output = modelcall.CapOutputTokens(budget.Output, budget.AttemptCeiling, 0)
 	budget.Input, budget.Window, budget.Exact = admission.prepared.measurement.InputTokens, p.runtime.config.ContextLimit, true
 	return budget
 }
@@ -139,7 +133,7 @@ func (a *requestAdmission) acquirePrompt(ctx context.Context, p *Runtime, model 
 		if capacity == nil {
 			capacity = &liveLoadError{phase: "measure", renderer: true, required: startupHostBytes}
 		}
-		if err := a.wait(ctx, p, release, err, capacity, nil); err != nil {
+		if err := a.wait(ctx, p, release, err, capacity); err != nil {
 			return nil, nil, err
 		}
 	}

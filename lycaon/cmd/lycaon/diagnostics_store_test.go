@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/db/migrations"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -42,5 +43,24 @@ func TestStoreBaselineDiagnosticUsesBootShapeAndPreservesBytes(t *testing.T) {
 	testutil.FailErr(t, "read store after inspection", err)
 	if !bytes.Equal(before, after) {
 		t.Fatal("baseline inspection changed the refused store")
+	}
+}
+
+func TestSchemaReleaseRecordDiagnosticPrintsFreshSchema(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "release-record")
+	testutil.FailErr(t, "create output", err)
+	defer func() { _ = f.Close() }()
+	old := os.Stdout
+	os.Stdout = f
+	defer func() { os.Stdout = old }()
+	testutil.FailErr(t, "run diagnostic", runDiagnostics(t.Context(), []string{"schema-release-record"}))
+	_, err = f.Seek(0, 0)
+	testutil.FailErr(t, "rewind output", err)
+	var record migrations.Released
+	testutil.FailErr(t, "decode record", json.NewDecoder(f).Decode(&record))
+	current, err := db.CurrentBaseline(t.Context())
+	testutil.FailErr(t, "read baseline", err)
+	if record.Baseline != current || record.Step == "" || record.Checksum == "" {
+		t.Fatalf("release record = %+v, want sealed step for %+v", record, current)
 	}
 }

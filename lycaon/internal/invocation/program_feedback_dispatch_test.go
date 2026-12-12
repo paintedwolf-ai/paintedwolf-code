@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/transcript"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -100,7 +101,7 @@ func TestProgramPolicyBlockSettlesBeforeRenderingEarlierEffects(t *testing.T) {
 	testutil.FailErr(t, "install policy anchors", anchorcatalog.InstallBundled())
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	const code = "FIXTURE_NATIVE_POLICY_STOP"
-	rule := &oar.Rule{ID: code, Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke, Effect: oar.EffectBlock, Enforcement: "enforce", When: `tool == "command" && paintedwolf.native_operation == "read" && paintedwolf.tool_arg_string("command") == "${op} arg"`, Copy: oar.Copy{What: "Frozen actual policy occurrence", Fix: "Inspect the existing result before preparing remaining work."}}
+	rule := &oar.Rule{ID: code, Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke, Effect: oarcore.EffectBlock, Enforcement: "enforce", When: `tool == "command" && paintedwolf.native_operation == "read" && paintedwolf.tool_arg_string("command") == "${op} arg"`, Copy: oar.Copy{What: "Frozen actual policy occurrence", Fix: "Inspect the existing result before preparing remaining work."}}
 	pipeline := oar.NewGuardPipeline(oar.NewRuleSet([]*oar.Rule{rule}), nil, nil)
 	pipeline.EnableAnchor(oar.AnchorToolPreInvoke)
 	executor.Rejections.SetBlockPlane(&toolfeedback.BlockPlane{Pipeline: pipeline, Renderer: oar.NewRenderer(nil, nil)})

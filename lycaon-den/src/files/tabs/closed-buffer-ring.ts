@@ -1,3 +1,5 @@
+import type { FileBufferSource } from "../documents/file-buffer-source.ts";
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 /** Keep the 20 most recently closed buffers per project. */
 import type {
   DenClosedBufferEntry,
@@ -124,10 +126,12 @@ export function closedEntryFromBuffer(args: {
   rootLabel?: string;
   pinned?: boolean;
   decodeAs?: "utf-16le" | "utf-16be";
+  source?: FileBufferSource["source"];
   jobId?: string;
+  workspaceKey?: string;
   viewState?: DenEditorViewStateEntry | null;
 }): DenClosedBufferEntry | null {
-  if (args.jobId?.trim()) return null;
+  if (args.source || isWorkerFileBuffer(args)) return null;
   return {
     key: args.key,
     rootId: args.rootId,

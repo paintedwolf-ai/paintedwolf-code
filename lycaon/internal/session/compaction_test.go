@@ -391,6 +391,7 @@ func TestWorkerSpawnDoesNotGrowParentMessages(t *testing.T) {
 			testutil.FailErr(t, "store.AppendMessages failed", err)
 		}
 		if _, err := mgr.Workers.Summaries.Append(ctx, parent.ID, workeroutcomes.SummaryInput{
+			Status:  string(api.WorkerSummaryStatusComplete),
 			Summary: "worker finished task " + string(rune('A'+i)), JobID: "job-" + child.ID,
 			ChildSessionID: child.ID, AgentType: "implement",
 		}); err != nil {

@@ -1,11 +1,6 @@
-import { useNoticesOptional } from "../../notices/notice-reporter.tsx";
 import { Match, Show, Switch, createMemo } from "solid-js";
-import type { Message, WorkerTask } from "../../api/types.ts";
+import type { Message } from "../../api/types.ts";
 import { type DisplayTranscriptItem } from "../../chat/transcript/projection/transcript-item-model.ts";
-import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
-import { type OpenWorkerOptions } from "../../chat/worker/workers-model.ts";
-import type { WorkerTranscriptCache } from "../../chat/worker/worker-transcript.ts";
-import { CheckpointDecisionChicklet } from "../checkpoint/CheckpointDecisionChicklet.tsx";
 import { WorkflowFeedbackCard } from "../workflow/WorkflowFeedbackCard.tsx";
 import { WorkflowExplainChicklet } from "../workflow/WorkflowExplainChicklet.tsx";
 import { WorkflowBoundaryCard } from "../workflow/WorkflowBoundaryCard.tsx";
@@ -13,36 +8,21 @@ import { DraftRail } from "./DraftRail.tsx";
 import { AssistantChatTurn } from "./AssistantChatTurn.tsx";
 import { BlueprintCard } from "../blueprint/BlueprintCard.tsx";
 import type { ChatBlueprintState } from "../blueprint/chat-blueprint-state.ts";
+import { HostNoticeRow, hostNoticeItem } from "./HostNoticeRow.tsx";
 import type { CitationExploreContext } from "../citation/CitationGroundingPanel.tsx";
 import { ProgressSnapshot } from "./ProgressSnapshot.tsx";
 import { TranscriptTimeMarker, TranscriptUnreadMarker, TurnTail } from "./TranscriptTimeRows.tsx";
 import { TurnWalkCard } from "./TurnWalkCard.tsx";
 import { type MessageRecoveryHandlers, UserBubble } from "./UserBubble.tsx";
 import { ActivityGroupCard } from "./activity-group/ActivityGroupCard.tsx";
-import {
-  WorkerTranscriptMessageRow,
-  ActivityToolEntry,
-  ActivitySpanRow,
-  WorkerGroupRow,
-  FileEditFolds,
-} from "./WorkerTranscriptRows.tsx";
+import { ActivityToolEntry } from "./ActivityToolEntry.tsx";
+import { TranscriptDiffGroup } from "./TranscriptDiffGroup.tsx";
+import type { WorkerRoundJoin } from "../../chat/worker/worker-round-join.ts";
 
 function activityGroupItem(
   item: DisplayTranscriptItem,
 ): Extract<DisplayTranscriptItem, { kind: "activity_group" }> | null {
   return item.kind === "activity_group" ? item : null;
-}
-
-function messageBubbleItem(
-  item: DisplayTranscriptItem,
-): Extract<DisplayTranscriptItem, { kind: "user" | "assistant" }> | null {
-  return item.kind === "user" || item.kind === "assistant" ? item : null;
-}
-
-function activitySpanItem(
-  item: DisplayTranscriptItem,
-): Extract<DisplayTranscriptItem, { kind: "activity_span" }> | null {
-  return item.kind === "activity_span" ? item : null;
 }
 
 function toolItem(
@@ -51,22 +31,10 @@ function toolItem(
   return item.kind === "tool" ? item : null;
 }
 
-function workerGroupItem(
-  item: DisplayTranscriptItem,
-): Extract<DisplayTranscriptItem, { kind: "worker_group" }> | null {
-  return item.kind === "worker_group" ? item : null;
-}
-
 function workerFileEditItem(
   item: DisplayTranscriptItem,
 ): Extract<DisplayTranscriptItem, { kind: "worker_file_edit" }> | null {
   return item.kind === "worker_file_edit" ? item : null;
-}
-
-function fileEditItem(
-  item: DisplayTranscriptItem,
-): Extract<DisplayTranscriptItem, { kind: "file_edit" }> | null {
-  return item.kind === "file_edit" ? item : null;
 }
 
 function progressCompleteItem(
@@ -117,12 +85,6 @@ function blueprintCardItem(
   return item.kind === "blueprint_card" ? item : null;
 }
 
-function checkpointItem(
-  item: DisplayTranscriptItem,
-): Extract<DisplayTranscriptItem, { kind: "checkpoint" }> | null {
-  return item.kind === "checkpoint" ? item : null;
-}
-
 function workflowBoundaryItem(
   item: DisplayTranscriptItem,
 ): Extract<DisplayTranscriptItem, { kind: "workflow_boundary" }> | null {
@@ -155,16 +117,11 @@ function turnTailItem(
 
 export function TranscriptItemRow(props: {
   item: () => DisplayTranscriptItem;
-  taskMatches: () => ReadonlyMap<string, WorkerTask>;
-  workers: WorkerTask[];
   messages: Message[];
   /** A row reads its own host message by id; the table is rebuilt once per update. */
   messageById: () => ReadonlyMap<string, Message>;
   /** Opening user message per terminal assistant row, resolved once per update. */
   reviewTurns: () => ReadonlyMap<string, string>;
-  workerTranscripts?: WorkerTranscriptCache;
-  onOpenWorker?: (workerId: string, opts?: OpenWorkerOptions) => void;
-  layout: TranscriptLayout;
   visibleTurnActive: boolean;
   sessionId?: string | null;
   checkpointClient?: import("../../api/client.ts").LycaonClient | null;
@@ -182,20 +139,21 @@ export function TranscriptItemRow(props: {
   onBlueprintRevise?: (blueprintPath: string, text: string) => void;
   activePendingPhaseId?: string | null;
   recovery?: MessageRecoveryHandlers;
+  /** A worker's rounds, joined to its assignment and answer rows by job ID. */
+  workerRounds?: WorkerRoundJoin;
 }) {
-  const notices = useNoticesOptional();
   const item = () => props.item();
-  const layout = () => props.layout;
-  const bubbleText = () => messageBubbleItem(item())?.text ?? "";
   // Keyed host lookups stay memoized in the component body so a streaming
   // update that leaves this row's message unchanged does not re-render it.
-  const chatKey = createMemo(() => {
-    if (layout() !== "chat") return undefined;
-    return (assistantChatItem(item()) ?? userChatItem(item()))?.key;
-  });
+  const chatKey = createMemo(() => (assistantChatItem(item()) ?? userChatItem(item()))?.key);
   const wireRow = createMemo(() => {
     const key = chatKey();
     return key === undefined ? undefined : props.messageById().get(key);
+  });
+  // An accepted close-out is the round's answer; the round's audit stands in for evidence it lacks.
+  const roundGrounding = createMemo(() => {
+    const row = wireRow();
+    return row?.tool_result?.worker_report ? props.workerRounds?.roundGrounding(row.worker_id) : undefined;
   });
   const reviewTurn = createMemo(() => {
     const key = chatKey();
@@ -203,7 +161,7 @@ export function TranscriptItemRow(props: {
   });
   return (
     <Switch>
-      <Match when={layout() === "chat" ? draftChatItem(item()) : null}>
+      <Match when={draftChatItem(item())}>
         {(draft) => (
           <DraftRail
             sessionId={props.sessionId}
@@ -216,13 +174,14 @@ export function TranscriptItemRow(props: {
           />
         )}
       </Match>
-      <Match when={layout() === "chat" ? assistantChatItem(item()) : null}>
+      <Match when={assistantChatItem(item())}>
         {(assistant) => {
           return (
             <>
               <AssistantChatTurn
                 item={assistant()}
                 wireRow={wireRow}
+                fallbackGrounding={roundGrounding()}
                 sessionId={props.sessionId}
                 projectId={props.projectId}
                 rootRefs={props.rootRefs}
@@ -250,7 +209,7 @@ export function TranscriptItemRow(props: {
           );
         }}
       </Match>
-      <Match when={layout() === "chat" ? userChatItem(item()) : null}>
+      <Match when={userChatItem(item())}>
         {(user) => {
           const wire = wireRow;
           const pending = () => {
@@ -269,12 +228,21 @@ export function TranscriptItemRow(props: {
             const row = user();
             return row.kind === "user" ? row.artifactIds ?? [] : [];
           };
+          const fromCoordinator = () => {
+            const row = user();
+            return row.kind === "user" && row.from === "coordinator";
+          };
+          // The coordinator's own words come from the worker's record, not the model-facing row.
+          const content = () =>
+            fromCoordinator() ? props.workerRounds?.assignmentText(wire()?.worker_id) : user().text;
           return (
+            <Show when={content() !== undefined}>
             <UserBubble
-              content={user().text}
+              attribution={fromCoordinator() ? "Coordinator" : undefined}
+              content={content() ?? ""}
               pending={pending()}
-              contentParts={wire()?.content_parts}
-              redaction={wire()?.host_secret_redaction}
+              contentParts={fromCoordinator() ? undefined : wire()?.content_parts}
+              redaction={fromCoordinator() ? undefined : wire()?.host_secret_redaction}
               artifactIds={artifactIds()}
               sessionId={props.sessionId}
               projectId={props.projectId}
@@ -288,71 +256,16 @@ export function TranscriptItemRow(props: {
               ts={timestamp()}
               viewContext={wire()?.source_context?.view}
             />
+            </Show>
           );
         }}
-      </Match>
-      <Match when={item().kind === "user" && layout() === "worker"}>
-        <WorkerTranscriptMessageRow
-          role="user"
-          content={bubbleText()}
-          sessionId={props.sessionId}
-          projectId={props.projectId}
-          rootRefs={props.rootRefs}
-          activeRootId={props.activeRootId}
-        />
-      </Match>
-      <Match when={layout() === "worker" ? assistantChatItem(item()) : null}>
-        {(assistant) => (
-          <WorkerTranscriptMessageRow
-            role="assistant"
-            content={assistant().text}
-            grounding={assistant().grounding}
-            navigationRefs={assistant().navigationRefs}
-            messageId={assistant().key}
-            client={props.checkpointClient}
-            sessionId={props.sessionId}
-            projectId={props.projectId}
-            rootRefs={props.rootRefs}
-            activeRootId={props.activeRootId}
-          />
-        )}
       </Match>
       <Match when={toolItem(item())}>
-        {(tool) => {
-          const card = () => (
-            <ActivityToolEntry
-              part={tool().part}
-              matchedWorker={props.taskMatches().get(tool().part.id)}
-              sessionWorkers={props.workers}
-              appStore={props.checkpointAppStore}
-              messages={props.messages}
-              workerTranscripts={props.workerTranscripts}
-              onOpenWorker={props.onOpenWorker}
-              layout={props.layout}
-              sessionId={props.sessionId}
-              projectId={props.projectId}
-              rootRefs={props.rootRefs}
-              client={props.checkpointClient}
-            />
-          );
-          return props.layout === "worker" ? (
-            <div class="den-worker-msg--assistant den-worker-msg">
-              <div class="den-worker-part den-worker-part--tool-card">{card()}</div>
-            </div>
-          ) : card();
-        }}
-      </Match>
-      <Match when={workerGroupItem(item())}>
-        {(group) => (
-          <WorkerGroupRow
-            item={group()}
-            taskMatches={props.taskMatches()}
-            sessionWorkers={props.workers}
+        {(tool) => (
+          <ActivityToolEntry
+            part={tool().part}
             appStore={props.checkpointAppStore}
             messages={props.messages}
-            workerTranscripts={props.workerTranscripts}
-            onOpenWorker={props.onOpenWorker}
-            layout={props.layout}
             sessionId={props.sessionId}
             projectId={props.projectId}
             rootRefs={props.rootRefs}
@@ -360,16 +273,12 @@ export function TranscriptItemRow(props: {
           />
         )}
       </Match>
-      <Match when={layout() === "chat" ? activityGroupItem(item()) : null}>
+      <Match when={activityGroupItem(item())}>
         {(group) => (
           <ActivityGroupCard
             item={group()}
-            taskMatches={props.taskMatches()}
-            sessionWorkers={props.workers}
             appStore={props.checkpointAppStore}
             messages={props.messages}
-            workerTranscripts={props.workerTranscripts}
-            onOpenWorker={props.onOpenWorker}
             sessionId={props.sessionId}
             projectId={props.projectId}
             rootRefs={props.rootRefs}
@@ -378,47 +287,14 @@ export function TranscriptItemRow(props: {
           />
         )}
       </Match>
-      <Match when={layout() === "worker" ? activitySpanItem(item()) : null}>
-        {(span) => (
-          <ActivitySpanRow
-            item={span()}
-            taskMatches={props.taskMatches()}
-            sessionWorkers={props.workers}
-            appStore={props.checkpointAppStore}
-            messages={props.messages}
-            workerTranscripts={props.workerTranscripts}
-            onOpenWorker={props.onOpenWorker}
-            layout={props.layout}
-            sessionId={props.sessionId}
-            projectId={props.projectId}
-            rootRefs={props.rootRefs}
-            client={props.checkpointClient}
-          />
-        )}
-      </Match>
       <Match when={workerFileEditItem(item())}>
         {(editItem) => (
-          <FileEditFolds
+          <TranscriptDiffGroup
             folds={editItem().folds}
-            layout={props.layout}
             sessionId={props.sessionId}
             projectId={props.projectId}
             rootRefs={props.rootRefs}
             jobId={null}
-            entryKey={editItem().key}
-          />
-        )}
-      </Match>
-      <Match when={layout() === "worker" ? fileEditItem(item()) : null}>
-        {(editItem) => (
-          <FileEditFolds
-            folds={editItem().folds}
-            omitted={editItem().omitted}
-            layout={props.layout}
-            sessionId={props.sessionId}
-            projectId={props.projectId}
-            rootRefs={props.rootRefs}
-            jobId={props.branchJobId}
             entryKey={editItem().key}
           />
         )}
@@ -522,18 +398,6 @@ export function TranscriptItemRow(props: {
           );
         }}
       </Match>
-      <Match when={layout() === "worker" ? checkpointItem(item()) : null} keyed>
-        {(checkpoint) => (
-          <CheckpointDecisionChicklet
-            projectId={props.projectId}
-            meta={checkpoint.meta}
-            sessionId={props.sessionId}
-            entryKey={checkpoint.key}
-            client={props.checkpointClient}
-            onError={(err) => notices.reportError(err)}
-          />
-        )}
-      </Match>
       <Match when={workflowBoundaryItem(item())}>
         {(boundary) => (
           <WorkflowBoundaryCard
@@ -546,13 +410,13 @@ export function TranscriptItemRow(props: {
           />
         )}
       </Match>
-      <Match when={layout() === "chat" ? timeMarkerItem(item()) : null}>
+      <Match when={timeMarkerItem(item())}>
         {(marker) => <TranscriptTimeMarker item={marker()} />}
       </Match>
-      <Match when={layout() === "chat" ? unreadMarkerItem(item()) : null}>
+      <Match when={unreadMarkerItem(item())}>
         {(marker) => <TranscriptUnreadMarker item={marker()} />}
       </Match>
-      <Match when={layout() === "chat" ? turnTailItem(item()) : null}>
+      <Match when={turnTailItem(item())}>
         {(tail) => <TurnTail item={tail()} />}
       </Match>
       <Match when={fallbackItem(item())}>
@@ -570,6 +434,9 @@ export function TranscriptItemRow(props: {
             </Show>
           </div>
         )}
+      </Match>
+      <Match when={hostNoticeItem(item())}>
+        {(notice) => <HostNoticeRow item={notice()} sessionId={props.sessionId} />}
       </Match>
     </Switch>
   );

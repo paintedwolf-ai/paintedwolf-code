@@ -50,7 +50,7 @@ func TestWriteAPITokenPersistsToVaultAndRemovesLegacyFile(t *testing.T) {
 		t.Fatal("ReadAPIToken unexpectedly fell back to legacy api.token")
 	}
 
-	vaultPath, err := hostapi.WriteAPIToken("secret-token")
+	vaultPath, err := hostapi.WriteAPIToken(t.Context(), "secret-token")
 	testutil.FailErr(t, "WriteAPIToken failed", err)
 	if vaultPath != credentialstore.DefaultVaultPath(cfgDir) {
 		t.Fatalf("vaultPath = %q, want %q", vaultPath, credentialstore.DefaultVaultPath(cfgDir))
@@ -84,7 +84,7 @@ func TestWriteAPITokenPreservesLegacyFileOnVaultWriteFailureAndReportsUnlinkFail
 	vaultPath := credentialstore.DefaultVaultPath(cfgDir)
 	testutil.FailErr(t, "block vault path", os.MkdirAll(vaultPath, 0o700))
 
-	if _, err := hostapi.WriteAPIToken("fresh-token"); err == nil {
+	if _, err := hostapi.WriteAPIToken(t.Context(), "fresh-token"); err == nil {
 		t.Fatal("WriteAPIToken succeeded despite blocked vault path")
 	}
 	if data, err := os.ReadFile(legacyPath); err != nil || string(data) != "legacy-keep\n" {
@@ -96,7 +96,7 @@ func TestWriteAPITokenPreservesLegacyFileOnVaultWriteFailureAndReportsUnlinkFail
 	testutil.FailErr(t, "remove legacy file", os.Remove(legacyPath))
 	testutil.FailErr(t, "mkdir non-empty legacy dir", os.MkdirAll(filepath.Join(legacyPath, "child"), 0o700))
 
-	if _, err := hostapi.WriteAPIToken("fresh-token"); err == nil {
+	if _, err := hostapi.WriteAPIToken(t.Context(), "fresh-token"); err == nil {
 		t.Fatal("WriteAPIToken ignored non-ErrNotExist legacy unlink failure")
 	}
 }

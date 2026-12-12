@@ -1,17 +1,30 @@
+import { fileTabKind } from "./files-tab-kind.ts";
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { bufferCheckoutQualifier } from "../source/files-checkout-scope.ts";
 import { outsideHostPath } from "../source/outside-namespace.ts";
+import { workerWorkspaceLabel } from "../source/worker-workspaces.ts";
 
 type FileIdentity = Pick<FileBuffer, "key" | "name" | "path" | "rootId" | "rootLabel" | "source" | "jobId"> &
-  Partial<Pick<FileBuffer, "branchId" | "worktreeId" | "checkoutLabel" | "checkoutUnavailable">>;
+  Partial<Pick<FileBuffer, "kind" | "branchId" | "worktreeId" | "checkoutLabel" | "checkoutUnavailable" | "workspaceKey" | "workerLabel">>;
 export type FileTabName = { name: string; qualifier: string; label: string; path: string };
 
 function bufferSourceLabel(buffer: FileIdentity, checkoutLabel: string): string {
   switch (buffer.source) {
     case "trust_change": return "Trust";
     case "git_preview": return "Git preview";
-    case "worker_job": return `Worker ${buffer.jobId}`;
-    case undefined: return checkoutLabel || "Working file";
+    case "worker_job": return buffer.workspaceKey
+      ? workerWorkspaceLabel(undefined, buffer.workerLabel)
+      : `Worker ${buffer.jobId}`;
+    case undefined: {
+      if (isWorkerFileBuffer(buffer)) {
+        return buffer.workspaceKey
+          ? workerWorkspaceLabel(undefined, buffer.workerLabel)
+          : `Worker ${buffer.jobId}`;
+      }
+      const tabKind = buffer.kind && fileTabKind({ kind: buffer.kind });
+      return tabKind?.label || checkoutLabel || "Working file";
+    }
   }
 }
 
@@ -42,12 +55,15 @@ export function filesTabNames(buffers: readonly FileIdentity[], isOutside: (root
         }
         if (parents.some((peer, at) => at !== index && peer.join("/") === parent.join("/"))) {
           const sameRoot = group.filter(peer => peer.rootId === buffer.rootId);
-          const distinctCheckouts = sameRoot.some(peer => !peer.source && !buffer.source && (peer.branchId ?? "") !== (buffer.branchId ?? ""));
+          const isWorker = isWorkerFileBuffer(buffer);
+          const distinctCheckouts = sameRoot.some(peer => !peer.source && !buffer.source && !isWorkerFileBuffer(peer) && !isWorker && (peer.branchId ?? "") !== (buffer.branchId ?? ""));
           const checkoutLabel = distinctCheckouts ? bufferCheckoutQualifier(buffer) : "";
           qualifier += sameRoot.length > 1
             ? ` · ${bufferSourceLabel(buffer, checkoutLabel)}`
             : ` · ${buffer.rootId}`;
         }
+      } else if (buffer.workspaceKey && isWorkerFileBuffer(buffer)) {
+        qualifier = workerWorkspaceLabel(undefined, buffer.workerLabel);
       } else if (buffer.checkoutUnavailable) {
         qualifier = bufferCheckoutQualifier(buffer);
       }

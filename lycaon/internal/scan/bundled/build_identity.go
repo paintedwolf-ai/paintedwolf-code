@@ -42,7 +42,7 @@ func (identity *BuildIdentity) validate(source OpenGrepManifest) error {
 	if !((identity.SchemaVersion == 1 && identity.Consumer == nil) || (identity.SchemaVersion == 2 && identity.Consumer != nil)) || identity.Version != source.Version || identity.SourceLockSHA256 != source.SourceLockSHA256 || identity.SourceManifestSHA256 != source.SourceManifestSHA256 {
 		return fmt.Errorf("opengrep build identity differs from maintained source selection")
 	}
-	if !supportedPlatform(identity.GOOS, identity.GOARCH) || !validHex(identity.BinarySHA256, 32) || identity.BinaryBytes <= 0 || identity.BinaryBytes > maxArtifactBytes {
+	if _, ok := buildTargetFor(identity.GOOS, identity.GOARCH); !ok || !validHex(identity.BinarySHA256, 32) || identity.BinaryBytes <= 0 || identity.BinaryBytes > maxArtifactBytes {
 		return fmt.Errorf("invalid opengrep build platform or executable identity")
 	}
 	if len(identity.Payload) != len(artifactPayloadNames) {

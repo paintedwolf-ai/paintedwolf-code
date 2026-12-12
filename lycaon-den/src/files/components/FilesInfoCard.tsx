@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { captureReaderBufferViewState, readerBufferViewState } from "../editor/editor-session-fidelity.ts";
 import { outsideFileId, outsideRootId } from "../source/outside-namespace.ts";
 import type { LycaonClient } from "../../api/client.ts";
@@ -39,6 +40,7 @@ import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { absolutePathForBuffer } from "./project-files-model.ts";
 import { observeSurfaceFailure } from "../../notices/surface-failure.ts";
 import { FilesPathCrumbs } from "../editor/FilesPathCrumbs.tsx";
+import { WorkerDocumentBanner } from "../editor/WorkerDocumentBanner.tsx";
 
 type Props = {
   projectId?: string;
@@ -51,6 +53,8 @@ type Props = {
   onReopenAsUTF16?: (encoding: "utf-16le" | "utf-16be") => void;
   onReload?: () => void;
   onRevealSegment: (rootId: string, path: string, isDir: boolean) => void;
+  onOpenProjectFile?: () => void;
+  onOpenWorker?: (workerId: string) => void;
 };
 
 function FileTypeIcon() {
@@ -62,7 +66,7 @@ export function FilesInfoCard(props: Props) {
   const [readyReader, setReadyReader] = createSignal<ReturnType<typeof sourceReaderAccess>>();
   const reader = createMemo(() => {
     const client = props.client, projectId = props.projectId, buffer = props.buffer;
-    if (!client || !projectId || (buffer.content.state === "suspended" || buffer.content.state === "unloaded") || buffer.loading || buffer.loadError || !buffer.overLimit || !buffer.encoding || buffer.jobId) return undefined;
+    if (!client || !projectId || (buffer.content.state === "suspended" || buffer.content.state === "unloaded") || buffer.loading || buffer.loadError || !buffer.overLimit || !buffer.encoding || isWorkerFileBuffer(buffer)) return undefined;
     void buffer.mtime;
     const fileId = outsideFileId(projectId, buffer);
     const address = fileId ? { file_id: fileId } : { root_id: buffer.rootId, path: buffer.path };
@@ -148,6 +152,7 @@ export function FilesInfoCard(props: Props) {
           rootId={props.buffer.rootId}
           rootLabel={props.buffer.rootLabel}
           path={props.buffer.path}
+          workerLabel={props.buffer.workspaceKey ? (props.buffer.workerLabel?.trim() || "Worker") : undefined}
           onRevealSegment={props.onRevealSegment}
         />
         <span class="den-files-editor__toolbar-actions">
@@ -167,6 +172,20 @@ export function FilesInfoCard(props: Props) {
           </button>
         </span>
       </div>
+      <Show when={props.projectId} keyed>
+        {(pid) => (
+          <WorkerDocumentBanner
+            projectId={pid}
+            sessionId={props.sessionId}
+            client={props.client}
+            buffer={props.buffer}
+            roots={props.roots}
+            onOpenProjectFile={props.onOpenProjectFile}
+            onOpenWorker={props.onOpenWorker}
+            onReload={props.onReload}
+          />
+        )}
+      </Show>
       <Show when={props.buffer.loading}>
         <p class="den-files-editor__notice" data-testid="files-info-loading">
           Loading…

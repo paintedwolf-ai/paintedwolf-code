@@ -43,6 +43,7 @@ func TestAppendMessagesPublishesMessageSSE(t *testing.T) {
 	defer unsub()
 
 	if _, err := mgr.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
+		Status:  string(wire.WorkerSummaryStatusComplete),
 		Summary: "worker done", JobID: "job-sse", ChildSessionID: child.ID, AgentType: "implementer",
 	}); err != nil {
 		testutil.FailErr(t, "mgr.AppendWorkerSummary failed", err)

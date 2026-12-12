@@ -13,7 +13,7 @@ import (
 func TestChildCreationRollsBackWithInitialTranscript(t *testing.T) {
 	repository := newSQLTestStore(t)
 	ctx := t.Context()
-	repository.SetEventOutbox(eventoutbox.New(repository.core.db, events.NewMemoryHub()))
+	repository.SetEventOutbox(eventoutbox.New(repository.core.db, events.NewMemoryHub()), &events.Publisher{})
 	parent, err := repository.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 	_, err = repository.core.db.ExecContext(ctx, `CREATE TRIGGER reject_initial_prompt BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'initial prompt rejected'); END`)

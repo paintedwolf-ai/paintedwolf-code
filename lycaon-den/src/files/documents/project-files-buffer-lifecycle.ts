@@ -1,8 +1,9 @@
 import { isSnapshotBuffer, previewBufferKey, type FileBufferSource, type PreviewBufferSource } from "./file-buffer-source.ts";
 import { snapshot } from "solid-js";
+import { resolveWorkerBufferFacts } from "../source/worker-workspaces.ts";
 import { chatContentDocumentKey, type ChatContentDocument } from "../../chat/transcript/content/chat-content-document.ts";
 import { defaultEol } from "../../components/source/editor/eol.ts";
-import { isComposedBufferKind, type FileBufferKind } from "./project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isComposedBufferKind, type FileBufferKind } from "./project-files-buffer-kind.ts";
 import {
   closeTargetKeys,
   orderWithPinnedGroup,
@@ -51,10 +52,10 @@ import {
   setFilesStore,
 } from "./files-buffer-state.ts";
 import { discardFilesBufferDraft } from "./project-files-buffer-io.ts";
+import { clearWorkerWorkspacesForTests } from "../source/worker-workspaces.ts";
 import { documentResidency, documentResourceKey } from "./document-residency.ts";
 import {
   branchIdForWorktree,
-  resetWorkspaceRootCheckoutsForTests,
   workspaceRootCheckout,
   worktreeIdFromBranchId,
 } from "../source/files-checkout-scope.ts";
@@ -87,6 +88,14 @@ export function openFilesBuffer(
     intent: BufferOpenIntent;
     jobId?: string;
     previewSource?: PreviewBufferSource;
+    workspaceKey?: string;
+    incarnation?: string;
+    workerLabel?: string;
+    workerDisplayPrefix?: string;
+    workerChange?: import("../../api/types.ts").WorkerWorkspaceChangeKind;
+    workerRenamedFrom?: string;
+    workerChangesUnavailable?: boolean;
+    workerChangeKnown?: boolean;
     revealLine?: number;
     revealColumn?: number;
     revealEndLine?: number;
@@ -116,20 +125,36 @@ export function openFilesBuffer(
   },
 ): FileBufferKey {
   const jobId = args.jobId?.trim() || undefined;
+  const workspaceKey = args.workspaceKey?.trim() || undefined;
+  const composed = isComposedBufferKind(args.kind ?? "text");
+  const isWorker = !args.previewSource && isWorkerFileBuffer({ kind: args.kind, workspaceKey, jobId });
   const scope: FileBufferSource = args.previewSource?.source === "trust_change"
     ? { source: "trust_change", reviewId: args.previewSource.reviewId, changeId: args.previewSource.changeId }
     : args.previewSource?.source === "git_preview"
       ? { source: "git_preview", changeId: args.previewSource.changeId, beforeCommit: args.previewSource.beforeCommit, afterCommit: args.previewSource.afterCommit }
-      : jobId ? { source: "worker_job", jobId } : {};
+      : isWorker
+        ? { source: "worker_job", ...(jobId ? { jobId } : {}) }
+        : {};
+  const workerFacts = isWorker && workspaceKey
+    ? resolveWorkerBufferFacts(projectId, {
+        workspaceKey,
+        rootId: args.rootId,
+        path: args.path,
+        workerLabel: args.workerLabel,
+        workerDisplayPrefix: args.workerDisplayPrefix,
+        workerChange: args.workerChange,
+        workerRenamedFrom: args.workerRenamedFrom,
+        workerChangesUnavailable: args.workerChangesUnavailable,
+        workerChangeKnown: args.workerChangeKnown,
+      })
+    : undefined;
   const origin = args.origin ?? "reader";
   ensureProject(projectId);
-  const currentState = projectFilesState(projectId);
-  const composed = isComposedBufferKind(args.kind ?? "text");
-  const rootMeta = !scope.source && !composed ? workspaceRootCheckout(projectId, args.rootId) : undefined;
-  const resolvedBranchId = !scope.source && !composed
-    ? args.branchId ?? (args.worktreeId ? branchIdForWorktree(projectId, args.rootId, args.worktreeId) : args.documentId ? undefined : currentState.rootBranches[args.rootId])
+  const rootMeta = !scope.source && !isWorker && !composed ? workspaceRootCheckout(projectId, args.rootId) : undefined;
+  const resolvedBranchId = !scope.source && !isWorker && !composed
+    ? args.branchId ?? (args.worktreeId ? branchIdForWorktree(projectId, args.rootId, args.worktreeId) : args.documentId ? undefined : rootMeta?.branchId)
     : undefined;
-  const resolvedWorktreeId = !scope.source && !composed
+  const resolvedWorktreeId = !scope.source && !isWorker && !composed
     ? args.worktreeId?.trim() || worktreeIdFromBranchId(resolvedBranchId) || (resolvedBranchId !== undefined && resolvedBranchId === rootMeta?.branchId ? rootMeta?.worktreeId : undefined)
     : undefined;
   const keyBranchTag = resolvedBranchId;
@@ -139,15 +164,23 @@ export function openFilesBuffer(
     : args.kind === "walk" && args.walkStep ? walkPageBufferKey(args.walkStep.key)
     : args.kind === "diffs" && args.diffs ? diffsBufferKey(diffsAddressKey(args.diffs))
     : args.previewSource ? previewBufferKey(args.rootId, args.path, args.previewSource)
-    : fileBufferKey(args.rootId, args.path, jobId, args.fileId, keyBranchTag);
+    : fileBufferKey(args.rootId, args.path, jobId, args.fileId, keyBranchTag, workspaceKey);
   setFilesStore(projectId, (state) => {
     if (!args.previewSource && !composed && !args.fileId && !args.documentId && !state.byKey[key]) {
-      const addressed = bufferKeyAtAddress(state, args.rootId, args.path, jobId, resolvedBranchId);
+      const addressed = bufferKeyAtAddress(state, args.rootId, args.path, jobId, resolvedBranchId, workspaceKey);
       if (addressed) key = addressed;
     }
     const existing = state.byKey[key];
     if (existing) {
       if (args.fileId && existing.fileId === args.fileId && existing.rootId === args.rootId) existing.rootLabel = args.rootLabel;
+      if (workspaceKey) existing.workspaceKey = workspaceKey;
+      if (args.incarnation?.trim()) existing.incarnation = args.incarnation.trim();
+      if (workerFacts?.workerLabel) existing.workerLabel = workerFacts.workerLabel;
+      if (workerFacts?.workerDisplayPrefix !== undefined) existing.workerDisplayPrefix = workerFacts.workerDisplayPrefix;
+      if (workerFacts?.workerChange !== undefined) existing.workerChange = workerFacts.workerChange;
+      if (workerFacts?.workerRenamedFrom !== undefined) existing.workerRenamedFrom = workerFacts.workerRenamedFrom;
+      if (workerFacts?.workerChangesUnavailable !== undefined) existing.workerChangesUnavailable = workerFacts.workerChangesUnavailable;
+      if (workerFacts?.workerChangeKnown !== undefined) existing.workerChangeKnown = workerFacts.workerChangeKnown;
       if (args.revealLine != null) existing.revealLine = args.revealLine;
       if (args.revealColumn != null) existing.revealColumn = args.revealColumn;
       else if (args.revealLine != null) existing.revealColumn = null;
@@ -212,7 +245,17 @@ export function openFilesBuffer(
       ...(resolvedBranchId !== undefined ? { branchId: resolvedBranchId } : {}),
       ...(resolvedWorktreeId ? { worktreeId: resolvedWorktreeId } : {}),
       ...(args.checkoutLabel ? { checkoutLabel: args.checkoutLabel } : {}),
-      ...scope, loading: true, sourcePresent: false, loadError: null,
+      ...scope,
+      ...(isWorker && workspaceKey ? { workspaceKey } : {}),
+      ...(isWorker && args.incarnation?.trim() ? { incarnation: args.incarnation.trim() } : {}),
+      ...(workerFacts?.workerLabel ? { workerLabel: workerFacts.workerLabel } : {}),
+      ...(workerFacts?.workerDisplayPrefix !== undefined ? { workerDisplayPrefix: workerFacts.workerDisplayPrefix } : {}),
+      ...(workerFacts?.workerChange !== undefined ? { workerChange: workerFacts.workerChange } : {}),
+      ...(workerFacts?.workerRenamedFrom !== undefined ? { workerRenamedFrom: workerFacts.workerRenamedFrom } : {}),
+      ...(workerFacts?.workerChangesUnavailable !== undefined ? { workerChangesUnavailable: workerFacts.workerChangesUnavailable } : {}),
+      ...(workerFacts?.workerChangeKnown ? { workerChangeKnown: true } : {}),
+      ...(isWorker && workspaceKey ? { workerFault: null } : {}),
+      loading: true, sourcePresent: false, loadError: null,
       content: { state: "unloaded" }, payloadGeneration: nextBufferPayloadGeneration(),
       eol: defaultEol(), baseEol: defaultEol(), mixedEol: false, baseMixedEol: false,
       detectedIndent: undefined, indentOverride: undefined, editorConfig: undefined, formatSources: undefined,
@@ -301,7 +344,7 @@ function restoreClosedBuffer(
     projectId,
     (state) => {
       if (state.byKey[buffer.key]) return;
-      if (!isSnapshotBuffer(buffer.source) && bufferKeyAtAddress(state, buffer.rootId, buffer.path, buffer.jobId, buffer.branchId)) return;
+      if (!isSnapshotBuffer(buffer.source) && bufferKeyAtAddress(state, buffer.rootId, buffer.path, buffer.jobId, buffer.branchId, buffer.workspaceKey)) return;
       const suspended = buffer.content.state === "document" && !editorReplica(buffer.documentId);
       state.byKey[buffer.key] = {
         ...buffer,
@@ -348,7 +391,7 @@ export function closeFilesBuffer(
   }
   const buffer = state.byKey[key];
   if (!buffer) return null;
-  if (buffer.dirty && !buffer.jobId && !buffer.documentId) return null;
+  if (buffer.dirty && !isWorkerFileBuffer(buffer) && !buffer.documentId) return null;
   const discard = options.discardDraft === true && buffer.dirty && buffer.documentId != null;
   if (buffer.dirty && buffer.documentId && !discard) scheduleEditorDocumentDraft(projectId, buffer);
   const index = state.order.indexOf(key);
@@ -397,7 +440,7 @@ export function retargetFilesBufferStoreUnderPath(
       for (const key of state.order) {
         const buf = state.byKey[key];
         if (!buf || buf.rootId !== rootId) continue;
-        if (buf.source) continue; // Scoped views retain their address.
+        if (buf.source || isWorkerFileBuffer(buf)) continue; // Scoped and worker views retain their address.
         const nextPath = retargetPathUnderPath(buf.path, fromPath, toPath);
         if (nextPath == null) continue;
         updates.push({ oldKey: key, buf: { ...buf, rootId: toRootId, path: nextPath } });
@@ -464,7 +507,7 @@ export async function prepareFilesRootDetach(
     if (!buffer || buffer.rootId !== rootId) continue;
     flushFilesDraftSyncFor(projectId, key);
     const current = projectFilesStateIfPresent(projectId)?.byKey[key];
-    if (current?.dirty && !current.jobId && !current.documentId) {
+    if (current?.dirty && !isWorkerFileBuffer(current) && !current.documentId) {
       throw new Error(`Couldn't preserve the unsaved draft for ${current.path}.`);
     }
     if (current?.documentId) documentIds.push(current.documentId);
@@ -532,9 +575,9 @@ export function dirtyFilesBuffersUnderPath(
 
 export function resetProjectFilesForTests(): void {
   resetFilesDraftSyncForTests();
-  resetWorkspaceRootCheckoutsForTests();
   closingBuffers.clear();
   clearFilesStoresForTests();
+  clearWorkerWorkspacesForTests();
 }
 
 export function setWalkGitSelection(projectId: string, key: FileBufferKey, selection: GitReviewSelection): void {

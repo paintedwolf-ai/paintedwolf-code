@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -59,7 +60,7 @@ func TestRedirectReadReviewInstallsOnlyApprovedAccess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := shortTempDir(t)
 			path := filepath.Join(shortTempDir(t), "input.txt")
-			access := []hitl.GrantedPathDelta{{Path: path}}
+			access := []pathgrant.Path{{Path: path, Access: pathgrant.AccessRead}}
 			if tc.result != nil {
 				tc.result.FileAccess = access
 			}

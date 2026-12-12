@@ -77,7 +77,7 @@ func (t *SourceHistoryTool) runOverview(ctx context.Context, tctx tools.ToolCont
 	}
 	settleBudget := t.settleBudget
 	if settleBudget == 0 {
-		settleBudget = tools.WindowSettleBudget
+		settleBudget = sourceledger.WindowSettleBudget
 	}
 	tools.AwaitClosingWindows(ctx, listWindows(), settleBudget)
 	beforeRead := listWindows()

@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/ingestion"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
@@ -438,15 +439,19 @@ func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hi
 		if !filepath.IsAbs(path) {
 			continue
 		}
-		if !pathWrite && exactControlPlaneRead(ctx, path) {
-			continue
+		access := pathgrant.AccessRead
+		if pathWrite {
+			access = pathgrant.AccessWrite
 		}
-		if confine.ControlPlanePathDenied(path, pathWrite, action.Scope.SessionScratchRoot, action.Scope.SessionOutputRoot) {
-			return &hitl.ApprovalResult{
-				Denied:      true,
-				DenyCode:    isolation.CodeControlPlaneDenied,
-				DenySubject: path,
-			}
+		code := ""
+		if _, subErr := pathgrant.FileToolSubject(action.Invocation.Tool, path, access, nil); pathgrant.IsPathTooLong(subErr) {
+			code = isolation.CodePathTooLong
+		} else if (pathWrite || !exactControlPlaneRead(ctx, path)) &&
+			confine.ControlPlanePathDenied(path, pathWrite, action.Scope.SessionScratchRoot, action.Scope.SessionOutputRoot) {
+			code = isolation.CodeControlPlaneDenied
+		}
+		if code != "" {
+			return &hitl.ApprovalResult{Denied: true, DenyCode: code, DenySubject: path}
 		}
 	}
 	return nil

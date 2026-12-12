@@ -1,6 +1,7 @@
 package extpacks
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -26,7 +27,7 @@ type MetaMemberMutation struct {
 }
 
 // PrepareMetaMemberMutation resolves a suite and its installed members.
-func PrepareMetaMemberMutation(metaID string, enable bool) (MetaMemberMutation, error) {
+func PrepareMetaMemberMutation(ctx context.Context, metaID string, enable bool) (MetaMemberMutation, error) {
 	metaID = strings.TrimSpace(metaID)
 	if metaID == "" {
 		return MetaMemberMutation{}, fmt.Errorf("suite mutation: meta-pack id required")
@@ -41,7 +42,7 @@ func PrepareMetaMemberMutation(metaID string, enable bool) (MetaMemberMutation, 
 			"%w: the stock suite is the app's own content and cannot be disabled — disable individual packs instead",
 			ErrStockMetaPack)
 	}
-	inventory, err := inventoryPackIDSet()
+	inventory, err := inventoryPackIDSet(ctx)
 	if err != nil {
 		return MetaMemberMutation{}, err
 	}
@@ -104,8 +105,8 @@ func findDiscoveredMetaPack(metaID string) (MetaPack, error) {
 	return MetaPack{}, fmt.Errorf("%w: %s", ErrMetaPackNotFound, metaID)
 }
 
-func inventoryPackIDSet() (map[string]bool, error) {
-	content, err := DiscoverAllContent(nil)
+func inventoryPackIDSet(ctx context.Context) (map[string]bool, error) {
+	content, err := DiscoverAllContent(ctx, nil)
 	if err != nil {
 		return nil, err
 	}

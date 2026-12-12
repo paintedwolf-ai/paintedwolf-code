@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
@@ -179,7 +180,7 @@ func ensureManaged(ctx context.Context, cacheDir string) (string, error) {
 		return "", err
 	}
 	dstBin := filepath.Join(root, headlessShellName())
-	if runtime.GOOS != "windows" {
+	if (hostos.Host{}).Conventions().PermissionBits {
 		if err := os.Chmod(dstBin, 0o755); err != nil { //nolint:gosec // G302 — chrome-headless-shell must be executable
 			return "", err
 		}
@@ -406,7 +407,7 @@ func mirrorDir(src, dst string) error {
 			return err
 		}
 		info, err := e.Info()
-		if err == nil && info.Mode()&0o111 != 0 && runtime.GOOS != "windows" {
+		if err == nil && info.Mode()&0o111 != 0 && (hostos.Host{}).Conventions().PermissionBits {
 			_ = os.Chmod(to, info.Mode()|0o111)
 		}
 	}
@@ -432,7 +433,7 @@ func copyTree(src, dst string) error {
 		if err := copyFile(path, target); err != nil {
 			return err
 		}
-		if info.Mode()&0o111 != 0 && runtime.GOOS != "windows" {
+		if info.Mode()&0o111 != 0 && (hostos.Host{}).Conventions().PermissionBits {
 			_ = os.Chmod(target, info.Mode()|0o111)
 		}
 		return nil

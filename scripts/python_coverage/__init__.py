@@ -15,12 +15,10 @@ import subprocess
 import sys
 import venv
 
+from coverage_policy import is_test_code
 from toolchain import python_tools
 
 REQUIREMENTS = Path(__file__).resolve().with_name("requirements.txt")
-# The same test-code rule the maintainability inventory applies.
-TEST_DIRECTORIES = {"test", "tests", "e2e", "testutil", "testcorpus", "testsupport", "testfixture",
-                    "verification_tests", "__tests__"}
 STARTUP = """import os, sys
 sys.path.extend({tools!r})
 os.environ["COVERAGE_PROCESS_START"] = {rc!r}
@@ -40,12 +38,10 @@ def sources(root, paths):
     """Changed handwritten scripts Python, without test code."""
     out = []
     for path in paths:
-        parts = path.split("/")
-        name = parts[-1]
-        if (parts[0] != "scripts" or not name.endswith(".py") or name.startswith("test_") or name.endswith("_test.py")
-                or TEST_DIRECTORIES.intersection(parts[:-1]) or not (Path(root) / path).is_file()):
-            continue
-        out.append(path)
+        source = Path(path)
+        if (source.parts[0] == "scripts" and source.suffix == ".py" and not is_test_code(source)
+                and (Path(root) / source).is_file()):
+            out.append(path)
     return out
 
 
@@ -111,9 +107,9 @@ def executed_lines(data, files):
 
 
 def suite_command(python, root, name, suite):
-    """The runner suite needs its own entry point, which pins the workflow parser; the others are plain discovery."""
-    if name == "test:runner":
-        return [str(python), str(Path(root) / "scripts/ci_policy/runner_tests.py")]
+    """A suite's declared entry point, such as the runner's, which pins the workflow parser; otherwise discovery."""
+    if suite.get("entry"):
+        return [str(python), str(Path(root) / suite["entry"])]
     return [str(python), "-m", "unittest", "discover", "-s", suite["start"].rstrip("/"), "-p", suite["pattern"]]
 
 

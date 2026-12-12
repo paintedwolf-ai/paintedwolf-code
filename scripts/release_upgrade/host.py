@@ -13,6 +13,8 @@ import sys
 import time
 import uuid
 
+from linux_release.build_environment import allowlisted
+
 HOST = "downloads.paintedwolf.dev"
 KEYCHAIN = "/Library/Keychains/System.keychain"
 
@@ -26,11 +28,13 @@ def require_disposable_host() -> Path:
     actual = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
     if Path.home().resolve() != actual:
         raise ValueError("LaunchServices rehearsal must use the account's actual home")
-    if any(os.environ.get(name) for name in ("FEED_SIGNING_KEYS_JSON", "TAURI_SIGNING_PRIVATE_KEY", "APPLE_CERTIFICATE")):
-        raise ValueError("desktop rehearsal must not receive signing credentials")
     config = actual / ".config/paintedwolf"
     if config.exists() or config.is_symlink():
         raise ValueError("desktop rehearsal requires an absent product store")
+    # Every later rehearsal child, the candidate executable included, receives only the allowlisted environment.
+    confined = allowlisted()
+    os.environ.clear()
+    os.environ.update(confined)
     return config
 
 

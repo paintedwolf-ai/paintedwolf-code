@@ -4,7 +4,7 @@ export type PreviewBufferSource =
 
 export type FileBufferSource =
   | { source?: undefined; jobId?: never }
-  | { source: "worker_job"; jobId: string }
+  | { source: "worker_job"; jobId?: string }
   | (PreviewBufferSource & { jobId?: never });
 
 export function isSnapshotBuffer(source: FileBufferSource["source"]): boolean {

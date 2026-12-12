@@ -202,11 +202,6 @@
   color: var(--den-text);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .den-code-fold-toggle {
-    transition: none;
-  }
-}
 
 /* Wide tables scroll within prose instead of widening the conversation. */
 .markdown-body .markdown-table-scroll {

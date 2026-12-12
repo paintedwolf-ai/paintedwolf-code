@@ -87,7 +87,7 @@ func StartPipelineAsync(
 		cancel: cancel,
 	}
 	if opts.Started != nil {
-		opts.Started(async.PID())
+		opts.Started(async.ServedPID())
 	}
 	owned = false
 	go func() { defer lease.Release(); async.wait(runCtx, opts, stdinReader, redirect) }()
@@ -160,6 +160,15 @@ func (a *AsyncPipeline) PID() int {
 		return 0
 	}
 	return a.run.pid()
+}
+
+// ServedPID returns the OS process ID of the supervised command root in its
+// execution namespace (matching PID when not relayed through a launch broker).
+func (a *AsyncPipeline) ServedPID() int {
+	if a == nil || a.run == nil {
+		return 0
+	}
+	return a.run.servedPID()
 }
 
 // ExecutablePath returns the prepared executable path of the started stage, or "".

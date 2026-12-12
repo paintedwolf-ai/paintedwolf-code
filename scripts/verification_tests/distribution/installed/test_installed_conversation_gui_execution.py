@@ -25,7 +25,7 @@ def _fake_turn(outcome='completed', project_id='proj-1', session_id='sess-1'):
     turn.__enter__.return_value = turn
     turn.session_id = session_id
     turn.observations = {'via': 'atspi_ui_adapter', 'project_id': project_id, 'session_id': session_id}
-    turn.wait.return_value = [{'tool': 'command', 'outcome': outcome}]
+    turn.wait.return_value = [{'tool': 'command', 'outcome': outcome, 'message_id': 'm1', 'tool_call_id': 'c1'}]
     return turn
 
 
@@ -35,7 +35,12 @@ class ProtectedGuiConversationTests(unittest.TestCase):
         provider.__enter__.return_value = provider
         provider.observations = {'requests': 1}
 
-        # Happy protected GUI command turn -> honest unverified with explicit sub_assertions
+        self.addCleanup(patch.stopall)
+        patch.object(conversation_gui.conversation_workflow, 'snapshot', return_value={}).start()
+        workflow = patch.object(conversation_gui.conversation_workflow, 'verify',
+                                return_value=(True, {'finished': {'phase': 'work'}})).start()
+
+        # Both the ordinary chat and independent multi-step workflow must succeed.
         with patch.object(conversation_gui, 'InstalledApp', return_value=_fake_app()), \
                 patch.object(conversation_gui, 'ProviderFixture', return_value=provider), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
@@ -48,13 +53,15 @@ class ProtectedGuiConversationTests(unittest.TestCase):
                 patch.object(conversation, 'retain', side_effect=lambda *args: args) as retained:
             conversation.execute({}, 'conversation', 'chat-and-workflow', None)
         status, obs = retained.call_args.args[4], retained.call_args.args[5]
-        self.assertEqual(status, 'unverified')
+        self.assertEqual(status, 'passed')
         self.assertEqual(obs['via'], 'protected_gui_atspi')
         self.assertEqual(obs['sub_assertions'], {
             'ordinary_command_tool_turn_observed': True,
             'session_settled_idle_observed': True,
-            'multi_step_workflow_behavior_observed': False,
+            'multi_step_workflow_behavior_observed': True,
         })
+
+        workflow.assert_called_once()
 
         # Negative control 1: broken app tool outcome='error' -> failed
         with patch.object(conversation_gui, 'InstalledApp', return_value=_fake_app()), \
@@ -93,29 +100,35 @@ class ProtectedGuiConversationTests(unittest.TestCase):
         provider.__enter__.return_value = provider
         provider.observations = {'requests': 1}
 
-        # Happy protected GUI restart retention -> honest unverified separating live stream reconnect
+        # The active stream and the subsequent process restart have independent witnesses.
         with patch.object(conversation_gui, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=1001), _fake_app(rev=5, pid=1002)]), \
-                patch.object(conversation_gui, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation_gui, 'ReconnectProvider', return_value=provider), \
+                patch.object(conversation_gui, 'desktop_performance_capture'), \
+                patch.object(conversation_gui, 'reconnect_during_turn', return_value={'live_stream_reopened_before_completion': True}), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('completed')), \
+                patch.object(conversation_gui, 'invocations', return_value=_fake_turn().wait.return_value), \
                 patch.object(conversation_gui, 'project_for_owned_root', return_value={'project_id': 'proj-1', 'root_id': 'root-1'}), \
                 patch.object(conversation_gui, 'sessions_for_project', return_value=[{'id': 'sess-1', 'status': 'idle'}]), \
                 patch.object(conversation, 'retain', side_effect=lambda *args: args) as retained:
             conversation.execute({}, 'conversation', 'restart-and-reconnect', None)
         status, obs = retained.call_args.args[4], retained.call_args.args[5]
-        self.assertEqual(status, 'unverified')
+        self.assertEqual(status, 'passed')
         self.assertTrue(obs['pre_restart_session_retained'])
         self.assertEqual(obs['sub_assertions'], {
             'pre_restart_gui_turn_observed': True,
             'post_restart_session_retained_observed': True,
-            'live_stream_reconnect_observed': False,
+            'live_stream_reconnect_observed': True,
         })
 
         # Negative control: session lost after restart -> failed
         with patch.object(conversation_gui, 'InstalledApp', side_effect=[_fake_app(rev=4, pid=1001), _fake_app(rev=5, pid=1002)]), \
-                patch.object(conversation_gui, 'ProviderFixture', return_value=provider), \
+                patch.object(conversation_gui, 'ReconnectProvider', return_value=provider), \
+                patch.object(conversation_gui, 'desktop_performance_capture'), \
+                patch.object(conversation_gui, 'reconnect_during_turn', return_value={'live_stream_reopened_before_completion': True}), \
                 patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
                 patch.object(conversation_gui, 'GuiToolTurn', return_value=_fake_turn('completed')), \
+                patch.object(conversation_gui, 'invocations', return_value=_fake_turn().wait.return_value), \
                 patch.object(conversation_gui, 'project_for_owned_root', return_value={'project_id': 'proj-1', 'root_id': 'root-1'}), \
                 patch.object(conversation_gui, 'sessions_for_project', side_effect=[
                     [{'id': 'sess-1', 'status': 'idle'}],
@@ -125,21 +138,14 @@ class ProtectedGuiConversationTests(unittest.TestCase):
         self.assertEqual(st_lost, 'failed')
         self.assertFalse(obs_lost['pre_restart_session_retained'])
 
-    def test_approvals_and_mcp_protected_gui_unverified_and_negative_control(self):
-        with patch.object(conversation_gui, 'InstalledApp', return_value=_fake_app()), \
-                patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}), \
+    def test_approvals_and_mcp_routes_the_actual_installed_case(self):
+        from linux_release.installed_cases import mcp_fixture
+        receipt = ('unverified', {'sub_assertions': {}}, {})
+        with patch.object(mcp_fixture, 'qualify', return_value=receipt) as verify, \
                 patch.object(conversation, 'retain', side_effect=lambda *args: args) as retained:
             conversation.execute({}, 'conversation', 'approvals-and-mcp', None)
-        self.assertEqual(retained.call_args.args[4], 'unverified')
-        self.assertEqual(retained.call_args.args[5]['sub_assertions'], {
-            'protected_gui_launch_observed': True,
-            'tool_approval_prompt_observed': False,
-            'disposable_mcp_server_tool_observed': False,
-        })
-
-        with patch.object(conversation_gui, 'InstalledApp', return_value=_fake_app(health_status=503)), \
-                patch.object(conversation_gui, 'interactive_window', return_value={'visible': True}):
-            self.assertEqual(conversation_gui.approvals_and_mcp_protected_gui({})[0], 'failed')
+        verify.assert_called_once_with({})
+        self.assertEqual(retained.call_args.args[4:], receipt)
 
     def test_select_discovered_model_via_ui_and_default_model_policy_negative_controls(self):
         from contextlib import ExitStack

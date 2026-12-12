@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -41,14 +40,18 @@ func TestApprovalCardsKeepInvokingContextForHolderObservations(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	p := &cardContextProvenance{t: t, want: ctx}
-	_, err := (&ListenCheckpointBroker{Provenance: p}).buildListenCard(ctx,
-		tools.LocalListenAsk{ProjectDir: t.TempDir()}, "child", "root", []uint16{8000})
+	broker := &LocalNetworkCheckpointBroker{Provenance: p}
+	_, err := broker.buildPortCard(ctx, localPortCardInput{
+		ProjectDir: t.TempDir(), ListenRequested: true, ListenPorts: []uint16{8000},
+	}, "child", "root")
 	testutil.FailErr(t, "build listen card", err)
-	_, err = (&LoopbackCheckpointBroker{Provenance: p}).buildCard(ctx,
-		tools.LoopbackConnectAsk{ProjectDir: t.TempDir()}, "child", "root", []uint16{8001})
+	_, err = broker.buildPortCard(ctx, localPortCardInput{
+		ProjectDir: t.TempDir(), ConnectRequested: true, ConnectPorts: []uint16{8001},
+	}, "child", "root")
 	testutil.FailErr(t, "build loopback card", err)
-	_, err = (&LocalNetworkCheckpointBroker{Provenance: p}).buildCard(ctx,
-		tools.LocalNetworkAsk{ProjectDir: t.TempDir(), ListenPorts: []uint16{8002}, ConnectPorts: []uint16{8003}}, "child", "root")
+	_, err = broker.buildPortCard(ctx, localPortCardInput{
+		ProjectDir: t.TempDir(), ListenRequested: true, ListenPorts: []uint16{8002}, ConnectRequested: true, ConnectPorts: []uint16{8003},
+	}, "child", "root")
 	testutil.FailErr(t, "build local network card", err)
 	if p.calls != 4 {
 		t.Fatalf("observed %d port holders, want all four", p.calls)
@@ -99,9 +102,9 @@ func TestWriteRootAndReadPathDenialCauseAttribution(t *testing.T) {
 }
 
 func assertBrokerRuleDenialAttribution(t *testing.T) {
-	denyRoot := filepath.Join(t.TempDir(), "blocked-write")
+	denyRoot := filepath.Join(fspath.CanonicalPath(t.TempDir()), "blocked-write")
 	denyWriteRule := settings.ApprovalRule{
-		Category: settings.ApprovalCategoryWriteRoot,
+		Category: settings.ApprovalCategoryPath,
 		Pattern:  denyRoot,
 		Effect:   settings.ApprovalEffectDeny,
 		Source: settings.ApprovalRuleSource{
@@ -297,7 +300,7 @@ func assertBrokerHumanAndExpiredAttribution(t *testing.T) {
 }
 
 func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
-	state := t.TempDir()
+	state := fspath.CanonicalPath(t.TempDir())
 	t.Setenv("LYCAON_CONFIG_DIR", state)
 	t.Setenv("LYCAON_SANDBOX_DENY_READ", "")
 	target := filepath.Join(state, "authority")
@@ -321,11 +324,12 @@ func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
 			t.Fatalf("unexpected approved scope: %+v", card.Plan.Options)
 		}
 		option := card.Plan.Options[0]
-		if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityControlPlanePermit {
+		if len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityGrant ||
+			option.Authority[0].Grant == nil || option.Authority[0].Grant.Predicate.ControlPlane == nil || option.Authority[0].Grant.Permit == nil {
 			t.Fatalf("unexpected authority: %+v", option.Authority)
 		}
 		delta := option.Authority[0]
-		binding := delta.ControlPlaneAccess.Binding
+		binding := delta.Grant.Predicate.ControlPlane.Binding
 		if binding.Path != pathgrant.Canonical(target) || binding.Access != confine.AccessRead || binding.Subject != confine.ControlPlaneStateTree {
 			t.Fatalf("unexpected binding: %+v", binding)
 		}
@@ -333,9 +337,9 @@ func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
 			return sandboxAskResolution{Answered: true, Raised: true, Denied: true, HumanDeclined: true}, nil
 		}
 		identity := confine.ControlPlaneInvocation{
-			SessionID: delta.SessionID, ToolCallID: delta.ToolCallID,
+			SessionID: delta.Grant.Permit.Identity.SessionID, ToolCallID: delta.Grant.Permit.Identity.ToolCallID,
 		}
-		created, err := runtime.InstallControlPlaneAccess(identity, binding, delta.ActionDigest, "checkpoint")
+		created, err := runtime.InstallControlPlaneAccess(identity, binding, delta.Grant.Permit.ActionDigest, "checkpoint")
 		testutil.FailErr(t, "install reviewed read", err)
 		if !created {
 			t.Fatal("first checkpoint did not issue a permit")
@@ -358,7 +362,7 @@ func TestControlPlaneReadReviewInstallsOnlyTheCurrentCall(t *testing.T) {
 	if !second.Denied || second.Authorized || second.ControlPlanePermit != nil || reviews != 2 {
 		t.Fatalf("the previous review covered another call: %+v", second)
 	}
-	if roots := runtime.SessionWriteRoots(in.SessionID); len(roots) != 0 {
+	if roots := runtime.SessionWriteRoots(in.SessionID, ""); len(roots) != 0 {
 		t.Fatalf("one-use review installed reusable access: %v", roots)
 	}
 }

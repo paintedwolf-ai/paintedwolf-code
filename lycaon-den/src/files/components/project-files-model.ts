@@ -7,7 +7,11 @@ export function fileBufferKey(
   jobId?: string,
   fileId?: string,
   branchId?: string,
+  workspaceKey?: string,
 ): FileBufferKey {
+  if (workspaceKey?.trim()) {
+    return `worker:${workspaceKey.trim()}\u0000${rootId}\u0000${path}`;
+  }
   const overlay = jobId?.trim() ? `\u0000${jobId.trim()}` : "";
   const branchTag = !fileId?.trim() && branchId?.trim() ? `\u0000@${branchId.trim()}` : "";
   const identity = fileId?.trim()

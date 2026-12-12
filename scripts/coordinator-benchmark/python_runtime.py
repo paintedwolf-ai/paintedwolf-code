@@ -9,8 +9,9 @@ import venv
 
 
 def runtime_identity(requirements):
-    base = pathlib.Path(sys._base_executable).resolve()
-    fingerprint = hashlib.sha256(base.read_bytes()).hexdigest()
+    # A copied venv launcher may report the host's generic python3 as its
+    # base, even when that command runs a different Python version.
+    fingerprint = hashlib.sha256(pathlib.Path(sys.executable).read_bytes()).hexdigest()
     return hashlib.sha256(requirements + sys.version.encode() + fingerprint.encode()).hexdigest()[:16]
 
 
@@ -27,7 +28,7 @@ def main():
     with (environment.parent/(environment.name+'.lock')).open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         if not marker.exists():
-            venv.EnvBuilder(with_pip=True,clear=True).create(environment)
+            venv.EnvBuilder(with_pip=True,clear=True,symlinks=True).create(environment)
             subprocess.run([str(python),'-m','pip','install','--disable-pip-version-check','-r',str(requirements)],check=True)
             marker.write_text(digest)
     env={**os.environ,'PATH':str(python.parent)+os.pathsep+os.environ.get('PATH','')}

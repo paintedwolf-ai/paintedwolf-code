@@ -72,6 +72,7 @@ export function createFilesTabCommands(options: FilesTabCommandsOptions) {
         rootLabel: existing.rootLabel,
         path: existing.path,
         jobId: existing.jobId,
+        workspaceKey: existing.workspaceKey,
         ...(existing.source === "trust_change" || existing.source === "git_preview"
           ? { previewSource: existing, kind: existing.kind, diffPreview: existing.diffPreview }
           : {}),
@@ -85,6 +86,7 @@ export function createFilesTabCommands(options: FilesTabCommandsOptions) {
       rootLabel: rootLabelFor(entry.rootId),
       path: entry.path,
       jobId: entry.jobId,
+      workspaceKey: entry.workspaceKey,
       intent: "transient",
       revealLine: entry.line,
     });
