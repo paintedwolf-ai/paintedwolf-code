@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from checkpoint import Checkpoints, ReferenceCache, exclusive_run
+from checkpoint import Checkpoints, exclusive_run
 
 
 class Recovery(unittest.TestCase):
@@ -62,23 +62,6 @@ class Recovery(unittest.TestCase):
                     (broken / "state.pt").write_bytes(b"corrupt")
                 store.save({"cursor":{"step":4}})
                 self.assertTrue(intact.exists())
-
-    def test_reference_scores_survive_reopen_and_detect_corruption(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "cache.sqlite"
-            cache = ReferenceCache(path,"identity")
-            cache.put("sample",-4.)
-            cache.close()
-            cache = ReferenceCache(path,"identity")
-            self.assertEqual(cache.get("sample"),-4.)
-            with cache.db:
-                cache.db.execute("UPDATE scores SET value=-5")
-            self.assertIsNone(cache.get("sample"))
-            cache.put("sample",-4.)
-            cache.close()
-            other = ReferenceCache(path,"other")
-            self.assertIsNone(other.get("sample"))
-            other.close()
 
 
 if __name__ == "__main__":

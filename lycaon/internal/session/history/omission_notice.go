@@ -10,6 +10,9 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// omissionSignalPrefix starts the HostSignalID of a request's history omission
+// notice. formatOmissionSignal and parseOmissionSignal are its only formatter
+// and parser.
 const omissionSignalPrefix = "history-omission:"
 
 func effectiveRecallAvailable(ctx context.Context, recallAvailable func(context.Context, *api.Session) bool, sess *api.Session) bool {

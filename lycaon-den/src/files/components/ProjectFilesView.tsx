@@ -19,7 +19,7 @@ import { ResizeHandle } from "../../components/primitives/ResizeHandle.tsx";
 import { ProjectLoadingStage } from "../../components/shell/ProjectLoadingStage.tsx";
 import { filesTreeClaimed, filesTreeCollapsed } from "../tree/files-tree-window-state.ts";
 import { createFilesWorkspace } from "../source/files-workspace.ts";
-import { selectedProjectWorktreeIds } from "../source/files-checkout-scope.ts";
+import { activeProjectWorktreeIds } from "../source/files-checkout-scope.ts";
 import { FilesStageDialogs } from "./FilesStageDialogs.tsx";
 import { getFilesStagePaneMode, subscribeFilesStagePaneMode } from "../review/review-pane.ts";
 import { useProjectFilesController } from "./useProjectFilesController.ts";
@@ -38,7 +38,7 @@ export function ProjectFilesView(props: ProjectFilesViewProps) {
   const sourceSessionId = () => untrack(chatSessionId);
   const workspace = createFilesWorkspace({
     projectId: props.projectId, roots: () => props.roots, client, chatSessionId,
-    worktreeIds: () => selectedProjectWorktreeIds(props.appStore, props.projectId),
+    worktreeIds: () => activeProjectWorktreeIds(props.projectId),
     reachable: () => isBackendReachable(props.appStore.state.sidecarStatus),
     restoreHotExit: () => props.restoreHotExit !== false,
   });
@@ -89,7 +89,7 @@ export function ProjectFilesView(props: ProjectFilesViewProps) {
   });
   const {
     selectedEntry, setSelectedEntry, selectedProjectRoot, selectedFolder,
-    filterOpen, setFilterOpen, filterQuery, setFilterQuery, renaming, setRenaming,
+    renaming, setRenaming,
     mutations, trashConfirm, commitRename, onMovePath, sourceHistory, runSourceHistory,
     tree, setTreeHandle, browse, treeReveal, lifecycleHooks, createTargetDir,
     explicitTreeReveal, revealInTree, copyAbsolutePathRef, copyRelativePathRef,
@@ -256,10 +256,6 @@ export function ProjectFilesView(props: ProjectFilesViewProps) {
                 onOpenFile={openFile}
                 onRevertFile={(rootId, path) => void runFileRevert(rootId, path)}
                 createEntry={createEntry}
-                filterQuery={filterQuery()}
-                onFilterQueryChange={setFilterQuery}
-                filterOpen={filterOpen()}
-                onFilterClose={() => setFilterOpen(false)}
                 renaming={renaming()}
                 onCommitRename={commitRename}
                 onCancelRename={() => setRenaming(null)}

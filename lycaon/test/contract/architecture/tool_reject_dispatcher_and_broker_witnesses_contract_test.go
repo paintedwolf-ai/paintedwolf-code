@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolexecution"
@@ -191,8 +192,9 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"param github.com/lycaon/lycaon/internal/toolexecution.approvalRefusalReject.cause",
 	)
 
+	outsideWriteSubject := pathgrant.Subject{Path: outsideWrite, Access: pathgrant.AccessWrite}
 	execNoWritePreflight := toolexecution.NewExecutor(nil, nil, "implement")
-	_, err = execNoWritePreflight.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-1", ">", outsideWrite, outsideDir)
+	_, err = execNoWritePreflight.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-1", ">", outsideWriteSubject)
 	witnesses.record(t,
 		"redirect write root without writeRootPreflight",
 		err,
@@ -208,7 +210,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			DenialCause: isolation.PathDenialUserDeclined,
 		}, nil
 	})
-	_, err = execWriteDeclined.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-2", ">", outsideWrite, outsideDir)
+	_, err = execWriteDeclined.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-2", ">", outsideWriteSubject)
 	witnesses.record(t,
 		"redirect write root preflight declined by user",
 		err,
@@ -230,7 +232,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		exec.Boundary.SetWriteRootPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (toolexecution.PathPreflightResult, error) {
 			return toolexecution.PathPreflightResult{DenialCause: denial.cause}, nil
 		})
-		_, err := exec.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-denied", ">", outsideWrite, outsideDir)
+		_, err := exec.Boundary.ReviewRedirectRoot(ctx, baseTC, "exec-denied", ">", outsideWriteSubject)
 		witnesses.record(t, "redirect root "+string(denial.cause), err, denial.code,
 			"field github.com/lycaon/lycaon/internal/toolexecution.PathPreflightResult.DenialCause",
 			rejectinventory.Source{Function: executionPackage + "." + denial.function, Target: rejectCarrier})

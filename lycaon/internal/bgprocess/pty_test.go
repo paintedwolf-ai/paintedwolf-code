@@ -52,7 +52,7 @@ func TestStartPTYDriveSendReadClose(t *testing.T) {
 		t.Helper()
 		var buf strings.Builder
 		testutil.WaitFor(t, "the terminal echoes the input", func() bool {
-			res, err := reg.Terminal.ReadPTY("s1", handle, PTYReadOpts{Idle: 50 * time.Millisecond, Timeout: 250 * time.Millisecond})
+			res, err := reg.Terminal.ReadPTY(t.Context(), "s1", handle, PTYReadOpts{Idle: 50 * time.Millisecond, Timeout: 250 * time.Millisecond})
 			if err != nil {
 				return false
 			}
@@ -102,7 +102,7 @@ func TestReadPTYIdleNoHang(t *testing.T) {
 	testutil.FailErr(t, "StartPTY", err)
 	defer func() { _, _ = reg.Terminal.ClosePTY("s1", handle) }()
 
-	res, err := reg.Terminal.ReadPTY("s1", handle, PTYReadOpts{Idle: 100 * time.Millisecond, Timeout: 2 * time.Second})
+	res, err := reg.Terminal.ReadPTY(t.Context(), "s1", handle, PTYReadOpts{Idle: 100 * time.Millisecond, Timeout: 2 * time.Second})
 	testutil.FailErr(t, "ReadPTY", err)
 	if !strings.Contains(res.Text, "hi") {
 		t.Fatalf("text = %q", res.Text)

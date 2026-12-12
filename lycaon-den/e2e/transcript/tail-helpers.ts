@@ -13,6 +13,7 @@ type TailBoundaryTrace = {
     clientHeight: number;
     viewportWidth: number;
     transcriptEnd: number;
+    paintedTail: number;
     afterRunway: number;
   }>;
 };
@@ -54,6 +55,8 @@ export async function startTailBoundaryTrace(page: Page) {
             clientHeight: host.clientHeight,
             viewportWidth: host.clientWidth,
             transcriptEnd: transcriptEnd.getBoundingClientRect().bottom,
+            paintedTail: Math.max(0, transcriptEnd.getBoundingClientRect().bottom
+              - body.getBoundingClientRect().top + clearance - host.clientHeight),
             afterRunway:
               Number.parseFloat(
                 host.querySelector<HTMLElement>(

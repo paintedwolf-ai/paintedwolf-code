@@ -99,10 +99,14 @@ type PackSymbol struct {
 	Kind string
 	Name string
 	Line int
+	// Rollup marks a synthetic "+N more" row; Path is its label, not a path.
+	Rollup bool
 }
 
 // PackWindow is a symbol-anchored source window (substance tier).
 type PackWindow struct {
+	// Inline marks a window over supplied content rather than a source file.
+	Inline    bool
 	Path      string
 	StartLine int
 	EndLine   int
@@ -236,6 +240,10 @@ type SubtreeNode struct {
 	CursorScope     string
 	Revision        uint64 // source-catalog generation
 	Material        Material
+
+	// Rollup marks a synthetic "+N more" row standing for RollupChildren children.
+	Rollup         bool
+	RollupChildren int
 }
 
 // SubtreeRemainder describes children outside a bounded metadata page.

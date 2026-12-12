@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/authzledger"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostresources"
@@ -215,7 +216,7 @@ func collectBatch6AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execHostRejected := newBatch6Executor(t, nil)
 	execHostRejected.Approvals.SetCheckpointManager(
 		ctx,
-		batch6StubCheckpointManager{final: &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected}},
+		batch6StubCheckpointManager{final: &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected, ResolvedBy: authzledger.ResolvedByHuman}},
 		batch6StubApprovalGate{result: &hitl.ApprovalResult{Decision: hostDecision}},
 	)
 	t.Cleanup(func() { _ = execHostRejected.Approvals.ReleaseEgressResolver(context.Background()) })

@@ -5,11 +5,25 @@ validates a percentage; `coverage_policy.py 62.4 62` exits 1 below the floor.
 """
 
 from decimal import Decimal, InvalidOperation
+from fnmatch import fnmatchcase
+from functools import cache
 import json
 from pathlib import Path
 import sys
 
 POLICY = Path(__file__).resolve().parent / "coverage-policy.json"
+
+
+@cache
+def test_code_rule():
+    path = Path(__file__).resolve().parents[1] / "lycaon/test/contract/maintainability/test-code.json"
+    return json.loads(path.read_text())
+
+
+def is_test_code(path):
+    rule = test_code_rule()
+    return (any(part in rule["directories"] for part in path.parts[:-1])
+            or any(fnmatchcase(path.name, glob) for glob in rule["names"]))
 
 
 def percentage(value):
@@ -47,14 +61,41 @@ def changed(language):
 
 
 def python_suites():
-    """The Python suites that measure scripts: a discovery start directory, a file pattern, and optional requirements."""
+    """The Python suites that measure scripts: a discovery start directory, a file pattern, and optionally a
+    requirements file, an entry point that replaces discovery, and the verification plan's change areas whose
+    paths alone select the suite when no changed source is measured."""
     value = policy().get("python", {}).get("suites")
     if not isinstance(value, dict) or not value:
         raise ValueError("python.suites must declare at least one suite")
     for name, suite in value.items():
-        if (not isinstance(suite, dict) or not {"start", "pattern"} <= set(suite) <= {"start", "pattern", "requirements"}
-                or not all(isinstance(item, str) and item for item in suite.values())):
-            raise ValueError(f"python suite {name} needs a start directory, a pattern, and optionally a requirements file")
+        if (not isinstance(suite, dict)
+                or not {"start", "pattern"} <= set(suite) <= {"start", "pattern", "requirements", "entry", "areas"}
+                or not all(isinstance(item, str) and item for key, item in suite.items() if key != "areas")
+                or not isinstance(suite.get("areas", []), list)
+                or not all(isinstance(item, str) and item for item in suite.get("areas", []))):
+            raise ValueError(f"python suite {name} needs a start directory, a pattern, and optionally a requirements "
+                             "file, an entry point and selecting change areas")
+    return value
+
+
+def portable_python_witnesses():
+    """The Go test binaries that witness Portable Python statements natively: the packages each runs, the tests it
+    selects, whether it needs the staged image or the Git engine, and the target packages without which it is
+    not run."""
+    value = policy().get("go", {}).get("portable_python_witnesses")
+    if not isinstance(value, dict) or not value:
+        raise ValueError("go.portable_python_witnesses must declare at least one witness")
+    for name, witness in value.items():
+        if (not isinstance(witness, dict)
+                or not {"binaries", "tests"} <= set(witness) <= {"binaries", "tests", "image", "git", "when_targets"}
+                or not isinstance(witness["tests"], str) or not witness["tests"]
+                or not all(isinstance(witness.get(key, []), list) and all(isinstance(item, str) and item
+                                                                          for item in witness.get(key, []))
+                           for key in ("binaries", "when_targets"))
+                or not witness["binaries"]
+                or not all(witness.get(key, True) is True for key in ("image", "git"))):
+            raise ValueError(f"portable Python witness {name} needs binaries, a test selection, and optional "
+                             "image, git and when_targets")
     return value
 
 

@@ -53,8 +53,8 @@ it("resolves creation targets from folders, files, and the project root", () => 
 });
 
 it("defers explicit reveal until the matching workspace settles", () => {
-  const f = fixture(); f.interaction.setFilterQuery("stale filter"); f.interaction.revealInTree(" ", "src/file.ts");
-  expect(f.options.showFilesTree).toHaveBeenCalledOnce(); expect(f.interaction.filterQuery()).toBe("");
+  const f = fixture(); f.interaction.revealInTree(" ", "src/file.ts");
+  expect(f.options.showFilesTree).toHaveBeenCalledOnce();
   expect(f.tree.revealPath).not.toHaveBeenCalled(); f.setSettled(true);
   flush();
   expect(f.tree.revealPath).toHaveBeenCalledWith("root", "src/file.ts", false);

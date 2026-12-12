@@ -47,7 +47,11 @@ func ProjectToolMessage(projectID, sessionID string, msg api.Message, toolName s
 		// Index each observed egress host separately.
 		return append(rows, egressObservationRows(projectID, sessionID, msg.ID, revealRef, ts, content)...)
 	}
-	rows := webObservationRows(projectID, sessionID, msg.ID, revealRef, ts, toolName, content)
+	var args map[string]any
+	if msg.ToolResult != nil {
+		args = msg.ToolResult.ToolArgs
+	}
+	rows := webObservationRows(projectID, sessionID, msg.ID, revealRef, ts, toolName, content, args)
 	for i := range rows {
 		rows[i].Tool = toolName
 	}
@@ -158,7 +162,7 @@ type webHit struct {
 	Snippet string
 }
 
-func webObservationRows(projectID, sessionID, messageID, revealRef, ts, toolName, content string) []IndexRow {
+func webObservationRows(projectID, sessionID, messageID, revealRef, ts, toolName, content string, args map[string]any) []IndexRow {
 	switch toolName {
 	case "web_search":
 		var payload struct {
@@ -192,7 +196,9 @@ func webObservationRows(projectID, sessionID, messageID, revealRef, ts, toolName
 		}
 		return out
 	case "fetch_url":
-		url := extractFetchURL(content)
+		// The page is the one the call asked for, not a URL its text mentions.
+		url, _ := args["url"].(string)
+		url = strings.TrimSpace(url)
 		if url == "" {
 			return nil
 		}
@@ -214,16 +220,6 @@ func webObservationRows(projectID, sessionID, messageID, revealRef, ts, toolName
 	default:
 		return nil
 	}
-}
-
-func extractFetchURL(content string) string {
-	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://") {
-			return strings.Fields(line)[0]
-		}
-	}
-	return ""
 }
 
 func truncateSnippet(s string, max int) string {

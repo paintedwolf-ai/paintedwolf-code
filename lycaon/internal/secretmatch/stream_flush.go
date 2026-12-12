@@ -18,7 +18,8 @@ func (s *streamScreen) flush(ctx context.Context, dst io.Writer, raw string, mas
 		}
 	}
 	parts := int64(count) * int64(len(mask.spans)+1)
-	charge := (parts+lineParts)*2048 + int64(count)*512
+	// Reserve the fused Match slice beside the masked hits.
+	charge := (parts+lineParts)*2048 + (int64(count)+parts)*512
 	if count > 0 {
 		prefix := raw[int(s.emit-s.base):int(cutoff-s.base)]
 		charge += int64(len(prefix)) * 8
@@ -38,15 +39,11 @@ func (s *streamScreen) flush(ctx context.Context, dst io.Writer, raw string, mas
 		hits = append(hits, hit)
 	}
 	hits = mask.outside(hits)
-	work := int64(len(hits)) * int64(len(hits)) * 2
+	work := int64(len(hits)) * int64(len(hits))
 	if work > s.bounds.DetectorWork {
 		return &StreamLimitError{"screen_work_units", s.bounds.DetectorWork, work}
 	}
-	if err := propagateNonDisclosable(hits, ctx.Err); err != nil {
-		return err
-	}
-	var err error
-	hits, err = mergeContainerEvidence(hits, ctx.Err)
+	hits, err := fuseEvidence(hits, ctx.Err)
 	if err != nil {
 		return err
 	}

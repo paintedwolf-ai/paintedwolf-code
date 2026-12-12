@@ -5,6 +5,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -18,6 +19,10 @@ import (
 func TestSetModePublishesRootLifecycleAndRejectsWorkerChanges(t *testing.T) {
 	ctx := t.Context()
 	sessions := storetest.New(t, testdbseed.DefaultProjectID)
+	hub := events.NewMemoryHub()
+	publisher := &events.Publisher{Hub: hub}
+	outbox := eventoutbox.New(sessions.DB(), hub)
+	sessions.SetEventOutbox(outbox, publisher)
 	ask := api.SessionModeAsk
 	root, err := sessions.Sessions.Create(ctx, api.CreateSessionRequest{Mode: &ask}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create Ask chat", err)
@@ -25,13 +30,13 @@ func TestSetModePublishesRootLifecycleAndRejectsWorkerChanges(t *testing.T) {
 	testutil.FailErr(t, "create worker chat", err)
 	_, err = sessions.Turns.BeginTurn(ctx, store.TurnStart{SessionID: root.ID, ProjectID: root.ProjectID, Origin: store.TurnOriginUser})
 	testutil.FailErr(t, "begin Ask turn", err)
+	testutil.FailErr(t, "deliver setup events", outbox.Wait(ctx))
 
-	hub := events.NewMemoryHub()
 	stream, unsubscribe, err := hub.Subscribe(ctx, events.Subscription{Project: root.ProjectID, Viewer: testutil.HostOwner()})
 	testutil.FailErr(t, "subscribe to chat updates", err)
 	defer unsubscribe()
 	service := New(sessions.Sessions, nil, nil, nil, nil, Lifecycle{})
-	service.SetPublisher(&events.Publisher{Hub: hub})
+	service.SetPublisher(publisher)
 
 	if _, err := service.SetMode(ctx, worker.ID, api.SessionModeAgent); !errors.Is(err, ErrWorkerChildLifecycle) {
 		t.Fatalf("worker mode change = %v, want %v", err, ErrWorkerChildLifecycle)
@@ -44,6 +49,7 @@ func TestSetModePublishesRootLifecycleAndRejectsWorkerChanges(t *testing.T) {
 	if _, err := service.SetMode(ctx, root.ID, ask); !errors.Is(err, store.ErrSessionModeLocked) {
 		t.Fatalf("started Agent chat change = %v, want %v", err, store.ErrSessionModeLocked)
 	}
+	testutil.FailErr(t, "deliver chat mode update", outbox.Wait(ctx))
 	hub.FlushDebounced()
 	envelope := testutil.Receive(t, "chat mode update", stream)
 	var event api.SessionEvent

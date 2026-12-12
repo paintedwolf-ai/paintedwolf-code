@@ -33,16 +33,16 @@ func (v *View) ReplaceOnDemandRoots(ctx context.Context, demand []Root) (bool, e
 		if _, exists := roots[root.ID]; !root.OnDemand || exists {
 			return false, ErrAddress
 		}
-		roots[root.ID] = root.Root
+		roots[root.ID] = root
 	}
 	for _, root := range v.rootOrder[start:] {
-		if root.Root != roots[root.ID] {
+		if root.Root != roots[root.ID].Root {
 			v.demandReleases[root.ID]()
 			delete(v.demandReleases, root.ID)
 		}
 	}
 	for _, root := range demand {
-		if root.Root != current[root.ID] {
+		if root.Root != current[root.ID].Root {
 			v.holdDemandRoot(ctx, root)
 		}
 	}
@@ -82,7 +82,7 @@ func (v *View) RefreshOnDemandDirectories(rootID string, dirs []string) {
 				break
 			}
 			if current == "." {
-				v.loadLocked(root, dir)
+				v.loadLocked(root.Root, dir)
 				break
 			}
 		}

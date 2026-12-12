@@ -19,6 +19,7 @@ import uuid
 import yaml
 import completion
 from capture import MODEL_CONTROLS, describe
+from capture_storage import stage_private_config
 from application_environment import require_launcher_runtime
 from built_runtime import verify_application
 from episode import episode, reattachment_order
@@ -37,7 +38,6 @@ from snapshot import ROOT, identity, file_hash
 
 IMPLEMENTATION = identity(implementation_files(pathlib.Path(__file__).parent))
 
-CREDENTIALS = ['providers.local.yaml', 'model-policy.yaml', 'credential-vault.age', '.credential-vault-development-identity']
 
 
 def validate_repetitions(value):
@@ -61,11 +61,7 @@ def episode_plan(models, operation_ids, repetitions, seed):
 def configure(source, destination, roster):
     if 'requested_settings' in roster:
         raise ValueError('benchmark controls come from the application, not the roster')
-    for name in CREDENTIALS:
-        path = source / name
-        if path.exists():
-            shutil.copyfile(path, destination / name)
-            (destination / name).chmod(0o600)
+    stage_private_config(source, destination)
     providers = yaml.safe_load((destination / 'providers.local.yaml').read_text())
     providers.pop('model_thinking', None)
     by_id = {p['id']: p for p in providers['providers']}
@@ -264,11 +260,7 @@ def run(args):
             cases = selected_operations(manifest, options['mode'], options['tier'], options['cases'])
             prepare_target(args.out, selection, IMPLEMENTATION, cases)
         private = args.out / 'credentials'
-        private.mkdir(exist_ok=True, mode=0o700)
-        for name in CREDENTIALS:
-            if (args.source_config / name).exists():
-                shutil.copyfile(args.source_config / name, private / name)
-                (private / name).chmod(0o600)
+        stage_private_config(args.source_config, private)
         (private / 'resolved').mkdir(exist_ok=True, mode=0o700)
         if args.resume and (args.out / 'plan.json').exists():
             plan = json.loads((args.out / 'plan.json').read_text())

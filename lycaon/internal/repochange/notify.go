@@ -38,6 +38,9 @@ type Event struct {
 	WorktreeEpoch uint64
 	// EpochBootID distinguishes generations created by different host processes.
 	EpochBootID string
+	// OpenedEpoch, on a resync that reports only a watch opening, is the
+	// generation from which that watch delivers every change; zero otherwise.
+	OpenedEpoch uint64
 }
 
 // WorktreeChangeKind distinguishes content edits from membership changes.
@@ -58,15 +61,22 @@ type WorktreeChange struct {
 type StructuralPathSet struct {
 	Paths []string
 	Full  bool
+	// Through is the root generation that accepted the changes; zero when the
+	// producer did not say.
+	Through Epoch
 }
 
 func StructuralPaths(ev Event) StructuralPathSet {
 	if ev.Kind != WorktreeChanged {
 		return StructuralPathSet{}
 	}
+	through := Epoch{BootID: ev.EpochBootID, Value: ev.WorktreeEpoch}
+	if ev.OpenedEpoch != 0 {
+		through.Value = ev.OpenedEpoch
+	}
 	changes := normalizeWorktreeChanges(canonicalDir(ev.ProjectDir), ev.Paths, ev.Changes)
 	if len(changes) == 0 {
-		return StructuralPathSet{Full: true}
+		return StructuralPathSet{Full: true, Through: through}
 	}
 	paths := make([]string, 0, len(changes))
 	for _, change := range changes {
@@ -74,12 +84,12 @@ func StructuralPaths(ev Event) StructuralPathSet {
 		case WorktreeChangeContent:
 			continue
 		case WorktreeChangeResync:
-			return StructuralPathSet{Full: true}
+			return StructuralPathSet{Full: true, Through: through}
 		default:
 			paths = append(paths, change.Path)
 		}
 	}
-	return StructuralPathSet{Paths: paths}
+	return StructuralPathSet{Paths: paths, Through: through}
 }
 
 // Epoch is one process-monotonic worktree generation.

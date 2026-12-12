@@ -18,7 +18,7 @@ func TestStreamCappedToolCannotFinishAsSuccess(t *testing.T) {
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, Tools: []tools.ToolMeta{{Name: "read"}}, MaxTokens: 1}
 	completion, err := provider.Complete(t.Context(), req)
 	var truncated *failure.ProviderOutputTruncatedError
-	if !errors.As(err, &truncated) || truncated.CompletionTokens != 1 || !truncated.ToolCallTruncated || !truncated.NoAutomaticRetry || !truncated.NoCallsReleased || truncated.ToolName != "" {
+	if !errors.As(err, &truncated) || truncated.CompletionTokens != 1 || !truncated.ToolCallTruncated || truncated.NoAutomaticRetry || !truncated.NoCallsReleased || truncated.ToolName != "" {
 		t.Fatalf("cap = %+v, %v", completion, err)
 	}
 	if completion != nil && len(completion.ToolCalls) != 0 {
@@ -32,7 +32,7 @@ func TestCappedToolArgumentExposesOnlyRegisteredNameAndSize(t *testing.T) {
 	req := modelcall.CompletionRequest{Messages: []api.Message{{Role: api.MessageRoleUser, Content: "Fixture"}}, Tools: []tools.ToolMeta{{Name: "read"}}, MaxTokens: 4}
 	completion, err := provider.Complete(t.Context(), req)
 	var truncated *failure.ProviderOutputTruncatedError
-	if !errors.As(err, &truncated) || !truncated.NoAutomaticRetry || !truncated.NoCallsReleased || !truncated.ToolCallTruncated || truncated.ToolName != "read" || truncated.ToolArgsBytes != len(`{path:<|"|>private argument`) || strings.Contains(err.Error(), "private argument") {
+	if !errors.As(err, &truncated) || truncated.NoAutomaticRetry || !truncated.NoCallsReleased || !truncated.ToolCallTruncated || truncated.ToolName != "read" || truncated.ToolArgsBytes != len(`{path:<|"|>private argument`) || strings.Contains(err.Error(), "private argument") {
 		t.Fatalf("tool cap = %+v, %v", truncated, err)
 	}
 	if completion != nil && len(completion.ToolCalls) != 0 {
@@ -110,7 +110,7 @@ func TestStreamRefusesOldNativeProtocolBeforeBegin(t *testing.T) {
 }
 
 func TestRejectedOrCappedEnvelopeDiscardsBufferedCalls(t *testing.T) {
-	for _, fault := range []string{"buffered_then_orphan", "buffered_then_cap"} {
+	for fault, capped := range map[string]bool{"buffered_then_orphan": false, "buffered_then_cap": true} {
 		t.Run(fault, func(t *testing.T) {
 			t.Setenv("PW_NATIVEGEN_RESPONSE_FAULT", fault)
 			provider, _ := fixtureProvider(t)
@@ -126,6 +126,10 @@ func TestRejectedOrCappedEnvelopeDiscardsBufferedCalls(t *testing.T) {
 				}
 				if chunk.Done {
 					terminal = chunk.Err != nil
+					var truncated *failure.ProviderOutputTruncatedError
+					if errors.As(chunk.Err, &truncated) != capped || capped && !truncated.NoCallsReleased {
+						t.Fatalf("terminal error = %+v, want a cap that withheld its calls: %v", chunk.Err, capped)
+					}
 				}
 			}
 			if !terminal {

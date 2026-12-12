@@ -14,7 +14,7 @@ import (
 
 func insertWalkMessage(t *testing.T, store *Store, id, session, kind, visibility, content string, ord int64) {
 	t.Helper()
-	testdbseed.InsertSessionEntry(t, store.sqlDB, "entry-"+id, session, "utterance", id, ord)
+	testdbseed.InsertSessionEntry(t, store.sqlDB, "entry-"+id, session, ord)
 	_, err := store.sqlDB.ExecContext(t.Context(), `
 		INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority,
 		 trust_tier, kind, visibility, ord, ts)

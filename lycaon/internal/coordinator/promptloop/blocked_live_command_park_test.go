@@ -70,7 +70,7 @@ func TestFinalizePromptLoopRunFlushesCloseoutPolicyFeedback(t *testing.T) {
 					t.Fatalf("unexpected sessionID %q", sessionID)
 				}
 				taken++
-				return []api.Message{{ID: "pf-1", Role: api.MessageRoleUser, HostSignalID: "policy_feedback", Content: "Code: COMPLETION_REPORT_UNGROUNDED"}}, nil
+				return []api.Message{{ID: "pf-1", Role: api.MessageRoleUser, HostSignalID: api.HostSignalPolicyFeedback, Content: "Code: COMPLETION_REPORT_UNGROUNDED"}}, nil
 			},
 		},
 	})

@@ -50,6 +50,16 @@ func (g batch7StubApprovalGate) AskQuietLive(string, string) (hitl.AskQuiet, boo
 	return hitl.AskQuiet{}, false
 }
 
+func (g batch7StubApprovalGate) GrantCovers(hitl.ProposedAction) bool { return false }
+
+func (g batch7StubApprovalGate) NoteAskQuietSuppressed(string, string) {}
+
+func (g batch7StubApprovalGate) SecretFingerprintsCovered(string, string, string, string, []string) bool {
+	return false
+}
+
+func (g batch7StubApprovalGate) SecretRedactionStanding(string, []string) bool { return false }
+
 type batch7StubCheckpointManager struct {
 	hitl.CheckpointManager
 	final *hitl.CheckpointResponse
@@ -205,7 +215,8 @@ func collectBatch7AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execSockRejected.Approvals.SetCheckpointManager(
 		ctx,
 		batch7StubCheckpointManager{final: &hitl.CheckpointResponse{
-			Status: hitl.DecisionStatusRejected,
+			Status:     hitl.DecisionStatusRejected,
+			ResolvedBy: authzledger.ResolvedByHuman,
 		}},
 		batch7StubApprovalGate{result: &hitl.ApprovalResult{Decision: gateDecision}},
 	)

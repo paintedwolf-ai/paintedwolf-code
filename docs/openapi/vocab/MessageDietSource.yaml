@@ -1,0 +1,10 @@
+# MessageDietSource — which producer stamped a structure-preserving diet.
+name: MessageDietSource
+go_const_prefix: MessageDietSource
+description: >-
+  Which producer stamped a structure-preserving diet on a message.
+values:
+  - id: overlay_merge
+    comment: stamped an overlay promotion whose conflict markers must survive compaction.
+  - id: worker_envelope
+    comment: stamped a worker completion envelope, which survives deletion of its worker session.

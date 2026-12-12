@@ -154,41 +154,48 @@ The module metadata checksum is
 `h1:rTDwxRjufMKAkhTI/Mijd07nday1yOhf9qywjwz5Irw=`.
 The upstream license and source notices remain in the module directory.
 
-P07 adds a bounded detection entry around the same catalog, decoding, allowlist,
-keyword and provenance algorithms. Finding/index enumeration must reserve its
-storage before allocation. Existing unbounded entries retain their upstream
-behavior; complete command stream projection uses the bounded entry only.
-The narrow patch and focused controls record the supported accounting envelope.
+The [upstream manifest](gitleaks.upstream.json) records each archive member's
+digest and the files omitted from the runtime selection. The selection keeps the
+runtime packages, embedded default configuration, module metadata and license.
+The [zero-context patch](gitleaks.patch) records the local changes and additions.
+To reconstruct the fork, extract the selected files with the manifest's paths
+and apply the patch from that directory using `git apply --unidiff-zero`.
 
-The gitleaks snapshot omits upstream command generators, tests, fixtures, repository metadata, and unrelated documentation. It retains the transitive runtime packages, embedded default configuration, module metadata, and license. The complete original archive was verified against the module hash before selection; omitted files are not needed for the selected runtime and include upstream credential-shaped test examples.
+`DetectContext` and `DetectBounded` share the rule, decoding, allowlist and
+keyword implementations. Each decode pass folds the fragment using the same
+Unicode mapping as the configured keywords. The Aho-Corasick walk records
+pattern presence in a bitset. Each rule probes its keyword pattern numbers
+through the first hit. Rules without keywords always run.
 
-The local [gitleaks.patch](gitleaks.patch) adds `DetectBounded` through the shared
-`DetectContext` core. Its invocation-local meter reserves backing-store envelopes
-before index enumeration, Unicode decoding, finding growth, required-rule joins,
-and filter copies; it meters candidate counts and work separately. A reserved
-sentinel distinguishes complete enumeration from truncation. Refusal returns no
-partial findings. Keyword presence scans the exact configured keyword set rather
-than retaining every Aho-Corasick occurrence. Legacy calls retain their original
-unbounded behavior and use the same rule/codec/allowlist implementations.
+The bounded entry charges each raw byte examined while sizing the fold. It
+borrows canonical input. Changed input incurs a second raw-byte work charge
+and one allocation reservation for the full folded byte length, including
+replacement runes for malformed UTF-8. The walk charges each folded byte and
+each callback. Dispatch charges each rule visit and each keyword probe. Rule
+evaluation, decoding and filtering have separate work charges.
 
-These are conservative cumulative payload/allocation and selected-work
-reservations, not exact process RSS or a Go heap ceiling. Static catalog storage,
-regexp engine scratch, runtime metadata, logging infrastructure, and preexisting
-caller-owned input are outside this meter. The stream caller must reserve its
-owner buffers and the selected detector allowance before invoking it. Selected
-catalog configuration retains its existing two decode passes. Differential tests
-use synthetic custom catalog rules for codec/case/allowlist semantics, and
-resource/cancellation controls require an error with no partial findings.
+A finding carries the selected capture's half-open byte interval in the original
+fragment for redaction. Its serialized report retains the full match's line
+and column location. The decoder maps capture boundaries through every
+replacement layer, protecting the entire encoded unit where the capture falls
+inside one. A generic finding yields to a more specific finding only when the
+specific finding covers that source occurrence and satisfies the filter's
+existing content and rule checks.
 
-The bounded location adapter supplies newline byte positions to the original
-location calculation through an iterator, retaining its coordinates without
-materializing one newline array per rule. Enumeration returns unused sentinel
-reservations only after proving how many candidate arrays were allocated;
-actual capacities and conservative growth envelopes remain charged. The source
-selection and exact upstream omissions/checksums are recorded in
-[gitleaks.upstream.json](gitleaks.upstream.json).
+Complete command-stream projection uses the bounded entry. Its invocation-local
+meter reserves storage before index enumeration, decoding, finding growth,
+required-rule joins and filter copies. A reserved sentinel distinguishes complete
+enumeration from truncation. Enumeration returns unused sentinel reservations
+after determining the candidate arrays actually allocated. Refusal returns an
+error and zero findings. The bounded location adapter iterates newline positions
+to avoid materializing a newline array per rule.
 
-The gitleaks patch uses zero-context hunks to record exact selected-source changes without treating upstream patch context indentation as repository whitespace.
+These are cumulative logical payload, allocation and work budgets. Static
+catalog storage, regexp engine scratch, runtime metadata, logging infrastructure
+and preexisting caller-owned input are outside the meter. The stream caller
+reserves its own buffers and the selected detector allowance. The selected
+catalog permits two decode passes.
+
 ## Native predicate ERE execution
 
 `regexp2/` is the runtime source subset of the already selected

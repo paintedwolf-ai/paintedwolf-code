@@ -10,12 +10,16 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// coordinatorDraftSlotEligible identifies turns that own a draft rail.
+// streamsOnDraftRail identifies turns whose provisional row is a live draft
+// while it streams: every turn outside a worker, whatever its tool profile.
+func streamsOnDraftRail(sess *api.Session) bool {
+	return sess != nil && !sess.IsWorkerChild()
+}
+
+// coordinatorDraftSlotEligible identifies turns that keep guard retries on one
+// draft rail row.
 func coordinatorDraftSlotEligible(sess *api.Session, profileID string) bool {
-	if sess == nil || sess.IsWorkerChild() {
-		return false
-	}
-	return guard.IsCoordinatorProfile(profileID)
+	return streamsOnDraftRail(sess) && guard.IsCoordinatorProfile(profileID)
 }
 
 // ensureCoordinatorDraftSlot keeps guard retries on one draft rail.

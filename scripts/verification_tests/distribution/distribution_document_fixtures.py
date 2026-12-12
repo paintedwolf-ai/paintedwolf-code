@@ -72,6 +72,7 @@ def prepared_document(root, registry, sign, version='1.2.3', *, updater_bytes=No
 
 def cache_receipt(request, public_keys):
     """A complete declared availability record; no claim of native NAR verification."""
+    from scripts.nix_cache.admission import OBJECT_HEADERS
     from scripts.nix_cache.publication import availability
     closure = {output: {'nar_hash': 'sha256-' + base64.b64encode(bytes(32)).decode(), 'nar_bytes': 1,
                         'references': [], 'derivation': output + '.drv'} for output in request['outputs']}
@@ -79,8 +80,6 @@ def cache_receipt(request, public_keys):
     names = [('nar/content.nar.xz', 'nar'), ('nix-cache-info', 'cache-info')]
     names += [(Path(path).name.split('-', 1)[0] + '.narinfo', 'narinfo') for path in closure]
     for name, phase in names:
-        objects.append({'name': name, 'phase': phase, 'bytes': 1, 'sha256': 'a' * 64,
-            'content_type': 'application/octet-stream' if phase == 'nar' else 'text/plain; charset=utf-8',
-            'cache_control': 'public, max-age=31536000, immutable' if phase == 'nar' else 'no-cache, no-store, must-revalidate'})
+        objects.append({'name': name, 'phase': phase, 'bytes': 1, 'sha256': 'a' * 64, **OBJECT_HEADERS[phase]})
     return availability({'request': request, 'public_keys': public_keys, 'objects': objects, 'closure': closure,
         'closure_sha256': hashlib.sha256(json.dumps(closure, sort_keys=True, separators=(',', ':')).encode()).hexdigest()})

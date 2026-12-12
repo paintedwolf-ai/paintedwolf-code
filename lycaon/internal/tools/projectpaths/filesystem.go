@@ -15,7 +15,7 @@ import (
 
 // External filesystem authority carries no project identity.
 func resolveFilesystemPath(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string, op sandbox.PathOp) (Resolved, bool, error) {
-	root, err := confine.NativeFilesystemRootForPath(tctx.Identity.ProjectID, workspaceRoots(tctx), tctx.Files.GrantedWriteRoots, tctx.Host.SessionScratchDir, modelPath, op != sandbox.PathOpRead)
+	root, err := confine.NativeFilesystemRootForPath(workspaceRoots(tctx), tctx.Files.GrantedWriteRoots, tctx.Host.SessionScratchDir, modelPath, op != sandbox.PathOpRead)
 	if err != nil || root == "" {
 		return Resolved{}, false, err
 	}

@@ -40,8 +40,8 @@ func TestResolveApprovalOptionRecordsEveryInstalledGrant(t *testing.T) {
 		ExpiresWhen: "when this chat ends", ReaskWhen: "either capability changes",
 		Rung: hitl.ApprovalRungChat, DecisionAction: hitl.ApprovalOptionApprove,
 		Authority: []hitl.ApprovalAuthorityDelta{
-			{Kind: hitl.AuthorityGenericGrant, Grant: &first},
-			{Kind: hitl.AuthorityGenericGrant, Grant: &second},
+			{Kind: hitl.AuthorityGrant, Grant: &first},
+			{Kind: hitl.AuthorityGrant, Grant: &second},
 		},
 	}}, hitl.FaceContext{})
 	testutil.FailErr(t, "NewApprovalPlan", err)

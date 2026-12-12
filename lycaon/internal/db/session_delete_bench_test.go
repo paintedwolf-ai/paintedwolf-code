@@ -155,8 +155,8 @@ func insertBenchChunk(t testing.TB, ctx context.Context, tx *sql.Tx, sessionID s
 	t.Helper()
 	n := end - start
 	var entriesSQL strings.Builder
-	entriesSQL.WriteString(`INSERT INTO session_entries (id, session_id, ord, resource_kind, resource_id, created_at) VALUES `)
-	entryArgs := make([]any, 0, n*6)
+	entriesSQL.WriteString(`INSERT INTO session_entries (id, session_id, ord, created_at) VALUES `)
+	entryArgs := make([]any, 0, n*4)
 
 	var messagesSQL strings.Builder
 	messagesSQL.WriteString(`INSERT INTO messages (
@@ -170,8 +170,8 @@ func insertBenchChunk(t testing.TB, ctx context.Context, tx *sql.Tx, sessionID s
 			messagesSQL.WriteString(",")
 		}
 		id := fmt.Sprintf("bench-msg-%06d", i)
-		entriesSQL.WriteString("(?,?,?,?,?,?)")
-		entryArgs = append(entryArgs, id, sessionID, int64(i+1), "model_output", id, now)
+		entriesSQL.WriteString("(?,?,?,?)")
+		entryArgs = append(entryArgs, id, sessionID, int64(i+1), now)
 
 		var runID any
 		if i%5 != 0 {

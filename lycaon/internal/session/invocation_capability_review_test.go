@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzledger"
+	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/confine/confinetest"
 	"github.com/lycaon/lycaon/internal/credentialstore"
@@ -42,6 +43,7 @@ import (
 type capabilityReviewCheckpoints struct {
 	cannedWriteRootCheckpoints
 	requests      []hitl.CheckpointRequest
+	authority     *settings.RuleApprovalGate
 	write, read   *approvalstate.SandboxPathGrantRuntime
 	sockets       *approvalstate.SocketCapabilityRuntime
 	listen        *approvalstate.SandboxPortGrantRuntime
@@ -80,30 +82,18 @@ func (c *capabilityReviewCheckpoints) RequestCheckpoint(_ context.Context, req h
 }
 
 func (c *capabilityReviewCheckpoints) install(delta hitl.ApprovalAuthorityDelta) {
-	switch delta.Kind {
-	case hitl.AuthorityWriteRootChat:
-		for _, path := range delta.WriteRoots {
-			c.write.GrantSessionWriteRoot(delta.ChatSession(), path)
+	if delta.Kind != hitl.AuthorityGrant || delta.Grant == nil {
+		return
+	}
+	if delta.Grant.Predicate.Path != nil && delta.Grant.Predicate.Path.Access == pathgrant.AccessRead && c.omitRead {
+		return
+	}
+	if c.authority != nil {
+		grant := *delta.Grant
+		if !grant.Granted() {
+			grant.GrantedByPersonID = testutil.HostOwner().ID
 		}
-	case hitl.AuthorityReadPathChat:
-		if !c.omitRead {
-			for _, path := range delta.ReadPaths {
-				c.read.GrantSessionWriteRoot(delta.ChatSession(), path)
-			}
-		}
-	case hitl.AuthoritySocketChat:
-		for _, socket := range delta.Sockets {
-			c.sockets.GrantChat(delta.ChatSession(), confine.SocketGrant{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding}, delta.Grant.ID, "cp-1", delta.ActionDigest, nil)
-		}
-	case hitl.AuthoritySocketPermit:
-		for _, socket := range delta.Sockets {
-			c.sockets.IssuePermit(delta.ChatSession(), hitl.EffectPermitIdentity{SessionID: delta.SessionID, ToolCallID: delta.ToolCallID}, delta.ActionDigest, confine.SocketGrant{ApprovedPath: socket.ApprovedPath, ResolvedPath: socket.ResolvedPath, Binding: socket.Binding})
-		}
-	case hitl.AuthorityLocalListenChat:
-		c.listen.GrantSessionPorts(delta.ChatSession(), delta.ListenPorts)
-	case hitl.AuthorityLoopbackConnectChat:
-		c.loopback.GrantSessionPorts(delta.ChatSession(), delta.ConnectPorts)
-	default:
+		_, _ = c.authority.ApplyGrant(grant)
 	}
 }
 
@@ -130,14 +120,24 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	t.Cleanup(func() { testutil.FailErr(t, "close fixture socket", listener.Close()) })
 	// A temporary home can already be writable under the default confinement.
 	write := filepath.Join(filepath.VolumeName(dir)+string(filepath.Separator), "capability-review", filepath.Base(dir), "build-state")
-	read := filepath.Join(t.TempDir(), "protected-config")
+	read := filepath.Join(fspath.CanonicalPath(t.TempDir()), "protected-config")
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "create fixture approval store", err)
 	authority := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	ruleGate := authority.(*settings.RuleApprovalGate)
+	writeRT := approvalstate.NewSandboxPathGrantRuntime()
+	writeRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessWrite)
+	readRT := approvalstate.NewSandboxPathGrantRuntime()
+	readRT.SetPathGrantsSource(ruleGate.PathGrants, pathgrant.AccessRead)
+	listenRT := approvalstate.NewSandboxPortGrantRuntime()
+	listenRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionListen)
+	loopbackRT := approvalstate.NewSandboxPortGrantRuntime()
+	loopbackRT.SetPortGrantsSource(ruleGate.PortGrants, approvalstate.PortDirectionConnect)
 	c := &capabilityReviewCheckpoints{
 		cannedWriteRootCheckpoints: cannedWriteRootCheckpoints{approve: approve},
-		write:                      approvalstate.NewSandboxPathGrantRuntime(), read: approvalstate.NewSandboxPathGrantRuntime(), sockets: approvalstate.NewSocketCapabilityRuntime(),
-		listen: approvalstate.NewSandboxPortGrantRuntime(), loopback: approvalstate.NewSandboxPortGrantRuntime(),
+		authority:                  ruleGate,
+		write:                      writeRT, read: readRT, sockets: approvalstate.NewSocketCapabilityRuntime(ruleGate),
+		listen: listenRT, loopback: loopbackRT,
 	}
 	broker := &WriteRootCheckpointBroker{Checkpoints: c, Runtime: c.write, ReadRuntime: c.read, Authority: authority}
 	f := &capabilityReviewFixture{checkpoints: c, wantPaths: true, readPaths: []string{read}, writeRoots: []string{write}, context: tools.ToolContext{
@@ -148,7 +148,7 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: t.TempDir(), IsPrimary: true}},
 			ActiveRootID: "root"},
 	}, args: map[string]any{"command": "true", "capability_request": map[string]any{
-		"write_root": write, "read_path": read, "socket_paths": []any{socket},
+		"write_root": write + string(filepath.Separator), "read_path": read, "socket_paths": []any{socket},
 		"local_listen":     map[string]any{"ports": []any{8080}},
 		"loopback_connect": map[string]any{"ports": []any{5432}},
 	}}}
@@ -191,8 +191,10 @@ func newCapabilityReviewFixture(t *testing.T, approve bool) *capabilityReviewFix
 	f.executor.Capabilities.SetSocketCapabilityRuntime(c.sockets)
 	f.executor.Boundary.SetSessionWriteRootOverlay(broker.SessionWriteRoots)
 	f.executor.Boundary.SetSessionReadPathOverlay(broker.SessionReadPaths)
-	f.executor.Boundary.SetWriteRootPreflight(func(ctx context.Context, tool string, _ map[string]any, tc tools.ToolContext, path string) (toolexecution.PathPreflightResult, error) {
-		result, err := broker.Authorize(ctx, command.SandboxWriteRootAsk{SessionID: tc.Identity.SessionID, ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(), ToolName: tool, ProposedWriteRoot: path})
+	f.executor.Boundary.SetWriteRootPreflight(func(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext, path string) (toolexecution.PathPreflightResult, error) {
+		declared, _ := capabilityrequest.ParseCapabilityRequest(args)
+		result, err := broker.Authorize(ctx, command.SandboxWriteRootAsk{SessionID: tc.Identity.SessionID, ProjectID: tc.Identity.ProjectID, ToolCallID: tc.Identity.ToolCallID, ProjectDir: tc.ActiveRootPath(), ToolName: tool, ProposedWriteRoot: path,
+			CreateDirectory: declared != nil && slices.Contains(declared.DirectoryWriteRoots, path)})
 		return toolexecution.PathPreflightResult{
 			Authorized: result.Authorized, DenialCause: result.DenialCause,
 			ApprovalResolvedBy: result.ApprovalResolvedBy,
@@ -221,7 +223,7 @@ func TestInvocationCapabilitiesShareOneReviewAndReuseAuthority(t *testing.T) {
 	f := newCapabilityReviewFixture(t, true)
 	secondRoot := filepath.Join(filepath.Dir(f.writeRoots[0]), "logs")
 	f.writeRoots = append(f.writeRoots, secondRoot)
-	f.args["capability_request"].(map[string]any)["write_root"] = []any{secondRoot, f.writeRoots[0]}
+	f.args["capability_request"].(map[string]any)["write_root"] = []any{secondRoot + string(filepath.Separator), f.writeRoots[0] + string(filepath.Separator)}
 	_, err := f.executor.Invoke(t.Context(), "command", f.args, f.context)
 	testutil.FailErr(t, "invoke combined capabilities", err)
 	if len(f.checkpoints.requests) != 1 || f.invocations != 1 {
@@ -229,16 +231,23 @@ func TestInvocationCapabilitiesShareOneReviewAndReuseAuthority(t *testing.T) {
 	}
 	plan := f.checkpoints.requests[0].ApprovalPlan
 	var reviewedWriteRoots []string
-	for _, target := range plan.Subject.Targets {
-		if target.Kind == "write_root" {
-			reviewedWriteRoots = append(reviewedWriteRoots, target.Label)
+	hasReadPath := false
+	for _, subj := range plan.PathSubjects {
+		switch subj.Access {
+		case pathgrant.AccessWrite:
+			reviewedWriteRoots = append(reviewedWriteRoots, subj.Path)
+		case pathgrant.AccessRead:
+			hasReadPath = true
 		}
 	}
 	slices.Sort(reviewedWriteRoots)
 	if !slices.Equal(reviewedWriteRoots, f.writeRoots) {
 		t.Fatalf("reviewed roots = %v, want %v", reviewedWriteRoots, f.writeRoots)
 	}
-	for _, kind := range []string{"read_path", "socket", "local_listen", "loopback_connect"} {
+	if !hasReadPath {
+		t.Errorf("combined review omitted read path subject")
+	}
+	for _, kind := range []string{"path", "socket", "local_port"} {
 		if !slices.ContainsFunc(plan.Subject.Targets, func(target hitl.ApprovalTarget) bool { return target.Kind == kind }) {
 			t.Errorf("combined review omitted %s", kind)
 		}
@@ -257,7 +266,7 @@ func TestInvocationCapabilityRejectionNeverExecutesOrInstalls(t *testing.T) {
 	if err == nil || f.invocations != 0 || len(f.checkpoints.requests) != 1 {
 		t.Fatalf("denied review: err=%v executions=%d reviews=%d", err, f.invocations, len(f.checkpoints.requests))
 	}
-	if len(f.checkpoints.write.SessionWriteRoots(f.context.Identity.SessionID)) != 0 || len(f.checkpoints.read.SessionWriteRoots(f.context.Identity.SessionID)) != 0 || len(f.checkpoints.sockets.AppliedGrants(f.context.Identity.SessionID)) != 0 {
+	if len(f.checkpoints.write.SessionWriteRoots(f.context.Identity.SessionID, "")) != 0 || len(f.checkpoints.read.SessionWriteRoots(f.context.Identity.SessionID, "")) != 0 || len(f.checkpoints.sockets.AppliedGrants(f.context.Identity.SessionID)) != 0 {
 		t.Fatal("denied review installed authority")
 	}
 }
@@ -297,7 +306,7 @@ func TestInvocationCapabilityInvalidSocketDoesNotPromptForPaths(t *testing.T) {
 	if err == nil || f.invocations != 0 || len(f.checkpoints.requests) != 0 {
 		t.Fatalf("invalid socket: err=%v executions=%d reviews=%d", err, f.invocations, len(f.checkpoints.requests))
 	}
-	if len(f.checkpoints.write.SessionWriteRoots(f.context.Identity.SessionID)) != 0 || len(f.checkpoints.read.SessionWriteRoots(f.context.Identity.SessionID)) != 0 {
+	if len(f.checkpoints.write.SessionWriteRoots(f.context.Identity.SessionID, "")) != 0 || len(f.checkpoints.read.SessionWriteRoots(f.context.Identity.SessionID, "")) != 0 {
 		t.Fatal("failed preparation installed path grants")
 	}
 }
@@ -387,9 +396,9 @@ func TestProtectedReadSetSharesOneReview(t *testing.T) {
 		t.Fatalf("reviews = %d, command calls = %d", len(f.checkpoints.requests), f.invocations)
 	}
 	var reviewed []string
-	for _, target := range f.checkpoints.requests[0].ApprovalPlan.Subject.Targets {
-		if target.Kind == "read_path" {
-			reviewed = append(reviewed, target.Label)
+	for _, subj := range f.checkpoints.requests[0].ApprovalPlan.PathSubjects {
+		if subj.Access == pathgrant.AccessRead {
+			reviewed = append(reviewed, subj.Path)
 		}
 	}
 	slices.Sort(reviewed)
@@ -443,22 +452,22 @@ func TestSettledPathRefusalsShareOneFutureReview(t *testing.T) {
 	if req.ToolCallID != in.ToolCallID || req.ProposedAction.Invocation.ActionID != in.ActionID {
 		t.Fatalf("review lost the finished action identity: %+v", req.ProposedAction.Invocation)
 	}
-	targets := map[string]string{}
-	for _, target := range req.ApprovalPlan.Subject.Targets {
-		targets[target.Kind] = target.Label
+	targets := map[pathgrant.Access]string{}
+	for _, subj := range req.ApprovalPlan.PathSubjects {
+		targets[subj.Access] = subj.Path
 	}
-	if len(req.ApprovalPlan.Subject.Targets) != 2 || targets["read_path"] != pathgrant.Canonical(read) || targets["write_root"] != pathgrant.Canonical(filepath.Dir(write)) {
-		t.Fatalf("review targets = %+v", req.ApprovalPlan.Subject.Targets)
+	if len(req.ApprovalPlan.PathSubjects) != 2 || targets[pathgrant.AccessRead] != pathgrant.Canonical(read) || targets[pathgrant.AccessWrite] != pathgrant.Canonical(write) {
+		t.Fatalf("review subjects = %+v", req.ApprovalPlan.PathSubjects)
 	}
 	in.ActionID = "detached-job"
 	broker.ReviewPathRefusals(t.Context(), in)
 	if len(f.checkpoints.requests) != 1 {
 		t.Fatalf("overlapping observations created %d reviews for one call", len(f.checkpoints.requests))
 	}
-	if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID); len(roots) != 0 {
+	if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID, ""); len(roots) != 0 {
 		t.Fatalf("pending approval installed write roots: %v", roots)
 	}
-	if paths := f.checkpoints.read.SessionWriteRoots(in.SessionID); len(paths) != 0 {
+	if paths := f.checkpoints.read.SessionWriteRoots(in.SessionID, ""); len(paths) != 0 {
 		t.Fatalf("pending approval installed read paths: %v", paths)
 	}
 }
@@ -504,26 +513,26 @@ func TestObservedDirectoryRefusalReviewsOnlyTheRequestedFolder(t *testing.T) {
 				t.Fatalf("reviews = %d, executions = %d", len(f.checkpoints.requests), f.invocations)
 			}
 			plan := f.checkpoints.requests[0].ApprovalPlan
-			wantRoot := parent
-			if tc.directory {
-				wantRoot = target
-			}
-			if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != wantRoot ||
-				(plan.Subject.Targets[0].Details["creates_folder"] == true) != tc.directory {
-				t.Fatalf("unexpected folder review: %+v", plan.Subject.Targets)
+			wantRoot := target
+			if len(plan.PathSubjects) != 1 || plan.PathSubjects[0].Path != wantRoot ||
+				plan.PathSubjects[0].Folder != tc.directory || len(plan.PathSubjects[0].Create) != 1 {
+				t.Fatalf("unexpected folder review: %+v", plan.PathSubjects)
 			}
 			option, ok := plan.Option(plan.RecommendedOptionID)
-			if !ok || len(option.Authority) != 1 || !slices.Equal(option.Authority[0].WriteRoots, []string{wantRoot}) {
+			if !ok || len(option.Authority) != 1 || option.Authority[0].Kind != hitl.AuthorityGrant ||
+				option.Authority[0].Grant == nil || option.Authority[0].Grant.Predicate.Path == nil ||
+				option.Authority[0].Grant.Predicate.Path.Path != wantRoot ||
+				option.Authority[0].Grant.Predicate.Path.Access != pathgrant.AccessWrite {
 				t.Fatalf("unexpected proposed write authority: %+v", option)
 			}
 			creation := option.Authority[0].CreateDirectories
-			if tc.directory && (len(creation) != 1 || creation[0].Path != target) || !tc.directory && len(creation) != 0 {
-				t.Fatalf("unexpected proposed directory creation: %+v", creation)
+			if len(creation) != 1 || creation[0].Path != target || creation[0].File != !tc.directory {
+				t.Fatalf("unexpected proposed creation: %+v", creation)
 			}
 			if _, err := os.Lstat(target); !os.IsNotExist(err) {
 				t.Fatalf("pending approval created the directory: %v", err)
 			}
-			if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID); len(roots) != 0 {
+			if roots := f.checkpoints.write.SessionWriteRoots(in.SessionID, ""); len(roots) != 0 {
 				t.Fatalf("pending approval installed write roots: %v", roots)
 			}
 		})
@@ -604,10 +613,7 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 				t.Fatalf("refused creation succeeded unexpectedly\noutput: %s", out)
 			}
 
-			wantRoot := tc.parent
-			if tc.directory {
-				wantRoot = target
-			}
+			wantRoot := target
 			matched := false
 			for _, r := range refusals.Refusals {
 				if r.Operation == "file-write-create" && r.Target == target &&
@@ -645,18 +651,21 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 				t.Fatalf("emitted reviews = %d, want 1", len(f.checkpoints.requests))
 			}
 			plan := f.checkpoints.requests[0].ApprovalPlan
-			if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != wantRoot ||
-				(plan.Subject.Targets[0].Details["creates_folder"] == true) != tc.directory {
-				t.Fatalf("unexpected review targets = %+v, want label=%s creates_folder=%v",
-					plan.Subject.Targets, wantRoot, tc.directory)
+			if len(plan.Subject.Targets) != 1 || plan.Subject.Targets[0].Label != wantRoot || len(plan.PathSubjects) != 1 ||
+				(plan.PathSubjects[0].Folder && slices.Contains(plan.PathSubjects[0].Create, wantRoot)) != tc.directory {
+				t.Fatalf("unexpected review targets = %+v subjects = %+v, want label=%s creating a folder=%v",
+					plan.Subject.Targets, plan.PathSubjects, wantRoot, tc.directory)
 			}
 			opt, ok := plan.Option(plan.RecommendedOptionID)
-			if !ok || len(opt.Authority) != 1 || !slices.Equal(opt.Authority[0].WriteRoots, []string{wantRoot}) {
+			if !ok || len(opt.Authority) != 1 || opt.Authority[0].Kind != hitl.AuthorityGrant ||
+				opt.Authority[0].Grant == nil || opt.Authority[0].Grant.Predicate.Path == nil ||
+				opt.Authority[0].Grant.Predicate.Path.Path != wantRoot ||
+				opt.Authority[0].Grant.Predicate.Path.Access != pathgrant.AccessWrite {
 				t.Fatalf("unexpected proposed write authority: %+v", opt)
 			}
 			creation := opt.Authority[0].CreateDirectories
-			if tc.directory && (len(creation) != 1 || creation[0].Path != target) || !tc.directory && len(creation) != 0 {
-				t.Fatalf("unexpected proposed directory creation: %+v", creation)
+			if len(creation) != 1 || creation[0].Path != target || creation[0].File != !tc.directory {
+				t.Fatalf("unexpected proposed creation: %+v", creation)
 			}
 		})
 	}
@@ -768,7 +777,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: outsideDir,
+				ProposedWriteRoot: filePath,
 			})
 			if err != nil {
 				t.Errorf("Authorize error: %v", err)
@@ -811,7 +820,7 @@ func TestPendingPathRefusalReviewCoalescesWithPreExecutionAsk(t *testing.T) {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: outsideDir,
+				ProposedWriteRoot: filePath,
 			})
 			if err != nil {
 				t.Errorf("Authorize error: %v", err)
@@ -877,12 +886,13 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 
 	t.Run("review_skips_when_authorize_already_pending", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		filePath := filepath.Join(outsideDir, "mod.zip")
 		done := make(chan command.SandboxWriteRootResult, 1)
 		go func() {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: outsideDir,
+				ProposedWriteRoot: filePath,
 			})
 			if err != nil {
 				t.Errorf("Authorize error: %v", err)
@@ -918,6 +928,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 
 	t.Run("stale_expired_review_is_replaced_by_fresh_ask", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		filePath := filepath.Join(outsideDir, "mod.zip")
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
@@ -938,7 +949,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: outsideDir,
+				ProposedWriteRoot: filePath,
 			})
 			if err != nil {
 				t.Errorf("Authorize error: %v", err)
@@ -962,6 +973,7 @@ func TestPendingPathRefusalReviewDistinctAndStaleBoundaries(t *testing.T) {
 func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 	t.Run("overlapping_publication_publishes_once", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		filePath := filepath.Join(outsideDir, "mod.zip")
 		entered := make(chan struct{}, 1)
 		release := make(chan struct{})
 		cp.onRequest = func(_ hitl.CheckpointRequest) {
@@ -997,7 +1009,7 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: outsideDir,
+				ProposedWriteRoot: filePath,
 			})
 			if err != nil {
 				t.Errorf("Authorize error: %v", err)
@@ -1022,6 +1034,7 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 
 	t.Run("transient_poll_error_preserves_live_ownership", func(t *testing.T) {
 		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		filePath := filepath.Join(outsideDir, "mod.zip")
 		broker.ReviewPathRefusals(t.Context(), command.PathRefusalReview{
 			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-1",
@@ -1044,7 +1057,7 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
 				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-2",
 				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
-				ProposedWriteRoot: outsideDir,
+				ProposedWriteRoot: filePath,
 			})
 			if err != nil {
 				t.Errorf("Authorize error: %v", err)

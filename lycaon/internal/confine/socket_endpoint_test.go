@@ -77,3 +77,28 @@ func TestSocketReferencesRequireExactLiveReviewedAuthority(t *testing.T) {
 		})
 	}
 }
+
+// A Seatbelt profile refuses a socket grant whose realization differs from
+// the one its adapter declares: a host-served endpoint over a retained object,
+// or the kernel pathname otherwise.
+func TestSeatbeltSocketGrantFollowsTheAdapter(t *testing.T) {
+	for _, endpoint := range []bool{false, true} {
+		want := socketref.KernelPathname
+		if endpoint {
+			want = socketref.RetainedObject
+		}
+		for _, mode := range []socketref.Enforcement{socketref.KernelPathname, socketref.RetainedObject} {
+			binding := socketref.Binding{Enforcement: mode}
+			if mode == socketref.RetainedObject {
+				binding.ID = "reference"
+			}
+			c := Confinement{SocketGrants: []SocketGrant{{ApprovedPath: "/run/service.sock", ResolvedPath: "/run/service.sock", Binding: binding}}}
+			_, err := renderSeatbeltProfile(c, socketref.Adapter{CommandEndpoint: endpoint})
+			var refused *SocketResolveError
+			mismatch := errors.As(err, &refused) && refused.Code == SocketResolveRefused
+			if mismatch != (mode != want) || (mode == want && !endpoint && err != nil) {
+				t.Fatalf("endpoint %v mode %s: %v", endpoint, mode, err)
+			}
+		}
+	}
+}

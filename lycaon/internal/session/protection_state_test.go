@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -166,7 +167,8 @@ func TestRevokeChatGrantAfterRecoveryKeepsBackgroundWarning(t *testing.T) {
 		}
 	})
 
-	rt := approvalstate.NewSocketCapabilityRuntime()
+	store := settings.NewMemoryCapabilityGrantStore()
+	rt := approvalstate.NewSocketCapabilityRuntime(store)
 	t.Cleanup(rt.Close)
 	approved, resolved := tempSocket(t)
 	grant := confine.SocketGrant{ApprovedPath: approved, ResolvedPath: resolved}
@@ -176,14 +178,24 @@ func TestRevokeChatGrantAfterRecoveryKeepsBackgroundWarning(t *testing.T) {
 		t.Cleanup(func() { owner.Close() })
 		grant.Binding = owner.Binding()
 	}
-	if !rt.GrantChat("sess-rev", grant, "grant_t", "cp", "d", nil) {
-		t.Fatal("actual socket grant was not installed")
+	target := hitl.ApprovalSocketTarget{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding}
+	if created, err := store.ApplyGrant(hitl.ApprovalGrant{
+		ID:               "grant_t",
+		Scope:            hitl.ApprovalGrantScopeChat,
+		ChatSessionID:    "sess-rev",
+		Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: grant.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
+		ApprovedPath:     grant.ApprovedPath,
+		ResolvedPath:     grant.ResolvedPath,
+		Binding:          grant.Binding,
+		OwnerOperationID: "cp",
+	}); err != nil || !created {
+		t.Fatalf("actual socket grant was not installed: created=%v err=%v", created, err)
 	}
 	if len(rt.AppliedGrants("sess-rev")) != 1 {
 		t.Fatal("expected live chat grant")
 	}
-	if _, ok := rt.RevokeByID("grant_t"); !ok {
-		t.Fatal("revoke found no grant")
+	if ok, err := store.RevokeGrant("grant_t"); err != nil || !ok {
+		t.Fatalf("revoke found no grant: ok=%v err=%v", ok, err)
 	}
 	if len(rt.AppliedGrants("sess-rev")) != 0 {
 		t.Fatal("revoke must affect next boundary")

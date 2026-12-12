@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ApprovalGrant } from "../../api/types.ts";
+import type { ApprovalGrant, ApprovalSubject } from "../../api/types.ts";
 import { allApprovalGrantCategories } from "../../api/enum-registries.ts";
 import {
   expiredGrants,
@@ -11,16 +11,21 @@ import {
   hasElevatedEffects,
   projectApprovalGrants,
   projectAskQuiets,
+  savedApprovalRowView,
   unavailableGrants,
 } from "./approval-grants-model.ts";
 import { GRANT_KIND_LABELS } from "./saved-approvals-copy.ts";
+
+function defaultSubject(label: string, kind: ApprovalSubject["kind"] = "action"): ApprovalSubject {
+  return { kind, title: label, targets: [{ kind: "action", label }] };
+}
 
 function grant(overrides: Partial<ApprovalGrant> & { id: string }): ApprovalGrant {
   return {
     title: overrides.title ?? "Grant",
     scope: overrides.scope ?? "project",
     category: overrides.category ?? "tool",
-    pattern: overrides.pattern ?? "read",
+    subject: overrides.subject ?? defaultSubject("read"),
     coverage: overrides.coverage ?? "the read tool",
     granted_at: overrides.granted_at ?? "2026-01-01T00:00:00Z",
     expires_when: overrides.expires_when ?? "in 7 days",
@@ -83,7 +88,15 @@ describe("grantCategoryFilterOptions", () => {
     const rows = [
       grant({ id: "a", category: "tool" }),
       grant({ id: "b", category: "tool" }),
-      grant({ id: "c", category: "socket_path", pattern: "/tmp/x.sock" }),
+      grant({
+        id: "c",
+        category: "socket_path",
+        subject: {
+          kind: "socket_set",
+          title: "/tmp/x.sock",
+          targets: [{ kind: "socket", label: "/tmp/x.sock", details: { approved_path: "/tmp/x.sock", resolved_path: "/tmp/x.sock" } }],
+        },
+      }),
     ];
     expect(grantCategoryFilterOptions(rows)).toEqual([
       { id: "all", count: 3 },
@@ -103,23 +116,37 @@ describe("filterApprovalGrants", () => {
     grant({
       id: "b",
       title: "Write root /tmp/gone",
-      category: "write_root",
-      pattern: "/tmp/gone",
+      category: "path",
+      subject: {
+        kind: "path_access",
+        title: "/tmp/gone",
+        summary: "everything in",
+        targets: [{ kind: "path", label: "/tmp/gone", details: { path: "/tmp/gone", access: "write", tree: true } }],
+      },
       unavailable: true,
     }),
     grant({
       id: "c",
       title: "Planned verification calls",
       category: "action_set",
-      pattern: "exact-action-digest",
-      action_count: 2,
+      subject: {
+        kind: "action_set",
+        title: "2 approved commands",
+        targets: [{ kind: "action_set", label: "2 approved commands", details: { action_count: 2 } }],
+      },
     }),
     grant({
       id: "d",
       title: "Host resources",
       category: "host_resource",
-      pattern: "screen.capture,audio.input",
-      resource_ids: ["screen.capture", "audio.input"],
+      subject: {
+        kind: "action",
+        title: "screen.capture, audio.input",
+        targets: [
+          { kind: "host_resource", label: "screen.capture" },
+          { kind: "host_resource", label: "audio.input" },
+        ],
+      },
     }),
     grant({
       id: "e",
@@ -129,8 +156,9 @@ describe("filterApprovalGrants", () => {
     }),
   ];
 
-  it("matches search across title, pattern, category, and structured fields", () => {
-    expect(filterApprovalGrants(rows, "WRITE_ROOT", "all").map((g) => g.id)).toEqual(["b"]);
+  it("matches search across title, subject, category, and structured details", () => {
+    expect(filterApprovalGrants(rows, "write", "all").map((g) => g.id)).toEqual(["b"]);
+    expect(filterApprovalGrants(rows, "/tmp/gone", "all").map((g) => g.id)).toEqual(["b"]);
     expect(filterApprovalGrants(rows, "verification", "all").map((g) => g.id)).toEqual(["c"]);
     expect(filterApprovalGrants(rows, "audio.input", "all").map((g) => g.id)).toEqual(["d"]);
     expect(filterApprovalGrants(rows, "localstack", "all").map((g) => g.id)).toEqual(["e"]);
@@ -138,7 +166,104 @@ describe("filterApprovalGrants", () => {
 
   it("filters by category", () => {
     expect(filterApprovalGrants(rows, "", "action_set").map((g) => g.id)).toEqual(["c"]);
-    expect(filterApprovalGrants(rows, "", "write_root").map((g) => g.id)).toEqual(["b"]);
+    expect(filterApprovalGrants(rows, "", "path").map((g) => g.id)).toEqual(["b"]);
+  });
+});
+
+describe("savedApprovalRowView property over every wire ApprovalGrantCategory", () => {
+  const SEED = 0x55413039;
+
+  function mulberry32(seed: number): () => number {
+    let state = seed >>> 0;
+    return () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function nextToken(rng: () => number, prefix: string): string {
+    return `${prefix}-${Math.floor(rng() * 1_000_000).toString(36)}`;
+  }
+
+  it("preserves host subject.title, produces a non-empty allows line, and surfaces command_summary only when sent", () => {
+    const rng = mulberry32(SEED);
+    const scopes: readonly ApprovalGrant["scope"][] = ["chat", "project", "device"];
+    const trialsPerCategory = 6;
+
+    const categories = allApprovalGrantCategories();
+    expect(categories.length).toBeGreaterThan(0);
+
+    for (const category of categories) {
+      for (let trial = 0; trial < trialsPerCategory; trial++) {
+        const scope = scopes[trial % scopes.length]!;
+        const withCommand = trial % 2 === 0;
+        const commandSummary = withCommand
+          ? `cmd-${nextToken(rng, category)} --flag ${nextToken(rng, "arg")}`
+          : undefined;
+        const title =
+          category === "path" || category === "socket_path"
+            ? `/${nextToken(rng, "dir")}/${nextToken(rng, "entry")}`
+            : nextToken(rng, `subj-${category}`);
+        const summary = nextToken(rng, "summary");
+        const coverage = trial % 3 === 0 ? "" : nextToken(rng, "cov");
+
+        const details: Record<string, unknown> = {};
+        if (commandSummary !== undefined) {
+          details.command_summary = commandSummary;
+        }
+        let targetKind = "action";
+        if (category === "path") {
+          targetKind = "path";
+          details.path = title;
+          details.access = trial % 2 === 0 ? "write" : "read";
+          details.tree = trial % 3 === 0;
+        } else if (category === "socket_path") {
+          targetKind = "socket";
+          details.approved_path = title;
+          if (trial % 2 === 1) {
+            details.resolved_path = `/private${title}`;
+          }
+        } else if (category === "host") {
+          targetKind = "destination";
+          details.pattern = title;
+          details.port = trial % 2 === 0 ? 0 : 443;
+        } else if (category === "local_port") {
+          targetKind = "local_port";
+          details.any_port = trial % 3 === 0;
+          details.port = details.any_port ? 0 : 10000 + Math.floor(rng() * 50000);
+          details.listen = trial % 2 === 0;
+          details.connect = trial % 2 === 1 || trial % 3 === 0;
+        } else if (category === "action_set") {
+          targetKind = "action_set";
+          details.action_count = 1 + (trial % 4);
+        } else if (category === "secret" || category === "secret_redact") {
+          targetKind = "secret";
+        } else if (category === "host_resource") {
+          targetKind = "host_resource";
+        }
+
+        const generated = grant({
+          id: `prop-${category}-${trial}`,
+          category,
+          scope,
+          coverage,
+          subject: {
+            kind: "action",
+            title,
+            summary,
+            targets: [{ kind: targetKind, label: title, details }],
+          },
+        });
+
+        const row = savedApprovalRowView(generated);
+        const ctx = `seed=0x${SEED.toString(16)} category=${category} trial=${trial} scope=${scope} withCommand=${withCommand}`;
+        expect(row.subject, ctx).toBe(title);
+        expect(row.allows.trim().length, ctx).toBeGreaterThan(0);
+        expect(row.secondary, ctx).toBe(commandSummary);
+      }
+    }
   });
 });
 

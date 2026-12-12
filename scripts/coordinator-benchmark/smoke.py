@@ -26,7 +26,7 @@ sys.path.append(str(ROOT / 'scripts'))
 from artifact_paths import artifact_root
 from built_runtime import engine_path
 from focused_evidence import preparation_checks
-from capture_storage import checkpoint_closed_store
+from capture_storage import checkpoint_closed_store, stage_private_config
 from bootstrap_policy import open_request
 from application_environment import application_environment
 from orchestration_evidence import dependency_check_id
@@ -38,11 +38,7 @@ class Application:
         self.config=directory/'config'; self.config.mkdir()
         self.manual = source_config is None
         if source_config is not None:
-            for name in ['providers.local.yaml','model-policy.yaml','credential-vault.age','.credential-vault-development-identity']:
-                if (source_config/name).exists():
-                    shutil.copyfile(source_config/name,self.config/name)
-                    (self.config/name).chmod(0o600)
-            self.config.chmod(0o700)
+            stage_private_config(source_config,self.config)
         self.projects=[]
         self.admissions=[]
         suite=json.loads((ROOT/'lycaon/test/fixtures/eval/coordinator-benchmark.json').read_text())

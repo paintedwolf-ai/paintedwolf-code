@@ -61,10 +61,7 @@ func screenOCRRaw(ctx context.Context, m *Matcher, s string) []Match {
 	hits := catalogMatchesOCR(ctx, m, mask.text)
 	hits = append(hits, harvestMatchesOCR(ctx, m, mask.text)...)
 	hits = mask.outside(hits)
-	if err := propagateNonDisclosable(hits, ctx.Err); err != nil {
-		return nil
-	}
-	hits, err := mergeContainerEvidence(hits, ctx.Err)
+	hits, err := fuseEvidence(hits, ctx.Err)
 	if err != nil {
 		return nil
 	}
@@ -121,11 +118,10 @@ func detectWindowOCR(ctx context.Context, m *Matcher, d *detect.Detector, rawWin
 	if len(findings) == 0 {
 		return nil
 	}
-	lineIdx := buildLineIndex(probeWindow)
 	rawRunes := []rune(rawWindow)
 	hits := make([]Match, 0, len(findings))
 	for i := range findings {
-		if match, ok := findingToMatchOCR(rawRunes, probeWindow, &findings[i], lineIdx, m); ok {
+		if match, ok := findingToMatchOCR(rawRunes, probeWindow, &findings[i], m); ok {
 			match.Start += runeOffset
 			match.End += runeOffset
 			hits = append(hits, match)
@@ -174,7 +170,7 @@ func isASCIIAlnum(b byte) bool {
 	return (b >= '0' && b <= '9') || (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || b == '_'
 }
 
-func findingToMatchOCR(rawRunes []rune, probe string, f *report.Finding, lineIdx []int, m *Matcher) (Match, bool) {
+func findingToMatchOCR(rawRunes []rune, probe string, f *report.Finding, m *Matcher) (Match, bool) {
 	if f == nil {
 		return Match{}, false
 	}
@@ -187,11 +183,7 @@ func findingToMatchOCR(rawRunes []rune, probe string, f *report.Finding, lineIdx
 		ruleID = CatalogRuleID(bareID)
 		bareID = strings.TrimPrefix(ruleID, gitleaksPrefix)
 	}
-	probeSecret := f.Secret
-	if probeSecret == "" {
-		probeSecret = f.Match
-	}
-	start, end := offsetsFromFinding(probe, f, lineIdx, probeSecret)
+	start, end := offsetsFromFinding(probe, f)
 	if end <= start || start < 0 || end > len(rawRunes) {
 		return Match{}, false
 	}
