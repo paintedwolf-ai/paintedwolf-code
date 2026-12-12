@@ -123,8 +123,6 @@ toolchains:
 
   - id: maven
     languages: [java, kotlin, scala, groovy]
-    opt_out_environment:
-      MAVEN_OPTS: "-Djansi.mode=strip"
     version_probe: {executable: mvn, args: [--version], pattern: semver}
 
   # GRADLE_USER_HOME also holds gradle.properties (credentials) and init

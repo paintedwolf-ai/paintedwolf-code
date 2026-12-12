@@ -125,11 +125,8 @@ var catalog = []Toolchain{
 		VersionProbe: Probe{Executable: "java", Args: []string{"-version"}, Pattern: "v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z.-]+)?)"},
 	},
 	{
-		ID:        Maven,
-		Languages: []string{"java", "kotlin", "scala", "groovy"},
-		OptOutEnvironment: []Variable{
-			{Name: "MAVEN_OPTS", Value: "-Djansi.mode=strip"},
-		},
+		ID:           Maven,
+		Languages:    []string{"java", "kotlin", "scala", "groovy"},
 		VersionProbe: Probe{Executable: "mvn", Args: []string{"--version"}, Pattern: "v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[0-9A-Za-z.-]+)?)"},
 	},
 	{
