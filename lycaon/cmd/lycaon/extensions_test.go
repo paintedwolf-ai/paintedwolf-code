@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
 )
 
@@ -120,6 +122,43 @@ func TestWriteExtValidateTextRedactsPackDiagnosticsAndPreservesSafeFields(t *tes
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("rendered validate output missing %q:\n%s", want, rendered)
 		}
+	}
+
+	var jsonOut bytes.Buffer
+	testutil.FailErr(t, "write validate JSON", writeExtValidateJSON(&jsonOut, rep, graph))
+	rawJSON := jsonOut.String()
+	for _, secret := range []string{bearerSecret, apiKeySecret, vocabSecret, noteSecret} {
+		exposure.Absent(t, rawJSON, secret)
+	}
+	if strings.Contains(rawJSON, `"theme_contrast"`) {
+		t.Fatalf("empty theme_contrast should be omitted by omitempty:\n%s", rawJSON)
+	}
+
+	var parsed struct {
+		extpacks.ValidateReport
+		ContributionFaults []contribution.Fault `json:"contribution_faults"`
+		ContributionNotes  []contribution.Note  `json:"contribution_notes"`
+		PersonaViolations  []string             `json:"persona_violations"`
+		VocabularyNotes    []string             `json:"vocabulary_notes"`
+	}
+	testutil.FailErr(t, "unmarshal validate JSON", json.Unmarshal(jsonOut.Bytes(), &parsed))
+	if parsed.OK || len(parsed.Packs) != 1 || parsed.Packs[0].ID != "acme/pack" {
+		t.Fatalf("unexpected parsed validate report: %+v", parsed.ValidateReport)
+	}
+	if len(parsed.Diagnostics) != 1 || parsed.Diagnostics[0].Code != "pack_diagnostic" || parsed.Diagnostics[0].PackID != "acme/pack" || parsed.Diagnostics[0].UnitID != "acme/pack:rule" || !strings.Contains(parsed.Diagnostics[0].Message, "[REDACTED]") {
+		t.Fatalf("unexpected parsed diagnostics: %+v", parsed.Diagnostics)
+	}
+	if len(parsed.PersonaViolations) != 1 || parsed.PersonaViolations[0] != "acme/reviewer" {
+		t.Fatalf("persona identifier changed in JSON: %+v", parsed.PersonaViolations)
+	}
+	if len(parsed.VocabularyNotes) != 1 || !strings.Contains(parsed.VocabularyNotes[0], "[REDACTED]") {
+		t.Fatalf("unexpected vocabulary notes: %+v", parsed.VocabularyNotes)
+	}
+	if len(parsed.ContributionFaults) != 1 || parsed.ContributionFaults[0].Code != "invalid_manifest" || parsed.ContributionFaults[0].UnitID != "acme/pack:unit" || parsed.ContributionFaults[0].PackID != "acme/pack" || !strings.Contains(parsed.ContributionFaults[0].Message, "[REDACTED]") {
+		t.Fatalf("unexpected contribution faults: %+v", parsed.ContributionFaults)
+	}
+	if len(parsed.ContributionNotes) != 1 || parsed.ContributionNotes[0].Code != "binding_note" || !strings.Contains(parsed.ContributionNotes[0].Message, "[REDACTED]") {
+		t.Fatalf("unexpected contribution notes: %+v", parsed.ContributionNotes)
 	}
 }
 

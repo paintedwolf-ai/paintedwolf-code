@@ -495,16 +495,7 @@ func runExtValidate(ctx context.Context, args []string) error {
 	}
 	graph := validateContributionGraph(ctx, moduleRoot, flags.projectDir, eff)
 	if flags.jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(struct {
-			*extpacks.ValidateReport
-			ContributionFaults []contribution.Fault `json:"contribution_faults,omitempty"`
-			ContributionNotes  []contribution.Note  `json:"contribution_notes,omitempty"`
-			PersonaViolations  []string             `json:"persona_violations,omitempty"`
-			VocabularyNotes    []string             `json:"vocabulary_notes,omitempty"`
-			ThemeContrast      []themeContrastRow   `json:"theme_contrast,omitempty"`
-		}{rep, graph.faults, graph.notes, graph.personas, graph.vocabulary, graph.contrast}); err != nil {
+		if err := writeExtValidateJSON(os.Stdout, rep, graph); err != nil {
 			return err
 		}
 	} else {
@@ -780,22 +771,79 @@ func runExtReload(ctx context.Context, args []string) error {
 	return nil
 }
 
+func sanitizeValidateReport(rep *extpacks.ValidateReport) *extpacks.ValidateReport {
+	if rep == nil {
+		return nil
+	}
+	out := *rep
+	if len(rep.Diagnostics) > 0 {
+		out.Diagnostics = make([]extpacks.Diagnostic, len(rep.Diagnostics))
+		for i, d := range rep.Diagnostics {
+			d.Message = observability.RedactCaptureText(d.Message)
+			out.Diagnostics[i] = d
+		}
+	}
+	return &out
+}
+
+func sanitizeContributionGraph(graph contributionGraphReport) contributionGraphReport {
+	out := graph
+	if len(graph.vocabulary) > 0 {
+		out.vocabulary = make([]string, len(graph.vocabulary))
+		for i, note := range graph.vocabulary {
+			out.vocabulary[i] = observability.RedactCaptureText(note)
+		}
+	}
+	if len(graph.faults) > 0 {
+		out.faults = make([]contribution.Fault, len(graph.faults))
+		for i, fault := range graph.faults {
+			fault.Message = observability.RedactCaptureText(fault.Message)
+			out.faults[i] = fault
+		}
+	}
+	if len(graph.notes) > 0 {
+		out.notes = make([]contribution.Note, len(graph.notes))
+		for i, note := range graph.notes {
+			note.Message = observability.RedactCaptureText(note.Message)
+			out.notes[i] = note
+		}
+	}
+	return out
+}
+
+func writeExtValidateJSON(w io.Writer, rep *extpacks.ValidateReport, graph contributionGraphReport) error {
+	safeRep := sanitizeValidateReport(rep)
+	safeGraph := sanitizeContributionGraph(graph)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(struct {
+		*extpacks.ValidateReport
+		ContributionFaults []contribution.Fault `json:"contribution_faults,omitempty"`
+		ContributionNotes  []contribution.Note  `json:"contribution_notes,omitempty"`
+		PersonaViolations  []string             `json:"persona_violations,omitempty"`
+		VocabularyNotes    []string             `json:"vocabulary_notes,omitempty"`
+		ThemeContrast      []themeContrastRow   `json:"theme_contrast,omitempty"`
+	}{safeRep, safeGraph.faults, safeGraph.notes, safeGraph.personas, safeGraph.vocabulary, safeGraph.contrast})
+}
+
 func writeExtValidateText(w io.Writer, rep *extpacks.ValidateReport, graph contributionGraphReport) {
-	fmt.Fprint(w, observability.RedactCaptureText(extpacks.FormatValidateText(rep)))
-	for _, v := range graph.personas {
+	safeRep := sanitizeValidateReport(rep)
+	safeGraph := sanitizeContributionGraph(graph)
+	fmt.Fprint(w, extpacks.FormatValidateText(safeRep))
+	for _, v := range safeGraph.personas {
 		fmt.Fprintf(w, "persona %s\n", v)
 	}
-	for _, note := range graph.vocabulary {
-		fmt.Fprintf(w, "tool vocabulary: %s\n", observability.RedactCaptureText(note))
+	for _, note := range safeGraph.vocabulary {
+		fmt.Fprintf(w, "tool vocabulary: %s\n", note)
 	}
-	for _, fault := range graph.faults {
+	for _, fault := range safeGraph.faults {
 		fmt.Fprintf(w, "contribution %s: %s: %s (%s)\n",
-			fault.Code, fault.UnitID, observability.RedactCaptureText(fault.Message), fault.PackID)
+			fault.Code, fault.UnitID, fault.Message, fault.PackID)
 	}
-	for _, note := range graph.notes {
-		fmt.Fprintf(w, "note %s: %s\n", note.Code, observability.RedactCaptureText(note.Message))
+	for _, note := range safeGraph.notes {
+		fmt.Fprintf(w, "note %s: %s\n", note.Code, note.Message)
 	}
-	writeThemeContrast(w, graph.contrast)
+	writeThemeContrast(w, safeGraph.contrast)
 }
 
 func writeExtReloadWarnings(w io.Writer, warnings []string) {

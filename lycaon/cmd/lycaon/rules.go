@@ -153,9 +153,7 @@ func runRulesTest(ctx context.Context, args []string) error {
 	}
 
 	if flags.jsonOut {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(results); err != nil {
+		if err := writeRulesTestJSON(os.Stdout, results); err != nil {
 			return err
 		}
 	} else {
@@ -168,8 +166,26 @@ func runRulesTest(ctx context.Context, args []string) error {
 	return nil
 }
 
+func sanitizeRuleCheckResults(results []oar.RuleCheckResult) []oar.RuleCheckResult {
+	if results == nil {
+		return nil
+	}
+	out := make([]oar.RuleCheckResult, len(results))
+	for i, r := range results {
+		r.Detail = observability.RedactCaptureText(r.Detail)
+		out[i] = r
+	}
+	return out
+}
+
+func writeRulesTestJSON(w io.Writer, results []oar.RuleCheckResult) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(sanitizeRuleCheckResults(results))
+}
+
 func writeRulesTestText(w io.Writer, results []oar.RuleCheckResult, failed int) {
-	for _, r := range results {
+	for _, r := range sanitizeRuleCheckResults(results) {
 		id := r.RuleID
 		if id == "" {
 			id = r.Path
@@ -179,7 +195,7 @@ func writeRulesTestText(w io.Writer, results []oar.RuleCheckResult, failed int) 
 			continue
 		}
 		fmt.Fprintf(w, "FAIL %-46s %s\n", id, r.Code)
-		if detail := strings.TrimSpace(observability.RedactCaptureText(r.Detail)); detail != "" {
+		if detail := strings.TrimSpace(r.Detail); detail != "" {
 			fmt.Fprintf(w, "       %s\n", strings.ReplaceAll(detail, "\n", "\n       "))
 		}
 	}
