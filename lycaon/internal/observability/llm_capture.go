@@ -183,6 +183,7 @@ func LogLLMRequest(providerID, model, call string, messages []api.Message, toolM
 	if log == nil {
 		return
 	}
+	redactedMessages := RedactMessagesForCapture(messages)
 	entry := llmCaptureEntry{
 		CallID:            debug.CallID,
 		ReasoningRecovery: debug.ReasoningRecovery,
@@ -207,7 +208,6 @@ func LogLLMRequest(providerID, model, call string, messages []api.Message, toolM
 		DurationMs:        timing.DurationMs,
 		TTFTMs:            timing.TTFTMs,
 		Error:             RedactCaptureText(strings.TrimSpace(errMsg)),
-		Messages:          dedupeMessageBodies(RedactMessagesForCapture(messages)),
 	}
 	if len(toolMetas) > 0 {
 		entry.ToolNames, entry.Tools = redactToolCaptures(toolMetas)
@@ -233,9 +233,13 @@ func LogLLMRequest(providerID, model, call string, messages []api.Message, toolM
 		redactedCompletion.ReasoningTail = RedactCaptureText(redactedCompletion.ReasoningTail)
 		entry.Completion = &redactedCompletion
 	}
-	log.write(entry)
-	// The manifest reads its task from redacted history.
-	recordSessionManifest(entry, entry.Messages)
+	log.writeWithBodyRefs(func(refs *stagedBodyRefs) any {
+		built := entry
+		built.Messages = dedupeMessageBodies(redactedMessages, refs)
+		return built
+	})
+	// The manifest reads its task from redacted history before reference substitution.
+	recordSessionManifest(entry, redactedMessages)
 }
 
 // redactToolCaptures screens credentials in tool descriptions and defaults.
