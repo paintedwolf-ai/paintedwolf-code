@@ -86,7 +86,7 @@ func TestValidateCapabilityContractUnsupportedAndSupported(t *testing.T) {
 			wantName:   "write_root",
 			args: map[string]any{
 				"capability_request": map[string]any{
-					"write_root": map[string]any{"paths": []any{absPath}},
+					"write_root": []any{absPath},
 				},
 			},
 		},
@@ -96,7 +96,7 @@ func TestValidateCapabilityContractUnsupportedAndSupported(t *testing.T) {
 			wantName:   "read_path",
 			args: map[string]any{
 				"capability_request": map[string]any{
-					"read_path": map[string]any{"paths": []any{absPath}},
+					"read_path": []any{absPath},
 				},
 			},
 		},
