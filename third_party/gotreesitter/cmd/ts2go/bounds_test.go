@@ -165,7 +165,7 @@ func TestValidGrammarIdentityPreserved(t *testing.T) {
 		t.Fatalf("BuildLanguage #2 failed: %v", err)
 	}
 
-	if lang1.Name != "json" || lang1.SymbolCount != uint32(g1.SymbolCount) || lang1.StateCount != uint32(g1.StateCount) || lang1.FieldCount != uint32(g1.FieldCount) {
+	if lang1.Name != "test_lang" || lang1.SymbolCount != uint32(g1.SymbolCount) || lang1.StateCount != uint32(g1.StateCount) || lang1.FieldCount != uint32(g1.FieldCount) {
 		t.Fatalf("unexpected header counts: name=%q sym=%d state=%d field=%d", lang1.Name, lang1.SymbolCount, lang1.StateCount, lang1.FieldCount)
 	}
 	if !reflect.DeepEqual(lang1.SymbolNames, lang2.SymbolNames) || !reflect.DeepEqual(lang1.ParseTable, lang2.ParseTable) || !reflect.DeepEqual(lang1.LexModes, lang2.LexModes) {
