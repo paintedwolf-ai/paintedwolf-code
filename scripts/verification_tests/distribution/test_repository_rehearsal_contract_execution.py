@@ -117,21 +117,20 @@ class RepositoryOriginContracts(unittest.TestCase):
                         tls.unwrap().close()
 
     def test_tls_origin_enforces_tls_1_2_minimum(self):
-        captured: list[ssl.SSLContext] = []
-        real_ssl_context = ssl.SSLContext
+        servers = []
+        real_server = repository_origin.RepositoryTLSServer
 
-        def record_context(*args, **kwargs):
-            ctx = real_ssl_context(*args, **kwargs)
-            captured.append(ctx)
-            return ctx
+        def record_server(*args, **kwargs):
+            server = real_server(*args, **kwargs)
+            servers.append(server)
+            return server
 
         with tempfile.TemporaryDirectory() as temporary, patch.object(
-            repository_origin.ssl, "SSLContext", side_effect=record_context
+            repository_origin, "RepositoryTLSServer", side_effect=record_server
         ):
             with repository_origin.serve(Path(temporary)):
-                pass
-        self.assertEqual(len(captured), 1)
-        self.assertEqual(captured[0].minimum_version, ssl.TLSVersion.TLSv1_2)
+                self.assertEqual(len(servers), 1)
+                self.assertEqual(servers[0].socket.context.minimum_version, ssl.TLSVersion.TLSv1_2)
 
     def test_tls_origin_closes_after_peer_disconnects(self):
         server = repository_origin.RepositoryTLSServer.__new__(repository_origin.RepositoryTLSServer)
