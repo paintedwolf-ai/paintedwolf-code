@@ -358,34 +358,45 @@ func TestCaptureBodyReferencesDropClaimsOnWriteFailure(t *testing.T) {
 
 	t.Run("nonzero partial write after rollover truncation rolls back to zero and clears refs", func(t *testing.T) {
 		const capBytes = 2100
-		path := filepath.Join(t.TempDir(), "partial-rollover.jsonl")
-		stream, log := openLogWithPartialStream(t, path, capBytes)
-		defer log.close()
-
 		bodyA := makeLongBody(1, 800)
 		bodyB := makeLongBody(2, 800)
 
-		// Record 1 fills ~1000 bytes of the 2100-byte cap with bodyA.
-		writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyA}})
-
-		// Record 2 triggers rollover truncation, writes a 32-byte partial JSON prefix, then fails.
-		stream.failNext = true
-		stream.partialBytes = 32
-		writeEntryWithRefs(log, "stream", []api.Message{
-			{Role: api.MessageRoleUser, Content: bodyA},
-			{Role: api.MessageRoleUser, Content: bodyB},
-		})
-		if stream.failNext || stream.partialBytes != 0 {
-			t.Fatal("expected injected partial rollover write failure to trigger")
+		cases := []struct {
+			name string
+			body string
+		}{
+			{name: "prior committed body A is emitted in full", body: bodyA},
+			{name: "provisional body B is emitted in full", body: bodyB},
 		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "partial-rollover.jsonl")
+				stream, log := openLogWithPartialStream(t, path, capBytes)
+				defer log.close()
 
-		// Record 3 writes full bodyB at offset 0; Record 4 references bodyB.
-		writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyB}})
-		writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyB}})
+				// Record 1 fills ~1000 bytes of the 2100-byte cap with bodyA.
+				writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: bodyA}})
 
-		rows, refs, fullBodies := assertCaptureReferencesResolve(t, path, capBytes)
-		if rows != 2 || refs != 1 || fullBodies != 1 {
-			t.Fatalf("after partial rollover recovery: rows=%d refs=%d fullBodies=%d, want 2/1/1", rows, refs, fullBodies)
+				// Record 2 triggers rollover truncation, writes a 32-byte partial JSON prefix, then fails.
+				stream.failNext = true
+				stream.partialBytes = 32
+				writeEntryWithRefs(log, "stream", []api.Message{
+					{Role: api.MessageRoleUser, Content: bodyA},
+					{Role: api.MessageRoleUser, Content: bodyB},
+				})
+				if stream.failNext || stream.partialBytes != 0 {
+					t.Fatal("expected injected partial rollover write failure to trigger")
+				}
+
+				// Record 3 writes tc.body in full at offset 0; Record 4 references tc.body.
+				writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: tc.body}})
+				writeEntryWithRefs(log, "stream", []api.Message{{Role: api.MessageRoleUser, Content: tc.body}})
+
+				rows, refs, fullBodies := assertCaptureReferencesResolve(t, path, capBytes)
+				if rows != 2 || refs != 1 || fullBodies != 1 {
+					t.Fatalf("after partial rollover recovery (%s): rows=%d refs=%d fullBodies=%d, want 2/1/1", tc.name, rows, refs, fullBodies)
+				}
+			})
 		}
 	})
 

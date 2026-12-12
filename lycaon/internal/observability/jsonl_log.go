@@ -10,17 +10,10 @@ import (
 	"github.com/lycaon/lycaon/internal/debugretention"
 )
 
-type captureFile interface {
-	Write(p []byte) (int, error)
-	FitsWithoutTruncation(n int) bool
-	MaxBytes() int64
-	Close() error
-}
-
 type jsonlDebugLog struct {
 	path string
 	mu   sync.Mutex
-	f    captureFile
+	f    *debugretention.File
 	refs *bodyRefs
 }
 
@@ -101,12 +94,7 @@ func (l *jsonlDebugLog) writeWithBodyRefs(build func(*stagedBodyRefs) any) {
 		return
 	}
 	if l.f.FitsWithoutTruncation(len(data)) {
-		if n, err := l.f.Write(data); err != nil {
-			if n > 0 {
-				_ = l.f.Close()
-				l.f = nil
-				l.refs = nil
-			}
+		if _, err := l.f.Write(data); err != nil {
 			slog.Warn("debug log write failed", "path", l.path, "err", err)
 			return
 		}
@@ -129,17 +117,10 @@ func (l *jsonlDebugLog) writeWithBodyRefs(build func(*stagedBodyRefs) any) {
 		}
 		return
 	}
-	if n, err := l.f.Write(fullData); err != nil {
+	if _, err := l.f.Write(fullData); err != nil {
 		// Truncate may have occurred before the write failed; drop known refs so
-		// later records cannot point at bodies removed from the file. If partial
-		// bytes were left unrolled back, fail closed.
-		if n > 0 {
-			_ = l.f.Close()
-			l.f = nil
-			l.refs = nil
-		} else {
-			l.refs.clear()
-		}
+		// later records cannot point at bodies removed from the file.
+		l.refs.clear()
 		slog.Warn("debug log write failed", "path", l.path, "err", err)
 		return
 	}
