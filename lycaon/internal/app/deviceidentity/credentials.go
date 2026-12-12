@@ -1,6 +1,7 @@
 package deviceidentity
 
 import (
+	"context"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/configdir"
@@ -17,7 +18,7 @@ type Credentials struct {
 
 // Load resolves the device's API bearer and host identity; delivered is the
 // token the desktop sent over the startup pipe, when it sent one.
-func Load(delivered string) (Credentials, error) {
+func Load(ctx context.Context, delivered string) (Credentials, error) {
 	var credentials Credentials
 	var err error
 	credentials.Token, credentials.Generated, err = ResolveToken(delivered)
@@ -28,12 +29,12 @@ func Load(delivered string) (Credentials, error) {
 	if err != nil {
 		return Credentials{}, fmt.Errorf("config dir: %w", err)
 	}
-	credentials.Host, err = hostidentity.LoadOrCreate(directory)
+	credentials.Host, err = hostidentity.LoadOrCreate(ctx, directory)
 	if err != nil {
 		return Credentials{}, fmt.Errorf("host identity: %w", err)
 	}
 	if credentials.Generated {
-		if _, err := api.WriteAPIToken(credentials.Token); err != nil {
+		if _, err := api.WriteAPIToken(ctx, credentials.Token); err != nil {
 			return Credentials{}, fmt.Errorf("persist api token: %w", err)
 		}
 	}

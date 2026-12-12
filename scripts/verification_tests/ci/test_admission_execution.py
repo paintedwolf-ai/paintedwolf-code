@@ -44,7 +44,7 @@ class AdmissionTests(unittest.TestCase):
         self.assertEqual(full, queue)
         # Lanes for the scripts, the dependencies and changed Go code wait for paths that reach them.
         broad = dict(full=True, paths=['new-area/data.bin'])
-        gated = ci.lanes_of(ci.lanes(), {'scripts', 'dependencies', 'go-code'}) - ci.lanes_of(ci.lanes(), ci.AREAS - {'scripts', 'dependencies', 'go-code'})
+        gated = ci.lanes_of(ci.lanes(), {'scripts', 'dependencies', 'go-code'}) - ci.lanes_of(ci.lanes(), ci.areas() - {'scripts', 'dependencies', 'go-code'})
         self.assertTrue(gated)
         self.assertEqual({row['lane'] for row in ci.matrix('integration', scope=broad)['include']}, queue - gated)
         dependencies = dict(full=True, paths=['lycaon/go.sum'])

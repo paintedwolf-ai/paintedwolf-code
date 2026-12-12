@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -59,6 +60,18 @@ func (r *recordingSourceSink) snapshot() []wire.SourceChangesEvent {
 	return out
 }
 
+// linkedRoot returns a directory reached through a symlink, so the root path the
+// registry resolves differs from the path the test created on every platform.
+func linkedRoot(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	testutil.FailErr(t, "create root", os.Mkdir(target, 0o750))
+	link := filepath.Join(dir, "link")
+	testutil.FailErr(t, "link root", os.Symlink(target, link))
+	return link
+}
+
 func publishWatchCoverageForTest(ctx context.Context, w *Watch, p *project.Project) {
 	if p == nil || len(p.Roots) == 0 || ctx.Err() != nil {
 		return
@@ -103,12 +116,11 @@ func TestWatchCoverageNotificationCoversRootFailureSeedingLimitRecoveryDedupeAnd
 	})
 	server.Watch.CoverageForRoot = getCov
 
-	rootA := t.TempDir()
-	rootB := t.TempDir()
-	projA, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootA)
+	projA, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
 	testutil.FailErr(t, "create project A", err)
-	projB, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootB)
+	projB, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
 	testutil.FailErr(t, "create project B", err)
+	rootA, rootB := projA.Roots[0].Path, projB.Roots[0].Path
 
 	// 1. Root enrollment failure (ENOSPC on root: Watching=true, Truncated=1, WatchLimit=true)
 	//    must emit one project-scoped resync event for projA only.
@@ -212,26 +224,26 @@ func TestWatchCoverageNotificationPrunesOnDetachStopAndEmitsOnReopen(t *testing.
 	sink := &recordingSourceSink{}
 	t.Cleanup(sourcefeed.Bind(sink))
 
-	rootA := t.TempDir()
-	rootB := t.TempDir()
-	degradedA := repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 2, WatchLimit: true}
-	liveB := repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true}
-
 	server := newSourceHandlerFixture(t, func(d *Deps) {
 		d.WatchNeedsSeed = func(string) bool { return false }
 		d.CatalogSnapshot = func(context.Context, string, []sourcecatalog.Root) (sourcecatalog.Snapshot, error) {
 			return sourcecatalog.Snapshot{}, nil
 		}
 	})
+
+	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
+	testutil.FailErr(t, "create project", err)
+	rootA := proj.Roots[0].Path
+	rootB, err := project.ResolveExistingDir(t.TempDir())
+	testutil.FailErr(t, "resolve root B", err)
+	degradedA := repochange.WatchCoverage{Root: rootA, Watching: true, Truncated: 2, WatchLimit: true}
+	liveB := repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true}
 	server.Watch.CoverageForRoot = func(root string) repochange.WatchCoverage {
 		if filepath.Clean(root) == filepath.Clean(rootA) {
 			return degradedA
 		}
 		return liveB
 	}
-
-	proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootA)
-	testutil.FailErr(t, "create project", err)
 	projBoth := *proj
 	projBoth.Roots = append([]project.Root(nil), proj.Roots...)
 	projBoth.Roots = append(projBoth.Roots, project.Root{ID: "root-b", Path: rootB})
@@ -460,15 +472,16 @@ func TestWatchCoveragePostSeedAbortsWhenDetachedOrSuspendedMidSeed(t *testing.T)
 			})
 			server.Watch.CoverageForRoot = getCov
 
-			rootA := t.TempDir()
-			proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootA)
+			proj, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, linkedRoot(t))
 			testutil.FailErr(t, "create project", err)
+			rootA := proj.Roots[0].Path
 			t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), proj.ID) })
 
 			var rootB string
 			targetProj := proj
 			if tc.partialDetach {
-				rootB = t.TempDir()
+				rootB, err = project.ResolveExistingDir(t.TempDir())
+				testutil.FailErr(t, "resolve root B", err)
 				setCov(rootB, repochange.WatchCoverage{Root: rootB, Watching: true, Complete: true})
 				projWithTwo := *proj
 				projWithTwo.Roots = append([]project.Root(nil), proj.Roots...)

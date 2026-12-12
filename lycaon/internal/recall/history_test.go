@@ -15,7 +15,7 @@ import (
 
 func TestHistoryRecordPreservesArgumentsAndPartsWithoutPrivateReplay(t *testing.T) {
 	f := newFixture(t)
-	testdbseed.InsertSessionEntry(t, f.db, "call", coordinatorSession, "model_output", "call", 1)
+	testdbseed.InsertSessionEntry(t, f.db, "call", coordinatorSession, 1)
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO messages (entry_id,id,session_id,role,content,tool_calls_json,content_parts_json,origin,authority,trust_tier,ord,seq,ts)
 	VALUES ('call','call',?,'assistant','',?,?,'model','none','untrusted',1,1,'2026-10-14T00:00:00Z')`, coordinatorSession,
 		`[{"id":"original-call","name":"read","args":{"path":"original.go"},"wire_id":"private-id","extra_content":{"reasoning":"private replay"}}]`,
@@ -66,7 +66,7 @@ func TestHistoryPagesCanonicalRowsWithoutAnIndex(t *testing.T) {
 		id, session, content string
 		ord                  int
 	}{{"old", coordinatorSession, "earlier decision", 1}, {"large", coordinatorSession, body, 2}, {"tail", coordinatorSession, "latest", 3}, {"peer", workerSession, "worker secret", 1}} {
-		testdbseed.InsertSessionEntry(t, f.db, row.id, row.session, "model_output", row.id, int64(row.ord))
+		testdbseed.InsertSessionEntry(t, f.db, row.id, row.session, int64(row.ord))
 		_, err := f.db.ExecContext(t.Context(), `INSERT INTO messages (entry_id,id,session_id,role,content,origin,authority,trust_tier,ord,seq,ts)
 			VALUES (?,?,?,'assistant',?,'model','none','trusted',?,?,'2026-10-14T00:00:00Z')`, row.id, row.id, row.session, row.content, row.ord, row.ord)
 		testutil.FailErr(t, "seed canonical history", err)
@@ -163,7 +163,7 @@ func TestHistorySearchFindsOriginalInstructionsWithinCallerScope(t *testing.T) {
 		{"instruction", coordinatorSession, "Keep golden otter releases behind human approval."},
 		{"peer", workerSession, "Golden otter worker assignment"},
 	} {
-		testdbseed.InsertSessionEntry(t, f.db, row.id, row.session, "utterance", row.id, 1)
+		testdbseed.InsertSessionEntry(t, f.db, row.id, row.session, 1)
 		_, err := f.db.ExecContext(t.Context(), `INSERT INTO messages (entry_id,id,session_id,role,content,origin,authority,trust_tier,ord,seq,ts)
 		VALUES (?,?,?,'user',?,'user','user','trusted',1,1,'2026-10-14T00:00:00Z')`, row.id, row.id, row.session, row.content)
 		testutil.FailErr(t, "seed original instruction", err)
@@ -193,7 +193,7 @@ func TestHistoryRecoversRecordedToolBodiesAndHandles(t *testing.T) {
 		"tool_args": map[string]any{"path": "observations.txt", "offset": 650, "limit": 151},
 	})
 	testutil.FailErr(t, "marshal tool result", err)
-	testdbseed.InsertSessionEntry(t, f.db, "tool", coordinatorSession, "tool_receipt", "tool", 1)
+	testdbseed.InsertSessionEntry(t, f.db, "tool", coordinatorSession, 1)
 	_, err = f.db.ExecContext(t.Context(), `INSERT INTO messages (entry_id,id,session_id,role,content,tool_result_json,evidence_handles_json,origin,authority,trust_tier,ord,seq,ts)
 	VALUES ('tool','tool',?,'tool','',?,?,'tool','none','untrusted',1,1,'2026-10-14T00:00:00Z')`, coordinatorSession, string(toolResultJSON), `["read#3"]`)
 	testutil.FailErr(t, "seed tool body", err)
@@ -223,7 +223,7 @@ func TestHistoryDoesNotExposeInternalOrUncommittedRows(t *testing.T) {
 	}{
 		{"internal", "internal", "normal", "", 1}, {"draft", "transcript", "draft", "draft", 2},
 	} {
-		testdbseed.InsertSessionEntry(t, f.db, row.id, coordinatorSession, "model_output", row.id, int64(row.ord))
+		testdbseed.InsertSessionEntry(t, f.db, row.id, coordinatorSession, int64(row.ord))
 		_, err := f.db.ExecContext(t.Context(), `INSERT INTO messages (entry_id,id,session_id,role,content,visibility,kind,draft_status,origin,authority,trust_tier,ord,seq,ts)
 		VALUES (?,?,?,'assistant','hidden',?,?,?,'model','none','trusted',?,?,'2026-10-14T00:00:00Z')`, row.id, row.id, coordinatorSession, row.visibility, row.kind, row.status, row.ord, row.ord)
 		testutil.FailErr(t, "seed hidden rows", err)
@@ -245,7 +245,7 @@ func TestHistorySearchAddressesObservationRatherThanCitation(t *testing.T) {
 	}{
 		{"original-result", "tool", `["read#1"]`, 1}, {"later-citation", "assistant", `[]`, 2},
 	} {
-		testdbseed.InsertSessionEntry(t, f.db, row.id, coordinatorSession, "model_output", row.id, row.ord)
+		testdbseed.InsertSessionEntry(t, f.db, row.id, coordinatorSession, row.ord)
 		origin := "tool"
 		if row.role == "assistant" {
 			origin = "model"
@@ -285,7 +285,7 @@ func TestHistoryKnownMessageNeedsNoOrdinalReconstruction(t *testing.T) {
 	f := newFixture(t)
 	body := strings.Repeat("λ😀 observed\n", 600)
 	for _, row := range []struct{ id, session, content string }{{"own-body", coordinatorSession, body}, {"peer-body", workerSession, "peer observation"}} {
-		testdbseed.InsertSessionEntry(t, f.db, row.id, row.session, "model_output", row.id, 1)
+		testdbseed.InsertSessionEntry(t, f.db, row.id, row.session, 1)
 		_, err := f.db.ExecContext(t.Context(), `INSERT INTO messages (entry_id,id,session_id,role,content,origin,authority,trust_tier,ord,seq,ts)
   VALUES (?,?,?,'assistant',?,'model','none','untrusted',1,1,'2026-10-14T00:00:00Z')`, row.id, row.id, row.session, row.content)
 		testutil.FailErr(t, "seed known message", err)

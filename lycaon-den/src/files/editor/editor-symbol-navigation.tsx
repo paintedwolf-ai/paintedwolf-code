@@ -1,3 +1,4 @@
+import { isWorkerFileBuffer } from "../documents/project-files-buffer-kind.ts";
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, untrack } from "solid-js";
 import type { SourceSymbol } from "../../api/types.ts";
 import { revealElementInScrollport } from "../../platform/scrolling/scrollport-motion.ts";
@@ -80,7 +81,7 @@ export function createEditorSymbolNavigation({ projectId, sessionId, client, buf
       const c = client();
       const ready = chromeReady();
       const file = buffer();
-      const request = ready && c && !file.jobId ? {
+      const request = ready && c && !isWorkerFileBuffer(file) ? {
         client: c, projectId: projectId(), sessionId: sessionId(),
         rootId: file.rootId, path: file.path, sha256: file.baseSha256,
       } : undefined;

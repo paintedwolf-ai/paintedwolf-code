@@ -60,6 +60,12 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 	if loop == nil || store == nil {
 		return nil
 	}
+	// Watch recovery, timers and lost programs deliver their own settlements.
+	// Replay only results that were already pending when recovery began.
+	pending, err := store.PendingAgentResumes(ctx)
+	if err != nil {
+		return err
+	}
 	if watchStore := loop.WatchStore(); watchStore != nil {
 		if err := watchStore.Recover(ctx); err != nil {
 			return err
@@ -98,10 +104,6 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 			mover:          SleepMoverHost,
 		})
 		startConditionMonitor(ctx, loop, store, lease)
-	}
-	pending, err := store.PendingAgentResumes(ctx)
-	if err != nil {
-		return err
 	}
 	for _, lease := range pending {
 		loop.Deliveries.rememberWaitWinner(ctx, lease.SessionID, lease.ID, lease.Winner)

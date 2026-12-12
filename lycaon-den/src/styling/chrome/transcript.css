@@ -119,9 +119,6 @@
     animation: none;
     opacity: 0;
   }
-  .den-retained-presentation {
-    transition: none;
-  }
 }
 
 .den-transcript-day {
@@ -302,6 +299,15 @@
   min-width: 0;
 }
 
+/* Names a sender other than the reader, above the bubble it introduces. */
+.den-user-attribution {
+  align-self: flex-end;
+  color: var(--den-text-muted);
+  font-size: var(--text-den-caption);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .bubble--user {
   align-self: flex-end;
   max-width: var(--transcript-user-width);
@@ -433,12 +439,6 @@
   transition: opacity 80ms ease;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .den-tooltip,
-  .den-msg-actions {
-    transition: none;
-  }
-}
 
 .bubble--assistant {
   align-self: flex-start;

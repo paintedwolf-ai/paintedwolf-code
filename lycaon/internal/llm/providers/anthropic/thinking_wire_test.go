@@ -7,7 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func TestFixedAnthropicBudgetAndDisableWire(t *testing.T) {
@@ -43,7 +43,7 @@ func TestOmittedThinkingRoundTripRetainsThinkingField(t *testing.T) {
 	if err := json.Unmarshal(completion.ReasoningDetails[0], &block); err != nil {
 		t.Fatalf("unmarshal detail: %v", err)
 	}
-	raw, err := surveyjson.Marshal(block)
+	raw, err := literaljson.Marshal(block)
 	if err != nil {
 		t.Fatalf("marshal block: %v", err)
 	}

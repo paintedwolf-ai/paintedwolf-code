@@ -96,7 +96,6 @@ const NON_ORDINAL_ROW_KINDS: ReadonlySet<string> = new Set([
   "unread_marker",
   "turn_tail",
   "pending_user",
-  "file_edit",
   "worker_file_edit",
   "checkpoint",
   "turn_load",
@@ -110,7 +109,7 @@ export function transcriptRowOrdSpan(
   const kind = item.kind;
   if (!kind) return 1;
   if (NON_ORDINAL_ROW_KINDS.has(kind)) return 0;
-  if ((kind === "activity_span" || kind === "activity_group") && item.entries) {
+  if (kind === "activity_group" && item.entries) {
     const ids = new Set<string>();
     let workEntries = 0;
     for (const entry of item.entries) {
@@ -145,18 +144,6 @@ export function transcriptRowOrdSpan(
       }
     }
     return Math.max(1, ids.size, workEntries);
-  }
-  if (kind === "worker_group" && item.parts) {
-    const ids = new Set<string>();
-    for (const part of item.parts) {
-      const msgId = part.messageId?.trim();
-      if (msgId) ids.add(msgId);
-      const asstId = part.assistantMessageId?.trim();
-      if (asstId && !proseKeys?.has(asstId)) ids.add(asstId);
-      const argsId = part.argsMessageId?.trim();
-      if (argsId) ids.add(argsId);
-    }
-    return Math.max(1, ids.size, item.parts.length);
   }
   if (kind === "tool" && item.part) {
     const ids = new Set<string>();

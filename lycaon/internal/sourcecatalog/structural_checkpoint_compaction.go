@@ -108,10 +108,11 @@ func (s *indexStore) installCompaction(ctx context.Context, expected, compacted 
 		compacted.close()
 		return nil, ctx.Err()
 	}
-	s.installStructureLocked(compacted)
+	releases := s.installStructureLocked(compacted)
 	s.pins.held[compacted.id] = &generationPin{count: 1, value: compacted}
 	replacement := &GenerationPin{store: s, Generation: compacted.id, value: compacted}
 	s.mu.Unlock()
+	releases.run()
 	if m := s.structuralMetrics(); m != nil {
 		m.compactionInstalls.Add(1)
 	}

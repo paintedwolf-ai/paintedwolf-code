@@ -1,12 +1,16 @@
 package browser
 
 import (
+	"context"
 	"image"
 	"image/color"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/captureprojection"
+	"github.com/lycaon/lycaon/internal/secretmatch"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
 )
 
@@ -153,5 +157,31 @@ func TestBracketingMaskCoversTextOnEitherSideOfAFrame(t *testing.T) {
 		if _, ok := bracketingMask(samples, masks, at); !ok {
 			t.Fatalf("frame at %v had no mask", at)
 		}
+	}
+}
+
+func TestTimelineManifestScreensEventTextAndPreservesActionLabels(t *testing.T) {
+	const secret = "timeline-managed-value"
+	matcher := &secretmatch.Matcher{}
+	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
+		return []secretmatch.HarvestedValue{{
+			Secret: secret, RuleID: secretmatch.ManagedRuleID, Title: secretmatch.ManagedRuleTitle,
+			Source: secretmatch.SourceRememberedMatch, NonDisclosable: true,
+		}}
+	})
+	const label = "<next> & finish"
+	manifest := timelinearchive.Manifest{
+		Actions: []timelinearchive.Action{{Label: label, OK: true}},
+		Events:  []timelinearchive.Event{{Kind: "console", AtMS: 25, Detail: map[string]any{"text": "result: " + secret}}},
+	}
+	got, err := screenManifest(t.Context(), &HeldPage{Projector: captureprojection.New(matcher, nil)}, manifest)
+	testutil.FailErr(t, "screen timeline manifest", err)
+	if len(got.Actions) != 1 || got.Actions[0] != manifest.Actions[0] || len(got.Events) != 1 {
+		t.Fatalf("screened timeline lost an action or event: %+v", got)
+	}
+	event := got.Events[0]
+	text, ok := event.Detail["text"].(string)
+	if event.Kind != "console" || event.AtMS != 25 || !ok || !strings.HasPrefix(text, "result: ") || strings.Contains(text, secret) {
+		t.Fatalf("screened event = %+v", event)
 	}
 }

@@ -74,7 +74,7 @@ func review(t *testing.T, o *Owner, id string, packs ...string) wire.ProjectRemo
 }
 func assertInstalled(t *testing.T, o *Owner, id string, want bool) {
 	t.Helper()
-	state, err := o.Extensions.RemovalState()
+	state, err := o.Extensions.RemovalState(t.Context())
 	testutil.FailErr(t, "extension state", err)
 	found := false
 	for _, p := range state.Desired.Packs {

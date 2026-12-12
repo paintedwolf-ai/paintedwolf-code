@@ -1,15 +1,14 @@
 package spawn
 
 import (
-	"github.com/lycaon/lycaon/pkg/api"
+	"strings"
 	"unicode/utf8"
+
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // MaxTaskCharterRunes bounds the assignment retained from plan through dispatch.
 const MaxTaskCharterRunes = 4096
-
-// CharterGoalHeader opens a formatted charter, before its goal.
-const CharterGoalHeader = "Goal:\n"
 
 func TaskCharterRunes(charter api.WorkerTaskCharter) int {
 	total := utf8.RuneCountInString(charter.Goal)
@@ -19,4 +18,33 @@ func TaskCharterRunes(charter api.WorkerTaskCharter) int {
 		}
 	}
 	return total
+}
+
+// FormatCharter is the text of a worker's task charter: every prompt and
+// frame that shows a charter shows this rendering of it.
+func FormatCharter(charter api.WorkerTaskCharter) string {
+	var out strings.Builder
+	out.WriteString("Goal:\n")
+	out.WriteString(charter.Goal)
+	for _, section := range []struct {
+		title string
+		items []string
+	}{
+		{title: "Known facts", items: charter.KnownFacts},
+		{title: "Constraints", items: charter.Constraints},
+		{title: "Done when", items: charter.DoneWhen},
+		{title: "Context references", items: charter.ContextRefs},
+	} {
+		if len(section.items) == 0 {
+			continue
+		}
+		out.WriteString("\n\n")
+		out.WriteString(section.title)
+		out.WriteString(":\n- ")
+		out.WriteString(strings.Join(section.items, "\n- "))
+	}
+	if charter.SharedContext != "" {
+		out.WriteString("\n\nShared context:\n" + charter.SharedContext)
+	}
+	return out.String()
 }

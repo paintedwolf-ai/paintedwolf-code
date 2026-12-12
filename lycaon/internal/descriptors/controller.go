@@ -124,12 +124,7 @@ func (c *Controller) refreshLocked() {
 		}
 	}
 
-	s.Identified = 0
-	for id := range c.known {
-		if _, ok := observed.ids[id]; ok {
-			s.Identified++
-		}
-	}
+	s.Identified = c.identified(observed.ids)
 	s.Unmanaged = max(0, s.Measured-s.Identified)
 	s.SampleTime = now
 	// The OS population includes inherited and opaque native handles. Counting
@@ -152,6 +147,16 @@ func (c *Controller) refreshLocked() {
 	default:
 		c.clearSamples = 0
 	}
+}
+
+func (c *Controller) identified(ids map[uintptr]struct{}) int {
+	count := 0
+	for id := range c.known {
+		if _, ok := ids[id]; ok {
+			count++
+		}
+	}
+	return count
 }
 
 func (c *Controller) Snapshot() Snapshot {

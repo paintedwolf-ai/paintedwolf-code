@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/taskgroup"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/editordoc"
@@ -99,7 +100,7 @@ func newEditorFixture(t *testing.T, opts ...fixtureOption) *editorFixture {
 	promotions := &promotionLog{}
 	background := &taskgroup.Group{}
 	h := New(&httpio.Responder{Logger: slog.New(slog.DiscardHandler)}, background, Dependencies{
-		EditorClients:   editordoc.NewClientLiveness(editordoc.PresenceGrace, nil),
+		EditorClients:   editordoc.NewClientLiveness(editordoc.PresenceGrace, commandprogram.SystemClock(), nil),
 		EditorDocuments: deps.EditorDocuments,
 		ProjectViews:    viewstate.New(nil),
 		Events:          deps.Events,

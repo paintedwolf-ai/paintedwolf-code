@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/prompts"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -187,7 +188,7 @@ func newControlFixture(t *testing.T) *controlFixture {
 	sites, err := templateConditionSitesOf(eff)
 	contractcheck.FailErr(t, "discover template condition sites", err)
 	rule := &oar.Rule{
-		ID: "CTL_AND", Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke, Effect: oar.EffectBlock,
+		ID: "CTL_AND", Kind: oar.KindPolicy, Anchor: oar.AnchorToolPreInvoke, Effect: oarcore.EffectBlock,
 		When: `paintedwolf.session_mode == "ask" && tool == "command"`,
 	}
 	ruleSites, err := RuleConditionSites([]*oar.Rule{rule}, func(*oar.Rule) string { return "acme/ctl" })

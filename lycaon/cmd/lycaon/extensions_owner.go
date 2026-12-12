@@ -58,7 +58,7 @@ func applyExtensionIntent(ctx context.Context, scope extensionstate.Scope, op ex
 		return extensionstate.Result{}, err
 	}
 	defer func() { err = errors.Join(err, closeOwner(ctx)) }()
-	revision, err := owner.CurrentRevision(scope.ProjectDir)
+	revision, err := owner.CurrentRevision(ctx, scope.ProjectDir)
 	if err != nil {
 		return extensionstate.Result{}, err
 	}

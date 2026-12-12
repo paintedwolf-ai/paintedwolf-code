@@ -113,7 +113,8 @@ func boundGraphemes(s string, maxGraphemes, maxBytes int) string {
 	return s
 }
 
-func pythonResult(result api.ToolResult) Parts {
+func pythonResult(in ResultInput) Parts {
+	result := in.Result
 	var parts Parts
 	if fact, ok := factOf(result.CardFacts, api.ActionFactResult); ok {
 		switch fact.Outcome {

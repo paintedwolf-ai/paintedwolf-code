@@ -10,8 +10,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -78,7 +80,7 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 		in := workerops.Instruction{
 			AskMode: tctx.Source.AskMode,
 			Worker:  strings.TrimSpace(stringArg(args["worker"])), Instructions: strings.TrimSpace(stringArg(args["instructions"])),
-			Brief: strings.TrimSpace(stringArg(args["brief"])), AgentType: strings.TrimSpace(stringArg(args["agent_type"])),
+			Goal: strings.TrimSpace(stringArg(args["brief"])), AgentType: strings.TrimSpace(stringArg(args["agent_type"])),
 		}
 		if in.Worker == "" || in.Instructions == "" {
 			return "", fmt.Errorf("worker and instructions are required")
@@ -88,11 +90,27 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if err != nil {
 			return "", workerToolReject(InstructWorkerTool, in.Worker, in.AgentType, err)
 		}
-		if tctx.Effects.Out != nil && receipt.JobID != "" {
-			tctx.Effects.Out.OwnerRef = receipt.JobID
+		if tctx.Effects.Out != nil {
+			if receipt.JobID != "" {
+				tctx.Effects.Out.OwnerRef = receipt.JobID
+			}
 			// The new round's completion lands on this result, as a task's does.
-			if receipt.Outcome == workerops.OutcomeStarted {
-				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{WorkerID: receipt.JobID, ChildSessionID: started.ChildSessionID, AgentType: started.AgentType}
+			if receipt.Outcome == workerops.OutcomeStarted && receipt.JobID != "" {
+				agentType := started.AgentType
+				if agentType == "" {
+					agentType = receipt.AgentType
+				}
+				key := workeridentity.WorkspaceKey(tctx.Identity.ProjectID, started.WorkerRecordID, receipt.JobID)
+				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{
+					WorkerID: receipt.JobID, ChildSessionID: started.ChildSessionID, AgentType: agentType,
+					Label: workeridentity.DisplayLabel(receipt.Worker, agentType, key),
+				}
+			} else if receipt.Outcome != "" {
+				tctx.Effects.Out.StateCardFact(api.ActionFact{
+					Kind:  api.ActionFactWorker,
+					Role:  receipt.AgentType,
+					State: string(receipt.Outcome),
+				})
 			}
 		}
 		raw, err := json.Marshal(receipt)
@@ -111,14 +129,14 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			agent, mode = job.AgentType, job.ScopeMode
 		}
 		prompt := job.Instructions
-		// A worker started without a standing brief works toward its instruction.
-		goal := w.Brief
-		if goal == "" {
-			goal = job.Instructions
+		charter := w.Charter
+		if job.Goal != "" {
+			charter = api.WorkerTaskCharter{Goal: job.Goal}
+			prompt = spawn.FormatCharter(charter) + "\n\n" + job.Instructions
 		}
-		if job.Brief != "" {
-			goal = job.Brief
-			prompt = formatTaskCharter(api.WorkerTaskCharter{Goal: job.Brief}) + "\n\n" + job.Instructions
+		// A worker started without a charter works toward its instruction.
+		if charter.Goal == "" {
+			charter.Goal = job.Instructions
 		}
 		digest, err := instructArgsDigest(args, tctx)
 		if err != nil {
@@ -148,7 +166,7 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			ChildSessionID:   w.ChildSessionID,
 			AgentType:        agent,
 			Prompt:           prompt,
-			Brief:            goal,
+			Brief:            charter.Goal,
 			Scope:            taskScope,
 			Files:            append([]string(nil), w.Files...),
 			WorkflowRunID:    w.WorkflowRunID,
@@ -173,7 +191,6 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		}
 		if deps.ComposePrompt != nil {
 			task.Prompt = job.Instructions
-			charter := api.WorkerTaskCharter{Goal: goal, DoneWhen: []string{"Complete this round's instructions and report grounded results."}}
 			composed, err := deps.ComposePrompt(ctx, tctx, agent, charter, &task)
 			if err != nil {
 				return "", "", err
@@ -268,7 +285,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 		}
 		out := map[string]any{
 			"worker": page.Worker.Name, "agent_type": page.Worker.AgentType, "scope_mode": page.Worker.ScopeMode,
-			"state": page.State.State, "brief": page.Worker.Brief, "rounds": rounds, "messages": messages,
+			"state": page.State.State, "brief": page.Worker.Charter.Goal, "rounds": rounds, "messages": messages,
 		}
 		if page.State.Reason != workerstate.ReasonNone {
 			out["reason"] = page.State.Reason

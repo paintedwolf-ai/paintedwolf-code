@@ -299,20 +299,6 @@
   background: var(--den-line);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .den-step-marker,
-  .den-step-marker * {
-    transition: none;
-  }
-
-  .project-files-stage-boundary__loading,
-  .project-files-stage-boundary__loading--ready,
-  .project-files-stage-boundary__content,
-  .project-files-stage-boundary__content--ready,
-  .den-files-root-summary {
-    transition: none;
-  }
-}
 
 /* The receipt identifies the captured span without repeating its value. */
 

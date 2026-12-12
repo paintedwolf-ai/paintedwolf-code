@@ -12,12 +12,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 )
 
@@ -61,27 +61,9 @@ func IsErrorCodeShape(s string) bool {
 
 func ActivateStockCatalog(t *testing.T) {
 	t.Helper()
-	eff := StockCatalog(t)
+	eff := extpackstest.StockCatalog(t)
 	extpacks.SetActive(eff)
 	t.Cleanup(func() { extpacks.SetActive(nil) })
-}
-
-var cachedStockCatalog = sync.OnceValues(func() (*extpacks.EffectiveCatalog, error) {
-	content, err := extpacks.DiscoverStockContent()
-	if err != nil {
-		return nil, err
-	}
-	return extpacks.Resolve(context.Background(), extpacks.ResolveInput{
-		Packs:   content,
-		Desired: extpacks.EmptyDesired(),
-	}), nil
-})
-
-func StockCatalog(t *testing.T) *extpacks.EffectiveCatalog {
-	t.Helper()
-	cat, err := cachedStockCatalog()
-	FailErr(t, "DiscoverStockContent", err)
-	return cat
 }
 
 func DoJSON(t *testing.T, client *http.Client, method, url string, body any, wantStatus int, dest any) {

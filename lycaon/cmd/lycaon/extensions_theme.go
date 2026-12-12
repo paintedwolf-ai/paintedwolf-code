@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/contribution"
 	"github.com/lycaon/lycaon/internal/theme"
 )
@@ -31,11 +32,7 @@ func runExtNewTheme(args []string) error {
 		source = "daylight"
 	}
 
-	root, err := moduleRootForThemes()
-	if err != nil {
-		return err
-	}
-	compiled, err := compileStockTheme(root, source)
+	compiled, err := compileStockTheme(source)
 	if err != nil {
 		return err
 	}
@@ -55,30 +52,15 @@ func runExtNewTheme(args []string) error {
 	return nil
 }
 
-func moduleRootForThemes() (string, error) {
-	root, err := os.Getwd()
-	if err != nil {
-		return "", err
+// compileStockTheme reads the stock palette the binary embeds, so the
+// scaffold works from any directory and never forks a checkout overlay.
+func compileStockTheme(stem string) (theme.Compiled, error) {
+	if stem != "daylight" && stem != "charcoal" {
+		return theme.Compiled{}, fmt.Errorf("unknown stock theme %q; use daylight or charcoal", stem)
 	}
-	for dir := root; ; dir = filepath.Dir(dir) {
-		if _, err := os.Stat(filepath.Join(dir, "lycaon", "go.mod")); err == nil {
-			return filepath.Join(dir, "lycaon"), nil
-		}
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir, nil
-		}
-		if parent := filepath.Dir(dir); parent == dir {
-			return "", fmt.Errorf("run this from inside the repository")
-		}
-	}
-}
-
-func compileStockTheme(moduleRoot, stem string) (theme.Compiled, error) {
-	path := filepath.Join(moduleRoot, "config", "packs", "painted-wolf", "platform",
-		"contributions", "themes", stem+".yaml")
-	body, err := os.ReadFile(path) // #nosec G304 -- bundled pack path
+	body, err := config.ReadEmbedded(config.Pack("platform/contributions/themes/" + stem + ".yaml"))
 	if err != nil {
-		return theme.Compiled{}, fmt.Errorf("unknown stock theme %q", stem)
+		return theme.Compiled{}, fmt.Errorf("read stock theme %q: %w", stem, err)
 	}
 	decl, err := contribution.DecodeTheme(body)
 	if err != nil {

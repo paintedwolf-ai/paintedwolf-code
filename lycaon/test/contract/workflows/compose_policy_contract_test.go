@@ -7,8 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/config"
-	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/workflowfixture"
@@ -35,7 +34,7 @@ func TestComposePolicyYAMLLoads(t *testing.T) {
 
 func TestBundledWorkflowTemplatesExpand(t *testing.T) {
 	t.Parallel()
-	catalog, err := workflowcomposition.LoadTemplatesFromDir(extpacks.Bundled(config.PlatformFlows.Join("_templates")))
+	catalog, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "load workflow templates", err)
 	if len(catalog) < 3 {
 		t.Fatalf("templates = %d want >= 3", len(catalog))

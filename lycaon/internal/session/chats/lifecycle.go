@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
-	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/pagecursor"
 	"github.com/lycaon/lycaon/internal/resourcelifecycle"
 	"github.com/lycaon/lycaon/internal/session/checkpointcontrol"
@@ -111,7 +110,7 @@ func (m *Service) MovePinned(ctx context.Context, id string, position int) (*wir
 	})
 }
 
-// changeLifecycle applies one chat lifecycle write and publishes the result.
+// changeLifecycle applies one chat lifecycle write and returns the result.
 func (m *Service) changeLifecycle(ctx context.Context, id string, write func(id string) error) (*wire.Session, error) {
 	if m == nil || (m.sessionStore == nil) {
 		return nil, fmt.Errorf("session manager not configured")
@@ -130,12 +129,7 @@ func (m *Service) changeLifecycle(ctx context.Context, id string, write func(id 
 	if err := write(id); err != nil {
 		return nil, err
 	}
-	sess, err := m.sessionStore.Get(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	m.publishSessionLifecycle(ctx, sess)
-	return sess, nil
+	return m.sessionStore.Get(ctx, id)
 }
 
 // Delete disposes live children before removing session history.
@@ -211,7 +205,6 @@ func (m *Service) Delete(ctx context.Context, id string) error {
 	if m.onUnavailable != nil {
 		m.onUnavailable(ctx, id)
 	}
-	m.publishSessionDeleted(ctx, sess)
 	if m.events != nil {
 		m.events.PublishAttention(ctx)
 	}
@@ -232,25 +225,6 @@ func (m *Service) ReleaseRuntime(ctx context.Context, id string) error {
 	return m.resources.Release(ctx, resourcelifecycle.SessionScope(id))
 }
 
-func (m *Service) publishSessionDeleted(ctx context.Context, sess *wire.Session) {
-	if m == nil || m.events == nil || m.events.Hub == nil || sess == nil {
-		return
-	}
-	if m.sessionStore.SessionEventsOutboxed() {
-		return
-	}
-	key := events.PublishKey{
-		Project: strings.TrimSpace(sess.ProjectID),
-		Session: strings.TrimSpace(sess.ID),
-	}
-	_ = m.events.Hub.Publish(ctx, wire.EventTopicSession, key, wire.SessionEvent{
-		ID:        sess.ID,
-		ProjectID: sess.ProjectID,
-		Action:    wire.SessionEventActionDeleted,
-		Status:    sess.Status,
-	})
-}
-
 // UnarchiveOnPrompt restores a prompted session to the working set.
 func (m *Service) UnarchiveOnPrompt(ctx context.Context, sess *wire.Session) error {
 	if m == nil || (m.sessionStore == nil) || sess == nil || sess.ArchivedAt == nil {
@@ -262,34 +236,5 @@ func (m *Service) UnarchiveOnPrompt(ctx context.Context, sess *wire.Session) err
 		return err
 	}
 	sess.ArchivedAt = nil
-	if fresh, err := m.sessionStore.Get(ctx, sess.ID); err == nil {
-		m.publishSessionLifecycle(ctx, fresh)
-	}
 	return nil
-}
-
-// publishSessionLifecycle refreshes session lists and attention state.
-func (m *Service) publishSessionLifecycle(ctx context.Context, sess *wire.Session) {
-	if m == nil || m.events == nil || m.events.Hub == nil || sess == nil {
-		return
-	}
-	if m.sessionStore.SessionEventsOutboxed() {
-		return
-	}
-	ev := wire.SessionEvent{
-		ID:               sess.ID,
-		ProjectID:        sess.ProjectID,
-		Action:           wire.SessionEventActionUpdated,
-		Title:            sess.Title,
-		Status:           sess.Status,
-		Mode:             sess.Mode,
-		Started:          &sess.Started,
-		UntrustedContent: sess.UntrustedContent,
-		CurrentTurn:      sess.CurrentTurn,
-		UI:               sess.UI,
-		PromptPending:    sess.PromptPending,
-	}
-	key := events.PublishKey{Project: strings.TrimSpace(sess.ProjectID)}
-	_ = m.events.Hub.Publish(ctx, wire.EventTopicSession, key, ev)
-	m.events.PublishAttention(ctx)
 }

@@ -45,7 +45,7 @@ func (g *summaryRelations) gatherFitEdges(
 	var target *summarize.StructureCandidate
 	for i := range structure {
 		sc := &structure[i]
-		if sc.Kind != summarize.StructureKindFile || sc.RelPath == "" || sc.RelPath == "inline" {
+		if sc.Kind != summarize.StructureKindFile || sc.RelPath == "" {
 			continue
 		}
 		if target != nil {

@@ -110,7 +110,7 @@ func (c *SnapshotService) Revert(ctx context.Context, projectID, id string, in R
 	var change DocumentChange
 	var revision int64
 	err = s.store.db.QueryRowContext(ctx, `SELECT revision,epoch,undo_bytes,COALESCE(reverted_by,'') FROM editor_document_changes WHERE document_id=? AND operation_id=?`, id, in.ChangeOperationID).
-		Scan(&revision, &change.Epoch, s.store.bytes(&id, &revision, "undo_bytes", &change.undo), &change.RevertedBy)
+		Scan(&revision, &change.Epoch, s.store.bytes(ctx, &id, &revision, "undo_bytes", &change.undo), &change.RevertedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

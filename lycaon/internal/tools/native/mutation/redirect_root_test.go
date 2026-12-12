@@ -5,10 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/isolation"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -22,15 +25,15 @@ func TestRedirectBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 	for _, outcome := range []string{"declined", "grant missing", "approved"} {
 		t.Run(outcome, func(t *testing.T) {
 			p := h.publication()
-			p.ReviewRoot = func(_ context.Context, tc tools.ToolContext, _, operator, target, root string) (tools.ToolContext, error) {
-				if operator != ">" || target != path || root != path {
-					t.Fatalf("reviewed operator %q, target %q, root %q", operator, target, root)
+			p.ReviewRoot = func(_ context.Context, tc tools.ToolContext, _, operator string, subject pathgrant.Subject) (tools.ToolContext, error) {
+				if operator != ">" || subject.Path != path || subject.Folder {
+					t.Fatalf("reviewed operator %q, subject %+v", operator, subject)
 				}
 				if outcome == "declined" {
 					return tc, declined
 				}
 				if outcome == "approved" {
-					tc.Files.GrantedWriteRoots = []string{root}
+					tc.Files.GrantedWriteRoots = []string{subject.Path}
 				}
 				return tc, nil
 			}
@@ -74,7 +77,7 @@ func TestRedirectInputBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 					return tc, declined
 				}
 				if outcome == "approved" {
-					tc.Files.ApprovedFileAccess = []hitl.GrantedPathDelta{{Path: target}}
+					tc.Files.ApprovedFileAccess = []pathgrant.Path{{Path: target, Access: pathgrant.AccessRead}}
 				}
 				return tc, nil
 			}
@@ -98,45 +101,74 @@ func TestRedirectInputBindsOnlyWithAnEffectiveReviewGrant(t *testing.T) {
 	}
 }
 
-func TestRedirectWriteRootAsksForTheSmallestUsefulGrant(t *testing.T) {
-	shared, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "resolve shared temp", err)
-	t.Setenv("TMPDIR", shared)
-	home, err := os.UserHomeDir()
-	testutil.FailErr(t, "home directory", err)
-	if hostHome := os.Getenv("PW_TEST_HOST_HOME"); hostHome != "" {
-		home = hostHome
-	}
-	//nolint:usetesting // Must reside under the home directory, outside shared temp.
-	outside, err := os.MkdirTemp(home, "paintedwolf-redirect-root-*")
-	testutil.FailErr(t, "outside folder", err)
-	t.Cleanup(func() { _ = os.RemoveAll(outside) })
-	outside, err = filepath.EvalSymlinks(outside)
+func TestRedirectReviewNamesOutputTargetDirectly(t *testing.T) {
+	h := newHarness(t, nil)
+	outside, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve outside folder", err)
 	file := filepath.Join(outside, "out.txt")
-	volumeRoot := filepath.VolumeName(file) + string(filepath.Separator)
-	for _, tc := range []struct{ name, path, requested, want string }{
-		{"ordinary file", file, "", file},
-		{"declared file", file, file, file},
-		{"declared containing folder", file, outside, outside},
-		{"declared filesystem root", file, volumeRoot, volumeRoot},
-		{"declaration elsewhere", file, filepath.Join(shared, "x"), file},
-		{"shared temp", filepath.Join(shared, "out.txt"), "", filepath.Join(shared, "out.txt")},
-		{"declared temp file", filepath.Join(shared, "out.txt"), filepath.Join(shared, "out.txt"), filepath.Join(shared, "out.txt")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := redirectWriteRoot(tc.path, tc.requested)
-			if !ok || got != tc.want {
-				t.Fatalf("redirectWriteRoot(%q, %q) = %q, %v; want %q", tc.path, tc.requested, got, ok, tc.want)
-			}
-		})
+
+	var got pathgrant.Subject
+	p := h.publication()
+	p.ReviewRoot = func(_ context.Context, tc tools.ToolContext, _, _ string, subject pathgrant.Subject) (tools.ToolContext, error) {
+		got = subject
+		tc.Files.GrantedWriteRoots = []string{subject.Path}
+		return tc, nil
+	}
+	dest := h.destination(">", file)
+	dest.RequestedWriteRoots = []string{outside}
+	_, _, err = p.bindOutput(t.Context(), dest)
+	testutil.FailErr(t, "bind reviewed redirect", err)
+	if got.Path != file || got.Folder || got.Access != pathgrant.AccessWrite {
+		t.Fatalf("ReviewRoot got subject=%+v, want file write %q", got, file)
 	}
 }
 
 func TestRedirectReviewDoesNotOpenHostState(t *testing.T) {
+	h := newHarness(t, nil)
 	root := t.TempDir()
 	t.Setenv("LYCAON_CONFIG_DIR", root)
-	if got, ok := redirectWriteRoot(filepath.Join(root, "approvals.yaml")); ok {
-		t.Fatalf("redirectWriteRoot proposed %q for protected state", got)
+	called := false
+	p := h.publication()
+	p.ReviewRoot = func(_ context.Context, tc tools.ToolContext, _, _ string, _ pathgrant.Subject) (tools.ToolContext, error) {
+		called = true
+		return tc, nil
+	}
+	_, _, err := p.bindOutput(t.Context(), h.destination(">", filepath.Join(root, "approvals.yaml")))
+	if err == nil {
+		t.Fatal("bindOutput allowed host state path")
+	}
+	if called {
+		t.Fatal("ReviewRoot was called for protected host state")
+	}
+}
+
+// TestRedirectPathTooLongRefusesBeforeReview verifies D23 for output and input redirects.
+func TestRedirectPathTooLongRefusesBeforeReview(t *testing.T) {
+	h := newHarness(t, nil)
+	base := pathgrant.Canonical(t.TempDir())
+	longPath := base
+	for len(longPath) <= pathgrant.MaxCanonicalPathBytes {
+		longPath = filepath.Join(longPath, strings.Repeat("a", 100))
+	}
+	called := false
+	p := h.publication()
+	p.ReviewRoot = func(_ context.Context, tc tools.ToolContext, _, _ string, _ pathgrant.Subject) (tools.ToolContext, error) {
+		called = true
+		return tc, nil
+	}
+	p.ReviewRead = func(_ context.Context, tc tools.ToolContext, _, _ string) (tools.ToolContext, error) {
+		called = true
+		return tc, nil
+	}
+	_, _, err := p.bindOutput(t.Context(), h.destination(">", longPath))
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != isolation.CodePathTooLong {
+		t.Fatalf("bindOutput overlong path = %v, want %s", err, isolation.CodePathTooLong)
+	}
+	_, _, err = p.bindInput(t.Context(), "<", longPath)
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != isolation.CodePathTooLong {
+		t.Fatalf("bindInput overlong path = %v, want %s", err, isolation.CodePathTooLong)
+	}
+	if called {
+		t.Fatal("review callback was invoked for an overlong path")
 	}
 }

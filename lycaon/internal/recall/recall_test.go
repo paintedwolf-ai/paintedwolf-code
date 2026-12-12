@@ -304,8 +304,8 @@ func TestWorkerFilterAttributesAcrossRoundsAndRoleChanges(t *testing.T) {
 	f := newFixture(t)
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO workers (
-		id, project_id, session_id, name, agent_type, scope_mode, brief, child_session_id, operation_id, created_at, updated_at
-	) VALUES ('w-survey', ?, ?, 'surveyor', 'repo-researcher', 'read', 'survey', ?, 'op-ws', ?, ?)`,
+		id, project_id, session_id, name, agent_type, scope_mode, charter_json, child_session_id, operation_id, created_at, updated_at
+	) VALUES ('w-survey', ?, ?, 'surveyor', 'repo-researcher', 'read', '{"goal":"survey"}', ?, 'op-ws', ?, ?)`,
 		projectID, coordinatorSession, workerSession, now, now)
 	testutil.FailErr(t, "insert worker", err)
 

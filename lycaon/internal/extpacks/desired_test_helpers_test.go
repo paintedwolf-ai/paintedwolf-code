@@ -11,7 +11,7 @@ func desiredWithExtensionPacks(ids ...string) DesiredState {
 }
 
 func resolveWithDesired(ctx context.Context, desired DesiredState, scanners ScannerRequirementChecker) (*EffectiveCatalog, error) {
-	content, err := DiscoverAllContent(nil)
+	content, err := DiscoverAllContent(ctx, nil)
 	if err != nil {
 		return nil, err
 	}

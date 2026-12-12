@@ -3,7 +3,7 @@
 export type LoadState<T> =
   | { readonly state: "unloaded" }
   | { readonly state: "loading"; readonly previous?: T }
-  | { readonly state: "error"; readonly message: string; readonly previous?: T }
+  | { readonly state: "error"; readonly message: string; readonly cause?: unknown; readonly previous?: T }
   | { readonly state: "loaded"; readonly value: T };
 
 export function unloaded<T>(): LoadState<T> {
@@ -21,8 +21,8 @@ export function loadFailed<T>(err: unknown, prior?: LoadState<T>): LoadState<T> 
   const previous = prior === undefined ? undefined : valueOf(prior);
   const message = err instanceof Error && err.message.trim() !== "" ? err.message : String(err);
   return previous === undefined
-    ? { state: "error", message }
-    : { state: "error", message, previous };
+    ? { state: "error", message, cause: err }
+    : { state: "error", message, cause: err, previous };
 }
 
 export function loaded<T>(value: T): LoadState<T> {
@@ -54,6 +54,11 @@ export function isResolved<T>(ls: LoadState<T>): boolean {
 
 export function errorOf<T>(ls: LoadState<T>): string | undefined {
   return ls.state === "error" ? ls.message : undefined;
+}
+
+/** The value a failed read threw, for typed handling. */
+export function causeOf<T>(ls: LoadState<T>): unknown {
+  return ls.state === "error" ? ls.cause : undefined;
 }
 
 /** Reports an empty successful result. */

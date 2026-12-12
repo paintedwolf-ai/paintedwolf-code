@@ -8,6 +8,7 @@ import {
 } from "./worker-approval-model.ts";
 
 const worker: WorkerTask = {
+  label: "implementer",
   id: "job-1",
   child_session_id: "child-1",
   parent_session_id: "parent-1",

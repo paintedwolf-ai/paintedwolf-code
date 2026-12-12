@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sync/atomic"
 
+	"github.com/lycaon/lycaon/internal/workcount"
 	"modernc.org/sqlite"
 )
 
@@ -197,6 +198,7 @@ func (c *workConn) settle(committed bool) {
 	if committed {
 		changed := c.changed - c.settled
 		processWork.noteCommit(changed)
+		workcount.Advance()
 		if tally != nil {
 			tally.noteCommit(changed)
 		}
@@ -214,12 +216,14 @@ func (c *workConn) pages() int64 {
 func (c *workConn) note(tally *WorkTally, changedBefore, returned int64) {
 	changed, pages := c.changed-changedBefore, c.pages()
 	processWork.noteStatement(changed, returned, pages)
+	workcount.Advance()
 	if tally != nil {
 		tally.noteStatement(changed, returned, pages)
 	}
 }
 
 func (c *workConn) exec(ctx context.Context, run func() (driver.Result, error)) (driver.Result, error) {
+	workcount.CountStatement(ctx)
 	tally, before := contextTally(ctx), c.changed
 	c.stmtTally = tally
 	result, err := run()
@@ -228,6 +232,7 @@ func (c *workConn) exec(ctx context.Context, run func() (driver.Result, error)) 
 }
 
 func (c *workConn) query(ctx context.Context, run func() (driver.Rows, error)) (driver.Rows, error) {
+	workcount.CountStatement(ctx)
 	tally, before := contextTally(ctx), c.changed
 	c.stmtTally = tally
 	rows, err := run()

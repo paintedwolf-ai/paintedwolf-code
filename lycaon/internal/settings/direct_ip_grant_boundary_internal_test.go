@@ -23,18 +23,36 @@ func directIPGrant() hitl.ApprovalGrant {
 // Direct-IP grants are declined by the durable approvals store.
 func TestDirectIPGrantNeverReachesTheDurableStore(t *testing.T) {
 	approvals := ladderGate(t)
-	created, err := approvals.ApplyGrant(directIPGrant())
+	durable := directIPGrant()
+	durable.Scope = hitl.ApprovalGrantScopeProject
+	durable.ProjectID = "proj-1"
+	durable.Predicate.DirectIP = &hitl.DirectIPSubject{Lease: hitl.DirectIPLease{
+		ActionDigest: "a", RequestDigest: "b", ConfinementDigest: "c",
+	}}
+	created, err := approvals.ApplyGrant(durable)
 	if err != nil {
 		t.Fatalf("ApplyGrant returned an error rather than declining: %v", err)
 	}
 	if created {
-		t.Fatal("a direct-IP lease was created by the generic grant path")
+		t.Fatal("a durable direct-IP lease was created")
 	}
 	if got := len(approvals.store.GlobalGrants()); got != 0 {
 		t.Fatalf("durable grants = %d, want 0", got)
 	}
-	if got := len(approvals.grants.live("sess-ladder")); got != 0 {
-		t.Fatalf("session grants = %d, want 0 — the runtime holds this lease", got)
+	// Chat direct-IP grants live in the gate's session store (UA08), never approvals.yaml.
+	chat := directIPGrant()
+	chat.Predicate.DirectIP = &hitl.DirectIPSubject{Lease: hitl.DirectIPLease{
+		ActionDigest: "a", RequestDigest: "b", ConfinementDigest: "c", ChatConfinementDigest: "roots:direct",
+	}}
+	created, err = approvals.ApplyGrant(chat)
+	if err != nil || !created {
+		t.Fatalf("chat direct-IP ApplyGrant = (%v, %v), want (true, nil)", created, err)
+	}
+	if got := len(approvals.store.GlobalGrants()); got != 0 {
+		t.Fatalf("durable grants after chat apply = %d, want 0", got)
+	}
+	if got := len(approvals.grants.live("sess-ladder")); got != 1 {
+		t.Fatalf("session grants = %d, want 1", got)
 	}
 }
 
