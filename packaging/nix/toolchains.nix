@@ -2,6 +2,7 @@
 , source
 }:
 let
+  goVersion = "1.27.5";
   bunVersion = lib.strings.trim (builtins.readFile (source + "/.bun-version"));
   nodeVersion = lib.strings.trim (builtins.readFile (source + "/.node-version"));
   system = stdenvNoCC.hostPlatform.system;
@@ -28,15 +29,15 @@ let
 in
 assert lib.assertMsg (bunVersion == "1.3.14" && nodeVersion == "26.3.0")
   "Update the hash-checked Nix toolchain inputs when repository pins change";
-assert lib.assertMsg (lib.hasInfix "\ngo 1.27.4\n" (builtins.readFile (source + "/lycaon/go.mod")))
+assert lib.assertMsg (lib.hasInfix "\ngo ${goVersion}\n" (builtins.readFile (source + "/lycaon/go.mod")))
   "Update the Nix Go source hash when go.mod changes";
 {
   rust = rust-bin.fromRustupToolchainFile (source + "/rust-toolchain.toml");
   go = go_1_27.overrideAttrs {
-    version = "1.27.4";
+    version = goVersion;
     src = fetchurl {
-      url = "https://go.dev/dl/go1.27.4.src.tar.gz";
-      sha256 = "73cfb8571aec0c01177687db87163d46aa20e9779672772891aa17654d9a6099";
+      url = "https://go.dev/dl/go${goVersion}.src.tar.gz";
+      sha256 = "72b8bac669666b1a72706f0703babf8936f316183afd4cdc479adb2a59b34779";
     };
   };
   bun = bun.overrideAttrs {

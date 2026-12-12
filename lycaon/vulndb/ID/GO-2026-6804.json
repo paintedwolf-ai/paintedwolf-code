@@ -42,21 +42,17 @@
   "GHSA-74vm-87hj-r66f"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-6804"
  },
- "details": "kin-openapi openapi3filter: nil-pointer panic in ValidateResponse on a response header declared with content in github.com/getkin/kin-openapi",
+ "details": "Nil-pointer panic in ValidateResponse on header with content in github.com/getkin/kin-openapi",
  "id": "GO-2026-6804",
- "modified": "2026-11-05T22:53:53Z",
+ "modified": "2026-12-09T23:02:18Z",
  "published": "2026-11-05T22:53:53Z",
  "references": [
   {
    "type": "ADVISORY",
    "url": "https://github.com/getkin/kin-openapi/security/advisories/GHSA-74vm-87hj-r66f"
-  },
-  {
-   "type": "ADVISORY",
-   "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-100349"
   },
   {
    "type": "FIX",
@@ -68,5 +64,5 @@
   }
  ],
  "schema_version": "1.3.1",
- "summary": "kin-openapi openapi3filter: nil-pointer panic in ValidateResponse on a response header declared with content in github.com/getkin/kin-openapi"
+ "summary": "Nil-pointer panic in ValidateResponse on header with content in github.com/getkin/kin-openapi"
 }
