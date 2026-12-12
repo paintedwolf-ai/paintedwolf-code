@@ -222,6 +222,113 @@ var reservedReaderFactPrefixes = []string{
 	"can_run",
 }
 
+// Typed scalar keys generated from platform/host/reader-facts.yaml.
+var (
+	ReaderFactAgentTools                     = ReaderScalarKey[[]map[string]any]{Name: "agent_tools", Type: "[]map[string]any"}
+	ReaderFactCanAnyGitRead                  = ReaderScalarKey[bool]{Name: "can_any_git_read", Type: "bool"}
+	ReaderFactCanAskUserSecret               = ReaderScalarKey[bool]{Name: "can_ask_user_secret", Type: "bool"}
+	ReaderFactCanCommandExternalSelector     = ReaderScalarKey[bool]{Name: "can_command_external_selector", Type: "bool"}
+	ReaderFactCanCommandVerify               = ReaderScalarKey[bool]{Name: "can_command_verify", Type: "bool"}
+	ReaderFactCanGitBisect                   = ReaderScalarKey[bool]{Name: "can_git_bisect", Type: "bool"}
+	ReaderFactCanGitCommit                   = ReaderScalarKey[bool]{Name: "can_git_commit", Type: "bool"}
+	ReaderFactCanGitRead                     = ReaderScalarKey[bool]{Name: "can_git_read", Type: "bool"}
+	ReaderFactCanNameSecretVariable          = ReaderScalarKey[bool]{Name: "can_name_secret_variable", Type: "bool"}
+	ReaderFactCanOrient                      = ReaderScalarKey[bool]{Name: "can_orient", Type: "bool"}
+	ReaderFactCanRequestCommandVerify        = ReaderScalarKey[bool]{Name: "can_request_command_verify", Type: "bool"}
+	ReaderFactCanRequestGitBisect            = ReaderScalarKey[bool]{Name: "can_request_git_bisect", Type: "bool"}
+	ReaderFactCanRequestGitCommit            = ReaderScalarKey[bool]{Name: "can_request_git_commit", Type: "bool"}
+	ReaderFactCanRequestGitRead              = ReaderScalarKey[bool]{Name: "can_request_git_read", Type: "bool"}
+	ReaderFactCanSpawnImplementer            = ReaderScalarKey[bool]{Name: "can_spawn_implementer", Type: "bool"}
+	ReaderFactCanSpawnWebResearch            = ReaderScalarKey[bool]{Name: "can_spawn_web_research", Type: "bool"}
+	ReaderFactCanSpawnWorkers                = ReaderScalarKey[bool]{Name: "can_spawn_workers", Type: "bool"}
+	ReaderFactCapsVision                     = ReaderScalarKey[bool]{Name: "caps.vision", Type: "bool"}
+	ReaderFactCardEditDeferred               = ReaderScalarKey[bool]{Name: "card_edit_deferred", Type: "bool"}
+	ReaderFactCardMayDispatch                = ReaderScalarKey[bool]{Name: "card_may_dispatch", Type: "bool"}
+	ReaderFactCardMayEdit                    = ReaderScalarKey[bool]{Name: "card_may_edit", Type: "bool"}
+	ReaderFactCardMayRun                     = ReaderScalarKey[bool]{Name: "card_may_run", Type: "bool"}
+	ReaderFactCardOnlyTools                  = ReaderScalarKey[[]string]{Name: "card_only_tools", Type: "[]string"}
+	ReaderFactCommandExternalHidden          = ReaderScalarKey[bool]{Name: "command_external_hidden", Type: "bool"}
+	ReaderFactCommandExternalShown           = ReaderScalarKey[bool]{Name: "command_external_shown", Type: "bool"}
+	ReaderFactCommandOnFloor                 = ReaderScalarKey[bool]{Name: "command_on_floor", Type: "bool"}
+	ReaderFactExecutionMode                  = ReaderScalarKey[string]{Name: "execution_mode", Type: "string"}
+	ReaderFactHasAnyGitRoot                  = ReaderScalarKey[bool]{Name: "has_any_git_root", Type: "bool"}
+	ReaderFactHasFileTools                   = ReaderScalarKey[bool]{Name: "has_file_tools", Type: "bool"}
+	ReaderFactHasGit                         = ReaderScalarKey[bool]{Name: "has_git", Type: "bool"}
+	ReaderFactHasWorkspaceRoots              = ReaderScalarKey[bool]{Name: "has_workspace_roots", Type: "bool"}
+	ReaderFactIsCoordinator                  = ReaderScalarKey[bool]{Name: "is_coordinator", Type: "bool"}
+	ReaderFactLaneSSyncTools                 = ReaderScalarKey[[]string]{Name: "lane_s_sync_tools", Type: "[]string"}
+	ReaderFactMoreToolsLoadable              = ReaderScalarKey[bool]{Name: "more_tools_loadable", Type: "bool"}
+	ReaderFactMultiRoot                      = ReaderScalarKey[bool]{Name: "multi_root", Type: "bool"}
+	ReaderFactNativeEditLimitMiB             = ReaderScalarKey[int]{Name: "native_edit_limit_mib", Type: "int"}
+	ReaderFactOnWorkerBranch                 = ReaderScalarKey[bool]{Name: "on_worker_branch", Type: "bool"}
+	ReaderFactProfileCanParkCommand          = ReaderScalarKey[bool]{Name: "profile_can_park_command", Type: "bool"}
+	ReaderFactProfileCommandExternalExec     = ReaderScalarKey[bool]{Name: "profile_command_external_exec", Type: "bool"}
+	ReaderFactProfileCommandMutation         = ReaderScalarKey[bool]{Name: "profile_command_mutation", Type: "bool"}
+	ReaderFactProfileCommandNetworkEgress    = ReaderScalarKey[bool]{Name: "profile_command_network_egress", Type: "bool"}
+	ReaderFactProfileHasCodeRewrite          = ReaderScalarKey[bool]{Name: "profile_has_code_rewrite", Type: "bool"}
+	ReaderFactProfileHasManagedSecrets       = ReaderScalarKey[bool]{Name: "profile_has_managed_secrets", Type: "bool"}
+	ReaderFactProfileHasPageControls         = ReaderScalarKey[bool]{Name: "profile_has_page_controls", Type: "bool"}
+	ReaderFactProfileHasRetrieval            = ReaderScalarKey[bool]{Name: "profile_has_retrieval", Type: "bool"}
+	ReaderFactProfileHasScanDrilldown        = ReaderScalarKey[bool]{Name: "profile_has_scan_drilldown", Type: "bool"}
+	ReaderFactProfileHasSummarize            = ReaderScalarKey[bool]{Name: "profile_has_summarize", Type: "bool"}
+	ReaderFactProfileHasSurveyRepo           = ReaderScalarKey[bool]{Name: "profile_has_survey_repo", Type: "bool"}
+	ReaderFactProfileHasTerminalCapture      = ReaderScalarKey[bool]{Name: "profile_has_terminal_capture", Type: "bool"}
+	ReaderFactProfileHasWriteTools           = ReaderScalarKey[bool]{Name: "profile_has_write_tools", Type: "bool"}
+	ReaderFactProfileMutationCapable         = ReaderScalarKey[bool]{Name: "profile_mutation_capable", Type: "bool"}
+	ReaderFactProgressGatedTools             = ReaderScalarKey[[]string]{Name: "progress_gated_tools", Type: "[]string"}
+	ReaderFactProgressUngatedLifecycleTools  = ReaderScalarKey[[]string]{Name: "progress_ungated_lifecycle_tools", Type: "[]string"}
+	ReaderFactPythonResolvesSecrets          = ReaderScalarKey[bool]{Name: "python_resolves_secrets", Type: "bool"}
+	ReaderFactReadGlobs                      = ReaderScalarKey[[]string]{Name: "read_globs", Type: "[]string"}
+	ReaderFactRecallMayWiden                 = ReaderScalarKey[bool]{Name: "recall_may_widen", Type: "bool"}
+	ReaderFactRejectCodes                    = ReaderScalarKey[[]map[string]any]{Name: "reject_codes", Type: "[]map[string]any"}
+	ReaderFactRequestableCapabilities        = ReaderScalarKey[[]string]{Name: "requestable_capabilities", Type: "[]string"}
+	ReaderFactReviewsConfinedWrites          = ReaderScalarKey[bool]{Name: "reviews_confined_writes", Type: "bool"}
+	ReaderFactRootCount                      = ReaderScalarKey[int]{Name: "root_count", Type: "int"}
+	ReaderFactRunnerCapabilityRequestTools   = ReaderScalarKey[[]string]{Name: "runner_capability_request_tools", Type: "[]string"}
+	ReaderFactRunnerDirectIPTools            = ReaderScalarKey[[]string]{Name: "runner_direct_ip_tools", Type: "[]string"}
+	ReaderFactRunnerHostResourcesTools       = ReaderScalarKey[[]string]{Name: "runner_host_resources_tools", Type: "[]string"}
+	ReaderFactRunnerInlineWaitSeconds        = ReaderScalarKey[int]{Name: "runner_inline_wait_seconds", Type: "int"}
+	ReaderFactRunnerLocalListenTools         = ReaderScalarKey[[]string]{Name: "runner_local_listen_tools", Type: "[]string"}
+	ReaderFactRunnerLoopbackConnectTools     = ReaderScalarKey[[]string]{Name: "runner_loopback_connect_tools", Type: "[]string"}
+	ReaderFactRunnerParkSeconds              = ReaderScalarKey[int]{Name: "runner_park_seconds", Type: "int"}
+	ReaderFactRunnerSecretUseTools           = ReaderScalarKey[[]string]{Name: "runner_secret_use_tools", Type: "[]string"}
+	ReaderFactRunnerSecretVariableTools      = ReaderScalarKey[[]string]{Name: "runner_secret_variable_tools", Type: "[]string"}
+	ReaderFactRunnerSocketTools              = ReaderScalarKey[[]string]{Name: "runner_socket_tools", Type: "[]string"}
+	ReaderFactRunnerSocksProxyTools          = ReaderScalarKey[[]string]{Name: "runner_socks_proxy_tools", Type: "[]string"}
+	ReaderFactRunnerWriteRootTools           = ReaderScalarKey[[]string]{Name: "runner_write_root_tools", Type: "[]string"}
+	ReaderFactSecretProcessEnvAdmitted       = ReaderScalarKey[bool]{Name: "secret_process_env_admitted", Type: "bool"}
+	ReaderFactSessionMode                    = ReaderScalarKey[string]{Name: "session_mode", Type: "string"}
+	ReaderFactSessionScratchDir              = ReaderScalarKey[string]{Name: "session_scratch_dir", Type: "string"}
+	ReaderFactSurfaceCardLabel               = ReaderScalarKey[string]{Name: "surface_card_label", Type: "string"}
+	ReaderFactSurfaceCardRule                = ReaderScalarKey[string]{Name: "surface_card_rule", Type: "string"}
+	ReaderFactSurfaceID                      = ReaderScalarKey[string]{Name: "surface_id", Type: "string"}
+	ReaderFactSurfacePublishesText           = ReaderScalarKey[bool]{Name: "surface_publishes_text", Type: "bool"}
+	ReaderFactToolCheckScanDrilldownTools    = ReaderScalarKey[[]string]{Name: "tool_check_scan_drilldown_tools", Type: "[]string"}
+	ReaderFactToolCheckSurveyTools           = ReaderScalarKey[[]string]{Name: "tool_check_survey_tools", Type: "[]string"}
+	ReaderFactToolCheckVerifyTools           = ReaderScalarKey[[]string]{Name: "tool_check_verify_tools", Type: "[]string"}
+	ReaderFactToolCheckWriteTools            = ReaderScalarKey[[]string]{Name: "tool_check_write_tools", Type: "[]string"}
+	ReaderFactToolProfile                    = ReaderScalarKey[string]{Name: "tool_profile", Type: "string"}
+	ReaderFactVisualReviewCadence            = ReaderScalarKey[string]{Name: "visual_review_cadence", Type: "string"}
+	ReaderFactVisualShowAvailable            = ReaderScalarKey[bool]{Name: "visual_show_available", Type: "bool"}
+	ReaderFactVisualShowNeedsRequest         = ReaderScalarKey[bool]{Name: "visual_show_needs_request", Type: "bool"}
+	ReaderFactVisualShowPage                 = ReaderScalarKey[bool]{Name: "visual_show_page", Type: "bool"}
+	ReaderFactVisualShowTerminal             = ReaderScalarKey[bool]{Name: "visual_show_terminal", Type: "bool"}
+	ReaderFactVisualShowTerminalNeedsRequest = ReaderScalarKey[bool]{Name: "visual_show_terminal_needs_request", Type: "bool"}
+	ReaderFactWebSearchEnabled               = ReaderScalarKey[bool]{Name: "web_search_enabled", Type: "bool"}
+	ReaderFactWorkerCheckIns                 = ReaderScalarKey[[]map[string]any]{Name: "worker_check_ins", Type: "[]map[string]any"}
+	ReaderFactWriteGlobs                     = ReaderScalarKey[[]string]{Name: "write_globs", Type: "[]string"}
+)
+
+// Typed family member accessors generated from platform/host/reader-facts.yaml.
+var (
+	ReaderFamilyProfileHas        = ReaderFamilyKey[bool]{Pattern: "profile_has_{tool}", Prefix: "profile_has_", Nested: false, Over: "tools", Type: "bool"}
+	ReaderFamilyProfileCanRequest = ReaderFamilyKey[bool]{Pattern: "profile_can_request.{tool}", Prefix: "profile_can_request", Nested: true, Over: "tools", Type: "bool"}
+	ReaderFamilyMints             = ReaderFamilyKey[bool]{Pattern: "mints.{kind}", Prefix: "mints", Nested: true, Over: "evidence_kinds", Type: "bool"}
+	ReaderFamilyReceiptKind       = ReaderFamilyKey[string]{Pattern: "receipt_kind.{tool}", Prefix: "receipt_kind", Nested: true, Over: "tools", Type: "string"}
+	ReaderFamilyAgentHasSkill     = ReaderFamilyKey[bool]{Pattern: "agent_has_skill_{skill}", Prefix: "agent_has_skill_", Nested: false, Over: "skills", Type: "bool"}
+	ReaderFamilyCanRun            = ReaderFamilyKey[bool]{Pattern: "can_run.{program}", Prefix: "can_run", Nested: true, Over: "command_programs", Type: "bool"}
+)
+
 // ReaderFacts holds the typed values produced by Reader.Facts().
 type ReaderFacts struct {
 	AgentTools                     []map[string]any
