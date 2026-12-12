@@ -164,9 +164,9 @@ func TestValidGrammarIdentityPreserved(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EncodeLanguageBlob failed: %v", err)
 	}
-	decoded, err := gotreesitter.DecodeLanguageBlob(blob)
+	decoded, err := gotreesitter.LoadLanguage(blob)
 	if err != nil {
-		t.Fatalf("DecodeLanguageBlob failed: %v", err)
+		t.Fatalf("LoadLanguage failed: %v", err)
 	}
 
 	wantSymbolNames := []string{"end", "{", "}", "number", "document", "object"}
