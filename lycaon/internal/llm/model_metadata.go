@@ -118,9 +118,9 @@ func (r *registryRouting) modelSnapshot(ctx context.Context, providerID string) 
 	cacheKey := discoveryCacheKey(providerID, profile, entry.BaseURL, key)
 	var models []modelinfo.Entry
 	var lastErr error
-	fresh := false
+	valid := false
 	if r.discovery != nil {
-		models, _, fresh, lastErr = r.discovery.Snapshot(cacheKey)
+		models, _, valid, lastErr = r.discovery.Snapshot(cacheKey)
 	}
 	feed, status, usable := r.feedSnapshot()
 	// A transient refresh failure does not erase the last successful catalog.
@@ -130,7 +130,7 @@ func (r *registryRouting) modelSnapshot(ctx context.Context, providerID string) 
 		result.DiscoveryStatus = DiscoveryStatusError
 	}
 	r.publishHydratedProviders(snapshot, map[string][]modelinfo.Entry{providerID: result.Models})
-	if fresh || r.discovery == nil || profile.Discovery == providerprofile.DiscoveryNone {
+	if valid || r.discovery == nil || profile.Discovery == providerprofile.DiscoveryNone {
 		return result, noop
 	}
 	return result, func() {

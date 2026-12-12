@@ -264,7 +264,7 @@ func fillHost(t *testing.T, d *Deps) {
 		d.CostTracker = cost.NewSQLTracker(d.Database, cost.NoopPricer{})
 	}
 	if d.HostIdentity.HostID == "" {
-		identity, err := hostidentity.LoadOrCreate(t.TempDir())
+		identity, err := hostidentity.LoadOrCreate(t.Context(), t.TempDir())
 		testutil.FailErr(t, "host identity", err)
 		d.HostIdentity = identity
 	}

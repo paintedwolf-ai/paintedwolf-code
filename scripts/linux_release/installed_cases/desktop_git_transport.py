@@ -6,8 +6,7 @@ strictly inside `install_root` (zero `$PATH` fallback).
 
 Per Decision 095:
 - `git/credential-cancel` retains the bundled-Git CLI 401/askpass cancel proof, absence of saved
-  credentials, and subsequent successful clone as explicit sub-assertions, while honestly returning
-  `unverified` until an installed-app credential-cancellation witness is wired.
+  credentials, and subsequent successful clone as explicit sub-assertions, and verifies the installed agent Git decline, recovery and allowed release.
 - `git/ssh-and-https` separates plain HTTP loopback clone, real HTTPS/TLS transport, and SSH
   transport sub-assertions, and returns `passed` only when all four sub-assertions pass.
 """
@@ -18,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, Thread
 import os
 from pathlib import Path
 import pwd
+import re
 import secrets
 import shlex
 import shutil
@@ -256,9 +256,15 @@ def _clone_http_loopback(
     return clone_res, ok
 
 
-def _verify_app_credential_cancel(binding: dict, git_bin: Path, install_root: Path) -> dict:
-    """Hook for installed-app credential-release / vault cancellation witness."""
-    raise CaseUnavailable("installed-app-credential-cancel-witness-unwired")
+def _verify_app_credential_cancel(binding: dict, git_bin: Path, bare: Path, project: Path) -> dict:
+    from .git_credentials.review import verify
+    if not isinstance(binding.get("launcher"), dict):
+        raise CaseUnavailable("installed Git credential witness needs a graphical launcher")
+    result = _run_sealed_git(git_bin, ["rev-parse", "refs/heads/main"], _thin_git_env(bare.parent), cwd=bare)
+    ref = result["stdout"].strip()
+    if result["exit_code"] or result["timed_out"] or not re.fullmatch("[0-9a-f]{40}", ref):
+        raise CaseFailed("unable to bind the installed Git fixture ref")
+    return verify(binding, bare, ref, project)
 
 
 def _expected_canary_from_bare(git_bin: Path, bare_repo: Path, env: dict[str, str]) -> str:
@@ -643,7 +649,7 @@ def _run_credential_cancel(binding: dict, git_bin: Path, install_root: Path, obs
         obs["sub_assertions"]["subsequent_operation_succeeded"] = "passed"
 
         try:
-            app_res = _verify_app_credential_cancel(binding, git_bin, install_root)
+            app_res = _verify_app_credential_cancel(binding, git_bin, bare, followup_dest)
             obs["installed_app_credential_cancel"] = app_res
             if not app_res.get("passed"):
                 obs["sub_assertions"]["installed_app_credential_cancel"] = "failed"

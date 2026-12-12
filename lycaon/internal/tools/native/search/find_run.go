@@ -4,11 +4,13 @@ import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/tools"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // findRun is one bound find invocation.
@@ -351,9 +353,9 @@ func (r *findRun) remove(e entry) (bool, error) {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		switch reject.Code {
 		case "DELETE_NOT_EMPTY":
-			reason, ok = "Directory not empty", true
+			reason, ok = projectpaths.UtilityMessage(syscall.ENOTEMPTY), true
 		case "DELETE_NOT_FOUND":
-			reason, ok = "No such file or directory", true
+			reason, ok = projectpaths.UtilityMessage(syscall.ENOENT), true
 		}
 	}
 	if !ok {

@@ -142,7 +142,7 @@ func TestCapabilityCardAndExecutionShareTheBranchExpandedArgv(t *testing.T) {
 	testutil.FailErr(t, "create approval store", err)
 	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
-	registry := tools.NewDefaultRegistry()
+	registry := catalogOperationRegistry(t, "command")
 	ran := make(chan string, 1)
 	testutil.FailErr(t, "register command", registry.Register("command", func(ctx context.Context, args map[string]any, tc tools.ToolContext) (string, error) {
 		if _, reject := tools.ConfineRequestForSpawn(ctx, tc, nil); reject != nil {

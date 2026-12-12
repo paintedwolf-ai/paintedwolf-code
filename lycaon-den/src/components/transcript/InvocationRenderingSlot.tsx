@@ -16,7 +16,6 @@ import {
   getPreviewForInvocation,
   subscribeLivePreviewStore,
 } from "../../chat/visual/preview-store.ts";
-import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
 import { LivePreviewPane } from "../preview/LivePreviewPane.tsx";
 import { LiveToolRecordingPlayer } from "./LiveToolRecordingPlayer.tsx";
 
@@ -27,7 +26,6 @@ type Props = {
   toolCallId: string;
   /** Parent task rows mirror the newest live invocation from this worker. */
   mirrorHolderSessionId?: string;
-  layout: TranscriptLayout;
 };
 
 /** Media for one ordered tool invocation. */
@@ -117,12 +115,6 @@ export function InvocationRenderingSlot(props: Props) {
   );
 
   return (
-    <Show when={media()}>
-      <Show when={props.layout === "worker"} fallback={content()}>
-        <li class="den-worker-msg--assistant den-worker-msg">
-          <div class="den-worker-part--visual den-worker-part">{content()}</div>
-        </li>
-      </Show>
-    </Show>
+    <Show when={media()}>{content()}</Show>
   );
 }

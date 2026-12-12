@@ -1,5 +1,6 @@
 import json
 import pathlib
+import secrets
 import tempfile
 import threading
 import unittest
@@ -7,6 +8,9 @@ from unittest.mock import patch, Mock
 from provider_preflight import validate_receipt, probe, Admission, STAGES
 from progress import Progress, save
 from snapshot import identity
+from capture_storage import PRIVATE_INPUTS, RETAINED_CONFIG_PATHS, verify_retained_config
+
+UNLISTED = secrets.token_hex(8)
 
 
 def admit(root, private, plan, progress, cancelled):
@@ -38,7 +42,9 @@ class ProviderPreflightTests(unittest.TestCase):
 
                 def execute(attempt, *unused):
                     config.mkdir(parents=True)
-                    (config / '.credential-vault-development-identity').write_text('copied identity')
+                    for name in (*PRIVATE_INPUTS, UNLISTED, *RETAINED_CONFIG_PATHS):
+                        (config / name).parent.mkdir(parents=True, exist_ok=True)
+                        (config / name).write_text('copied value')
                     (config.parent / 'store.db').write_text('retained evidence')
                     if state == 'exited':
                         save(attempt / 'probe/result.json', self.receipt)
@@ -46,7 +52,10 @@ class ProviderPreflightTests(unittest.TestCase):
 
                 with patch('provider_preflight.execute', side_effect=execute):
                     probe(root, root, self.model, threading.Event())
-                self.assertEqual((config / '.credential-vault-development-identity').exists(), state == 'execution_unknown')
+                kept = {entry.name for entry in config.iterdir()}
+                retained = {pathlib.PurePath(path).parts[0] for path in RETAINED_CONFIG_PATHS}
+                self.assertEqual(kept, {*PRIVATE_INPUTS, UNLISTED, *retained} if state == 'execution_unknown' else retained)
+                verify_retained_config(config)
                 self.assertEqual((config.parent / 'store.db').read_text(), 'retained evidence')
 
     def test_uncertain_or_missing_probe_result_never_replays_paid_calls(self):

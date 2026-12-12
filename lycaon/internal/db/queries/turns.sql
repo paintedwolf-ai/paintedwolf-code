@@ -213,11 +213,11 @@ WHERE turns.session_id = sqlc.arg(target_session_id) AND turns.id IN (
     WHERE message.session_id = sqlc.arg(target_session_id) AND message.ord >= sqlc.arg(ord)
     UNION
     SELECT attempt.turn_id
-    FROM session_entries entry
-    JOIN model_outputs output
-      ON entry.resource_kind = 'model_output' AND output.id = entry.resource_id
+    FROM model_outputs output
+    JOIN messages message ON message.id = output.message_id
     JOIN turn_attempts attempt ON attempt.id = output.turn_attempt_id
-    WHERE entry.session_id = sqlc.arg(target_session_id) AND entry.ord >= sqlc.arg(ord)
+    WHERE output.session_id = sqlc.arg(target_session_id)
+      AND message.session_id = sqlc.arg(target_session_id) AND message.ord >= sqlc.arg(ord)
 );
 
 -- name: GetLatestTurnStatus :one

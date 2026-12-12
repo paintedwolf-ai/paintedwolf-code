@@ -57,7 +57,7 @@ func (l *modelTurn) runAssistantStreamTurn(
 		ID:        messageID,
 		CreatedAt: time.Now().UTC(),
 	})
-	if coordinatorDraftSlotEligible(sess, profileID) {
+	if streamsOnDraftRail(sess) {
 		assistantMsg.DraftStatus = api.DraftStatusLive
 	}
 	if l.Projection.Deps.AppendMessages == nil {

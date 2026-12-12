@@ -68,7 +68,7 @@ func finishTurnSQL(ctx context.Context, s *sqlCore, turnID, attemptID string, st
 		if err != nil {
 			return err
 		}
-		*readback, err = s.turnFromDB(row)
+		*readback, err = s.turnFromDB(ctx, row)
 		if err != nil {
 			return err
 		}
@@ -123,7 +123,7 @@ func recoverTurnsSQL(ctx context.Context, s *sqlCore) ([]Turn, error) {
 	}
 	var out []Turn
 	for _, row := range rows {
-		turn, convertErr := s.turnFromDB(row)
+		turn, convertErr := s.turnFromDB(ctx, row)
 		if convertErr != nil {
 			return nil, convertErr
 		}
@@ -187,7 +187,7 @@ func recoverTurnsForSessionSQL(ctx context.Context, s *sqlCore, sessionID string
 	}
 	var out []Turn
 	for _, row := range rows {
-		turn, convertErr := s.turnFromDB(row)
+		turn, convertErr := s.turnFromDB(ctx, row)
 		if convertErr != nil {
 			return nil, convertErr
 		}
@@ -199,8 +199,8 @@ func recoverTurnsForSessionSQL(ctx context.Context, s *sqlCore, sessionID string
 	return out, nil
 }
 
-func (s *sqlCore) turnFromDB(row db.Turns) (Turn, error) {
-	opened, err := s.openJournal("turn", row.ID, row.ProjectID, row.SessionID, row.InputJson)
+func (s *sqlCore) turnFromDB(ctx context.Context, row db.Turns) (Turn, error) {
+	opened, err := s.openJournal(ctx, "turn", row.ID, row.ProjectID, row.SessionID, row.InputJson)
 	if err != nil {
 		return Turn{}, err
 	}

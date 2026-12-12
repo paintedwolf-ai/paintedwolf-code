@@ -171,6 +171,7 @@ describe("CitationGroundingPanel show-in-chat reveal (HP03)", () => {
 
   it("does not show the control in the worker panel even when tool_call_id is present", () => {
     const worker: WorkerTask = {
+      label: "implementer",
       id: "w-1",
       parent_session_id: "sess-parent",
       child_session_id: "sess-child",

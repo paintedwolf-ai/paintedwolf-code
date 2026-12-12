@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/egressgate"
 	"github.com/lycaon/lycaon/internal/hostctx"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/platform"
@@ -97,6 +98,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 		return "", e.Rejections.rejectBeforeInvoke(ctx, qualifiedName, profileID, args, toolrejection.AsToolReject(parseErr))
 	}
 	ctx = withSecretUse(ctx, secretUse)
+	ctx = egressgate.WithReviewedRecipients(ctx)
 	args, tc, _, err = e.applyPreInvokeBoundary(ctx, qualifiedName, profileID, args, tc)
 	if err != nil {
 		return "", err
@@ -383,6 +385,7 @@ func (e *Executor) invokeProgramEntry(ctx context.Context, tool, profileID strin
 	}
 	tc.Files.FileChangeReview = e.Boundary.fileChangeReviewer(tool, args, tc)
 	tc.Invocation.EntryTool = tool
+	ctx = egressgate.WithReviewedRecipients(ctx)
 	out, err := e.Metadata.registry.Run(ctx, tool, args, tc)
 	if tr := toolrejection.AsToolReject(err); tr != nil {
 		return out, e.Rejections.settleReject(ctx, tool, profileID, args, toolrejection.CompleteFailureMetadata(tr, tool, tc.Invocation.Contract.Owner))

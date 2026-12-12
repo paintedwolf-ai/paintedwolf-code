@@ -72,7 +72,7 @@ func TestComposeToolResultUiVisibilityFollowsRegistry(t *testing.T) {
 		},
 		"informational banner on a completed call is benign": {
 			hints:   bundled,
-			facts:   ToolResultFacts{Codes: []string{"BOARD_EMPTY_SKIP_TO_VERIFY"}},
+			facts:   ToolResultFacts{Codes: []string{"REPO_MAP_EMPTY"}},
 			outcome: api.ToolResultOutcomeCompleted,
 			vis:     api.ToolResultUiVisibilityBenign,
 		},

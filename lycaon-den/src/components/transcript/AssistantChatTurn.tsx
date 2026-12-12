@@ -1,5 +1,7 @@
 import { Show, createMemo } from "solid-js";
-import type { Message, WorkflowRun } from "../../api/types.ts";
+import type { CitationGrounding, Message, WorkflowRun } from "../../api/types.ts";
+import { useCheckInFacts } from "../../chat/tool/check-in-args.ts";
+import { citationGroundingPresent } from "../../chat/grounding/citation-grounding-model.ts";
 import {
   draftVersionCount,
   isCoordinatorDraftVariantB,
@@ -41,6 +43,8 @@ type Props = {
   item: Extract<TranscriptItem, { kind: "assistant" }>;
   /** The host row behind the item; its grounding and provenance render beside the prose. */
   wireRow: () => Message | undefined;
+  /** Evidence for an answer whose own row carries none. */
+  fallbackGrounding?: CitationGrounding;
   sessionId?: string | null;
   projectId?: string;
   rootRefs?: readonly import("../../api/project-path.ts").ResolveProjectRoot[];
@@ -57,9 +61,19 @@ type Props = {
 
 export function AssistantChatTurn(props: Props) {
   const rowKey = () => props.item.key;
-  const content = () => props.item.text;
+  const checkIn = useCheckInFacts({
+    note: () => props.item.note,
+    text: () => props.item.text,
+    client: () => props.client,
+    sessionId: () => props.sessionId,
+  });
+  const content = () => checkIn()?.text ?? props.item.text;
   const wireRow = createMemo(() => props.wireRow());
-  const grounding = createMemo(() => wireRow()?.grounding);
+  const grounding = createMemo(() => {
+    if (props.item.note) return undefined;
+    const own = wireRow()?.grounding ?? props.item.grounding;
+    return citationGroundingPresent(own) ? own : props.fallbackGrounding ?? own;
+  });
   const proseCitations = createMemo(() => buildProseCitationIndex(grounding()));
   const proseNavigation = createMemo(() =>
     buildProseNavigationIndex(wireRow()?.navigation_refs),
@@ -72,7 +86,7 @@ export function AssistantChatTurn(props: Props) {
     return spans.length > 0 ? spans : undefined;
   });
   const isAgentNote = createMemo(
-    () => wireRow()?.kind === "agent_note",
+    () => wireRow()?.kind === "agent_note" || props.item.note !== undefined,
   );
   // The accepted answer controls its superseded variants.
   const showVersionRail = createMemo(() => {
@@ -128,6 +142,9 @@ export function AssistantChatTurn(props: Props) {
           live={false}
           client={props.client}
         />
+      </Show>
+      <Show when={checkIn()?.needsReply}>
+        <span class="den-worker-fact-badge" data-testid="transcript-note-needs-reply">Needs reply</span>
       </Show>
       <div class="bubble bubble--assistant">
         <Show when={(wireRow()?.artifact_ids?.length ?? 0) > 0}>

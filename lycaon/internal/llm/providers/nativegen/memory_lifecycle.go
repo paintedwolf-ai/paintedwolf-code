@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/modelstore"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 const memoryCheckInterval = 5 * time.Second
@@ -108,11 +109,14 @@ func (p *Runtime) publishWaitingForMemory(err error) *Readiness {
 func (p *Runtime) maintainMemory(ctx context.Context) {
 	ticks := time.NewTicker(memoryCheckInterval)
 	defer ticks.Stop()
+	tick := workcount.StartPeriodic("llm/providers/nativegen.Runtime.maintainMemory", memoryCheckInterval)
+	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticks.C:
+			tick.Wake()
 			p.checkModelMemory(ctx)
 		}
 	}

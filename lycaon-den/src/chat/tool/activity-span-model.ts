@@ -1,40 +1,20 @@
-import { toolDrawsWhileRunning } from "./tool-transcript-visibility.ts";
-import { partHasFileEdits } from "../file-edit/file-edit-model.ts";
-import { collectSegmentFolds } from "../file-edit/file-edit-fold.ts";
-import {
-  isLoopbackTarget,
-  isTaskToolName,
-} from "./tool-part-model.ts";
+import { isLoopbackTarget } from "./tool-part-model.ts";
 import { ACTIVITY_ROLE_TIERS, TOOL_ACTIVITY_PRESENTATION } from "./tool-presentation.generated.ts";
 import type { ToolActivityRole } from "./tool-presentation.generated.ts";
 import type { ToolPartView } from "./tool-part-model.ts";
-import type { ActivitySpanEntry, DisplayTranscriptItem, RawTranscriptItem } from "../transcript/projection/transcript-item-model.ts";
-import type { TranscriptLayout } from "../transcript/layout/transcript-layout.ts";
+import type { ActivitySpanEntry, RawTranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import { LOCAL_AI_LABEL } from "../turnload/turn-load-rows.ts";
 
 const INDEX_WARMING_ACTIVITY = { headline: "researching", weight: 1, role: "research" as const } as const;
 /** A decision row joins its span the way request_tools does: it never names the work. */
 const TURN_LOAD_ACTIVITY = { weight: 0, role: "coordination" as const } as const;
 const UNKNOWN_TOOL_WEIGHT = 1;
-const WORKER_CONSECUTIVE_SCOPE = "worker:consecutive";
-
-type ActivitySpanItem = Extract<DisplayTranscriptItem, { kind: "activity_span" }>;
-type WorkerGroupItem = Extract<DisplayTranscriptItem, { kind: "worker_group" }>;
 
 export type ActivityCandidate = {
   entry: ActivitySpanEntry;
-  /** Host scope that permits adjacent calls to join. */
-  scope: string;
   headline: string;
   weight: number;
   role?: ToolActivityRole;
-  /** The row was on screen before its result said whether it edits files. */
-  drawnBeforeResult?: boolean;
-};
-
-type ActivitySpanProjectionOptions = {
-  layout?: TranscriptLayout;
-  verboseMode?: boolean;
 };
 
 export function activitySpanToolParts(
@@ -60,26 +40,10 @@ function entryCommandLabel(entry: ActivitySpanEntry): string {
   return entry.part.commandActivity?.fact.label ?? (entry.part.tool.trim().toLowerCase() || "tool activity");
 }
 
-/** Transcript boundaries stop adjacent command and worker runs. */
-function activityScope(
-  fallback: string,
-  workflowRunId: string | undefined,
-  assistantMessageId: string,
-  opts?: ActivitySpanProjectionOptions,
-): string {
-  if (workflowRunId) return `run:${workflowRunId}`;
-  // One child session spans the worker's tool loop.
-  if (opts?.layout === "worker") return WORKER_CONSECUTIVE_SCOPE;
-  if (assistantMessageId) return `assistant:${assistantMessageId}`;
-  return fallback;
-}
-
 export function activityCandidate(
   item: Extract<RawTranscriptItem, { kind: "tool" | "index_warming" | "turn_load" }>,
-  opts?: ActivitySpanProjectionOptions,
 ): ActivityCandidate {
   if (item.kind === "index_warming") {
-    const scope = item.workflowRunId?.trim();
     return {
       entry: {
         kind: "index_warming",
@@ -87,7 +51,6 @@ export function activityCandidate(
         meta: item.meta,
         workflowRunId: item.workflowRunId,
       },
-      scope: scope ? `run:${scope}` : `entry:${item.key}`,
       ...INDEX_WARMING_ACTIVITY,
     };
   }
@@ -95,7 +58,6 @@ export function activityCandidate(
     const entry: ActivitySpanEntry = { kind: "turn_load", key: item.key, row: item.row };
     return {
       entry,
-      scope: activityScope(`entry:${item.key}`, item.row.workflowRunId?.trim(), item.row.assistantMessageId.trim(), opts),
       headline: entryCommandLabel(entry),
       ...TURN_LOAD_ACTIVITY,
     };
@@ -105,11 +67,8 @@ export function activityCandidate(
     part: item.part,
     batchOrder: item.batchOrder,
   };
-  const workflowRunId = item.part.workflowRunId?.trim();
-  const assistantMessageId = item.part.assistantMessageId.trim();
   const toolName = item.part.tool.trim().toLowerCase();
   const presentation = TOOL_ACTIVITY_PRESENTATION[toolName];
-  const scope = activityScope(`entry:${item.part.id}`, workflowRunId, assistantMessageId, opts);
 
   let headline = presentation?.headline ?? entryCommandLabel(entry);
   const weight = presentation?.weight ?? UNKNOWN_TOOL_WEIGHT;
@@ -119,17 +78,7 @@ export function activityCandidate(
     headline = "testing endpoints";
   }
 
-  return {
-    entry,
-    scope,
-    headline,
-    weight,
-    role,
-    drawnBeforeResult: item.part.shownInFlight || toolDrawsWhileRunning(toolName, {
-      verboseMode: opts?.verboseMode ?? false,
-      layout: opts?.layout,
-    }),
-  };
+  return { entry, headline, weight, role };
 }
 
 export function activitySpanEntryKey(entry: ActivitySpanEntry): string {
@@ -234,132 +183,7 @@ export function activityHeadline(candidates: readonly ActivityCandidate[]): stri
   return winner;
 }
 
-function emitActivitySpan(run: readonly ActivityCandidate[]): ActivitySpanItem {
-  const entries = run.map((candidate) => candidate.entry);
-  return {
-    kind: "activity_span",
-    key: activitySpanEntryKey(entries[0]!),
-    label: activityHeadline(run),
-    entries,
-  };
-}
-
 /** A decision only shows beside the work it decided for; on its own it would be one more card. */
 export function runHasWork(run: readonly ActivityCandidate[]): boolean {
   return run.some((candidate) => candidate.entry.kind !== "turn_load");
-}
-
-export function emitWorkerRun(
-  run: readonly Extract<RawTranscriptItem, { kind: "tool" }>[],
-): WorkerGroupItem[] {
-  if (run.length === 0) return [];
-  const first = run[0]!;
-  const group: WorkerGroupItem = {
-    kind: "worker_group",
-    key: first.key,
-    parts: run.map((item) => item.part),
-  };
-  return [group];
-}
-
-/**
- * A write may join the run above its diff card only if its row first appears already
- * settled. A row drawn while running started below the card and stays there.
- */
-function candidateJoinsDiffRun(candidate: ActivityCandidate): boolean {
-  return (
-    candidate.entry.kind === "tool" &&
-    !candidate.drawnBeforeResult &&
-    partHasFileEdits(candidate.entry.part)
-  );
-}
-
-/** Project raw activity rows into scoped spans and turn-folded diff rows. */
-export function projectActivitySpans(
-  items: readonly RawTranscriptItem[],
-  opts?: ActivitySpanProjectionOptions,
-): DisplayTranscriptItem[] {
-  const segments = collectSegmentFolds(items);
-  let segmentIndex = 0;
-  let segment = segments[0];
-
-  const out: DisplayTranscriptItem[] = [];
-  let scope: string | null = null;
-  let run: ActivityCandidate[] = [];
-  /** Calls in this run that anchor a segment's diff cards, with their result rows. */
-  let runAnchors: { partId: string; messageId: string }[] = [];
-  let workerRun: Extract<RawTranscriptItem, { kind: "tool" }>[] = [];
-
-  const emitAnchoredFolds = () => {
-    const anchor = runAnchors[0];
-    if (!anchor || !segment) return;
-    const { anchorFoldKeysByPartId, omittedByPartId } = segment;
-    const anchored = new Set(runAnchors.flatMap(({ partId }) => anchorFoldKeysByPartId.get(partId) ?? []));
-    const folds = segment.folds.filter((fold) => anchored.has(fold.key));
-    const omitted = runAnchors.reduce((sum, { partId }) => sum + (omittedByPartId.get(partId) ?? 0), 0);
-    if (folds.length === 0 && omitted === 0) return;
-    const first = folds[0];
-    out.push({
-      kind: "file_edit",
-      key: `file-edit:${first?.key ?? anchor.partId}`,
-      folds,
-      ...(omitted > 0 ? { omitted } : {}),
-      anchorMessageId: first?.steps[0]?.messageId ?? anchor.messageId,
-    });
-  };
-
-  const flushRun = () => {
-    if (run.length > 0 && runHasWork(run)) out.push(emitActivitySpan(run));
-    emitAnchoredFolds();
-    scope = null;
-    run = [];
-    runAnchors = [];
-  };
-
-  const flushWorkerRun = () => {
-    out.push(...emitWorkerRun(workerRun));
-    workerRun = [];
-  };
-
-  for (const item of items) {
-    if (item.kind === "tool" && isTaskToolName(item.part.tool)) {
-      flushRun();
-      workerRun.push(item);
-      continue;
-    }
-    flushWorkerRun();
-    if (item.kind !== "tool" && item.kind !== "index_warming" && item.kind !== "turn_load") {
-      flushRun();
-      // Flush pending folds before the next user segment.
-      if (item.kind === "user") {
-        segmentIndex += 1;
-        segment = segments[segmentIndex];
-      }
-      out.push(item);
-      continue;
-    }
-    const candidate = activityCandidate(item, opts);
-    const commandRun = candidate.role === "command" || candidate.entry.kind === "turn_load"
-      ? !scope?.startsWith("run:") && !candidate.scope.startsWith("run:") && run.some(value => value.role === "command") && run.every(value => value.role === "command" || value.entry.kind === "turn_load")
-      : false;
-    // A first-touch write keeps later calls below its diff card.
-    if (
-      scope !== null &&
-      ((scope !== candidate.scope && !commandRun) ||
-        (runAnchors.length > 0 && !candidateJoinsDiffRun(candidate)))
-    ) {
-      flushRun();
-    }
-    scope = candidate.scope;
-    run.push(candidate);
-    if (candidate.entry.kind === "tool") {
-      const { id, messageId } = candidate.entry.part;
-      if (segment?.anchorFoldKeysByPartId.has(id) || segment?.omittedByPartId.has(id)) {
-        runAnchors.push({ partId: id, messageId });
-      }
-    }
-  }
-  flushRun();
-  flushWorkerRun();
-  return out;
 }

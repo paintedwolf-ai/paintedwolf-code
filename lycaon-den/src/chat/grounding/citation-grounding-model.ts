@@ -127,22 +127,6 @@ export function citationGroundingPresent(
   );
 }
 
-/** Stable wire equality for SSE merge and transcript fingerprinting. */
-export function citationGroundingWireEqual(
-  left?: CitationGrounding | null,
-  right?: CitationGrounding | null,
-): boolean {
-  if (left === right) return true;
-  if (!left || !right) return !left && !right;
-  return citationGroundingWireFingerprint(left) === citationGroundingWireFingerprint(right);
-}
-
-export function citationGroundingWireFingerprint(
-  grounding?: CitationGrounding | null,
-): string {
-  return grounding ? JSON.stringify(grounding) : "";
-}
-
 function mapCheck(check: CitationGroundingCheck): CitationGroundingCheckView {
   return {
     id: check.id,

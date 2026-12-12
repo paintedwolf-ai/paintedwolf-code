@@ -312,10 +312,10 @@ describe("ApprovalCard approval plan", () => {
             impact: "Allow future commands in this chat to write within the listed root.",
             stage: "pre_spawn",
             subject: {
-              kind: "write_root_set",
-              title: "Allow write access",
+              kind: "path_access",
+              title: "Write outside the project",
               targets: [{
-                kind: "write_root",
+                kind: "path",
                 label: "/Users/example/go",
                 details: {
                   blocked_path: "/Users/example/go/pkg/sumdb/sum.golang.org/latest",

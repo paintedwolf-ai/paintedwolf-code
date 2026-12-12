@@ -3,14 +3,14 @@ package browser
 import (
 	"encoding/json"
 	"fmt"
-	"runtime"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/go-rod/rod"
 	"github.com/go-rod/rod/lib/input"
 	"github.com/go-rod/rod/lib/proto"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // keyStroke is one key with the modifiers held while it is pressed.
@@ -41,15 +41,17 @@ var namedKeys = map[string]input.Key{
 	"f7": input.F7, "f8": input.F8, "f9": input.F9, "f10": input.F10, "f11": input.F11, "f12": input.F12,
 }
 
-// modifierFor resolves a modifier name. Mod is the platform's shortcut modifier:
-// Meta on macOS, where the managed browser reports a Mac platform, Control elsewhere.
-func modifierFor(name string) (modifierKey, bool) {
+// hostKeyboard is the managed browser's keyboard convention; the browser runs
+// on the host.
+var hostKeyboard = hostos.Host{}.Conventions()
+
+// modifierFor resolves a modifier name. Mod is the platform's shortcut modifier.
+func modifierFor(name string) (modifierKey, bool) { return modifierWith(name, hostKeyboard) }
+
+func modifierWith(name string, keyboard hostos.Conventions) (modifierKey, bool) {
 	n := strings.ToLower(strings.TrimSpace(name))
 	if n == "mod" {
-		n = "control"
-		if runtime.GOOS == "darwin" {
-			n = "meta"
-		}
+		n = string(keyboard.ShortcutModifier)
 	}
 	if n == "ctrl" || n == "cmd" || n == "option" {
 		n = map[string]string{"ctrl": "control", "cmd": "meta", "option": "alt"}[n]
@@ -163,9 +165,7 @@ func pressStroke(page *rod.Page, stroke keyStroke) error {
 	if text == "" {
 		down.Type = proto.InputDispatchKeyEventTypeRawKeyDown
 	}
-	if runtime.GOOS == "darwin" {
-		down.Commands = macEditingCommands[editingCommandKey(stroke)]
-	}
+	down.Commands = editingCommands(stroke, hostKeyboard)
 	err := down.Call(page)
 	if upErr := keyEvent(proto.InputDispatchKeyEventTypeKeyUp, stroke.key, mask, "").Call(page); err == nil {
 		err = upErr
@@ -191,6 +191,15 @@ func editingCommandKey(stroke keyStroke) string {
 	return strings.Join(append(parts, stroke.key.Code), "+")
 }
 
+// editingCommands are the named commands a text field runs for stroke, where
+// the platform's text fields run them.
+func editingCommands(stroke keyStroke, keyboard hostos.Conventions) []string {
+	if !keyboard.TextEditingCommands {
+		return nil
+	}
+	return macEditingCommands[editingCommandKey(stroke)]
+}
+
 // macEditingCommands are the Cocoa selectors a macOS text field runs for common chords.
 var macEditingCommands = map[string][]string{
 	"Backspace": {"deleteBackward"}, "Delete": {"deleteForward"}, "Enter": {"insertNewline"},
@@ -213,7 +222,7 @@ func pressAction(page *rod.Page, act CaptureAction) (json.RawMessage, error) {
 	if err := pressStroke(page, stroke); err != nil {
 		return nil, err
 	}
-	return surveyjson.Marshal(map[string]any{"ok": true, "key": act.Key})
+	return literaljson.Marshal(map[string]any{"ok": true, "key": act.Key})
 }
 
 // typeText sends each character as its own trusted key press into the focused field.
@@ -336,7 +345,7 @@ func typeAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMe
 		return nil, err
 	}
 	if editable, _ := before["editable"].(bool); !editable {
-		return surveyjson.Marshal(map[string]any{"ok": false, "error": "no focused field"})
+		return literaljson.Marshal(map[string]any{"ok": false, "error": "no focused field"})
 	}
 	if err := typeText(page, act.Value); err != nil {
 		return nil, err
@@ -346,7 +355,7 @@ func typeAction(page *rod.Page, drive *pageDrive, act CaptureAction) (json.RawMe
 		return nil, err
 	}
 	if act.empty() {
-		return surveyjson.Marshal(map[string]any{"ok": true, "field": field})
+		return literaljson.Marshal(map[string]any{"ok": true, "field": field})
 	}
 	return pointerResult(aimed, map[string]any{"field": field})
 }

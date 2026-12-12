@@ -4,33 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 )
-
-// grantedWriteRootsSource supplies live durable write-root grants.
-var grantedWriteRootsSource atomic.Pointer[func(projectID string) []string]
-
-// SetGrantedWriteRootsSource installs the durable write_root grant source.
-func SetGrantedWriteRootsSource(fn func(projectID string) []string) {
-	if fn == nil {
-		grantedWriteRootsSource.Store(nil)
-		return
-	}
-	grantedWriteRootsSource.Store(&fn)
-}
-
-func grantedWriteRoots(projectID string) []string {
-	fn := grantedWriteRootsSource.Load()
-	if fn == nil {
-		return nil
-	}
-	return (*fn)(projectID)
-}
 
 // Write-root validation codes are shared by every entry point.
 const (

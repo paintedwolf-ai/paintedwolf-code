@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/inference"
 	"github.com/lycaon/lycaon/internal/modelstore"
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 type requestAdmission struct {
@@ -148,6 +149,8 @@ var ErrMemoryProbe = errors.New("native generation: macOS memory headroom is una
 func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Selection, capacity *liveLoadError, deadline time.Time) error {
 	ticks := time.NewTicker(time.Second)
 	defer ticks.Stop()
+	tick := workcount.StartPoll(ctx, "llm/providers/nativegen.Runtime.waitForLiveMemory", time.Second)
+	defer tick.Stop()
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	var probeFailures int
@@ -160,6 +163,7 @@ func (p *Runtime) waitForLiveMemory(ctx context.Context, selection modelstore.Se
 		case <-timer.C:
 			return ErrMemoryPressureTimeout
 		case <-ticks.C:
+			tick.Wake()
 			current, err := p.config.ModelStore.Selection()
 			if err != nil {
 				return err

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // RejectFormatter is the guidance formatter surface the renderer needs.
@@ -65,16 +66,16 @@ func (r *Renderer) renderOne(ctx context.Context, stage Stage, d Decision) (Rend
 	// [OAR-COPY-1] Use the engine's frozen rendered copy, including an empty one.
 	if d.Copy != nil {
 		switch d.Effect {
-		case EffectBlock:
+		case oarcore.EffectBlock:
 			rd.Channel = ChannelToolReject
 			if stage == StagePostTurn {
 				rd.Channel = ChannelGroundingNudge
 			}
-		case EffectWarn:
+		case oarcore.EffectWarn:
 			rd.Channel = ChannelBanner
-		case EffectNudge:
+		case oarcore.EffectNudge:
 			rd.Channel = ChannelGuidanceNudge
-		case EffectAllow:
+		case oarcore.EffectAllow:
 			return rd, nil
 		default:
 			return rd, fmt.Errorf("unknown effect %q", d.Effect)
@@ -85,9 +86,9 @@ func (r *Renderer) renderOne(ctx context.Context, stage Stage, d Decision) (Rend
 	}
 
 	switch d.Effect {
-	case EffectAllow:
+	case oarcore.EffectAllow:
 		return rd, nil
-	case EffectBlock:
+	case oarcore.EffectBlock:
 		if stage == StagePostTurn {
 			rd.Channel = ChannelGroundingNudge
 			if r != nil && r.Nudge != nil {
@@ -108,7 +109,7 @@ func (r *Renderer) renderOne(ctx context.Context, stage Stage, d Decision) (Rend
 			rd.Text = text
 		}
 		return rd, nil
-	case EffectNudge:
+	case oarcore.EffectNudge:
 		rd.Channel = ChannelGuidanceNudge
 		if r != nil && r.Nudge != nil {
 			text, err := r.Nudge.FormatNudge(ctx, d.Code, d.Data)
@@ -118,7 +119,7 @@ func (r *Renderer) renderOne(ctx context.Context, stage Stage, d Decision) (Rend
 			rd.Text = text
 		}
 		return rd, nil
-	case EffectWarn:
+	case oarcore.EffectWarn:
 		rd.Channel = ChannelBanner
 		if r != nil && r.Reject != nil {
 			text, err := r.Reject.Format(d.Code, d.Data)

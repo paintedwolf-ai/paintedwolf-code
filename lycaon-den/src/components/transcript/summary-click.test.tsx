@@ -56,7 +56,7 @@ function diffGroup() {
       tool: "edit",
     },
   ]);
-  return <TranscriptDiffGroup folds={folds} layout="chat" sessionId="s1" entryKey="group-1" projectId="project" />;
+  return <TranscriptDiffGroup folds={folds} sessionId="s1" entryKey="group-1" projectId="project" />;
 }
 
 const CARDS: Card[] = [

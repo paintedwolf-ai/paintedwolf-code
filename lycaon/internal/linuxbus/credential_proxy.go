@@ -189,7 +189,7 @@ func (p *credentialProxy) reply(request *dbus.Message, sender string, body []any
 	typ := dbus.TypeMethodReply
 	if failure != nil {
 		typ = dbus.TypeError
-		name := "org.freedesktop.DBus.Error.AccessDenied"
+		name := ErrorAccessDenied
 		body = []any{"The OS credential-store read does not admit this operation."}
 		var remote dbus.Error
 		if errors.As(failure, &remote) {

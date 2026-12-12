@@ -13,6 +13,7 @@ function tracedWorkerWithCitation(
 ): WorkerTask {
   return {
     id: "job-explore",
+    label: "path-explorer",
     agent_type: "path-explorer",
     status: "complete",
     created_at: "2026-01-01T00:00:00Z",
@@ -61,6 +62,7 @@ describe("WorkerEvidenceSection", () => {
       <WorkerEvidenceSection
         onSelect={vi.fn()}
         worker={{
+          label: "path-explorer",
           id: "job-1",
           agent_type: "path-explorer",
           status: "complete",
@@ -116,6 +118,7 @@ describe("WorkerEvidenceSection", () => {
       <WorkerEvidenceSection
         onSelect={vi.fn()}
         worker={{
+          label: "path-explorer",
           id: "job-2",
           agent_type: "path-explorer",
           status: "complete",
@@ -152,6 +155,7 @@ describe("WorkerEvidenceSection", () => {
       <WorkerEvidenceSection
         onSelect={vi.fn()}
         worker={{
+          label: "path-explorer",
           id: "job-1",
           agent_type: "path-explorer",
           status: "complete",
@@ -229,6 +233,7 @@ describe("WorkerEvidenceSection", () => {
       <WorkerEvidenceSection
         onSelect={vi.fn()}
         worker={{
+          label: "path-explorer",
           id: "job-3",
           agent_type: "path-explorer",
           status: "running",

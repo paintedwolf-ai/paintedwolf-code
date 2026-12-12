@@ -17,7 +17,7 @@ import (
 )
 
 func Platform() Adapter {
-	return Adapter{Command: RetainedObject, Native: RetainedObject, Service: KernelPathname}
+	return Adapter{Command: RetainedObject, Native: RetainedObject, Service: KernelPathname, CommandEndpoint: true}
 }
 
 func implicitBindingMode() Enforcement { return KernelPathname }

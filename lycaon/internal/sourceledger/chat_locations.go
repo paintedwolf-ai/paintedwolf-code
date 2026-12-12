@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
@@ -60,7 +61,7 @@ func locationAnchor(rel string) (string, ChatLocationKind) {
 	if confine.ClassifyBlockedWrite(abs).Kind != confine.WriteSubjectOrdinary {
 		return rel, ChatLocationFile
 	}
-	grant := confine.FloorRecovery{Grant: confine.GrantRepositoryTree}.GrantPath(abs)
+	grant := enclosingWorkTreeOrDir(abs)
 	anchor, ok := projectroot.OutsideRel(grant)
 	if !ok || anchor == rel || slices.ContainsFunc(confine.HostTemporaryLocations(), func(temp string) bool { return confine.PathEqual(grant, temp) }) {
 		return rel, ChatLocationFile
@@ -69,6 +70,24 @@ func locationAnchor(rel string) (string, ChatLocationKind) {
 		return anchor, ChatLocationRepository
 	}
 	return anchor, ChatLocationFolder
+}
+
+func enclosingWorkTreeOrDir(path string) string {
+	containing := filepath.Dir(path)
+	for dir := fspath.CanonicalPath(containing); ; dir = filepath.Dir(dir) {
+		info, err := os.Lstat(filepath.Join(dir, ".git"))
+		if err != nil || (!info.IsDir() && !info.Mode().IsRegular()) {
+			if filepath.Dir(dir) == dir {
+				break
+			}
+			continue
+		}
+		if refused, _ := confine.GrantedWriteRootRefused(dir); refused {
+			return containing
+		}
+		return dir
+	}
+	return containing
 }
 
 // Directory is the folder whose identity the location holds.

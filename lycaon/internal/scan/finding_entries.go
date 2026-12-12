@@ -6,8 +6,8 @@ import (
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func loadFindingEntries(ctx context.Context, q *db.Queries, setID string) ([]api.SecurityFinding, error) {
@@ -44,7 +44,7 @@ func publishScanSummary(ctx context.Context, q *db.Queries, scan *api.CodeScan) 
 		summary.UnmappedCount = rollup.Unmapped
 		summary.TopLocations = mergeFindingRollups([]findingRollup{rollup}).TopLocations
 	}
-	raw, err := surveyjson.Marshal(summary)
+	raw, err := literaljson.Marshal(summary)
 	if err != nil {
 		return err
 	}
@@ -52,7 +52,7 @@ func publishScanSummary(ctx context.Context, q *db.Queries, scan *api.CodeScan) 
 	list.Guidance = nil
 	list.TargetPaths = nil
 	list.DeletedPaths = nil
-	listRaw, err := surveyjson.Marshal(list)
+	listRaw, err := literaljson.Marshal(list)
 	if err != nil {
 		return err
 	}

@@ -1,4 +1,6 @@
 import { outsideFileId } from "./outside-namespace.ts";
+import { workerWorkspaceUnavailableError } from "./worker-workspace-unavailable.ts";
+import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 import { activeProjectWorktreeIds, bufferCheckoutWorktreeId } from "./files-checkout-scope.ts";
 import { documentResidency, documentResourceKey, documentOpeningReservation, documentAdmissionBytes, type DocumentReservation, type ResidencyPriority } from "../documents/document-residency.ts";
 import { clientIdentity, prepareClientIdentity } from "../../platform/connection/client-identity.ts";
@@ -7,7 +9,7 @@ import { LycaonApiError } from "../../api/http.ts";
 import type { EditorDocument, OpenEditorDocumentRequest, ProjectSourceReadResponse, SourceEncoding } from "../../api/types.ts";
 import { isBackendUnreachableError } from "../../platform/connection/request-connectivity.ts";
 import { releaseUnclaimedEditorDocument, retainedOpening, type RetainedOpening } from "../documents/editor-document.ts";
-import { isLockedImageMime } from "../documents/project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isLockedImageMime } from "../documents/project-files-buffer-kind.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 
 export function explicitSourceEncoding(
@@ -16,39 +18,57 @@ export function explicitSourceEncoding(
   return encoding === "utf-16le" || encoding === "utf-16be" ? encoding : undefined;
 }
 
-/** Reuse a human's BOM-less encoding only when the current bytes need it. */
-export async function readFileBufferSource(
-  client: LycaonClient,
-  projectId: string,
-  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "fileId" | "worktreeId" | "branchId">>,
-  sessionId?: string,
+type ByteOrder = NonNullable<ReturnType<typeof explicitSourceEncoding>>;
+type SourceBuffer = Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId">
+  & Partial<Pick<FileBuffer, "fileId" | "worktreeId" | "branchId" | "workspaceKey" | "incarnation">>;
+type OpeningBuffer = SourceBuffer & Partial<Pick<FileBuffer, "documentId" | "writable" | "workspaceId">>;
+
+/** Only a fresh choice overrides detection. A remembered choice applies to undecodable bytes. */
+async function readWithEncoding(
+  encoding: SourceBuffer["encoding"],
+  requested: ByteOrder | undefined,
+  read: (order?: ByteOrder) => Promise<OpenedFileBufferSource>,
 ) {
-  const decodeAs = explicitSourceEncoding(buffer.encoding);
-  const { path, jobId, rootId } = buffer;
-  const worktreeId = jobId ? undefined : bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
-  const read = (encoding?: "utf-16le" | "utf-16be") =>
-    client.getProjectSource(projectId, path, {
-      workerId: jobId,
-      rootId: rootId || undefined,
-      fileId: outsideFileId(projectId, buffer),
-      sessionId,
-      ...(worktreeId ? { worktreeId } : {}),
-      decodeAs: encoding,
-      includeDeleted: Boolean(rootId),
-    });
+  if (requested) return read(requested);
+  const remembered = explicitSourceEncoding(encoding);
   try {
-    const source = await read();
-    if (
-      !decodeAs || !source.binary || source.over_limit ||
-      isLockedImageMime(source.mime)
-    ) return source;
-  } catch (error: unknown) {
-    if (
-      !decodeAs || !(error instanceof LycaonApiError) ||
-      error.code !== "unsupported_encoding"
-    ) throw error;
+    const opened = await read();
+    const { source } = opened;
+    if (!remembered || !source.binary || source.over_limit || isLockedImageMime(source.mime)) return opened;
+  } catch (error) {
+    if (!remembered || !(error instanceof LycaonApiError) || error.code !== "unsupported_encoding") throw error;
   }
-  return read(decodeAs);
+  return read(remembered);
+}
+
+export async function readFileBufferSource(
+  client: LycaonClient, projectId: string, buffer: SourceBuffer, sessionId?: string,
+) {
+  const opened = await readWithEncoding(buffer.encoding, undefined,
+    (order) => readSource(client, projectId, buffer, sessionId, order));
+  return opened.source;
+}
+
+async function readSource(
+  client: LycaonClient, projectId: string, buffer: SourceBuffer, sessionId?: string, encoding?: ByteOrder,
+): Promise<OpenedFileBufferSource> {
+  const { path, jobId, rootId, workspaceKey, incarnation } = buffer;
+  // A worker buffer without a workspaceKey must never fall back to reading the project.
+  if (jobId && !workspaceKey) {
+    throw workerWorkspaceUnavailableError();
+  }
+  const isWorker = isWorkerFileBuffer(buffer);
+  const worktreeId = isWorker ? undefined : bufferCheckoutWorktreeId(projectId, buffer, activeProjectWorktreeIds(projectId));
+  const source = await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) => client.getProjectSource(projectId, path, {
+    ...(workspaceKey ? { workspaceKey, ...(incarnation ? { expectedIncarnation: incarnation } : {}) } : {}),
+    rootId: rootId || undefined,
+    fileId: isWorker ? undefined : outsideFileId(projectId, buffer),
+    sessionId,
+    ...(ids ? { worktreeId: ids } : {}),
+    decodeAs: encoding,
+    includeDeleted: isWorker ? false : Boolean(rootId),
+  }));
+  return { source };
 }
 
 /** The source response and the retained state used to complete its document frame. */
@@ -99,11 +119,11 @@ function isSourceOnly(error: unknown): boolean {
 
 /** One round trip opens an editable file's host document, requesting only missing state. */
 export async function openFileBufferSource(client: LycaonClient, projectId: string,
-  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "documentId" | "fileId" | "writable" | "worktreeId" | "branchId" | "workspaceId">>, sessionId?: string, priority: ResidencyPriority = "foreground", current = () => true): Promise<OpenedFileBufferSource> {
+  buffer: OpeningBuffer, sessionId?: string, priority: ResidencyPriority = "foreground", current = () => true, requested?: ByteOrder): Promise<OpenedFileBufferSource> {
   const reservation = await documentResidency.acquire(documentResourceKey(projectId, buffer), documentOpeningReservation(), priority, current);
   if (!reservation) throw new DOMException("File opening was superseded.", "AbortError");
   try {
-    const opened = await readOpenedFileBuffer(client, projectId, buffer, reservation, sessionId);
+    const opened = await readOpenedFileBuffer(client, projectId, buffer, reservation, sessionId, requested);
     if (opened.document) await reservation.expand(documentAdmissionBytes(opened.document.size_bytes, opened.document.crdt_update.length));
     return { ...opened, reservation };
   }
@@ -111,8 +131,9 @@ export async function openFileBufferSource(client: LycaonClient, projectId: stri
 }
 
 async function readOpenedFileBuffer(client: LycaonClient, projectId: string,
-  buffer: Pick<FileBuffer, "encoding" | "path" | "jobId" | "rootId"> & Partial<Pick<FileBuffer, "documentId" | "fileId" | "writable" | "worktreeId" | "branchId" | "workspaceId">>, reservation: DocumentReservation, sessionId?: string): Promise<OpenedFileBufferSource> {
-  if (buffer.jobId || !buffer.rootId) return { source: await readFileBufferSource(client, projectId, buffer, sessionId) };
+  buffer: OpeningBuffer, reservation: DocumentReservation, sessionId?: string, requested?: ByteOrder): Promise<OpenedFileBufferSource> {
+  const sourceOnly = (order?: ByteOrder) => readSource(client, projectId, buffer, sessionId, order);
+  if (isWorkerFileBuffer(buffer) || !buffer.rootId) return readWithEncoding(buffer.encoding, requested, sourceOnly);
   await prepareClientIdentity();
   const retained = await retainedOpening(projectId, { rootId: buffer.rootId, path: buffer.path, documentId: buffer.documentId, branchId: buffer.branchId, workspaceId: buffer.workspaceId }, reservation);
   const fileId = outsideFileId(projectId, buffer);
@@ -126,33 +147,30 @@ async function readOpenedFileBuffer(client: LycaonClient, projectId: string,
     try {
       let opened: Awaited<ReturnType<typeof openSourceDocument>>;
       try {
-        opened = await openSourceDocument(client, projectId, openReq(true), sessionId, buffer.documentId ? undefined : worktreeId);
+        opened = buffer.documentId
+          ? await openSourceDocument(client, projectId, openReq(true), sessionId, undefined)
+          : await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
+            openSourceDocument(client, projectId, openReq(true), sessionId, ids));
       } catch (inner) {
         if (buffer.documentId && inner instanceof LycaonApiError && inner.code === "editor_document_not_found") {
-          opened = await openSourceDocument(client, projectId, openReq(false), sessionId, worktreeId);
+          opened = await recoverPickRefusal("read", { projectId, worktreeIds: worktreeId }, (ids) =>
+            openSourceDocument(client, projectId, openReq(false), sessionId, ids));
         } else {
           throw inner;
         }
       }
       if (!holdsDraft(opened.document)) {
         void releaseUnclaimedEditorDocument(projectId, opened.document).catch(() => undefined);
-        return { source: await readFileBufferSource(client, projectId, buffer, sessionId) };
+        return sourceOnly(decode_as);
       }
       return { ...opened, ...(retained ? { retained } : {}) };
     } catch (error) {
       if (!isSourceOnly(error)) throw error;
-      return { source: await readFileBufferSource(client, projectId, buffer, sessionId) };
+      return sourceOnly(decode_as);
     }
   };
-  const decodeAs = explicitSourceEncoding(buffer.encoding);
   try {
-    try {
-      const opened = await read();
-      if (!decodeAs || !opened.source.binary || opened.source.over_limit || isLockedImageMime(opened.source.mime)) return opened;
-    } catch (error) {
-      if (!decodeAs || !(error instanceof LycaonApiError) || error.code !== "unsupported_encoding") throw error;
-    }
-    return await read(decodeAs);
+    return await readWithEncoding(buffer.encoding, requested, read);
   } catch (error) {
     if (!isBackendUnreachableError(error) || !retained?.checkpoint) throw error;
     const document = retained.checkpoint.confirmed;

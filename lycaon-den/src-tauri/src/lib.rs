@@ -100,6 +100,7 @@ pub fn run() {
             launch,
         ))
         .invoke_handler(tauri::generate_handler![
+            diagnostic_log::record_files_transport_failure,
             app_exit::pending_app_exit,
             app_exit::acknowledge_app_exit,
             app_state::document_outbox::list_document_outbox,
@@ -125,6 +126,8 @@ pub fn run() {
             notifications::den_set_badge_count,
             windows::accessibility_text_size::accessibility_preferred_text_size,
             windows::web_engine::den_web_engine,
+            windows::host_conditions::host_conditions,
+            windows::spinner_rotation::spinner_rotation,
             windows::accessibility_announce::den_announce,
             windows::system_appearance::system_appearance,
             clipboard::read_clipboard_text,

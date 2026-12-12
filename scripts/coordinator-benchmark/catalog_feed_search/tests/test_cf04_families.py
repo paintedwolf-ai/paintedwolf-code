@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import redirect_stdout
-import hashlib
 import io
 import json
 from pathlib import Path
@@ -13,7 +12,6 @@ import unittest
 from unittest.mock import Mock, patch
 
 from catalog_feed_search.families.cf04_common import (
-    branch_dir_for_root_id,
     count_workspace_live_watchers,
     sha256_bytes,
     write_sha256sums,
@@ -26,7 +24,7 @@ from catalog_feed_search.families.cf04_k05 import (
     scalefixture_path,
     write_scalefixture_tree,
 )
-from catalog_feed_search.families.cf04_k06 import classify_retired_worker_response, generate_k06_spec
+from catalog_feed_search.families.cf04_k06 import generate_k06_spec
 from catalog_feed_search.families.cf04_k05_trace import parse_darwin_fs_usage_ops, parse_strace_fixture_ops
 from catalog_feed_search.seeds import BASE_SEED_PRIMARY
 
@@ -184,13 +182,6 @@ class TestF07LifecycleEvidence(unittest.TestCase):
 
 
 class TestCF04GeneratorsAndHelpers(unittest.TestCase):
-    def test_branch_dir_for_root_id_matches_go_sha256(self) -> None:
-        rid = "root-abc"
-        want = "root-" + hashlib.sha256(rid.encode("utf-8")).hexdigest()
-        self.assertEqual(branch_dir_for_root_id(rid), want)
-        with self.assertRaises(ValueError):
-            branch_dir_for_root_id("   ")
-
     def test_count_workspace_live_watchers(self) -> None:
         ws = {
             "roots": [
@@ -214,8 +205,6 @@ class TestCF04GeneratorsAndHelpers(unittest.TestCase):
             spec = generate_k06_spec(BASE_SEED_PRIMARY, i)
             self.assertGreaterEqual(spec.root_count, 1)
             self.assertLessEqual(spec.root_count, 4)
-            self.assertGreaterEqual(spec.worker_count, 0)
-            self.assertLessEqual(spec.worker_count, 2)
 
     def test_f07_script_deterministic_and_within_ledger_ranges(self) -> None:
         s1 = generate_f07_script(BASE_SEED_PRIMARY, 7)
@@ -256,112 +245,6 @@ class TestCF04GeneratorsAndHelpers(unittest.TestCase):
             self.assertEqual(len(lines), 2)
             self.assertIn(f"{sha256_bytes(b'alpha')}  a.txt", lines)
             self.assertIn(f"{sha256_bytes(b'beta')}  sub/b.txt", lines)
-
-    def test_classify_retired_worker_response_positive_and_negative_controls(self) -> None:
-        trunk_bytes = b"trunk content\n"
-        trunk_sha = sha256_bytes(trunk_bytes)
-
-        # Positive control 1: conforming raw D1 project-root fallback (corroborated workspace_id + path + digest)
-        kind, rec = classify_retired_worker_response(
-            retired_worker_id="w-1",
-            expected_root_id="r-1",
-            expected_path="target.txt",
-            expected_workspace_id="ws-primary-1",
-            expected_trunk_sha256=trunk_sha,
-            status=200,
-            json_body={
-                "workspace_kind": "project",
-                "workspace_id": "ws-primary-1",
-                "path": "target.txt",
-                "sha256": trunk_sha,
-                "content": trunk_bytes.decode("utf-8"),
-            },
-            body_text="{}",
-        )
-        self.assertEqual(kind, "observation")
-        self.assertEqual(rec["code"], "retired_worker_raw_api_project_fallback")
-
-        # Positive control 2: explicit documented unavailable response
-        kind, rec = classify_retired_worker_response(
-            retired_worker_id="w-1",
-            expected_root_id="r-1",
-            expected_path="target.txt",
-            expected_workspace_id="ws-primary-1",
-            expected_trunk_sha256=trunk_sha,
-            status=410,
-            json_body={"code": "worker_workspace_unavailable", "message": "retired"},
-            body_text="{}",
-        )
-        self.assertEqual(kind, "observation")
-        self.assertEqual(rec["code"], "retired_worker_explicit_unavailable")
-
-        # Negative control 1: arbitrary 404 code must NOT be accepted as documented unavailable
-        kind, rec = classify_retired_worker_response(
-            retired_worker_id="w-1",
-            expected_root_id="r-1",
-            expected_path="target.txt",
-            expected_workspace_id="ws-primary-1",
-            expected_trunk_sha256=trunk_sha,
-            status=404,
-            json_body={"code": "project_not_found"},
-            body_text="{}",
-        )
-        self.assertEqual(kind, "defect")
-        self.assertEqual(rec["code"], "retired_worker_unexpected_http_error")
-
-        # Negative control 2: HTTP 200 with mismatched workspace_id when root_id is omitted
-        kind, rec = classify_retired_worker_response(
-            retired_worker_id="w-1",
-            expected_root_id="r-1",
-            expected_path="target.txt",
-            expected_workspace_id="ws-primary-1",
-            expected_trunk_sha256=trunk_sha,
-            status=200,
-            json_body={
-                "workspace_kind": "project",
-                "workspace_id": "ws-wrong",
-                "path": "target.txt",
-                "sha256": trunk_sha,
-                "content": trunk_bytes.decode("utf-8"),
-            },
-            body_text="{}",
-        )
-        self.assertEqual(kind, "defect")
-        self.assertEqual(rec["code"], "retired_worker_invalid_200_response")
-
-        # Negative control 3: HTTP 200 with mismatched content digest
-        kind, rec = classify_retired_worker_response(
-            retired_worker_id="w-1",
-            expected_root_id="r-1",
-            expected_path="target.txt",
-            expected_workspace_id="ws-primary-1",
-            expected_trunk_sha256=trunk_sha,
-            status=200,
-            json_body={
-                "workspace_kind": "project",
-                "root_id": "r-1",
-                "path": "target.txt",
-                "sha256": trunk_sha,
-                "content": "corrupted body\n",
-            },
-            body_text="{}",
-        )
-        self.assertEqual(kind, "defect")
-        self.assertEqual(rec["code"], "retired_worker_invalid_200_response")
-
-        # Negative control 4: malformed non-JSON body or unexpected HTTP 500
-        kind, rec = classify_retired_worker_response(
-            retired_worker_id="w-1",
-            expected_root_id="r-1",
-            expected_path="target.txt",
-            expected_workspace_id="ws-primary-1",
-            expected_trunk_sha256=trunk_sha,
-            status=200,
-            json_body=None,
-            body_text="not-json",
-        )
-        self.assertEqual(kind, "defect")
-        self.assertEqual(rec["code"], "retired_worker_malformed_response")
 
     def test_parse_strace_fixture_ops_positive_and_negative_controls(self) -> None:
         root = Path("/tmp/fixroot")

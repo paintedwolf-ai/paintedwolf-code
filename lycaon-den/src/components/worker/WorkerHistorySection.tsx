@@ -7,6 +7,7 @@ import {
   onCleanup,
   type Accessor,
 } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import type {
   BoardView,
   WorkerHistoryMessage,
@@ -24,9 +25,10 @@ import {
   workerRoundDisposition,
   type WorkerHistoryFocusTarget,
 } from "../../chat/worker/worker-history-model.ts";
+import { workerHistorySubject } from "../../chat/worker/worker-identity.ts";
 import { formatSentenceCase } from "../../format/format-sentence-case.ts";
 import { getLycaonClient } from "../../platform/connection/app-connection.ts";
-import { scrollportMotionContaining } from "../../platform/scrolling/scrollport-motion.ts";
+import { revealDrawerTranscriptEntry } from "../../shell/drawer-transcript-scroll.ts";
 import { boardWorkerForTask } from "../../store/workers-board-sync.ts";
 import { WorkerSummarySection } from "./WorkerSummarySection.tsx";
 import { WorkerTranscriptSection } from "./WorkerTranscriptSection.tsx";
@@ -40,8 +42,11 @@ export function WorkerHistorySection(props: {
   onFocusHandled?: () => void;
   onSelect: () => void;
   onRoundsChange?: (rounds: readonly WorkerHistoryRound[]) => void;
-  selectedRoundOrdinal?: Accessor<number | undefined>;
-  onSelectRound?: (ordinal: number) => void;
+  onMessagesChange?: (messages: readonly WorkerHistoryMessage[]) => void;
+  /** The worker record's charter, as the history reports it. */
+  onBriefChange?: (brief: string | undefined) => void;
+  /** Each round entry's actions, drawn inside the entry. */
+  roundActions?: (round: WorkerHistoryRound) => JSX.Element;
 }) {
   const [rounds, setRounds] = createSignal<WorkerHistoryRound[]>([]);
   const [messages, setMessages] = createSignal<WorkerHistoryMessage[]>([]);
@@ -57,10 +62,7 @@ export function WorkerHistorySection(props: {
 
   const projectId = () => props.worker().project_id?.trim() || "";
   const sessionId = () => props.worker().parent_session_id?.trim() || "";
-  const workerTarget = () =>
-    props.worker().worker_record_id?.trim() ||
-    props.worker().worker_name?.trim() ||
-    props.worker().id.trim();
+  const workerTarget = () => workerHistorySubject(props.worker());
   const unreadCount = () =>
     boardWorkerForTask(props.board?.(), props.worker())?.unread_message_count ?? 0;
 
@@ -79,14 +81,15 @@ export function WorkerHistorySection(props: {
   });
 
   let previousTarget = "";
-  createEffect(() => {
-    refreshKey();
+  // Fetch when the request's facts change, not when the roster delivers a new row object.
+  const historyRequest = createMemo(() => {
     const pid = projectId();
     const sid = sessionId();
     const target = workerTarget();
     const client = getLycaonClient();
-    if (pid && sid && target && client) return { pid, sid, target, client };
-  }, (request) => {
+    return pid && sid && target && client ? { key: refreshKey(), pid, sid, target, client } : undefined;
+  }, { equals: (a, b) => a?.key === b?.key && a?.client === b?.client });
+  createEffect(historyRequest, (request) => {
     if (!request) return;
     const { pid, sid, target, client } = request;
     const switchedWorker = `${pid}|${sid}|${target}` !== previousTarget;
@@ -94,6 +97,7 @@ export function WorkerHistorySection(props: {
     if (switchedWorker) {
       setRounds([]);
       props.onRoundsChange?.([]);
+      props.onBriefChange?.(undefined);
       setMessages([]);
       setBefore(undefined);
       setBeforeRound(undefined);
@@ -109,6 +113,7 @@ export function WorkerHistorySection(props: {
       )
       .then((page) => {
         if (controller.signal.aborted) return;
+        props.onBriefChange?.(page.brief);
         setRounds((prev) => {
           const next = mergeWorkerHistoryRounds(switchedWorker ? [] : prev, page.rounds ?? []);
           props.onRoundsChange?.(next);
@@ -132,6 +137,10 @@ export function WorkerHistorySection(props: {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
+  });
+
+  createEffect(messages, (rows) => {
+    props.onMessagesChange?.(rows);
   });
 
   const hasMoreEarlier = () => (before() ?? 0) > 0 || (beforeRound() ?? 0) > 0;
@@ -179,9 +188,9 @@ export function WorkerHistorySection(props: {
       const { element: matchEl, key } = resolveHistoryFocusElement(sectionBodyEl, target);
       const revealEl = matchEl ?? document.getElementById(workerHistorySectionId(workerId));
       if (revealEl) {
-        const motion = scrollportMotionContaining(revealEl);
-        if (motion) motion.revealElement(revealEl, { glide: true, block: "start" });
-        else if (typeof revealEl.scrollIntoView === "function") revealEl.scrollIntoView({ block: "nearest" });
+        if (revealDrawerTranscriptEntry(revealEl) === undefined && typeof revealEl.scrollIntoView === "function") {
+          revealEl.scrollIntoView({ block: "nearest" });
+        }
       }
       if (key) {
         setHighlightedKey(key);
@@ -272,16 +281,16 @@ export function WorkerHistorySection(props: {
             <ul class="den-worker-history-list">
               <For each={rounds()}>
                 {(round) => {
-                  const disp = () => workerRoundDisposition(round, props.worker().agent_type);
+                  const disp = () => workerRoundDisposition(round);
                   const canToggleEarlier = () =>
                     Boolean(round.result_handle && round.result_handle !== props.worker().result_handle);
                   const summaryText = () =>
                     round.result?.summary?.trim() || round.failure?.message?.trim() || "";
                   return (
                     <li
-                      class={["den-worker-history-item", { "den-worker-history-item--highlight": highlightedKey() === `round:${round.ordinal}` }]}
+                      class={["den-worker-history-item", { "den-worker-history-item--highlight": highlightedKey() === `round:${round.worker_id}` }]}
                       data-testid="worker-history-round"
-                      data-round-ordinal={round.ordinal}
+                      data-round-job-id={round.worker_id}
                     >
                       <div class="den-worker-history-meta">
                         <span class="den-worker-history-sender">Round {round.ordinal}</span>
@@ -328,6 +337,7 @@ export function WorkerHistorySection(props: {
                           projectId={() => projectId() || undefined}
                         />
                       </Show>
+                      {props.roundActions?.(round)}
                     </li>
                   );
                 }}

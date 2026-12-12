@@ -31,7 +31,7 @@ func TestMidTurnNotePoliciesWarnOnce(t *testing.T) {
 			gc.PutRejectData(code, guidance.OffenderHintData([]string{"read#9"}))
 			res, err := pipeline.EvaluateBlock(context.Background(), oar.AnchorCoordinatorMidTurnNote, gc)
 			testutil.FailErr(t, "evaluate", err)
-			if res.Decision == nil || res.Decision.Effect != oar.EffectWarn {
+			if res.Decision == nil || res.Decision.Effect != oarcore.EffectWarn {
 				t.Fatalf("decision = %+v", res.Decision)
 			}
 			if res.Decision.Code != code {
