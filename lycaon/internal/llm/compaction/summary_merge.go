@@ -14,7 +14,7 @@ type summaryOrdRange struct {
 	endOrd   int64
 }
 
-func stampSummaryRange(summary compactionSummary, ordRange summaryOrdRange) compactionSummary {
+func stampSummaryPage(summary compactionSummary, ordRange summaryOrdRange, pageID uint64) compactionSummary {
 	stamp := func(items []messageview.ContinuationSummaryItem) []messageview.ContinuationSummaryItem {
 		if len(items) == 0 {
 			return nil
@@ -23,6 +23,7 @@ func stampSummaryRange(summary compactionSummary, ordRange summaryOrdRange) comp
 		for i, item := range items {
 			item.StartOrd = ordRange.startOrd
 			item.EndOrd = ordRange.endOrd
+			item.PageID = pageID
 			out[i] = item
 		}
 		return out
@@ -114,14 +115,16 @@ func synthesisContext(record *messageview.Continuation, budget int) *messageview
 	return nil
 }
 
-func survivingSummaryRanges(summary compactionSummary) map[summaryOrdRange]struct{} {
-	ranges := make(map[summaryOrdRange]struct{})
+func survivingSummaryPageIDs(summary compactionSummary) map[uint64]struct{} {
+	pages := make(map[uint64]struct{})
 	for _, list := range [][]messageview.ContinuationSummaryItem{summary.Facts, summary.Completed, summary.Reacquire} {
 		for _, item := range list {
-			ranges[summaryOrdRange{startOrd: item.StartOrd, endOrd: item.EndOrd}] = struct{}{}
+			if item.PageID > 0 {
+				pages[item.PageID] = struct{}{}
+			}
 		}
 	}
-	return ranges
+	return pages
 }
 
 func ordCoveredBySummary(ord int64, summary compactionSummary) bool {
@@ -135,13 +138,42 @@ func ordCoveredBySummary(ord int64, summary compactionSummary) bool {
 	return false
 }
 
-func reconcilePriorSourceDispositions(sources []messageview.ContinuationSource, currentIDs map[string]struct{}, summary compactionSummary) {
+// reconcileSourceDispositions recomputes each source's disposition and bounded
+// surviving page set against the surviving summary items.
+func reconcileSourceDispositions(sources []messageview.ContinuationSource, summary compactionSummary) []bool {
+	survivingPages := survivingSummaryPageIDs(summary)
+	evicted := make([]bool, len(sources))
 	for i := range sources {
-		if _, isCurrent := currentIDs[sources[i].MessageID]; isCurrent {
+		if len(sources[i].SummaryPages) > 0 {
+			kept := make([]uint64, 0, len(sources[i].SummaryPages))
+			for _, pageID := range sources[i].SummaryPages {
+				if _, ok := survivingPages[pageID]; ok {
+					kept = append(kept, pageID)
+				} else {
+					evicted[i] = true
+				}
+			}
+			if evicted[i] {
+				sources[i].SummaryComplete = false
+			}
+			if len(kept) == 0 {
+				sources[i].SummaryPages = nil
+				sources[i].SummaryComplete = false
+				sources[i].Disposition = "reference"
+			} else {
+				sources[i].SummaryPages = kept
+				if sources[i].SummaryComplete {
+					sources[i].Disposition = "summary_and_reference"
+				} else {
+					sources[i].Disposition = "partial_summary_and_reference"
+				}
+			}
 			continue
 		}
 		if sources[i].Disposition != "reference" && !ordCoveredBySummary(sources[i].Ord, summary) {
 			sources[i].Disposition = "reference"
+			evicted[i] = true
 		}
 	}
+	return evicted
 }

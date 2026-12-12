@@ -213,7 +213,7 @@ func TestSummaryLaterObservationAndDuplicateKeepNewestPositionAndRange(t *testin
 	if !slices.Contains(texts, "suite-status: passed") {
 		t.Fatalf("later observation missing: %v", texts)
 	}
-	// Duplicate "shared-clue" must appear once, at its newest position (index 8) with range [3,3].
+	// Duplicate "shared-clue" must appear once, at its newest position (index 8) with range [3,3] and page 3.
 	dupIndex := -1
 	dupCount := 0
 	for i, item := range summary.Facts {
@@ -222,8 +222,8 @@ func TestSummaryLaterObservationAndDuplicateKeepNewestPositionAndRange(t *testin
 			dupCount++
 		}
 	}
-	if dupCount != 1 || dupIndex != 8 || summary.Facts[dupIndex].StartOrd != 3 || summary.Facts[dupIndex].EndOrd != 3 {
-		t.Fatalf("duplicate item count=%d index=%d item=%+v, want count=1 index=8 range=[3,3]", dupCount, dupIndex, summary.Facts[max(0, dupIndex)])
+	if dupCount != 1 || dupIndex != 8 || summary.Facts[dupIndex].StartOrd != 3 || summary.Facts[dupIndex].EndOrd != 3 || summary.Facts[dupIndex].PageID != 3 {
+		t.Fatalf("duplicate item count=%d index=%d item=%+v, want count=1 index=8 range=[3,3] page=3", dupCount, dupIndex, summary.Facts[max(0, dupIndex)])
 	}
 	disps := dispositionByID(sources)
 	if disps["m1"] != "reference" || disps["m2"] != "summary_and_reference" || disps["m3"] != "summary_and_reference" {
@@ -232,7 +232,7 @@ func TestSummaryLaterObservationAndDuplicateKeepNewestPositionAndRange(t *testin
 }
 
 func TestSummarySplitSourceAcrossPagesEvictionSemantics(t *testing.T) {
-	// Directly exercise recomputeAcceptedSourceDispositions and appendSummaryPage
+	// Directly exercise recordAcceptedPageParts, reconcileSourceDispositions, and appendSummaryPage
 	// for a source (row 1, ord 2) split across Page 1 ([1..2], more=true) and Page 2 ([2..3], more=false).
 	sources := []messageview.ContinuationSource{
 		{MessageID: "m1", Ord: 1, Disposition: "reference"},
@@ -242,63 +242,94 @@ func TestSummarySplitSourceAcrossPagesEvictionSemantics(t *testing.T) {
 		{MessageID: "m5", Ord: 5, Disposition: "reference"},
 	}
 
-	page1 := acceptedSummaryPage{
-		ordRange: summaryOrdRange{startOrd: 1, endOrd: 2},
-		parts: []summaryPagePart{
-			{RowIndex: 0, MessageID: "m1", Ord: 1, Part: 1, More: false},
-			{RowIndex: 1, MessageID: "m2-split", Ord: 2, Part: 1, More: true},
-		},
+	page1Parts := []summaryPagePart{
+		{RowIndex: 0, MessageID: "m1", Ord: 1, Part: 1, More: false},
+		{RowIndex: 1, MessageID: "m2-split", Ord: 2, Part: 1, More: true},
 	}
-	page2 := acceptedSummaryPage{
-		ordRange: summaryOrdRange{startOrd: 2, endOrd: 3},
-		parts: []summaryPagePart{
-			{RowIndex: 1, MessageID: "m2-split", Ord: 2, Part: 2, More: false},
-			{RowIndex: 2, MessageID: "m3", Ord: 3, Part: 1, More: false},
-		},
+	page2Parts := []summaryPagePart{
+		{RowIndex: 1, MessageID: "m2-split", Ord: 2, Part: 2, More: false},
+		{RowIndex: 2, MessageID: "m3", Ord: 3, Part: 1, More: false},
 	}
-	page3 := acceptedSummaryPage{
-		ordRange: summaryOrdRange{startOrd: 4, endOrd: 4},
-		parts:    []summaryPagePart{{RowIndex: 3, MessageID: "m4", Ord: 4, Part: 1, More: false}},
-	}
-	page4 := acceptedSummaryPage{
-		ordRange: summaryOrdRange{startOrd: 5, endOrd: 5},
-		parts:    []summaryPagePart{{RowIndex: 4, MessageID: "m5", Ord: 5, Part: 1, More: false}},
-	}
+	page3Parts := []summaryPagePart{{RowIndex: 3, MessageID: "m4", Ord: 4, Part: 1, More: false}}
+	page4Parts := []summaryPagePart{{RowIndex: 4, MessageID: "m5", Ord: 5, Part: 1, More: false}}
 
 	var summary compactionSummary
-	var pages []acceptedSummaryPage
+	evictedRow := make([]bool, len(sources))
+	applyPage := func(pageID uint64, ordRange summaryOrdRange, parts []summaryPagePart, facts []string) {
+		summary = appendSummaryPage(summary, stampSummaryPage(compactionSummary{Facts: summaryItemsFromStrings(facts, 0, 0)}, ordRange, pageID))
+		recordAcceptedPageParts(sources, parts, pageID, evictedRow)
+		for i, lost := range reconcileSourceDispositions(sources, summary) {
+			if lost {
+				evictedRow[i] = true
+			}
+		}
+	}
 
 	// Merge Page 1 + Page 2 (both survive -> split source m2-split is fully summarized).
-	summary = appendSummaryPage(summary, stampSummaryRange(compactionSummary{Facts: summaryItemsFromStrings(numberedLines("p1", 8), 0, 0)}, page1.ordRange))
-	pages = append(pages, page1)
-	recomputeAcceptedSourceDispositions(sources, pages, summary)
+	applyPage(1, summaryOrdRange{startOrd: 1, endOrd: 2}, page1Parts, numberedLines("p1", 8))
 	if disps := dispositionByID(sources); disps["m1"] != "summary_and_reference" || disps["m2-split"] != "partial_summary_and_reference" || disps["m3"] != "reference" {
 		t.Fatalf("after page 1 only: %+v", disps)
 	}
 
-	summary = appendSummaryPage(summary, stampSummaryRange(compactionSummary{Facts: summaryItemsFromStrings(numberedLines("p2", 8), 0, 0)}, page2.ordRange))
-	pages = append(pages, page2)
-	recomputeAcceptedSourceDispositions(sources, pages, summary)
+	applyPage(2, summaryOrdRange{startOrd: 2, endOrd: 3}, page2Parts, numberedLines("p2", 8))
 	if disps := dispositionByID(sources); disps["m1"] != "summary_and_reference" || disps["m2-split"] != "summary_and_reference" || disps["m3"] != "summary_and_reference" {
 		t.Fatalf("after page 1+2: %+v", disps)
 	}
 
 	// Merge Page 3 (8 facts): evicts all of Page 1 ([1..2]), Page 2 ([2..3]) survives.
 	// m1 -> reference, m2-split -> partial_summary_and_reference, m3 -> summary_and_reference.
-	summary = appendSummaryPage(summary, stampSummaryRange(compactionSummary{Facts: summaryItemsFromStrings(numberedLines("p3", 8), 0, 0)}, page3.ordRange))
-	pages = append(pages, page3)
-	recomputeAcceptedSourceDispositions(sources, pages, summary)
+	applyPage(3, summaryOrdRange{startOrd: 4, endOrd: 4}, page3Parts, numberedLines("p3", 8))
 	if disps := dispositionByID(sources); disps["m1"] != "reference" || disps["m2-split"] != "partial_summary_and_reference" || disps["m3"] != "summary_and_reference" || disps["m4"] != "summary_and_reference" {
 		t.Fatalf("after page 3 evicts page 1: %+v", disps)
 	}
 
 	// Merge Page 4 (8 facts): evicts all of Page 2 ([2..3]) too.
 	// m1, m2-split, m3 -> all reference; m4, m5 -> summary_and_reference.
-	summary = appendSummaryPage(summary, stampSummaryRange(compactionSummary{Facts: summaryItemsFromStrings(numberedLines("p4", 8), 0, 0)}, page4.ordRange))
-	pages = append(pages, page4)
-	recomputeAcceptedSourceDispositions(sources, pages, summary)
+	applyPage(4, summaryOrdRange{startOrd: 5, endOrd: 5}, page4Parts, numberedLines("p4", 8))
 	if disps := dispositionByID(sources); disps["m1"] != "reference" || disps["m2-split"] != "reference" || disps["m3"] != "reference" || disps["m4"] != "summary_and_reference" || disps["m5"] != "summary_and_reference" {
 		t.Fatalf("after page 4 evicts page 2: %+v", disps)
+	}
+}
+
+func TestSummaryOversizedSingleSourceSplitAcrossThreePagesSameOrdinal(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	// Single oversized source at Ord 7 spanning 3 actual pages (all with [7,7]).
+	// Page 1 returns a single duplicate fact ("shared-same-ord"); Page 3 repeats it,
+	// updating its PageID from 1 to 3 so Page 1 has 0 surviving items even though
+	// Pages 2 and 3 still carry [7,7].
+	replies := [][]string{
+		{"shared-same-ord"},
+		{"p2-fact-a", "p2-fact-b"},
+		{"shared-same-ord", "p3-fact-a"},
+	}
+	call := 0
+	c := savingsCompactor(t, continuationTestSummarizer(func(context.Context, string, string, int) (string, error) {
+		r := replies[call]
+		call++
+		return marshalSummaryReply(t, r, nil, nil), nil
+	}))
+	c.cfg.SummaryInputTokens = 550
+	c.cfg.SummaryMessageTokens = 400
+	c.cfg.ChunkMaxPerPass = 8
+
+	rows := []ContextMessage{
+		{ID: "big-7", Ord: 7, Role: string(api.MessageRoleAssistant), Content: strings.Repeat("x", 3000)},
+	}
+	summary, sources, err := c.summarizePrefix(t.Context(), SessionInfo{ID: "s-same-ord-dup"}, rows, nil)
+	testutil.FailErr(t, "summarize 3-page oversized source", err)
+	if call != 3 {
+		t.Fatalf("calls = %d, want 3", call)
+	}
+	if sources[0].Disposition != "partial_summary_and_reference" || sources[0].SummaryComplete || !slices.Equal(sources[0].SummaryPages, []uint64{2, 3}) {
+		t.Fatalf("duplicate moving PageID 1->3 did not downgrade source: %+v", sources[0])
+	}
+	for _, item := range summary.Facts {
+		if item.StartOrd != 7 || item.EndOrd != 7 {
+			t.Fatalf("item range = [%d,%d], want [7,7]", item.StartOrd, item.EndOrd)
+		}
+		if item.Text == "shared-same-ord" && item.PageID != 3 {
+			t.Fatalf("duplicate item PageID = %d, want 3", item.PageID)
+		}
 	}
 }
 
