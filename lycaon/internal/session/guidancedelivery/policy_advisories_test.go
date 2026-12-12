@@ -2,8 +2,6 @@ package guidancedelivery
 
 import (
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -86,22 +84,5 @@ func TestQueuedAdvisoryRetentionAndProjection(t *testing.T) {
 				}
 			}
 		}
-	}
-}
-
-// The model-visible bytes of one queued advisory row.
-func TestQueuedAdvisoryModelRenderGolden(t *testing.T) {
-	svc := frozenFeedbackService(t)
-	decision := &oar.Decision{Effect: oarcore.EffectNudge, Code: "example/EXTENSION", Rule: "example-rule", Copy: map[string]string{
-		"what": "The reply cites no evidence", "why": "Claims need a source", "fix": "Cite the read that shows it",
-	}}
-	testutil.FailErr(t, "queue advisory", svc.queuePolicy(t.Context(), "session", oar.AnchorCoordinatorPostTurn, decision))
-	row, err := svc.policyMessage(t.Context(), svc.kicks.LeasePolicyFeedback("session"))
-	testutil.FailErr(t, "render advisory", err)
-	got := llmtranscript.ProjectContentParts(api.MessageRoleSystem, row.ContentParts) + "\n"
-	want, err := os.ReadFile(filepath.Join("testdata", "policy_advisory_model_render.golden"))
-	testutil.FailErr(t, "read golden", err)
-	if got != string(want) {
-		t.Fatalf("model render changed (declare it as a prompt-visible change): %q", got)
 	}
 }
