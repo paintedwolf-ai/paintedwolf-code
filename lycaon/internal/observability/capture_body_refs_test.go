@@ -113,55 +113,57 @@ func TestCaptureBodyReferencesResolveAcrossTruncations(t *testing.T) {
 
 	caps := []int64{2500, 4200, 6500}
 	for seedIdx, capBytes := range caps {
-		path := filepath.Join(t.TempDir(), fmt.Sprintf("cap-%d.jsonl", capBytes))
-		log, err := openJSONLDebugLogWithCap(path, capBytes)
-		testutil.FailErr(t, "open capped log", err)
-		defer log.close()
+		t.Run(fmt.Sprintf("cap=%d", capBytes), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), fmt.Sprintf("cap-%d.jsonl", capBytes))
+			log, err := openJSONLDebugLogWithCap(path, capBytes)
+			testutil.FailErr(t, "open capped log", err)
+			defer log.close()
 
-		rng := rand.New(rand.NewPCG(uint64(100+seedIdx), uint64(200+seedIdx)))
-		var prevSize int64
-		truncations := 0
-		totalRefsSeen := 0
+			rng := rand.New(rand.NewPCG(uint64(100+seedIdx), uint64(200+seedIdx)))
+			var prevSize int64
+			truncations := 0
+			totalRefsSeen := 0
 
-		for step := range 80 {
-			msgCount := 1 + rng.IntN(3)
-			msgs := make([]api.Message, 0, msgCount)
-			for range msgCount {
-				body := pool[rng.IntN(len(pool))]
-				msg := api.Message{
-					Role:    api.MessageRoleUser,
-					Content: body,
-				}
-				if rng.IntN(3) == 0 {
-					msg.ToolResult = &api.ToolResult{
-						Content: pool[rng.IntN(len(pool))],
+			for step := range 80 {
+				msgCount := 1 + rng.IntN(3)
+				msgs := make([]api.Message, 0, msgCount)
+				for range msgCount {
+					body := pool[rng.IntN(len(pool))]
+					msg := api.Message{
+						Role:    api.MessageRoleUser,
+						Content: body,
 					}
+					if rng.IntN(3) == 0 {
+						msg.ToolResult = &api.ToolResult{
+							Content: pool[rng.IntN(len(pool))],
+						}
+					}
+					msgs = append(msgs, msg)
 				}
-				msgs = append(msgs, msg)
-			}
-			call := "stream"
-			if step%5 == 0 {
-				call = "prepare"
-			}
-			writeEntryWithRefs(log, call, msgs)
+				call := "stream"
+				if step%5 == 0 {
+					call = "prepare"
+				}
+				writeEntryWithRefs(log, call, msgs)
 
-			info, err := os.Stat(path)
-			testutil.FailErr(t, "stat capture file", err)
-			if info.Size() < prevSize {
-				truncations++
+				info, err := os.Stat(path)
+				testutil.FailErr(t, "stat capture file", err)
+				if info.Size() < prevSize {
+					truncations++
+				}
+				prevSize = info.Size()
+
+				_, refs, _ := assertCaptureReferencesResolve(t, path, capBytes)
+				totalRefsSeen += refs
 			}
-			prevSize = info.Size()
 
-			_, refs, _ := assertCaptureReferencesResolve(t, path, capBytes)
-			totalRefsSeen += refs
-		}
-
-		if truncations < 3 {
-			t.Fatalf("cap=%d: expected multiple truncations, got %d", capBytes, truncations)
-		}
-		if totalRefsSeen == 0 {
-			t.Fatalf("cap=%d: expected at least one body reference across writes", capBytes)
-		}
+			if truncations < 3 {
+				t.Fatalf("cap=%d: expected multiple truncations, got %d", capBytes, truncations)
+			}
+			if totalRefsSeen == 0 {
+				t.Fatalf("cap=%d: expected at least one body reference across writes", capBytes)
+			}
+		})
 	}
 }
 
