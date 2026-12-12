@@ -272,11 +272,6 @@
 .focused-session-list__list--dragging > .den-nav-marker {
   visibility: hidden;
 }
-@media (prefers-reduced-motion: reduce) {
-  .focused-session-list__list--dragging > .focused-session-list__item {
-    transition: none;
-  }
-}
 .focused-session-list .den-list-row--nav > .focused-session-list__row {
   grid-column: 1;
   grid-row: 1;

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -242,7 +243,7 @@ func TestSW11GuidanceInventoryAndSurfaceOfferParity(t *testing.T) {
 		if !ok {
 			t.Fatalf("missing OAR policy rule %q", code)
 		}
-		if rule.Effect != oar.EffectBlock {
+		if rule.Effect != oarcore.EffectBlock {
 			t.Fatalf("rule %q effect = %q, want block", code, rule.Effect)
 		}
 	}

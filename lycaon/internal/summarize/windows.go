@@ -44,6 +44,7 @@ func symbolWindowLines(d DefinitionItem, windowLines int, lines []string) (PackW
 	}
 	body := strings.Join(lines[wStart-start:wEnd-start+1], "\n")
 	return PackWindow{
+		Inline:    d.FileKind == StructureKindInline,
 		Path:      d.RelPath,
 		StartLine: wStart,
 		EndLine:   wEnd,

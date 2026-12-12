@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/socketref"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -17,15 +19,26 @@ func TestKernelPathnameIntentCannotBecomeProcessBoundAuthority(t *testing.T) {
 	resolved, err := filepath.EvalSymlinks(path)
 	testutil.FailErr(t, "resolve saved socket intent", err)
 	for _, binding := range []socketref.Binding{{}, {Enforcement: socketref.KernelPathname}} {
-		runtime := NewSocketCapabilityRuntime()
-		saved := SocketChatGrant{ID: "saved-path", ApprovedPath: path, ResolvedPath: resolved, Binding: binding}
-		if !runtime.RestoreChatIntent("root", saved) {
+		store := settings.NewMemoryCapabilityGrantStore()
+		runtime := NewSocketCapabilityRuntime(store)
+		target := hitl.ApprovalSocketTarget{ApprovedPath: path, ResolvedPath: resolved, Binding: binding}
+		saved := hitl.ApprovalGrant{
+			ID:            "saved-path",
+			Scope:         hitl.ApprovalGrantScopeChat,
+			ChatSessionID: "root",
+			Predicate:     hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: path, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{target}}},
+			ApprovedPath:  path,
+			ResolvedPath:  resolved,
+			Binding:       binding,
+			Unavailable:   true,
+		}
+		if !store.RestoreUnavailableSocketGrant(saved) {
 			t.Fatal("saved pathname intent was discarded")
 		}
 		if len(runtime.AppliedGrants("root")) != 0 {
 			t.Fatal("saved pathname intent acquired retained authority")
 		}
-		rows := runtime.ListChatGrants("root")
+		rows := store.ListGrants("root")
 		if len(rows) != 1 || !rows[0].Unavailable || rows[0].Binding.Mode() != socketref.KernelPathname {
 			t.Fatalf("saved interpretation changed: %+v", rows)
 		}
@@ -39,8 +52,18 @@ func TestKernelPathnameIntentCannotBecomeProcessBoundAuthority(t *testing.T) {
 		if grant.Binding.Mode() != socketref.RetainedObject || grant.Binding.ID == "" {
 			t.Fatal("fresh approval has no retained recipient")
 		}
-		if !runtime.GrantChat("root", grant, "fresh-instance", "checkpoint", "digest", nil) {
-			t.Fatal("fresh retained approval was refused")
+		freshTarget := hitl.ApprovalSocketTarget{ApprovedPath: grant.ApprovedPath, ResolvedPath: grant.ResolvedPath, Binding: grant.Binding}
+		if created, err := store.ApplyGrant(hitl.ApprovalGrant{
+			ID:               "fresh-instance",
+			Scope:            hitl.ApprovalGrantScopeChat,
+			ChatSessionID:    "root",
+			Predicate:        hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategorySocketPath, Pattern: grant.ApprovedPath, Socket: &hitl.SocketSubject{Targets: []hitl.ApprovalSocketTarget{freshTarget}}},
+			ApprovedPath:     grant.ApprovedPath,
+			ResolvedPath:     grant.ResolvedPath,
+			Binding:          grant.Binding,
+			OwnerOperationID: "checkpoint",
+		}); err != nil || !created {
+			t.Fatalf("fresh retained approval was refused: created=%v err=%v", created, err)
 		}
 		owner.Close()
 		if applied := runtime.AppliedGrants("root"); len(applied) != 1 || applied[0].Binding != grant.Binding {

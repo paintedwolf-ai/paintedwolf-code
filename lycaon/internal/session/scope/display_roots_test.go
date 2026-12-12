@@ -3,12 +3,14 @@ package scope
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -41,6 +43,7 @@ func (p fakeProjects) Get(_ context.Context, id string) (*project.Project, error
 // worktree went stale, so old receipts keep rendering.
 func TestDisplayRootsFollowTheSessionsWorkingRoots(t *testing.T) {
 	top := t.TempDir()
+	testutil.FailErr(t, "mark the repository", os.Mkdir(filepath.Join(top, ".git"), 0o755))
 	stale := filepath.Join(t.TempDir(), "removed-worktree")
 	projects := fakeProjects{"p1": {ID: "p1", Roots: []project.Root{
 		{ID: "r1", ProjectID: "p1", Path: top, IsPrimary: true},

@@ -8,6 +8,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/workcount"
 )
 
 // Priority orders work from user-visible latency to speculative background work.
@@ -100,9 +102,11 @@ type Broker struct {
 	used           map[Resource]int
 	backgroundUsed map[Resource]int
 	laneUsed       map[Resource]map[string]int
-	pending        []*waiter
-	seq            uint64
-	now            func() time.Time
+	// requesters counts requests per resource from Acquire until release or failure.
+	requesters map[Resource]int
+	pending    []*waiter
+	seq        uint64
+	now        func() time.Time
 	// aging is the timer that re-dispatches queued work as it ages. It runs
 	// only while something is waiting.
 	aging *time.Timer
@@ -119,7 +123,7 @@ func New(limits map[Resource]Limits) *Broker {
 	}
 	return &Broker{
 		limits: copied, used: make(map[Resource]int), backgroundUsed: make(map[Resource]int),
-		laneUsed: make(map[Resource]map[string]int), now: time.Now,
+		laneUsed: make(map[Resource]map[string]int), requesters: make(map[Resource]int), now: time.Now,
 	}
 }
 
@@ -138,6 +142,37 @@ func processCPUCapacity() int {
 	}
 	if capacity > 8 {
 		return 8
+	}
+	return capacity
+}
+
+// Grants per resource, those not given when first requested, and those not
+// given even though the request fit when made; grants released; plus the most
+// requests ever
+// holding or awaiting each resource at once.
+var (
+	brokerAcquired       = workcount.For("broker_acquired")
+	brokerWaited         = workcount.For("broker_waited")
+	brokerDelayedFree    = workcount.For("broker_delayed_with_free_slot")
+	brokerPeakRequesters = workcount.For("broker_peak_requesters")
+	brokerReleased       = workcount.For("broker_released")
+)
+
+// Capacity reports each enabled resource's configured capacity: the total
+// under the resource's name, the share background requests compete for under
+// "<resource>.background" where an interactive reserve holds some back, and
+// each lane's bound under "<resource>.per_lane" where lanes are bounded.
+func (b *Broker) Capacity() map[string]int64 {
+	capacity := make(map[string]int64, len(b.limits))
+	for resource, limit := range b.limits {
+		name := string(resource)
+		capacity[name] = int64(limit.Total)
+		if limit.InteractiveReserve > 0 {
+			capacity[name+".background"] = int64(limit.Total - limit.InteractiveReserve)
+		}
+		if limit.PerLane > 0 {
+			capacity[name+".per_lane"] = int64(limit.PerLane)
+		}
 	}
 	return capacity
 }
@@ -162,12 +197,21 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 			}
 		}
 	}
+	fitted := b.availableLocked(req, !requestIsInteractive(req))
+	for _, resource := range req.Resources {
+		b.requesters[resource]++
+		brokerPeakRequesters.Raise(string(resource), int64(b.requesters[resource]))
+	}
 	b.pending = append(b.pending, w)
 	if req.MaxWait > 0 {
 		w.deadline = time.AfterFunc(req.MaxWait, func() { b.expire(w) })
 	}
 	b.dispatchLocked()
+	immediate := w.granted
 	b.mu.Unlock()
+	if !immediate {
+		workcount.Waited(ctx, workcount.WaitLease)
+	}
 
 	select {
 	case <-ctx.Done():
@@ -177,6 +221,9 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 			b.removeLocked(w)
 		}
 		granted := w.granted
+		if !granted {
+			b.leaveLocked(req)
+		}
 		b.mu.Unlock()
 		if !granted {
 			b.stopDeadline(w)
@@ -184,17 +231,30 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 		}
 	case <-w.ready:
 		if w.err != nil {
+			b.mu.Lock()
+			b.leaveLocked(req)
+			b.mu.Unlock()
 			b.stopDeadline(w)
 			return nil, w.err
 		}
 	}
 	b.stopDeadline(w)
+	for _, resource := range req.Resources {
+		brokerAcquired.Inc(string(resource))
+		if !immediate {
+			brokerWaited.Inc(string(resource))
+			if fitted {
+				brokerDelayedFree.Inc(string(resource))
+			}
+		}
+	}
 
 	var once sync.Once
 	return func() {
 		once.Do(func() {
 			b.mu.Lock()
 			for _, resource := range req.Resources {
+				brokerReleased.Inc(string(resource))
 				units := b.requestUnits(req, resource)
 				b.used[resource] -= units
 				if w.background {
@@ -202,10 +262,17 @@ func (b *Broker) Acquire(ctx context.Context, req Request) (func(), error) {
 				}
 				b.releaseLaneLocked(resource, req.Lane, units)
 			}
+			b.leaveLocked(req)
 			b.dispatchLocked()
 			b.mu.Unlock()
 		})
 	}, nil
+}
+
+func (b *Broker) leaveLocked(req Request) {
+	for _, resource := range req.Resources {
+		b.requesters[resource]--
+	}
 }
 
 func (b *Broker) stopDeadline(w *waiter) {

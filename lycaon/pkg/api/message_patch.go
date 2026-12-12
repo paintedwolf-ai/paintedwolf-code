@@ -18,6 +18,7 @@ var patchKeeps = DeclareFields[Message](FieldSet{
 	"TrustTier":           "provenance is fixed when the row is appended",
 	"AuthorPersonID":      "the author is fixed when the row is appended",
 	"WorkerID":            "stamped from the worker context when the row is appended",
+	"NoteCarrierID":       "the host names the carrier when the note is appended",
 	"HostSignalID":        "names the host signal the row was appended for",
 	"HostSecretRedaction": "the storage screen writes it after the merge",
 	"Ord":                 "the creation ordinal is immutable",

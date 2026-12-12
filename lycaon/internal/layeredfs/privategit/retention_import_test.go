@@ -29,7 +29,7 @@ func TestTrunkBranchDeleteAndPruneDoesNotBreakWorkerCheckpointOrImport(t *testin
 
 	mgr := newTestManager(t, fix.tmpDir)
 	core := newMountedViewWithManager(t, mgr, "view-prune", fix.trunkDir)
-	exec := NewGitExecutor(mgr, "view-prune", RemotePolicy{})
+	exec := NewGitExecutor(mgr, "view-prune")
 
 	// Initialize worker and switch worker onto ephemeral-branch.
 	_, err := exec.Run(t.Context(), ".", "checkout", "ephemeral-branch")
@@ -105,7 +105,7 @@ func TestTwoWorkersReuseObjectsConcurrentInitFailedImportAndGC(t *testing.T) {
 
 	// Worker 1 initializes and creates a private commit.
 	core1 := newMountedViewWithManager(t, mgr, "view-w1", fix.trunkDir)
-	exec1 := NewGitExecutor(mgr, "view-w1", RemotePolicy{})
+	exec1 := NewGitExecutor(mgr, "view-w1")
 	_, err := exec1.Run(t.Context(), ".", "status")
 	testutil.FailErr(t, "w1 status", err)
 	m1, _ := mgr.RepoMetrics("view-w1", ".")
@@ -115,7 +115,7 @@ func TestTwoWorkersReuseObjectsConcurrentInitFailedImportAndGC(t *testing.T) {
 
 	// Worker 2 initializes over the same repo and reuses objects!
 	core2 := newMountedViewWithManager(t, mgr, "view-w2", fix.trunkDir)
-	exec2 := NewGitExecutor(mgr, "view-w2", RemotePolicy{})
+	exec2 := NewGitExecutor(mgr, "view-w2")
 	_, err = exec2.Run(t.Context(), ".", "status")
 	testutil.FailErr(t, "w2 status", err)
 	m2, _ := mgr.RepoMetrics("view-w2", ".")

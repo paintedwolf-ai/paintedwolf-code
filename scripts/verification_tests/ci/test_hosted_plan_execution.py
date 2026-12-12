@@ -4,7 +4,8 @@ from pathlib import Path
 import unittest
 import unittest.mock
 
-from ci_policy import hosted_plan as ci
+from ci_policy import hosted_plan as ci, hosted_schedule
+from verification_plan import module_path
 from verification_tests.ci.fixture_plan import lane, lanes, plan
 
 
@@ -227,11 +228,11 @@ class SelectionShardTests(unittest.TestCase):
 
     def test_a_small_selection_is_one_shard_holding_every_package(self):
         packages = ["./internal/a", "./internal/b"]
-        self.assertEqual(ci.selection_shards(self.SIZED, packages, None, 12), [packages])
+        self.assertEqual(hosted_schedule.selection_shards(self.SIZED, packages, None, 12), [packages])
 
     def test_a_large_selection_fans_out_and_its_shards_partition_it_exactly(self):
         packages = [f"./internal/p{index:02d}" for index in range(45)]
-        shards = ci.selection_shards(self.SIZED, packages, None, 12)
+        shards = hosted_schedule.selection_shards(self.SIZED, packages, None, 12)
         # 45 packages of 100 s each fill five shards of 1000 s.
         self.assertEqual(len(shards), 5)
         self.assertTrue(all(shards))
@@ -240,19 +241,19 @@ class SelectionShardTests(unittest.TestCase):
         self.assertEqual(len(flat), len(set(flat)))
 
     def test_measured_race_durations_size_and_balance_the_shards(self):
-        timings = {"race_packages": {f"{ci.MODULE}/internal/slow": 900, f"{ci.MODULE}/internal/a": 300,
-                                     f"{ci.MODULE}/internal/b": 300, f"{ci.MODULE}/internal/c": 300}}
+        timings = {"race_packages": {f"{module_path()}/internal/slow": 900, f"{module_path()}/internal/a": 300,
+                                     f"{module_path()}/internal/b": 300, f"{module_path()}/internal/c": 300}}
         packages = ["./internal/a", "./internal/b", "./internal/c", "./internal/slow"]
-        shards = ci.selection_shards(self.SIZED, packages, timings, 12)
+        shards = hosted_schedule.selection_shards(self.SIZED, packages, timings, 12)
         self.assertEqual(len(shards), 2)
         self.assertIn(["./internal/slow"], shards)
         # An unmeasured package counts as the median measured one.
-        self.assertEqual(len(ci.selection_shards(self.SIZED, ["./internal/new"] * 1 + packages, timings, 12)), 3)
+        self.assertEqual(len(hosted_schedule.selection_shards(self.SIZED, ["./internal/new"] * 1 + packages, timings, 12)), 3)
 
     def test_shards_never_exceed_the_profile_capacity_or_the_package_count(self):
         many = [f"./internal/p{index:03d}" for index in range(200)]
-        self.assertEqual(len(ci.selection_shards(self.SIZED, many, None, 12)), 12)
-        self.assertEqual(len(ci.selection_shards({**self.SIZED, "package_seconds": 5000}, ["./a", "./b"], None, 12)), 2)
+        self.assertEqual(len(hosted_schedule.selection_shards(self.SIZED, many, None, 12)), 12)
+        self.assertEqual(len(hosted_schedule.selection_shards({**self.SIZED, "package_seconds": 5000}, ["./a", "./b"], None, 12)), 2)
 
     def test_the_matrix_gives_each_row_its_share(self):
         sized = lane("test:race", profiles=("integration",), changes=["go-code"], phases="changed-packages",

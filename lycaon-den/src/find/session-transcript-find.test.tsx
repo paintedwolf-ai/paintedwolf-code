@@ -163,7 +163,7 @@ describe("session transcript findable adapter", () => {
         kind: "run" as const,
         runId: "ambient",
         ambientSpan: true,
-        items: messagesToTranscriptItems(messages, { layout: "chat" }),
+        items: messagesToTranscriptItems(messages, {}),
       },
     ];
 

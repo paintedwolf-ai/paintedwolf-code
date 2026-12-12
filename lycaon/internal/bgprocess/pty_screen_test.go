@@ -50,7 +50,7 @@ func TestPTYScreenAltScreenSnapshot(t *testing.T) {
 
 	// Wait for paint via idle read, but do not rely on that for the grid —
 	// SnapshotPTY must work even after ReadPTY advances its cursor.
-	_, err = reg.Terminal.ReadPTY("s1", handle, PTYReadOpts{Idle: 150 * time.Millisecond, Timeout: 2 * time.Second})
+	_, err = reg.Terminal.ReadPTY(t.Context(), "s1", handle, PTYReadOpts{Idle: 150 * time.Millisecond, Timeout: 2 * time.Second})
 	testutil.FailErr(t, "ReadPTY settle", err)
 
 	res1, err := reg.Terminal.SnapshotPTY(context.Background(), "s1", handle, PTYReadOpts{Idle: 150 * time.Millisecond, Timeout: 2 * time.Second})
@@ -90,7 +90,7 @@ func TestPTYScreenAltScreenSnapshot(t *testing.T) {
 	// Snapshot must not disturb subsequent incremental reads — send Enter and
 	// expect the read path still returns something without hanging.
 	testutil.FailErr(t, "WritePTY", reg.Terminal.WritePTY("s1", handle, []byte("\r")))
-	readAfter, err := reg.Terminal.ReadPTY("s1", handle, PTYReadOpts{Idle: 150 * time.Millisecond, Timeout: 2 * time.Second})
+	readAfter, err := reg.Terminal.ReadPTY(t.Context(), "s1", handle, PTYReadOpts{Idle: 150 * time.Millisecond, Timeout: 2 * time.Second})
 	testutil.FailErr(t, "ReadPTY after snapshot", err)
 	_ = readAfter
 }

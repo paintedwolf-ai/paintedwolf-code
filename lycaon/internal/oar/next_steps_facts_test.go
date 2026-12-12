@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/oarcore"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 )
@@ -67,7 +68,7 @@ func TestResolveNextStepsReportsNoErrorWhenFactsAssemble(t *testing.T) {
 
 func TestFiredRuleTraceRecordsNextStepFactFailure(t *testing.T) {
 	rule := &Rule{
-		ID: "STEP_FACTS", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: EffectWarn, Enforcement: "enforce",
+		ID: "STEP_FACTS", Kind: KindPolicy, Anchor: AnchorToolPreInvoke, Effect: oarcore.EffectWarn, Enforcement: "enforce",
 		Copy: Copy{Title: "t", Fix: "{{ " + NextStepsFact + " }}"},
 		NextSteps: &NextSteps{Steps: []NextStep{
 			{When: "paintedwolf.session_role == 'worker'", Tool: "recall", Say: "{% if load %}{{ load }}, then {% endif %}{{ call }}"},

@@ -17,6 +17,23 @@ func (s WorkerStatus) IsTerminal() bool {
 	}
 }
 
+// ParseWorkerSummaryStatus returns the settlement status a value names, and
+// false for any value outside the WorkerSummaryStatus vocabulary.
+func ParseWorkerSummaryStatus(value string) (WorkerSummaryStatus, bool) {
+	for _, status := range allWorkerSummaryStatusValues {
+		if string(status) == value {
+			return status, true
+		}
+	}
+	return "", false
+}
+
+// DeclaredStatus returns the settlement status the result declares, and false
+// when it declares none the host recognizes.
+func (r WorkerResult) DeclaredStatus() (WorkerSummaryStatus, bool) {
+	return ParseWorkerSummaryStatus(r.Status)
+}
+
 type SpawnReason string
 
 const (
@@ -327,6 +344,7 @@ const (
 )
 
 type WorkerTask struct {
+	Label             string                  `json:"label"`
 	Dependencies      []WorkerDependency      `json:"dependencies,omitempty"`
 	AfterWorkers      []string                `json:"after_workers,omitempty"`
 	ID                string                  `json:"id"`

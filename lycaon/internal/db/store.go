@@ -43,6 +43,7 @@ type Store struct {
 	closeErr        error
 	truncatePending atomic.Bool
 	writeCount      atomic.Uint64
+	writes          writeWatch
 	maintenance     chan struct{}
 	checkpoint      chan struct{}
 	// maintenanceState is in-memory progress; a restart begins its counters anew.
@@ -132,11 +133,15 @@ func (s *Store) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
 }
 
 const (
-	maintenanceWriteStride  = 512
-	maintenanceTurnMaxTicks = 10
+	maintenanceWriteStride = 512
+	// Maintenance takes its turn once the writer has been quiet this long,
+	// and yields to continuous writes for at most maintenanceTurnMaxYield.
+	maintenanceQuietPeriod  = 100 * time.Millisecond
+	maintenanceTurnMaxYield = 10 * maintenanceQuietPeriod
 )
 
 func (s *Store) noteWrite() {
+	s.writes.notify()
 	if s.writeCount.Add(1)%maintenanceWriteStride == 0 {
 		s.signalMaintenance()
 		s.signalCheckpoint()

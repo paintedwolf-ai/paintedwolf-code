@@ -127,6 +127,9 @@ func (o *scriptedOperator) resolveApproval(ctx context.Context, checkpoint wire.
 	request := wire.ResolveCheckpointRequest{Kind: checkpoint.Kind, Action: wire.ApprovalActionReject, Guidance: o.policy.ApprovalGuidance}
 	if option != "" {
 		request.Action, request.OptionID, request.Guidance = wire.ApprovalActionApprove, option, ""
+		if checkpoint.ToolApproval != nil && len(checkpoint.ToolApproval.Plan.PathSubjects) > 0 {
+			request.PathRungs = make([]int, len(checkpoint.ToolApproval.Plan.PathSubjects))
+		}
 	}
 	if err := o.client.scriptedResponse(ctx, path, request); err != nil {
 		return err

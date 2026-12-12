@@ -47,6 +47,14 @@ func LabelFor(members []projectroot.RootRef, toplevel string) string {
 
 // DiscoverRepos groups roots by containing repository.
 func DiscoverRepos(ctx context.Context, roots []projectroot.RootRef) []RepoRef {
+	return groupRepos(roots, func(root projectroot.RootRef) (string, bool) {
+		top, ok, _ := probeToplevel(ctx, root.Path)
+		return top, ok
+	})
+}
+
+// groupRepos groups roots by the repository toplevel reports for each.
+func groupRepos(roots []projectroot.RootRef, toplevel func(projectroot.RootRef) (string, bool)) []RepoRef {
 	if len(roots) == 0 {
 		return nil
 	}
@@ -60,7 +68,7 @@ func DiscoverRepos(ctx context.Context, roots []projectroot.RootRef) []RepoRef {
 	var nonRepos []RepoRef
 
 	for _, root := range roots {
-		top, ok := probeToplevel(ctx, root.Path)
+		top, ok := toplevel(root)
 		if !ok {
 			nonRepos = append(nonRepos, RepoRef{
 				RootIDs:   []string{root.ID},
@@ -128,19 +136,25 @@ func OrderRepos(repos []RepoRef, activeRootID, primaryRootID string) []RepoRef {
 	return out
 }
 
-func probeToplevel(ctx context.Context, rootPath string) (string, bool) {
+// probeToplevel asks git for the repository containing rootPath. A run that
+// could not answer, such as a canceled context, is not settled, so it is not
+// remembered.
+func probeToplevel(ctx context.Context, rootPath string) (top string, ok, settled bool) {
 	if strings.TrimSpace(rootPath) == "" {
-		return "", false
+		return "", false, true
 	}
 	out, code, err := gitexec.Run(ctx, rootPath, []string{"rev-parse", "--show-toplevel"}, hermeticOpts(0))
-	if err != nil || code != 0 {
-		return "", false
+	if err != nil {
+		return "", false, false
 	}
-	top := strings.TrimSpace(string(out))
+	if code != 0 {
+		return "", false, true
+	}
+	top = strings.TrimSpace(string(out))
 	if top == "" {
-		return "", false
+		return "", false, true
 	}
-	return gitrepo.CanonicalDir(top), true
+	return gitrepo.CanonicalDir(top), true, true
 }
 
 func labelForRoot(root projectroot.RootRef) string {

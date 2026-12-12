@@ -1,8 +1,6 @@
 package api_test
 
 import (
-	"encoding/json"
-	"reflect"
 	"testing"
 	"time"
 
@@ -11,7 +9,7 @@ import (
 )
 
 // TestSessionRoundTripProperty asserts that any valid Session value survives a
-// JSON marshal+unmarshal cycle byte-identical. Catches drift where a new field
+// JSON marshal+unmarshal cycle with its wire form byte-identical. Catches drift where a new field
 // is added on one side of the wire without round-tripping (omitempty mistakes,
 // custom UnmarshalJSON that drops fields, time zone normalization, etc.).
 func TestSessionRoundTripProperty(t *testing.T) {
@@ -32,17 +30,7 @@ func TestSessionRoundTripProperty(t *testing.T) {
 			UpdatedAt:            drawTime(t, "updated_at"),
 		}
 
-		body, err := json.Marshal(s)
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
-		var got wire.Session
-		if err := json.Unmarshal(body, &got); err != nil {
-			t.Fatalf("unmarshal: %v\nbody: %s", err, body)
-		}
-		if !reflect.DeepEqual(s, got) {
-			t.Fatalf("roundtrip drift\nwant: %+v\n got: %+v\nbody: %s", s, got, body)
-		}
+		assertWireRoundTrip(t, s, new(wire.Session))
 	})
 }
 
@@ -60,17 +48,7 @@ func TestMessageRoundTripProperty(t *testing.T) {
 			ToolCalls:     drawToolCalls(t),
 			CreatedAt:     drawTime(t, "ts"),
 		}
-		body, err := json.Marshal(m)
-		if err != nil {
-			t.Fatalf("marshal: %v", err)
-		}
-		var got wire.Message
-		if err := json.Unmarshal(body, &got); err != nil {
-			t.Fatalf("unmarshal: %v\nbody: %s", err, body)
-		}
-		if !reflect.DeepEqual(m, got) {
-			t.Fatalf("roundtrip drift\nwant: %+v\n got: %+v\nbody: %s", m, got, body)
-		}
+		assertWireRoundTrip(t, m, new(wire.Message))
 	})
 }
 

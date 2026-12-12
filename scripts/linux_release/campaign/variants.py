@@ -54,7 +54,7 @@ def observe(variant: dict, selected_snapshot: dict, observations: dict, binding:
     if observations['session']['Type'] != variant['display']['protocol']:
         raise ValueError('actual session protocol differs from the selected qualification variant')
     if selected_snapshot['kind'] == 'nixos-revision':
-        from ..installed_cases.nix_factory import observe as observe_factory
+        from ..installed_cases.nix.factory import observe as observe_factory
         factory = observe_factory(binding, selected_snapshot)
     else:
         factory = None

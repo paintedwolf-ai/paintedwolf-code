@@ -32,7 +32,7 @@ func newProgressFixture(t *testing.T) progressFixture {
 	database := testdbfixture.OpenPath(t, path)
 	testdbseed.InsertWorkflowRun(t, database, "run", "session", testdbseed.DefaultProjectID)
 	sessions := sessionstore.NewSQL(database)
-	sessions.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()))
+	sessions.SetEventOutbox(eventoutbox.New(database, events.NewMemoryHub()), &events.Publisher{})
 	return progressFixture{database, sessions, progress.NewSQLStore(database, sessions), path}
 }
 

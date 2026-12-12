@@ -22,7 +22,7 @@ func TestInvariantWriteRootSSOTSharedByGateAndConfine(t *testing.T) {
 	t.Setenv("LYCAON_SANDBOX_NETWORK", "")
 	requireNonHTTPConfinement(t)
 	proj, granted, scratch := t.TempDir(), t.TempDir(), t.TempDir()
-	writeRoots, err := confine.WriteRootsForBoundary("", []string{proj}, []string{granted}, scratch)
+	writeRoots, err := confine.WriteRootsForBoundary([]string{proj}, []string{granted}, scratch)
 	contractcheck.FailErr(t, "admit write roots", err)
 	conf, ok := confine.DefaultConfinement(confine.Request{
 		Roots: []string{proj}, GrantedWriteRoots: []string{granted}, SessionScratchRoot: scratch,

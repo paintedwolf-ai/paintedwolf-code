@@ -60,6 +60,8 @@ func TestCitationAttempts(t *testing.T) {
 		{"M1 language", "[c#]", nil, nil},
 		{"M1 language capital", "[C#]", nil, nil},
 		{"registered kind junk", "[read#x]", nil, []IssueCode{IssueMalformedCitation}},
+		{"host identifier junk", "[pack_board#compact]", nil, []IssueCode{IssueMalformedCitation}},
+		{"host identifier handle", "[worker_history#3]", []string{"worker_history#3"}, nil},
 		{"M1 reference", "[cite: Smith 2020]", nil, nil},
 		{"cite with no arrow", "[cite: a b => c]", nil, nil},
 		{"repair", "[cite: c1 => read#1]", []string{"[cite: c1 => read#1]"}, nil},

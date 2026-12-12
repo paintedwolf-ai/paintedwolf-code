@@ -33,7 +33,7 @@ func DecodeMutationView(t *testing.T, body *bytes.Buffer) wire.ExtensionsCatalog
 
 func ExtensionRevision(t *testing.T, owner *extensionstate.Owner, projectDir string) string {
 	t.Helper()
-	revision, err := owner.CurrentRevision(projectDir)
+	revision, err := owner.CurrentRevision(t.Context(), projectDir)
 	testutil.FailErr(t, "current extension revision", err)
 	return revision
 }

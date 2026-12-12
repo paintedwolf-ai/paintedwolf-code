@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
@@ -52,7 +53,7 @@ func TestRenderedCoordinatorPromptsNameOnlyReachableTools(t *testing.T) {
 	contractcheck.FailErr(t, "unit catalog", err)
 	baseSpawnVars := spawn.PolicyTemplateVars()
 
-	agentDefs, err := agentdef.LoadEffectiveWithCatalog(contractcheck.StockCatalog(t))
+	agentDefs, err := agentdef.LoadEffectiveWithCatalog(extpackstest.StockCatalog(t))
 	contractcheck.FailErr(t, "load agent defs", err)
 	agentProfiles := make(map[string]string, len(agentDefs))
 	for _, d := range agentDefs {

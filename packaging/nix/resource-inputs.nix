@@ -6,8 +6,8 @@
 let
   pins = import ./resource-pins.nix { inherit lib source; system = stdenv.hostPlatform.system; };
   gitArchive = fetchurl {
-    url = "https://github.com/paintedwolf-ai/paintedwolf-git/releases/download/v${pins.gitVersion}+${pins.gitBuild}/paintedwolf-git-${pins.gitVersion}+${pins.gitBuild}-${pins.platform}.tar.gz";
-    sha256 = pins.gitSHA256;
+    url = builtins.replaceStrings [ "{git_version}" "{build}" ] [ pins.git.git_version pins.git.build ] pins.git.url;
+    sha256 = pins.git.sha256;
   };
   ocrArchive = fetchurl {
     url = "https://github.com/paintedwolf-ai/paintedwolf-tesseract/releases/download/v${pins.ocrVersion}/paintedwolf-tesseract-${pins.ocrVersion}-${pins.platform}.tar.gz";
@@ -55,43 +55,27 @@ in {
       runHook postInstall
     '';
   };
+  # The fetch script stages the pinned archive; its tools run only after
+  # fixup patches them, so the install check reruns it on the staged tree.
   gitengine = stdenv.mkDerivation {
     pname = "painted-wolf-code-gitengine";
-    version = "${pins.gitVersion}+${pins.gitBuild}";
-    src = gitArchive;
-    unpackPhase = ''
-      runHook preUnpack
-      mkdir source
-      tar -xzf "$src" -C source
-      sourceRoot=source
-      runHook postUnpack
-    '';
+    version = "${pins.git.git_version}+${pins.git.build}";
+    dontUnpack = true;
     nativeBuildInputs = [ autoPatchelfHook ];
     buildInputs = [ stdenv.cc.cc.lib ];
     dontConfigure = true;
     dontBuild = true;
     installPhase = ''
       runHook preInstall
-      mkdir -p "$out/gitengine"
-      cp -a ./. "$out/gitengine/"
-      core="$out/gitengine/libexec/git-core"
-      test -x "$core/git"
-      test -x "$core/git-remote-http"
-      rm -rf "$out/gitengine/share"
-      find "$core" -maxdepth 1 -type l -lname git -delete
-      for helper in "$core"/git-*; do
-        case "$(basename "$helper")" in git-lfs|git-remote-http) continue ;; esac
-        if test -f "$helper" && cmp -s "$helper" "$core/git"; then rm -f "$helper"; fi
-      done
-      rm -f "$core/git-remote-https"
-      cp "$core/git-remote-http" "$core/git-remote-https"
-      if test -e "$core/git-lfs"; then cp -L "$core/git-lfs" git-lfs; else cp -L "$out/gitengine/bin/git-lfs" git-lfs; fi
-      rm -f "$out/gitengine/bin/git-lfs" "$core/git-lfs" "$out/gitengine/bin/git"
-      install -m0755 git-lfs "$out/gitengine/bin/git-lfs"
-      ln -s ../libexec/git-core/git "$out/gitengine/bin/git"
-      printf '%s\n' ${lib.escapeShellArg pins.gitVersion} > "$out/gitengine/VERSION"
-      printf '%s\n' ${lib.escapeShellArg pins.gitSHA256} > "$out/gitengine/ARCHIVE_SHA256"
+      GITENGINE_DEST="$out/gitengine" GITENGINE_TARGET=${pins.target} \
+        bash ${source}/scripts/gitengine-fetch.sh --archive ${gitArchive} --defer-run-checks
       runHook postInstall
+    '';
+    doInstallCheck = true;
+    installCheckPhase = ''
+      runHook preInstallCheck
+      GITENGINE_DEST="$out/gitengine" GITENGINE_TARGET=${pins.target} bash ${source}/scripts/gitengine-fetch.sh
+      runHook postInstallCheck
     '';
   };
   ocr = stdenvNoCC.mkDerivation {

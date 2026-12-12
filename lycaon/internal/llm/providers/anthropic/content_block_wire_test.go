@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 func TestToolUseBlockAlwaysCarriesInput(t *testing.T) {
@@ -12,7 +12,7 @@ func TestToolUseBlockAlwaysCarriesInput(t *testing.T) {
 		{Type: "tool_use", ID: "t1", Name: "git_status"},
 		{Type: "tool_use", ID: "t2", Name: "git_status", Input: map[string]any{}},
 	} {
-		raw, err := surveyjson.Marshal(block)
+		raw, err := literaljson.Marshal(block)
 		if err != nil {
 			t.Fatalf("marshal %s: %v", block.ID, err)
 		}
@@ -20,14 +20,14 @@ func TestToolUseBlockAlwaysCarriesInput(t *testing.T) {
 			t.Fatalf("tool_use %s = %s; the API requires input", block.ID, raw)
 		}
 	}
-	raw, err := surveyjson.Marshal(ContentBlock{Type: "tool_use", ID: "t3", Name: "read", Input: map[string]any{"path": "a<b>.go"}})
+	raw, err := literaljson.Marshal(ContentBlock{Type: "tool_use", ID: "t3", Name: "read", Input: map[string]any{"path": "a<b>.go"}})
 	if err != nil {
 		t.Fatalf("marshal with input: %v", err)
 	}
 	if !strings.Contains(string(raw), `"input":{"path":"a<b>.go"}`) || strings.Count(string(raw), `"input"`) != 1 {
 		t.Fatalf("tool_use with input = %s", raw)
 	}
-	raw, err = surveyjson.Marshal(ContentBlock{Type: "text", Text: "hi"})
+	raw, err = literaljson.Marshal(ContentBlock{Type: "text", Text: "hi"})
 	if err != nil {
 		t.Fatalf("marshal text: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestThinkingBlockAlwaysCarriesThinkingField(t *testing.T) {
 		{Type: "thinking", Thinking: "", Signature: "sig-empty"},
 		{Type: "thinking", Thinking: "summary", Signature: "sig-text"},
 	} {
-		raw, err := surveyjson.Marshal(block)
+		raw, err := literaljson.Marshal(block)
 		if err != nil {
 			t.Fatalf("marshal %s: %v", block.Signature, err)
 		}
@@ -56,7 +56,7 @@ func TestThinkingBlockAlwaysCarriesThinkingField(t *testing.T) {
 		{Type: "redacted_thinking", Data: "secret"},
 		{Type: "image", Source: &ImageSource{Type: "base64", MediaType: "image/png", Data: "YWJj"}},
 	} {
-		raw, err := surveyjson.Marshal(block)
+		raw, err := literaljson.Marshal(block)
 		if err != nil {
 			t.Fatalf("marshal %s: %v", block.Type, err)
 		}
