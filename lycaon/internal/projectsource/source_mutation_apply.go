@@ -11,7 +11,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 func isSourceDivergence(err error) bool {
@@ -25,9 +24,9 @@ func applySourceMutation(ctx context.Context, plan *sourceMutationPlan) error {
 		return applyProjectSourceWrite(&sourceWritePlan{Result: SourceWriteResult{
 			Path: plan.Path, RootID: plan.RootID, AbsPath: plan.AbsPath, SizeBytes: int64(len(plan.After)),
 			SHA256: plan.AfterSHA, Before: plan.Before, After: plan.After, Changed: plan.Changed,
-		}, BaseSHA256: plan.BaseSHA256, RootPath: plan.RootPath})
+		}, BaseSHA256: plan.BaseSHA256, RootPath: plan.RootPath, OutsideParentIdentity: plan.OutsideParentIdentity})
 	case "create":
-		return applySourceCreate(plan)
+		return applySourceCreate(ctx, plan)
 	case "rename":
 		return applySourceRename(plan)
 	case "batch_write":
@@ -43,8 +42,11 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 	}
 	switch plan.Kind {
 	case "write":
-		raw, err := os.ReadFile(plan.AbsPath)
-		if err != nil || textfile.SHA256(raw) != plan.AfterSHA {
+		matched, err := planMatchesAfterDigest(ctx, plan)
+		if err != nil {
+			return err
+		}
+		if !matched {
 			return ErrSourceMutationDiverged
 		}
 		return nil
@@ -67,8 +69,11 @@ func verifySourceMutationApplied(ctx context.Context, plan *sourceMutationPlan, 
 			}
 		}
 		if plan.EntryKind == SourceEntryFile && info.Mode().IsRegular() {
-			raw, readErr := os.ReadFile(plan.AbsPath)
-			if readErr == nil && textfile.SHA256(raw) == plan.AfterSHA {
+			matched, readErr := planMatchesAfterDigest(ctx, plan)
+			if readErr != nil {
+				return readErr
+			}
+			if matched {
 				return nil
 			}
 		}
@@ -115,8 +120,10 @@ func applySourceBatchWrite(ctx context.Context, plan *sourceMutationPlan) error 
 		if !write.Changed {
 			continue
 		}
-		beforeCurrent, readErr := os.ReadFile(write.AbsPath)
-		wasApplied := readErr == nil && textfile.SHA256(beforeCurrent) == write.AfterSHA
+		wasApplied, checkErr := planMatchesAfterDigest(ctx, write)
+		if checkErr != nil {
+			return errors.Join(checkErr, rollbackSourceBatch(plan, applied))
+		}
 		if err := applySourceMutation(ctx, write); err != nil {
 			return errors.Join(err, rollbackSourceBatch(plan, applied))
 		}
@@ -135,7 +142,7 @@ func rollbackSourceBatch(plan *sourceMutationPlan, applied []int) error {
 			Path: write.Path, RootID: write.RootID, AbsPath: write.AbsPath,
 			SizeBytes: int64(len(write.Before)), SHA256: write.BaseSHA256,
 			Before: write.After, After: write.Before, Changed: true,
-		}, BaseSHA256: write.AfterSHA, RootPath: write.RootPath}
+		}, BaseSHA256: write.AfterSHA, RootPath: write.RootPath, OutsideParentIdentity: write.OutsideParentIdentity}
 		if err := applyProjectSourceWrite(&rollback); err != nil {
 			rollbackErr = errors.Join(rollbackErr, fmt.Errorf("rollback %s: %w", write.Path, err))
 		}
@@ -143,7 +150,7 @@ func rollbackSourceBatch(plan *sourceMutationPlan, applied []int) error {
 	return rollbackErr
 }
 
-func applySourceCreate(plan *sourceMutationPlan) error {
+func applySourceCreate(ctx context.Context, plan *sourceMutationPlan) error {
 	info, err := os.Lstat(plan.AbsPath)
 	if err == nil {
 		if plan.EntryKind == SourceEntryFolder && info.IsDir() {
@@ -153,8 +160,11 @@ func applySourceCreate(plan *sourceMutationPlan) error {
 			}
 		}
 		if plan.EntryKind == SourceEntryFile && info.Mode().IsRegular() {
-			raw, readErr := os.ReadFile(plan.AbsPath)
-			if readErr == nil && textfile.SHA256(raw) == plan.AfterSHA {
+			matched, readErr := planMatchesAfterDigest(ctx, plan)
+			if readErr != nil {
+				return readErr
+			}
+			if matched {
 				return nil
 			}
 		}

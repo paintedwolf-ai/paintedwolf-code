@@ -94,10 +94,11 @@ type sourceMutationPlan struct {
 	sourceMutationRecovery
 	sourceMutationAttribution
 	AgentEffect       *sourceeffect.Plan   `json:"agent_effect,omitempty"`
-	Kind              string               `json:"kind"`
-	RootID            string               `json:"root_id"`
-	RootPath          string               `json:"root_path"`
-	Path              string               `json:"path,omitempty"`
+	Kind                  string               `json:"kind"`
+	RootID                string               `json:"root_id"`
+	RootPath              string               `json:"root_path"`
+	OutsideParentIdentity string               `json:"outside_parent_identity,omitempty"`
+	Path                  string               `json:"path,omitempty"`
 	FromPath          string               `json:"from_path,omitempty"`
 	ToPath            string               `json:"to_path,omitempty"`
 	AbsPath           string               `json:"abs_path,omitempty"`

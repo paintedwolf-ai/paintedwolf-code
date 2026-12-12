@@ -442,30 +442,17 @@ func verifyWindowsTarget(target windowsTarget, want Result, buffer []byte) error
 
 // Remove deletes a target by handle without reopening an absolute path.
 func Remove(req RemoveRequest) error {
-	if req.LinkSHA256 != "" {
-		root, err := os.OpenRoot(req.Location.Root)
-		if err != nil {
-			return err
-		}
-		defer root.Close()
-		text, err := root.Readlink(req.Location.Rel)
-		if err != nil {
-			return err
-		}
-		digest := sha256.Sum256([]byte(text))
-		if hex.EncodeToString(digest[:]) != req.LinkSHA256 {
-			return fmt.Errorf("symbolic link changed before removal")
-		}
-		if err := root.Remove(req.Location.Rel); err != nil {
-			return err
-		}
-		return SyncDirectory(root, filepath.Dir(req.Location.Rel))
-	}
 	parent, err := openWindowsParent(req.Location, false, true)
 	if err != nil {
 		return err
 	}
 	defer parent.close()
+	if req.LinkSHA256 != "" {
+		if req.BeforeCommit != nil {
+			return fmt.Errorf("conditional link removal requires LinkSHA256")
+		}
+		return removeWindowsLinkConditionally(parent, req.LinkSHA256)
+	}
 	share := uint32(windows.FILE_SHARE_READ)
 	access := uint32(windows.DELETE | windows.FILE_READ_ATTRIBUTES)
 	if req.BeforeCommit == nil {
