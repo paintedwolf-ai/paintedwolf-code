@@ -318,3 +318,36 @@ func TestCleanContactsDoNotVouchAfterUntrustedContent(t *testing.T) {
 		t.Fatalf("the reviewed host asked again: %d cards", len(mgr.requests()))
 	}
 }
+
+func TestDeclaredEgressReviewsTheSetForEachMember(t *testing.T) {
+	hosts := []string{"a.example", "b.example"}
+	for _, host := range hosts {
+		t.Run(host, func(t *testing.T) {
+			exec, mgr := gatherExecutor(t)
+			// A catalog endpoint is ordinarily quiet. A project rule asks for its review.
+			cmd := confine.EgressCommand{
+				SessionID: "chat", ToolCallID: "tc-search", ProjectID: "project",
+				DeclaredHosts: hosts,
+				UserRule:      &confine.EgressUserRule{Category: "host", Pattern: host, Subject: host, UnitID: "unit", PackID: "pack", Scope: "project"},
+			}
+			if !exec.ResolveEgressForTest(t.Context(), cmd, host) {
+				t.Fatal("reviewed connection denied")
+			}
+			requests := mgr.requests()
+			if len(requests) != 1 {
+				t.Fatalf("got %d requests for %s, want one", len(requests), host)
+			}
+			plan, err := hitl.CompileCheckpointApprovalPlan(requests[0])
+			testutil.FailErr(t, "compile actual declared egress request", err)
+			if plan.Stage != hitl.ApprovalStagePreDial || plan.Subject.Kind != hitl.ApprovalSubjectDestinationSet ||
+				len(plan.Subject.Targets) != len(hosts) {
+				t.Fatalf("unexpected review for %s: %+v", host, plan.Subject)
+			}
+			for i, target := range plan.Subject.Targets {
+				if target.Kind != "destination" || target.Label != hosts[i] {
+					t.Fatalf("review target %d = %+v, want %s", i, target, hosts[i])
+				}
+			}
+		})
+	}
+}
