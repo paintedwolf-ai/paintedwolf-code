@@ -123,6 +123,17 @@ func stageManifest(ctx context.Context, opts StageOpts, manifest Manifest, local
 			_ = os.RemoveAll(stagingDir)
 			return StageResult{}, err
 		}
+		if fe.Kind == fileKindSymlink {
+			raw, err := os.ReadFile(dest)
+			if err != nil {
+				_ = os.RemoveAll(stagingDir)
+				return StageResult{}, fmt.Errorf("backup: read staged symlink %s: %w", fe.RelPath, err)
+			}
+			if err := validateSymlinkTarget(stagingDir, fe.RelPath, raw); err != nil {
+				_ = os.RemoveAll(stagingDir)
+				return StageResult{}, err
+			}
+		}
 		pendingFiles = append(pendingFiles, PendingFile{
 			RelPath: fe.RelPath,
 			Kind:    fe.Kind,

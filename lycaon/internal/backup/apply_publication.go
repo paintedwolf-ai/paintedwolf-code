@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fssync"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 func ensureDirectoryPath(root, leaf string) error {
@@ -95,13 +96,34 @@ func installFileAtomic(ctx context.Context, root, src, dest string, entry Pendin
 	return syncDirectoryTree(root, filepath.Dir(dest))
 }
 
+func validateSymlinkTarget(root, rel string, raw []byte) error {
+	if len(raw) == 0 || int64(len(raw)) > maxSymlinkTargetBytes || bytes.IndexByte(raw, 0) >= 0 {
+		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s is invalid", rel)}
+	}
+	target := string(raw)
+	if filepath.IsAbs(target) || filepath.VolumeName(target) != "" || strings.HasPrefix(target, "/") || strings.HasPrefix(target, `\`) {
+		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s must be relative", rel)}
+	}
+	if sandbox.HasParentTraversal(target) {
+		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s must not contain parent traversal", rel)}
+	}
+	resolvedRel := filepath.ToSlash(filepath.Clean(filepath.Join(filepath.Dir(filepath.FromSlash(rel)), filepath.FromSlash(target))))
+	if resolvedRel == ".." || strings.HasPrefix(resolvedRel, "../") || filepath.IsAbs(resolvedRel) {
+		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s escapes restore root", rel)}
+	}
+	if _, err := joinUnder(root, resolvedRel); err != nil {
+		return &InvalidError{Detail: fmt.Sprintf("symlink target for %s escapes restore root", rel)}
+	}
+	return nil
+}
+
 func installSymlinkAtomic(root, src, dest, rel string) error {
 	raw, err := os.ReadFile(src)
 	if err != nil {
-		return fmt.Errorf("read staged symlink: %w", err)
+		return fmt.Errorf("read staged symlink %s: %w", rel, err)
 	}
-	if len(raw) == 0 || int64(len(raw)) > maxSymlinkTargetBytes || bytes.IndexByte(raw, 0) >= 0 {
-		return fmt.Errorf("staged symlink target is invalid")
+	if err := validateSymlinkTarget(root, rel, raw); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return fmt.Errorf("mkdir symlink destination: %w", err)

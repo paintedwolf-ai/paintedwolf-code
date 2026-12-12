@@ -4,6 +4,9 @@ use std::path::{Component, Path, PathBuf};
 #[cfg(not(target_os = "linux"))]
 use std::process::Command;
 
+use crate::files::project_roots::{active_sidecar, ProjectRootsCache};
+use crate::sidecar::{SidecarInfo, SidecarState};
+
 /// The name of the desktop's file manager, the application it opens folders
 /// with; `None` where the platform's file manager has a fixed name or the
 /// desktop names none.
@@ -28,14 +31,32 @@ fn usable_name(raw: &str) -> Option<String> {
     (!name.is_empty() && name.chars().count() <= 48 && !name.chars().any(char::is_control)).then(|| name.to_owned())
 }
 
-/// Reveal `absolute_path` in the platform file manager after root validation.
+/// Reveal `absolute_path` in the platform file manager after engine-verified root validation.
 /// The desktop call waits on the session bus, so it runs off the main thread.
 #[tauri::command]
 pub async fn reveal_in_file_manager(
     window: tauri::WebviewWindow,
+    state: tauri::State<'_, SidecarState>,
+    roots_cache: tauri::State<'_, ProjectRootsCache>,
     absolute_path: String,
-    project_roots: Vec<String>,
+    project_id: String,
 ) -> Result<(), String> {
+    let sidecar = active_sidecar(&state)?;
+    let cache = roots_cache.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = validate_reveal_for_project(&cache, &sidecar, &absolute_path, &project_id)?;
+        spawn_reveal(&path, &window)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+pub(crate) fn validate_reveal_for_project(
+    cache: &ProjectRootsCache,
+    sidecar: &SidecarInfo,
+    absolute_path: &str,
+    project_id: &str,
+) -> Result<PathBuf, String> {
     let trimmed = absolute_path.trim();
     if trimmed.is_empty() {
         return Err("path is required".to_string());
@@ -44,12 +65,11 @@ pub async fn reveal_in_file_manager(
     if !path.is_absolute() {
         return Err("path must be absolute".to_string());
     }
+    let project_roots = cache.roots_for_project(sidecar, project_id)?;
     if !path_under_roots(&path, &project_roots) {
         return Err("path is outside attached project roots".to_string());
     }
-    tauri::async_runtime::spawn_blocking(move || spawn_reveal(&path, &window))
-        .await
-        .map_err(|error| error.to_string())?
+    Ok(path)
 }
 
 /// Reveal an existing absolute path the person typed or pasted into search, wherever it lives.

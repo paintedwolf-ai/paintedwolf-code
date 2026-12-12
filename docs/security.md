@@ -59,6 +59,8 @@ The host serves its owner over loopback. Loopback is not caller identity: a proc
 | Fetched pages and search results | Instruction injection, hostile markup, misleading provenance |
 | MCP definitions and results | Capability widening, schema manipulation, external effects |
 | Same-user local process | API access, provider spend, state mutation, release of a stored value (refused unless [native presence unlocked the chat](secrets.md#unlocking-a-chat-and-revealing-a-value)) |
+| Backup archives | Symlink escape or arbitrary target creation during restore (archives are untrusted whoever created them; restore accepts only relative links without `..` that resolve inside the restore root) |
+| Den web view | Arbitrary local file read or open after rendered content compromise (the web view sends a project ID, not filesystem roots; Rust fetches and caches roots from the engine over the authenticated sidecar connection) |
 
 The host trusts the installed binary and its catalogs, the operating system's enforcement primitives, protected credential storage, and human decisions over host-authored plans.
 

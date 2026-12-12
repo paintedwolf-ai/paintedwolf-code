@@ -1391,6 +1391,27 @@
             "scripts/linux-package-assemble.py",
             "scripts/linux-package-config.py"
           ]
+        },
+        {
+          "run": [
+            "test:digest",
+            "--",
+            "./test/security/escape/..."
+          ],
+          "inputs": [
+            "lycaon/internal/confine/*",
+            "lycaon/internal/fseffect/*",
+            "lycaon/internal/gate/*",
+            "lycaon/internal/egress/*",
+            "lycaon/internal/hostproxy/*",
+            "lycaon/internal/protectedpath/*",
+            "lycaon/internal/tools/*",
+            "lycaon/internal/blueprint/*",
+            "lycaon/internal/backup/*",
+            "lycaon/internal/projectsource/*",
+            "lycaon-den/src-tauri/*",
+            "lycaon/test/security/escape/*"
+          ]
         }
       ],
       "changes": [

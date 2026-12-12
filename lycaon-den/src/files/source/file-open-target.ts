@@ -124,6 +124,7 @@ export function fileOpenTarget(
   if (outsideRootId && buffer.rootId === outsideRootId) {
     return {
       absolutePath: outsideHostPath(buffer.path),
+      projectId,
       projectRoots: roots.map((candidate) => candidate.path),
       entryKind: "file",
       line,
@@ -141,6 +142,7 @@ export function fileOpenTarget(
     : baseRoots;
   return {
     absolutePath: resolvedRootPath ? absolutePathForBuffer(resolvedRootPath, buffer.path) : buffer.path,
+    projectId,
     projectRoots,
     entryKind: "file",
     line,

@@ -135,6 +135,7 @@ describe("FilesEditor", () => {
     expect(revealInFileManager).toHaveBeenCalledWith(
       "/checkouts/chat/big.bin",
       ["/checkouts/chat"],
+      { projectId: "proj-1" },
     );
     fireEvent.contextMenu(screen.getByTestId("files-info-copy-toolbar"));
     expect(await screen.findByTestId("files-info-copy-relative-path")).toBeTruthy();

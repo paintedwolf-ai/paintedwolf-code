@@ -107,7 +107,7 @@ export function FilesStageDialogs(props: {
         openIn={(() => {
           const target = props.mutations.trashConfirm();
           const root = props.roots.find((r) => r.id === target?.rootId);
-          return target && root ? { absolutePath: absolutePathForBuffer(root.path, target.path), projectRoots: props.roots.map((r) => r.path), entryKind: target.isDir ? "folder" : "file" } : null;
+          return target && root ? { absolutePath: absolutePathForBuffer(root.path, target.path), projectId: props.projectId, projectRoots: props.roots.map((r) => r.path), entryKind: target.isDir ? "folder" : "file" } : null;
         })()}
       />
       <MoveSourceDialog
