@@ -31,7 +31,7 @@ type countingSynthesisModel struct {
 func (m *countingSynthesisModel) Summarize(ctx context.Context, _, _ string, _ int) (string, error) {
 	m.calls.Add(1)
 	if compaction.SummaryFormatRequested(ctx) {
-		return `{"facts":["Verified canonical fact"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+		return `{"facts":["Verified canonical fact"],"completed":[],"reacquire":[]}`, nil
 	}
 	return "Short summary", nil
 }

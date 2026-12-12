@@ -231,8 +231,8 @@ func renderReachBoundGuidance(
 		}},
 		{"compaction/continuation-record", map[string]any{
 			"level": "summary", "through_ord": 12, "summary_through_ord": 8,
-			"facts": []string{"Fact A"}, "completed": []string{"Step 1"}, "pending": []string{"Step 2"},
-			"reacquire": []string{"Re-read a.go"}, "constraints": []string{"No external network"},
+			"facts": []string{"Fact A"}, "completed": []string{"Step 1"},
+			"reacquire": []string{"Re-read a.go"},
 			"compacted_sources": []map[string]any{
 				{"tool": "command", "handles": readHandles12, "message_id": "m-1"},
 				{"tool": "", "handles": readHandles3, "message_id": "m-2"},

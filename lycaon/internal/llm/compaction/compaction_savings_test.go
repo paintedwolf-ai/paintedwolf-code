@@ -184,9 +184,9 @@ func TestCompactionMeasurementIncludesStructuredToolFeedback(t *testing.T) {
 
 func TestSessionRejectsValidEnglishSummaryThatExpandsTokens(t *testing.T) {
 	fields := map[string][]string{}
-	for field, count := range map[string]int{"facts": 8, "completed": 5, "pending": 5, "reacquire": 8, "constraints": 5} {
+	for field, count := range map[string]int{"facts": 8, "completed": 5, "reacquire": 8} {
 		for i := range count {
-			fields[field] = append(fields[field], fmt.Sprintf("Check %d: Keep SQL, CSV, HTTP, JSON, YAML and ID checks. Retry twice and log all failed rows.", i))
+			fields[field] = append(fields[field], fmt.Sprintf("Check %d: Keep SQL, CSV, HTTP, JSON, YAML, XML, TOML, DNS, TLS, SSH, TCP, UDP, IPC, RPC, ABI and ID checks. Retry twice, log rows, verify checksums.", i))
 		}
 	}
 	raw, err := json.Marshal(fields)

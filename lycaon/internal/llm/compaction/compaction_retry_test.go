@@ -52,7 +52,7 @@ func TestCompactionRetriesMalformedOutputWithSmallerPrompt(t *testing.T) {
 	cfg.SummaryOutputTokens = 256
 	summary := &scriptedCompactionSummarizer{responses: []string{
 		`{"facts":["unterminated"`,
-		`{"facts":["validated fact"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`,
+		`{"facts":["validated fact"],"completed":[],"reacquire":[]}`,
 	}}
 	compactor := NewSimpleCompactor(cfg, summary)
 	messages := make([]ContextMessage, 0, 40)

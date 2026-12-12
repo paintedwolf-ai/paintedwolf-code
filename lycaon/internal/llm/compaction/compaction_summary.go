@@ -34,9 +34,7 @@ type compactionSummary struct {
 	ReferenceOnly     bool               `json:"-"`
 	Facts             []string           `json:"facts"`
 	Completed         []string           `json:"completed"`
-	Pending           []string           `json:"pending"`
 	Reacquire         []string           `json:"reacquire"`
-	Constraints       []string           `json:"constraints"`
 }
 
 // parseCompactionSummary decodes one complete continuation record.
@@ -65,7 +63,7 @@ func strictDecodeCompactionSummary(trimmed string) (compactionSummary, error) {
 	if err := json.Unmarshal([]byte(trimmed), &fields); err != nil {
 		return compactionSummary{}, err
 	}
-	for _, key := range []string{"facts", "completed", "pending", "reacquire", "constraints"} {
+	for _, key := range []string{"facts", "completed", "reacquire"} {
 		if _, ok := fields[key]; !ok {
 			return compactionSummary{}, fmt.Errorf("missing %s", key)
 		}
@@ -82,14 +80,14 @@ func strictDecodeCompactionSummary(trimmed string) (compactionSummary, error) {
 		}
 		return compactionSummary{}, err
 	}
-	if out.Facts == nil || out.Completed == nil || out.Pending == nil || out.Reacquire == nil || out.Constraints == nil {
+	if out.Facts == nil || out.Completed == nil || out.Reacquire == nil {
 		return compactionSummary{}, fmt.Errorf("list fields must be arrays")
 	}
 	for _, field := range []struct {
 		name  string
 		lines *[]string
 		limit int
-	}{{"facts", &out.Facts, 8}, {"completed", &out.Completed, 5}, {"pending", &out.Pending, 5}, {"reacquire", &out.Reacquire, 8}, {"constraints", &out.Constraints, 5}} {
+	}{{"facts", &out.Facts, 8}, {"completed", &out.Completed, 5}, {"reacquire", &out.Reacquire, 8}} {
 		lines := cleanSummaryLines(*field.lines)
 		if len(lines) > field.limit {
 			return compactionSummary{}, fmt.Errorf("%s exceeds %d items", field.name, field.limit)
@@ -149,9 +147,7 @@ func renderContinuation(ctx context.Context, summary compactionSummary, sources 
 		"reference_only":      summary.ReferenceOnly,
 		"facts":               summary.Facts,
 		"completed":           summary.Completed,
-		"pending":             summary.Pending,
 		"reacquire":           summary.Reacquire,
-		"constraints":         summary.Constraints,
 		"compacted_sources":   rows,
 		"recorded_details":    details,
 		"recorded_omitted":    omitted,
@@ -172,13 +168,11 @@ var (
 	compactionSummarySchema = json.RawMessage(`{
   "type": "object",
   "additionalProperties": false,
-  "required": ["facts", "completed", "pending", "reacquire", "constraints"],
+  "required": ["facts", "completed", "reacquire"],
   "properties": {
     "facts": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
     "completed": { "type": "array", "maxItems": 5, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
-    "pending": { "type": "array", "maxItems": 5, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
-    "reacquire": { "type": "array", "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 160 } },
-    "constraints": { "type": "array", "maxItems": 5, "items": { "type": "string", "minLength": 1, "maxLength": 160 } }
+    "reacquire": { "type": "array", "maxItems": 8, "items": { "type": "string", "minLength": 1, "maxLength": 160 } }
   }
 }`)
 )

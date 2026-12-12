@@ -268,7 +268,7 @@ func (s *retryOnceSummarizer) Summarize(_ context.Context, _, userPrompt string,
 	if len(s.prompts) == s.failCall {
 		return `{"facts":["truncated`, nil
 	}
-	return `{"facts":["observed"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`, nil
+	return `{"facts":["observed"],"completed":[],"reacquire":[]}`, nil
 }
 
 func TestSummaryPagesBoundEvidenceHandlesToHalfPartWidth(t *testing.T) {

@@ -13,18 +13,12 @@
 {% endfor %}{% endif %}{% if completed %}
 ### Completed
 {% for line in completed %}- {{ line }}
-{% endfor %}{% endif %}{% if pending %}
-### Pending
-{% for line in pending %}- {{ line }}
 {% endfor %}{% endif %}
 ### Reacquire before relying on compacted details
 {% if not can_recall_history and not can_recall_query %}Reacquire the needed evidence through the reads this surface offers.{% endif %}
 {% for line in reacquire %}- {{ line }}
 {% endfor %}{% for s in compacted_sources %}- {% if s.handles %}`{% for h in s.handles %}{{ h }}{% if not forloop.Last %}`, `{% endif %}{% endfor %}`{% if s.tool %} ({{ s.tool }}){% endif %}{% if can_recall_query %}{% for h in s.handles %} · `recall(query="handle:{{ h }}")`{% endfor %}{% endif %}{% elif can_recall_history_record and through_ord and s.message_id %}{% if s.tool %}{{ s.tool }} · {% endif %}`recall(history={"through_ord":{{ through_ord }},"message_id":"{{ s.message_id }}","format":"record"})`{% else %}{% if s.tool %}{{ s.tool }}, {% endif %}message `{{ s.message_id }}`{% endif %}
-{% endfor %}{% if constraints %}
-### Constraints
-{% for line in constraints %}- {{ line }}
-{% endfor %}{% endif %}
+{% endfor %}
 
 {% if through_ord %}### Covered history
 Canonical observations through ordinal {{ through_ord }} remain on record. {% if can_recall_history %}Use `recall(history={"after_ord":0,"through_ord":{{ through_ord }}})` to page their index.{% if can_recall_history_record %} Supply a returned `message_id` to recover its body; `format="record"` includes original parts and tool arguments; `offset` and `next_offset` page long bodies.{% endif %} {% endif %}Recorded execution facts take precedence over summary prose. Re-read changed sources and reacquire missing verification.

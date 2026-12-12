@@ -22,7 +22,10 @@ func TestSummarizerPreservesTheCallersFormatMarker(t *testing.T) {
 	testutil.FailErr(t, "structured summary", err)
 	var fields map[string][]string
 	testutil.FailErr(t, "decode summary", json.Unmarshal([]byte(raw), &fields))
-	for _, name := range []string{"facts", "completed", "pending", "reacquire", "constraints"} {
+	if len(fields) != 3 {
+		t.Fatalf("fields = %v, want exactly 3 arrays", fields)
+	}
+	for _, name := range []string{"facts", "completed", "reacquire"} {
 		if fields[name] == nil {
 			t.Fatalf("missing continuation array %s", name)
 		}

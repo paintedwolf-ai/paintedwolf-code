@@ -25,11 +25,9 @@ func recallTestCtx(t *testing.T) context.Context {
 func TestContinuationRecordNamesRecallByHandle(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	summary := compactionSummary{
-		Facts:       []string{"registry listens on 127.0.0.1:8200"},
-		Completed:   []string{"crate published"},
-		Pending:     []string{"consume crate from sample app"},
-		Reacquire:   []string{"config.toml (read#4) before editing the registry block"},
-		Constraints: []string{"no pushes"},
+		Facts:     []string{"registry listens on 127.0.0.1:8200"},
+		Completed: []string{"crate published"},
+		Reacquire: []string{"config.toml (read#4) before editing the registry block"},
 	}
 	sources := []CompactedSource{
 		{Handles: []string{"read#4"}, Tool: "read", MessageID: "t1"},
@@ -38,7 +36,7 @@ func TestContinuationRecordNamesRecallByHandle(t *testing.T) {
 
 	withRecall, err := renderContinuation(recallTestCtx(t), summary, sources, true, nil, 0, false)
 	testutil.FailErr(t, "render continuation record with recall", err)
-	for _, want := range []string{"- registry listens on 127.0.0.1:8200", "### Completed", "### Pending", "- config.toml (read#4) before editing the registry block", "- `read#4` (read)", "- command, message `t2`", `recall(query="handle:read#4")`, "### Constraints", "- no pushes"} {
+	for _, want := range []string{"- registry listens on 127.0.0.1:8200", "- crate published", "- config.toml (read#4) before editing the registry block", "- `read#4` (read)", "- command, message `t2`", `recall(query="handle:read#4")`} {
 		if !strings.Contains(withRecall, want) {
 			t.Fatalf("continuation record missing %q:\n%s", want, withRecall)
 		}
@@ -231,10 +229,10 @@ func TestContinuationSegmentsCoverWholeUnicodeObservation(t *testing.T) {
 func TestContinuationCarriesEarlierSummaryThroughFailedSynthesis(t *testing.T) {
 	cfg := testCompactionConfig()
 	prior := &messageview.Continuation{Format: 1, ThroughOrd: 10, RemovedRows: 8,
-		Summary: messageview.ContinuationSummary{Facts: []string{"sorting is descending"}, Pending: []string{"CLI still needs verification"}}}
+		Summary: messageview.ContinuationSummary{Facts: []string{"sorting is descending"}, Completed: []string{"index built"}}}
 	summary, sources, err := NewSimpleCompactor(cfg, nil).summarizePrefix(t.Context(), SessionInfo{PriorContinuation: prior},
 		[]ContextMessage{{ID: "source", Ord: 11, Role: "assistant", Content: "new observation"}}, nil)
-	if err == nil || len(sources) != 1 || summary.Facts[0] != "sorting is descending" || summary.Pending[0] != "CLI still needs verification" {
+	if err == nil || len(sources) != 1 || summary.Facts[0] != "sorting is descending" || summary.Completed[0] != "index built" {
 		t.Fatal("failed synthesis lost the earlier continuation")
 	}
 }
@@ -309,10 +307,10 @@ func TestContinuationRepresentationScalesWithReceiver(t *testing.T) {
 	}{{2048, "references"}, {8192, "compact"}, {131072, "detailed"}} {
 		record := &messageview.Continuation{ThroughOrd: 500, Window: tc.window, Reason: "summarized"}
 		for range 8 {
-			record.Summary.Facts = append(record.Summary.Facts, strings.Repeat("detail ", 20))
+			record.Summary.Facts = append(record.Summary.Facts, strings.Repeat("detail ", 45))
 		}
 		for range 5 {
-			record.Summary.Pending = append(record.Summary.Pending, strings.Repeat("pending ", 18))
+			record.Summary.Completed = append(record.Summary.Completed, strings.Repeat("completed ", 25))
 		}
 		text, err := RenderContinuation(recallTestCtx(t), record, true, 0)
 		testutil.FailErr(t, "render receiver representation", err)

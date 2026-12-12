@@ -13,10 +13,10 @@ The host retains this request verbatim. Use it to select relevant observations; 
 ## Summary instructions
 Add observations from the covered page.
 - Use accepted clues as context. Return only supported additions from this page.
-- Identify changes to earlier observations as new events. Distinguish completed effects, attempted actions, and pending verification.
+- Identify changes to earlier observations as new events. Distinguish completed effects from attempted actions; record a result awaiting verification as a fact stated as unverified.
 - Keep paths and usable receipt, process, or message references needed to resume or inspect results.
 - Write one supported fact per item. Populate applicable arrays; leave an array empty only when the supplied evidence supports no entries.
 
 ## Output schema
-Maximum items: facts 8, completed 5, pending 5, reacquire 8, constraints 5. Each item is at most 160 Unicode characters.
-{"facts":[],"completed":[],"pending":[],"reacquire":[],"constraints":[]}
+Maximum items: facts 8, completed 5, reacquire 8. Each item is at most 160 Unicode characters.
+{"facts":[],"completed":[],"reacquire":[]}

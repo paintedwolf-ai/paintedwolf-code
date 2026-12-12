@@ -104,7 +104,7 @@ func TestCompactionBudgetGuardReducesPagesOrRetainsReferences(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	for _, impossible := range []bool{false, true} {
 		t.Run(fmt.Sprint(impossible), func(t *testing.T) {
-			provider := &captureProvider{id: "bounded", response: `{"facts":["observed"],"completed":[],"pending":[],"reacquire":[],"constraints":[]}`}
+			provider := &captureProvider{id: "bounded", response: `{"facts":["observed"],"completed":[],"reacquire":[]}`}
 			registry := &Registry{}
 			registry.snapshot.Store(newProviderRegistrySnapshot(providerRegistrySnapshotInput{
 				Providers: map[string]modelcall.Provider{"bounded": provider},

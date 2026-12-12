@@ -155,11 +155,9 @@ func priorSummary(record *messageview.Continuation) compactionSummary {
 	if record == nil {
 		return compactionSummary{}
 	}
-	return compactionSummary{Facts: record.Summary.Facts, Completed: record.Summary.Completed,
-		Pending: record.Summary.Pending, Reacquire: record.Summary.Reacquire, Constraints: record.Summary.Constraints}
+	return compactionSummary{Facts: record.Summary.Facts, Completed: record.Summary.Completed, Reacquire: record.Summary.Reacquire}
 }
 
 func summaryRecord(summary compactionSummary) messageview.ContinuationSummary {
-	return messageview.ContinuationSummary{Facts: summary.Facts, Completed: summary.Completed,
-		Pending: summary.Pending, Reacquire: summary.Reacquire, Constraints: summary.Constraints}
+	return messageview.ContinuationSummary{Facts: summary.Facts, Completed: summary.Completed, Reacquire: summary.Reacquire}
 }
