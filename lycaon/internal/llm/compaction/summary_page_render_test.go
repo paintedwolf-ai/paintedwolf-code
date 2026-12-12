@@ -263,7 +263,7 @@ func TestSummaryPagesCutToTightRemaindersAndRetryBudget(t *testing.T) {
 
 	// Smaller retry budget cuts smaller parts and succeeds.
 	cfg := testCompactionConfig()
-	cfg.SummaryInputTokens = baseHeaderTokens + 48
+	cfg.SummaryInputTokens = (baseHeaderTokens + 48) * 2
 	cfg.SummaryRetryInputTokens = baseHeaderTokens + 12
 	cfg.SummaryMessageTokens = 48
 	cfg.ChunkMaxPerPass = 8
