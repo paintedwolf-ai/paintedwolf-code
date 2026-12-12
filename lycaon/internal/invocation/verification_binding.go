@@ -19,6 +19,7 @@ type ProgramObjectiveBinding struct {
 	ToolCallID     string
 	ToolName       string
 	RunDisposition string // "exact" or "related"
+	DisplayName    string
 	Objective      progress.VerificationObjective
 	DeclaredAt     time.Time
 	AdmittedAt     time.Time
@@ -34,6 +35,7 @@ type VerificationSettlement struct {
 	TurnID               string
 	ObjectiveID          string
 	ToolCallID           string
+	ChildReceiptID       string
 	RunDisposition       string // exact | related | configured_project_check | observation
 	ExecutionState       string // unstarted | running | executed | unknown
 	ObservedVerdict      string // "" | passed | failed | unverifiable | skipped
@@ -68,14 +70,14 @@ func (r *SQLRecorder) RecordProgramObjective(ctx context.Context, b ProgramObjec
 			tool_call_id, tool_name, run_disposition,
 			artifact_kind, artifact_identity, artifact_version,
 			predicate_kind, predicate_checker, predicate_selector, predicate_expected,
-			declared_at, admitted_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			display_name, declared_at, admitted_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(program_id) DO NOTHING`,
 		b.ProgramID, b.SessionID, rootID, b.Objective.TurnID, b.Objective.ItemID,
 		b.ToolCallID, b.ToolName, b.RunDisposition,
 		b.Objective.Artifact.Kind, b.Objective.Artifact.Identity, b.Objective.Artifact.Version,
 		b.Objective.Predicate.Kind, b.Objective.Predicate.Checker, b.Objective.Predicate.Selector, b.Objective.Predicate.Expected,
-		b.DeclaredAt.UTC().Format(time.RFC3339Nano), admittedAt.UTC().Format(time.RFC3339Nano),
+		b.DisplayName, b.DeclaredAt.UTC().Format(time.RFC3339Nano), admittedAt.UTC().Format(time.RFC3339Nano),
 	)
 	return err
 }
@@ -92,7 +94,7 @@ func (r *SQLRecorder) ReadProgramObjective(ctx context.Context, sessionID, progr
 		       tool_call_id, tool_name, run_disposition,
 		       artifact_kind, artifact_identity, artifact_version,
 		       predicate_kind, predicate_checker, predicate_selector, predicate_expected,
-		       declared_at, admitted_at
+		       display_name, declared_at, admitted_at
 		FROM invocation_program_objectives
 		WHERE program_id = ? AND (? = '' OR session_id = ? OR root_session_id = ?)`,
 		programID, sessionID, sessionID, sessionID,
@@ -101,7 +103,7 @@ func (r *SQLRecorder) ReadProgramObjective(ctx context.Context, sessionID, progr
 		&b.ToolCallID, &b.ToolName, &b.RunDisposition,
 		&b.Objective.Artifact.Kind, &b.Objective.Artifact.Identity, &b.Objective.Artifact.Version,
 		&b.Objective.Predicate.Kind, &b.Objective.Predicate.Checker, &b.Objective.Predicate.Selector, &b.Objective.Predicate.Expected,
-		&declaredAt, &admittedAt,
+		&b.DisplayName, &declaredAt, &admittedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProgramObjectiveBinding{}, false, nil
@@ -117,6 +119,55 @@ func (r *SQLRecorder) ReadProgramObjective(ctx context.Context, sessionID, progr
 		b.AdmittedAt = parsed
 	}
 	return b, true, nil
+}
+
+// ListPendingProgramObjectives returns bound programs that are still running
+// or waiting and have not yet produced a terminal verification settlement.
+func (r *SQLRecorder) ListPendingProgramObjectives(ctx context.Context, rootSessionID string) ([]ProgramObjectiveBinding, error) {
+	if r == nil || r.database == nil || strings.TrimSpace(rootSessionID) == "" {
+		return nil, nil
+	}
+	rows, err := r.database.QueryContext(ctx, `
+		SELECT o.program_id, o.session_id, o.root_session_id, o.turn_id, o.objective_id,
+		       o.tool_call_id, o.tool_name, o.run_disposition,
+		       o.artifact_kind, o.artifact_identity, o.artifact_version,
+		       o.predicate_kind, o.predicate_checker, o.predicate_selector, o.predicate_expected,
+		       o.display_name, o.declared_at, o.admitted_at
+		FROM invocation_program_objectives o
+		JOIN invocation_programs p ON p.id = o.program_id
+		WHERE (o.root_session_id = ? OR o.session_id = ?)
+		  AND p.state IN ('running', 'waiting')
+		  AND NOT EXISTS (SELECT 1 FROM verification_settlements s WHERE s.program_id = o.program_id)
+		ORDER BY o.admitted_at ASC, o.program_id ASC`,
+		rootSessionID, rootSessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []ProgramObjectiveBinding
+	for rows.Next() {
+		var b ProgramObjectiveBinding
+		var declaredAt, admittedAt string
+		if err := rows.Scan(
+			&b.ProgramID, &b.SessionID, &b.RootSessionID, &b.Objective.TurnID, &b.Objective.ItemID,
+			&b.ToolCallID, &b.ToolName, &b.RunDisposition,
+			&b.Objective.Artifact.Kind, &b.Objective.Artifact.Identity, &b.Objective.Artifact.Version,
+			&b.Objective.Predicate.Kind, &b.Objective.Predicate.Checker, &b.Objective.Predicate.Selector, &b.Objective.Predicate.Expected,
+			&b.DisplayName, &declaredAt, &admittedAt,
+		); err != nil {
+			return nil, err
+		}
+		b.Objective.SessionID = b.RootSessionID
+		if parsed, parseErr := time.Parse(time.RFC3339Nano, declaredAt); parseErr == nil {
+			b.DeclaredAt = parsed
+		}
+		if parsed, parseErr := time.Parse(time.RFC3339Nano, admittedAt); parseErr == nil {
+			b.AdmittedAt = parsed
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
 }
 
 // RecordVerificationSettlement inserts a settlement keyed by
@@ -149,14 +200,14 @@ func (r *SQLRecorder) RecordVerificationSettlement(ctx context.Context, s Verifi
 	res, err := r.database.ExecContext(ctx, `
 		INSERT OR IGNORE INTO verification_settlements (
 			program_id, terminal_occurrence_id, session_id, root_session_id,
-			turn_id, objective_id, tool_call_id,
+			turn_id, objective_id, tool_call_id, child_receipt_id,
 			run_disposition, execution_state, observed_verdict, objective_decision,
 			exit_code, assertion_satisfied,
 			source_revision, source_root_digest, subject, detail_ref, refusal_code, display_name,
 			settled_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.ProgramID, s.TerminalOccurrenceID, s.SessionID, rootID,
-		s.TurnID, s.ObjectiveID, s.ToolCallID,
+		s.TurnID, s.ObjectiveID, s.ToolCallID, s.ChildReceiptID,
 		s.RunDisposition, s.ExecutionState, s.ObservedVerdict, s.ObjectiveDecision,
 		exitCode, assertionSatisfied,
 		s.SourceRevision, s.SourceRootDigest, s.Subject, s.DetailRef, s.RefusalCode, s.DisplayName,
@@ -180,7 +231,7 @@ func (r *SQLRecorder) ListVerificationSettlements(ctx context.Context, rootSessi
 	}
 	rows, err := r.database.QueryContext(ctx, `
 		SELECT program_id, terminal_occurrence_id, session_id, root_session_id,
-		       turn_id, objective_id, tool_call_id,
+		       turn_id, objective_id, tool_call_id, child_receipt_id,
 		       run_disposition, execution_state, observed_verdict, objective_decision,
 		       exit_code, assertion_satisfied,
 		       source_revision, source_root_digest, subject, detail_ref, refusal_code, display_name,
@@ -201,7 +252,7 @@ func (r *SQLRecorder) ListVerificationSettlements(ctx context.Context, rootSessi
 		var settledAt string
 		if err := rows.Scan(
 			&s.ProgramID, &s.TerminalOccurrenceID, &s.SessionID, &s.RootSessionID,
-			&s.TurnID, &s.ObjectiveID, &s.ToolCallID,
+			&s.TurnID, &s.ObjectiveID, &s.ToolCallID, &s.ChildReceiptID,
 			&s.RunDisposition, &s.ExecutionState, &s.ObservedVerdict, &s.ObjectiveDecision,
 			&exitCode, &assertionSatisfied,
 			&s.SourceRevision, &s.SourceRootDigest, &s.Subject, &s.DetailRef, &s.RefusalCode, &s.DisplayName,

@@ -387,3 +387,91 @@ func TestBuildVerificationSummaryA4A8DedupLegacyScreeningAndModelIsolation(t *te
 		t.Fatalf("legacy message should have nil verification_summary: %+v", legacy.VerificationSummary)
 	}
 }
+
+func TestBuildVerificationSummaryThreeStoreDedupAndRunningProgram(t *testing.T) {
+	base := time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC)
+	// Prior-intent verified objective must not steal headline from current-intent objective.
+	priorObj := makeObjectiveRow("p1", "Old turn check", "turn-0", "root", "rev-0", "exit_status", "old", "0", "verified", "")
+	currObj := makeObjectiveRow("p2", "Current full gate", "turn-1", "root", "rev-1", "exit_status", "full", "0", "failed", "")
+	// Progress history holds the child receipt ID ("child-exec-1").
+	currObj.Verification.History = []progress.VerificationAttempt{{
+		Observation: progress.VerificationObservation{
+			ReceiptID: "child-exec-1",
+			Objective: currObj.Verification.Objective,
+			Method:    "child_exit",
+			Selector:  "full",
+			Observed:  "255",
+			Executed:  true,
+		},
+		Decision: progress.VerificationDecision{ReceiptID: "child-exec-1", Status: "failed"},
+	}}
+
+	// Same real command represented in ALL THREE stores:
+	// 1. progress.History (ReceiptID = "child-exec-1")
+	// 2. verification_settlements (ProgramID = "prog-1", ToolCallID = "call-1", ChildReceiptID = "child-exec-1")
+	// 3. evidence.Record (check_id = "call-1", program_id = "prog-1")
+	// Plus a later blocked retry AND a still-running bound program!
+	settlements := []invocation.VerificationSettlement{
+		{
+			ProgramID: "prog-1", TerminalOccurrenceID: "program_settled:prog-1",
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p2",
+			ToolCallID: "call-1", ChildReceiptID: "child-exec-1",
+			RunDisposition: "exact", ExecutionState: "executed", ObservedVerdict: "failed", ObjectiveDecision: "failed",
+			ExitCode: intPtr(255), AssertionSatisfied: boolPtr(false),
+			SourceRevision: "rev-1", SourceRootDigest: "root", Subject: "root",
+			DisplayName: "tox -e full", SettledAt: base.Add(1 * time.Minute),
+		},
+		{
+			ProgramID: "call-blocked-2", TerminalOccurrenceID: "pre_spawn_refusal:call-blocked-2",
+			SessionID: "sess-1", RootSessionID: "sess-1", TurnID: "turn-1", ObjectiveID: "p2",
+			ToolCallID: "call-blocked-2", ChildReceiptID: "call-blocked-2",
+			RunDisposition: "exact", ExecutionState: "unstarted", ObservedVerdict: "", ObjectiveDecision: "failed",
+			SourceRevision: "rev-1", SourceRootDigest: "root", Subject: "root",
+			RefusalCode: "CAPABILITY_REFUSED", DisplayName: "tox -e full", SettledAt: base.Add(2 * time.Minute),
+		},
+	}
+	running := []invocation.ProgramObjectiveBinding{
+		{
+			ProgramID: "prog-running-3", SessionID: "sess-1", RootSessionID: "sess-1",
+			ToolCallID: "call-running-3", ToolName: "command",
+			RunDisposition: "exact", DisplayName: "tox -e full",
+			Objective: currObj.Verification.Objective, AdmittedAt: base.Add(3 * time.Minute),
+		},
+	}
+	records := []evidence.Record{
+		{
+			GateType: string(evidence.GateTypeVerify), GateVerdict: string(evidence.GateVerdictFailed),
+			RecordedAt: base.Add(1 * time.Minute).Format(time.RFC3339Nano),
+			Artifacts: map[string]any{
+				"producer": ProducerCommand, "is_check": true, "check_id": "call-1", "program_id": "prog-1",
+				"command": "tox -e full", "cwd": ".", "exit_code": 255,
+				"source_revision": "rev-1", "source_root_digest": "root",
+			},
+		},
+	}
+
+	summary := BuildVerificationSummary(SummaryInput{
+		Objectives:        []progress.Row{priorObj, currObj},
+		Settlements:       settlements,
+		RunningBindings:   running,
+		Records:           records,
+		CurrentRevision:   "rev-1",
+		CurrentRootDigest: "root",
+		IntentBoundary:    base,
+		CurrentTurnID:     "turn-1",
+	})
+	if summary.RequestedCheck == nil || summary.RequestedCheck.ObjectiveID != "p2" {
+		t.Fatalf("current-intent p2 should be headline over prior-intent p1: %+v", summary.RequestedCheck)
+	}
+	// Exactly 3 unique attempts: call-1 (deduped across all 3 stores!), call-blocked-2, call-running-3.
+	if len(summary.Attempts) != 3 || summary.OmittedCount != 0 {
+		t.Fatalf("expected 3 unique attempts (no double-counting across stores), got %d (omitted=%d): %+v", len(summary.Attempts), summary.OmittedCount, summary.Attempts)
+	}
+	// Pass 1: call-1 (last executed exact). Pass 2: call-running-3 (latest subsequent attempt, running, no observed_verdict).
+	if summary.Attempts[0].CheckRef != "call-1" {
+		t.Fatalf("Pass 1 should be call-1, got %+v", summary.Attempts[0])
+	}
+	if summary.Attempts[1].CheckRef != "call-running-3" || summary.Attempts[1].ExecutionState != "running" || summary.Attempts[1].ObservedVerdict != "" {
+		t.Fatalf("Pass 2 should be running call-running-3 with omitted observed_verdict, got %+v", summary.Attempts[1])
+	}
+}

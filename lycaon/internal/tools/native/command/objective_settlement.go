@@ -107,6 +107,7 @@ func (r *ProgramRuntime) recordPreSpawnObjectiveRefusal(
 			TurnID:               binding.Objective.TurnID,
 			ObjectiveID:          binding.Objective.ItemID,
 			ToolCallID:           tc.Identity.ToolCallID,
+			ChildReceiptID:       tc.Identity.ToolCallID,
 			RunDisposition:       binding.RunDisposition,
 			ExecutionState:       "unstarted",
 			ObservedVerdict:      "",
@@ -263,6 +264,7 @@ func (r *ProgramRuntime) evaluateExactProgramSettlement(
 	}
 	childExit := child.Status
 	settlement.ExitCode = &childExit
+	settlement.ChildReceiptID = childID
 
 	obs := progress.VerificationObservation{
 		ReceiptID: childID,

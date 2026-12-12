@@ -871,6 +871,7 @@ type InvocationProgramObjectives struct {
 	PredicateChecker  string `json:"predicate_checker"`
 	PredicateSelector string `json:"predicate_selector"`
 	PredicateExpected string `json:"predicate_expected"`
+	DisplayName       string `json:"display_name"`
 	DeclaredAt        string `json:"declared_at"`
 	AdmittedAt        string `json:"admitted_at"`
 }
@@ -2397,6 +2398,7 @@ type VerificationSettlements struct {
 	TurnID               string        `json:"turn_id"`
 	ObjectiveID          string        `json:"objective_id"`
 	ToolCallID           string        `json:"tool_call_id"`
+	ChildReceiptID       string        `json:"child_receipt_id"`
 	RunDisposition       string        `json:"run_disposition"`
 	ExecutionState       string        `json:"execution_state"`
 	ObservedVerdict      string        `json:"observed_verdict"`

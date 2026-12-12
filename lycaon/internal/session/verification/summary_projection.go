@@ -43,11 +43,17 @@ type SettlementReader interface {
 	ListVerificationSettlements(ctx context.Context, rootSessionID string) ([]invocation.VerificationSettlement, error)
 }
 
+// PendingBindingReader reads still-running bound programs before terminal settlement.
+type PendingBindingReader interface {
+	ListPendingProgramObjectives(ctx context.Context, rootSessionID string) ([]invocation.ProgramObjectiveBinding, error)
+}
+
 // SummaryInput holds host-owned inputs for BuildVerificationSummary.
 // Model-authored prose, checklist labels/states, and inline markers are never inputs.
 type SummaryInput struct {
 	Objectives              []progress.Row
 	Settlements             []invocation.VerificationSettlement
+	RunningBindings         []invocation.ProgramObjectiveBinding
 	Records                 []evidence.Record
 	ConfiguredVerifyCommand string
 	CurrentRevision         string
@@ -71,7 +77,8 @@ type summaryCandidate struct {
 // failed > unverified > verified > skipped) before recency truncation.
 // Pass 2 selects the latest subsequent distinct attempt per objective.
 // Pass 3 fills remaining slots up to MaxSummaryAttempts with remaining
-// related checks, configured project checks, and unbound observations newest first.
+// related checks, configured project checks, running checks, and unbound
+// observations newest first.
 func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerificationSummary {
 	screen := in.Screen
 	if screen == nil {
@@ -79,6 +86,9 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 	}
 
 	// 1. Collect and prioritize declared verification objectives.
+	// Guard headline selection: current-intent objectives sort ahead of
+	// prior-intent objectives, and stale/unknown verified source_tree decisions
+	// cannot outrank or masquerade as current verified.
 	objectives := make([]progress.Row, 0, len(in.Objectives))
 	objByID := make(map[string]progress.Row, len(in.Objectives))
 	for _, row := range in.Objectives {
@@ -89,8 +99,16 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 		objByID[row.ID] = row
 	}
 	slices.SortStableFunc(objectives, func(a, b progress.Row) int {
-		pa := objectivePriority(a.Verification.Decision.Status)
-		pb := objectivePriority(b.Verification.Decision.Status)
+		aPrior := in.CurrentTurnID != "" && a.Verification.Objective.TurnID != "" && a.Verification.Objective.TurnID != in.CurrentTurnID
+		bPrior := in.CurrentTurnID != "" && b.Verification.Objective.TurnID != "" && b.Verification.Objective.TurnID != in.CurrentTurnID
+		if aPrior != bPrior {
+			if aPrior {
+				return 1
+			}
+			return -1
+		}
+		pa := effectiveObjectivePriority(a.Verification, in.CurrentRevision, in.CurrentRootDigest)
+		pb := effectiveObjectivePriority(b.Verification, in.CurrentRevision, in.CurrentRootDigest)
 		if pa != pb {
 			return pa - pb
 		}
@@ -112,12 +130,13 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 		}
 	}
 
-	// 2. Normalize and deduplicate all host-owned candidate attempts.
-	candidates := make([]summaryCandidate, 0, len(in.Settlements)+len(in.Records))
+	// 2. Normalize and deduplicate all host-owned candidate attempts across
+	// settlements, running bindings, progress history, and evidence records.
+	candidates := make([]summaryCandidate, 0, len(in.Settlements)+len(in.RunningBindings)+len(in.Records))
 	seenKeys := make(map[string]bool)
 	seenToolCalls := make(map[string]bool)
 	seenPrograms := make(map[string]bool)
-	seq := 0
+	seenReceiptIDs := make(map[string]bool)
 
 	applyFreshness := func(att *api.CompletionReportVerificationAttempt, checkID string) {
 		if in.Freshness == nil || checkID == "" || att.SourceMatch != string(SourceCurrent) {
@@ -140,6 +159,9 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 		}
 		if s.ProgramID != "" {
 			seenPrograms[s.ProgramID] = true
+		}
+		if s.ChildReceiptID != "" {
+			seenReceiptIDs[s.ChildReceiptID] = true
 		}
 		checkRef := strings.TrimSpace(s.ToolCallID)
 		if checkRef == "" {
@@ -192,23 +214,79 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 			RefusalCode:        strings.TrimSpace(s.RefusalCode),
 		}
 		applyFreshness(&att, checkRef)
-		seq++
 		candidates = append(candidates, summaryCandidate{
 			key:        key,
 			timestamp:  s.SettledAt,
-			seq:        seq,
 			attempt:    att,
 			hasVersion: s.SourceRevision != "" && s.SourceRootDigest != "",
 		})
 	}
 
+	// Pending/running bound programs appear BEFORE terminal settlement with
+	// execution_state: "running" and omitted observed_verdict (including after
+	// a refusal while the process is still running).
+	for _, b := range in.RunningBindings {
+		if b.ProgramID != "" && seenPrograms[b.ProgramID] {
+			continue
+		}
+		if b.ToolCallID != "" && seenToolCalls[b.ToolCallID] {
+			continue
+		}
+		key := "running:" + b.ProgramID
+		if b.ProgramID == "" {
+			key = "running:" + b.ToolCallID
+		}
+		if seenKeys[key] {
+			continue
+		}
+		seenKeys[key] = true
+		if b.ProgramID != "" {
+			seenPrograms[b.ProgramID] = true
+		}
+		if b.ToolCallID != "" {
+			seenToolCalls[b.ToolCallID] = true
+		}
+		checkRef := strings.TrimSpace(b.ToolCallID)
+		if checkRef == "" {
+			checkRef = strings.TrimSpace(b.ProgramID)
+		}
+		display := runeclamp.ClampBytes(strings.TrimSpace(screen(b.DisplayName)), 240)
+		if display == "" {
+			display = checkRef
+		}
+		subject := runeclamp.ClampBytes(strings.TrimSpace(screen(b.Objective.Artifact.Identity)), 240)
+		prior := (!in.IntentBoundary.IsZero() && !b.AdmittedAt.IsZero() && b.AdmittedAt.Before(in.IntentBoundary)) ||
+			(in.CurrentTurnID != "" && b.Objective.TurnID != "" && b.Objective.TurnID != in.CurrentTurnID)
+		disp := normalizeRunDisposition(b.RunDisposition)
+		att := api.CompletionReportVerificationAttempt{
+			CheckRef:        checkRef,
+			DisplayName:     display,
+			ObjectiveID:     b.Objective.ItemID,
+			Subject:         subject,
+			ObservedVersion: b.Objective.Artifact.Version,
+			RunDisposition:  disp,
+			ExecutionState:  "running",
+			ObservedVerdict: "",
+			SourceMatch:     string(sourceMatch(b.Objective.Artifact.Version, b.Objective.Artifact.Identity, in.CurrentRevision, in.CurrentRootDigest)),
+			Coverage:        coverageForDisposition(disp),
+			PriorUserIntent: prior,
+		}
+		candidates = append(candidates, summaryCandidate{
+			key:        key,
+			timestamp:  b.AdmittedAt,
+			attempt:    att,
+			hasVersion: b.Objective.Artifact.Version != "",
+		})
+	}
+
 	// Progress history fallback for attempts without a verification_settlements row
 	// (e.g., structural PDF checks, manual inspections, or legacy verify history).
+	// Deduplicated durably via seenReceiptIDs (child_receipt_id) and seenToolCalls.
 	for _, row := range objectives {
 		v := row.Verification
 		for i, h := range v.History {
 			rid := strings.TrimSpace(h.Observation.ReceiptID)
-			if rid != "" && seenToolCalls[rid] {
+			if rid != "" && (seenReceiptIDs[rid] || seenToolCalls[rid]) {
 				continue
 			}
 			key := "history:" + row.ID + ":" + rid
@@ -220,7 +298,7 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 			}
 			seenKeys[key] = true
 			if rid != "" {
-				seenToolCalls[rid] = true
+				seenReceiptIDs[rid] = true
 			}
 			prior := in.CurrentTurnID != "" && v.Objective.TurnID != "" && v.Objective.TurnID != in.CurrentTurnID
 			execState := "executed"
@@ -272,11 +350,9 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 				PriorUserIntent:    prior,
 				RefusalCode:        strings.TrimSpace(h.Observation.RefusalCode),
 			}
-			seq++
 			candidates = append(candidates, summaryCandidate{
 				key:        key,
 				timestamp:  v.DeclaredAt,
-				seq:        seq,
 				attempt:    att,
 				hasVersion: v.Objective.Artifact.Version != "",
 			})
@@ -293,7 +369,7 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 		}
 		checkID, _ := record.Artifacts["check_id"].(string)
 		programID, _ := record.Artifacts["program_id"].(string)
-		if checkID != "" && seenToolCalls[checkID] {
+		if checkID != "" && (seenToolCalls[checkID] || seenReceiptIDs[checkID]) {
 			continue
 		}
 		if programID != "" && seenPrograms[programID] {
@@ -361,11 +437,9 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 			PriorUserIntent: prior,
 		}
 		applyFreshness(&att, checkID)
-		seq++
 		candidates = append(candidates, summaryCandidate{
 			key:        key,
 			timestamp:  record.GateAt(),
-			seq:        seq,
 			attempt:    att,
 			hasVersion: rev != "" && rootDigest != "",
 		})
@@ -375,13 +449,28 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 		return nil
 	}
 
+	// Sort across ALL owners by actual occurrence timestamp ascending with
+	// deterministic tie-break so older history never outranks newer settlements.
+	slices.SortStableFunc(candidates, func(a, b summaryCandidate) int {
+		if !a.timestamp.Equal(b.timestamp) {
+			if a.timestamp.Before(b.timestamp) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.key, b.key)
+	})
+	for i := range candidates {
+		candidates[i].seq = i + 1
+	}
+
 	// 3. Three-pass bounded selection (max 6 attempts).
 	selected := make(map[string]bool, MaxSummaryAttempts)
 	pass1Seq := make(map[string]int, len(objectives))
 	attempts := make([]api.CompletionReportVerificationAttempt, 0, MaxSummaryAttempts)
 
 	// Pass 1: last executed exact check per reported objective before recency truncation.
-	// No prior-intent or wrong-revision receipt may win a current exact slot.
+	// No prior-intent, wrong-revision, or unknown-version receipt may win a current exact slot.
 	for _, row := range objectives {
 		if len(attempts) >= MaxSummaryAttempts {
 			break
@@ -396,7 +485,7 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 			if c.attempt.PriorUserIntent {
 				continue
 			}
-			if wantVersion != "" && c.attempt.ObservedVersion != "" && c.attempt.ObservedVersion != wantVersion {
+			if wantVersion != "" && (c.attempt.ObservedVersion == "" || c.attempt.ObservedVersion != wantVersion) {
 				continue
 			}
 			bestIdx = i
@@ -409,7 +498,7 @@ func BuildVerificationSummary(in SummaryInput) *api.CompletionReportVerification
 		}
 	}
 
-	// Pass 2: latest subsequent distinct attempt per reported objective (e.g., later blocked rerun).
+	// Pass 2: latest subsequent distinct attempt per reported objective (e.g., later blocked rerun or running check).
 	for _, row := range objectives {
 		if len(attempts) >= MaxSummaryAttempts {
 			break
@@ -470,9 +559,15 @@ func (m *Service) VerificationSummary(ctx context.Context, sess *api.Session, hi
 		}
 	}
 	var settlements []invocation.VerificationSettlement
+	var runningBindings []invocation.ProgramObjectiveBinding
 	if m.settlements != nil {
 		if loaded, err := m.settlements.ListVerificationSettlements(ctx, rootID); err == nil {
 			settlements = loaded
+		}
+		if pendingReader, ok := m.settlements.(PendingBindingReader); ok {
+			if loaded, err := pendingReader.ListPendingProgramObjectives(ctx, rootID); err == nil {
+				runningBindings = loaded
+			}
 		}
 	}
 	var records []evidence.Record
@@ -505,6 +600,7 @@ func (m *Service) VerificationSummary(ctx context.Context, sess *api.Session, hi
 	return BuildVerificationSummary(SummaryInput{
 		Objectives:              objectives,
 		Settlements:             settlements,
+		RunningBindings:         runningBindings,
 		Records:                 records,
 		ConfiguredVerifyCommand: configured,
 		CurrentRevision:         rev,
@@ -514,6 +610,20 @@ func (m *Service) VerificationSummary(ctx context.Context, sess *api.Session, hi
 		Screen:                  screen,
 		Freshness:               freshness,
 	})
+}
+
+func effectiveObjectivePriority(v *progress.VerificationRecord, currentRev, currentRoot string) int {
+	if v == nil {
+		return 1
+	}
+	status := v.Decision.Status
+	if status == "verified" && v.Objective.Artifact.Kind == "source_tree" {
+		if sourceMatch(v.Objective.Artifact.Version, v.Objective.Artifact.Identity, currentRev, currentRoot) != SourceCurrent {
+			// A stale or unknown-source verified objective cannot masquerade as current verified.
+			return objectivePriority("unverified")
+		}
+	}
+	return objectivePriority(status)
 }
 
 func objectivePriority(status string) int {

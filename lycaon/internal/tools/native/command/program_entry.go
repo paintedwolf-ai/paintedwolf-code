@@ -238,6 +238,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 			ToolCallID:     tc.Identity.ToolCallID,
 			ToolName:       tool,
 			RunDisposition: ClassifyRunDisposition(resolved.Objective, source),
+			DisplayName:    screenSettlementText(ctx, source),
 			Objective:      resolved.Objective,
 			DeclaredAt:     resolved.DeclaredAt,
 			AdmittedAt:     time.Now().UTC(),

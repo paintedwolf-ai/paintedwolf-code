@@ -63,10 +63,10 @@ func TestResolveObjectiveAndClassifyDisposition(t *testing.T) {
 	objID := added.AddedItemIDs[0]
 
 	rootFn := func(_ context.Context, s string) string { return s }
-	tc := tools.ToolContext{
-		Identity: tools.ToolIdentity{SessionID: "sess-1", ToolCallID: "call-1"},
-		Turn:     tools.TurnFacts{UserIntentID: "turn-1"},
-	}
+	var tc tools.ToolContext
+	tc.Identity.SessionID = "sess-1"
+	tc.Identity.ToolCallID = "call-1"
+	tc.Turn.UserIntentID = "turn-1"
 	resolved, err := ResolveObjective(t.Context(), store, rootFn, tc, "command", objID)
 	testutil.FailErr(t, "resolve valid objective", err)
 	if resolved.Objective.ItemID != objID || resolved.Objective.Predicate.Checker != textfile.StringSHA256("tox -e full") {
@@ -137,10 +137,10 @@ func TestPreSpawnRefusalPreservesEarlierFailureAndSettlementIsIdempotent(t *test
 		SessionID: "sess-1", RootSessionID: "sess-1", ToolCallID: "call-blocked-1", ToolName: "command",
 		RunDisposition: "exact", Objective: obj, DeclaredAt: time.Now().UTC(),
 	}
-	tc := tools.ToolContext{
-		Identity: tools.ToolIdentity{SessionID: "sess-1", ToolCallID: "call-blocked-1"},
-		Turn:     tools.TurnFacts{UserIntentID: "turn-1"},
-	}
+	var tc tools.ToolContext
+	tc.Identity.SessionID = "sess-1"
+	tc.Identity.ToolCallID = "call-blocked-1"
+	tc.Turn.UserIntentID = "turn-1"
 	rt.recordPreSpawnObjectiveRefusal(t.Context(), binding, "tox -e full", tc, "CAPABILITY_REFUSED")
 	// Repeat identical pre-spawn refusal -> idempotent!
 	rt.recordPreSpawnObjectiveRefusal(t.Context(), binding, "tox -e full", tc, "CAPABILITY_REFUSED")
@@ -184,10 +184,10 @@ func TestSettlementScreensSecretsBeforePersistence(t *testing.T) {
 		SessionID: "sess-1", RootSessionID: "sess-1", ToolCallID: "call-secret-refused", ToolName: "command",
 		RunDisposition: "related", Objective: obj, DeclaredAt: time.Now().UTC(),
 	}
-	tc := tools.ToolContext{
-		Identity: tools.ToolIdentity{SessionID: "sess-1", ToolCallID: "call-secret-refused"},
-		Turn:     tools.TurnFacts{UserIntentID: "turn-1"},
-	}
+	var tc tools.ToolContext
+	tc.Identity.SessionID = "sess-1"
+	tc.Identity.ToolCallID = "call-secret-refused"
+	tc.Turn.UserIntentID = "turn-1"
 	const rawSecret = "ghp_1234567890abcdef1234567890abcdef1234"
 	const rawURLPass = "topsecretpass"
 	cmd := "curl -H 'Authorization: Bearer " + rawSecret + "' https://user:" + rawURLPass + "@example.com/test"
@@ -227,21 +227,22 @@ func TestSettlementCrossIntentAndMissingCurrentIdentityFailClosed(t *testing.T) 
 		ToolCallID: "call-cross", ToolName: "command",
 		RunDisposition: "exact", Objective: obj, DeclaredAt: time.Now().UTC(),
 	}
+	var crossTC tools.ToolContext
+	crossTC.Identity.SessionID = "sess-1"
+	crossTC.Identity.ToolCallID = "call-cross"
+	crossTC.Turn.UserIntentID = "turn-other"
+	crossTC.Effects.Out = &tools.ToolInvocationOut{
+		SourceRun: &tools.SourceRunCapture{
+			CheckID: "call-cross", ProgramID: "prog-cross", IsCheck: true,
+			Command: "tox -e full", ExitCode: 0, Verdict: api.SourceVerdictPassed,
+			SourceRevision: "rev-1", SourceRootDigest: "root-digest", UserIntentID: "turn-other",
+		},
+	}
 	run := &programRun{
 		tool:             "command",
 		source:           "tox -e full",
 		objectiveBinding: &binding,
-		tc: tools.ToolContext{
-			Identity: tools.ToolIdentity{SessionID: "sess-1", ToolCallID: "call-cross"},
-			Turn:     tools.TurnFacts{UserIntentID: "turn-other"},
-			Effects: tools.ToolEffects{Out: &tools.ToolInvocationOut{
-				SourceRun: &tools.SourceRunCapture{
-					CheckID: "call-cross", ProgramID: "prog-cross", IsCheck: true,
-					Command: "tox -e full", ExitCode: 0, Verdict: api.SourceVerdictPassed,
-					SourceRevision: "rev-1", SourceRootDigest: "root-digest", UserIntentID: "turn-other",
-				},
-			}},
-		},
+		tc:               crossTC,
 	}
 	testutil.FailErr(t, "settle cross-intent run", rt.settleProgramVerification(t.Context(), run, ProgramOutcome{ProgramID: "prog-cross", State: "completed", Status: 0}))
 	snap, err := store.Snapshot(t.Context(), "sess-1")
@@ -268,10 +269,10 @@ type failOnceProgressStore struct {
 	failRemaining int
 }
 
-func (f *failOnceProgressStore) Apply(ctx context.Context, sessionID string, m progress.Mutation, opts progress.ApplyOptions) (progress.ApplyResult, error) {
+func (f *failOnceProgressStore) Apply(ctx context.Context, sessionID string, m progress.Mutation, opts progress.ApplyOptions) (progress.MutationResult, error) {
 	if f.failRemaining > 0 {
 		f.failRemaining--
-		return progress.ApplyResult{}, errors.New("injected progress store failure")
+		return progress.MutationResult{}, errors.New("injected progress store failure")
 	}
 	return f.Store.Apply(ctx, sessionID, m, opts)
 }
@@ -300,10 +301,10 @@ func TestSettlementStorageFailureConvergesOnReplay(t *testing.T) {
 		SessionID: "sess-1", RootSessionID: "sess-1", ToolCallID: "call-flaky-1", ToolName: "command",
 		RunDisposition: "exact", Objective: obj, DeclaredAt: time.Now().UTC(),
 	}
-	tc := tools.ToolContext{
-		Identity: tools.ToolIdentity{SessionID: "sess-1", ToolCallID: "call-flaky-1"},
-		Turn:     tools.TurnFacts{UserIntentID: "turn-1"},
-	}
+	var tc tools.ToolContext
+	tc.Identity.SessionID = "sess-1"
+	tc.Identity.ToolCallID = "call-flaky-1"
+	tc.Turn.UserIntentID = "turn-1"
 
 	// First attempt fails at ProgressStore.Apply -> returns error and writes NO settlement row.
 	if err := rt.recordPreSpawnObjectiveRefusal(t.Context(), binding, "tox -e full", tc, "CAPABILITY_REFUSED"); err == nil {
