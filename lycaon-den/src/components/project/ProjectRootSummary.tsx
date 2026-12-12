@@ -52,6 +52,7 @@ type Props = {
 type GitSummary = Pick<
   GitWorkspaceStatus,
   | "available"
+  | "refreshing"
   | "branch"
   | "head_short"
   | "upstream"
@@ -117,6 +118,7 @@ function gitSummaryFromStatus(status: GitStatusSummary): GitSummary {
   return {
     available: status.available,
     statusPending: status.available && status.revision === 0,
+    refreshing: status.refreshing,
     branch: status.branch,
     head_short: status.head_short,
     upstream: status.upstream,
@@ -290,8 +292,8 @@ export function ProjectRootSummary(props: Props) {
   const inventory = createRetainedMemo(() => query.value()?.inventory ?? null);
   const agentContext = createRetainedMemo(() => query.value()?.agentContext ?? null);
   const live = useResidentLive();
-  // Pending Git status settles by polling.
-  const gitPending = createMemo(() => query.value() !== undefined && git()?.statusPending === true);
+  // A published branch stays visible while the host prepares the next revision.
+  const gitPending = createMemo(() => git()?.statusPending === true || git()?.refreshing === true);
   const pendingRefresh = createAdaptivePoller(async () => {
     await refreshFacts(["git"]);
   }, 250, 2_000);
