@@ -1,11 +1,15 @@
 package main
 
 import (
-	"bytes"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/odvcencio/gotreesitter"
 )
 
 func TestBuildLanguageRejectsOutOfRangeFields(t *testing.T) {
@@ -147,46 +151,87 @@ func TestParseAndExtractBounds(t *testing.T) {
 func TestValidGrammarIdentityPreserved(t *testing.T) {
 	t.Parallel()
 
-	g1, err := ExtractGrammar(miniParserC)
+	g, err := ExtractGrammar(miniParserC)
 	if err != nil {
-		t.Fatalf("ExtractGrammar(miniParserC) #1 failed: %v", err)
+		t.Fatalf("ExtractGrammar(miniParserC) failed: %v", err)
 	}
-	g2, err := ExtractGrammar(miniParserC)
+	lang, err := BuildLanguage(g)
 	if err != nil {
-		t.Fatalf("ExtractGrammar(miniParserC) #2 failed: %v", err)
+		t.Fatalf("BuildLanguage failed: %v", err)
 	}
 
-	lang1, err := BuildLanguage(g1)
+	blob, err := EncodeLanguageBlob(lang)
 	if err != nil {
-		t.Fatalf("BuildLanguage #1 failed: %v", err)
+		t.Fatalf("EncodeLanguageBlob failed: %v", err)
 	}
-	lang2, err := BuildLanguage(g2)
+	decoded, err := gotreesitter.DecodeLanguageBlob(blob)
 	if err != nil {
-		t.Fatalf("BuildLanguage #2 failed: %v", err)
+		t.Fatalf("DecodeLanguageBlob failed: %v", err)
 	}
 
-	if lang1.Name != "test_lang" || lang1.SymbolCount != uint32(g1.SymbolCount) || lang1.StateCount != uint32(g1.StateCount) || lang1.FieldCount != uint32(g1.FieldCount) {
-		t.Fatalf("unexpected header counts: name=%q sym=%d state=%d field=%d", lang1.Name, lang1.SymbolCount, lang1.StateCount, lang1.FieldCount)
+	wantSymbolNames := []string{"end", "{", "}", "number", "document", "object"}
+	wantFieldNames := []string{"", "key", "value"}
+	wantParseTable := [][]uint16{
+		{0, 3, 0, 4, 0, 0},
+		{1, 0, 0, 0, 0, 0},
 	}
-	if !reflect.DeepEqual(lang1.SymbolNames, lang2.SymbolNames) || !reflect.DeepEqual(lang1.ParseTable, lang2.ParseTable) || !reflect.DeepEqual(lang1.LexModes, lang2.LexModes) {
-		t.Fatal("generated language structures differed across repeated extractions")
-	}
-
-	blob1, err := EncodeLanguageBlob(lang1)
-	if err != nil {
-		t.Fatalf("EncodeLanguageBlob #1 failed: %v", err)
-	}
-	blob2, err := EncodeLanguageBlob(lang2)
-	if err != nil {
-		t.Fatalf("EncodeLanguageBlob #2 failed: %v", err)
-	}
-	if len(blob1) == 0 || !bytes.Equal(blob1, blob2) {
-		t.Fatalf("encoded blobs differ or empty: len1=%d len2=%d", len(blob1), len(blob2))
+	wantFieldMapEntries := []gotreesitter.FieldMapEntry{
+		{FieldID: 1, ChildIndex: 0, Inherited: false},
+		{FieldID: 2, ChildIndex: 1, Inherited: true},
 	}
 
-	code1 := GenerateEmbeddedGo(g1, "grammars", "json.bin")
-	code2 := GenerateEmbeddedGo(g2, "grammars", "json.bin")
-	if code1 != code2 || !strings.Contains(code1, `loadEmbeddedLanguage("json.bin")`) {
-		t.Fatalf("generated embedded Go wrapper mismatch:\n%s", code1)
+	for _, check := range []struct {
+		label string
+		l     *gotreesitter.Language
+	}{
+		{"built", lang},
+		{"decoded", decoded},
+	} {
+		if check.l.Name != "test_lang" {
+			t.Fatalf("%s Name = %q, want %q", check.label, check.l.Name, "test_lang")
+		}
+		if check.l.SymbolCount != 6 || check.l.TokenCount != 4 || check.l.StateCount != 5 ||
+			check.l.LargeStateCount != 2 || check.l.FieldCount != 2 || check.l.ProductionIDCount != 2 {
+			t.Fatalf("%s counts = (sym=%d tok=%d state=%d large=%d field=%d prod=%d), want (6,4,5,2,2,2)",
+				check.label, check.l.SymbolCount, check.l.TokenCount, check.l.StateCount,
+				check.l.LargeStateCount, check.l.FieldCount, check.l.ProductionIDCount)
+		}
+		if !reflect.DeepEqual(check.l.SymbolNames, wantSymbolNames) {
+			t.Fatalf("%s SymbolNames = %v, want %v", check.label, check.l.SymbolNames, wantSymbolNames)
+		}
+		if !reflect.DeepEqual(check.l.FieldNames, wantFieldNames) {
+			t.Fatalf("%s FieldNames = %v, want %v", check.label, check.l.FieldNames, wantFieldNames)
+		}
+		if !reflect.DeepEqual(check.l.ParseTable, wantParseTable) {
+			t.Fatalf("%s ParseTable = %v, want %v", check.label, check.l.ParseTable, wantParseTable)
+		}
+		if !reflect.DeepEqual(check.l.FieldMapEntries, wantFieldMapEntries) {
+			t.Fatalf("%s FieldMapEntries = %+v, want %+v", check.label, check.l.FieldMapEntries, wantFieldMapEntries)
+		}
+		if len(check.l.LexModes) != 5 {
+			t.Fatalf("%s len(LexModes) = %d, want 5", check.label, len(check.l.LexModes))
+		}
+	}
+
+	code := GenerateEmbeddedGo(g, "grammars", "test_lang.bin")
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "test_lang.go", code, 0)
+	if err != nil {
+		t.Fatalf("GenerateEmbeddedGo produced invalid Go: %v\n%s", err, code)
+	}
+	if file.Name.Name != "grammars" {
+		t.Fatalf("generated package = %q, want %q", file.Name.Name, "grammars")
+	}
+	foundExport := false
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "TestLangLanguage" && fn.Recv == nil {
+			foundExport = true
+		}
+	}
+	if !foundExport {
+		t.Fatalf("generated Go wrapper missing exported TestLangLanguage:\n%s", code)
+	}
+	if !strings.Contains(code, `loadEmbeddedLanguage("test_lang.bin")`) {
+		t.Fatalf("generated Go wrapper missing blob loader call:\n%s", code)
 	}
 }
