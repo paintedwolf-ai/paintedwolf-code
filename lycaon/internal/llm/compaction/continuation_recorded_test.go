@@ -166,8 +166,8 @@ func TestSynthesisAppendsAcceptedPageFacts(t *testing.T) {
 	c.cfg.SummaryInputTokens = 900
 	c.cfg.SummaryMessageTokens = 500
 	rows := []api.Message{
-		{ID: "one", Ord: 1, Role: api.MessageRoleAssistant, Content: "Recorded first observation."},
-		{ID: "two", Ord: 2, Role: api.MessageRoleAssistant, Content: "Recorded second observation."},
+		{ID: "one", Ord: 1, Role: api.MessageRoleAssistant, Content: strings.Repeat("Recorded first observation. ", 60)},
+		{ID: "two", Ord: 2, Role: api.MessageRoleAssistant, Content: strings.Repeat("Recorded second observation. ", 60)},
 	}
 	baseline := &messageview.Continuation{ThroughOrd: 2}
 	accepted, err := c.EnrichContinuation(t.Context(), SessionInfo{}, rows, baseline, nil)
