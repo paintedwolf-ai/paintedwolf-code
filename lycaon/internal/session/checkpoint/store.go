@@ -72,7 +72,10 @@ type Store struct {
 	projectDir    string
 	references    store.CheckpointRepository
 	objects       *sourceblob.Store
-	pendingObject store.CheckpointObject
+	pendingObject     store.CheckpointObject
+	maxCaptureBytes   int64
+	beforeCaptureOpen func()
+	beforeCaptureRead func()
 }
 
 // New binds checkpoints to project and engine state roots.
@@ -274,11 +277,12 @@ func (s *Store) write(ctx context.Context, man *Manifest) error {
 	return s.references.PutCheckpoint(ctx, enginepaths.ProjectKey(s.projectDir), man.SessionID, man.AnchorMessageID, man.SealedAt.UTC().Format(time.RFC3339Nano), string(raw), objects)
 }
 
-var (
-	captureMaxBytes   int64 = sourceblob.MaxRevisionContentBytes
-	beforeCaptureOpen func()
-	beforeCaptureRead func()
-)
+func (s *Store) captureLimit() int64 {
+	if s != nil && s.maxCaptureBytes > 0 {
+		return s.maxCaptureBytes
+	}
+	return sourceblob.MaxRevisionContentBytes
+}
 
 // capturePath snapshots readable regular files within the byte cap.
 func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, skip bool, err error) {
@@ -305,12 +309,12 @@ func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, s
 	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
 		return PathEntry{}, true, nil
 	}
-	limit := captureMaxBytes
-	if linfo.Size() > limit {
+	limit := s.captureLimit()
+	if linfo.Size() < 0 || linfo.Size() > limit {
 		return PathEntry{}, true, nil
 	}
-	if hook := beforeCaptureOpen; hook != nil {
-		hook()
+	if s.beforeCaptureOpen != nil {
+		s.beforeCaptureOpen()
 	}
 	f, openErr := root.Open(cleanRel)
 	if errors.Is(openErr, os.ErrNotExist) {
@@ -322,17 +326,21 @@ func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, s
 	defer func() { _ = f.Close() }()
 
 	finfo, fstatErr := f.Stat()
-	if fstatErr != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) || finfo.Size() > limit {
-		return PathEntry{}, true, nil //nolint:nilerr // raced or oversized path is skipped, not an error
+	if fstatErr != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return PathEntry{}, true, nil //nolint:nilerr // raced or non-regular path is skipped, not an error
 	}
-	if hook := beforeCaptureRead; hook != nil {
-		hook()
+	checkedSize := finfo.Size()
+	if checkedSize < 0 || checkedSize > limit {
+		return PathEntry{}, true, nil
 	}
-	data, readErr := io.ReadAll(io.LimitReader(f, limit+1))
+	if s.beforeCaptureRead != nil {
+		s.beforeCaptureRead()
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, checkedSize+1))
 	if readErr != nil {
 		return PathEntry{}, true, nil //nolint:nilerr // unreadable path is skipped, not an error
 	}
-	if int64(len(data)) > limit {
+	if int64(len(data)) != checkedSize {
 		return PathEntry{}, true, nil
 	}
 	digest := sourceblob.ContentSHA(data)
@@ -344,7 +352,7 @@ func (s *Store) capturePath(ctx context.Context, rel string) (entry PathEntry, s
 	return PathEntry{
 		Op:     OpSnapshot,
 		SHA256: digest,
-		Size:   int64(len(data)),
+		Size:   checkedSize,
 		Mode:   uint32(finfo.Mode().Perm()),
 	}, false, nil
 }

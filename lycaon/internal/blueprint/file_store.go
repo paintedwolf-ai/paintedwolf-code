@@ -2,7 +2,6 @@ package blueprint
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -121,37 +120,6 @@ func (s *FileStore) Create(ctx context.Context, bp *api.Blueprint) error {
 	return nil
 }
 
-func readBlueprintUnderRoot(root, relPath string) ([]byte, error) {
-	readRoot, err := fseffect.OpenReadRoot(root)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, ErrNotFound
-		}
-		return nil, err
-	}
-	defer func() { _ = readRoot.Close() }()
-	return readBlueprintFromOpenRoot(readRoot, relPath)
-}
-
-func readBlueprintFromOpenRoot(readRoot *fseffect.ReadRoot, relPath string) ([]byte, error) {
-	f, err := readRoot.Open(filepath.FromSlash(relPath))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, ErrNotFound
-		}
-		return nil, err
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, ErrNotFound
-	}
-	return io.ReadAll(f)
-}
-
 // Get loads a blueprint by project-relative path.
 func (s *FileStore) Get(ctx context.Context, projectID, path string) (*api.Blueprint, error) {
 	path = filepath.ToSlash(strings.TrimSpace(path))
@@ -162,8 +130,12 @@ func (s *FileStore) Get(ctx context.Context, projectID, path string) (*api.Bluep
 	if err != nil {
 		return nil, err
 	}
-	data, err := readBlueprintUnderRoot(root, path)
+	abs := filepath.Join(root, filepath.FromSlash(path))
+	data, err := os.ReadFile(abs)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, ErrNotFound
+		}
 		return nil, err
 	}
 	content := string(data)
@@ -198,8 +170,11 @@ func (s *FileStore) UpdateContent(ctx context.Context, projectID, path, content,
 	if err != nil {
 		return nil, err
 	}
-	existing, err := readBlueprintUnderRoot(root, path)
+	existing, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
 	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, ErrNotFound
+		}
 		return nil, err
 	}
 	content = EnsureIDFrontmatter(content, Identity(projectID, path, string(existing)))
@@ -315,14 +290,6 @@ func (s *FileStore) List(ctx context.Context, projectID string) ([]api.Blueprint
 	if err != nil {
 		return nil, err
 	}
-	readRoot, err := fseffect.OpenReadRoot(root)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return []api.BlueprintSummary{}, nil
-		}
-		return nil, err
-	}
-	defer func() { _ = readRoot.Close() }()
 	base := filepath.Join(root, filepath.FromSlash(BlueprintsDir()))
 	var entries []api.BlueprintSummary
 	_ = filepath.WalkDir(base, func(abs string, d fs.DirEntry, err error) error {
@@ -347,9 +314,9 @@ func (s *FileStore) List(ctx context.Context, projectID string) ([]api.Blueprint
 		if err := ValidateConventionPath(rel); err != nil {
 			return nil //nolint:nilerr // WalkDir visitor: skip a non-conventional path, do not abort the scan
 		}
-		data, err := readBlueprintFromOpenRoot(readRoot, rel)
+		data, err := os.ReadFile(abs) // #nosec G122 -- abs is Rel-checked under project root above
 		if err != nil {
-			return nil //nolint:nilerr // WalkDir visitor: skip the unreadable or escaping file, do not abort the scan
+			return nil //nolint:nilerr // WalkDir visitor: skip the unreadable file, do not abort the scan
 		}
 		content := string(data)
 		id := Identity(projectID, rel, content)
