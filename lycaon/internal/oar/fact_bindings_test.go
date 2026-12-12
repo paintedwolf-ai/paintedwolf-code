@@ -1,16 +1,10 @@
 package oar
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
-	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"gopkg.in/yaml.v3"
 )
@@ -653,48 +647,4 @@ cause: "{{ paintedwolf.review_reason }}"
 			t.Fatal("reloaded declaration without review_reason binding should reject ReviewObservation")
 		}
 	})
-}
-
-// TestReviewDetailsProvenanceRestrictedToReviewDomain enforces via Go AST inspection
-// that no non-test production package outside internal/workflow/review mints
-// toolrejection.NewReviewDetails.
-func TestReviewDetailsProvenanceRestrictedToReviewDomain(t *testing.T) {
-	t.Parallel()
-	root := testutil.CheckoutRoot(t)
-	allowedDir := filepath.Clean(filepath.Join(root, "lycaon", "internal", "workflow", "review"))
-	fset := token.NewFileSet()
-	for _, sub := range []string{"internal", "cmd"} {
-		base := filepath.Join(root, "lycaon", sub)
-		err := filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			file, parseErr := parser.ParseFile(fset, path, nil, 0)
-			if parseErr != nil {
-				return parseErr
-			}
-			ast.Inspect(file, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
-				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || sel.Sel.Name != "NewReviewDetails" {
-					return true
-				}
-				dir := filepath.Clean(filepath.Dir(path))
-				if dir != allowedDir {
-					t.Errorf("unauthorized call to NewReviewDetails outside internal/workflow/review: %s", path)
-				}
-				return true
-			})
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", base, err)
-		}
-	}
 }

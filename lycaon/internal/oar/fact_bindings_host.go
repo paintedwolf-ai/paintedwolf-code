@@ -284,9 +284,9 @@ func reservedReviewFactNames(decl *EngineDeclaration) map[string]bool {
 // publishTypedReviewFacts enforces the closed publication boundary for migrated review
 // refusal facts using the evaluation's captured EngineDeclaration:
 //   - Any preexisting or generic value for a reserved review fact is unconditionally
-//     cleared (outside conformance scenario fixtures that carry no ReviewObservation).
+//     cleared.
 //   - Absent ReviewObservation leaves all review facts explicitly absent (zero default).
-//   - Present ReviewObservation must authenticate against its declared source symbol,
+//   - Present ReviewObservation must be authenticated and match its declared source symbol,
 //     applicable anchor, and declared OAR type; any failure is returned directly rather
 //     than swallowed so OAR's error/diagnostic contract handles it.
 func publishTypedReviewFacts(gc *GuardContext, decl *EngineDeclaration, reserved map[string]bool, out map[string]any) error {
