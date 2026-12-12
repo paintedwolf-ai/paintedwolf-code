@@ -102,4 +102,33 @@ func TestImportBoundsNoPartialInstall(t *testing.T) {
 			t.Fatalf("unexpected imported pack: %+v", res.Pack)
 		}
 	})
+
+	t.Run("T4/#443 rejects relative, non-directory, and symlinked source roots", func(t *testing.T) {
+		t.Parallel()
+		cfg := t.TempDir()
+		realSrc := filepath.Join(t.TempDir(), "real-pack")
+		writeMinimalPack(t, realSrc, "root-check", map[string]string{"hit": goodRule("Hit")})
+
+		// Relative source root.
+		if _, err := ImportPack(cfg, shippedPacks(t), ImportRequest{SourcePath: "relative/pack"}); !errors.Is(err, ErrPackInvalid) || !strings.Contains(err.Error(), "must be absolute") {
+			t.Fatalf("relative source err = %v, want ErrPackInvalid (must be absolute)", err)
+		}
+
+		// Non-directory source root (regular file).
+		fileSrc := filepath.Join(t.TempDir(), "not-a-dir")
+		testutil.FailErr(t, "write file", os.WriteFile(fileSrc, []byte("x"), 0o600))
+		if _, err := ImportPack(cfg, shippedPacks(t), ImportRequest{SourcePath: fileSrc}); !errors.Is(err, ErrPackInvalid) || !strings.Contains(err.Error(), "existing directory") {
+			t.Fatalf("file source err = %v, want ErrPackInvalid (existing directory)", err)
+		}
+
+		// Symlinked source root (both bare and with trailing separator).
+		linkSrc := filepath.Join(t.TempDir(), "link-pack")
+		testutil.FailErr(t, "symlink source root", os.Symlink(realSrc, linkSrc))
+		for _, candidate := range []string{linkSrc, linkSrc + string(os.PathSeparator)} {
+			if _, err := ImportPack(cfg, shippedPacks(t), ImportRequest{SourcePath: candidate}); !errors.Is(err, ErrPackInvalid) || !strings.Contains(err.Error(), "must not be a symlink") {
+				t.Fatalf("symlink source %q err = %v, want ErrPackInvalid (must not be a symlink)", candidate, err)
+			}
+		}
+		assertNoInstalledPack(t, cfg, "root-check")
+	})
 }

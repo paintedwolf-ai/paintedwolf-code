@@ -134,12 +134,23 @@ func resolveImportSource(sourcePath string) (string, error) {
 	if !filepath.IsAbs(sourcePath) {
 		return "", fmt.Errorf("%w: path must be absolute", ErrPackInvalid)
 	}
-	resolved, err := filepath.EvalSymlinks(sourcePath)
+	cleaned := filepath.Clean(sourcePath)
+	linfo, err := os.Lstat(cleaned)
+	if err != nil {
+		return "", fmt.Errorf("%w: inspect source: %w", ErrPackInvalid, err)
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("%w: source path must not be a symlink", ErrPackInvalid)
+	}
+	if !linfo.IsDir() {
+		return "", fmt.Errorf("%w: source must be an existing directory", ErrPackInvalid)
+	}
+	resolved, err := filepath.EvalSymlinks(cleaned)
 	if err != nil {
 		return "", fmt.Errorf("%w: resolve path: %w", ErrPackInvalid, err)
 	}
 	fi, err := os.Stat(resolved)
-	if err != nil || !fi.IsDir() {
+	if err != nil || !fi.IsDir() || !os.SameFile(linfo, fi) {
 		return "", fmt.Errorf("%w: source must be an existing directory", ErrPackInvalid)
 	}
 	return resolved, nil
