@@ -68,7 +68,7 @@ func completeCustomBindings(env *oarcore.Environment) []BindingRegistration {
 			Capture:       CaptureFunction,
 			Absence:       AbsenceZeroDefault,
 			Authority:     AuthorityAuthoritative,
-			Function: func(arg any) (any, error) {
+			Function: func(_ EvaluationContext, arg any) (any, error) {
 				if s, ok := arg.(string); ok {
 					return int64(len(s)), nil
 				}
@@ -181,14 +181,22 @@ func TestBindingAssemblyRejectsMissingDuplicateWrongContextAndExtra(t *testing.T
 		if err != nil {
 			t.Fatalf("NewPublisher(ev_a): %v", err)
 		}
-		if err := PublishFact(pubA, key, "from-a"); err != nil {
+		srcA, err := pubA.ForSource("acme.eventA")
+		if err != nil {
+			t.Fatalf("ForSource(acme.eventA): %v", err)
+		}
+		if err := PublishFact(srcA, key, "from-a"); err != nil {
 			t.Fatalf("PublishFact(ev_a): %v", err)
 		}
 		pubWrong, err := set.NewPublisher(EvaluationContext{Anchor: "acme.rejected", EventKind: "ev_other"})
 		if err != nil {
 			t.Fatalf("NewPublisher(ev_other): %v", err)
 		}
-		if err := PublishFact(pubWrong, key, "wrong"); err == nil || !strings.Contains(err.Error(), "not applicable") {
+		srcWrong, err := pubWrong.ForSource("acme.eventA")
+		if err != nil {
+			t.Fatalf("ForSource(acme.eventA): %v", err)
+		}
+		if err := PublishFact(srcWrong, key, "wrong"); err == nil || !strings.Contains(err.Error(), "not applicable") {
 			t.Fatalf("expected wrong-context error for ev_other, got %v", err)
 		}
 	})
@@ -227,7 +235,7 @@ func TestBindingAssemblyRejectsMissingDuplicateWrongContextAndExtra(t *testing.T
 		_, err = AssembleBindings(env, []BindingRegistration{
 			CallableBinding(wrongFnKey, FactSource{Symbol: "acme.bad_sig", Kind: SourcePureDerivation},
 				FactApplicability{AllApplicableAnchors: true}, AbsenceZeroDefault, AuthorityAuthoritative,
-				func(string) (bool, error) { return true, nil }),
+				func(EvaluationContext, string) (bool, error) { return true, nil }),
 		}, AssemblyOptions{RequireComplete: false})
 		if err == nil || !strings.Contains(err.Error(), "signature mismatch") {
 			t.Fatalf("expected signature mismatch error, got %v", err)
@@ -235,7 +243,7 @@ func TestBindingAssemblyRejectsMissingDuplicateWrongContextAndExtra(t *testing.T
 	})
 }
 
-func TestFactPublisherAuthorityPresenceAndWrongContext(t *testing.T) {
+func TestFactPublisherSourceImpersonationAuthorityPresenceAndWrongContext(t *testing.T) {
 	t.Parallel()
 	decl := customConformanceDeclaration(t)
 	env, err := decl.Environment()
@@ -244,22 +252,40 @@ func TestFactPublisherAuthorityPresenceAndWrongContext(t *testing.T) {
 	}
 	flagKey := NewFactKey[bool]("acme.flag", oarcore.TypeBool)
 	noteKey := NewFactKey[string]("acme.note", oarcore.TypeString)
+	counterKey := NewFactKey[int64]("fire_count", oarcore.TypeInt)
 	set, err := AssembleBindings(env, []BindingRegistration{
 		ScalarBinding(flagKey, FactSource{Symbol: "acme.flag_src", Kind: SourceTypedEvent},
 			FactApplicability{Anchors: []string{"acme.pre"}}, CaptureOccurrence, AbsenceExplicitZeroDistinct, AuthorityAuthoritative),
 		ScalarBinding(noteKey, FactSource{Symbol: "acme.note_src", Kind: SourceTypedEvent},
 			FactApplicability{Anchors: []string{"acme.rejected"}}, CaptureOccurrence, AbsenceRequired, AuthorityAuthoritative),
+		ScalarBinding(counterKey, FactSource{Symbol: "acme.counter_src", Kind: SourceEngineCounter},
+			FactApplicability{AllApplicableAnchors: true}, CaptureEngineCounter, AbsenceZeroDefault, AuthorityEngine),
 	}, AssemblyOptions{RequireComplete: false})
 	if err != nil {
 		t.Fatalf("assemble: %v", err)
 	}
 
-	// Wrong-context write at acme.pre for acme.note (bound only to acme.rejected) fails.
 	pubPre, err := set.NewPublisher(EvaluationContext{Anchor: "acme.pre"})
 	if err != nil {
 		t.Fatalf("NewPublisher(acme.pre): %v", err)
 	}
-	if err := PublishFact(pubPre, noteKey, "wrong-anchor"); err == nil || !strings.Contains(err.Error(), "not applicable") {
+	if _, err := pubPre.ForSource("acme.unregistered_source"); err == nil || !strings.Contains(err.Error(), "unregistered source") {
+		t.Fatalf("expected unregistered source rejection, got %v", err)
+	}
+	flagSrc, err := pubPre.ForSource("acme.flag_src")
+	if err != nil {
+		t.Fatalf("ForSource(acme.flag_src): %v", err)
+	}
+	noteSrcPre, err := pubPre.ForSource("acme.note_src")
+	if err != nil {
+		t.Fatalf("ForSource(acme.note_src): %v", err)
+	}
+	// Source impersonation: acme.note_src cannot publish acme.flag (bound to acme.flag_src).
+	if err := PublishFact(noteSrcPre, flagKey, true); err == nil || !strings.Contains(err.Error(), "cannot publish fact bound to") {
+		t.Fatalf("expected source impersonation rejection, got %v", err)
+	}
+	// Wrong-context write at acme.pre for acme.note (bound only to acme.rejected) fails.
+	if err := PublishFact(noteSrcPre, noteKey, "wrong-anchor"); err == nil || !strings.Contains(err.Error(), "not applicable") {
 		t.Fatalf("expected wrong-context rejection, got %v", err)
 	}
 
@@ -267,14 +293,14 @@ func TestFactPublisherAuthorityPresenceAndWrongContext(t *testing.T) {
 	if pubPre.Present(flagKey.Name) {
 		t.Fatal("acme.flag should not be present before write")
 	}
-	if err := PublishFact(pubPre, flagKey, false); err != nil {
+	if err := PublishFact(flagSrc, flagKey, false); err != nil {
 		t.Fatalf("PublishFact(false): %v", err)
 	}
 	if !pubPre.Present(flagKey.Name) {
 		t.Fatal("acme.flag should be marked present after explicit false write")
 	}
 
-	// Authority precedence: diagnostic cannot override authoritative; conflicting same-authority fails.
+	// Authority precedence: diagnostic cannot write engine facts and cannot override authoritative.
 	pubRej, err := set.NewPublisher(EvaluationContext{Anchor: "acme.rejected"})
 	if err != nil {
 		t.Fatalf("NewPublisher(acme.rejected): %v", err)
@@ -282,36 +308,127 @@ func TestFactPublisherAuthorityPresenceAndWrongContext(t *testing.T) {
 	if err := pubRej.ValidateRequired(); err == nil || !strings.Contains(err.Error(), "required fact absent") {
 		t.Fatalf("expected required fact error before write, got %v", err)
 	}
-	if err := pubRej.PublishWithAuthority(noteKey.Name, "diag-low", AuthorityDiagnostic, "diag.src"); err != nil {
+	diagPub, err := pubRej.Diagnostic("diag.metadata")
+	if err != nil {
+		t.Fatalf("Diagnostic: %v", err)
+	}
+	if err := PublishDiagnosticFact(diagPub, counterKey, int64(99)); err == nil || !strings.Contains(err.Error(), "engine-authority") {
+		t.Fatalf("expected diagnostic write to engine fact to be rejected, got %v", err)
+	}
+	if err := PublishDiagnosticFact(diagPub, noteKey, "diag-low"); err != nil {
 		t.Fatalf("diagnostic write failed: %v", err)
 	}
-	if err := pubRej.PublishWithAuthority(noteKey.Name, "auth-real", AuthorityAuthoritative, "acme.note_src"); err != nil {
+	noteSrcRej, err := pubRej.ForSource("acme.note_src")
+	if err != nil {
+		t.Fatalf("ForSource(acme.note_src): %v", err)
+	}
+	if err := PublishFact(noteSrcRej, noteKey, "auth-real"); err != nil {
 		t.Fatalf("authoritative override failed: %v", err)
 	}
-	if err := pubRej.PublishWithAuthority(noteKey.Name, "diag-spoof", AuthorityDiagnostic, "diag.spoof"); err != nil {
-		t.Fatalf("lower-authority write should be ignored without error, got %v", err)
+	if err := PublishDiagnosticFact(diagPub, noteKey, "diag-spoof"); err != nil {
+		t.Fatalf("lower-authority diagnostic write should be ignored without error, got %v", err)
 	}
 	got, ok := noteKey.Read(pubRej.Project())
 	if !ok || got != "auth-real" {
 		t.Fatalf("authoritative value was overwritten: got %q, want %q", got, "auth-real")
 	}
-	if err := pubRej.PublishWithAuthority(noteKey.Name, "conflict", AuthorityAuthoritative, "other.src"); err == nil || !strings.Contains(err.Error(), "conflicting") {
-		t.Fatalf("expected conflicting same-authority error, got %v", err)
-	}
 }
 
-func TestInstalledHostBindingsValidateAndStayDistinctFromCustom(t *testing.T) {
+func TestInstalledHostBindingsRealCallablesAndOmissionFailures(t *testing.T) {
 	t.Parallel()
 	installed := InstalledEngineDeclaration()
 	if installed == nil {
 		t.Fatal("InstalledEngineDeclaration returned nil")
 	}
+	env, err := installed.Environment()
+	if err != nil {
+		t.Fatalf("installed.Environment(): %v", err)
+	}
 	bindings, err := HostBindings(installed)
 	if err != nil {
 		t.Fatalf("HostBindings(installed): %v", err)
 	}
-	if len(bindings.FactBindings("paintedwolf.review_reason")) != 1 {
-		t.Fatalf("expected paintedwolf.review_reason binding, got %+v", bindings.FactBindings("paintedwolf.review_reason"))
+
+	// Verify real nonzero input-dependent observation function calls (never placeholder zeros).
+	gc := NewGuardContext()
+	gc.Anchor = AnchorToolPreInvoke
+	gc.Invocation.ToolArgs = map[string]any{
+		"path":    "/workspace/alpha.go",
+		"limit":   int64(42),
+		"dry_run": true,
+	}
+	gc.MCP.MCPFields = map[string]any{
+		"ok":    true,
+		"count": int64(7),
+	}
+	evalCtx := EvaluationContext{
+		Anchor: AnchorToolPreInvoke,
+		Guard:  gc,
+		CounterReader: func(ruleID string, kind CounterKind) int64 {
+			if ruleID == "RULE_ALPHA" && kind == CounterFire {
+				return 3
+			}
+			if ruleID == "RULE_ALPHA" && kind == CounterBreaker {
+				return 2
+			}
+			return 0
+		},
+	}
+
+	if got, err := bindings.CallFunction("fire_count_of", evalCtx, "RULE_ALPHA"); err != nil || got != int64(3) {
+		t.Fatalf("fire_count_of(RULE_ALPHA) = (%v, %v), want (3, nil)", got, err)
+	}
+	if got, err := bindings.CallFunction("breaker_count_of", evalCtx, "RULE_ALPHA"); err != nil || got != int64(2) {
+		t.Fatalf("breaker_count_of(RULE_ALPHA) = (%v, %v), want (2, nil)", got, err)
+	}
+	if got, err := bindings.CallFunction("paintedwolf.tool_arg_string", evalCtx, "path"); err != nil || got != "/workspace/alpha.go" {
+		t.Fatalf("tool_arg_string(path) = (%v, %v), want (/workspace/alpha.go, nil)", got, err)
+	}
+	if got, err := bindings.CallFunction("paintedwolf.tool_arg_int", evalCtx, "limit"); err != nil || got != int64(42) {
+		t.Fatalf("tool_arg_int(limit) = (%v, %v), want (42, nil)", got, err)
+	}
+	if got, err := bindings.CallFunction("paintedwolf.tool_arg_bool", evalCtx, "dry_run"); err != nil || got != true {
+		t.Fatalf("tool_arg_bool(dry_run) = (%v, %v), want (true, nil)", got, err)
+	}
+	if got, err := bindings.CallFunction("mcp_field_bool", evalCtx, "ok"); err != nil || got != true {
+		t.Fatalf("mcp_field_bool(ok) = (%v, %v), want (true, nil)", got, err)
+	}
+	if got, err := bindings.CallFunction("mcp_field_int", evalCtx, "count"); err != nil || got != int64(7) {
+		t.Fatalf("mcp_field_int(count) = (%v, %v), want (7, nil)", got, err)
+	}
+
+	// Prove removing an actual registration from EACH migrated domain fails startup assembly
+	// (because required targets derive independently from decl + env, never from regs).
+	fullRegs, err := buildHostBindingRegistrations(installed, env)
+	if err != nil {
+		t.Fatalf("buildHostBindingRegistrations: %v", err)
+	}
+	omissions := []struct {
+		domain string
+		name   string
+	}{
+		{"engine_counter", "fire_count"},
+		{"occurrence_identity", "paintedwolf.anchor"},
+		{"review_detail", "paintedwolf.review_reason"},
+		{"host_callable", "paintedwolf.tool_arg_string"},
+		{"mcp_callable", "mcp_field_int"},
+	}
+	for _, tc := range omissions {
+		t.Run("omitted_"+tc.domain, func(t *testing.T) {
+			pruned := make([]BindingRegistration, 0, len(fullRegs)-1)
+			for _, r := range fullRegs {
+				if r.Name != tc.name {
+					pruned = append(pruned, r)
+				}
+			}
+			if len(pruned) != len(fullRegs)-1 {
+				t.Fatalf("expected to prune exactly one registration for %s", tc.name)
+			}
+			_, err := assembleHostBindings(installed, env, pruned)
+			if err == nil || !strings.Contains(err.Error(), "missing binding") || !strings.Contains(err.Error(), tc.name) {
+				t.Fatalf("omitting %s (%s) must fail assembly with missing binding naming %s, got %v", tc.domain, tc.name, tc.name, err)
+			}
+		})
 	}
 
 	// Verify wrong-context isolation on activation(gc): review_reason is bound to tool.rejected, not tool.pre_invoke.

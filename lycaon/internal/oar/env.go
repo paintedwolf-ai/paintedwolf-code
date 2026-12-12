@@ -84,12 +84,18 @@ func (h *evalHolder) counterOf(id string, kind CounterKind) int64 {
 }
 
 func specObservationFuncs(holder *evalHolder) map[string]func(any) (any, error) {
+	decl := InstalledEngineDeclaration()
+	var bindings *BindingSet
+	if decl != nil {
+		bindings, _ = decl.HostBindingSet()
+	}
 	out := make(map[string]func(any) (any, error), len(observationFns))
 	for _, f := range observationFns {
 		fn := f
 		name := publishedName(fn.name, fn.tier)
 		out[name] = func(arg any) (any, error) {
-			if gc := holder.get(); gc != nil && gc.Published != nil {
+			gc := holder.get()
+			if gc != nil && gc.Published != nil {
 				if v, ok := gc.Published[name]; ok {
 					return v, nil
 				}
@@ -97,6 +103,19 @@ func specObservationFuncs(holder *evalHolder) map[string]func(any) (any, error) 
 			s, ok := arg.(string)
 			if !ok {
 				return zeroForFactType(fn.ret), nil
+			}
+			if bindings != nil && len(bindings.FunctionBindings(name)) > 0 {
+				var anchor, role string
+				if gc != nil {
+					anchor = gc.Anchor
+					role = gc.Session.Role
+				}
+				return bindings.CallFunction(name, EvaluationContext{
+					Anchor:        anchor,
+					SessionRole:   role,
+					Guard:         gc,
+					CounterReader: holder.counterOf,
+				}, s)
 			}
 			return fn.bind(holder, s)
 		}

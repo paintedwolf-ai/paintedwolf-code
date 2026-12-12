@@ -2,18 +2,21 @@ package oar
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/oarcopy"
 	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 const reviewDetailSourceSymbol = "github.com/lycaon/lycaon/internal/workflow/review.rejectSubmitVerdict"
 
 // HostBindings assembles and validates the host's typed OAR bindings against decl.
-// While full producer migration across every domain is in progress, assembly runs in
-// interim mode (RequireComplete: false) while strictly enforcing completeness for
-// all engine-maintained facts, occurrence identity facts, review detail facts, and
-// all declared observation functions.
+// Required facts and functions are derived independently from decl and its resolved
+// environment (never from the registration slice itself), covering:
+//   - all engine-maintained core counters and occurrence identity facts across all anchors,
+//   - all review_detail-annotated host facts at AnchorToolRejected, and
+//   - every observation function declared in the resolved environment.
 func HostBindings(decl *EngineDeclaration) (*BindingSet, error) {
 	if decl == nil {
 		return nil, fmt.Errorf("oar host bindings: nil engine declaration")
@@ -22,37 +25,70 @@ func HostBindings(decl *EngineDeclaration) (*BindingSet, error) {
 	if err != nil {
 		return nil, err
 	}
-	regs, requiredFacts, requiredFns, err := buildHostBindingRegistrations(decl, env)
+	regs, err := buildHostBindingRegistrations(decl, env)
 	if err != nil {
 		return nil, err
 	}
+	return assembleHostBindings(decl, env, regs)
+}
+
+func assembleHostBindings(
+	decl *EngineDeclaration,
+	env *oarcore.Environment,
+	regs []BindingRegistration,
+) (*BindingSet, error) {
+	requiredFacts, requiredFactAnchors, requiredFns := requiredHostTargets(decl, env)
 	return AssembleBindings(env, regs, AssemblyOptions{
-		RequireComplete:   false,
-		RequiredFacts:     requiredFacts,
-		RequiredFunctions: requiredFns,
+		RequireComplete:     false,
+		RequiredFacts:       requiredFacts,
+		RequiredFactAnchors: requiredFactAnchors,
+		RequiredFunctions:   requiredFns,
 	})
+}
+
+// requiredHostTargets derives the required migrated bindings independently from decl and env.
+func requiredHostTargets(
+	decl *EngineDeclaration,
+	env *oarcore.Environment,
+) (requiredFacts []string, requiredFactAnchors map[string][]string, requiredFns []string) {
+	factSet := map[string]bool{}
+	for name := range env.Facts {
+		if oarcore.IsEngineMaintained(name) || occurrenceIdentityFacts[name] {
+			factSet[name] = true
+		}
+	}
+	for name := range factSet {
+		requiredFacts = append(requiredFacts, name)
+	}
+	sort.Strings(requiredFacts)
+
+	requiredFactAnchors = make(map[string][]string)
+	for _, f := range decl.HostFacts {
+		if strings.TrimSpace(f.ReviewDetail) != "" {
+			requiredFactAnchors[f.Name] = []string{AnchorToolRejected}
+		}
+	}
+
+	for name := range env.Functions {
+		requiredFns = append(requiredFns, name)
+	}
+	sort.Strings(requiredFns)
+	return requiredFacts, requiredFactAnchors, requiredFns
 }
 
 func buildHostBindingRegistrations(
 	decl *EngineDeclaration,
 	env *oarcore.Environment,
-) (regs []BindingRegistration, requiredFacts, requiredFns []string, err error) {
+) ([]BindingRegistration, error) {
+	var regs []BindingRegistration
 	regs = append(regs, engineIdentityRegistrations(env)...)
-	for _, r := range regs {
-		requiredFacts = append(requiredFacts, r.Name)
-	}
 	reviewRegs, err := reviewDetailRegistrations(decl, env)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
 	regs = append(regs, reviewRegs...)
-
-	fnRegs := hostFunctionRegistrations(env)
-	for _, r := range fnRegs {
-		requiredFns = append(requiredFns, r.Name)
-	}
-	regs = append(regs, fnRegs...)
-	return regs, requiredFacts, requiredFns, nil
+	regs = append(regs, hostFunctionRegistrations(env)...)
+	return regs, nil
 }
 
 func engineIdentityRegistrations(env *oarcore.Environment) []BindingRegistration {
@@ -126,29 +162,79 @@ func reviewDetailRegistrations(decl *EngineDeclaration, env *oarcore.Environment
 	return out, nil
 }
 
+// hostFunctionRegistrations binds the real domain implementations for core, standard-profile,
+// and host observation functions. It never fabricates placeholder handlers from env.Functions.
 func hostFunctionRegistrations(env *oarcore.Environment) []BindingRegistration {
-	out := make([]BindingRegistration, 0, len(env.Functions))
-	for name, fnDecl := range env.Functions {
-		fnName := name
-		sig := fnDecl.Sig
-		out = append(out, BindingRegistration{
-			Kind:        BindingKindFunction,
-			Name:        fnName,
-			FunctionSig: sig,
-			Source: FactSource{
-				Symbol: "github.com/lycaon/lycaon/internal/oar.specObservationFuncs",
-				Kind:   SourcePureDerivation,
+	allAnchors := FactApplicability{AllApplicableAnchors: true}
+	regs := []BindingRegistration{
+		CallableBinding(
+			NewFunctionKey[string, int64]("fire_count_of", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeInt}),
+			FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.CounterStore", Kind: SourceEngineCounter, Description: "another rule's pre-occurrence fire counter"},
+			allAnchors, AbsenceZeroDefault, AuthorityEngine,
+			func(evalCtx EvaluationContext, ruleID string) (int64, error) {
+				if evalCtx.CounterReader == nil {
+					return 0, nil
+				}
+				return evalCtx.CounterReader(ruleID, CounterFire), nil
 			},
-			Applicability: FactApplicability{AllApplicableAnchors: true},
-			Capture:       CaptureFunction,
-			Absence:       AbsenceZeroDefault,
-			Authority:     AuthorityAuthoritative,
-			Function: func(arg any) (any, error) {
-				return zeroValueForOARType(sig.Ret), nil
+		),
+		CallableBinding(
+			NewFunctionKey[string, int64]("breaker_count_of", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeInt}),
+			FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.CounterStore", Kind: SourceEngineCounter, Description: "another rule's pre-occurrence breaker counter"},
+			allAnchors, AbsenceZeroDefault, AuthorityEngine,
+			func(evalCtx EvaluationContext, ruleID string) (int64, error) {
+				if evalCtx.CounterReader == nil {
+					return 0, nil
+				}
+				return evalCtx.CounterReader(ruleID, CounterBreaker), nil
 			},
-		})
+		),
+		CallableBinding(
+			NewFunctionKey[string, string](oarcopy.HostFactNamespace+".tool_arg_string", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeString}),
+			FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.EvalToolArgString", Kind: SourceTypedEvent, Description: "string tool argument accessor"},
+			allAnchors, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(evalCtx EvaluationContext, key string) (string, error) {
+				return EvalToolArgString(evalCtx.Guard, key), nil
+			},
+		),
+		CallableBinding(
+			NewFunctionKey[string, int64](oarcopy.HostFactNamespace+".tool_arg_int", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeInt}),
+			FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.EvalToolArgInt", Kind: SourceTypedEvent, Description: "integer tool argument accessor"},
+			allAnchors, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(evalCtx EvaluationContext, key string) (int64, error) {
+				return EvalToolArgInt(evalCtx.Guard, key), nil
+			},
+		),
+		CallableBinding(
+			NewFunctionKey[string, bool](oarcopy.HostFactNamespace+".tool_arg_bool", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeBool}),
+			FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.EvalToolArgBool", Kind: SourceTypedEvent, Description: "boolean tool argument accessor"},
+			allAnchors, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(evalCtx EvaluationContext, key string) (bool, error) {
+				return EvalToolArgBool(evalCtx.Guard, key), nil
+			},
+		),
 	}
-	return out
+	if env.Profiles[oarcopy.ProfileMCP] {
+		regs = append(regs,
+			CallableBinding(
+				NewFunctionKey[string, bool]("mcp_field_bool", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeBool}),
+				FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.mcpMember", Kind: SourceTypedEvent, Description: "boolean member of mcp_result"},
+				allAnchors, AbsenceZeroDefault, AuthorityAuthoritative,
+				func(evalCtx EvaluationContext, field string) (bool, error) {
+					return mcpMember[bool](evalCtx.Guard, field)
+				},
+			),
+			CallableBinding(
+				NewFunctionKey[string, int64]("mcp_field_int", oarcore.FunctionSig{Arg: oarcore.TypeString, Ret: oarcore.TypeInt}),
+				FactSource{Symbol: "github.com/lycaon/lycaon/internal/oar.mcpMember", Kind: SourceTypedEvent, Description: "integer member of mcp_result"},
+				allAnchors, AbsenceZeroDefault, AuthorityAuthoritative,
+				func(evalCtx EvaluationContext, field string) (int64, error) {
+					return mcpMember[int64](evalCtx.Guard, field)
+				},
+			),
+		)
+	}
+	return regs
 }
 
 func (d *EngineDeclaration) requireHostBindings() error {
@@ -173,8 +259,8 @@ func (d *EngineDeclaration) HostBindingSet() (*BindingSet, error) {
 
 // publishTypedReviewFacts routes declared review_detail facts through the validated
 // typed BindingSet publisher when evaluating at an applicable anchor, ensuring
-// authoritative review refusal details are typed and cannot be overwritten by
-// lower-authority diagnostic metadata or published at inapplicable anchors.
+// authoritative review refusal details are typed, bound to their declared source symbol,
+// and cannot be published at inapplicable anchors.
 func publishTypedReviewFacts(gc *GuardContext, out map[string]any) {
 	if gc == nil || gc.Anchor == "" {
 		return
@@ -190,6 +276,7 @@ func publishTypedReviewFacts(gc *GuardContext, out map[string]any) {
 	pub, err := bindings.NewPublisher(EvaluationContext{
 		Anchor:      gc.Anchor,
 		SessionRole: gc.Session.Role,
+		Guard:       gc,
 	})
 	if err != nil {
 		return
@@ -203,13 +290,11 @@ func publishTypedReviewFacts(gc *GuardContext, out map[string]any) {
 			continue
 		}
 		if raw, exists := gc.ObservationData[bare]; exists {
-			if err := pub.PublishValue(f.Name, raw); err == nil {
+			if err := pub.publishBoundValue(f.Name, raw, reviewDetailSourceSymbol); err == nil {
 				out[f.Name] = pub.Project()[f.Name]
 				continue
 			}
 		}
-		// If the binding is not applicable at this anchor (for example, tool.pre_invoke),
-		// do not let untrusted diagnostic data publish a review fact here.
 		if _, selErr := bindings.selectFactBinding(f.Name, pub.evalCtx); selErr != nil {
 			delete(out, f.Name)
 		}

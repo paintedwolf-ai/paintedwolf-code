@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -37,7 +38,7 @@ func completeTestReaderRegs() []ReaderBindingRegistration {
 	}
 }
 
-func TestReaderBindingAssemblyRejections(t *testing.T) {
+func TestReaderBindingAssemblyRejectionsAndImpersonation(t *testing.T) {
 	t.Parallel()
 	vocab := testReaderVocab(t)
 
@@ -111,7 +112,7 @@ func TestReaderBindingAssemblyRejections(t *testing.T) {
 		}
 	})
 
-	t.Run("rejects_wrong_context_and_out_of_domain_family_member_at_runtime", func(t *testing.T) {
+	t.Run("rejects_wrong_context_impersonation_and_out_of_domain_family_member", func(t *testing.T) {
 		workerOnly := NewReaderScalarBinding(ReaderFactHasGit,
 			ReaderFactSource{Symbol: "test.worker_only", Kind: ReaderSourceSession},
 			ReaderApplicability{Roles: []string{ReaderRoleWorker}}, ReaderCaptureRequestSnapshot, ReaderAbsenceZeroDefault, ReaderAuthoritySession)
@@ -126,13 +127,30 @@ func TestReaderBindingAssemblyRejections(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewPublisher(coordinator): %v", err)
 		}
-		if err := PublishReaderScalar(coordPub, ReaderFactHasGit, true); err == nil || !strings.Contains(err.Error(), "not applicable") {
+		if _, err := coordPub.ForSource("test.unregistered"); err == nil || !strings.Contains(err.Error(), "unregistered source") {
+			t.Fatalf("expected unregistered source rejection, got %v", err)
+		}
+		workerSrc, err := coordPub.ForSource("test.worker_only")
+		if err != nil {
+			t.Fatalf("ForSource(test.worker_only): %v", err)
+		}
+		famSrc, err := coordPub.ForSource("test.fam")
+		if err != nil {
+			t.Fatalf("ForSource(test.fam): %v", err)
+		}
+		// Wrong-role rejection.
+		if err := PublishReaderScalar(workerSrc, ReaderFactHasGit, true); err == nil || !strings.Contains(err.Error(), "not applicable") {
 			t.Fatalf("expected wrong-role rejection, got %v", err)
 		}
-		if err := PublishReaderFamilyMember(coordPub, ReaderFamilyProfileHas, "nonexistent_tool", true); err == nil || !strings.Contains(err.Error(), "outside effective") {
+		// Source impersonation rejection: workerSrc cannot publish profile_has (bound to test.fam).
+		if err := PublishReaderFamilyMember(workerSrc, ReaderFamilyProfileHas, "read_file", true); err == nil || !strings.Contains(err.Error(), "cannot publish family bound to") {
+			t.Fatalf("expected source impersonation rejection on family, got %v", err)
+		}
+		// Out-of-domain family member rejection.
+		if err := PublishReaderFamilyMember(famSrc, ReaderFamilyProfileHas, "nonexistent_tool", true); err == nil || !strings.Contains(err.Error(), "outside effective") {
 			t.Fatalf("expected out-of-domain family member rejection, got %v", err)
 		}
-		if err := PublishReaderFamilyMember(coordPub, ReaderFamilyProfileHas, "read_file", true); err != nil {
+		if err := PublishReaderFamilyMember(famSrc, ReaderFamilyProfileHas, "read_file", true); err != nil {
 			t.Fatalf("valid family member write failed: %v", err)
 		}
 		got, ok := ReaderFamilyProfileHas.ReadMember(coordPub.Project(), "read_file")
@@ -140,6 +158,104 @@ func TestReaderBindingAssemblyRejections(t *testing.T) {
 			t.Fatalf("ReadMember(read_file) = (%v, %v), want (true, true)", got, ok)
 		}
 	})
+}
+
+func TestHostReaderBindingsOmissionFailuresAndReloadSnapshotPreservation(t *testing.T) {
+	eff, err := extpacks.CatalogForConsumers()
+	if err != nil {
+		t.Fatalf("CatalogForConsumers: %v", err)
+	}
+	vocab, err := BuildReaderFactVocabulary(eff)
+	if err != nil {
+		t.Fatalf("BuildReaderFactVocabulary: %v", err)
+	}
+
+	// Prove removing an actual registration from EACH migrated Reader domain fails assembly.
+	fullRegs := wiredHostReaderRegistrations()
+	omissions := []struct {
+		domain string
+		name   string
+	}{
+		{"session_scalar", "web_search_enabled"},
+		{"derived_scalar", "multi_root"},
+		{"profile_has_family", "profile_has_{tool}"},
+	}
+	for _, tc := range omissions {
+		t.Run("omitted_"+tc.domain, func(t *testing.T) {
+			pruned := make([]ReaderBindingRegistration, 0, len(fullRegs)-1)
+			for _, r := range fullRegs {
+				if r.Name != tc.name {
+					pruned = append(pruned, r)
+				}
+			}
+			if len(pruned) != len(fullRegs)-1 {
+				t.Fatalf("expected to prune one registration for %s", tc.name)
+			}
+			_, err := assembleHostReaderBindings(vocab, pruned)
+			if err == nil || !strings.Contains(err.Error(), "missing binding") || !strings.Contains(err.Error(), tc.name) {
+				t.Fatalf("omitting %s (%s) must fail assembly naming %s, got %v", tc.domain, tc.name, tc.name, err)
+			}
+		})
+	}
+
+	// Verify per-catalog caching and in-flight snapshot preservation across catalog reload/customization.
+	bindingsV1a, err := HostReaderBindings(eff)
+	if err != nil {
+		t.Fatalf("HostReaderBindings(v1): %v", err)
+	}
+	bindingsV1b, err := HostReaderBindings(eff)
+	if err != nil {
+		t.Fatalf("HostReaderBindings(v1 second call): %v", err)
+	}
+	if bindingsV1a != bindingsV1b {
+		t.Fatal("HostReaderBindings should resolve once per effective catalog revision")
+	}
+
+	// Start an in-flight publisher captured on v1.
+	pubV1, err := bindingsV1a.NewPublisher(ReaderRoleCoordinator)
+	if err != nil {
+		t.Fatalf("NewPublisher(v1): %v", err)
+	}
+	famPubV1, err := pubV1.ForSource(readerSourceProfileHas)
+	if err != nil {
+		t.Fatalf("ForSource(v1): %v", err)
+	}
+
+	// Reload into a customized catalog revision v2 that adds a custom tool schema.
+	customized := *eff
+	customized.Revision = eff.Revision + "-custom-tool-v2"
+	customized.Loaded = maps.Clone(eff.Loaded)
+	customized.Loaded["tools/schemas/custom_probe"] = extpacks.UnitEffective{
+		WinnerPackID: "custom/ext",
+		Content:      []byte("{}"),
+	}
+	bindingsV2, err := HostReaderBindings(&customized)
+	if err != nil {
+		t.Fatalf("HostReaderBindings(v2): %v", err)
+	}
+	if bindingsV2 == bindingsV1a {
+		t.Fatal("catalog reload must produce a distinct validated ReaderBindingSet")
+	}
+
+	// In-flight v1 publisher must retain its captured v1 domain and reject custom_probe.
+	if err := PublishReaderFamilyMember(famPubV1, ReaderFamilyProfileHas, "custom_probe", true); err == nil || !strings.Contains(err.Error(), "outside effective") {
+		t.Fatalf("in-flight v1 publisher must reject v2 custom tool, got %v", err)
+	}
+	// New v2 publisher must admit custom_probe and still reject undeclared tools.
+	pubV2, err := bindingsV2.NewPublisher(ReaderRoleCoordinator)
+	if err != nil {
+		t.Fatalf("NewPublisher(v2): %v", err)
+	}
+	famPubV2, err := pubV2.ForSource(readerSourceProfileHas)
+	if err != nil {
+		t.Fatalf("ForSource(v2): %v", err)
+	}
+	if err := PublishReaderFamilyMember(famPubV2, ReaderFamilyProfileHas, "custom_probe", true); err != nil {
+		t.Fatalf("reloaded v2 publisher must admit custom_probe: %v", err)
+	}
+	if err := PublishReaderFamilyMember(famPubV2, ReaderFamilyProfileHas, "still_undeclared", true); err == nil || !strings.Contains(err.Error(), "outside effective") {
+		t.Fatalf("reloaded v2 publisher must reject undeclared tool, got %v", err)
+	}
 }
 
 // TestLiveReaderObservationBindingsCatchSameTypeSwapsAndSessionLeakage exercises

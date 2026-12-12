@@ -21,6 +21,10 @@ type AssemblyOptions struct {
 	RequireComplete   bool
 	RequiredFacts     []string
 	RequiredFunctions []string
+	// RequiredFactAnchors specifies per-fact required anchors (for example, anchor-scoped
+	// review details that apply only at tool.rejected). Every named fact must exist in the
+	// resolved environment and have bindings covering each of its required anchors.
+	RequiredFactAnchors map[string][]string
 	// RequiredAnchors narrows completeness checks to specific anchors when non-empty.
 	// When empty, every declared anchor in the resolved environment must be covered.
 	RequiredAnchors []string
@@ -34,6 +38,7 @@ type BindingSet struct {
 	sortedAnchors []string
 	facts         map[string][]BindingRegistration
 	functions     map[string][]BindingRegistration
+	sources       map[string]bool
 }
 
 // ResolvedBindingEnvironment pairs a closed OAR environment with its validated binding set.
@@ -69,6 +74,7 @@ func AssembleBindings(env *oarcore.Environment, regs []BindingRegistration, opts
 		sortedAnchors: sortedAnchors,
 		facts:         make(map[string][]BindingRegistration),
 		functions:     make(map[string][]BindingRegistration),
+		sources:       make(map[string]bool),
 	}
 	for _, raw := range regs {
 		reg, err := set.validateRegistration(raw)
@@ -114,6 +120,7 @@ func (s *BindingSet) CallFunction(name string, evalCtx EvaluationContext, arg an
 	if s == nil {
 		return nil, fmt.Errorf("oar binding set: nil binding set")
 	}
+	evalCtx.Anchor = s.normalizeAnchor(evalCtx.Anchor)
 	reg, err := s.selectFunctionBinding(name, evalCtx)
 	if err != nil {
 		return nil, err
@@ -121,7 +128,11 @@ func (s *BindingSet) CallFunction(name string, evalCtx EvaluationContext, arg an
 	if reg.Function == nil {
 		return nil, fmt.Errorf("oar function binding %s: nil handler", name)
 	}
-	return reg.Function(arg)
+	return reg.Function(evalCtx, arg)
+}
+
+func (s *BindingSet) hasSourceSymbol(symbol string) bool {
+	return s != nil && s.sources[symbol]
 }
 
 func declaredEnvironmentAnchors(env *oarcore.Environment) (map[string]bool, []string) {
@@ -306,6 +317,7 @@ func (s *BindingSet) addRegistration(reg BindingRegistration) error {
 		}
 	}
 	target[reg.Name] = append(target[reg.Name], reg)
+	s.sources[reg.Source.Symbol] = true
 	return nil
 }
 
@@ -371,6 +383,23 @@ func (s *BindingSet) validateCompleteness(opts AssemblyOptions) error {
 			return fmt.Errorf("oar binding assembly: required fact %s is not declared in environment", name)
 		}
 		if err := s.checkCovered(BindingKindFact, name, requiredAnchors); err != nil {
+			return err
+		}
+	}
+	factAnchorNames := make([]string, 0, len(opts.RequiredFactAnchors))
+	for name := range opts.RequiredFactAnchors {
+		factAnchorNames = append(factAnchorNames, name)
+	}
+	sort.Strings(factAnchorNames)
+	for _, name := range factAnchorNames {
+		if _, ok := s.env.Facts[name]; !ok {
+			return fmt.Errorf("oar binding assembly: required fact %s is not declared in environment", name)
+		}
+		anchors, err := s.resolveRequiredAnchors(opts.RequiredFactAnchors[name])
+		if err != nil {
+			return err
+		}
+		if err := s.checkCovered(BindingKindFact, name, anchors); err != nil {
 			return err
 		}
 	}

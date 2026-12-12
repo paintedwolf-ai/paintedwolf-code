@@ -248,10 +248,11 @@ type ReaderAssemblyOptions struct {
 // ReaderBindingSet is an immutable, validated set of Reader bindings resolved against
 // one specific ReaderFactVocabulary (derived from reader-facts.yaml + effective catalog).
 type ReaderBindingSet struct {
-	vocab          ReaderFactVocabulary
-	familyByPat    map[string]ReaderFactFamilySpec
-	scalars        map[string][]ReaderBindingRegistration
-	families       map[string][]ReaderBindingRegistration
+	vocab       ReaderFactVocabulary
+	familyByPat map[string]ReaderFactFamilySpec
+	scalars     map[string][]ReaderBindingRegistration
+	families    map[string][]ReaderBindingRegistration
+	sources     map[string]bool
 }
 
 // AssembleReaderBindings validates and indexes typed Reader bindings against vocab.
@@ -269,6 +270,7 @@ func AssembleReaderBindings(
 		familyByPat: familyByPat,
 		scalars:     make(map[string][]ReaderBindingRegistration),
 		families:    make(map[string][]ReaderBindingRegistration),
+		sources:     make(map[string]bool),
 	}
 	for _, raw := range regs {
 		reg, err := set.validateRegistration(raw)
@@ -383,6 +385,7 @@ func (s *ReaderBindingSet) addRegistration(reg ReaderBindingRegistration) error 
 		}
 	}
 	target[reg.Name] = append(target[reg.Name], reg)
+	s.sources[reg.Source.Symbol] = true
 	return nil
 }
 
@@ -492,27 +495,53 @@ func (s *ReaderBindingSet) NewPublisher(role string) (*ReaderPublisher, error) {
 	}, nil
 }
 
-// PublishReaderScalar writes a typed scalar observation through a validated ReaderPublisher.
-func PublishReaderScalar[T any](pub *ReaderPublisher, key ReaderScalarKey[T], value T) error {
-	if pub == nil {
-		return fmt.Errorf("reader publisher: nil publisher for %s", key.Name)
-	}
-	return pub.publishScalarValue(key.Name, value)
+// ReaderSourcePublisher is a narrow publication capability bound to one declared
+// Reader source symbol. It may publish only scalars and families whose selected binding
+// declares that exact source symbol, using the binding's declared authority.
+type ReaderSourcePublisher struct {
+	pub          *ReaderPublisher
+	sourceSymbol string
 }
 
-// PublishReaderFamilyMember writes a typed family member through a validated ReaderPublisher,
-// checking family declaration, role applicability, and effective-catalog domain membership.
-func PublishReaderFamilyMember[T any](pub *ReaderPublisher, family ReaderFamilyKey[T], member string, value T) error {
-	if pub == nil {
-		return fmt.Errorf("reader publisher: nil publisher for %s", family.Pattern)
+// ForSource returns a narrow publication capability bound to sourceSymbol.
+func (p *ReaderPublisher) ForSource(sourceSymbol string) (*ReaderSourcePublisher, error) {
+	if p == nil || p.set == nil {
+		return nil, fmt.Errorf("reader publisher: uninitialized publisher")
 	}
-	return pub.publishFamilyMemberValue(family.Pattern, member, value)
+	sourceSymbol = strings.TrimSpace(sourceSymbol)
+	if sourceSymbol == "" {
+		return nil, fmt.Errorf("reader publisher: source symbol is required")
+	}
+	if !p.set.sources[sourceSymbol] {
+		return nil, fmt.Errorf("reader publisher: unregistered source symbol %q", sourceSymbol)
+	}
+	return &ReaderSourcePublisher{pub: p, sourceSymbol: sourceSymbol}, nil
 }
 
-func (p *ReaderPublisher) publishScalarValue(name string, value any) error {
+// PublishReaderScalar writes a typed scalar observation through a source-scoped publisher.
+func PublishReaderScalar[T any](sp *ReaderSourcePublisher, key ReaderScalarKey[T], value T) error {
+	if sp == nil || sp.pub == nil {
+		return fmt.Errorf("reader publisher: nil source publisher for %s", key.Name)
+	}
+	return sp.pub.publishScalarValue(key.Name, value, sp.sourceSymbol)
+}
+
+// PublishReaderFamilyMember writes a typed family member through a source-scoped publisher,
+// checking family declaration, source identity, role applicability, and effective-catalog domain membership.
+func PublishReaderFamilyMember[T any](sp *ReaderSourcePublisher, family ReaderFamilyKey[T], member string, value T) error {
+	if sp == nil || sp.pub == nil {
+		return fmt.Errorf("reader publisher: nil source publisher for %s", family.Pattern)
+	}
+	return sp.pub.publishFamilyMemberValue(family.Pattern, member, value, sp.sourceSymbol)
+}
+
+func (p *ReaderPublisher) publishScalarValue(name string, value any, sourceSymbol string) error {
 	reg, err := p.selectScalar(name)
 	if err != nil {
 		return err
+	}
+	if reg.Source.Symbol != sourceSymbol {
+		return fmt.Errorf("reader binding %s: source %q cannot publish fact bound to %q", name, sourceSymbol, reg.Source.Symbol)
 	}
 	if !matchesReaderType(reg.Type, value) {
 		return fmt.Errorf("reader binding %s: value of type %T does not match declared type %s", name, value, reg.Type)
@@ -532,10 +561,13 @@ func (p *ReaderPublisher) publishScalarValue(name string, value any) error {
 	return nil
 }
 
-func (p *ReaderPublisher) publishFamilyMemberValue(pattern, member string, value any) error {
+func (p *ReaderPublisher) publishFamilyMemberValue(pattern, member string, value any, sourceSymbol string) error {
 	reg, err := p.selectFamily(pattern)
 	if err != nil {
 		return err
+	}
+	if reg.Source.Symbol != sourceSymbol {
+		return fmt.Errorf("reader family %s: source %q cannot publish family bound to %q", pattern, sourceSymbol, reg.Source.Symbol)
 	}
 	spec := p.set.familyByPat[pattern]
 	member = strings.TrimSpace(member)
