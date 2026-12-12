@@ -59,14 +59,23 @@ func readTreeVerifyFile(roots evidence.CitationRoots, abs string) ([]byte, bool)
 		candidates = append(candidates, p)
 	}
 	cleanAbs := filepath.Clean(abs)
+	resolvedAbs := cleanAbs
+	if r, err := filepath.EvalSymlinks(filepath.Dir(cleanAbs)); err == nil {
+		resolvedAbs = filepath.Join(filepath.Clean(r), filepath.Base(cleanAbs))
+	}
 	for _, rootDir := range candidates {
 		cleanRoot := filepath.Clean(rootDir)
-		if resolved, err := filepath.EvalSymlinks(cleanRoot); err == nil {
-			cleanRoot = filepath.Clean(resolved)
-		}
 		rel, err := filepath.Rel(cleanRoot, cleanAbs)
 		if err != nil || rel == "." || !filepath.IsLocal(rel) {
-			continue
+			resolvedRoot := cleanRoot
+			if r, evalErr := filepath.EvalSymlinks(cleanRoot); evalErr == nil {
+				resolvedRoot = filepath.Clean(r)
+			}
+			rel, err = filepath.Rel(resolvedRoot, resolvedAbs)
+			if err != nil || rel == "." || !filepath.IsLocal(rel) {
+				continue
+			}
+			cleanRoot = resolvedRoot
 		}
 		readRoot, err := fseffect.OpenReadRoot(cleanRoot)
 		if err != nil {
