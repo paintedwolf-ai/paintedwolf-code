@@ -106,7 +106,7 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
   const jobWorkspace = createWorkerJobWorkspace(
     getLycaonClient,
     () => props.worker().child_session_id?.trim() || props.worker().parent_session_id?.trim() || "",
-    workerId,
+    () => props.worker().id,
   );
   const [requestPagingCheck, setRequestPagingCheck] = createSignal<() => void>();
   createEffect(() => ({ body: activityBody(), pane: paneRoot() }), ({ body, pane }) => {

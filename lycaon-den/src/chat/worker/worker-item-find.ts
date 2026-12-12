@@ -35,7 +35,8 @@ function workerItemSearchText(item: DisplayTranscriptItem): string {
       return workerTranscriptMarkdownSource(item.text);
     case "blueprint_card":
       return item.content;
-    case "activity_span":
+    case "host_notice":
+      return item.text;
     case "workflow_boundary":
       return item.label;
     case "progress_complete":
@@ -47,9 +48,7 @@ function workerItemSearchText(item: DisplayTranscriptItem): string {
     case "workflow_explain":
     case "tool":
     case "activity_group":
-    case "worker_group":
     case "worker_file_edit":
-    case "file_edit":
     case "time_marker":
     case "unread_marker":
     case "turn_tail":

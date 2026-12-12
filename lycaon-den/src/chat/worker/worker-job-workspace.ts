@@ -30,17 +30,24 @@ export async function loadWorkerJobWorkspace(
 export function createWorkerJobWorkspace(
   client: () => Pick<LycaonClient, "getWorkerJobWorkspace"> | null,
   familySessionId: Accessor<string>,
-  jobId: string,
+  jobId: string | Accessor<string>,
 ): Accessor<WorkerJobWorkspace | undefined> {
   const [workspace, setWorkspace] = createSignal<WorkerJobWorkspace>();
-  createEffect(() => ({ sessionId: familySessionId(), host: client() }), ({ sessionId, host }) => {
-    setWorkspace(undefined);
-    if (!sessionId || !host) return;
-    const aborter = new AbortController();
-    void loadWorkerJobWorkspace(host, sessionId, jobId, aborter.signal).then((found) => {
-      if (!aborter.signal.aborted) setWorkspace(found);
-    });
-    return () => aborter.abort();
-  });
+  createEffect(
+    () => ({
+      sessionId: familySessionId(),
+      currentJobId: typeof jobId === "function" ? jobId() : jobId,
+      host: client(),
+    }),
+    ({ sessionId, currentJobId, host }) => {
+      setWorkspace(undefined);
+      if (!sessionId || !currentJobId || !host) return;
+      const aborter = new AbortController();
+      void loadWorkerJobWorkspace(host, sessionId, currentJobId, aborter.signal).then((found) => {
+        if (!aborter.signal.aborted) setWorkspace(found);
+      });
+      return () => aborter.abort();
+    },
+  );
   return workspace;
 }

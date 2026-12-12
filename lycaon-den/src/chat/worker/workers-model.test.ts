@@ -24,7 +24,6 @@ import {
   workerTasksSliceEqual,
   sessionWorkerRows,
 } from "./workers-model.ts";
-import type { TranscriptItem } from "../transcript/projection/transcript-item-model.ts";
 import { allWorkerStatuses, allWorkerSummaryStatuses } from "../../api/enum-registries.ts";
 
 function worker(
