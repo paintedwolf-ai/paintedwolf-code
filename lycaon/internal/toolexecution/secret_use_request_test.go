@@ -11,12 +11,16 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/secretcap"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -366,4 +370,49 @@ func TestSecretsBindingsAndLiveVariables(t *testing.T) {
 		t.Fatalf("LiveSecretVariables = (%v, %d)", names, omitted)
 	}
 	s.SetSecretResolver(nil)
+}
+
+func TestServiceConnectionReviewFollowsLiveChatAuthority(t *testing.T) {
+	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
+	testutil.FailErr(t, "open approval store", err)
+	gate := settings.NewRuleApprovalGate(store, settingstest.EmptySources())
+	secrets := &Secrets{Approvals: &Approvals{approvalGate: gate}}
+	ports := []uint16{8080, 9090}
+	ctx := withSecretUse(t.Context(), &secretUseDeclaration{connectPorts: slices.Clone(ports)})
+	check := func(chat, project string, want []uint16) {
+		t.Helper()
+		tc := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "worker", RootSessionID: chat, ProjectID: project}}
+		if got := secrets.requestedServiceConnections(ctx, tc); !slices.Equal(got, want) {
+			t.Fatalf("connections for %s/%s = %v, want %v", chat, project, got, want)
+		}
+		if !slices.Equal(secretUseConnectPorts(ctx), ports) {
+			t.Fatal("grant lookup changed declared ports")
+		}
+	}
+	grant := func(id string, port hitl.LocalPort) {
+		t.Helper()
+		applied, err := gate.ApplyGrant(hitl.ApprovalGrant{
+			ID: id, Scope: hitl.ApprovalGrantScopeChat, ChatSessionID: "chat", ProjectID: "project",
+			Predicate: hitl.ApprovalGrantPredicate{Category: hitl.ApprovalGrantCategoryLocalPort, LocalPort: &port, Pattern: port.Pattern()},
+		})
+		testutil.FailErr(t, "apply port grant", err)
+		if !applied {
+			t.Fatalf("port grant %s was not applied", id)
+		}
+	}
+	check("chat", "project", ports)
+	grant("listen", hitl.LocalPort{AnyPort: true, Listen: true})
+	check("chat", "project", ports)
+	grant("first", hitl.LocalPort{Port: 8080, Connect: true})
+	check("chat", "project", []uint16{9090})
+	grant("all", hitl.LocalPort{AnyPort: true, Connect: true})
+	check("chat", "project", nil)
+	check("other", "project", ports)
+	check("chat", "other", ports)
+	revoked, err := gate.RevokeGrant("all")
+	testutil.FailErr(t, "revoke port grant", err)
+	if !revoked {
+		t.Fatal("port grant was not revoked")
+	}
+	check("chat", "project", []uint16{9090})
 }

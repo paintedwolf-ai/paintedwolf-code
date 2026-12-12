@@ -176,6 +176,9 @@ jobs:
           PW_UNSIGNED_RELEASE_DIR="$release" ./task test:digest -- ./cmd/lycaon \
             -run '^TestMacOSUnsignedReleaseCustodyRefusalPreservesLegacyFilesAndRefusesTokenPrint$' -count=1
 
+      - name: Verify the versioned corpus with the prepared release engine
+        run: ./task release:preflight -- --require-corpus --sidecar "$RUNNER_TEMP/unsigned-release/pw"
+
   qualification:
     if: ${{ !cancelled() }}
     needs: [source, static, credentials, selection, verification, preparation, custody]

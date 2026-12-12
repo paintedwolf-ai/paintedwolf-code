@@ -33,7 +33,7 @@ def owned_endpoint(child, config, expected):
     return base
 
 
-def verify_semantics(config: Path, fixture: Path, observed: dict, evidence: Path, phase: str):
+def verify_semantics(config: Path, fixture: Path, observed: dict, evidence: Path, phase: str, *, published: bool):
     if config.parts[-2:] != (".config", "paintedwolf"):
         raise ValueError("signed semantic reader requires the release account profile")
     token = secrets.token_urlsafe(32)
@@ -47,7 +47,8 @@ def verify_semantics(config: Path, fixture: Path, observed: dict, evidence: Path
             base = wait_for("signed semantic reader did not open the retained profile",
                             lambda: owned_endpoint(child, config, observed["health"]))
             verifier = Path(__file__).resolve().parents[1] / "upgrade-corpus-semantics.py"
-            subprocess.run([sys.executable, str(verifier), "verify", "--base", base, "--token-stdin",
+            mode = "verify-published" if published else "verify"
+            subprocess.run([sys.executable, str(verifier), mode, "--base", base, "--token-stdin",
                             "--fixture", str(fixture), "--config-dir", str(config)], input=token.encode(),
                            stdout=log, stderr=log, check=True, timeout=120, env=env)
         finally:
