@@ -1,8 +1,9 @@
 import { expect, type Page, type Route } from "@playwright/test";
-import type { SessionTranscriptPage, WorkerTask, WorkerListResponse } from "../src/api/types.ts";
+import type { SessionTranscriptPage, WorkerHistoryResponse, WorkerTask, WorkerListResponse } from "../src/api/types.ts";
 import { bootstrapChatSession, openBottomTab, webE2e } from "./helpers.ts";
 
 const WORKER_ID = "5b0c2f9e-3a7d-4c61-9f0e-7d2b8a4e1c90";
+const WORKER_RECORD_ID = "9c452599-6cf1-4fba-a054-fe3d8ed53992";
 const CHILD_SESSION_ID = "8e1d4c3b-2f6a-4b9e-a7d5-0c9f1e2b3a47";
 const ROWS = 1000;
 
@@ -49,34 +50,55 @@ type PageGate = { edge: "before" | "after"; release: () => void };
 
 async function installWorkerRoutes(page: Page): Promise<{ hold: (edge: "before" | "after") => Promise<PageGate> }> {
   let sessionId = "";
+  let projectId = "";
   let pendingHold: { edge: "before" | "after"; held: (gate: PageGate) => void } | undefined;
   await page.route("**/v1/sessions", async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     const response = await route.fetch();
-    const body = (await response.json()) as { id?: string };
+    const body = (await response.json()) as { id?: string; project_id?: string };
     if (body.id) sessionId = body.id;
+    if (body.project_id) projectId = body.project_id;
     await route.fulfill({ response });
   });
   const worker = (): WorkerTask => ({
     label: "implementer",
     id: WORKER_ID,
+    worker_record_id: WORKER_RECORD_ID,
+    worker_name: "walker",
+    project_id: projectId,
     parent_session_id: sessionId,
     child_session_id: CHILD_SESSION_ID,
     agent_type: "implementer",
     status: "complete",
-    brief: "Walk a long transcript",
     created_at: "2026-09-01T11:00:00Z",
     tool_loops_used: ROWS,
   });
   // The session bootstrap and later roster refreshes both carry the worker.
   await page.route("**/v1/sessions/*/bootstrap", async (route) => {
     const response = await route.fetch();
-    const body = (await response.json()) as { session?: { id?: string }; workers?: WorkerTask[] };
+    const body = (await response.json()) as { session?: { id?: string; project_id?: string }; workers?: WorkerTask[] };
     if (body.session?.id) sessionId = body.session.id;
+    if (body.session?.project_id) projectId = body.session.project_id;
     await route.fulfill({ response, json: { ...body, workers: [worker()] } });
   });
   await page.route("**/v1/workers**", async (route) => {
     if (route.request().method() !== "GET") return route.continue();
+    const url = new URL(route.request().url());
+    if (url.pathname === "/v1/workers/history") {
+      expect(url.searchParams.get("worker")).toBe(WORKER_RECORD_ID);
+      expect(url.searchParams.get("project_id")).toBe(projectId);
+      expect(url.searchParams.get("session_id")).toBe(sessionId);
+      return route.fulfill({ json: {
+        worker_id: WORKER_RECORD_ID,
+        name: "walker",
+        agent_type: "implementer",
+        child_session_id: CHILD_SESSION_ID,
+        brief: "Walk a long transcript",
+        state: "delivered",
+        rounds: [],
+        messages: [],
+      } satisfies WorkerHistoryResponse });
+    }
     await route.fulfill({ json: { workers: [worker()] } satisfies WorkerListResponse });
   });
   await page.route(`**/v1/sessions/${CHILD_SESSION_ID}/messages**`, async (route: Route) => {
@@ -162,6 +184,7 @@ webE2e.describe("worker activity paging", () => {
     await page.getByTestId("workers-tab-row").first().getByRole("button").first().click();
     const activity = page.getByTestId("worker-activity");
     await expect(activity).toBeVisible();
+    await expect(drawerViewport(page).getByTestId("worker-dispatch")).toContainText("Walk a long transcript");
 
     // Meeting the activity from above reads it from the first row.
     await expect(activity.locator("[data-worker-item-key]").first()).toContainText("Step 1.", { timeout: 30_000 });
