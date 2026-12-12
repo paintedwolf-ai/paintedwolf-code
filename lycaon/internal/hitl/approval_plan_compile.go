@@ -151,16 +151,7 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 		presentation.AllowLine = ExecutionAllowLine
 	}
 
-	skipQuiet := map[string]struct{}{}
-	for _, key := range req.QuietSkipKeys {
-		if key = strings.TrimSpace(key); key != "" {
-			skipQuiet[key] = struct{}{}
-		}
-	}
-	options = append(options, QuietOptions(action, req.Decision, req.SecretScreen, func(key string) bool {
-		_, ok := skipQuiet[key]
-		return ok
-	})...)
+	options = append(options, checkpointQuietOptions(action, req)...)
 	if req.SecretScreen != nil && len(req.SecretScreen.Recipients) > 1 {
 		for i := range options {
 			if options[i].Kind == ApprovalOptionQuiet {
@@ -201,16 +192,6 @@ func filesystemPathSubjects(action ProposedAction, req CheckpointRequest) []path
 }
 
 func compiledPathAccessPlan(subjects []pathgrant.Subject, action, displayAction ProposedAction, req CheckpointRequest, rules []ApprovalRuleMatch) (*ApprovalPlan, error) {
-	skipQuiet := map[string]struct{}{}
-	for _, key := range req.QuietSkipKeys {
-		if key = strings.TrimSpace(key); key != "" {
-			skipQuiet[key] = struct{}{}
-		}
-	}
-	quietOpts := QuietOptions(action, req.Decision, nil, func(key string) bool {
-		_, ok := skipQuiet[key]
-		return ok
-	})
 	return PathAccessPlan(
 		subjects,
 		action,
@@ -222,7 +203,7 @@ func compiledPathAccessPlan(subjects []pathgrant.Subject, action, displayAction 
 			req.ConsequenceCode,
 			rules,
 		),
-		WithPathQuietOptions(quietOpts),
+		WithPathQuietOptions(checkpointQuietOptions(action, req)),
 	)
 }
 

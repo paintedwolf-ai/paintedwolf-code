@@ -238,6 +238,7 @@ func TestPreflightUsesSelectedEngineWithoutRebuilding(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"source", "release"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			fixture := newPreflightFixture(t, nil)
 			version := strings.TrimSpace(contractcheck.ReadRepoFile(t, fixture.root, "VERSION"))
 			inventory := filepath.Join(fixture.root, "lycaon/testdata/upgrade-corpus")

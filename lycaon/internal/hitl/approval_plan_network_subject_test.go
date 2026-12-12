@@ -101,6 +101,7 @@ func TestDeclaredEndpointReviewBindsCanonicalSetThroughStorage(t *testing.T) {
 		"changed review": func(r *CheckpointRequest) { r.DeclaredEndpoints.Hosts[0] = "different.example" },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			req := request("a.example")
 			mutate(&req)
 			if _, err := CompileCheckpointApprovalPlan(req); err == nil {
