@@ -235,7 +235,7 @@ func TestCompactionRevisionChangesAndResummarizesUnchangedPageOnce(t *testing.T)
 
 	prompt, err := guidance.RenderCompactionSystemPrompt(t.Context(), guidance.CompactionSessionSummarySystemRef)
 	testutil.FailErr(t, "render system prompt", err)
-	record, err := renderContinuation(t.Context(), compactionSummary{Facts: []string{"revision"}, Completed: []string{"revision"}, Reacquire: []string{"revision"}}, compactedSources(messages[:1], nil), info.RecallAvailable, nil, 0, false)
+	record, err := renderContinuation(t.Context(), compactionSummary{Facts: []string{"revision"}, Completed: []string{"revision"}, Reacquire: []string{"revision"}}, compactedSources(messages[:1], nil), info.RecallAvailable, 0)
 	testutil.FailErr(t, "render revision record", err)
 	modelRev, err := c.summaryRevision(t.Context())
 	testutil.FailErr(t, "summary revision", err)

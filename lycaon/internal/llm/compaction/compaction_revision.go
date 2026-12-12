@@ -28,7 +28,7 @@ func (c *SimpleCompactor) sessionRevision(ctx context.Context, info SessionInfo,
 	if err != nil {
 		return "", err
 	}
-	record, err := renderContinuation(ctx, compactionSummary{Facts: []string{"revision"}, Completed: []string{"revision"}, Reacquire: []string{"revision"}}, compactedSources(messages, nil), info.RecallAvailable, nil, 0, false)
+	record, err := renderContinuation(ctx, compactionSummary{Facts: []string{"revision"}, Completed: []string{"revision"}, Reacquire: []string{"revision"}}, compactedSources(messages, nil), info.RecallAvailable, 0)
 	if err != nil {
 		return "", err
 	}
