@@ -2,11 +2,12 @@ import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, w
 import { homedir } from "node:os";
 import path from "node:path";
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
-import type { CheckpointListResponse, SourceWalkResponse, SourceWorkspace, ToolResult } from "../../src/api/types.ts";
+import type { SourceWalkResponse, SourceWorkspace } from "../../src/api/types.ts";
 import {
   apiConfig, apiPostPrompt, bootstrapActiveProject, e2eTempDir, e2eUniqueLabel,
   liveChatStage, settledChatSessionId, waitForChatComposerReady, webE2e,
 } from "../helpers.ts";
+import { settleOutsideCommand } from "./settle-outside-command.ts";
 import { manualHarnessTools } from "../manual-harness-tools.ts";
 
 function outsideFixture(request: APIRequestContext) {
@@ -18,37 +19,6 @@ function outsideFixture(request: APIRequestContext) {
 
 function quotePath(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'";
-}
-
-async function allowOutsideCommand(request: APIRequestContext, sessionId: string, callId: string): Promise<ToolResult> {
-  const { apiUrl, token } = apiConfig();
-  const headers = { Authorization: `Bearer ${token}` };
-  const session = `${apiUrl}/v1/sessions/${sessionId}`;
-  const approved = new Set<string>();
-  let result: ToolResult | undefined;
-  await expect.poll(async () => {
-    const messages = await request.get(`${session}/messages`, { headers });
-    expect(messages.ok(), await messages.text()).toBeTruthy();
-    result = (await messages.json() as { messages: { tool_result?: ToolResult }[] }).messages
-      .find(({ tool_result }) => tool_result?.tool_call_id === callId)?.tool_result;
-    if (result) return true;
-    const pending = await request.get(`${session}/checkpoints?kind=tool_approval`, { headers });
-    expect(pending.ok(), await pending.text()).toBeTruthy();
-    for (const checkpoint of (await pending.json() as CheckpointListResponse).checkpoints) {
-      if (checkpoint.status !== "pending" || approved.has(checkpoint.id)) continue;
-      const { tool_approval: approval } = checkpoint;
-      if (approval?.tool_call_id !== callId || !approval.plan?.recommended_option_id) continue;
-      expect(approval.plan.subject.kind).not.toBe("host_execution");
-      const response = await request.post(`${session}/checkpoints/${checkpoint.id}`, {
-        headers, data: { kind: "tool_approval", action: "approve", option_id: approval.plan.recommended_option_id },
-      });
-      expect(response.ok(), await response.text()).toBeTruthy();
-      approved.add(checkpoint.id);
-    }
-    return false;
-  }, { timeout: 60_000 }).toBe(true);
-  expect(result?.outcome, result?.content).toBe("completed");
-  return result!;
 }
 
 async function openChatReview(page: Page, projectId: string) {
@@ -96,14 +66,14 @@ webE2e("outside command changes reach chat Files and Review with explicit covera
       command: `external -- cp ${file} ${quotePath(changedPath)}`,
       capability_request: { write_root: observed },
     });
-    await allowOutsideCommand(request, sessionId, copy);
+    await settleOutsideCommand(request, sessionId, copy);
     expect(readFileSync(changedPath, "utf8")).toBe(newContents);
 
     const chmod = await driver.invoke("command", {
       command: `external -- chmod 000 ${quotePath(unreadable)}`,
       capability_request: { write_root: unreadable },
     });
-    const gap = await allowOutsideCommand(request, sessionId, chmod);
+    const gap = await settleOutsideCommand(request, sessionId, chmod);
     expect(statSync(unreadable).mode & 0o777).toBe(0);
     const resume = await request.post(`${apiUrl}/harness/llm/auto`, { headers, data: { enabled: true } });
     expect(resume.ok(), await resume.text()).toBeTruthy();

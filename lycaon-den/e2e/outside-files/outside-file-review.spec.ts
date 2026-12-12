@@ -2,11 +2,12 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { homedir } from "node:os";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import type { CheckpointListResponse, SourceComparison } from "../../src/api/types.ts";
+import type { SourceComparison } from "../../src/api/types.ts";
 import {
   apiJson, apiPostPrompt, bootstrapActiveProject, e2eTempDir, e2eUniqueLabel,
   settledChatSessionId, waitForChatComposerReady, webE2e,
 } from "../helpers.ts";
+import { settleOutsideCommand } from "./settle-outside-command.ts";
 import { manualHarnessTools } from "../manual-harness-tools.ts";
 
 webE2e("Review shows an outside edit and its retained versions in the chat that made it", async ({ page, request }) => {
@@ -30,18 +31,7 @@ webE2e("Review shows an outside edit and its retained versions in the chat that 
       await driver.loadTools("command");
       const quoted = "'" + destination.replaceAll("'", "'\\''") + "'";
       const callId = await driver.invoke("command", { command: `cp revised.txt ${quoted}` });
-      let approval: CheckpointListResponse['checkpoints'][number] | undefined;
-      const checkpoints = `/v1/sessions/${sessionId}/checkpoints`;
-      await expect.poll(async () => {
-        const response = await apiJson<CheckpointListResponse>(request, "GET", `${checkpoints}?kind=tool_approval`);
-        approval = response.checkpoints.find((item) =>
-          item.tool_approval?.plan?.reasons.includes("outside_roots_write"));
-        return approval?.tool_approval?.plan?.recommended_option_id;
-      }, { timeout: 30_000 }).toBeTruthy();
-      await apiJson(request, "POST", `${checkpoints}/${approval!.id}`, {
-        kind: "tool_approval", action: "approve", option_id: approval!.tool_approval!.plan!.recommended_option_id,
-      });
-      await driver.completed(callId);
+      await settleOutsideCommand(request, sessionId, callId, "outside_roots_write");
       expect(readFileSync(destination, "utf8")).toBe("Updated notes\n");
     } finally {
       const completion = "The notes are updated.";

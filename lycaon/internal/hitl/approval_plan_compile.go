@@ -47,7 +47,16 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 
 	title := text.title
 	stage := ApprovalStagePreSpawn
-	subject, err := genericApprovalSubject(displayAction, title)
+	var subject ApprovalSubject
+	if req.DeclaredEndpoints == nil {
+		subject, err = genericApprovalSubject(displayAction, title)
+	} else {
+		if hasSpecializedExecutionSubject(action, req) {
+			return nil, fmt.Errorf("declared destinations cannot be combined with another approval subject")
+		}
+		subject, err = req.DeclaredEndpoints.approvalSubject(title, action)
+		stage = ApprovalStagePreDial
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -85,9 +94,6 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 			return nil, err
 		}
 		options = directIPOptions
-	case req.DeclaredEndpoints != nil:
-		stage = ApprovalStagePreDial
-		subject = destinationSetApprovalSubject(title, req.DeclaredEndpoints.Hosts)
 	case req.SecretScreen != nil:
 		presentation.IgnoreCandidateID = req.SecretScreen.IgnoreCandidateID
 		stage = ApprovalStagePreSend
@@ -178,13 +184,17 @@ func CompileCheckpointApprovalPlan(req CheckpointRequest) (*ApprovalPlan, error)
 	return plan.WithHeld(req.SecretScreen.Held)
 }
 
+func hasSpecializedExecutionSubject(action ProposedAction, req CheckpointRequest) bool {
+	return req.SecretScreen != nil || req.SocketCapability != nil || req.DirectIPCapability != nil ||
+		action.Execution.PackageExecution != nil ||
+		action.Execution.Contained.HostExecution || action.Execution.Contained.ProcessControl ||
+		action.Execution.Contained.CredentialStore
+}
+
 // filesystemPathSubjects returns the path subjects of a checkpoint that asks
 // only about files, so it is presented as one path access card.
 func filesystemPathSubjects(action ProposedAction, req CheckpointRequest) []pathgrant.Subject {
-	if req.SecretScreen != nil || req.SocketCapability != nil || req.DirectIPCapability != nil ||
-		req.DeclaredEndpoints != nil || action.Execution.PackageExecution != nil ||
-		action.Execution.Contained.HostExecution || action.Execution.Contained.ProcessControl ||
-		action.Execution.Contained.CredentialStore || !gate.IsFilesystem(req.Decision.Primary) {
+	if req.DeclaredEndpoints != nil || hasSpecializedExecutionSubject(action, req) || !gate.IsFilesystem(req.Decision.Primary) {
 		return nil
 	}
 	return compilePathSubjects(action, req)
@@ -488,14 +498,6 @@ func directIPApprovalSubject(title string, direct *DirectIPCapability) ApprovalS
 			"declared_destinations": direct.DeclaredDestinations,
 		},
 	}}}
-}
-
-func destinationSetApprovalSubject(title string, hosts []string) ApprovalSubject {
-	targets := make([]ApprovalTarget, 0, len(hosts))
-	for _, host := range hosts {
-		targets = append(targets, ApprovalTarget{Kind: "destination", Label: host})
-	}
-	return ApprovalSubject{Kind: ApprovalSubjectDestinationSet, Title: firstNonEmpty(title, "Allow configured endpoints"), Targets: targets}
 }
 
 func secretApprovalSubject(title string, secret *SecretScreen) ApprovalSubject {
