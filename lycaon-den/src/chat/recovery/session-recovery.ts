@@ -25,8 +25,7 @@ export type RecoveryTarget = {
 /** Rewind anchors are visible user messages. */
 export function isRewindAnchor(msg: Message): boolean {
   return msg.role === "user" && msg.visibility !== "internal"
-    && msg.kind !== "workflow_boundary" && msg.kind !== "user_continuation"
-    && !msg.workflow_boundary;
+    && msg.kind !== "workflow_boundary" && msg.kind !== "user_continuation";
 }
 
 /** Return the newest rewind anchor. */

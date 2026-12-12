@@ -33,6 +33,8 @@ import { formatSourceBytes } from "../../components/source/editor/source-editor-
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { absolutePathForBuffer } from "../components/project-files-model.ts";
 import { FilesPathCrumbs } from "./FilesPathCrumbs.tsx";
+import { WorkerDocumentBanner } from "./WorkerDocumentBanner.tsx";
+import { recoverPickRefusal } from "../../components/git/git-worktree-inspection.ts";
 
 type Props = {
   projectId: string;
@@ -42,6 +44,9 @@ type Props = {
   client?: LycaonClient | null;
   onInnerLayerChange: (open: boolean) => void;
   onRevealSegment: (rootId: string, path: string, isDir: boolean) => void;
+  onOpenProjectFile?: () => void;
+  onOpenWorker?: (workerId: string) => void;
+  onReload?: () => void;
 };
 
 type ZoomMode = "fit" | "actual";
@@ -145,14 +150,15 @@ export function FilesImageViewer(props: Props) {
     const abort = new AbortController();
     setLoadingRaw(true);
     setLoadError(null);
-    void request.client.getProjectSourceRaw(request.projectId, request.path, {
-      rootId: request.rootId,
-      ...(request.fileId ? { fileId: request.fileId } : {}),
-      ...(request.worktreeId ? { worktreeId: request.worktreeId } : {}),
-      ...(request.workspaceKey ? { workspaceKey: request.workspaceKey, ...(request.expectedIncarnation ? { expectedIncarnation: request.expectedIncarnation } : {}) } : {}),
-      sessionId: request.sessionId,
-      signal: abort.signal,
-    })
+    void recoverPickRefusal("read", { projectId: request.projectId, worktreeIds: request.worktreeId }, (wt) =>
+      request.client.getProjectSourceRaw(request.projectId, request.path, {
+        rootId: request.rootId,
+        ...(request.fileId ? { fileId: request.fileId } : {}),
+        ...(wt ? { worktreeId: wt } : {}),
+        ...(request.workspaceKey ? { workspaceKey: request.workspaceKey, ...(request.expectedIncarnation ? { expectedIncarnation: request.expectedIncarnation } : {}) } : {}),
+        sessionId: request.sessionId,
+        signal: abort.signal,
+      }))
       .then((blob) => {
         if (cancelled) return;
         const url = URL.createObjectURL(blob);
@@ -334,6 +340,7 @@ export function FilesImageViewer(props: Props) {
           rootId={props.buffer.rootId}
           rootLabel={props.buffer.rootLabel}
           path={props.buffer.path}
+          workerLabel={props.buffer.workspaceKey ? (props.buffer.workerLabel?.trim() || "Worker") : undefined}
           onRevealSegment={props.onRevealSegment}
         />
         <span class="den-files-editor__toolbar-actions">
@@ -365,6 +372,16 @@ export function FilesImageViewer(props: Props) {
           </button>
         </span>
       </div>
+      <WorkerDocumentBanner
+        projectId={props.projectId}
+        sessionId={props.sessionId}
+        client={props.client}
+        buffer={props.buffer}
+        roots={props.roots}
+        onOpenProjectFile={props.onOpenProjectFile}
+        onOpenWorker={props.onOpenWorker}
+        onReload={props.onReload}
+      />
       <Show when={showLoading()}>
         <p class="den-files-editor__notice" data-testid="files-image-loading">
           Loading…

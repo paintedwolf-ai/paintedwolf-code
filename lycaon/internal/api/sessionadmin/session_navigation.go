@@ -3,6 +3,7 @@ package sessionadmin
 import (
 	"context"
 	"errors"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"net/http"
 	"strings"
 	"time"
@@ -167,7 +168,7 @@ func (s *Navigation) ResolveNavigationJob(
 	if err != nil {
 		var fault *workerworkspace.Fault
 		if errors.As(err, &fault) {
-			key := workerworkspace.Key(p.ID, task.WorkerRecordID, task.ID)
+			key := workeridentity.WorkspaceKey(p.ID, task.WorkerRecordID, task.ID)
 			switch fault.Kind {
 			case workerworkspace.FaultCleared:
 				return unavailable(key, wire.NavigationUnavailableReasonWorkspaceCleared)

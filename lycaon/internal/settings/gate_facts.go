@@ -224,7 +224,7 @@ func askPolicyRuleFor(rules []ApprovalRule, action hitl.ProposedAction, actionLe
 	}
 	if !actionLeased {
 		if _, rule, ok := matchGeneralRules(rules, action); ok && rule.Effect == ApprovalEffectAsk {
-			return rule, action.Invocation.Tool, true
+			return rule, generalRuleSubject(rule, action), true
 		}
 	}
 	if hostCovered {
@@ -236,6 +236,15 @@ func askPolicyRuleFor(rules []ApprovalRule, action hitl.ProposedAction, actionLe
 		return rule, strings.Join(action.Resources.HostResources, ", "), true
 	}
 	return ApprovalRule{}, "", false
+}
+
+// generalRuleSubject is what a matched general rule matched: the program
+// entry when a tool rule reached a stage only through it.
+func generalRuleSubject(rule ApprovalRule, action hitl.ProposedAction) string {
+	if rule.Category == ApprovalCategoryTool && !matchToolPattern(rule.Pattern, action.Invocation.Tool) && action.Invocation.EntryTool != "" {
+		return action.Invocation.EntryTool
+	}
+	return action.Invocation.Tool
 }
 
 func effectiveDenyRulesForLayer(rules []ApprovalRule, action hitl.ProposedAction) []ApprovalRule {

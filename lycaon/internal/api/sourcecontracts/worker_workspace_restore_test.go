@@ -3,6 +3,7 @@ package sourcecontracts
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -25,7 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
-	"github.com/lycaon/lycaon/internal/workerworkspace"
+
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -72,7 +73,7 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 	workertest.BindBranch(t, database, jobID, branch.Root)
-	workspaceKey := workerworkspace.Key(p.ID, "", jobID)
+	workspaceKey := workeridentity.WorkspaceKey(p.ID, "", jobID)
 
 	readSource := func(expectedIncarnation string) *httptest.ResponseRecorder {
 		q := url.Values{"session_id": {sess.ID}, "workspace_key": {workspaceKey}, "root_id": {rootID}, "path": {"app.go"}}
@@ -183,7 +184,7 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	testutil.FailErr(t, "enqueue gone worker", err)
 	workertest.BindBranch(t, database, goneJobID, goneBranch)
 	testutil.FailErr(t, "evict gone branch", workspace.EvictJobTree(t.Context(), goneBranch))
-	goneKey := workerworkspace.Key(p.ID, "", goneJobID)
+	goneKey := workeridentity.WorkspaceKey(p.ID, "", goneJobID)
 
 	rec = postRestore(sess.ID, goneKey)
 	if rec.Code != http.StatusGone {
@@ -272,7 +273,7 @@ func TestWorkerWorkspaceRestoreReportsSubstitutedAndUnavailableFiles(t *testing.
 	testutil.FailErr(t, "remove big-missing.bin from project", os.Remove(filepath.Join(primary, "big-missing.bin")))
 	testutil.FailErr(t, "evict branch", workspace.EvictJobTree(t.Context(), branchRoot))
 
-	workspaceKey := workerworkspace.Key(p.ID, "", jobID)
+	workspaceKey := workeridentity.WorkspaceKey(p.ID, "", jobID)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, contractfixture.NewAuthedRequest(http.MethodPost, "/v1/sessions/"+sess.ID+"/worker-workspaces/"+workspaceKey+"/restore", nil))
 	if rec.Code != http.StatusOK {

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/theme"
 	"github.com/lycaon/lycaon/pkg/api"
 	"gopkg.in/yaml.v3"
@@ -399,7 +400,7 @@ func validateKeybinding(k *Keybinding, stock bool) error {
 		return fmt.Errorf("bindings is required")
 	}
 	for platform, bindings := range k.Bindings {
-		if !bindingPlatforms[platform] {
+		if _, declared := hostos.PlatformNamed(platform); !declared {
 			return fmt.Errorf("unknown platform %q", platform)
 		}
 		if len(bindings) == 0 {
@@ -425,7 +426,7 @@ func validateKeybinding(k *Keybinding, stock bool) error {
 	}
 	seen := map[string]bool{}
 	for _, platform := range k.SystemMenu {
-		if !bindingPlatforms[platform] {
+		if _, declared := hostos.PlatformNamed(platform); !declared {
 			return fmt.Errorf("unknown system_menu platform %q", platform)
 		}
 		if seen[platform] {

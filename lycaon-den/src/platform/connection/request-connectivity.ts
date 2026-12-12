@@ -30,7 +30,8 @@ export class BackendTransportError extends Error {
   readonly cause: unknown;
   readonly reachability: BackendReachability;
 
-  constructor(cause: unknown, reachability: BackendReachability) {
+  request?: { requestId: string; method: string; route: string; startedAt: number };
+  constructor(cause: unknown, reachability: BackendReachability, readonly responseStatus?: number) {
     super("The backend request could not be completed.");
     this.name = "BackendTransportError";
     this.cause = cause;

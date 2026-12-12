@@ -46,7 +46,7 @@ describe("ToolPartShell open-state persistence", () => {
     item.tool = "http_request";
     render(() => (
       <TranscriptViewportProvider value={controller}>
-        <ToolPartShell part={item} layout="chat" sessionId="s1">
+        <ToolPartShell part={item} sessionId="s1">
           body
         </ToolPartShell>
       </TranscriptViewportProvider>
@@ -58,7 +58,7 @@ describe("ToolPartShell open-state persistence", () => {
     const item = { ...part("tc-running"), status: "running" as const };
     const { getByTestId } = render(() => (
       <TranscriptViewportProvider value={controller}>
-        <ToolPartShell part={item} layout="chat" sessionId="s1">body</ToolPartShell>
+        <ToolPartShell part={item} sessionId="s1">body</ToolPartShell>
       </TranscriptViewportProvider>
     ));
     const card = getByTestId("tool-part-card");
@@ -70,7 +70,7 @@ describe("ToolPartShell open-state persistence", () => {
   it("offers the summary's evidence under an opened activity only when it has a record", () => {
     const withRecord = render(() => (
       <TranscriptViewportProvider value={controller}>
-        <ToolPartShell part={part("tc-evidence")} layout="chat" sessionId="s1" slots={{ evidence: { project_id: "p", record_id: "r" } }}>body</ToolPartShell>
+        <ToolPartShell part={part("tc-evidence")} sessionId="s1" slots={{ evidence: { project_id: "p", record_id: "r" } }}>body</ToolPartShell>
       </TranscriptViewportProvider>
     ));
     clickAndCommit(withRecord.container.querySelector(".den-transcript-disclosure-header")!);
@@ -79,7 +79,7 @@ describe("ToolPartShell open-state persistence", () => {
 
     const without = render(() => (
       <TranscriptViewportProvider value={controller}>
-        <ToolPartShell part={part("tc-no-evidence")} layout="chat" sessionId="s1">body</ToolPartShell>
+        <ToolPartShell part={part("tc-no-evidence")} sessionId="s1">body</ToolPartShell>
       </TranscriptViewportProvider>
     ));
     clickAndCommit(without.container.querySelector(".den-transcript-disclosure-header")!);
@@ -89,7 +89,7 @@ describe("ToolPartShell open-state persistence", () => {
   it("starts closed for a fresh chicklet", () => {
     const { container } = render(() => (
       <TranscriptViewportProvider value={controller}>
-        <ToolPartShell part={part("tc-fresh")} layout="chat" sessionId="s1">
+        <ToolPartShell part={part("tc-fresh")} sessionId="s1">
           body
         </ToolPartShell>
       </TranscriptViewportProvider>
@@ -122,7 +122,7 @@ describe("ToolPartShell open-state persistence", () => {
     };
     const { getByTestId } = render(() => (
       <TranscriptViewportProvider value={controller}>
-        <ToolPartShell part={item} layout="chat" sessionId="s1">
+        <ToolPartShell part={item} sessionId="s1">
           body
         </ToolPartShell>
       </TranscriptViewportProvider>
@@ -136,7 +136,7 @@ describe("ToolPartShell open-state persistence", () => {
     const item = { ...part("tc-target"), tool: "command", title: "swift test" };
     const { getByTestId } = render(() => (
       <TranscriptViewportProvider value={controller}>
-        <ToolPartShell part={item} layout="chat" sessionId="s1" name="Run process" rowTarget="swift test" outcome="Exited 0">
+        <ToolPartShell part={item} sessionId="s1" name="Run process" rowTarget="swift test" outcome="Exited 0">
           body
         </ToolPartShell>
       </TranscriptViewportProvider>
@@ -178,7 +178,7 @@ describe("ToolPartShell open-state persistence", () => {
     };
     const { getByTestId } = render(() => (
       <TranscriptViewportProvider value={controller}>
-        <ToolPartShell part={item} layout="chat" sessionId="s1">
+        <ToolPartShell part={item} sessionId="s1">
           body
         </ToolPartShell>
       </TranscriptViewportProvider>
@@ -206,7 +206,7 @@ describe("ToolPartShell open-state persistence", () => {
     };
     const { container } = render(() => (
       <TranscriptViewportProvider value={controller}>
-        <ToolPartShell part={item} layout="chat" sessionId="s1">
+        <ToolPartShell part={item} sessionId="s1">
           body
         </ToolPartShell>
       </TranscriptViewportProvider>
@@ -220,7 +220,7 @@ describe("ToolPartShell open-state persistence", () => {
   it("reopens on remount after the user expanded it", () => {
     const first = render(() => (
       <TranscriptViewportProvider value={controller}>
-        <ToolPartShell part={part("tc-recover")} layout="chat" sessionId="s1">
+        <ToolPartShell part={part("tc-recover")} sessionId="s1">
           body
         </ToolPartShell>
       </TranscriptViewportProvider>
@@ -233,7 +233,7 @@ describe("ToolPartShell open-state persistence", () => {
     // Open state follows the stable key across remounts.
     const second = render(() => (
       <TranscriptViewportProvider value={controller}>
-        <ToolPartShell part={part("tc-recover")} layout="chat" sessionId="s1">
+        <ToolPartShell part={part("tc-recover")} sessionId="s1">
           body
         </ToolPartShell>
       </TranscriptViewportProvider>
@@ -247,7 +247,7 @@ describe("ToolPartShell open-state persistence", () => {
     controller.disclosures.setUserOpen(transcriptDisclosureKey.tool("tc-unrelated"), true);
     const { container } = render(() => (
       <TranscriptViewportProvider value={controller}>
-        <ToolPartShell part={part("tc-closed")} layout="chat" sessionId="s1">
+        <ToolPartShell part={part("tc-closed")} sessionId="s1">
           body
         </ToolPartShell>
       </TranscriptViewportProvider>
@@ -269,7 +269,7 @@ describe("ToolPartShell open-state persistence", () => {
     });
     const { container } = render(() => (
       <TranscriptViewportProvider value={controller}>
-        <ToolPartShell part={item} layout="chat" sessionId="s1" client={client}>
+        <ToolPartShell part={item} sessionId="s1" client={client}>
           body
         </ToolPartShell>
       </TranscriptViewportProvider>
@@ -289,7 +289,7 @@ describe("ToolPartShell under the WebKitGTK AT-SPI workaround", () => {
     await expectSameCollapsedFace(() => {
       const view = render(() => (
         <TranscriptViewportProvider value={controller}>
-          <ToolPartShell part={part("tc-parity")} layout="chat" sessionId="s1">body</ToolPartShell>
+          <ToolPartShell part={part("tc-parity")} sessionId="s1">body</ToolPartShell>
         </TranscriptViewportProvider>
       ));
       return { card: () => view.container.firstElementChild, unmount: view.unmount };

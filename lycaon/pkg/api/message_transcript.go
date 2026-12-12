@@ -8,7 +8,7 @@ import (
 
 // IsWorkflowBoundaryMessage reports span bookkeeping rows — never chat, never LLM history.
 func IsWorkflowBoundaryMessage(msg Message) bool {
-	return msg.Kind == MessageKindWorkflowBoundary || msg.WorkflowBoundary != nil
+	return msg.Kind == MessageKindWorkflowBoundary
 }
 
 // IsInternalTranscriptMessage reports host rows hidden from Den chat (kicks, ambient boundaries).
@@ -19,31 +19,31 @@ func IsInternalTranscriptMessage(msg Message) bool {
 // IsProgressCompleteMessage reports a completed-run progress snapshot — shown in Den chat as a
 // read-only progress bar, never sent to the model as history.
 func IsProgressCompleteMessage(msg Message) bool {
-	return msg.Kind == MessageKindProgressComplete || msg.ProgressComplete != nil
+	return msg.Kind == MessageKindProgressComplete
 }
 
 // IsProgressUpdateMessage reports a mid-run progress delta — shown in Den chat as a strip of plan
 // changes, never sent to the model as history.
 func IsProgressUpdateMessage(msg Message) bool {
-	return msg.Kind == MessageKindProgressUpdate || msg.ProgressUpdate != nil
+	return msg.Kind == MessageKindProgressUpdate
 }
 
 // IsWorkflowFeedbackMessage reports a phase's open-ended question — shown in Den chat as a
 // persistent question card, never sent to the model as history (it is host-authored UI copy).
 func IsWorkflowFeedbackMessage(msg Message) bool {
-	return msg.Kind == MessageKindWorkflowFeedback || msg.WorkflowFeedback != nil
+	return msg.Kind == MessageKindWorkflowFeedback
 }
 
 // IsWorkflowExplainMessage reports the host's note for a phase it holds. The
 // note is written for the person; the coordinator reads the same facts itself.
 func IsWorkflowExplainMessage(msg Message) bool {
-	return msg.Kind == MessageKindWorkflowExplain || msg.WorkflowExplain != nil
+	return msg.Kind == MessageKindWorkflowExplain
 }
 
 // IsBlueprintMessage reports a blueprint proposal card row — shown in Den chat inline by ord, never
 // sent to the model as history (the blueprint body is host-authored UI copy).
 func IsBlueprintMessage(msg Message) bool {
-	return msg.Kind == MessageKindBlueprint || msg.Blueprint != nil
+	return msg.Kind == MessageKindBlueprint
 }
 
 // IsUserIntentMessage reports a message the user themselves sent — the rows that
@@ -87,36 +87,18 @@ func LastUserIntentMessage(history []Message) (Message, bool) {
 	return Message{}, false
 }
 
-// IsTranscriptChromeMessage reports UI transcript rows that do not enter
-// model-facing history. Classification is structural rather than content shape.
-func IsTranscriptChromeMessage(msg Message) bool {
-	return IsWorkflowBoundaryMessage(msg) ||
-		IsProgressCompleteMessage(msg) ||
-		IsProgressUpdateMessage(msg) ||
-		IsWorkflowFeedbackMessage(msg) ||
-		IsWorkflowExplainMessage(msg) ||
-		IsIndexWarmingMessage(msg) ||
-		IsBlueprintMessage(msg)
-}
-
 // IsRetractedAttemptMessage reports an assistant attempt retracted before becoming
-// canonical, including withdrawn proposals, superseded reports, and rejected coordinator attempts.
+// canonical: a withdrawn proposal or a rejected coordinator attempt.
 func IsRetractedAttemptMessage(msg Message) bool {
 	return msg.DraftStatus == DraftStatusWithdrawn ||
-		msg.DraftStatus == DraftStatusRejected ||
-		msg.Kind == MessageKindSuperseded
+		msg.DraftStatus == DraftStatusRejected
 }
 
 // IsPromptHistoryMessage reports whether a stored row belongs in LLM completion history.
-// Internal host user nudges remain visible to the model; transcript chrome and retracted
-// attempts do not.
+// Internal host user nudges remain visible to the model; rows whose kind declares
+// model_history excluded and retracted attempts do not.
 func IsPromptHistoryMessage(msg Message) bool {
-	return !IsTranscriptChromeMessage(msg) && !IsRetractedAttemptMessage(msg)
-}
-
-// IsIndexWarmingMessage identifies transcript-only index warming.
-func IsIndexWarmingMessage(msg Message) bool {
-	return msg.Kind == MessageKindIndexWarming || msg.IndexWarming != nil
+	return !msg.Kind.ExcludedFromModelHistory() && !IsRetractedAttemptMessage(msg)
 }
 
 // SpanScrollAnchor returns the message id history should scroll to for a workflow span start.
@@ -293,60 +275,68 @@ func FilterProviderPromptHistory(messages []Message) []Message {
 	return DropDerivedMidTurnNotes(FilterPromptHistory(messages))
 }
 
-// RehydrateTranscriptProjectionFields restores transcript projection fields that
-// compaction/diet IRs do not model. Identity, ordering, visibility, and typed
-// lifecycle classifiers remain canonical across a lossy content round trip.
+// rehydrateCanonical always come from the canonical row.
+var rehydrateCanonical = DeclareFields[Message](FieldSet{
+	"Kind":              "a row's kind classifies it",
+	"NoteCarrierID":     "the stored note names its carrier",
+	"HostSignalID":      "identity of the host signal the row records",
+	"WorkflowRunID":     "identity of the workflow run the row belongs to",
+	"Visibility":        "visibility is a stored decision",
+	"Ord":               "the creation ordinal orders the transcript",
+	"Seq":               "the mutation clock orders patches",
+	"DraftVersionCount": "the draft lifecycle is stored, not projected",
+	"DraftStatus":       "the draft lifecycle is stored, not projected",
+})
+
+// rehydrateKeeps are decided by the projection, even when it leaves them empty.
+var rehydrateKeeps = DeclareFields[Message](FieldSet{
+	"Content":               "the projection's content is the compacted text",
+	"ContentParts":          "parts are compacted with the content",
+	"ToolCalls":             "the projection decides which calls stay paired with results",
+	"ToolResult":            "compaction rewrites the result; callers restore it with the compacted text",
+	"EvidenceHandles":       "handles follow the projected content",
+	"CompactedChunk":        "compaction state belongs to the projection",
+	"CompactionCheckpoint":  "compaction state belongs to the projection",
+	"Diet":                  "compaction state belongs to the projection",
+	"ContextPinned":         "prompt assembly marks the projection",
+	"PromptCacheBreakpoint": "prompt assembly marks the projection",
+	"ModelProjected":        "prompt assembly marks the projection",
+	"ModelReasoning":        "restored below only for an unchanged assistant turn",
+})
+
+// RehydrateTranscriptProjectionFields restores what a lossy projection of a
+// row (a compaction or diet IR) left empty from the canonical row. Identity,
+// ordering, visibility and lifecycle fields always come from the canonical row.
 func RehydrateTranscriptProjectionFields(projected, canonical Message) Message {
 	if projected.ID == "" || canonical.ID == "" || projected.ID != canonical.ID {
 		return projected
 	}
+	unchangedTurn := projected.Role == MessageRoleAssistant && canonical.Role == MessageRoleAssistant && projected.CompactedChunk == nil && projected.Content == canonical.Content && reflect.DeepEqual(projected.ToolCalls, canonical.ToolCalls)
+	out := reflect.ValueOf(&projected).Elem()
+	from := reflect.ValueOf(canonical)
+	for i := range out.NumField() {
+		name := out.Type().Field(i).Name
+		if rehydrateKeeps.Has(name) {
+			continue
+		}
+		if rehydrateCanonical.Has(name) || emptyProjectionField(out.Field(i)) {
+			out.Field(i).Set(from.Field(i))
+		}
+	}
 	projected.ModelReasoning = nil
-	if projected.Role == MessageRoleAssistant && canonical.Role == MessageRoleAssistant && projected.CompactedChunk == nil && projected.Content == canonical.Content && reflect.DeepEqual(projected.ToolCalls, canonical.ToolCalls) {
+	if unchangedTurn {
 		projected.ModelReasoning = canonical.ModelReasoning
 	}
-	projected.Kind = canonical.Kind
-	projected.HostSignalID = canonical.HostSignalID
-	projected.WorkflowRunID = canonical.WorkflowRunID
-	projected.Visibility = canonical.Visibility
-	projected.Ord = canonical.Ord
-	projected.Seq = canonical.Seq
-	projected.DraftVersionCount = canonical.DraftVersionCount
-	projected.DraftStatus = canonical.DraftStatus
-	if projected.HostSecretRedaction == nil {
-		projected.HostSecretRedaction = canonical.HostSecretRedaction
-	}
-	if projected.WorkflowBoundary == nil {
-		projected.WorkflowBoundary = canonical.WorkflowBoundary
-	}
-	if projected.ProgressComplete == nil {
-		projected.ProgressComplete = canonical.ProgressComplete
-	}
-	if projected.ProgressUpdate == nil {
-		projected.ProgressUpdate = canonical.ProgressUpdate
-	}
-	if projected.WorkflowFeedback == nil {
-		projected.WorkflowFeedback = canonical.WorkflowFeedback
-	}
-	if projected.WorkflowExplain == nil {
-		projected.WorkflowExplain = canonical.WorkflowExplain
-	}
-	if projected.IndexWarming == nil {
-		projected.IndexWarming = canonical.IndexWarming
-	}
-	if projected.Blueprint == nil {
-		projected.Blueprint = canonical.Blueprint
-	}
-	if projected.WorkerSummary == nil {
-		projected.WorkerSummary = canonical.WorkerSummary
-	}
-	if projected.Grounding == nil {
-		projected.Grounding = canonical.Grounding
-	}
-	if len(projected.NavigationRefs) == 0 {
-		projected.NavigationRefs = canonical.NavigationRefs
-	}
-	if len(projected.ArtifactIDs) == 0 {
-		projected.ArtifactIDs = canonical.ArtifactIDs
-	}
 	return projected
+}
+
+// emptyProjectionField reports a field a projection dropped; an empty list
+// carries nothing either.
+func emptyProjectionField(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Slice, reflect.Map:
+		return v.Len() == 0
+	default:
+		return v.IsZero()
+	}
 }

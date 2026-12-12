@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -150,6 +151,8 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 		release()
 		return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
 	}
+	var materialized workspacebaseline.MaterializeReport
+	var didRebuild bool
 	_, err = ws.RebuildWorkerWorkspace(ctx, root, func(ctx context.Context, layout workspace.SandboxLayout, branchRoot string) error {
 		report, err := workspacebaseline.Materialize(ctx, task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath), layout.Roots, branchRoot, currentStandIn(layout.Roots))
 		if err != nil {
@@ -338,11 +341,14 @@ func (s *MergeService) startMergeHeartbeat(ctx context.Context, claim *mergeAppl
 		defer close(done)
 		ticker := time.NewTicker(mergeApplyHeartbeatInterval)
 		defer ticker.Stop()
+		tick := workcount.StartPeriodic("worker.MergeService.startMergeHeartbeat", mergeApplyHeartbeatInterval)
+		defer tick.Stop()
 		for {
 			select {
 			case <-hbCtx.Done():
 				return
 			case <-ticker.C:
+				tick.Wake()
 				renewed, err := s.Store.RenewMergeApply(hbCtx, claim.jobID, claim.token)
 				if err != nil || !renewed {
 					slog.WarnContext(hbCtx, "merge apply lease renewal lost", "job_id", claim.jobID, "err", err)

@@ -6,10 +6,12 @@ package workersource
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -144,31 +146,25 @@ func hasRoot(p *project.Project, rootID string) bool {
 	return false
 }
 
-// Failure is the API answer for a worker workspace fault.
-type Failure struct {
-	Code    wire.ApiErrorCode
-	Message string
-	Details map[string]any
-}
-
-// FailureFor maps a worker workspace fault; ok is false for any other error.
-func FailureFor(err error) (Failure, bool) {
+// WriteFailure answers a worker workspace fault and reports whether it handled err.
+func WriteFailure(w http.ResponseWriter, responses *httpio.Responder, err error) bool {
 	var fault *workerworkspace.Fault
-	if errors.As(err, &fault) {
-		switch fault.Kind {
-		case workerworkspace.FaultNotFound:
-			return Failure{Code: wire.ApiErrorCodeWorkerWorkspaceNotFound, Message: "worker workspace not found"}, true
-		case workerworkspace.FaultReplaced:
-			return Failure{Code: wire.ApiErrorCodeWorkerWorkspaceReplaced, Message: "worker workspace was replaced"}, true
-		case workerworkspace.FaultCleared:
-			return Failure{Code: wire.ApiErrorCodeWorkerWorkspaceCleared, Message: "worker workspace was cleared to save space", Details: map[string]any{"restorable": true}}, true
-		case workerworkspace.FaultGone:
-			return Failure{Code: wire.ApiErrorCodeWorkerWorkspaceGone, Message: "worker workspace is no longer available"}, true
-		case workerworkspace.FaultVolumeUnavailable:
-			return Failure{Code: wire.ApiErrorCodeWorkerWorkspaceVolumeUnavailable, Message: "worker workspace volume is not connected"}, true
-		default:
-			return Failure{Code: wire.ApiErrorCodeSourceUnavailable, Message: "worker workspace is temporarily unavailable"}, true
-		}
+	if !errors.As(err, &fault) {
+		return false
 	}
-	return Failure{}, false
+	switch fault.Kind {
+	case workerworkspace.FaultNotFound:
+		responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceNotFound, "worker workspace not found")
+	case workerworkspace.FaultReplaced:
+		responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceReplaced, "worker workspace was replaced")
+	case workerworkspace.FaultCleared:
+		responses.FailDetails(w, wire.ApiErrorCodeWorkerWorkspaceCleared, map[string]any{"restorable": true}, "worker workspace was cleared to save space")
+	case workerworkspace.FaultGone:
+		responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceGone, "worker workspace is no longer available")
+	case workerworkspace.FaultVolumeUnavailable:
+		responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceVolumeUnavailable, "worker workspace volume is not connected")
+	default:
+		responses.Fail(w, wire.ApiErrorCodeSourceUnavailable, "worker workspace is temporarily unavailable")
+	}
+	return true
 }

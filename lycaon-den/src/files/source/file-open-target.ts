@@ -16,9 +16,10 @@ import { openFilesSurface } from "../../platform/navigation/open-files-surface.t
 import { openSourceLocation, type OpenSourceLocationResult, type SourceEntryKind } from "../../platform/navigation/open-source.ts";
 import { absolutePathForBuffer } from "../components/project-files-model.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
-import { isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
+import { isWorkerFileBuffer, isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
 import { fileVersionFromComparison, type FileVersionView } from "../history/file-version.ts";
 import { resolveCheckoutRootPath, worktreeIdFromBranchId } from "./files-checkout-scope.ts";
+import { loadWorktreeInventory } from "../../components/git/worktree-inventory.ts";
 import { outsideHostPath } from "./outside-namespace.ts";
 
 type DiffSideKind = "before" | "after";
@@ -113,13 +114,13 @@ type VerifiedFileOpenTarget =
 
 export function fileOpenTarget(
   buffer: Pick<FileBuffer, "kind" | "rootId" | "path" | "jobId" | "sourcePresent"> &
-    Partial<Pick<FileBuffer, "worktreeId" | "branchId" | "checkoutUnavailable">>,
+    Partial<Pick<FileBuffer, "worktreeId" | "branchId" | "checkoutUnavailable" | "workspaceKey">>,
   roots: readonly Pick<ProjectRoot, "id" | "path">[],
   line?: number,
   outsideRootId?: string,
   projectId?: string,
 ): LocalPathTarget | null {
-  if (isComposedBufferKind(buffer.kind)) return null;
+  if (isComposedBufferKind(buffer.kind) || isWorkerFileBuffer(buffer)) return null;
   if (outsideRootId && buffer.rootId === outsideRootId) {
     return {
       absolutePath: outsideHostPath(buffer.path),
@@ -146,7 +147,7 @@ export function fileOpenTarget(
     unavailable: buffer.jobId
       ? "This action requires the worker workspace location."
       : buffer.checkoutUnavailable
-        ? "This checkout is unavailable on disk."
+        ? "This worktree is no longer on disk."
         : !root
           ? "The containing folder is unavailable."
           : !buffer.sourcePresent
@@ -542,11 +543,12 @@ export async function resolveLegacyLiveCandidates(args: {
   let repoWorktrees: { repoId: string; worktreeId: string; isProjectCheckout: boolean }[] = [];
   if ("listGitRepos" in args.client && typeof args.client.listGitRepos === "function" &&
       "listGitWorktrees" in args.client && typeof args.client.listGitWorktrees === "function") {
+    const inventoryClient = { listGitWorktrees: args.client.listGitWorktrees.bind(args.client) };
     try {
       const repos = await args.client.listGitRepos(projectId, args.sessionId);
       for (const repo of repos.repos) {
         if (!repo.available || !repo.repo_id) continue;
-        const view = await args.client.listGitWorktrees(projectId, repo.repo_id, args.sessionId);
+        const view = await loadWorktreeInventory(inventoryClient, projectId, args.sessionId ?? "", repo.repo_id);
         for (const wt of view.worktrees) {
           if (!wt.available) continue;
           repoWorktrees.push({

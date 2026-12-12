@@ -16,14 +16,26 @@ const TARGET_SET_NOUN = {
   process_control: "processes",
   credential_store: "credential stores",
   host_execution: "commands",
-  local_listen: "ports",
-  loopback_connect: "local services",
+  local_port: "local ports",
   destination_set: "destinations",
-  write_root_set: "write locations",
-  read_path_set: "read locations",
+  path_access: "paths",
   secret: "secrets",
   package_set: "packages",
 } as const satisfies Record<ApprovalSubjectKind, string>;
+
+/** Shared path-reach phrasing for both approval cards and Saved approvals rows. */
+export function pathScopeLabel(canonicalPath: string, tree: boolean): string {
+  const trimmed = canonicalPath.trim();
+  if (!trimmed || trimmed === "/") {
+    return tree ? "everything in /" : "/";
+  }
+  const segments = trimmed.replace(/^\/+/, "").split("/").filter(Boolean);
+  const base = segments[segments.length - 1];
+  if (!base) {
+    return tree ? "everything in /" : "/";
+  }
+  return tree ? `everything in ${base}/` : `${base} only`;
+}
 
 /** Static approval UI copy. */
 
@@ -80,7 +92,15 @@ export const APPROVALS_COPY = {
      * when the verb is the meaning. */
     allow: "Allow",
     otherOptions: "Other choices",
-    directoryScope: "Directory scope",
+    pathAccess: {
+      allowLabel: "Allow",
+      wider: "Wider",
+      narrower: "Narrower",
+      requestedAs: "Requested as",
+      exactNote: "Key and credential files are granted one at a time.",
+      exactFolderNote: "This folder holds key or credential files and is granted only as named.",
+      sharedGrantNote: "Commands and file tools share this grant. Asks again outside it.",
+    },
     apply: "Apply",
     /** Decline uses the full danger-button style. */
     no: "No",

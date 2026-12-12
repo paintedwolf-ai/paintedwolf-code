@@ -162,11 +162,11 @@ func (r *stringsRun) end() error {
 }
 
 // stringsFailure is strings' wording for unreadable operands.
-func stringsFailure(operand, reason string) string {
+func stringsFailure(operand string, reason failureReason) string {
 	switch reason {
-	case "No such file or directory":
+	case reasonNotFound:
 		return fmt.Sprintf("'%s': No such file", operand)
-	case "Is a directory":
+	case reasonIsDirectory:
 		return fmt.Sprintf("Warning: '%s' is a directory", operand)
 	}
 	return fmt.Sprintf("'%s': %s", operand, reason)

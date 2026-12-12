@@ -30,7 +30,7 @@ func validateReleaseArtifacts(artifacts []ReleaseArtifact) error {
 	seen := make(map[string]bool)
 	for _, artifact := range artifacts {
 		platform := artifact.GOOS + "/" + artifact.GOARCH
-		if (artifact.GOOS != "darwin" && artifact.GOOS != "linux") || !supportedPlatform(artifact.GOOS, artifact.GOARCH) || seen[platform] {
+		if target, ok := buildTargetFor(artifact.GOOS, artifact.GOARCH); !ok || !target.Release || seen[platform] {
 			return fmt.Errorf("invalid or duplicate release platform: %s", platform)
 		}
 		if !validHex(artifact.SHA256, 32) || artifact.Bytes <= 0 || artifact.Bytes > maxArtifactBytes {

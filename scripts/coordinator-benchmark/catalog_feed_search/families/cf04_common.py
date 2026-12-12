@@ -12,7 +12,6 @@ import platform
 import secrets
 import signal
 import socket
-import sqlite3
 import subprocess
 import threading
 import time
@@ -33,14 +32,6 @@ def free_tcp_port() -> int:
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def branch_dir_for_root_id(root_id: str) -> str:
-    """Match lycaon/internal/projectroot.BranchDirForID(id)."""
-    cleaned = root_id.strip()
-    if not cleaned:
-        raise ValueError("root_id must be non-empty")
-    return "root-" + hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
 
 
 @dataclass
@@ -314,12 +305,9 @@ class CF04SidecarClient:
         root_id: str,
         rel_path: str,
         *,
-        worker_id: str | None = None,
         include_deleted: bool = False,
     ) -> HTTPResponse:
         params: dict[str, str] = {"root_id": root_id, "path": rel_path}
-        if worker_id:
-            params["worker_id"] = worker_id
         if include_deleted:
             params["include_deleted"] = "true"
         qs = urllib.parse.urlencode(params)
@@ -407,104 +395,6 @@ def wait_root_watch_state(
         if remaining <= 0:
             return False, last_ws
         waiter.wait(min(poll_s, remaining))
-
-
-def seed_worker_branch_in_db(
-    db_path: Path,
-    *,
-    worker_id: str,
-    project_id: str,
-    primary_root_id: str,
-    primary_root_path: Path,
-    branch_files_by_root: dict[str, dict[str, bytes]] | None = None,
-    roots_meta: list[dict[str, object]] | None = None,
-    status: str = "complete",
-    merge_status: str = "pending",
-    retired: bool = False,
-) -> Path | None:
-    """Seed a real worker_jobs row in store.db (and optional worker-branches/<id> tree) for K06."""
-    config_dir = Path(db_path).resolve().parent
-    relpath = ""
-    branch_root: Path | None = None
-    if not retired:
-        relpath = f"worker-branches/{worker_id}"
-        branch_root = config_dir / "worker-branches" / worker_id
-        branch_root.mkdir(parents=True, exist_ok=True)
-        meta_dir = Path(str(branch_root) + ".meta")
-        meta_dir.mkdir(parents=True, exist_ok=True)
-        effective_roots = roots_meta or [
-            {
-                "id": primary_root_id,
-                "path": str(primary_root_path.resolve()),
-                "label": primary_root_path.name,
-                "is_primary": True,
-            }
-        ]
-        meta_payload = {
-            "format_version": 1,
-            "roots": effective_roots,
-            "snapshot_complete": True,
-        }
-        (meta_dir / "state.json").write_text(json.dumps(meta_payload, indent=2) + "\n", encoding="utf-8")
-        single_root = len(effective_roots) == 1
-        # Ensure every recorded root directory exists for multi-root layouts (matching workspace.branchRootPaths).
-        if not single_root:
-            for rmeta in effective_roots:
-                rid_str = str(rmeta["id"])
-                (branch_root / branch_dir_for_root_id(rid_str)).mkdir(parents=True, exist_ok=True)
-        for rid, files in (branch_files_by_root or {}).items():
-            root_sub = branch_root if single_root else (branch_root / branch_dir_for_root_id(rid))
-            root_sub.mkdir(parents=True, exist_ok=True)
-            for rel_file, data in files.items():
-                dest = root_sub / rel_file
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(data)
-
-    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    scope_json = json.dumps({"mode": "write", "paths": ["."]})
-    waiter = threading.Event()
-    last_exc: Exception | None = None
-    for attempt in range(8):
-        conn = sqlite3.connect(str(db_path), timeout=30.0)
-        try:
-            conn.execute("PRAGMA busy_timeout = 30000")
-            conn.execute(
-                """
-                INSERT INTO worker_jobs (
-                    id, project_id, workspace_root_id, workspace_path, workspace_key,
-                    agent_type, status, prompt, brief, scope_json, created_at,
-                    workspace_relpath, merge_status
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    worker_id,
-                    project_id,
-                    primary_root_id,
-                    str(primary_root_path.resolve()),
-                    "",
-                    "implementer",
-                    status,
-                    "cf04-k06 worker branch verification",
-                    "cf04-k06 worker branch verification",
-                    scope_json,
-                    now,
-                    relpath,
-                    merge_status,
-                ),
-            )
-            conn.commit()
-            last_exc = None
-            break
-        except sqlite3.OperationalError as exc:
-            last_exc = exc
-            if "locked" not in str(exc).lower() and "busy" not in str(exc).lower():
-                raise
-            waiter.wait(0.25 * (attempt + 1))
-        finally:
-            conn.close()
-    if last_exc is not None:
-        raise last_exc
-    return branch_root
 
 
 def write_sha256sums(directory: Path) -> Path:

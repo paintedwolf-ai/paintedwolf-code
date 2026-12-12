@@ -30,7 +30,10 @@ import (
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/homestart"
+	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythonevidence"
+	"github.com/lycaon/lycaon/internal/session/viewcontext"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -78,6 +81,9 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		Incarnations: deps.Workflow.BranchIncarnations,
 		Background:   &s.background,
 	})
+	if deps.Core.Sessions != nil && deps.Core.Sessions.ViewContexts != nil {
+		deps.Core.Sessions.ViewContexts.SetWorkerWorkspaces(workerWorkspaceViewAdapter{service: workerWorkspaces})
+	}
 	var attachmentStore func(context.Context, string) (blobstore.Store, bool)
 	var tryRunPromotion func(context.Context, string)
 	s.Sources = sourceapi.New(&s.responses, &s.background, sourceOperations, sourceapi.Deps{Branches: deps.Workflow.Branches,
@@ -97,11 +103,15 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		Workers: deps.Workflow.Workers, WorkerWorkspaces: workerWorkspaces, AttachmentStore: func(ctx context.Context, id string) (blobstore.Store, bool) { return attachmentStore(ctx, id) }, TryRunPromotion: func(ctx context.Context, id string) { tryRunPromotion(ctx, id) },
 	})
 	s.Search = searchadmin.New(&s.responses, searchadmin.Dependencies{Database: deps.Core.Database, Projects: deps.Core.Projects, SessionStore: deps.Core.Store.Sessions, Rerank: deps.Providers.Rerank, EditorDocuments: deps.Source.EditorDocuments, SourceMutations: deps.Source.SourceMutations, ChatAffiliation: s.Sources.Workspace.UserSourceChatAffiliation, WriteSourceError: s.Sources.Workspace.WriteProjectSourceError})
+	var promptChatGrants promptadmin.ChatGrantStore
+	if store, ok := deps.Approvals.Checkpoints.(promptadmin.ChatGrantStore); ok {
+		promptChatGrants = store
+	}
 	s.Admin.Prompt = promptadmin.New(&s.responses, &s.background, promptadmin.Deps{
 		DataDir: s.dataDir, EventPublisher: deps.Host.EventPublisher, HintConfig: deps.Source.HintConfig,
 		ManagedSecrets: deps.Approvals.ManagedSecrets, Projects: deps.Core.Projects, Store: deps.Core.Store, Sessions: deps.Core.Sessions,
 		VisualStore: deps.Source.VisualStore, Sources: &s.Sources, Video: deps.Source.Video,
-		GrantedPaths: deps.Approvals.Authority.GrantedPaths,
+		Gate: deps.Approvals.ApprovalGate, ChatGrants: promptChatGrants,
 	})
 	s.Admin.SessionAdmin = sessionadmin.New(&s.responses, &s.background, sessionadmin.Deps{Branches: deps.Workflow.Branches,
 		Checkpoints: deps.Approvals.Checkpoints, EventPublisher: deps.Host.EventPublisher, Events: deps.Host.Events,
@@ -146,6 +156,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 	attachmentStore = s.Admin.Prompt.Attachments.AttachmentStore
 	tryRunPromotion = s.Admin.Project.Promotion.TryRunPromotion
 	s.Admin.Project.Removal.InitProjectRemoval()
+	s.releaseCatalogAttachments = registerCatalogAttachments(deps.Core.Projects)
 	s.Admin.Capabilities = capabilityadmin.New(&s.responses, capabilityadmin.Deps{
 		HostResources: deps.Host.HostResources,
 		Authority:     deps.Approvals.Authority, Gate: deps.Approvals.ApprovalGate, Checkpoints: deps.Approvals.Checkpoints, Events: deps.Host.Events,
@@ -213,4 +224,37 @@ func (s *Server) observeDependencies(deps Dependencies) {
 			events.PublishKey{Project: d.ProjectID, Facet: d.ID},
 			s.Sources.Editor.EditorDocumentEventDTO(ctx, d, change.ContentChanged))
 	})
+}
+
+type workerWorkspaceViewAdapter struct {
+	service *workerworkspace.Service
+}
+
+func (a workerWorkspaceViewAdapter) Descriptors(ctx context.Context, personID, projectID, sessionID string) ([]viewcontext.WorkerDescriptor, error) {
+	if a.service == nil {
+		return nil, nil
+	}
+	descs, err := a.service.Descriptors(ctx, people.Person{ID: personID}, projectID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]viewcontext.WorkerDescriptor, 0, len(descs))
+	for _, d := range descs {
+		roots := make([]projectroot.RootRef, 0, len(d.Roots))
+		for _, r := range d.Roots {
+			roots = append(roots, projectroot.RootRef{
+				ID:        r.CapturedRootID,
+				Label:     r.Label,
+				IsPrimary: r.IsPrimary,
+			})
+		}
+		out = append(out, viewcontext.WorkerDescriptor{
+			WorkspaceKey: d.WorkspaceKey,
+			WorkerName:   d.WorkerName,
+			Ready:        d.State == workerworkspace.StateReady,
+			Incarnation:  d.Incarnation,
+			Roots:        roots,
+		})
+	}
+	return out, nil
 }

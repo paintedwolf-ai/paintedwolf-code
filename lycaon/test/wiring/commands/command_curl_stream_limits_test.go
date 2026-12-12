@@ -54,7 +54,7 @@ func TestCommandCurlCodedEmptyAndStreamLimit(t *testing.T) {
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			s := p.program(t, "curl -sS "+tc.flags+" '"+server.URL+"/"+tc.path+"'"+tc.pipe, "")
-			if !s.h.Server.Admin.Capabilities.Installation.Loopback.GrantChat(s.session, []uint16{uint16(port)}, "curl-stream", "fixture", nil) {
+			if !grantLoopbackConnect(s.h, s.session, []uint16{uint16(port)}, "curl-stream") {
 				t.Fatal("listener grant failed")
 			}
 			testutil.FailErr(t, "run curl", s.prompt(t.Context()))

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.linux_release.installed_cases import package_helpers as owner
+from scripts.linux_release.installed_cases.native_package import helpers as owner
 
 
 class App:

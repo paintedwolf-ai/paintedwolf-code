@@ -73,6 +73,8 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 				if !hitl.IsPreparedApproval(err) {
 					return errs
 				}
+				tc.Files.ApprovedFileAccess = append(tc.Files.ApprovedFileAccess, result.FileAccess...)
+				tc.RecordCurrentActionReview(args, fullReq, fullAction, result)
 				continue
 			}
 			tc.Files.ApprovedFileAccess = append(tc.Files.ApprovedFileAccess, result.FileAccess...)
@@ -80,6 +82,18 @@ func (e *ProcessAuthority) reviewExecutionCapabilities(ctx context.Context, tool
 		}
 	}
 	if len(errs) > 0 {
+		if hitl.ApprovalPreparing(ctx) {
+			allPrepared := true
+			for _, err := range errs {
+				if !hitl.IsPreparedApproval(err) {
+					allPrepared = false
+					break
+				}
+			}
+			if allPrepared {
+				tc.StampExecutionApproval(args, fullAction)
+			}
+		}
 		return errs
 	}
 	tc.StampExecutionApproval(args, fullAction)
@@ -123,6 +137,7 @@ func (e *ProcessAuthority) awaitExecutionCapability(ctx context.Context, action 
 		Impact: impact, Who: who, IfWrong: consequence,
 		AllowLine: hitl.ExecutionAllowLine,
 		Gate:      primary, Cited: cited, Detection: detectionOf(result), GrantDelta: result.GrantDelta,
+		ApprovalRules: approvalRuleMatches(result),
 	}, reasons, options, hitl.FaceContext{})
 	if err != nil {
 		return toolrejection.ApprovalPlanInvalid()

@@ -94,7 +94,6 @@ export interface SessionsClient {
       /** Window above an ordinal the client computed from the transcript's span; 0 is the start. */
       afterOrd?: number;
       from?: "newest" | "oldest";
-      workerId?: string;
     },
   ): Promise<SessionTranscriptPage>;
   /** Reads a byte range, or the rows at or around one row or byte offset. */
@@ -246,7 +245,6 @@ export function createSessionsClient(j: JsonRequester, connection: BackendConnec
           before_ord: opts?.beforeOrd,
           after_ord: opts?.afterOrd,
           from: opts?.from,
-          worker_id: opts?.workerId,
         })}`,
       ),
     getChatContent: (sessionId, messageId, reference, position, signal) =>

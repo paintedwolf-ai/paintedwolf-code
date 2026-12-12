@@ -16,8 +16,8 @@ import (
 	"github.com/lycaon/lycaon/internal/browserengine"
 	"github.com/lycaon/lycaon/internal/timelinearchive"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/surveyjson"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // LivePreview is the optional read-only screencast sink for held pages.
@@ -184,7 +184,7 @@ func OpenHandler(pool *browser.Pool, pages *pagesession.Registry, bg *bgprocess.
 				artifact = &progress.VerificationArtifact{Kind: "source_tree", Identity: root, Version: rev}
 			}
 		}
-		payload, _ := surveyjson.Marshal(OpenResult{SourceArtifact: artifact,
+		payload, _ := literaljson.Marshal(OpenResult{SourceArtifact: artifact,
 			ID: entry.ID, DocumentVersion: loader, FinalURL: entry.TargetURL, RoutesActive: len(in.Routes),
 			LivePages: pages.List(tctx.Identity.SessionID), MaxPages: pages.MaxPages(),
 		})

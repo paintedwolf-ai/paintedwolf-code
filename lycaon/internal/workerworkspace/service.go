@@ -17,7 +17,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -27,13 +26,11 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
-
-// keyNamespace is the fixed UUIDv5 namespace for worker workspace keys.
-var keyNamespace = uuid.MustParse("4f8a2b1c-9e3d-4c7a-8b5f-1a6e9d2c7f3b")
 
 // State is the lifecycle state of a worker's own copy of the project.
 type State string
@@ -52,6 +49,7 @@ type Root struct {
 	CapturedRootID string
 	Label          string
 	IsPrimary      bool
+	DisplayPrefix  string
 }
 
 // Descriptor summarizes one worker's own copy of the project in a session family.
@@ -68,7 +66,14 @@ type Descriptor struct {
 	Incarnation    string
 	Roots          []Root
 	BranchRoot     string
+	ChildSessionID string
 	LaneGeneration int64
+}
+
+// Label names the workspace for people: the worker's name, else its agent
+// type, else a short form of its key.
+func (d Descriptor) Label() string {
+	return workeridentity.DisplayLabel(d.WorkerName, d.AgentType, d.WorkspaceKey)
 }
 
 // SessionReader loads session metadata for membership validation.
@@ -99,25 +104,27 @@ type BackgroundRunner interface {
 
 // Dependencies supplies the stores and services used by Service.
 type Dependencies struct {
-	Database     db.Handle
-	FamilyStore  FamilyStore
-	Sessions     SessionReader
-	Workers      worker.WorkerQueue
-	Branches     worker.WorkerBranches
-	Projects     project.Registry
-	Incarnations *branchgen.Registry
-	Background   BackgroundRunner
+	Database       db.Handle
+	FamilyStore    FamilyStore
+	Sessions       SessionReader
+	Workers        worker.WorkerQueue
+	Branches       worker.WorkerBranches
+	Projects       project.Registry
+	Incarnations   *branchgen.Registry
+	ChangeProducer ChangeProducer
+	Background     BackgroundRunner
 }
 
 // Service lists and resolves worker workspaces for a session family.
 type Service struct {
-	queries      FamilyStore
-	sessions     SessionReader
-	workers      worker.WorkerQueue
-	branches     worker.WorkerBranches
-	projects     project.Registry
-	incarnations *branchgen.Registry
-	background   BackgroundRunner
+	queries        FamilyStore
+	sessions       SessionReader
+	workers        worker.WorkerQueue
+	branches       worker.WorkerBranches
+	projects       project.Registry
+	incarnations   *branchgen.Registry
+	changeProducer ChangeProducer
+	background     BackgroundRunner
 
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -158,18 +165,23 @@ func New(deps Dependencies) *Service {
 	if inc == nil {
 		inc = branchgen.New()
 	}
+	producer := deps.ChangeProducer
+	if producer == nil {
+		producer = workspace.ComputeWorkerTreeChanges
+	}
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	return &Service{
-		queries:      q,
-		sessions:     deps.Sessions,
-		workers:      deps.Workers,
-		branches:     deps.Branches,
-		projects:     deps.Projects,
-		incarnations: inc,
-		background:   deps.Background,
-		lifeCtx:      lifeCtx,
-		lifeCancel:   lifeCancel,
-		restores:     make(map[string]*restoreFlight),
+		queries:        q,
+		sessions:       deps.Sessions,
+		workers:        deps.Workers,
+		branches:       deps.Branches,
+		projects:       deps.Projects,
+		incarnations:   inc,
+		changeProducer: producer,
+		background:     deps.Background,
+		lifeCtx:        lifeCtx,
+		lifeCancel:     lifeCancel,
+		restores:       make(map[string]*restoreFlight),
 	}
 }
 
@@ -197,15 +209,6 @@ func (s *Service) Stats() Stats {
 		FamilyLookups:  s.familyLookups.Load(),
 		FamilyJobsRead: s.familyJobsRead.Load(),
 	}
-}
-
-// Key derives the stable UUIDv5 key for a worker workspace within a project.
-func Key(projectID, workerRecordID, jobID string) string {
-	id := strings.TrimSpace(workerRecordID)
-	if id == "" {
-		id = strings.TrimSpace(jobID)
-	}
-	return uuid.NewSHA1(keyNamespace, []byte(strings.TrimSpace(projectID)+":"+id)).String()
 }
 
 type laneBinding struct {
@@ -460,7 +463,7 @@ func (s *Service) buildLaneBinding(
 	roots := s.descriptorRoots(ctx, &taskCopy, branchRoot)
 
 	desc := Descriptor{
-		WorkspaceKey:   Key(projectID, workerRecordID, latest.ID),
+		WorkspaceKey:   workeridentity.WorkspaceKey(projectID, workerRecordID, latest.ID),
 		WorkerRecordID: workerRecordID,
 		BindingJobID:   taskCopy.ID,
 		WorkerName:     strings.TrimSpace(latest.WorkerName),
@@ -470,6 +473,7 @@ func (s *Service) buildLaneBinding(
 		Incarnation:    incarnation,
 		Roots:          roots,
 		BranchRoot:     branchRoot,
+		ChildSessionID: strings.TrimSpace(latest.ChildSessionID),
 		LaneGeneration: laneGen,
 	}
 	return laneBinding{descriptor: desc, bindingTask: &taskCopy}, nil
@@ -515,13 +519,50 @@ func (s *Service) descriptorRoots(ctx context.Context, task *wire.WorkerTask, br
 	if len(refs) == 0 {
 		return nil
 	}
+	activeRootID := ""
+	for _, r := range refs {
+		if r.IsPrimary {
+			activeRootID = r.ID
+			break
+		}
+	}
+	if activeRootID == "" && len(refs) > 0 {
+		activeRootID = refs[0].ID
+	}
 	out := make([]Root, 0, len(refs))
 	for _, r := range refs {
+		prefix := ""
+		if r.ID != activeRootID && r.Label != "" {
+			prefix = "@" + r.Label + "/"
+		}
 		out = append(out, Root{
 			CapturedRootID: r.ID,
 			Label:          r.Label,
 			IsPrimary:      r.IsPrimary,
+			DisplayPrefix:  prefix,
 		})
 	}
 	return out
+}
+
+// SubscribeIncarnation subscribes to incarnation advances on the underlying
+// branchgen registry.
+func (s *Service) SubscribeIncarnation(fn func(branchRoot string)) func() {
+	if s == nil || s.incarnations == nil {
+		return func() {}
+	}
+	return s.incarnations.Subscribe(fn)
+}
+
+// ComputeChangeMarks computes structured divergence change marks for a leased
+// worker workspace without triggering any observation or negative lookup.
+func (s *Service) ComputeChangeMarks(ctx context.Context, branchRoot string, roots []projectroot.RootRef) (*ChangeMarks, error) {
+	if s == nil || s.changeProducer == nil {
+		return UnavailableChangeMarks(), nil
+	}
+	set, err := s.changeProducer(ctx, branchRoot, roots)
+	if err != nil {
+		return UnavailableChangeMarks(), err
+	}
+	return BuildChangeMarks(set), nil
 }

@@ -10,12 +10,18 @@ type PeerMatch struct {
 	Handle  uint64 `json:"handle,omitempty"`
 }
 
+// GitHelperMatch reports the broker's fail-closed Git helper verification result.
+type GitHelperMatch struct {
+	Verified bool `json:"verified"`
+}
+
 // Event is one report on a call channel.
 type Event struct {
-	Started int        `json:"started,omitempty"`
-	Exited  bool       `json:"exited,omitempty"`
-	Code    int        `json:"code,omitempty"`
-	Signal  int        `json:"signal,omitempty"`
-	Error   string     `json:"error,omitempty"`
-	Peer    *PeerMatch `json:"peer,omitempty"`
+	Started   int             `json:"started,omitempty"`
+	Exited    bool            `json:"exited,omitempty"`
+	Code      int             `json:"code,omitempty"`
+	Signal    int             `json:"signal,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	Peer      *PeerMatch      `json:"peer,omitempty"`
+	GitHelper *GitHelperMatch `json:"git_helper,omitempty"`
 }

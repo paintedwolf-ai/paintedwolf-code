@@ -7,11 +7,10 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
-	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/scaffoldvars"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
@@ -25,7 +24,7 @@ func startableShippedManifests(t *testing.T) map[string]workflowdef.Manifest {
 	bundled, err := workflowdef.RegistryFromDirs("")
 	testutil.FailErr(t, "workflowdef.RegistryFromDirs", err)
 	out := bundled.All()
-	templates, err := workflowcomposition.LoadTemplatesFromDir(extpacks.Bundled(config.PlatformFlows.Join("_templates")))
+	templates, err := workflowcomposition.LoadTemplatesEffective(extpackstest.StockCatalog(t))
 	testutil.FailErr(t, "load workflow templates", err)
 	for id, tpl := range templates {
 		yaml, err := tpl.Expand(map[string]any{"workflow_id": "wiring-" + id, "question": "Which API surface?"})

@@ -12,24 +12,24 @@ import {
   type TranscriptPageEdge,
   type TranscriptWindow,
 } from "../transcript/layout/transcript-window.ts";
+import { workerTranscriptKey } from "./worker-transcript.ts";
 
-/** Fetch one page at a worker transcript edge; false when the window did not change. */
+/** Fetch one page at an edge of the worker's child session; false when the window did not change. */
 export async function loadWorkerTranscriptPage(
   client: LycaonClient,
   appStore: AppStore,
   worker: WorkerTask,
   edge: TranscriptPageEdge,
 ): Promise<boolean> {
-  const sessionId = worker.child_session_id?.trim();
-  const entry = appStore.state.workerTranscripts[worker.id];
+  const sessionId = workerTranscriptKey(worker);
+  const entry = sessionId ? appStore.state.workerTranscripts[sessionId] : undefined;
   const request = entry ? transcriptPageRequest(entry.window, edge) : undefined;
   if (!sessionId || !request) return false;
   const page = await client.listSessionMessages(sessionId, {
-    workerId: worker.id,
     limit: DEFAULT_TRANSCRIPT_PAGE_LIMIT,
     ...transcriptPageQuery(request),
   });
-  return appStore.actions.loadWorkerTranscriptPage(worker.id, request, page);
+  return appStore.actions.loadWorkerTranscriptPage(sessionId, request, page);
 }
 
 /** Resolves the next transcript edge to fetch based on reader position and resident range. */

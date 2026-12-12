@@ -81,6 +81,10 @@ const (
 	EgressDirectIP = "direct_ip"
 )
 
+// UnobservedSocketsPrefix starts the unobserved-channel subject a socket set
+// raises; the socket set's digest follows it.
+const UnobservedSocketsPrefix = "socket:"
+
 // Match carries effect tags separately from detection severity. Untagged rules remain eligible for review.
 type Match struct {
 	PackID    string

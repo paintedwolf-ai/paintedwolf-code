@@ -8,7 +8,6 @@ import {
 } from "../../chat/file-edit/file-edit-fold.ts";
 import { createFoldNetStats } from "../../chat/file-edit/file-edit-net-stats.ts";
 import { useTranscriptViewport } from "../../chat/stream/transcript-viewport.tsx";
-import type { TranscriptLayout } from "../../chat/transcript/layout/transcript-layout.ts";
 import { useTranscriptDisclosureStore } from "../../chat/transcript/presentation/disclosure-state.tsx";
 import { createRowAccordion, RowAccordionProvider } from "../../chat/transcript/presentation/row-accordion.ts";
 import {
@@ -30,7 +29,6 @@ type Props = {
   folds: readonly FileEditFold[];
   /** Changes made past the results' bounds; Review lists them. */
   omitted?: number;
-  layout: TranscriptLayout;
   sessionId?: string | null;
   projectId?: string;
   /** Worker overlay; null selects the project tree. */
@@ -194,7 +192,6 @@ export function TranscriptDiffGroup(props: Props) {
       data-tool-call-ids={[...new Set(props.folds.flatMap(fold => fold.steps.map(step => step.toolCallId).filter(Boolean)))].join(" ") || undefined}
       data-chrome={asSection() ? "section" : "card"}
       data-files={summary().files}
-      data-layout={props.layout}
     >
       <TranscriptLinkSummary
         disclosure={disclosure}

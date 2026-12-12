@@ -1,6 +1,7 @@
 package security
 
 import (
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,7 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workerworkspace"
+
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -37,7 +38,7 @@ func TestProjectSourceReadsLiveWorkerOverlay(t *testing.T) {
 		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue write worker", err)
-	workspaceKey := workerworkspace.Key(project.ID, "", workerID)
+	workspaceKey := workeridentity.WorkspaceKey(project.ID, "", workerID)
 
 	// The first isolating operation provisions the private branch.
 	claimed, err := h.Workers.Queue.ClaimNext(t.Context(), worker.ClaimRequest{

@@ -176,13 +176,13 @@ func utilityPathError(operand string, err error) error {
 	var message string
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		message = "No such file or directory"
+		message = UtilityMessage(syscall.ENOENT)
 	case errors.Is(err, syscall.ENOTDIR), errors.Is(err, errNotDirectory):
-		message = "Not a directory"
+		message = UtilityMessage(syscall.ENOTDIR)
 	case errors.Is(err, fs.ErrPermission):
-		message = "Permission denied"
+		message = UtilityMessage(syscall.EACCES)
 	case errors.Is(err, syscall.ELOOP):
-		message = "Too many levels of symbolic links"
+		message = UtilityMessage(syscall.ELOOP)
 	default:
 		return err
 	}

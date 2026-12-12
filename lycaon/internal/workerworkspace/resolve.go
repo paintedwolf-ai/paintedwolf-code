@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/people"
+	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -344,7 +345,7 @@ func (s *Service) jobWorkspaceKey(projectID, jobID string) (string, *wire.Worker
 	if !ok || task == nil {
 		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 	}
-	return Key(projectID, task.WorkerRecordID, task.ID), task, nil
+	return workeridentity.WorkspaceKey(projectID, task.WorkerRecordID, task.ID), task, nil
 }
 
 // DescriptorForJob returns the worker workspace that holds jobID's writes in

@@ -66,6 +66,43 @@ func (snapshot *snapshot) find(ctx context.Context, query string, offset int64, 
 		}
 		base += root.rows
 	}
+	if len(result.Matches) < limit && scanned < 1024 {
+		for i := range snapshot.workers {
+			w := &snapshot.workers[i]
+			if result.Next >= base+w.rows {
+				base += w.rows
+				continue
+			}
+			for result.Next < base+w.rows && len(result.Matches) < limit && scanned < 1024 {
+				rows, _, err := w.frameRows(ctx, result.Next-base, min(200, 1024-scanned))
+				if err != nil {
+					return SearchPage{}, err
+				}
+				for _, row := range rows {
+					rank := result.Next
+					result.Next++
+					scanned++
+					if row.Kind != "file" && row.Kind != "directory" && row.Kind != "workspace" {
+						continue
+					}
+					match := matcher.FindStringIndex(row.Name)
+					if match != nil {
+						result.Matches = append(result.Matches, SearchMatch{Address: row.Address, Index: rank, From: utf16Width(row.Name[:match[0]]), To: utf16Width(row.Name[:match[1]])})
+						if len(result.Matches) == limit {
+							break
+						}
+					}
+				}
+				if len(rows) == 0 {
+					return SearchPage{}, pagedview.ErrRange
+				}
+			}
+			if len(result.Matches) == limit || scanned >= 1024 {
+				break
+			}
+			base += w.rows
+		}
+	}
 	result.Complete = result.Next >= snapshot.total()
 	return result, nil
 }

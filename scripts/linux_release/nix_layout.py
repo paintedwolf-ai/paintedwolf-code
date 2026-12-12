@@ -6,6 +6,7 @@ import argparse
 import json
 from pathlib import Path
 import struct
+from tempfile import TemporaryDirectory
 
 from . import nix_apparmor, payload_inventory
 
@@ -13,6 +14,14 @@ FORMAT_VERSION = payload_inventory.FORMAT_VERSION
 ROLES = ("painted-wolf-code", "pw", "pw-logs", "pw-vault-identity", "pw-document-core", "bialy", "nativegen", "pw-desktop-settings",
          "pw-launch-entry", "pw-mount-intake-transition")
 MACHINES = {"x86_64": 62, "aarch64": 183}
+
+
+def write_metadata(path: Path, document: dict):
+    with TemporaryDirectory(dir=path.parent) as staging:
+        staged = Path(staging) / path.name
+        staged.write_text(json.dumps(document, indent=2) + "\n")
+        staged.chmod(0o644)
+        staged.replace(path)
 
 
 def elf_architecture(path: Path, architecture: str, required=False):
@@ -48,7 +57,7 @@ def seal(output: Path, architecture: str, version: str, nix_store: Path) -> dict
     if not (root / "THIRD-PARTY-NOTICES.md").is_file() or not (root / "THIRD-PARTY-NOTICES.md").stat().st_size:
         raise ValueError("complete dependency notices are required")
     receipt = {"format_version": 1, "output": str(output), "nix_store": str(nix_store)}
-    (root / "nix-layout.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    write_metadata(root / "nix-layout.json", receipt)
     executables = []
     payload = payload_inventory.tree(root)
     for item in payload:
@@ -62,7 +71,7 @@ def seal(output: Path, architecture: str, version: str, nix_store: Path) -> dict
     manifest = {"format_version": FORMAT_VERSION, "package": "painted-wolf-code", "version": version,
                 "architecture": architecture, "install_root": str(root),
                 "executables": executables, "payload": payload}
-    (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    write_metadata(root / "manifest.json", manifest)
     nix_apparmor.write("engine", root / "bin/pw", output)
     return manifest
 

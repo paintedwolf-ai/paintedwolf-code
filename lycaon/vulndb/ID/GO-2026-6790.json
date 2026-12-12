@@ -45,21 +45,17 @@
   "GHSA-p6wj-qrr4-pgh5"
  ],
  "database_specific": {
-  "review_status": "UNREVIEWED",
+  "review_status": "REVIEWED",
   "url": "https://pkg.go.dev/vuln/GO-2026-6790"
  },
- "details": "kin-openapi: Nil-pointer dereference panic in openapi3filter for OpenAPI 3.1 array schemas missing items in github.com/getkin/kin-openapi",
+ "details": "Nil-pointer panic for OpenAPI 3.1 array schemas missing items in github.com/getkin/kin-openapi",
  "id": "GO-2026-6790",
- "modified": "2026-11-05T22:53:53Z",
+ "modified": "2026-12-09T23:02:18Z",
  "published": "2026-11-05T22:53:53Z",
  "references": [
   {
    "type": "ADVISORY",
    "url": "https://github.com/getkin/kin-openapi/security/advisories/GHSA-p6wj-qrr4-pgh5"
-  },
-  {
-   "type": "ADVISORY",
-   "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-97394"
   },
   {
    "type": "FIX",
@@ -71,5 +67,5 @@
   }
  ],
  "schema_version": "1.3.1",
- "summary": "kin-openapi: Nil-pointer dereference panic in openapi3filter for OpenAPI 3.1 array schemas missing items in github.com/getkin/kin-openapi"
+ "summary": "Nil-pointer panic for OpenAPI 3.1 array schemas missing items in github.com/getkin/kin-openapi"
 }

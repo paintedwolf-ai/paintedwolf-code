@@ -1,4 +1,4 @@
-"""Completion log likelihood and reference-relative sequence DPO."""
+"""Completion log likelihood."""
 import torch
 import torch.nn.functional as F
 
@@ -24,9 +24,3 @@ def scores(model, sample, device):
     total = logp.sum()
     return total, -total / keep.numel()
 
-
-def dpo(chosen, rejected, reference_chosen, reference_rejected, chosen_nll, beta, anchor):
-    if beta <= 0 or anchor < 0:
-        raise ValueError("beta must be positive and anchor nonnegative")
-    margin = (chosen - reference_chosen.detach()) - (rejected - reference_rejected.detach())
-    return -F.logsigmoid(beta * margin) + anchor * chosen_nll

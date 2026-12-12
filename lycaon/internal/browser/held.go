@@ -29,6 +29,7 @@ type HeldPage struct {
 	WaitIdle     bool
 	Projector    *captureprojection.Projector
 	CaptureScope captureprojection.Scope
+	downloads    *pageDownloads
 }
 
 // OpenOpts opens a held page (navigate + driver inject + initial idle).
@@ -42,6 +43,10 @@ type OpenOpts struct {
 	Routes       []RouteRule
 	CaptureScope captureprojection.Scope
 	Loopback     LoopbackPolicy
+	// DownloadDir is the user-chosen destination for attachments; empty denies downloads.
+	DownloadDir string
+	// RecordDownload sees each saved attachment's path before the file appears there.
+	RecordDownload func(path string)
 }
 
 // SnapshotOpts configures one settled screenshot of a held page.
@@ -100,11 +105,12 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 		}
 		proxyAddr = proxy.Addr()
 	}
-	page, err := pool.newPageWithProxy(ctx, width, height, proxyAddr)
+	page, staging, err := pool.newPageWithProxy(ctx, width, height, proxyAddr, opts.DownloadDir != "")
 	if err != nil {
 		_ = proxy.Close()
 		return nil, err
 	}
+	downloads := watchDownloads(ctx, page, staging, opts.DownloadDir, opts.RecordDownload)
 	projector := pool.captureProjector()
 	evidence := attachPageEvidence(ctx, page, projector, opts.CaptureScope)
 	drive := newPageDrive(newRouteTable(opts.Routes))
@@ -139,7 +145,7 @@ func OpenHeld(ctx context.Context, pool *Pool, opts OpenOpts) (*HeldPage, error)
 		Page: page, Mount: mount, proxy: proxy, Evidence: evidence, drive: drive,
 		Origin: target.Origin, TargetURL: target.URL, RootDir: target.RootDir,
 		Width: width, Height: height, WaitIdle: idle,
-		Projector: projector, CaptureScope: opts.CaptureScope,
+		Projector: projector, CaptureScope: opts.CaptureScope, downloads: downloads,
 	}, nil
 }
 
@@ -333,12 +339,14 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		URL: req.URL, ProjectDir: req.ProjectDir, Path: req.Path,
 		Width: req.Width, Height: req.Height, Wait: req.Wait,
 		Routes: req.Routes, CaptureScope: req.CaptureScope,
-		Loopback: req.Loopback,
+		Loopback: req.Loopback, DownloadDir: req.DownloadDir, RecordDownload: req.RecordDownload,
 	})
 	if err != nil {
 		return CaptureResult{}, err
 	}
 	defer func() { _ = held.Close(ctx) }()
+	// A failed drive still settles its attachments so no staged file outlives it.
+	defer held.downloads.finish(ctx)
 	ctx, cancel := context.WithTimeout(ctx, RasterizeTimeout)
 	defer cancel()
 	if req.Preview != nil && req.Preview.Attach != nil {
@@ -349,10 +357,14 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 	}
 
 	if mode == CaptureModeFilmstrip && len(req.Actions) > 0 {
-		return held.Filmstrip(ctx, req.Actions, req.Selector, req.Caption)
+		out, err := held.Filmstrip(ctx, req.Actions, req.Selector, req.Caption)
+		out.Downloads = held.downloads.finish(ctx)
+		return out, err
 	}
 	if mode == CaptureModeTimeline {
-		return held.timelineCapture(ctx, req)
+		out, err := held.timelineCapture(ctx, req)
+		out.Downloads = held.downloads.finish(ctx)
+		return out, err
 	}
 	var onAction func(CaptureAction, json.RawMessage)
 	if req.Preview != nil && req.Preview.Action != nil && len(req.Actions) > 0 {
@@ -371,6 +383,7 @@ func (c *CapturePool) Capture(ctx context.Context, req CaptureRequest) (CaptureR
 		return CaptureResult{}, err
 	}
 	out.ActionLog = report.Results
+	out.Downloads = held.downloads.finish(ctx)
 	return out, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -94,17 +95,17 @@ func ordinary(err error) (string, bool) {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		switch reject.Code {
 		case "READ_PATH_NOT_FOUND":
-			return "No such file or directory", true
+			return projectpaths.UtilityMessage(syscall.ENOENT), true
 		case "READ_IS_DIRECTORY":
-			return "Is a directory", true
+			return projectpaths.UtilityMessage(syscall.EISDIR), true
 		}
 		return "", false
 	}
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return "No such file or directory", true
+		return projectpaths.UtilityMessage(syscall.ENOENT), true
 	case errors.Is(err, fs.ErrPermission):
-		return "Permission denied", true
+		return projectpaths.UtilityMessage(syscall.EACCES), true
 	}
 	return "", false
 }
