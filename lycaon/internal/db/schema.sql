@@ -5458,6 +5458,7 @@ CREATE TABLE invocation_program_objectives (
     predicate_checker TEXT NOT NULL DEFAULT '',
     predicate_selector TEXT NOT NULL DEFAULT '',
     predicate_expected TEXT NOT NULL DEFAULT '',
+    display_name TEXT NOT NULL DEFAULT '',
     declared_at TEXT NOT NULL,
     admitted_at TEXT NOT NULL
 ) STRICT;
@@ -5476,6 +5477,7 @@ CREATE TABLE verification_settlements (
     turn_id TEXT NOT NULL DEFAULT '',
     objective_id TEXT NOT NULL DEFAULT '',
     tool_call_id TEXT NOT NULL DEFAULT '',
+    child_receipt_id TEXT NOT NULL DEFAULT '',
     run_disposition TEXT NOT NULL CHECK (run_disposition IN ('exact','related','configured_project_check','observation')),
     execution_state TEXT NOT NULL CHECK (execution_state IN ('unstarted','running','executed','unknown')),
     observed_verdict TEXT NOT NULL DEFAULT '' CHECK (observed_verdict IN ('','passed','failed','unverifiable','skipped')),

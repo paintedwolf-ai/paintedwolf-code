@@ -358,8 +358,11 @@ func (m *State) ForSession(ctx context.Context, sess *api.Session) surface.Imple
 			}
 			progressSnapshot = snapshot
 			var sourceArtifact *progress.VerificationArtifact
-			if m.verification != nil {
-				if rev, digest := m.verification.Revision(ctx, m.verification.SourceEvidenceRoot(ctx, sess)); rev != "" && digest != "" {
+			if src, ok := m.verification.(interface {
+				Revision(context.Context, string) (string, string)
+				SourceEvidenceRoot(context.Context, *api.Session) string
+			}); ok {
+				if rev, digest := src.Revision(ctx, src.SourceEvidenceRoot(ctx, sess)); rev != "" && digest != "" {
 					sourceArtifact = &progress.VerificationArtifact{
 						Kind:     "source_tree",
 						Identity: digest,

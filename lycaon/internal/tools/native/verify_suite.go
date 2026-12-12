@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 	"maps"
 	"strconv"
 	"time"
@@ -46,6 +47,20 @@ func (t *VerifyTool) runObjectiveChecker(ctx context.Context, tc tools.ToolConte
 		return "", err
 	}
 	if outcome.ProgramID != run.ProgramID || outcome.ProgramID == "" {
+		return raw, nil
+	}
+	if t.Programs.ProgressStore != nil {
+		// ProgramRuntime.Run is the single settlement authority across immediate,
+		// parked, and background completions. Return the settled VerificationRecord
+		// when the exact objective was evaluated inline.
+		if snap, snapErr := t.Progress.Snapshot(ctx, o.SessionID); snapErr == nil {
+			for _, row := range snap.Rows {
+				if row.ID == o.ItemID && row.Verification != nil && len(row.Verification.History) > 0 {
+					encoded, encErr := literaljson.Marshal(row.Verification)
+					return string(encoded), encErr
+				}
+			}
+		}
 		return raw, nil
 	}
 	if id, err := t.MatchingChild(ctx, o.SessionID, outcome.ProgramID, source, o.Predicate.Checker); err == nil {
