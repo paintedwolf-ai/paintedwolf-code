@@ -214,7 +214,9 @@ func readParentOnce(
 		}
 
 		// Attach any older round's pending delivery or unresolved overlay to its owning worker.
-		attachOlderWorkerJobs(ctx, req.Facts.Records, &reading, workerIndexByID, jobToWorkerIndex, coveredJobs, pendingDeliveryByJob, pendingOverlayByJob)
+		if err := attachOlderWorkerJobs(ctx, req.Facts.Records, &reading, workerIndexByID, jobToWorkerIndex, coveredJobs, pendingDeliveryByJob, pendingOverlayByJob); err != nil {
+			return unknownReadFailed(projectID, parentID, "resolve older worker rounds", err)
+		}
 	}
 
 	// Include any unbound non-terminal jobs, pending deliveries, or pending overlays
@@ -231,6 +233,12 @@ func readParentOnce(
 
 	// Collect parent-wide sorted pending delivery and pending overlay job IDs.
 	reading.PendingDeliveryJobs = sortedMapKeys(pendingDeliveryByJob)
+	for id, task := range pendingDeliveryByJob {
+		if !task.Status.IsTerminal() {
+			reading.NonTerminalDeliveryJobs = append(reading.NonTerminalDeliveryJobs, strings.TrimSpace(id))
+		}
+	}
+	sort.Strings(reading.NonTerminalDeliveryJobs)
 	reading.PendingOverlayJobs = sortedMapKeys(pendingOverlayByJob)
 
 	// Any worker requiring recovery marks the parent reading unknown.
@@ -261,17 +269,20 @@ func attachOlderWorkerJobs(
 	coveredJobs map[string]struct{},
 	pendingDeliveryByJob map[string]api.WorkerTask,
 	pendingOverlayByJob map[string]api.WorkerTask,
-) {
-	attach := func(jobID string, isDelivery bool) {
+) error {
+	attach := func(jobID string, isDelivery bool) error {
 		idx, ok := jobToWorkerIndex[jobID]
 		if !ok {
 			round, found, err := records.RoundByJob(ctx, jobID)
-			if err != nil || !found {
-				return
+			if err != nil {
+				return err
+			}
+			if !found {
+				return nil
 			}
 			idx, ok = workerIndexByID[round.WorkerID]
 			if !ok {
-				return
+				return nil
 			}
 			jobToWorkerIndex[jobID] = idx
 		}
@@ -290,13 +301,19 @@ func attachOlderWorkerJobs(
 				sort.Strings(wr.PendingOverlayJobs)
 			}
 		}
+		return nil
 	}
 	for jobID := range pendingDeliveryByJob {
-		attach(jobID, true)
+		if err := attach(jobID, true); err != nil {
+			return err
+		}
 	}
 	for jobID := range pendingOverlayByJob {
-		attach(jobID, false)
+		if err := attach(jobID, false); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func isPendingWriteOverlay(task api.WorkerTask) bool {

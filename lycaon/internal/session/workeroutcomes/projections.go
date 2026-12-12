@@ -260,7 +260,7 @@ func (r ParentReading) WholeSetWait(excludingJobID string) WholeSetProjection {
 	}
 
 	for _, jobID := range r.PendingDeliveryJobs {
-		if exclude != "" && jobID == exclude {
+		if exclude != "" && jobID == exclude && !slices.Contains(r.NonTerminalDeliveryJobs, jobID) {
 			continue
 		}
 		p.OutstandingDeliveryJobs = append(p.OutstandingDeliveryJobs, jobID)
@@ -270,10 +270,10 @@ func (r ParentReading) WholeSetWait(excludingJobID string) WholeSetProjection {
 	case len(p.AskingWorkers) > 0:
 		p.InterruptReason = WaitInterruptDecision
 		p.Satisfied = false
-	case len(p.OutstandingWorkers) > 0 || len(p.OutstandingDeliveryJobs) > 0:
-		p.Satisfied = false
 	case len(p.ActionableDependents) > 0:
 		p.InterruptReason = WaitInterruptPrerequisiteAction
+		p.Satisfied = false
+	case len(p.OutstandingWorkers) > 0 || len(p.OutstandingDeliveryJobs) > 0:
 		p.Satisfied = false
 	default:
 		p.Satisfied = true

@@ -50,6 +50,7 @@ type StateTranscript interface {
 type State struct {
 	workers         CycleLedger
 	workerFacts     WorkerFactsPort
+	workerEnabled   bool
 	sessionStore    StateSessions
 	transcriptStore StateTranscript
 	workflows       WorkflowVars
@@ -79,6 +80,7 @@ func (m *State) SetDeliveredWorkerIDs(list DeliveredWorkerIDs) { m.deliveredIDs 
 type StatePorts struct {
 	Workers         CycleLedger
 	WorkerFacts     WorkerFactsPort
+	WorkerEnabled   bool
 	SessionStore    StateSessions
 	TranscriptStore StateTranscript
 	Workflows       WorkflowVars
@@ -89,11 +91,23 @@ type StatePorts struct {
 }
 
 func NewState(ports StatePorts) *State {
-	return &State{workers: ports.Workers, workerFacts: ports.WorkerFacts, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
+	enabled := ports.WorkerEnabled || ports.Workers != nil || ports.WorkerFacts.Records != nil
+	return &State{workers: ports.Workers, workerFacts: ports.WorkerFacts, workerEnabled: enabled, sessionStore: ports.SessionStore, transcriptStore: ports.TranscriptStore, workflows: ports.Workflows, progress: ports.Progress, verification: ports.Verification, workspace: ports.Workspace, overlayChanges: ports.OverlayChanges}
 }
-func (m *State) SetWorkers(workers CycleLedger)        { m.workers = workers }
-func (m *State) SetWorkerFacts(facts WorkerFactsPort)  { m.workerFacts = facts }
-func (m *State) SetWorkflows(workflows WorkflowVars)   { m.workflows = workflows }
+func (m *State) SetWorkers(workers CycleLedger) {
+	m.workers = workers
+	if workers != nil {
+		m.workerEnabled = true
+	}
+}
+func (m *State) SetWorkerFacts(facts WorkerFactsPort) {
+	m.workerFacts = facts
+	if facts.Records != nil {
+		m.workerEnabled = true
+	}
+}
+func (m *State) SetWorkerEnabled(enabled bool)        { m.workerEnabled = enabled }
+func (m *State) SetWorkflows(workflows WorkflowVars)  { m.workflows = workflows }
 func (m *State) SetProgress(progress ProgressReader) { m.progress = progress }
 func (m *State) SetProgressReconciliation(reader ProgressReconciliationReader) {
 	m.reconciliation = reader
@@ -183,6 +197,9 @@ func ParentSessionWorkerCycleIdle(
 }
 
 // ReadParent derives the shared parent-scoped worker reading for sess.
+// Worker-enabled coordinator sessions require live worker dependencies and
+// return a typed ReadUnknownError if dependencies are missing; non-worker or
+// child sessions return an empty known reading.
 func (m *State) ReadParent(ctx context.Context, sess *api.Session) (ParentReading, error) {
 	if m == nil || sess == nil {
 		return ParentReading{Known: true}, nil
@@ -190,7 +207,7 @@ func (m *State) ReadParent(ctx context.Context, sess *api.Session) (ParentReadin
 	return ReadParent(ctx, ReadParentRequest{
 		ProjectID:            sess.ProjectID,
 		CoordinatorSessionID: sess.ID,
-		WorkerEnabled:        false,
+		WorkerEnabled:        m.workerEnabled && !sess.IsWorkerChild(),
 		Ledger:               m.workers,
 		Facts:                m.workerFacts,
 	})
@@ -203,7 +220,15 @@ func (m *State) WorkerCycleIdle(ctx context.Context, sess *api.Session, excludin
 	if m == nil || sess == nil {
 		return true, nil
 	}
-	return m.WorkerCycleIdleByID(ctx, sess.ProjectID, sess.ID, excludingJobID)
+	reading, err := m.ReadParent(ctx, sess)
+	if err != nil {
+		return false, err
+	}
+	ws := reading.WholeSetWait(excludingJobID)
+	if !ws.Known {
+		return false, ws.Unknown
+	}
+	return ws.Satisfied, nil
 }
 
 // WorkerCycleIdleByID evaluates whole-set wait idle state by project and parent
@@ -216,6 +241,7 @@ func (m *State) WorkerCycleIdleByID(ctx context.Context, projectID, parentSessio
 	reading, err := ReadParent(ctx, ReadParentRequest{
 		ProjectID:            projectID,
 		CoordinatorSessionID: parentSessionID,
+		WorkerEnabled:        m.workerEnabled,
 		Ledger:               m.workers,
 		Facts:                m.workerFacts,
 	})

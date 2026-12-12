@@ -1170,7 +1170,6 @@ WHERE project_id = ?1
     WHERE delivery.worker_job_id = worker_jobs.id
   )
 ORDER BY completed_at, created_at, id
-LIMIT 256
 `
 
 type ListPendingWorkerOutcomeIDsByParentParams struct {
@@ -1210,7 +1209,6 @@ WHERE project_id = ?1
   AND workspace_relpath IS NOT NULL
   AND workspace_relpath != ''
 ORDER BY created_at, id
-LIMIT 256
 `
 
 type ListPendingWorkerOverlayIDsByParentParams struct {

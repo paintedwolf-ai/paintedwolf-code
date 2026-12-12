@@ -413,8 +413,7 @@ WHERE project_id = sqlc.arg(project_id)
     SELECT 1 FROM worker_outcome_deliveries delivery
     WHERE delivery.worker_job_id = worker_jobs.id
   )
-ORDER BY completed_at, created_at, id
-LIMIT 256;
+ORDER BY completed_at, created_at, id;
 
 -- name: ListPendingWorkerOverlayIDsByParent :many
 SELECT id FROM worker_jobs
@@ -424,8 +423,7 @@ WHERE project_id = sqlc.arg(project_id)
   AND merge_status = 'pending'
   AND workspace_relpath IS NOT NULL
   AND workspace_relpath != ''
-ORDER BY created_at, id
-LIMIT 256;
+ORDER BY created_at, id;
 
 -- name: MarkWorkerOutcomeDelivered :exec
 INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at)

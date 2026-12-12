@@ -144,14 +144,15 @@ type WorkerReading struct {
 // cycle checks, waits, watches, surface selection, workflow conditions, board,
 // kicks, and continuation/settlement admission.
 type ParentReading struct {
-	ProjectID            string
-	CoordinatorSessionID string
-	Generation           int64
-	Known                bool
-	Unknown              *ReadUnknownError
-	Workers              []WorkerReading
-	PendingDeliveryJobs  []string
-	PendingOverlayJobs   []string
+	ProjectID               string
+	CoordinatorSessionID    string
+	Generation              int64
+	Known                   bool
+	Unknown                 *ReadUnknownError
+	Workers                 []WorkerReading
+	PendingDeliveryJobs     []string
+	NonTerminalDeliveryJobs []string
+	PendingOverlayJobs      []string
 }
 
 // ErrTornWorkerRead indicates that concurrent mutations advanced the parent's
