@@ -212,6 +212,9 @@ func (*verifyPauseGate) ListGrants(string) []hitl.ApprovalGrant                 
 func (*verifyPauseGate) SecretFingerprintsCovered(string, string, string, string, []string) bool {
 	return false
 }
+func (*verifyPauseGate) AskQuietLive(string, string) (hitl.AskQuiet, bool) {
+	return hitl.AskQuiet{}, false
+}
 
 type verifyPauseCheckpointMgr struct {
 	hitl.CheckpointManager
@@ -298,9 +301,10 @@ func TestVerifyRejectsSelectorOnlyDriftOnResumedApproval(t *testing.T) {
 	})
 
 	t.Run("selector-only drift on disk during approval refuses before effects", func(t *testing.T) {
-		f, tool, recipeCmd, marker := setupVerifyPause(t, func(_, verifyPath string) {
+		const cmd = "python3 -c 'print(1)'"
+		f, tool, _, marker := setupVerifyPause(t, func(_, verifyPath string) {
 			// Mutate ONLY python_runtime on disk outside VerifyStore (bypassing projectCache).
-			_ = os.WriteFile(verifyPath, []byte("test: \""+recipeCmd+"\"\npython_runtime: bundled\n"), 0o600)
+			_ = os.WriteFile(verifyPath, []byte("test: \""+cmd+"\"\npython_runtime: bundled\n"), 0o600)
 		})
 		raw, err := f.Invoke(t, t.Context(), "verify", map[string]any{}, tool.Run)
 		if err == nil {

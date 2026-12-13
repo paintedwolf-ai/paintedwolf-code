@@ -463,6 +463,9 @@ func (*venvPauseApprovalGate) ListGrants(string) []hitl.ApprovalGrant           
 func (*venvPauseApprovalGate) SecretFingerprintsCovered(string, string, string, string, []string) bool {
 	return false
 }
+func (*venvPauseApprovalGate) AskQuietLive(string, string) (hitl.AskQuiet, bool) {
+	return hitl.AskQuiet{}, false
+}
 
 type venvPauseCheckpointMgr struct {
 	hitl.CheckpointManager
