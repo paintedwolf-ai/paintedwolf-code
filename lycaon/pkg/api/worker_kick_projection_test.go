@@ -204,3 +204,33 @@ func TestFilterProviderPromptHistoryDemotesRestoredLegacyUntaggedHostKick(t *tes
 		t.Fatalf("durable legacy kick was mutated: %+v", durable[1])
 	}
 }
+
+func TestFilterProviderPromptHistoryPreservesUnrelatedHostKick(t *testing.T) {
+	durable := []Message{
+		{ID: "u-1", Role: MessageRoleUser, Content: "Run scan"},
+		{
+			ID:           "scan-kick-1",
+			Role:         MessageRoleUser,
+			Origin:       MessageOriginHost,
+			Authority:    ContentAuthoritySystem,
+			TrustTier:    ContentTrustTierTrusted,
+			Kind:         MessageKindHostKick,
+			HostSignalID: "scan.finished",
+			Visibility:   MessageVisibilityInternal,
+			Content:      "Security scan finished with 0 regressions.",
+		},
+		{ID: "asst-1", Role: MessageRoleAssistant, Content: "Reviewed scan."},
+	}
+
+	projected := FilterProviderPromptHistory(durable)
+	if len(projected) != 3 {
+		t.Fatalf("len(projected) = %d, want 3", len(projected))
+	}
+	scanKick := projected[1]
+	if scanKick.Authority != ContentAuthoritySystem {
+		t.Fatalf("unrelated host kick authority = %q, want system", scanKick.Authority)
+	}
+	if len(scanKick.ContentParts) != 0 {
+		t.Fatalf("unrelated host kick must not be relabeled as worker data: %+v", scanKick.ContentParts)
+	}
+}

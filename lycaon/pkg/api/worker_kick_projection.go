@@ -58,13 +58,22 @@ func lastHistoricalSignalBoundary(messages []Message) int {
 	return -1
 }
 
+func isWorkerFinishedHostSignal(signalID string) bool {
+	switch strings.TrimSpace(signalID) {
+	case "worker.task.finished", "coordinator-worker-task-finished":
+		return true
+	default:
+		return false
+	}
+}
+
 func needsHistoricalSignalProjection(msg Message) bool {
 	switch msg.Kind {
 	case MessageKindHostKick:
 		if len(msg.ContentParts) == 0 {
-			// Legacy or restored untagged host kicks must not retain trusted
-			// directive authority on later requests.
-			return strings.TrimSpace(msg.Content) != ""
+			// Only restored legacy worker-finished kicks are demoted to worker
+			// result data; unrelated host kicks keep their distinct authority.
+			return isWorkerFinishedHostSignal(msg.HostSignalID) && strings.TrimSpace(msg.Content) != ""
 		}
 		for _, part := range msg.ContentParts {
 			if part.Source == ContentSourceKickInstruction {
@@ -88,6 +97,9 @@ func projectHistoricalHostSignal(msg Message) (Message, bool) {
 	switch msg.Kind {
 	case MessageKindHostKick:
 		if len(msg.ContentParts) == 0 {
+			if !isWorkerFinishedHostSignal(msg.HostSignalID) {
+				return msg, true
+			}
 			content := strings.TrimSpace(msg.Content)
 			if content == "" {
 				return Message{}, false
