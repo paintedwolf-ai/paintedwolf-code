@@ -1107,3 +1107,138 @@ func TestPathAccessNonWritable0555CreationParentExcludedBeforeDisplay(t *testing
 		t.Fatalf("installed path grants = %+v, want only %q", pathGrants, validLeaf)
 	}
 }
+
+func TestPathAccessE2MissingChildRungZeroOfferToInstallNoWidening(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve base", err)
+	workspace := filepath.Join(base, "workspace")
+	testutil.FailErr(t, "mkdir workspace", os.Mkdir(workspace, 0o700))
+
+	t.Run("compiled mkdir checkpoint without explicit WithPathCreations realizes rung 0", func(t *testing.T) {
+		sibling := filepath.Join(base, "valid-sibling-compiled")
+		testutil.FailErr(t, "mkdir sibling", os.Mkdir(sibling, 0o700))
+		child := filepath.Join(sibling, "child")
+
+		database := testdbfixture.Open(t, "e2-compiled-mkdir.db")
+		testdbseed.InsertSessionWithRoot(t, database, "sess-e2-compiled", testdbseed.DefaultProjectID, workspace)
+		ctx := testdbseed.OwnerCaller(t, t.Context(), database)
+
+		g, _, writeRT := newPathGateFixture(t)
+		inst := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
+		store := hitl.NewSQLStore(database)
+		checkpoints := hitl.NewCheckpoints(
+			store,
+			&events.Publisher{Hub: events.NewMemoryHub()},
+			authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
+		)
+		checkpoints.Authority.SetApprovalAuthorityInstaller(inst)
+
+		// Direct PathAccessPlan without WithPathCreations (matches compiledPathAccessPlan).
+		subj, err := pathgrant.FileToolSubject("mkdir", child, pathgrant.AccessWrite, nil)
+		testutil.FailErr(t, "FileToolSubject mkdir", err)
+		action := hitl.ProposedAction{
+			Invocation: hitl.ActionInvocation{Tool: "mkdir", Files: []string{child}},
+			Scope: hitl.ActionScope{
+				ProjectID: testdbseed.DefaultProjectID, ProjectDir: workspace,
+				SessionID: "sess-e2-compiled", RootSessionID: "sess-e2-compiled",
+			},
+		}
+		plan, err := hitl.PathAccessPlan([]pathgrant.Subject{subj}, action)
+		testutil.FailErr(t, "PathAccessPlan without explicit WithPathCreations", err)
+
+		pending, err := checkpoints.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+			SessionID: "sess-e2-compiled", Kind: wire.CheckpointKindToolApproval,
+			Title: plan.Subject.Title, ToolCallID: "call-e2-compiled",
+			ProjectID: testdbseed.DefaultProjectID, Type: hitl.DecisionTypeApprove,
+			ProposedAction: &action, ApprovalPlan: plan,
+		})
+		testutil.FailErr(t, "RequestCheckpoint", err)
+
+		resolved, err := checkpoints.Authority.ResolveApprovalOptionBy(
+			ctx, "sess-e2-compiled", pending.CheckpointID, "path_access_chat",
+			hitl.HumanApproval().WithPathRungs([]int{0}),
+		)
+		testutil.FailErr(t, "ResolveApprovalOptionBy rung 0", err)
+		if resolved.Status != hitl.DecisionStatusApproved {
+			t.Fatalf("resolved status = %q, want approved", resolved.Status)
+		}
+		info, statErr := os.Lstat(child)
+		testutil.FailErr(t, "lstat realized child dir", statErr)
+		if !info.IsDir() {
+			t.Fatalf("realized %q is not a directory", child)
+		}
+		childID, idErr := fspath.EntryIdentity(child)
+		testutil.FailErr(t, "child identity", idErr)
+		grants := g.ListGrants("sess-e2-compiled")
+		if len(grants) != 1 || grants[0].Predicate.Path == nil || grants[0].Predicate.Path.Path != child || !grants[0].Predicate.Path.Tree || grants[0].DirectoryIdentity != childID {
+			t.Fatalf("persisted grants = %+v, want exact dir grant for %q (no widening to %q)", grants, child, sibling)
+		}
+		if roots := writeRT.SessionWriteRoots("sess-e2-compiled", testdbseed.DefaultProjectID); len(roots) != 1 || roots[0] != child {
+			t.Fatalf("session write roots = %v, want [%q]", roots, child)
+		}
+	})
+
+	t.Run("post-refusal mkdir -p missing child through ReviewPathRefusals realizes rung 0", func(t *testing.T) {
+		sibling := filepath.Join(base, "valid-sibling-refusal")
+		testutil.FailErr(t, "mkdir sibling", os.Mkdir(sibling, 0o700))
+		child := filepath.Join(sibling, "child")
+
+		database := testdbfixture.Open(t, "e2-refusal-mkdir.db")
+		testdbseed.InsertSessionWithRoot(t, database, "sess-e2-refusal", testdbseed.DefaultProjectID, workspace)
+		ctx := testdbseed.OwnerCaller(t, t.Context(), database)
+
+		g, _, writeRT := newPathGateFixture(t)
+		inst := &Installation{Gate: g, authorityMu: &sync.Mutex{}}
+		store := hitl.NewSQLStore(database)
+		checkpoints := hitl.NewCheckpoints(
+			store,
+			&events.Publisher{Hub: events.NewMemoryHub()},
+			authzcontext.LedgerRecorder{Ledger: &authzcontext.Ledger{Store: authzcontext.NewSQLStore(database)}},
+		)
+		checkpoints.Authority.SetApprovalAuthorityInstaller(inst)
+		broker := &session.WriteRootCheckpointBroker{Checkpoints: checkpoints, Runtime: writeRT, Authority: g}
+
+		broker.ReviewPathRefusals(ctx, command.PathRefusalReview{
+			SandboxWriteRootAsk: command.SandboxWriteRootAsk{
+				SessionID: "sess-e2-refusal", ProjectID: testdbseed.DefaultProjectID,
+				ToolCallID: "call-e2-refusal", ProjectDir: workspace, ToolName: "command", Command: "mkdir -p " + child,
+			},
+			ActionID: "action-e2-refusal",
+			Observation: confine.Observation{
+				Applied: true, TerminationReason: "exited", FailedStages: []string{"mkdir"},
+				Refusals: confine.SandboxRefusals{
+					Witness: confine.WitnessKernel,
+					Refusals: []confine.SandboxRefusal{
+						{Operation: "file-write-create", CreatesDirectory: true, Layer: confine.FloorOutsideWriteRoots, Recovery: confine.RecoverWriteRoot, Target: child, Count: 1},
+					},
+				},
+			},
+		})
+
+		pending, err := store.ListPending(ctx)
+		testutil.FailErr(t, "ListPending", err)
+		if len(pending) != 1 {
+			t.Fatalf("pending checkpoints = %d, want 1", len(pending))
+		}
+		resolved, err := checkpoints.Authority.ResolveApprovalOptionBy(
+			ctx, "sess-e2-refusal", pending[0].ID, "path_access_chat",
+			hitl.HumanApproval().WithPathRungs([]int{0}),
+		)
+		testutil.FailErr(t, "ResolveApprovalOptionBy rung 0", err)
+		if resolved.Status != hitl.DecisionStatusApproved {
+			t.Fatalf("resolved status = %q, want approved", resolved.Status)
+		}
+		info, statErr := os.Lstat(child)
+		testutil.FailErr(t, "lstat realized child dir", statErr)
+		if !info.IsDir() {
+			t.Fatalf("realized %q is not a directory", child)
+		}
+		grants := g.ListGrants("sess-e2-refusal")
+		if len(grants) != 1 || grants[0].Predicate.Path == nil || grants[0].Predicate.Path.Path != child || !grants[0].Predicate.Path.Tree {
+			t.Fatalf("persisted grants = %+v, want exact dir grant for %q (no widening to %q)", grants, child, sibling)
+		}
+		if roots := writeRT.SessionWriteRoots("sess-e2-refusal", testdbseed.DefaultProjectID); len(roots) != 1 || roots[0] != child {
+			t.Fatalf("session write roots = %v, want [%q]", roots, child)
+		}
+	})
+}

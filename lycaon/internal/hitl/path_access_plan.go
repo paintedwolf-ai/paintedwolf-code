@@ -209,34 +209,9 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 	if cfg.hasReuseCeiling {
 		ceiling = cfg.reuseCeiling
 	}
-	inspector := defaultPathIdentityInspector()
-	if cfg.identityInspector != nil {
-		inspector = *cfg.identityInspector
-	}
-	requireIdentity := make(map[string]bool, len(subjects))
-	for _, s := range subjects {
-		if cfg.pathIdentities != nil && len(cfg.pathIdentities[s.Path]) > 0 {
-			requireIdentity[s.Path] = true
-			continue
-		}
-		ids, idErr := capturePathIdentities(s, inspector)
-		if idErr != nil {
-			var pathErr *PathAccessRecoveryError
-			if cfg.afterRefusal || (errors.As(idErr, &pathErr) && (pathErr.Reason == PathRecoveryTargetInaccessible || pathErr.Reason == PathRecoveryParentInaccessible || pathErr.Reason == PathRecoveryParentMissing || pathErr.Reason == PathRecoveryParentReplaced || pathErr.Reason == PathRecoverySymlinkSubstituted)) {
-				return nil, idErr
-			}
-			// Mark identity required so submission cannot silently install an
-			// unchecked grant if a replacement appears later.
-			requireIdentity[s.Path] = true
-			continue
-		}
-		if len(ids) > 0 {
-			if cfg.pathIdentities == nil {
-				cfg.pathIdentities = make(map[string]map[string]string)
-			}
-			cfg.pathIdentities[s.Path] = ids
-			requireIdentity[s.Path] = true
-		}
+	requireIdentity, err := preparePathAccessPreflight(subjects, &cfg)
+	if err != nil {
+		return nil, err
 	}
 	options := pathAccessDurationOptions(wireSubjects, action, ceiling, cfg.creations, cfg.pathIdentities, requireIdentity)
 	if cfg.afterRefusal {
@@ -268,6 +243,49 @@ func PathAccessPlan(subjects []pathgrant.Subject, action ProposedAction, opts ..
 	}
 
 	return newApprovalPlanWithPathSubjects(action, ApprovalStagePreSpawn, subject, presentation, reasons, options, wireSubjects, FaceContext{}, cfg.afterRefusal)
+}
+
+func preparePathAccessPreflight(subjects []pathgrant.Subject, cfg *pathAccessPlanConfig) (map[string]bool, error) {
+	inspector := defaultPathIdentityInspector()
+	if cfg.identityInspector != nil {
+		inspector = *cfg.identityInspector
+	}
+	requireIdentity := make(map[string]bool, len(subjects))
+	for _, s := range subjects {
+		if cfg.pathIdentities != nil && len(cfg.pathIdentities[s.Path]) > 0 {
+			requireIdentity[s.Path] = true
+		} else {
+			ids, idErr := capturePathIdentities(s, inspector)
+			if idErr != nil {
+				var pathErr *PathAccessRecoveryError
+				if cfg.afterRefusal || (errors.As(idErr, &pathErr) && (pathErr.Reason == PathRecoveryTargetInaccessible || pathErr.Reason == PathRecoveryParentInaccessible || pathErr.Reason == PathRecoveryParentMissing || pathErr.Reason == PathRecoveryParentReplaced || pathErr.Reason == PathRecoverySymlinkSubstituted)) {
+					return nil, idErr
+				}
+				// Mark identity required so submission cannot silently install an
+				// unchecked grant if a replacement appears later.
+				requireIdentity[s.Path] = true
+			} else if len(ids) > 0 {
+				if cfg.pathIdentities == nil {
+					cfg.pathIdentities = make(map[string]map[string]string)
+				}
+				cfg.pathIdentities[s.Path] = ids
+				requireIdentity[s.Path] = true
+			}
+		}
+		if len(s.Create) > 0 && (cfg.creations == nil || len(cfg.creations[s.Path]) == 0) {
+			creations, createErr := approvedCreationsForSubject(s, inspector.inspectParent)
+			if createErr != nil {
+				return nil, classifyDirectoryInspectError(filepath.Dir(s.Create[0]), createErr, true)
+			}
+			if len(creations) > 0 {
+				if cfg.creations == nil {
+					cfg.creations = make(map[string][]ApprovedWriteRootCreation)
+				}
+				cfg.creations[s.Path] = creations
+			}
+		}
+	}
+	return requireIdentity, nil
 }
 
 func cloneApprovalPathSubjects(in []ApprovalPathSubject) []ApprovalPathSubject {
