@@ -171,7 +171,7 @@ function checkSwitchExhaustiveness(
 
   const missing = vocab.sortedMembers.filter((m) => !covered.has(m));
   if (missing.length === 0) return;
-  if (defaultClause && defaultClauseFailsClosed(defaultClause)) return;
+  if (defaultClause && statementsAlwaysReject(analysis, defaultClause.statements)) return;
 
   const preview = formatMissingPreview(missing);
   if (!defaultClause) {
@@ -187,7 +187,7 @@ function checkSwitchExhaustiveness(
     rule: "vocab-switches-and-defaults-are-exhaustive",
     file: rel,
     line: lineOf(sf, defaultClause),
-    message: `switch on ${vocab.name} omits ${missing.length} member(s) (${preview}) and default does not throw, return an error, or call assertNever`,
+    message: `switch on ${vocab.name} omits ${missing.length} member(s) (${preview}) and default does not reject on every reachable path`,
   });
 }
 
@@ -243,40 +243,123 @@ function defaultReturnsOrAssignsMember(
   return found;
 }
 
-function defaultClauseFailsClosed(clause: ts.DefaultClause): boolean {
-  let closed = false;
-  const visit = (node: ts.Node): void => {
-    if (closed || ts.isFunctionLike(node)) return;
-    if (ts.isThrowStatement(node)) {
-      closed = true;
-      return;
+function statementsAlwaysReject(
+  analysis: VocabProgramAnalysis,
+  statements: readonly ts.Statement[],
+): boolean {
+  for (const stmt of statements) {
+    if (statementAlwaysRejects(analysis, stmt)) return true;
+    if (
+      ts.isBreakStatement(stmt) ||
+      ts.isContinueStatement(stmt) ||
+      ts.isReturnStatement(stmt)
+    ) {
+      return false;
     }
-    if (ts.isCallExpression(node)) {
-      const callee = node.expression;
-      const name = ts.isIdentifier(callee)
-        ? callee.text
-        : ts.isPropertyAccessExpression(callee)
-          ? callee.name.text
-          : "";
-      if (name.toLowerCase() === "assertnever") {
-        closed = true;
-        return;
+  }
+  return false;
+}
+
+function statementAlwaysRejects(
+  analysis: VocabProgramAnalysis,
+  stmt: ts.Statement,
+): boolean {
+  if (ts.isBlock(stmt)) {
+    return statementsAlwaysReject(analysis, stmt.statements);
+  }
+  if (ts.isLabeledStatement(stmt)) {
+    return statementAlwaysRejects(analysis, stmt.statement);
+  }
+  if (ts.isThrowStatement(stmt)) {
+    return true;
+  }
+  if (ts.isExpressionStatement(stmt)) {
+    return isNeverReturningCall(analysis, stmt.expression);
+  }
+  if (ts.isReturnStatement(stmt)) {
+    if (!stmt.expression) return false;
+    return (
+      isNeverReturningCall(analysis, stmt.expression) ||
+      isConstructedBuiltinError(analysis, stmt.expression)
+    );
+  }
+  if (ts.isIfStatement(stmt)) {
+    if (!stmt.elseStatement) return false;
+    return (
+      statementAlwaysRejects(analysis, stmt.thenStatement) &&
+      statementAlwaysRejects(analysis, stmt.elseStatement)
+    );
+  }
+  if (ts.isTryStatement(stmt)) {
+    if (
+      stmt.finallyBlock &&
+      statementsAlwaysReject(analysis, stmt.finallyBlock.statements)
+    ) {
+      return true;
+    }
+    const tryRejects = statementsAlwaysReject(analysis, stmt.tryBlock.statements);
+    if (!stmt.catchClause) return tryRejects;
+    return (
+      tryRejects &&
+      statementsAlwaysReject(analysis, stmt.catchClause.block.statements)
+    );
+  }
+  if (ts.isSwitchStatement(stmt)) {
+    let hasDefault = false;
+    for (const clause of stmt.caseBlock.clauses) {
+      if (ts.isDefaultClause(clause)) hasDefault = true;
+      if (!statementsAlwaysReject(analysis, clause.statements)) return false;
+    }
+    return hasDefault;
+  }
+  return false;
+}
+
+function isNeverReturningCall(
+  analysis: VocabProgramAnalysis,
+  expr: ts.Expression,
+): boolean {
+  let current = expr;
+  while (ts.isParenthesizedExpression(current)) current = current.expression;
+  if (!ts.isCallExpression(current)) return false;
+  const sig = analysis.checker.getResolvedSignature(current);
+  if (!sig) return false;
+  const retType = sig.getReturnType();
+  return (retType.flags & ts.TypeFlags.Never) !== 0;
+}
+
+function isConstructedBuiltinError(
+  analysis: VocabProgramAnalysis,
+  expr: ts.Expression,
+): boolean {
+  let current = expr;
+  while (ts.isParenthesizedExpression(current)) current = current.expression;
+  if (!ts.isNewExpression(current)) return false;
+  const type = analysis.checker.getTypeAtLocation(current);
+  return inheritsBuiltinError(analysis, type, new Set<ts.Type>());
+}
+
+function inheritsBuiltinError(
+  analysis: VocabProgramAnalysis,
+  type: ts.Type,
+  visited: Set<ts.Type>,
+): boolean {
+  if (visited.has(type)) return false;
+  visited.add(type);
+  const sym = type.getSymbol();
+  if (sym && sym.getName() === "Error") {
+    for (const decl of sym.getDeclarations() ?? []) {
+      if (analysis.program.isSourceFileDefaultLibrary(decl.getSourceFile())) {
+        return true;
       }
     }
-    if (
-      ts.isReturnStatement(node) &&
-      node.expression &&
-      ts.isNewExpression(node.expression) &&
-      ts.isIdentifier(node.expression.expression) &&
-      node.expression.expression.text.endsWith("Error")
-    ) {
-      closed = true;
-      return;
-    }
-    ts.forEachChild(node, visit);
-  };
-  for (const stmt of clause.statements) visit(stmt);
-  return closed;
+  }
+  const baseTypes = type.getBaseTypes();
+  if (!baseTypes) return false;
+  for (const base of baseTypes) {
+    if (inheritsBuiltinError(analysis, base, visited)) return true;
+  }
+  return false;
 }
 
 function isEqualityOperator(kind: ts.SyntaxKind): boolean {

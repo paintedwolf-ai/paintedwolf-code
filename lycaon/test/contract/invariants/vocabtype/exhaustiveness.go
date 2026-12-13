@@ -13,9 +13,9 @@ import (
 )
 
 // checkVocabExhaustiveness reports switches over vocab-typed values that neither
-// cover every member nor fail closed in default, default clauses that silently
-// return or assign a member of the same vocab, and empty-value checks that
-// silently assign a vocab member.
+// cover every member nor fail closed on every reachable default path, default
+// clauses that silently return or assign a member of the same vocab, and
+// empty-value checks that silently assign a vocab member.
 func checkVocabExhaustiveness(r *invariants.Run) {
 	reg := Discover(r)
 	prog := r.Types()
@@ -30,17 +30,17 @@ func checkVocabExhaustiveness(r *invariants.Run) {
 				continue
 			}
 			scanned++
-			scanFileExhaustiveness(r, reg, pkg, pkg.Syntax()[i])
+			scanFileExhaustiveness(r, reg, prog, pkg, pkg.Syntax()[i])
 		}
 	}
 	r.Expect(scanned, "non-generated Go files scanned for vocab exhaustiveness")
 }
 
-func scanFileExhaustiveness(r *invariants.Run, reg *Registry, pkg *invariants.TypedPackage, file *ast.File) {
+func scanFileExhaustiveness(r *invariants.Run, reg *Registry, prog *invariants.Program, pkg *invariants.TypedPackage, file *ast.File) {
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.SwitchStmt:
-			checkVocabSwitch(r, reg, pkg, node)
+			checkVocabSwitch(r, reg, prog, pkg, node)
 		case *ast.IfStmt:
 			checkEmptyVocabDefault(r, reg, pkg, node)
 		}
@@ -48,7 +48,7 @@ func scanFileExhaustiveness(r *invariants.Run, reg *Registry, pkg *invariants.Ty
 	})
 }
 
-func checkVocabSwitch(r *invariants.Run, reg *Registry, pkg *invariants.TypedPackage, stmt *ast.SwitchStmt) {
+func checkVocabSwitch(r *invariants.Run, reg *Registry, prog *invariants.Program, pkg *invariants.TypedPackage, stmt *ast.SwitchStmt) {
 	if stmt.Tag == nil || stmt.Body == nil {
 		return
 	}
@@ -90,7 +90,7 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, pkg *invariants.TypedPac
 	if len(missing) == 0 {
 		return
 	}
-	if defaultClause != nil && clauseFailsClosed(pkg, defaultClause) {
+	if defaultClause != nil && stmtsAlwaysReject(prog, pkg, defaultClause.Body, map[*types.Func]bool{}) {
 		return
 	}
 	preview := formatMissingPreview(missing)
@@ -98,7 +98,7 @@ func checkVocabSwitch(r *invariants.Run, reg *Registry, pkg *invariants.TypedPac
 		r.ReportAt(stmt.Pos(), "switch on %s omits %d member(s) (%s) without a fail-closed default", vt.Name, len(missing), preview)
 		return
 	}
-	r.ReportAt(defaultClause.Pos(), "switch on %s omits %d member(s) (%s) and default does not return an error, panic, or call assertNever", vt.Name, len(missing), preview)
+	r.ReportAt(defaultClause.Pos(), "switch on %s omits %d member(s) (%s) and default does not reject on every reachable path", vt.Name, len(missing), preview)
 }
 
 func checkEmptyVocabDefault(r *invariants.Run, reg *Registry, pkg *invariants.TypedPackage, stmt *ast.IfStmt) {
@@ -229,66 +229,193 @@ func exprHasVocabType(pkg *invariants.TypedPackage, expr ast.Expr, vt *VocabType
 	return types.Identical(t, vt.Named)
 }
 
-func clauseFailsClosed(pkg *invariants.TypedPackage, clause *ast.CaseClause) bool {
-	failsClosed := false
-	for _, stmt := range clause.Body {
-		ast.Inspect(stmt, func(n ast.Node) bool {
-			if failsClosed {
-				return false
-			}
-			switch node := n.(type) {
-			case *ast.FuncLit:
-				return false
-			case *ast.CallExpr:
-				if isPanicOrAssertNever(pkg, node) {
-					failsClosed = true
-					return false
-				}
-			case *ast.ReturnStmt:
-				if returnsNonNilError(pkg, node) {
-					failsClosed = true
-					return false
-				}
-			}
+func stmtsAlwaysReject(prog *invariants.Program, pkg *invariants.TypedPackage, stmts []ast.Stmt, seen map[*types.Func]bool) bool {
+	for _, stmt := range stmts {
+		if stmtAlwaysRejects(prog, pkg, stmt, seen) {
 			return true
-		})
-		if failsClosed {
-			return true
+		}
+		if stmtExitsWithoutRejecting(stmt) {
+			return false
 		}
 	}
 	return false
 }
 
-func isPanicOrAssertNever(pkg *invariants.TypedPackage, call *ast.CallExpr) bool {
-	fun := ast.Unparen(call.Fun)
-	if id, ok := fun.(*ast.Ident); ok {
-		if builtin, ok := pkg.Info.Uses[id].(*types.Builtin); ok && builtin.Name() == "panic" {
-			return true
-		}
-		if strings.EqualFold(id.Name, "assertNever") {
-			return true
-		}
-	}
-	if fn := pkg.Callee(call); fn != nil && strings.EqualFold(fn.Name(), "assertNever") {
+func stmtExitsWithoutRejecting(stmt ast.Stmt) bool {
+	switch stmt.(type) {
+	case *ast.BranchStmt, *ast.ReturnStmt:
 		return true
 	}
 	return false
 }
 
+func stmtAlwaysRejects(prog *invariants.Program, pkg *invariants.TypedPackage, stmt ast.Stmt, seen map[*types.Func]bool) bool {
+	switch s := stmt.(type) {
+	case *ast.BlockStmt:
+		return stmtsAlwaysReject(prog, pkg, s.List, seen)
+	case *ast.LabeledStmt:
+		return stmtAlwaysRejects(prog, pkg, s.Stmt, seen)
+	case *ast.ReturnStmt:
+		return returnsProvablyNonNilError(prog, pkg, s)
+	case *ast.ExprStmt:
+		call, ok := ast.Unparen(s.X).(*ast.CallExpr)
+		return ok && callAlwaysPanics(prog, pkg, call, seen)
+	case *ast.IfStmt:
+		if s.Else == nil {
+			return false
+		}
+		return stmtsAlwaysReject(prog, pkg, s.Body.List, seen) && stmtAlwaysRejects(prog, pkg, s.Else, seen)
+	case *ast.SwitchStmt:
+		return nestedSwitchAlwaysRejects(prog, pkg, s.Body, seen)
+	case *ast.TypeSwitchStmt:
+		return nestedSwitchAlwaysRejects(prog, pkg, s.Body, seen)
+	}
+	return false
+}
+
+func nestedSwitchAlwaysRejects(prog *invariants.Program, pkg *invariants.TypedPackage, body *ast.BlockStmt, seen map[*types.Func]bool) bool {
+	if body == nil {
+		return false
+	}
+	hasDefault := false
+	for _, raw := range body.List {
+		clause, ok := raw.(*ast.CaseClause)
+		if !ok {
+			return false
+		}
+		if clause.List == nil {
+			hasDefault = true
+		}
+		if !stmtsAlwaysReject(prog, pkg, clause.Body, seen) {
+			return false
+		}
+	}
+	return hasDefault
+}
+
+func callAlwaysPanics(prog *invariants.Program, pkg *invariants.TypedPackage, call *ast.CallExpr, seen map[*types.Func]bool) bool {
+	fun := ast.Unparen(call.Fun)
+	if id, ok := fun.(*ast.Ident); ok {
+		if builtin, ok := pkg.Info.Uses[id].(*types.Builtin); ok && builtin.Name() == "panic" {
+			return true
+		}
+	}
+	fn := pkg.Callee(call)
+	if fn == nil || fn.Pkg() == nil || seen[fn] {
+		return false
+	}
+	targetPkg := prog.Packages[fn.Pkg().Path()]
+	if targetPkg == nil {
+		return false
+	}
+	decl := findFuncDecl(targetPkg, fn)
+	if decl == nil || decl.Body == nil {
+		return false
+	}
+	seen[fn] = true
+	defer delete(seen, fn)
+	return stmtsAlwaysReject(prog, targetPkg, decl.Body.List, seen)
+}
+
+func findFuncDecl(pkg *invariants.TypedPackage, target *types.Func) *ast.FuncDecl {
+	for _, file := range pkg.Syntax() {
+		for _, decl := range file.Decls {
+			fnDecl, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			if pkg.Info.Defs[fnDecl.Name] == target {
+				return fnDecl
+			}
+		}
+	}
+	return nil
+}
+
 var errorInterface = types.Universe.Lookup("error").Type().Underlying().(*types.Interface)
 
-func returnsNonNilError(pkg *invariants.TypedPackage, ret *ast.ReturnStmt) bool {
+func returnsProvablyNonNilError(prog *invariants.Program, pkg *invariants.TypedPackage, ret *ast.ReturnStmt) bool {
 	for _, res := range ret.Results {
-		expr := ast.Unparen(res)
-		if id, ok := expr.(*ast.Ident); ok && id.Name == "nil" {
-			continue
-		}
-		tv, ok := pkg.Info.Types[expr]
-		if !ok || tv.Type == nil {
-			continue
-		}
-		if types.Implements(tv.Type, errorInterface) {
+		if isProvablyNonNilErrorExpr(prog, pkg, res) {
 			return true
+		}
+	}
+	return false
+}
+
+func isProvablyNonNilErrorExpr(prog *invariants.Program, pkg *invariants.TypedPackage, expr ast.Expr) bool {
+	expr = ast.Unparen(expr)
+	tv, ok := pkg.Info.Types[expr]
+	if !ok || tv.Type == nil || !types.Implements(tv.Type, errorInterface) {
+		return false
+	}
+	switch e := expr.(type) {
+	case *ast.CallExpr:
+		if fn := pkg.Callee(e); fn != nil && fn.Pkg() != nil {
+			p, name := fn.Pkg().Path(), fn.Name()
+			if (p == "errors" && name == "New") || (p == "fmt" && name == "Errorf") {
+				return true
+			}
+		}
+		return isNonNillableConcreteType(tv.Type)
+	case *ast.UnaryExpr:
+		if e.Op == token.AND {
+			_, isLit := ast.Unparen(e.X).(*ast.CompositeLit)
+			return isLit
+		}
+	case *ast.CompositeLit:
+		return isNonNillableConcreteType(tv.Type)
+	case *ast.Ident, *ast.SelectorExpr:
+		if isNonNillableConcreteType(tv.Type) {
+			return true
+		}
+		return isInitializedErrorSentinel(prog, pkg, e)
+	}
+	return false
+}
+
+func isNonNillableConcreteType(t types.Type) bool {
+	switch t.Underlying().(type) {
+	case *types.Interface, *types.Pointer, *types.Slice, *types.Map, *types.Chan, *types.Signature:
+		return false
+	default:
+		return true
+	}
+}
+
+func isInitializedErrorSentinel(prog *invariants.Program, pkg *invariants.TypedPackage, expr ast.Expr) bool {
+	var obj types.Object
+	switch e := expr.(type) {
+	case *ast.Ident:
+		obj = pkg.Info.Uses[e]
+	case *ast.SelectorExpr:
+		obj = pkg.Info.Uses[e.Sel]
+	}
+	v, ok := obj.(*types.Var)
+	if !ok || v.Pkg() == nil || v.Parent() != v.Pkg().Scope() {
+		return false
+	}
+	targetPkg := prog.Packages[v.Pkg().Path()]
+	if targetPkg == nil {
+		return false
+	}
+	for _, file := range targetPkg.Syntax() {
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok {
+					continue
+				}
+				for i, name := range vs.Names {
+					if targetPkg.Info.Defs[name] == v && i < len(vs.Values) {
+						return isProvablyNonNilErrorExpr(prog, targetPkg, vs.Values[i])
+					}
+				}
+			}
 		}
 	}
 	return false

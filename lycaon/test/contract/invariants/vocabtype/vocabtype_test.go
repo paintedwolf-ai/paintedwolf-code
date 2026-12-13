@@ -300,7 +300,101 @@ func bad(s api.WorkerStatus) string {
 			},
 			want:      invariantstest.Violates,
 			wantCount: 1,
-			wantSub:   `does not return an error, panic, or call assertNever`,
+			wantSub:   `does not reject on every reachable path`,
+		},
+		"partial if branch panicking with fallthrough violates": {
+			overrides: map[string]string{
+				"lycaon/internal/consumer/bad.go": `package consumer
+
+import "github.com/lycaon/lycaon/pkg/api"
+
+func bad(s api.WorkerStatus, debug bool) string {
+	switch s {
+	case api.WorkerStatusPending:
+		return "p"
+	default:
+		if debug {
+			panic("unexpected")
+		}
+		return "fallback"
+	}
+}
+`,
+			},
+			want:      invariantstest.Violates,
+			wantCount: 1,
+			wantSub:   `does not reject on every reachable path`,
+		},
+		"shadowed non-panicking assertNever helper violates": {
+			overrides: map[string]string{
+				"lycaon/internal/consumer/bad.go": `package consumer
+
+import "github.com/lycaon/lycaon/pkg/api"
+
+func bad(s api.WorkerStatus) string {
+	assertNever := func(_ any) {}
+	switch s {
+	case api.WorkerStatusPending:
+		return "p"
+	default:
+		assertNever(s)
+		return ""
+	}
+}
+`,
+			},
+			want:      invariantstest.Violates,
+			wantCount: 1,
+			wantSub:   `does not reject on every reachable path`,
+		},
+		"possibly nil error variable return violates": {
+			overrides: map[string]string{
+				"lycaon/internal/consumer/bad.go": `package consumer
+
+import "github.com/lycaon/lycaon/pkg/api"
+
+func bad(s api.WorkerStatus, maybeErr error) (string, error) {
+	switch s {
+	case api.WorkerStatusPending:
+		return "p", nil
+	default:
+		return "", maybeErr
+	}
+}
+`,
+			},
+			want:      invariantstest.Violates,
+			wantCount: 1,
+			wantSub:   `does not reject on every reachable path`,
+		},
+		"legitimate multi-path rejection and sentinel error pass": {
+			overrides: map[string]string{
+				"lycaon/internal/consumer/good.go": `package consumer
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+var errUnknownStatus = errors.New("unknown status")
+
+func goodMultiPath(s api.WorkerStatus, strict bool) (string, error) {
+	switch s {
+	case api.WorkerStatusPending:
+		return "p", nil
+	default:
+		if strict {
+			return "", fmt.Errorf("unexpected status %q", s)
+		} else {
+			return "", errUnknownStatus
+		}
+	}
+}
+`,
+			},
+			want: invariantstest.Passes,
 		},
 		"switch default returning same vocab member": {
 			overrides: map[string]string{

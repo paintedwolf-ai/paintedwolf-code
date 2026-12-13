@@ -205,11 +205,111 @@ export function orFallback(status: WorkerStatus | undefined): WorkerStatus {
       expect(violations).toHaveLength(6);
       expect(violations.map((v) => v.message)).toEqual([
         "switch on WorkerStatus omits 2 member(s) (complete, running) without a fail-closed default",
-        "switch on WorkerStatus omits 2 member(s) (complete, running) and default does not throw, return an error, or call assertNever",
+        "switch on WorkerStatus omits 2 member(s) (complete, running) and default does not reject on every reachable path",
         'switch default on WorkerStatus silently defaults to vocab member "pending"',
         'switch default on WorkerStatus silently defaults to vocab member "running"',
         'fallback "??" on WorkerStatus silently defaults to vocab member "pending"',
         'fallback "||" on WorkerStatus silently defaults to vocab member "running"',
+      ]);
+    });
+
+    it("rejects partial branches, caught throws, shadowed helpers, and non-Error classes while accepting multi-path rejection", () => {
+      const root = createFixture({
+        "consumer/control-flow.ts": `
+import type { WorkerStatus } from "../api/types.ts";
+import { WORKER_STATUS_PENDING } from "../api/message-kinds.generated.ts";
+
+class FakeError {
+  readonly label = "not an Error";
+}
+
+class DomainError extends Error {}
+
+function assertNever(_x: unknown): void {}
+
+function failUnreachable(x: never): never {
+  throw new DomainError(String(x));
+}
+
+export function partialBranch(status: WorkerStatus, debug: boolean): string {
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      return "p";
+    default:
+      if (debug) throw new Error("debug");
+      break;
+  }
+  return "continued";
+}
+
+export function caughtThrow(status: WorkerStatus): string {
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      return "p";
+    default:
+      try {
+        throw new Error("caught");
+      } catch {
+        // swallowed
+      }
+      return "resumed";
+  }
+}
+
+export function shadowedHelper(status: WorkerStatus): string {
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      return "p";
+    default:
+      assertNever(status);
+      return "continued";
+  }
+}
+
+export function misleadingErrorClass(status: WorkerStatus): string | FakeError {
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      return "p";
+    default:
+      return new FakeError();
+  }
+}
+
+export function validMultiPath(status: WorkerStatus, strict: boolean): string | DomainError {
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      return "p";
+    default:
+      if (strict) {
+        return failUnreachable(status as never);
+      } else {
+        return new DomainError("unknown");
+      }
+  }
+}
+
+export function validTryCatchBothReject(status: WorkerStatus): string {
+  switch (status) {
+    case WORKER_STATUS_PENDING:
+      return "p";
+    default:
+      try {
+        throw new Error("first");
+      } catch {
+        throw new DomainError("rethrow");
+      }
+  }
+}
+`,
+      });
+      const analysis = createVocabProgramAnalysis(root);
+      const violations = findVocabExhaustivenessViolations(analysis);
+      expect(violations).toHaveLength(4);
+      expect(violations.map((v) => v.message)).toEqual([
+        "switch on WorkerStatus omits 2 member(s) (complete, running) and default does not reject on every reachable path",
+        "switch on WorkerStatus omits 2 member(s) (complete, running) and default does not reject on every reachable path",
+        "switch on WorkerStatus omits 2 member(s) (complete, running) and default does not reject on every reachable path",
+        "switch on WorkerStatus omits 2 member(s) (complete, running) and default does not reject on every reachable path",
       ]);
     });
 
