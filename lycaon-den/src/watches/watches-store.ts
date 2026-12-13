@@ -290,7 +290,10 @@ function applyProjectWatchesSnapshot(
   if (!id) return;
   const s = getProjectState(id);
   s.loading = false;
-  if (snap.sequence < s.snapshot) return;
+  if (snap.sequence < s.snapshot) {
+    publishProjectWatches(id);
+    return;
+  }
   s.snapshot = snap.sequence;
   s.sequence = Math.max(s.sequence, snap.sequence);
   s.runs.replace(snap.runs, snap.sequence);
@@ -544,7 +547,9 @@ export function invalidateWatchesForReconnect(
   for (const [pid, ps] of projectStates.entries()) {
     ps.generation++;
     ps.client = undefined;
-    ps.resync = false;
+    // The generated client can share a pending GET across reconnects.
+    // Read again after that request settles, even if no event follows.
+    ps.resync ||= ps.loading;
     ps.hydrated = false;
     ps.loading = false;
     ps.error = null;
