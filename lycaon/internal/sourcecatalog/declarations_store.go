@@ -138,6 +138,10 @@ type DeclarationQuery struct {
 	Name string
 	// Prefix selects prefix matches (subject to FoldCase).
 	Prefix string
+	// Subseq selects ordered-rune subsequence matches (subject to FoldCase),
+	// forming a conservative candidate superset for exact, prefix, word-start,
+	// hump/abbreviation, and substring symbol matchers.
+	Subseq string
 	// FoldCase matches against fold_key (case-insensitive) instead of exact name bytes.
 	FoldCase bool
 	// Drafts overlays session-scoped unsaved document bytes without mutating shared storage.
@@ -381,6 +385,13 @@ func (s *declarationStore) isRetired() bool {
 	retired := s.retired
 	s.mu.Unlock()
 	return retired
+}
+
+func (s *declarationStore) isWarming() bool {
+	s.mu.Lock()
+	warming := s.warming
+	s.mu.Unlock()
+	return warming
 }
 
 func (s *declarationStore) nextGeneration() uint64 {
@@ -754,6 +765,36 @@ func recordDeclCatalogSnapshot(ctx context.Context, db *sql.DB, instance, catalo
 	return err
 }
 
+func distinctRunes(s string, maxCount int) []rune {
+	var out []rune
+	for _, r := range s {
+		if !slices.Contains(out, r) {
+			out = append(out, r)
+			if len(out) >= maxCount {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func runeSubseqMatch(haystack, needle string) bool {
+	if needle == "" {
+		return true
+	}
+	nr := []rune(needle)
+	ni := 0
+	for _, hr := range haystack {
+		if hr == nr[ni] {
+			ni++
+			if ni == len(nr) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // prefixUpperBound computes the smallest byte string strictly greater than all
 // strings starting with prefix, or ("", false) when all bytes are 0xFF.
 func prefixUpperBound(prefix string) (string, bool) {
@@ -771,8 +812,10 @@ func prefixUpperBound(prefix string) (string, bool) {
 
 func queryPersistedDeclarations(ctx context.Context, db *sql.DB, req DeclarationQuery, draftPaths map[string]struct{}, subtree string, policy walkPolicy) ([]DeclarationRow, int64, error) {
 	var (
-		query string
-		args  []any
+		query      string
+		args       []any
+		subseqNeed string
+		subseqFold bool
 	)
 	switch {
 	case req.Name != "" && !req.FoldCase:
@@ -798,6 +841,25 @@ func queryPersistedDeclarations(ctx context.Context, db *sql.DB, req Declaration
 			query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_fold WHERE fold_key>=? ORDER BY name, path, line, kind, ordinal"
 			args = []any{folded}
 		}
+	case req.Subseq != "":
+		col := "name"
+		needle := req.Subseq
+		if req.FoldCase {
+			col = "fold_key"
+			needle = strings.ToLower(req.Subseq)
+		}
+		subseqNeed = needle
+		subseqFold = req.FoldCase
+		// Strictly linear O(N) SQLite prefilter using distinct runes (no GLOB
+		// wildcard backtracking on repeated characters), followed by O(len)
+		// ordered-rune subsequence verification in Go below.
+		distinct := distinctRunes(needle, 4)
+		var conds []string
+		for _, r := range distinct {
+			conds = append(conds, "instr("+col+", ?) > 0")
+			args = append(args, string(r))
+		}
+		query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows WHERE " + strings.Join(conds, " AND ") + " ORDER BY name, path, line, kind, ordinal"
 	default:
 		query = "SELECT name, fold_key, kind, path, line, ordinal, revision_key FROM decl_rows INDEXED BY decl_by_name ORDER BY name, path, line, kind, ordinal"
 	}
@@ -816,6 +878,15 @@ func queryPersistedDeclarations(ctx context.Context, db *sql.DB, req Declaration
 			return nil, examined, err
 		}
 		examined++
+		if subseqNeed != "" {
+			hay := r.Name
+			if subseqFold {
+				hay = r.FoldKey
+			}
+			if !runeSubseqMatch(hay, subseqNeed) {
+				continue
+			}
+		}
 		if _, shadowed := draftPaths[r.Path]; shadowed {
 			continue
 		}
@@ -878,6 +949,12 @@ func declarationMatchesFilter(row DeclarationRow, req DeclarationQuery) bool {
 			return strings.HasPrefix(row.FoldKey, strings.ToLower(req.Prefix))
 		}
 		return strings.HasPrefix(row.Name, req.Prefix)
+	}
+	if req.Subseq != "" {
+		if req.FoldCase {
+			return runeSubseqMatch(row.FoldKey, strings.ToLower(req.Subseq))
+		}
+		return runeSubseqMatch(row.Name, req.Subseq)
 	}
 	return true
 }

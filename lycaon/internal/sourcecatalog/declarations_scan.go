@@ -132,6 +132,29 @@ func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, roo
 	}()
 }
 
+func checkWarmOnlyEarly(store *declarationStore, req DeclarationQuery, parserVersion string) (DeclarationResult, bool) {
+	if !req.WarmOnly {
+		return DeclarationResult{}, false
+	}
+	if store.isWarming() {
+		return DeclarationResult{
+			Rows:              []DeclarationRow{},
+			Incomplete:        true,
+			IncompleteReasons: []string{"warm_only_warming"},
+			ParserVersion:     parserVersion,
+		}, true
+	}
+	if _, statErr := os.Stat(store.file); errors.Is(statErr, os.ErrNotExist) {
+		return DeclarationResult{
+			Rows:              []DeclarationRow{},
+			Incomplete:        true,
+			IncompleteReasons: []string{"warm_only_uncovered"},
+			ParserVersion:     parserVersion,
+		}, true
+	}
+	return DeclarationResult{}, false
+}
+
 // EnumerateDeclarations returns verified source declarations for req.Root,
 // driving discovery from pinned catalog coverage when clean, warming missing
 // or stale files in cancellable bounded batches using root-relative held reads,
@@ -163,15 +186,8 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 	if parserVersion == "" {
 		parserVersion = "v1"
 	}
-	if req.WarmOnly {
-		if _, statErr := os.Stat(store.file); errors.Is(statErr, os.ErrNotExist) {
-			return DeclarationResult{
-				Rows:              []DeclarationRow{},
-				Incomplete:        true,
-				IncompleteReasons: []string{"warm_only_uncovered"},
-				ParserVersion:     parserVersion,
-			}, nil
-		}
+	if res, stop := checkWarmOnlyEarly(store, req, parserVersion); stop {
+		return res, nil
 	}
 
 	subtree := normalizeDir(req.SubtreePrefix)
