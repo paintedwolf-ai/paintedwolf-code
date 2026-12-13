@@ -90,6 +90,12 @@ func attachWatchWorkflow(ctx context.Context, ambient *workflow.Ambient, session
 		}
 		return watchChoiceError("workflow_id", "the new chat is already using a different workflow")
 	}
-	_, err = ambient.StartAmbient(ctx, sessionID, id, version)
-	return err
+	started, err := ambient.StartAmbient(ctx, sessionID, id, version)
+	if err != nil {
+		return err
+	}
+	if started == nil || started.WorkflowID != id || started.WorkflowVersion != version {
+		return watchChoiceError("workflow_id", "the selected workflow could not start")
+	}
+	return nil
 }
