@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -813,12 +814,12 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	envDisk, err := os.ReadFile(envPath)
 	testutil.FailErr(t, "read app.env", err)
 	if string(envDisk) != "API_KEY="+h.newVal+"\n" || !strings.Contains(string(envDisk), h.newFrag) {
-		t.Fatalf("app.env disk positive control failed: %q", string(envDisk))
+		t.Fatalf("app.env disk positive control failed (len=%d)", len(envDisk))
 	}
 	yamlDisk, err := os.ReadFile(yamlPath)
 	testutil.FailErr(t, "read config.yaml", err)
 	if !strings.Contains(string(yamlDisk), h.newFrag) {
-		t.Fatalf("config.yaml serialized bytes missing sentinel fragment %q: %q", h.newFrag, string(yamlDisk))
+		t.Fatalf("config.yaml serialized bytes missing sentinel fragment (len=%d)", len(yamlDisk))
 	}
 	var decodedYAML struct {
 		Database struct {
@@ -827,7 +828,7 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	}
 	testutil.FailErr(t, "decode config.yaml", yaml.Unmarshal(yamlDisk, &decodedYAML))
 	if decodedYAML.Database.Password != h.newVal {
-		t.Fatalf("decoded config.yaml password = %q, want %q", decodedYAML.Database.Password, h.newVal)
+		t.Fatalf("decoded config.yaml password mismatch (len=%d want=%d)", len(decodedYAML.Database.Password), len(h.newVal))
 	}
 
 	// 3. Declined checkpoint for managed sed: DeliveryWithheld for OLD and NEW,
@@ -989,8 +990,9 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 	}
 
 	// Actual post-reinit secret reads through production capture screening:
-	// verify delivered stdout, advertised $output spill files, and receipts
-	// contain zero plaintext secret values or unescaped sentinel fragments.
+	// verify delivered stdout, advertised $output spill files, newly persisted
+	// SQL invocation receipts, and durable blob stream data contain zero
+	// plaintext secret values or unescaped sentinel fragments.
 	for _, readCmd := range []string{
 		`sed -n '1p' app.env`,
 		`yq -r '.database.password' config.yaml`,
@@ -998,26 +1000,72 @@ func TestA13ApprovalPreviewDeclineAndReinitReceipts(t *testing.T) {
 		readOut, readRaw, readErr := h.run(t.Context(), readCmd)
 		testutil.FailErr(t, "post-reinit read "+readCmd, readErr)
 		if readOut.Status != 0 {
-			t.Fatalf("post-reinit read %q failed: status=%d raw=%s", readCmd, readOut.Status, readRaw)
+			t.Fatalf("post-reinit read %q failed: status=%d program_id=%s", readCmd, readOut.Status, readOut.ProgramID)
+		}
+		if readOut.ProgramID == "" {
+			t.Fatalf("post-reinit read %q returned empty program_id", readCmd)
 		}
 		if strings.TrimSpace(readOut.Stdout) == "" {
 			t.Fatalf("post-reinit read %q returned empty stdout; expected masked output", readCmd)
 		}
 		h.assertNoSecretExposure(t, readRaw)
-		if len(readOut.Outputs) == 0 {
-			t.Fatalf("post-reinit read %q missing retained output descriptor", readCmd)
-		}
+
+		stdoutFilesChecked := 0
 		for _, outDesc := range readOut.Outputs {
-			if strings.HasPrefix(outDesc.OutputPath, "$output/") {
-				rel := strings.TrimPrefix(outDesc.OutputPath, "$output/")
-				spillPath := filepath.Join(h.fixture.OutputDir, filepath.FromSlash(rel))
-				spillBytes, spillErr := os.ReadFile(spillPath)
-				testutil.FailErr(t, "read retained output "+outDesc.OutputPath, spillErr)
-				if len(spillBytes) == 0 {
-					t.Fatalf("retained output %s is empty", outDesc.OutputPath)
-				}
-				h.assertNoSecretExposure(t, string(spillBytes))
+			if outDesc.Stream != "stdout" {
+				continue
 			}
+			if !strings.HasPrefix(outDesc.OutputPath, "$output/") {
+				t.Fatalf("post-reinit read %q stdout output_path %q missing $output/ prefix", readCmd, outDesc.OutputPath)
+			}
+			rel := strings.TrimPrefix(outDesc.OutputPath, "$output/")
+			spillPath := filepath.Join(h.fixture.OutputDir, filepath.FromSlash(rel))
+			spillBytes, spillErr := os.ReadFile(spillPath)
+			testutil.FailErr(t, "read retained stdout "+outDesc.OutputPath, spillErr)
+			if len(spillBytes) == 0 {
+				t.Fatalf("retained stdout %s is empty", outDesc.OutputPath)
+			}
+			h.assertNoSecretExposure(t, string(spillBytes))
+			stdoutFilesChecked++
 		}
+		if stdoutFilesChecked == 0 {
+			t.Fatalf("post-reinit read %q checked 0 stdout output files (outputs=%d)", readCmd, len(readOut.Outputs))
+		}
+
+		// Inspect the newly persisted SQL invocation receipt and page for this read.
+		proj, projErr := h.fixture.Recorder.ProjectProgram(t.Context(), h.fixture.Session, readOut.ProgramID, 65536)
+		testutil.FailErr(t, "project persisted read program "+readOut.ProgramID, projErr)
+		if proj.Program.ProgramID != readOut.ProgramID || len(proj.Outputs) == 0 {
+			t.Fatalf("persisted program projection for %q incomplete: id=%q outputs=%d", readCmd, proj.Program.ProgramID, len(proj.Outputs))
+		}
+		projJSON, marshalErr := json.Marshal(proj)
+		testutil.FailErr(t, "marshal persisted projection", marshalErr)
+		h.assertNoSecretExposure(t, string(projJSON))
+
+		page, pageErr := h.fixture.Recorder.ReadProgramPage(t.Context(), h.fixture.Session, readOut.ProgramID, "", 50)
+		testutil.FailErr(t, "read persisted program page "+readOut.ProgramID, pageErr)
+		pageJSON, marshalErr := json.Marshal(page)
+		testutil.FailErr(t, "marshal persisted page", marshalErr)
+		h.assertNoSecretExposure(t, string(pageJSON))
+	}
+
+	// Verify all persisted stream blobs stored in Blobs.Root after the reads
+	// are present and contain zero plaintext secrets or sentinel fragments.
+	blobCount := 0
+	walkErr := filepath.WalkDir(h.fixture.Runtime.Blobs.Root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return readErr
+		}
+		blobCount++
+		h.assertNoSecretExposure(t, string(data))
+		return nil
+	})
+	testutil.FailErr(t, "walk persisted blobs", walkErr)
+	if blobCount == 0 {
+		t.Fatalf("expected >=1 persisted stream blob in Blobs.Root, got 0")
 	}
 }
