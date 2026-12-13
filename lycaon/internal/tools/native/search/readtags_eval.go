@@ -129,12 +129,12 @@ func (e *rtEvalError) Error() string {
 }
 
 type rtEvaluator struct {
-	ctx    context.Context
-	mode   rtEvalMode
-	limits readtagsExprLimits
-	engine textsearch.POSIXEngine
-	stderr io.Writer
-	steps  int64
+	ctx     context.Context
+	mode    rtEvalMode
+	limits  readtagsExprLimits
+	engine  textsearch.POSIXEngine
+	stderr  io.Writer
+	steps   int64
 	rxCache map[string]textsearch.PosixRegex
 }
 
