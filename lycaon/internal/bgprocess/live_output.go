@@ -140,8 +140,10 @@ func (s *liveOutputState) stop() {
 	}
 	// Drain any in-flight publishLiveOutput outside jobs.mu so no rename or
 	// budget accounting can outlive disposal.
-	s.pubMu.Lock()
-	s.pubMu.Unlock() //nolint:staticcheck // intentional barrier to drain in-flight publication
+	func() {
+		s.pubMu.Lock()
+		defer s.pubMu.Unlock()
+	}()
 }
 
 // SetLiveOutputSink attaches the live output file sink for @output/jobs and
@@ -644,58 +646,10 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 	}
 
 	// 2. Build trustworthy host status.json separately from untrusted payload.
-	stateStr := "live"
-	effectiveRunning := true
-	if finalize {
-		stateStr = "ended"
-		effectiveRunning = false
-	}
-	refusals := confinement.Refusals()
-	boundaryRefusal := confinement.Report.BoundaryRefusal
-	if boundaryRefusal == "" && len(refusals.Refusals) > 0 {
-		boundaryRefusal = "sandbox_refused"
-	}
-	status := LiveOutputStatus{
-		SchemaVersion:        liveOutputSchemaVersion,
-		Kind:                 kindName,
-		Handle:               proc.Handle,
-		SessionID:            proc.SessionID,
-		Generation:           gen,
-		State:                stateStr,
-		Running:              effectiveRunning,
-		AwaitingApproval:     awaiting,
-		TerminationReason:    string(reason),
-		ExecFailure:          failure,
-		ProgramStopCode:      programStop,
-		BoundaryRefusal:      boundaryRefusal,
-		SandboxRefusalCount:  len(refusals.Refusals),
-		Truncated:            projection.Truncated || capped,
-		EvictedBytes:         projection.Head,
-		ScreeningUnavailable: screeningUnavailable,
-		Capped:               capped,
-		CursorStart:          projection.Head,
-		CursorEnd:            projection.Next,
-		HasOutput:            hasOutput,
-		Files:                fileMetas,
-	}
-	if finalize && hasExit {
-		code := exitCode
-		status.ExitCode = &code
-	}
-	if !lastActivity.IsZero() {
-		status.LastActivityAt = lastActivity.UTC().Format(time.RFC3339Nano)
-	}
-	if !startedAt.IsZero() {
-		status.StartedAt = startedAt.UTC().Format(time.RFC3339Nano)
-	}
-	if finalize && !finishedAt.IsZero() {
-		status.FinishedAt = finishedAt.UTC().Format(time.RFC3339Nano)
-	}
-	statusBytes, err := json.MarshalIndent(status, "", "  ")
+	status, statusBytes, err := buildLiveOutputStatus(proc, kindName, gen, finalize, awaiting, hasExit, exitCode, reason, failure, programStop, confinement, projection, screeningUnavailable, capped, hasOutput, lastActivity, startedAt, finishedAt, fileMetas)
 	if err != nil {
 		return err
 	}
-	statusBytes = append(statusBytes, '\n')
 
 	// 3. On finalization, retain final screened files + status durably BEFORE
 	// publishing ended status.json. On retention error, record bounded safe
@@ -723,7 +677,8 @@ func (r *Output) publishLiveOutput(ctx context.Context, proc *Process, finalize 
 			status.FinalizationIncomplete = true
 			status.RetentionDiagnostic = diagRetentionFailed
 			if reEncoded, mErr := json.MarshalIndent(status, "", "  "); mErr == nil {
-				statusBytes = append(reEncoded, '\n')
+				reEncoded = append(reEncoded, '\n')
+				statusBytes = reEncoded
 			}
 		}
 	}
@@ -812,6 +767,76 @@ func cutTailJSONL(data []byte, maxBytes int) []byte {
 	return out.Bytes()
 }
 
+func buildLiveOutputStatus(
+	proc *Process,
+	kindName string,
+	gen uint64,
+	finalize, awaiting, hasExit bool,
+	exitCode int,
+	reason TerminationReason,
+	failure *hostcmd.ExecFailure,
+	programStop string,
+	confinement JobConfinement,
+	projection safeProjection,
+	screeningUnavailable, capped, hasOutput bool,
+	lastActivity, startedAt, finishedAt time.Time,
+	fileMetas map[string]LiveOutputFileMeta,
+) (LiveOutputStatus, []byte, error) {
+	stateStr := "live"
+	effectiveRunning := true
+	if finalize {
+		stateStr = "ended"
+		effectiveRunning = false
+	}
+	refusals := confinement.Refusals()
+	boundaryRefusal := confinement.Report.BoundaryRefusal
+	if boundaryRefusal == "" && len(refusals.Refusals) > 0 {
+		boundaryRefusal = "sandbox_refused"
+	}
+	status := LiveOutputStatus{
+		SchemaVersion:        liveOutputSchemaVersion,
+		Kind:                 kindName,
+		Handle:               proc.Handle,
+		SessionID:            proc.SessionID,
+		Generation:           gen,
+		State:                stateStr,
+		Running:              effectiveRunning,
+		AwaitingApproval:     awaiting,
+		TerminationReason:    string(reason),
+		ExecFailure:          failure,
+		ProgramStopCode:      programStop,
+		BoundaryRefusal:      boundaryRefusal,
+		SandboxRefusalCount:  len(refusals.Refusals),
+		Truncated:            projection.Truncated || capped,
+		EvictedBytes:         projection.Head,
+		ScreeningUnavailable: screeningUnavailable,
+		Capped:               capped,
+		CursorStart:          projection.Head,
+		CursorEnd:            projection.Next,
+		HasOutput:            hasOutput,
+		Files:                fileMetas,
+	}
+	if finalize && hasExit {
+		code := exitCode
+		status.ExitCode = &code
+	}
+	if !lastActivity.IsZero() {
+		status.LastActivityAt = lastActivity.UTC().Format(time.RFC3339Nano)
+	}
+	if !startedAt.IsZero() {
+		status.StartedAt = startedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if finalize && !finishedAt.IsZero() {
+		status.FinishedAt = finishedAt.UTC().Format(time.RFC3339Nano)
+	}
+	statusBytes, err := json.MarshalIndent(status, "", "  ")
+	if err != nil {
+		return LiveOutputStatus{}, nil, err
+	}
+	statusBytes = append(statusBytes, '\n')
+	return status, statusBytes, nil
+}
+
 func encodeNetworkJSONL(hosts []confine.EgressHost) []byte {
 	if len(hosts) == 0 {
 		return nil
@@ -820,7 +845,9 @@ func encodeNetworkJSONL(hosts []confine.EgressHost) []byte {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	for _, host := range hosts {
-		_ = enc.Encode(host)
+		if err := enc.Encode(host); err != nil {
+			continue
+		}
 	}
 	return buf.Bytes()
 }

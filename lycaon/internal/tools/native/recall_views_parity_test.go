@@ -839,6 +839,25 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 	recallCtx, recallTC := makeCtx(recallSess, "")
 	workerCtx, workerTC := makeCtx(workerSess, recallSess)
 
+	t.Run("job", func(t *testing.T) {
+		runRealJobPreRemovalParity(t, ctx, bg, reg, outRecall, legacySess, recallSess, legacyCtx, legacyTC, recallCtx, recallTC, workerCtx, workerTC)
+	})
+	t.Run("pty", func(t *testing.T) {
+		runRealPTYPreRemovalParity(t, dir, reg, outRecall, legacyCtx, legacyTC, recallCtx, recallTC, workerCtx, workerTC)
+	})
+}
+
+func runRealJobPreRemovalParity(
+	t *testing.T,
+	ctx context.Context,
+	bg *bgprocess.Registry,
+	reg *tools.DefaultRegistry,
+	outRecall, legacySess, recallSess string,
+	legacyCtx context.Context, legacyTC tools.ToolContext,
+	recallCtx context.Context, recallTC tools.ToolContext,
+	workerCtx context.Context, workerTC tools.ToolContext,
+) {
+	t.Helper()
 	// --- Part 1: Real background job parity (cursor, approval, passive file opens, help, query, exit, worker/stale isolation) ---
 	startJob := func(sid string) (string, chan struct{}, chan struct{}, chan struct{}) {
 		p1 := make(chan struct{})
@@ -948,7 +967,18 @@ func TestRealJobAndTerminalOutputPreRemovalParityA7(t *testing.T) {
 	if legObj2["running"] != false || recObj2["running"] != false || legObj2["exit_code"] != recObj2["exit_code"] {
 		t.Fatalf("phase 2 exit parity mismatch:\nleg=%#v\nrec=%#v", legObj2, recObj2)
 	}
+}
 
+func runRealPTYPreRemovalParity(
+	t *testing.T,
+	dir string,
+	reg *tools.DefaultRegistry,
+	outRecall string,
+	legacyCtx context.Context, legacyTC tools.ToolContext,
+	recallCtx context.Context, recallTC tools.ToolContext,
+	workerCtx context.Context, workerTC tools.ToolContext,
+) {
+	t.Helper()
 	// --- Part 2: Real PTY parity (pagination, passive file/help/query non-consumption, timeout, exit, stale handle) ---
 	if runtime.GOOS == "windows" {
 		return
