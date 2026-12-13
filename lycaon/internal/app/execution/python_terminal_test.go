@@ -67,7 +67,7 @@ func requirePythonStop(t *testing.T, fixture *programtest.Fixture, raw string) c
 	}
 	receipt, _, err := pythonevidence.NewSQLReceiptStore(fixture.Database).LoadPythonReceipt(t.Context(), stage.ReceiptID)
 	testutil.FailErr(t, "load stopped receipt", err)
-	if receipt.ExecutionID != stage.ExecutionID || receipt.SessionID != fixture.Session || receipt.CleanCompletion {
+	if stage.StageExecutionID == "" || receipt.CallID != stage.StageExecutionID || receipt.ExecutionID != stage.ExecutionID || receipt.SessionID != fixture.Session || receipt.CleanCompletion {
 		t.Fatalf("mismatched receipt: %+v", receipt)
 	}
 	return outcome
