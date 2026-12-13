@@ -147,7 +147,7 @@
             "TestCommandCurlManagedDeliveryAcross307And308",
             "TestCommandCurlRefusesProtectedRedirect",
             "TestGuestEnvironmentRunnerEntries",
-            "TestInstalledPythonOnlyProfileLoopbackOncePerPortAndCall",
+            "TestInstalledCommandOnlyProfileLoopbackOncePerPortAndCall",
             "TestManagedRedirectRetainsValueFreeAdmissionHop",
             "TestManagedVariableCurlAndPythonShareRequestOwners",
             "TestPreparedReferenceFormPairLimit",
