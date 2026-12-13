@@ -284,9 +284,14 @@ func (g *summaryTrees) warmingChild(ctx context.Context, resolved projectpaths.R
 	if err != nil {
 		return nil
 	}
-	info, err := os.Lstat(child.Abs)
+	info, err := g.access.reads.Lstat(child)
 	if err != nil {
 		return nil
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		if _, statErr := g.access.reads.Stat(child); statErr != nil {
+			return nil
+		}
 	}
 	if info.IsDir() && g.caps.Gather.PruneNestedVCS && gitrepo.IsRoot(child.Abs) {
 		g.nested.noteNestedRepoPruned(child.Abs)
@@ -330,7 +335,7 @@ func (g *summaryTrees) buildSubtreeForTarget(ctx context.Context, target string)
 	if err != nil {
 		return nil
 	}
-	info, err := os.Stat(resolved.Abs)
+	info, err := g.access.reads.Stat(resolved)
 	if err != nil {
 		return nil
 	}

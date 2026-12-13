@@ -3,7 +3,6 @@ package survey
 import (
 	"context"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -141,7 +140,7 @@ func (g *summaryRelations) resolveDocRef(ctx context.Context, docDir, tok string
 		if err != nil {
 			continue
 		}
-		info, err := os.Stat(resolved.Abs)
+		info, err := g.access.reads.Stat(resolved)
 		if err != nil || info.IsDir() {
 			continue
 		}
@@ -411,7 +410,7 @@ func (g *summaryRelations) resolveGoPackageImportPath(ctx context.Context, rel s
 		}
 		resolved, err := g.access.reads.Resolve(ctx, modRel)
 		if err == nil {
-			info, serr := os.Stat(resolved.Abs)
+			info, serr := g.access.reads.Stat(resolved)
 			if serr == nil && !info.IsDir() {
 				f := g.parseGoModCached(ctx, resolved.Abs)
 				if f == nil || f.Module == nil || f.Module.Mod.Path == "" {

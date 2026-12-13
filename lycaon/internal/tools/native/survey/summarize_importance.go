@@ -2,7 +2,6 @@ package survey
 
 import (
 	"context"
-	"os"
 	"path"
 	"path/filepath"
 	"sort"
@@ -77,7 +76,7 @@ func (g *summaryRelations) seedDocLinkTargets(ctx context.Context, target string
 		if err != nil {
 			continue
 		}
-		info, err := os.Stat(resolved.Abs)
+		info, err := g.access.reads.Stat(resolved)
 		if err != nil || info.IsDir() {
 			continue
 		}
@@ -139,7 +138,7 @@ func (g *summaryRelations) resolveDocRefAny(ctx context.Context, docDir, tok str
 				}
 			}
 		}
-		if _, err := os.Stat(resolved.Abs); err != nil {
+		if _, err := g.access.reads.Stat(resolved); err != nil {
 			continue
 		}
 		return resolved.DisplayPath, true

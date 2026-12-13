@@ -102,6 +102,38 @@ func (s *ReadSession) hostAddressed(modelPath string) bool {
 	return ok
 }
 
+// Stat stats a path Resolve returned relative to its root via os.OpenRoot,
+// refusing symlinks that escape the root.
+func (s *ReadSession) Stat(resolved Resolved) (os.FileInfo, error) {
+	loc := resolved.EffectLocation()
+	root, err := os.OpenRoot(loc.Root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	rel := loc.Rel
+	if rel == "" {
+		rel = "."
+	}
+	return root.Stat(rel)
+}
+
+// Lstat lstats a path Resolve returned relative to its root via os.OpenRoot,
+// refusing symlinks in parent components that escape the root.
+func (s *ReadSession) Lstat(resolved Resolved) (os.FileInfo, error) {
+	loc := resolved.EffectLocation()
+	root, err := os.OpenRoot(loc.Root)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	rel := loc.Rel
+	if rel == "" {
+		rel = "."
+	}
+	return root.Lstat(rel)
+}
+
 // Open opens a path Resolve returned relative to its root's held descriptor,
 // exactly as fseffect.OpenRead would open it.
 func (s *ReadSession) Open(ctx context.Context, resolved Resolved) (*os.File, error) {
