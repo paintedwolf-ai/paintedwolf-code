@@ -1,6 +1,7 @@
 package history
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strings"
@@ -8,18 +9,21 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // multiRowExchange creates an aligned r-row exchange (1 assistant call + r-1 tool results)
-// at dense ordinals starting at ord, where r >= 2.
+// at dense ordinals starting at ord, where r >= 2, using fixed-width IDs so byte and
+// token estimates remain strictly constant across ordinal digit widths.
 func multiRowExchange(ord int64, r int, body string) []api.Message {
-	assistantID := fmt.Sprintf("a-%d", ord)
+	assistantID := fmt.Sprintf("a-%06d", ord)
 	calls := make([]api.ToolCall, 0, r-1)
 	msgs := make([]api.Message, 0, r)
 	for i := range r - 1 {
-		calls = append(calls, api.ToolCall{ID: fmt.Sprintf("call-%d-%d", ord, i), Name: "read"})
+		calls = append(calls, api.ToolCall{ID: fmt.Sprintf("call-%06d-%02d", ord, i), Name: "read"})
 	}
 	msgs = append(msgs, api.Message{
 		ID:        assistantID,
@@ -30,7 +34,7 @@ func multiRowExchange(ord int64, r int, body string) []api.Message {
 	})
 	for i := range r - 1 {
 		msgs = append(msgs, api.Message{
-			ID:      fmt.Sprintf("r-%d-%d", ord, i),
+			ID:      fmt.Sprintf("r-%06d-%02d", ord, i),
 			Ord:     ord + int64(i+1),
 			Role:    api.MessageRoleTool,
 			Content: body,
@@ -74,26 +78,35 @@ func TestGridBenchmarkReserveQualifiedAdvances(t *testing.T) {
 			exchTokens += estimateSingleMessageTokens(m)
 			exchBytes += estimateSingleMessageBytes(m)
 		}
-		// Precompute budgets so each limiting dimension can free >= 32 rows +
-		// alignment slack while preserving the protected exchange.
-		// For 128-row equivalent window: reserve is 32 rows (rows), >= 1/4 for bytes/tokens
-		// when sized to 128 rows = 32*4 -> 1/4 = 32 rows!
-		const windowRows = 128
+		// Verify constant byte/token size as ordinal digits grow (1 vs 9999).
+		sampleHigh := multiRowExchange(9999, r, body)
+		highTokens, highBytes := 0, 0
+		for _, m := range sampleHigh {
+			highTokens += estimateSingleMessageTokens(m)
+			highBytes += estimateSingleMessageBytes(m)
+		}
+		if highTokens != exchTokens || highBytes != exchBytes {
+			t.Fatalf("exchange sizes must stay constant across ordinal widths: low=(%d tok,%d B) high=(%d tok,%d B)", exchTokens, exchBytes, highTokens, highBytes)
+		}
+
+		// Precompute fixture feasibility independently of policy target:
+		// for aligned exchanges dividing 32, a 32-row move is exchange-aligned (slack=0),
+		// and freeing 32 rows plus up to one exchange alignment slack while preserving
+		// the protected exchange requires budget >= (32 + r) rows in each limiting dimension.
+		const windowRows = 160
 		exchangesInWindow := windowRows / r
-		// Verify precomputed reserve frees at least 32 rows in every dimension:
 		rowBudget := windowRows
 		tokenBudget := exchangesInWindow * exchTokens
 		byteBudget := exchangesInWindow * exchBytes
-		rowAlloc := workingSetAllocation{rows: rowBudget, tokens: tokenBudget, bytes: byteBudget}
-		if rowBudget-rowAlloc.lessReserve().rows < PrefixGridRowStep {
-			t.Fatalf("precomputed row reserve < %d", PrefixGridRowStep)
+		requiredExchangesToFree := PrefixGridRowStep / r
+		if rowBudget-r < PrefixGridRowStep {
+			t.Fatalf("fixture row capacity %d cannot free %d rows while keeping protected %d-row exchange", rowBudget, PrefixGridRowStep, r)
 		}
-		if (tokenBudget-fitReserve(tokenBudget))/exchTokens*r > windowRows-PrefixGridRowStep {
-			t.Fatalf("precomputed token reserve cannot free %d rows", PrefixGridRowStep)
+		if tokenBudget-exchTokens < requiredExchangesToFree*exchTokens {
+			t.Fatalf("fixture token capacity %d cannot free %d exchanges while keeping protected exchange", tokenBudget, requiredExchangesToFree)
 		}
-		byteAlloc := workingSetAllocation{rows: 1 << 20, tokens: 1 << 30, bytes: byteBudget}
-		if (byteBudget-byteAlloc.lessReserve().bytes)/exchBytes < PrefixGridRowStep/r {
-			t.Fatalf("precomputed byte reserve cannot free %d rows", PrefixGridRowStep)
+		if byteBudget-exchBytes < requiredExchangesToFree*exchBytes {
+			t.Fatalf("fixture byte capacity %d cannot free %d exchanges while keeping protected exchange", byteBudget, requiredExchangesToFree)
 		}
 
 		cases := []struct {
@@ -188,6 +201,91 @@ func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 		}
 	})
 
+	t.Run("forward grid snap never collapses constrained 32-row window 33..65 or budget analogues", func(t *testing.T) {
+		// Exact counterexample: 33 equal, individually complete rows at ordinals
+		// 33..65 with rows=32 (bytes/tokens nonbinding). Hard fit starts at ord 34
+		// (32 rows), policy reserve keeps 16 rows starting at ord 50; forward snap
+		// to grid ord 64 would retain just 2 rows and must NOT be chosen.
+		body := strings.Repeat("m", 1000)
+		makeSoloRows := func(first, last int64) []api.Message {
+			out := make([]api.Message, 0, last-first+1)
+			for ord := first; ord <= last; ord++ {
+				out = append(out, api.Message{
+					ID:      fmt.Sprintf("solo-%04d", ord),
+					Ord:     ord,
+					Role:    api.MessageRoleAssistant,
+					Content: body,
+				})
+			}
+			return out
+		}
+		rows33 := makeSoloRows(33, 65)
+		rowBytes := estimateSingleMessageBytes(rows33[0])
+		rowTokens := estimateSingleMessageTokens(rows33[0])
+
+		t.Run("rows_32_retains_16_starting_at_50", func(t *testing.T) {
+			alloc := workingSetAllocation{rows: 32, tokens: 1 << 30, bytes: 1 << 30}
+			boundary := selectWorkingSetBoundary(rows33, alloc, 33)
+			if !boundary.advanced || boundary.limitingDimension != cutoffLimitRows {
+				t.Fatalf("advanced=%v dim=%q, want true/rows", boundary.advanced, boundary.limitingDimension)
+			}
+			if boundary.startOrd != 50 {
+				t.Fatalf("startOrd = %d, want 50 (forward grid snap to 64 would collapse 16 rows to 2)", boundary.startOrd)
+			}
+			if kept := suffixUsage(rows33, boundary.startOrd).rows; kept != 16 {
+				t.Fatalf("kept = %d rows, want exact 16", kept)
+			}
+		})
+
+		t.Run("bytes_32_rows_equivalent_never_collapses_to_64", func(t *testing.T) {
+			alloc := workingSetAllocation{rows: 128, tokens: 1 << 30, bytes: 32 * rowBytes}
+			boundary := selectWorkingSetBoundary(rows33, alloc, 33)
+			if !boundary.advanced || boundary.limitingDimension != cutoffLimitBytes {
+				t.Fatalf("advanced=%v dim=%q, want true/bytes", boundary.advanced, boundary.limitingDimension)
+			}
+			if boundary.startOrd != 42 {
+				t.Fatalf("startOrd = %d, want 42 (24 rows retained, not collapsed to 64)", boundary.startOrd)
+			}
+			if kept := suffixUsage(rows33, boundary.startOrd).rows; kept != 24 {
+				t.Fatalf("kept = %d rows, want exact 24", kept)
+			}
+		})
+
+		t.Run("tokens_32_rows_equivalent_never_collapses_to_64", func(t *testing.T) {
+			alloc := workingSetAllocation{rows: 128, tokens: 32 * rowTokens, bytes: 1 << 30}
+			boundary := selectWorkingSetBoundary(rows33, alloc, 33)
+			if !boundary.advanced || boundary.limitingDimension != cutoffLimitTokens {
+				t.Fatalf("advanced=%v dim=%q, want true/tokens", boundary.advanced, boundary.limitingDimension)
+			}
+			wantKept := alloc.lessReserve().tokens / rowTokens
+			wantStart := int64(65 - wantKept + 1)
+			if boundary.startOrd != wantStart {
+				t.Fatalf("startOrd = %d, want %d (%d rows retained, not collapsed to 64)", boundary.startOrd, wantStart, wantKept)
+			}
+			if kept := suffixUsage(rows33, boundary.startOrd).rows; kept != wantKept {
+				t.Fatalf("kept = %d rows, want %d", kept, wantKept)
+			}
+		})
+
+		t.Run("bytes_36_rows_equivalent_rejects_collapsing_forward_snap_to_64", func(t *testing.T) {
+			// 37 equal rows at 33..69 with bytes=36*rowBytes: floor fits 36 rows (> 32),
+			// policy reserve keeps 27 rows starting at ord 43, while forward snap to 64
+			// would drop surviving history to just 6 rows (< 1/3 of 27).
+			rows37 := makeSoloRows(33, 69)
+			alloc := workingSetAllocation{rows: 128, tokens: 1 << 30, bytes: 36 * rowBytes}
+			boundary := selectWorkingSetBoundary(rows37, alloc, 33)
+			if !boundary.advanced || boundary.limitingDimension != cutoffLimitBytes {
+				t.Fatalf("advanced=%v dim=%q, want true/bytes", boundary.advanced, boundary.limitingDimension)
+			}
+			if boundary.startOrd != 43 {
+				t.Fatalf("startOrd = %d, want 43 (27 rows retained, not collapsed to 64)", boundary.startOrd)
+			}
+			if kept := suffixUsage(rows37, boundary.startOrd).rows; kept != 27 {
+				t.Fatalf("kept = %d rows, want exact 27", kept)
+			}
+		})
+	})
+
 	t.Run("grid anchor never erases feasible reserve on dense 1..40 held 29", func(t *testing.T) {
 		// Exact regression case: dense 2-row assistant/tool pairs at ordinals 1..40,
 		// held ord 29, row allocation 10, ample tokens/bytes. Floor is index 30 (ord 31)
@@ -208,6 +306,59 @@ func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 		}
 		if kept := suffixUsage(rows, boundary.startOrd).rows; kept != 4 {
 			t.Fatalf("kept = %d rows, want exact 4", kept)
+		}
+	})
+
+	t.Run("grid anchor never erases feasible 32-row reserve on gapped 1..34 and 37..68", func(t *testing.T) {
+		// Exact post-anchor gapped counterexample: 2-row pairs at ordinals 1..34 (34 rows)
+		// and 37..68 (32 rows) -> 66 rows total, held ord 1, allocation 64 rows, ample
+		// tokens/bytes. Floor=2, pick=34 (ord 37, keeping 32 rows). Grid ord 32 at
+		// index 31 aligns to ord 33 (keeping 34 rows) and would violate the feasible
+		// 32-row reserve; must NOT be chosen.
+		alloc := workingSetAllocation{rows: 64, tokens: 1 << 30, bytes: 1 << 30}
+		var rows []api.Message
+		for ord := int64(1); ord <= 33; ord += 2 {
+			rows = append(rows, ordExchange(ord, "small")...)
+		}
+		for ord := int64(37); ord <= 67; ord += 2 {
+			rows = append(rows, ordExchange(ord, "small")...)
+		}
+		boundary := selectWorkingSetBoundary(rows, alloc, 1)
+		if !boundary.advanced || boundary.limitingDimension != cutoffLimitRows {
+			t.Fatalf("advanced=%v dim=%q, want true/rows", boundary.advanced, boundary.limitingDimension)
+		}
+		if boundary.startOrd != 37 {
+			t.Fatalf("startOrd = %d, want 37 (grid anchor 33 would keep 34 rows and violate 32-row reserve)", boundary.startOrd)
+		}
+		if kept := suffixUsage(rows, boundary.startOrd).rows; kept != 32 {
+			t.Fatalf("kept = %d rows, want exact 32", kept)
+		}
+	})
+
+	t.Run("grid anchor never erases feasible 32-row reserve on pre-anchor gap 1..10 and 13..68", func(t *testing.T) {
+		// Exact pre-anchor gapped counterexample: 2-row pairs at ordinals 1..10 (10 rows)
+		// and 13..68 (56 rows) -> 66 rows total, held ord 1, allocation 64 rows, ample
+		// tokens/bytes. The prior 64 rows fit; on append floor=2, pick=34 (ord 37, keeping
+		// 32 rows). Grid ord 32 aligns to ord 33 (keeping 36 rows); even though the
+		// surviving suffix 33..68 is dense, the gap at 11..12 inside [floor, anchorStart)
+		// disqualifies backward grid snapping so the intended 32-row reserve at ord 37 holds.
+		alloc := workingSetAllocation{rows: 64, tokens: 1 << 30, bytes: 1 << 30}
+		var rows []api.Message
+		for ord := int64(1); ord <= 9; ord += 2 {
+			rows = append(rows, ordExchange(ord, "small")...)
+		}
+		for ord := int64(13); ord <= 67; ord += 2 {
+			rows = append(rows, ordExchange(ord, "small")...)
+		}
+		boundary := selectWorkingSetBoundary(rows, alloc, 1)
+		if !boundary.advanced || boundary.limitingDimension != cutoffLimitRows {
+			t.Fatalf("advanced=%v dim=%q, want true/rows", boundary.advanced, boundary.limitingDimension)
+		}
+		if boundary.startOrd != 37 {
+			t.Fatalf("startOrd = %d, want 37 (grid anchor 33 would keep 36 rows across pre-anchor gap)", boundary.startOrd)
+		}
+		if kept := suffixUsage(rows, boundary.startOrd).rows; kept != 32 {
+			t.Fatalf("kept = %d rows, want exact 32", kept)
 		}
 	})
 
@@ -311,9 +462,13 @@ func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 		cfg := compaction.DefaultCompactionConfig()
 		cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 65536, 40000, 20000
 		svc, sqlStore, sess := stableTurnSession(t, cfg)
-		body := strings.Repeat("recorded observation ", 16)
-		seedTurn(t, sqlStore, sess.ID, 40, body)
-		frame := strings.Repeat("Standing instructions. ", 5000)
+		// Seed a small prefix so step 0 fits and consumes the initial state_rebuilt
+		// receipt without triggering a same-step fit cut. A large frame leaves ~7k-8k
+		// tokens for history under the 40k hard ceiling, which is independently tighter
+		// than activeTurnAllocation (128 rows / 16384 tokens / 65536 bytes).
+		body := strings.Repeat("recorded observation ", 60)
+		seedTurn(t, sqlStore, sess.ID, 6, body)
+		frame := strings.Repeat("Standing instructions. ", 5500)
 		budgets := fixedBudgets{window: cfg.ModelContextWindow}
 
 		sawFitAdvance := false
@@ -330,6 +485,9 @@ func TestConstrainedWindowsHoldAndLeaveFeasibleReserve(t *testing.T) {
 			facts := fitted.Debug.HistoryCut
 			if facts.Change == cutoffFitAdvanced {
 				sawFitAdvance = true
+				if facts.FitOrd <= 0 {
+					t.Fatalf("step %d: fit advance missing FitOrd: %+v", step, facts)
+				}
 				if facts.LimitingDimension != cutoffLimitTokens {
 					t.Fatalf("step %d: fit advance limitingDimension = %q, want tokens", step, facts.LimitingDimension)
 				}
@@ -379,4 +537,76 @@ func TestTwoRowAllocationAdvancesEveryTwoRowAppend(t *testing.T) {
 		t.Fatalf("advances = %d, want %d", advances, totalExchanges-1)
 	}
 	_ = modelcall.HistoryCutFacts{}
+}
+
+// TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices ensures
+// that the omission-notice return branch of loadViewHistoryFromSnapshot preserves
+// tailAdvanced || workAdvanced for both held cutoffs and real cutoff advances.
+func TestLoadViewHistoryFromSnapshotPreservesAdvanceFlagWithOmissionNotices(t *testing.T) {
+	ctx := context.Background()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg.ModelContextWindow, cfg.HardCeilingTokens, cfg.TargetTokens = 32768, 24000, 16000
+	svc, _, sess := stableTurnSession(t, cfg)
+	body := strings.Repeat("p", 2400)
+
+	makeSnap := func(endOrd int64) store.HistorySnapshot {
+		var canonical []api.Message
+		for ord := int64(21); ord <= endOrd; ord += 2 {
+			canonical = append(canonical, ordExchange(ord, body)...)
+		}
+		return store.HistorySnapshot{
+			View: &store.CompactionView{
+				Generation:        1,
+				CoveredThroughOrd: 10,
+				Messages: []api.Message{
+					{ID: "view-sum-1", Ord: 10, Role: api.MessageRoleAssistant, Content: "summary"},
+				},
+			},
+			Canonical: canonical,
+			Truncated: true,
+		}
+	}
+	hasNotice := func(rows []api.Message) bool {
+		for _, r := range rows {
+			if messageview.IsHistoryCoverageNotice(r) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Establish initial truncated view with omission notice (ords 11..20 omitted).
+	rows0, _, err := loadViewHistoryFromSnapshot(ctx, svc, sess, makeSnap(60), cfg, false)
+	testutil.FailErr(t, "initial loadViewHistoryFromSnapshot", err)
+	if !hasNotice(rows0) {
+		t.Fatal("initial truncated snapshot expected at least one omission notice")
+	}
+
+	// Held cutoff: appending one small exchange keeps the established cutoff.
+	rowsHeld, heldAdv, err := loadViewHistoryFromSnapshot(ctx, svc, sess, makeSnap(62), cfg, false)
+	testutil.FailErr(t, "held loadViewHistoryFromSnapshot", err)
+	if !hasNotice(rowsHeld) {
+		t.Fatal("held truncated snapshot expected at least one omission notice")
+	}
+	if heldAdv {
+		t.Fatal("held truncated snapshot reported advanced=true, want false")
+	}
+
+	// Real cutoff advance: growing canonical history well past the 32K tail budget
+	// must advance the cutoff AND preserve advanced=true through the notice branch.
+	sawAdvanceWithNotice := false
+	for endOrd := int64(64); endOrd <= 300; endOrd += 16 {
+		rows, adv, err := loadViewHistoryFromSnapshot(ctx, svc, sess, makeSnap(endOrd), cfg, false)
+		testutil.FailErr(t, fmt.Sprintf("advance loadViewHistoryFromSnapshot(%d)", endOrd), err)
+		if !hasNotice(rows) {
+			t.Fatalf("endOrd=%d expected at least one omission notice", endOrd)
+		}
+		if adv {
+			sawAdvanceWithNotice = true
+			break
+		}
+	}
+	if !sawAdvanceWithNotice {
+		t.Fatal("expected notice-producing loadViewHistoryFromSnapshot to report advanced=true on real cutoff advance")
+	}
 }

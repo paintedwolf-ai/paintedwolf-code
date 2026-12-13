@@ -42,7 +42,7 @@ func TestReleasedBaselinesUpgradePendingCompactionTables(t *testing.T) {
 			}
 
 			// Verify constraints and round-trip writes on the upgraded store.
-			writer, err := Open(ctx, path)
+			writer, err := Open(path)
 			testutil.FailErr(t, "open upgraded writer", err)
 			defer func() { _ = writer.Close() }()
 			q := New(writer)
