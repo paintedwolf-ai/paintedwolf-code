@@ -30,3 +30,28 @@ func TestStateGrepStopsSummarizesEverySearch(t *testing.T) {
 		t.Fatalf("details = %+v", details)
 	}
 }
+
+func TestStateGrepStopsBoundsProducerListWithExactTotal(t *testing.T) {
+	e := &programEvaluation{run: &programRun{}}
+	e.callTC.Effects.Out = &tools.ToolInvocationOut{}
+	stops := &tools.GrepStops{}
+	e.run.tc.Effects.GrepStops = stops
+	const total = 300
+	stopped := make([]tools.GrepStoppedFile, total)
+	for i := range stopped {
+		stopped[i] = tools.GrepStoppedFile{Path: "dir/file.txt", Line: i + 1, Resource: "regex_work_steps"}
+	}
+	stops.Add(tools.GrepSearch{Stopped: stopped, SearchedFiles: 400, MatchedFiles: 10})
+	stateGrepStops(e)
+	details := e.callTC.Effects.Out.Facts.FeedbackFor(toolrejection.GrepStoppedFilesCode).Details
+	inputs, _ := details["grep_stopped_inputs"].([]string)
+	if details["grep_stopped_count"] != total {
+		t.Fatalf("grep_stopped_count = %v, want %d", details["grep_stopped_count"], total)
+	}
+	if len(inputs) != 256 {
+		t.Fatalf("len(grep_stopped_inputs) = %d, want 256", len(inputs))
+	}
+	if complete, ok := details["grep_stopped_inputs_complete"].(bool); !ok || complete {
+		t.Fatalf("grep_stopped_inputs_complete = %v (%v), want false", details["grep_stopped_inputs_complete"], ok)
+	}
+}
