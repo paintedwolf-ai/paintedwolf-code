@@ -284,6 +284,7 @@ func (l *toolBatch) executeToolCallsInTurn(
 		baseToolCtx.Turn.TurnToolPlan = st.turnToolPlan
 		baseToolCtx.Turn.TurnPrograms = st.turnPrograms
 		baseToolCtx.Turn.TurnOfferedToolNames = slices.Clone(st.offeredToolNames)
+		baseToolCtx.Turn.TurnRecallViews = slices.Clone(st.turnRecallViews)
 		baseToolCtx.Turn.TurnOfferedToolSchemas = st.offeredToolSchemas
 		baseToolCtx.Turn.Reader = st.reader
 		baseToolCtx.Source.ModelSourceContext = st.output.sourceContext

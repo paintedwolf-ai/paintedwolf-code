@@ -2,10 +2,13 @@ package toolexecution
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/recall"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/toolschema"
@@ -96,6 +99,15 @@ func (e *Metadata) List(ctx context.Context, filter platform.ToolFilter) ([]tool
 		if err != nil {
 			continue
 		}
+		if meta.Name == recall.ToolName {
+			if projected, ok := e.projectRecallMeta(ctx, meta, filter, decision != nil && decision.Allowed); ok {
+				if decision != nil && decision.Allowed {
+					projected.Deferred = decision.Deferred
+				}
+				out = append(out, projected)
+			}
+			continue
+		}
 		if decision != nil && decision.Allowed {
 			enriched := e.enrichToolMeta(ctx, meta, filter)
 			enriched.Deferred = decision.Deferred
@@ -103,6 +115,43 @@ func (e *Metadata) List(ctx context.Context, filter platform.ToolFilter) ([]tool
 		}
 	}
 	return out, nil
+}
+
+func (e *Metadata) projectRecallMeta(ctx context.Context, meta tools.ToolMeta, filter platform.ToolFilter, recallAllowed bool) (tools.ToolMeta, bool) {
+	source, ok := e.policy.(interface {
+		RecallViewPolicy(context.Context, string, map[string]string) sandbox.RecallViewPolicy
+	})
+	if !ok {
+		if !recallAllowed {
+			return tools.ToolMeta{}, false
+		}
+		return e.enrichToolMeta(ctx, meta, filter), true
+	}
+	reg := recall.NewStockRecordRegistry()
+	pol := source.RecallViewPolicy(ctx, filter.ProfileID, reg.RegisteredViewOperations())
+	surface := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
+		RecallAllowed:          recallAllowed && pol.RecallAllowed,
+		RecallExplicitlyDenied: pol.RecallExplicitlyDenied,
+		ViewGrants:             pol.ViewGrants,
+		OperationGrants:        pol.OperationGrants,
+		OperationDenies:        pol.OperationDenies,
+	})
+	if !surface.OfferRecall {
+		return tools.ToolMeta{}, false
+	}
+	enriched := e.enrichToolMeta(ctx, meta, filter)
+	if surface.RecordOnly {
+		enriched.ArgsSchema = recall.ProjectRecordOnlySchema(enriched.ArgsSchema)
+	}
+	views := make([]string, 0, len(surface.AuthorizedViews))
+	for view, allowed := range surface.AuthorizedViews {
+		if allowed {
+			views = append(views, view)
+		}
+	}
+	slices.Sort(views)
+	enriched.RecallViews = views
+	return enriched, true
 }
 
 func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filter platform.ToolFilter) tools.ToolMeta {

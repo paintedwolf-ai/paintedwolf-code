@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/board"
@@ -31,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
-	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/page"
 	reporttools "github.com/lycaon/lycaon/internal/tools/native/reporting"
@@ -167,13 +165,11 @@ func (r *Runtime) wireRecallTool() error {
 	}
 
 	turnAuth := native.TurnReachRecordAuthorizer(recallSvc.RecordRegistry())
-	recallSvc.SetRecordAuthorizer(func(ctx context.Context, caller recall.Caller, view string) bool {
-		if turnAuth(ctx, caller, view) {
-			return true
-		}
-		return r.isRecallProfileViewAllowed(ctx, caller, view)
-	})
+	recallSvc.SetRecordAuthorizer(turnAuth)
 	recallSvc.SetRecordVisibility(func(ctx context.Context, caller recall.Caller, view string) bool {
+		if !turnAuth(ctx, caller, view) {
+			return false
+		}
 		op, ok := recallSvc.RecordRegistry().OperationForView(view)
 		if !ok || op == "" {
 			return false
@@ -181,6 +177,9 @@ func (r *Runtime) wireRecallTool() error {
 		return r.isRecallOperationVisible(ctx, caller, op)
 	})
 	recallSvc.SetRecordOperationGate(func(ctx context.Context, caller recall.Caller, view, op string, params map[string]any) error {
+		if !turnAuth(ctx, caller, view) {
+			return &recall.ErrRecordDenied{View: view, Reason: "view is not authorized on this turn"}
+		}
 		if op == "" {
 			return &recall.ErrRecordDenied{View: view, Reason: "view has no mapped host operation"}
 		}
@@ -199,27 +198,6 @@ func (r *Runtime) BindRecallDomainViews(bindings native.DomainViewBindings) erro
 		return fmt.Errorf("recall service not initialized")
 	}
 	return native.BindRecallDomainViews(r.Recall, bindings)
-}
-
-func (r *Runtime) isRecallProfileViewAllowed(ctx context.Context, caller recall.Caller, view string) bool {
-	if r == nil || r.deps.Execution.Host == nil || r.deps.Execution.Host.Boundary == nil || r.deps.Storage.Sessions == nil {
-		return false
-	}
-	if reach := toolreach.FromContext(ctx); reach.Known() && reach.Status("recall") != toolreach.Callable {
-		return false
-	}
-	sess, err := r.deps.Storage.Sessions.Sessions.Get(ctx, caller.SessionID)
-	if err != nil || sess == nil {
-		return false
-	}
-	profileID := sess.AgentType
-	if profileID == "" {
-		profileID = "coordinator"
-	}
-	if !slices.Contains(r.deps.Execution.Host.Boundary.RecallViews(profileID), view) {
-		return false
-	}
-	return r.isRecallOperationVisible(ctx, caller, "recall")
 }
 
 func (r *Runtime) isRecallOperationVisible(ctx context.Context, caller recall.Caller, op string) bool {

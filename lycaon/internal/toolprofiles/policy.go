@@ -49,6 +49,18 @@ func (p *ProfilePolicyEngine) WatchConditions(profileID string) []string {
 	return nil
 }
 
+func (p *ProfilePolicyEngine) RecallViewPolicy(ctx context.Context, profileID string, viewOps map[string]string) sandbox.RecallViewPolicy {
+	if p == nil {
+		return sandbox.RecallViewPolicy{}
+	}
+	if source, ok := p.boundary.(interface {
+		RecallViewPolicy(context.Context, string, map[string]string) sandbox.RecallViewPolicy
+	}); ok {
+		return source.RecallViewPolicy(ctx, profileID, viewOps)
+	}
+	return sandbox.RecallViewPolicy{}
+}
+
 // Evaluate checks whether a tool is allowed for the profile.
 func (p *ProfilePolicyEngine) Evaluate(ctx context.Context, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
 	if denied, code := p.runtimeDenied(eval.ToolName); denied {

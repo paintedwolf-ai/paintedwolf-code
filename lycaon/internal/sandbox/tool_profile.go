@@ -9,6 +9,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// RecallViewPolicy captures the profile's effective recall and record-view
+// grants/denies resolved under the request context (including project overrides).
+type RecallViewPolicy struct {
+	RecallAllowed          bool
+	RecallExplicitlyDenied bool
+	ViewGrants             map[string]bool
+	OperationGrants        map[string]bool
+	OperationDenies        map[string]bool
+}
+
 // ToolProfile is a loaded tool permission profile.
 type ToolProfile struct {
 	ID          string
@@ -248,10 +258,7 @@ var supportedRecallViews = map[string]struct{}{
 	"scan.list": {}, "scan.summary": {}, "scan.findings": {}, "scan.compare": {},
 }
 
-func validateRecallViews(profileID string, tools map[string]bool, views []string) error {
-	if len(views) > 0 && !tools["recall"] {
-		return fmt.Errorf("profile %q declares recall_views without the recall tool", profileID)
-	}
+func validateRecallViews(profileID string, _ map[string]bool, views []string) error {
 	seen := make(map[string]struct{}, len(views))
 	for _, view := range views {
 		view = strings.TrimSpace(view)

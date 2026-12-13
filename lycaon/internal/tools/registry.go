@@ -543,6 +543,8 @@ type ToolMeta struct {
 	SourceID string
 	// AlwaysLoad keeps this dynamic schema on every eligible model call.
 	AlwaysLoad bool
+	// RecallViews carries the authorized recall record views resolved for this turn.
+	RecallViews []string `json:"-"`
 }
 
 // IsMCP reports a tool published from an enabled MCP provider.

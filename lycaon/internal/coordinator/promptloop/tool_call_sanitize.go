@@ -3,6 +3,7 @@ package promptloop
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -125,9 +126,13 @@ func (st *promptLoopTurnState) deferredToolNames() []string {
 func (st *promptLoopTurnState) stampOfferedToolNames(metas []tools.ToolMeta) {
 	if st != nil {
 		st.offeredToolNames = offeredToolNames(metas)
+		st.turnRecallViews = nil
 		st.offeredToolSchemas = make(map[string]map[string]any, len(metas))
 		for _, meta := range metas {
 			st.offeredToolSchemas[meta.Name] = jsonvalue.CloneMap(meta.ArgsSchema)
+			if meta.Name == "recall" && len(meta.RecallViews) > 0 {
+				st.turnRecallViews = slices.Clone(meta.RecallViews)
+			}
 		}
 	}
 }

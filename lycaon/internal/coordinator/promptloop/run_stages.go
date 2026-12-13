@@ -72,6 +72,7 @@ type turnStreamState struct {
 	turnsRanThisRun    int
 	// offeredToolNames distinguishes unstamped requests from an empty tool set.
 	offeredToolNames      []string
+	turnRecallViews       []string
 	offeredToolSchemas    map[string]map[string]any
 	coordinatorFrameReady bool
 	// reader projects the last request; it is invalid when its host facts

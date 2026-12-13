@@ -309,13 +309,44 @@ func (b *Boundary) WatchConditions(profileID string) []string {
 	return append([]string(nil), prof.WatchConditions...)
 }
 
-// RecallViews returns the profile's authorized recall record views.
-func (b *Boundary) RecallViews(profileID string) []string {
-	prof, ok := b.lookupProfile(context.Background(), profileID)
+// RecallViews returns the profile's authorized recall record views under ctx
+// (honoring session/project profile overrides).
+func (b *Boundary) RecallViews(ctx context.Context, profileID string) []string {
+	prof, ok := b.lookupProfile(ctx, profileID)
 	if !ok {
 		return nil
 	}
 	return append([]string(nil), prof.RecallViews...)
+}
+
+// RecallViewPolicy resolves the effective recall and record-view grants/denies
+// for profileID under ctx (honoring project overrides and explicit denies).
+func (b *Boundary) RecallViewPolicy(ctx context.Context, profileID string, viewOps map[string]string) RecallViewPolicy {
+	prof, ok := b.lookupProfile(ctx, profileID)
+	if !ok {
+		return RecallViewPolicy{}
+	}
+	pol := RecallViewPolicy{
+		RecallAllowed:          prof.ToolAllowed("recall"),
+		RecallExplicitlyDenied: prof.ToolDenied("recall"),
+		ViewGrants:             make(map[string]bool, len(prof.RecallViews)),
+		OperationGrants:        make(map[string]bool, len(viewOps)),
+		OperationDenies:        make(map[string]bool, len(viewOps)),
+	}
+	for _, view := range prof.RecallViews {
+		pol.ViewGrants[view] = true
+	}
+	for _, op := range viewOps {
+		if op == "" {
+			continue
+		}
+		if prof.ToolDenied(op) {
+			pol.OperationDenies[op] = true
+		} else if prof.ToolAllowed(op) {
+			pol.OperationGrants[op] = true
+		}
+	}
+	return pol
 }
 
 // ExecMode returns subprocess policy for a profile, read from the

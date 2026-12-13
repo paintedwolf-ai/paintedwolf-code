@@ -71,13 +71,13 @@ func TurnReachRecordAuthorizer(reg *recall.RecordRegistry) recall.RecordAuthoriz
 		if !reach.Known() {
 			return false
 		}
-		if reach.Status(op) == toolreach.Callable {
+		if reach.Status("recall") != toolreach.Callable {
+			return false
+		}
+		if hasCtx && slices.Contains(tctx.Turn.TurnRecallViews, view) {
 			return true
 		}
-		if reach.Status("recall") == toolreach.Callable && hasCtx && slices.Contains(tctx.Turn.TurnRecallViews, view) {
-			return true
-		}
-		return false
+		return reach.Status(op) == toolreach.Callable
 	}
 }
 

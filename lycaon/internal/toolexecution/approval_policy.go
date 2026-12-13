@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -40,6 +41,13 @@ func (p *ApprovalPolicyEngine) WatchConditions(profileID string) []string {
 		return nil
 	}
 	return p.profile.WatchConditions(profileID)
+}
+
+func (p *ApprovalPolicyEngine) RecallViewPolicy(ctx context.Context, profileID string, viewOps map[string]string) sandbox.RecallViewPolicy {
+	if p == nil || p.profile == nil {
+		return sandbox.RecallViewPolicy{}
+	}
+	return p.profile.RecallViewPolicy(ctx, profileID, viewOps)
 }
 
 // CommandEffects delegates to the underlying profile policy engine.
