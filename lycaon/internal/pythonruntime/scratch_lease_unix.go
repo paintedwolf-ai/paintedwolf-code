@@ -27,6 +27,10 @@ type scratchLease struct {
 // lockScratchParent acquires an exclusive OS flock on the common parent lock
 // inside scratchRoot so creation and orphan discovery never race.
 func lockScratchParent(scratchRoot string) (*os.File, error) {
+	scratchRoot = strings.TrimSpace(scratchRoot)
+	if scratchRoot == "" {
+		scratchRoot = os.TempDir()
+	}
 	if err := os.MkdirAll(scratchRoot, 0o700); err != nil {
 		return nil, err
 	}
@@ -53,6 +57,10 @@ func unlockScratchParent(f *os.File) {
 // and acquires its sibling OS-held lease outside the guest-writable directory
 // while holding the common parent lock.
 func createLeasedScratchDir(scratchRoot string) (*scratchLease, error) {
+	scratchRoot = strings.TrimSpace(scratchRoot)
+	if scratchRoot == "" {
+		scratchRoot = os.TempDir()
+	}
 	parentLock, err := lockScratchParent(scratchRoot)
 	if err != nil {
 		return nil, fmt.Errorf("lock scratch parent: %w", err)

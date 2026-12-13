@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/api"
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -19,9 +19,11 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolexecution"
+	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 type pythonPauseApprovalGate struct {
@@ -31,9 +33,28 @@ type pythonPauseApprovalGate struct {
 func (g *pythonPauseApprovalGate) Evaluate(_ context.Context, _ hitl.ProposedAction) (*hitl.ApprovalResult, error) {
 	g.calls.Add(1)
 	return &hitl.ApprovalResult{
-		Decision: hitl.DecisionAsk,
-		Reason:   "test requires approval pause",
+		Decision: &gate.Decision{
+			Primary: wire.GateUserRule,
+			Cited: []gate.Fact{{
+				Gate:   wire.GateUserRule,
+				Key:    "rule.pattern",
+				Value:  "python",
+				Source: "approval_rules",
+			}},
+		},
 	}, nil
+}
+
+func (*pythonPauseApprovalGate) GrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+	return nil
+}
+
+func (*pythonPauseApprovalGate) AbsorbedGrantOffers(hitl.ProposedAction, *hitl.ApprovalResult) []hitl.ApprovalGrantOffer {
+	return nil
+}
+
+func (*pythonPauseApprovalGate) ApplyGrant(hitl.ApprovalGrant) (bool, error) {
+	return false, nil
 }
 
 type pythonPauseHITL struct {
@@ -61,13 +82,13 @@ func (m *pythonPauseHITL) PollCheckpoint(_ context.Context, checkpointID string)
 	}, nil
 }
 
-func (m *pythonPauseHITL) ResolveCheckpoint(context.Context, string, string, api.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
+func (m *pythonPauseHITL) ResolveCheckpoint(context.Context, string, string, wire.CheckpointKind, *hitl.DecisionResult, *hitl.ContentApplyResolve) (*hitl.CheckpointResponse, error) {
 	return nil, nil
 }
-func (m *pythonPauseHITL) ListPending(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
+func (m *pythonPauseHITL) ListPending(context.Context, string, *wire.CheckpointKind) ([]wire.CheckpointEvent, error) {
 	return nil, nil
 }
-func (m *pythonPauseHITL) ListPendingForParent(context.Context, string, *api.CheckpointKind) ([]api.CheckpointEvent, error) {
+func (m *pythonPauseHITL) ListPendingForParent(context.Context, string, *wire.CheckpointKind) ([]wire.CheckpointEvent, error) {
 	return nil, nil
 }
 func (m *pythonPauseHITL) SessionApprovalDenied(context.Context, string) (bool, error) {
@@ -127,7 +148,7 @@ func TestPythonApprovalPauseRevalidationWorkerBranchAndAttachmentChange(t *testi
 
 	gate := &pythonPauseApprovalGate{}
 	pauseMgr := &pythonPauseHITL{}
-	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(nil, gate), rt.Registry, "implement")
+	executor := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(rt.Boundary), gate), rt.Registry, "implement")
 	executor.Approvals.SetCheckpointManager(t.Context(), pauseMgr, gate)
 
 	tc := tools.ToolContext{

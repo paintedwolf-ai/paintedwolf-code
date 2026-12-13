@@ -139,6 +139,19 @@ func (a *OverlayAdapter) followSymlinksLocked(ctx context.Context, target python
 				return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
 			}
 			cur.RelPath = cleaned
+			// Re-run unified mount selection after every followed relative link
+			// so nested read-only outputs, restricted children, blocked paths,
+			// or shared temp directories cannot be bypassed via a parent root.
+			if fullGuest, hasGuest := a.guestPathForTarget(cur); hasGuest {
+				nextTarget, _, matched, matchErr := a.matchAbsoluteGuestPath(fullGuest)
+				if !matched {
+					return pythonruntime.CanonicalTarget{}, pythonruntime.ErrnoEACCES
+				}
+				if matchErr != pythonruntime.ErrnoSuccess {
+					return pythonruntime.CanonicalTarget{}, matchErr
+				}
+				cur = nextTarget
+			}
 			followed = true
 			break
 		}
