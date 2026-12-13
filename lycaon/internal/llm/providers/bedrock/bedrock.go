@@ -145,6 +145,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	model := p.ResolveModel(req)
 	input := p.buildConverseInput(req, model)
 	budget := providerretry.RequestDeliveryBudget(ctx, nil)
+	attempt := providerretry.ProviderAttempt{ProviderID: p.id, Model: model, Policy: p.httpRetry}
 	var lastErr error
 	var fault providerretry.Fault
 	var retryAfter time.Duration
@@ -153,7 +154,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		admission, capExpired, admitErr := (providerretry.ProviderAttempt{ProviderID: p.id, Model: model, Policy: p.httpRetry}).AdmitWithinCapacity(ctx, budget)
+		admission, capExpired, admitErr := attempt.AdmitWithinCapacity(ctx, budget)
 		if admitErr != nil {
 			return nil, admitErr
 		}
@@ -207,7 +208,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 		}
 		fault.Delivery = budget.ObserveAttempt(obs.Delivered())
 		if fault.Kind == providerretry.FaultRateLimited && admission != nil {
-			if err := admission.Limited(ctx, nil, p.httpRetry); err != nil {
+			if err := admission.Limited(ctx, fault.Header, p.httpRetry); err != nil {
 				return nil, err
 			}
 			if p.httpRetry.RateLimit.Adaptive {
@@ -234,43 +235,12 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 			break
 		}
 		delay := providerretry.WaitForFault(p.httpRetry, retries, fault)
-		if _, _, hasCapFault := budget.CapacityFaultState(); hasCapFault {
-			now := time.Now()
-			if capDeadline, hasCapDeadline := budget.EffectiveCapacityDeadline(ctx, p.httpRetry.CapacitySchedule().Window(), now); hasCapDeadline && !now.Add(delay).Before(capDeadline) {
+		if waitErr := attempt.AwaitFaultWithLease(ctx, budget, retries, fault, delay); waitErr != nil {
+			if errors.Is(waitErr, providerretry.ErrCapacityWindowExpired) {
+				retryAfter = 0
 				break
 			}
-		}
-		lease := providerretry.DispatchLeaseFromContext(ctx)
-		if lease != nil {
-			lease.ReleaseForWait()
-		}
-		if waitErr := providerretry.AwaitFaultRetry(ctx, p.httpRetry, retries, fault); waitErr != nil {
 			return nil, waitErr
-		}
-		if lease != nil {
-			reacquireCtx := ctx
-			var cancelReacquire context.CancelFunc
-			if _, _, hasCapFault := budget.CapacityFaultState(); hasCapFault {
-				now := time.Now()
-				if capDeadline, hasCapDeadline := budget.EffectiveCapacityDeadline(ctx, p.httpRetry.CapacitySchedule().Window(), now); hasCapDeadline {
-					remaining := capDeadline.Sub(now)
-					if remaining <= 0 {
-						break
-					}
-					reacquireCtx, cancelReacquire = context.WithDeadlineCause(ctx, time.Now().Add(remaining), providerretry.ErrCapacityWindowExpired)
-				}
-			}
-			reacquireErr := lease.ReacquireAfterWait(reacquireCtx)
-			expiredReacquire := cancelReacquire != nil && ctx.Err() == nil && errors.Is(context.Cause(reacquireCtx), providerretry.ErrCapacityWindowExpired)
-			if cancelReacquire != nil {
-				cancelReacquire()
-			}
-			if reacquireErr != nil {
-				if expiredReacquire {
-					break
-				}
-				return nil, reacquireErr
-			}
 		}
 		retries++
 	}
@@ -280,11 +250,7 @@ func (p *Provider) Complete(ctx context.Context, req modelcall.CompletionRequest
 	}
 	wrapped := fmt.Errorf("bedrock: converse: %w", lastErr)
 	err = providerretry.ExhaustedHTTPError(p.id, model, fault.Status, attempts, wrapped)
-	if retryAfter > 0 {
-		if overloaded, ok := failure.AsProviderOverloaded(err); ok {
-			overloaded.RetryAfter = retryAfter
-		}
-	}
+	p.httpRetry.ApplyRetryAfter(err, fault, retryAfter)
 	return nil, err
 }
 
@@ -297,6 +263,7 @@ func classifyConverse(ctx context.Context, obs httpclient.RequestObservation, el
 	}
 	if bedrockAnswered(err) {
 		fault = providerretry.FaultForStatus(bedrockAnsweredStatus(err), err)
+		fault.Header = bedrockResponseHeaders(err)
 		fault.Elapsed = elapsed
 		return fault, true
 	}
@@ -493,6 +460,15 @@ func bedrockResponseStatus(err error) int {
 		return responseErr.HTTPStatusCode()
 	}
 	return 0
+}
+
+// bedrockResponseHeaders recovers HTTP headers (e.g. Retry-After) when the SDK wrapped a response.
+func bedrockResponseHeaders(err error) http.Header {
+	var responseErr *smithyhttp.ResponseError
+	if errors.As(err, &responseErr) && responseErr.Response != nil {
+		return responseErr.Response.Header
+	}
+	return nil
 }
 
 // bedrockRetryStatus maps typed Converse faults onto the statuses the

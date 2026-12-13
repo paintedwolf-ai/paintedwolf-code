@@ -107,7 +107,7 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 				return nil, err
 			}
 		}
-		if waitErr := a.awaitWithLease(ctx, budget, retries, fault, delay); waitErr != nil {
+		if waitErr := a.AwaitFaultWithLease(ctx, budget, retries, fault, delay); waitErr != nil {
 			if errors.Is(waitErr, ErrCapacityWindowExpired) {
 				return nil, a.exhausted(fault, lastBody, budget.Attempts())
 			}
@@ -117,7 +117,11 @@ func RunProviderAttempts(ctx context.Context, a ProviderAttempt) (*http.Response
 	}
 }
 
-func (a ProviderAttempt) awaitWithLease(ctx context.Context, budget *DeliveryBudget, retries int, fault Fault, delay time.Duration) error {
+// AwaitFaultWithLease checks the capacity deadline, observes, sleeps, and
+// reacquires scarce dispatch resources using the single resolved delay.
+// Both HTTP and SDK-backed provider loops share this path so jitter is never
+// drawn twice and lease reacquisition is bounded consistently after a capacity fault.
+func (a ProviderAttempt) AwaitFaultWithLease(ctx context.Context, budget *DeliveryBudget, retries int, fault Fault, delay time.Duration) error {
 	nowFn := a.Policy.now
 	_, _, hasCapFault := budget.CapacityFaultState()
 	var capDeadline time.Time
@@ -211,6 +215,24 @@ func (a ProviderAttempt) exhausted(fault Fault, body []byte, attempts int) error
 	return a.exhaustedWithRetryAfter(fault, body, attempts, 0)
 }
 
+// ApplyRetryAfter populates RetryAfter on a typed exhausted HTTP error using
+// an explicit delay or the fault's response headers.
+func (p ProviderHTTPRetry) ApplyRetryAfter(err error, fault Fault, retryAfter time.Duration) {
+	wait := retryAfter
+	if wait <= 0 {
+		waitHeaders := p.WaitHeaders
+		if fault.Kind == FaultCapacity && p.Capacity != nil {
+			waitHeaders = p.Capacity.WaitHeaders
+		}
+		if parsed, ok := headerWaitAt(waitHeaders, fault.Header, p.now()); ok {
+			wait = parsed
+		}
+	}
+	if wait > 0 {
+		declareRetryAfter(err, wait)
+	}
+}
+
 func (a ProviderAttempt) exhaustedWithRetryAfter(fault Fault, body []byte, attempts int, retryAfter time.Duration) error {
 	if fault.Transport() {
 		return TransportFaultError(a.ProviderID, a.Model, fault, attempts)
@@ -223,18 +245,6 @@ func (a ProviderAttempt) exhaustedWithRetryAfter(fault Fault, body []byte, attem
 	if rejected, ok := AsProviderRequestRejected(err); ok {
 		rejected.responseBody = append([]byte(nil), body...)
 	}
-	wait := retryAfter
-	if wait <= 0 {
-		waitHeaders := a.Policy.WaitHeaders
-		if fault.Kind == FaultCapacity && a.Policy.Capacity != nil {
-			waitHeaders = a.Policy.Capacity.WaitHeaders
-		}
-		if parsed, ok := headerWaitAt(waitHeaders, fault.Header, a.Policy.now()); ok {
-			wait = parsed
-		}
-	}
-	if wait > 0 {
-		declareRetryAfter(err, wait)
-	}
+	a.Policy.ApplyRetryAfter(err, fault, retryAfter)
 	return err
 }
