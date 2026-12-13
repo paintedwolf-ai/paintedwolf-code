@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
 	"github.com/lycaon/lycaon/internal/llm/providers/anthropic"
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -523,6 +524,48 @@ func countCompletionsByRole(attempts []ObservedWireAttempt) HostWorkloadCompleti
 	return out
 }
 
+// expectedDirectClaudeHostOutcome determines the exact required outcome for
+// direct_claude cells on this branch without ever relaxing the strict wire
+// simulator: pre-PC07 branches emit RequestMarker=true and MUST produce the
+// exact top_level_marker_covers_volatile_tail refusal; post-PC07/PC11 branches
+// emit RequestMarker=false and MUST pass positively.
+func expectedDirectClaudeHostOutcome() HostWorkloadCellOutcome {
+	claudePolicy := providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+	proj := providerwire.ProjectPromptCache(modelcall.CompletionRequest{
+		Model: "claude-sonnet-4-6",
+		Messages: []api.Message{
+			{Role: api.MessageRoleSystem, Content: "standing policy"},
+			{Role: api.MessageRoleUser, Content: "probe"},
+		},
+	}, claudePolicy, modelinfo.Capabilities{})
+	if proj.RequestMarker {
+		return HostCellOutcomeExpectedPrePC07Refusal
+	}
+	return HostCellOutcomePassedPositive
+}
+
+// isExactPrePC07VolatileTailRefusal returns true ONLY when the strict simulator
+// rejected the request with ErrWireViolation and every recorded violation is
+// exclusively "top_level_marker_covers_volatile_tail" (no other or mixed rules).
+func isExactPrePC07VolatileTailRefusal(res *promptcachesim.SimResult, sErr error) bool {
+	if !errors.Is(sErr, promptcachesim.ErrWireViolation) || res == nil || len(res.Violations) == 0 {
+		return false
+	}
+	for _, v := range res.Violations {
+		if v.Code != "top_level_marker_covers_volatile_tail" {
+			return false
+		}
+	}
+	return true
+}
+
 func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winSpec host48WindowSpec, routeKind string) HostWorkloadCellInventory {
 	t.Helper()
 	cellID := fmt.Sprintf("%s/%s/%s", workload, winSpec.ID, routeKind)
@@ -589,9 +632,8 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 
 	var prePC07RefusalMu sync.Mutex
 	var prePC07Refusal string
-	recordPrePC07 := func(sErr error) {
-		if routeKind == "direct_claude" && sErr != nil &&
-			(errors.Is(sErr, promptcachesim.ErrWireViolation) || strings.Contains(sErr.Error(), "top_level_marker_covers_volatile_tail")) {
+	recordPrePC07 := func(res *promptcachesim.SimResult, sErr error) {
+		if routeKind == "direct_claude" && isExactPrePC07VolatileTailRefusal(res, sErr) {
 			prePC07RefusalMu.Lock()
 			if prePC07Refusal == "" {
 				prePC07Refusal = sErr.Error()
@@ -640,7 +682,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			lid, prod, stepIdx, gotRouteID, _, ep := extractAnthropicPathCorrelation(r)
 			res, sErr := simulateWire(raw, r.Header, gotRouteID)
 			if sErr != nil {
-				recordPrePC07(sErr)
+				recordPrePC07(res, sErr)
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
 			}
@@ -835,7 +877,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			lid, prod, stepIdx, gotRouteID, workerSessionID, ep := extractAnthropicPathCorrelation(r)
 			res, sErr := simulateWire(raw, r.Header, gotRouteID)
 			if sErr != nil {
-				recordPrePC07(sErr)
+				recordPrePC07(res, sErr)
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
 			}
@@ -1086,7 +1128,7 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, workload string, winS
 			lid, prod, stepIdx, gotRouteID, _, ep := extractAnthropicPathCorrelation(r)
 			res, sErr := simulateWire(raw, r.Header, gotRouteID)
 			if sErr != nil {
-				recordPrePC07(sErr)
+				recordPrePC07(res, sErr)
 				http.Error(w, sErr.Error(), http.StatusBadRequest)
 				return
 			}
@@ -1282,6 +1324,8 @@ func TestPC03Host48CellWorkloadMatrix(t *testing.T) {
 	cfg, err := LoadConfigBudgetSnapshot()
 	testutil.FailErr(t, "LoadConfigBudgetSnapshot", err)
 
+	wantDirectClaude := expectedDirectClaudeHostOutcome()
+
 	var mu sync.Mutex
 	inventories := make([]HostWorkloadCellInventory, 0, 48)
 
@@ -1295,6 +1339,14 @@ func TestPC03Host48CellWorkloadMatrix(t *testing.T) {
 						routeKind := routeKind
 						t.Run(routeKind, func(t *testing.T) {
 							inv := runHost48Cell(t, cfg, workload, winSpec, routeKind)
+							wantOutcome := HostCellOutcomePassedPositive
+							if routeKind == "direct_claude" {
+								wantOutcome = wantDirectClaude
+							}
+							if inv.Outcome != wantOutcome {
+								t.Fatalf("%s outcome = %q, want exact %q (refusal=%q)",
+									inv.CellID, inv.Outcome, wantOutcome, inv.RefusalReason)
+							}
 							mu.Lock()
 							inventories = append(inventories, inv)
 							mu.Unlock()
@@ -1317,16 +1369,22 @@ func TestPC03Host48CellWorkloadMatrix(t *testing.T) {
 		testutil.FailErr(t, "write PC03_HOST_48CELL_INVENTORY_OUT", os.WriteFile(outPath, []byte(rawJSON+"\n"), 0o600))
 	}
 
-	// Only enforce the full-48 total when all 48 cells were selected (not -run filtered).
+	// Enforce exact 48-cell completeness and exact per-route counts on full runs.
 	if summary.TotalCells == 48 {
-		if summary.Failed != 0 {
-			t.Fatalf("host 48-cell matrix had %d failed cells", summary.Failed)
+		windowIDs := make([]string, len(host48WindowSpecs))
+		for i, w := range host48WindowSpecs {
+			windowIDs[i] = w.ID
 		}
-		if summary.PassedPositive < 24 {
-			t.Fatalf("host 48-cell matrix passed_positive = %d, want >= 24", summary.PassedPositive)
+		testutil.FailErr(t, "ValidateComplete48Cells", summary.ValidateComplete48Cells(host48Workloads, windowIDs, host48Routes))
+		wantPositive := 48
+		wantRefusals := 0
+		if wantDirectClaude == HostCellOutcomeExpectedPrePC07Refusal {
+			wantPositive = 24
+			wantRefusals = 24
 		}
-		if summary.PassedPositive+summary.ExpectedPrePC07Refusals != 48 {
-			t.Fatalf("host 48-cell matrix accounted cells = %d, want 48", summary.PassedPositive+summary.ExpectedPrePC07Refusals)
+		if summary.PassedPositive != wantPositive || summary.ExpectedPrePC07Refusals != wantRefusals || summary.Failed != 0 {
+			t.Fatalf("host 48-cell matrix counts = (positive=%d pre_pc07_refusal=%d failed=%d), want (%d, %d, 0)",
+				summary.PassedPositive, summary.ExpectedPrePC07Refusals, summary.Failed, wantPositive, wantRefusals)
 		}
 	}
 }

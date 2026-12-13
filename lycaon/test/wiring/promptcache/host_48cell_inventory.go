@@ -91,3 +91,49 @@ func (s Host48CellInventorySummary) MarshalJSONSummary() (string, error) {
 	}
 	return string(raw), nil
 }
+
+// ValidateComplete48Cells verifies that the inventory contains every unique
+// expected (workload, window_mode, route) cell with no duplicates, no
+// unexpected keys, and zero failed cells.
+func (s Host48CellInventorySummary) ValidateComplete48Cells(
+	expectedWorkloads, expectedWindowModes, expectedRoutes []string,
+) error {
+	expected := make(map[string]bool, len(expectedWorkloads)*len(expectedWindowModes)*len(expectedRoutes))
+	for _, w := range expectedWorkloads {
+		for _, wm := range expectedWindowModes {
+			for _, r := range expectedRoutes {
+				expected[fmt.Sprintf("%s/%s/%s", w, wm, r)] = true
+			}
+		}
+	}
+	seen := make(map[string]bool, len(s.Cells))
+	for _, c := range s.Cells {
+		key := fmt.Sprintf("%s/%s/%s", c.Workload, c.WindowMode, c.Route)
+		if !expected[key] {
+			return fmt.Errorf("unexpected host matrix cell %q", key)
+		}
+		if seen[key] {
+			return fmt.Errorf("duplicate host matrix cell %q", key)
+		}
+		seen[key] = true
+		if c.Outcome == HostCellOutcomeFailed {
+			return fmt.Errorf("failed host matrix cell %q", key)
+		}
+	}
+	if len(seen) != len(expected) {
+		var missing []string
+		for _, w := range expectedWorkloads {
+			for _, wm := range expectedWindowModes {
+				for _, r := range expectedRoutes {
+					key := fmt.Sprintf("%s/%s/%s", w, wm, r)
+					if !seen[key] {
+						missing = append(missing, key)
+					}
+				}
+			}
+		}
+		return fmt.Errorf("incomplete host matrix inventory: got %d/%d unique cells (missing %v)",
+			len(seen), len(expected), missing)
+	}
+	return nil
+}
