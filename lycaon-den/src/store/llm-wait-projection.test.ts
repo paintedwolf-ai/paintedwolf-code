@@ -20,11 +20,14 @@ function makeSession(id: string, status: Session["status"] = "busy"): Session {
 function makeBootstrap(
   session: Session,
   activeLlmCall?: LLMCallEvent,
+  extra?: { active_llm_call_seq?: number; active_llm_call_epoch?: string },
 ): SessionBootstrap {
   return {
     event_cursor: "cur-1",
     session,
     active_llm_call: activeLlmCall,
+    active_llm_call_seq: extra?.active_llm_call_seq,
+    active_llm_call_epoch: extra?.active_llm_call_epoch,
     transcript: {
       messages: [],
       total: 0,
@@ -302,5 +305,195 @@ describe("MW03 model wait projection, reconnect, ordering, and session isolation
 
     expect(store.state.sessionActivity["sess-1"]?.llmTurn?.waitPhase).toBe("awaiting_response");
     expect(store.state.sessionActivity["sess-2"]?.llmTurn?.waitPhase).toBe("capacity_backoff");
+  });
+
+  it("ignores a stale empty bootstrap captured before call B started", () => {
+    const store = createAppStore();
+    store.actions.setLLMCallStatus({
+      call_id: "call-B",
+      session_id: "sess-1",
+      provider: "openai-1",
+      model: "gpt-5",
+      status: "active",
+      epoch: "ep-1",
+      seq: 6,
+      wait_phase: "awaiting_response",
+      writes: 1,
+      tokens: {},
+    });
+
+    // Empty bootstrap captured at seq 5 before call-B (seq 6) arrived: must NOT clear or tombstone call-B!
+    store.actions.installSessionBootstrap(
+      makeBootstrap(makeSession("sess-1", "busy"), undefined, {
+        active_llm_call_seq: 5,
+        active_llm_call_epoch: "ep-1",
+      }),
+    );
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-B");
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn?.waitPhase).toBe("awaiting_response");
+
+    // Subsequent update to call-B (seq 7) still applies cleanly.
+    store.actions.setLLMCallStatus({
+      call_id: "call-B",
+      session_id: "sess-1",
+      provider: "openai-1",
+      model: "gpt-5",
+      status: "active",
+      epoch: "ep-1",
+      seq: 7,
+      wait_phase: "capacity_backoff",
+      next_retry_at: "2026-12-13T05:00:25Z",
+      writes: 1,
+      tokens: {},
+    });
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn?.waitPhase).toBe("capacity_backoff");
+  });
+
+  it("applies empty snapshot sequence floor on a fresh client to reject delayed older events", () => {
+    const store = createAppStore();
+    store.actions.installSessionBootstrap(
+      makeBootstrap(makeSession("sess-1", "idle"), undefined, {
+        active_llm_call_seq: 5,
+        active_llm_call_epoch: "ep-1",
+      }),
+    );
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn).toBeUndefined();
+
+    // Delayed pre-snapshot event (seq 4 <= 5) must be dropped.
+    store.actions.setLLMCallStatus({
+      call_id: "call-stale",
+      session_id: "sess-1",
+      provider: "openai-1",
+      model: "gpt-5",
+      status: "active",
+      epoch: "ep-1",
+      seq: 4,
+      wait_phase: "awaiting_response",
+      writes: 1,
+      tokens: {},
+    });
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn).toBeUndefined();
+  });
+
+  it("resets sequence floor on authoritative host restart epoch and blocks old-epoch rollback", () => {
+    const store = createAppStore();
+    store.actions.installSessionBootstrap(
+      makeBootstrap(
+        makeSession("sess-1", "busy"),
+        {
+          call_id: "call-before-restart",
+          session_id: "sess-1",
+          provider: "openai-1",
+          model: "gpt-5",
+          status: "active",
+          epoch: "ep-1",
+          seq: 42,
+          wait_phase: "awaiting_response",
+          writes: 1,
+          tokens: {},
+        },
+        { active_llm_call_seq: 42, active_llm_call_epoch: "ep-1" },
+      ),
+    );
+
+    // Host restarts with new epoch ep-2 and empty snapshot at seq 0.
+    store.actions.installSessionBootstrap(
+      makeBootstrap(makeSession("sess-1", "idle"), undefined, {
+        active_llm_call_seq: 0,
+        active_llm_call_epoch: "ep-2",
+      }),
+    );
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn).toBeUndefined();
+
+    // New low sequence number seq=1 in ep-2 is accepted!
+    store.actions.setLLMCallStatus({
+      call_id: "call-after-restart",
+      session_id: "sess-1",
+      provider: "openai-1",
+      model: "gpt-5",
+      status: "active",
+      epoch: "ep-2",
+      seq: 1,
+      wait_phase: "awaiting_response",
+      writes: 1,
+      tokens: {},
+    });
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-after-restart");
+
+    // Delayed old-epoch live event (ep-1, seq=99) CANNOT switch back or overwrite ep-2.
+    store.actions.setLLMCallStatus({
+      call_id: "call-old-ep",
+      session_id: "sess-1",
+      provider: "openai-1",
+      model: "gpt-5",
+      status: "active",
+      epoch: "ep-1",
+      seq: 99,
+      wait_phase: "capacity_backoff",
+      next_retry_at: "2026-12-13T05:00:30Z",
+      writes: 1,
+      tokens: {},
+    });
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-after-restart");
+
+    // Stale old-epoch bootstrap response (ep-1) CANNOT switch back either.
+    store.actions.installSessionBootstrap(
+      makeBootstrap(
+        makeSession("sess-1", "busy"),
+        {
+          call_id: "call-old-ep-snap",
+          session_id: "sess-1",
+          provider: "openai-1",
+          model: "gpt-5",
+          status: "active",
+          epoch: "ep-1",
+          seq: 100,
+          wait_phase: "awaiting_response",
+          writes: 1,
+          tokens: {},
+        },
+        { active_llm_call_seq: 100, active_llm_call_epoch: "ep-1" },
+      ),
+    );
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-after-restart");
+  });
+
+  it("applies both active call and higher snapshot sequence floor together", () => {
+    const store = createAppStore();
+    store.actions.installSessionBootstrap(
+      makeBootstrap(
+        makeSession("sess-1", "busy"),
+        {
+          call_id: "call-5",
+          session_id: "sess-1",
+          provider: "openai-1",
+          model: "gpt-5",
+          status: "active",
+          epoch: "ep-1",
+          seq: 5,
+          wait_phase: "capacity_backoff",
+          next_retry_at: "2026-12-13T05:00:20Z",
+          writes: 1,
+          tokens: {},
+        },
+        { active_llm_call_seq: 10, active_llm_call_epoch: "ep-1" },
+      ),
+    );
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-5");
+
+    // A delayed event at seq 8 (higher than call-5's seq 5, but below snapshot floor 10) is rejected.
+    store.actions.setLLMCallStatus({
+      call_id: "call-old-8",
+      session_id: "sess-1",
+      provider: "openai-1",
+      model: "gpt-5",
+      status: "active",
+      epoch: "ep-1",
+      seq: 8,
+      wait_phase: "awaiting_response",
+      writes: 1,
+      tokens: {},
+    });
+    expect(store.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-5");
   });
 });

@@ -41,6 +41,8 @@ export function mutateSessionActivity(
 const MAX_TERMINATED_LLM_CALL_IDS = 32;
 
 export interface LlmCallOrderState {
+  epoch?: string;
+  retiredEpochs: Set<string>;
   highWaterSeq?: number;
   terminatedCallIds: string[];
 }
@@ -54,7 +56,7 @@ export function createLlmCallOrderTracker(): LlmCallOrderTracker {
 function orderStateFor(tracker: LlmCallOrderTracker, sessionId: string): LlmCallOrderState {
   let state = tracker.get(sessionId);
   if (!state) {
-    state = { terminatedCallIds: [] };
+    state = { retiredEpochs: new Set(), terminatedCallIds: [] };
     tracker.set(sessionId, state);
   }
   return state;
@@ -121,6 +123,20 @@ export function applyLlmCallToEntry(
   const order = orderStateFor(tracker, sessionId);
   const callId = event.call_id?.trim() || undefined;
   const seq = event.seq && event.seq > 0 ? event.seq : undefined;
+  const epoch = event.epoch?.trim() || undefined;
+
+  // Live events cannot authorize switching to a different or retired epoch.
+  if (epoch) {
+    if (order.retiredEpochs.has(epoch)) {
+      return false;
+    }
+    if (order.epoch && epoch !== order.epoch) {
+      return false;
+    }
+    if (!order.epoch) {
+      order.epoch = epoch;
+    }
+  }
 
   if (callId && order.terminatedCallIds.includes(callId)) {
     return false;
@@ -167,26 +183,84 @@ export function applyLlmCallToEntry(
   return true;
 }
 
-/** Reconciles an authoritative SessionBootstrap active_llm_call snapshot onto a session. */
+/**
+ * Reconciles an authoritative SessionBootstrap LLM call snapshot onto a session.
+ * Only authoritative bootstrap responses may transition the publisher epoch (e.g.
+ * after a host restart), and retired epochs are never re-entered. Both active
+ * and empty snapshots carry an authoritative sequence floor.
+ */
 export function reconcileBootstrapLlmCall(
   tracker: LlmCallOrderTracker,
   sessionId: string,
   entry: SessionActivity,
   activeCall: LLMCallEvent | undefined,
   sessionBusy: boolean,
+  bootstrapSeq?: number,
+  bootstrapEpoch?: string,
 ): void {
-  if (activeCall && activeCall.status === "active") {
-    applyLlmCallToEntry(tracker, sessionId, entry, activeCall, true);
+  const order = orderStateFor(tracker, sessionId);
+  const snapEpoch = bootstrapEpoch?.trim() || activeCall?.epoch?.trim() || undefined;
+  const snapSeq =
+    bootstrapSeq !== undefined && bootstrapSeq > 0
+      ? bootstrapSeq
+      : activeCall?.seq && activeCall.seq > 0
+        ? activeCall.seq
+        : undefined;
+
+  if (snapEpoch) {
+    if (order.retiredEpochs.has(snapEpoch)) {
+      // Stale bootstrap response from a pre-restart epoch: ignore completely.
+      return;
+    }
+    if (order.epoch && snapEpoch !== order.epoch) {
+      // Authoritative host restart: retire old epoch and reset sequence floor.
+      order.retiredEpochs.add(order.epoch);
+      order.epoch = snapEpoch;
+      order.highWaterSeq = undefined;
+      order.terminatedCallIds = [];
+    } else if (!order.epoch) {
+      order.epoch = snapEpoch;
+    }
+  }
+
+  // Reject stale snapshots captured before events we have already applied.
+  if (snapSeq !== undefined && order.highWaterSeq !== undefined && snapSeq < order.highWaterSeq) {
     return;
   }
-  if (!activeCall) {
-    const order = orderStateFor(tracker, sessionId);
-    if (entry.llmTurn?.callId) {
-      rememberTerminatedCallId(order, entry.llmTurn.callId);
+
+  if (activeCall && activeCall.status === "active") {
+    const callId = activeCall.call_id?.trim() || undefined;
+    const callSeq = activeCall.seq && activeCall.seq > 0 ? activeCall.seq : undefined;
+    const alreadyTerminated = Boolean(callId && order.terminatedCallIds.includes(callId));
+    const floorAdvances =
+      snapSeq !== undefined && (order.highWaterSeq === undefined || snapSeq > order.highWaterSeq);
+    if (!alreadyTerminated) {
+      if (callSeq === undefined || order.highWaterSeq === undefined || callSeq > order.highWaterSeq || floorAdvances) {
+        const prevCallId = entry.llmTurn?.callId?.trim();
+        if (prevCallId && callId && prevCallId !== callId) {
+          rememberTerminatedCallId(order, prevCallId);
+        }
+        entry.llmTurn = projectLlmCallEvent(activeCall);
+      }
     }
-    if (!sessionBusy || entry.llmTurn) {
-      entry.llmTurn = undefined;
-    }
+    const nextFloor = Math.max(order.highWaterSeq ?? 0, callSeq ?? 0, snapSeq ?? 0);
+    if (nextFloor > 0) order.highWaterSeq = nextFloor;
+    return;
+  }
+
+  // Empty snapshot (no active call): only clear if not behind live state.
+  if (snapSeq === undefined && order.highWaterSeq !== undefined && entry.llmTurn?.status === "active") {
+    // Unsequenced empty snapshot cannot clobber a sequenced live active call.
+    return;
+  }
+  if (snapSeq !== undefined && (order.highWaterSeq === undefined || snapSeq > order.highWaterSeq)) {
+    order.highWaterSeq = snapSeq;
+  }
+  if (entry.llmTurn?.callId) {
+    rememberTerminatedCallId(order, entry.llmTurn.callId);
+  }
+  if (!sessionBusy || entry.llmTurn) {
+    entry.llmTurn = undefined;
   }
 }
 

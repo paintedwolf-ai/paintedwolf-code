@@ -412,8 +412,13 @@ components:
           format: int64
           minimum: 0
           description: >-
-            Monotonic host-assigned sequence for this logical call so clients
-            can reject stale or out-of-order deliveries.
+            Monotonic host-assigned sequence within epoch so clients can reject
+            stale or out-of-order deliveries.
+        epoch:
+          type: string
+          description: >-
+            Opaque host publisher instance identifier scoping seq across host
+            restarts. A changed epoch resets client sequence watermarks.
         wait_phase:
           $ref: events.yaml#/components/schemas/LLMCallWaitPhase
         started_at:

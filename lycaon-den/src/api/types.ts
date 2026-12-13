@@ -6574,9 +6574,11 @@ export interface components {
             silence_ms?: number;
             /**
              * Format: int64
-             * @description Monotonic host-assigned sequence for this logical call so clients can reject stale or out-of-order deliveries.
+             * @description Monotonic host-assigned sequence within epoch so clients can reject stale or out-of-order deliveries.
              */
             seq?: number;
+            /** @description Opaque host publisher instance identifier scoping seq across host restarts. A changed epoch resets client sequence watermarks. */
+            epoch?: string;
             wait_phase?: components["schemas"]["LLMCallWaitPhase"];
             /**
              * Format: date-time
@@ -8775,6 +8777,13 @@ export interface components {
             activities?: components["schemas"]["ActivityEvent"][];
             /** @description Current active logical model call for this session, including wait phase and host timestamps. Omitted when no model call is active. */
             active_llm_call?: components["schemas"]["LLMCallEvent"];
+            /**
+             * Format: int64
+             * @description Authoritative host LLM call sequence at snapshot capture, carried even when active_llm_call is absent so clients can reject stale empty snapshots and delayed pre-snapshot events.
+             */
+            active_llm_call_seq?: number;
+            /** @description Opaque host publisher instance identifier scoping active_llm_call_seq across host restarts. */
+            active_llm_call_epoch?: string;
             transcript: components["schemas"]["SessionTranscriptPage"];
             progress: components["schemas"]["ProgressDigest"];
             turn_clock: components["schemas"]["TurnClock"];

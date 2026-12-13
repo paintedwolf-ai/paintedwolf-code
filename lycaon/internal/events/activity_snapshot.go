@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -100,10 +101,19 @@ func (p *Publisher) markLLMCallTerminatedLocked(sessionID, callID string) {
 	p.llmTerminated[sessionID] = list
 }
 
+func (p *Publisher) ensureLLMCallEpochLocked() string {
+	if p.llmCallEpoch == "" {
+		p.llmCallEpoch = uuid.NewString()
+	}
+	return p.llmCallEpoch
+}
+
 func (p *Publisher) observeLLMCall(event api.LLMCallEvent) (api.LLMCallEvent, bool) {
 	p.llmCallsMu.Lock()
 	defer p.llmCallsMu.Unlock()
+	epoch := p.ensureLLMCallEpochLocked()
 	if event.SessionID == "" {
+		event.Epoch = epoch
 		event.Seq = p.llmCallSeq.Add(1)
 		return event, true
 	}
@@ -112,6 +122,7 @@ func (p *Publisher) observeLLMCall(event api.LLMCallEvent) (api.LLMCallEvent, bo
 		// assigning a sequence or mutating the active snapshot.
 		return event, false
 	}
+	event.Epoch = epoch
 	event.Seq = p.llmCallSeq.Add(1)
 	if event.Status == api.LLMCallStatusActive {
 		if p.llmCalls == nil {
@@ -130,18 +141,26 @@ func (p *Publisher) observeLLMCall(event api.LLMCallEvent) (api.LLMCallEvent, bo
 	return event, true
 }
 
-// SessionLLMCall returns the current active logical model call snapshot for
-// sessionID at a bootstrap boundary, or nil when no model call is active.
-func (p *Publisher) SessionLLMCall(sessionID string) *api.LLMCallEvent {
+// SessionLLMCallSnapshot atomically returns the active logical model call (if
+// any), the publisher's current sequence floor, and its epoch identifier.
+func (p *Publisher) SessionLLMCallSnapshot(sessionID string) (active *api.LLMCallEvent, seq int64, epoch string) {
 	if p == nil {
-		return nil
+		return nil, 0, ""
 	}
 	p.llmCallsMu.Lock()
 	defer p.llmCallsMu.Unlock()
-	ev, ok := p.llmCalls[strings.TrimSpace(sessionID)]
-	if !ok {
-		return nil
+	epoch = p.ensureLLMCallEpochLocked()
+	seq = p.llmCallSeq.Load()
+	if ev, ok := p.llmCalls[strings.TrimSpace(sessionID)]; ok {
+		cp := cloneLLMCall(ev)
+		active = &cp
 	}
-	cp := cloneLLMCall(ev)
-	return &cp
+	return active, seq, epoch
+}
+
+// SessionLLMCall returns the current active logical model call snapshot for
+// sessionID at a bootstrap boundary, or nil when no model call is active.
+func (p *Publisher) SessionLLMCall(sessionID string) *api.LLMCallEvent {
+	active, _, _ := p.SessionLLMCallSnapshot(sessionID)
+	return active
 }

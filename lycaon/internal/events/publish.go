@@ -107,6 +107,7 @@ type Publisher struct {
 	llmCallsMu        sync.Mutex
 	llmCalls          map[string]api.LLMCallEvent
 	llmTerminated     map[string][]string
+	llmCallEpoch      string
 	llmCallSeq        atomic.Int64
 
 	messagePatchesMu sync.Mutex

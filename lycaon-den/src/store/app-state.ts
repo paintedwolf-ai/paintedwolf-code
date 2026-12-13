@@ -214,7 +214,15 @@ export function createAppStore(
           entry.activities = bootstrap.activities?.length
             ? Object.fromEntries(bootstrap.activities.map((activity) => [activity.activity_id, activity]))
             : undefined;
-          reconcileBootstrapLlmCall(llmCallOrder, sid, entry, bootstrap.active_llm_call, session.status === "busy");
+          reconcileBootstrapLlmCall(
+            llmCallOrder,
+            sid,
+            entry,
+            bootstrap.active_llm_call,
+            session.status === "busy",
+            bootstrap.active_llm_call_seq,
+            bootstrap.active_llm_call_epoch,
+          );
         });
         const replaced = draft.workers.filter((worker) => worker.parent_session_id?.trim() === sid);
         const otherWorkers = draft.workers.filter(
