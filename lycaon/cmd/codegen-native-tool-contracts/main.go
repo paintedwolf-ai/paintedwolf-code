@@ -475,7 +475,7 @@ func capabilityIdent(value string) (string, bool) {
 
 func reversibilityConstant(value string) (string, error) {
 	switch value {
-	case nativemanifest.TierReversible:
+	case "", nativemanifest.TierReversible:
 		return "ReversibilityReversible", nil
 	case nativemanifest.TierRecoverable:
 		return "ReversibilityRecoverable", nil
@@ -488,7 +488,7 @@ func reversibilityConstant(value string) (string, error) {
 
 func turnOrderConstant(value string) (string, error) {
 	switch value {
-	case nativemanifest.TurnOrderNormal:
+	case "", nativemanifest.TurnOrderNormal:
 		return "TurnOrderNormal", nil
 	case nativemanifest.TurnOrderLate:
 		return "TurnOrderLate", nil
@@ -501,7 +501,7 @@ func turnOrderConstant(value string) (string, error) {
 
 func batchConstant(value string) (string, error) {
 	switch value {
-	case nativemanifest.BatchSerial:
+	case "", nativemanifest.BatchSerial:
 		return "BatchSerial", nil
 	case nativemanifest.BatchShared:
 		return "BatchShared", nil

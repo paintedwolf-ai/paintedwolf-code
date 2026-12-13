@@ -2,6 +2,7 @@ package workercompletion_test
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"

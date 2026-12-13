@@ -99,11 +99,16 @@ func TestCompactionTriggerTokens(t *testing.T) {
 	}
 }
 
-func TestCompactionTriggerTokensDefaultsBudgetPct(t *testing.T) {
-	trigger := CompactionConfig{ModelContextWindow: 200000}.CompactionTriggerTokens()
-	want := 200000 * defaultBudgetTriggerPct / 100
-	if trigger != want {
-		t.Fatalf("CompactionTriggerTokens = %d want %d (default budget trigger pct)", trigger, want)
+func TestCompactionTriggerTokensRequiresBudgetPct(t *testing.T) {
+	if trigger := (CompactionConfig{ModelContextWindow: 200000}).CompactionTriggerTokens(); trigger != 0 {
+		t.Fatalf("CompactionTriggerTokens = %d want 0 when budget_trigger_pct is omitted", trigger)
+	}
+	cfg := DefaultCompactionConfig()
+	cfg.ModelContextWindow = 200000
+	cfg.HardCeilingTokens = 0
+	want := 200000 * cfg.BudgetTriggerPct / 100
+	if trigger := cfg.CompactionTriggerTokens(); trigger != want {
+		t.Fatalf("CompactionTriggerTokens = %d want %d", trigger, want)
 	}
 }
 

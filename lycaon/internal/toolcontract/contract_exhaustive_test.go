@@ -37,7 +37,7 @@ func TestAdmitsSessionAndLifecycleRefuseUnknown(t *testing.T) {
 		_ = c.Recovery()
 	}
 
-	unknownLC := toolcontract.Contract{Lifecycle: toolcontract.Lifecycle("unknown_lifecycle")}
+	unknownLC := toolcontract.Contract{Lifecycle: toolcontract.Lifecycle(99)}
 	assertPanics(t, "MutatesWorld unknown", func() { _ = unknownLC.MutatesWorld() })
 	assertPanics(t, "Evidence unknown", func() { _ = unknownLC.Evidence() })
 	assertPanics(t, "Recovery unknown", func() { _ = unknownLC.Recovery() })
