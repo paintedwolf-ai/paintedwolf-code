@@ -97,6 +97,9 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 	if err := publishWatchEventTx(ctx, e, tx, "watch.updated", projectID, "", watchID, "", nextRev); err != nil {
 		return StandingWatch{}, err
 	}
+	if err := reserveSampledAlternatives(ctx, tx, current.Conditions); err != nil {
+		return StandingWatch{}, err
+	}
 	if err := commitStandingTx(e, tx); err != nil {
 		return StandingWatch{}, err
 	}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -80,18 +81,22 @@ func levelEpisodeCursorKey(kind string, altIdx int) string {
 	return fmt.Sprintf("level:%s:ep:%d", kind, altIdx)
 }
 
-func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req RegisterRequest) ([]MatchInput, map[string]string, error) {
-	if req.Owner.Kind != OwnerSession {
-		return nil, nil, nil
-	}
+func needsCoordinatorFacts(conditions []awaitstore.Condition) bool {
 	needsSnapshot := false
-	for _, cond := range req.Conditions {
+	for _, cond := range conditions {
 		switch cond.Kind {
 		case "worker_decision_needed", "worker_failed", "next_worker_done", "all_workers_idle", "overlay_promote_pending", "scan_done":
 			needsSnapshot = true
 		}
 	}
-	if !needsSnapshot {
+	return needsSnapshot
+}
+
+func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req RegisterRequest) ([]MatchInput, map[string]string, error) {
+	if req.Owner.Kind != OwnerSession {
+		return nil, nil, nil
+	}
+	if !needsCoordinatorFacts(req.Conditions) {
 		return nil, nil, nil
 	}
 	snap, ok, err := lookupCoordinatorState(s, ctx, req.Owner.SessionID)
@@ -99,6 +104,10 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 		return nil, nil, err
 	}
 
+	return coordinatorSnapshotMatches(req, snap, false)
+}
+
+func coordinatorSnapshotMatches(req RegisterRequest, snap WorkerWatchStateSnapshot, replay bool) ([]MatchInput, map[string]string, error) {
 	var out []MatchInput
 	cursors := map[string]string{}
 	for altIdx, cond := range req.Conditions {
@@ -130,17 +139,24 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				}
 			}
 		case "worker_failed":
-			if len(cond.Handles) == 0 {
-				continue
-			}
 			for _, w := range snap.SettledWorkers {
+				if len(cond.Handles) == 0 {
+					key := "worker:baseline:" + w.JobID
+					if !replay {
+						cursors[key] = "seen"
+						continue
+					}
+					if req.Cursors[key] != "" {
+						continue
+					}
+				}
 				if w.Status != "failed" || !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
 					continue
 				}
 				handle := nonEmptyHandle(w.WorkerHandle, w.JobID)
 				out = append(out, MatchInput{
 					SourceKind:   "worker_failed",
-					OccurrenceID: "worker_failed:" + w.JobID,
+					OccurrenceID: "worker_terminal:" + w.JobID,
 					Outcome:      "failed",
 					Evidence: map[string]any{
 						"kind":    "worker_failed",
@@ -154,10 +170,17 @@ func collectInitialCoordinatorMatches(ctx context.Context, s *Store, req Registe
 				}
 			}
 		case "next_worker_done":
-			if len(cond.Handles) == 0 {
-				continue
-			}
 			for _, w := range snap.SettledWorkers {
+				if len(cond.Handles) == 0 {
+					key := "worker:baseline:" + w.JobID
+					if !replay {
+						cursors[key] = "seen"
+						continue
+					}
+					if req.Cursors[key] != "" {
+						continue
+					}
+				}
 				if !workerHandleSelected(cond.Handles, w.WorkerHandle, w.JobID) {
 					continue
 				}

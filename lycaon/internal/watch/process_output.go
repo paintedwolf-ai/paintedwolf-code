@@ -135,46 +135,55 @@ func notifyProcessOutput(s *Store, ctx context.Context, sessionID, handle string
 	}
 
 	for _, reg := range regs {
-		if ok, err := authorizeSourceRead(ctx, s, reg); err != nil {
+		if err := reconcileOutput(ctx, s, reg, handle); err != nil {
 			return err
-		} else if !ok {
-			continue
 		}
-		key := processOutputCursorKey(handle)
-		since, _ := strconv.ParseInt(reg.Cursors[key], 10, 64)
-		state, ok, err := lookupProcessOutput(s, ctx, sessionID, handle, since)
-		if err != nil || !ok {
-			continue
+	}
+	return nil
+}
+
+func reconcileOutput(ctx context.Context, s *Store, reg Registration, handle string) error {
+	if ok, err := authorizeSourceRead(ctx, s, reg); err != nil {
+		return err
+	} else if !ok {
+		return nil
+	}
+	key := processOutputCursorKey(handle)
+	since, _ := strconv.ParseInt(reg.Cursors[key], 10, 64)
+	state, ok, err := lookupProcessOutput(s, ctx, reg.Owner.SessionID, handle, since)
+	if err != nil || !ok {
+		return err
+	}
+	if state.Lost {
+		if reg.Lifecycle.State == StateLive {
+			_ = s.MarkSourceLost(ctx, reg.WatchID)
 		}
-		if state.Lost {
-			if reg.Lifecycle.State == StateLive {
-				_ = s.MarkSourceLost(ctx, reg.WatchID)
-			}
-			continue
+		return nil
+	}
+	if state.HasProcessBytes && state.ProcessEndCursor > since {
+		coalesced, cErr := coalescePendingProcessOutputMatch(s, ctx, reg.WatchID, handle, state)
+		if cErr != nil {
+			return cErr
 		}
-		if state.HasProcessBytes && state.ProcessEndCursor > since {
-			coalesced, cErr := coalescePendingProcessOutputMatch(s, ctx, reg.WatchID, handle, state)
-			if cErr != nil {
-				return cErr
-			}
-			if coalesced {
-				continue
-			}
-			if reg.Lifecycle.State == StateLive {
-				_, _, err = s.RecordMatch(ctx, reg.WatchID, MatchInput{
-					SourceKind:   "process_output",
-					OccurrenceID: fmt.Sprintf("process_output:%s:%d..%d", handle, since, state.ProcessEndCursor),
-					Outcome:      "satisfied",
-					Evidence:     buildProcessOutputEvidence(handle, since, state),
-				}, map[string]string{key: strconv.FormatInt(state.ProcessEndCursor, 10)})
-				if err != nil {
-					return err
-				}
-			}
-			continue
+		if coalesced {
+			return nil
 		}
-		if !state.Running && state.HasExit && reg.Lifecycle.State == StateLive && len(reg.Conditions) == 1 {
-			_ = completeSilentExitedOutputWatch(s, ctx, reg.WatchID)
+		if reg.Lifecycle.State == StateLive {
+			_, _, err = s.RecordMatch(ctx, reg.WatchID, MatchInput{
+				SourceKind:   "process_output",
+				OccurrenceID: fmt.Sprintf("process_output:%s:%d..%d", handle, since, state.ProcessEndCursor),
+				Outcome:      "satisfied",
+				Evidence:     buildProcessOutputEvidence(handle, since, state),
+			}, map[string]string{key: strconv.FormatInt(state.ProcessEndCursor, 10)})
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if !state.Running && state.HasExit && reg.Lifecycle.State == StateLive && len(reg.Conditions) == 1 {
+		if err := completeSilentExitedOutputWatch(s, ctx, reg.WatchID); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -204,6 +213,9 @@ func coalescePendingProcessOutputMatch(s *Store, ctx context.Context, watchID, h
 	}
 	if h, _ := prev["handle"].(string); h != handle {
 		return false, nil
+	}
+	if end, _ := prev["end_cursor"].(float64); int64(end) >= state.ProcessEndCursor {
+		return true, nil
 	}
 	fromFloat, _ := prev["from_cursor"].(float64)
 	fromCursor := int64(fromFloat)
@@ -247,20 +259,8 @@ func completeSilentExitedOutputWatch(s *Store, ctx context.Context, watchID stri
 	if err != nil || reg.Lifecycle.State != StateLive {
 		return err
 	}
-	if err := transitionTerminalTx(ctx, tx, reg, OutcomeCompleted, now); err != nil {
-		return err
+	if expiredAgent(reg, now) {
+		return commitExpiry(ctx, s, tx, reg, now)
 	}
-	woke, err := settleSelectedLeasesForWatchTx(ctx, s, tx, watchID, now)
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	retireWatchRuntime(s, watchID)
-	for _, w := range woke {
-		s.heap.Remove(KindWaitDeadline, w.lease.ID)
-		notifyLeaseWake(s, ctx, w.lease, w.winner)
-	}
-	return nil
+	return commitTerminalObservation(ctx, s, tx, reg, OutcomeCompleted, now)
 }

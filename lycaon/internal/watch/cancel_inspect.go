@@ -347,6 +347,9 @@ func recoverLiveWatches(ctx context.Context, s *Store) error {
 		s.heap.Upsert(KindWatchExpiry, reg.WatchID, reg.Lifecycle.ExpiresAt)
 		scheduleWatchTimer(s, reg)
 		subscribeWatchSampler(s, reg, now)
+		if err := replayProducerFacts(ctx, s, reg); err != nil {
+			return err
+		}
 	}
 	return nil
 }
