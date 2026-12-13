@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 // The session role follows the session's identity and parent link alone:
@@ -37,30 +38,25 @@ func TestOccurrenceSessionRoleFollowsIdentityAndParent(t *testing.T) {
 // BlockPlane.Evaluate publishes paintedwolf.session_role through the typed
 // binding from the real curationctx session parent link into compiled rules.
 func TestBlockPlanePublishesSessionRoleThroughCompiledRules(t *testing.T) {
-	rs, err := oar.CompileRuleSet([]*oar.Rule{
+	rs := oar.NewRuleSet([]*oar.Rule{
 		{
-			ID:          "BP_SESSION_ROLE_COORD",
+			ID:          "BP_COORDINATOR_ROLE",
+			Kind:        oar.KindPolicy,
 			Anchor:      oar.AnchorToolPreInvoke,
 			When:        `paintedwolf.session_role == "coordinator"`,
-			Effect:      "block",
-			Code:        "BP_COORDINATOR_ROLE",
+			Effect:      oarcore.EffectBlock,
 			Enforcement: "enforce",
-			Priority:    100,
 		},
 		{
-			ID:          "BP_SESSION_ROLE_WORKER",
+			ID:          "BP_WORKER_ROLE",
+			Kind:        oar.KindPolicy,
 			Anchor:      oar.AnchorToolPreInvoke,
 			When:        `paintedwolf.session_role == "worker"`,
-			Effect:      "block",
-			Code:        "BP_WORKER_ROLE",
+			Effect:      oarcore.EffectBlock,
 			Enforcement: "enforce",
-			Priority:    100,
 		},
 	})
-	if err != nil {
-		t.Fatalf("CompileRuleSet: %v", err)
-	}
-	pipe := oar.NewGuardPipeline(rs, nil)
+	pipe := oar.NewGuardPipeline(rs, nil, oar.NewCounterStore())
 	pipe.EnableAnchor(oar.AnchorToolPreInvoke)
 	bp := &BlockPlane{Pipeline: pipe}
 

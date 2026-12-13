@@ -189,12 +189,9 @@ func buildComposedApprovalRaise(
 			ConsequenceCode:        req.ConsequenceCode,
 			ReviewKeys:             reviewKeys,
 			CoalesceKey:            coalesceKey,
-			SocketCapability:       req.SocketCapability,
-			DirectIPCapability:     req.DirectIPCapability,
+			Payload:                req.Payload,
 			AIRationalePending:     req.AIRationalePending,
-			DeclaredEndpoints:      req.DeclaredEndpoints,
-			SecretScreen:           req.SecretScreen,
-			SecretScreenHit:        secretIncluded || req.SecretScreen != nil,
+			SecretScreenHit:        secretIncluded || hitl.PayloadAs[*hitl.SecretScreen](req.Payload) != nil,
 			Presence:               tc.Effects.Presence,
 		}
 	}

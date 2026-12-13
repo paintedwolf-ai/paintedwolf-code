@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/oarcore"
 )
 
 func TestSessionRoleBindingRequiredFromDeclaration(t *testing.T) {
@@ -150,28 +152,23 @@ func TestSessionRolePublicationRejectsRawBypasses(t *testing.T) {
 
 func TestSessionRoleSameTypeSwapAndCompiledRuleEvaluation(t *testing.T) {
 	coordRule := &Rule{
-		ID:          "SESSION_ROLE_COORD_TEST",
+		ID:          "ROLE_COORDINATOR_HIT",
+		Kind:        KindPolicy,
 		Anchor:      AnchorToolPreInvoke,
 		When:        `paintedwolf.session_role == "coordinator"`,
-		Effect:      "block",
-		Code:        "ROLE_COORDINATOR_HIT",
+		Effect:      oarcore.EffectBlock,
 		Enforcement: "enforce",
-		Priority:    100,
 	}
 	workerRule := &Rule{
-		ID:          "SESSION_ROLE_WORKER_TEST",
+		ID:          "ROLE_WORKER_HIT",
+		Kind:        KindPolicy,
 		Anchor:      AnchorToolPreInvoke,
 		When:        `paintedwolf.session_role == "worker"`,
-		Effect:      "block",
-		Code:        "ROLE_WORKER_HIT",
+		Effect:      oarcore.EffectBlock,
 		Enforcement: "enforce",
-		Priority:    100,
 	}
-	rs, err := CompileRuleSet([]*Rule{coordRule, workerRule})
-	if err != nil {
-		t.Fatalf("CompileRuleSet: %v", err)
-	}
-	pipe := NewGuardPipeline(rs, nil)
+	rs := NewRuleSet([]*Rule{coordRule, workerRule})
+	pipe := NewGuardPipeline(rs, nil, NewCounterStore())
 	pipe.EnableAnchor(AnchorToolPreInvoke)
 
 	// Independently vary sibling string fields and swap sessionID vs parentID

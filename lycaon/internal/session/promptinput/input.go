@@ -47,11 +47,8 @@ type Input struct {
 	// ProseFinish closes the whole run.
 	ProseFinish bool `json:"prose_finish,omitempty"`
 	// Continuation delivers explicit user direction inside the open visible turn.
-	Continuation bool `json:"continuation,omitempty"`
-	// WorkerAssignment marks the user row this turn opens as its worker
-	// job's assignment.
-	WorkerAssignment bool                `json:"worker_assignment,omitempty"`
-	Recovery         *api.PromptRecovery `json:"recovery,omitempty"`
+	Continuation bool                `json:"continuation,omitempty"`
+	Recovery     *api.PromptRecovery `json:"recovery,omitempty"`
 }
 
 // ReadJournal restores the input for replay or asks for re-entry on a new device.

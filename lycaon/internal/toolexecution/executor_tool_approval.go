@@ -283,12 +283,9 @@ func (e *Approvals) compileToolApprovalPlanForPrepared(in toolApprovalRaise) (*h
 		DetectionEndpoints: append([]authzledger.CapabilityEndpoint(nil), in.DetectionEndpoints...),
 		ConsequenceBand:    band,
 		ConsequenceCode:    code,
-		SocketCapability:   in.SocketCapability,
-		DirectIPCapability: in.DirectIPCapability,
+		Payload:            in.Payload,
 		AIRationalePending: in.AIRationalePending,
 		ReviewKeys:         in.ReviewKeys,
-		DeclaredEndpoints:  in.DeclaredEndpoints,
-		SecretScreen:       in.SecretScreen,
 		QuietSkipKeys:      e.quietSkipKeys(chat, in),
 	}
 	plan, err := hitl.CompileCheckpointApprovalPlan(checkpoint)
