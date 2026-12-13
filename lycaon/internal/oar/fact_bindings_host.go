@@ -144,16 +144,27 @@ func engineIdentityRegistrations(env *oarcore.Environment) []BindingRegistration
 		if !ok {
 			continue
 		}
-		out = append(out, BindingRegistration{
-			Kind:          BindingKindFact,
-			Name:          item.name,
-			FactType:      decl.Type,
-			Source:        FactSource{Symbol: item.symbol, Kind: item.kind},
-			Applicability: FactApplicability{AllApplicableAnchors: true},
-			Capture:       item.cap,
-			Absence:       AbsenceZeroDefault,
-			Authority:     AuthorityEngine,
-		})
+		src := FactSource{Symbol: item.symbol, Kind: item.kind}
+		app := FactApplicability{AllApplicableAnchors: true}
+		switch decl.Type {
+		case oarcore.TypeInt:
+			out = append(out, ScalarBinding(NewFactKey[int64](item.name, oarcore.TypeInt), src, app, item.cap, AbsenceZeroDefault, AuthorityEngine))
+		case oarcore.TypeString:
+			out = append(out, ScalarBinding(NewFactKey[string](item.name, oarcore.TypeString), src, app, item.cap, AbsenceZeroDefault, AuthorityEngine))
+		case oarcore.TypeListString:
+			out = append(out, ScalarBinding(NewFactKey[[]string](item.name, oarcore.TypeListString), src, app, item.cap, AbsenceZeroDefault, AuthorityEngine))
+		default:
+			out = append(out, BindingRegistration{
+				Kind:          BindingKindFact,
+				Name:          item.name,
+				FactType:      decl.Type,
+				Source:        src,
+				Applicability: app,
+				Capture:       item.cap,
+				Absence:       AbsenceZeroDefault,
+				Authority:     AuthorityEngine,
+			})
+		}
 	}
 	return out
 }
@@ -398,8 +409,22 @@ func publishTypedReviewFacts(gc *GuardContext, decl *EngineDeclaration, reserved
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if err := pub.publishBoundValue(name, gc.ReviewObservation.values[name], srcPub.sourceSymbol); err != nil {
-			return fmt.Errorf("oar review binding: %w", err)
+		raw := gc.ReviewObservation.values[name]
+		var pubErr error
+		switch v := raw.(type) {
+		case string:
+			pubErr = PublishFact(srcPub, NewFactKey[string](name, oarcore.TypeString), v)
+		case int:
+			pubErr = PublishFact(srcPub, NewFactKey[int](name, oarcore.TypeInt), v)
+		case int64:
+			pubErr = PublishFact(srcPub, NewFactKey[int64](name, oarcore.TypeInt), v)
+		case []string:
+			pubErr = PublishFact(srcPub, NewFactKey[[]string](name, oarcore.TypeListString), v)
+		default:
+			pubErr = pub.publishBoundValue(name, raw, srcPub.sourceSymbol)
+		}
+		if pubErr != nil {
+			return fmt.Errorf("oar review binding: %w", pubErr)
 		}
 	}
 	if err := pub.ValidateRequired(); err != nil {
