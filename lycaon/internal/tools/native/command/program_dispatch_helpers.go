@@ -291,15 +291,6 @@ func (m markingWriter) Write(p []byte) (int, error) {
 	return m.w.Write(p)
 }
 
-func definitionHasCommand(definition toolcontract.OperationDefinition, name string) bool {
-	for _, cmd := range definition.ReadOnlyFacts().Commands {
-		if cmd.Name == name {
-			return true
-		}
-	}
-	return false
-}
-
 // selectEffectMode is the declared mode an owner requested, or the command's
 // one mode. A command with several modes and no declared request selects
 // none, so binding refuses it rather than classing it as one of them.
