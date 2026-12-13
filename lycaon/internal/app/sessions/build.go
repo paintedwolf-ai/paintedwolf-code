@@ -73,6 +73,7 @@ func Build(ctx context.Context, deps Dependencies) (*Runtime, error) {
 	invocations := invocation.NewSQLRecorder(deps.Storage.Database)
 	invocations.SetRoots(mgr.Workspace.DisplayRoots)
 	mgr.SetInvocationRecorder(invocations)
+	mgr.SetInvocationOutcomes(invocation.NewOutcomeStore(deps.Storage.Database, deps.Storage.Directory))
 
 	if deps.RegisterRecovery != nil {
 		if err := deps.RegisterRecovery(bootrecovery.Entry{

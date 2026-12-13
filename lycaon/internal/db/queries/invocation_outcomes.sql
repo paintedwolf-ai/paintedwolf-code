@@ -1,0 +1,161 @@
+-- name: UpsertInvocationOutcome :exec
+INSERT INTO invocation_outcomes (
+    receipt_id, session_id, project_id, assistant_message_id, tool_call_id,
+    tool_name, view_name, args_digest, held_handle, held_state, outcome,
+    blob_rel_path, blob_sha256, retained_bytes, facts_json, attribution_json,
+    continuation_json, export_status, export_rel_path, export_sha256,
+    export_bytes, export_error_code, export_meta_json, created_at, updated_at
+) VALUES (
+    ?, ?, ?, ?, ?,
+    ?, ?, ?, ?, ?, ?,
+    ?, ?, ?, ?, ?,
+    ?, ?, ?, ?,
+    ?, ?, ?, ?, ?
+)
+ON CONFLICT(receipt_id) DO UPDATE SET
+    held_handle = excluded.held_handle,
+    held_state = excluded.held_state,
+    outcome = excluded.outcome,
+    blob_rel_path = excluded.blob_rel_path,
+    blob_sha256 = excluded.blob_sha256,
+    retained_bytes = excluded.retained_bytes,
+    facts_json = excluded.facts_json,
+    attribution_json = excluded.attribution_json,
+    continuation_json = excluded.continuation_json,
+    export_status = excluded.export_status,
+    export_rel_path = excluded.export_rel_path,
+    export_sha256 = excluded.export_sha256,
+    export_bytes = excluded.export_bytes,
+    export_error_code = excluded.export_error_code,
+    export_meta_json = excluded.export_meta_json,
+    updated_at = excluded.updated_at;
+
+-- name: GetInvocationOutcomeByTuple :one
+SELECT
+    receipt_id, session_id, project_id, assistant_message_id, tool_call_id,
+    tool_name, view_name, args_digest, held_handle, held_state, outcome,
+    blob_rel_path, blob_sha256, retained_bytes, facts_json, attribution_json,
+    continuation_json, export_status, export_rel_path, export_sha256,
+    export_bytes, export_error_code, export_meta_json, created_at, updated_at
+FROM invocation_outcomes
+WHERE receipt_id = ?
+  AND session_id = ?
+  AND project_id = ?
+  AND assistant_message_id = ?
+  AND tool_call_id = ?
+  AND view_name = ?
+  AND args_digest = ?;
+
+-- name: GetInvocationOutcomeByHeldHandle :one
+SELECT
+    receipt_id, session_id, project_id, assistant_message_id, tool_call_id,
+    tool_name, view_name, args_digest, held_handle, held_state, outcome,
+    blob_rel_path, blob_sha256, retained_bytes, facts_json, attribution_json,
+    continuation_json, export_status, export_rel_path, export_sha256,
+    export_bytes, export_error_code, export_meta_json, created_at, updated_at
+FROM invocation_outcomes
+WHERE session_id = ?
+  AND project_id = ?
+  AND held_handle = ?;
+
+-- name: UpdateInvocationOutcomeExport :execrows
+UPDATE invocation_outcomes
+SET export_status = ?,
+    export_rel_path = ?,
+    export_sha256 = ?,
+    export_bytes = ?,
+    export_error_code = ?,
+    export_meta_json = ?,
+    updated_at = ?
+WHERE receipt_id = ?
+  AND session_id = ?
+  AND project_id = ?
+  AND assistant_message_id = ?
+  AND tool_call_id = ?
+  AND view_name = ?
+  AND args_digest = ?;
+
+-- name: ListSessionInvocationOutcomesOldest :many
+SELECT receipt_id, project_id, blob_rel_path, retained_bytes
+FROM invocation_outcomes
+WHERE session_id = ?
+ORDER BY created_at, receipt_id;
+
+-- name: DeleteInvocationOutcome :exec
+DELETE FROM invocation_outcomes
+WHERE receipt_id = ? AND session_id = ?;
+
+-- name: ListCompletedBoundOutcomesWithoutResult :many
+SELECT
+    receipt.id, receipt.project_id, receipt.session_id, receipt.assistant_message_id,
+    receipt.tool_call_id, receipt.tool_name, receipt.contract_digest, receipt.args_digest,
+    receipt.owner, receipt.lifecycle, receipt.reversibility, receipt.evidence_policy,
+    receipt.recovery_policy, receipt.status, receipt.invoked, receipt.evidence_kind,
+    receipt.evidence_ref, receipt.owner_ref, receipt.source_revision,
+    receipt.source_root_digest, receipt.source_verdict, receipt.isolation_code,
+    receipt.isolation_disposition, receipt.failure_code,
+    receipt.failure_class, receipt.failure_retryable, receipt.failure_owner_ref,
+    receipt.started_at, receipt.settled_at,
+    outcome.view_name, outcome.held_handle, outcome.held_state, outcome.outcome AS outcome_kind,
+    outcome.blob_rel_path, outcome.blob_sha256, outcome.retained_bytes,
+    outcome.facts_json, outcome.attribution_json, outcome.continuation_json,
+    outcome.export_status, outcome.export_rel_path, outcome.export_sha256,
+    outcome.export_bytes, outcome.export_error_code, outcome.export_meta_json
+FROM invocation_receipts receipt
+JOIN invocation_outcomes outcome ON outcome.receipt_id = receipt.id
+WHERE receipt.status = 'completed'
+  AND outcome.held_state = ''
+  AND EXISTS (
+      SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call
+      WHERE assistant.session_id = receipt.session_id
+        AND assistant.id = receipt.assistant_message_id
+        AND assistant.role = 'assistant'
+        AND assistant.draft_status NOT IN ('withdrawn', 'rejected')
+        AND assistant.tool_calls_json <> ''
+        AND json_extract(call.value, '$.id') = receipt.tool_call_id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM messages
+      WHERE messages.session_id = receipt.session_id
+        AND messages.tool_result_call_id = receipt.tool_call_id
+  )
+ORDER BY receipt.settled_at, receipt.id
+LIMIT 256;
+
+-- name: ListSessionCompletedBoundOutcomesWithoutResult :many
+SELECT
+    receipt.id, receipt.project_id, receipt.session_id, receipt.assistant_message_id,
+    receipt.tool_call_id, receipt.tool_name, receipt.contract_digest, receipt.args_digest,
+    receipt.owner, receipt.lifecycle, receipt.reversibility, receipt.evidence_policy,
+    receipt.recovery_policy, receipt.status, receipt.invoked, receipt.evidence_kind,
+    receipt.evidence_ref, receipt.owner_ref, receipt.source_revision,
+    receipt.source_root_digest, receipt.source_verdict, receipt.isolation_code,
+    receipt.isolation_disposition, receipt.failure_code,
+    receipt.failure_class, receipt.failure_retryable, receipt.failure_owner_ref,
+    receipt.started_at, receipt.settled_at,
+    outcome.view_name, outcome.held_handle, outcome.held_state, outcome.outcome AS outcome_kind,
+    outcome.blob_rel_path, outcome.blob_sha256, outcome.retained_bytes,
+    outcome.facts_json, outcome.attribution_json, outcome.continuation_json,
+    outcome.export_status, outcome.export_rel_path, outcome.export_sha256,
+    outcome.export_bytes, outcome.export_error_code, outcome.export_meta_json
+FROM invocation_receipts receipt
+JOIN invocation_outcomes outcome ON outcome.receipt_id = receipt.id
+WHERE receipt.session_id = ?
+  AND receipt.status = 'completed'
+  AND outcome.held_state = ''
+  AND EXISTS (
+      SELECT 1 FROM messages assistant, json_each(assistant.tool_calls_json) call
+      WHERE assistant.session_id = receipt.session_id
+        AND assistant.id = receipt.assistant_message_id
+        AND assistant.role = 'assistant'
+        AND assistant.draft_status NOT IN ('withdrawn', 'rejected')
+        AND assistant.tool_calls_json <> ''
+        AND json_extract(call.value, '$.id') = receipt.tool_call_id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM messages
+      WHERE messages.session_id = receipt.session_id
+        AND messages.tool_result_call_id = receipt.tool_call_id
+  )
+ORDER BY receipt.settled_at, receipt.id
+LIMIT 256;

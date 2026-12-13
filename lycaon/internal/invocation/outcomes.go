@@ -1,0 +1,802 @@
+package invocation
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/bloblifecycle"
+	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/bytebound"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+const (
+	// OutcomeUnavailableCode is the structured error code surfaced when durable
+	// outcome storage fails or a bound blob is missing/corrupt on replay/recovery.
+	OutcomeUnavailableCode = "INVOCATION_OUTCOME_UNAVAILABLE"
+
+	// DefaultMaxOutcomeRecordBytes bounds one persisted screened invocation outcome.
+	DefaultMaxOutcomeRecordBytes int64 = 4 << 20
+	// DefaultMaxOutcomeSessionBytes bounds total persisted outcome bytes per session.
+	DefaultMaxOutcomeSessionBytes int64 = 16 << 20
+
+	outcomeBlobPrefix = "invocation_outcomes"
+)
+
+var (
+	// ErrOutcomeNotFound means no private outcome row matched the exact tuple.
+	ErrOutcomeNotFound = errors.New("invocation outcome not found")
+	// ErrOutcomeUnauthorized means current authority checks denied retrieval.
+	ErrOutcomeUnauthorized = errors.New("invocation outcome unauthorized")
+	// ErrOutcomePending means the held invocation has not settled yet.
+	ErrOutcomePending = errors.New("invocation outcome pending async settlement")
+	// ErrOutcomeUnavailable means durable outcome bytes were lost or corrupted.
+	ErrOutcomeUnavailable = errors.New("invocation outcome unavailable")
+)
+
+// OutcomeTuple is the full trusted identity required to bind or retrieve a
+// private invocation outcome. Lookup never falls back to tool_call_id alone.
+type OutcomeTuple struct {
+	ReceiptID          string
+	SessionID          string
+	ProjectID          string
+	AssistantMessageID string
+	ToolCallID         string
+	ToolName           string
+	ViewName           string
+	ArgsDigest         string
+}
+
+// Validate checks that every required trusted tuple field is present.
+func (t OutcomeTuple) Validate() error {
+	if strings.TrimSpace(t.ReceiptID) == "" ||
+		strings.TrimSpace(t.SessionID) == "" ||
+		strings.TrimSpace(t.ProjectID) == "" ||
+		strings.TrimSpace(t.AssistantMessageID) == "" ||
+		strings.TrimSpace(t.ToolCallID) == "" ||
+		strings.TrimSpace(t.ToolName) == "" ||
+		strings.TrimSpace(t.ArgsDigest) == "" {
+		return fmt.Errorf("incomplete invocation outcome tuple")
+	}
+	return nil
+}
+
+// OutcomeExport records CT07 final export state alongside the original outcome.
+type OutcomeExport struct {
+	Status    string // "", "succeeded", "failed"
+	RelPath   string
+	SHA256    string
+	Bytes     int64
+	ErrorCode string
+	MetaJSON  string
+}
+
+// OutcomeRecord carries the typed metadata bound to a private outcome blob.
+type OutcomeRecord struct {
+	Tuple            OutcomeTuple
+	HeldHandle       string
+	HeldState        string // "", "pending", "settled"
+	Outcome          api.ToolResultOutcome
+	FactsJSON        string
+	AttributionJSON  string
+	ContinuationJSON string
+	Export           OutcomeExport
+}
+
+// LoadedOutcome is a verified private outcome returned on replay or recovery.
+// When Export.Status == "succeeded", Body is nil so the exported payload is
+// never inlined or re-materialized on replay.
+type LoadedOutcome struct {
+	Record        OutcomeRecord
+	Body          []byte
+	RetainedBytes int64
+	BlobSHA256    string
+}
+
+// UnansweredBoundOutcome joins a settled completed invocation receipt with its
+// private bound outcome for scoped transcript recovery.
+type UnansweredBoundOutcome struct {
+	SessionID          string
+	AssistantMessageID string
+	Receipt            api.InvocationReceipt
+	Outcome            OutcomeRecord
+	BlobRelPath        string
+	BlobSHA256         string
+	RetainedBytes      int64
+}
+
+// OutcomeAuthorizer checks current session, project, worker, and turn reach
+// authority before any private invocation outcome is returned.
+type OutcomeAuthorizer func(ctx context.Context, tuple OutcomeTuple) error
+
+type inflightOutcome struct {
+	done chan struct{}
+	res  *LoadedOutcome
+	err  error
+}
+
+// OutcomeStore manages private durable screened invocation outcomes in SQLite
+// (invocation_outcomes) + private project blobstore, strictly separate from
+// @output/ session_output_views.
+//
+// Non-atomic crash windows:
+//  1. A crash between writing the private blob file and committing the SQLite
+//     transaction leaves an unreferenced blob file; CleanupOrphanBlobs reclaims it.
+//  2. A crash between a consuming reader side effect (such as PTY cursor advance
+//     or refusal/exit claim) and SQLite commit leaves invocation_receipts in
+//     status='running'; startup InterruptRunning settles it as interrupted and
+//     never silently re-dispatches the consuming reader.
+type OutcomeStore struct {
+	database        db.Handle
+	queries         *db.Queries
+	dataDir         string
+	maxRecordBytes  int64
+	maxSessionBytes int64
+
+	inflightMu sync.Mutex
+	inflight   map[OutcomeTuple]*inflightOutcome
+}
+
+// NewOutcomeStore constructs a bounded private outcome store.
+func NewOutcomeStore(database db.Handle, dataDir string) *OutcomeStore {
+	if database == nil {
+		return nil
+	}
+	return &OutcomeStore{
+		database:        database,
+		queries:         db.New(database),
+		dataDir:         dataDir,
+		maxRecordBytes:  DefaultMaxOutcomeRecordBytes,
+		maxSessionBytes: DefaultMaxOutcomeSessionBytes,
+		inflight:        make(map[OutcomeTuple]*inflightOutcome),
+	}
+}
+
+// SetLimits overrides per-record and per-session retention bounds (used in tests).
+func (s *OutcomeStore) SetLimits(maxRecordBytes, maxSessionBytes int64) {
+	if s == nil {
+		return
+	}
+	if maxRecordBytes > 0 {
+		s.maxRecordBytes = maxRecordBytes
+	}
+	if maxSessionBytes > 0 {
+		s.maxSessionBytes = maxSessionBytes
+	}
+}
+
+// SettleWithOutcome atomically settles the invocation receipt and binds its
+// private durable screened outcome in one SQLite transaction. If writing the
+// private blob fails after reader consumption, it persists an explicit
+// fail-closed unavailable marker so replay/recovery never re-dispatches.
+func (s *OutcomeStore) SettleWithOutcome(
+	ctx context.Context,
+	recorder *SQLRecorder,
+	settlement Settlement,
+	rec OutcomeRecord,
+	screenedBytes []byte,
+) (*api.InvocationReceipt, error) {
+	if s == nil || s.queries == nil || recorder == nil || recorder.queries == nil {
+		return nil, fmt.Errorf("invocation outcome store is not configured")
+	}
+	if err := rec.Tuple.Validate(); err != nil {
+		return nil, err
+	}
+	if violation := validateSettlement(settlement); violation != nil {
+		return nil, recorder.refuseSettlement(ctx, rec.Tuple.ReceiptID, settlement.Invoked, violation)
+	}
+
+	blobRel, blobSHA, retained, storageErr := s.writePrivateBlob(ctx, rec.Tuple.ProjectID, screenedBytes)
+	if storageErr != nil {
+		// Fail closed: persist an explicit unavailable outcome without blob bytes
+		// so replay/recovery surfaces ErrOutcomeUnavailable instead of re-dispatching.
+		rec.Outcome = api.ToolResultOutcomeError
+		rec.FactsJSON = `{"outcome":"error","codes":["` + OutcomeUnavailableCode + `"]}`
+		blobRel, blobSHA, retained = "", "", 0
+	}
+
+	now := time.Now().UTC()
+	nowStr := now.Format(time.RFC3339Nano)
+	invoked := int64(0)
+	if settlement.Invoked {
+		invoked = 1
+	}
+	tx, err := s.database.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("settle with outcome: begin tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	qtx := s.queries.WithTx(tx)
+
+	rows, err := qtx.SettleInvocationReceipt(ctx, db.SettleInvocationReceiptParams{
+		Status: string(settlement.Status), Invoked: invoked, EvidenceKind: settlement.EvidenceKind,
+		EvidenceRef: settlement.EvidenceRef, OwnerRef: settlement.OwnerRef,
+		FailureCode: failureCode(settlement.Failure), FailureClass: failureClass(settlement.Failure),
+		FailureRetryable: failureRetryable(settlement.Failure), FailureOwnerRef: failureOwnerRef(settlement.Failure),
+		IsolationCode: isolationCode(settlement.Isolation), IsolationDisposition: isolationDisposition(settlement.Isolation),
+		SourceRevision: settlement.SourceRevision, SourceRootDigest: settlement.SourceRootDigest,
+		SourceVerdict: settlement.SourceVerdict,
+		SettledAt:     nullableString(nowStr), ID: rec.Tuple.ReceiptID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("settle invocation receipt: %w", err)
+	}
+	if rows != 1 {
+		return nil, &SettlementRefusedError{ReceiptID: rec.Tuple.ReceiptID, Violation: fmt.Errorf("%w: %q", errReceiptNotRunning, rec.Tuple.ReceiptID)}
+	}
+	if err := upsertOutcomeRow(ctx, qtx, rec, blobRel, blobSHA, retained, nowStr); err != nil {
+		return nil, err
+	}
+	row, err := qtx.GetInvocationReceipt(ctx, rec.Tuple.ReceiptID)
+	if err != nil {
+		return nil, fmt.Errorf("load settled invocation receipt: %w", err)
+	}
+	receipt, err := receiptFromRow(row)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit settlement and outcome: %w", err)
+	}
+	_ = s.PruneSessionOutcomes(ctx, rec.Tuple.SessionID)
+	if storageErr != nil {
+		return receipt, fmt.Errorf("%w: %w", ErrOutcomeUnavailable, storageErr)
+	}
+	return receipt, nil
+}
+
+// MarkHeldPending records a held invocation handle as pending (not final delivery).
+func (s *OutcomeStore) MarkHeldPending(ctx context.Context, tuple OutcomeTuple, heldHandle string) error {
+	if s == nil || s.queries == nil {
+		return fmt.Errorf("invocation outcome store is not configured")
+	}
+	if err := tuple.Validate(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(heldHandle) == "" {
+		return fmt.Errorf("held handle is required")
+	}
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	rec := OutcomeRecord{
+		Tuple:      tuple,
+		HeldHandle: heldHandle,
+		HeldState:  "pending",
+		Outcome:    api.ToolResultOutcomeCompleted,
+	}
+	return upsertOutcomeRow(ctx, s.queries, rec, "", "", 0, nowStr)
+}
+
+// CompleteHeldOutcome persists the screened result of an asynchronously settled
+// held invocation and transitions held_state from pending to settled.
+func (s *OutcomeStore) CompleteHeldOutcome(
+	ctx context.Context,
+	rec OutcomeRecord,
+	screenedBytes []byte,
+) error {
+	if s == nil || s.queries == nil {
+		return fmt.Errorf("invocation outcome store is not configured")
+	}
+	if err := rec.Tuple.Validate(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(rec.HeldHandle) == "" {
+		return fmt.Errorf("held handle is required")
+	}
+	rec.HeldState = "settled"
+	blobRel, blobSHA, retained, storageErr := s.writePrivateBlob(ctx, rec.Tuple.ProjectID, screenedBytes)
+	if storageErr != nil {
+		rec.Outcome = api.ToolResultOutcomeError
+		rec.FactsJSON = `{"outcome":"error","codes":["` + OutcomeUnavailableCode + `"]}`
+		blobRel, blobSHA, retained = "", "", 0
+	}
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := upsertOutcomeRow(ctx, s.queries, rec, blobRel, blobSHA, retained, nowStr); err != nil {
+		return err
+	}
+	_ = s.PruneSessionOutcomes(ctx, rec.Tuple.SessionID)
+	if storageErr != nil {
+		return fmt.Errorf("%w: %w", ErrOutcomeUnavailable, storageErr)
+	}
+	return nil
+}
+
+// RecordExportResult updates CT07 export success/failure metadata alongside the
+// original outcome matched by full trusted tuple.
+func (s *OutcomeStore) RecordExportResult(ctx context.Context, tuple OutcomeTuple, exp OutcomeExport) error {
+	if s == nil || s.queries == nil {
+		return fmt.Errorf("invocation outcome store is not configured")
+	}
+	if err := tuple.Validate(); err != nil {
+		return err
+	}
+	if exp.Status != "succeeded" && exp.Status != "failed" {
+		return fmt.Errorf("invalid export status %q", exp.Status)
+	}
+	rows, err := s.queries.UpdateInvocationOutcomeExport(ctx, db.UpdateInvocationOutcomeExportParams{
+		ExportStatus:       exp.Status,
+		ExportRelPath:      exp.RelPath,
+		ExportSha256:       exp.SHA256,
+		ExportBytes:        exp.Bytes,
+		ExportErrorCode:    exp.ErrorCode,
+		ExportMetaJson:     exp.MetaJSON,
+		UpdatedAt:          time.Now().UTC().Format(time.RFC3339Nano),
+		ReceiptID:          tuple.ReceiptID,
+		SessionID:          tuple.SessionID,
+		ProjectID:          tuple.ProjectID,
+		AssistantMessageID: tuple.AssistantMessageID,
+		ToolCallID:         tuple.ToolCallID,
+		ViewName:           tuple.ViewName,
+		ArgsDigest:         tuple.ArgsDigest,
+	})
+	if err != nil {
+		return fmt.Errorf("record export result: %w", err)
+	}
+	if rows != 1 {
+		return ErrOutcomeNotFound
+	}
+	return nil
+}
+
+// LoadByTuple retrieves a private outcome by its full trusted tuple after
+// verifying current authority. Never falls back to tool_call_id alone.
+func (s *OutcomeStore) LoadByTuple(ctx context.Context, tuple OutcomeTuple, auth OutcomeAuthorizer) (*LoadedOutcome, error) {
+	if s == nil || s.queries == nil {
+		return nil, fmt.Errorf("invocation outcome store is not configured")
+	}
+	if err := tuple.Validate(); err != nil {
+		return nil, err
+	}
+	if auth == nil {
+		return nil, fmt.Errorf("%w: authorizer required", ErrOutcomeUnauthorized)
+	}
+	if err := auth(ctx, tuple); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrOutcomeUnauthorized, err)
+	}
+	row, err := s.queries.GetInvocationOutcomeByTuple(ctx, db.GetInvocationOutcomeByTupleParams{
+		ReceiptID:          tuple.ReceiptID,
+		SessionID:          tuple.SessionID,
+		ProjectID:          tuple.ProjectID,
+		AssistantMessageID: tuple.AssistantMessageID,
+		ToolCallID:         tuple.ToolCallID,
+		ViewName:           tuple.ViewName,
+		ArgsDigest:         tuple.ArgsDigest,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrOutcomeNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load invocation outcome: %w", err)
+	}
+	return s.hydrateRow(ctx, row)
+}
+
+// LoadByHeldHandle retrieves a held invocation outcome after verifying current
+// authority on the row's full trusted tuple. Pending handles return ErrOutcomePending.
+func (s *OutcomeStore) LoadByHeldHandle(ctx context.Context, sessionID, projectID, heldHandle string, auth OutcomeAuthorizer) (*LoadedOutcome, error) {
+	if s == nil || s.queries == nil {
+		return nil, fmt.Errorf("invocation outcome store is not configured")
+	}
+	if auth == nil {
+		return nil, fmt.Errorf("%w: authorizer required", ErrOutcomeUnauthorized)
+	}
+	row, err := s.queries.GetInvocationOutcomeByHeldHandle(ctx, db.GetInvocationOutcomeByHeldHandleParams{
+		SessionID:  strings.TrimSpace(sessionID),
+		ProjectID:  strings.TrimSpace(projectID),
+		HeldHandle: strings.TrimSpace(heldHandle),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrOutcomeNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load held invocation outcome: %w", err)
+	}
+	tuple := tupleFromOutcomeRow(row)
+	if err := auth(ctx, tuple); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrOutcomeUnauthorized, err)
+	}
+	if row.HeldState == "pending" {
+		return nil, ErrOutcomePending
+	}
+	return s.hydrateRow(ctx, row)
+}
+
+// RunOnce serializes concurrent duplicate attempts for the exact same trusted
+// tuple so a consuming reader executes at most once. If a durable outcome
+// already exists for the tuple, it replays it after verifying current authority.
+func (s *OutcomeStore) RunOnce(
+	ctx context.Context,
+	tuple OutcomeTuple,
+	auth OutcomeAuthorizer,
+	execute func(context.Context) (*LoadedOutcome, error),
+) (*LoadedOutcome, error) {
+	if s == nil || s.queries == nil {
+		return nil, fmt.Errorf("invocation outcome store is not configured")
+	}
+	if err := tuple.Validate(); err != nil {
+		return nil, err
+	}
+	if auth == nil {
+		return nil, fmt.Errorf("%w: authorizer required", ErrOutcomeUnauthorized)
+	}
+	if err := auth(ctx, tuple); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrOutcomeUnauthorized, err)
+	}
+	if existing, err := s.LoadByTuple(ctx, tuple, auth); err == nil || errors.Is(err, ErrOutcomeUnavailable) {
+		return existing, err
+	} else if !errors.Is(err, ErrOutcomeNotFound) {
+		return nil, err
+	}
+
+	s.inflightMu.Lock()
+	if active, ok := s.inflight[tuple]; ok {
+		s.inflightMu.Unlock()
+		select {
+		case <-active.done:
+			return active.res, active.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	entry := &inflightOutcome{done: make(chan struct{})}
+	s.inflight[tuple] = entry
+	s.inflightMu.Unlock()
+
+	defer func() {
+		s.inflightMu.Lock()
+		delete(s.inflight, tuple)
+		s.inflightMu.Unlock()
+		close(entry.done)
+	}()
+
+	// Re-check durable store after winning the in-flight slot.
+	if existing, err := s.LoadByTuple(ctx, tuple, auth); err == nil || errors.Is(err, ErrOutcomeUnavailable) {
+		entry.res, entry.err = existing, err
+		return existing, err
+	} else if !errors.Is(err, ErrOutcomeNotFound) {
+		entry.err = err
+		return nil, err
+	}
+
+	res, err := execute(ctx)
+	entry.res, entry.err = res, err
+	return res, err
+}
+
+// ListCompletedBoundWithoutResult lists settled completed invocations that have
+// a private bound outcome (held_state=”) and no transcript tool-result row yet.
+func (s *OutcomeStore) ListCompletedBoundWithoutResult(ctx context.Context, sessionID string) ([]UnansweredBoundOutcome, error) {
+	if s == nil || s.queries == nil {
+		return nil, nil
+	}
+	if strings.TrimSpace(sessionID) != "" {
+		rows, err := s.queries.ListSessionCompletedBoundOutcomesWithoutResult(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]UnansweredBoundOutcome, 0, len(rows))
+		for _, r := range rows {
+			item, err := unansweredBoundFromSessionRow(r)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, item)
+		}
+		return out, nil
+	}
+	rows, err := s.queries.ListCompletedBoundOutcomesWithoutResult(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]UnansweredBoundOutcome, 0, len(rows))
+	for _, r := range rows {
+		item, err := unansweredBoundFromGlobalRow(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}
+
+// LoadUnansweredBody verifies and returns the screened bytes for a scoped
+// recovery item, honoring CT07 export non-inlining and fail-closed integrity.
+func (s *OutcomeStore) LoadUnansweredBody(ctx context.Context, item UnansweredBoundOutcome) (*LoadedOutcome, error) {
+	if s == nil {
+		return nil, ErrOutcomeUnavailable
+	}
+	row := db.InvocationOutcomes{
+		ReceiptID:          item.Receipt.ID,
+		SessionID:          item.SessionID,
+		ProjectID:          item.Receipt.ProjectID,
+		AssistantMessageID: item.AssistantMessageID,
+		ToolCallID:         item.Receipt.ToolCallID,
+		ToolName:           item.Receipt.Tool,
+		ViewName:           item.Outcome.Tuple.ViewName,
+		ArgsDigest:         item.Receipt.ArgsDigest,
+		HeldHandle:         item.Outcome.HeldHandle,
+		HeldState:          item.Outcome.HeldState,
+		Outcome:            string(item.Outcome.Outcome),
+		BlobRelPath:        item.BlobRelPath,
+		BlobSha256:         item.BlobSHA256,
+		RetainedBytes:      item.RetainedBytes,
+		FactsJson:          item.Outcome.FactsJSON,
+		AttributionJson:    item.Outcome.AttributionJSON,
+		ContinuationJson:   item.Outcome.ContinuationJSON,
+		ExportStatus:       item.Outcome.Export.Status,
+		ExportRelPath:      item.Outcome.Export.RelPath,
+		ExportSha256:       item.Outcome.Export.SHA256,
+		ExportBytes:        item.Outcome.Export.Bytes,
+		ExportErrorCode:    item.Outcome.Export.ErrorCode,
+		ExportMetaJson:     item.Outcome.Export.MetaJSON,
+	}
+	return s.hydrateRow(ctx, row)
+}
+
+// PruneSessionOutcomes enforces the bounded per-session retention cap by
+// deleting oldest rows and unlinking unreferenced private blobs.
+func (s *OutcomeStore) PruneSessionOutcomes(ctx context.Context, sessionID string) error {
+	if s == nil || s.queries == nil || s.maxSessionBytes <= 0 {
+		return nil
+	}
+	rows, err := s.queries.ListSessionInvocationOutcomesOldest(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	var total int64
+	for _, r := range rows {
+		total += r.RetainedBytes
+	}
+	for _, r := range rows {
+		if total <= s.maxSessionBytes {
+			break
+		}
+		if err := s.queries.DeleteInvocationOutcome(ctx, db.DeleteInvocationOutcomeParams{
+			ReceiptID: r.ReceiptID, SessionID: sessionID,
+		}); err != nil {
+			return err
+		}
+		total -= r.RetainedBytes
+		if r.BlobRelPath != "" {
+			s.unlinkIfUnreferenced(ctx, r.ProjectID, r.BlobRelPath)
+		}
+	}
+	return nil
+}
+
+// CleanupOrphanBlobs removes private invocation_outcomes blob files in
+// projectID that are no longer referenced by any database row.
+func (s *OutcomeStore) CleanupOrphanBlobs(ctx context.Context, projectID string) (int, error) {
+	if s == nil || s.queries == nil || strings.TrimSpace(s.dataDir) == "" || strings.TrimSpace(projectID) == "" {
+		return 0, nil
+	}
+	releasePin := bloblifecycle.AcquirePublication(s.dataDir)
+	defer releasePin()
+
+	hostDir := project.HostDataDir(s.dataDir, projectID)
+	root := filepath.Join(hostDir, outcomeBlobPrefix)
+	if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	removed := 0
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(hostDir, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		count, err := s.queries.CountMessageSpillRefsByPath(ctx, db.CountMessageSpillRefsByPathParams{
+			TargetProjectID: projectID, TargetRelPath: rel,
+		})
+		if err != nil {
+			return err
+		}
+		if count == 0 {
+			if rmErr := os.Remove(path); rmErr == nil {
+				removed++
+			}
+		}
+		return nil
+	})
+	return removed, err
+}
+
+func (s *OutcomeStore) writePrivateBlob(ctx context.Context, projectID string, data []byte) (relPath, shaHex string, retained int64, err error) {
+	if int64(len(data)) > s.maxRecordBytes {
+		return "", "", 0, fmt.Errorf("outcome exceeds max record bytes (%d > %d)", len(data), s.maxRecordBytes)
+	}
+	if strings.TrimSpace(s.dataDir) == "" {
+		return "", "", 0, fmt.Errorf("outcome store data directory is not configured")
+	}
+	sum := sha256.Sum256(data)
+	shaHex = hex.EncodeToString(sum[:])
+	relPath = outcomeBlobPrefix + "/" + shaHex[:2] + "/" + shaHex + ".bin"
+
+	releasePin := bloblifecycle.AcquirePublication(s.dataDir)
+	defer releasePin()
+
+	store := blobstore.Store{Root: project.HostDataDir(s.dataDir, projectID)}
+	bound := bytebound.Materialization(s.maxRecordBytes)
+	if _, err := store.PutAt(ctx, relPath, bytes.NewReader(data), bound); err != nil {
+		return "", "", 0, err
+	}
+	return relPath, shaHex, int64(len(data)), nil
+}
+
+func (s *OutcomeStore) hydrateRow(ctx context.Context, row db.InvocationOutcomes) (*LoadedOutcome, error) {
+	rec := OutcomeRecord{
+		Tuple:            tupleFromOutcomeRow(row),
+		HeldHandle:       row.HeldHandle,
+		HeldState:        row.HeldState,
+		Outcome:          api.ToolResultOutcome(row.Outcome),
+		FactsJSON:        row.FactsJson,
+		AttributionJSON:  row.AttributionJson,
+		ContinuationJSON: row.ContinuationJson,
+		Export: OutcomeExport{
+			Status:    row.ExportStatus,
+			RelPath:   row.ExportRelPath,
+			SHA256:    row.ExportSha256,
+			Bytes:     row.ExportBytes,
+			ErrorCode: row.ExportErrorCode,
+			MetaJSON:  row.ExportMetaJson,
+		},
+	}
+	// Successful CT07 export: never inline the exported body or recreate a missing file.
+	if rec.Export.Status == "succeeded" {
+		return &LoadedOutcome{
+			Record:        rec,
+			Body:          nil,
+			RetainedBytes: row.RetainedBytes,
+			BlobSHA256:    row.BlobSha256,
+		}, nil
+	}
+	if row.BlobRelPath == "" || len(row.BlobSha256) != 64 {
+		return nil, fmt.Errorf("%w: no durable blob bound for receipt %q", ErrOutcomeUnavailable, row.ReceiptID)
+	}
+	store := blobstore.Store{Root: project.HostDataDir(s.dataDir, row.ProjectID)}
+	f, err := store.Open(ctx, row.BlobRelPath)
+	if err != nil {
+		return nil, fmt.Errorf("%w: open blob: %w", ErrOutcomeUnavailable, err)
+	}
+	defer func() { _ = f.Close() }()
+	body, err := io.ReadAll(io.LimitReader(f, s.maxRecordBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: read blob: %w", ErrOutcomeUnavailable, err)
+	}
+	if int64(len(body)) != row.RetainedBytes {
+		return nil, fmt.Errorf("%w: blob size mismatch (%d != %d)", ErrOutcomeUnavailable, len(body), row.RetainedBytes)
+	}
+	sum := sha256.Sum256(body)
+	if hex.EncodeToString(sum[:]) != row.BlobSha256 {
+		return nil, fmt.Errorf("%w: blob sha256 mismatch", ErrOutcomeUnavailable)
+	}
+	return &LoadedOutcome{
+		Record:        rec,
+		Body:          body,
+		RetainedBytes: row.RetainedBytes,
+		BlobSHA256:    row.BlobSha256,
+	}, nil
+}
+
+func (s *OutcomeStore) unlinkIfUnreferenced(ctx context.Context, projectID, relPath string) {
+	if strings.TrimSpace(s.dataDir) == "" || relPath == "" {
+		return
+	}
+	count, err := s.queries.CountMessageSpillRefsByPath(ctx, db.CountMessageSpillRefsByPathParams{
+		TargetProjectID: projectID, TargetRelPath: relPath,
+	})
+	if err != nil || count > 0 {
+		return
+	}
+	path := filepath.Join(project.HostDataDir(s.dataDir, projectID), filepath.FromSlash(relPath))
+	_ = os.Remove(path)
+}
+
+func upsertOutcomeRow(ctx context.Context, q *db.Queries, rec OutcomeRecord, blobRel, blobSHA string, retained int64, nowStr string) error {
+	outcome := string(rec.Outcome)
+	if outcome == "" {
+		outcome = string(api.ToolResultOutcomeCompleted)
+	}
+	return q.UpsertInvocationOutcome(ctx, db.UpsertInvocationOutcomeParams{
+		ReceiptID:          rec.Tuple.ReceiptID,
+		SessionID:          rec.Tuple.SessionID,
+		ProjectID:          rec.Tuple.ProjectID,
+		AssistantMessageID: rec.Tuple.AssistantMessageID,
+		ToolCallID:         rec.Tuple.ToolCallID,
+		ToolName:           rec.Tuple.ToolName,
+		ViewName:           rec.Tuple.ViewName,
+		ArgsDigest:         rec.Tuple.ArgsDigest,
+		HeldHandle:         rec.HeldHandle,
+		HeldState:          rec.HeldState,
+		Outcome:            outcome,
+		BlobRelPath:        blobRel,
+		BlobSha256:         blobSHA,
+		RetainedBytes:      retained,
+		FactsJson:          rec.FactsJSON,
+		AttributionJson:    rec.AttributionJSON,
+		ContinuationJson:   rec.ContinuationJSON,
+		ExportStatus:       rec.Export.Status,
+		ExportRelPath:      rec.Export.RelPath,
+		ExportSha256:       rec.Export.SHA256,
+		ExportBytes:        rec.Export.Bytes,
+		ExportErrorCode:    rec.Export.ErrorCode,
+		ExportMetaJson:     rec.Export.MetaJSON,
+		CreatedAt:          nowStr,
+		UpdatedAt:          nowStr,
+	})
+}
+
+func tupleFromOutcomeRow(row db.InvocationOutcomes) OutcomeTuple {
+	return OutcomeTuple{
+		ReceiptID:          row.ReceiptID,
+		SessionID:          row.SessionID,
+		ProjectID:          row.ProjectID,
+		AssistantMessageID: row.AssistantMessageID,
+		ToolCallID:         row.ToolCallID,
+		ToolName:           row.ToolName,
+		ViewName:           row.ViewName,
+		ArgsDigest:         row.ArgsDigest,
+	}
+}
+
+func unansweredBoundFromGlobalRow(r db.ListCompletedBoundOutcomesWithoutResultRow) (UnansweredBoundOutcome, error) {
+	rec, err := receiptFromRow(db.InvocationReceipts{
+		ID: r.ID, ProjectID: r.ProjectID, SessionID: r.SessionID,
+		AssistantMessageID: r.AssistantMessageID, ToolCallID: r.ToolCallID, ToolName: r.ToolName,
+		ContractDigest: r.ContractDigest, ArgsDigest: r.ArgsDigest, Owner: r.Owner,
+		Lifecycle: r.Lifecycle, Reversibility: r.Reversibility, EvidencePolicy: r.EvidencePolicy,
+		RecoveryPolicy: r.RecoveryPolicy, Status: r.Status, Invoked: r.Invoked,
+		EvidenceKind: r.EvidenceKind, EvidenceRef: r.EvidenceRef, OwnerRef: r.OwnerRef,
+		SourceRevision: r.SourceRevision, SourceRootDigest: r.SourceRootDigest, SourceVerdict: r.SourceVerdict,
+		IsolationCode: r.IsolationCode, IsolationDisposition: r.IsolationDisposition,
+		FailureCode: r.FailureCode, FailureClass: r.FailureClass, FailureRetryable: r.FailureRetryable,
+		FailureOwnerRef: r.FailureOwnerRef, StartedAt: r.StartedAt, SettledAt: r.SettledAt,
+	})
+	if err != nil {
+		return UnansweredBoundOutcome{}, err
+	}
+	return UnansweredBoundOutcome{
+		SessionID:          r.SessionID,
+		AssistantMessageID: r.AssistantMessageID.String,
+		Receipt:            *rec,
+		BlobRelPath:        r.BlobRelPath,
+		BlobSHA256:         r.BlobSha256,
+		RetainedBytes:      r.RetainedBytes,
+		Outcome: OutcomeRecord{
+			Tuple: OutcomeTuple{
+				ReceiptID: r.ID, SessionID: r.SessionID, ProjectID: r.ProjectID,
+				AssistantMessageID: r.AssistantMessageID.String, ToolCallID: r.ToolCallID,
+				ToolName: r.ToolName, ViewName: r.ViewName, ArgsDigest: r.ArgsDigest,
+			},
+			HeldHandle: r.HeldHandle, HeldState: r.HeldState, Outcome: api.ToolResultOutcome(r.OutcomeKind),
+			FactsJSON: r.FactsJson, AttributionJSON: r.AttributionJson, ContinuationJSON: r.ContinuationJson,
+			Export: OutcomeExport{
+				Status: r.ExportStatus, RelPath: r.ExportRelPath, SHA256: r.ExportSha256,
+				Bytes: r.ExportBytes, ErrorCode: r.ExportErrorCode, MetaJSON: r.ExportMetaJson,
+			},
+		},
+	}, nil
+}
+
+func unansweredBoundFromSessionRow(r db.ListSessionCompletedBoundOutcomesWithoutResultRow) (UnansweredBoundOutcome, error) {
+	return unansweredBoundFromGlobalRow(db.ListCompletedBoundOutcomesWithoutResultRow(r))
+}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -101,7 +102,65 @@ func (l *toolBatch) settleToolResult(
 	if source := run.captures.sourceRun; source != nil {
 		run.sourceRevision, run.sourceRootDigest = source.SourceRevision, source.SourceRootDigest
 	}
+	if status == api.InvocationStatusCompleted && l.Tools.Deps.InvocationOutcomes != nil {
+		if viewName := recallOutputViewName(tc); viewName != "" {
+			if sqlRec, ok := l.Tools.Deps.Invocations.(*invocation.SQLRecorder); ok && run.receipt != nil {
+				assistantID := ""
+				if toolMsg.ToolResult != nil {
+					assistantID = toolMsg.ToolResult.AssistantMessageID
+				}
+				settledReceipt, err := l.Tools.Deps.InvocationOutcomes.SettleWithOutcome(
+					context.WithoutCancel(ctx),
+					sqlRec,
+					invocation.Settlement{
+						Status: status, Invoked: run.invoked, EvidenceKind: evidenceKind,
+						EvidenceRef: toolMsg.ID, OwnerRef: ownerRef, Failure: run.failure,
+						Isolation:      invocationIsolationOf(run),
+						SourceRevision: run.sourceRevision, SourceRootDigest: run.sourceRootDigest,
+						SourceVerdict: sourceVerdictOf(run.captures.sourceRun),
+					},
+					invocation.OutcomeRecord{
+						Tuple: invocation.OutcomeTuple{
+							ReceiptID:          run.receipt.ID,
+							SessionID:          run.receipt.SessionID,
+							ProjectID:          run.receipt.ProjectID,
+							AssistantMessageID: assistantID,
+							ToolCallID:         run.receipt.ToolCallID,
+							ToolName:           run.receipt.Tool,
+							ViewName:           viewName,
+							ArgsDigest:         run.receipt.ArgsDigest,
+						},
+						Outcome: api.ToolResultOutcomeCompleted,
+					},
+					[]byte(run.content),
+				)
+				if settledReceipt != nil {
+					run.receipt = settledReceipt
+				}
+				return run, err
+			}
+		}
+	}
 	return l.Tools.settleInvocation(ctx, run, status, evidenceKind, toolMsg.ID, ownerRef)
+}
+
+func recallOutputViewName(tc api.ToolCall) string {
+	if tc.Name != "recall" || tc.Args == nil {
+		return ""
+	}
+	rawRec := tc.Args["record"]
+	if wrapped, ok := rawRec.(providerwire.RawSizedJSONObject); ok {
+		rawRec = wrapped.Object
+	}
+	recMap, ok := rawRec.(map[string]any)
+	if !ok {
+		return ""
+	}
+	view, _ := recMap["view"].(string)
+	if view == "job.output" || view == "terminal.output" {
+		return view
+	}
+	return ""
 }
 
 func (l *toolBatch) toolResultLimits(ctx context.Context, sess *api.Session) (int, int) {

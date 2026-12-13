@@ -25,32 +25,34 @@ import (
 )
 
 type Tools struct {
-	Results       *ToolResults
-	DataDir       string
-	Feedback      *policyfeedback.Service
-	Guards        *turnguards.Service
-	History       *history.Service
-	Invocations   invocation.Recorder
-	Naming        *naming.Service
-	Presence      *agentpresence.Tracker
-	Processes     *processcontrol.Service
-	Projects      project.Registry
-	SessionStore  Sessions
-	EvidenceStore Evidence
-	Verification  *sessionverification.Service
-	Visual        visual.Store
-	Workers       workeroutcomes.CycleLedger
-	Workspace     *sessionscope.Service
-	OutputViews   promptloop.OutputViewPublisher
+	Results            *ToolResults
+	DataDir            string
+	Feedback           *policyfeedback.Service
+	Guards             *turnguards.Service
+	History            *history.Service
+	Invocations        invocation.Recorder
+	InvocationOutcomes *invocation.OutcomeStore
+	Naming             *naming.Service
+	Presence           *agentpresence.Tracker
+	Processes          *processcontrol.Service
+	Projects           project.Registry
+	SessionStore       Sessions
+	EvidenceStore      Evidence
+	Verification       *sessionverification.Service
+	Visual             visual.Store
+	Workers            workeroutcomes.CycleLedger
+	Workspace          *sessionscope.Service
+	OutputViews        promptloop.OutputViewPublisher
 }
 
 func (m *Tools) Build() promptloop.ToolsDeps {
 	deps := promptloop.ToolsDeps{
-		DataDir:       m.DataDir,
-		Invocations:   m.Invocations,
-		VisualStore:   m.Visual,
-		AgentPresence: m.Presence,
-		OutputViews:   m.OutputViews,
+		DataDir:            m.DataDir,
+		Invocations:        m.Invocations,
+		InvocationOutcomes: m.InvocationOutcomes,
+		VisualStore:        m.Visual,
+		AgentPresence:      m.Presence,
+		OutputViews:        m.OutputViews,
 		DesignateProjectCover: func(ctx context.Context, projectID, rootSessionID, artifactID string) error {
 			if m.Visual == nil || m.Projects == nil {
 				return nil

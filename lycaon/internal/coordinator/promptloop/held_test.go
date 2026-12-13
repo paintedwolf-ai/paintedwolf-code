@@ -184,9 +184,13 @@ func TestRecallOutputInvocationSettlementAndRecoveryA7(t *testing.T) {
 
 	st := store.NewSQL(sqlDB)
 	recorder := invocation.NewSQLRecorder(sqlDB)
+	outcomes := invocation.NewOutcomeStore(sqlDB, dir)
+	freshOutcomes := invocation.NewOutcomeStore(sqlDB, dir)
+	freshRecorder := invocation.NewSQLRecorder(sqlDB)
 	ts := transcript.New(st.Sessions, st.Transcript, st.Turns, nil, nil)
 	recovery := execution.NewRecovery(st.Sessions, st.Turns, ts, nil, nil)
-	recovery.SetRecorder(recorder)
+	recovery.SetRecorder(freshRecorder)
+	recovery.SetOutcomeStore(freshOutcomes)
 
 	var obsMu sync.Mutex
 	exitObs := map[string]*bgprocess.ExitObservation{}
@@ -226,7 +230,7 @@ func TestRecallOutputInvocationSettlementAndRecoveryA7(t *testing.T) {
 
 	loop := NewPromptLoopForTest(PromptLoopDeps{
 		Context: ContextDeps{Tools: reg},
-		Tools:   ToolsDeps{Invocations: recorder},
+		Tools:   ToolsDeps{Invocations: recorder, InvocationOutcomes: outcomes},
 	})
 	sess := &api.Session{
 		ID: sessionID, ProjectID: testdbseed.DefaultProjectID,
@@ -319,13 +323,13 @@ func runJobOutputSettlementRecoveryA7(
 		t.Fatalf("unexpected settled job receipt: %+v", settled.receipt)
 	}
 
-	// Production recovery filters to rejected/error/interrupted and must not
-	// synthesize an error row or redispatch the reader for a completed receipt.
+	// Scoped recovery with fresh recorder + fresh OutcomeStore restores the
+	// exact screened recall(job.output) result once without re-dispatching.
 	testutil.FailErr(t, "ReconcileToolResults 1", recovery.ReconcileToolResults(ctx, sessionID))
 	testutil.FailErr(t, "RecoverSettledToolResults 2", recovery.RecoverSettledToolResults(ctx))
 	msgs, err := st.Transcript.GetMessages(ctx, sessionID)
 	testutil.FailErr(t, "GetMessages", err)
-	assertNoSyntheticRecoveryRow(t, msgs, tc.ID)
+	assertRecoveredCompletedOutcome(t, msgs, tc.ID, "asst-job-rec", settled.receipt.ID, run.content)
 	if jobDispatches.Load() != 1 || bg.Output.UnshownRefusals(sessionID, hJob) != 0 || !obs.Observed() {
 		t.Fatalf("recovery altered job reader effects: dispatches=%d unshown=%d observed=%v", jobDispatches.Load(), bg.Output.UnshownRefusals(sessionID, hJob), obs.Observed())
 	}
@@ -411,14 +415,15 @@ func runTerminalOutputSettlementRecoveryA7(
 		t.Fatalf("unexpected settled pty receipt: %+v", settled.receipt)
 	}
 
-	// Production recovery preserves completed receipts without re-dispatching
-	// the consuming PTY reader or shifting its cursor.
+	// Scoped recovery with fresh recorder + fresh OutcomeStore restores the
+	// exact screened recall(terminal.output) result once without re-dispatching
+	// or shifting the consuming PTY cursor.
 	testutil.FailErr(t, "ReconcileToolResults pty 1", recovery.ReconcileToolResults(ctx, sessionID))
 	testutil.FailErr(t, "RecoverSettledToolResults pty 2", recovery.RecoverSettledToolResults(ctx))
 
 	msgs, err := st.Transcript.GetMessages(ctx, sessionID)
 	testutil.FailErr(t, "GetMessages pty", err)
-	assertNoSyntheticRecoveryRow(t, msgs, tc.ID)
+	assertRecoveredCompletedOutcome(t, msgs, tc.ID, "asst-pty-rec", settled.receipt.ID, run.content)
 	if ptyDispatches.Load() != 1 {
 		t.Fatalf("recovery redispatched terminal.output: dispatches=%d, want 1", ptyDispatches.Load())
 	}
@@ -432,12 +437,27 @@ func runTerminalOutputSettlementRecoveryA7(
 	}
 }
 
-func assertNoSyntheticRecoveryRow(t *testing.T, msgs []api.Message, toolCallID string) {
+func assertRecoveredCompletedOutcome(t *testing.T, msgs []api.Message, toolCallID, assistantMsgID, receiptID, wantContent string) {
 	t.Helper()
+	found := 0
 	for _, msg := range msgs {
-		if msg.ToolResult != nil && msg.ToolResult.ToolCallID == toolCallID {
-			t.Fatalf("unexpected synthetic recovery row for completed invocation %q: %+v", toolCallID, msg.ToolResult)
+		res := msg.ToolResult
+		if res == nil || res.ToolCallID != toolCallID {
+			continue
 		}
+		found++
+		if res.Tool != "recall" || res.AssistantMessageID != assistantMsgID || res.Outcome != api.ToolResultOutcomeCompleted {
+			t.Fatalf("recovered completed result mismatch: %+v", res)
+		}
+		if res.Invocation == nil || res.Invocation.ID != receiptID || res.Invocation.Status != api.InvocationStatusCompleted {
+			t.Fatalf("recovered completed invocation receipt mismatch: %+v", res.Invocation)
+		}
+		if res.Content != wantContent {
+			t.Fatalf("recovered completed content mismatch:\ngot:  %q\nwant: %q", res.Content, wantContent)
+		}
+	}
+	if found != 1 {
+		t.Fatalf("recovered completed rows for %q = %d, want 1", toolCallID, found)
 	}
 }
 
