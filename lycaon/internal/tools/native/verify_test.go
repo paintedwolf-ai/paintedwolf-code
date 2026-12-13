@@ -411,6 +411,7 @@ func TestVerifyBundledPythonUnavailableRendersThroughRealOAR(t *testing.T) {
 
 	f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
 	f.Runtime.Executor.Rejections.SetBlockPlane(bp)
+	f.Runtime.Executor.Rejections.SetRejectFormatter(guidance.NewStaticRejectFormatter(cfg))
 	f.Runtime.PortablePython = nil
 	t.Setenv("VIRTUAL_ENV", "")
 	t.Setenv("PATH", t.TempDir())
@@ -430,7 +431,7 @@ func TestVerifyBundledPythonUnavailableRendersThroughRealOAR(t *testing.T) {
 		t.Fatalf("expected COMMAND_PLATFORM_UNAVAILABLE refusal from verify, got %+v", outcome)
 	}
 	if unavail, _ := outcome.Refusal.Details["python_bundled_unavailable"].(bool); !unavail {
-		t.Fatalf("expected python_bundled_unavailable=true from verify evaluator, got %+v", outcome.Refusal.Details)
+		t.Fatalf("expected python_bundled_unavailable=true from verify evaluator, got refusal=%+v delivery=%+v", outcome.Refusal, outcome.Refusal.DeliveryFailure)
 	}
 	if pathAvail, _ := outcome.Refusal.Details["python_path_alternative_available"].(bool); pathAvail {
 		t.Fatalf("empty PATH must produce python_path_alternative_available=false, got %+v", outcome.Refusal.Details)
