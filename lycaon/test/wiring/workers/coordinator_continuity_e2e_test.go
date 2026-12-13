@@ -23,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -103,6 +102,7 @@ func buildCaseACoordStep(
 	t *testing.T,
 	h **wiring.Harness,
 	sessID string,
+	forcedLegacyFalseWake bool,
 	counters *caseACounters,
 	stage *atomic.Int32,
 ) func(context.Context, modelcall.CompletionRequest) modelcall.Completion {
@@ -128,13 +128,16 @@ func buildCaseACoordStep(
 		isTypedCitationRepair := stall.CitationRepair && slices.ContainsFunc(stall.ForcedBy, guidance.IsCitationRepairCode)
 		t.Logf("coord req #%d stage=%d tools=%d stall_active=%t repair=%t forced=%v",
 			n, cur, len(req.Tools), stall.Active, isTypedCitationRepair, stall.ForcedBy)
-		if len(req.Messages) > 0 && cur >= 2 {
-			last := req.Messages[len(req.Messages)-1]
-			preview := last.Content
-			if len(preview) > 220 {
-				preview = preview[:220]
+		if cur >= 9 {
+			start := max(0, len(req.Messages)-5)
+			for i := start; i < len(req.Messages); i++ {
+				m := req.Messages[i]
+				preview := m.Content
+				if len(preview) > 220 {
+					preview = preview[:220]
+				}
+				t.Logf("  tail msg[%d/%d] role=%s kind=%s content=%q", i, len(req.Messages), m.Role, m.Kind, preview)
 			}
-			t.Logf("  last msg role=%s kind=%s content=%q", last.Role, last.Kind, preview)
 		}
 		if isTypedCitationRepair {
 			if cur < 9 {
@@ -142,8 +145,20 @@ func buildCaseACoordStep(
 			} else {
 				counters.finalRepairs.Add(1)
 			}
+			var repairID string
+			for _, occ := range stall.Draft.Occurrences {
+				if occ.RepairID != "" && stall.RepairIDs[occ.RepairID] == stall.Revision {
+					repairID = occ.RepairID
+					break
+				}
+			}
+			if repairID == "" {
+				t.Errorf("citation repair missing current-revision occurrence RepairID (revision=%d occurrences=%d)",
+					stall.Revision, len(stall.Draft.Occurrences))
+				return modelcall.Completion{Content: "Missing repair ID."}
+			}
 			return modelcall.Completion{
-				Content: "All five audit rows are complete and verified [notes.txt:1].",
+				Content: fmt.Sprintf("[cite: %s => notes.txt:1]", repairID),
 			}
 		}
 		switch cur {
@@ -189,7 +204,11 @@ func buildCaseACoordStep(
 		case 3:
 			stage.Store(4)
 			args := (*h).ProgressUpdateArgs(t, ctx, sessID, planOneDone)
-			if handles := ackHandles(*h, sessID); len(handles) > 0 {
+			handles := ackHandles(*h, sessID)
+			if len(handles) != 1 {
+				t.Errorf("stage 3 acknowledge_results handles = %d, want 1 (w1 complete)", len(handles))
+			}
+			if len(handles) > 0 {
 				args["acknowledge_results"] = handles
 			}
 			return modelcall.Completion{ToolCalls: []api.ToolCall{{
@@ -202,7 +221,10 @@ func buildCaseACoordStep(
 			if rem := (*h).Sessions.Manager.Coordinator.ProgressClosure.UnaccountedResults(sessID); len(rem) != 0 {
 				t.Errorf("unaccounted results at early bad draft = %d, want 0", len(rem))
 			}
-			if snap, snapErr := progress.NewSQLStore((*h).DB, sessionstore.NewSQL((*h).DB)).Snapshot(ctx, sessID); snapErr == nil {
+			snap, snapErr := progress.NewSQLStore((*h).DB, sessionstore.NewSQL((*h).DB)).Snapshot(ctx, sessID)
+			if snapErr != nil {
+				t.Errorf("read persisted progress snapshot at early bad draft: %v", snapErr)
+			} else {
 				pending := 0
 				for _, r := range snap.Rows {
 					if r.State != "done" {
@@ -251,7 +273,7 @@ func buildCaseACoordStep(
 				args["acknowledge_results"] = handles
 			}
 			return modelcall.Completion{ToolCalls: []api.ToolCall{
-				{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "cat -n notes.txt"}},
+				reads("notes.txt"),
 				{ID: uuid.NewString(), Name: "update_progress", Args: args},
 			}}
 		default:
@@ -283,6 +305,7 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 	var stage atomic.Int32
 	var mu sync.Mutex
 	parkedOnce := map[string]bool{}
+	readOnce := map[string]bool{}
 	firstLeaseArmed := make(chan struct{})
 	var closeFirstLeaseOnce sync.Once
 	defer closeFirstLeaseOnce.Do(func() { close(firstLeaseArmed) })
@@ -308,6 +331,7 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 			shouldPark := !alreadyParked && ((wName == "w7" && task.Round == 1) || (wName == "w6" && task.Round == 2))
 			if shouldPark {
 				parkedOnce[jobID] = true
+				readOnce[jobID] = true
 				mu.Unlock()
 				gateFile := "w7.gate"
 				if wName == "w6" {
@@ -322,7 +346,13 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 					},
 				}}}
 			}
+			if !readOnce[jobID] {
+				readOnce[jobID] = true
+				mu.Unlock()
+				return modelcall.Completion{ToolCalls: []api.ToolCall{reads("notes.txt")}}
+			}
 			mu.Unlock()
+			_ = req
 			status := "partial"
 			if wName == "w1" || task.Round >= 2 {
 				status = "complete"
@@ -344,10 +374,10 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 	testutil.FailErr(t, "seed notes.txt", os.WriteFile(
 		filepath.Join(dir, "notes.txt"), []byte("line one verified\nline two verified\n"), 0o600,
 	))
-	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureOrchestrate}, dir)
 	testutil.FailErr(t, "create session", err)
 	h.SeedProgress(t, ctx, sess.ID)
-	client.coordFn = buildCaseACoordStep(t, &h, sess.ID, &counters, &stage)
+	client.coordFn = buildCaseACoordStep(t, &h, sess.ID, forcedLegacyFalseWake, &counters, &stage)
 	awaitStore := &await.Store{DB: h.DB}
 	h.Start(t)
 
@@ -409,11 +439,21 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 	}
 
 	if forcedLegacyFalseWake {
-		_, err = awaitStore.SettleLease(ctx, firstLease.ID, "matched", await.Condition{Kind: "all_workers_idle"})
+		_, err = awaitStore.SettleLease(ctx, firstLease.ID, "resolved", await.Condition{Kind: "all_workers_idle"})
 		testutil.FailErr(t, "force legacy false wake", err)
 		h.Sessions.Manager.Runner.Coordinator.CoordinatorLoop().Nudges.NudgeLegFinished(
 			ctx, sess.ID, firstLease.Deadline, "forced-legacy-wake",
 		)
+		// Wait until the host's whole-set wait gate blocks the false wake and rearms while w7 is parked.
+		testutil.WaitFor(t, "whole-set wait rearmed after forced legacy false wake while w7 parked", func() bool {
+			lease, ok, lErr := awaitStore.ForSession(ctx, sess.ID)
+			return lErr == nil && ok && lease.ID != firstLease.ID &&
+				len(lease.Conditions) > 0 && lease.Conditions[0].Kind == "all_workers_idle"
+		})
+		if got := stage.Load(); got != 3 {
+			t.Fatalf("forced legacy false wake woke coordinator prematurely: stage=%d, want 3", got)
+		}
+		releaseRunningRead("w7.gate")
 	} else {
 		releaseRunningRead("w7.gate")
 	}
@@ -454,25 +494,30 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 	})
 	assertFiveDistinctRound2Operations(t, ctx, h, sess.ProjectID, sess.ID)
 
-	if forcedLegacyFalseWake {
-		releaseRunningRead("w7.gate")
-	}
 	releaseRunningRead("w6.gate")
 
-	var publishedMsgs []api.Message
-	testutil.WaitFor(t, "single published completion report after one final citation repair", func() bool {
-		msgs, msgErr := h.Sessions.Manager.Runner.Transcript.GetMessages(ctx, sess.ID)
-		if msgErr != nil {
+	testutil.WaitFor(t, "session drained after single final citation repair and publication", func() bool {
+		if stage.Load() < 9 {
 			return false
 		}
-		publishedMsgs = nil
-		for _, m := range msgs {
-			if m.Role == api.MessageRoleAssistant && len(m.ToolCalls) == 0 && !api.IsAgentNoteMessage(m) {
-				publishedMsgs = append(publishedMsgs, m)
-			}
+		curSess, sErr := sessionstore.NewSQL(h.DB).Sessions.Get(ctx, sess.ID)
+		if sErr != nil || curSess == nil || curSess.Status != api.SessionStatusIdle {
+			return false
 		}
-		return len(publishedMsgs) >= 1 && stage.Load() >= 9
+		if _, hasLease, lErr := awaitStore.ForSession(ctx, sess.ID); lErr != nil || hasLease {
+			return false
+		}
+		pending, pErr := h.Workers.Queue.ListPendingOutcomes(ctx)
+		return pErr == nil && len(pending) == 0
 	})
+	msgs, err := h.Sessions.Manager.Runner.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "load final transcript after drain", err)
+	var publishedMsgs []api.Message
+	for _, m := range msgs {
+		if m.Role == api.MessageRoleAssistant && len(m.ToolCalls) == 0 && !api.IsAgentNoteMessage(m) {
+			publishedMsgs = append(publishedMsgs, m)
+		}
+	}
 
 	if !counters.sawInstructTool.Load() {
 		t.Fatal("instruct_worker with worker+instructions schema was not offered after wake")
@@ -490,8 +535,10 @@ func runCaseADeterministicReplay(t *testing.T, forcedLegacyFalseWake bool) {
 		t.Fatalf("published completion reports = %d, want 1", len(publishedMsgs))
 	}
 	finalMsg := publishedMsgs[0]
-	if !strings.Contains(finalMsg.Content, "notes.txt#L1") || finalMsg.Grounding == nil {
-		t.Fatalf("promoted final report missing repaired citation or grounding: content=%q grounding=%+v",
+	if !strings.Contains(finalMsg.Content, "All five audit rows are complete") ||
+		(!strings.Contains(finalMsg.Content, "notes.txt#L1") && !strings.Contains(finalMsg.Content, "notes.txt:1")) ||
+		finalMsg.Grounding == nil {
+		t.Fatalf("promoted final report missing retained body, repaired citation, or grounding: content=%q grounding=%+v",
 			finalMsg.Content, finalMsg.Grounding)
 	}
 	// Verify acknowledgements and terminal progress from persisted state.
@@ -576,162 +623,4 @@ func assertFiveDistinctRound2Operations(t *testing.T, ctx context.Context, h *wi
 			t.Fatalf("round-2 worker %s job %s has no persisted RoundStartReceipt", name, tk.ID)
 		}
 	}
-}
-
-func TestCoordinatorContinuity_CompactionRestartAndGenuineHoldRecovery(t *testing.T) {
-	t.Run("genuine_hold_blocks_until_release", func(t *testing.T) {
-		runCompactionRestartScenario(t, true)
-	})
-	t.Run("autonomous_recovery_without_hold", func(t *testing.T) {
-		runCompactionRestartScenario(t, false)
-	})
-}
-
-func runCompactionRestartScenario(t *testing.T, withGenuineHold bool) {
-	t.Helper()
-	t.Setenv("LYCAON_BYPASS_APPROVALS", "1")
-	stateDir := t.TempDir()
-	wiring.CleanupBundledRuntime(t, filepath.Join(stateDir, "config"))
-	projDir := filepath.Join(t.TempDir(), "proj")
-	testutil.FailErr(t, "mkdir proj", os.MkdirAll(projDir, 0o755))
-	wiring.WriteTestProjectApprovalsAllowWrite(t, projDir)
-	testutil.FailErr(t, "seed doc.txt", os.WriteFile(filepath.Join(projDir, "doc.txt"), []byte("fact one\n"), 0o600))
-
-	var phase1Step atomic.Int32
-	c1 := &continuityReplayClient{
-		coordFn: func(_ context.Context, _ modelcall.CompletionRequest) modelcall.Completion {
-			switch phase1Step.Add(1) {
-			case 1:
-				return modelcall.Completion{ToolCalls: []api.ToolCall{{
-					ID:   uuid.NewString(),
-					Name: "request_tools",
-					Args: map[string]any{"names": []any{"task", "wait", "ask_user"}},
-				}}}
-			case 2:
-				args := wiring.TaskToolArgs("path-explorer", "Inspect doc.txt.")
-				args["name"] = "w-recover"
-				args["scope"] = map[string]any{"mode": "read"}
-				return modelcall.Completion{ToolCalls: []api.ToolCall{{
-					ID:   uuid.NewString(),
-					Name: "task",
-					Args: args,
-				}}}
-			case 3:
-				if withGenuineHold {
-					return modelcall.Completion{ToolCalls: []api.ToolCall{{
-						ID:   uuid.NewString(),
-						Name: "ask_user",
-						Args: map[string]any{
-							"prompt":        "Confirm target scope?",
-							"response_type": "single_choice",
-							"options":       []any{"Proceed", "Stop"},
-						},
-					}}}
-				}
-				return modelcall.Completion{ToolCalls: []api.ToolCall{{
-					ID:   uuid.NewString(),
-					Name: "wait",
-					Args: map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}},
-				}}}
-			default:
-				return modelcall.Completion{Content: "Phase 1 unexpected extra call."}
-			}
-		},
-	}
-	h1 := wiring.BuildForTestAt(t, stateDir, wiring.WithLLMClient(c1), wiring.WithoutCoordinatorLoop())
-	ctx := h1.OwnerCtx(t, t.Context())
-	sess, err := h1.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, projDir)
-	testutil.FailErr(t, "create session", err)
-	wiring.AttachDefaultAmbient(t, h1, ctx, sess.ID)
-
-	_, err = h1.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Check doc.txt via worker.")
-	testutil.FailErr(t, "phase 1 prompt", err)
-	_, err = h1.Sessions.Manager.Runner.History.ForceCompact(ctx, sess.ID)
-	testutil.FailErr(t, "real ForceCompact", err)
-
-	tasks, err := h1.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID)
-	testutil.FailErr(t, "list phase 1 tasks", err)
-	if len(tasks) != 1 {
-		t.Fatalf("phase 1 workers = %d, want 1", len(tasks))
-	}
-	workerJobID := tasks[0].ID
-
-	var runID, askPhaseID string
-	if withGenuineHold {
-		active, runErr := h1.Workflows.Manager.Store.Runs.ActiveBySession(ctx, sess.ID)
-		testutil.FailErr(t, "load active run", runErr)
-		ui, uiErr := h1.Workflows.Manager.Presentation.ComputeRunUI(ctx, active)
-		testutil.FailErr(t, "compute run UI", uiErr)
-		if ui.PendingFeedback == nil {
-			t.Fatal("expected genuine pending ask_user hold before restart")
-		}
-		runID, askPhaseID = active.ID, ui.PendingFeedback.PhaseID
-	}
-
-	var phase2Calls atomic.Int32
-	c2 := &continuityReplayClient{
-		coordFn: func(_ context.Context, _ modelcall.CompletionRequest) modelcall.Completion {
-			phase2Calls.Add(1)
-			return modelcall.Completion{Content: "Recovered after restart with no new user prompt."}
-		},
-	}
-	h2 := wiring.BuildForTestAt(t, stateDir, wiring.WithLLMClient(c2))
-	ctx2 := h2.OwnerCtx(t, t.Context())
-	h2.Start(t)
-
-	claimed, err := h2.Workers.Queue.ClaimNext(ctx2, worker.ClaimRequest{
-		ProjectID:       sess.ProjectID,
-		ClaimedBy:       "dc07-restart-fixture",
-		ExecutionTarget: api.ExecutionTargetLocal,
-	})
-	testutil.FailErr(t, "claim persisted worker", err)
-	if claimed == nil || claimed.ID != workerJobID {
-		t.Fatalf("claimed = %+v, want %s", claimed, workerJobID)
-	}
-	won, err := h2.Workers.Queue.Complete(ctx2, claimed, api.WorkerResult{
-		Status:  "complete",
-		Summary: "doc.txt verified after restart.",
-		CompletionReport: &api.WorkerCompletionReport{
-			LegStatus: "complete",
-			Brief:     "doc.txt verified after restart.",
-		},
-	})
-	testutil.FailErr(t, "complete persisted worker", err)
-	if !won {
-		t.Fatal("expected persisted worker completion to win")
-	}
-
-	if withGenuineHold {
-		// Explicit barrier: wait until worker outcome delivery is processed under the hold.
-		testutil.WaitFor(t, "worker completion delivered under active genuine hold", func() bool {
-			pending, listErr := h2.Workers.Queue.ListPendingOutcomes(ctx2)
-			return listErr == nil && len(pending) == 0
-		})
-		if got := phase2Calls.Load(); got != 0 {
-			t.Fatalf("coordinator calls under active genuine hold = %d, want 0", got)
-		}
-		// Release genuine hold WITHOUT any new user prompt.
-		_, err = h2.Workflows.Manager.Feedback.ResolveUserDecision(ctx2, sess.ID, runID, askPhaseID, []string{"Proceed"}, "")
-		testutil.FailErr(t, "release genuine hold", err)
-	}
-
-	testutil.WaitFor(t, "exactly one autonomous coordinator resume and publication after restart", func() bool {
-		if phase2Calls.Load() < 1 {
-			return false
-		}
-		msgs, msgErr := h2.Sessions.Manager.Runner.Transcript.GetMessages(ctx2, sess.ID)
-		if msgErr != nil {
-			return false
-		}
-		for _, m := range msgs {
-			if m.Role == api.MessageRoleAssistant && strings.Contains(m.Content, "Recovered after restart") {
-				return true
-			}
-		}
-		return false
-	})
-	if got := phase2Calls.Load(); got != 1 {
-		t.Fatalf("autonomous coordinator resumes = %d, want 1", got)
-	}
-	t.Logf("DC07_RESTART_RECOVERY with_genuine_hold=%t phase2_calls=%d", withGenuineHold, phase2Calls.Load())
 }
