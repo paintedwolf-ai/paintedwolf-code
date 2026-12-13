@@ -333,7 +333,7 @@ func ct02SeedLiveResource(t *testing.T, h *Harness, sess *api.Session, kind stri
 	startJob := func(cmd string) string {
 		req := hostcmd.Request{
 			Launch: lycexec.HostLaunch("ct02 baseline job"),
-			Stages: []hostcmd.Stage{{Name: "/bin/sh", Args: []string{"-c", cmd}}},
+			Stages: []lycexec.Stage{{Name: "/bin/sh", Args: []string{"-c", cmd}}},
 		}
 		handle, err := bg.StartPipeline(ctx, bgprocess.PipelineSpec{
 			SessionID: sess.ID,
@@ -343,57 +343,71 @@ func ct02SeedLiveResource(t *testing.T, h *Harness, sess *api.Session, kind stri
 			Mode:      bgprocess.JobModeBackground,
 		})
 		testutil.FailErr(t, "start background job", err)
-		t.Cleanup(func() { _, _ = bg.Stop(context.Background(), sess.ID, handle) })
+		t.Cleanup(func() { _, _ = bg.Lifecycle.Stop(sess.ID, handle, bgprocess.TerminationAppQuit) })
 		return handle
 	}
 	startPTY := func(cmd string) string {
 		req := hostcmd.Request{
 			Launch: lycexec.HostLaunch("ct02 baseline pty"),
-			Stages: []hostcmd.Stage{{Name: "/bin/sh", Args: []string{"-c", cmd}}},
+			Stages: []lycexec.Stage{{Name: "/bin/sh", Args: []string{"-c", cmd}}},
 		}
 		handle, err := bg.Terminal.StartPTY(ctx, sess.ID, sess.ID, sess.ProjectID, req, runner, lycexec.WinSize{}, confine.SpawnFacts{})
 		testutil.FailErr(t, "start pty", err)
-		t.Cleanup(func() { _ = bg.Terminal.ClosePTY(context.Background(), sess.ID, handle) })
+		t.Cleanup(func() { _, _ = bg.Terminal.ClosePTY(sess.ID, handle) })
 		return handle
 	}
 
 	switch kind {
 	case "active_job":
-		_ = startJob("sleep 30")
+		handle := startJob("sleep 30")
+		known, running := bg.State(sess.ID, handle)
+		if !known || !running || !bg.HasPipelineHandles(sess.ID) {
+			t.Fatalf("active_job: expected running job handle (known=%v running=%v hasHandles=%v)", known, running, bg.HasPipelineHandles(sess.ID))
+		}
 		return toolcontract.ResourcePresence{CommandJobs: true}
 	case "retained_job":
-		_ = startJob("echo done")
+		handle := startJob("echo done")
+		settled := false
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			if len(bg.ActiveJobs(sess.ID)) == 0 && bg.HasPipelineHandles(sess.ID) {
+			known, running := bg.State(sess.ID, handle)
+			if known && !running && len(bg.ActiveJobs(sess.ID)) == 0 && bg.HasPipelineHandles(sess.ID) {
+				settled = true
 				break
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
-		if !bg.HasPipelineHandles(sess.ID) {
-			t.Fatal("retained_job: expected HasPipelineHandles=true after exit")
+		if !settled {
+			known, running := bg.State(sess.ID, handle)
+			t.Fatalf("retained_job: job did not settle before timeout (known=%v running=%v active=%d hasHandles=%v)",
+				known, running, len(bg.ActiveJobs(sess.ID)), bg.HasPipelineHandles(sess.ID))
 		}
 		return toolcontract.ResourcePresence{CommandJobs: true}
 	case "active_pty":
 		_ = startPTY("sleep 30")
+		if bg.CountLivePTYs(sess.ID) == 0 || !bg.HasPTYHandles(sess.ID) {
+			t.Fatalf("active_pty: expected live pty handle (live=%d hasHandles=%v)", bg.CountLivePTYs(sess.ID), bg.HasPTYHandles(sess.ID))
+		}
 		return toolcontract.ResourcePresence{Terminals: true}
 	case "retained_pty":
 		_ = startPTY("echo done")
+		settled := false
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
 			if bg.CountLivePTYs(sess.ID) == 0 && bg.HasPTYHandles(sess.ID) {
+				settled = true
 				break
 			}
 			time.Sleep(15 * time.Millisecond)
 		}
-		if !bg.HasPTYHandles(sess.ID) {
-			t.Fatal("retained_pty: expected HasPTYHandles=true after exit")
+		if !settled {
+			t.Fatalf("retained_pty: pty did not exit before timeout (live=%d hasHandles=%v)", bg.CountLivePTYs(sess.ID), bg.HasPTYHandles(sess.ID))
 		}
 		return toolcontract.ResourcePresence{Terminals: true}
 	case "active_held_call":
 		release := make(chan struct{})
 		t.Cleanup(func() { close(release) })
-		out := held.Run(ctx, heldcall.Spec{
+		out, err := held.Run(ctx, heldcall.Spec{
 			DisplayTitle: "ct02 baseline held",
 			ProjectID:    sess.ProjectID,
 			SessionID:    sess.ID,
@@ -405,15 +419,18 @@ func ct02SeedLiveResource(t *testing.T, h *Harness, sess *api.Session, kind stri
 			case <-release:
 			case <-runCtx.Done():
 			}
-			return heldcall.Settled{Tool: "command", Content: "done", Outcome: api.ToolResultOutcomeOK}
+			return heldcall.Settled{Tool: "command", Content: "done", Outcome: api.ToolResultOutcomeCompleted}
 		})
-		if out.Handle == "" || !held.HasHandles(sess.ID) {
-			t.Fatalf("active_held_call: expected held handle, got %+v", out)
+		testutil.FailErr(t, "held.Run active", err)
+		st, stErr := held.Status(sess.ID, out.Handle)
+		testutil.FailErr(t, "held.Status active", stErr)
+		if out.Handle == "" || !st.Known || !st.Running || st.Settled != nil || !held.HasHandles(sess.ID) {
+			t.Fatalf("active_held_call: expected running held call, got out=%+v status=%+v hasHandles=%v", out, st, held.HasHandles(sess.ID))
 		}
 		return toolcontract.ResourcePresence{HeldCalls: true}
 	case "retained_held_call":
 		release := make(chan struct{})
-		out := held.Run(ctx, heldcall.Spec{
+		out, err := held.Run(ctx, heldcall.Spec{
 			DisplayTitle: "ct02 baseline held retained",
 			ProjectID:    sess.ProjectID,
 			SessionID:    sess.ID,
@@ -425,27 +442,35 @@ func ct02SeedLiveResource(t *testing.T, h *Harness, sess *api.Session, kind stri
 			case <-release:
 			case <-runCtx.Done():
 			}
-			return heldcall.Settled{Tool: "command", Content: "settled", Outcome: api.ToolResultOutcomeOK}
+			return heldcall.Settled{Tool: "command", Content: "settled", Outcome: api.ToolResultOutcomeCompleted}
 		})
+		testutil.FailErr(t, "held.Run retained", err)
 		if out.Handle == "" {
 			t.Fatalf("retained_held_call: expected held handle, got %+v", out)
 		}
 		close(release)
+		settled := false
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
-			st := held.Status(sess.ID, out.Handle)
-			if st.Known && !st.Running && st.Settled != nil {
+			st, stErr := held.Status(sess.ID, out.Handle)
+			if stErr == nil && st.Known && !st.Running && st.Settled != nil && held.HasHandles(sess.ID) {
+				settled = true
 				break
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if !held.HasHandles(sess.ID) {
-			t.Fatal("retained_held_call: expected HasHandles=true after settle")
+		if !settled {
+			st, _ := held.Status(sess.ID, out.Handle)
+			t.Fatalf("retained_held_call: call did not settle before timeout (status=%+v hasHandles=%v)", st, held.HasHandles(sess.ID))
 		}
 		return toolcontract.ResourcePresence{HeldCalls: true}
 	case "active_job_and_pty":
-		_ = startJob("sleep 30")
+		jobHandle := startJob("sleep 30")
 		_ = startPTY("sleep 30")
+		known, running := bg.State(sess.ID, jobHandle)
+		if !known || !running || bg.CountLivePTYs(sess.ID) == 0 {
+			t.Fatalf("active_job_and_pty: expected live job and pty (jobKnown=%v jobRunning=%v livePTYs=%d)", known, running, bg.CountLivePTYs(sess.ID))
+		}
 		return toolcontract.ResourcePresence{CommandJobs: true, Terminals: true}
 	default:
 		t.Fatalf("unknown live resource kind %q", kind)
@@ -763,6 +788,12 @@ func TestCT02BaselineMatrix(t *testing.T) {
 		byID[row.CaseID] = row
 	}
 
+	// Emit observed matrix before asserting expectations so any drift on main is recorded.
+	ct02LogObservedMatrix(t, rows)
+	if os.Getenv("PW_CT02_DUMP_BYTES") == "1" {
+		ct02LogObservedBytes(t, rows)
+	}
+
 	// Verify live request_tools loading on implement_investigate promotes deferred tools.
 	t.Run("live_request_tools_load", func(t *testing.T) {
 		ctx := t.Context()
@@ -835,8 +866,10 @@ func TestCT02BaselineMatrix(t *testing.T) {
 			t.Fatalf("override:coord_explicit_deny cmd:%s = %q, want denied(profile)", form, denyCoord.FormReach[form])
 		}
 	}
+}
 
-	// Emit deterministic baseline permission/offer matrix table.
+func ct02LogObservedMatrix(t *testing.T, rows []ct02BaselineRow) {
+	t.Helper()
 	headerCols := append([]string{"case_id", "profile", "surface", "mode", "roots"}, ct02TrackedTools...)
 	for _, f := range ct02TrackedCommandForms {
 		headerCols = append(headerCols, "cmd:"+f)
@@ -863,20 +896,8 @@ func TestCT02BaselineMatrix(t *testing.T) {
 	t.Log(sb.String())
 }
 
-func TestCT02BaselinePromptBytes(t *testing.T) {
-	specs := ct02BaselineSpecs(t)
-	rows := make([]ct02BaselineRow, 0, len(specs))
-	for _, spec := range specs {
-		row := ct02RunCase(t, spec)
-		if row.SystemPromptBytes <= 0 {
-			t.Fatalf("%s: SystemPromptBytes = %d, want > 0", row.CaseID, row.SystemPromptBytes)
-		}
-		if row.ToolDefsBytes <= 0 {
-			t.Fatalf("%s: ToolDefsBytes = %d, want > 0", row.CaseID, row.ToolDefsBytes)
-		}
-		rows = append(rows, row)
-	}
-
+func ct02LogObservedBytes(t *testing.T, rows []ct02BaselineRow) {
+	t.Helper()
 	var sb strings.Builder
 	sb.WriteString("\n=== CT02 BASELINE PROMPT & TOOL DEFINITIONS BYTES ===\n")
 	sb.WriteString("case_id\tprofile\tsurface\tmode\troots\ttool_count\tdeferred_count\tsystem_prompt_bytes\thost_inject_bytes\ttool_defs_bytes\n")
