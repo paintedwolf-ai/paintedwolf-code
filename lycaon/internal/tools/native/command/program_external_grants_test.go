@@ -860,24 +860,17 @@ func TestPythonEvaluatorRefusalsRenderThroughRealOAR(t *testing.T) {
 }
 
 func TestPythonClusteredShortFlagsRoutingAndArgvPreservation(t *testing.T) {
+	f := newProgramFixture(t)
 	baseDir := t.TempDir()
 	pathBin := filepath.Join(baseDir, "path-bin")
 	testutil.FailErr(t, "mkdir path bin", os.MkdirAll(pathBin, 0o755))
-	pathCount := filepath.Join(baseDir, "path_count.txt")
+	pathCount := filepath.Join(f.Dir, "path_count.txt")
 	pathBody := "#!/bin/sh\necho x >> " + strconv.Quote(pathCount) + "\nfor a in \"$@\"; do printf '[%s]\\n' \"$a\"; done\n"
 	testutil.FailErr(t, "write path python3", os.WriteFile(filepath.Join(pathBin, "python3"), []byte(pathBody), 0o755))
-
-	venvRoot := filepath.Join(baseDir, ".venv")
-	venvBin := filepath.Join(venvRoot, "bin")
-	testutil.FailErr(t, "mkdir venv bin", os.MkdirAll(venvBin, 0o755))
-	venvCount := filepath.Join(baseDir, "venv_count.txt")
-	venvBody := "#!/bin/sh\necho x >> " + strconv.Quote(venvCount) + "\nfor a in \"$@\"; do printf '<%s>\\n' \"$a\"; done\n"
-	testutil.FailErr(t, "write venv python3", os.WriteFile(filepath.Join(venvBin, "python3"), []byte(venvBody), 0o755))
 
 	t.Setenv("VIRTUAL_ENV", "")
 	t.Setenv("PATH", pathBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	f := newProgramFixture(t)
 	stub := &countingStubPythonRunner{}
 	f.Runtime.PortablePython = stub
 	testutil.FailErr(t, "write workspace script", os.WriteFile(filepath.Join(f.Dir, "app.py"), []byte("print(1)\n"), 0o600))
@@ -931,9 +924,15 @@ func TestPythonClusteredShortFlagsRoutingAndArgvPreservation(t *testing.T) {
 	}
 
 	// 6. Active venv preserves -uc verbatim on active venv (distinct owner from PATH and bundled).
+	venvRoot := filepath.Join(baseDir, ".venv")
+	venvBin := filepath.Join(venvRoot, "bin")
+	testutil.FailErr(t, "mkdir venv bin", os.MkdirAll(venvBin, 0o755))
 	t.Setenv("VIRTUAL_ENV", venvRoot)
 	t.Setenv("PATH", venvBin+string(os.PathListSeparator)+pathBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	fVenv := newProgramFixture(t)
+	venvCount := filepath.Join(fVenv.Dir, "venv_count.txt")
+	venvBody := "#!/bin/sh\necho x >> " + strconv.Quote(venvCount) + "\nfor a in \"$@\"; do printf '<%s>\\n' \"$a\"; done\n"
+	testutil.FailErr(t, "write venv python3", os.WriteFile(filepath.Join(venvBin, "python3"), []byte(venvBody), 0o755))
 	fVenv.Runtime.PortablePython = stub
 	raw, err = fVenv.call(t, t.Context(), `python3 -uc 'print(42)'`)
 	testutil.FailErr(t, "active venv -uc", err)
