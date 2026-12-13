@@ -27,6 +27,7 @@ export function fileOperationLabel(state: SourceOperationStatus): string {
 export function fileOperationDetail(state: SourceOperationStatus): string {
   switch (state.state) {
     case "queued": return "Waiting to start…";
+    case "running": break;
     case "completed": return "Completed";
     case "canceled": return "Canceled";
     case "interrupted": return "Interrupted. Retry when ready.";

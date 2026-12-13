@@ -225,7 +225,7 @@ export function ReviewFileRow(props: Props) {
               </DenButton>
             </div>
           </Show>
-          <Show when={props.row.commit && !isSourceContentAvailabilityRestorable(props.row.commit?.availability ?? "unavailable")}>
+          <Show when={props.row.commit && !isSourceContentAvailabilityRestorable(props.row.commit.availability)}>
             <p class="den-review-detail__summary">Content preview is unavailable for this path. Git still reports it as changed.</p>
           </Show>
           <Show when={props.row.commit?.history_truncated}>
