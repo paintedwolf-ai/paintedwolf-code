@@ -141,8 +141,7 @@ export function ProjectRunningView(props: Props) {
   const hasLiveSection = () =>
     bgView().runningGroups.length > 0 ||
     watchesView().liveAgentWatches.length > 0 ||
-    watchesView().activeRunBySession.size > 0 ||
-    watchesView().queuedRuns.length > 0;
+    watchesView().outstandingRuns.length > 0;
   const hasEndedSection = () =>
     bgView().recentlyEnded.length > 0 ||
     watchesView().recentlyEndedRuns.length > 0;
@@ -289,9 +288,8 @@ export function ProjectRunningView(props: Props) {
             <ActivityLiveSection
               runningGroups={bgView().runningGroups}
               liveAgentWatches={watchesView().liveAgentWatches}
-              activeRunBySession={watchesView().activeRunBySession}
+              outstandingRuns={watchesView().outstandingRuns}
               standingById={watchesView().standingById}
-              queuedRuns={watchesView().queuedRuns}
               highlightedSessionId={highlightedSessionId()}
               isDisconnected={isDisconnected()}
               isStopping={(id) => bgView().stoppingIds.has(id)}
