@@ -553,11 +553,19 @@ const HOST_WIRE_MIRRORS: &[Entry] = &[
         binding: Binding::NotHostWire { reason: SHARED_CONTRACT },
     },
     Entry {
+        file: "src/diagnostic_log.rs",
+        rust_type: "FilesTransportFailure",
+        binding: Binding::NotHostWire { reason: FRONTEND_ARGUMENT },
+    },
+    Entry {
         file: "src/external_launch.rs",
         rust_type: "Event",
         binding: Binding::Mirror {
             fixture: "launch_broker_event",
-            ignored: &[("peer", "only the engine's peer inspection asks for attribution; the desktop's launches never do")],
+            ignored: &[
+                ("peer", "only the engine's peer inspection asks for attribution; the desktop's launches never do"),
+                ("git_helper", "only the engine's Git helper verification queries the broker for git_helper; the desktop's launches never do"),
+            ],
             forward: None,
         },
     },
