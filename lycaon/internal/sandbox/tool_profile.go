@@ -251,11 +251,28 @@ func validateWatchConditions(profileID string, tools map[string]bool, conditions
 	return nil
 }
 
-var supportedRecallViews = map[string]struct{}{
-	"held.call": {}, "source.history": {}, "worker.history": {},
-	"shared.findings": {}, "workflow.review": {},
-	"job.output": {}, "terminal.output": {},
-	"scan.list": {}, "scan.summary": {}, "scan.findings": {}, "scan.compare": {},
+var supportedRecallViews = map[string]string{
+	"held.call":       "held_result",
+	"source.history":  "source_history",
+	"worker.history":  "worker_history",
+	"shared.findings": "read_findings",
+	"workflow.review": "read_review",
+	"job.output":      "command_output",
+	"terminal.output": "terminal_read",
+	"scan.list":       "scan_list",
+	"scan.summary":    "scan_summary",
+	"scan.findings":   "scan_query",
+	"scan.compare":    "scan_compare",
+}
+
+// KnownRecallViewOperations returns a copy of the view -> host operation map
+// for declarative profile policy evaluation without importing internal/recall.
+func KnownRecallViewOperations() map[string]string {
+	out := make(map[string]string, len(supportedRecallViews))
+	for k, v := range supportedRecallViews {
+		out[k] = v
+	}
+	return out
 }
 
 func validateRecallViews(profileID string, _ map[string]bool, views []string) error {

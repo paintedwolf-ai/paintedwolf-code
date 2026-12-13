@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/platform"
-	"github.com/lycaon/lycaon/internal/recall"
 	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
@@ -97,7 +96,7 @@ func (p *ProfilePolicyEngine) Evaluate(ctx context.Context, eval platform.Policy
 	if eval.NativeOperation != nil {
 		return p.evaluateNativeOperation(ctx, profileID, eval)
 	}
-	if eval.ToolName == recall.ToolName {
+	if eval.ToolName == "recall" {
 		return p.evaluateRecallInvocation(ctx, profileID, eval)
 	}
 	if err := p.boundary.AssertToolAllowed(ctx, profileID, eval.ToolName, eval.ToolAccess); err != nil {
@@ -116,17 +115,11 @@ func (p *ProfilePolicyEngine) Evaluate(ctx context.Context, eval platform.Policy
 }
 
 func (p *ProfilePolicyEngine) evaluateRecallInvocation(ctx context.Context, profileID string, eval platform.PolicyContext) (*platform.PolicyDecision, error) {
-	reg := recall.NewStockRecordRegistry()
-	pol := p.RecallViewPolicy(ctx, profileID, reg.RegisteredViewOperations())
-	recallAllowed := p.boundary.AssertToolAllowed(ctx, profileID, recall.ToolName, eval.ToolAccess) == nil
-	surface := recall.ResolveRecordSurface(reg, recall.RecordPolicyInput{
-		RecallAllowed:          recallAllowed && pol.RecallAllowed,
-		RecallExplicitlyDenied: pol.RecallExplicitlyDenied || (pol.RecallAllowed && !recallAllowed),
-		ViewGrants:             pol.ViewGrants,
-		OperationGrants:        pol.OperationGrants,
-		OperationDenies:        pol.OperationDenies,
-	})
-	if !surface.OfferRecall {
+	viewOps := sandbox.KnownRecallViewOperations()
+	pol := p.RecallViewPolicy(ctx, profileID, viewOps)
+	recallAllowed := p.boundary.AssertToolAllowed(ctx, profileID, "recall", eval.ToolAccess) == nil
+	recallExplicitlyDenied := pol.RecallExplicitlyDenied || (pol.RecallAllowed && !recallAllowed)
+	if recallExplicitlyDenied {
 		reject := policyBlockObservation(eval)
 		return &platform.PolicyDecision{
 			Blocked:     true,
@@ -135,9 +128,29 @@ func (p *ProfilePolicyEngine) evaluateRecallInvocation(ctx context.Context, prof
 			BlockReason: reject.Code,
 		}, nil
 	}
-	if surface.RecordOnly {
+	authorized := make(map[string]bool)
+	for view, op := range viewOps {
+		if op != "" && pol.OperationDenies[op] {
+			continue
+		}
+		if pol.ViewGrants[view] || (op != "" && pol.OperationGrants[op]) {
+			authorized[view] = true
+		}
+	}
+	genericAllowed := recallAllowed && pol.RecallAllowed
+	if !genericAllowed && len(authorized) == 0 {
+		reject := policyBlockObservation(eval)
+		return &platform.PolicyDecision{
+			Blocked:     true,
+			RejectCode:  reject.Code,
+			RejectData:  reject.Data,
+			BlockReason: reject.Code,
+		}, nil
+	}
+	if !genericAllowed {
+		// Record-only recall surface: reject generic query/history/widen (including on schema loss or replay).
 		view, ok := recordViewFromPolicyArgs(eval.ToolArgs)
-		if !ok || (view != recall.RecordViewHelp && !surface.AuthorizedViews[view]) {
+		if !ok || (view != "help" && !authorized[view]) {
 			reject := policyBlockObservation(eval)
 			return &platform.PolicyDecision{
 				Blocked:     true,
@@ -150,7 +163,7 @@ func (p *ProfilePolicyEngine) evaluateRecallInvocation(ctx context.Context, prof
 	}
 	if eval.ToolArgs != nil {
 		if _, hasRecord := eval.ToolArgs["record"]; hasRecord {
-			if view, ok := recordViewFromPolicyArgs(eval.ToolArgs); ok && view != recall.RecordViewHelp && !surface.AuthorizedViews[view] {
+			if view, ok := recordViewFromPolicyArgs(eval.ToolArgs); ok && view != "help" && !authorized[view] {
 				reject := policyBlockObservation(eval)
 				return &platform.PolicyDecision{
 					Blocked:     true,
