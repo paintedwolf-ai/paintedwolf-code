@@ -209,20 +209,20 @@ func TestTwoRootsIdenticalRelpathsAndSymlinkAliasPinning(t *testing.T) {
 	adapter := NewOverlayAdapter(OverlayConfig{
 		Store: store,
 		Roots: []RootSpec{
-			{ID: "root-a", Label: "alpha", Default: true},
-			{ID: "root-b", Label: "beta"},
+			{ID: "root-a", Label: "alpha", GuestPath: "/alpha", Default: true},
+			{ID: "root-b", Label: "beta", GuestPath: "/beta"},
 		},
 	})
 
 	// Read via symlink alias in root-a -> pins canonical target root-a/config.toml.
-	if link, errno := adapter.Readlink(ctx, "@alpha/alias.toml"); errno != pythonruntime.ErrnoSuccess || link != "config.toml" {
+	if link, errno := adapter.Readlink(ctx, "/alpha/alias.toml"); errno != pythonruntime.ErrnoSuccess || link != "config.toml" {
 		t.Fatalf("Readlink = (%q, %s), want (\"config.toml\", SUCCESS)", link, errno)
 	}
-	lst, errno := adapter.Lstat(ctx, "@alpha/alias.toml")
+	lst, errno := adapter.Lstat(ctx, "/alpha/alias.toml")
 	if errno != pythonruntime.ErrnoSuccess || !lst.IsSymlink {
 		t.Fatalf("Lstat symlink = (%+v, %s)", lst, errno)
 	}
-	fAlias, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "@alpha/alias.toml", Flags: pythonruntime.OpenRead})
+	fAlias, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "/alpha/alias.toml", Flags: pythonruntime.OpenRead})
 	if errno != pythonruntime.ErrnoSuccess {
 		t.Fatalf("Open symlink alias: %s", errno)
 	}
@@ -232,12 +232,12 @@ func TestTwoRootsIdenticalRelpathsAndSymlinkAliasPinning(t *testing.T) {
 	_ = fAlias.Close()
 
 	// Read root-b/config.toml -> pins root-b/config.toml independently.
-	fB, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "@beta/config.toml", Flags: pythonruntime.OpenRead})
+	fB, errno := adapter.Open(ctx, pythonruntime.OpenRequest{Path: "/beta/config.toml", Flags: pythonruntime.OpenRead})
 	if errno != pythonruntime.ErrnoSuccess {
-		t.Fatalf("Open @beta/config.toml: %s", errno)
+		t.Fatalf("Open /beta/config.toml: %s", errno)
 	}
 	if got := string(readAllGuest(t, fB)); got != "root=b" {
-		t.Fatalf("@beta read = %q, want %q", got, "root=b")
+		t.Fatalf("/beta read = %q, want %q", got, "root=b")
 	}
 	_ = fB.Close()
 

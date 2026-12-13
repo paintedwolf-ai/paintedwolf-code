@@ -9,10 +9,13 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
@@ -50,6 +53,7 @@ type MutationDoor interface {
 	RemovePath(ctx context.Context, req PublishDeleteRequest) (PublishResult, error)
 	RenamePath(ctx context.Context, req PublishMoveRequest) (PublishResult, error)
 	MkdirPath(ctx context.Context, req PublishMkdirRequest) (PublishResult, error)
+	SetTimesPath(ctx context.Context, req PublishSetTimesRequest) (PublishResult, error)
 }
 
 // HostRootConfig maps one logical RootID/Branch to a physical directory on the
@@ -121,16 +125,31 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		return DocumentSnapshot{Target: target}, pythonruntime.ErrnoEACCES
 	}
 	if lstatErr == nil {
+		dev, ino, hasID := fspath.StatDevIno(linfo)
+		backingID := ""
+		if hasID {
+			backingID = strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+		}
+		atime, okAt := fseffect.AccessTime(linfo)
+		if !okAt {
+			atime = linfo.ModTime().UTC()
+		}
 		if linfo.IsDir() {
 			return DocumentSnapshot{
-				Target:  target,
-				Mode:    linfo.Mode(),
-				ModTime: linfo.ModTime().UTC(),
-				IsDir:   true,
+				Target:     target,
+				Mode:       linfo.Mode(),
+				AccessTime: atime.UTC(),
+				ModTime:    linfo.ModTime().UTC(),
+				IsDir:      true,
+				Dev:        dev,
+				Inode:      ino,
 				Revision: DocumentRevision{
-					RootID:     target.RootID,
-					Branch:     target.Branch,
-					DocumentID: target.DocumentID,
+					RootID:          target.RootID,
+					Branch:          target.Branch,
+					DocumentID:      target.DocumentID,
+					BackingIdentity: backingID,
+					ModTimeUnixNano: linfo.ModTime().UnixNano(),
+					HasModTime:      true,
 				},
 			}, pythonruntime.ErrnoSuccess
 		}
@@ -142,14 +161,20 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 			return DocumentSnapshot{
 				Target:     target,
 				Mode:       linfo.Mode(),
+				AccessTime: atime.UTC(),
 				ModTime:    linfo.ModTime().UTC(),
 				IsSymlink:  true,
 				LinkTarget: linkTarget,
+				Dev:        dev,
+				Inode:      ino,
 				Revision: DocumentRevision{
-					RootID:     target.RootID,
-					Branch:     target.Branch,
-					DocumentID: target.DocumentID,
-					DiskSHA256: SHA256Hex([]byte(linkTarget)),
+					RootID:          target.RootID,
+					Branch:          target.Branch,
+					DocumentID:      target.DocumentID,
+					DiskSHA256:      SHA256Hex([]byte(linkTarget)),
+					BackingIdentity: backingID,
+					ModTimeUnixNano: linfo.ModTime().UnixNano(),
+					HasModTime:      true,
 				},
 			}, pythonruntime.ErrnoSuccess
 		}
@@ -179,14 +204,32 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 				Absent:           draft.Absent,
 			}
 			var mode fs.FileMode = 0o644
+			var dev, ino uint64
+			var atime, mtime time.Time
 			if lstatErr == nil {
 				mode = linfo.Mode()
+				mtime = linfo.ModTime().UTC()
+				if at, okAt := fseffect.AccessTime(linfo); okAt {
+					atime = at.UTC()
+				} else {
+					atime = mtime
+				}
+				if d, i, hasID := fspath.StatDevIno(linfo); hasID {
+					dev, ino = d, i
+					rev.BackingIdentity = strconv.FormatUint(d, 10) + ":" + strconv.FormatUint(i, 10)
+				}
+				rev.ModTimeUnixNano = linfo.ModTime().UnixNano()
+				rev.HasModTime = true
 			}
 			return DocumentSnapshot{
-				Target:   resolved,
-				Revision: rev,
-				Bytes:    append([]byte(nil), draft.Bytes...),
-				Mode:     mode,
+				Target:     resolved,
+				Revision:   rev,
+				Bytes:      append([]byte(nil), draft.Bytes...),
+				Mode:       mode,
+				AccessTime: atime,
+				ModTime:    mtime,
+				Dev:        dev,
+				Inode:      ino,
 			}, pythonruntime.ErrnoSuccess
 		}
 	}
@@ -211,17 +254,32 @@ func (s *HostDocumentStore) ReadDocument(ctx context.Context, target pythonrunti
 		return DocumentSnapshot{Target: target}, mapOSErrno(err)
 	}
 	sha := SHA256Hex(data)
+	dev, ino, hasID := fspath.StatDevIno(linfo)
+	backingID := ""
+	if hasID {
+		backingID = strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+	}
+	atime, okAt := fseffect.AccessTime(linfo)
+	if !okAt {
+		atime = linfo.ModTime().UTC()
+	}
 	return DocumentSnapshot{
-		Target:  target,
-		Bytes:   data,
-		Mode:    linfo.Mode(),
-		ModTime: linfo.ModTime().UTC(),
+		Target:     target,
+		Bytes:      data,
+		Mode:       linfo.Mode(),
+		AccessTime: atime.UTC(),
+		ModTime:    linfo.ModTime().UTC(),
+		Dev:        dev,
+		Inode:      ino,
 		Revision: DocumentRevision{
 			RootID:           target.RootID,
 			Branch:           target.Branch,
 			DocumentID:       target.DocumentID,
 			DocumentRevision: "disk:" + sha,
 			DiskSHA256:       sha,
+			BackingIdentity:  backingID,
+			ModTimeUnixNano:  linfo.ModTime().UnixNano(),
+			HasModTime:       true,
 		},
 	}, pythonruntime.ErrnoSuccess
 }
@@ -412,6 +470,25 @@ func (s *HostDocumentStore) PublishMkdir(ctx context.Context, req PublishMkdirRe
 		return PublishResult{}, ErrMutationDoorUnavailable
 	}
 	return s.door.MkdirPath(ctx, req)
+}
+
+func (s *HostDocumentStore) PublishSetTimes(ctx context.Context, req PublishSetTimesRequest) (PublishResult, error) {
+	root, errno := s.rootFor(req.Target)
+	if errno != pythonruntime.ErrnoSuccess {
+		return PublishResult{}, errno
+	}
+	if root.ReadOnly {
+		return PublishResult{}, pythonruntime.ErrnoEROFS
+	}
+	if root.AdmitPath != nil {
+		if err := root.AdmitPath(ctx, req.Target.RelPath, true, req.IsDir); err != nil {
+			return PublishResult{}, err
+		}
+	}
+	if s.door == nil {
+		return PublishResult{}, ErrMutationDoorUnavailable
+	}
+	return s.door.SetTimesPath(ctx, req)
 }
 
 func mapOSErrno(err error) pythonruntime.Errno {

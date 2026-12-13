@@ -467,16 +467,22 @@ type ToolRequest struct {
 	ReadOnly           bool
 	ManagedRequestHelp bool
 
-	Mode         pythonruntime.ExecutionMode
-	Code         string
-	Script       string
-	Module       string
-	CLI          string
-	consoleEntry string
-	CWD          string
-	Args         []string
-	Env          map[string]string
-	Stdin        io.Reader
+	Mode            pythonruntime.ExecutionMode
+	Code            string
+	Script          string
+	SubmittedScript string
+	Module          string
+	CLI             string
+	consoleEntry    string
+	CWD             string
+	Args            []string
+	Env             map[string]string
+	Stdin           io.Reader
+
+	// Host-spelled layout constraints and shared untracked temp configuration.
+	BlockedPaths    []string
+	SharedTempDir   string
+	AllowSharedTemp bool
 
 	// Workspace backing: supply either Store (+ RootSpecs) or Roots (+ optional Editor / MutationDoor).
 	Store        pythondocuments.DocumentStore
@@ -611,12 +617,14 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	// Build per-invocation WorkspaceAdapter (PY03 OverlayAdapter).
 	store, rootSpecs := buildDocumentStore(req)
 	overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
-		ExecutionID: execID,
-		Store:       store,
-		Roots:       rootSpecs,
-		CWD:         req.CWD,
-		Evidence:    docEvidence,
-		Now:         s.clock.Now,
+		ExecutionID:    execID,
+		Store:          store,
+		Roots:          rootSpecs,
+		CWD:            req.CWD,
+		BlockedPaths:   req.BlockedPaths,
+		SharedTempPath: req.SharedTempDir,
+		Evidence:       docEvidence,
+		Now:            s.clock.Now,
 	})
 
 	execCtx, cancel := context.WithCancel(ctx)
@@ -664,37 +672,73 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	guestHTTPAdapter := pythonhttp.NewGuestHTTPAdapter(req.HTTP, execID, req.CallID, observer, admEvidence, stopLatch)
 	httpBridgeFS := NewGuestHTTPBridgeFS(execCtx, guestHTTPAdapter, stopLatch)
 
-	guestCWD := pythonruntime.DefaultGuestWorkspaceMount
-	if relCWD := strings.Trim(strings.TrimSpace(req.CWD), "/"); relCWD != "" && relCWD != "." {
-		guestCWD = pythonruntime.DefaultGuestWorkspaceMount + "/" + relCWD
+	guestCWD := req.CWD
+	if !strings.HasPrefix(guestCWD, "/") {
+		guestCWD = pythonruntime.DefaultGuestWorkspaceMount
+		if relCWD := strings.Trim(strings.TrimSpace(req.CWD), "/"); relCWD != "" && relCWD != "." {
+			guestCWD = pythonruntime.DefaultGuestWorkspaceMount + "/" + relCWD
+		}
+	}
+
+	var mounts []pythonruntime.MountSpec
+	for _, rs := range rootSpecs {
+		if strings.HasPrefix(rs.GuestPath, "/") {
+			mounts = append(mounts, pythonruntime.MountSpec{
+				GuestPath: rs.GuestPath,
+				Namespace: pythonruntime.NamespaceWorkspace,
+				RootID:    rs.ID,
+				Branch:    rs.Branch,
+				Adapter:   overlay.ForRoot(rs.ID, rs.Branch),
+				ReadOnly:  rs.ReadOnly,
+			})
+		}
+	}
+
+	var (
+		tempGuestPath string
+		tempHostFS    *pythonruntime.ConfinedTempFS
+	)
+	if req.AllowSharedTemp && req.SharedTempDir != "" && !req.ReadOnly && (req.AllowedEffects == nil || req.AllowedEffects.AllowMutation) {
+		if mkErr := os.MkdirAll(filepath.FromSlash(req.SharedTempDir), 0o700); mkErr == nil {
+			if ctfs, openErr := pythonruntime.NewConfinedTempFS(filepath.FromSlash(req.SharedTempDir), false, nil); openErr == nil {
+				tempHostFS = ctfs
+				tempGuestPath = req.SharedTempDir
+				defer func() { _ = tempHostFS.Close() }()
+			}
+		}
 	}
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	inv := pythonruntime.Invocation{
-		ExecutionID:  execID,
-		Actor:        req.Actor,
-		View:         req.View,
-		Surface:      req.Surface,
-		Mode:         req.Mode,
-		Code:         req.Code,
-		Script:       req.Script,
-		Module:       req.Module,
-		CLI:          req.CLI,
-		ConsoleEntry: req.consoleEntry,
-		CWD:          guestCWD,
-		Args:         req.Args,
-		Env:          req.Env,
-		Stdin:        req.Stdin,
-		Stdout:       &stdoutBuf,
-		Stderr:       &stderrBuf,
-		Limits:       limits,
-		Workspace:    overlay,
-		Observer:     observer,
-		StopLatch:    stopLatch,
+		ExecutionID:   execID,
+		Actor:         req.Actor,
+		View:          req.View,
+		Surface:       req.Surface,
+		Mode:          req.Mode,
+		Code:          req.Code,
+		Script:        req.Script,
+		Module:        req.Module,
+		CLI:           req.CLI,
+		ConsoleEntry:  req.consoleEntry,
+		CWD:           guestCWD,
+		Args:          req.Args,
+		Env:           req.Env,
+		Stdin:         req.Stdin,
+		Stdout:        &stdoutBuf,
+		Stderr:        &stderrBuf,
+		Limits:        limits,
+		Workspace:     overlay,
+		Mounts:        mounts,
+		TempGuestPath: tempGuestPath,
+		Observer:      observer,
+		StopLatch:     stopLatch,
 		ExtraSysMounts: map[string]experimentalsys.FS{
 			GuestHTTPBridgeMount: httpBridgeFS,
 		},
 		HTTPBridgePath: GuestHTTPBridgePath,
+	}
+	if tempHostFS != nil {
+		inv.TempHostFS = tempHostFS
 	}
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {

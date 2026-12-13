@@ -27,7 +27,7 @@ func TestBuildPythonLayoutReservedAmbiguousAndSlash(t *testing.T) {
 	}
 
 	tc := tools.ToolContext{
-		Source: tools.ToolSourceContext{
+		Source: tools.InvocationSource{
 			ActiveRootID: "api",
 			Roots: []projectroot.RootRef{
 				{ID: "api", Label: "API", Variable: "api", Path: apiDir, IsPrimary: true},
@@ -35,7 +35,7 @@ func TestBuildPythonLayoutReservedAmbiguousAndSlash(t *testing.T) {
 				{ID: "reserved", Label: "Dev", Variable: "dev", Path: "/dev/sub"},
 			},
 		},
-		Host: tools.ToolHostContext{
+		Host: tools.InvocationHost{
 			SessionScratchDir: scratchDir,
 			SessionOutputDir:  outputDir,
 		},
@@ -61,7 +61,7 @@ func TestBuildPythonLayoutReservedAmbiguousAndSlash(t *testing.T) {
 
 	// Ambiguous same-path attachments with distinct identities block both.
 	ambTC := tools.ToolContext{
-		Source: tools.ToolSourceContext{
+		Source: tools.InvocationSource{
 			ActiveRootID: "r1",
 			Roots: []projectroot.RootRef{
 				{ID: "r1", Label: "One", Variable: "one", Path: apiDir, IsPrimary: true},
@@ -83,7 +83,7 @@ func TestBuildPythonLayoutReservedAmbiguousAndSlash(t *testing.T) {
 
 	// Slash root remains usable outside reserved subtrees.
 	slashTC := tools.ToolContext{
-		Source: tools.ToolSourceContext{
+		Source: tools.InvocationSource{
 			ActiveRootID: "slash",
 			Roots: []projectroot.RootRef{
 				{ID: "slash", Label: "Root", Variable: "root", Path: "/", IsPrimary: true},
@@ -114,7 +114,7 @@ func TestBindPythonCWDAndScript(t *testing.T) {
 	}
 
 	tc := tools.ToolContext{
-		Source: tools.ToolSourceContext{
+		Source: tools.InvocationSource{
 			ActiveRootID: "api",
 			Roots: []projectroot.RootRef{
 				{ID: "api", Label: "API", Variable: "api", Path: apiDir, IsPrimary: true},
@@ -156,5 +156,94 @@ func TestBindPythonCWDAndScript(t *testing.T) {
 	_, err = BindPythonCWD(context.Background(), tc, layout, "/outside/nope")
 	if !errors.As(err, &rej) || rej.Code != "CWD_OUT_OF_SCOPE" {
 		t.Fatalf("expected CWD_OUT_OF_SCOPE for outside path, got %v", err)
+	}
+
+	// Missing script must be rejected before approval.
+	if _, err := BindPythonScript(context.Background(), tc, layout, cwd, "does-not-exist.py"); err == nil {
+		t.Fatal("expected missing script to fail binding")
+	}
+
+	// Directory as script must be rejected (non-regular file).
+	if _, err := BindPythonScript(context.Background(), tc, layout, cwd, "$api/tests"); err == nil {
+		t.Fatal("expected directory script to fail binding")
+	}
+}
+
+func TestTrailingSpaceCWDAndRevalidationAfterReplacementAndBranchSwitch(t *testing.T) {
+	t.Parallel()
+
+	tmp := t.TempDir()
+	apiDir := filepath.Join(tmp, "api")
+	dirPlain := filepath.Join(apiDir, "dir")
+	dirSpace := filepath.Join(apiDir, "dir ")
+	for _, d := range []string{dirPlain, dirSpace} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plainScript := filepath.Join(dirPlain, "check.py")
+	spaceScript := filepath.Join(dirSpace, "check.py")
+	if err := os.WriteFile(plainScript, []byte("print('plain')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(spaceScript, []byte("print('space')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tc := tools.ToolContext{
+		Source: tools.InvocationSource{
+			ActiveRootID: "api",
+			Roots: []projectroot.RootRef{
+				{ID: "api", Label: "API", Variable: "api", Path: apiDir, IsPrimary: true},
+			},
+		},
+	}
+	layout := BuildPythonLayout(tc, false)
+
+	cwdSpace, err := BindPythonCWD(context.Background(), tc, layout, "$api/dir ")
+	if err != nil {
+		t.Fatalf("BindPythonCWD($api/dir ): %v", err)
+	}
+	if cwdSpace.RelPath != "dir " || cwdSpace.GuestPath != filepath.ToSlash(dirSpace) {
+		t.Fatalf("trailing-space cwd was trimmed: %+v", cwdSpace)
+	}
+	scriptSpace, err := BindPythonScript(context.Background(), tc, layout, cwdSpace, "check.py")
+	if err != nil {
+		t.Fatalf("BindPythonScript in trailing-space cwd: %v", err)
+	}
+	if scriptSpace.RelPath != "dir /check.py" || scriptSpace.GuestPath != filepath.ToSlash(spaceScript) {
+		t.Fatalf("script bound to wrong dir: %+v", scriptSpace)
+	}
+	if scriptSpace.BackingIdentity == "" {
+		t.Fatal("expected non-empty lossless backing identity")
+	}
+
+	// Revalidation succeeds while target is unchanged.
+	if err := RevalidatePythonBoundTarget(context.Background(), tc, layout, scriptSpace); err != nil {
+		t.Fatalf("revalidation should pass for unchanged script: %v", err)
+	}
+
+	// Replacing the script file with a new inode invalidates revalidation.
+	tmpNew := filepath.Join(dirSpace, "check.py.new")
+	if err := os.WriteFile(tmpNew, []byte("print('replaced')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmpNew, spaceScript); err != nil {
+		t.Fatal(err)
+	}
+	if err := RevalidatePythonBoundTarget(context.Background(), tc, layout, scriptSpace); err == nil {
+		t.Fatal("expected revalidation to reject replaced script file")
+	}
+
+	// Switching worker branch invalidates revalidation.
+	branchRoot := filepath.Join(tmp, "worker-branch")
+	if err := os.MkdirAll(branchRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	switchedTC := tc
+	switchedTC.Source.WorkerBranchRoot = branchRoot
+	switchedLayout := BuildPythonLayout(switchedTC, false)
+	if err := RevalidatePythonBoundTarget(context.Background(), switchedTC, switchedLayout, cwdSpace); err == nil {
+		t.Fatal("expected revalidation to reject branch switch")
 	}
 }
