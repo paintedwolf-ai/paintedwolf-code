@@ -14,8 +14,12 @@ import (
 )
 
 type deferredTurnSettlement struct {
-	disposition     api.SessionIdleDisposition
-	closeoutBlocked *promptresult.CloseoutBlocked
+	disposition        api.SessionIdleDisposition
+	closeoutBlocked    *promptresult.CloseoutBlocked
+	settleOnQuiescence bool
+	hostTurn           bool
+	turnID             string
+	closeoutID         string
 }
 
 type deferredTurnSettlementStore struct {
@@ -79,7 +83,7 @@ func (m *Service) NoteCloseoutBlocked(sessionID string, blocked *promptresult.Cl
 
 func (m *Service) Begin(sessionID string, pendingKickIDs ...string) {
 	if m != nil {
-		m.deferredTurnSettlement.takeCloseoutBlocked(sessionID)
+		m.deferredTurnSettlement.remove(sessionID)
 		m.batch.BeginTurn(sessionID)
 		m.runtime.BeginPromptTurn(sessionID, pendingKickIDs...)
 	}
@@ -151,6 +155,16 @@ func (m *Service) Finish(ctx context.Context, sessionID string, promptFailed, ho
 		if err := m.workflows.Policy.AssertSessionCompletion(hostCtx, sessionID); err != nil {
 			return m.Failure(sessionID, err)
 		}
+	}
+	if continuation == loopwake.UserTurnSettleOnQuiescence {
+		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
+			disposition:        api.SessionIdleDispositionCompleted,
+			settleOnQuiescence: true,
+			hostTurn:           hostTurn,
+			turnID:             settlementFacts.TurnID,
+			closeoutID:         closeoutID,
+		})
+		return nil
 	}
 	m.deferredTurnSettlement.put(sessionID, api.SessionIdleDispositionCompleted)
 	return nil
@@ -279,6 +293,22 @@ func (m *Service) SettlePending(ctx context.Context, sessionID string) error {
 		}
 		release()
 		return nil
+	}
+	if entry.settleOnQuiescence {
+		facts := m.buildTurnSettlementFacts(ctx, ctx, sessionID, entry.hostTurn, entry.closeoutID)
+		facts.TurnID = entry.turnID
+		switch loop.Waits.OnTurnComplete(ctx, sessionID, facts) {
+		case loopwake.UserTurnSettled:
+		case loopwake.UserTurnSettleOnQuiescence:
+			if hadDeferred {
+				m.deferredTurnSettlement.putEntry(sessionID, entry)
+			}
+			release()
+			return nil
+		case loopwake.UserTurnContinues:
+			release()
+			return nil
+		}
 	}
 	err = m.settleEntry(ctx, sessionID, entry)
 	if err == nil && completed {
