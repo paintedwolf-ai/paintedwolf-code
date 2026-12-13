@@ -32,3 +32,48 @@ var allWorkflowRunStatusValues = []WorkflowRunStatus{
 func AllWorkflowRunStatusValues() []WorkflowRunStatus {
 	return append([]WorkflowRunStatus(nil), allWorkflowRunStatusValues...)
 }
+
+// IsActive reports whether the value is in the active group: The workflow run
+// is still open and has not settled.
+func (v WorkflowRunStatus) IsActive() bool {
+	switch v {
+	case WorkflowRunStatusRunning, WorkflowRunStatusPaused, WorkflowRunStatusPausedOnChild:
+		return true
+	}
+	return false
+}
+
+// WorkflowRunStatusActiveValues returns the active group in vocab order.
+func WorkflowRunStatusActiveValues() []WorkflowRunStatus {
+	return []WorkflowRunStatus{WorkflowRunStatusRunning, WorkflowRunStatusPaused, WorkflowRunStatusPausedOnChild}
+}
+
+// IsControllable reports whether the value is in the controllable group: The
+// workflow run can be paused, resumed, or shown as the foreground run.
+func (v WorkflowRunStatus) IsControllable() bool {
+	switch v {
+	case WorkflowRunStatusRunning, WorkflowRunStatusPaused:
+		return true
+	}
+	return false
+}
+
+// WorkflowRunStatusControllableValues returns the controllable group in vocab order.
+func WorkflowRunStatusControllableValues() []WorkflowRunStatus {
+	return []WorkflowRunStatus{WorkflowRunStatusRunning, WorkflowRunStatusPaused}
+}
+
+// IsTerminal reports whether the value is in the terminal group: The workflow
+// run has settled and will not transition again.
+func (v WorkflowRunStatus) IsTerminal() bool {
+	switch v {
+	case WorkflowRunStatusComplete, WorkflowRunStatusFailed, WorkflowRunStatusCanceled, WorkflowRunStatusInterrupted:
+		return true
+	}
+	return false
+}
+
+// WorkflowRunStatusTerminalValues returns the terminal group in vocab order.
+func WorkflowRunStatusTerminalValues() []WorkflowRunStatus {
+	return []WorkflowRunStatus{WorkflowRunStatusComplete, WorkflowRunStatusFailed, WorkflowRunStatusCanceled, WorkflowRunStatusInterrupted}
+}

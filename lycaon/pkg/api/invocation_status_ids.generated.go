@@ -41,3 +41,18 @@ func (v InvocationStatus) IsTerminal() bool {
 func InvocationStatusTerminalValues() []InvocationStatus {
 	return []InvocationStatus{InvocationStatusCompleted, InvocationStatusRejected, InvocationStatusError, InvocationStatusInterrupted}
 }
+
+// IsUnsuccessful reports whether the value is in the unsuccessful group: The
+// invocation ended in rejection, error, or interruption.
+func (v InvocationStatus) IsUnsuccessful() bool {
+	switch v {
+	case InvocationStatusRejected, InvocationStatusError, InvocationStatusInterrupted:
+		return true
+	}
+	return false
+}
+
+// InvocationStatusUnsuccessfulValues returns the unsuccessful group in vocab order.
+func InvocationStatusUnsuccessfulValues() []InvocationStatus {
+	return []InvocationStatus{InvocationStatusRejected, InvocationStatusError, InvocationStatusInterrupted}
+}

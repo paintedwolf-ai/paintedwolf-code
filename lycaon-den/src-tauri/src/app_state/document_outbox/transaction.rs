@@ -1,5 +1,5 @@
 use super::storage::{document_dir, header_at, log_generation, log_name, sync_directory};
-use super::{digest, field, format, now, record_kind, record_name, Frame, Header};
+use super::{digest, field, format, now, record_kind, record_name, Frame, Header, RecordKind};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -11,7 +11,7 @@ pub(super) fn address(records: &[Value], old: Option<Value>) -> Result<Value, St
     let Some(checkpoint) = records
         .iter()
         .rev()
-        .find(|r| r["kind"] == "checkpoint")
+        .find(|r| RecordKind::from_value(r) == Some(RecordKind::Checkpoint))
         .or_else(|| records.last())
     else {
         return old.ok_or_else(|| "A new editor outbox requires a document address.".into());
@@ -40,8 +40,8 @@ fn encode(record: &Value) -> Result<Encoded, String> {
     if bytes.len() as u64 > format().max_record_bytes {
         return Err("Editor record exceeds its preservation limit.".into());
     }
-    let kind = record_kind(record)?.to_owned();
-    let checkpoint = kind == "checkpoint";
+    let kind = record_kind(record)?;
+    let checkpoint = kind == RecordKind::Checkpoint;
     Ok(Encoded {
         frame: Frame {
             name: record_name(record)?,
@@ -68,15 +68,17 @@ fn encode(record: &Value) -> Result<Encoded, String> {
 pub(super) fn acknowledge_checkpoints(frames: &mut [Frame], records: &[Value], remove: &[Value]) {
     let acknowledged: HashSet<&str> = records
         .iter()
-        .filter(|r| r["kind"] == "update" && r["acknowledged"] == true)
+        .filter(|r| RecordKind::from_value(r) == Some(RecordKind::Update) && r["acknowledged"] == true)
         .filter_map(|r| r["operationId"].as_str())
         .collect();
-    let format_finished = remove.iter().any(|r| r["kind"] == "format");
+    let format_finished = remove
+        .iter()
+        .any(|r| RecordKind::from_value(r) == Some(RecordKind::Format));
     if acknowledged.is_empty() && !format_finished {
         return;
     }
-    let has_format = frames.iter().any(|frame| frame.kind == "format");
-    for frame in frames.iter_mut().filter(|frame| frame.kind == "checkpoint") {
+    let has_format = frames.iter().any(|frame| frame.kind == RecordKind::Format);
+    for frame in frames.iter_mut().filter(|frame| frame.kind == RecordKind::Checkpoint) {
         let Some(pending) = frame.pending.as_mut() else {
             continue;
         };
@@ -185,7 +187,7 @@ pub(super) fn commit_transaction(
                 digest(format!("{}\0checkpoint\0checkpoint", retention.client_id).as_bytes());
             if !frames
                 .iter()
-                .any(|frame| frame.kind == "checkpoint" && frame.name == name)
+                .any(|frame| frame.kind == RecordKind::Checkpoint && frame.name == name)
             {
                 return Err("The editor recovery checkpoint is unavailable.".into());
             }
@@ -195,7 +197,7 @@ pub(super) fn commit_transaction(
     }
     retained_clients.retain(|client| {
         frames.iter().any(|frame| {
-            frame.kind == "checkpoint"
+            frame.kind == RecordKind::Checkpoint
                 && frame.name == digest(format!("{client}\0checkpoint\0checkpoint").as_bytes())
         })
     });
