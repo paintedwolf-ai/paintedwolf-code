@@ -162,6 +162,7 @@ func (s *Simulator) simulateResidencyPrefix(
 //   - identical first-block keys across 4-token vs 8-token positions,
 //   - offset blocks spanning multiple positions, and
 //   - zero false hits across role or tool_call_id changes.
+//
 // When counter does not expose exact sub-position units (e.g. arbitrary BPE),
 // residency stays conservatively position-granular without assuming additivity.
 func buildResidencyChunks(positions []WirePosition, cumTokens []int, cumDigests []string, counter UnitCounter, blockSize int) []prefixChunk {
