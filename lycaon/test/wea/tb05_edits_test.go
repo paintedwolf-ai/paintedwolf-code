@@ -36,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/nativefixture"
 	"github.com/lycaon/lycaon/internal/tools/readcaps"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -789,12 +790,23 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		}
 	})
 
-	t.Run("mixed_eol_replace_lines_preserves_outside_line_terminators", func(t *testing.T) {
+	t.Run("mixed_eol_write_preserves_outside_line_terminators", func(t *testing.T) {
 		mixed := "line1_crlf\r\nline2_target\nline3_lf\n"
-		replaced, err := native.ReplaceLineRange("mixed.txt", mixed, 2, 2, "line2_REPLACED")
-		if err != nil {
-			t.Fatalf("ReplaceLineRange mixed: %v", err)
+		h := newTB05Harness(t, map[string][]byte{"mixed.txt": []byte(mixed)})
+		doc, ok, err := h.service.OpenText(ctx, h.projectID, sourcebranch.Trunk, h.rootID, "mixed.txt")
+		if err != nil || !ok {
+			t.Fatalf("OpenText mixed.txt: ok=%v err=%v", ok, err)
 		}
+		want := "line1_crlf\r\nline2_REPLACED\nline3_lf\n"
+		res, err := h.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
+			ProjectID: h.projectID, DocumentID: doc.ID, ExpectedRevision: doc.Revision,
+			Content: want, OperationID: uuid.NewString(),
+			SessionID: "chat-e08", Turn: 1, ToolCallID: "call-e08-mixed", ToolName: "write",
+		})
+		if err != nil || !res.Saved {
+			t.Fatalf("ApplyAgentEdit mixed: err=%v res=%+v", err, res)
+		}
+		replaced := string(h.readDisk("mixed.txt"))
 		if !strings.HasPrefix(replaced, "line1_crlf\r\n") {
 			t.Fatalf("outside CRLF line terminator altered: %q", replaced)
 		}
@@ -814,7 +826,9 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		if doc, ok, err := h.service.OpenText(ctx, h.projectID, sourcebranch.Trunk, h.rootID, "bad.txt"); err != nil || ok || doc != nil {
 			t.Fatalf("invalid UTF-8 file should not open as editable text: doc=%v ok=%v err=%v", doc, ok, err)
 		}
-		if _, err := native.ReplaceLineRange("bin.txt", "ok\n", 1, 1, "bad\x00nul"); err == nil {
+		if _, err := (&native.WriteTool{Boundary: nativefixture.Boundary(t)}).Run(ctx, map[string]any{
+			"path": "bin.txt", "content": "bad\x00nul",
+		}, nativefixture.Context(h.rootDir)); err == nil {
 			t.Fatalf("expected WRITE_BINARY_DENIED on NUL byte")
 		} else if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != "WRITE_BINARY_DENIED" {
 			t.Fatalf("unexpected error code for NUL byte: %v", err)
@@ -856,9 +870,11 @@ func TestWEATB05_E08_EncodingsSizesAndSecretSpans(t *testing.T) {
 		if _, _, err := textfile.Open(over, limits); err == nil {
 			t.Fatalf("D17 over 8 MiB MUST be refused")
 		}
-		// Mutation ceiling: 4 MiB + 1 refused by ReplaceLineRange guard.
+		// Mutation ceiling: 4 MiB + 1 refused by WriteTool guard.
 		overMut := strings.Repeat("b", readcaps.MaxMutationBytes+1)
-		if _, err := native.ReplaceLineRange("big.txt", "x\n", 1, 1, overMut); err == nil {
+		if _, err := (&native.WriteTool{Boundary: nativefixture.Boundary(t)}).Run(ctx, map[string]any{
+			"path": "big.txt", "content": overMut,
+		}, nativefixture.Context(h.rootDir)); err == nil {
 			t.Fatalf("mutation over MaxMutationBytes (4 MiB) MUST be refused")
 		}
 	})
