@@ -553,6 +553,7 @@ type TreeStores struct {
 	limit         int
 	treeDir       string
 	treeLifecycle treeRWMutex
+	fencedMu      sync.Mutex
 	fenced        map[rootBinding]int
 	// gates hold new stores back while lifecycle work does its file I/O
 	// outside the tree locks. Guarded by treeLifecycle.

@@ -62,9 +62,9 @@ func (c *TreeStores) isRootFenced(projectID, rootPath string) bool {
 	if c == nil {
 		return false
 	}
-	c.mu.Lock()
-	fenced := c.fenced[rootBinding{projectID, rootPath}] > 0
-	c.mu.Unlock()
+	c.fencedMu.Lock()
+	fenced := c.fenced[rootBinding{projectID, filepath.Clean(rootPath)}] > 0
+	c.fencedMu.Unlock()
 	return fenced
 }
 
@@ -124,10 +124,11 @@ func (c *TreeStores) WarmDeclarations(ctx context.Context, projectID string, roo
 			defer release()
 		}
 		_, _ = c.EnumerateDeclarations(runCtx, DeclarationQuery{
-			ProjectID: projectID,
-			Root:      store.root,
-			Scope:     scope,
-			Extractor: extractor,
+			ProjectID:      projectID,
+			Root:           store.root,
+			Scope:          scope,
+			Extractor:      extractor,
+			backgroundWarm: true,
 		})
 	}()
 }
@@ -198,18 +199,11 @@ func (c *TreeStores) EnumerateDeclarations(ctx context.Context, req DeclarationQ
 		draftPaths[p] = struct{}{}
 	}
 
-	store.writeMu.Lock()
-	db, err := openDeclarationDB(ctx, store.file)
-	if err != nil {
-		store.writeMu.Unlock()
-		return DeclarationResult{}, err
-	}
-	meta, _, err := ensureDeclarationParserVersion(ctx, db, parserVersion)
-	store.writeMu.Unlock()
-	defer func() { _ = db.Close() }()
+	db, meta, releaseDB, err := store.acquireDB(ctx, parserVersion)
 	if err != nil {
 		return DeclarationResult{}, err
 	}
+	defer releaseDB()
 
 	// Snapshot invalidation sequence WITHOUT consuming it; consumption occurs
 	// only after successful publication of the affected paths/scope.
@@ -387,11 +381,15 @@ func (c *TreeStores) reconcileDeclarationStore(
 	} else if len(stale) > 0 {
 		batchSize := req.MaxFilesPerBatch
 		if batchSize <= 0 {
-			batchSize = defaultDeclBatchSize
+			if req.backgroundWarm {
+				batchSize = 16
+			} else {
+				batchSize = defaultDeclBatchSize
+			}
 		}
 		scanned, rev, pubErrs, pubReasons, scanErr := scanDeclarationBatches(
 			ctx, c, store, osRoot, db, parserVersion, scanGen, dirty.seq,
-			policy, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes,
+			policy, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes, req.backgroundWarm,
 		)
 		filesScanned = scanned
 		if rev > 0 {
@@ -718,6 +716,7 @@ func scanDeclarationBatches(
 	stale []declDiscoveredFile,
 	batchSize int,
 	maxBytes int64,
+	backgroundWarm bool,
 ) (int, uint64, []DeclarationFileError, []string, error) {
 	scanned := 0
 	var lastRev uint64
@@ -731,7 +730,11 @@ func scanDeclarationBatches(
 		end := min(start+batchSize, len(stale))
 		chunk := stale[start:end]
 
-		currentFiles, _, err := loadDeclFiles(ctx, db)
+		chunkPaths := make([]string, len(chunk))
+		for i, f := range chunk {
+			chunkPaths[i] = f.path
+		}
+		currentFiles, err := loadDeclFilesForPaths(ctx, db, chunkPaths)
 		if err != nil {
 			return scanned, lastRev, pubErrors, pubReasons, err
 		}
@@ -803,6 +806,15 @@ func scanDeclarationBatches(
 		}
 		if cancelErr != nil {
 			return scanned, lastRev, pubErrors, pubReasons, cancelErr
+		}
+		if backgroundWarm && end < len(stale) {
+			timer := time.NewTimer(2 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return scanned, lastRev, pubErrors, pubReasons, ctx.Err()
+			case <-timer.C:
+			}
 		}
 	}
 	return scanned, lastRev, pubErrors, pubReasons, nil
