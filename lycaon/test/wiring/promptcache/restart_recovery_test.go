@@ -519,9 +519,15 @@ func TestPC08TrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 			}
 			fromOrd, err1 := strconv.ParseInt(fromStr, 10, 64)
 			throughOrd, err2 := strconv.ParseInt(throughStr, 10, 64)
-			if err1 != nil || err2 != nil || fromOrd < 1 || fromOrd > 2 || throughOrd != firstTailOrd-1 {
-				t.Fatalf("%s: omission signal %q does not match omitted range ending at %d",
-					label, sig, firstTailOrd-1)
+			if err1 != nil || err2 != nil || fromOrd != 2 || throughOrd != firstTailOrd-1 {
+				t.Fatalf("%s: omission signal %q = (%d..%d), want exact 2..%d (excluding retained ord 1)",
+					label, sig, fromOrd, throughOrd, firstTailOrd-1)
+			}
+			for _, m := range msgs {
+				if m.Ord >= fromOrd && m.Ord <= throughOrd {
+					t.Fatalf("%s: omission signal %q overlaps retained row ord=%d (%s)",
+						label, sig, m.Ord, m.ID)
+				}
 			}
 			return msgs[openerIdx].Content
 		}
@@ -616,6 +622,143 @@ func TestPC08TrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 		}
 		if !bytes.Equal(snapConv, fbConv) {
 			t.Fatalf("snapshot vs fallback converged wire differed (len %d vs %d)", len(snapConv), len(fbConv))
+		}
+	})
+
+	t.Run("later distinct surviving intent preserves exact disjoint omission ranges across snapshot fallback and restart", func(t *testing.T) {
+		assertDisjointIntentProjection := func(t *testing.T, label string, rows []api.Message) (sig string, intentContent string) {
+			t.Helper()
+			var noticeIndices []int
+			intentIdx := -1
+			firstTailIdx := -1
+			var firstTailOrd int64
+			for i, m := range rows {
+				if m.ID == "host-history-coverage" {
+					noticeIndices = append(noticeIndices, i)
+				}
+				if m.ID == "later-intent" {
+					intentIdx = i
+				}
+				if firstTailIdx < 0 && m.Ord > 6 {
+					firstTailIdx = i
+					firstTailOrd = m.Ord
+				}
+			}
+			if intentIdx < 0 || rows[intentIdx].Ord != 6 {
+				t.Fatalf("%s: later surviving intent (ord 6) missing from projected rows", label)
+			}
+			if len(noticeIndices) != 2 {
+				t.Fatalf("%s: expected 2 disjoint omission notices around ord 6, got %d (%v)", label, len(noticeIndices), noticeIndices)
+			}
+			n1, n2 := noticeIndices[0], noticeIndices[1]
+			if !(n1 < intentIdx && intentIdx < n2 && n2 < firstTailIdx) {
+				t.Fatalf("%s: expected notice1(%d) < later-intent(%d) < notice2(%d) < firstTail(%d, ord=%d)",
+					label, n1, intentIdx, n2, firstTailIdx, firstTailOrd)
+			}
+			wantSig1 := "history-omission:1:5"
+			wantSig2 := fmt.Sprintf("history-omission:7:%d", firstTailOrd-1)
+			if rows[n1].HostSignalID != wantSig1 {
+				t.Fatalf("%s: first disjoint notice signal = %q, want %q", label, rows[n1].HostSignalID, wantSig1)
+			}
+			if rows[n2].HostSignalID != wantSig2 {
+				t.Fatalf("%s: second disjoint notice signal = %q, want %q", label, rows[n2].HostSignalID, wantSig2)
+			}
+			for _, m := range rows {
+				if (m.Ord >= 1 && m.Ord <= 5) || (m.Ord >= 7 && m.Ord <= firstTailOrd-1) {
+					t.Fatalf("%s: disjoint omission notices overlap retained row ord=%d (%s)", label, m.Ord, m.ID)
+				}
+			}
+			var b strings.Builder
+			for _, m := range rows {
+				fmt.Fprintf(&b, "%s:%d:%s|", m.ID, m.Ord, m.HostSignalID)
+			}
+			return b.String(), rows[intentIdx].Content
+		}
+
+		runMode := func(t *testing.T, useSnapshot bool) (sigInit, sigWarm, sigRestart, sigConv string) {
+			t.Helper()
+			workspaceDir := t.TempDir()
+			st := storetest.New(t, testdbseed.DefaultProjectID)
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{
+				Posture: api.SessionPostureBuild,
+			}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			sess.AgentType = orchestration.ProfileCoordinator
+			sess.WorkspacePath = workspaceDir
+
+			// Turn 1: earlier opener (ord 1) + 2 small exchanges (ord 2..5).
+			err = st.Transcript.AppendMessages(ctx, sess.ID, api.Message{
+				ID:      "earlier-opener",
+				Role:    api.MessageRoleUser,
+				Content: "Earlier turn opener that is omitted once later turn fills the tail.",
+			})
+			testutil.FailErr(t, "seed earlier opener", err)
+			pc08AppendToolExchange(t, st, sess.ID, 1, "earlier turn observation 1")
+			pc08AppendToolExchange(t, st, sess.ID, 2, "earlier turn observation 2")
+
+			// Turn 2: later distinct surviving intent (ord 6) + 24 large exchanges (ord 7..54).
+			err = st.Transcript.AppendMessages(ctx, sess.ID, api.Message{
+				ID:      "later-intent",
+				Role:    api.MessageRoleUser,
+				Content: "Later distinct surviving user intent at ord 6.",
+			})
+			testutil.FailErr(t, "seed later intent", err)
+			// Refresh session snapshot so CurrentTurn reflects Turn 2.
+			sess, err = st.Sessions.Get(ctx, sess.ID)
+			testutil.FailErr(t, "reload session", err)
+			sess.AgentType = orchestration.ProfileCoordinator
+			sess.WorkspacePath = workspaceDir
+
+			cfg := compaction.DefaultCompactionConfig()
+			cfg.ModelContextWindow = 65536
+			cfg.HardCeilingTokens = 20000
+			cfg.TargetTokens = 10000
+
+			largeBody := strings.Repeat("later-intent disjoint omission parity payload. ", 420)
+			for i := 3; i <= 26; i++ {
+				pc08AppendToolExchange(t, st, sess.ID, i, largeBody)
+			}
+
+			svc1 := pc08NewHistoryServiceWithMode(t, st, cfg, useSnapshot)
+			rows1, err := svc1.Load(ctx, sess)
+			testutil.FailErr(t, "load initial", err)
+			var intentContent string
+			sigInit, intentContent = assertDisjointIntentProjection(t, "initial", rows1)
+
+			pc08AppendToolExchange(t, st, sess.ID, 27, "warm append observation 27")
+			rowsWarm, err := svc1.Load(ctx, sess)
+			testutil.FailErr(t, "load warm", err)
+			var gotContent string
+			sigWarm, gotContent = assertDisjointIntentProjection(t, "warm", rowsWarm)
+			if gotContent != intentContent {
+				t.Fatalf("later surviving intent changed on warm append: %q vs %q", intentContent, gotContent)
+			}
+
+			// Fresh Service restart over the same durable SQLite store.
+			pc08AppendToolExchange(t, st, sess.ID, 28, "post-restart observation 28")
+			svc2 := pc08NewHistoryServiceWithMode(t, st, cfg, useSnapshot)
+			rowsRestart, err := svc2.Load(ctx, sess)
+			testutil.FailErr(t, "load restart", err)
+			sigRestart, gotContent = assertDisjointIntentProjection(t, "restart", rowsRestart)
+			if gotContent != intentContent {
+				t.Fatalf("later surviving intent changed on restart: %q vs %q", intentContent, gotContent)
+			}
+
+			pc08AppendToolExchange(t, st, sess.ID, 29, "post-restart converged observation 29")
+			rowsConv, err := svc2.Load(ctx, sess)
+			testutil.FailErr(t, "load converged", err)
+			sigConv, gotContent = assertDisjointIntentProjection(t, "converged", rowsConv)
+			if gotContent != intentContent {
+				t.Fatalf("later surviving intent changed on convergence: %q vs %q", intentContent, gotContent)
+			}
+			return sigInit, sigWarm, sigRestart, sigConv
+		}
+
+		sInit, sWarm, sRestart, sConv := runMode(t, true)
+		fInit, fWarm, fRestart, fConv := runMode(t, false)
+		if sInit != fInit || sWarm != fWarm || sRestart != fRestart || sConv != fConv {
+			t.Fatalf("snapshot vs fallback disjoint-intent projections differed:\ninit: %q vs %q\nwarm: %q vs %q\nrestart: %q vs %q\nconv: %q vs %q",
+				sInit, fInit, sWarm, fWarm, sRestart, fRestart, sConv, fConv)
 		}
 	})
 }
