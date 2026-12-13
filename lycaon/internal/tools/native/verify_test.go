@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -171,5 +173,109 @@ func TestVerifyWholeProgramVerdictPreservesEarlierNonzeroExecution(t *testing.T)
 	child := result.NonzeroExecutions[0]
 	if child.StatusCode == nil || *child.StatusCode != 7 || !child.OwnerInvoked || child.ExecutionID == "" || child.SourceUnitID != "submitted" || len(child.Outputs) == 0 {
 		t.Fatalf("earlier execution evidence = %+v", child)
+	}
+}
+
+func TestVerifyObjectiveCheckerWithRuntimeProgressStoreInlineAndFallback(t *testing.T) {
+	f := programtest.New(t, programtest.Options{Tools: []string{"verify"}})
+	store := progress.NewSQLStore(f.Database)
+	ledger := sourceledger.New(f.Database, t.TempDir(), sourceledger.Timing{})
+	t.Cleanup(func() { testutil.FailErr(t, "close source snapshot store", ledger.Snapshots.Close()) })
+
+	rev, rootDigest := sourceledger.VerificationState(t.Context(), ledger.Inventory, f.Dir)
+	if rev == "" || rootDigest == "" {
+		t.Fatal("fixture source identity unavailable")
+	}
+
+	rootFn := func(context.Context, string) string { return f.Session }
+	f.Runtime.ProgressStore = store
+	f.Runtime.RootSession = rootFn
+
+	const turnID, asstID = "turn-verify", "asst-verify"
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	_, err := f.Database.ExecContext(t.Context(), `
+		INSERT INTO session_entries (id, session_id, ord, created_at)
+		VALUES ('entry-turn-verify', ?, 1, ?), ('entry-asst-verify', ?, 2, ?)`,
+		f.Session, now, f.Session, now)
+	testutil.FailErr(t, "seed turn entries", err)
+	_, err = f.Database.ExecContext(t.Context(), `
+		INSERT INTO messages (id, entry_id, session_id, role, origin, authority, trust_tier, kind, content, seq, ord, ts)
+		VALUES (?, 'entry-turn-verify', ?, 'user', 'user', 'user', 'trusted', 'message', 'verify', 1, 1, ?),
+		       (?, 'entry-asst-verify', ?, 'assistant', 'model', 'none', 'untrusted', 'message', 'running', 2, 2, ?)`,
+		turnID, f.Session, now, asstID, f.Session, now)
+	testutil.FailErr(t, "seed turn messages", err)
+
+	f.Configure = func(tc *tools.ToolContext) {
+		tc.Turn.UserIntentID = turnID
+		tc.Source.Observations = ledger.Inventory
+		tc.Effects.Out = &tools.ToolInvocationOut{}
+	}
+
+	// Declare objective p1 matching exact command "sleep 0".
+	exactMut, err := progress.PrepareMutation(map[string]any{
+		"add": []any{map[string]any{"label": "Exact native check"}},
+		"objective": map[string]any{
+			"artifact":  map[string]any{"kind": "source_tree", "identity": rootDigest, "version": rev},
+			"predicate": map[string]any{"kind": "exit_status", "checker": "sleep 0", "selector": "exact", "expected": "0"},
+		},
+	})
+	testutil.FailErr(t, "prepare exact objective", err)
+	exactAdded, err := store.Apply(t.Context(), f.Session, exactMut, progress.ApplyOptions{TurnID: turnID})
+	testutil.FailErr(t, "apply exact objective", err)
+	exactObjID := exactAdded.AddedItemIDs[0]
+
+	receipts := f.Recorder.VerificationReceipts()
+	tool := &native.VerifyTool{
+		Programs:      f.Runtime,
+		Progress:      store,
+		RootSession:   rootFn,
+		ChildReceipt:  receipts.ReadChild,
+		SingleChild:   receipts.SingleChild,
+		MatchingChild: receipts.MatchingChild,
+	}
+	invokeVerify := func(args map[string]any) (string, error) {
+		return f.Invoke(t, t.Context(), "verify", args, func(ctx context.Context, a map[string]any, tc tools.ToolContext) (string, error) {
+			_, updErr := f.Database.ExecContext(ctx, `UPDATE invocation_receipts SET assistant_message_id = ? WHERE id = ?`, asstID, tc.Invocation.ID)
+			testutil.FailErr(t, "bind receipt assistant message", updErr)
+			return tool.Run(ctx, a, tc)
+		})
+	}
+
+	// 1. Exact check settles inline (single settlement) and returns VerificationRecord for this program's child.
+	rawExact, err := invokeVerify(map[string]any{
+		"objective_id": exactObjID,
+		"command":      "sleep 0",
+	})
+	testutil.FailErr(t, "run exact verify objective", err)
+	var rec progress.VerificationRecord
+	testutil.FailErr(t, "decode verification record", json.Unmarshal([]byte(rawExact), &rec))
+	if rec.Decision.Status != "verified" || len(rec.History) != 1 || rec.Decision.ReceiptID == "" {
+		t.Fatalf("expected inline-settled verified record with 1 history attempt, got %s", rawExact)
+	}
+	exactChildID := rec.Decision.ReceiptID
+
+	// 2. Later variant on the SAME objective (with earlier history already present) must NOT return stale
+	// VerificationRecord and must preserve the raw scoped ProgramOutcome without adding a second observation.
+	rawVariant, err := invokeVerify(map[string]any{
+		"objective_id": exactObjID,
+		"command":      "sleep 0.01",
+	})
+	testutil.FailErr(t, "run later variant on same objective", err)
+	var outcome command.ProgramOutcome
+	testutil.FailErr(t, "decode raw program outcome", json.Unmarshal([]byte(rawVariant), &outcome))
+	if outcome.ResultVersion != 2 || outcome.Status != 0 || outcome.Outcome != "passed" || outcome.ProgramID == "" {
+		t.Fatalf("expected raw ProgramOutcome fallback for variant, got %s", rawVariant)
+	}
+	snap, err := store.Snapshot(t.Context(), f.Session)
+	testutil.FailErr(t, "snapshot after variant run", err)
+	var foundExact *progress.VerificationRecord
+	for _, row := range snap.Rows {
+		if row.ID == exactObjID {
+			foundExact = row.Verification
+			break
+		}
+	}
+	if foundExact == nil || len(foundExact.History) != 1 || foundExact.Decision.ReceiptID != exactChildID {
+		t.Fatalf("variant mutated earlier exact verification history (rows=%d): %+v", len(snap.Rows), foundExact)
 	}
 }
