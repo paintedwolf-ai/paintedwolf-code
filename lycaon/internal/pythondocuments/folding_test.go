@@ -18,7 +18,7 @@ func TestOverlayNameFoldingMatchesVolumeSemantics(t *testing.T) {
 
 	t.Run("folding root collapses case and unicode aliases to one key and pin", func(t *testing.T) {
 		store := NewMemoryDocumentStore()
-		store.Seed("root-fold", "", "README.md", []byte("initial"))
+		store.SetSaved("root-fold", "", "README.md", []byte("initial"), 0o644)
 		adapter := NewOverlayAdapter(OverlayConfig{
 			ExecutionID: "exec-fold-on",
 			Store:       store,
@@ -57,8 +57,8 @@ func TestOverlayNameFoldingMatchesVolumeSemantics(t *testing.T) {
 
 	t.Run("case-sensitive root keeps distinct case spellings separate", func(t *testing.T) {
 		store := NewMemoryDocumentStore()
-		store.Seed("root-cs", "", "README.md", []byte("upper"))
-		store.Seed("root-cs", "", "readme.md", []byte("lower"))
+		store.SetSaved("root-cs", "", "README.md", []byte("upper"), 0o644)
+		store.SetSaved("root-cs", "", "readme.md", []byte("lower"), 0o644)
 		adapter := NewOverlayAdapter(OverlayConfig{
 			ExecutionID: "exec-fold-off",
 			Store:       store,
@@ -102,8 +102,7 @@ func TestOverlayNameFoldingMatchesVolumeSemantics(t *testing.T) {
 		dir := t.TempDir()
 		folding := layeredfs.ProbeNameFolding(dir)
 		testutil.FailErr(t, "write Upper.txt", os.WriteFile(filepath.Join(dir, "Upper.txt"), []byte("v1"), 0o644))
-		store, err := NewHostDocumentStore([]HostRootConfig{{ID: "r1", Dir: dir}}, nil, nil)
-		testutil.FailErr(t, "new host store", err)
+		store := NewHostDocumentStore([]HostRootConfig{{ID: "r1", Dir: dir}}, nil, nil)
 		adapter := NewOverlayAdapter(OverlayConfig{
 			ExecutionID: "exec-probed-folding",
 			Store:       store,
