@@ -313,6 +313,9 @@ func TestManagedWriteExecuteYqGuardedRotationAndInvariants(t *testing.T) {
 	testutil.FailErr(t, "parse yq json", err)
 	res, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	testutil.FailErr(t, "execute yq json", err)
+	if !res.Published {
+		t.Fatal("expected yq json write to publish")
+	}
 	gotJSON, err := os.ReadFile(jsonPath)
 	testutil.FailErr(t, "read config.json", err)
 	if !strings.Contains(string(gotJSON), `"n":1.50`) || !strings.Contains(string(gotJSON), `\nline-one-abc\n`) {
@@ -327,6 +330,9 @@ func TestManagedWriteExecuteYqGuardedRotationAndInvariants(t *testing.T) {
 	testutil.FailErr(t, "parse yq toml", err)
 	res, err = managedwrite.Execute(t.Context(), env.deps, env.tc, req)
 	testutil.FailErr(t, "execute yq toml", err)
+	if !res.Published {
+		t.Fatal("expected yq toml write to publish")
+	}
 	gotTOML, err := os.ReadFile(tomlPath)
 	testutil.FailErr(t, "read config.toml", err)
 	if !strings.Contains(string(gotTOML), `\nline-one-abc\n`) {

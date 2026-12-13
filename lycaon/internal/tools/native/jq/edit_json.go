@@ -207,10 +207,6 @@ func (d *jsonEdit) encodeWithLimit(results []editValue, maxBytes int64) (string,
 	return d.encodeWithIndentLimit(results, indent, maxBytes)
 }
 
-func (d *jsonEdit) encodeWithIndent(results []editValue, indent string) (string, error) {
-	return d.encodeWithIndentLimit(results, indent, 0)
-}
-
 func (d *jsonEdit) encodeWithIndentLimit(results []editValue, indent string, maxBytes int64) (string, error) {
 	bb := &boundedBuilder{limit: maxBytes}
 	for i, r := range results {

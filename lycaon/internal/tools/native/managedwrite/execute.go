@@ -296,7 +296,7 @@ func lineMatchesAddress(addr *LineAddress, lineNum, totalLines int) bool {
 	if addr == nil || addr.FirstKind == AddrNone {
 		return true
 	}
-	inRange := false
+	var inRange bool
 	first := resolveAddrLine(addr.FirstKind, addr.FirstLine, totalLines)
 	if addr.SecondKind == AddrNone {
 		inRange = lineNum == first
