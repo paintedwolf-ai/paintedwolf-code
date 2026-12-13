@@ -1,11 +1,13 @@
 package compaction
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
+	"github.com/lycaon/lycaon/internal/sourceref"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/tokenest"
@@ -104,10 +106,6 @@ func TestSourceDataFailureRetainsAllReferences(t *testing.T) {
 			t.Fatal("failed source was marked summarized")
 		}
 	}
-	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
-	if _, err := BuildCompactionInput(t.Context(), SessionInfo{}, rows, 2048, 64); err == nil {
-		t.Fatal("invalid direct source accepted")
-	}
 }
 
 func TestEmptyAssistantCallsReceiveSummaryDisposition(t *testing.T) {
@@ -145,5 +143,52 @@ func TestToolEvidencePageBudgetKeepsPartialDisposition(t *testing.T) {
 	}
 	if sources[0].Disposition != "partial_summary_and_reference" || sources[1].Disposition != "reference" {
 		t.Fatalf("incorrect source coverage: %+v", sources)
+	}
+}
+
+func TestCompactionInputDropsSourceContextWithRows(t *testing.T) {
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
+	var messages []ContextMessage
+	for i := range 60 {
+		target := api.NavigationTarget{ProjectID: "p", RootID: "r", Path: fmt.Sprintf("module%d/a.go", i), EntryKind: api.NavigationEntryKindFile}
+		row := ContextMessage{ID: fmt.Sprintf("m%d", i), Ord: int64(i + 1), Role: string(api.MessageRoleTool), Content: target.Path + " " + strings.Repeat("padding ", 20)}
+		row.SourceContext = &api.SourceContext{Locations: []api.NavigationTarget{target}}
+		messages = append(messages, row)
+	}
+	_, rows, err := prepareContinuationSources(messages)
+	testutil.FailErr(t, "prepare compaction sources", err)
+	page, err := buildCompactionPage(t.Context(), SessionInfo{ID: "s"}, rows, summaryPageCursor{partNumber: 1}, 1024, 64)
+	testutil.FailErr(t, "fit compaction page", err)
+	if len(page.Messages) == 0 || len(page.Messages) >= len(messages) {
+		t.Fatalf("fixture did not drop input rows: messages=%d total=%d", len(page.Messages), len(messages))
+	}
+	if len(page.Messages) != len(page.Parts) {
+		t.Fatalf("page messages=%d parts=%d", len(page.Messages), len(page.Parts))
+	}
+	wantPaths := make(map[string]bool)
+	for i, part := range page.Parts {
+		wantPath := fmt.Sprintf("module%d/a.go", part.RowIndex)
+		if page.Messages[i].SourceContext == nil || len(page.Messages[i].SourceContext.Locations) != 1 || page.Messages[i].SourceContext.Locations[0].Path != wantPath {
+			t.Fatalf("page.Messages[%d].SourceContext = %+v, want %q", i, page.Messages[i].SourceContext, wantPath)
+		}
+		if strings.Contains(part.Payload, "a.go") {
+			wantPaths[wantPath] = true
+		}
+	}
+	if len(wantPaths) == 0 {
+		t.Fatal("fixture retained no mentioned source paths")
+	}
+	got := sourceref.ForResponse(page.Messages, "a.go")
+	if got == nil || len(got.Locations) != len(wantPaths) {
+		t.Fatalf("retained locations = %+v, want exact count %d", got, len(wantPaths))
+	}
+	for _, loc := range got.Locations {
+		if !wantPaths[loc.Path] {
+			t.Fatalf("dropped compaction row supplied source %q (wanted %v)", loc.Path, wantPaths)
+		}
+		delete(wantPaths, loc.Path)
+	}
+	if len(wantPaths) != 0 {
+		t.Fatalf("included compaction rows missing sources: %v", wantPaths)
 	}
 }
