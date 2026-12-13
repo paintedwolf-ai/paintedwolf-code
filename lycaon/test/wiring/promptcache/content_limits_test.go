@@ -49,14 +49,15 @@ func (s stubSettingsProvider) SessionLimits(string) settings.SessionLimits { ret
 
 // pc10AnthropicLoopbackClient registers ONE stable per-cell direct-Anthropic
 // provider on the host llm.Registry once per boot with the cell's declared
-// physical context window, correlates each concurrent request via context-bound
-// x-api-key metadata without changing provider identity, establishes controls
-// before production screening, and lets Registry.Get perform outbound screening.
+// physical context window and a stable fixture credential, passing correlation
+// outside auth via a loopback-only RoundTripper, establishing controls before
+// production screening, and letting Registry.Get perform outbound screening.
 type pc10AnthropicLoopbackClient struct {
 	loopbackURL  string
 	policy       providerprofile.PromptCachePolicy
 	providerID   string
 	modelID      string
+	apiKey       string
 	windowTokens int
 	bootID       string
 	registryFn   func() *llm.Registry
@@ -93,9 +94,13 @@ func (c *pc10AnthropicLoopbackClient) resolveRoute() (modelcall.Provider, string
 		if win <= 0 {
 			win = 131072
 		}
-		ap := anthropic.New(provID, c.loopbackURL, "fixture-key", []modelinfo.Entry{{ID: modelID, ContextLength: win}}).
+		apiKey := strings.TrimSpace(c.apiKey)
+		if apiKey == "" {
+			apiKey = "fixture-key"
+		}
+		ap := anthropic.New(provID, c.loopbackURL, apiKey, []modelinfo.Entry{{ID: modelID, ContextLength: win}}).
 			WithPromptCache(c.policy).
-			WithTokenSource(correlationTokenFromContext)
+			WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
 		if err := reg.Register(ap); err != nil {
 			ap.CloseIdleConnections()
 			c.initErr = fmt.Errorf("register stable anthropic provider %s: %w", provID, err)
@@ -1220,5 +1225,148 @@ func TestPC10Decision007ExplicitOver196608WithExcessiveInlineToolResult(t *testi
 		if !coldRep.HasViolation(want.inv, want.cause) {
 			t.Errorf("injected cold rewrite must fail [%s/%s] against unchanged reference, got %+v", want.inv, want.cause, coldRep.Violations)
 		}
+	}
+}
+
+// TestPC10CorrelationIndependenceAndCredentialRotationIsolation proves that:
+//  1. Changing loopback correlation metadata alone (same route, same stable
+//     credential) preserves x-api-key, ControlCapture.CredentialGeneration, and
+//     provider cache hits (correlation never perturbs cache identity).
+//  2. Rotating the actual provider credential (apiKey) changes both x-api-key
+//     and ControlCapture.CredentialGeneration, isolating bridge/cache identity
+//     across distinct credentials.
+func TestPC10CorrelationIndependenceAndCredentialRotationIsolation(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	clk := promptcachesim.NewFakeClock(t0)
+	sim := promptcachesim.NewSimulator(clk)
+	counter := promptcachesim.NewFixtureCounter("pc10-cred-iso", func(s string) int { return max(1, len(s)/4) })
+	claudePolicy := providerprofile.PromptCachePolicy{
+		Profile: "anthropic",
+		Mode:    providerprofile.PromptCacheExplicitBreakpoints,
+		Lifetime: providerprofile.PromptCacheLifetime{
+			Standing: providerprofile.CacheDuration(time.Hour),
+			History:  providerprofile.CacheDuration(5 * time.Minute),
+		},
+	}
+	claudeProf := promptcachesim.ResolveProfile(claudePolicy, promptcachesim.GrammarAnthropicMessages, "claude-sonnet-4-6")
+
+	var mu sync.Mutex
+	var observedKeys []string
+	var observedReads []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		apiKey := r.Header.Get("x-api-key")
+		parsed, pErr := promptcachesim.ParseAnthropicRequest(raw, claudeProf, counter, promptcachesim.ParseOptions{HasVolatileTail: true})
+		if pErr != nil {
+			http.Error(w, pErr.Error(), http.StatusBadRequest)
+			return
+		}
+		res, sErr := sim.Simulate(promptcachesim.SimRequest{
+			Profile: claudeProf,
+			Namespace: promptcachesim.Namespace{
+				RouteID:      "pc10-cred-iso-route",
+				Model:        parsed.Model,
+				AccountScope: apiKey, // real credential scopes provider residency
+			},
+			Counter: counter,
+			Parsed:  parsed,
+		})
+		if sErr != nil {
+			http.Error(w, sErr.Error(), http.StatusBadRequest)
+			return
+		}
+		mu.Lock()
+		observedKeys = append(observedKeys, apiKey)
+		observedReads = append(observedReads, res.Bins.Read)
+		mu.Unlock()
+		clk.Advance(2 * time.Second)
+		w.Header().Set("content-type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":          "msg_cred_iso",
+			"type":        "message",
+			"role":        "assistant",
+			"model":       "claude-sonnet-4-6",
+			"content":     []map[string]any{{"type": "text", "text": "ok"}},
+			"stop_reason": "end_turn",
+			"usage": map[string]any{
+				"input_tokens":                res.Bins.Uncached,
+				"output_tokens":               8,
+				"cache_read_input_tokens":     res.Bins.Read,
+				"cache_creation_input_tokens": res.Bins.TotalWrites(),
+			},
+		})
+	}))
+	defer srv.Close()
+
+	makeReq := func(callID string) modelcall.CompletionRequest {
+		thinkOff := false
+		return modelcall.CompletionRequest{
+			Model:            "claude-sonnet-4-6",
+			ThinkingOverride: &modelcall.ThinkingOverride{Enabled: &thinkOff},
+			ControlCapture:   &modelcall.RequestControlCapture{},
+			Debug: modelcall.RequestDebug{
+				SessionID:    "pc10-cred-iso-sess",
+				AgentType:    "coordinator",
+				ProducerKind: modelcall.ProducerCoordinator,
+				CallID:       callID,
+			},
+			Messages: []api.Message{
+				{Role: api.MessageRoleSystem, Content: strings.Repeat("standing policy block ", 260), PromptCacheBreakpoint: api.PromptCacheTierStanding},
+				{Role: api.MessageRoleUser, Content: "canonical history turn", PromptCacheBreakpoint: api.PromptCacheTierHistory},
+				{Role: api.MessageRoleUser, Content: "volatile tail"},
+			},
+		}
+	}
+
+	// 1. Same stable credential ("fixture-key-v1"), two distinct correlation tokens ->
+	//    identical x-api-key, identical CredentialGeneration, warm cache hit on call 2.
+	p1 := anthropic.New("pc10-cred-iso-route", srv.URL, "fixture-key-v1", []modelinfo.Entry{{ID: "claude-sonnet-4-6", ContextLength: 131072}}).
+		WithPromptCache(claudePolicy).
+		WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
+	t.Cleanup(p1.CloseIdleConnections)
+
+	req1 := makeReq("call-1")
+	ctx1 := withWireCorrelation(context.Background(), wireCorrelation{logicalID: "boot1:call-1", producer: modelcall.ProducerCoordinator, step: 1, routeID: "pc10-cred-iso-route"})
+	_, err := p1.Complete(ctx1, req1)
+	testutil.FailErr(t, "call 1 with key v1", err)
+
+	req2 := makeReq("call-2")
+	ctx2 := withWireCorrelation(context.Background(), wireCorrelation{logicalID: "boot1:call-2-different-corr", producer: modelcall.ProducerCoordinator, step: 2, routeID: "pc10-cred-iso-route"})
+	_, err = p1.Complete(ctx2, req2)
+	testutil.FailErr(t, "call 2 with key v1 and different correlation", err)
+
+	gen1 := req1.ControlCapture.CredentialGeneration()
+	gen2 := req2.ControlCapture.CredentialGeneration()
+	if gen1 == "" || gen1 != gen2 {
+		t.Fatalf("correlation change altered CredentialGeneration: %q vs %q", gen1, gen2)
+	}
+
+	// 2. Rotated actual credential ("fixture-key-v2") -> distinct x-api-key,
+	//    distinct CredentialGeneration, and 0 cross-credential cache reads.
+	p2 := anthropic.New("pc10-cred-iso-route", srv.URL, "fixture-key-v2", []modelinfo.Entry{{ID: "claude-sonnet-4-6", ContextLength: 131072}}).
+		WithPromptCache(claudePolicy).
+		WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
+	t.Cleanup(p2.CloseIdleConnections)
+
+	req3 := makeReq("call-3")
+	ctx3 := withWireCorrelation(context.Background(), wireCorrelation{logicalID: "boot1:call-3", producer: modelcall.ProducerCoordinator, step: 3, routeID: "pc10-cred-iso-route"})
+	_, err = p2.Complete(ctx3, req3)
+	testutil.FailErr(t, "call 3 with rotated key v2", err)
+
+	gen3 := req3.ControlCapture.CredentialGeneration()
+	if gen3 == "" || gen3 == gen1 {
+		t.Fatalf("rotated credential did not change CredentialGeneration: %q vs %q", gen1, gen3)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(observedKeys) != 3 || observedKeys[0] != "fixture-key-v1" || observedKeys[1] != "fixture-key-v1" || observedKeys[2] != "fixture-key-v2" {
+		t.Fatalf("unexpected observed x-api-key sequence: %v", observedKeys)
+	}
+	if observedReads[1] <= 0 {
+		t.Fatalf("same credential with changed correlation must hit cache, got read=%d", observedReads[1])
+	}
+	if observedReads[2] != 0 {
+		t.Fatalf("rotated credential must not share cache with prior credential, got read=%d", observedReads[2])
 	}
 }

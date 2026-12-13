@@ -74,6 +74,15 @@ func (p *Provider) WithTokenSource(src func(context.Context) (string, error)) *P
 	return p
 }
 
+// WithHTTPClient overrides the underlying HTTP client used for streaming and non-streaming requests.
+func (p *Provider) WithHTTPClient(client *http.Client) *Provider {
+	if client != nil {
+		p.streamClient = client
+		p.completeClient = client
+	}
+	return p
+}
+
 // New constructs a chat completion provider.
 func New(id, baseURL, apiKey string, models []modelinfo.Entry) *Provider {
 	return &Provider{

@@ -220,7 +220,10 @@ type wireCorrelation struct {
 
 type wireCorrelationCtxKey struct{}
 
-const corrTokenPrefix = "pc03-corr|"
+const (
+	corrTokenPrefix    = "pc03-corr|"
+	hdrTestCorrelation = "X-PC-Test-Correlation"
+)
 
 func withWireCorrelation(ctx context.Context, corr wireCorrelation) context.Context {
 	return context.WithValue(ctx, wireCorrelationCtxKey{}, corr)
@@ -234,14 +237,35 @@ func correlationTokenFromContext(ctx context.Context) (string, error) {
 	return fmt.Sprintf("%s%s|%s|%d|%s", corrTokenPrefix, corr.logicalID, corr.producer, corr.step, corr.routeID), nil
 }
 
-func extractRequestCorrelation(r *http.Request) (lid string, prod modelcall.SessionProducerKind, stepIdx int, routeID string) {
-	rawCorr := ""
-	if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(auth, "Bearer "+corrTokenPrefix) {
-		rawCorr = strings.TrimPrefix(auth, "Bearer "+corrTokenPrefix)
-	} else if apiKey := strings.TrimSpace(r.Header.Get("x-api-key")); strings.HasPrefix(apiKey, corrTokenPrefix) {
-		rawCorr = strings.TrimPrefix(apiKey, corrTokenPrefix)
+// correlationRoundTripper attaches test-only correlation metadata on a
+// loopback-only fixture header without touching real provider auth headers
+// (x-api-key / Authorization).
+type correlationRoundTripper struct {
+	base http.RoundTripper
+}
+
+func (rt *correlationRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	host := ""
+	if req.URL != nil {
+		host = req.URL.Hostname()
 	}
-	if rawCorr != "" {
+	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
+		return nil, fmt.Errorf("fail-closed isolation: refused non-loopback host %q", host)
+	}
+	clone := req.Clone(req.Context())
+	if token, err := correlationTokenFromContext(req.Context()); err == nil {
+		clone.Header.Set(hdrTestCorrelation, token)
+	}
+	base := rt.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(clone)
+}
+
+func extractRequestCorrelation(r *http.Request) (lid string, prod modelcall.SessionProducerKind, stepIdx int, routeID string) {
+	if hdr := strings.TrimSpace(r.Header.Get(hdrTestCorrelation)); strings.HasPrefix(hdr, corrTokenPrefix) {
+		rawCorr := strings.TrimPrefix(hdr, corrTokenPrefix)
 		parts := strings.SplitN(rawCorr, "|", 4)
 		if len(parts) >= 3 {
 			lid = parts[0]
@@ -308,7 +332,7 @@ func (c *re04ScreenedLoopbackClient) resolveRoute() (modelcall.Provider, string,
 		}
 		op := openaicompat.New(provID, c.loopbackURL, "fixture-key", []modelinfo.Entry{{ID: modelID, ContextLength: win}}).
 			WithPromptCache(c.policy).
-			WithTokenSource(correlationTokenFromContext)
+			WithHTTPClient(&http.Client{Transport: &correlationRoundTripper{base: http.DefaultTransport}})
 		if err := reg.Register(op); err != nil {
 			op.CloseIdleConnections()
 			c.initErr = fmt.Errorf("register stable loopback provider %s: %w", provID, err)
