@@ -231,8 +231,8 @@ func TestToolBatchPromoteSettlesLiveMidRunStep(t *testing.T) {
 	if committed.Kind != "" {
 		t.Fatalf("kind = %q want empty for tool-only mid-run step", committed.Kind)
 	}
-	if committed.DraftStatus != api.DraftStatusCommitted || patched.DraftStatus != api.DraftStatusCommitted {
-		t.Fatalf("draft status = %q/%q want committed (never stale live)", committed.DraftStatus, patched.DraftStatus)
+	if committed.DraftStatus != api.DraftStatusStep || patched.DraftStatus != api.DraftStatusStep {
+		t.Fatalf("draft status = %q/%q want step (never stale live)", committed.DraftStatus, patched.DraftStatus)
 	}
 }
 
@@ -257,8 +257,8 @@ func TestToolCallOnlyEmptyProseSettlesLiveMidRunStep(t *testing.T) {
 	if committed.Kind != "" {
 		t.Fatalf("kind = %q want empty for tool-call-only step", committed.Kind)
 	}
-	if committed.DraftStatus != api.DraftStatusCommitted {
-		t.Fatalf("draft status = %q want committed", committed.DraftStatus)
+	if committed.DraftStatus != api.DraftStatusStep {
+		t.Fatalf("draft status = %q want step", committed.DraftStatus)
 	}
 }
 
@@ -289,8 +289,8 @@ func TestToolCallOnlyEmptyProseKeepsDraftKindWithRejectedVersions(t *testing.T) 
 	if committed.DraftVersionCount != 2 {
 		t.Fatalf("count = %d want 2 (1 sidecar + live)", committed.DraftVersionCount)
 	}
-	if committed.DraftStatus != api.DraftStatusCommitted {
-		t.Fatalf("draft status = %q want committed", committed.DraftStatus)
+	if committed.DraftStatus != api.DraftStatusStep {
+		t.Fatalf("draft status = %q want step", committed.DraftStatus)
 	}
 }
 

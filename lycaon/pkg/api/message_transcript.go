@@ -71,8 +71,7 @@ func LastUserIntentMessage(history []Message) (Message, bool) {
 // IsRetractedAttemptMessage reports an assistant attempt retracted before becoming
 // canonical: a withdrawn proposal or a rejected coordinator attempt.
 func IsRetractedAttemptMessage(msg Message) bool {
-	return msg.DraftStatus == DraftStatusWithdrawn ||
-		msg.DraftStatus == DraftStatusRejected
+	return msg.DraftStatus.IsDiscarded()
 }
 
 // IsPromptHistoryMessage reports whether a stored row belongs in LLM completion history.

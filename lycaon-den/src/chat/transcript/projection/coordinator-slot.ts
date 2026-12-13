@@ -1,8 +1,9 @@
 import type { Message } from "../../../api/types.ts";
-import { isDraftStatusDiscarded, isDraftStatusSettled } from "../../../api/vocab-groups.generated.ts";
+import { isDraftStatusDiscarded } from "../../../api/vocab-groups.generated.ts";
 import { citationGroundingPresent } from "../../grounding/citation-grounding-model.ts";
 import {
   draftWireFields,
+  isCoordinatorDraftMessage,
   isCoordinatorDraftVariantB,
   isCoordinatorDraftWire,
   isCoordinatorIntermediateStep,
@@ -43,7 +44,7 @@ function acceptedCoordinatorAnswerItem(
       navigationRefs: msg.navigation_refs,
     };
   }
-  if (isDraftStatusSettled(msg.draft_status) && text) {
+  if (msg.draft_status === "committed" && text) {
     return {
       kind: "assistant",
       key: msg.id,
@@ -67,6 +68,8 @@ function retractedDraftVersionItem(msg: Message): CoordinatorDraftItem | undefin
  * item. Returns undefined when the slot has nothing renderable yet.
  */
 export function coordinatorSlotItem(msg: Message): CoordinatorSlotItem | undefined {
-  if (isCoordinatorIntermediateStep(msg) || isCoordinatorDraftWire(msg)) return draftTranscriptItem(msg);
+  if ((isCoordinatorDraftMessage(msg) && isCoordinatorIntermediateStep(msg)) || isCoordinatorDraftWire(msg)) {
+    return draftTranscriptItem(msg);
+  }
   return acceptedCoordinatorAnswerItem(msg) ?? retractedDraftVersionItem(msg);
 }

@@ -230,46 +230,26 @@ func TestHostWakeActionableCompletionKindSettlesWithoutInspectingGrounding(t *te
 	}
 }
 
-func TestHostWakeActionableCommittedToolDraftIsNotCloseout(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "fix the tunnel", Visibility: api.MessageVisibilityTranscript},
-		{
-			Role:        api.MessageRoleAssistant,
-			Kind:        api.MessageKindDraft,
-			DraftStatus: api.DraftStatusCommitted,
-			Visibility:  api.MessageVisibilityTranscript,
-			ToolCalls:   []api.ToolCall{{ID: "call-ask", Name: "ask_user"}},
-		},
-		{
-			Role:       api.MessageRoleTool,
-			Content:    `{"status":"answered"}`,
-			Visibility: api.MessageVisibilityTranscript,
-		},
+func TestToolStepReopensSettledIntentByStatus(t *testing.T) {
+	user := api.Message{Role: api.MessageRoleUser, Visibility: api.MessageVisibilityTranscript}
+	closeout := api.Message{
+		Role: api.MessageRoleAssistant, Kind: api.MessageKindDraft,
+		DraftStatus: api.DraftStatusCommitted, Visibility: api.MessageVisibilityTranscript,
 	}
-	if !loopwake.HostWakeActionableFromHistory(history, idleImplementSessionState()) {
-		t.Fatal("a retried ask_user step committed as a draft must not settle the intent")
-	}
-}
-
-func TestHostWakeActionableToolStepAfterProseCloseoutActionable(t *testing.T) {
-	history := []api.Message{
-		{Role: api.MessageRoleUser, Content: "fix the tunnel", Visibility: api.MessageVisibilityTranscript},
-		{
-			Role:        api.MessageRoleAssistant,
-			Kind:        api.MessageKindDraft,
-			DraftStatus: api.DraftStatusCommitted,
-			Content:     "The tunnel is up.",
-			Visibility:  api.MessageVisibilityTranscript,
-		},
-		{
-			Role:        api.MessageRoleAssistant,
-			DraftStatus: api.DraftStatusCommitted,
-			Visibility:  api.MessageVisibilityTranscript,
-			ToolCalls:   []api.ToolCall{{ID: "call-ask", Name: "ask_user"}},
-		},
-	}
-	if !loopwake.HostWakeActionableFromHistory(history, idleImplementSessionState()) {
-		t.Fatal("a tool step after a prose answer must reopen the intent")
+	for _, kind := range append(api.AllMessageKindValues(), "") {
+		for _, status := range append(api.AllDraftStatusValues(), "") {
+			for _, calls := range [][]api.ToolCall{nil, {{ID: "call"}}} {
+				row := api.Message{
+					Role: api.MessageRoleAssistant, Kind: kind, DraftStatus: status,
+					Visibility: api.MessageVisibilityTranscript, ToolCalls: calls,
+				}
+				history := []api.Message{user, closeout, row}
+				got := loopwake.HostWakeActionableFromHistory(history, idleImplementSessionState())
+				if got != (status == api.DraftStatusStep) {
+					t.Fatalf("kind=%q status=%q calls=%d: actionable=%v", kind, status, len(calls), got)
+				}
+			}
+		}
 	}
 }
 
