@@ -168,27 +168,40 @@ func NormalizeUsage(u *Usage) modelcall.TokenUsage {
 	return out
 }
 
+type anthropicBlockOrigin struct {
+	Role        string
+	MsgIndex    int
+	BlockIndex  int
+	SourceIndex int
+}
+
 // Each cache breakpoint lands on the last block its marked message emits,
 // whatever the role; tool results pair with preceding tool-use ids.
 // Vision-enabled requests convert user artifacts into image blocks.
 func ProjectMessages(msgs []api.Message, breakpoints []providerwire.PromptCacheBreakpoint, vision bool, sessionID, providerID, model string) (system []ContentBlock, out []anthropicMessage) {
+	system, out, _, _ = projectMessagesWithOrigins(msgs, breakpoints, vision, sessionID, providerID, model)
+	return system, out
+}
+
+func projectMessagesWithOrigins(msgs []api.Message, breakpoints []providerwire.PromptCacheBreakpoint, vision bool, sessionID, providerID, model string) (system []ContentBlock, out []anthropicMessage, sysOrigins []int, msgOrigins []anthropicBlockOrigin) {
 	msgs = providerwire.ProjectReasoning(msgs, providerID, model, providerwire.ReasoningReplayHistory)
 	pendingToolUseIDs := make(providerwire.ToolCallPairs)
-	marked := providerwire.PromptCacheBreakpointSet(breakpoints)
 	preambleEnd := providerwire.SystemPreambleEnd(msgs)
 
-	add := func(role string, block ContentBlock) {
+	add := func(role string, block ContentBlock, srcIdx int) {
 		if n := len(out); n > 0 && out[n-1].Role == role {
-			out[n-1].Content = append(out[n-1].Content, block)
+			msgIdx := n - 1
+			blockIdx := len(out[msgIdx].Content)
+			out[msgIdx].Content = append(out[msgIdx].Content, block)
+			msgOrigins = append(msgOrigins, anthropicBlockOrigin{Role: role, MsgIndex: msgIdx, BlockIndex: blockIdx, SourceIndex: srcIdx})
 			return
 		}
+		msgIdx := len(out)
 		out = append(out, anthropicMessage{Role: role, Content: []ContentBlock{block}})
+		msgOrigins = append(msgOrigins, anthropicBlockOrigin{Role: role, MsgIndex: msgIdx, BlockIndex: 0, SourceIndex: srcIdx})
 	}
 
 	for i, m := range msgs {
-		if bp, ok := marked[i-1]; i > 0 && ok {
-			markPromptCacheBreakpoint(system, out, bp)
-		}
 		switch m.Role {
 		case api.MessageRoleSystem:
 			if strings.TrimSpace(m.Content) == "" {
@@ -197,10 +210,11 @@ func ProjectMessages(msgs []api.Message, breakpoints []providerwire.PromptCacheB
 			block := ContentBlock{Type: "text", Text: m.Content}
 			// Only the preamble becomes standing system content.
 			if i >= preambleEnd {
-				add("user", block)
+				add("user", block, i)
 				continue
 			}
 			system = append(system, block)
+			sysOrigins = append(sysOrigins, i)
 		case api.MessageRoleAssistant:
 			if reasoning := m.ModelReasoning; reasoning != nil {
 				for _, raw := range reasoning.Details {
@@ -208,11 +222,11 @@ func ProjectMessages(msgs []api.Message, breakpoints []providerwire.PromptCacheB
 					if json.Unmarshal(raw, &block) != nil || (block.Type != "thinking" || block.Signature == "") && (block.Type != "redacted_thinking" || block.Data == "") {
 						continue
 					}
-					add("assistant", block)
+					add("assistant", block, i)
 				}
 			}
 			if m.Content != "" {
-				add("assistant", ContentBlock{Type: "text", Text: m.Content})
+				add("assistant", ContentBlock{Type: "text", Text: m.Content}, i)
 			}
 			if len(m.ToolCalls) > 0 {
 				clear(pendingToolUseIDs)
@@ -223,7 +237,7 @@ func ProjectMessages(msgs []api.Message, breakpoints []providerwire.PromptCacheB
 						ID:    id,
 						Name:  tc.Name,
 						Input: providerwire.ToolArgs(tc.Args),
-					})
+					}, i)
 				}
 			}
 		case api.MessageRoleTool:
@@ -242,31 +256,83 @@ func ProjectMessages(msgs []api.Message, breakpoints []providerwire.PromptCacheB
 					{Type: "image", Source: &ImageSource{Type: "base64", MediaType: image.Mime, Data: image.Base64}},
 				}
 			}
-			add("user", result)
+			add("user", result, i)
 		default:
 			for _, block := range anthropicUserContentBlocks(m.Content, m.ArtifactIDs, vision, sessionID) {
-				add("user", block)
+				add("user", block, i)
 			}
 		}
 	}
-	if bp, ok := marked[len(msgs)-1]; len(msgs) > 0 && ok {
-		markPromptCacheBreakpoint(system, out, bp)
-	}
-	return system, out
+	applyAnthropicBreakpoints(system, out, sysOrigins, msgOrigins, breakpoints)
+	return system, out, sysOrigins, msgOrigins
 }
 
-// markPromptCacheBreakpoint sets cache_control, with the boundary's
-// lifetime, on the last cacheable block emitted so far. Thinking blocks
-// cannot carry the marker, so it walks back past them; with no message
-// blocks yet it lands on the standing system.
-func markPromptCacheBreakpoint(system []ContentBlock, out []anthropicMessage, bp providerwire.PromptCacheBreakpoint) {
-	control := &anthropicCacheControl{Type: "ephemeral", TTL: providerwire.LifetimeToken(bp.Lifetime)}
-	for m := len(out) - 1; m >= 0; m-- {
-		if markLastCacheableBlock(out[m].Content, control) {
-			return
+func anthropicProjectedWirePositions(system []ContentBlock, messages []anthropicMessage, sysOrigins []int, msgOrigins []anthropicBlockOrigin) []providerwire.ProjectedWirePosition {
+	out := make([]providerwire.ProjectedWirePosition, 0, len(system)+len(msgOrigins))
+	for i, blk := range system {
+		srcIdx := -1
+		if i < len(sysOrigins) {
+			srcIdx = sysOrigins[i]
+		}
+		out = append(out, providerwire.ProjectedWirePosition{
+			SourceIndex: srcIdx,
+			Section:     "system",
+			Markable:    blk.Type != "thinking" && blk.Type != "redacted_thinking",
+		})
+	}
+	for _, o := range msgOrigins {
+		if o.MsgIndex < 0 || o.MsgIndex >= len(messages) {
+			continue
+		}
+		blocks := messages[o.MsgIndex].Content
+		if o.BlockIndex < 0 || o.BlockIndex >= len(blocks) {
+			continue
+		}
+		btype := blocks[o.BlockIndex].Type
+		collapsed := ""
+		if btype == "tool_use" || btype == "tool_result" {
+			collapsed = btype
+		}
+		out = append(out, providerwire.ProjectedWirePosition{
+			SourceIndex:   o.SourceIndex,
+			Section:       "messages",
+			CollapsedKind: collapsed,
+			Markable:      btype != "thinking" && btype != "redacted_thinking",
+		})
+	}
+	return out
+}
+
+// applyAnthropicBreakpoints sets cache_control, with each boundary's lifetime,
+// on the last cacheable block emitted up through that boundary. Thinking blocks
+// cannot carry the marker, so it walks back past them; with no message blocks
+// yet it lands on the standing system.
+func applyAnthropicBreakpoints(system []ContentBlock, out []anthropicMessage, sysOrigins []int, msgOrigins []anthropicBlockOrigin, breakpoints []providerwire.PromptCacheBreakpoint) {
+	for _, bp := range breakpoints {
+		control := &anthropicCacheControl{Type: "ephemeral", TTL: providerwire.LifetimeToken(bp.Lifetime)}
+		marked := false
+		for i := len(msgOrigins) - 1; i >= 0; i-- {
+			o := msgOrigins[i]
+			if o.SourceIndex > bp.Index {
+				continue
+			}
+			if markLastCacheableBlock(out[o.MsgIndex].Content[o.BlockIndex:o.BlockIndex+1], control) {
+				marked = true
+				break
+			}
+		}
+		if marked {
+			continue
+		}
+		for i := len(sysOrigins) - 1; i >= 0; i-- {
+			if sysOrigins[i] > bp.Index {
+				continue
+			}
+			if markLastCacheableBlock(system[i:i+1], control) {
+				break
+			}
 		}
 	}
-	markLastCacheableBlock(system, control)
 }
 
 func markLastCacheableBlock(blocks []ContentBlock, control *anthropicCacheControl) bool {

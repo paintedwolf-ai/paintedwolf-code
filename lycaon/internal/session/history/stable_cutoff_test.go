@@ -533,3 +533,8 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		}
 	})
 }
+
+func (t *cutoffTracker) takeFacts(sessionID string) modelcall.HistoryCutFacts {
+	facts, _ := t.takeFactsAndReceipts(sessionID, nil, nil, nil)
+	return facts
+}
