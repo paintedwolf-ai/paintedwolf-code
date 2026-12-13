@@ -317,42 +317,7 @@ func recordWorkerDecisionClosed(ctx context.Context, s *Store, parentSessionID, 
 	if status == "" {
 		status = "closed"
 	}
-	handle := nonEmptyHandle(workerHandle, jobID)
-	key := decisionStatusCursorKey(handle)
-
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+registrationColumns+` FROM watch_registrations WHERE session_id = ? AND owner_kind = 'session' ORDER BY seq ASC`,
-		strings.TrimSpace(parentSessionID))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = rows.Close() }()
-	var targetIDs []string
-	for rows.Next() {
-		reg, sErr := scanRegistration(rows)
-		if sErr != nil {
-			continue
-		}
-		if reg.Cursors[key] != "" {
-			targetIDs = append(targetIDs, reg.WatchID)
-			continue
-		}
-		for _, cond := range reg.Conditions {
-			if cond.Kind == "worker_decision_needed" && workerHandleSelected(cond.Handles, workerHandle, jobID) {
-				targetIDs = append(targetIDs, reg.WatchID)
-				break
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	_ = rows.Close()
-
-	for _, id := range targetIDs {
-		_ = updateWatchCursor(s, ctx, id, key, status)
-	}
-	return nil
+	return closeDecisionStatus(ctx, s, strings.TrimSpace(parentSessionID), "", nonEmptyHandle(workerHandle, jobID), status)
 }
 
 // RecordWorkerEvent records worker completion, failure, notice, message, idle, and overlay transitions.

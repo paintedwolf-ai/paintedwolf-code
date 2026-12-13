@@ -100,7 +100,7 @@ func replayCoordinatorFacts(ctx context.Context, s *Store, reg Registration, sna
 	}
 	for handle, status := range extractDecisionStatusMap(reg.Cursors) {
 		if status == "open" && !open[handle] {
-			if err := updateWatchCursor(s, ctx, reg.WatchID, decisionStatusCursorKey(handle), "closed"); err != nil {
+			if err := closeDecisionStatus(ctx, s, reg.Owner.SessionID, reg.WatchID, handle, "closed"); err != nil {
 				return err
 			}
 		}
