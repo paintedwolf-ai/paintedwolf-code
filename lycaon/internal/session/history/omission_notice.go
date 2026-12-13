@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -59,7 +60,7 @@ func recallReach(ctx context.Context, recallAvailable bool) toolreach.Request {
 }
 
 func isHistoryCoverageNoticeID(id string) bool {
-	return id == historyCoverageNoticeID || strings.HasPrefix(id, historyCoverageNoticeID+":")
+	return messageview.IsHistoryCoverageNoticeID(id)
 }
 
 func historyCoverageNoticeIDForInterval(iv modelcall.HistoryOmissionInterval, isLast bool) string {

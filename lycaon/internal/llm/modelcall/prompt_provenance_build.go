@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -131,7 +132,7 @@ func provenanceRowKind(tier PromptSourceTier, msg api.Message) string {
 	if isCompactionSummaryMessage(msg) {
 		return "compaction_summary"
 	}
-	if msg.ID == "host-history-coverage-notice" {
+	if messageview.IsHistoryCoverageNotice(msg) {
 		return "omission_notice"
 	}
 	if kind := strings.TrimSpace(string(msg.Kind)); kind != "" {

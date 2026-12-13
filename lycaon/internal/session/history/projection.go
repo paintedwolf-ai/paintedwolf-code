@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const historyCoverageNoticeID = "host-history-coverage"
+const historyCoverageNoticeID = messageview.HistoryCoverageNoticeID
 
 // Load uses a bounded tail when a projection cannot cover the live suffix.
 func (m *Service) Load(ctx context.Context, sess *api.Session) ([]api.Message, error) {
