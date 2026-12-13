@@ -31,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
@@ -552,13 +553,24 @@ func TestA13PortableEditEquivalentsAndRevisionConflict(t *testing.T) {
 
 	// Simulate concurrent external writer mutating race.yaml after pin capture
 	// and before WriteTool commits.
+	var raceWriteErr error
+	raceFired := false
 	h.onResolve = func() {
-		_ = os.WriteFile(racePath, []byte("password: concurrent-external-write\n"), 0o600)
+		raceFired = true
+		raceWriteErr = os.WriteFile(racePath, []byte("password: concurrent-external-write\n"), 0o600)
 	}
 	defer func() { h.onResolve = nil }()
 	out, raw, runErr := h.run(t.Context(), `yq -i --arg v "$NEW" '.password = $v' race.yaml`)
+	if !raceFired {
+		t.Fatalf("expected concurrent race hook to fire during resolution")
+	}
+	testutil.FailErr(t, "concurrent race write", raceWriteErr)
 	if runErr == nil && out.Status == 0 {
 		t.Fatalf("expected revision conflict, got success: %s", raw)
+	}
+	rej := toolrejection.AsToolReject(runErr)
+	if (rej == nil || rej.Code != "COMMAND_REVISION_CONFLICT") && !strings.Contains(raw, "COMMAND_REVISION_CONFLICT") {
+		t.Fatalf("expected COMMAND_REVISION_CONFLICT, got err=%v raw=%s", runErr, raw)
 	}
 	disk, err := os.ReadFile(racePath)
 	testutil.FailErr(t, "read race.yaml", err)
