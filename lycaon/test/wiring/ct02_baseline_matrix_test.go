@@ -272,6 +272,7 @@ func ct02RunCase(t *testing.T, spec ct02CaseSpec) ct02BaselineRow {
 	}
 
 	targetSess := sess
+	var workerJobID string
 	if spec.WorkerAgent != "" {
 		child, spawnErr := h.Sessions.Manager.Workers.SpawnChild(ctx, sess.ID, api.SpawnChildRequest{
 			AgentType: spec.WorkerAgent,
@@ -279,6 +280,13 @@ func ct02RunCase(t *testing.T, spec ct02CaseSpec) ct02BaselineRow {
 		})
 		testutil.FailErr(t, "spawn worker "+spec.WorkerAgent, spawnErr)
 		targetSess = child
+		workerJobID = "ct02-job-" + spec.WorkerAgent
+		_, err = h.DB.ExecContext(ctx,
+			`INSERT INTO worker_jobs (id, project_id, workspace_path, parent_session_id, child_session_id, agent_type, prompt, brief, execution_target, status, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, 'baseline probe', 'baseline probe', 'local', 'running', ?)`,
+			workerJobID, sess.ProjectID, dir, sess.ID, child.ID, spec.WorkerAgent, time.Now().UTC().Format(time.RFC3339),
+		)
+		testutil.FailErr(t, "insert worker_jobs row "+spec.WorkerAgent, err)
 	}
 
 	presence := ct02SeedLiveResource(t, h, targetSess, dir, spec.LiveResource)
@@ -287,8 +295,8 @@ func ct02RunCase(t *testing.T, spec ct02CaseSpec) ct02BaselineRow {
 	if spec.ToolProfile != "" {
 		in.ToolProfile = spec.ToolProfile
 	}
-	if spec.WorkerAgent != "" {
-		in.WorkerJobID = "ct02-job-" + spec.WorkerAgent
+	if workerJobID != "" {
+		in.WorkerJobID = workerJobID
 		in.WorkerAssignment = true
 	}
 	_, err = h.Sessions.Manager.Submissions.Input(ctx, targetSess.ID, in)
@@ -731,7 +739,6 @@ deny_tools:
   - replace_lines
   - jq_edit
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
-watch_conditions: [process_done, process_output, http_ready, port_ready, file_change, git_ref, timer]
 `)
 
 	docsWriterPack := examplePackDir(t, "docs-writer")
@@ -768,7 +775,7 @@ watch_conditions: [process_done, process_output, http_ready, port_ready, file_ch
 		// Ask mode (plain + workflow phase promotion) & rootless
 		{ID: "ask:plain", Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk},
 		{ID: "ask:workflow_recon", Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk, WorkflowID: "recon-pack", WorkflowVersion: "1.0.1"},
-		{ID: "ask:workflow_review_adjudicate", Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk, CustomSurface: "review_adjudicate"},
+		{ID: "ask:workflow_observe_plan", Posture: api.SessionPostureBuild, Mode: api.SessionModeAsk, CustomSurface: "observe_plan"},
 		{ID: "rootless:investigate", Posture: api.SessionPostureBuild, Rootless: true},
 		// Live-resource states on implement_investigate
 		{ID: "live:active_job", Posture: api.SessionPostureBuild, LiveResource: "active_job"},
