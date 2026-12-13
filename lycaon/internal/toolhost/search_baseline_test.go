@@ -70,9 +70,11 @@ func TestIS01BaseBehaviorSnapshot(t *testing.T) {
 			mustContain: []string{"a-b/x.go"},
 		},
 		{
+			// Actual base behavior on 8cdd03dc667c: native rg --files returns
+			// status 0 on no-match (upstream rg 16.0.0 oracle returns status 1).
 			name:       "rg-files-nomatch",
 			program:    "rg --files -g '*zzz_nomatch*' a-b",
-			wantStatus: 1,
+			wantStatus: 0,
 			wantEmpty:  true,
 		},
 		{
