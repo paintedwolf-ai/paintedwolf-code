@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import io
 import json
 import pathlib
 import platform
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -113,6 +116,52 @@ class SecretsVocabTests(unittest.TestCase):
             self.assertTrue(leaked_holder)
             self.assertNotIn(leaked_holder[0], str(ctx.exception))
             self.assertEqual(str(ctx.exception), "<redacted>")
+
+    def test_driver_non_value_error_path_exits_nonzero_with_safe_context_only(self) -> None:
+        target = {"Darwin": "macOS", "Linux": "Linux"}[platform.system()]
+        variant = sorted(driver.H01)[0]
+        selector = f"H01/{variant}/{target}"
+        leaked_holder: list[str] = []
+
+        def timing_out_control(_variant, tokens, _marker):
+            canary = tokens["A"]
+            leaked_holder.append(canary)
+            raise subprocess.TimeoutExpired(
+                cmd=["secret-tool", "--token", canary],
+                timeout=1,
+                output=f"stdout:{canary}",
+                stderr=f"stderr:{canary}",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = pathlib.Path(tmp)
+            err_buf = io.StringIO()
+            with (
+                patch.object(driver, "delivery_control", side_effect=timing_out_control),
+                contextlib.redirect_stderr(err_buf),
+            ):
+                rc = driver.main(["--slot", selector, "--out", str(out), "--seed", "7"])
+            self.assertEqual(rc, 1)
+            self.assertTrue(leaked_holder)
+            canary = leaked_holder[0]
+            stderr_text = err_buf.getvalue()
+            self.assertIn(f"selector={selector}", stderr_text)
+            self.assertIn("TimeoutExpired", stderr_text)
+            self.assertNotIn(canary, stderr_text)
+            self.assertNotIn("secret-tool", stderr_text)
+            for artifact in out.rglob("*"):
+                if artifact.is_file():
+                    self.assertNotIn(canary, artifact.read_text(encoding="utf-8", errors="replace"))
+
+            args = SimpleNamespace(
+                slot=selector, out=out, engine=None, engine_manifest=None, engine_root=None, seed=7, attempt=1,
+            )
+            with patch.object(driver, "delivery_control", side_effect=timing_out_control):
+                with self.assertRaises(driver.DriverExecutionError) as ctx:
+                    driver.run(args, "python3 driver.py")
+            self.assertIsNone(ctx.exception.__cause__)
+            self.assertTrue(ctx.exception.__suppress_context__)
+            self.assertNotIn(canary, str(ctx.exception))
 
 
 if __name__ == "__main__":

@@ -40,6 +40,15 @@ from presence_journey import run_presence_unavailable
 from sweep import encoded_forms
 
 
+class DriverExecutionError(RuntimeError):
+    """Safe, value-free driver failure carrying only validated selector and exception type."""
+
+    def __init__(self, selector, error_type):
+        super().__init__(f"driver execution failed: selector={selector} error={error_type}")
+        self.selector = selector
+        self.error_type = error_type
+
+
 def _forbidden_spellings(values):
     spellings = []
     seen = set()
@@ -278,6 +287,8 @@ def run(args, command):
         except ValueError as error:
             forbidden = _forbidden_spellings(set(tokens.values()) | set(generator.tokens))
             raise ValueError(_scrub_text(str(error), forbidden)) from None
+        except Exception as error:
+            raise DriverExecutionError(args.slot, type(error).__name__) from None
     control = family in ("H01", "H02")
     grade = (Grade("pass", "control_agrees") if actual == expected else Grade("fail", "control_mismatch")) if control else actual
     lane = "component" if component else ("driver" if control else "app")
@@ -320,6 +331,12 @@ def main(argv=None):
         return run(args, shlex.join(["python3", str(Path(__file__).relative_to(REPO)), *supplied]))
     except (ValueError, FileExistsError) as error:
         parser.error(str(error))
+    except DriverExecutionError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    except Exception as error:
+        print(f"driver execution failed: selector={args.slot} error={type(error).__name__}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
