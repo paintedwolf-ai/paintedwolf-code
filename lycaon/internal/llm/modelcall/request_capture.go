@@ -32,6 +32,7 @@ type RequestControlCapture struct {
 	emittedHistIdx   int
 	emittedHistID    string
 	hasEmittedHist   bool
+	credentialGen    string
 	// Wire receives serialized adapter requests only for an opted-in collection.
 	Wire *WireCapture
 	// RawAttemptObserver is an optional test-only hook invoked on each physical
@@ -80,6 +81,27 @@ func (c *RequestControlCapture) LastEmittedHistoryBoundary() (int, string, bool)
 		return -1, "", false
 	}
 	return c.emittedHistIdx, c.emittedHistID, true
+}
+
+// RecordCredentialGeneration stores a nonsecret credential/route generation
+// digest so cache-boundary lookups isolate across credential rotations.
+func (c *RequestControlCapture) RecordCredentialGeneration(gen string) {
+	if c == nil || strings.TrimSpace(gen) == "" {
+		return
+	}
+	c.mu.Lock()
+	c.credentialGen = strings.TrimSpace(gen)
+	c.mu.Unlock()
+}
+
+// CredentialGeneration returns the nonsecret credential/route generation digest.
+func (c *RequestControlCapture) CredentialGeneration() string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.credentialGen
 }
 
 func (c *RequestControlCapture) Record(body []byte) {

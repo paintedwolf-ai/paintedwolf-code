@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
 	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -211,14 +212,17 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 	}
 
 	makeTurn1 := func(sess, agentID, cacheNS, model string) modelcall.CompletionRequest {
+		cc := &modelcall.RequestControlCapture{}
+		cc.RecordEmittedHistoryBoundary(2, "h2")
 		return modelcall.CompletionRequest{
-			Model: model,
-			Debug: modelcall.RequestDebug{SessionID: sess, AgentType: "worker", Purpose: "turn"},
+			Model:          model,
+			ControlCapture: cc,
+			Debug:          modelcall.RequestDebug{SessionID: sess, AgentType: "worker", Purpose: "turn"},
 			Provenance: &modelcall.PromptProvenance{
 				AgentID:        agentID,
 				CacheNamespace: cacheNS,
 			},
-			Tools: []api.ToolMeta{{Name: "read", Description: "read file", ArgsSchema: map[string]any{"type": "object"}}},
+			Tools: []tools.Meta{{Name: "read", Description: "read file", ArgsSchema: map[string]any{"type": "object"}}},
 			Messages: []api.Message{
 				{ID: "sys", Role: api.MessageRoleSystem, Content: strings.Repeat("standing ", 400), PromptCacheBreakpoint: api.PromptCacheTierStanding},
 				{ID: "h1", Role: api.MessageRoleAssistant, Content: "calling read", ToolCalls: []api.ToolCall{{ID: "tc1", Name: "read", Args: map[string]any{"path": "a.go"}}}},
@@ -268,7 +272,7 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 
 		// Changed tool schema -> MUST NOT bridge!
 		reqTool := extendAlternating(req1, 22)
-		reqTool.Tools = []api.ToolMeta{{Name: "read", Description: "read file v2", ArgsSchema: map[string]any{"type": "object"}}}
+		reqTool.Tools = []tools.Meta{{Name: "read", Description: "read file v2", ArgsSchema: map[string]any{"type": "object"}}}
 		projTool := ProjectPromptCacheForRoute("anthropic-a", reqTool, claudePolicy, modelinfo.ModelCapabilities{})
 		if projTool.BridgeConstraint != BridgePriorNotSurviving {
 			t.Fatalf("changed tool schema must invalidate bridge, got %+v", projTool)
@@ -398,6 +402,40 @@ func TestBridgeLiveScopeDigestNovaAndExpiry(t *testing.T) {
 		}, time.Now().UTC())
 		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqOmitted, 22), claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
 			t.Fatalf("adapter-omitted history marker must not seed a bridge, got %+v", proj)
+		}
+
+		// 4. Nil ControlCapture (adapter capture unavailable) must fail closed.
+		reqNilCC := makeTurn1("s-nil-cc", "w1", "ns1", "claude-sonnet-4-6")
+		reqNilCC.ControlCapture = nil
+		recordCommittedHistoryBoundary("anthropic-a", reqNilCC, claudePolicy, modelcall.TokenUsage{
+			PromptTokens:             4000,
+			CacheCreationInputTokens: 3500,
+			Present:                  true,
+		}, time.Now().UTC())
+		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqNilCC, 22), claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("nil adapter capture must fail closed and not seed a bridge, got %+v", proj)
+		}
+
+		// 5. Standing-only read with zero writes AND same-TTL standing-only write must be rejected.
+		reqStandRead := makeTurn1("s-stand-read", "w1", "ns1", "claude-sonnet-4-6")
+		recordCommittedHistoryBoundary("anthropic-a", reqStandRead, claudePolicy, modelcall.TokenUsage{
+			PromptTokens:             4000,
+			CacheReadInputTokens:     1000, // <= standing upper bound (~1200)
+			CacheCreationInputTokens: 0,
+			Present:                  true,
+		}, time.Now().UTC())
+		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqStandRead, 22), claudePolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("standing-only read with zero writes must not seed a history bridge, got %+v", proj)
+		}
+		reqSameTTLStand := makeTurn1("s-same-ttl-stand", "w1", "ns1", "claude-sonnet-4-6")
+		recordCommittedHistoryBoundary("anthropic-a", reqSameTTLStand, novaPolicy, modelcall.TokenUsage{
+			PromptTokens:             4000,
+			CacheReadInputTokens:     0,
+			CacheCreationInputTokens: 1000, // <= standing upper bound
+			Present:                  true,
+		}, time.Now().UTC())
+		if proj := ProjectPromptCacheForRoute("anthropic-a", extendAlternating(reqSameTTLStand, 1), novaPolicy, modelinfo.ModelCapabilities{}); proj.BridgeIndex != -1 {
+			t.Fatalf("same-TTL standing-only write must not seed a history bridge, got %+v", proj)
 		}
 	})
 

@@ -1,6 +1,9 @@
 package anthropic
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 )
 
@@ -62,11 +65,28 @@ func attachWireProvenanceFromOrigins(req *modelcall.CompletionRequest, sysOrigin
 	req.Provenance = prov
 }
 
-func msgEmittedOnWire(sourceIdx int, msgOrigins []anthropicBlockOrigin) bool {
-	for _, o := range msgOrigins {
-		if o.SourceIndex == sourceIdx {
-			return true
+func nonsecretCredentialDigest(apiKey string) string {
+	sum := sha256.Sum256([]byte(apiKey))
+	return hex.EncodeToString(sum[:8])
+}
+
+// lastMarkedMessageSourceIndex inspects the serialized message content blocks
+// against msgOrigins and returns the source index whose wire block actually
+// carries a non-nil CacheControl marker (handling thinking-only fallback and
+// omitted markers accurately).
+func lastMarkedMessageSourceIndex(messages []Message, msgOrigins []anthropicBlockOrigin) (int, bool) {
+	for i := len(msgOrigins) - 1; i >= 0; i-- {
+		o := msgOrigins[i]
+		if o.MsgIndex < 0 || o.MsgIndex >= len(messages) {
+			continue
+		}
+		blocks := messages[o.MsgIndex].Content
+		if o.BlockIndex < 0 || o.BlockIndex >= len(blocks) {
+			continue
+		}
+		if blocks[o.BlockIndex].CacheControl != nil {
+			return o.SourceIndex, true
 		}
 	}
-	return false
+	return -1, false
 }

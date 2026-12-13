@@ -39,8 +39,8 @@ func TestAnthropicMarksEachTierWithItsLifetime(t *testing.T) {
 		},
 	}
 	built := p.Prepare(req, false)
-	if built.CacheControl == nil || built.CacheControl.TTL != "5m" {
-		t.Fatalf("top-level cache_control = %+v, want the history lifetime", built.CacheControl)
+	if built.CacheControl != nil {
+		t.Fatalf("Decision 001: top-level cache_control must be omitted before volatile tail, got %+v", built.CacheControl)
 	}
 	if len(built.System) != 1 || built.System[0].CacheControl == nil || built.System[0].CacheControl.TTL != "1h" {
 		t.Fatalf("standing marker = %+v, want 1h on the system block", built.System)
@@ -134,5 +134,32 @@ func TestMarkLastCacheableBlockSkipsThinking(t *testing.T) {
 	}
 	if markLastCacheableBlock([]ContentBlock{{Type: "thinking", Thinking: "only"}}, control) {
 		t.Fatal("thinking-only content must report no cacheable block")
+	}
+}
+
+func TestAnthropicControlCaptureRecordsActualMarkedSourceOnThinkingOnlyFallback(t *testing.T) {
+	p := cachingProvider(modelinfo.Entry{ID: "claude-sonnet-4-6"})
+	cc := &modelcall.RequestControlCapture{}
+	req := modelcall.CompletionRequest{
+		Model:          "claude-sonnet-4-6",
+		ControlCapture: cc,
+		Messages: []api.Message{
+			{ID: "sys", Role: api.MessageRoleSystem, Content: "stable", PromptCacheBreakpoint: api.PromptCacheTierStanding},
+			{ID: "u-earlier", Role: api.MessageRoleUser, Content: "real user content"},
+			{
+				ID:                    "a-thinking-only",
+				Role:                  api.MessageRoleAssistant,
+				ModelReasoning:        &api.ModelReasoning{Provider: "anthropic", Blocks: []api.ReasoningBlock{{Kind: api.ReasoningKindThinking, Text: "internal", Signature: "sig"}}},
+				PromptCacheBreakpoint: api.PromptCacheTierHistory,
+			},
+		},
+	}
+	_ = p.Prepare(req, false)
+	idx, id, ok := cc.LastEmittedHistoryBoundary()
+	if !ok {
+		t.Fatal("expected fallback history marker to be recorded on earlier cacheable message")
+	}
+	if idx != 1 || id != "u-earlier" {
+		t.Fatalf("expected actual marked fallback source (1, u-earlier), got (%d, %q)", idx, id)
 	}
 }

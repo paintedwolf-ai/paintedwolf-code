@@ -177,7 +177,11 @@ func priorBoundaryScopeKey(providerID string, req modelcall.CompletionRequest, p
 		scope.AgentID = strings.TrimSpace(req.Provenance.AgentID)
 	}
 	namespace := cacheNamespaceKey(scope, req, policy)
-	raw, _ := json.Marshal([9]string{
+	credGen := ""
+	if req.ControlCapture != nil {
+		credGen = req.ControlCapture.CredentialGeneration()
+	}
+	raw, _ := json.Marshal([10]string{
 		sess,
 		strings.TrimSpace(req.Debug.ParentSessionID),
 		scope.AgentID,
@@ -187,35 +191,46 @@ func priorBoundaryScopeKey(providerID string, req modelcall.CompletionRequest, p
 		scope.Model,
 		strings.TrimSpace(req.Debug.Purpose),
 		namespace,
+		credGen,
 	})
 	return string(raw)
 }
 
 func resolveCommittedHistoryIndex(req modelcall.CompletionRequest) int {
-	// When the adapter's RequestControlCapture is attached, strictly require
-	// adapter-confirmed evidence that a history-tier checkpoint was emitted on
-	// the wire (an omitted/dropped marker must never seed a bridge).
-	if req.ControlCapture != nil {
-		idx, id, ok := req.ControlCapture.LastEmittedHistoryBoundary()
-		if !ok || idx < 0 || idx >= len(req.Messages) || req.Messages[idx].ID != id {
-			return -1
-		}
-		return idx
-	}
-	histIdx := -1
-	for i := len(req.Messages) - 1; i >= 0; i-- {
-		if req.Messages[i].PromptCacheBreakpoint == api.PromptCacheTierHistory {
-			histIdx = i
-			break
-		}
-	}
-	if histIdx < 0 || req.Messages[histIdx].ID == "" {
+	// Fail closed when adapter capture is unavailable: without adapter-confirmed
+	// wire marker placement, never record a committed history boundary.
+	if req.ControlCapture == nil {
 		return -1
 	}
-	return histIdx
+	idx, id, ok := req.ControlCapture.LastEmittedHistoryBoundary()
+	if !ok || idx < 0 || idx >= len(req.Messages) || req.Messages[idx].ID != id {
+		return -1
+	}
+	return idx
 }
 
-func confirmedHistoryCacheTokens(policy providerprofile.PromptCachePolicy, usage modelcall.TokenUsage) (int, bool) {
+func conservativeStandingTokenUpperBound(req modelcall.CompletionRequest, histIdx int) int {
+	standingEnd := -1
+	for i := 0; i < histIdx && i < len(req.Messages); i++ {
+		if req.Messages[i].PromptCacheBreakpoint == api.PromptCacheTierStanding {
+			standingEnd = i
+		}
+	}
+	if standingEnd < 0 {
+		return 0
+	}
+	rawMsgs, _ := json.Marshal(req.Messages[:standingEnd+1])
+	rawTools, _ := json.Marshal(req.Tools)
+	totalBytes := len(rawMsgs) + len(rawTools)
+	if totalBytes <= 0 {
+		return 0
+	}
+	// Conservative upper bound (~3 bytes/token) so a standing-only read or
+	// same-TTL standing-only write is never mistaken for history coverage.
+	return max(1, totalBytes/3)
+}
+
+func confirmedHistoryCacheTokens(req modelcall.CompletionRequest, histIdx int, policy providerprofile.PromptCachePolicy, usage modelcall.TokenUsage) (int, bool) {
 	// Never fall back to total PromptTokens (which includes unmarked volatile
 	// tails): only confirmed provider cache read/creation tokens count.
 	cached := usage.CacheReadInputTokens + usage.CacheCreationInputTokens
@@ -228,6 +243,14 @@ func confirmedHistoryCacheTokens(policy providerprofile.PromptCachePolicy, usage
 	historyTTL := policy.Lifetime.History.Duration()
 	if standingTTL > historyTTL && historyTTL > 0 {
 		if usage.CacheCreation1HInputTokens > 0 && usage.CacheCreation1HInputTokens >= usage.CacheCreationInputTokens && usage.CacheReadInputTokens == 0 {
+			return 0, false
+		}
+	}
+	// Reject ambiguous standing-only reads (zero writes) and same-TTL
+	// standing-only writes (zero reads) where confirmed cached tokens do not
+	// strictly exceed the standing prefix upper bound.
+	if standingUpper := conservativeStandingTokenUpperBound(req, histIdx); standingUpper > 0 {
+		if (usage.CacheCreationInputTokens == 0 || usage.CacheReadInputTokens == 0) && cached <= standingUpper {
 			return 0, false
 		}
 	}
@@ -244,7 +267,7 @@ func recordCommittedHistoryBoundary(providerID string, req modelcall.CompletionR
 	if histIdx < 0 {
 		return
 	}
-	cachedTokens, ok := confirmedHistoryCacheTokens(policy, usage)
+	cachedTokens, ok := confirmedHistoryCacheTokens(req, histIdx, policy, usage)
 	if !ok {
 		return
 	}
