@@ -45,6 +45,11 @@ func (e *Network) publicRegistry(host string) string {
 	return registry.Title
 }
 
+// ResolveEgress gates an observed destination before dialing.
+func (e *Network) ResolveEgress(ctx context.Context, cmd confine.EgressCommand, ep egressproxy.Endpoint, detection *confine.EgressDetectionCitation) bool {
+	return e.resolveEgress(ctx, cmd, ep, detection)
+}
+
 // resolveEgress gates an observed destination before dialing. Decision errors deny the dial.
 func (e *Network) resolveEgress(ctx context.Context, cmd confine.EgressCommand, ep egressproxy.Endpoint, detection *confine.EgressDetectionCitation) bool {
 	if e == nil || e.Approvals.checkpointMgr == nil {

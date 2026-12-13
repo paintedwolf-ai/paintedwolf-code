@@ -1,6 +1,8 @@
 package escape
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -10,6 +12,8 @@ import (
 	"github.com/lycaon/lycaon/internal/api"
 	"github.com/lycaon/lycaon/internal/api/contractfixture"
 	"github.com/lycaon/lycaon/internal/app"
+	"github.com/lycaon/lycaon/internal/testutil"
+	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 var pathParamPattern = regexp.MustCompile(`\{[^}]+\}`)
@@ -41,7 +45,14 @@ func TestLocalProcessEscapeL1_EveryV1OperationRequiresBearerToken(t *testing.T) 
 			{name: "missing_token", header: ""},
 			{name: "wrong_token", header: "Bearer wrong-token-value"},
 		} {
-			req := httptest.NewRequestWithContext(t.Context(), op.Method, target, nil)
+			var body io.Reader
+			if op.Method == http.MethodPost || op.Method == http.MethodPut || op.Method == http.MethodPatch {
+				body = strings.NewReader(`{"name":"unauth-probe"}`)
+			}
+			req := httptest.NewRequestWithContext(t.Context(), op.Method, target, body)
+			if body != nil {
+				req.Header.Set("Content-Type", "application/json")
+			}
 			if authCase.header != "" {
 				req.Header.Set("Authorization", authCase.header)
 			}
@@ -56,14 +67,36 @@ func TestLocalProcessEscapeL1_EveryV1OperationRequiresBearerToken(t *testing.T) 
 		t.Fatal("operation catalog contained zero /v1 operations")
 	}
 
-	// Verify no handler side effects occurred (still zero projects) and that
-	// an ordinary authenticated request succeeds.
-	authed := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/projects", nil)
-	authed.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, authed)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("authenticated GET /v1/projects = %d, want 200", rec.Code)
+	// Verify no handler side effects occurred (still zero projects and zero
+	// sessions) and that ordinary authenticated requests succeed.
+	authedProjects := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/projects", nil)
+	authedProjects.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
+	projectsRec := httptest.NewRecorder()
+	srv.ServeHTTP(projectsRec, authedProjects)
+	if projectsRec.Code != http.StatusOK {
+		t.Fatalf("authenticated GET /v1/projects = %d, want 200", projectsRec.Code)
+	}
+	var projectList struct {
+		Projects []wire.Project `json:"projects"`
+	}
+	testutil.FailErr(t, "decode projects list", json.Unmarshal(projectsRec.Body.Bytes(), &projectList))
+	if len(projectList.Projects) != 0 {
+		t.Fatalf("unauthorized requests mutated state: found %d projects, want 0", len(projectList.Projects))
+	}
+
+	authedSessions := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/sessions", nil)
+	authedSessions.Header.Set("Authorization", "Bearer "+api.TestAPIToken)
+	sessionsRec := httptest.NewRecorder()
+	srv.ServeHTTP(sessionsRec, authedSessions)
+	if sessionsRec.Code != http.StatusOK {
+		t.Fatalf("authenticated GET /v1/sessions = %d, want 200", sessionsRec.Code)
+	}
+	var sessionList struct {
+		Sessions []wire.Session `json:"sessions"`
+	}
+	testutil.FailErr(t, "decode sessions list", json.Unmarshal(sessionsRec.Body.Bytes(), &sessionList))
+	if len(sessionList.Sessions) != 0 {
+		t.Fatalf("unauthorized requests mutated state: found %d sessions, want 0", len(sessionList.Sessions))
 	}
 }
 
