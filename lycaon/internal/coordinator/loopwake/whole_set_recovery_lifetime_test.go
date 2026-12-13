@@ -161,7 +161,7 @@ func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 	lease, err := h.awaitDB.Arm(t.Context(), awaitstore.Lease{
 		SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator",
 		Deadline:   clock.Now().Add(10 * time.Minute),
-		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}, {Kind: "process_done", Handles: []string{"cmd-1"}}},
+		Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}, {Kind: "worker_done", Handles: []string{"worker-1"}}},
 		Reason:     "wait",
 	})
 	testutil.FailErr(t, "Arm", err)
@@ -173,11 +173,11 @@ func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 
 	// Another winning condition settles the lease before recheck fires.
 	won, err := h.awaitDB.SettleLease(t.Context(), lease.ID, "resolved", awaitstore.Condition{
-		Kind: "process_done", Outcome: "satisfied", Handles: []string{"cmd-1"},
+		Kind: "worker_done", Outcome: "satisfied", Handles: []string{"worker-1"},
 	})
-	testutil.FailErr(t, "SettleLease process_done", err)
+	testutil.FailErr(t, "SettleLease worker_done", err)
 	if !won {
-		t.Fatal("expected process_done to settle lease")
+		t.Fatal("expected worker_done to settle lease")
 	}
 
 	// Advance clock so recheck wakes, observes settled lease, and exits without shutdown cancellation; bound the join so a regression fails fast.
@@ -197,8 +197,8 @@ func TestRecoveredWholeSetRecheckOtherWinnerPreserved(t *testing.T) {
 
 	resumes, err := h.awaitDB.PendingAgentResumes(t.Context())
 	testutil.FailErr(t, "PendingAgentResumes", err)
-	if len(resumes) != 1 || resumes[0].Winner.Kind != "process_done" {
-		t.Fatalf("expected preserved process_done winner, got %+v", resumes)
+	if len(resumes) != 1 || resumes[0].Winner.Kind != "worker_done" {
+		t.Fatalf("expected preserved worker_done winner, got %+v", resumes)
 	}
 	if len(h.failureCh) != 0 {
 		t.Fatalf("unexpected host failure when another winner settled the lease")
