@@ -102,8 +102,9 @@ func TestCacheRefreshHostToLoopbackWarmResumeProof(t *testing.T) {
 
 	ap := anthropic.New("anthropic", srv.URL, "fixture-key", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
 		WithPromptCache(policy)
+	t.Cleanup(ap.CloseIdleConnections)
 
-	standingText := strings.Repeat("standing policy block ", 220) // >1024 tokens
+	standingText := strings.Repeat("standing policy block ", 450) // >2048 tokens (Sonnet 4.6 min eligible)
 	historyText := strings.Repeat("history checkpoint block ", 240)
 	tailText := "VOLATILE_TAIL_MARKER turn_state"
 

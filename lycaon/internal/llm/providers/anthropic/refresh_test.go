@@ -37,6 +37,7 @@ func TestAnthropicRefreshSendsZeroMaxTokensNoRetryAndSkipsEmptyRepair(t *testing
 
 	p := New("anthropic", srv.URL, "k", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
 		WithPromptCache(providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints})
+	t.Cleanup(p.CloseIdleConnections)
 
 	thinkOff := false
 	req := modelcall.CompletionRequest{
@@ -80,6 +81,7 @@ func TestAnthropicRefreshDoesNotRetryOnProviderRejection(t *testing.T) {
 
 	p := New("anthropic", srv.URL, "k", []modelinfo.Entry{{ID: "claude-sonnet-4-6"}}).
 		WithPromptCache(providerprofile.PromptCachePolicy{Mode: providerprofile.PromptCacheExplicitBreakpoints})
+	t.Cleanup(p.CloseIdleConnections)
 	req := modelcall.CompletionRequest{
 		Model: "claude-sonnet-4-6",
 		Debug: modelcall.RequestDebug{SessionID: "s1", Purpose: modelcall.DispatchPurposeRefresh},
