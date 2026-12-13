@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -100,7 +101,7 @@ func runCT02RetiredCodeRewriteRefused(t *testing.T) {
 				{
 					ID:   "ct02-req-retired",
 					Name: "request_tools",
-					Args: map[string]any{"tools": []string{"code_rewrite"}},
+					Args: map[string]any{"need": "code_rewrite"},
 				},
 				{
 					ID:   "ct02-call-retired",
@@ -169,7 +170,7 @@ func runCT02CoordinatorDisclosureNarrowed(t *testing.T) {
 			ToolCalls: []llm.MockToolCall{{
 				ID:   "ct02-req-resource-only",
 				Name: "request_tools",
-				Args: map[string]any{"tools": []string{"command_output", "terminal_read"}},
+				Args: map[string]any{"need": "command_output"},
 			}},
 			FollowUpText: "Narrowed disclosure checked.",
 		}},
@@ -259,7 +260,7 @@ func runCT02CoordinatorResourcePromotion(t *testing.T) {
 				FollowUpText: "Background job launched with explicit deny.",
 			}},
 		}))
-		denyPack := ct02WriteProfileOverridePack(t, "fixture/ct02-deny-cmd-out", "coordinator.yaml", `id: coordinator
+		denyPack := ct02WriteProfileOverridePack(t, "fixture/ct02-deny-cmd-out", "ct02_deny_cmd_out.yaml", `id: ct02_deny_cmd_out
 description: CT02 explicit deny command_output override
 command_effects: [read_only, mutation, external_exec, network_egress]
 tools:
@@ -271,12 +272,33 @@ deny_tools:
   - command_output
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
 `)
-		h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop(), WithInstalledPack(denyPack))
+		wfID := "ct02-deny-cmd-out-wf"
+		manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+			ID:                 wfID,
+			Version:            "1.0.0",
+			CoordinatorProfile: "ct02_deny_cmd_out",
+			PhaseDefs: []workflowdef.PhaseDef{{
+				ID:                 "probe",
+				CoordinatorSurface: "implement_investigate",
+				CompleteWhen:       "gates_satisfied",
+			}},
+		})
+		h := BuildForTest(t,
+			WithLLMClient(rec),
+			WithDecider(&decidetest.Fake{}),
+			WithoutCoordinatorLoop(),
+			WithInstalledPack(denyPack),
+			WithManifestRegistry(map[string]workflowdef.Manifest{wfID + "@1.0.0": manifest}),
+		)
 		h.Start(t)
 
 		dir := t.TempDir()
 		WriteTestProjectApprovalsAllowWrite(t, dir)
-		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+		sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
+			Posture:         wire.SessionPostureBuild,
+			WorkflowID:      wfID,
+			WorkflowVersion: "1.0.0",
+		}, dir)
 		testutil.FailErr(t, "create session", err)
 		ct02PromptAndWait(t, h, sess.ID, "start background job denied")
 
@@ -332,7 +354,7 @@ func runCT02LegacyDenyToolsCompat(t *testing.T) {
 			FollowUpText: "Legacy deny profile loaded.",
 		}},
 	}))
-	legacyPack := ct02WriteProfileOverridePack(t, "fixture/ct02-legacy-deny", "coordinator.yaml", `id: coordinator
+	legacyPack := ct02WriteProfileOverridePack(t, "fixture/ct02-legacy-deny", "ct02_legacy_deny.yaml", `id: ct02_legacy_deny
 description: CT02 legacy deny_tools override
 command_effects: [read_only, mutation, external_exec, network_egress]
 tools:
@@ -347,12 +369,33 @@ deny_tools:
   - jq_edit
 wait_conditions: [process_done, watch_match, http_ready, port_ready]
 `)
-	h := BuildForTest(t, WithLLMClient(rec), WithDecider(&decidetest.Fake{}), WithoutCoordinatorLoop(), WithInstalledPack(legacyPack))
+	wfID := "ct02-legacy-deny-wf"
+	manifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:                 wfID,
+		Version:            "1.0.0",
+		CoordinatorProfile: "ct02_legacy_deny",
+		PhaseDefs: []workflowdef.PhaseDef{{
+			ID:                 "probe",
+			CoordinatorSurface: "implement_investigate",
+			CompleteWhen:       "gates_satisfied",
+		}},
+	})
+	h := BuildForTest(t,
+		WithLLMClient(rec),
+		WithDecider(&decidetest.Fake{}),
+		WithoutCoordinatorLoop(),
+		WithInstalledPack(legacyPack),
+		WithManifestRegistry(map[string]workflowdef.Manifest{wfID + "@1.0.0": manifest}),
+	)
 	h.Start(t)
 
 	dir := t.TempDir()
 	WriteTestProjectApprovalsAllowWrite(t, dir)
-	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{Posture: wire.SessionPostureBuild}, dir)
+	sess, err := h.CreateHarnessSession(t, wire.CreateSessionRequest{
+		Posture:         wire.SessionPostureBuild,
+		WorkflowID:      wfID,
+		WorkflowVersion: "1.0.0",
+	}, dir)
 	testutil.FailErr(t, "create session", err)
 	ct02PromptAndWait(t, h, sess.ID, "check legacy deny_tools")
 
