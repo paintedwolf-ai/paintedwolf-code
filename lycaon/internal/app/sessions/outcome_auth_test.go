@@ -49,6 +49,7 @@ func TestProductionOutcomeAuthorizerRestartPermittedAndRevoked(t *testing.T) {
 	dataDir := t.TempDir()
 	dbPath := filepath.Join(dataDir, "outcome-auth-restart.db")
 	sqlDB := testdbfixture.OpenPath(t, dbPath)
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, t.TempDir())
 	st := store.NewSQL(sqlDB)
 	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session", err)

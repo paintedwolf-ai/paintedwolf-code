@@ -1526,7 +1526,7 @@ func runRealPTYAsyncSettlementAndReplayA7(
 			statusRaw, sErr := os.ReadFile(filepath.Join(tc.dir, "terminals", tc.id, "status.json"))
 			_, dErr := os.ReadFile(filepath.Join(tc.dir, "terminals", tc.id, "terminal.txt"))
 			if sErr == nil && dErr == nil {
-				var st liveStatusDoc
+				var st bgprocess.LiveOutputStatus
 				if json.Unmarshal(statusRaw, &st) == nil && st.State == "live" && st.Running {
 					break
 				}
