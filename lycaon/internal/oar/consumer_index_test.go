@@ -39,15 +39,15 @@ func TestIndexRuleSetConsumersParsesConditionsCopyNextStepsAndHints(t *testing.T
 		Flow:     []string{`paintedwolf.beta == "x"`},
 		OnFire:   []OnFireAction{OnFireIncrementBreaker},
 		Copy: Copy{
-			What: `observed {paintedwolf.gamma}`,
+			What: `observed {{ paintedwolf.gamma }}`,
 		},
 		NextSteps: &NextSteps{
 			Steps: []NextStep{
 				{
 					When: `paintedwolf.alpha`,
-					Say:  `use {paintedwolf.delta}`,
+					Say:  `use {{ paintedwolf.delta }}`,
 					Or: []NextStep{
-						{Otherwise: `fallback {paintedwolf.beta}`},
+						{Otherwise: `fallback {{ paintedwolf.beta }}`},
 					},
 				},
 			},
@@ -57,7 +57,7 @@ func TestIndexRuleSetConsumersParsesConditionsCopyNextStepsAndHints(t *testing.T
 	rs.setHints([]*oarcore.Hint{
 		{
 			ID:   "TEST_HINT",
-			Copy: map[string]string{"what": `hint {paintedwolf.hint_slot}`},
+			Copy: map[string]string{"what": `hint {{ paintedwolf.hint_slot }}`},
 		},
 	})
 

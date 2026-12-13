@@ -17,6 +17,10 @@ func TestResolveReferenceAndIndexReaderFactConsumers(t *testing.T) {
 	vocab, err := prompts.BuildReaderFactVocabulary(eff)
 	testutil.FailErr(t, "BuildReaderFactVocabulary", err)
 
+	firstTool := firstSortedKey(t, vocab.Tools)
+	firstReceiptTool := firstSortedKey(t, vocab.ReceiptTools)
+	firstEvidenceKind := firstSortedKey(t, vocab.EvidenceKinds)
+
 	cases := []struct {
 		ref      string
 		wantOK   bool
@@ -25,11 +29,11 @@ func TestResolveReferenceAndIndexReaderFactConsumers(t *testing.T) {
 	}{
 		{ref: "session_mode", wantOK: true, wantKind: prompts.ReaderBindingScalar, wantName: "session_mode"},
 		{ref: "caps.vision", wantOK: true, wantKind: prompts.ReaderBindingScalar, wantName: "caps.vision"},
-		{ref: "profile_has_read_file", wantOK: true, wantKind: prompts.ReaderBindingFamily, wantName: prompts.ReaderFamilyProfileHas.Pattern},
+		{ref: "profile_has_" + firstTool, wantOK: true, wantKind: prompts.ReaderBindingFamily, wantName: prompts.ReaderFamilyProfileHas.Pattern},
 		{ref: "can_run.git", wantOK: true, wantKind: prompts.ReaderBindingFamily, wantName: prompts.ReaderFamilyCanRun.Pattern},
 		{ref: "can_run", wantOK: true, wantKind: prompts.ReaderBindingFamily, wantName: prompts.ReaderFamilyCanRun.Pattern},
-		{ref: "receipt_kind.read_file", wantOK: true, wantKind: prompts.ReaderBindingFamily, wantName: prompts.ReaderFamilyReceiptKind.Pattern},
-		{ref: "mints.file_change", wantOK: true, wantKind: prompts.ReaderBindingFamily, wantName: prompts.ReaderFamilyMints.Pattern},
+		{ref: "receipt_kind." + firstReceiptTool, wantOK: true, wantKind: prompts.ReaderBindingFamily, wantName: prompts.ReaderFamilyReceiptKind.Pattern},
+		{ref: "mints." + firstEvidenceKind, wantOK: true, wantKind: prompts.ReaderBindingFamily, wantName: prompts.ReaderFamilyMints.Pattern},
 		{ref: "profile_has_not_a_real_tool_xyz", wantOK: false},
 		{ref: "", wantOK: false},
 	}
@@ -69,4 +73,19 @@ func TestResolveReferenceAndIndexReaderFactConsumers(t *testing.T) {
 	if len(idx1.ConsumersForFamily(prompts.ReaderFamilyProfileHas.Pattern)) == 0 {
 		t.Fatal("expected shipped template consumers for profile_has_{tool}")
 	}
+}
+
+func firstSortedKey(t *testing.T, m map[string]bool) string {
+	t.Helper()
+	var keys []string
+	for k, ok := range m {
+		if ok {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	if len(keys) == 0 {
+		t.Fatal("expected non-empty catalog domain map")
+	}
+	return keys[0]
 }
