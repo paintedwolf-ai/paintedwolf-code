@@ -214,6 +214,26 @@ func measureRootStorage(t *testing.T, cfgDir, projectID string, root Root) (map[
 
 	preInfo, err := os.Stat(store.file)
 	testutil.FailErr(t, "stat index db pre-checkpoint", err)
+
+	metrics := map[string]any{
+		"isolated_config_dir":   cfgDir,
+		"files":                 fileCount,
+		"cold_build_ms":         float64(coldDur.Microseconds()) / 1000.0,
+		"cold_cpu_s":            coldCPU,
+		"walks_completed_delta": walksDelta,
+		"walks_full_delta":      fullDelta,
+		"index_db_pre_bytes":    preInfo.Size(),
+		"peak_wal_bytes":        peakWAL.Load(),
+		"wal_samples":           walSamples.Load(),
+		"wal_nonzero_samples":   walNonZero.Load(),
+		"schema_objects":        schemaObjs,
+	}
+	return metrics, catalog, store, status
+}
+
+func checkpointAfterDrain(t *testing.T, catalog *Catalog, store *indexStore, metrics map[string]any) {
+	t.Helper()
+	testutil.FailErr(t, "drain catalog before checkpoint", catalog.Drain(t.Context()))
 	dbConn, err := sql.Open("sqlite", store.file)
 	testutil.FailErr(t, "open index db for checkpoint", err)
 	var busy, logPages, checkpointed int
@@ -224,31 +244,15 @@ func measureRootStorage(t *testing.T, cfgDir, projectID string, root Root) (map[
 	}
 	postInfo, err := os.Stat(store.file)
 	testutil.FailErr(t, "stat index db post-checkpoint", err)
-
 	var structBytes int64
 	if sInfo, serr := os.Stat(store.structureFile); serr == nil {
 		structBytes = sInfo.Size()
 	}
-
-	metrics := map[string]any{
-		"isolated_config_dir":    cfgDir,
-		"files":                  fileCount,
-		"cold_build_ms":          float64(coldDur.Microseconds()) / 1000.0,
-		"cold_cpu_s":             coldCPU,
-		"walks_completed_delta":  walksDelta,
-		"walks_full_delta":       fullDelta,
-		"index_db_pre_bytes":     preInfo.Size(),
-		"index_db_checked_bytes": postInfo.Size(),
-		"checkpoint_busy":        busy,
-		"checkpoint_log_pages":   logPages,
-		"checkpointed_pages":     checkpointed,
-		"peak_wal_bytes":         peakWAL.Load(),
-		"wal_samples":            walSamples.Load(),
-		"wal_nonzero_samples":    walNonZero.Load(),
-		"structure_file_bytes":   structBytes,
-		"schema_objects":         schemaObjs,
-	}
-	return metrics, catalog, store, status
+	metrics["index_db_checked_bytes"] = postInfo.Size()
+	metrics["checkpoint_busy"] = busy
+	metrics["checkpoint_log_pages"] = logPages
+	metrics["checkpointed_pages"] = checkpointed
+	metrics["structure_file_bytes"] = structBytes
 }
 
 // TestIS01CatalogStorageBaseline exercises the real persistent TreeStores SQLite
@@ -266,7 +270,7 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	totalFiles, fixtureHash := generateIS01CanonicalScaleTree(t, rootDir, dirs, filesPerDir)
 
 	root := Root{ID: "is01-r1", Path: rootDir}
-	metrics, catalog, _, status := measureRootStorage(t, cfgDir, "is01-baseline", root)
+	metrics, catalog, store, status := measureRootStorage(t, cfgDir, "is01-baseline", root)
 	if metrics["files"].(int) != totalFiles {
 		t.Fatalf("indexed file count=%d, want %d", metrics["files"].(int), totalFiles)
 	}
@@ -304,13 +308,15 @@ func TestIS01CatalogStorageBaseline(t *testing.T) {
 	metrics["incremental_ms"] = float64(incDur.Microseconds()) / 1000.0
 	metrics["incremental_cpu_s"] = incCPU
 	metrics["incremental_full_delta"] = incFullDelta
+	checkpointAfterDrain(t, catalog, store, metrics)
 
 	// Opt-in real clean linked Painted Wolf checkout measurement (zero source mutation).
 	if linkedPath := os.Getenv("PW_IS01_LINKED_CHECKOUT"); linkedPath != "" {
 		linkedCfg := t.TempDir()
 		t.Setenv("LYCAON_CONFIG_DIR", linkedCfg)
 		linkedRoot := Root{ID: "is01-linked-real", Path: linkedPath}
-		linkedMetrics, _, _, _ := measureRootStorage(t, linkedCfg, "is01-linked-real", linkedRoot)
+		linkedMetrics, linkedCatalog, linkedStore, _ := measureRootStorage(t, linkedCfg, "is01-linked-real", linkedRoot)
+		checkpointAfterDrain(t, linkedCatalog, linkedStore, linkedMetrics)
 		linkedMetrics["checkout_path"] = linkedPath
 		metrics["real_linked_checkout"] = linkedMetrics
 	}
